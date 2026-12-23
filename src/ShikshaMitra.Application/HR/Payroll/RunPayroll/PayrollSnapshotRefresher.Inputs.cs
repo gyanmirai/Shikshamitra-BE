@@ -66,7 +66,7 @@ public partial class PayrollSnapshotRefresher
 			.SelectMany(x => x.Components)
 			.ToLookup(x => x.EmployeeId);
 		var adjustmentsByEmployee = await adjustmentReader.GetByEmployeeAsync(internalMonthYear, employeeIds);
-		var professionalTaxSlabs = await professionalTaxRepository.GetForPayrollMonthAsync(payrollMonth, "IN-GJ");
+		var professionalTaxSlabs = await professionalTaxRepository.GetByJurisdictionAsync(payrollMonth);
 		var esiConfiguration = await esiConfigurationResolver.ResolveAsync(new DateTime(year, month, 1));
 		var esiContexts = await esiContextResolver.ResolveAsync(
 			year,
@@ -91,7 +91,7 @@ public partial class PayrollSnapshotRefresher
 		Dictionary<Guid, EmployeeWorkSchedule> ShiftsById,
 		IReadOnlyDictionary<Guid, PayrollCompensationRevisionResolution> CompensationByEmployee,
 		Dictionary<Guid, List<PayrollAdjustment>> AdjustmentsByEmployee,
-		IReadOnlyList<ProfessionalTax> ProfessionalTaxSlabs,
+		IReadOnlyDictionary<string, IReadOnlyList<ProfessionalTax>> ProfessionalTaxSlabs,
 		Guid? EsiConfigurationId,
 		IReadOnlyDictionary<Guid, PayrollEsiStatutoryContext> EsiContexts);
 }

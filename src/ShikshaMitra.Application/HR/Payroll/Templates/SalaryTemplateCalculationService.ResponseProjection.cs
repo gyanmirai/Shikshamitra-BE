@@ -91,6 +91,9 @@ public partial class SalaryTemplateCalculationService
 		var ptSlab = applicableTaxSlabs.Where(x => evaluation.Gross >= x.FromSalary && (!x.ToSalary.HasValue || evaluation.Gross <= x.ToSalary)).OrderByDescending(x => x.EffectiveFrom).ThenByDescending(x => x.Version).FirstOrDefault();
 		var cessationExemption = cessationMonth && ptSlab == null && professionalTaxSlabs.Any(x =>
 			!x.DeductInCessationMonth && evaluation.Gross >= x.FromSalary && (!x.ToSalary.HasValue || evaluation.Gross <= x.ToSalary));
+		if (ptIncluded && ptSlab == null && !cessationExemption)
+			throw new Volo.Abp.BusinessException("HR:Payroll:ProfessionalTaxRuleNotEffective")
+				.WithData("jurisdictionCode", input.StatutoryProfile);
 		response.StatutorySummary = [SalaryStatutorySummary.Pf(evaluation.StatutoryApplication?.ProvidentFund, pfEligibility, pfRule),
 			SalaryStatutorySummary.Esi(esiResult, evaluation.StatutoryApplication?.EmployeeStateInsurance, esiResolution.IsEnabled),
 			SalaryStatutorySummary.ProfessionalTax(ptIncluded, ptSlab, cessationExemption)];

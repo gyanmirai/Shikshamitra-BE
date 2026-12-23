@@ -68,12 +68,12 @@ public class PayslipSettlementProjection_Tests
 			Guid.NewGuid(), Guid.NewGuid(), "2026-03", 1, DateTime.UtcNow, Guid.NewGuid(), "{}", [1]), Guid.NewGuid(),
 			"Synthetic settlement", Guid.NewGuid(), json);
 		var candidate = Target();
-		candidate.EarningComponents[0].Amount = (double)earnings;
-		candidate.DeductionComponents[0].Amount = (double)deductions;
-		candidate.EmployerContributions[0].Amount = (double)employer;
-		candidate.NetPay = (double)(earnings - deductions);
-		candidate.TotalDeduction = (double)deductions;
-		candidate.EmployerCost = (double)(earnings + employer);
+		candidate.EarningComponents[0].Amount = earnings;
+		candidate.DeductionComponents[0].Amount = deductions;
+		candidate.EmployerContributions[0].Amount = employer;
+		candidate.NetPay = (earnings - deductions);
+		candidate.TotalDeduction = deductions;
+		candidate.EmployerCost = (earnings + employer);
 		correction.Calculate("[]", JsonSerializer.Serialize(candidate), Guid.NewGuid());
 		return correction;
 	}

@@ -16,8 +16,8 @@ public class PayElementConfiguration : IEntityTypeConfiguration<PayElement>
 			dp.Property(p => p.ElementId)
 				.IsRequired()
 				.HasMaxLength(50);
-			dp.Property(p => p.Percentage);
-			dp.Property(p => p.Amount);
+			dp.Property(p => p.Percentage).HasPrecision(18, 6);
+			dp.Property(p => p.Amount).HasPrecision(18, 2);
 		});
 	}
 }

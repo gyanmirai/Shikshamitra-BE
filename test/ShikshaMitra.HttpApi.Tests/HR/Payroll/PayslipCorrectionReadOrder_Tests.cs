@@ -73,7 +73,7 @@ public class PayslipCorrectionReadOrder_Tests
 			new CalculatePayslipCorrectionDto { ConcurrencyStamp = draft.ConcurrencyStamp, Attendance = absent }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(firstResponse);
 		var first = (await firstResponse.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
-		first.Candidate!.NetPay.ShouldBeLessThan((double) draft.OriginalNetPay);
+		first.Candidate!.NetPay.ShouldBeLessThan(draft.OriginalNetPay);
 		var historyUrl = $"/api/payroll/payslip-corrections?documentId={original.Id}";
 		// The earlier GET is processed normally, but its body is consumed after the second write.
 		// This is a supported transport ordering, without bypassing concurrency or mutating persisted evidence.
@@ -84,7 +84,7 @@ public class PayslipCorrectionReadOrder_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(secondResponse);
 		var second = (await secondResponse.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
 		second.ConcurrencyStamp.ShouldNotBe(first.ConcurrencyStamp);
-		second.Candidate!.NetPay.ShouldBe((double) draft.OriginalNetPay);
+		second.Candidate!.NetPay.ShouldBe(draft.OriginalNetPay);
 		var earlierBody = await earlierRead.Content.ReadAsStringAsync();
 		var earlier = JsonSerializer.Deserialize<List<PayslipCorrectionDto>>(earlierBody, json)!.Single();
 		earlier.ConcurrencyStamp.ShouldBe(first.ConcurrencyStamp);

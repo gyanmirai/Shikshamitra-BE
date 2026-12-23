@@ -120,7 +120,7 @@ public partial class RunPayrollApi_Tests
 		var leavePolicy = await EnsureActiveDefaultLeavePolicyAsync(new DateTime(2026, 6, 1));
 		await SeedApprovedLeaveAsync(id, leavePolicy, date.ToDateTime(TimeOnly.MinValue), LeavePaidType.Paid, 0.5m, halfDay: true);
 		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&forceRefresh=true&pageSize=100");
-		preview.Items.Single(x => x.EmployeeId == id).PayableDays.ShouldBe(1d);
+		preview.Items.Single(x => x.EmployeeId == id).PayableDays.ShouldBe(1m);
 	}
 
 	[PayrollWorkflowPostgresFact]
@@ -153,8 +153,8 @@ public partial class RunPayrollApi_Tests
 			.Items.Single(item => item.EmployeeId == id);
 		var junePreview = (await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&forceRefresh=true"))
 			.Items.Single(item => item.EmployeeId == id);
-		mayPreview.EarningComponents.ShouldContain(line => line.Name == earningName && line.Amount == 100d && line.IsTemp);
-		mayPreview.DeductionComponents.ShouldContain(line => line.Name == deductionName && line.Amount == 50d && line.IsTemp);
+		mayPreview.EarningComponents.ShouldContain(line => line.Name == earningName && line.Amount == 100m && line.IsTemp);
+		mayPreview.DeductionComponents.ShouldContain(line => line.Name == deductionName && line.Amount == 50m && line.IsTemp);
 		junePreview.EarningComponents.ShouldNotContain(line => line.Name == earningName);
 		junePreview.DeductionComponents.ShouldNotContain(line => line.Name == deductionName);
 
@@ -185,10 +185,10 @@ public partial class RunPayrollApi_Tests
 		await CreatePayrollAdjustmentAsync(employee.Id, "2026-05", 1000m);
 		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-05&forceRefresh=true&pageSize=100");
 		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
-		item.BasicSalary.ShouldBe(0d);
-		item.TotalDeduction.ShouldBe(0d);
-		item.EmployerContributionTotal.ShouldBe(0d);
-		item.NetPay.ShouldBe(1000d);
+		item.BasicSalary.ShouldBe(0m);
+		item.TotalDeduction.ShouldBe(0m);
+		item.EmployerContributionTotal.ShouldBe(0m);
+		item.NetPay.ShouldBe(1000m);
 	}
 
 	[PayrollWorkflowPostgresTheory]

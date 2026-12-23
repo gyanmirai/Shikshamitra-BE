@@ -71,13 +71,14 @@ public partial class DependentPropertiesDtoToDependentPropertiesMapper : MapperB
 	public override void Map(DependentPropertiesDto source, PayElement.DependentProperties destination)
 	{
 		MapWritableMembers(source, destination);
+		SetAmount(destination, null);
 		SetPercentage(destination, source.Percentage);
 		SetAmount(destination, source.Amount);
 	}
 
 	[UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_Percentage")]
-	private static extern void SetPercentage(global::ShikshaMitra.HR.Payroll.Settings.PayElement.DependentProperties destination, Single? value);
+	private static extern void SetPercentage(global::ShikshaMitra.HR.Payroll.Settings.PayElement.DependentProperties destination, decimal? value);
 
 	[UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_Amount")]
-	private static extern void SetAmount(global::ShikshaMitra.HR.Payroll.Settings.PayElement.DependentProperties destination, Single? value);
+	private static extern void SetAmount(global::ShikshaMitra.HR.Payroll.Settings.PayElement.DependentProperties destination, decimal? value);
 }

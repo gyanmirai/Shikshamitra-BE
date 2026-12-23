@@ -76,8 +76,8 @@ public class EsiPayrollConfiguration : FullAuditedAggregateRoot<Guid>, IMultiTen
 	public StatutoryEstablishment? ToCalculationEstablishment()
 	{
 		if (!Enabled || IsCancelled) return null;
-		var establishment = new StatutoryEstablishment(Id, TenantId, StatutorySchemeCodes.EmployeeStateInsurance, "IN-GJ");
-		establishment.Configure("IN-GJ", RegistrationNumber, 0, CoveredSince, EffectiveMonth, null);
+		var establishment = new StatutoryEstablishment(Id, TenantId, StatutorySchemeCodes.EmployeeStateInsurance, "IN");
+		establishment.Configure("IN", RegistrationNumber, 0, CoveredSince, EffectiveMonth, null);
 		establishment.EnablePlatformCalculation();
 		return establishment;
 	}

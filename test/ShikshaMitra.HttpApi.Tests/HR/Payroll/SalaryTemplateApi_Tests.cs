@@ -51,6 +51,7 @@ public class SalaryTemplateApi_Tests : ShikshaMitraApiTestBase
 		});
 		var input = new PreviewSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			SalaryBasis = "EMPLOYER_COST", MonthlyAmount = 50000m, EffectiveMonth = new(2026, 10, 1),
 			PfApplicable = true, PfRuleId = pf.Id, EsiManagementMode = "IN_PLATFORM", EsiPolicyId = esi.Id,
 			Rules = [
@@ -274,6 +275,7 @@ public class SalaryTemplateApi_Tests : ShikshaMitraApiTestBase
 
 	private static SaveSalaryTemplateDto Save(string name, Guid basicComponentId) => new()
 	{
+		StatutoryProfile = "IN-GJ",
 		SampleMonthlyAmount = 20000m,
 		SampleEffectiveMonth = new DateTime(2026, 9, 1),
 		Name = name,
@@ -298,6 +300,7 @@ public class SalaryTemplateApi_Tests : ShikshaMitraApiTestBase
 
 	private static PreviewSalaryTemplateRequestDto Preview(SaveSalaryTemplateDto input) => new()
 	{
+		StatutoryProfile = "IN-GJ",
 		Rules = input.Rules, SalaryBasis = input.DefaultSalaryBasis, ProtectionPolicy = input.DefaultProtectionPolicy,
 		MonthlyAmount = input.SampleMonthlyAmount, EffectiveMonth = input.SampleEffectiveMonth,
 		EsiManagementMode = input.DefaultEsiManagementMode, EsiPolicyId = input.DefaultEsiPolicyId, EsiExternalReason = input.DefaultEsiExternalReason

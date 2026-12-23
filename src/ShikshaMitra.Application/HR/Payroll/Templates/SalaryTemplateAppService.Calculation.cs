@@ -64,7 +64,7 @@ public partial class SalaryTemplateAppService
 	private Task<SalaryTemplateCalculationDto> CalculatePreviewAsync(PreviewSalaryTemplateRequestDto input) =>
 		calculationService.CalculateAsync(MapRules(input.Rules), new CalculateSalaryTemplateRequestDto
 		{
-			SalaryBasis = input.SalaryBasis, ProtectionPolicy = input.ProtectionPolicy,
+			StatutoryProfile = input.StatutoryProfile, SalaryBasis = input.SalaryBasis, ProtectionPolicy = input.ProtectionPolicy,
 			MonthlyAmount = GrossEarningAllocation.Money(input.MonthlyAmount), EffectiveMonth = input.EffectiveMonth.Date,
 			PfApplicable = input.PfApplicable, PfRuleId = input.PfRuleId,
 			EsiManagementMode = input.EsiManagementMode, EsiPolicyId = input.EsiPolicyId, EsiExternalReason = input.EsiExternalReason
@@ -81,7 +81,7 @@ public partial class SalaryTemplateAppService
 	private static PreviewSalaryTemplateRequestDto ToPreview(SaveSalaryTemplateDto input, Guid? templateId = null) => new()
 	{
 		TemplateId = templateId, ExpectedActiveVersionId = input.ExpectedActiveVersionId, ConcurrencyStamp = input.ConcurrencyStamp,
-		Rules = input.Rules, SalaryBasis = input.DefaultSalaryBasis, ProtectionPolicy = input.DefaultProtectionPolicy,
+		StatutoryProfile = input.StatutoryProfile, Rules = input.Rules, SalaryBasis = input.DefaultSalaryBasis, ProtectionPolicy = input.DefaultProtectionPolicy,
 		MonthlyAmount = input.SampleMonthlyAmount, EffectiveMonth = input.SampleEffectiveMonth,
 		PfApplicable = input.DefaultPfApplicable, PfRuleId = input.DefaultPfRuleId,
 		EsiManagementMode = input.DefaultEsiManagementMode, EsiPolicyId = input.DefaultEsiPolicyId, EsiExternalReason = input.DefaultEsiExternalReason
@@ -89,7 +89,7 @@ public partial class SalaryTemplateAppService
 
 	private static object PreviewBinding(PreviewSalaryTemplateRequestDto input) => new
 	{
-		input.TemplateId, input.ExpectedActiveVersionId, input.ConcurrencyStamp,
+		input.TemplateId, input.ExpectedActiveVersionId, input.ConcurrencyStamp, input.StatutoryProfile,
 		Rules = MapRules(input.Rules).OrderBy(x => x.DisplayOrder).Select(x => x with
 		{
 			Value = x.FormulaType == SalaryTemplateFormulaType.FixedAmount && x.Value.HasValue

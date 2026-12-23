@@ -70,7 +70,7 @@ internal sealed class EsiHistoricalPayrollRaceScenario(EsiHistoricalPostgresFact
 		await SeedAttendanceAsync(employee.Id, Month);
 		var run = await CalculateAsync(Month);
 		var before = await EmployeeAsync(run.Id, employee.Id);
-		before.GrossSalary.ShouldBe(20000d);
+		before.GrossSalary.ShouldBe(20000m);
 		before.EmployerContributionTotal.ShouldBeGreaterThan(0);
 		before.StatutoryApplicationJson.ShouldNotBeNullOrWhiteSpace();
 		await ReviewAsync(run.Id, employee.Id, Month);

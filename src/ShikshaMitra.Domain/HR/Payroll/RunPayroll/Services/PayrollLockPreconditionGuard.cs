@@ -76,7 +76,7 @@ public static class PayrollLockPreconditionGuard
 		IssueCodes.NoAttendance, IssueCodes.MissingSalaryStructure, IssueCodes.NegativeNetPay,
 		IssueCodes.AttendanceSalaryDeductionConfiguration, IssueCodes.PayrollPolicyConfiguration,
 		IssueCodes.AttendanceCoverageReviewRequired,
-		"PF_WAGE_BASIS_REQUIRED", "PF_MEMBERSHIP_REVIEW_REQUIRED", "PF_ENROLLMENT_REQUIRED", "PF_CONSENT_REQUIRED",
+		IssueCodes.ProfessionalTaxRuleRequired, IssueCodes.PfWageBasisRequired, "PF_MEMBERSHIP_REVIEW_REQUIRED", "PF_ENROLLMENT_REQUIRED", "PF_CONSENT_REQUIRED",
 		"PF_ESTABLISHMENT_NOT_COVERED", "ESI_BASIC_COMPONENT_REQUIRED", "ESI_COMPONENT_REQUIRED",
 		IssueCodes.NoWorkingDays, IssueCodes.EsiEstablishmentInactive, IssueCodes.EsiWageClassificationRequired,
 		IssueCodes.EsiEnrollmentReviewRequired, IssueCodes.CompensationRevisionRequired, IssueCodes.CompensationTargetVariance

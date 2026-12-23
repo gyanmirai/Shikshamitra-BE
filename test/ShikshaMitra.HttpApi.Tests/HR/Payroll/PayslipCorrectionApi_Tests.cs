@@ -129,7 +129,7 @@ public class PayslipCorrectionApi_Tests
 		}
 		(await client.GetFromJsonAsync<List<PayslipDocumentDto>>(url, json))!.Count.ShouldBe(1);
 		(await client.GetFromJsonAsync<SalarySlipResponse>($"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={month:yyyy-MM}", json))!
-			.NetSalary.ShouldBe((double)draft.OriginalNetPay);
+			.NetSalary.ShouldBe(draft.OriginalNetPay);
 		(await client.GetFromJsonAsync<List<PayslipCorrectionDto>>($"/api/payroll/payslip-corrections?documentId={original.Id}", json))!
 			.Single().Status.ShouldBe("REVIEWED");
 		// Both requests use the tenant fence: payment must not pass a pending reissue.

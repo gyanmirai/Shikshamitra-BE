@@ -330,6 +330,11 @@ View permission without employee scope must fail through HTTP before any review 
 
 ## Payroll calculations and delivery
 
+Run `EmployeePayrollApi_Tests` for the permission matrix and masked reads, and `PayrollContractBoundary_Tests` for decimal serialization and overlapping ranges across jurisdictions.
+Use `SalarySummaryApi_Tests` for preview and saved-state parity and `SalaryTemplatePreviewProof_Tests` for separate service providers sharing an encrypted key ring.
+The `ProtectEmployeeDataAndScopePayrollMonths` migration requires empty employee, payroll detail and issued document tables in both directions.
+Use a fresh disposable database for migration tests.
+
 ### CTC protection checks
 
 Run `PayrollSalaryProtectionTests` for period proration, PF rounding, ESIC coverage, one-time amounts, and unsolvable earning allocations.

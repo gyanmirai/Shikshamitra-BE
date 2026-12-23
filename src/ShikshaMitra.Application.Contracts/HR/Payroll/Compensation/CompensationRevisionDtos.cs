@@ -32,7 +32,7 @@ public class SaveEmployeeCompensationDto
 	public Guid? EsiPolicyId { get; set; }
 	public Guid? ExpectedEsiPolicyVersionId { get; set; }
 	public string? EsiExternalReason { get; set; }
-	public string StatutoryProfile { get; set; } = "IN-GJ";
+	public string StatutoryProfile { get; set; } = string.Empty;
 	public List<SalaryRuleOverrideDto> Overrides { get; set; } = [];
 	public string? CustomizationReason { get; set; }
 	public string IdempotencyKey { get; set; } = string.Empty;
@@ -76,7 +76,7 @@ public class CompensationRevisionDto : EntityDto<Guid>
 	public string EsiManagementMode { get; set; } = EsiManagement.InPlatform;
 	public Guid? EsiPolicyId { get; set; }
 	public string? EsiExternalReason { get; set; }
-	public string StatutoryProfile { get; set; } = "IN-GJ";
+	public string StatutoryProfile { get; set; } = string.Empty;
 	public bool IsCustomized { get; set; }
 	public List<SalaryRuleOverrideDto> Overrides { get; set; } = [];
 	public string? CustomizationReason { get; set; }
@@ -116,7 +116,7 @@ public class SaveEmployeeCompensationDtoValidator : AbstractValidator<SaveEmploy
 		RuleFor(x => x.EffectiveMonth).Must(x => x.Day == 1);
 		RuleFor(x => x.ExpectedEsiPolicyVersionId).NotEmpty().When(x => x.EsiManagementMode == EsiManagement.InPlatform)
 			.WithMessage("Preview salary before saving to confirm the effective ESIC policy version.");
-		RuleFor(x => x.StatutoryProfile).Equal("IN-GJ");
+		RuleFor(x => x.StatutoryProfile).Must(PayrollJurisdiction.IsSupported).WithMessage("Choose an Indian state or union territory.");
 		RuleFor(x => x.IdempotencyKey).NotEmpty().MaximumLength(100);
 		RuleFor(x => x.CustomizationReason).NotEmpty().MaximumLength(500).When(x => x.Overrides.Count > 0);
 		RuleForEach(x => x.Overrides).SetValidator(new SalaryRuleOverrideDtoValidator());

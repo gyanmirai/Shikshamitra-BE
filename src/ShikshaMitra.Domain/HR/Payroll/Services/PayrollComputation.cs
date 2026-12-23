@@ -65,7 +65,7 @@ public static partial class PayrollComputation
 		var (pfRuleId, pfRuleVersion, pfApplication) = CalculateProvidentFund(
 			components, earnings, statutoryRules, pfHandledExternally, deductions, employerContributions, statutoryIssueCodes);
 
-		var (ptRuleId, ptRuleVersion) = CalculateProfessionalTax(components, statutoryRules, totalEarnings, deductions);
+		var (ptRuleId, ptRuleVersion) = CalculateProfessionalTax(components, statutoryRules, totalEarnings, deductions, statutoryIssueCodes);
 
 		Guid? esiRuleId = null;
 		int? esiRuleVersion = null;

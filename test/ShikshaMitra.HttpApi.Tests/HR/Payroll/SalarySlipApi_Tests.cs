@@ -212,11 +212,11 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 	{
 		snapshot.EarningComponentsJson = JsonSerializer.Serialize(new[]
 		{
-			new RunPayrollComponentItem { Name = earningName, Amount = (double)earning, IsTemp = true }
+			new RunPayrollComponentItem { Name = earningName, Amount = earning, IsTemp = true }
 		});
 		snapshot.DeductionComponentsJson = JsonSerializer.Serialize(new[]
 		{
-			new RunPayrollComponentItem { Name = "Snapshot Temp Deduction", Amount = (double)deduction, IsTemp = true }
+			new RunPayrollComponentItem { Name = "Snapshot Temp Deduction", Amount = deduction, IsTemp = true }
 		});
 		snapshot.TotalDeduction = deduction;
 		snapshot.NetPay = earning - deduction;

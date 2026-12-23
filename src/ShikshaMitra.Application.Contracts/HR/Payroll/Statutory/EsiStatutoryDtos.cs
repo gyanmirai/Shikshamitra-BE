@@ -11,7 +11,7 @@ public class StatutoryRuleVersionDto
 {
 	public Guid Id { get; set; }
 	public string SchemeCode { get; set; } = StatutorySchemeCodes.EmployeeStateInsurance;
-	public string JurisdictionCode { get; set; } = "IN-GJ";
+	public string JurisdictionCode { get; set; } = "IN";
 	public int Version { get; set; }
 	public DateTime EffectiveFrom { get; set; }
 	public DateTime? EffectiveTo { get; set; }
@@ -32,7 +32,7 @@ public class StatutoryEstablishmentDto
 {
 	public Guid? Id { get; set; }
 	public string SchemeCode { get; set; } = StatutorySchemeCodes.EmployeeStateInsurance;
-	public string JurisdictionCode { get; set; } = "IN-GJ";
+	public string JurisdictionCode { get; set; } = string.Empty;
 	public string? RegistrationNumber { get; set; }
 	public int EmployeeCount { get; set; }
 	public DateTime? CoveredSince { get; set; }
@@ -46,7 +46,7 @@ public class StatutoryEstablishmentDto
 
 public class ConfigureStatutoryEstablishmentDto
 {
-	public string JurisdictionCode { get; set; } = "IN-GJ";
+	public string JurisdictionCode { get; set; } = string.Empty;
 	public string? RegistrationNumber { get; set; }
 	public int EmployeeCount { get; set; }
 	public DateTime? CoveredSince { get; set; }

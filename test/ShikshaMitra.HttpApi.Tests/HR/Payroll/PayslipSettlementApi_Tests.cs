@@ -104,8 +104,8 @@ public class PayslipSettlementApi_Tests
 		await workflow.LockAsync(target.Id, employee.Id, targetMonth).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 		var recalculated = await workflow.CalculateAsync(targetMonth);
 		var after = await workflow.EmployeeAsync(recalculated.Id, employee.Id);
-		Math.Round(after.NetPay - before.NetPay, 2).ShouldBe(Math.Round(calculated.Candidate!.NetPay - (double)draft.OriginalNetPay, 2));
-		Math.Round(after.EmployerCost - before.EmployerCost, 2).ShouldBe(Math.Round(calculated.Candidate.EmployerCost - (double)draft.OriginalEmployerCost, 2));
+		Math.Round(after.NetPay - before.NetPay, 2).ShouldBe(Math.Round(calculated.Candidate!.NetPay - draft.OriginalNetPay, 2));
+		Math.Round(after.EmployerCost - before.EmployerCost, 2).ShouldBe(Math.Round(calculated.Candidate.EmployerCost - draft.OriginalEmployerCost, 2));
 		await workflow.ReviewAsync(recalculated.Id, employee.Id, targetMonth);
 		await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(recalculated.Id, employee.Id, targetMonth));
 		(await api.GetFromJsonAsync<List<PayslipDocumentDto>>(url, json))!.Single().PaymentStatus.ShouldBe("Paid");
@@ -144,8 +144,8 @@ public class PayslipSettlementApi_Tests
 			await EsiPayrollWorkflowScenario.RequireSuccess(await api.PostAsJsonAsync(followupUrl, followupRequest, json));
 			nextTarget = await workflow.CalculateAsync(nextMonth);
 			var nextAfter = await workflow.EmployeeAsync(nextTarget.Id, employee.Id);
-			Math.Round(nextAfter.NetPay - nextBefore.NetPay, 2).ShouldBe(Math.Round(revised.Candidate!.NetPay - (double)followup.OriginalNetPay, 2));
-			if (iteration == 1) revised.Candidate.NetPay.ShouldBe((double)followup.OriginalNetPay);
+			Math.Round(nextAfter.NetPay - nextBefore.NetPay, 2).ShouldBe(Math.Round(revised.Candidate!.NetPay - followup.OriginalNetPay, 2));
+			if (iteration == 1) revised.Candidate.NetPay.ShouldBe(followup.OriginalNetPay);
 			nextBefore = nextAfter;
 		}
 		await workflow.ReviewAsync(nextTarget.Id, employee.Id, nextMonth);

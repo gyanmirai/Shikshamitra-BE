@@ -47,12 +47,12 @@ public class EsiPolicyArchiveApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var policy = await CreateAsync();
 		var catalog = await GetAndReadAsync<SalaryTemplateComponentCatalogDto>("/api/payroll/salary-templates/component-catalog");
-		var preview = new PreviewSalaryTemplateRequestDto { SalaryBasis = "GROSS", MonthlyAmount = 10000m,
+		var preview = new PreviewSalaryTemplateRequestDto { StatutoryProfile = "IN-GJ", SalaryBasis = "GROSS", MonthlyAmount = 10000m,
 			EffectiveMonth = new(2046, 4, 1), EsiPolicyId = policy.Id, Rules = [new SalaryTemplateRuleDto {
 			ComponentId = catalog.Items.First(x => x.LineKind == "EARNING").ComponentId, SemanticType = "BASIC",
 			LineKind = "EARNING", FormulaType = "PERCENTAGE_OF_GROSS", Value = 100m }] };
 		var calculated = await PostAndReadAsync<SalaryTemplatePreviewDto>("/api/payroll/salary-templates/preview", preview);
-		var save = new SaveSalaryTemplateDto { Name = "Archive race " + Guid.NewGuid().ToString("N"), Rules = preview.Rules,
+		var save = new SaveSalaryTemplateDto { StatutoryProfile = "IN-GJ", Name = "Archive race " + Guid.NewGuid().ToString("N"), Rules = preview.Rules,
 			DefaultSalaryBasis = "GROSS", DefaultEsiPolicyId = policy.Id, SampleMonthlyAmount = 10000m,
 			SampleEffectiveMonth = preview.EffectiveMonth, PreviewToken = calculated.PreviewToken, IdempotencyKey = Guid.NewGuid().ToString("N") };
 		postgres.Barrier.Arm(saveFirst ? "HR_SalaryStructureTemplates" : "HR_SalaryStructureTemplateVersions");

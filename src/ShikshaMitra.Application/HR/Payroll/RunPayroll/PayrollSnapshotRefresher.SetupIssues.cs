@@ -44,7 +44,7 @@ public partial class PayrollSnapshotRefresher
 			PayrollRunRules.GetEffectiveEmploymentStartDate(employee),
 			new PayrollStatutoryRuleSet(
 				pfRule,
-				inputs.ProfessionalTaxSlabs,
+				revision == null ? [] : inputs.ProfessionalTaxSlabs.GetValueOrDefault(revision.StatutoryProfile) ?? [],
 				EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month),
 				inputs.EsiContexts.GetValueOrDefault(employee.Id), inputs.EsiConfigurationId)
 			{ StatutoryProfile = inputs.ApplicationProfiles.GetValueOrDefault(employee.Id), PfHandledExternally = inputs.PfHandledExternally },

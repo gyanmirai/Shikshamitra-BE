@@ -36,7 +36,7 @@ public class CalculateSalaryTemplateRequestDto
 	public string EsiManagementMode { get; set; } = EsiManagement.InPlatform;
 	public Guid? EsiPolicyId { get; set; }
 	public string? EsiExternalReason { get; set; }
-	public string StatutoryProfile { get; set; } = "IN-GJ";
+	public string StatutoryProfile { get; set; } = string.Empty;
 	public List<SalaryRuleOverrideDto> Overrides { get; set; } = [];
 	public string? CustomizationReason { get; set; }
 
@@ -49,6 +49,7 @@ public class CalculateSalaryTemplateRequestDto
 
 public class PreviewSalaryTemplateRequestDto
 {
+	public string StatutoryProfile { get; set; } = string.Empty;
 	public Guid? TemplateId { get; set; }
 	public Guid? ExpectedActiveVersionId { get; set; }
 	public string? ConcurrencyStamp { get; set; }
@@ -172,6 +173,6 @@ public class SalaryTemplateCalculationDto
 	public Guid? EsiPolicyId { get; set; }
 	public string? EsiExternalReason { get; set; }
 	public int? PfRuleVersion { get; set; }
-	public string ProfessionalTaxProfile { get; set; } = "IN-GJ";
+	public string ProfessionalTaxProfile { get; set; } = string.Empty;
 	public DateTime GeneratedAt { get; set; }
 }

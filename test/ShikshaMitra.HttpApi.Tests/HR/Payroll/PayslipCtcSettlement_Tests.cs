@@ -98,8 +98,8 @@ public class PayslipCtcSettlement_Tests
 		draft.Attendance.First(x => x.Date.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)).Status = EmployeeAttendanceStatusType.FullDayLeave;
 		var reviewed = await CalculateAndReviewAsync(draft.ConcurrencyStamp);
 		var candidate = reviewed.Candidate!;
-		candidate.NetPay.ShouldBeLessThan((double) draft.OriginalNetPay);
-		candidate.EmployerCost.ShouldBeLessThan((double) draft.OriginalEmployerCost);
+		candidate.NetPay.ShouldBeLessThan(draft.OriginalNetPay);
+		candidate.EmployerCost.ShouldBeLessThan(draft.OriginalEmployerCost);
 		AssertEmployeeShare(candidate.DeductionComponents, employeeShareExempt);
 		var settleUrl = $"/api/payroll/payslip-corrections/{draft.Id}/settle";
 		SettlePayslipCorrectionDto Request(Guid preview) => new()
@@ -141,8 +141,8 @@ public class PayslipCtcSettlement_Tests
 
 		var fresh = await workflow.CalculateAsync(targetMonth);
 		var after = await workflow.EmployeeAsync(fresh.Id, employee.Id);
-		Money(after.NetPay - before.NetPay).ShouldBe(Money(candidate.NetPay - (double) draft.OriginalNetPay));
-		Money(after.EmployerCost - before.EmployerCost).ShouldBe(Money(candidate.EmployerCost - (double) draft.OriginalEmployerCost));
+		Money(after.NetPay - before.NetPay).ShouldBe(Money(candidate.NetPay - draft.OriginalNetPay));
+		Money(after.EmployerCost - before.EmployerCost).ShouldBe(Money(candidate.EmployerCost - draft.OriginalEmployerCost));
 		Money(after.EmployerContributionTotal - before.EmployerContributionTotal)
 			.ShouldBe(Money(candidate.EmployerContributionTotal - originalItem.EmployerContributionTotal));
 		after.EmployeeStateInsuranceWages.ShouldBe(before.EmployeeStateInsuranceWages);
@@ -214,7 +214,7 @@ public class PayslipCtcSettlement_Tests
 		}
 	}
 
-	private static decimal Money(double value) => Math.Round(Convert.ToDecimal(value), 2, MidpointRounding.AwayFromZero);
+	private static decimal Money(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 	private static void AssertEmployeeShare(List<ShikshaMitra.HR.Payroll.RunPayroll.RunPayrollComponentItem> deductions, bool exempt)
 	{
 		var amount = deductions.Where(x => x.Name == "Employee State Insurance (ESI) - Auto").Sum(x => x.Amount);

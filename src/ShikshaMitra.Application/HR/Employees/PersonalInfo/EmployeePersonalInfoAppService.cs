@@ -20,6 +20,7 @@ public class EmployeePersonalInfoAppService(
 	EmployeeDocumentManager documents,
 	EmployeePersonalInfoCreationWorkflow creationWorkflow,
 	EmployeeIdentityUniquenessChecker identityUniquenessChecker,
+	IEmployeeAuthorizationService access,
 	EmployeePersonalInfoProjection personalInfoProjection
 )
 	: ApplicationService, IEmployeePersonalInfoAppService
@@ -42,13 +43,21 @@ public class EmployeePersonalInfoAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
 	public async Task<EmployeePersonalInfoDto> GetAsync(Guid id)
 	{
+		await access.CheckEmployeeAccessAsync(id, requireOwnership: true);
 		var employee = await employeeRepository.GetAsync(id);
-		return await personalInfoProjection.ToPersonalInfoDtoAsync(employee);
+		var dto = await personalInfoProjection.ToPersonalInfoDtoAsync(employee);
+		if (!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit))
+		{
+			dto.PanNo = string.Empty;
+			dto.AdharNo = string.Empty;
+		}
+		return dto;
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 	public async Task<EmployeePersonalInfoDto> UpdateAsync(Guid id, UpdateEmployeePersonalInfoDto input)
 	{
+		await access.CheckEmployeeModifyAccessAsync(id);
 		var existingEmployee = await employeeRepository.GetAsync(id);
 		EnsureEmailUnchanged(existingEmployee.Email, input.Email);
 		var panNo = ResolvePanNo(input.PanNo, existingEmployee.PanNo);
@@ -133,20 +142,36 @@ public class EmployeePersonalInfoAppService(
 			.WithData("field", nameof(UpdateEmployeePersonalInfoDto.Email));
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
 	public async Task<EmployeeDto> GetByUserIdAsync(Guid userId)
 	{
 		var employee = await employeeRepository.GetEmployeeByUserIdAsync(userId)
 			?? throw new EntityNotFoundException(typeof(Employee), userId);
 
-		return await personalInfoProjection.ToEmployeeDtoAsync(employee);
+		await access.CheckEmployeeAccessAsync(employee.Id, requireOwnership: true);
+		return await ProjectEmployeeAsync(employee);
 	}
 
+	private async Task<EmployeeDto> ProjectEmployeeAsync(Employee employee)
+	{
+		var dto = await personalInfoProjection.ToEmployeeDtoAsync(employee);
+		dto.BankDetails = new BankDetailsDto();
+		if (!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit))
+		{
+			dto.PanNo = null;
+			dto.AdharNo = null;
+		}
+		return dto;
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
 	public async Task<EmployeeDto> GetWithDetailsAsync(Guid id)
 	{
+		await access.CheckEmployeeAccessAsync(id, requireOwnership: true);
 		var employee = await employeeRepository.GetWithDetailsAsync(id)
 			?? throw new EntityNotFoundException(typeof(Employee), id);
 
-		var employeeDto = await personalInfoProjection.ToEmployeeDtoAsync(employee);
+		var employeeDto = await ProjectEmployeeAsync(employee);
 
 		var familyMembers = await familyMemberRepository.GetByEmployeeIdAsync(id);
 		personalInfoProjection.PopulateFamilyDetails(employeeDto, familyMembers);
@@ -154,12 +179,15 @@ public class EmployeePersonalInfoAppService(
 		return employeeDto;
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add)]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 	public async Task<EmployeeDto> UpdateBankDetailsAsync(Guid employeeId, BankDetailsDto input)
 	{
+		await access.CheckEmployeeModifyAccessAsync(employeeId);
 		var bankDetails = ObjectMapper.Map<BankDetailsDto, BankDetails>(input);
 		var employee = await employeeManager.UpdateBankDetailsByEmployeeIdAsync(employeeId, bankDetails);
 		employee = await employeeRepository.UpdateAsync(employee);
-		return ObjectMapper.Map<Employee, EmployeeDto>(employee);
+		return await ProjectEmployeeAsync(employee);
 	}
 
 }

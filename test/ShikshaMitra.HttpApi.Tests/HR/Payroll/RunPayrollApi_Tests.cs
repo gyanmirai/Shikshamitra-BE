@@ -639,10 +639,10 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			MidpointRounding.AwayFromZero);
 
 		item.PresentDays.ShouldBe(2);
-		item.PayableDays.ShouldBe(1d);
-		item.FullGrossSalary.ShouldBe((double)monthlyGross);
-		item.GrossSalary.ShouldBe((double)expectedGross);
-		item.NetPay.ShouldBe((double)expectedGross);
+		item.PayableDays.ShouldBe(1m);
+		item.FullGrossSalary.ShouldBe(monthlyGross);
+		item.GrossSalary.ShouldBe(expectedGross);
+		item.NetPay.ShouldBe(expectedGross);
 		item.IssueCodes.ShouldNotContain(IssueCodes.NoAttendance);
 		item.IssueCodes.ShouldNotContain(IssueCodes.MissingSalaryStructure);
 		item.IssueCodes.ShouldNotContain(IssueCodes.PayrollPolicyConfiguration);
@@ -724,12 +724,12 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 			item.PresentDays.ShouldBeGreaterThanOrEqualTo(1);
 			item.PayableDays.ShouldBeGreaterThan(0);
-			overtimeLine.Amount.ShouldBe((double)expectedOvertime);
+			overtimeLine.Amount.ShouldBe(expectedOvertime);
 			overtimeLine.Description.ShouldNotBeNull();
 			overtimeLine.Description.ShouldContain("90");
-			item.GrossSalary.ShouldBe((double)expectedRegularGross);
-			item.TotalEarnings.ShouldBe((double)expectedTotalEarnings);
-			item.NetPay.ShouldBe((double)expectedTotalEarnings);
+			item.GrossSalary.ShouldBe(expectedRegularGross);
+			item.TotalEarnings.ShouldBe(expectedTotalEarnings);
+			item.NetPay.ShouldBe(expectedTotalEarnings);
 
 			var reviewResponse = await Client.PostAsJsonAsync(
 				ReviewUrl,
@@ -756,10 +756,10 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			lockResponse.StatusCode.ShouldBe(HttpStatusCode.OK, lockBody);
 
 			var salarySlip = await GetSalarySlipResponseAsync(employee.Id, "JUNE-2026");
-			salarySlip.Earnings.ShouldContain(x => x.Name == "Overtime Pay" && x.Amount == (double)expectedOvertime);
-			salarySlip.TotalEarning.ShouldBe((double)expectedTotalEarnings);
-			salarySlip.NetSalary.ShouldBe((double)expectedTotalEarnings);
-			salarySlip.NetPay.ShouldBe((double)expectedTotalEarnings);
+			salarySlip.Earnings.ShouldContain(x => x.Name == "Overtime Pay" && x.Amount == expectedOvertime);
+			salarySlip.TotalEarning.ShouldBe(expectedTotalEarnings);
+			salarySlip.NetSalary.ShouldBe(expectedTotalEarnings);
+			salarySlip.NetPay.ShouldBe(expectedTotalEarnings);
 		}
 		finally
 		{
@@ -831,14 +831,14 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			adjustment.IsEarning.ShouldBeFalse();
 			adjustment.IsSystemGenerated.ShouldBeTrue();
 			adjustment.SourceType.ShouldBe(PayrollAdjustmentSourceTypes.LateArrivalSalaryDeduction);
-			deduction.Amount.ShouldBe(250d);
+			deduction.Amount.ShouldBe(250m);
 			item.IssueCodes.ShouldNotContain(IssueCodes.AttendanceSalaryDeductionConfiguration);
 			item.AttendancePolicyWarnings.ShouldBeEmpty();
 			item.PayableDays.ShouldBeGreaterThan(0);
 
 			await ReviewAndLockPayrollAsync(employee.Id, month);
 			var salarySlip = await GetSalarySlipResponseAsync(employee.Id, "JUNE-2026");
-			salarySlip.Deductions.ShouldContain(x => x.Name == "Late arrival deduction" && x.Amount == 250d);
+			salarySlip.Deductions.ShouldContain(x => x.Name == "Late arrival deduction" && x.Amount == 250m);
 			salarySlip.TotalDeduction.ShouldBe(item.TotalDeduction);
 			salarySlip.NetSalary.ShouldBe(item.NetPay);
 			salarySlip.NetPay.ShouldBe(item.NetPay);
@@ -892,7 +892,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		var pfDeduction = item.DeductionComponents.Single(x =>
 			x.Name.StartsWith("Provident Fund -", StringComparison.OrdinalIgnoreCase));
 
-		pfDeduction.Amount.ShouldBeGreaterThan(0d);
+		pfDeduction.Amount.ShouldBeGreaterThan(0m);
 		pfDeduction.Description.ShouldNotBeNull();
 		pfDeduction.Description.ShouldBe("System-calculated statutory deduction");
 		item.TotalDeduction.ShouldBe(pfDeduction.Amount);
@@ -1131,7 +1131,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			adjustment.Description.ShouldNotBeNull();
 			adjustment.Description!.ShouldNotContain(exactGraceDate.ToString("yyyy-MM-dd"));
 			adjustment.Description.ShouldContain(overGraceDate.ToString("yyyy-MM-dd"));
-			deduction.Amount.ShouldBe(250d);
+			deduction.Amount.ShouldBe(250m);
 			item.IssueCodes.ShouldNotContain(IssueCodes.AttendanceSalaryDeductionConfiguration);
 		}
 		finally
@@ -1177,13 +1177,13 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 			var firstPreview = await GetPayrollPreviewAsync(month, forceRefresh: true);
 			var firstItem = firstPreview.Items.Single(x => x.EmployeeId == employee.Id);
-			firstItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250d);
+			firstItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250m);
 
 			await UpdateDefaultAttendancePolicySalaryDeductionAmountAsync(new DateTime(2026, 6, 1), 300m);
 
 			var refreshedPreview = await GetPayrollPreviewAsync(month, forceRefresh: false);
 			var refreshedItem = refreshedPreview.Items.Single(x => x.EmployeeId == employee.Id);
-			refreshedItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(300d);
+			refreshedItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(300m);
 			refreshedItem.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(300m);
 			refreshedItem.ReviewStatus.ShouldBe(ReviewStatuses.Pending);
 		}
@@ -1230,13 +1230,13 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 			var firstPreview = await GetPayrollPreviewAsync(month, forceRefresh: true);
 			var firstItem = firstPreview.Items.Single(x => x.EmployeeId == employee.Id);
-			firstItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250d);
+			firstItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250m);
 
 			await RemoveLateArrivalDeductionFromSnapshotAndAdjustmentsAsync(employee.Id, month, 250m);
 
 			var refreshedPreview = await GetPayrollPreviewAsync(month, forceRefresh: false);
 			var refreshedItem = refreshedPreview.Items.Single(x => x.EmployeeId == employee.Id);
-			refreshedItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250d);
+			refreshedItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250m);
 			refreshedItem.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250m);
 			refreshedItem.IssueCodes.ShouldNotContain(IssueCodes.AttendanceSalaryDeductionConfiguration);
 			await AssertSnapshotAdjustmentsMatchAsync(employee.Id, month);
@@ -1346,7 +1346,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		refreshedItem.ReviewStatus.ShouldBe(
 			ReviewStatuses.Pending,
 			$"Lock body: {lockBody}; firstNetPay={firstItem.NetPay}; refreshedNetPay={refreshedItem.NetPay}");
-		refreshedItem.NetPay.ShouldBe(firstItem.NetPay + 500d);
+		refreshedItem.NetPay.ShouldBe(firstItem.NetPay + 500m);
 	}
 
 	[PayrollWorkflowPostgresFact]
@@ -1418,7 +1418,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		var refreshedPreview = await GetPayrollPreviewAsync("2026-06", forceRefresh: false);
 		var refreshedItem = refreshedPreview.Items.Single(x => x.EmployeeId == employee.Id);
 		refreshedItem.ReviewStatus.ShouldBe(ReviewStatuses.Pending);
-		refreshedItem.NetPay.ShouldBe(firstItem.NetPay + 750.25d);
+		refreshedItem.NetPay.ShouldBe(firstItem.NetPay + 750.25m);
 	}
 
 	[PayrollWorkflowPostgresFact]

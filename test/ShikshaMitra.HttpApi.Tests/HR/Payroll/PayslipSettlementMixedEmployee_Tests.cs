@@ -115,7 +115,7 @@ public class PayslipSettlementMixedEmployee_Tests
 
 		var regenerated = await workflow.CalculateAsync(targetMonth);
 		var after = await workflow.EmployeeAsync(regenerated.Id, correctedEmployee.Id);
-		Math.Round(after.NetPay - before.NetPay, 2).ShouldBe(Math.Round(calculated.Candidate!.NetPay - (double)draft.OriginalNetPay, 2));
+		Math.Round(after.NetPay - before.NetPay, 2).ShouldBe(Math.Round(calculated.Candidate!.NetPay - draft.OriginalNetPay, 2));
 		var lockedAfter = await workflow.EmployeeAsync(regenerated.Id, lockedEmployee.Id);
 		lockedAfter.IsLocked.ShouldBeTrue();
 		lockedAfter.NetPay.ShouldBe(lockedBefore.NetPay);

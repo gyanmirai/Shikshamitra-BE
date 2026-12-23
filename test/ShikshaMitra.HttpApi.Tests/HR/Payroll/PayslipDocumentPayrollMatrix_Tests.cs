@@ -218,7 +218,7 @@ public class PayslipDocumentPayrollMatrix_Tests
 			{
 				var expectedOvertime = Math.Round(monthlyAmount / Money(item.BasisDays) / 8m * 2m * 2m, 2, MidpointRounding.AwayFromZero);
 				Money(item.AdditionalEarnings).ShouldBe(expectedOvertime);
-				item.EarningComponents.Single(x => x.Name == "Overtime Pay").Amount.ShouldBe((double) expectedOvertime);
+				item.EarningComponents.Single(x => x.Name == "Overtime Pay").Amount.ShouldBe(expectedOvertime);
 				item.TotalEarnings.ShouldBeGreaterThan(21000);
 				item.EmployeeStateInsuranceCoverageDecision.ShouldBe("WITHIN_WAGE_CEILING");
 				Money(item.EmployeeStateInsuranceWages).ShouldBe(21000m);
@@ -285,7 +285,7 @@ public class PayslipDocumentPayrollMatrix_Tests
 		factory.Messages.ShouldBeEmpty();
 	}
 
-	private static decimal Money(double amount) => Math.Round(Convert.ToDecimal(amount), 2);
+	private static decimal Money(decimal amount) => Math.Round(amount, 2);
 
 	private static async Task SeedOwnedPostExitPaidLeaveAsync(PayslipDocumentMatrixTestFactory factory, Guid employeeId, DateTime month)
 	{

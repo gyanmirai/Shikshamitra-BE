@@ -12,6 +12,7 @@ public class PreviewSalaryTemplateRequestDtoValidator : AbstractValidator<Previe
 {
 	public PreviewSalaryTemplateRequestDtoValidator()
 	{
+		RuleFor(x => x.StatutoryProfile).Must(PayrollJurisdiction.IsSupported).WithMessage("Choose an Indian state or union territory.");
 		RuleFor(x => x.SalaryBasis).Must(x => x is "GROSS" or "EMPLOYER_COST");
 		RuleFor(x => x.MonthlyAmount).GreaterThan(0m).LessThanOrEqualTo(100_000_000m)
 			.PrecisionScale(18, 2, true).WithMessage("Use up to two decimal places for the monthly amount.");
@@ -25,6 +26,7 @@ public class SaveSalaryTemplateDtoValidator : AbstractValidator<SaveSalaryTempla
 {
 	public SaveSalaryTemplateDtoValidator()
 	{
+		RuleFor(x => x.StatutoryProfile).Must(PayrollJurisdiction.IsSupported).WithMessage("Choose an Indian state or union territory.");
 		RuleFor(x => x.Name).NotEmpty().MaximumLength(160);
 		RuleFor(x => x.Description).MaximumLength(500);
 		RuleFor(x => x.DefaultSalaryBasis).Must(BeSalaryBasis);
@@ -75,7 +77,7 @@ public class CalculateSalaryTemplateRequestDtoValidator : AbstractValidator<Calc
 		RuleFor(x => x.MonthlyAmount).GreaterThan(0m).LessThanOrEqualTo(100_000_000m)
 			.PrecisionScale(18, 2, true).WithMessage("Use up to two decimal places for the monthly amount.");
 		RuleFor(x => x.EffectiveMonth).Must(x => x.Day == 1).WithMessage("EffectiveMonth must be the first day of a month.");
-		RuleFor(x => x.StatutoryProfile).Equal("IN-GJ");
+		RuleFor(x => x.StatutoryProfile).Must(PayrollJurisdiction.IsSupported).WithMessage("Choose an Indian state or union territory.");
 		RuleFor(x => x.CustomizationReason).NotEmpty().MaximumLength(500).When(x => x.Overrides.Count > 0);
 		RuleForEach(x => x.Overrides).SetValidator(new SalaryRuleOverrideDtoValidator());
 	}

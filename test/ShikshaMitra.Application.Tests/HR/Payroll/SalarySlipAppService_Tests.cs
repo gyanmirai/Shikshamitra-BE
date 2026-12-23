@@ -361,9 +361,9 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		var refreshedSlip = await RefreshDraftAsync(employee.Id, monthYear);
 
 		refreshedRow.IsLocked.ShouldBeTrue();
-		refreshedRow.GrossSalary.ShouldBe((double) lockedGross);
-		refreshedRow.TotalDeduction.ShouldBe((double) lockedDeduction);
-		refreshedRow.NetPay.ShouldBe((double) lockedNet);
+		refreshedRow.GrossSalary.ShouldBe(lockedGross);
+		refreshedRow.TotalDeduction.ShouldBe(lockedDeduction);
+		refreshedRow.NetPay.ShouldBe(lockedNet);
 		refreshedSnapshot.IsLocked.ShouldBeTrue();
 		refreshedSnapshot.GrossSalary.ShouldBe(lockedGross);
 		refreshedSnapshot.TotalDeduction.ShouldBe(lockedDeduction);
@@ -671,9 +671,9 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 			shiftEnd: new TimeOnly(17, 30),
 			overtimeMinutes: 90m,
 			multiplier: 2m);
-		overtime.Amount.ShouldBe((double) expectedOvertime);
-		payrollRow.GrossSalary.ShouldBe((double) regularSalary);
-		payrollRow.NetPay.ShouldBe((double) (regularSalary + expectedOvertime));
+		overtime.Amount.ShouldBe(expectedOvertime);
+		payrollRow.GrossSalary.ShouldBe(regularSalary);
+		payrollRow.NetPay.ShouldBe((regularSalary + expectedOvertime));
 
 		using var adminPrincipal = await ChangeToAdminPrincipalAsync();
 		var salarySlip = await CreateDraftFromSnapshotAsync(employee.Id, monthYear);
@@ -710,8 +710,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		var regularSalary = Math.Round(31000m / (decimal) payrollRow.BasisDays, 2, MidpointRounding.AwayFromZero);
 
 		payrollRow.EarningComponents.ShouldNotContain(x => x.Name == "Overtime Pay");
-		payrollRow.GrossSalary.ShouldBe((double) regularSalary);
-		payrollRow.NetPay.ShouldBe((double) regularSalary);
+		payrollRow.GrossSalary.ShouldBe(regularSalary);
+		payrollRow.NetPay.ShouldBe(regularSalary);
 	}
 
 	[Fact]
@@ -1048,10 +1048,12 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		var templates = GetRequiredService<ISalaryTemplateAppService>();
 		var preview = await templates.PreviewAsync(new PreviewSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Rules = rules, SalaryBasis = "GROSS", MonthlyAmount = gross, EffectiveMonth = month, EsiPolicyId = esiPolicyId
 		});
 		var template = await templates.CreateAsync(new SaveSalaryTemplateDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Name = $"Payslip fixture {Guid.NewGuid():N}",
 			DefaultSalaryBasis = "GROSS",
 			DefaultEsiPolicyId = esiPolicyId,
@@ -1066,6 +1068,7 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 			.Where(x => x.EffectiveMonth == month && x.Status == "EFFECTIVE").OrderByDescending(x => x.RevisionNumber).FirstOrDefault();
 		var saved = await compensation.SaveAsync(employeeId, new SaveEmployeeCompensationDto
 		{
+			StatutoryProfile = "IN-GJ",
 			EsiPolicyId = template.EditableVersion.DefaultEsiPolicyId,
 			ExpectedEsiPolicyVersionId = (await GetRequiredService<EsiPolicyResolver>().ResolveAsync(template.EditableVersion.DefaultEsiPolicyId, month)).Rule.Id,
 			TemplateVersionId = template.EditableVersion.Id,

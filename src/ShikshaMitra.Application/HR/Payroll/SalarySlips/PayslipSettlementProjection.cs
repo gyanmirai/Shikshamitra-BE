@@ -63,21 +63,21 @@ internal static class PayslipSettlementProjection
 		foreach (var delta in differences)
 		{
 			var label = $"{delta.Name} ({correction.SourceMonth} correction)";
-			var line = new RunPayrollComponentItem { Name = label, Amount = (double)Math.Abs(delta.Amount), IsTemp = true,
+			var line = new RunPayrollComponentItem { Name = label, Amount = Math.Abs(delta.Amount), IsTemp = true,
 				Description = $"Source document {correction.SourceDocumentId}; correction {correction.Id}; {delta.Kind} difference {delta.Amount:0.00}" };
 			if (delta.Kind == "EMPLOYER")
 			{
-				line.Amount = (double)delta.Amount;
+				line.Amount = delta.Amount;
 				target.EmployerContributions.Add(line);
 			}
 			else if ((delta.Kind == "EARNING" && delta.Amount > 0) || (delta.Kind == "DEDUCTION" && delta.Amount < 0))
 				target.EarningComponents.Add(line);
 			else target.DeductionComponents.Add(line);
 		}
-		target.TotalDeduction = (double)target.DeductionComponents.Sum(x => Money(x.Amount));
-		target.NetPay = (double)(target.EarningComponents.Sum(x => Money(x.Amount)) - Money(target.TotalDeduction));
-		target.EmployerContributionTotal = (double)target.EmployerContributions.Sum(x => Money(x.Amount));
-		target.EmployerCost = (double)(beforeCost + sourceEarnings + differences.Where(x => x.Kind == "EMPLOYER").Sum(x => x.Amount));
+		target.TotalDeduction = target.DeductionComponents.Sum(x => Money(x.Amount));
+		target.NetPay = (target.EarningComponents.Sum(x => Money(x.Amount)) - Money(target.TotalDeduction));
+		target.EmployerContributionTotal = target.EmployerContributions.Sum(x => Money(x.Amount));
+		target.EmployerCost = (beforeCost + sourceEarnings + differences.Where(x => x.Kind == "EMPLOYER").Sum(x => x.Amount));
 		if (Money(target.NetPay) != beforeNet + sourceEarnings - sourceDeductions || target.NetPay < 0)
 			throw new BusinessException(HRErrorCodes.PayslipSettlementInvalid).WithData("reason", "Settlement cannot reconcile within the selected payroll.");
 		target.NetPayDelta = target.PreviousMonthNetPay.HasValue ? target.NetPay - target.PreviousMonthNetPay.Value : null;
@@ -105,5 +105,5 @@ internal static class PayslipSettlementProjection
 		}
 		return Math.Max(included, (included + excluded) / 2m);
 	}
-	private static decimal Money(double amount) => Math.Round((decimal)amount, 2, MidpointRounding.AwayFromZero);
+	private static decimal Money(decimal amount) => Math.Round(amount, 2, MidpointRounding.AwayFromZero);
 }

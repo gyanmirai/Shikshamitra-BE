@@ -4,6 +4,7 @@ using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.SalarySlips;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -66,6 +67,7 @@ public partial class EmployeePayrollAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View)]
 	public async Task<EmployeePayrollDetailsDto> GetPayrollDetailsAsync(Guid employeeId)
 	{
 		await employeeAuthorizationService.CheckEmployeeScopeAccessAsync(employeeId);
@@ -78,9 +80,22 @@ public partial class EmployeePayrollAppService(
 		var statutory = await statutoryProfiles.GetProjectionAsync(employeeId);
 		dto.PayrollDetails.EpfNumber = statutory.Profile.PfNumber;
 		dto.PayrollDetails.UanNumber = statutory.Profile.UanNumber;
+		dto.PayrollDetails.AccountNumber = await VisibleAccountNumberAsync(dto.PayrollDetails.AccountNumber);
 		return dto;
 	}
 
+	private async Task<string?> VisibleAccountNumberAsync(string? accountNumber)
+	{
+		if (string.IsNullOrWhiteSpace(accountNumber)) return null;
+
+		if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add) &&
+			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit))
+			return accountNumber;
+
+		return SalarySlipProjectionFormatting.MaskAccountNumber(accountNumber);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add)]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 	public async Task UpdatePayrollDetailsAsync(Guid employeeId, UpdateEmployeePayrollDetailsDto input)
 	{

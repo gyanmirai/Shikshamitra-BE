@@ -12,6 +12,7 @@ using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 
@@ -43,9 +44,10 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	public async Task<List<PayslipCorrectionDto>> GetAsync(Guid documentId)
 	{
 		await EnsureReadAsync();
-		var document = await documents.GetAsync(documentId);
+		var document = await FindDocumentBasisAsync(documentId)
+			?? throw new EntityNotFoundException(typeof(PayslipDocument), documentId);
 		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
-		await ReadDocumentBasisAsync(document);
+		await ReadIssuedBasisAsync(document);
 		return (await corrections.GetListAsync(x => x.SalarySlipId == document.SalarySlipId))
 			.OrderByDescending(x => x.CreationTime).Select(ToDto).ToList();
 	}
@@ -113,16 +115,24 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 
 	private async Task<FrozenPayrollAttendanceBasis?> ReadDocumentBasisAsync(PayslipDocument document, bool exactReplay = false)
 	{
-		try { return await ReadIssuedBasisAsync(document); }
+		try { return await ReadIssuedBasisAsync(PayslipDocumentBasisEvidence.FromDocument(document)); }
 		catch (BusinessException) when (exactReplay) { throw new BusinessException(HRErrorCodes.PayslipConflict); }
 	}
 
-	private async Task<FrozenPayrollAttendanceBasis?> ReadIssuedBasisAsync(PayslipDocument document)
+	private async Task<PayslipDocumentBasisEvidence?> FindDocumentBasisAsync(Guid documentId)
+	{
+		var query = await documents.GetQueryableAsync();
+		return await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == documentId)
+			.Select(x => new PayslipDocumentBasisEvidence(x.Id, x.TenantId, x.SalarySlipId, x.EmployeeId,
+				x.MonthYear, x.Revision, x.CorrectionBasisVersion, x.CorrectionBasisJson)));
+	}
+
+	private async Task<FrozenPayrollAttendanceBasis?> ReadIssuedBasisAsync(PayslipDocumentBasisEvidence document)
 	{
 		var basis = PayslipIssuanceService.ValidateDocumentBasis(document);
 		if (basis?.RootSourceDocumentId is Guid rootId && document.Id != rootId)
 		{
-			var root = await documents.FindAsync(rootId);
+			var root = await FindDocumentBasisAsync(rootId);
 			if (root is null || root.Revision != 1 || root.SalarySlipId != document.SalarySlipId ||
 				PayslipIssuanceService.ValidateDocumentBasis(root) is not { } original || !SameBasis(basis, original))
 				throw new BusinessException(HRErrorCodes.PayslipDocumentInvalid);

@@ -45,12 +45,14 @@ public class HrSetupPolicyReadinessReader(
 		var leaveRows = (await leave.GetListByAcademicYearIdAsync(year.Id, includeInactive: true)).Where(x => x.TenantId == tenantId).ToList();
 		var leaveDefaults = leaveRows.Where(x => x.IsDefault && x.IsActive && x.Status == HrPolicyStatus.Active).ToList();
 		var canViewLeave = await permissions.IsGrantedAsync(H.LeaveManagement_SettingLeavePolicy.View);
-		var leaveCheck = Check("leave-policy", DefaultState(leaveRows.Any(x => x.IsDefault), leaveDefaults.Count,
-			leaveDefaults.All(x => HrSetupReviewValidity.Leave(x) && x.EffectiveFrom <= year.EndDate && (!x.EffectiveTo.HasValue || x.EffectiveTo >= year.StartDate))),
+		var leaveState = DefaultState(leaveRows.Any(x => x.IsDefault), leaveDefaults.Count,
+			leaveDefaults.All(x => HrSetupReviewValidity.Leave(x) && x.EffectiveFrom <= year.EndDate && (!x.EffectiveTo.HasValue || x.EffectiveTo >= year.StartDate)));
+		var leaveCheck = Check("leave-policy", leaveState,
 			"Choose exactly one active, valid default leave policy for this academic year.",
-			canViewLeave && (await permissions.IsGrantedAsync(H.LeaveManagement_SettingLeavePolicy.Add) || await permissions.IsGrantedAsync(H.LeaveManagement_SettingLeavePolicy.Edit)));
-		if (canViewLeave && leaveCheck.State == "ready" && leaveDefaults.Any(HrSetupReviewValidity.HasZeroAllocation))
-			leaveCheck.Warning = "A leave rule has zero days. Confirm this is intentional before accepting leave requests.";
+			canViewLeave && ((leaveRows.Any(x => x.Status != HrPolicyStatus.Archived) && await permissions.IsGrantedAsync(H.LeaveManagement_SettingLeavePolicy.Edit)) ||
+				(leaveState != "ready" && await permissions.IsGrantedAsync(H.LeaveManagement_SettingLeavePolicy.Add))));
+		if (canViewLeave && leaveCheck.State == "ready" && HrSetupReviewValidity.HasZeroAllocation(leaveDefaults.Single()))
+			leaveCheck.Warning = "The default leave policy allocates zero days for at least one leave type. Confirm this is intentional before staff request leave.";
 		result.Add(leaveCheck);
 		return result;
 	}

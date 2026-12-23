@@ -38,6 +38,8 @@ Hidden frontend buttons are not a security boundary.
 `GET /api/hr/setup-readiness?academicYearId=<id>` returns `isReady`, `academicYearId`, `availableYears`, and `checks`.
 Each check contains `code`, `step`, `state`, `reason`, and `canConfigure`.
 The optional `warning` on a ready leave policy alerts operators with leave-policy view access to a limited active rule with zero days.
+The leave check offers review only to an editor with a non-archived policy.
+For unresolved setup, a viewer with create permission can also add a policy.
 An intentional zero allocation remains valid and does not block setup.
 States are `ready`, `missing`, `inactive`, `invalid`, `conflicting`, or `unknown`.
 The application service requires an active current-tenant identity and at least one existing operator action from `HrSetupPermissions.Operators`; self-service and read-only grants alone do not authorize this summary.

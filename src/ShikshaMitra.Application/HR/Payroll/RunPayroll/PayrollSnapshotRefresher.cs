@@ -110,10 +110,10 @@ public partial class PayrollSnapshotRefresher(
 		List<Employee> scopedEmployees,
 		bool preserveReviewedSnapshots,
 		Func<int, Task>? reportProgress = null,
-		Func<Task>? beforePersist = null)
+		Func<Task>? beforePersist = null, PayrollPreviewRun? publishingRun = null)
 	{
 		await ComputeAsync(internalMonthYear, year, month, academicYearId, scopedEmployees,
-			preserveReviewedSnapshots, reportProgress, beforePersist);
+			preserveReviewedSnapshots, reportProgress, beforePersist, publishingRun: publishingRun);
 	}
 
 	internal async Task<RunPayrollItem> CalculateCorrectionAsync(Guid employeeId, string monthYear,

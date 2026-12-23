@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Payroll.Templates;
@@ -54,11 +55,11 @@ public class HrSetupPayrollReadinessReader(
 		var pfRules = await pf.GetListAsync(x => x.TenantId == tenantId && x.IsActive && x.EffectiveFrom <= coverageMonth &&
 			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= coverageMonth) && (x.EmployeePercentage > 0 || x.EmployerPercentage > 0));
 		var coverageRequiresRule = currentCoverage?.IsCovered == true;
-		var taxRules = await professionalTax.GetForPayrollMonthAsync(month, "IN-GJ", tenantId);
+		var taxRules = await professionalTax.GetByJurisdictionAsync(coverageMonth, tenantId);
 		var esiRules = await esiPolicies.ResolveAllAsync(month);
 		var configurations = await esiConfigurations.GetListAsync(x => x.TenantId == tenantId && !x.IsCancelled && x.EffectiveMonth <= month);
 		var available = new TemplateDependencies(valid, deductionIds, pfRules.Select(x => x.Id).ToHashSet(),
-			taxRules.Any(x => x.JurisdictionCode == "IN-GJ"),
+			taxRules.Keys.Any(PayrollJurisdiction.IsSupported),
 			configurations.Count == 0 ? [] : esiRules.Where(x => !x.Value.Policy.IsArchived).Select(x => x.Key).ToHashSet());
 		var (usable, dependencies) = AssessTemplates(templateRows, versionRows, available);
 		result.Add(new() { Code = "salary-template", Step = "salary", State = TemplateState(templateRows, usable),

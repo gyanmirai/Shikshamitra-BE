@@ -23,7 +23,6 @@ public class PayrollEsiContextResolver(
 	IDeductionComponentRepository deductionComponentRepository)
 	: ITransientDependency
 {
-	private const string JurisdictionCode = "IN-GJ";
 	private const string CanonicalEsiComponentName = "Employee State Insurance (ESI) - Auto";
 
 	public async Task<IReadOnlyDictionary<Guid, PayrollEsiStatutoryContext>> ResolveAsync(

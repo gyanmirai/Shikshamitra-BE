@@ -59,7 +59,7 @@ public static partial class PayrollComputation
 
 	private static (Guid? RuleId, int? Version) CalculateProfessionalTax(
 		IReadOnlyList<EmployeePayrollComponent> components, PayrollStatutoryRuleSet? statutoryRules,
-		decimal totalEarnings, List<PayrollComputedLineItem> deductions)
+		decimal totalEarnings, List<PayrollComputedLineItem> deductions, List<string> statutoryIssueCodes)
 	{
 		Guid? ptRuleId = null;
 		int? ptRuleVersion = null;
@@ -69,13 +69,16 @@ public static partial class PayrollComputation
 		{
 			var slab = statutoryRules?.ProfessionalTaxSlabs
 				.Where(x => x.IsActive &&
-					(!statutoryRules.IsEmploymentCessationMonth || x.DeductInCessationMonth) &&
 					totalEarnings >= x.FromSalary &&
 					(!x.ToSalary.HasValue || totalEarnings <= x.ToSalary.Value))
 				.OrderByDescending(x => x.EffectiveFrom)
 				.ThenByDescending(x => x.Version)
 				.FirstOrDefault();
-			if (slab != null)
+			if (slab == null)
+			{
+				statutoryIssueCodes.Add(RunPayroll.IssueCodes.ProfessionalTaxRuleRequired);
+			}
+			else if (!statutoryRules!.IsEmploymentCessationMonth || slab.DeductInCessationMonth)
 			{
 				deductions.Add(new PayrollComputedLineItem(ptSource, Round(slab.TaxAmount)));
 				ptRuleId = slab.Id;

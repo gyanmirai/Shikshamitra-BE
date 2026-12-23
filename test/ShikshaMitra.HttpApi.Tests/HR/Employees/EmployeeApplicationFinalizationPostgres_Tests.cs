@@ -68,6 +68,7 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 				StatutoryProfile = new PayrollStatutoryProfile { ApplyPf = false, PfDisabledReason = "Synthetic optional PF opt-out", ApplyEsic = false, EsicDisabledReason = "Synthetic external ESIC" },
 				Salary = new SaveEmployeeCompensationDto
 				{
+					StatutoryProfile = "IN-GJ",
 					TemplateVersionId = templates.Items.First(x => x.IsDefault).EditableVersion.Id,
 					SalaryBasis = "GROSS", MonthlyAmount = 50000m, EffectiveMonth = month, PfApplicable = false,
 					PfEnrollment = new() { Membership = "NOT_MEMBER" }, EsiManagementMode = "EXTERNAL", EsiExternalReason = "Synthetic external ESIC",

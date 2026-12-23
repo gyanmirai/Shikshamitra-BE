@@ -45,6 +45,7 @@ public class SalaryTemplateComposerAppService_Tests
 			});
 			var request = new PreviewSalaryTemplateRequestDto
 			{
+				StatutoryProfile = "IN-GJ",
 				SalaryBasis = "GROSS", MonthlyAmount = 20_000m, EffectiveMonth = new(2026, 9, 1),
 				EsiManagementMode = "EXTERNAL", EsiExternalReason = "External for this fixture.",
 				Rules =
@@ -84,6 +85,7 @@ public class SalaryTemplateComposerAppService_Tests
 			});
 			var input = new PreviewSalaryTemplateRequestDto
 			{
+				StatutoryProfile = "IN-GJ",
 				SalaryBasis = "GROSS", MonthlyAmount = 10000m, EffectiveMonth = new(2026, 10, 1),
 				EsiManagementMode = "IN_PLATFORM", EsiPolicyId = policy.Id,
 				Rules = [new() { ComponentId = basic.Id, LineKind = "EARNING", SemanticType = "BASIC", FormulaType = "FIXED_AMOUNT", Value = 6000m },
@@ -158,6 +160,7 @@ public class SalaryTemplateComposerAppService_Tests
 			});
 			var input = new PreviewSalaryTemplateRequestDto
 			{
+				StatutoryProfile = "IN-GJ",
 				SalaryBasis = "GROSS", MonthlyAmount = 10000m, EffectiveMonth = new(2026, 10, 1),
 				EsiManagementMode = "IN_PLATFORM", EsiPolicyId = policy.Id,
 				Rules = [new() { ComponentId = basic.Id, LineKind = "EARNING", SemanticType = "BASIC", FormulaType = "PERCENTAGE_OF_GROSS", Value = 100m }]
@@ -168,7 +171,7 @@ public class SalaryTemplateComposerAppService_Tests
 				blocked.Code.ShouldBe("HR:Payroll:SalaryTemplateSampleBlocked");
 				blocked.Data["effectiveMonth"].ShouldBe("2026-10");
 				((System.Collections.Generic.IEnumerable<string>)blocked.Data["issues"]!).ShouldContain("ESI_WAGE_CLASSIFICATION_REQUIRED");
-				blocked.Data["message"].ToString()!.ShouldContain("ESIC treatment is missing for the preview month");
+				blocked.Data["message"].ShouldBeOfType<string>().ShouldContain("ESIC treatment is missing for the preview month");
 			}
 			input.EffectiveMonth = new(2026, 11, 1);
 			var november = await _appService.PreviewAsync(input);
@@ -533,7 +536,7 @@ public class SalaryTemplateComposerAppService_Tests
 		save.DefaultEsiPolicyId = policy.Id;
 		save.DefaultEsiExternalReason = null;
 		var template = await CreatePreviewedAsync(save);
-		return (template.EditableVersion.Id, new() { EmployeeId = null, SalaryBasis = "GROSS", MonthlyAmount = 10000m,
+		return (template.EditableVersion.Id, new() { EmployeeId = null, StatutoryProfile = save.StatutoryProfile, SalaryBasis = "GROSS", MonthlyAmount = 10000m,
 			EffectiveMonth = new(2026, 11, 1), PfApplicable = true, PfRuleId = pf.Id,
 			EsiManagementMode = "IN_PLATFORM", EsiPolicyId = policy.Id,
 			StatutoryProfileUpdatePf = true, StatutoryProfileUpdateEsic = true, StatutoryProfileOverride = new() });
@@ -558,6 +561,7 @@ public class SalaryTemplateComposerAppService_Tests
 		input.SampleEffectiveMonth = new DateTime(2026, 9, 1);
 		var preview = await _appService.PreviewAsync(new PreviewSalaryTemplateRequestDto
 		{
+			StatutoryProfile = input.StatutoryProfile,
 			TemplateId = id, ExpectedActiveVersionId = input.ExpectedActiveVersionId, ConcurrencyStamp = input.ConcurrencyStamp,
 			Rules = input.Rules, SalaryBasis = input.DefaultSalaryBasis, ProtectionPolicy = input.DefaultProtectionPolicy,
 			MonthlyAmount = input.SampleMonthlyAmount, EffectiveMonth = input.SampleEffectiveMonth,
@@ -570,6 +574,7 @@ public class SalaryTemplateComposerAppService_Tests
 
 	private static SaveSalaryTemplateDto Save(string name, SalaryTemplateRuleDto[] rules) => new()
 	{
+		StatutoryProfile = "IN-GJ",
 		Name = name,
 		Description = "Reusable salary setup",
 		DefaultEsiManagementMode = "EXTERNAL",

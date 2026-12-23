@@ -123,7 +123,7 @@ public class PayslipDeliveryLifecycleApi_Tests
 			var candidate = await calculator.CalculateCorrectionAsync(
 				employee.Id, month.ToString("yyyy-MM"), run.AcademicYearId, candidateAttendance);
 			candidate.IsLocked.ShouldBeFalse();
-			candidate.NetPay.ShouldBeLessThan((double) originalNet);
+			candidate.NetPay.ShouldBeLessThan(originalNet);
 			candidate.EmployeeStateInsuranceNumber.ShouldBe("1234567890");
 			candidate.EmployerContributions.ShouldContain(x => x.Amount > 0);
 			original.NetPay.ShouldBe(originalNet);

@@ -72,7 +72,7 @@ public partial class PayrollLockWorkflow
 		PayrollLockPreconditionGuard.EnsureReviewed(targetEmployeeIds, snapshotByEmployee, request.Month);
 		PayrollLockPreconditionGuard.EnsureNoBlockingSetupIssues(targetEmployeeIds, snapshotByEmployee, request.Month);
 		var verified = await submissionEvidence.ReadCurrentAsync(approvalAccess.TenantId, request.PreviewRunId,
-			await revisions.ReadAsync(), internalMonthYear, academicYearId, targetEmployeeIds);
+			await revisions.ReadMonthAsync(internalMonthYear), internalMonthYear, academicYearId, targetEmployeeIds);
 		if (verified is null) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		snapshotByEmployee = verified.ToDictionary(row => row.Preview.EmployeeId, row => row.Snapshot);
 		var sectionReviewPlan = sectionReview

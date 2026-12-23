@@ -141,7 +141,7 @@ public class StatutoryCalculationApi_Tests(ShikshaMitraApiTestFactory factory) :
 			.First(x => x.EditableVersion.Rules.Any(rule => rule.FormulaType == "EMPLOYEE_PROVIDENT_FUND"));
 		var profileUrl = $"/api/employees/{employeeId}/payroll/statutory-profile";
 		var profile = await GetAndReadAsync<EmployeeStatutoryProfileDto>(profileUrl);
-		var input = await PayrollTestHelper.BindEsiPolicyVersionAsync(Client, new SaveEmployeeCompensationDto { TemplateVersionId = template.EditableVersion.Id,
+		var input = await PayrollTestHelper.BindEsiPolicyVersionAsync(Client, new SaveEmployeeCompensationDto { StatutoryProfile = "IN-GJ", TemplateVersionId = template.EditableVersion.Id,
 			EsiManagementMode = template.EditableVersion.DefaultEsiManagementMode, EsiPolicyId = template.EditableVersion.DefaultEsiPolicyId,
 			EsiExternalReason = template.EditableVersion.DefaultEsiExternalReason,
 			SalaryBasis = "GROSS", ProtectionPolicy = "PROTECT_GROSS", MonthlyAmount = 25000m, EffectiveMonth = month,

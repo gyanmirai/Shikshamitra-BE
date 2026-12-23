@@ -82,7 +82,21 @@ public partial class HrPolicyAppService_Tests
 		}
 		update.ExpectedVersion = 2;
 		(await ReviewedLeaveUpdateAsync(context, update)).Version.ShouldBe(2);
+		// School effective dates are calendar days. Clients can round-trip midnight with a UTC suffix.
+		update.EffectiveFrom = DateTime.SpecifyKind(update.EffectiveFrom, DateTimeKind.Utc);
+		update.EffectiveTo = DateTime.SpecifyKind(update.EffectiveTo!.Value, DateTimeKind.Utc);
+		var retry = ImpactScope(context);
+		retry.Proposal = update;
+		retry.ExpectedVersion = update.ExpectedVersion;
+		var impact = await GetRequiredService<ILeavePolicyImpactAppService>().PreviewAsync(retry);
+		impact.ProposedVersion.ShouldBe(2);
+		impact.Impact.Measures["changedStaff"].Count.ShouldBe(0);
+		(await ReviewedLeaveUpdateAsync(context, update)).Version.ShouldBe(2);
 		(await _policyVersions.GetListAsync("leave", context.LeavePolicy.Id, new())).Items.Count.ShouldBe(2);
+
+		update.EffectiveTo = update.EffectiveTo.Value.AddDays(-1);
+		(await ReviewedLeaveUpdateAsync(context, update)).Version.ShouldBe(3);
+		(await _policyVersions.GetListAsync("leave", context.LeavePolicy.Id, new())).Items.Count.ShouldBe(3);
 	}
 
 	[Fact]

@@ -14,7 +14,12 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "Employees", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
 
-		builder.ComplexProperty(e => e.BankDetails);
+		var bank = builder.ComplexProperty(e => e.BankDetails);
+		bank.Property(x => x.BankName).HasConversion(EmployeeFieldProtection.Text("Employee.BankName"));
+		bank.Property(x => x.BranchName).HasConversion(EmployeeFieldProtection.Text("Employee.BranchName"));
+		bank.Property(x => x.AccountHolderName).HasConversion(EmployeeFieldProtection.Text("Employee.AccountHolderName"));
+		bank.Property(x => x.AccountNumber).HasConversion(EmployeeFieldProtection.Text("Employee.AccountNumber"));
+		bank.Property(x => x.IfscCode).HasConversion(EmployeeFieldProtection.Text("Employee.IfscCode"));
 
 		builder.OwnsMany(e => e.WorkExperiences, ew => ew.ToJson());
 		builder.OwnsMany(e => e.Documents, doc =>
@@ -87,13 +92,10 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 		builder.Property(e => e.MobileNo)
 			.HasMaxLength(20);
 
-		builder.Property(e => e.PanNo)
-			.IsRequired()
-			.HasMaxLength(10);
-
-		builder.Property(e => e.AdharNo)
-			.IsRequired()
-			.HasMaxLength(12);
+		builder.Property(e => e.PanNo).IsRequired().HasConversion(EmployeeFieldProtection.Text("Employee.PanNo"));
+		builder.Property(e => e.AdharNo).IsRequired().HasConversion(EmployeeFieldProtection.Text("Employee.AdharNo"));
+		builder.Property<string>("PanLookup").HasMaxLength(64).IsRequired();
+		builder.Property<string>("AdharLookup").HasMaxLength(64).IsRequired();
 
 		builder.Property(e => e.ProfilePictureBlobName)
 			.HasMaxLength(512);
@@ -105,14 +107,14 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 			.IsUnique()
 			.HasDatabaseName("IX_Employees_TenantId_EmployeeCode_Unique");
 
-		builder.HasIndex(e => new { e.TenantId, e.PanNo })
+		builder.HasIndex(nameof(Employee.TenantId), "PanLookup")
 			.IsUnique()
-			.HasDatabaseName("IX_Employees_TenantId_PanNo_Unique")
+			.HasDatabaseName("IX_Employees_TenantId_PanLookup_Unique")
 			.HasFilter("\"IsDeleted\" = false");
 
-		builder.HasIndex(e => new { e.TenantId, e.AdharNo })
+		builder.HasIndex(nameof(Employee.TenantId), "AdharLookup")
 			.IsUnique()
-			.HasDatabaseName("IX_Employees_TenantId_AdharNo_Unique")
+			.HasDatabaseName("IX_Employees_TenantId_AdharLookup_Unique")
 			.HasFilter("\"IsDeleted\" = false");
 
 		builder.HasIndex(e => e.Email)

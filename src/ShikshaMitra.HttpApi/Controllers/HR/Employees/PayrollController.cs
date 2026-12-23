@@ -41,6 +41,8 @@ public class PayrollController : AbpControllerBase
 	}
 
 	[HttpGet("{employeeId}/payroll")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View)]
 	[ProducesResponseType(typeof(EmployeePayrollResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]

@@ -19,8 +19,8 @@ public class CreateUpdatePayElementDto
 public class DependentPropertiesDto
 {
 	public string ElementId { get; set; } = string.Empty;
-	public float? Percentage { get; set; }
-	public float? Amount { get; set; }
+	public decimal? Percentage { get; set; }
+	public decimal? Amount { get; set; }
 }
 
 public class PayElementDto : AuditedEntityDto<Guid>

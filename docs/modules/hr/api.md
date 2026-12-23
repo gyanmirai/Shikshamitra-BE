@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-22
+updated_on: 2026-12-23
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -93,7 +93,7 @@ Employee APIs manage staff identity, profile data, documents, status, reporting,
 | Academic permission | GET/PUT `/api/employees/{id}/academic-permission` | Staff View/Edit and employee access; bounded creation delegation described below |
 | Additional info | `/api/employees/{id}/additional-info` | `HR.Employee.EmployeeList.*` |
 | Work experience | GET/PUT `/api/employees/{id}/work-experience` | `HR.Employee.EmployeeList.View` / `.Edit`, employee scope |
-| Employee payroll details | `/api/employees/{id}/payroll` | `HR.Employee.EmployeeList.*` |
+| Employee payroll details | `/api/employees/{id}/payroll` | [Employee List and Payroll Structure](#staff-payroll-profile-details) |
 | Reporting manager | `/api/employees/reporting-manager` | `HR.Employee.EmployeeList.*` |
 | Employee status | `/api/employees/{id}/status` | `HR.Employee.EmployeeList.*` |
 | Employee deactivation check | `GET /api/employees/{id}/status-deactivation-check` | `HR.Employee.EmployeeList.Edit` and employee scope |
@@ -385,6 +385,16 @@ This request contract requires a coordinated frontend and backend rollout.
 
 ## Payroll API families
 
+Supply an Indian state or union territory code such as `IN-KA` in `jurisdictionCode` for professional tax and `statutoryProfile` for template preview, save, calculation and employee compensation.
+Template samples use the selected profile for proof validation.
+An approved compensation revision records the employee’s profile for the effective month.
+Changing the profile requires a new preview and a distinct compensation request key.
+Only that school's effective rules for the selected jurisdiction apply.
+Configure each required salary band explicitly, including a zero deduction where appropriate.
+A missing band for an included tax blocks the preview or raises `PROFESSIONAL_TAX_RULE_REQUIRED` before payroll lock.
+The supported formula is a fixed monthly deduction by salary band with an optional cessation-month exemption.
+No other state-specific exemptions, periodic adjustments or statutory rates are inferred.
+
 Payroll APIs manage setup, preview, review, lock, and salary slips:
 
 | Family | Routes | Permission family | Status |
@@ -393,11 +403,11 @@ Payroll APIs manage setup, preview, review, lock, and salary slips:
 | Deduction components | `/api/payroll/deduction-components` | `HR.PayrollManagement.Settings.DeductionComponents.*` | Implemented |
 | Provident fund rules | `/api/payroll/pf-rules` | `HR.PayrollManagement.Settings.PfRule.*` | Implemented |
 | Salary structure templates | `/api/payroll/salary-templates*` | `HR.PayrollManagement.Settings.SalaryTemplates.*` | Implemented |
-| Gujarat professional-tax rules | `/api/payroll/professional-taxes` | `HR.PayrollManagement.Settings.ProfessionalTax.*` | Implemented |
+| State and union territory professional-tax rules | `/api/payroll/professional-taxes` | `HR.PayrollManagement.Settings.ProfessionalTax.*` | Implemented |
 | ESI statutory scheme | `/api/payroll/statutory-schemes/esi*` | `HR.PayrollManagement.Settings.StatutorySchemes.*` | Implemented |
-| Pay elements | `/api/payroll/pay-elements` | Class-level authorization | Implemented |
+| Pay elements | `/api/payroll/pay-elements` | `HR.PayrollManagement.PayrollStructure` requires View for reads, Add for create and update, and Delete for removal | Implemented |
 | Payroll policies | `/api/hr/payroll/policies` | `HR.Policies.*` | Implemented |
-| One-time salary components | `/api/payroll/employees/{employeeId}/salary-structure` | GET: `HR.Employee.EmployeeList.View`; PUT: `HR.PayrollManagement.PayrollStructure.Add` plus existing employee-modification authority | Implemented |
+| One-time salary components | `/api/payroll/employees/{employeeId}/salary-structure` | [Employee List and Payroll Structure](#staff-payroll-profile-details) | Implemented |
 | Compensation revisions | `/api/payroll/employees/{employeeId}/compensation` | `HR.PayrollManagement.CompensationRevisions.View`, `Manage`, or `ViewAudit` | Implemented |
 | Reviewed CTC migration | `POST /api/payroll/employees/{employeeId}/compensation/protection-migration/preview` and `/apply` | `HR.PayrollManagement.CompensationRevisions.Manage` and employee scope | Implemented |
 | Run payroll | `/api/payroll/run` | `HR.PayrollManagement.RunPayroll.*` | Generation-bound review and lock; rollout pending |
@@ -492,6 +502,8 @@ An open section batch from an older calculation does not prevent HR from marking
 Locking staff from a pending section batch closes that batch and releases its outstanding claims in the issuance transaction.
 HR must have scope for the full pending batch to close it, and can send its remaining eligible rows again.
 Self-finalization requires the school setting and current Add, Submit and Lock permissions.
+Select 1 to 500 explicit employee IDs from the same preview for each review or undo request.
+A successful recalculation retains reviews only for unchanged evidence within the same school, month, academic year and employee scope.
 Mark Reviewed rejects the entire request with `HR:Payroll:ReviewAttendanceRequired` when any selected preview row has `NO_ATTENDANCE`.
 For rows with that issue, record the missing attendance and recalculate before marking them reviewed.
 Approved unpaid leave on an eligible working day counts as attendance evidence and contributes zero payable attendance units.
@@ -540,7 +552,7 @@ Completed idempotent retries retain their result and require a proof bound to th
 Name and description changes do not invalidate the calculation proof.
 A successful sample establishes validity only for its amount and effective month; employee salary generation still validates actual compensation and eligibility.
 The first valid template becomes the tenant default, and archiving the default requires a replacement.
-Payroll preview recalculates employee PF from prorated eligible wages and Gujarat professional tax from actual monthly gross.
+Payroll preview recalculates employee PF from prorated eligible wages and professional tax from actual monthly gross for the approved compensation jurisdiction.
 Salary previews and payroll resolve the same effective-dated ESIC configuration for the selected month.
 GET /api/payroll/statutory-schemes/esi/configuration returns the persisted default-on/current configuration, audit history, server current month, and school-wide scope.
 Unknown school registration facts remain empty and do not block salary calculations.
@@ -594,7 +606,7 @@ Payroll records quote provenance and blocks locking when the normalized protecte
 Gross-protected salaries retain agreed gross.
 Employer-cost assignments reuse their immutable source template and saved overrides to rebalance recurring earnings when the selected ESIC policy version changes, without rewriting salary revisions or calculation snapshots.
 This follows the wage-protection principle in [Social Security Code section 124](https://labour.gov.in/sites/default/files/ss_code_as_passed_by_lok_sabha.pdf).
-The calculation retains the Gujarat profile, employee and employer rates of 0.75% and 3.25%, and upward rupee rounding under [Central Rules 2026 rule 19](https://www.labour.gov.in/static/uploads/2026/05/49aa9b62c2125499c37399b90e969d67.pdf).
+The calculation uses the school ESI policy, employee and employer rates of 0.75% and 3.25%, and upward rupee rounding under [Central Rules 2026 rule 19](https://www.labour.gov.in/static/uploads/2026/05/49aa9b62c2125499c37399b90e969d67.pdf).
 Monthly-rated average daily wages use contractual monthly statutory wages divided by 26; the employee share is exempt up to Rs 176 per day, while the employer share remains payable, as described in the [ESIC official report](https://www.esic.gov.in/attachments/publicationfile/b830b6c5a968aae81fdbc3a09e9063fb.pdf).
 The selected effective professional-tax slab also controls whether tax is deducted in an employee's employment cessation month.
 Employer PF is stored separately and never reduces employee net pay.
@@ -996,13 +1008,19 @@ Payment and document-detail replacement return HR:Payroll:030048 while a correct
 
 ## Staff payroll profile details
 
+Reading an employee’s payroll requires both `HR.Employee.EmployeeList.View` and `HR.PayrollManagement.PayrollStructure.View` and current employee scope.
+Both payroll and one-time salary component reads enforce this rule.
+The payroll response shows only the last four account digits unless the caller also has both write actions below.
+The personal-info read omits PAN and Aadhaar values for callers without Employee List Edit.
+
 `PATCH /api/employees/{employeeId}/payroll/profile-details` accepts the typed `EmployeePayrollProfileDetailsPatch` and returns 204.
 It requires both `HR.Employee.EmployeeList.Edit` and `HR.PayrollManagement.PayrollStructure.Add`, plus employee modify scope within the current tenant.
 The application service repeats the employee-scope check for direct service callers.
-At least one non-null group is required: `bankDetails`, `statutoryIdentifiers`, or `attendanceIntegration`.
+Supply `bankDetails` or `attendanceIntegration`.
+Use the statutory profile endpoint for identifiers.
 Omitted groups remain unchanged; supplied groups replace their fields after validation in a single unit of work.
-Bank fields use the existing bank validator; identifiers and attendance fields use the dedicated patch validator.
-Null or empty optional identifiers clear those fields, and working hours accept null or a value from 0 through 744.
+Bank fields use the existing bank validator.
+Attendance fields use the dedicated patch validator and working hours accept null or a value from 0 through 744.
 Unknown top-level properties are rejected rather than silently ignored.
 This endpoint cannot change compensation revisions, salary components, salary-template metadata, PF calculation rules, or policy assignments.
 Stored temporary components and historical finalized payroll remain unchanged.

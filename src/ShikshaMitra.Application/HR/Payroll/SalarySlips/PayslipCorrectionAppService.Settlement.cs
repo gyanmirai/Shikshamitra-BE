@@ -24,8 +24,9 @@ public partial class PayslipCorrectionAppService
 	{
 		await EnsureEditAsync();
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
-		var revision = await fence.LockAsync();
+		await fence.LockAsync();
 		var correction = await corrections.GetAsync(id);
+		var revision = await fence.LockMonthAsync(correction.SourceMonth);
 		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
 		var source = await documents.GetAsync(correction.SourceDocumentId);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { id, input.ConcurrencyStamp });
@@ -87,8 +88,9 @@ public partial class PayslipCorrectionAppService
 	{
 		await EnsureEditAsync();
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
-		var revision = await fence.LockAsync();
+		await fence.LockAsync();
 		var correction = await corrections.GetAsync(id);
+		var revision = await fence.LockMonthAsync(correction.SourceMonth);
 		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
 		var source = await documents.GetAsync(correction.SourceDocumentId);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { id, input.ConcurrencyStamp, input.TargetMonth, input.PreviewRunId });
@@ -111,14 +113,15 @@ public partial class PayslipCorrectionAppService
 		var eligible = await employeeScope.ResolveScopedEmployeesByIdsAsync(targetMonth.Year, targetMonth.Month, [correction.EmployeeId], false);
 		if (eligible.Count != 1) throw new BusinessException(HRErrorCodes.PayrollPreviewNotFound);
 		var run = await previewRuns.GetAsync(input.PreviewRunId);
-		if (run.Month != input.TargetMonth || run.Status != "SUCCEEDED" || run.InputRevision != revision)
+		var targetRevision = await fence.LockMonthAsync(run.Month);
+		if (run.Month != input.TargetMonth || run.Status != "SUCCEEDED" || run.InputRevision != targetRevision)
 			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		var target = await snapshots.FindAsync(x => x.EmployeeId == correction.EmployeeId && x.MonthYear == input.TargetMonth);
 		if (target == null || target.IsLocked || await slips.AnyAsync(x => x.EmployeeId == correction.EmployeeId &&
 			x.MonthYear == input.TargetMonth && (x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid)))
 			throw new BusinessException(HRErrorCodes.PayslipConflict).WithData("reason", "Select a calculated, unlocked later payroll.");
 		var row = await previewEmployees.GetAsync(x => x.RunId == run.Id && x.EmployeeId == correction.EmployeeId);
-		if (!FrozenPayrollAttendanceBasis.MatchesPreview(row, target, revision))
+		if (!FrozenPayrollAttendanceBasis.MatchesPreview(row, target, targetRevision))
 			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		var targetItem = JsonSerializer.Deserialize<RunPayrollItem>(row.ItemJson)!;
 		EnsureSameCalculation(JsonSerializer.Deserialize<RunPayrollItem>(correction.CandidateJson!)!, await RecalculateAsync(correction));

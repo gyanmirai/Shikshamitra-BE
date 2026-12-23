@@ -137,7 +137,7 @@ public partial class PayrollSubmissionWorkflow(
 		{
 			using var unit = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions
 			{ IsTransactional = true, IsolationLevel = IsolationLevel.RepeatableRead }, requiresNew: true);
-			var revision = await revisions.LockAsync();
+			var revision = await revisions.LockMonthAsync(period);
 			var result = await action(revision);
 			await checkLease();
 			await unit.CompleteAsync();

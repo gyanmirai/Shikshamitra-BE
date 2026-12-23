@@ -125,6 +125,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task GetAsync_Should_Return_Selected_Shift_Details()
 	{
+		await EnsureSchoolWideActorAsync();
 		var input = await BuildCreateDtoAsync($"shift.read.{Guid.NewGuid():N}@test.com");
 		var created = await _personalInfoAppService.CreateAsync(input);
 
@@ -305,6 +306,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task CreateWithProfilePictureAsync_Should_Create_Employee_With_Picture()
 	{
+		await EnsureSchoolWideActorAsync();
 		var input = await BuildCreateDtoAsync("pic.employee@test.com");
 		var pngBytes = BuildMinimalPng();
 
@@ -535,6 +537,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[InlineData(true, "Revised value")]
 	public async Task UpdateAsync_Should_Preserve_Only_Unspecified_Supplementary_Fields(bool specified, string? value)
 	{
+		await EnsureSchoolWideActorAsync();
 		var input = await BuildCreateDtoAsync($"supplementary.{Guid.NewGuid():N}@test.com");
 		input.Designation = "Senior Teacher";
 		input.Qualification = "M.Ed.";
@@ -571,6 +574,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Update_Basic_Info_Without_Activating_Employee()
 	{
+		await EnsureSchoolWideActorAsync();
 		var created = await _personalInfoAppService.CreateAsync(
 			await BuildCreateDtoAsync($"basic.update.{Guid.NewGuid():N}@test.com"));
 
@@ -600,6 +604,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Reject_Reserved_Role_Before_Removing_Current_Role()
 	{
+		await EnsureSchoolWideActorAsync();
 		var created = await _personalInfoAppService.CreateAsync(
 			await BuildCreateDtoAsync($"role.update.reserved.{Guid.NewGuid():N}@test.com"));
 		var parentRole = (await _roleRepository.GetListAsync()).FirstOrDefault(role =>
@@ -637,6 +642,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Reject_A_Group_Incompatible_Role_Before_Removing_Current_Role()
 	{
+		await EnsureSchoolWideActorAsync();
 		var currentRole = await CreateEmployeeRoleAsync(EmployeeGroupAudience.Teaching);
 		var input = await BuildCreateDtoAsync($"role.group.swap.{Guid.NewGuid():N}@test.com");
 		input.RoleId = currentRole.Id;
@@ -670,6 +676,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Preserve_An_Unchanged_Legacy_Custom_Role()
 	{
+		await EnsureSchoolWideActorAsync();
 		var legacyRole = await CreateEmployeeRoleAsync(EmployeeGroupAudience.Both);
 		var input = await BuildCreateDtoAsync($"role.legacy.retention.{Guid.NewGuid():N}@test.com");
 		input.RoleId = legacyRole.Id;
@@ -715,6 +722,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Reject_Group_Change_When_The_Current_Role_Is_Incompatible()
 	{
+		await EnsureSchoolWideActorAsync();
 		var teachingRole = await CreateEmployeeRoleAsync(EmployeeGroupAudience.Teaching);
 		var input = await BuildCreateDtoAsync($"role.group.update.{Guid.NewGuid():N}@test.com");
 		input.RoleId = teachingRole.Id;
@@ -747,6 +755,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Reject_Email_Change()
 	{
+		await EnsureSchoolWideActorAsync();
 		var created = await _personalInfoAppService.CreateAsync(
 			await BuildCreateDtoAsync($"email.immutable.{Guid.NewGuid():N}@test.com"));
 
@@ -776,6 +785,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Update_Pan_And_Adhar()
 	{
+		await EnsureSchoolWideActorAsync();
 		var created = await _personalInfoAppService.CreateAsync(
 			await BuildCreateDtoAsync($"identity.update.{Guid.NewGuid():N}@test.com"));
 		var panNo = UniquePan();
@@ -844,6 +854,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Preserve_Employee_Work_Shift()
 	{
+		await EnsureSchoolWideActorAsync();
 		var created = await _personalInfoAppService.CreateAsync(
 			await BuildCreateDtoAsync($"missing.shift.update.{Guid.NewGuid():N}@test.com"));
 

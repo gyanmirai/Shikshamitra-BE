@@ -19,7 +19,8 @@ public class PayrollRunReviewRequestValidator : AbstractValidator<PayrollRunRevi
 	{
 		RuleFor(x => x.PreviewRunId).NotEmpty();
 		RuleFor(x => x.Month).NotEmpty().MaximumLength(30);
-		RuleFor(x => x.EmployeeIds).NotNull().Must(x => x.Count > 0);
+		RuleFor(x => x.EmployeeIds).Must(ids => ids is { Count: > 0 and <= 500 })
+			.WithMessage("Select between 1 and 500 employees.");
 		RuleForEach(x => x.EmployeeIds).NotEmpty();
 	}
 }

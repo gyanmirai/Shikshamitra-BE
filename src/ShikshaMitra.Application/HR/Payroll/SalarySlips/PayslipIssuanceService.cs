@@ -94,7 +94,7 @@ public partial class PayslipIssuanceService(
 			if (reviewedFallbackZones.Count != 1 || !string.Equals(reviewedFallbackZones[0], current.Key, StringComparison.Ordinal))
 				throw FrozenPayrollAttendanceBasis.Invalid();
 		}
-		if (await revisions.ReadAsync() != basis.InputRevision) throw FrozenPayrollAttendanceBasis.Invalid();
+		if (await revisions.ReadMonthAsync(basis.Month) != basis.InputRevision) throw FrozenPayrollAttendanceBasis.Invalid();
 	}
 
 	public async Task<PayslipDocument> GetCurrentAsync(Guid slipId)

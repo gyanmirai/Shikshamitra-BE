@@ -56,6 +56,7 @@ public class CompensationEsiPreviewApi_Tests(ShikshaMitraApiTestFactory factory)
 		var earning = catalog.Items.First(x => x.LineKind == "EARNING");
 		var previewInput = new PreviewSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			SalaryBasis = "GROSS",
 			MonthlyAmount = 50000m,
 			EffectiveMonth = new(2046, 7, 1),
@@ -65,6 +66,7 @@ public class CompensationEsiPreviewApi_Tests(ShikshaMitraApiTestFactory factory)
 		var preview = await PostAndReadAsync<SalaryTemplatePreviewDto>("/api/payroll/salary-templates/preview", previewInput);
 		var template = await PostAndReadAsync<SalaryTemplateDto>("/api/payroll/salary-templates", new SaveSalaryTemplateDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Name = "Review template " + Guid.NewGuid().ToString("N"),
 			DefaultSalaryBasis = "GROSS",
 			DefaultEsiPolicyId = policy.Id,
@@ -76,6 +78,7 @@ public class CompensationEsiPreviewApi_Tests(ShikshaMitraApiTestFactory factory)
 		});
 		var employeePreview = await PostAndReadAsync<SalaryTemplateCalculationDto>($"/api/payroll/salary-templates/versions/{template.EditableVersion.Id}/calculate", new CalculateSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			EmployeeId = employee,
 			SalaryBasis = "GROSS",
 			MonthlyAmount = 50000m,
@@ -100,6 +103,7 @@ public class CompensationEsiPreviewApi_Tests(ShikshaMitraApiTestFactory factory)
 		});
 		var input = new SaveEmployeeCompensationDto
 		{
+			StatutoryProfile = "IN-GJ",
 			TemplateVersionId = template.EditableVersion.Id,
 			SalaryBasis = "GROSS",
 			MonthlyAmount = 50000m,
@@ -121,6 +125,7 @@ public class CompensationEsiPreviewApi_Tests(ShikshaMitraApiTestFactory factory)
 		Assert.Empty((await GetAndReadAsync<CompensationRevisionListDto>(employeeUrl)).Items);
 		var refreshed = await PostAndReadAsync<SalaryTemplateCalculationDto>($"/api/payroll/salary-templates/versions/{template.EditableVersion.Id}/calculate", new CalculateSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			EmployeeId = employee,
 			SalaryBasis = input.SalaryBasis,
 			MonthlyAmount = input.MonthlyAmount,

@@ -178,6 +178,7 @@ internal class EsiPayrollWorkflowScenario(ShikshaMitraApiTestFactory factory) : 
 		var template = templates.Items.First(x => x.IsDefault);
 		var response = await Client.PutAsJsonAsync($"/api/payroll/employees/{id}/compensation", await PayrollTestHelper.BindEsiPolicyVersionAsync(Client, new SaveEmployeeCompensationDto
 		{
+			StatutoryProfile = "IN-GJ",
 			TemplateVersionId = template.EditableVersion.Id,
 			SalaryBasis = basis,
 			MonthlyAmount = amount,

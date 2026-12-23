@@ -17,7 +17,7 @@ public partial class PayrollSnapshotRefresher
 		string internalMonthYear, int year, int month, Guid? academicYearId, List<Employee> scopedEmployees,
 		bool preserveReviewedSnapshots, Func<int, Task>? reportProgress = null, Func<Task>? beforePersist = null,
 		Guid? correctionEmployeeId = null, IReadOnlyCollection<EmployeeAttendance>? correctionAttendance = null,
-		FrozenCorrectionCalculation? frozen = null)
+		FrozenCorrectionCalculation? frozen = null, PayrollPreviewRun? publishingRun = null)
 	{
 		if (scopedEmployees.Count == 0)
 		{
@@ -108,7 +108,7 @@ public partial class PayrollSnapshotRefresher
 		var firstDay = new DateOnly(year, month, 1);
 		var approvedCoverage = correctionEmployeeId.HasValue ? null : await attendanceBasisCapture.ReadApprovedAsync(
 			payrollContextByEmployee.Keys.ToList(), firstDay, firstDay.AddMonths(1).AddDays(-1));
-		var inputRevision = correctionEmployeeId.HasValue ? Guid.Empty : await inputRevisions.ReadAsync();
+		var inputRevision = correctionEmployeeId.HasValue ? Guid.Empty : await inputRevisions.ReadMonthAsync(internalMonthYear);
 		var attendanceEvidence = new Dictionary<Guid, PayrollBasisCaptureResult>();
 		var adjustmentsByEmployee = await ResolveLateArrivalAdjustmentsAsync(
 			internalMonthYear, year, month, scopedEmployees, inputs, payrollContextByEmployee, correctionEmployeeId, frozen);
@@ -165,7 +165,7 @@ public partial class PayrollSnapshotRefresher
 				ResolveShift(employee, inputs.ShiftsById),
 				new PayrollStatutoryRuleSet(
 					pfRule,
-					inputs.ProfessionalTaxSlabs,
+					revision == null ? [] : inputs.ProfessionalTaxSlabs.GetValueOrDefault(revision.StatutoryProfile) ?? [],
 					EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month),
 					inputs.EsiContexts.GetValueOrDefault(employee.Id), inputs.EsiConfigurationId)
 				{ StatutoryProfile = inputs.ApplicationProfiles.GetValueOrDefault(employee.Id), PfHandledExternally = inputs.PfHandledExternally },
@@ -179,7 +179,7 @@ public partial class PayrollSnapshotRefresher
 		if (beforePersist != null) await beforePersist();
 		if (!correctionEmployeeId.HasValue)
 			await snapshotStore.UpsertWithAttendanceBasisAsync(internalMonthYear, computedItems, preserveReviewedSnapshots,
-				inputRevision, attendanceEvidence);
+				inputRevision, attendanceEvidence, publishingRun);
 		return computedItems;
 	}
 }

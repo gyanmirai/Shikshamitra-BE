@@ -56,6 +56,7 @@ public partial class RunPayrollApi_Tests
 		var template = templates.Items.First(x => x.EditableVersion.Rules.Any(rule => rule.FormulaType == "EMPLOYEE_PROVIDENT_FUND"));
 		var compensationRequest = await PayrollTestHelper.BindEsiPolicyVersionAsync(Client, new SaveEmployeeCompensationDto
 		{
+			StatutoryProfile = "IN-GJ",
 			TemplateVersionId = template.EditableVersion.Id, SalaryBasis = "EMPLOYER_COST", MonthlyAmount = 50000m,
 			EffectiveMonth = effectiveMonth, PfApplicable = true, PfRuleId = pf.Id,
 			PfEnrollment = new() { Membership = "EXISTING_MEMBER" },
@@ -70,8 +71,8 @@ public partial class RunPayrollApi_Tests
 
 		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&page=0&pageSize=100&forceRefresh=true");
 		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
-		item.ProrationFactor.ShouldBeGreaterThan(0d);
-		item.ProrationFactor.ShouldBeLessThan(1d);
+		item.ProrationFactor.ShouldBeGreaterThan(0m);
+		item.ProrationFactor.ShouldBeLessThan(1m);
 		var target = GrossEarningAllocation.Money(50000m * (decimal) item.PayableDays / (decimal) item.BasisDays);
 		item.SalaryProtection.ShouldNotBeNull(string.Join(", ", item.IssueCodes));
 		item.SalaryProtection.PeriodTarget.ShouldBe(target);

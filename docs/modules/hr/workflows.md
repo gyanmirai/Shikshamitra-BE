@@ -220,6 +220,14 @@ The monthly list filters by exact payroll month and academic year, and review ev
 New lock events use the canonical payroll month, and the activity feed uses the recorded year and month to recover lock events written with other date formats.
 The previous successful preview stays current during a same-input refresh until its replacement completes.
 At that point only the latest successful preview for the same scope and input revision can authorize review or locking.
+Review or remove review for up to 500 explicitly selected staff per request.
+Attendance, manual adjustments and single-month approved leave changes advance only that school and month's revision.
+Shared inputs such as compensation rules and leave spanning several months still invalidate the school's previews.
+The worker checks both revisions again under database locks before publishing.
+During recalculation an unlocked review retains its original reviewer and time only when the calculation version, academic year, staff scope and protected employee evidence still match.
+The evidence includes the persisted payroll row, attendance basis, employee identity and bank details.
+Changed or unverifiable evidence requires fresh review.
+Approval batches, receipts and issued slips stay bound to their original evidence.
 
 ### Calculation release and PF remediation
 

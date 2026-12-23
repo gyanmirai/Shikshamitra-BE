@@ -1,4 +1,9 @@
 using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.DataProtection;
 using NSubstitute;
 using ShikshaMitra.HR.Payroll.Templates;
@@ -13,6 +18,55 @@ namespace ShikshaMitra.HR.Payroll;
 
 public class SalaryTemplatePreviewProof_Tests
 {
+	[Fact]
+	public void Salary_preview_can_be_validated_by_another_replica_using_the_shared_key_ring()
+	{
+		var folder = Directory.CreateTempSubdirectory();
+		try
+		{
+			using var key = RSA.Create(2048);
+			var request = new CertificateRequest("CN=PayrollFixture", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+			using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+			var path = Path.Combine(folder.FullName, "fixture.pfx");
+			File.WriteAllBytes(path, certificate.Export(X509ContentType.Pfx));
+			var config = new ConfigurationManager
+			{
+				["DataProtection:SharedDirectory"] = folder.FullName,
+				["DataProtection:CertificatePath"] = path,
+				["DataProtection:ApplicationName"] = "PayrollFixture"
+			};
+			ServiceProvider Replica()
+			{
+				var services = new ServiceCollection();
+				SharedDataProtection.Configure(services, config);
+				return services.BuildServiceProvider();
+			}
+
+			var tenant = Substitute.For<ICurrentTenant>();
+			var user = Substitute.For<ICurrentUser>();
+			var clock = Substitute.For<IClock>();
+			tenant.Id.Returns(Guid.NewGuid());
+			user.Id.Returns(Guid.NewGuid());
+			clock.Now.Returns(DateTime.UtcNow);
+			var inputs = new { StatutoryProfile = "IN-KA" };
+			var result = new SalaryTemplateCalculationDto { GrossSalary = 28000m };
+			using var first = Replica();
+			var writer = new SalaryTemplatePreviewProofService(first.GetRequiredService<IDataProtectionProvider>(), tenant, user, clock);
+			var proof = writer.Issue(inputs, result);
+			using var second = Replica();
+			var reader = new SalaryTemplatePreviewProofService(second.GetRequiredService<IDataProtectionProvider>(), tenant, user, clock);
+			reader.Validate(proof.PreviewToken, inputs, result);
+			Should.Throw<BusinessException>(() => reader.Validate(proof.PreviewToken, new { StatutoryProfile = "IN-MH" }));
+			tenant.Id.Returns(Guid.NewGuid());
+			Should.Throw<BusinessException>(() => reader.Validate(proof.PreviewToken, inputs));
+			File.ReadAllText(Directory.GetFiles(folder.FullName, "key-*.xml")[0]).ShouldContain("encryptedSecret");
+		}
+		finally
+		{
+			folder.Delete(recursive: true);
+		}
+	}
+
 	[Fact]
 	public void Proof_binds_identity_inputs_results_and_expiry_but_allows_completed_retry()
 	{

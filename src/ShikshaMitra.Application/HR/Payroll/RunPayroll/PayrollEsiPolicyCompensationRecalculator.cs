@@ -30,7 +30,7 @@ public class PayrollEsiPolicyCompensationRecalculator(IRepository<SalaryStructur
 		var pfIds = changed.Where(x => !pfHandledExternally && x.Revision.PfRuleId.HasValue)
 			.Select(x => x.Revision.PfRuleId!.Value).Distinct().ToArray();
 		var pfRules = (await providentFund.GetListAsync(x => Enumerable.Contains(pfIds, x.Id))).ToDictionary(x => x.Id);
-		var tax = await professionalTax.GetForPayrollMonthAsync(month, "IN-GJ");
+		var tax = await professionalTax.GetByJurisdictionAsync(month);
 		foreach (var item in changed)
 		{
 			var revision = item.Revision;
@@ -39,7 +39,8 @@ public class PayrollEsiPolicyCompensationRecalculator(IRepository<SalaryStructur
 			var rules = SalaryTemplateAppService.ApplyOverrides(source.GetRules(), JsonSerializer.Deserialize<List<SalaryRuleOverrideDto>>(revision.OverridesJson) ?? []);
 			var pf = revision.PfRuleId is { } pfId ? pfRules.GetValueOrDefault(pfId) : null;
 			if (pf != null && !pf.IsAvailableOn(month)) pf = null;
-			Recalculate(revision, item.Components, rules, contexts[revision.EmployeeId], pf, tax, profiles.GetValueOrDefault(revision.EmployeeId));
+			Recalculate(revision, item.Components, rules, contexts[revision.EmployeeId], pf,
+				tax.GetValueOrDefault(revision.StatutoryProfile) ?? [], profiles.GetValueOrDefault(revision.EmployeeId));
 		}
 	}
 	internal static bool HasPolicyVersionChange(EmployeeCompensationRevision revision, Guid currentRuleId) =>

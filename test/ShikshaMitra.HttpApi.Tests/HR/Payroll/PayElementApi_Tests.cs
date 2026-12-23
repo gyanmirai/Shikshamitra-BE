@@ -1,4 +1,6 @@
 using System;
+using ShikshaMitra.Infrastructure.Auth;
+using Structure = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -126,7 +128,7 @@ public class PayElementApi_Tests : ShikshaMitraApiTestBase
 			Dependent = new DependentPropertiesDto
 			{
 				ElementId = baseElement.Id.ToString(),
-				Percentage = 40f,
+				Percentage = 40m,
 			},
 			IsVisibleInPaySlip = true,
 		};
@@ -137,6 +139,37 @@ public class PayElementApi_Tests : ShikshaMitraApiTestBase
 	}
 
 	#endregion
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Pay_elements_require_structure_actions()
+	{
+		using var denied = Factory.CreateClient();
+		denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
+		var input = BuildCreateDto();
+		var item = await CreatePayElementAsync();
+		var url = $"{BaseUrl}/{item.Id}";
+		(await denied.GetAsync(BaseUrl)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await denied.GetAsync(url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var viewer = Factory.CreateClient();
+		viewer.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, Structure.View);
+		(await viewer.GetAsync(url)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await viewer.PostAsJsonAsync(BaseUrl, input, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await viewer.PutAsJsonAsync(url, input, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await viewer.DeleteAsync(url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Dependent_element_preserves_paise_and_rejects_sub_paise()
+	{
+		var input = BuildCreateDto();
+		input.IsDependent = true;
+		input.Dependent = new DependentPropertiesDto { ElementId = "BASIC", Amount = 1234567.89m };
+		var created = await PostAndReadAsync<PayElementDto>(BaseUrl, input);
+		var item = await GetAndReadAsync<PayElementDto>($"{BaseUrl}/{created.Id}");
+		item.Dependent!.Amount.ShouldBe(1234567.89m);
+		input.Dependent.Amount = 12.345m;
+		(await Client.PutAsJsonAsync($"{BaseUrl}/{created.Id}", input, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
 
 	#region Helpers
 

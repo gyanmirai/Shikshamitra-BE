@@ -62,7 +62,7 @@ public class PayrollReviewSheetSource(PayrollApprovalAccess access, PayrollSubmi
 	private async Task<(string Month, List<RunPayrollItem> Items, string Fingerprint)> ReadAsync(Selection selected)
 	{
 		using var unit = units.Begin(requiresNew: true, isTransactional: true);
-		var revision = await revisions.LockAsync();
+		await revisions.LockAsync();
 		var actor = access.ActorId;
 		if (!await access.CanAsync(actor, Permission.View, Permission.ExportReview)) throw new AbpAuthorizationException();
 		string period;
@@ -72,7 +72,7 @@ public class PayrollReviewSheetSource(PayrollApprovalAccess access, PayrollSubmi
 		{
 			if (selected.Version is not > 0 || selected.PreviewRunId.HasValue || selected.EmployeeIds != null)
 				throw new BusinessException("PAYROLL_REVIEW_SHEET_SELECTION_INVALID");
-			(period, verified) = await submissions.ReadPendingForExportAsync(selected.SubmissionId.Value, selected.Version.Value, revision);
+			(period, verified) = await submissions.ReadPendingForExportAsync(selected.SubmissionId.Value, selected.Version.Value);
 		}
 		else
 		{
@@ -82,7 +82,7 @@ public class PayrollReviewSheetSource(PayrollApprovalAccess access, PayrollSubmi
 				throw new BusinessException("PAYROLL_REVIEW_SHEET_SELECTION_INVALID");
 			(_, _, period) = PayrollRunRules.ParseMonth(selected.Month);
 			var run = await previews.GetAuthorizedRunAsync(selected.PreviewRunId.Value);
-			verified = await evidence.ReadCurrentAsync(access.TenantId, run.Id, revision,
+			verified = await evidence.ReadCurrentAsync(access.TenantId, run.Id, await revisions.LockMonthAsync(period),
 				period, selected.AcademicYearId, ids) ?? throw new BusinessException("PAYROLL_REVIEW_SHEET_EXPIRED");
 			var state = await queries.ToListAsync((await claims.GetQueryableAsync()).Where(x => x.Month == period && ids.Contains(x.EmployeeId)));
 			if (state.Any(x => x.SubmissionId.HasValue)) throw new BusinessException("PAYROLL_REVIEW_SHEET_EXPIRED");

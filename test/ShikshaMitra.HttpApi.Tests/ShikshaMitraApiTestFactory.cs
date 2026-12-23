@@ -287,6 +287,7 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 
 	protected override void ConfigureWebHost(IWebHostBuilder builder)
 	{
+		HrTestKeys.Initialize();
 		builder.UseEnvironment("Development");
 		builder.ConfigureAppConfiguration(configuration =>
 		{

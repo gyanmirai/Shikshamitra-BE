@@ -66,7 +66,7 @@ public partial class SalaryTemplateCalculationService(
 			preserveGross = false;
 		var esiResolution = input.EsiManagementMode == EsiManagement.External
 			? new SalaryTemplateEsiResolution(null, [], false, null)
-			: await esiContextResolver.ResolveAsync(effectiveMonth, input.StatutoryProfile, input.EmployeeId, input.EsiPolicyId, savedRevision?.EsiPolicyId == input.EsiPolicyId);
+			: await esiContextResolver.ResolveAsync(effectiveMonth, input.EmployeeId, input.EsiPolicyId, savedRevision?.EsiPolicyId == input.EsiPolicyId);
 		var applicationProfile = await ResolveApplicationProfileAsync(input, effectiveMonth, savedRevision);
 		var resolvedGross = preserveGross ? savedRevision!.GrossSalary : basis == SalaryInputBasis.Gross ? input.MonthlyAmount :
 			SalaryTemplateCalculator.Calculate(basis, input.MonthlyAmount, rules, components,
@@ -119,12 +119,12 @@ public partial class SalaryTemplateCalculationService(
 
 	private sealed record SavedRevision(SalaryInputBasis SalaryBasis, decimal QuotedMonthlyAmount, string EsiManagementMode,
 		Guid? EsiPolicyId, Guid? SourceSalaryTemplateVersionId, Guid? PfRuleId, decimal GrossSalary,
-		string OverridesJson, string CalculationSnapshotJson)
+		string OverridesJson, string CalculationSnapshotJson, string StatutoryProfile)
 	{
 		public bool Matches(CalculateSalaryTemplateRequestDto input, Guid versionId) =>
 			SalaryBasis == ParseSalaryBasis(input.SalaryBasis) && QuotedMonthlyAmount == input.MonthlyAmount &&
 			EsiManagementMode == input.EsiManagementMode && EsiPolicyId == input.EsiPolicyId &&
-			SourceSalaryTemplateVersionId == versionId &&
+			SourceSalaryTemplateVersionId == versionId && StatutoryProfile == input.StatutoryProfile &&
 			JsonNode.DeepEquals(JsonNode.Parse(OverridesJson), JsonNode.Parse(JsonSerializer.Serialize(input.Overrides)));
 	}
 
@@ -137,7 +137,7 @@ public partial class SalaryTemplateCalculationService(
 			.OrderByDescending(x => x.EffectiveMonth)
 			.ThenByDescending(x => x.RevisionNumber)
 			.Select(x => new SavedRevision(x.SalaryBasis, x.QuotedMonthlyAmount, x.EsiManagementMode, x.EsiPolicyId,
-				x.SourceSalaryTemplateVersionId, x.PfRuleId, x.GrossSalary, x.OverridesJson, x.CalculationSnapshotJson)));
+				x.SourceSalaryTemplateVersionId, x.PfRuleId, x.GrossSalary, x.OverridesJson, x.CalculationSnapshotJson, x.StatutoryProfile)));
 	}
 
 	private async Task<Dictionary<Guid, SalaryTemplateComponent>> LoadComponentsAsync(IReadOnlyList<SalaryTemplateRule> rules)

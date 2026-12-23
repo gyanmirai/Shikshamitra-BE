@@ -49,6 +49,7 @@ public class IndependentEsiBasisPayroll_Tests
 		var policyId = policies!.Single(policy => policy.IsDefault).Id;
 		var templateInput = new SaveSalaryTemplateDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Name = "Independent ESIC " + Guid.NewGuid().ToString("N"),
 			DefaultSalaryBasis = "GROSS",
 			DefaultEsiPolicyId = policyId,
@@ -62,6 +63,7 @@ public class IndependentEsiBasisPayroll_Tests
 		};
 		var previewResponse = await api.PostAsJsonAsync("/api/payroll/salary-templates/preview", new PreviewSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Rules = templateInput.Rules,
 			EsiPolicyId = policyId,
 			SalaryBasis = "GROSS",
@@ -190,6 +192,7 @@ public class IndependentEsiBasisPayroll_Tests
 			await workflow.EnrollAsync(employee.Id, "1234567890");
 			await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync($"/api/payroll/employees/{employee.Id}/compensation", await PayrollTestHelper.BindEsiPolicyVersionAsync(api, new SaveEmployeeCompensationDto
 			{
+				StatutoryProfile = "IN-GJ",
 				TemplateVersionId = template.EditableVersion.Id,
 				EsiPolicyId = policyId,
 				SalaryBasis = "GROSS",

@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-20
+updated_on: 2026-12-23
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -121,6 +121,31 @@ Follow these rules when changing HR:
 | Keep payroll snapshots auditable | Salary slips must explain the policy basis used at lock time |
 | Capture immutable report results | Background generation materializes tenant-owned row chunks inside a repeatable-read transaction; pagination and exports use only those chunks |
 | Update docs with behavior changes | HR docs are part of the handoff contract |
+
+## Payroll precision and review scope
+
+Payroll amounts remain decimal through the register, correction, settlement and salary slip contracts.
+Pay element amounts use two decimal places and percentages use six.
+Monthly tax reads group effective rules by jurisdiction once per batch and resolve them using each approved salary revision.
+
+Attendance and adjustment changes affect the employee’s payroll month within the current school.
+Shared payroll inputs still require recalculation.
+On successful publication, [review continuity](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollReviewContinuity.cs) checks the source school, academic year, scope and calculation version.
+It compares protected evidence over the employee, register, daily attendance, correction basis and bank details before retaining the reviewer and timestamp.
+Missing or changed evidence requires a fresh review.
+Submissions, approvals and locks never carry forward.
+
+### Multiple API and worker instances
+
+Use the same [employee encryption keys](references/employee-field-protection.md) and ASP.NET Core Data Protection key ring on every replica.
+Template previews, review continuity, review sheets and submission evidence must be readable on a different worker.
+Set `DataProtection__SharedDirectory` to the absolute path of an existing shared, access-controlled directory and `DataProtection__ApplicationName` to the same environment-specific name on every replica.
+Use `DataProtection__CertificatePath` for an absolute path to the same private RSA certificate in PFX format on each machine, with `DataProtection__CertificatePassword` from the secret store.
+Keep the certificate outside the shared directory.
+Back up the keys and certificate separately and retain decryption capability during rotation.
+A partial configuration prevents startup.
+Without these settings ASP.NET Core uses its normal single-host defaults.
+See [Microsoft key storage guidance](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/overview).
 
 ## Payroll dependency graph
 

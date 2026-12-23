@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
@@ -26,13 +25,8 @@ public class PayrollAdjustmentAppWorkflow(
 	{
 		var (year, monthNumber, internalMonthYear) = PayrollRunRules.ParseMonth(month);
 		await academicYearScopeResolver.ResolveAsync(academicYearId, year, monthNumber);
-		var employeeIds = employeeId.HasValue
-			? PayrollTargetEmployeeResolver.ResolveTargetEmployees(
-					await scopedEmployeeResolver.ResolveScopedTargetEmployeesAsync(year, monthNumber, new List<Guid> { employeeId.Value }),
-					new List<Guid> { employeeId.Value })
-				.Select(x => x.Id)
-				.ToList()
-			: (await scopedEmployeeResolver.ResolveScopedTargetEmployeesAsync(year, monthNumber, null)).Select(x => x.Id).ToList();
+		var employeeIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(
+			year, monthNumber, employeeId.HasValue ? [employeeId.Value] : null);
 
 		return await adjustmentReader.GetListAsync(internalMonthYear, employeeIds);
 	}
@@ -41,8 +35,8 @@ public class PayrollAdjustmentAppWorkflow(
 	{
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(request.Month);
 		var academicYearId = await academicYearScopeResolver.ResolveAsync(request.AcademicYearId, year, month);
-		var targetEmployees = await scopedEmployeeResolver.ResolveScopedTargetEmployeesAsync(year, month, new List<Guid> { request.EmployeeId });
-		await reviewWorkflow.EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetEmployees);
+		var targetIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { request.EmployeeId });
+		await reviewWorkflow.EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetIds);
 		var adjustment = await adjustmentWorkflow.CreateAsync(request, internalMonthYear);
 		await snapshotRefresher.RefreshForEmployeeIdsAsync(
 			internalMonthYear,
@@ -58,8 +52,8 @@ public class PayrollAdjustmentAppWorkflow(
 	{
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(request.Month);
 		var academicYearId = await academicYearScopeResolver.ResolveAsync(request.AcademicYearId, year, month);
-		var targetEmployees = await scopedEmployeeResolver.ResolveScopedTargetEmployeesAsync(year, month, new List<Guid> { request.EmployeeId });
-		await reviewWorkflow.EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetEmployees);
+		var targetIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { request.EmployeeId });
+		await reviewWorkflow.EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetIds);
 		var adjustment = await adjustmentWorkflow.UpdateAsync(id, request, internalMonthYear);
 		await snapshotRefresher.RefreshForEmployeeIdsAsync(
 			internalMonthYear,
@@ -75,8 +69,8 @@ public class PayrollAdjustmentAppWorkflow(
 	{
 		var adjustment = await adjustmentReader.GetOrThrowAsync(id);
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(adjustment.MonthYear);
-		var targetEmployees = await scopedEmployeeResolver.ResolveScopedTargetEmployeesAsync(year, month, new List<Guid> { adjustment.EmployeeId });
-		await reviewWorkflow.EnsureReviewCanChangeAsync(adjustment.MonthYear, adjustment.MonthYear, targetEmployees);
+		var targetIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { adjustment.EmployeeId });
+		await reviewWorkflow.EnsureReviewCanChangeAsync(adjustment.MonthYear, adjustment.MonthYear, targetIds);
 		adjustment = await adjustmentWorkflow.DeleteAsync(id);
 		await snapshotRefresher.RefreshForEmployeeIdsAsync(
 			internalMonthYear,

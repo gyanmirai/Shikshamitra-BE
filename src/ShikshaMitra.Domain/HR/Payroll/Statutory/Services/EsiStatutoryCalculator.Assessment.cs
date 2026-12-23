@@ -69,22 +69,7 @@ public static partial class EsiStatutoryCalculator
 
 		var coverageWages = CalculateWages(rule, eligibilityWageLines).StatutoryWages;
 
-		var forcedCovered = coverageOverride?.OverrideType == StatutoryOverrideType.ForceCovered;
-		var continuingCoverage = enrollment is not null &&
-			enrollment.Status is EmployeeStatutoryEnrollmentStatus.Covered or EmployeeStatutoryEnrollmentStatus.RegistrationPending &&
-			(!enrollment.CoveredFrom.HasValue || enrollment.CoveredFrom.Value.Date <= monthEnd) &&
-			(!enrollment.CoveredTo.HasValue || enrollment.CoveredTo.Value.Date >= monthStart) &&
-			enrollment.ContributionPeriodEnd.HasValue &&
-			enrollment.ContributionPeriodEnd.Value.Date >= monthStart;
-		var underCeiling = coverageWages <= wageCeiling;
-		var isCovered = forcedCovered || continuingCoverage || underCeiling;
-		var decision = forcedCovered
-			? "FORCE_COVERED_OVERRIDE"
-			: continuingCoverage && !underCeiling
-				? "CONTRIBUTION_PERIOD_CONTINUATION"
-				: underCeiling
-					? "WITHIN_WAGE_CEILING"
-					: "ABOVE_WAGE_CEILING";
+		var (isCovered, decision) = CoverageDecision(coverageOverride, enrollment, monthStart, monthEnd, coverageWages, wageCeiling);
 
 		var fullMonthCalculationWageLines = ResolveWages(fullMonthWageLines, calculationSettings.CalculationBasis, calculationSettings.CalculationComponentId);
 		wageLines = ResolveWages(wageLines, calculationSettings.CalculationBasis, calculationSettings.CalculationComponentId);
@@ -117,10 +102,7 @@ public static partial class EsiStatutoryCalculator
 		var (totalRemuneration, includedWages, specifiedExclusions, exclusionAddBack, inKindWages, statutoryWages)
 			= CalculateWages(rule, wageLines);
 		var fullMonthCalculationWages = CalculateWages(rule, fullMonthCalculationWageLines).StatutoryWages;
-		decimal? referenceWages = assessmentLines.Any(x => x.Treatment == StatutoryWageTreatment.Unclassified)
-			? null : CalculateWages(rule, assessmentLines).StatutoryWages;
-		if (referenceWages == null) issueCodes.Add("ESI_STATUTORY_ASSESSMENT_UNAVAILABLE");
-		else if (referenceWages != statutoryWages) issueCodes.Add("ESI_BASIS_RECONCILIATION_DIFFERENCE");
+		var referenceWages = ReconcileAssessment(rule, assessmentLines, statutoryWages, issueCodes);
 
 		if (!isCovered)
 		{
@@ -131,6 +113,51 @@ public static partial class EsiStatutoryCalculator
 			{ EligibilityWages = coverageWages, EmployeePercentage = employeePercentage, EmployerPercentage = employerPercentage, CalculationSettings = calculationSettings };
 		}
 
+		var contributions = Contributions(rule, enrollment, activeOverrides, monthStart, monthEnd,
+			fullMonthCalculationWages, statutoryWages, employeePercentage, employerPercentage, issueCodes);
+		return new EsiStatutoryCalculationResult(
+			true, true, decision, totalRemuneration, includedWages, specifiedExclusions,
+			exclusionAddBack, inKindWages, statutoryWages, wageCeiling,
+			contributions.Employee, contributions.Employer, contributions.Government, periodStart, periodEnd, issueCodes)
+		{
+			EligibilityWages = coverageWages,
+			EmployeePercentage = employeePercentage,
+			EmployerPercentage = employerPercentage,
+			EmployeeShareExempt = contributions.EmployeeExempt,
+			CalculationSettings = calculationSettings,
+			ReferenceStatutoryWages = referenceWages
+		};
+	}
+
+	private static decimal? ReconcileAssessment(StatutoryRuleVersion rule, IReadOnlyList<StatutoryWageLine> assessmentLines,
+		decimal statutoryWages, List<string> issueCodes)
+	{
+		decimal? referenceWages = assessmentLines.Any(x => x.Treatment == StatutoryWageTreatment.Unclassified)
+			? null : CalculateWages(rule, assessmentLines).StatutoryWages;
+		if (referenceWages == null) issueCodes.Add("ESI_STATUTORY_ASSESSMENT_UNAVAILABLE");
+		else if (referenceWages != statutoryWages) issueCodes.Add("ESI_BASIS_RECONCILIATION_DIFFERENCE");
+		return referenceWages;
+	}
+
+	private static (bool Covered, string Decision) CoverageDecision(StatutoryOverride? coverageOverride,
+		EmployeeStatutoryEnrollment? enrollment, DateTime monthStart, DateTime monthEnd, decimal coverageWages, decimal wageCeiling)
+	{
+		if (coverageOverride?.OverrideType == StatutoryOverrideType.ForceCovered) return (true, "FORCE_COVERED_OVERRIDE");
+		if (coverageWages <= wageCeiling) return (true, "WITHIN_WAGE_CEILING");
+		var continuingCoverage = enrollment is not null &&
+			enrollment.Status is EmployeeStatutoryEnrollmentStatus.Covered or EmployeeStatutoryEnrollmentStatus.RegistrationPending &&
+			(!enrollment.CoveredFrom.HasValue || enrollment.CoveredFrom.Value.Date <= monthEnd) &&
+			(!enrollment.CoveredTo.HasValue || enrollment.CoveredTo.Value.Date >= monthStart) &&
+			enrollment.ContributionPeriodEnd.HasValue &&
+			enrollment.ContributionPeriodEnd.Value.Date >= monthStart;
+		return continuingCoverage ? (true, "CONTRIBUTION_PERIOD_CONTINUATION") : (false, "ABOVE_WAGE_CEILING");
+	}
+
+	private static (decimal Employee, decimal Employer, decimal Government, bool EmployeeExempt) Contributions(
+		StatutoryRuleVersion rule, EmployeeStatutoryEnrollment? enrollment, IReadOnlyList<StatutoryOverride> activeOverrides,
+		DateTime monthStart, DateTime monthEnd, decimal fullMonthCalculationWages, decimal statutoryWages,
+		decimal employeePercentage, decimal employerPercentage, List<string> issueCodes)
+	{
 		if (string.IsNullOrWhiteSpace(enrollment?.InsuranceNumber))
 		{
 			issueCodes.Add(InsuranceNumberIssue);
@@ -142,14 +169,9 @@ public static partial class EsiStatutoryCalculator
 		var employerContribution = ApplyRounding(statutoryWages * employerPercentage / 100m, rule.RoundingPolicy);
 		var employeeAmountOverride = activeOverrides.FirstOrDefault(x => x.OverrideType == StatutoryOverrideType.EmployeeAmount);
 		var employerAmountOverride = activeOverrides.FirstOrDefault(x => x.OverrideType == StatutoryOverrideType.EmployerAmount);
-		if (employeeAmountOverride?.Amount is { } employeeOverrideAmount)
-		{
-			employeeContribution = employeeOverrideAmount;
-		}
-		if (employerAmountOverride?.Amount is { } employerOverrideAmount)
-		{
-			employerContribution = employerOverrideAmount;
-		}
+		employeeContribution = employeeAmountOverride?.Amount ?? employeeContribution;
+		employerContribution = employerAmountOverride?.Amount ?? employerContribution;
+
 		var governmentContribution = 0m;
 		var hasValidDisabilityRelief = enrollment is
 		{
@@ -170,17 +192,7 @@ public static partial class EsiStatutoryCalculator
 			governmentContribution = employerContribution;
 			employerContribution = 0m;
 		}
-		return new EsiStatutoryCalculationResult(
-			true, true, decision, totalRemuneration, includedWages, specifiedExclusions,
-			exclusionAddBack, inKindWages, statutoryWages, wageCeiling,
-			employeeContribution, employerContribution, governmentContribution, periodStart, periodEnd, issueCodes)
-		{
-			EligibilityWages = coverageWages,
-			EmployeePercentage = employeePercentage,
-			EmployerPercentage = employerPercentage,
-			EmployeeShareExempt = employeeShareExempt && employeeAmountOverride?.Amount == null,
-			CalculationSettings = calculationSettings,
-			ReferenceStatutoryWages = referenceWages
-		};
+		return (employeeContribution, employerContribution, governmentContribution,
+			employeeShareExempt && employeeAmountOverride?.Amount == null);
 	}
 }

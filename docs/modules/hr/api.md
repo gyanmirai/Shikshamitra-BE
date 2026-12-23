@@ -335,6 +335,9 @@ The staff reporting hierarchy uses the same descendant read and returns each lev
 `GET /api/employees/reporting-manager/{managerId}/employees` allows the linked manager or a verified school-wide administrator.
 
 `GET /api/leave-management/calendar` compares the local date components of the requested range with stored leave business dates, inclusive at both ends.
+The optional `mediumStageId` narrows the authorized staff set before counting and paging.
+An unknown stage or one outside the caller's academic scope returns an empty page.
+The effective direct staff assignment takes precedence over role assignments, which must agree on a single stage to qualify.
 Leave list, detail and calendar responses return the stored school dates at midnight, including for historical requests that carried a time.
 
 For new half-day requests, send a single date, `halfDay=true`, `shiftHalf` and the preview confirmation fields.

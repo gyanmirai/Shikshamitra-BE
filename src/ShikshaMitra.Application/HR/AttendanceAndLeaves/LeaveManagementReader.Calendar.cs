@@ -20,13 +20,17 @@ public partial class LeaveManagementReader
 		var range = ResolveCalendarDateRange(input, academicYear);
 
 		var (scopedEmployeeIds, markedEmployeeIds) = await leaveActorAccessService.ResolveStaffReadScopesAsync();
+		if (input.MediumStageId is Guid stageId &&
+			!await leaveMediumStageResolver.CanFilterAsync(stageId, input.AcademicYearId))
+			return new LeaveManagementCalendarResultDto { Items = [] };
 
 		var skip = (input.Page - 1) * input.PageSize;
 		var filters = new LeaveManagementListFilters(
 			input.AcademicYearId,
 			input.Status,
 			input.LeavePolicyId,
-			ParsePaidType(input.PaidType));
+			ParsePaidType(input.PaidType),
+			input.MediumStageId);
 
 		var (totalCount, pageIds) = await employeeLeaveRepository.GetPagedIdsForCalendarAsync(
 			DateOnly.FromDateTime(range.Start),

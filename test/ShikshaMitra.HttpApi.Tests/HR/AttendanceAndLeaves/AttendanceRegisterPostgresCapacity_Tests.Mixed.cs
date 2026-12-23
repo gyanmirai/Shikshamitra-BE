@@ -74,14 +74,15 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 			foreach (var school in schools)
 			{
 				var first = await SendAsync(school, route, 0);
-				output.WriteLine($"First {school.Name} {route} {first.Elapsed:F0} ms.");
+				output.WriteLine($"First {school.Name} {route} {first.Elapsed:F0} ms, db {first.Db:F1} ms, db-open {first.Open:F1} ms.");
 				first.Error.ShouldBeNull();
 			}
 
 			using var commands = new SqlCommandCount();
 			var samples = new List<Sample>();
 			var started = Stopwatch.GetTimestamp();
-			for (var round = 1; round <= Samples; round++)
+			var rounds = Environment.GetEnvironmentVariable("HR_ATTENDANCE_REGISTER_SUSTAINED") == "1" ? 100 : Samples;
+			for (var round = 1; round <= rounds; round++)
 			{
 				// Keep at most one writer per school so detail reads see either adjacent revision.
 				var requests = from school in schools from route in routes select SendAsync(school, route, round);
@@ -93,9 +94,27 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				var detail = await school.Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(
 					$"{school.Url(1)}&employeeId={school.Employee}&includeDays=true", JsonOptions);
 				var saved = detail!.Items.Single().Days.Single();
-				saved.Remarks.ShouldBe(school.Remark(Samples));
+				saved.Remarks.ShouldBe(school.Remark(rounds));
 				saved.HoursWorked.ShouldBe("07:55"); // 09:05 to 17:00, unaffected by remark edits.
 			}
+			await Task.WhenAll(schools.Select(school => VerifyCompetingCorrectionsAsync(school, rounds)));
+			output.WriteLine("Verified two concurrent corrections per school on the same employee day.");
+		}
+
+		private async Task VerifyCompetingCorrectionsAsync(School school, int rounds)
+		{
+			var writes = await Task.WhenAll(SendAsync(school, Route.Correction, rounds + 1),
+				SendAsync(school, Route.Correction, rounds + 2));
+			foreach (var write in writes) write.Error.ShouldBeNull();
+
+			var detail = await school.Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(
+				$"{school.Url(1)}&employeeId={school.Employee}&includeDays=true", JsonOptions);
+			var row = detail!.Items.Single();
+			row.EmployeeId.ShouldBe(school.Employee);
+			var day = row.Days.Single();
+			day.Remarks.ShouldBeOneOf(school.Remark(rounds + 1), school.Remark(rounds + 2));
+			day.HoursWorked.ShouldBe("07:55");
+			day.Status.ShouldBe(AttendanceRegisterStatus.Present);
 		}
 
 		private async Task<Sample> SendAsync(School school, Route route, int round)

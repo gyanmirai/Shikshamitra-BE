@@ -81,6 +81,7 @@ public partial class InitialSetupApi_Tests
 		var replay = (await retry.Content.ReadFromJsonAsync<InitialSetupDto>())!;
 		replay.CreatedUsers.Count.ShouldBe(2);
 		replay.ConcurrencyStamp.ShouldBe(result.ConcurrencyStamp);
+		(await GetAsync(school)).CreatedUsers.Count.ShouldBe(2);
 	}
 
 	private async Task<InitialSetupDto> PrepareUsersStepAsync(System.Net.Http.HttpClient school)

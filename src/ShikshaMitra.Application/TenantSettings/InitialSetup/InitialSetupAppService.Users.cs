@@ -4,7 +4,6 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Identity;
 using Volo.Abp;
 using Volo.Abp.Auditing;
 using Volo.Abp.Data;
@@ -39,13 +38,14 @@ public partial class InitialSetupAppService
 		{
 			user = await identityUsers.CreateAsync(input);
 		}
-		catch (AbpIdentityResultException exception)
+		catch (AbpIdentityResultException error)
 		{
-			// Identity returns these as uncoded failures. Map only known duplicates after authorization.
-			if (exception.IdentityResult.Errors.Any(error => error.Code == nameof(IdentityErrorDescriber.DuplicateUserName)))
-				throw new BusinessException(InitialSetupErrorCodes.DuplicateUserName);
-			if (exception.IdentityResult.Errors.Any(error => error.Code == nameof(IdentityErrorDescriber.DuplicateEmail)))
-				throw new BusinessException(InitialSetupErrorCodes.DuplicateEmail);
+			// Translate only identity validation after authorization. Keep all other failures intact.
+			foreach (var failure in error.IdentityResult.Errors)
+			{
+				if (failure.Code == "DuplicateUserName") throw new BusinessException(InitialSetupErrorCodes.DuplicateUserName);
+				if (failure.Code == "DuplicateEmail") throw new BusinessException(InitialSetupErrorCodes.DuplicateEmail);
+			}
 			throw;
 		}
 		completedRequests.Add(new SetupUserSummary { RequestId = input.RequestId, Id = user.Id, UserName = user.UserName, Email = user.Email });

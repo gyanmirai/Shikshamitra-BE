@@ -17,6 +17,7 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 [RemoteService(false)]
 public partial class PayrollReviewWorkflow(
 	PayrollPreviewReviewGuard previewGuard,
+	PayrollReviewContinuity continuity,
 	IRepository<PayrollEmployeeClaim, Guid> claims,
 	IRepository<PayrollSubmission, Guid> submissions,
 	ISalarySlipRepository salarySlipRepository,
@@ -74,13 +75,18 @@ public partial class PayrollReviewWorkflow(
 				.WithData("employeeIds", missingAttendanceIds);
 		}
 
+		var changes = targetEmployees.Where(employee =>
+			existingByEmployee.GetValueOrDefault(employee.Id)?.PreviewRunId != request.PreviewRunId).ToList();
+		var reviewEvidence = await continuity.ReadEvidenceAsync(changes
+			.ToDictionary(employee => employee.Id, employee => snapshotByEmployee[employee.Id]));
 		var reviewedAt = Clock.Now;
 		var updated = 0;
 
-		foreach (var employee in targetEmployees)
+		foreach (var employee in changes)
 		{
-			if (existingByEmployee.TryGetValue(employee.Id, out var existingReview) && existingReview.PreviewRunId == request.PreviewRunId)
-				continue;
+			var existingReview = existingByEmployee.GetValueOrDefault(employee.Id);
+			if (!reviewEvidence.TryGetValue(employee.Id, out var digest))
+				throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 			var evidence = snapshotByEmployee[employee.Id];
 			var profile = evidence.StatutoryApplicationJson == null ? null : JsonSerializer.Deserialize<ShikshaMitra.HR.Payroll.Statutory.PayrollStatutoryApplication>(evidence.StatutoryApplicationJson)?.Profile;
 			var warnings = issuesByEmployee[employee.Id];
@@ -88,12 +94,14 @@ public partial class PayrollReviewWorkflow(
 			{
 				existingReview.Refresh(actorUserId, reviewedAt, request.PreviewRunId);
 				existingReview.AcknowledgeWarnings(warnings, profile?.VersionId);
+				continuity.Capture(existingReview, digest);
 				await payrollRunReviewRepository.UpdateAsync(existingReview, autoSave: false);
 			}
 			else
 			{
 				var review = new PayrollRunReview(GuidGenerator.Create(), CurrentTenant.Id, internalMonthYear, employee.Id, actorUserId, reviewedAt, request.PreviewRunId);
 				review.AcknowledgeWarnings(warnings, profile?.VersionId);
+				continuity.Capture(review, digest);
 				await payrollRunReviewRepository.InsertAsync(review, autoSave: false);
 			}
 

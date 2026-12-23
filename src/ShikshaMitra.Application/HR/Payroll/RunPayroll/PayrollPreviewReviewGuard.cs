@@ -16,7 +16,7 @@ public class PayrollPreviewReviewGuard(PayrollPreviewRunAppService previews, IPa
 	{
 		if (previewRunId == Guid.Empty || employeeIds == null || employeeIds.Count == 0 || employeeIds.Any(x => x == Guid.Empty))
 			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
-		var revision = await revisions.LockAsync();
+		var revision = await revisions.LockMonthAsync(PayrollRunRules.ParseMonth(month).InternalFormat);
 		var run = await previews.GetAuthorizedRunAsync(previewRunId);
 		var (year, monthNumber, _) = PayrollRunRules.ParseMonth(month);
 		if (run.Month != $"{year:0000}-{monthNumber:00}" || run.AcademicYearId != academicYearId ||

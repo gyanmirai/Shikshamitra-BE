@@ -53,7 +53,7 @@ public class HRDashboardPayrollReader(
 				Reviewed = reviewed.Any(review => review.EmployeeId == x.EmployeeId)
 			}));
 		if (rows.Count != eligible.Count || !eligible.ToHashSet().SetEquals(rows.Select(x => x.EmployeeId))
-			|| run.InputRevision != await revisions.ReadAsync())
+			|| run.InputRevision != await revisions.ReadMonthAsync(month))
 			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 
 		var pending = rows.Where(row => !issued.Contains(row.EmployeeId))

@@ -1,14 +1,15 @@
 ﻿using System;
 using System.Linq;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Payroll.RunPayroll;
-using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Setup;
 using ShikshaMitra.Library.Shared;
 using Volo.Abp.MultiTenancy;
@@ -19,6 +20,7 @@ public partial class ShikshaMitraDbContext
 {
 	public DbSet<PayrollPreviewRun> PayrollPreviewRuns { get; set; }
 	public DbSet<PayrollPreviewEmployee> PayrollPreviewEmployees { get; set; }
+	public DbSet<PayrollMonthRevision> PayrollMonthRevisions { get; set; }
 	public DbSet<PayrollInputRevision> PayrollInputRevisions { get; set; }
 	public DbSet<PayrollApprovalSettings> PayrollApprovalSettings { get; set; }
 	public DbSet<PayrollSubmission> PayrollSubmissions { get; set; }
@@ -40,6 +42,8 @@ public partial class ShikshaMitraDbContext
 		foreach (var change in changes)
 		{
 			if (change.Payroll) Database.ExecuteSqlInterpolated(InvalidatePayrollInputs(change.Tenant));
+			foreach (var month in change.Months)
+				Database.ExecuteSqlInterpolated(InvalidatePayrollMonth(change.Tenant!.Value, month));
 			if (change.HrSetup) Database.ExecuteSqlInterpolated(InvalidateHrSetup(change.Tenant!.Value));
 		}
 		var result = SaveGrNumberChanges(acceptAllChangesOnSuccess);
@@ -62,6 +66,8 @@ public partial class ShikshaMitraDbContext
 		foreach (var change in changes)
 		{
 			if (change.Payroll) await Database.ExecuteSqlInterpolatedAsync(InvalidatePayrollInputs(change.Tenant), cancellationToken);
+			foreach (var month in change.Months)
+				await Database.ExecuteSqlInterpolatedAsync(InvalidatePayrollMonth(change.Tenant!.Value, month), cancellationToken);
 			if (change.HrSetup) await Database.ExecuteSqlInterpolatedAsync(InvalidateHrSetup(change.Tenant!.Value), cancellationToken);
 		}
 		var result = await SaveGrNumberChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
@@ -69,7 +75,7 @@ public partial class ShikshaMitraDbContext
 		return result;
 	}
 
-	private (Guid? Tenant, bool Payroll, bool HrSetup)[] ReadInputChanges() => ChangeTracker.Entries()
+	private (Guid? Tenant, bool Payroll, string[] Months, bool HrSetup)[] ReadInputChanges() => ChangeTracker.Entries()
 		.Where(entry => entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
 		.Select(entry => new
 		{
@@ -80,11 +86,46 @@ public partial class ShikshaMitraDbContext
 		})
 		.Where(change => (change.Payroll || (change.HrSetup && change.Tenant.HasValue)) && !IsAdvisorySetupReviewOnly(change.Entry))
 		.GroupBy(change => change.Tenant).OrderBy(group => group.Key)
-		.Select(group => (group.Key, group.Any(change => change.Payroll), group.Key.HasValue && group.Any(change => change.HrSetup)))
+		.Select(group =>
+		{
+			var payroll = group.Where(change => change.Payroll).ToArray();
+			var months = payroll.Select(change => PayrollMonth(change.Entry)).ToArray();
+			// A shared change supersedes all monthly changes in the same atomic save.
+			var shared = payroll.Length != 0 && (group.Key == null || months.Any(month => month == null));
+			return (group.Key, shared, shared ? Array.Empty<string>() : months.OfType<string>().Distinct().Order().ToArray(),
+				group.Key.HasValue && group.Any(change => change.HrSetup));
+		})
 		.ToArray();
+
+	private static string? PayrollMonth(EntityEntry entry) => entry.Entity switch
+	{
+		// A move across periods affects both. Fall back to the shared fence for such exceptional writes.
+		EmployeeAttendance row when entry.State != EntityState.Modified ||
+			Equals(entry.Property(nameof(row.AttendanceDate)).OriginalValue, row.AttendanceDate)
+			=> row.AttendanceDate.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+		EmployeeLeave leave when leave.StartDateOnly.Year == leave.EndDateOnly.Year &&
+			leave.StartDateOnly.Month == leave.EndDateOnly.Month &&
+			Equals(entry.Property(nameof(leave.StartDateOnly)).OriginalValue, leave.StartDateOnly) &&
+			Equals(entry.Property(nameof(leave.EndDateOnly)).OriginalValue, leave.EndDateOnly)
+			=> leave.StartDateOnly.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+		PayrollAdjustment adjustment when entry.State != EntityState.Modified ||
+			Equals(entry.Property(nameof(adjustment.MonthYear)).OriginalValue, adjustment.MonthYear)
+			=> PayrollRunRules.ParseMonth(adjustment.MonthYear).InternalFormat,
+		_ => null
+	};
+
+	private static FormattableString InvalidatePayrollMonth(Guid tenantId, string month) => $"""
+		INSERT INTO "HR_PayrollMonthRevisions" ("TenantId", "Month", "Revision") VALUES ({tenantId}, {month}, {Guid.NewGuid()})
+		ON CONFLICT ("TenantId", "Month") DO UPDATE SET "Revision" = EXCLUDED."Revision"
+		""";
 
 	private bool PreparePayrollInputChange(EntityEntry entry)
 	{
+		// Payroll consumes approved leave. An approval and its subsequent cancellation both affect pay.
+		if (entry.Entity is EmployeeLeave leave && leave.Status != EmployeeLeaveStatusType.Approved &&
+			entry.Property(nameof(leave.Status)).OriginalValue is not EmployeeLeaveStatusType.Approved)
+			return false;
+
 		var attendance = entry.Entity as EmployeeAttendance;
 		var isLinkedImportRow = entry.Entity is AttendanceImportRow { HasVerifiedAttendanceRemarksUpdate: true };
 		var remarksOnly = (attendance != null || isLinkedImportRow) && IsTrackedRemarksOnly(entry);
@@ -120,14 +161,19 @@ public partial class ShikshaMitraDbContext
 	internal static bool IsPayrollInput(object entity, Type? entityType = null)
 	{
 		if (entity is PayrollAdjustment adjustment) return !adjustment.IsSystemGenerated;
-		// Formal appraisals have no compensation side effects and must not invalidate a payroll preview.
-		if (entity is AppraisalRubric or AppraisalCycle or StaffAppraisal) return false;
+		if (entity is EmployeeFamilyMember or NotificationInfo or ShikshaMitra.HR.AttendanceAndLeaves.Settings.AutomatedNotificationsSettings or StaffAttendanceDayLock)
+			return false;
 		if (entity is LeaveYearEndSettlementRun) return false;
 		if (entity is LeaveYearEndSettlementItem settlement)
 			return settlement.Status == LeaveYearEndSettlementItemStatus.Finalized;
 		if (entity is HrSetupConfigurationRevision or HrSetupReadinessSnapshot) return false;
 		var ns = (entityType ?? entity.GetType()).Namespace ?? "";
 		return (ns.StartsWith("ShikshaMitra.HR.", StringComparison.Ordinal)
+			&& !ns.StartsWith("ShikshaMitra.HR.ProfessionalManagement", StringComparison.Ordinal)
+			&& !ns.StartsWith("ShikshaMitra.HR.Payroll.AttendanceImports", StringComparison.Ordinal)
+			&& !ns.StartsWith("ShikshaMitra.HR.Employees.ICards", StringComparison.Ordinal)
+			&& !ns.StartsWith("ShikshaMitra.HR.Employees.Onboarding", StringComparison.Ordinal)
+			&& !ns.StartsWith("ShikshaMitra.HR.Calendar.Event", StringComparison.Ordinal)
 			&& !ns.StartsWith("ShikshaMitra.HR.Payroll.RunPayroll", StringComparison.Ordinal)
 			&& !ns.StartsWith("ShikshaMitra.HR.Payroll.SalarySlips", StringComparison.Ordinal)
 			&& !ns.StartsWith("ShikshaMitra.HR.Audit", StringComparison.Ordinal)

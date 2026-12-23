@@ -252,6 +252,8 @@ public class PayslipDeliveryAuthority_Tests
 	{
 		private int _locks;
 		public Task<Guid> ReadAsync() => inner.ReadAsync();
+		public Task<Guid> ReadMonthAsync(string month) => inner.ReadMonthAsync(month);
+		public Task<Guid> LockMonthAsync(string month) => inner.LockMonthAsync(month);
 		public async Task<Guid> LockAsync()
 		{
 			if (++_locks == 2) await beforeSend();

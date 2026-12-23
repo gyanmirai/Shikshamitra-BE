@@ -172,9 +172,9 @@ public partial class PayrollPreviewRunAppService
 					EmployeeId = row.EmployeeId, EmployeeName = facts?.EmployeeName ?? row.EmployeeName,
 					EmployeeIdentifier = facts?.EmployeeCode ?? row.Code, IsLocked = true, ReviewStatus = ReviewStatuses.Locked,
 					IsIssuedWithoutRegisterDetails = facts?.FullGrossSalary == null || facts.PayableDays == null || facts.PayrollBasisDays == null,
-					FullGrossSalary = (double) (facts?.FullGrossSalary ?? 0m),
-					GrossSalary = (double) (facts?.GrossSalary ?? 0m), NetPay = (double) row.NetSalary, TotalDeduction = (double) row.TotalDeduction,
-					PayableDays = (double) (facts?.PayableDays ?? 0m), TotalWorkingDays = (double) (facts?.PayrollBasisDays ?? 0m)
+					FullGrossSalary = (facts?.FullGrossSalary ?? 0m),
+					GrossSalary = (facts?.GrossSalary ?? 0m), NetPay = row.NetSalary, TotalDeduction = row.TotalDeduction,
+					PayableDays = (facts?.PayableDays ?? 0m), TotalWorkingDays = (facts?.PayrollBasisDays ?? 0m)
 				});
 			}
 		}
@@ -182,7 +182,7 @@ public partial class PayrollPreviewRunAppService
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.DetailsRead);
 
 		var isCurrent = workingRun is { HasCurrentCalculationVersion: true }
-			&& workingRun.InputRevision == await revisions.ReadAsync();
+			&& workingRun.InputRevision == await revisions.ReadMonthAsync(workingRun.Month);
 		var summary = workingRun?.SummaryJson is { } json
 			? JsonSerializer.Deserialize<RunPayrollReadinessSummary>(json)!
 			: new RunPayrollReadinessSummary { Month = canonicalMonth };

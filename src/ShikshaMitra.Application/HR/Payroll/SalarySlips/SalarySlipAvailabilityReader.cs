@@ -48,7 +48,7 @@ public class SalarySlipAvailabilityReader(SalarySlipIssuedReader issuedReader,
 			.Where(x => x.TenantId == tenantId && x.EmployeeId == employeeId && x.MonthYear == month)
 			.Select(x => new { x.ReviewStatus }));
 		if (snapshot == null) return Describe(employeeId, month, "NOT_PREPARED");
-		var current = latest?.Status == "SUCCEEDED" && latest.InputRevision == await revisions.ReadAsync();
+		var current = latest?.Status == "SUCCEEDED" && latest.InputRevision == await revisions.ReadMonthAsync(month);
 		if (current && snapshot.ReviewStatus == ReviewStatuses.Reviewed &&
 			await reviews.AnyAsync(x => x.TenantId == tenantId && x.EmployeeId == employeeId &&
 				x.MonthYear == month && x.PreviewRunId == latest!.Id))

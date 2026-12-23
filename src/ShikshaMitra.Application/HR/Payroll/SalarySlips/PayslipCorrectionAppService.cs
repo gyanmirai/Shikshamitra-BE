@@ -54,8 +54,9 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	{
 		await EnsureEditAsync();
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Add);
-		var revision = await fence.LockAsync();
+		await fence.LockAsync();
 		var correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
+		var revision = await fence.LockMonthAsync(correction.SourceMonth);
 		var candidate = JsonSerializer.Deserialize<RunPayrollItem>(correction.CandidateJson ?? "null")
 			?? throw new BusinessException(HRErrorCodes.PayslipConflict);
 		EnsureSameCalculation(candidate, await RecalculateAsync(correction));

@@ -208,6 +208,8 @@ public class PayslipTimestampMigration_Tests
 	{
 		private int _locks;
 		public Task<Guid> ReadAsync() => inner.ReadAsync();
+		public Task<Guid> ReadMonthAsync(string month) => inner.ReadMonthAsync(month);
+		public Task<Guid> LockMonthAsync(string month) => inner.LockMonthAsync(month);
 		public Task<Guid> LockAsync() => ++_locks == 2
 			? throw new InvalidOperationException("Synthetic interruption after persisted claim and before send") : inner.LockAsync();
 	}

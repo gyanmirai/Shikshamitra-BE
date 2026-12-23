@@ -103,8 +103,9 @@ public partial class PayslipCorrectionAppService
 	public virtual async Task<PayslipCorrectionDto> CalculateAsync(Guid id, CalculatePayslipCorrectionDto input)
 	{
 		await EnsureEditAsync();
-		var revision = await fence.LockAsync();
+		await fence.LockAsync();
 		var correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
+		var revision = await fence.LockMonthAsync(correction.SourceMonth);
 		if (correction.CorrectionBasisVersion.HasValue)
 		{
 			if (input.AttendanceEdits is null || input.Attendance is { Count: > 0 })

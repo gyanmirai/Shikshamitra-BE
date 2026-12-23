@@ -83,6 +83,9 @@ public partial class AttendanceRegisterLookupReader
 			dateList.RemoveAll(date => !possibleHolidays.Contains(date));
 			if (dateList.Count == 0) return result;
 		}
+		// A summary only reads staff to resolve policies. Tracking the entire school
+		// adds repeated change detection to the remaining register queries.
+		using var tracking = holidaysOnly ? employeeRepository.DisableTracking() : null;
 		var staff = await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id)));
 		using var batch = await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end);
 		var weeklyOffsByCalendar = new Dictionary<Guid, IReadOnlyList<int>>();
@@ -90,16 +93,24 @@ public partial class AttendanceRegisterLookupReader
 
 		foreach (var employeeId in distinctEmployeeIds)
 		{
+			(DateOnly Date, AttendancePolicy Policy, WorkCalendarPolicy Calendar)? previous = null;
 			foreach (var date in dateList)
 			{
 				(AttendancePolicy Policy, WorkCalendarPolicy Calendar) resolved;
 				try
 				{
-					resolved = await attendanceWorkCalendarResolver.ResolveAttendanceAsync(employeeId, date.ToDateTime(TimeOnly.MinValue));
+					if (previous is { } prior && attendanceWorkCalendarResolver.CanReuseAttendanceCalendar(employeeId, prior.Date, date))
+						resolved = (prior.Policy, prior.Calendar);
+					else
+					{
+						resolved = await attendanceWorkCalendarResolver.ResolveAttendanceAsync(employeeId, date.ToDateTime(TimeOnly.MinValue));
+						previous = (date, resolved.Policy, resolved.Calendar);
+					}
 				}
 				catch (Exception exception) when (exception is BusinessException or Volo.Abp.Domain.Entities.EntityNotFoundException)
 				{
 					if (includeWeeklyOffs) throw;
+					previous = null;
 					var issue = exception switch
 					{
 						BusinessException error when error.Code is HRErrorCodes.HrPolicyInvalidWorkCalendar or HRErrorCodes.WorkCalendarPolicyMustBeActive => "calendarUnavailable",

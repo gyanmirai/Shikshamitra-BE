@@ -22,6 +22,25 @@ public class HrAttendanceWorkCalendarResolver(
 	private Dictionary<string, object>? readBatch;
 	private List<AcademicYear>? batchYears;
 
+	// Only reuse an already resolved policy for the same employee in the active read batch.
+	// The ordered year lookup also handles overlapping school years.
+	public bool CanReuseAttendanceCalendar(Guid employeeId, DateOnly previous, DateOnly next)
+	{
+		if (batchYears == null) return false;
+		var first = previous.ToDateTime(TimeOnly.MinValue);
+		var last = next.ToDateTime(TimeOnly.MinValue);
+		var year = BatchYearId(first);
+		return year.HasValue && year == BatchYearId(last) &&
+			assignmentResolver.HasSameBatchAttendancePolicy(employeeId, year.Value, first, last);
+	}
+
+	private Guid? BatchYearId(DateTime date)
+	{
+		foreach (var year in batchYears!)
+			if (year.StartDate <= date && year.EndDate >= date) return year.Id;
+		return null;
+	}
+
 	public async Task<IDisposable> BeginReadBatchAsync(
 		IEnumerable<Employee> employees, DateOnly start, DateOnly end)
 	{
@@ -92,7 +111,7 @@ public class HrAttendanceWorkCalendarResolver(
 		var targetDate = date.Date;
 		if (batchYears != null)
 		{
-			return batchYears.FirstOrDefault(year => year.StartDate <= targetDate && year.EndDate >= targetDate)?.Id ??
+			return BatchYearId(targetDate) ??
 				throw new BusinessException(HRErrorCodes.AcademicYearRequiredForPolicyResolution);
 		}
 

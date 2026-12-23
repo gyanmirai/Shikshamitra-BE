@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-22
+updated_on: 2026-12-23
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -165,7 +165,7 @@ Compare the projected candidate count separately from the two-caller response ti
 
 ### Attendance register capacity
 
-Set `HR_ATTENDANCE_REGISTER_CAPACITY_TEST_POSTGRES` to a dedicated empty loopback `payroll_tests_*` database and run `AttendanceRegisterPostgresCapacity_Tests` with the detailed console logger.
+Set `HR_ATTENDANCE_REGISTER_CAPACITY_TEST_POSTGRES` to a dedicated empty loopback `payroll_tests_*` database and run `Measures_both_grouped_register_routes_at_normal_and_maximum_page_size` with the detailed console logger.
 The test exercises direct and filtered generic staff-summary responses with synthetic staff and verifies that the lists omit day details.
 It compares the generic table summary with the authorized register before header filtering and checks direct search totals against the seeded working days.
 Grouped requests load locks once per employee and month and process daily rows in employee batches.
@@ -177,6 +177,28 @@ The fixture uses synthetic authentication and defaults to eight marked days per 
 For a dense history of 110,000 attendance records, use a fresh disposable database and set `HR_ATTENDANCE_REGISTER_DENSE=1` to seed 220 marked days for each of 500 employees.
 The command observer verifies that summaries omit detailed punch evidence and that expanding an employee retrieves it.
 Test concurrent writes and browser latency separately.
+
+#### Sustained attendance reads
+
+Set `HR_ATTENDANCE_REGISTER_LOAD_TEST_POSTGRES` to a separate empty loopback `payroll_tests_*` database for each run.
+Set `HR_ATTENDANCE_REGISTER_LOAD_STAFF` to `500` (default) or `1000` to seed 110,000 or 220,000 punches.
+Keep the connection string private.
+
+```bash
+dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~Measures_sustained_register_load" --logger "console;verbosity=detailed"
+```
+
+Verify that one test ran with no skips.
+Eight in-process workers use a shared synthetic tenant identity and alternate direct search, filtered table pages and expanded employee days over 31 and 367 days.
+Each worker starts its next request after validating the previous response.
+The [load test](../../../test/ShikshaMitra.HttpApi.Tests/HR/AttendanceAndLeaves/AttendanceRegisterPostgresCapacity_Tests.Load.cs) reports the first request separately, then 40 samples per combination across rotating pages and employees.
+Each initial summary request must aggregate attendance in PostgreSQL and must leave the seeded staff outside EF change tracking.
+The concurrent phase checks the combined count of grouped attendance reads because EF command diagnostics span the process.
+The test fails on HTTP, payload or timeout errors.
+Check warm p95 below 1,000 ms separately for every combination before accepting latency.
+Only successful requests contribute to latency percentiles, and p99 at this sample size is the maximum.
+Use [server timing diagnostics](../../common/testing/api-performance-diagnostics.md) to interpret the database and connection timings.
+This stress profile excludes network, real token validation, browser rendering, other tenants and concurrent writes.
 
 ### HR release checks
 

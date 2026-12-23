@@ -93,7 +93,7 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 				? AttendanceRegisterStatus.NotMarked
 				: MapRegisterStatus(attendance.StatusType),
 			IsMarked = attendance != null,
-			EducationMediumStageId = ResolveRegisterDisplayStage(attendance, employee),
+			EducationMediumStageId = ResolveRegisterDisplayStage(attendance?.EducationMediumStageId, employee),
 			EmployeeName = employee.EmployeeName,
 			EmployeeCode = employee.EmployeeCode,
 			MobileNo = employee.MobileNo,
@@ -110,12 +110,11 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 			HolidayName = calendar.Holiday?.Name
 		};
 
-	private static Guid? ResolveRegisterDisplayStage(RegisterPunch? attendance, EmployeeProjection employee)
+	internal static Guid? ResolveRegisterDisplayStage(Guid? stage, EmployeeProjection employee)
 	{
-		if (attendance?.EducationMediumStageId.HasValue == true &&
-		    employee.AssignedStageIds.Contains(attendance.EducationMediumStageId.Value))
+		if (stage.HasValue && employee.AssignedStageIds.Contains(stage.Value))
 		{
-			return attendance.EducationMediumStageId;
+			return stage;
 		}
 
 		return employee.EducationMediumStageId;

@@ -23,6 +23,22 @@ public partial class HrPolicyAssignmentResolver(
 	private (DateTime Start, DateTime End)? batchPeriod;
 	private PageAssignments? pageAssignments;
 
+	internal bool HasSameBatchAttendancePolicy(Guid employeeId, Guid yearId, DateTime previous, DateTime next)
+	{
+		if (batchPeriod is not { } period || previous < period.Start || next > period.End || previous > next ||
+			batchRankedAssignments == null || !batchRankedAssignments.TryGetValue((yearId, employeeId), out var ranked))
+			return false;
+
+		return EffectiveAssignment(ranked, previous)?.AttendancePolicyId == EffectiveAssignment(ranked, next)?.AttendancePolicyId;
+	}
+
+	private static HrPolicyAssignment? EffectiveAssignment(HrPolicyAssignment[] candidates, DateTime date)
+	{
+		foreach (var candidate in candidates)
+			if (candidate.IsEffectiveOn(date)) return candidate;
+		return null;
+	}
+
 	internal IDisposable BeginReadBatch((DateTime Start, DateTime End)? period = null, Employee[]? pageEmployees = null)
 	{
 		var previousGroups = batchGroups;
@@ -99,7 +115,7 @@ public partial class HrPolicyAssignmentResolver(
 						.ThenBy(candidate => candidate.Id)).ToArray();
 				batchRankedAssignments.Add(key, ranked);
 			}
-			return new HrPolicyAssignmentResolution(ranked.FirstOrDefault(assignment => assignment.IsEffectiveOn(date)), []);
+			return new HrPolicyAssignmentResolution(EffectiveAssignment(ranked, date), []);
 		}
 
 		var targets = await GetTargetKeysAsync(employee, groupId, academicYearId, cancellationToken);

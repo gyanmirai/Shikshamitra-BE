@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using System.Text.Json;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.Settings;
@@ -27,7 +28,9 @@ public static class LeavePolicySnapshots
 	public static string Configuration(LeavePolicyCreateRequest snapshot) => JsonSerializer.Serialize(new
 	{
 		snapshot.PolicyTitle, snapshot.Description, snapshot.Status, snapshot.IsDefault,
-		snapshot.EffectiveFrom, snapshot.EffectiveTo,
-		Rules = snapshot.Rules.OrderBy(x => x.PaidType)
+		// LeavePolicy stores calendar dates. Clock time and DateTimeKind are not policy changes.
+		EffectiveFrom = DateOnly.FromDateTime(snapshot.EffectiveFrom),
+		EffectiveTo = snapshot.EffectiveTo is { } end ? DateOnly.FromDateTime(end) : (DateOnly?)null,
+		Rules = snapshot.Rules.OrderBy(x => x.PaidType, StringComparer.Ordinal)
 	}, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 }

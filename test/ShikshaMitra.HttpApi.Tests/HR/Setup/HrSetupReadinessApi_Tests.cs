@@ -128,6 +128,12 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 		var result = await GetAsync(client, school.Year);
 		result.IsReady.ShouldBeTrue(); result.Checks.ShouldAllBe(x => x.State == "ready");
 		result.Checks.ShouldNotContain(x => x.Code == "pf" || x.Code == "esi" || x.Code == "deductions");
+		result.Checks.Single(x => x.Code == "leave-policy").Warning.ShouldContain("zero days");
+		result.Checks.Where(x => x.Code != "leave-policy").ShouldAllBe(x => x.Warning == null);
+
+		using var staffOperator = As(school, "HR.Employee.EmployeeList.Add");
+		var restricted = await GetAsync(staffOperator, school.Year);
+		restricted.Checks.Single(x => x.Code == "leave-policy").Warning.ShouldBeNull();
 	}
 
 	[Fact]

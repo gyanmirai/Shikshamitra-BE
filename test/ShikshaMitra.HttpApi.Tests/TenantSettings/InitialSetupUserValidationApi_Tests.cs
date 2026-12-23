@@ -46,14 +46,23 @@ public partial class InitialSetupApi_Tests
 			Email = "taken@example.test", Password = "Synthetic-Staff-39!", RoleNames = [] });
 		first.StatusCode.ShouldBe(HttpStatusCode.OK, await first.Content.ReadAsStringAsync());
 		progress = (await first.Content.ReadFromJsonAsync<InitialSetupDto>())!;
+		var requestId = Guid.NewGuid();
 		var duplicate = await school.PostAsJsonAsync(Url + "/users", new CreateSetupUserInput {
-			ConcurrencyStamp = progress.ConcurrencyStamp, RequestId = Guid.NewGuid(), UserName = userName,
+			ConcurrencyStamp = progress.ConcurrencyStamp, RequestId = requestId, UserName = userName,
 			Email = email, Password = "Synthetic-Staff-39!", RoleNames = [] });
 		duplicate.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-		(await duplicate.Content.ReadAsStringAsync()).ShouldContain(expectedCode);
+		(await duplicate.Content.ReadAsStringAsync()).ShouldContain($"ShikshaMitra:InitialSetup:{expectedCode}");
 		var after = await GetAsync(school);
 		after.CreatedUsers.Count.ShouldBe(1);
 		after.ConcurrencyStamp.ShouldBe(progress.ConcurrencyStamp);
+		var corrected = new CreateSetupUserInput {
+			ConcurrencyStamp = progress.ConcurrencyStamp, RequestId = requestId, UserName = "corrected.staff",
+			Email = "corrected@example.test", Password = "Synthetic-Staff-39!", RoleNames = [] };
+		using var saved = await school.PostAsJsonAsync(Url + "/users", corrected);
+		saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+		using var retry = await school.PostAsJsonAsync(Url + "/users", corrected);
+		retry.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await GetAsync(school)).CreatedUsers.Count.ShouldBe(2);
 	}
 
 	private async Task<InitialSetupDto> PrepareUsersStepAsync(System.Net.Http.HttpClient school)

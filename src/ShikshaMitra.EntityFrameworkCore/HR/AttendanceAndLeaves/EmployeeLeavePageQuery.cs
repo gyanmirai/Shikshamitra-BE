@@ -59,6 +59,12 @@ internal static class EmployeeLeavePageQuery
 	{
 		var query = ApplyReadScope(dbSet, employeeId, employeeIds, markedEmployeeIds)
 			.Where(x => x.StartDateOnly <= rangeEnd && x.EndDateOnly >= rangeStart);
+		if (filters.MediumStageId is Guid stageId)
+		{
+			var matchingUsers = LeaveCalendarStageQuery.UsersInStage(dbContext, filters.AcademicYearId, stageId);
+			query = query.Where(leave => leave.Employee != null && leave.Employee.UserId.HasValue &&
+				matchingUsers.Contains(leave.Employee.UserId.Value));
+		}
 		query = ApplySharedFilters(dbContext, query, filters, search);
 		return await PageAsync(query, skip, take, cancellationToken);
 	}

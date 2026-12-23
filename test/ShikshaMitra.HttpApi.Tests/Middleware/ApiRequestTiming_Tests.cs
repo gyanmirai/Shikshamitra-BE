@@ -18,6 +18,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using ShikshaMitra.Common.Middleware;
 using ShikshaMitra.Diagnostics;
+using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Shouldly;
 using Xunit;
@@ -27,24 +28,27 @@ namespace ShikshaMitra.Middleware;
 public class ApiRequestTiming_Tests
 {
 	[Fact]
-	public async Task Payroll_Warmup_Resolves_And_Disposes_The_Service_Without_Running_Payroll()
+	public async Task Hr_warmup_activates_and_disposes_services_without_executing_school_operations()
 	{
 		var payroll = Substitute.For<IPayrollPreviewRunAppService, IDisposable>();
+		var register = Substitute.For<IAttendanceRegisterAppService, IDisposable>();
 		var activations = 0;
 		await using var provider = new ServiceCollection()
+			.AddScoped<IAttendanceRegisterAppService>(_ => register)
 			.AddScoped<IPayrollPreviewRunAppService>(_ =>
 			{
 				activations++;
 				return payroll;
 			})
 			.BuildServiceProvider();
-		var warmup = new PayrollReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
-			NullLogger<PayrollReadActivationWarmup>.Instance);
+		var warmup = new HrReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
+			NullLogger<HrReadActivationWarmup>.Instance);
 
 		await warmup.StartAsync(CancellationToken.None);
 
 		activations.ShouldBe(1);
 		payroll.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		register.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 	}
 
 	[Fact]

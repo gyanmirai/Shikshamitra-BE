@@ -270,6 +270,8 @@ Host identities cannot enter this school API.
 | PUT `complete` | Stamp | Verify readiness and record completion; already complete returns current status |
 
 Writes require both `InstituteSetup.BasicInformation.Edit` and `InstituteSetup.AcademicSetup.Add`.
+For authorized user creation, duplicate usernames or emails return HTTP 400 with `ShikshaMitra:InitialSetup:DuplicateUserName` or `ShikshaMitra:InitialSetup:DuplicateEmail`.
+Correct the indicated field and retry with the unchanged setup stamp.
 Mutating existing academic records additionally requires `InstituteSetup.AcademicSetup.Edit`; reusing unchanged records does not.
 Creating staff additionally requires `AbpIdentity.Users.Create`, with Identity enforcing role and password rules.
 The school session context at `api/host/session-context` exposes `setupCompleted` and `canManageSetup`; its existing host capabilities remain separate.

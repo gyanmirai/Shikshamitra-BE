@@ -19,13 +19,8 @@ internal static class AttendanceRegisterTimingCalculator
 		var leave = approved.Count == 1 ? approved[0] : null;
 		var savedAttendanceZone = AttendancePunchEditProtection.HasAcceptedAttendanceEvidence(attendance);
 		var savedLeaveZone = leave?.HasShiftRelativeEvidence == true;
-		var attendanceZone = savedAttendanceZone ? HrAttendanceTimeZoneStore.TryResolve(attendance?.AcceptedSchoolTimeZoneId) : null;
-		var leaveZone = savedLeaveZone ? HrAttendanceTimeZoneStore.TryResolve(leave?.ApprovedSchoolTimeZoneId) : null;
-		var zone = savedLeaveZone ? leaveZone : savedAttendanceZone ? attendanceZone : defaultZone.Zone;
-		var zoneIssue = (savedAttendanceZone && attendanceZone is null) || (savedLeaveZone && leaveZone is null) ||
-			(!savedAttendanceZone && !savedLeaveZone && defaultZone.Zone is null) ? "attendanceTimeZoneUnavailable"
-			: savedAttendanceZone && savedLeaveZone && !string.Equals(attendance!.AcceptedSchoolTimeZoneId,
-				leave!.ApprovedSchoolTimeZoneId, StringComparison.Ordinal) ? "attendanceTimeZoneConflict" : null;
+		var (zone, zoneIssue) = ResolveZone(savedAttendanceZone, attendance?.AcceptedSchoolTimeZoneId,
+			savedLeaveZone, leave?.ApprovedSchoolTimeZoneId, defaultZone);
 		var arrival = new AttendancePunchEvidence(attendance?.TimeIn, attendance?.SchoolLocalTimeIn, attendance?.ResolvedPunchInUtc);
 		var departure = new AttendancePunchEvidence(attendance?.TimeOut, attendance?.SchoolLocalTimeOut, attendance?.ResolvedPunchOutUtc);
 		var hasCompletePair = arrival.IsCanonical && departure.IsCanonical;
@@ -44,17 +39,9 @@ internal static class AttendanceRegisterTimingCalculator
 			AttendanceCoverageReviewRequired = NeedsCoverageReview(row, leave) ||
 				attendance is not null && zoneIssue is not null && (savedAttendanceZone || savedLeaveZone)
 		};
-		if (approved.Any(item => !item.HalfDay) || noWork)
-		{
-			if (savedLeaveZone && attendance is not null && leave?.ShiftHalf is { } half)
-			{
-				result.AttendanceCoverageReviewRequired |= half == LeaveShiftHalf.First
-					? shift?.StartTime != leave.ApprovedLeaveStart || shift?.EndTime != leave.ApprovedExpectedWorkEnd
-					: shift?.StartTime != leave.ApprovedExpectedWorkStart || shift?.EndTime != leave.ApprovedLeaveEnd;
-			}
-			result.CountedMissedSeconds = 0;
-			return Reason(approved.Any(item => !item.HalfDay) ? "approvedFullDayLeave" : "noScheduledWork");
-		}
+		var fullDayLeave = approved.Any(item => !item.HalfDay);
+		if (fullDayLeave || noWork)
+			return Reason(ApplyNonWorkingDay(result, shift, attendance is not null && savedLeaveZone ? leave : null, fullDayLeave));
 		if (approved.Count > 0 && !savedLeaveZone)
 			return Reason("legacyHalfDayUnresolved");
 		if (shift is null || shift.EndTime <= shift.StartTime)
@@ -63,49 +50,94 @@ internal static class AttendanceRegisterTimingCalculator
 			return Reason(savedLeaveZone ? "shiftLeaveConflict" : "shiftUnavailable");
 		}
 
-		var start = shift.StartTime;
-		var end = shift.EndTime;
-		if (savedLeaveZone)
-		{
-			if (zoneIssue is not null) return Reason(zoneIssue);
-			if (leave?.ShiftHalf is null) return Reason("shiftLeaveConflict");
-			HalfDayLeaveWindowResolver.Window current;
-			try
-			{
-				current = HalfDayLeaveWindowResolver.Resolve(shift, row.AttendanceDate, leave.ShiftHalf.Value, zone!);
-			}
-			catch (BusinessException)
-			{
-				return Reason("scheduledClockUnavailable");
-			}
-			if (current.LeaveStart != leave.ApprovedLeaveStart || current.LeaveEnd != leave.ApprovedLeaveEnd ||
-				current.ExpectedWorkStart != leave.ApprovedExpectedWorkStart || current.ExpectedWorkEnd != leave.ApprovedExpectedWorkEnd)
-			{
-				result.AttendanceCoverageReviewRequired = true;
-				return Reason("shiftLeaveConflict");
-			}
-			start = current.ExpectedWorkStart;
-			end = current.ExpectedWorkEnd;
-		}
-
+		if (savedLeaveZone && zoneIssue is not null) return Reason(zoneIssue);
+		var (start, end, issue) = WorkWindow(shift, row.AttendanceDate, savedLeaveZone ? leave : null, zone, result);
+		if (issue is not null) return Reason(issue);
 		if (policy is null) return Reason(policyIssue ?? "attendancePolicyUnavailable");
+		return Reason(ApplyWorkingDay(row, result, policy, start, end, arrival, departure, zone));
+
+		AttendanceRegisterTimingDto Reason(string reason)
+		{
+			result.Reason = reason;
+			return result;
+		}
+	}
+
+	private static string ApplyNonWorkingDay(AttendanceRegisterTimingDto result, EmployeeShiftAssignment? shift,
+		ApprovedAttendanceLeaveRow? recordedLeave, bool fullDayLeave)
+	{
+		if (recordedLeave?.ShiftHalf is { } half)
+		{
+			result.AttendanceCoverageReviewRequired |= half == LeaveShiftHalf.First
+				? shift?.StartTime != recordedLeave.ApprovedLeaveStart || shift?.EndTime != recordedLeave.ApprovedExpectedWorkEnd
+				: shift?.StartTime != recordedLeave.ApprovedExpectedWorkStart || shift?.EndTime != recordedLeave.ApprovedLeaveEnd;
+		}
+		result.CountedMissedSeconds = 0;
+		return fullDayLeave ? "approvedFullDayLeave" : "noScheduledWork";
+	}
+
+	private static string ApplyWorkingDay(RegisterProjection row, AttendanceRegisterTimingDto result, AttendancePolicy policy,
+		TimeOnly start, TimeOnly end, AttendancePunchEvidence arrival, AttendancePunchEvidence departure, TimeZoneInfo? zone)
+	{
+		var hasCompletePair = arrival.IsCanonical && departure.IsCanonical;
 		result.EarlyExitState = policy.EarlyExitEnabled ? "enabled" : "disabled";
 		if (zone is not null && BoundariesUsable(zone, row.AttendanceDate, start, end))
 		{
 			result.ExpectedStart = ClockText(start);
 			result.ExpectedEnd = ClockText(end);
 		}
-		if (zoneIssue is not null) return Reason(zoneIssue);
-		if (arrival.IsPartial || departure.IsPartial || hasCompletePair && !validElapsed)
-			return Reason("punchInvalid");
-		if (result.ExpectedStart is null || hasCompletePair && departure.SchoolClock <= arrival.SchoolClock) return Reason("scheduledClockUnavailable");
+		if (result.AttendanceTimeZoneIssue is { } issue) return issue;
+		if (arrival.IsPartial || departure.IsPartial || hasCompletePair && result.ElapsedPunchSeconds is null)
+			return "punchInvalid";
+		if (result.ExpectedStart is null || hasCompletePair && departure.SchoolClock <= arrival.SchoolClock) return "scheduledClockUnavailable";
 		if (row.Attendance?.AcceptedHalfDayCaptureMode == AcceptedHalfDayCaptureMode.StatusOnly ||
 			row.Attendance?.AcceptedHalfDayCaptureMode is null && row.CaptureMode == AttendanceCaptureMode.ManualStatus &&
 			!arrival.IsPresent && !departure.IsPresent)
-			return Reason("statusOnlyTimingUnavailable");
+			return "statusOnlyTimingUnavailable";
 		if (!arrival.IsPresent && !departure.IsPresent)
-			return Reason("punchMissing");
+			return "punchMissing";
 
+		return ApplyPunches(result, policy, start, end, arrival, departure);
+	}
+
+	private static (TimeZoneInfo? Zone, string? Issue) ResolveZone(bool savedAttendanceZone, string? attendanceId,
+		bool savedLeaveZone, string? leaveId, AttendanceSchoolTimeZoneSetting defaultZone)
+	{
+		var attendanceZone = savedAttendanceZone ? HrAttendanceTimeZoneStore.TryResolve(attendanceId) : null;
+		var leaveZone = savedLeaveZone ? HrAttendanceTimeZoneStore.TryResolve(leaveId) : null;
+		var zone = savedLeaveZone ? leaveZone : savedAttendanceZone ? attendanceZone : defaultZone.Zone;
+		var zoneIssue = (savedAttendanceZone && attendanceZone is null) || (savedLeaveZone && leaveZone is null) ||
+			(!savedAttendanceZone && !savedLeaveZone && defaultZone.Zone is null) ? "attendanceTimeZoneUnavailable"
+			: savedAttendanceZone && savedLeaveZone && !string.Equals(attendanceId, leaveId, StringComparison.Ordinal) ? "attendanceTimeZoneConflict" : null;
+		return (zone, zoneIssue);
+	}
+
+	private static (TimeOnly Start, TimeOnly End, string? Issue) WorkWindow(EmployeeShiftAssignment shift,
+		DateOnly date, ApprovedAttendanceLeaveRow? leave, TimeZoneInfo? zone, AttendanceRegisterTimingDto result)
+	{
+		if (leave is null) return (shift.StartTime, shift.EndTime, null);
+		if (leave.ShiftHalf is null) return (default, default, "shiftLeaveConflict");
+		HalfDayLeaveWindowResolver.Window current;
+		try
+		{
+			current = HalfDayLeaveWindowResolver.Resolve(shift, date, leave.ShiftHalf.Value, zone!);
+		}
+		catch (BusinessException)
+		{
+			return (default, default, "scheduledClockUnavailable");
+		}
+		if (current.LeaveStart != leave.ApprovedLeaveStart || current.LeaveEnd != leave.ApprovedLeaveEnd ||
+			current.ExpectedWorkStart != leave.ApprovedExpectedWorkStart || current.ExpectedWorkEnd != leave.ApprovedExpectedWorkEnd)
+		{
+			result.AttendanceCoverageReviewRequired = true;
+			return (default, default, "shiftLeaveConflict");
+		}
+		return (current.ExpectedWorkStart, current.ExpectedWorkEnd, null);
+	}
+
+	private static string ApplyPunches(AttendanceRegisterTimingDto result, AttendancePolicy policy, TimeOnly start,
+		TimeOnly end, AttendancePunchEvidence arrival, AttendancePunchEvidence departure)
+	{
 		var expectedTicks = end.Ticks - start.Ticks;
 		if (arrival.IsCanonical)
 		{
@@ -119,19 +151,13 @@ internal static class AttendanceRegisterTimingCalculator
 				? result.UncoveredEndSeconds : 0;
 		}
 		if (arrival.IsPresent && !arrival.IsCanonical || departure.IsPresent && !departure.IsCanonical)
-			return Reason("canonicalPunchEvidenceUnavailable");
-		if (!hasCompletePair) return Reason("punchIncomplete");
+			return "canonicalPunchEvidenceUnavailable";
+		if (!arrival.IsCanonical || !departure.IsCanonical) return "punchIncomplete";
 
 		var coveredTicks = Math.Min(end.Ticks, departure.SchoolClock!.Value.Ticks) - Math.Max(start.Ticks, arrival.SchoolClock!.Value.Ticks);
 		result.CoveredScheduledSeconds = Seconds(Math.Max(0, coveredTicks));
 		result.CountedMissedSeconds = result.CountedLateSeconds + result.CountedEarlySeconds;
-		return Reason("timingAvailable");
-
-		AttendanceRegisterTimingDto Reason(string reason)
-		{
-			result.Reason = reason;
-			return result;
-		}
+		return "timingAvailable";
 	}
 
 	private static bool NeedsCoverageReview(RegisterProjection row, ApprovedAttendanceLeaveRow? leave)

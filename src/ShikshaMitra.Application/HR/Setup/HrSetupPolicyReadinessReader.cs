@@ -44,10 +44,14 @@ public class HrSetupPolicyReadinessReader(
 			"Choose exactly one active, valid default attendance policy linked to a usable calendar.", canView && (canCreate || canEdit || canDefault)));
 		var leaveRows = (await leave.GetListByAcademicYearIdAsync(year.Id, includeInactive: true)).Where(x => x.TenantId == tenantId).ToList();
 		var leaveDefaults = leaveRows.Where(x => x.IsDefault && x.IsActive && x.Status == HrPolicyStatus.Active).ToList();
-		result.Add(Check("leave-policy", DefaultState(leaveRows.Any(x => x.IsDefault), leaveDefaults.Count,
+		var canViewLeave = await permissions.IsGrantedAsync(H.LeaveManagement_SettingLeavePolicy.View);
+		var leaveCheck = Check("leave-policy", DefaultState(leaveRows.Any(x => x.IsDefault), leaveDefaults.Count,
 			leaveDefaults.All(x => HrSetupReviewValidity.Leave(x) && x.EffectiveFrom <= year.EndDate && (!x.EffectiveTo.HasValue || x.EffectiveTo >= year.StartDate))),
 			"Choose exactly one active, valid default leave policy for this academic year.",
-			await permissions.IsGrantedAsync(H.LeaveManagement_SettingLeavePolicy.View) && (await permissions.IsGrantedAsync(H.LeaveManagement_SettingLeavePolicy.Add) || await permissions.IsGrantedAsync(H.LeaveManagement_SettingLeavePolicy.Edit))));
+			canViewLeave && (await permissions.IsGrantedAsync(H.LeaveManagement_SettingLeavePolicy.Add) || await permissions.IsGrantedAsync(H.LeaveManagement_SettingLeavePolicy.Edit)));
+		if (canViewLeave && leaveCheck.State == "ready" && leaveDefaults.Any(HrSetupReviewValidity.HasZeroAllocation))
+			leaveCheck.Warning = "A leave rule has zero days. Confirm this is intentional before accepting leave requests.";
+		result.Add(leaveCheck);
 		return result;
 	}
 

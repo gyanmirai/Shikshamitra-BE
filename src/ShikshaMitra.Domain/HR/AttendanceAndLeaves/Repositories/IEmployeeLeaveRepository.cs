@@ -12,7 +12,8 @@ public record LeaveManagementListFilters(
 	Guid AcademicYearId,
 	EmployeeLeaveStatusType? Status,
 	Guid? LeavePolicyId,
-	LeavePaidType? PaidType);
+	LeavePaidType? PaidType,
+	Guid? MediumStageId = null);
 
 public sealed class LeaveReadTarget
 {

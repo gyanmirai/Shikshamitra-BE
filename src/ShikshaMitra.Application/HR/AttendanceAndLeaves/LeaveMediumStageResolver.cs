@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
@@ -14,11 +15,29 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public class LeaveMediumStageResolver(
 	IRepository<UserScopeAssignment, Guid> userScopeAssignmentRepository,
 	IRepository<EducationMediumStage, Guid> educationMediumStageRepository,
+	IRepository<EducationMedium, Guid> mediumRepository,
+	IRepository<EducationBoard, Guid> boardRepository,
+	AcademicOrganizationScopeAccessService scopeAccess,
 	IRepository<IdentityUser, Guid> identityUserRepository,
 	IRepository<IdentityRole, Guid> identityRoleRepository,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
+	internal async Task<bool> CanFilterAsync(Guid stageId, Guid academicYearId)
+	{
+		var stages = await educationMediumStageRepository.GetQueryableAsync();
+		var mediums = await mediumRepository.GetQueryableAsync();
+		var boards = await boardRepository.GetQueryableAsync();
+		var target = await asyncExecuter.FirstOrDefaultAsync(
+			from stage in stages
+			join medium in mediums on stage.EducationMediumId equals medium.Id
+			join board in boards on medium.EducationBoardId equals board.Id
+			where stage.Id == stageId && board.AcademicYearId == academicYearId
+			select new { Medium = medium.Id, Board = board.Id });
+		return target != null && await scopeAccess.CanAccessMediumStageAsync(
+			stageId, target.Medium, target.Board, academicYearId);
+	}
+
 	internal async Task<Dictionary<Guid, (Guid MediumStageId, string MediumStageName)>> ResolveAsync(
 		IEnumerable<Guid?> employeeUserIds,
 		Guid academicYearId)
@@ -46,6 +65,7 @@ public class LeaveMediumStageResolver(
 				.Select(x => new
 				{
 					UserId = x.UserId!.Value,
+					x.Id,
 					MediumStageId = x.EducationMediumStageId!.Value,
 					x.AcademicYearId,
 					x.CreationTime
@@ -56,6 +76,7 @@ public class LeaveMediumStageResolver(
 			.Select(g => g
 				.OrderByDescending(x => x.AcademicYearId == academicYearId)
 				.ThenByDescending(x => x.CreationTime)
+				.ThenByDescending(x => x.Id)
 				.First())
 			.ToList();
 
@@ -98,6 +119,7 @@ public class LeaveMediumStageResolver(
 							.Select(x => new
 							{
 								x.RoleName,
+								x.Id,
 								MediumStageId = x.EducationMediumStageId!.Value,
 								x.AcademicYearId,
 								x.CreationTime
@@ -110,6 +132,7 @@ public class LeaveMediumStageResolver(
 							g => g
 								.OrderByDescending(x => x.AcademicYearId == academicYearId)
 								.ThenByDescending(x => x.CreationTime)
+								.ThenByDescending(x => x.Id)
 								.First(),
 							StringComparer.OrdinalIgnoreCase);
 

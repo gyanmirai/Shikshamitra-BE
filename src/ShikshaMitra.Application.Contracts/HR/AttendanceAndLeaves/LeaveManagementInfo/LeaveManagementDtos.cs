@@ -22,6 +22,7 @@ public class LeaveManagementGetListInput
 public class LeaveManagementCalendarInput
 {
 	public Guid AcademicYearId { get; set; }
+	public Guid? MediumStageId { get; set; }
 	public DateTimeOffset RangeStart { get; set; }
 	public DateTimeOffset RangeEnd { get; set; }
 	public string? Search { get; set; }

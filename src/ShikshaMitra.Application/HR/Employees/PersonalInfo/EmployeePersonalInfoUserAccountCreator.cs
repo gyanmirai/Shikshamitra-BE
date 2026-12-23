@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
@@ -31,8 +30,7 @@ public class EmployeePersonalInfoUserAccountCreator(
 			throw new BusinessException(HRErrorCodes.EmployeeEmailAlreadyExists);
 		}
 
-		var username = input.Email!;
-		var password = BuildInitialPassword();
+		var username = EmployeeLoginCredentials.CreateUsername(input.FirstName);
 
 		var user = new IdentityUser(guidGenerator.Create(), username, input.Email, currentTenant.Id);
 		user.Name = input.FirstName;
@@ -41,23 +39,19 @@ public class EmployeePersonalInfoUserAccountCreator(
 		user.SetPhoneNumber(input.MobileNo, false);
 		user.SetShouldChangePasswordOnNextLogin(true);
 
-		var userCreateResult = await userManager.CreateAsync(user, password);
+		var userCreateResult = await userManager.CreateAsync(user);
 		if (!userCreateResult.Succeeded)
 		{
-			var errors = string.Join(", ", userCreateResult.Errors.Select(e => e.Description));
-			logger.LogError("User creation failed for {Email}: {Errors}", input.Email, errors);
+			var errors = string.Join(", ", userCreateResult.Errors.Select(e => e.Code));
+			logger.LogError("Staff account creation failed for user {UserId}.", user.Id);
 			throw new BusinessException(HRErrorCodes.EmployeeUserCreationFailed).WithData("details", errors);
 		}
 
-		return new EmployeePersonalInfoUserAccount(user, username, password);
+		return new EmployeePersonalInfoUserAccount(user, new EmployeeAccountSetup(
+			user.Id, user.TenantId, username, await userManager.GeneratePasswordResetTokenAsync(user)));
 	}
 
-	internal static string BuildInitialPassword()
-	{
-		return $"Aa1!{Convert.ToHexString(RandomNumberGenerator.GetBytes(16))}";
-	}
-
-	public async Task DeleteAfterEmployeeCreationFailureAsync(IdentityUser user, string email)
+	public async Task DeleteAfterEmployeeCreationFailureAsync(IdentityUser user)
 	{
 		IdentityResult deleteResult;
 		try
@@ -66,10 +60,7 @@ public class EmployeePersonalInfoUserAccountCreator(
 		}
 		catch (Exception ex)
 		{
-			logger.LogWarning(
-				ex,
-				"Staff creation failed and cleanup user delete also threw for {Email}.",
-				email);
+			logger.LogWarning("Staff account cleanup failed for user {UserId} ({FailureType}).", user.Id, ex.GetType().Name);
 			return;
 		}
 
@@ -78,15 +69,10 @@ public class EmployeePersonalInfoUserAccountCreator(
 			return;
 		}
 
-		var deleteErrors = string.Join(", ", deleteResult.Errors.Select(e => e.Description));
-		logger.LogWarning(
-			"Staff creation failed and cleanup user delete also failed for {Email}: {Errors}",
-			email,
-			deleteErrors);
+		logger.LogWarning("Staff account cleanup was rejected for user {UserId}.", user.Id);
 	}
 }
 
 public sealed record EmployeePersonalInfoUserAccount(
 	IdentityUser User,
-	string Username,
-	string Password);
+	EmployeeAccountSetup Setup);

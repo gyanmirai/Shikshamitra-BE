@@ -12,6 +12,7 @@ using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Linq;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -19,8 +20,12 @@ public class PayrollAttendanceBasisCapture(
 	IEmployeeLeaveRepository leaves,
 	HrAttendanceWorkCalendarResolver policies,
 	HrAttendanceTimeZoneStore zones,
+	ICurrentTenant tenant,
 	IAsyncQueryableExecuter queries) : ITransientDependency
 {
+	internal PayrollAttendanceBasisBatch BeginBatch(IReadOnlyCollection<Employee> employees, DateOnly first)
+		=> new(policies, zones, tenant.Id, employees, first);
+
 	internal async Task<ILookup<Guid, PayrollCoverageFact>> ReadApprovedAsync(
 		List<Guid> ids, DateOnly first, DateOnly last)
 	{
@@ -33,7 +38,21 @@ public class PayrollAttendanceBasisCapture(
 				leave.ApprovedExpectedWorkStart, leave.ApprovedExpectedWorkEnd, leave.ApprovedShiftAssignmentId)))).ToLookup(leave => leave.EmployeeId);
 	}
 
-	internal async Task<PayrollBasisCaptureResult> CaptureAsync(Employee employee, string month, DateOnly first,
+}
+
+// One sequential preview calculation owns this scope. Corrections and status-only
+// rosters never need the calendar or tenant time zone.
+internal sealed class PayrollAttendanceBasisBatch(
+	HrAttendanceWorkCalendarResolver policies, HrAttendanceTimeZoneStore zones,
+	Guid? school, IReadOnlyCollection<Employee> employees, DateOnly first) : IDisposable
+{
+	private readonly DateOnly last = first.AddMonths(1).AddDays(-1);
+	private AttendanceSchoolTimeZoneSetting defaultZone;
+	private IDisposable? calendarBatch;
+
+	public void Dispose() => calendarBatch?.Dispose();
+
+	internal async Task<PayrollBasisCaptureResult> CaptureAsync(Employee employee, string month,
 		Guid revision, IReadOnlyList<EmployeeAttendance> source, IEnumerable<PayrollCoverageFact> approvals,
 		EmployeeWorkSchedule? schedule, PayrollBasisDaysResult basis, AttendancePolicy monthlyPolicy,
 		IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>? leaveUnits)
@@ -42,54 +61,29 @@ public class PayrollAttendanceBasisCapture(
 		var required = source.Any(AttendancePunchEditProtection.HasAcceptedAttendanceEvidence) ||
 			approved.Any(leave => leave.HasEvidence && DaysOf(leave).Any(date => leaveUnits?.ContainsKey(date) == true));
 		if (!required) return new(null, null, false);
-		if (employee.TenantId is not Guid tenantId) return new(FrozenPayrollAttendanceBasis.CurrentVersion, null, true);
+		if (employee.TenantId is not Guid tenantId || tenantId != school)
+			return new(FrozenPayrollAttendanceBasis.CurrentVersion, null, true);
+
+		if (calendarBatch is null)
+		{
+			defaultZone = await zones.ReadAsync();
+			calendarBatch = await policies.BeginReadBatchAsync(employees, first, last);
+		}
 
 		var rowByDate = source.ToDictionary(row => row.AttendanceDate);
-		var last = first.AddMonths(1).AddDays(-1);
-		var defaultZone = await zones.ReadAsync();
-		using var batch = await policies.BeginReadBatchAsync([employee], first, last);
 		var flags = false;
 		var currentZoneUnavailable = false;
 		var days = new List<FrozenPayrollDay>(last.Day);
 		for (var date = first; date <= last; date = date.AddDays(1))
 		{
 			var row = rowByDate.GetValueOrDefault(date);
-			var active = approved.Where(leave => date >= leave.Start && date <= leave.End).ToList();
-			var leave = active.Count == 1 ? active[0] : null;
-			var marked = leave?.HasEvidence == true;
 			var units = leaveUnits?.GetValueOrDefault(date);
 			var assignment = schedule?.Assignments.SingleOrDefault(item => item.Covers(date));
 			var employment = EmployeeLifecycleEligibility.GetEffectiveEmploymentStartDate(employee) <= date &&
 				EmployeeLifecycleEligibility.IsAttendanceEligibleOnDate(employee.EmployeeStatusType,
 					employee.StatusEffectiveDate, employee.StatusLastChangedAt, date);
-			var maxUnits = employment ? basis.EffectiveMode == DayCalculationType.WorkingDays
-				? basis.WorkingUnitsByDate?.GetValueOrDefault(date) ?? 0m : 1m : 0m;
-			FrozenAttendanceMode? mode = null;
-			var acceptedHalf = ClaimsAcceptedHalf(row);
-			var protectedRow = AttendancePunchEditProtection.HasAcceptedAttendanceEvidence(row);
-			var zone = protectedRow ? row!.AcceptedSchoolTimeZoneId : marked ? leave!.Zone : defaultZone.Key;
-			var unresolved = active.Count > 0 && !marked;
-			if (active.Count > 1 && active.Any(item => item.HasEvidence)) flags = true;
-			if (marked && row is null && units is not null) mode = FrozenAttendanceMode.ApprovedHalfNoAttendance;
-			else if (protectedRow || row is not null && marked)
-			{
-				mode = !acceptedHalf ? FrozenAttendanceMode.CanonicalOrdinary : row!.AcceptedHalfDayCaptureMode switch
-				{
-					AcceptedHalfDayCaptureMode.Timed => FrozenAttendanceMode.ApprovedHalfTimed,
-					AcceptedHalfDayCaptureMode.StatusOnly => FrozenAttendanceMode.ApprovedHalfStatusOnly,
-					_ => null
-				};
-			}
-			var approvedMode = mode is FrozenAttendanceMode.ApprovedHalfNoAttendance or FrozenAttendanceMode.ApprovedHalfTimed
-				or FrozenAttendanceMode.ApprovedHalfStatusOnly;
-			if (acceptedHalf && (!marked || row!.AcceptedHalfDayLeaveId != leave!.Id ||
-					row.AcceptedExpectedWorkStart != leave.WorkStart || row.AcceptedExpectedWorkEnd != leave.WorkEnd ||
-					row.AcceptedHalfDayOutcome is null || !approvedMode) ||
-				marked && row is not null && (!acceptedHalf || !CoverageMatches(leave!, assignment, date)) ||
-				mode.HasValue && HrAttendanceTimeZoneStore.TryResolve(zone) is null ||
-				marked && protectedRow && !string.Equals(zone, leave!.Zone, StringComparison.Ordinal))
-				flags = true;
-
+			var evidence = PayrollDayEvidence.Resolve(date, row, approved, assignment, units, defaultZone.Key);
+			flags |= evidence.RequiresReview;
 			FrozenAttendancePolicy? dailyPolicy = null;
 			if (employment && assignment != null)
 			{
@@ -100,10 +94,10 @@ public class PayrollAttendanceBasisCapture(
 				}
 				catch (Exception error) when (error is BusinessException or EntityNotFoundException)
 				{
-					if (mode == FrozenAttendanceMode.ApprovedHalfTimed) flags = true;
+					if (evidence.Mode == FrozenAttendanceMode.ApprovedHalfTimed) flags = true;
 				}
 			}
-			var fallback = !protectedRow && !marked && !unresolved && employment &&
+			var fallback = evidence.MayUseCurrentZone && employment &&
 				assignment is not null && assignment.EndTime > assignment.StartTime &&
 				basis.WorkingUnitsByDate?.GetValueOrDefault(date) > 0m &&
 				(units is null || units.PaidUnits + units.UnpaidUnits < 1m) &&
@@ -113,27 +107,7 @@ public class PayrollAttendanceBasisCapture(
 				currentZoneUnavailable = true;
 				flags = true;
 			}
-			var arrival = new AttendancePunchEvidence(row?.TimeIn, row?.SchoolLocalTimeIn, row?.ResolvedPunchInUtc);
-			var departure = new AttendancePunchEvidence(row?.TimeOut, row?.SchoolLocalTimeOut, row?.ResolvedPunchOutUtc);
-			var start = approvedMode ? leave?.WorkStart : assignment?.StartTime;
-			var sentinel = row?.StatusType == EmployeeAttendanceStatusType.FullDayLeave &&
-				!arrival.IsCanonical && !departure.IsCanonical &&
-				arrival.LegacyValue?.TimeOfDay == TimeSpan.Zero && departure.LegacyValue?.TimeOfDay == TimeSpan.Zero;
-			var ordinary = employment && !approvedMode && !sentinel;
-			var completeHalf = employment && mode == FrozenAttendanceMode.ApprovedHalfTimed &&
-				arrival.IsCanonical && departure.IsCanonical && departure.UtcInstant > arrival.UtcInstant &&
-				departure.SchoolClock > arrival.SchoolClock;
-			var acceptedArrival = completeHalf ? arrival.SchoolClock : ordinary && arrival.LegacyValue.HasValue
-				? TimeOnly.FromDateTime(arrival.LegacyValue.Value.UtcDateTime) : null;
-			var history = ordinary && arrival.LegacyValue.HasValue
-				? TimeOnly.FromTimeSpan(arrival.LegacyValue.Value.TimeOfDay) : acceptedArrival;
-			days.Add(new FrozenPayrollDay(date, mode, row is not null, row?.StatusType, arrival, departure,
-				mode.HasValue || fallback ? zone : null, fallback, unresolved, employment, maxUnits,
-				approvedMode && units is null ? new PayrollLeaveUnits(0m, 0m) : units,
-				approvedMode ? leave?.Id : null, approvedMode ? leave?.LeaveStart : null, approvedMode ? leave?.LeaveEnd : null,
-				approvedMode ? leave?.WorkStart : null, approvedMode ? leave?.WorkEnd : null, approvedMode ? row?.AcceptedHalfDayOutcome : null,
-				assignment?.StartTime, assignment?.EndTime, dailyPolicy,
-				FrozenLateRole.Create(acceptedArrival, start), FrozenLateRole.Create(history, start), FrozenLateRole.Create(acceptedArrival, start)));
+			days.Add(FreezeDay(date, row, assignment, evidence, units, dailyPolicy, employment, fallback, basis));
 		}
 
 		var frozen = new FrozenPayrollAttendanceBasis(FrozenPayrollAttendanceBasis.CurrentVersion, tenantId, employee.Id, monthlyPolicy.AcademicYearId, month,
@@ -144,26 +118,45 @@ public class PayrollAttendanceBasisCapture(
 
 		IEnumerable<DateOnly> DaysOf(PayrollCoverageFact fact)
 		{
-			var end = first.AddMonths(1).AddDays(-1);
-			for (var date = fact.Start < first ? first : fact.Start; date <= fact.End && date <= end; date = date.AddDays(1))
+			for (var date = fact.Start < first ? first : fact.Start; date <= fact.End && date <= last; date = date.AddDays(1))
 				yield return date;
 		}
 	}
 
-	private static bool ClaimsAcceptedHalf(EmployeeAttendance? row) => row is not null && (row.AcceptedHalfDayLeaveId.HasValue ||
-		row.AcceptedExpectedWorkStart.HasValue || row.AcceptedExpectedWorkEnd.HasValue ||
-		row.AcceptedHalfDayOutcome.HasValue || row.AcceptedHalfDayCaptureMode.HasValue);
-
-	private static bool CoverageMatches(PayrollCoverageFact leave, EmployeeShiftAssignment? assignment, DateOnly date)
+	private static FrozenPayrollDay FreezeDay(DateOnly date, EmployeeAttendance? row, EmployeeShiftAssignment? assignment,
+		PayrollDayEvidence evidence, PayrollLeaveUnits? units, FrozenAttendancePolicy? dailyPolicy, bool employment,
+		bool fallback, PayrollBasisDaysResult basis)
 	{
-		if (assignment == null || leave.Half is null || HrAttendanceTimeZoneStore.TryResolve(leave.Zone) is not { } zone) return false;
-		try
-		{
-			var window = HalfDayLeaveWindowResolver.Resolve(assignment, date, leave.Half.Value, zone);
-			return window.LeaveStart == leave.LeaveStart && window.LeaveEnd == leave.LeaveEnd &&
-				window.ExpectedWorkStart == leave.WorkStart && window.ExpectedWorkEnd == leave.WorkEnd;
-		}
-		catch (BusinessException) { return false; }
+		var approvedMode = evidence.ApprovedHalf;
+		var leave = approvedMode ? evidence.Leave : null;
+		var maxUnits = employment ? basis.EffectiveMode == DayCalculationType.WorkingDays
+			? basis.WorkingUnitsByDate?.GetValueOrDefault(date) ?? 0m : 1m : 0m;
+		var arrival = new AttendancePunchEvidence(row?.TimeIn, row?.SchoolLocalTimeIn, row?.ResolvedPunchInUtc);
+		var departure = new AttendancePunchEvidence(row?.TimeOut, row?.SchoolLocalTimeOut, row?.ResolvedPunchOutUtc);
+		var start = approvedMode ? leave?.WorkStart : assignment?.StartTime;
+		var acceptedArrival = LateArrival(row, evidence, employment, arrival, departure);
+		var lateRole = FrozenLateRole.Create(acceptedArrival, start);
+		return new FrozenPayrollDay(date, evidence.Mode, row is not null, row?.StatusType, arrival, departure,
+			evidence.Mode.HasValue || fallback ? evidence.Zone : null, fallback, evidence.Unresolved, employment, maxUnits,
+			approvedMode && units is null ? new PayrollLeaveUnits(0m, 0m) : units,
+			leave?.Id, leave?.LeaveStart, leave?.LeaveEnd,
+			leave?.WorkStart, leave?.WorkEnd, approvedMode ? row?.AcceptedHalfDayOutcome : null,
+			assignment?.StartTime, assignment?.EndTime, dailyPolicy,
+			lateRole, lateRole, lateRole);
+	}
+
+	private static TimeOnly? LateArrival(EmployeeAttendance? row, PayrollDayEvidence evidence,
+		bool employment, AttendancePunchEvidence arrival, AttendancePunchEvidence departure)
+	{
+		var sentinel = row?.StatusType == EmployeeAttendanceStatusType.FullDayLeave &&
+			!arrival.IsCanonical && !departure.IsCanonical &&
+			arrival.LegacyValue?.TimeOfDay == TimeSpan.Zero && departure.LegacyValue?.TimeOfDay == TimeSpan.Zero;
+		var ordinary = employment && !evidence.ApprovedHalf && !sentinel;
+		var completeHalf = employment && evidence.Mode == FrozenAttendanceMode.ApprovedHalfTimed &&
+			arrival.IsCanonical && departure.IsCanonical && departure.UtcInstant > arrival.UtcInstant &&
+			departure.SchoolClock > arrival.SchoolClock;
+		return completeHalf ? arrival.SchoolClock : ordinary
+			? AttendancePolicyLateArrivalEvaluator.ArrivalClock(arrival.SchoolClock, arrival.LegacyValue) : null;
 	}
 }
 

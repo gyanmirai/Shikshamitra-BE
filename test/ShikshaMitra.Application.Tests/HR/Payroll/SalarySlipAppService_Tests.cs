@@ -226,6 +226,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Refresh_Draft_From_Current_Unlocked_Payroll_Policy()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = CurrentPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(PayrollYear(monthYear));
 		var employee = await CreateEmployeeAsync(FirstDayOfMonth(monthYear));
@@ -261,6 +263,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Block_Policy_Change_And_Preserve_Draft_From_Locked_Payroll_Snapshot()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var context = await CreatePayrollPolicyContextAsync();
 		var employee = await CreateEmployeeAsync();
 		await SeedAttendanceScopeAsync(employee.Id, context.OrganizationId, "2026-01");
@@ -357,9 +361,9 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		var refreshedSlip = await RefreshDraftAsync(employee.Id, monthYear);
 
 		refreshedRow.IsLocked.ShouldBeTrue();
-		refreshedRow.GrossSalary.ShouldBe((double) lockedGross);
-		refreshedRow.TotalDeduction.ShouldBe((double) lockedDeduction);
-		refreshedRow.NetPay.ShouldBe((double) lockedNet);
+		refreshedRow.GrossSalary.ShouldBe(lockedGross);
+		refreshedRow.TotalDeduction.ShouldBe(lockedDeduction);
+		refreshedRow.NetPay.ShouldBe(lockedNet);
 		refreshedSnapshot.IsLocked.ShouldBeTrue();
 		refreshedSnapshot.GrossSalary.ShouldBe(lockedGross);
 		refreshedSnapshot.TotalDeduction.ShouldBe(lockedDeduction);
@@ -410,6 +414,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Preserve_Historical_Draft_Deduction_After_Master_Delete()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = HistoricalPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(PayrollYear(monthYear));
 		var employee = await CreateEmployeeAsync(FirstDayOfMonth(monthYear));
@@ -441,6 +447,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Preserve_Historical_Draft_Earning_After_Master_Delete()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = HistoricalPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(PayrollYear(monthYear));
 		var employee = await CreateEmployeeAsync(FirstDayOfMonth(monthYear));
@@ -472,6 +480,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Refresh_Historical_Draft_From_Authoritative_Unlocked_Snapshot()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = HistoricalPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(PayrollYear(monthYear));
 		var employee = await CreateEmployeeAsync(FirstDayOfMonth(monthYear));
@@ -518,6 +528,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Fail_Closed_When_Historical_Draft_Snapshot_Is_Missing()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = HistoricalPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(PayrollYear(monthYear));
 		var employee = await CreateEmployeeAsync(FirstDayOfMonth(monthYear));
@@ -617,6 +629,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[InlineData(true)]
 	public async Task Draft_Should_Include_Overtime_Earning_From_Attendance(bool esiEnabled)
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = CurrentPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(
 			PayrollYear(monthYear),
@@ -657,9 +671,9 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 			shiftEnd: new TimeOnly(17, 30),
 			overtimeMinutes: 90m,
 			multiplier: 2m);
-		overtime.Amount.ShouldBe((double) expectedOvertime);
-		payrollRow.GrossSalary.ShouldBe((double) regularSalary);
-		payrollRow.NetPay.ShouldBe((double) (regularSalary + expectedOvertime));
+		overtime.Amount.ShouldBe(expectedOvertime);
+		payrollRow.GrossSalary.ShouldBe(regularSalary);
+		payrollRow.NetPay.ShouldBe((regularSalary + expectedOvertime));
 
 		using var adminPrincipal = await ChangeToAdminPrincipalAsync();
 		var salarySlip = await CreateDraftFromSnapshotAsync(employee.Id, monthYear);
@@ -672,6 +686,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task GetSalarySlipAsync_Should_Not_Add_Overtime_Earning_Below_Threshold()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = CurrentPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(
 			PayrollYear(monthYear),
@@ -694,8 +710,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		var regularSalary = Math.Round(31000m / (decimal) payrollRow.BasisDays, 2, MidpointRounding.AwayFromZero);
 
 		payrollRow.EarningComponents.ShouldNotContain(x => x.Name == "Overtime Pay");
-		payrollRow.GrossSalary.ShouldBe((double) regularSalary);
-		payrollRow.NetPay.ShouldBe((double) regularSalary);
+		payrollRow.GrossSalary.ShouldBe(regularSalary);
+		payrollRow.NetPay.ShouldBe(regularSalary);
 	}
 
 	[Fact]
@@ -1032,10 +1048,12 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		var templates = GetRequiredService<ISalaryTemplateAppService>();
 		var preview = await templates.PreviewAsync(new PreviewSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Rules = rules, SalaryBasis = "GROSS", MonthlyAmount = gross, EffectiveMonth = month, EsiPolicyId = esiPolicyId
 		});
 		var template = await templates.CreateAsync(new SaveSalaryTemplateDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Name = $"Payslip fixture {Guid.NewGuid():N}",
 			DefaultSalaryBasis = "GROSS",
 			DefaultEsiPolicyId = esiPolicyId,
@@ -1050,6 +1068,7 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 			.Where(x => x.EffectiveMonth == month && x.Status == "EFFECTIVE").OrderByDescending(x => x.RevisionNumber).FirstOrDefault();
 		var saved = await compensation.SaveAsync(employeeId, new SaveEmployeeCompensationDto
 		{
+			StatutoryProfile = "IN-GJ",
 			EsiPolicyId = template.EditableVersion.DefaultEsiPolicyId,
 			ExpectedEsiPolicyVersionId = (await GetRequiredService<EsiPolicyResolver>().ResolveAsync(template.EditableVersion.DefaultEsiPolicyId, month)).Rule.Id,
 			TemplateVersionId = template.EditableVersion.Id,

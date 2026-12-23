@@ -18,16 +18,18 @@ public class PayrollScopedEmployeeResolver(
 	HrEmployeeScopeQueryService hrEmployeeScopeQueryService)
 	: ApplicationService, ITransientDependency
 {
-	internal async Task<List<PayrollTargetEmployee>> ResolveScopedTargetEmployeesAsync(
-		int year,
-		int month,
-		List<Guid>? requestedEmployeeIds)
+	internal async Task<List<Guid>> ResolveScopedTargetIdsAsync(int year, int month, List<Guid>? requestedEmployeeIds)
 	{
-		var scopedEmployees = (await GetScopedPayrollEmployeesAsync(year, month, includeUnknownStageEmployees: false))
-			.Select(e => new PayrollTargetEmployee(e.Id, e.EmployeeCode, e.EmployeeName))
-			.ToList();
+		var query = await GetScopedEmployeeQueryAsync(includeUnknownStageEmployees: false);
+		if (requestedEmployeeIds is not { Count: > 0 })
+			return await ReadEligibleIdsAsync(query, year, month, AsyncExecuter);
 
-		return PayrollTargetEmployeeResolver.ResolveTargetEmployees(scopedEmployees, requestedEmployeeIds);
+		var requested = requestedEmployeeIds.Distinct().ToArray();
+		var eligible = await ReadEligibleIdsAsync(query.Where(x => Enumerable.Contains(requested, x.Id)), year, month, AsyncExecuter);
+		var missing = requested.Except(eligible).ToList();
+		if (missing.Count != 0)
+			throw new BusinessException(HRErrorCodes.TakeAttendanceMediumStageOutOfScope).WithData("employeeIds", missing);
+		return requested.ToList();
 	}
 
 	public async Task<List<Employee>> GetScopedPayrollEmployeesAsync(

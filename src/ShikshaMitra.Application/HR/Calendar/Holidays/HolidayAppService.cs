@@ -7,6 +7,7 @@ using ShikshaMitra.HR.Calendar.Holidays;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Application.HR.Calendar.Holidays;
 
@@ -57,6 +58,17 @@ public class HolidayAppService : CrudAppService<
 	public override Task<HolidayDto> CreateAsync(CreateUpdateHolidayDto input) =>
 		_mutationWorkflow.CreateAsync(input);
 
-	public override Task<HolidayDto> UpdateAsync(Guid id, CreateUpdateHolidayDto input) =>
-		_mutationWorkflow.UpdateAsync(id, input);
+	public override async Task<HolidayDto> UpdateAsync(Guid id, CreateUpdateHolidayDto input)
+	{
+		await CheckUpdatePolicyAsync();
+		return await _mutationWorkflow.UpdateAsync(id, input);
+	}
+
+	[UnitOfWork(true)]
+	public override async Task DeleteAsync(Guid id)
+	{
+		await CheckDeletePolicyAsync();
+		var entity = await _holidayReadService.GetVisibleEntityAsync(id);
+		await Repository.DeleteAsync(entity, autoSave: true);
+	}
 }

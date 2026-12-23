@@ -32,13 +32,23 @@ public sealed class SchoolScheduleInboxDelivery(SchoolScheduleAccounts accounts,
 			.Where(item => item.TenantId == tenantId && item.LogicalKey == logicalKey)
 			.Select(item => item.UserId))).ToHashSet();
 
-		foreach (var person in people)
+		foreach (var candidate in people)
 		{
-			if (person.UserId is not { } userId || delivered.Contains(userId) ||
+			if (candidate.UserId is not { } userId || delivered.Contains(userId) ||
 				!active.TryGetValue(userId, out var verified)) continue;
-			if (person.PortalStudentId.HasValue &&
-				(!verified || !SchoolScheduleAccounts.Includes(person, userId, await accounts.GetCurrentLinksAsync(userId))))
-				continue;
+			var person = candidate;
+			var associations = SchoolScheduleAccounts.Associations(person).ToList();
+			if (associations.Count > 0)
+			{
+				if (!verified) continue;
+				var links = await accounts.GetCurrentLinksAsync(userId);
+				var child = associations.FirstOrDefault(link => link.StudentId == person.PortalStudentId &&
+					link.AccountType == person.PortalAccountType && links.Contains((link.StudentId, link.AccountType)))
+					?? associations.FirstOrDefault(link => links.Contains((link.StudentId, link.AccountType)));
+				if (child is null) continue;
+				if (child.StudentId != person.PortalStudentId || child.AccountType != person.PortalAccountType)
+					person = person with { PortalStudentId = child.StudentId, PortalAccountType = child.AccountType, Personalization = null };
+			}
 
 			var (title, body) = Render(notice, person, Link(entry, notice));
 			await inbox.InsertAsync(NotificationInboxItem.ForSchoolSchedule(guids.Create(), tenantId, userId, entry.Id,

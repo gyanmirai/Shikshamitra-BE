@@ -439,52 +439,13 @@ public class ChapterAppService(
 
 		var chapterIds = dtos.Select(dto => dto.Id).ToList();
 		var linkedByChapter = chapterIds.ToDictionary(id => id, _ => new ChapterLinkSummary());
-		var progressSnapshots = new List<ChapterProgressSnapshot>();
-
-		var lessonPlans = await AsyncExecuter.ToListAsync((await lessonPlanRepository.GetQueryableAsync()).Where(lp =>
-			lp.StandardId == assignedSubject.StandardId &&
-			lp.SubjectId == assignedSubject.SubjectId &&
-			chapterIds.Contains(lp.ChapterId) &&
-			(!divisionId.HasValue || lp.DivisionId == divisionId.Value) &&
-			lp.Status != LessonPlanStatus.Rejected).Select(plan => new
-			{ plan.Id, plan.ChapterId, plan.DivisionId, plan.PlannedDate, plan.CreationTime, plan.PlannedCompletionPercentage }));
-		foreach (var lessonPlan in lessonPlans)
+		var planning = await ChapterPlanningProgressReader.ReadAsync(lessonPlanRepository, teacherDiaryRepository,
+			AsyncExecuter, assignedSubject.StandardId, [assignedSubject.SubjectId], chapterIds.ToArray(), divisionId);
+		foreach (var (chapterId, count) in planning.LessonPlanCounts)
 		{
-			var summary = linkedByChapter[lessonPlan.ChapterId];
-			summary.LessonPlans++;
-			progressSnapshots.Add(new ChapterProgressSnapshot(
-				lessonPlan.ChapterId,
-				lessonPlan.DivisionId,
-				lessonPlan.PlannedDate,
-				lessonPlan.CreationTime,
-				lessonPlan.PlannedCompletionPercentage,
-				IsActual: false));
+			linkedByChapter[chapterId].LessonPlans = count;
 		}
-
-		if (lessonPlans.Count > 0)
-		{
-			var lessonPlanIds = lessonPlans.Select(plan => plan.Id).ToList();
-			var submittedDiaries = await AsyncExecuter.ToListAsync((await teacherDiaryRepository.GetQueryableAsync()).Where(diary =>
-				lessonPlanIds.Contains(diary.LessonPlanId) &&
-				diary.Status == TeacherDiaryStatus.Submitted).Select(diary => new
-				{ diary.LessonPlanId, diary.CreationTime, diary.ActualDate, diary.LastModificationTime, diary.SubmittedAt, diary.ActualCompletionPercentage }));
-			var diaryByLessonPlan = submittedDiaries
-				.GroupBy(diary => diary.LessonPlanId)
-				.ToDictionary(group => group.Key, group => group.OrderByDescending(diary => diary.CreationTime).First());
-			var lessonPlanById = lessonPlans.ToDictionary(lessonPlan => lessonPlan.Id);
-			foreach (var diary in diaryByLessonPlan.Values)
-			{
-				var lessonPlan = lessonPlanById[diary.LessonPlanId];
-				progressSnapshots.Add(new ChapterProgressSnapshot(
-					lessonPlan.ChapterId,
-					lessonPlan.DivisionId,
-					diary.ActualDate,
-					diary.LastModificationTime ?? diary.SubmittedAt ?? diary.CreationTime,
-					diary.ActualCompletionPercentage,
-					IsActual: true));
-			}
-		}
-		var progressByChapter = ChapterProgressCalculator.Calculate(progressSnapshots);
+		var progressByChapter = planning.Progress;
 
 		var chapterIdSet = chapterIds.ToHashSet();
 		var homeworks = await AsyncExecuter.ToListAsync((await homeworkRepository.GetQueryableAsync()).Where(hw =>

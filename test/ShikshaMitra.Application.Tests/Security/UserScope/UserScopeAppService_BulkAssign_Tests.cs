@@ -432,6 +432,11 @@ public class UserScopeAppService_BulkAssign_Tests
 
             var employeeAssignments = await GetEmployeeOrganizationAssignmentsAsync(employee.Id);
             employeeAssignments.ShouldBeEmpty();
+
+            await BulkAssignStageAsync(user.Id, hierarchy.AcademicYearId, hierarchy.StageId);
+            var restored = (await GetEmployeeOrganizationAssignmentsAsync(employee.Id)).Single();
+            restored.EducationMediumStageId.ShouldBe(hierarchy.StageId);
+            (await GetUserAssignmentsAsync(user.Id)).Single().EducationMediumStageId.ShouldBe(hierarchy.StageId);
         }
     }
 

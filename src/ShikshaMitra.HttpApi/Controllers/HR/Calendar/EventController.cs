@@ -18,14 +18,10 @@ namespace ShikshaMitra.HttpApi.Controllers.HR.Calendar;
 public class EventController : ShikshaMitraController
 {
     private readonly IEventAppService _eventAppService;
-    private readonly ICalendarCommunicationAppService _calendarCommunicationAppService;
 
-    public EventController(
-        IEventAppService eventAppService,
-        ICalendarCommunicationAppService calendarCommunicationAppService)
+    public EventController(IEventAppService eventAppService)
     {
         _eventAppService = eventAppService;
-        _calendarCommunicationAppService = calendarCommunicationAppService;
     }
 
     [HttpGet]
@@ -54,7 +50,8 @@ public class EventController : ShikshaMitraController
         Guid id,
         [FromBody] CalendarCommunicationRequestDto input)
     {
-        var result = await _calendarCommunicationAppService.AnnounceEventAsync(id, input);
+        var announcements = LazyServiceProvider.LazyGetRequiredService<ICalendarCommunicationAppService>();
+        var result = await announcements.AnnounceEventAsync(id, input);
         return Ok(result);
     }
 

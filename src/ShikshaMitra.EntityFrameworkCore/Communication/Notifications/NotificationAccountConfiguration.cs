@@ -10,7 +10,7 @@ public sealed class NotificationInboxItemConfiguration : IEntityTypeConfiguratio
 	{
 		NotificationMapping.Configure(builder, "NotificationInboxItems");
 		builder.ToTable("NotificationInboxItems", table => table.HasCheckConstraint("CK_NotificationInbox_DispatchOrDirectSource",
-			"\"DispatchId\" IS NOT NULL OR \"SourceType\" IN ('Communication.Announcement', 'Academic.SchoolSchedule')"));
+			"\"DispatchId\" IS NOT NULL OR \"SourceType\" IN ('Communication.Announcement', 'Academic.SchoolSchedule', 'Communication.Appointment')"));
 		builder.Property(x => x.SourceType).IsRequired().HasMaxLength(80);
 		builder.Property(x => x.ContextKey).IsRequired().HasMaxLength(192);
 		builder.Property(x => x.LogicalKey).IsRequired().HasMaxLength(128);

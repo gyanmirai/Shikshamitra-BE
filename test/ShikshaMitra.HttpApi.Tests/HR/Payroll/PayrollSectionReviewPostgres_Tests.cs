@@ -29,6 +29,7 @@ using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermi
 
 namespace ShikshaMitra.HR.Payroll;
 
+[Collection(ApiTestCollection.Name)]
 [Trait("Database", "PostgreSQL")]
 public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTestFactory factory)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<PayrollSectionReviewPostgresTestFactory>
@@ -174,7 +175,8 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		lockRequest.SectionReviewOverrideReason = reason;
 		factory.Barrier.FailNextCommand("UPDATE \"HR_PayrollSubmissions\"");
 		using (var failed = await Client.PostAsJsonAsync(Root, lockRequest, JsonOptions))
-			failed.IsSuccessStatusCode.ShouldBeFalse();
+			failed.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+		factory.Barrier.InjectedCommandFailed.ShouldBeTrue();
 		await AssertNothingIssuedAsync();
 
 		var issued = await PostAsync<PayrollLockResponse>(Client, Root, lockRequest);

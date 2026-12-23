@@ -27,6 +27,8 @@ public class ShikshaMitraHttpApiModule : AbpModule
 		ConfigureLocalization();
 		Configure<Volo.Abp.AspNetCore.ExceptionHandling.AbpExceptionHttpStatusCodeOptions>(options =>
 		{
+			options.Map(TenantSettings.InitialSetup.InitialSetupErrorCodes.DuplicateUserName, System.Net.HttpStatusCode.BadRequest);
+			options.Map(TenantSettings.InitialSetup.InitialSetupErrorCodes.DuplicateEmail, System.Net.HttpStatusCode.BadRequest);
 			foreach (var code in new[] { "InvalidName", "InvalidDescription", "InvalidRank", "InvalidBadgeColor", "InvalidList" })
 				options.Map($"CommunicationSettings:{code}", System.Net.HttpStatusCode.BadRequest);
 

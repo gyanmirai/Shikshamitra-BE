@@ -1,9 +1,11 @@
 using System;
 using System.Threading.Tasks;
+using Volo.Abp;
 using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.HR.Policies;
 
+[RemoteService(false)]
 public class AttendancePolicyImpactGuard(
 	IHrPolicySafetyAppService policySafetyAppService,
 	HrPolicyImpactConfirmationService confirmationService)

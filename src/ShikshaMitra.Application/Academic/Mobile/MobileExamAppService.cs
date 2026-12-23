@@ -22,43 +22,55 @@ public class MobileExamAppService(MobileAcademicContextAppService context, Publi
 	IRepository<ExamSeatingPublication, Guid> publications, IRepository<Room, Guid> rooms,
 	MobileSyllabusAppService syllabus, MobileAttachmentStore files) : ApplicationService, IMobileExamAppService
 {
-	public async Task<List<MobileExamDto>> ReadDtosAsync(MobilePlacement p)
+	public async Task<List<MobileExamDto>> ReadDtosAsync(MobilePlacement p, Guid? subjectId = null, bool useSubjectScheduleStatus = false)
 	{
 		var utcNow = Clock.Now;
 		var today = ExamScheduleStatusResolver.GetInstitutionNow(utcNow).Date;
-		var visible = await ReadVisiblePapersAsync(p);
-		var names = await exams.ReadSubjectNamesAsync(visible.SelectMany(row => row.Papers));
+		var visible = await ReadVisiblePapersAsync(p, subjectId: subjectId);
+		var names = await exams.ReadSubjectNamesAsync(visible.SelectMany(row => row.Papers)
+			.Where(paper => !subjectId.HasValue || paper.SubjectId == subjectId.Value));
 		var results = await exams.ReadResultsAsync(p, visible.Select(row => row.Exam.Id).ToArray());
 		return visible.Select(row =>
 		{
 			var schedule = row.Papers
+				.Where(x => !subjectId.HasValue || MatchesSubject(x, subjectId.Value, p))
 				.Select(x => new MobileExamSubjectDto { Id = x.Id, SubjectId = x.SubjectId, SubjectName = names.GetValueOrDefault(x.SubjectId, ""), ExamDate = x.ExamDate,
 					StartTime = x.StartTime, EndTime = x.EndTime, TotalMarks = x.TotalMarks, PassingMarks = x.PassingMarks, Notes = x.Notes }).ToList();
-			var window = ExamScheduleStatusResolver.GetWindow(schedule.Select(x => (x.ExamDate, x.StartTime, x.EndTime)));
-			var status = PublishedStudentExamReader.ScheduleStatus(row.Exam, window, utcNow);
+			var window = ExamScheduleStatusResolver.GetWindow(row.Papers.Select(x => (x.ExamDate, x.StartTime, x.EndTime)));
+			var paperWindow = ExamScheduleStatusResolver.GetWindow(schedule.Select(x => (x.ExamDate, x.StartTime, x.EndTime)));
+			var status = PublishedStudentExamReader.ScheduleStatus(row.Exam, useSubjectScheduleStatus ? paperWindow : window, utcNow);
 			var result = results.GetValueOrDefault(row.Exam.Id);
 			var resultStatus = result == null || !result.HasCompleteMarks(row.Papers) ? "pending" :
 				result.IsWithheld ? "unavailable" : "published";
 			return new MobileExamDto(row.Exam.Id, row.Exam.ExamName, p.Year.Name, $"{p.StandardName} - {p.DivisionName}", status,
-				resultStatus, window.FirstDate.HasValue ? Math.Max(0, (window.FirstDate.Value - today).Days) : 0, schedule);
+				resultStatus, paperWindow.FirstDate.HasValue ? Math.Max(0, (paperWindow.FirstDate.Value - today).Days) : 0, schedule);
 		}).OrderBy(x => x.Schedule[0].ExamDate).ThenBy(x => x.Id).ToList();
 	}
 
 	internal async Task<DateTime?> ReadVisibleExamDateAsync(MobilePlacement p, Guid examId) =>
 		(await ReadVisiblePapersAsync(p, examId)).SingleOrDefault().Papers?.FirstOrDefault()?.ExamDate;
 
-	private async Task<List<(Exam Exam, List<ExamSubject> Papers)>> ReadVisiblePapersAsync(MobilePlacement p, Guid? examId = null)
+	private static bool MatchesSubject(ExamSubject paper, Guid subjectId, MobilePlacement p) =>
+		paper.SubjectId == subjectId && paper.ExamDate.HasValue &&
+		paper.ExamDate.Value.Date >= p.Year.StartDate.Date && paper.ExamDate.Value.Date <= p.Year.EndDate.Date;
+
+	private async Task<List<(Exam Exam, List<ExamSubject> Papers)>> ReadVisiblePapersAsync(MobilePlacement p, Guid? examId = null, Guid? subjectId = null)
 	{
 		var assigned = (await context.GetSubjectsAsync(p)).Select(x => x.SubjectId).ToHashSet();
-		return (await exams.ReadExamsAsync(p, examId))
+		if (subjectId.HasValue && !assigned.Contains(subjectId.Value)) return [];
+		return (await exams.ReadExamsAsync(p, examId, subjectId: subjectId))
 			.Select(exam => (Exam: exam, Papers: PublishedStudentExamReader.ConsumerPapers(exam, assigned, p.AdmissionEffectiveDate)))
-			.Where(row => row.Papers.Count > 0).ToList();
+			.Where(row => subjectId.HasValue ? row.Papers.Any(paper => MatchesSubject(paper, subjectId.Value, p)) : row.Papers.Count > 0).ToList();
 	}
 
 	public async Task<MobilePage<MobileExamDto>> GetListAsync(MobileListInput input)
 	{
 		var p = await context.ResolveAsync(input);
-		var rows = (await ReadDtosAsync(p)).Where(x => string.IsNullOrEmpty(input.Status) || x.Status == input.Status);
+		var rows = (await ReadDtosAsync(p, input.SubjectId, useSubjectScheduleStatus: input.SubjectId.HasValue))
+			.Where(x => string.IsNullOrEmpty(input.Status) || x.Status == input.Status);
+		if (input.SubjectId.HasValue && input.Tab == "upcoming") rows = rows.Where(x => x.Status != "completed");
+		if (input.SubjectId.HasValue && input.Tab == "past") rows = rows.Where(x => x.Status == "completed")
+			.OrderByDescending(x => x.Schedule[0].ExamDate).ThenBy(x => x.Id);
 		if (!string.IsNullOrWhiteSpace(input.Search)) rows = rows.Where(x => x.Title.Contains(input.Search.Trim(), StringComparison.OrdinalIgnoreCase));
 		return MobileAcademicContextAppService.Page(rows, input, p);
 	}

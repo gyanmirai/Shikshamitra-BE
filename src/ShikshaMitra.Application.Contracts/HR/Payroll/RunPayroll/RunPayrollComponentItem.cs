@@ -14,7 +14,7 @@ public class RunPayrollComponentItem
 	public decimal? FormulaValue { get; set; }
 	public Guid? BasisComponentId { get; set; }
 	public string Name { get; set; } = string.Empty;
-	public double Amount { get; set; }
+	public decimal Amount { get; set; }
 	public string? Description { get; set; }
 	public bool IsFixed { get; set; } = true;
 	public bool IsTemp { get; set; }

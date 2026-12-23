@@ -79,6 +79,10 @@ public class AdmissionApplicationAppService(
 		Guid offeringId, string guardianMobile, string? guardianEmail = null) =>
 		DirectRegistrationService.FindFamiliesAsync(offeringId, guardianMobile, guardianEmail);
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Start)]
+	public Task<AdmissionDirectRegistrationReviewDto> ReviewDirectRegistrationAsync(AdmissionDirectRegistrationReviewInput input) =>
+		DirectRegistrationService.ReviewAsync(input);
+
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
 	public Task<List<AdmissionInquiryCounsellorDto>> GetAssignableCounsellorsAsync(Guid? offeringId = null, string? filter = null) =>
 		CounsellorService.GetAssignableAsync(offeringId, filter);
@@ -134,6 +138,10 @@ public class AdmissionApplicationAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	public Task<AdmissionApplicationDto> RejectAsync(Guid id, AdmissionApplicationDecisionDto input) => DecisionService.RejectAsync(id, input);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
+	[UnitOfWork(true)]
+	public Task<AdmissionApplicationDto> ReconsiderAsync(Guid id, AdmissionApplicationDecisionDto input) => DecisionService.ReconsiderAsync(id, input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	public Task<AdmissionApplicationDto> WaitlistAsync(Guid id, AdmissionApplicationDecisionDto input) => DecisionService.WaitlistAsync(id, input);

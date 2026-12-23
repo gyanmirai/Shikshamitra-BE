@@ -44,6 +44,7 @@ public partial class CompensationRevisionApi_Tests : ShikshaMitraApiTestBase
 			$"/api/payroll/salary-templates/versions/{request.TemplateVersionId}/calculate",
 			new CalculateSalaryTemplateRequestDto
 			{
+				StatutoryProfile = "IN-GJ",
 				EmployeeId = employeeId, MonthlyAmount = request.MonthlyAmount,
 				SalaryBasis = request.SalaryBasis, EffectiveMonth = request.EffectiveMonth,
 				PfApplicable = request.PfApplicable, PfRuleId = request.PfRuleId, EsiPolicyId = request.EsiPolicyId
@@ -281,6 +282,7 @@ public partial class CompensationRevisionApi_Tests : ShikshaMitraApiTestBase
 		var now = DateTime.UtcNow;
 		return await PayrollTestHelper.BindEsiPolicyVersionAsync(Client, new SaveEmployeeCompensationDto
 		{
+			StatutoryProfile = "IN-GJ",
 			TemplateVersionId = template.EditableVersion.Id,
 			SalaryBasis = template.EditableVersion.DefaultSalaryBasis,
 			ProtectionPolicy = template.EditableVersion.DefaultProtectionPolicy,

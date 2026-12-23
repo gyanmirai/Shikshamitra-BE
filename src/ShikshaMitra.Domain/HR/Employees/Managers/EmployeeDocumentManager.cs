@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Volo.Abp.Uow;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -14,6 +16,7 @@ namespace ShikshaMitra.HR.Employees;
 
 public class EmployeeDocumentManager(
 	IEmployeeRepository employeeRepository,
+	IUnitOfWorkManager unitOfWork,
 	IBlobContainer blobContainer,
 	IRepository<StaffDocumentVersion, Guid> documentVersions,
 	IStaffServiceBookWriteLock staffBookLock,
@@ -149,25 +152,36 @@ public class EmployeeDocumentManager(
 
 	public async Task<string> UploadProfilePictureAsync(Guid employeeId, string fileName, byte[] fileContent)
 	{
-		FileValidationService.ValidateProfilePictureUpload(fileName, fileContent);
-
-		// SECURITY: Sanitize filename to prevent path traversal attacks
-		var sanitizedFileName = Path.GetFileName(fileName);
-
 		var employee = await employeeRepository.GetAsync(employeeId);
-
-		if (!string.IsNullOrEmpty(employee.ProfilePictureBlobName))
-		{
-			await blobContainer.DeleteAsync(employee.ProfilePictureBlobName);
-		}
-
-		var blobName = $"profile-pictures/{employeeId}_{Guid.NewGuid()}_{sanitizedFileName}";
-
-		await blobContainer.SaveAsync(blobName, fileContent, overrideExisting: true);
-
-		employee.UpdateProfilePicture(blobName);
+		var blob = await ReplaceProfilePictureAsync(employee, fileName, fileContent);
 		await employeeRepository.UpdateAsync(employee);
+		return blob;
+	}
 
+	public async Task<string> ReplaceProfilePictureAsync(Employee employee, string fileName, byte[] fileContent)
+	{
+		FileValidationService.ValidateProfilePictureUpload(fileName, fileContent);
+		var previous = employee.ProfilePictureBlobName;
+		var blobName = $"profile-pictures/{employee.Id}_{Guid.NewGuid()}{Path.GetExtension(fileName).ToLowerInvariant()}";
+		await blobContainer.SaveAsync(blobName, fileContent);
+		employee.UpdateProfilePicture(blobName);
+
+		// Keep the previous photo readable if saving the replacement or committing the employee fails.
+		if (!string.IsNullOrEmpty(previous) && unitOfWork.Current is { } transaction)
+		{
+			transaction.OnCompleted(async () =>
+			{
+				try
+				{
+					await blobContainer.DeleteAsync(previous);
+				}
+				catch (Exception error)
+				{
+					Logger.LogWarning("Replaced staff photo for {EmployeeId}, but cleanup failed ({FailureType}).",
+						employee.Id, error.GetType().Name);
+				}
+			});
+		}
 		return blobName;
 	}
 }

@@ -3,7 +3,7 @@ module: hr
 domain: product
 content_type: Reference
 status: canonical
-updated_on: 2026-11-02
+updated_on: 2026-12-22
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -44,7 +44,7 @@ HR behavior is split by operational area:
 | Staff appraisals | School permissions | Formal cycles for teaching and support staff with school-defined weights, reflection, evidence, publication and independent dispute resolution |
 | Staff development | School permissions | Personal growth goals, optional mentors, shared observations, follow-up, verified CPD claims and an internal worksheet |
 | Reports | Implemented | Reusable private/school templates, guided generation, captured results, and Excel/PDF downloads |
-| Notifications | Implemented | HR notification settings and notification history surfaces |
+| Notifications | Partial | Read-only attendance delivery history requires school-wide access because the records have no employee or academic scope key. See [HR routes](../../../../Shikshamitra-FE/docs/hr/routes.md) for UI availability. |
 | Events and holidays | Partial | Calendar contracts exist, but frontend HR navigation must be verified before treating HR menu access as shipped |
 | TDS | Partial | Payroll settings and statutory behavior require separate verification before use. |
 | Training | Unconfirmed | Treat as product-unconfirmed until the frontend menu and backend ownership are verified |

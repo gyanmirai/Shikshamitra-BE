@@ -114,7 +114,7 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		await services.ServiceProvider.GetRequiredService<HrReportingRetentionService>().PurgeAsync();
 		var history = await GetAndReadAsync<HrReportRunDto>(Root + "/" + run.Id);
 		history.Status.ShouldBe("Expired"); history.IsExpired.ShouldBeTrue(); history.Name.ShouldBe(run.Name);
-		(await Client.GetAsync(Root + "/" + run.Id + "/rows")).IsSuccessStatusCode.ShouldBeFalse();
+		await Client.GetAsync(Root + "/" + run.Id + "/rows").ShouldRejectAsync(HRErrorCodes.ReportResultExpired);
 		foreach (var name in names) (await blobs.ExistsAsync(name)).ShouldBeFalse();
 		using var check = uows.Begin(requiresNew: true);
 		var pages = services.ServiceProvider.GetRequiredService<IRepository<HrReportRunPage, Guid>>();
@@ -131,14 +131,16 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		using (var seed = uows.Begin(requiresNew: true, isTransactional: true))
 		{
 			var db = await services.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var identifiers = ProtectedStaffFixture.Identifiers(services.ServiceProvider.GetRequiredService<ICurrentTenant>(),
+				Guid.Parse(TestAuthHandler.TestTenantId), 25001, 0);
 			await db.Database.ExecuteSqlInterpolatedAsync($"""
 				WITH clones AS MATERIALIZED (
-				SELECT jsonb_populate_record(NULL::"AppEmployees", to_jsonb(source) || jsonb_build_object(
+				SELECT jsonb_populate_record(NULL::"AppEmployees", to_jsonb(source) || staff.fields || jsonb_build_object(
 				  'Id', gen_random_uuid(), 'UserId', NULL, 'EmployeeCode', 'REPORT-BULK-' || n,
 				  'Department', 'Reporting bulk acceptance', 'FirstName', 'Synthetic bulk staff',
-				  'Email', NULL, 'PanNo', 'RBUL' || lpad(n::text, 6, '0'), 'AdharNo', '999' || lpad(n::text, 9, '0'))) AS employee
+				  'Email', NULL)) AS employee
 				FROM (SELECT * FROM "AppEmployees" WHERE "TenantId" = {Guid.Parse(TestAuthHandler.TestTenantId)} AND NOT "IsDeleted" LIMIT 1) source
-				CROSS JOIN generate_series(1, 25001) n
+				CROSS JOIN jsonb_array_elements({identifiers}::jsonb) WITH ORDINALITY AS staff(fields, n)
 				)
 				INSERT INTO "AppEmployees" SELECT (employee).* FROM clones
 				""");
@@ -235,7 +237,7 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		finalized.Rows.Count.ShouldBe(1); finalized.Totals["totalEarnings"].ShouldBe(10000m); finalized.Totals["netPay"].ShouldBe(9925m);
 		input.Parameters.IncludeDrafts = true;
 		var rejectedDrafts = await Client.PostAsJsonAsync("/api/hr/reports/designer-preview", input, JsonOptions);
-		rejectedDrafts.IsSuccessStatusCode.ShouldBeFalse();
+		await rejectedDrafts.ShouldRejectAsync(HRErrorCodes.ReportDesignInvalid);
 		(await rejectedDrafts.Content.ReadAsStringAsync()).ShouldContain("The template does not expose this run parameter.");
 		input.Parameters.IncludeDrafts = false;
 		input.Definition = HrReportingCatalogue.BuiltIns().Single(x => x.Id == "builtin:salary-components").Definition;
@@ -339,11 +341,11 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		using (var denied = Factory.CreateClient())
 		{
 			denied.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
-			(await denied.PostAsJsonAsync(Root + "/" + chunkedRunId + "/rows/query", new HrReportTablePageQueryDto { Criteria = criteria }, JsonOptions)).IsSuccessStatusCode.ShouldBeFalse();
+			await denied.PostAsJsonAsync(Root + "/" + chunkedRunId + "/rows/query", new HrReportTablePageQueryDto { Criteria = criteria }, JsonOptions).ShouldDenyWithoutDataAsync("employeeId");
 		}
 		// A different tenant must not retrieve a captured run, even with the same action permissions.
-		using var other = Factory.CreateClient(); other.DefaultRequestHeaders.Add("X-Test-TenantId", Guid.NewGuid().ToString());
-		(await other.GetAsync(Root + "/" + run.Id)).IsSuccessStatusCode.ShouldBeFalse();
+		using var other = await Factory.CreateOtherSchoolAdminAsync();
+		await other.GetAsync(Root + "/" + run.Id).ShouldDenyWithoutDataAsync("templateId");
 	}
 	private async Task RenderAgainAsync(Guid runId, Guid tenantId, string format)
 	{

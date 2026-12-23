@@ -84,7 +84,7 @@ public partial class StudentModuleDashboardApi_Tests
 		var trend = (await trendResponse.Content.ReadFromJsonAsync<StudentTeacherDashboardTrendDto>(JsonOptions))!;
 		trend.Points.ShouldBe([new(DateOnly.FromDateTime(date), 50d)]);
 		trend.BelowTargetCount.ShouldBe(1);
-		trend.BelowTargetHref.ShouldBe($"/student/attendance/reports?year={path.YearId:D}&assignedOnly=1&from={schoolDate}&to={schoolDate}&belowTarget=1");
+		trend.BelowTargetHref.ShouldBeNull();
 		var owningUrl = $"/api/students/attendance/register?academicYearId={path.YearId:D}&startDate={schoolDate}&endDate={schoolDate}&belowTargetOnly=true";
 		var scopedReport = await teacher.GetFromJsonAsync<AttendanceRegisterDto>(owningUrl + "&assignedClassesOnly=true", JsonOptions);
 		scopedReport!.TotalCount.ShouldBe(trend.BelowTargetCount);

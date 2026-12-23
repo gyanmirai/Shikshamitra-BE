@@ -1,4 +1,6 @@
 ﻿using System;
+using Microsoft.AspNetCore.Authorization;
+using Structure = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -13,8 +15,15 @@ public class PayElementAppService(IPayElementRepository payElementRepository, Pa
 			payElementRepository),
 		IPayElementAppService
 {
+	protected override Task CheckGetPolicyAsync() => AuthorizationService.CheckAsync(Structure.View);
+	protected override Task CheckGetListPolicyAsync() => AuthorizationService.CheckAsync(Structure.View);
+	protected override Task CheckCreatePolicyAsync() => AuthorizationService.CheckAsync(Structure.Add);
+	protected override Task CheckUpdatePolicyAsync() => AuthorizationService.CheckAsync(Structure.Add);
+	protected override Task CheckDeletePolicyAsync() => AuthorizationService.CheckAsync(Structure.Delete);
+
 	public override async Task<PayElementDto> CreateAsync(CreateUpdatePayElementDto input)
 	{
+		await CheckCreatePolicyAsync();
 		var payElement = await payElementManager.CreateAsync(
 			input.Code,
 			input.Name,
@@ -38,6 +47,7 @@ public class PayElementAppService(IPayElementRepository payElementRepository, Pa
 
 	public override async Task<PayElementDto> UpdateAsync(Guid id, CreateUpdatePayElementDto input)
 	{
+		await CheckUpdatePolicyAsync();
 		var payElement = await payElementRepository.GetAsync(id);
 
 		await payElementManager.UpdateAsync(

@@ -36,8 +36,6 @@ public partial class EsiStatutoryAppService(
 	EsiPayrollConfigurationResolver configurationResolver, EmployeeStatutoryProfileResolver profileResolver, EsiPolicyResolver policyResolver)
 	: ApplicationService, IEsiStatutoryAppService
 {
-	private const string JurisdictionCode = "IN-GJ";
-
 	[Authorize(EsiPermissions.View)]
 	public async Task<StatutoryRuleVersionDto> GetCurrentRuleAsync(DateTime? effectiveOn = null)
 	{

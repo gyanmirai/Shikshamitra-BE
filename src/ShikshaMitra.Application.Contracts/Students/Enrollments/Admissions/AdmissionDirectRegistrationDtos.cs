@@ -16,6 +16,7 @@ public class StartAdmissionDirectRegistrationDto
 
 	public Guid? ExistingFamilyId { get; set; }
 	public Guid? ExistingParentApplicantId { get; set; }
+	public bool FamilyLinkOnly { get; set; }
 	[RegularExpression("^(father|mother)$")]
 	public string? ParentRelationship { get; set; }
 	public Guid? CounsellorId { get; set; }
@@ -43,6 +44,21 @@ public class StartAdmissionDirectRegistrationDto
 	[EmailAddress, StringLength(256)]
 	public string? GuardianEmail { get; set; }
 	public AdmissionGuardianRelationship GuardianRelationship { get; set; } = AdmissionGuardianRelationship.Parent;
+}
+
+public class AdmissionDirectRegistrationReviewInput
+{
+	[Required] public Guid AdmissionOfferingId { get; set; }
+	[Required, StringLength(386)] public string ApplicantName { get; set; } = string.Empty;
+	[Required] public DateTime? ApplicantDateOfBirth { get; set; }
+	[Required, StringLength(32)] public string GuardianMobile { get; set; } = string.Empty;
+	[Required, EmailAddress, StringLength(256)] public string GuardianEmail { get; set; } = string.Empty;
+}
+
+public class AdmissionDirectRegistrationReviewDto
+{
+	public bool PossibleDuplicate { get; set; }
+	public List<AdmissionInquiryDuplicateMatchDto> Matches { get; set; } = [];
 }
 
 public class AdmissionDirectFamilyMatchDto

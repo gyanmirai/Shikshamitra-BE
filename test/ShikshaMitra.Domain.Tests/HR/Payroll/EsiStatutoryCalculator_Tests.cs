@@ -14,6 +14,25 @@ namespace ShikshaMitra.HR.Payroll;
 public class EsiStatutoryCalculator_Tests
 {
 	[Theory]
+	[InlineData(9, 21000, "WITHIN_WAGE_CEILING", 158, 683)]
+	[InlineData(9, 21001, "CONTRIBUTION_PERIOD_CONTINUATION", 158, 683)]
+	[InlineData(10, 21001, "ABOVE_WAGE_CEILING", 0, 0)]
+	public void Continuing_coverage_respects_the_ceiling_and_last_month_of_enrollment(
+		int month, int amount, string decision, int employee, int employer)
+	{
+		var enrollment = BuildEnrollment(EmployeeStatutoryEnrollmentStatus.Covered);
+		enrollment.Update(EmployeeStatutoryEnrollmentStatus.Covered, StatutoryWageCeilingCategory.Standard,
+			"ESI-1001", new DateTime(2026, 4, 1), null, new DateTime(2026, 9, 30), null);
+		var result = EsiStatutoryCalculator.Calculate(new DateTime(2026, month, 1),
+			BuildRule(), BuildActiveEstablishment(), enrollment,
+			[new(Guid.NewGuid(), "Basic", amount, StatutoryWageTreatment.Included)]);
+
+		result.CoverageDecision.ShouldBe(decision);
+		result.EmployeeContribution.ShouldBe((decimal)employee);
+		result.EmployerContribution.ShouldBe((decimal)employer);
+	}
+
+	[Theory]
 	[InlineData(26)]
 	[InlineData(13)]
 	public void CTC_protection_uses_full_month_ESIC_eligibility_and_actual_period_contributions(int days)

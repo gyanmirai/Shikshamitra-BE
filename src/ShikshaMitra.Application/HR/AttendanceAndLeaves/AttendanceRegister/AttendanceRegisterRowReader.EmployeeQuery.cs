@@ -35,29 +35,24 @@ public partial class AttendanceRegisterRowReader
 		var stageLookup = await hrEmployeeScopeQueryService.BuildEmployeeStageLookupAsync(
 			employeeIds,
 			input.AcademicYearId);
-		var displayStageIds = input.EducationMediumStageId.HasValue
-			? []
+		var displayStageIds = input.EducationMediumStageId is Guid requestedStage
+			? [requestedStage]
 			: await hrEmployeeScopeQueryService.ResolveAccessibleDisplayStagesAsync(
 				stageLookup.Values.SelectMany(stages => stages).Distinct().ToList(), scope);
+		if (input.EducationMediumStageIds.Count > 0)
+		{
+			displayStageIds.IntersectWith(input.EducationMediumStageIds);
+		}
 
 		foreach (var employee in employees)
 		{
+			// A recorded punch can override the fallback stage only within the reader's scope and filters.
 			var stages = stageLookup.TryGetValue(employee.EmployeeId, out var assignedStages)
-				? assignedStages
+				? assignedStages.Where(displayStageIds.Contains).ToList()
 				: [];
-			if (input.EducationMediumStageId.HasValue)
-			{
-				stages = stages
-					.Where(x => x == input.EducationMediumStageId.Value)
-					.ToList();
-			}
-			if (input.EducationMediumStageIds.Count > 0)
-			{
-				stages = stages.Where(input.EducationMediumStageIds.Contains).ToList();
-			}
 			employee.AssignedStageIds = stages;
 			employee.EducationMediumStageId = input.EducationMediumStageId ??
-				stages.Where(displayStageIds.Contains).Select(stageId => (Guid?)stageId).FirstOrDefault();
+				stages.Select(stageId => (Guid?)stageId).FirstOrDefault();
 		}
 
 		return input.EducationMediumStageIds.Count == 0

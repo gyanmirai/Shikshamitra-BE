@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Constants.Permissions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
@@ -100,8 +102,18 @@ public class AdmissionDirectFamilyMatchService(
 		return (matches, candidates.Where(applicant => matchedFamilyIds.Contains(applicant.FamilyId)).ToList());
 	}
 
+	internal async Task<(List<AdmissionDirectFamilyMatchDto> Families, List<AdmissionApplicant> VisibleApplicants)> FindScopedFamilyLinkMatchesAsync(string mobile, string? email)
+	{
+		var includeApplications = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View);
+		var includeInquiries = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.View);
+		var (matches, candidates) = await FindAccessibleMatchesCoreAsync(NormalizePhones([mobile]), NormalizeEmails([email]), false,
+			includeApplications: includeApplications, activeSourcesOnly: true, includeInquiries: includeInquiries);
+		var familyIds = matches.Select(match => match.FamilyId).ToHashSet();
+		return (matches, candidates.Where(applicant => familyIds.Contains(applicant.FamilyId)).ToList());
+	}
+
 	private async Task<(List<AdmissionDirectFamilyMatchDto> Families, List<AdmissionApplicant> Candidates)> FindAccessibleMatchesCoreAsync(
-		string[] phones, string[] emails, bool includeLegacyGuardians, Guid[]? retainedFamilyIds = null, bool includeApplications = true, bool activeSourcesOnly = false)
+		string[] phones, string[] emails, bool includeLegacyGuardians, Guid[]? retainedFamilyIds = null, bool includeApplications = true, bool activeSourcesOnly = false, bool includeInquiries = true)
 	{
 		retainedFamilyIds ??= [];
 		var hasContacts = phones.Length != 0 || emails.Length != 0;
@@ -109,6 +121,7 @@ public class AdmissionDirectFamilyMatchService(
 		var scopedApplications = await applicationScope.GetScopedApplicationsAsync();
 		if (!includeApplications) scopedApplications = scopedApplications.Where(_ => false);
 		var scopedInquiries = await inquiryScope.GetScopedQueryAsync();
+		if (!includeInquiries) scopedInquiries = scopedInquiries.Where(_ => false);
 		var visibleApplicants = (await applicants.GetQueryableAsync()).Where(applicant =>
 			applicant.TenantId == CurrentTenant.Id && (!activeSourcesOnly || applicant.Status == AdmissionApplicantStatus.Active) &&
 			(scopedApplications.Any(application => application.ApplicantId == applicant.Id) ||

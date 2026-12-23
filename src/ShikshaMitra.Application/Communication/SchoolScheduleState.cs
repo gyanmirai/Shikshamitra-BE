@@ -12,6 +12,7 @@ internal sealed class SchoolScheduleState
 	public List<SchoolScheduleInvitee> Invitees { get; set; } = [];
 	public Dictionary<string, SchoolScheduleException> Exceptions { get; set; } = new();
 	public Dictionary<string, Dictionary<Guid, SchoolScheduleAnswer>> Responses { get; set; } = new();
+	public Dictionary<string, Dictionary<Guid, Dictionary<Guid, SchoolScheduleAnswer>>> ChildRsvpResponses { get; set; } = new();
 	public Dictionary<string, string> Resources { get; set; } = new();
 	public Dictionary<string, List<SchoolScheduleAttachment>> ResourceFiles { get; set; } = new();
 	public Dictionary<string, Guid> Reservations { get; set; } = new();
@@ -21,7 +22,12 @@ internal sealed class SchoolScheduleState
 	public DateTime? CancelledFrom { get; set; }
 	public DateTime? CancelledBefore { get; set; }
 
-	internal static SchoolScheduleState Read(SchoolSchedule entry) => JsonSerializer.Deserialize<SchoolScheduleState>(entry.Details)!;
+	internal static SchoolScheduleState Read(SchoolSchedule entry)
+	{
+		var state = JsonSerializer.Deserialize<SchoolScheduleState>(entry.Details)!;
+		state.PreserveLegacyGuardianAnswers();
+		return state;
+	}
 
 	internal void Save(SchoolSchedule entry, bool scheduled = true)
 	{
@@ -112,6 +118,42 @@ internal sealed class SchoolScheduleState
 	{
 		if (key is not null && Responses.TryGetValue(key, out var answers) && answers.TryGetValue(userId, out var answer)) return answer;
 		return Responses.TryGetValue("series", out var series) && series.TryGetValue(userId, out var general) ? general : null;
+	}
+
+	internal SchoolScheduleAnswer? ChildAnswerFor(string? key, SchoolScheduleInvitee invitee, Guid studentId)
+	{
+		if (invitee.UserId is not { } userId) return null;
+		if (key is not null && ChildRsvpResponses.TryGetValue(key, out var occurrence) &&
+			occurrence.TryGetValue(userId, out var children) && children.TryGetValue(studentId, out var answer)) return answer;
+		return ChildRsvpResponses.TryGetValue("series", out var series) && series.TryGetValue(userId, out var seriesChildren) &&
+			seriesChildren.TryGetValue(studentId, out var seriesAnswer) ? seriesAnswer : null;
+	}
+
+	internal bool SetChildAnswer(string key, Guid userId, Guid studentId, string response)
+	{
+		if (!ChildRsvpResponses.TryGetValue(key, out var occurrence)) ChildRsvpResponses[key] = occurrence = new();
+		if (!occurrence.TryGetValue(userId, out var children)) occurrence[userId] = children = new();
+		var answer = new SchoolScheduleAnswer(response, 0);
+		if (children.TryGetValue(studentId, out var previous) && previous == answer) return false;
+		children[studentId] = answer;
+		return true;
+	}
+
+	private void PreserveLegacyGuardianAnswers()
+	{
+		foreach (var (key, answers) in Responses)
+		{
+			foreach (var (userId, answer) in answers.ToArray())
+			{
+				if (answer.Response is not ("Accepted" or "Tentative" or "Declined")) continue;
+				var invitee = AudienceFor(key).FirstOrDefault(item => item.UserId == userId && item.PortalAccountType == "guardian");
+				if (invitee?.PortalStudentId is not { } child) continue;
+				// The old snapshot identifies exactly one child. Do not assign that answer to a sibling.
+				if (ChildRsvpResponses.GetValueOrDefault(key)?.GetValueOrDefault(userId)?.ContainsKey(child) != true)
+					SetChildAnswer(key, userId, child, answer.Response);
+				answers.Remove(userId);
+			}
+		}
 	}
 }
 

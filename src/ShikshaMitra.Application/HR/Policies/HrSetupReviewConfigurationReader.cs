@@ -81,7 +81,7 @@ public class HrSetupReviewConfigurationReader(
 			result.ConfigurationState = defaults.Count == 0 ? "missing" : defaults.Count != 1 || !HrSetupReviewValidity.Leave(defaults[0]) ? "invalid" : "valid";
 			result.Details = defaults.SelectMany(x => x.Rules.Where(r => r.IsActive).OrderBy(r => r.PaidType).Select(r =>
 				$"{x.PolicyName}: {r.PaidType} — {(r.IsUnlimited ? "unlimited" : $"{r.LeaveCount} days")}")).ToList();
-			if (defaults.Any(x => x.Rules.Any(r => r.IsActive && !r.IsUnlimited && r.LeaveCount == 0)))
+			if (defaults.Any(HrSetupReviewValidity.HasZeroAllocation))
 				result.Notices.Add("Zero leave allocation needs review. Choose this school's allocation deliberately; recording a review does not add leave days.");
 		}
 		else throw new BusinessException(HrSetupReviewSections.Invalid);

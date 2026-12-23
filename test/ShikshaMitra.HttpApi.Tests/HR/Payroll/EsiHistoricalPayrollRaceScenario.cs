@@ -63,14 +63,14 @@ internal sealed class EsiHistoricalPayrollRaceScenario(EsiHistoricalPostgresFact
 			EffectiveMonth = HistoricalMonth, Enabled = true, ConcurrencyStamp = settings.Current!.ConcurrencyStamp,
 			IdempotencyKey = Guid.NewGuid()
 		}, JsonOptions));
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Api, "HistoricalEsiRace", dateOfJoining: Month);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Api, "HistoricalEsiRace", dateOfJoining: Month, factory: Factory);
 		await EnrollAsync(employee.Id, "1234567890");
 		await SaveCompensationAsync(employee.Id, Month, "GROSS", 20000m);
 		await RequireSuccess(await ActivateAsync(employee.Id));
 		await SeedAttendanceAsync(employee.Id, Month);
 		var run = await CalculateAsync(Month);
 		var before = await EmployeeAsync(run.Id, employee.Id);
-		before.GrossSalary.ShouldBe(20000d);
+		before.GrossSalary.ShouldBe(20000m);
 		before.EmployerContributionTotal.ShouldBeGreaterThan(0);
 		before.StatutoryApplicationJson.ShouldNotBeNullOrWhiteSpace();
 		await ReviewAsync(run.Id, employee.Id, Month);
@@ -126,8 +126,7 @@ internal sealed class EsiHistoricalPayrollRaceScenario(EsiHistoricalPostgresFact
 			await RequireSuccess(await saving.WaitAsync(TimeSpan.FromSeconds(45)));
 			stale = await locking.WaitAsync(TimeSpan.FromSeconds(45));
 		} finally { factory.Barrier.Release(); }
-		stale.IsSuccessStatusCode.ShouldBeFalse();
-		(await stale.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollPreviewStale);
+		await stale.ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 		var fresh = await CalculateAsync(Month);
 		var recalculated = await EmployeeAsync(fresh.Id, prepared.Employee);
 		recalculated.GrossSalary.ShouldBe(prepared.Before.GrossSalary);

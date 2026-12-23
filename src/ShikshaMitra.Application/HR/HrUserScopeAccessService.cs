@@ -1,4 +1,5 @@
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Security.Permissions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,10 +12,20 @@ using Volo.Abp.DependencyInjection;
 namespace ShikshaMitra.HR;
 
 [RemoteService(false)]
-public class HrUserScopeAccessService(HrMediumStageScopeReader stageScopeReader, IUserScopeService scopes)
+public class HrUserScopeAccessService(HrMediumStageScopeReader stageScopeReader, IUserScopeService scopes,
+	AdminPermissionAccess adminAccess)
 	: ApplicationService, ITransientDependency
 {
 	public Task<UserScopeContext> GetUserScopeAsync(Guid userId) => scopes.GetUserScopeAsync(userId);
+
+	internal async Task<bool> IsSchoolWideAdminAsync(Guid userId)
+	{
+		if (CurrentTenant.Id is not Guid tenantId || !await adminAccess.IsAdminAsync(userId))
+			return false;
+
+		var scope = await GetUserScopeAsync(userId);
+		return scope.TenantId == tenantId && HrUserScopeAccess.HasHrWideAccess(scope);
+	}
 
 	public async Task<bool> CanAccessEmployeeStageAsync(UserScopeContext scope, Guid? employeeStageId)
 	{

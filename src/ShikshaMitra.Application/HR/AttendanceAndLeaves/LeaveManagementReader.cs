@@ -39,9 +39,7 @@ public partial class LeaveManagementReader(
 	public async Task<PagedLeaveManagementResultDto> GetMyListAsync(LeaveManagementGetListInput input)
 	{
 		var actorEmployeeId = await leaveActorAccessService.ResolveCurrentActorEmployeeIdStrictAsync();
-		var markedEmployeeId = await leaveActorAccessService.FindMarkedSelfEmployeeIdAsync();
-		return await GetListInternalAsync(input, scopedEmployeeId: null, [actorEmployeeId],
-			markedEmployeeId.HasValue ? [markedEmployeeId.Value] : []);
+		return await GetListInternalAsync(input, scopedEmployeeId: null, [actorEmployeeId], [actorEmployeeId]);
 	}
 
 	public async Task<LeaveRequestDetailsDto> GetAsync(Guid leaveRequestId, bool selfService = false)

@@ -31,7 +31,7 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 	internal const string TooLarge = "Students:Attendance:ReportTooLarge";
 	internal const string NoRows = "Students:Attendance:ReportNoRows";
 	private static readonly string[] Columns = ["Roll no.", "Student", "Expected days", "Recorded days", "Unmarked days",
-		"Present credit", "Attendance", "Completion", "School target", "State"];
+		"Present credit", "Attendance", "Completion", "State"];
 	internal static readonly AttendanceReportDefinition[] Definitions =
 	[
 		new(ReportType, JobType, Title, "eligible-attendance-register", Title),
@@ -152,7 +152,6 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 			var table = new List<ExcelRow> { ExcelRowFor(data.Columns) };
 			table.AddRange(displayRows.Select(ExcelRowFor));
 			var scope = new List<ExcelRow> { ExcelRowFor([scopeLabel, range]) };
-			if (!definition.Summary) scope.Add(ExcelRowFor(["Below school target only", input.BelowTargetOnly]));
 			if (gender != null) scope.Add(ExcelRowFor(["Gender", gender]));
 			if (definition.MonthlyAttendance) scope.Add(ExcelRowFor(["Attendance counts", "Student-days"]));
 			scope.Add(ExcelRowFor(["Assigned classes only", input.AssignedClassesOnly]));
@@ -176,7 +175,6 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 		row.RollNo, row.FullName, row.ExpectedDays, row.RecordedDays, row.MissingDays, row.PresentCredit,
 		row.Percentage is { } percentage ? $"{percentage.ToString("0.00", CultureInfo.InvariantCulture)}%" : "—",
 		FormattableString.Invariant($"{row.RecordedDays}/{row.ExpectedDays}"),
-		row.IsBelowThreshold ? "Below school target" : row.Percentage.HasValue ? "Meets school target" : "—",
 		row.IsProvisional ? "Provisional" : row.ExpectedDays == 0 ? "Not expected" : "Complete"
 	];
 

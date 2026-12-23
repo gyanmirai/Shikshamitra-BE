@@ -19,7 +19,7 @@ public sealed class PasswordGrantTokenProvider : ITestTokenProvider, IDisposable
 	private readonly string _clientId;
 	private readonly string _scope;
 	private readonly string _userName;
-	private readonly string _password;
+	private readonly string? _password;
 
 	private string? _cachedToken;
 	private DateTimeOffset _tokenExpiry = DateTimeOffset.MinValue;
@@ -29,8 +29,8 @@ public sealed class PasswordGrantTokenProvider : ITestTokenProvider, IDisposable
 		string clientId,
 		string scope,
 		string userName,
-		string password,
-		HttpMessageHandler? handler = null)
+		string? password,
+		string? tenant = null)
 	{
 		_authority = authority.TrimEnd('/');
 		_clientId = clientId;
@@ -38,11 +38,17 @@ public sealed class PasswordGrantTokenProvider : ITestTokenProvider, IDisposable
 		_userName = Environment.GetEnvironmentVariable("APITEST_USERNAME") ?? userName;
 		_password = Environment.GetEnvironmentVariable("APITEST_PASSWORD") ?? password;
 
-		_httpClient = handler is not null ? new HttpClient(handler) : new HttpClient();
+		_httpClient = new HttpClient();
+		if (!string.IsNullOrEmpty(tenant))
+			_httpClient.DefaultRequestHeaders.Add("__tenant", tenant);
 	}
 
 	public async Task<string> GetTokenAsync(CancellationToken cancellationToken = default)
 	{
+		if (string.IsNullOrWhiteSpace(_password))
+			throw new InvalidOperationException(
+				"Authenticated smoke tests require APITEST_PASSWORD or ApiTest:Smoke:UserPassword.");
+
 		if (_cachedToken is not null && DateTimeOffset.UtcNow < _tokenExpiry)
 		{
 			return _cachedToken;

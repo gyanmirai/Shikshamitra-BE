@@ -141,7 +141,7 @@ public class StatutoryCalculationApi_Tests(ShikshaMitraApiTestFactory factory) :
 			.First(x => x.EditableVersion.Rules.Any(rule => rule.FormulaType == "EMPLOYEE_PROVIDENT_FUND"));
 		var profileUrl = $"/api/employees/{employeeId}/payroll/statutory-profile";
 		var profile = await GetAndReadAsync<EmployeeStatutoryProfileDto>(profileUrl);
-		var input = await PayrollTestHelper.BindEsiPolicyVersionAsync(Client, new SaveEmployeeCompensationDto { TemplateVersionId = template.EditableVersion.Id,
+		var input = await PayrollTestHelper.BindEsiPolicyVersionAsync(Client, new SaveEmployeeCompensationDto { StatutoryProfile = "IN-GJ", TemplateVersionId = template.EditableVersion.Id,
 			EsiManagementMode = template.EditableVersion.DefaultEsiManagementMode, EsiPolicyId = template.EditableVersion.DefaultEsiPolicyId,
 			EsiExternalReason = template.EditableVersion.DefaultEsiExternalReason,
 			SalaryBasis = "GROSS", ProtectionPolicy = "PROTECT_GROSS", MonthlyAmount = 25000m, EffectiveMonth = month,
@@ -164,9 +164,8 @@ public class StatutoryCalculationApi_Tests(ShikshaMitraApiTestFactory factory) :
 		using var denied = Factory.CreateClient();
 		denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "HR.PayrollManagement.CompensationRevisions.View");
 		(await denied.PutAsJsonAsync(profileUrl, new SaveEmployeeStatutoryProfileDto { Profile = profile.Profile, IdempotencyKey = Guid.NewGuid(), UpdateEsic = false })).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		using var otherTenant = Factory.CreateClient();
-		otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		(await otherTenant.GetAsync(profileUrl)).IsSuccessStatusCode.ShouldBeFalse();
+		using var otherTenant = await Factory.CreateOtherSchoolAdminAsync();
+		await otherTenant.GetAsync(profileUrl).ShouldDenyWithoutDataAsync("pfApplicable");
 	}
 	[Fact]
 	public async Task Calculation_changes_require_the_exact_administrator_capability()

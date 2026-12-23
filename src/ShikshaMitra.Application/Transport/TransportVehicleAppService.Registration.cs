@@ -34,13 +34,16 @@ public partial class TransportVehicleAppService
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.VehicleManagement.Add)]
 	[UnitOfWork(isTransactional: true)]
-	public async Task<TransportVehicleDto> CreateAsync(Guid academicYearId, RegisterTransportVehicleDto input)
+	public virtual async Task<TransportVehicleDto> CreateAsync(Guid academicYearId, RegisterTransportVehicleDto input)
 	{
 		await EnsureCanUseYearAsync(academicYearId, nameof(CreateAsync), writing: true);
 		await dependencyLock.AcquireAsync();
 		await EnsureVehicleTypeCanBeSelectedAsync(academicYearId, input.VehicleTypeId);
 		await EnsureFuelTypeCanBeSelectedAsync(academicYearId, input.FuelTypeId);
 		await EnsureRegistrationIsUniqueAsync(academicYearId, input.RegistrationNo);
+		var vehicleId = GuidGenerator.Create();
+		var layoutVersion = input.SeatLayout == null ? null : await seatLayouts.PrepareAsync(vehicleId, CurrentTenant.Id,
+			academicYearId, input.VehicleTypeId, input.SeatingCapacity, input.SeatLayout);
 
 		var ownership = input.OwnershipType == null ? (TransportVehicleOwnershipType?)null :
 			Enum.Parse<TransportVehicleOwnershipType>(input.OwnershipType);
@@ -55,7 +58,7 @@ public partial class TransportVehicleAppService
 		};
 
 		var vehicle = new TransportVehicle(
-			GuidGenerator.Create(), CurrentTenant.Id, Guid.Empty, input.RegistrationNo,
+			vehicleId, CurrentTenant.Id, Guid.Empty, input.RegistrationNo,
 			input.VehicleNo, input.VehicleName, input.VehicleTypeId, input.VehicleCompany, input.Model,
 			input.YearOfManufacture, input.SeatingCapacity, input.VehicleColor, input.SchoolAssignedNo,
 			owner, input.FuelTypeId, input.IsAc, input.Description);
@@ -64,6 +67,7 @@ public partial class TransportVehicleAppService
 			vehicle.SetRegistrationOwnership(ownership.Value, provider, input.RegisteredOwnerName);
 
 		await vehicleRepository.InsertAsync(vehicle, autoSave: true);
+		await seatLayouts.SaveAsync(layoutVersion);
 		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureAsync(TransportNotificationEventKeys.VehicleRegistered, vehicle.Id);
 		return (await MapVehiclesAsync([vehicle])).Single();
 	}

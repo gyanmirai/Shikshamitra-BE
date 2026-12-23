@@ -75,7 +75,7 @@ public class LeaveEncashmentPayroll_Tests
 			$"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={month:yyyy-MM}"))!;
 		slip.GrossSalary.ShouldBe(gross);
 		slip.AdditionalEarnings.ShouldBe(3000m);
-		slip.NetPay.ShouldBe((double)gross + 3000 - 200);
+		slip.NetPay.ShouldBe(gross + 3000 - 200);
 
 		async Task<Guid> FinalizeAsync()
 		{

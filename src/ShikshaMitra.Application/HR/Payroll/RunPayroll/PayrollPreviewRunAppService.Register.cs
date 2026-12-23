@@ -133,10 +133,13 @@ public partial class PayrollPreviewRunAppService
 			return result;
 		}
 
-		var count = await AsyncExecuter.CountAsync(displayRows);
-		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.CountRead);
 		var pageRows = await AsyncExecuter.ToListAsync(page.Select(x => new { x.EmployeeId, x.Source }));
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PageRead);
+		// A short page fixes the filtered total unless the requested offset was already past the end.
+		var count = pageRows.Count < input.PageSize && (input.Page == 0 || pageRows.Count > 0)
+			? checked(input.Page * input.PageSize + pageRows.Count)
+			: await AsyncExecuter.CountAsync(displayRows);
+		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.CountRead);
 		issuedIds ??= (await AsyncExecuter.ToListAsync(issuedIdsQuery)).ToHashSet();
 		var workingIds = pageRows.Where(x => x.Source == 0).Select(x => x.EmployeeId).ToArray();
 		var finalizedIds = pageRows.Where(x => x.Source == 1).Select(x => x.EmployeeId).ToArray();
@@ -169,9 +172,9 @@ public partial class PayrollPreviewRunAppService
 					EmployeeId = row.EmployeeId, EmployeeName = facts?.EmployeeName ?? row.EmployeeName,
 					EmployeeIdentifier = facts?.EmployeeCode ?? row.Code, IsLocked = true, ReviewStatus = ReviewStatuses.Locked,
 					IsIssuedWithoutRegisterDetails = facts?.FullGrossSalary == null || facts.PayableDays == null || facts.PayrollBasisDays == null,
-					FullGrossSalary = (double) (facts?.FullGrossSalary ?? 0m),
-					GrossSalary = (double) (facts?.GrossSalary ?? 0m), NetPay = (double) row.NetSalary, TotalDeduction = (double) row.TotalDeduction,
-					PayableDays = (double) (facts?.PayableDays ?? 0m), TotalWorkingDays = (double) (facts?.PayrollBasisDays ?? 0m)
+					FullGrossSalary = (facts?.FullGrossSalary ?? 0m),
+					GrossSalary = (facts?.GrossSalary ?? 0m), NetPay = row.NetSalary, TotalDeduction = row.TotalDeduction,
+					PayableDays = (facts?.PayableDays ?? 0m), TotalWorkingDays = (facts?.PayrollBasisDays ?? 0m)
 				});
 			}
 		}
@@ -179,7 +182,7 @@ public partial class PayrollPreviewRunAppService
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.DetailsRead);
 
 		var isCurrent = workingRun is { HasCurrentCalculationVersion: true }
-			&& workingRun.InputRevision == await revisions.ReadAsync();
+			&& workingRun.InputRevision == await revisions.ReadMonthAsync(workingRun.Month);
 		var summary = workingRun?.SummaryJson is { } json
 			? JsonSerializer.Deserialize<RunPayrollReadinessSummary>(json)!
 			: new RunPayrollReadinessSummary { Month = canonicalMonth };

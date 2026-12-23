@@ -126,7 +126,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		});
 
 	[Fact]
-	public Task Pipeline_should_project_current_application_owner_stage_and_complete_filter_choices() =>
+	public Task Pipeline_should_preserve_historical_owners_and_ignore_retired_ownership_filters() =>
 		RunCertificationScenarioAsync(async () =>
 		{
 			var offering = await CreateAvailableOfferingAsync((await CreateAndPublishWorkflowAsync()).Id);
@@ -166,10 +166,25 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			page.Items.Single().NextRequiredAction.ShouldBe("Review and qualify the inquiry");
 			page.Items.Single().DueAt.ShouldBeNull();
 			var options = await _applicationAppService.GetPipelineOptionsAsync(new() { AdmissionOfferingId = offering.Id, MaxResultCount = 1, Search = "Aarav", AssignedCounsellorId = TestUserId });
-			options.Counsellors.Select(item => item.Id).ShouldContain(secondOwner);
+			options.Counsellors.ShouldBeEmpty();
+			options.DefaultMyCases.ShouldBeFalse();
 			options.Stages.ShouldContain(item => item.Code == "INQUIRY");
 			options.Stages.Single(item => item.Code == "INQUIRY").Name.ShouldBe("INQUIRY");
-			(await _applicationAppService.GetPipelineAsync(new() { MyCases = true, AdmissionOfferingId = offering.Id })).Items.Single().Id.ShouldBe(first.Id);
+			foreach (var legacyFilter in new AdmissionPipelineListInput[]
+			{
+				new() { MyCases = true, AdmissionOfferingId = offering.Id, MaxResultCount = 1, Sorting = "applicantName asc" },
+				new() { AssignedCounsellorId = secondOwner, AdmissionOfferingId = offering.Id, MaxResultCount = 1, Sorting = "applicantName asc" }
+			})
+			{
+				var legacyPage = await _applicationAppService.GetPipelineAsync(legacyFilter);
+				legacyPage.TotalCount.ShouldBe(2);
+				legacyPage.Items.Single().Id.ShouldBe(first.Id);
+				legacyFilter.SkipCount = 1;
+				var nextPage = await _applicationAppService.GetPipelineAsync(legacyFilter);
+				nextPage.TotalCount.ShouldBe(2);
+				nextPage.Items.Single().Id.ShouldBe(second.Id);
+				nextPage.Items.Single().AssignedCounsellorId.ShouldBe(secondOwner);
+			}
 			(await _applicationAppService.GetPipelineAsync(new() { MyCases = false, AdmissionOfferingId = offering.Id, Sorting = "creationTime asc" })).Items.First().Id.ShouldBe(first.Id);
 			(await _applicationAppService.GetPipelineAsync(new() { MyCases = false, AdmissionOfferingId = offering.Id, Search = "diya" })).Items.Single().Id.ShouldBe(second.Id);
 			(await _applicationAppService.GetPipelineAsync(new() { MyCases = false, CurrentStageCode = "MISSING" })).TotalCount.ShouldBe(0);
@@ -247,11 +262,23 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				{
 					var converter = entity.FindProperty(name)!.GetValueConverter();
 					converter.ShouldNotBeNull();
-					converter.ProviderClrType.ShouldBe(typeof(DateTimeOffset));
-					var provider = (DateTimeOffset)converter.ConvertToProvider(sampleUtc)!;
-					provider.Offset.ShouldBe(TimeSpan.Zero);
-					provider.UtcDateTime.ShouldBe(sampleUtc);
-					((DateTime)converter.ConvertFromProvider(provider)!).Kind.ShouldBe(DateTimeKind.Utc);
+					var provider = converter.ConvertToProvider(sampleUtc)!;
+					// SQLite's test model stores ScheduledAt as sortable UTC ticks.
+					if (context.Database.IsSqlite() && name == nameof(AdmissionInquiryFollowUp.ScheduledAt))
+					{
+						converter.ProviderClrType.ShouldBe(typeof(long));
+						((long)provider).ShouldBe(sampleUtc.Ticks);
+					}
+					else
+					{
+						converter.ProviderClrType.ShouldBe(typeof(DateTimeOffset));
+						var instant = (DateTimeOffset)provider;
+						instant.Offset.ShouldBe(TimeSpan.Zero);
+						instant.UtcDateTime.ShouldBe(sampleUtc);
+					}
+					var restored = (DateTime)converter.ConvertFromProvider(provider)!;
+					restored.ShouldBe(sampleUtc);
+					restored.Kind.ShouldBe(DateTimeKind.Utc);
 					converter.ConvertToProvider(null).ShouldBeNull();
 				}
 			});

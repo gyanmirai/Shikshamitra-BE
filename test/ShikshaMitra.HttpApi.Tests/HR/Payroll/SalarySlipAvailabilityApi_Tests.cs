@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
@@ -34,6 +35,29 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 	private const string View = "HR.PayrollManagement.GenerateSalarySlip.View";
 
 	[Fact]
+	public async Task Employee_statement_without_issuance_returns_unavailable_months_and_empty_totals()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "StatementWithoutIssuance");
+		using var reportCommands = new SelectCommandCapture("HR_PayslipDocuments");
+		using var response = await Client.PostAsJsonAsync("/api/hr/reports/preview", new HrReportRequestDto
+		{
+			ReportType = "Employee salary statement",
+			DataSource = HrReportDataSources.PayrollStatement,
+			Columns = ["month", "netPay", "status"],
+			PageSize = 10,
+			Filters = new() { EmployeeIds = [employee.Id], FromDate = new(2026, 9, 1), ToDate = new(2026, 10, 1) }
+		}, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var report = (await response.Content.ReadFromJsonAsync<HrReportPreviewDto>(JsonOptions))!;
+		report.TotalCount.ShouldBe(2);
+		report.Rows.Select(row => row["month"]).ShouldBe(new[] { "2026-09", "2026-10" });
+		report.Rows.ShouldAllBe(row => row["status"] == "Unavailable" && row["netPay"] == null);
+		report.Totals.ShouldBeEmpty();
+		reportCommands.Commands.Count.ShouldBe(1);
+	}
+
+	[Fact]
 	public async Task Unprepared_and_draft_reads_explain_locking_without_creating_or_exposing_a_payslip()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
@@ -65,7 +89,7 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 		safeJson.ShouldNotContain("12345");
 		safeJson.ShouldNotContain(draftId.ToString());
 		await AssertUnavailableAsync(query);
-		(await Client.GetAsync($"/api/payroll/payslip-documents/{invalidDocument}/pdf")).IsSuccessStatusCode.ShouldBeFalse();
+		await Client.GetAsync($"/api/payroll/payslip-documents/{invalidDocument}/pdf").ShouldRejectAsync(HRErrorCodes.PayslipNotAvailable);
 		(await Client.GetFromJsonAsync<System.Collections.Generic.List<PayslipDocumentDto>>($"/api/payroll/payslip-documents?{query}", JsonOptions))!.ShouldBeEmpty();
 		var issued = await Client.GetFromJsonAsync<PagedResultDto<IssuedPayslipListItem>>(
 			$"/api/payroll/payslip-documents/issued?monthYear={Month}&search=IssuedBoundary", JsonOptions);
@@ -183,23 +207,43 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 		var otherMonth = await Client.GetFromJsonAsync<PagedResultDto<IssuedPayslipListItem>>(
 			$"{listPath}&monthYear=2026-09", JsonOptions);
 		otherMonth!.TotalCount.ShouldBe(0);
+		var reportRequest = new HrReportRequestDto
+		{
+			ReportType = "Employee salary statement",
+			DataSource = HrReportDataSources.PayrollStatement,
+			Columns = ["month", "employeeName", "netPay", "status"],
+			PageSize = 1,
+			Filters = new() { EmployeeIds = [employee.Id], FromDate = new(2026, 9, 1), ToDate = new(2026, 10, 1) }
+		};
 		using (var reportCommands = new SelectCommandCapture("HR_PayslipDocuments"))
 		{
-			using var reportResponse = await Client.PostAsJsonAsync("/api/hr/reports/preview", new HrReportRequestDto
-			{
-				ReportType = "Employee salary statement",
-				DataSource = HrReportDataSources.PayrollStatement,
-				Columns = ["month", "netPay"],
-				PageSize = 1,
-				Filters = new() { EmployeeIds = [employee.Id], FromDate = new(2026, 9, 1), ToDate = new(2026, 10, 1) }
-			}, JsonOptions);
+			using var reportResponse = await Client.PostAsJsonAsync("/api/hr/reports/preview", reportRequest, JsonOptions);
 			reportResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await reportResponse.Content.ReadAsStringAsync());
 			var report = (await reportResponse.Content.ReadFromJsonAsync<HrReportPreviewDto>(JsonOptions))!;
 			report.TotalCount.ShouldBe(2);
-			report.Rows.ShouldHaveSingleItem()["month"].ShouldBe("2026-09");
+			var unavailable = report.Rows.ShouldHaveSingleItem();
+			unavailable["month"].ShouldBe("2026-09");
+			unavailable["status"].ShouldBe("Unavailable");
+			unavailable["netPay"].ShouldBeNull();
 			report.Totals["netPay"].ShouldBe(10000m);
-			reportCommands.Commands.Count(sql => sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase)
-				|| sql.Contains("SUM(", StringComparison.OrdinalIgnoreCase)).ShouldBe(1);
+			reportCommands.Commands.Count.ShouldBe(1);
+			reportCommands.Commands.ShouldNotContain(sql => sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase)
+				|| sql.Contains("SUM(", StringComparison.OrdinalIgnoreCase));
+		}
+		reportRequest.Page = 2;
+		using (var reportCommands = new SelectCommandCapture("HR_PayslipDocuments"))
+		{
+			using var reportResponse = await Client.PostAsJsonAsync("/api/hr/reports/preview", reportRequest, JsonOptions);
+			reportResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await reportResponse.Content.ReadAsStringAsync());
+			var report = (await reportResponse.Content.ReadFromJsonAsync<HrReportPreviewDto>(JsonOptions))!;
+			report.TotalCount.ShouldBe(2);
+			var row = report.Rows.ShouldHaveSingleItem();
+			row["month"].ShouldBe(Month);
+			row["employeeName"].ShouldBe("Frozen Synthetic Staff");
+			row["netPay"].ShouldBe("10000.00");
+			row["status"].ShouldBe("Issued");
+			report.Totals["netPay"].ShouldBe(10000m);
+			reportCommands.Commands.Count.ShouldBe(1);
 		}
 		var query = $"employeeId={employee.Id}&monthYear={Month}";
 		var availability = await Client.GetFromJsonAsync<SalarySlipAvailabilityDto>($"/api/payroll/salary-slips/availability?{query}", JsonOptions);
@@ -216,6 +260,10 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 		foreach (var path in new[] { "pdf", "pdf-preview", "preview-pdf" })
 			(await Client.GetByteArrayAsync($"/api/payroll/salary-slips/{path}?{query}")).ShouldBe(pdf);
 		(await Client.GetByteArrayAsync($"/api/payroll/payslip-documents/{documentId}/pdf")).ShouldBe(pdf);
+
+		using var foreign = await Factory.CreateOtherSchoolAdminAsync();
+		foreach (var path in new[] { "", "/availability", "/pdf", "/pdf-preview", "/preview-pdf" })
+			await AssertHiddenAsync(foreign, $"/api/payroll/salary-slips{path}?{query}");
 	}
 
 	[Fact]
@@ -232,13 +280,22 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 		denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, View);
 		(await denied.GetAsync(path)).StatusCode.ShouldBe(HttpStatusCode.OK);
 		(await denied.GetAsync("/api/payroll/payslip-documents/issued")).StatusCode.ShouldBe(HttpStatusCode.OK);
-		using var foreign = Factory.CreateClient();
-		foreign.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		(await foreign.GetAsync(path)).IsSuccessStatusCode.ShouldBeFalse();
-		(await foreign.GetAsync($"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={Month}")).IsSuccessStatusCode.ShouldBeFalse();
+		using var foreign = await Factory.CreateOtherSchoolAdminAsync();
+		await AssertHiddenAsync(foreign, path);
+		await AssertHiddenAsync(foreign, $"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={Month}");
 		using var unassigned = CreateClientAs(Guid.NewGuid());
-		(await unassigned.GetAsync(path)).IsSuccessStatusCode.ShouldBeFalse();
-		(await unassigned.GetAsync("/api/payroll/payslip-documents/issued")).IsSuccessStatusCode.ShouldBeFalse();
+		await unassigned.GetAsync(path).ShouldRejectAsync(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, HttpStatusCode.Forbidden);
+		await unassigned.GetAsync("/api/payroll/payslip-documents/issued").ShouldRejectAsync(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, HttpStatusCode.Forbidden);
+	}
+
+	private static async Task AssertHiddenAsync(HttpClient foreign, string path)
+	{
+		using var response = await foreign.GetAsync(path);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		await response.ShouldDenyWithoutDataAsync("documentId");
+		var body = await response.Content.ReadAsStringAsync();
+		body.ShouldNotContain("employeeId", Case.Insensitive);
+		body.ShouldNotContain("Frozen Synthetic Staff");
 	}
 
 	private async Task AssertUnavailableAsync(string query)

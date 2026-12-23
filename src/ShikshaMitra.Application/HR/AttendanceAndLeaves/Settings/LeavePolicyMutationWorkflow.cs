@@ -62,6 +62,11 @@ public class LeavePolicyMutationWorkflow(
 		var status = LeavePolicyProjection.ParseStatus(input.Status);
 		HrPolicyStatusGuard.EnsureArchiveUsesArchiveWorkflow(status);
 		await review.EnsureAsync(policy.AcademicYearId, policy, "update", input);
+		// A confirmed retry must not rewrite the rules or invalidate payroll. Keep default repairs on the normal path.
+		if (lifecycleContext.Policies.All(x => x.Id == policyId) &&
+			LeavePolicySnapshots.Configuration(lifecycleContext.Before[policyId]) == LeavePolicySnapshots.Configuration(input))
+			return LeavePolicyProjection.ToDetail(policy);
+
 		await leavePolicyManager.UpdateAsync(
 			policy,
 			input.PolicyTitle,

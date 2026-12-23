@@ -168,7 +168,7 @@ public class CalendarCommunicationApi_Tests : ShikshaMitraApiTestBase
 			Mode = EventMode.Offline,
 			Venue = "School Auditorium",
 			StartDate = DateTimeOffset.UtcNow.AddDays(3),
-			EndDate = DateTimeOffset.UtcNow.AddDays(3),
+			EndDate = DateTimeOffset.UtcNow.AddDays(3).AddHours(1),
 			StartTime = "09:00",
 			EndTime = "10:00",
 			IsRecurring = false,

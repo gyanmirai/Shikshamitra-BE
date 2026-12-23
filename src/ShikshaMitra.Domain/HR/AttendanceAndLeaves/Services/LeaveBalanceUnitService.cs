@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.Employees;
 using Volo.Abp.Domain.Services;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
@@ -13,6 +14,9 @@ public class LeaveBalanceUnitService(
 	LeaveWorkCalendarUnitService leaveWorkCalendarUnitService) : DomainService
 {
 	private ILookup<Guid, LeaveBalanceUnitRow>? batchRows;
+	public IDisposable BeginCalendarReadBatch(IEnumerable<Employee> employees) =>
+		leaveWorkCalendarUnitService.BeginReadBatch(employees);
+
 	public async Task<IDisposable> BeginReadBatchAsync(
 		IReadOnlyCollection<Guid> employeeIds,
 		IReadOnlyCollection<Guid>? leavePolicyRuleIds = null)

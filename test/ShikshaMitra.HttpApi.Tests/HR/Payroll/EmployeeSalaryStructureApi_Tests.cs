@@ -27,6 +27,30 @@ public class EmployeeSalaryStructureApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Salary_structure_requires_both_staff_and_payroll_view()
+	{
+		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "SalaryPrivacy");
+		var url = Url(id);
+		using var seed = await Client.PutAsJsonAsync(url, BuildSalaryStructureUpdate(), JsonOptions);
+		seed.EnsureSuccessStatusCode();
+		var staff = ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View;
+		var payroll = ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View;
+		foreach (var permission in new[] { staff, payroll })
+		{
+			using var limited = CreatePermissionClient(permission);
+			using var denied = await limited.GetAsync(url);
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+			(await denied.Content.ReadAsStringAsync()).ShouldNotContain("Basic Salary");
+		}
+
+		using var reader = CreatePermissionClient(staff, payroll);
+		var result = await reader.GetFromJsonAsync<SalaryStructureResponseDto>(url, JsonOptions);
+		result!.EarningComponents.Single().Amount.ShouldBe(10000m);
+		result.DeductionComponents.Single().Amount.ShouldBe(200m);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Get_Salary_Structure()
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "SalGet");

@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Application.Communication;
@@ -20,6 +19,7 @@ public class AdmissionFamilyNotificationAppService(AdmissionParentRegistrationAc
 	AdmissionFamilyDocumentReminderSource reminders, CommunicationAppService communication, INotificationPersonalWriteLock writeLock)
 	: ApplicationService, IAdmissionFamilyNotificationAppService
 {
+	// Retired source retained only to protect existing campaign history and its scope.
 	internal const string DecisionSource = "AdmissionFamilyDecision";
 	internal const string ReminderSource = "AdmissionFamilyDocumentReminder";
 
@@ -31,18 +31,12 @@ public class AdmissionFamilyNotificationAppService(AdmissionParentRegistrationAc
 		var canApprove = canEdit && await AuthorizationService.IsGrantedAsync(Permissions.Communication.Campaigns.Approve);
 		var canPublish = canEdit && await AuthorizationService.IsGrantedAsync(Permissions.Communication.Campaigns.Send);
 		if (!canPrepare && !canApprove && !canPublish)
-			return new(application.ConcurrencyStamp, false, false, null, null, false, false, null, null);
-		var decision = await ReadAsync(application, DecisionSource);
+			return new(application.ConcurrencyStamp, false, null, false, false, null);
 		var reminder = await ReadAsync(application, ReminderSource);
-		return new(application.ConcurrencyStamp, canPrepare && decision != null, canPrepare && reminder != null,
-			decision?.Recipient.FullName, reminder?.Recipient.FullName, canApprove, canPublish,
-			decision == null ? null : await communication.FindAdmissionFamilyCampaignAsync(DecisionSource, decision),
+		return new(application.ConcurrencyStamp, canPrepare && reminder != null,
+			reminder?.Recipient.FullName, canApprove, canPublish,
 			reminder == null ? null : await communication.FindAdmissionFamilyCampaignAsync(ReminderSource, reminder));
 	}
-
-	[UnitOfWork(true)]
-	public virtual Task<AdmissionFamilyNotificationResultDto> PrepareDecisionAsync(Guid applicationId, PrepareAdmissionFamilyNotificationDto input) =>
-		PrepareAsync(applicationId, input, DecisionSource);
 
 	[UnitOfWork(true)]
 	public virtual Task<AdmissionFamilyNotificationResultDto> PrepareDocumentReminderAsync(Guid applicationId, PrepareAdmissionFamilyNotificationDto input) =>
@@ -64,19 +58,17 @@ public class AdmissionFamilyNotificationAppService(AdmissionParentRegistrationAc
 
 	internal async Task<AdmissionFamilyMessage?> ReadAsync(AdmissionApplication application, string source, bool includeLink = false)
 	{
-		var decision = source == DecisionSource ? AdmissionFamilyDecisionNotice.From(application.Status, application.DecisionAt) : null;
 		var reminder = source == ReminderSource && await AuthorizationService.IsGrantedAsync(Permissions.Students.AdmissionDocuments.Upload)
 			? await reminders.ReadAsync(application, includeLink) : null;
-		if (decision == null && reminder == null) return null;
+		if (reminder == null) return null;
 		var applicant = await data.Repo<AdmissionApplicant>().GetAsync(application.ApplicantId);
-		var recipient = reminder?.Recipient ?? AdmissionParentRegistrationData.Recipients(applicant).SingleOrDefault(item => item.IsMainContact && item.CanSend);
-		if (recipient == null) return null;
+		var recipient = reminder.Recipient;
 		var cycle = await data.Repo<AdmissionCycle>().GetAsync(application.AdmissionCycleId);
 		var offering = await data.Repo<AdmissionOffering>().GetAsync(application.AdmissionOfferingId);
-		var revision = decision?.Revision ?? reminder!.RegistrationId.ToString("N");
+		var revision = reminder.RegistrationId.ToString("N");
 		return new(application, cycle.AcademicYearId, offering.MediumId, revision, recipient, AdmissionParentRegistrationData.RecipientFingerprint(applicant, recipient),
-			decision != null ? "Your admission decision" : "Outstanding admission documents",
-			decision?.Body ?? "Your school is still waiting for admission documents. Use your secure school registration link to upload them.", reminder?.PrivateLink);
+			"Outstanding admission documents",
+			"Your school is still waiting for admission documents. Use your secure school registration link to upload them.", reminder.PrivateLink);
 	}
 
 	internal static BusinessException Unavailable() => new("AdmissionFamilyNotification:Unavailable", "This family message is no longer available. Refresh the application and check the saved contact or documents.");

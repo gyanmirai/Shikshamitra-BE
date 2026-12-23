@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.Infrastructure.Data;
 using Shouldly;
 using Xunit;
 
@@ -73,7 +74,7 @@ public class PayslipCorrectionReadOrder_Tests
 			new CalculatePayslipCorrectionDto { ConcurrencyStamp = draft.ConcurrencyStamp, Attendance = absent }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(firstResponse);
 		var first = (await firstResponse.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
-		first.Candidate!.NetPay.ShouldBeLessThan((double) draft.OriginalNetPay);
+		first.Candidate!.NetPay.ShouldBeLessThan(draft.OriginalNetPay);
 		var historyUrl = $"/api/payroll/payslip-corrections?documentId={original.Id}";
 		// The earlier GET is processed normally, but its body is consumed after the second write.
 		// This is a supported transport ordering, without bypassing concurrency or mutating persisted evidence.
@@ -84,12 +85,19 @@ public class PayslipCorrectionReadOrder_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(secondResponse);
 		var second = (await secondResponse.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
 		second.ConcurrencyStamp.ShouldNotBe(first.ConcurrencyStamp);
-		second.Candidate!.NetPay.ShouldBe((double) draft.OriginalNetPay);
+		second.Candidate!.NetPay.ShouldBe(draft.OriginalNetPay);
 		var earlierBody = await earlierRead.Content.ReadAsStringAsync();
 		var earlier = JsonSerializer.Deserialize<List<PayslipCorrectionDto>>(earlierBody, json)!.Single();
 		earlier.ConcurrencyStamp.ShouldBe(first.ConcurrencyStamp);
 		earlier.Candidate!.NetPay.ShouldBe(first.Candidate.NetPay);
-		var latest = (await api.GetFromJsonAsync<List<PayslipCorrectionDto>>(historyUrl, json))!.Single();
+		PayslipCorrectionDto latest;
+		using (var documentCommands = new SelectCommandCapture("HR_PayslipDocuments"))
+		{
+			latest = (await api.GetFromJsonAsync<List<PayslipCorrectionDto>>(historyUrl, json))!.Single();
+			documentCommands.Commands.Count.ShouldBe(1);
+			documentCommands.Commands.ShouldNotContain(sql => sql.Contains("\"Pdf\"", StringComparison.OrdinalIgnoreCase)
+				|| sql.Contains("\"FactsJson\"", StringComparison.OrdinalIgnoreCase));
+		}
 		latest.ConcurrencyStamp.ShouldBe(second.ConcurrencyStamp);
 		latest.Candidate!.NetPay.ShouldBe(second.Candidate.NetPay);
 		var reviewUrl = $"/api/payroll/payslip-corrections/{draft.Id}/review";

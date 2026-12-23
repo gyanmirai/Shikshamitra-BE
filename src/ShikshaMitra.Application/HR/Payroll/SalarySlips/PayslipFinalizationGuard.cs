@@ -37,7 +37,7 @@ public class PayslipFinalizationGuard(IRepository<PayrollRunReview, Guid> review
 		var run = await runs.GetAsync(review.PreviewRunId.Value);
 		await guard.EnsureCurrentAsync(run.Id, slip.MonthYear, run.AcademicYearId, [slip.EmployeeId]);
 		await guard.EnsureReviewedAsync(run.Id, [slip.EmployeeId]);
-		var verified = await evidence.ReadCurrentAsync(tenantId, run.Id, await revisions.ReadAsync(),
+		var verified = await evidence.ReadCurrentAsync(tenantId, run.Id, await revisions.ReadMonthAsync(slip.MonthYear),
 			slip.MonthYear, run.AcademicYearId, [slip.EmployeeId]);
 		if (verified is not { Count: 1 }) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		var snapshot = verified[0].Snapshot;

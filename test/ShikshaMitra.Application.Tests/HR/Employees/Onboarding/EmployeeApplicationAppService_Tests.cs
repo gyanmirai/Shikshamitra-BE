@@ -133,7 +133,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 			_currentTenant.Id,
 			($"EA-INACTIVE-{Guid.NewGuid():N}")[..40],
 			HashTokenForTest(token),
-			null,
+			GetRequiredService<Volo.Abp.Security.Encryption.IStringEncryptionService>().Encrypt(token),
 			now.AddDays(expired ? -1 : 1),
 			now.AddDays(-2),
 			"Closed",
@@ -150,6 +150,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		}
 		await _applicationRepository.InsertAsync(application, autoSave: true);
 
+		(await _applications.GetAsync(application.Id)).PublicPath.ShouldBeNull();
 		var result = await _applications.GetPublicAsync(token);
 
 		result.Id.ShouldBe(application.Id);
@@ -348,6 +349,58 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 	}
 
 	[Fact]
+	public async Task FinalizeAsync_Should_Preserve_Submitted_Work_Locations_And_Reject_Invalid_Overrides()
+	{
+		using var admin = GetRequiredService<ICurrentPrincipalAccessor>().Change(await BuildAdminPrincipalAsync());
+		await CreateDefaultPoliciesAsync();
+		var submitted = await CreateSubmittedApplicationAsync("history",
+		[
+			new()
+			{
+				MediumStageName = "Day school", Designation = "Teacher", City = "Sector 1, Pune (East)",
+				State = new() { Name = "Maharashtra", IsoCode = "MH" },
+				StartDate = new DateTime(2020, 1, 1), EndDate = new DateTime(2020, 1, 1)
+			},
+			new()
+			{
+				MediumStageName = "Ongoing", Designation = "Teacher", StartDate = new DateTime(2021, 1, 1),
+				Country = new() { Name = "Korea, Republic of", IsoCode = "KR" }
+			}
+		]);
+		var saved = (await _applications.GetAsync(submitted.Id)).WorkExperiences;
+		saved[0].City.ShouldBe("Sector 1, Pune (East)");
+		saved[0].State!.IsoCode.ShouldBe("MH");
+		saved[0].Country.ShouldBeNull();
+		saved[1].State.ShouldBeNull();
+		saved[1].Country!.Name.ShouldBe("Korea, Republic of");
+		var personal = await BuildPersonalInfoAsync();
+		personal.EmployeeGroup = EmployeeGroupType.NonTeaching;
+		var finalize = new FinalizeEmployeeApplicationDto
+		{
+			PersonalInfo = personal,
+			Salary = await BuildSalaryAsync(),
+			WorkExperiences = [new() { MediumStageName = "Future", Designation = "Teacher", StartDate = new DateTime(9999, 1, 1) }]
+		};
+		var error = await Should.ThrowAsync<AbpValidationException>(() => _applications.FinalizeAsync(submitted.Id, finalize));
+		error.ValidationErrors.ShouldContain(x => HasValidationMember(x, "workExperiences[0].startDate"));
+		(await _applicationRepository.GetAsync(submitted.Id)).FinalizedEmployeeId.ShouldBeNull();
+		(await _employeeRepository.GetListAsync(x => x.Email == personal.Email)).ShouldBeEmpty();
+
+		finalize.WorkExperiences = [];
+		var result = await _applications.FinalizeAsync(submitted.Id, finalize);
+		var history = await GetRequiredService<WorkExperienceContracts.IEmployeeWorkExperienceAppService>().GetAsync(result.Employee.Id);
+		history.Count.ShouldBe(2);
+		history[0].City.ShouldBe(saved[0].City);
+		history[0].State!.IsoCode.ShouldBe("MH");
+		history[0].Country.ShouldBeNull();
+		history[0].StartDate.ShouldBe(new DateTime(2020, 1, 1));
+		history[0].EndDate.ShouldBe(history[0].StartDate);
+		history[1].State.ShouldBeNull();
+		history[1].Country!.Name.ShouldBe("Korea, Republic of");
+		history[1].EndDate.ShouldBeNull();
+	}
+
+	[Fact]
 	public async Task FinalizeAsync_Should_Create_Default_Policy_Assignment_When_Override_Is_Missing()
 	{
 		using var admin = GetRequiredService<ICurrentPrincipalAccessor>().Change(await BuildAdminPrincipalAsync());
@@ -514,6 +567,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		resume.IsUnclassified.ShouldBeTrue();
 		resume.UploadedDoc!.DocumentId.ShouldBe(documents.Single().Id);
 		_welcomeEmailService.Sent.Single().Email.ShouldBe(result.Employee.Email);
+		_welcomeEmailService.Sent.Single().Username.ShouldNotBe(result.Employee.Email);
 		result.Employee.ProfilePictureBlobName.ShouldNotBeNullOrWhiteSpace();
 		(await _blobContainer.ExistsAsync(result.Employee.ProfilePictureBlobName!))
 			.ShouldBeTrue();
@@ -740,6 +794,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		var templates = GetRequiredService<ISalaryTemplateAppService>();
 		var input = new SaveSalaryTemplateDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Name = $"Onboarding salary {Guid.NewGuid():N}", DefaultSalaryBasis = "GROSS",
 			DefaultEsiManagementMode = "EXTERNAL", DefaultEsiExternalReason = "Synthetic component-only fixture",
 			SampleMonthlyAmount = 50000m, SampleEffectiveMonth = month, IdempotencyKey = Guid.NewGuid().ToString("N"),
@@ -747,12 +802,14 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		};
 		input.PreviewToken = (await templates.PreviewAsync(new PreviewSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Rules = input.Rules, SalaryBasis = input.DefaultSalaryBasis, MonthlyAmount = input.SampleMonthlyAmount,
 			EffectiveMonth = month, PfApplicable = false, EsiManagementMode = "EXTERNAL", EsiExternalReason = input.DefaultEsiExternalReason
 		})).PreviewToken;
 		var template = await templates.CreateAsync(input);
 		return new SaveEmployeeCompensationDto
 		{
+			StatutoryProfile = "IN-GJ",
 			TemplateVersionId = template.EditableVersion.Id, SalaryBasis = "GROSS", MonthlyAmount = 50000m,
 			EffectiveMonth = month, PfApplicable = false, PfEnrollment = new() { Membership = "NOT_MEMBER" },
 			EsiManagementMode = "EXTERNAL", EsiExternalReason = input.DefaultEsiExternalReason,
@@ -767,11 +824,14 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		using var admin = GetRequiredService<ICurrentPrincipalAccessor>().Change(await BuildAdminPrincipalAsync());
 		await CreateDefaultPoliciesAsync();
 		var submitted = await CreateSubmittedApplicationAsync("salary-finalization");
+		(await _applications.GetAsync(submitted.Id)).PublicPath.ShouldBeNull();
 		var input = new FinalizeEmployeeApplicationDto { PersonalInfo = await BuildPersonalInfoAsync(), Salary = await BuildSalaryAsync() };
 		var first = await _applications.FinalizeAsync(submitted.Id, input);
+		first.Application.PublicPath.ShouldBeNull();
 		first.Employee.EmployeeStatusType.ShouldBe(EmployeeStatusType.Inactive);
 		first.ActivationReadiness.CanActivate.ShouldBeTrue();
 		var replay = await _applications.FinalizeAsync(submitted.Id, input);
+		replay.Application.PublicPath.ShouldBeNull();
 		replay.Employee.Id.ShouldBe(first.Employee.Id);
 		var compensation = GetRequiredService<ICompensationRevisionAppService>();
 		var history = await compensation.GetListAsync(first.Employee.Id);
@@ -781,6 +841,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		var profile = await GetRequiredService<EmployeeStatutoryProfileAppService>().GetAsync(first.Employee.Id, input.Salary.EffectiveMonth.ToString("yyyy-MM"));
 		var preview = new CalculateSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			EmployeeId = first.Employee.Id, SalaryBasis = "GROSS", MonthlyAmount = 50000m,
 			EffectiveMonth = input.Salary.EffectiveMonth, PfApplicable = false, PfEnrollment = input.Salary.PfEnrollment,
 			EsiManagementMode = "EXTERNAL", EsiExternalReason = input.Salary.EsiExternalReason,
@@ -1056,10 +1117,13 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 			DepartmentAppliedFor = "Primary"
 		});
 
-	private async Task<EmployeeApplicationDto> CreateSubmittedApplicationAsync(string prefix)
+	private async Task<EmployeeApplicationDto> CreateSubmittedApplicationAsync(
+		string prefix,
+		List<EmployeeApplicationWorkExperienceDto>? workExperiences = null)
 	{
 		var invite = await CreateInviteAsync($"onboarding.{prefix}.{Guid.NewGuid():N}@test.com");
 		var input = BuildSubmitDto($"onboarding.{prefix}.submitted.{Guid.NewGuid():N}@test.com");
+		input.WorkExperiences = workExperiences ?? [];
 		PublicEmployeeApplicationSubmitValidation.Validate(
 				input,
 				PublicEmployeeApplicationSubmitValidation.GetInstitutionDate(DateTime.UtcNow))

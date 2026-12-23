@@ -136,7 +136,7 @@ public class AttendanceImportRowsSaveEntryDtoValidator : AbstractValidator<Atten
 		RuleFor(x => x.RowId).NotEmpty();
 		RuleFor(x => x.EmployeeId).NotEmpty().When(x => x.EmployeeId.HasValue);
 		RuleFor(x => x.AttendanceDate).NotEmpty().MaximumLength(30);
-		RuleFor(x => x.StatusWire).MaximumLength(20);
+		RuleFor(x => x.StatusWire).NotEmpty().MaximumLength(20).When(x => x.HasStatusWire || !x.HasPunchEdit);
 		RuleFor(x => x.InTime).MaximumLength(40);
 		RuleFor(x => x.OutTime).MaximumLength(40);
 		RuleFor(x => x.Remarks).MaximumLength(500);

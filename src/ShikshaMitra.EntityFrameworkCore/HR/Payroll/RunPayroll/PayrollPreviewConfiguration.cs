@@ -40,6 +40,17 @@ public class PayrollPreviewEmployeeConfiguration : IEntityTypeConfiguration<Payr
 	}
 }
 
+public class PayrollMonthRevisionConfiguration : IEntityTypeConfiguration<PayrollMonthRevision>
+{
+	public void Configure(EntityTypeBuilder<PayrollMonthRevision> b)
+	{
+		b.ToTable("HR_PayrollMonthRevisions");
+		b.ConfigureByConvention();
+		b.Property(x => x.Month).HasMaxLength(7).IsRequired();
+		b.HasKey(x => new { x.TenantId, x.Month });
+	}
+}
+
 public class PayrollInputRevisionConfiguration : IEntityTypeConfiguration<PayrollInputRevision>
 {
 	public void Configure(EntityTypeBuilder<PayrollInputRevision> b)

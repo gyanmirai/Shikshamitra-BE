@@ -60,9 +60,11 @@ public sealed class SchoolScheduleRepeat
 }
 
 public sealed record SchoolSchedulePersonSelection(Guid Id, bool Optional, string Kind = "Student");
+public sealed record SchoolSchedulePortalAssociation(Guid StudentId, string AccountType);
 public sealed record SchoolScheduleInvitee(Guid Id, Guid? UserId, string Name, bool Optional,
 	Guid? PortalStudentId = null, string? PortalAccountType = null)
 {
+	public List<SchoolSchedulePortalAssociation> PortalAssociations { get; init; } = [];
 	public string? Email { get; init; }
 	public Guid? EmailRecipientId { get; init; }
 	public Dictionary<string, string>? Personalization { get; init; }
@@ -91,9 +93,13 @@ public sealed record SchoolScheduleDetail(SchoolScheduleInput Form, string State
 	List<SchoolScheduleSlot> Dates, int Invitees, SchoolScheduleSlot? Occurrence, string? MyResponse,
 	int Accepted, int Tentative, int Declined, int Registered, bool CanRespond, string? Resources,
 	SchoolScheduleInput? SeriesForm, List<SchoolScheduleAttachment> ResourceFiles,
-	int? RemainingFromOccurrence, int? RemainingUpcoming);
+	int? RemainingFromOccurrence, int? RemainingUpcoming)
+{
+	public int? ResponseOpportunityCount { get; init; }
+}
 public sealed record SchoolScheduleDeliverySummary(int RecipientCount, int ReadCount, int AcknowledgedCount,
 	List<SchoolScheduleChannelDeliveryCount> ChannelDeliveryCounts);
 public sealed record SchoolScheduleChannelDeliveryCount(CommunicationChannelType Channel, int SentCount, int FailedCount, int QueuedCount);
-public sealed record SchoolScheduleResponse(string OccurrenceKey, string Response, int Guests = 0, bool EntireSeries = false);
+public sealed record SchoolScheduleResponse(string OccurrenceKey, string Response, int Guests = 0, bool EntireSeries = false,
+	Guid? StudentId = null);
 public sealed record SchoolScheduleResources(string Version, string OccurrenceKey, string? Text, List<SchoolScheduleAttachment>? Files = null);

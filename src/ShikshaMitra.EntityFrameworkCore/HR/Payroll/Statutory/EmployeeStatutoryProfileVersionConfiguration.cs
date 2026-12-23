@@ -1,3 +1,4 @@
+using System;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using ShikshaMitra.HR.Payroll.Statutory;
@@ -11,6 +12,11 @@ public class EmployeeStatutoryProfileVersionConfiguration : IEntityTypeConfigura
 	{
 		builder.ToTable("HR_EmployeeStatutoryProfileVersions");
 		builder.ConfigureByConvention();
+		// Effective months are UTC month starts. Match the migrated column even under legacy Npgsql mappings.
+		builder.Property(x => x.EffectiveMonth)
+			.HasColumnType("timestamp with time zone")
+			.HasConversion(value => value, value => value.Kind == DateTimeKind.Local
+				? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc));
 		builder.Property(x => x.PfNumber).HasMaxLength(50);
 		builder.Property(x => x.UanNumber).HasMaxLength(50);
 		builder.Property(x => x.EsicInsuranceNumber).HasMaxLength(100);

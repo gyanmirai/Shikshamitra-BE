@@ -67,6 +67,8 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 		var job = await jobs.FindAsync(row => row.RequestedBy == requester && row.TenantId == tenant && row.ClientKey == key);
 		if (job == null)
 		{
+			// Retain old saved requests and retries, but do not create new low-attendance exports.
+			if (input.BelowTargetOnly) throw new BusinessException(Export.Invalid);
 			var hash = await export.CaptureAsync(input);
 			await export.EnsureHasRowsAsync(input, definition);
 			if (hash != await export.CaptureAsync(input)) throw new BusinessException(Export.AuthorityChanged);

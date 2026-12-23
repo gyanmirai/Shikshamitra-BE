@@ -62,6 +62,27 @@ public partial class LeaveValidationService : DomainService
 			cancellationToken);
 	}
 
+	public static void EnsureWithinEmployment(Employee employee, DateOnly start, DateOnly end)
+	{
+		if (start < EmployeeLifecycleEligibility.GetEffectiveEmploymentStartDate(employee) ||
+			!EmployeeLifecycleEligibility.IsAttendanceEligibleOnDate(employee.EmployeeStatusType,
+				employee.StatusEffectiveDate, employee.StatusLastChangedAt, end))
+			throw new BusinessException(HRErrorCodes.LeaveOutsideEmployment);
+	}
+
+	public async Task ValidateApprovalDatesAsync(EmployeeLeave leave)
+	{
+		var employee = await _employeeRepository.GetAsync(leave.EmployeeId);
+		EnsureWithinEmployment(employee, leave.StartDateOnly, leave.EndDateOnly);
+		await EnsureNoOverlapAsync(leave.EmployeeId, leave.StartDateOnly, leave.EndDateOnly, leave.Id);
+	}
+
+	private async Task EnsureNoOverlapAsync(Guid employeeId, DateOnly start, DateOnly end, Guid? excludeLeaveId)
+	{
+		if (await _employeeLeaveRepository.HasOverlappingLeaveAsync(employeeId, start, end, excludeLeaveId))
+			throw new BusinessException(HRErrorCodes.LeaveOverlap);
+	}
+
 	public async Task<LeaveRequestPolicyResolution> ValidateLeaveRequestAsync(
 		Guid employeeId,
 		LeavePaidType paidType,
@@ -86,16 +107,7 @@ public partial class LeaveValidationService : DomainService
 			throw new BusinessException(HRErrorCodes.LeavePastDate);
 		}
 
-		var hasOverlap = await _employeeLeaveRepository.HasOverlappingLeaveAsync(
-			employeeId,
-			new DateTimeOffset(startDate),
-			new DateTimeOffset(endDate),
-			excludeLeaveId);
-
-		if (hasOverlap)
-		{
-			throw new BusinessException(HRErrorCodes.LeaveOverlap);
-		}
+		await EnsureNoOverlapAsync(employeeId, DateOnly.FromDateTime(startDate), DateOnly.FromDateTime(endDate), excludeLeaveId);
 
 		var resolvedPolicies = await _hrPolicyResolver.ResolveAsync(employeeId, startDate, academicYearId);
 		var leavePolicy = resolvedPolicies.LeavePolicy

@@ -40,6 +40,8 @@ public class HalfDayLeaveWindowResolver_Tests
 
 		Should.Throw<BusinessException>(() => leave.RecordApproval(LeavePaidType.Paid, 0.5m, null));
 		Should.Throw<BusinessException>(() => leave.RecordApproval(LeavePaidType.Paid, 0.5m, differentHalf));
+		Should.Throw<BusinessException>(() => leave.RecordApproval(LeavePaidType.Paid, 0m, acceptedHalf))
+			.Code.ShouldBe(HRErrorCodes.LeaveNoBusinessDaysInRange);
 		leave.Status.ShouldBe(EmployeeLeaveStatusType.Pending);
 		leave.ApprovedShiftAssignmentId.ShouldBeNull();
 

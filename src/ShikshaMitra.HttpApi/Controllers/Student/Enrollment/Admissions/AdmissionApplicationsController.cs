@@ -69,6 +69,12 @@ public class AdmissionApplicationsController(IAdmissionApplicationAppService ser
 		[FromQuery] Guid offeringId, [FromQuery] string guardianMobile = "", [FromQuery] string? guardianEmail = null) =>
 		Result.Success(await service.FindDirectRegistrationFamiliesAsync(offeringId, guardianMobile, guardianEmail));
 
+	[HttpPost("direct-registration/review")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Start)]
+	public async Task<Result<AdmissionDirectRegistrationReviewDto>> ReviewDirectRegistrationAsync(
+		[FromBody] AdmissionDirectRegistrationReviewInput input) =>
+		Result.Success(await service.ReviewDirectRegistrationAsync(input));
+
 	[HttpGet("counsellors")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
 	public async Task<Result<List<AdmissionInquiryCounsellorDto>>> GetAssignableCounsellorsAsync(
@@ -148,6 +154,10 @@ public class AdmissionApplicationsController(IAdmissionApplicationAppService ser
 	[HttpPost("{id:guid}/decision/reject")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	public async Task<Result<AdmissionApplicationDto>> RejectAsync(Guid id, AdmissionApplicationDecisionDto input) => Result.Success(await service.RejectAsync(id, input));
+
+	[HttpPost("{id:guid}/reconsider")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
+	public async Task<Result<AdmissionApplicationDto>> ReconsiderAsync(Guid id, AdmissionApplicationDecisionDto input) => Result.Success(await service.ReconsiderAsync(id, input));
 
 	[HttpPost("{id:guid}/decision/waitlist")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]

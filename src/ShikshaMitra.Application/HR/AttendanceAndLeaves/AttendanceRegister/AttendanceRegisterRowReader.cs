@@ -28,60 +28,89 @@ public partial class AttendanceRegisterRowReader(
 		DateOnly endDate,
 		UserScopeContext scope,
 		IReadOnlyCollection<Guid>? selectedEmployeeIds = null,
-		bool includeWeeklyOffs = false)
-	{
-		var employees = await BuildFilteredEmployeesAsync(input, startDate, endDate, scope);
-		if (selectedEmployeeIds != null) { var selected = selectedEmployeeIds.ToHashSet(); employees = employees.Where(x => selected.Contains(x.EmployeeId)).ToList(); }
-		return await BuildEmployeeDrivenRowsAsync(input, startDate, endDate, employees, includeWeeklyOffs);
-	}
+		bool includeWeeklyOffs = false) =>
+		(await LoadBatchesAsync(input, startDate, endDate, scope, selectedEmployeeIds, includeWeeklyOffs))
+			.Rows.SelectMany(rows => rows).ToList();
 
-	private async Task<List<RegisterProjection>> BuildEmployeeDrivenRowsAsync(
+	internal async Task<RegisterBatches> LoadBatchesAsync(
 		GetAttendanceRegisterInput input,
 		DateOnly startDate,
 		DateOnly endDate,
-		List<EmployeeProjection> employees,
-		bool includeWeeklyOffs)
+		UserScopeContext scope,
+		IReadOnlyCollection<Guid>? selectedEmployeeIds = null,
+		bool includeWeeklyOffs = false,
+		bool aggregate = false)
 	{
+		var employees = await BuildFilteredEmployeesAsync(input, startDate, endDate, scope);
+		if (selectedEmployeeIds != null) { var selected = selectedEmployeeIds.ToHashSet(); employees = employees.Where(x => selected.Contains(x.EmployeeId)).ToList(); }
 		if (employees.Count == 0)
 		{
-			return [];
+			return new([], [], []);
 		}
 
 		var summaryOnly = input is GetGroupedAttendanceRegisterInput { IncludeDays: false };
 		// Summary and lock counts only read attendance. Keep those entities out of the unit-of-work change scans.
 		using var tracking = summaryOnly ? employeeAttendanceRepository.DisableTracking() : null;
 		var employeeIds = employees.Select(x => x.EmployeeId).ToList();
-		var attendanceQuery = await employeeAttendanceRepository.GetQueryableAsync();
-
-		attendanceQuery = attendanceQuery.Where(x =>
-			employeeIds.Contains(x.EmployeeId) &&
-			x.AttendanceDate >= startDate &&
-			x.AttendanceDate <= endDate);
-
-		var attendanceRows = await asyncExecuter.ToListAsync(attendanceQuery);
-		var attendanceByEmployeeDate = attendanceRows
-			.GroupBy(x => (x.EmployeeId, x.AttendanceDate))
-			.ToDictionary(x => x.Key, x => x.OrderByDescending(y => y.LastModificationTime ?? y.CreationTime).First());
+		var attendanceQuery = (await employeeAttendanceRepository.GetQueryableAsync())
+			.Where(x => x.AttendanceDate >= startDate && x.AttendanceDate <= endDate);
 		var dates = Enumerable.Range(0, endDate.DayNumber - startDate.DayNumber + 1)
 			.Select(offset => startDate.AddDays(offset))
 			.ToList();
 		var calendarLookup = await lookupReader.BuildEmployeeCalendarLookupAsync(employeeIds, dates, includeWeeklyOffs, holidaysOnly: summaryOnly);
+		RegisterSummaries? summaries = null;
+		if (aggregate && summaryOnly && input.Status is null && input.PayrollState == AttendanceRegisterPayrollState.All)
+		{
+			// A partial employment period or a remark-only match needs the existing day filter.
+			var search = input.Search?.Trim();
+			var wholePeriod = employees.Where(e => IsEmployeeEligibleOnDate(e, startDate) && IsEmployeeEligibleOnDate(e, endDate)
+				&& (string.IsNullOrEmpty(search) || MatchesSearch(e, search))).ToDictionary(e => e.EmployeeId);
+			if (wholePeriod.Count > 0)
+			{
+				summaries = await LoadSummariesAsync(attendanceQuery, wholePeriod, dates, calendarLookup);
+				employees = employees.Where(e => !wholePeriod.ContainsKey(e.EmployeeId)).ToList();
+				if (employees.Count == 0) return new(employeeIds, dates, [], summaries);
+			}
+		}
+
+		var dailyIds = employees.Select(x => x.EmployeeId).ToArray();
+		var attendanceByEmployeeDate = await LoadLatestPunchesAsync(
+			attendanceQuery.Where(x => Enumerable.Contains(dailyIds, x.EmployeeId)), summaryOnly, !string.IsNullOrWhiteSpace(input.Search));
 		var captureModeLookup = summaryOnly
 			? await ResolveMissingPunchCaptureModesAsync(attendanceByEmployeeDate.Values)
 			: await captureModeLookupResolver.ResolveForDatesOrDefaultAsync(employeeIds, dates);
 
-		return rowProjectionBuilder.Build(
+		return new(employeeIds, dates, rowProjectionBuilder.BuildBatches(
 			input,
 			startDate,
 			endDate,
 			employees,
 			attendanceByEmployeeDate,
 			calendarLookup,
-			captureModeLookup);
+			captureModeLookup), summaries);
+	}
+
+	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), RegisterPunch>> LoadLatestPunchesAsync(
+		IQueryable<EmployeeAttendance> query, bool summaryOnly, bool searchRemarks)
+	{
+		// Compact groups need punch presence and status, not full payroll, audit and shift evidence.
+		// Detail and correction paths keep the original entity for timing and writes.
+		var punches = await asyncExecuter.ToListAsync(query.Select(row => new RegisterPunch(
+			row.EmployeeId, row.AttendanceDate, row.LastModificationTime ?? row.CreationTime,
+			row.StatusType, row.EducationMediumStageId, row.TimeIn, row.TimeOut,
+			!summaryOnly || searchRemarks ? row.Remarks : null, summaryOnly ? null : row)));
+		var latest = new Dictionary<(Guid, DateOnly), RegisterPunch>(punches.Count);
+		foreach (var punch in punches)
+		{
+			var key = (punch.EmployeeId, punch.AttendanceDate);
+			if (!latest.TryGetValue(key, out var current) || punch.Updated > current.Updated)
+				latest[key] = punch;
+		}
+		return latest;
 	}
 
 	private Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveMissingPunchCaptureModesAsync(
-		IEnumerable<EmployeeAttendance> attendance)
+		IEnumerable<RegisterPunch> attendance)
 	{
 		var candidates = attendance.Where(row => row.StatusType == EmployeeAttendanceStatusType.Present &&
 			(!row.TimeIn.HasValue || !row.TimeOut.HasValue)).ToList();
@@ -89,3 +118,10 @@ public partial class AttendanceRegisterRowReader(
 			candidates.Select(row => row.EmployeeId), candidates.Select(row => row.AttendanceDate));
 	}
 }
+
+internal sealed record RegisterBatches(List<Guid> EmployeeIds, List<DateOnly> Dates, IEnumerable<List<RegisterProjection>> Rows,
+	RegisterSummaries? Summaries = null);
+
+internal sealed record RegisterPunch(Guid EmployeeId, DateOnly AttendanceDate, DateTime Updated,
+	EmployeeAttendanceStatusType StatusType, Guid? EducationMediumStageId, DateTimeOffset? TimeIn, DateTimeOffset? TimeOut,
+	string? Remarks, EmployeeAttendance? Details);

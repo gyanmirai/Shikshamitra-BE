@@ -1,0 +1,63 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+using System.Threading.Tasks;
+using Volo.Abp.Application.Dtos;
+using Volo.Abp.Application.Services;
+
+namespace ShikshaMitra.Communication;
+
+public sealed class FamilySuggestionInput
+{
+	public Guid? StudentId { get; set; }
+	[Required, MaxLength(10)] public string Scope { get; set; } = string.Empty;
+	[Required, MaxLength(200)] public string Title { get; set; } = string.Empty;
+	[Required, MaxLength(4000)] public string Description { get; set; } = string.Empty;
+	[Required, MaxLength(10)] public string Visibility { get; set; } = string.Empty;
+	public Guid? RequestId { get; set; }
+}
+
+public sealed record FamilySuggestionDto(Guid Id, string Title, string Description, string Scope,
+	string Visibility, DateTimeOffset CreatedAt, Guid? StandardId, Guid? DivisionId, string? SenderName = null);
+
+public sealed class FamilyAppointmentInput
+{
+	[Required] public Guid StudentId { get; set; }
+	[Required] public Guid TeacherId { get; set; }
+	[Required, MaxLength(2000)] public string Reason { get; set; } = string.Empty;
+	[Required] public DateTimeOffset StartAt { get; set; }
+	[Range(1, 120)] public int DurationMinutes { get; set; }
+	public Guid? RequestId { get; set; }
+}
+
+public sealed class FamilyAppointmentDecisionInput
+{
+	[Required, MaxLength(10)] public string Decision { get; set; } = string.Empty;
+	[MaxLength(1000)] public string? DeclineReason { get; set; }
+}
+
+public sealed record AppointmentTeacherDto(Guid Id, string Name, string Role, List<string> SubjectNames);
+public sealed record FamilyAppointmentDto(Guid Id, Guid StudentId, Guid TeacherId, string TeacherName,
+	string Reason, DateTimeOffset StartAt, int DurationMinutes, string Status, string? DeclineReason,
+	DateTimeOffset CreatedAt);
+
+public interface IFamilySuggestionAppService : IApplicationService
+{
+	Task<FamilySuggestionDto> CreateAsync(FamilySuggestionInput input);
+	Task<PagedResultDto<FamilySuggestionDto>> GetMineAsync(int skipCount, int maxResultCount);
+	Task<FamilySuggestionDto> GetMineAsync(Guid id);
+	Task<PagedResultDto<FamilySuggestionDto>> GetQueueAsync(int skipCount, int maxResultCount);
+	Task<FamilySuggestionDto> GetQueueAsync(Guid id);
+}
+
+public interface IFamilyAppointmentAppService : IApplicationService
+{
+	Task<List<AppointmentTeacherDto>> GetTeachersAsync(Guid studentId);
+	Task<FamilyAppointmentDto> CreateAsync(FamilyAppointmentInput input);
+	Task<PagedResultDto<FamilyAppointmentDto>> GetMineAsync(int skipCount, int maxResultCount);
+	Task<FamilyAppointmentDto> GetMineAsync(Guid id);
+	Task<FamilyAppointmentDto> CancelAsync(Guid id);
+	Task<PagedResultDto<FamilyAppointmentDto>> GetAssignedAsync(int skipCount, int maxResultCount);
+	Task<FamilyAppointmentDto> GetAssignedAsync(Guid id);
+	Task<FamilyAppointmentDto> DecideAsync(Guid id, FamilyAppointmentDecisionInput input);
+}

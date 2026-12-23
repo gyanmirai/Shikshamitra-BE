@@ -16,6 +16,7 @@ using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
@@ -56,7 +57,9 @@ public sealed class PayslipTimestampMigrationFactory : PayslipPostgresTestFactor
 		migrations.Migrations.Keys.Where(id => id.Contains("Payslip", StringComparison.Ordinal)).ShouldBe(new[]
 		{
 			"20261003081008_AddPayslipDocumentsAndDelivery",
-			"20261003093802_AddPayslipCorrectionDrafts"
+			"20261003093802_AddPayslipCorrectionDrafts",
+			"20261220193137_AddFrozenPayslipCorrectionBasis",
+			"20261220210859_AddOriginalPayslipAttendanceEvidence"
 		});
 		var operations = migrations.Migrations.Values
 			.SelectMany(type => migrations.CreateMigration(type, db.Database.ProviderName!).UpOperations).ToArray();
@@ -106,6 +109,10 @@ public class PayslipTimestampMigration_Tests
 			using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(EsiPayrollWorkflowScenario.Tenant);
 			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
 			var saved = await scope.ServiceProvider.GetRequiredService<IRepository<PayslipDocument, Guid>>().GetAsync(document.Id);
+			var profile = await scope.ServiceProvider.GetRequiredService<IRepository<EmployeeStatutoryProfileVersion, Guid>>()
+				.GetAsync(x => x.EmployeeId == employee.Id && !x.IsSuperseded);
+			profile.EffectiveMonth.Kind.ShouldBe(DateTimeKind.Utc);
+			profile.EffectiveMonth.ShouldBe(month);
 			var frozen = JsonSerializer.Deserialize<SalarySlipDto>(saved.FactsJson)!;
 			(Utc(saved.IssuedAt).Ticks / 10).ShouldBe(Utc(frozen.ProcessedDate).Ticks / 10);
 			var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
@@ -201,6 +208,8 @@ public class PayslipTimestampMigration_Tests
 	{
 		private int _locks;
 		public Task<Guid> ReadAsync() => inner.ReadAsync();
+		public Task<Guid> ReadMonthAsync(string month) => inner.ReadMonthAsync(month);
+		public Task<Guid> LockMonthAsync(string month) => inner.LockMonthAsync(month);
 		public Task<Guid> LockAsync() => ++_locks == 2
 			? throw new InvalidOperationException("Synthetic interruption after persisted claim and before send") : inner.LockAsync();
 	}

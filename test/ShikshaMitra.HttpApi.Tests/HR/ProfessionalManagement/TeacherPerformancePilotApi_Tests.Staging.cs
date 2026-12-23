@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -24,6 +25,7 @@ public partial class TeacherPerformancePilotApi_Tests
 	{
 		using var environmentFactory = new PilotEnvironmentFactory(environmentName);
 		var config = environmentFactory.Services.GetRequiredService<IConfiguration>();
+		config.GetValue<bool>("DatabaseMigrations:RunOnStartup").ShouldBeFalse();
 		environmentFactory.Services.GetRequiredService<IHostEnvironment>().EnvironmentName.ShouldBe(environmentName);
 		var school = await environmentFactory.SeedAsync();
 		var otherSchool = await environmentFactory.SeedAsync();
@@ -64,6 +66,9 @@ public partial class TeacherPerformancePilotApi_Tests
 		{
 			base.ConfigureWebHost(builder);
 			builder.UseEnvironment(environmentName);
+			// This fixture owns the schema. Concurrent startup migrations invalidate active SQLite readers.
+			builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+				new Dictionary<string, string?> { ["DatabaseMigrations:RunOnStartup"] = "false" }));
 		}
 	}
 }

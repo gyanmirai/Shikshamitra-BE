@@ -57,16 +57,6 @@ public class StudentNotificationDeliveryPostgres_Tests
 		finally { await fixture.DisposeAsync(); }
 	}
 
-	[AcademicPerformancePostgresFact]
-	public async Task Weekly_low_attendance_digest_counts_complete_rows_and_opens_the_dated_report_once()
-	{
-		var clock = new ExamNotificationTestClock();
-		await using var factory = new StudentNotificationPostgresFactory(clock);
-		var fixture = new StudentAttendanceApi_Tests(factory);
-		await fixture.InitializeAsync();
-		try { await fixture.VerifyLowAttendanceDigestAsync(clock); }
-		finally { await fixture.DisposeAsync(); }
-	}
 
 	private sealed class StudentNotificationPostgresFactory(IClock? clock = null) : AcademicPerformancePostgresTestFactory
 	{
@@ -283,103 +273,6 @@ public partial class StudentAttendanceApi_Tests
 			saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
 		}
 
-	}
-
-	internal async Task VerifyLowAttendanceDigestAsync(ExamNotificationTestClock clock)
-	{
-		var context = await ResolveSeededDivisionContextAsync(currentYear: true);
-		var daysUntilMonday = (8 - (int)context.ReferenceDate.DayOfWeek) % 7;
-		var monday = context.ReferenceDate.AddDays(daysUntilMonday);
-		var from = monday.AddDays(-7);
-		var to = monday.AddDays(-1);
-		var firstAttendance = monday.AddDays(-4);
-		clock.Now = DateTime.SpecifyKind(monday.AddHours(3).AddMinutes(28), DateTimeKind.Utc);
-
-		var completeDivision = await CreateDivisionAsync(context.StandardId, "CompleteWeeklyDigest");
-		var incompleteDivision = await CreateDivisionAsync(context.StandardId, "IncompleteWeeklyDigest");
-		var teacher = Guid.NewGuid();
-		var otherTeacher = Guid.NewGuid();
-		var unassigned = Guid.NewGuid();
-		foreach (var (division, user) in new[] { (completeDivision, teacher), (incompleteDivision, otherTeacher) })
-		{
-			await SeedDivisionScopeAsync(user, division, context.AcademicYearId);
-			await AddTeacherAssignmentAsync(context, user, division);
-			await EnableStudentNotificationAsync(new(context.AcademicYearId, context.AcademicBoardId, context.AcademicMediumId,
-				context.StandardId, division), LowAttendanceDigest);
-		}
-		await SeedDivisionScopeAsync(unassigned, completeDivision, context.AcademicYearId);
-		var low = await CreateEnrolledStudentAsync(context, "DigestBelow", completeDivision, attendanceStartDate: firstAttendance);
-		var alsoLow = await CreateEnrolledStudentAsync(context, "DigestAlsoBelow", completeDivision, attendanceStartDate: firstAttendance);
-		var atTarget = await CreateEnrolledStudentAsync(context, "DigestAtTarget", completeDivision, attendanceStartDate: firstAttendance);
-		var incomplete = await CreateEnrolledStudentAsync(context, "DigestIncomplete", incompleteDivision, attendanceStartDate: firstAttendance);
-
-		for (var day = 0; day < 4; day++)
-		{
-			var date = firstAttendance.AddDays(day);
-			await EnsureWorkingDateAsync(context, date);
-			var input = Input(context, completeDivision, date, await ReadRosterAsync(context, completeDivision, date), low.StudentId,
-				day < 2 ? AttendanceStatus.Absent : AttendanceStatus.Present);
-			input.Submit = true;
-			input.Entries.Add(new() { StudentId = alsoLow.StudentId, Status = AttendanceStatus.Absent });
-			input.Entries.Add(new() { StudentId = atTarget.StudentId, Status = day == 0 ? AttendanceStatus.Absent : AttendanceStatus.Present });
-			using var saved = await Client.PostAsJsonAsync($"{AttendanceBaseUrl}/mark", input, JsonOptions);
-			saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
-		}
-
-		var incompleteInput = Input(context, incompleteDivision, to, await ReadRosterAsync(context, incompleteDivision, to), incomplete.StudentId, AttendanceStatus.Absent);
-		incompleteInput.Submit = true;
-		using (var saved = await Client.PostAsJsonAsync($"{AttendanceBaseUrl}/mark", incompleteInput, JsonOptions))
-			saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
-
-		using var teacherClient = CreateClientAs(teacher);
-		using var incompleteClient = CreateClientAs(otherTeacher);
-		using var unassignedClient = CreateClientAs(unassigned);
-		(await ScanStudentDueAsync(clock)).ShouldBe(0);
-		clock.Now = clock.Now.AddMinutes(2);
-		(await ScanStudentDueAsync(clock)).ShouldBe(1);
-		await RunStudentNotificationQueueAsync();
-
-		var fullReport = await ReadRegisterAsync(teacherClient, completeDivision);
-		fullReport.TotalCount.ShouldBe(3);
-		fullReport.Rows.ShouldContain(row => row.StudentId == atTarget.StudentId && row.Percentage == 75);
-		var firstPage = await ReadRegisterAsync(teacherClient, completeDivision, "&belowTargetOnly=true&maxResultCount=1");
-		var secondPage = await ReadRegisterAsync(teacherClient, completeDivision, "&belowTargetOnly=true&maxResultCount=1&skipCount=1");
-		firstPage.TotalCount.ShouldBe(2);
-		secondPage.TotalCount.ShouldBe(2);
-		new[] { firstPage.Rows.ShouldHaveSingleItem().StudentId, secondPage.Rows.ShouldHaveSingleItem().StudentId }
-			.ShouldBe([low.StudentId, alsoLow.StudentId], ignoreOrder: true);
-		var pastEnd = await ReadRegisterAsync(teacherClient, completeDivision, "&belowTargetOnly=true&maxResultCount=1&skipCount=2");
-		pastEnd.TotalCount.ShouldBe(2);
-		pastEnd.Rows.ShouldBeEmpty();
-		var incompleteReport = await ReadRegisterAsync(incompleteClient, incompleteDivision, "&belowTargetOnly=true");
-		incompleteReport.TotalCount.ShouldBe(0);
-		incompleteReport.Rows.ShouldBeEmpty();
-		var outOfScope = await ReadRegisterAsync(incompleteClient, completeDivision, "&belowTargetOnly=true");
-		outOfScope.TotalCount.ShouldBe(0);
-		outOfScope.Rows.ShouldBeEmpty();
-
-		var item = (await ReadPersonalInboxAsync(teacherClient)).Items.ShouldHaveSingleItem();
-		item.Title.ShouldBe("Weekly low attendance summary");
-		item.Body.ShouldContain(": 2. Open Attendance Reports");
-		item.Body.ShouldNotContain("DigestBelow");
-		item.StudentId.ShouldBeNull();
-		item.RelativeLink.ShouldBe($"/student/attendance/reports?year={context.AcademicYearId:D}&board={context.AcademicBoardId:D}&medium={context.AcademicMediumId:D}&class={context.StandardId:D}&division={completeDivision:D}&from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}&belowTarget=1");
-		(await ReadPersonalInboxAsync(incompleteClient)).Items.ShouldBeEmpty();
-		(await ReadPersonalInboxAsync(unassignedClient)).Items.ShouldBeEmpty();
-
-		clock.Now = clock.Now.AddMinutes(2);
-		(await ScanStudentDueAsync(clock)).ShouldBe(0);
-		await RunStudentNotificationQueueAsync();
-		(await ReadPersonalInboxAsync(teacherClient)).Items.ShouldHaveSingleItem().Id.ShouldBe(item.Id);
-		var history = await GetAndReadAsync<AcademicNotificationRecentDeliveriesDto>($"{StaffNotifications}/history/recent?eventKey={LowAttendanceDigest}");
-		history.Items.ShouldHaveSingleItem().SourceId.ShouldBe(completeDivision);
-
-		async Task<AttendanceRegisterDto> ReadRegisterAsync(HttpClient client, Guid divisionId, string filters = "")
-		{
-			using var response = await client.GetAsync($"{AttendanceBaseUrl}/register?academicYearId={context.AcademicYearId:D}&boardId={context.AcademicBoardId:D}&educationMediumId={context.AcademicMediumId:D}&standardId={context.StandardId:D}&divisionId={divisionId:D}&startDate={from:yyyy-MM-dd}&endDate={to:yyyy-MM-dd}{filters}");
-			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-			return (await response.Content.ReadFromJsonAsync<AttendanceRegisterDto>(JsonOptions))!;
-		}
 	}
 
 	private async Task<int> ScanStudentDueAsync(IClock clock)

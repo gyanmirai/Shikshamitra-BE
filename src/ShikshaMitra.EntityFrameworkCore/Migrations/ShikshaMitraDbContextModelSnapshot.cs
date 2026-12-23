@@ -8292,6 +8292,206 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("CommunicationDeliveryAttempts", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.Communication.FamilyAppointment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CancelledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeclineReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("DeleterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("DeleterId");
+
+                    b.Property<DateTime?>("DeletionTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("DeletionTime");
+
+                    b.Property<int>("DurationMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("IsDeleted");
+
+                    b.Property<DateTime?>("LastModificationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("LastModificationTime");
+
+                    b.Property<Guid?>("LastModifierId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("LastModifierId");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<Guid>("RequesterId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("StartAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TeacherId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TeacherName")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "RequesterId", "CreatedAt");
+
+                    b.HasIndex("TenantId", "TeacherId", "Status", "StartAt");
+
+                    b.ToTable("FamilyAppointments", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Communication.FamilySuggestion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<Guid?>("DeleterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("DeleterId");
+
+                    b.Property<DateTime?>("DeletionTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("DeletionTime");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<Guid?>("DivisionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("IsDeleted");
+
+                    b.Property<DateTime?>("LastModificationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("LastModificationTime");
+
+                    b.Property<Guid?>("LastModifierId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("LastModifierId");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<Guid>("SenderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SenderName")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<Guid?>("StandardId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Visibility")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CreatedAt");
+
+                    b.HasIndex("TenantId", "SenderId", "CreatedAt");
+
+                    b.ToTable("FamilySuggestions", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.Communication.Notifications.CommunicationTemplateRevision", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8680,7 +8880,7 @@ namespace ShikshaMitra.Migrations
 
                     b.ToTable("NotificationInboxItems", null, t =>
                         {
-                            t.HasCheckConstraint("CK_NotificationInbox_DispatchOrDirectSource", "\"DispatchId\" IS NOT NULL OR \"SourceType\" IN ('Communication.Announcement', 'Academic.SchoolSchedule')");
+                            t.HasCheckConstraint("CK_NotificationInbox_DispatchOrDirectSource", "\"DispatchId\" IS NOT NULL OR \"SourceType\" IN ('Communication.Announcement', 'Academic.SchoolSchedule', 'Communication.Appointment')");
                         });
                 });
 
@@ -17530,9 +17730,6 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId");
 
-                    b.HasIndex("Name", "TenantId")
-                        .IsUnique();
-
                     b.HasIndex("TenantId", "IsDefault")
                         .IsUnique()
                         .HasDatabaseName("UX_HolidayType_Default")
@@ -17837,10 +18034,14 @@ namespace ShikshaMitra.Migrations
                     b.Property<string>("Address3")
                         .HasColumnType("text");
 
+                    b.Property<string>("AdharLookup")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<string>("AdharNo")
                         .IsRequired()
-                        .HasMaxLength(12)
-                        .HasColumnType("character varying(12)");
+                        .HasColumnType("text");
 
                     b.Property<string>("BloodGroup")
                         .HasColumnType("text");
@@ -17950,10 +18151,14 @@ namespace ShikshaMitra.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<string>("PanLookup")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<string>("PanNo")
                         .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)");
+                        .HasColumnType("text");
 
                     b.Property<string>("PinCode")
                         .HasColumnType("text");
@@ -18037,9 +18242,9 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("UserId")
                         .HasDatabaseName("IX_Employees_UserId");
 
-                    b.HasIndex("TenantId", "AdharNo")
+                    b.HasIndex("TenantId", "AdharLookup")
                         .IsUnique()
-                        .HasDatabaseName("IX_Employees_TenantId_AdharNo_Unique")
+                        .HasDatabaseName("IX_Employees_TenantId_AdharLookup_Unique")
                         .HasFilter("\"IsDeleted\" = false");
 
                     b.HasIndex("TenantId", "EmployeeCode")
@@ -18049,9 +18254,9 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("TenantId", "EmployeeStatusType")
                         .HasDatabaseName("IX_Employees_TenantId_Status");
 
-                    b.HasIndex("TenantId", "PanNo")
+                    b.HasIndex("TenantId", "PanLookup")
                         .IsUnique()
-                        .HasDatabaseName("IX_Employees_TenantId_PanNo_Unique")
+                        .HasDatabaseName("IX_Employees_TenantId_PanLookup_Unique")
                         .HasFilter("\"IsDeleted\" = false");
 
                     b.HasIndex("TenantId", "EmployeeStatusType", "StatusEffectiveDate")
@@ -18355,7 +18560,8 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("EmployeeId", "RelationType")
                         .IsUnique()
-                        .HasDatabaseName("IX_EmployeeFamilyMembers_EmployeeId_RelationType_Unique");
+                        .HasDatabaseName("IX_EmployeeFamilyMembers_EmployeeId_RelationType_Unique")
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.ToTable("AppEmployeeFamilyMembers", (string)null);
                 });
@@ -18415,7 +18621,8 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId", "EmployeeId", "EducationMediumStageId")
                         .IsUnique()
-                        .HasDatabaseName("IX_EmployeeOrganizationAssignments_Tenant_Employee_Stage_Unique");
+                        .HasDatabaseName("IX_EmployeeOrganizationAssignments_Tenant_Employee_Stage_Unique")
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.ToTable("AppEmployeeOrganizationAssignments", (string)null);
                 });
@@ -18866,20 +19073,16 @@ namespace ShikshaMitra.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("AccountHolderName")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasColumnType("text");
 
                     b.Property<string>("AccountNumber")
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)");
+                        .HasColumnType("text");
 
                     b.Property<string>("BankName")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasColumnType("text");
 
                     b.Property<string>("BranchName")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasColumnType("text");
 
                     b.Property<Guid>("EmployeeId")
                         .HasColumnType("uuid");
@@ -18889,8 +19092,7 @@ namespace ShikshaMitra.Migrations
                         .HasColumnType("character varying(50)");
 
                     b.Property<string>("IfscCode")
-                        .HasMaxLength(11)
-                        .HasColumnType("character varying(11)");
+                        .HasColumnType("text");
 
                     b.Property<string>("PfRule")
                         .HasMaxLength(100)
@@ -19961,6 +20163,24 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("HR_PayrollMonthLocks", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.HR.Payroll.RunPayroll.PayrollMonthRevision", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.Property<string>("Month")
+                        .HasMaxLength(7)
+                        .HasColumnType("character varying(7)");
+
+                    b.Property<Guid>("Revision")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("TenantId", "Month");
+
+                    b.ToTable("HR_PayrollMonthRevisions", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.HR.Payroll.RunPayroll.PayrollPreviewEmployee", b =>
                 {
                     b.Property<Guid>("Id")
@@ -20929,7 +21149,7 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<string>("FactsJson")
                         .IsRequired()
-                        .HasColumnType("jsonb");
+                        .HasColumnType("text");
 
                     b.Property<DateTime>("IssuedAt")
                         .HasColumnType("timestamp with time zone");
@@ -43047,7 +43267,8 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId", "AcademicYearId", "AcademicMediumId", "Name")
                         .IsUnique()
-                        .HasDatabaseName("IX_TransportFuelType_YearNaturalKey");
+                        .HasDatabaseName("IX_TransportFuelType_YearNaturalKey")
+                        .HasFilter("\"IsDeleted\" = FALSE");
 
                     b.ToTable("AppTransportFuelTypes", (string)null);
                 });
@@ -43623,7 +43844,8 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId", "AcademicYearId", "AcademicMediumId", "Name")
                         .IsUnique()
-                        .HasDatabaseName("IX_TransportRequiredVehicleDocument_YearNaturalKey");
+                        .HasDatabaseName("IX_TransportRequiredVehicleDocument_YearNaturalKey")
+                        .HasFilter("\"IsDeleted\" = FALSE");
 
                     b.ToTable("AppTransportRequiredVehicleDocuments", (string)null);
                 });
@@ -44203,6 +44425,178 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("AppTransportScheduledTripStops", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.Transport.TransportSeatAllocation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AcademicYearId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AssignmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<DateTime>("EffectiveFrom")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("EffectiveTo")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<DateTime?>("LastModificationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("LastModificationTime");
+
+                    b.Property<Guid?>("LastModifierId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("LastModifierId");
+
+                    b.Property<Guid>("LayoutId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Row")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("ScheduledTripId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.Property<Guid>("VehicleId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LayoutId");
+
+                    b.HasIndex("VehicleId", "EffectiveTo");
+
+                    b.HasIndex("AssignmentId", "Direction", "EffectiveTo");
+
+                    b.HasIndex("ScheduledTripId", "Row", "Position")
+                        .IsUnique()
+                        .HasFilter("\"EffectiveTo\" IS NULL");
+
+                    b.HasIndex("TenantId", "AcademicYearId", "ScheduledTripId", "EffectiveFrom");
+
+                    b.ToTable("AppTransportSeatAllocations", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Transport.TransportSeatLayout", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AcademicYearId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<string>("DefinitionJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("DeleterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("DeleterId");
+
+                    b.Property<DateTime?>("DeletionTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("DeletionTime");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("IsDeleted");
+
+                    b.Property<DateTime?>("LastModificationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("LastModificationTime");
+
+                    b.Property<Guid?>("LastModifierId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("LastModifierId");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.Property<Guid>("VehicleTypeId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("VehicleTypeId");
+
+                    b.HasIndex("TenantId", "AcademicYearId", "NormalizedName")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "AcademicYearId", "VehicleTypeId");
+
+                    b.ToTable("AppTransportSeatLayouts", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.Transport.TransportServiceType", b =>
                 {
                     b.Property<Guid>("Id")
@@ -44284,7 +44678,8 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId", "AcademicYearId", "AcademicMediumId", "Name")
                         .IsUnique()
-                        .HasDatabaseName("IX_TransportServiceType_YearNaturalKey");
+                        .HasDatabaseName("IX_TransportServiceType_YearNaturalKey")
+                        .HasFilter("\"IsDeleted\" = FALSE");
 
                     b.ToTable("AppTransportServiceTypes", (string)null);
                 });
@@ -44933,6 +45328,79 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("AppTransportVehicleMaintenanceRecords", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.Transport.TransportVehicleSeatLayout", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AcademicYearId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<string>("DefinitionJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<DateTime?>("LastModificationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("LastModificationTime");
+
+                    b.Property<Guid?>("LastModifierId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("LastModifierId");
+
+                    b.Property<Guid>("TemplateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TemplateName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.Property<Guid>("VehicleId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("VehicleTypeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TemplateId");
+
+                    b.HasIndex("TenantId", "AcademicYearId");
+
+                    b.HasIndex("VehicleId", "Version")
+                        .IsUnique();
+
+                    b.ToTable("AppTransportVehicleSeatLayouts", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.Transport.TransportVehicleType", b =>
                 {
                     b.Property<Guid>("Id")
@@ -45015,7 +45483,8 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId", "AcademicYearId", "AcademicMediumId", "Name")
                         .IsUnique()
-                        .HasDatabaseName("IX_TransportVehicleType_YearNaturalKey");
+                        .HasDatabaseName("IX_TransportVehicleType_YearNaturalKey")
+                        .HasFilter("\"IsDeleted\" = FALSE");
 
                     b.ToTable("AppTransportVehicleTypes", (string)null);
                 });
@@ -49014,6 +49483,12 @@ namespace ShikshaMitra.Migrations
                             b1.Property<int>("__synthesizedOrdinal")
                                 .ValueGeneratedOnAdd();
 
+                            b1.Property<string>("City");
+
+                            b1.Property<string>("CountryIsoCode");
+
+                            b1.Property<string>("CountryName");
+
                             b1.Property<string>("Department");
 
                             b1.Property<string>("Designation");
@@ -49027,6 +49502,10 @@ namespace ShikshaMitra.Migrations
                             b1.Property<string>("References");
 
                             b1.Property<string>("Responsibilities");
+
+                            b1.Property<string>("StateIsoCode");
+
+                            b1.Property<string>("StateName");
 
                             b1.Property<DateOnly?>("ToDate");
 
@@ -49220,6 +49699,12 @@ namespace ShikshaMitra.Migrations
                             b1.Property<int>("__synthesizedOrdinal")
                                 .ValueGeneratedOnAdd();
 
+                            b1.Property<string>("City");
+
+                            b1.Property<string>("CountryIsoCode");
+
+                            b1.Property<string>("CountryName");
+
                             b1.Property<string>("Department");
 
                             b1.Property<string>("Designation");
@@ -49233,6 +49718,10 @@ namespace ShikshaMitra.Migrations
                             b1.Property<string>("References");
 
                             b1.Property<string>("Responsibilities");
+
+                            b1.Property<string>("StateIsoCode");
+
+                            b1.Property<string>("StateName");
 
                             b1.Property<DateOnly?>("ToDate");
 
@@ -49729,16 +50218,18 @@ namespace ShikshaMitra.Migrations
                             b1.Property<Guid>("PayElementId")
                                 .HasColumnType("uuid");
 
-                            b1.Property<float?>("Amount")
-                                .HasColumnType("real");
+                            b1.Property<decimal?>("Amount")
+                                .HasPrecision(18, 2)
+                                .HasColumnType("numeric(18,2)");
 
                             b1.Property<string>("ElementId")
                                 .IsRequired()
                                 .HasMaxLength(50)
                                 .HasColumnType("character varying(50)");
 
-                            b1.Property<float?>("Percentage")
-                                .HasColumnType("real");
+                            b1.Property<decimal?>("Percentage")
+                                .HasPrecision(18, 6)
+                                .HasColumnType("numeric(18,6)");
 
                             b1.HasKey("PayElementId");
 
@@ -52859,12 +53350,57 @@ namespace ShikshaMitra.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("ShikshaMitra.Transport.TransportSeatAllocation", b =>
+                {
+                    b.HasOne("ShikshaMitra.Transport.TransportMemberRouteAssignment", null)
+                        .WithMany()
+                        .HasForeignKey("AssignmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ShikshaMitra.Transport.TransportVehicleSeatLayout", null)
+                        .WithMany()
+                        .HasForeignKey("LayoutId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ShikshaMitra.Transport.TransportScheduledTrip", null)
+                        .WithMany()
+                        .HasForeignKey("ScheduledTripId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Transport.TransportSeatLayout", b =>
+                {
+                    b.HasOne("ShikshaMitra.Transport.TransportVehicleType", null)
+                        .WithMany()
+                        .HasForeignKey("VehicleTypeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ShikshaMitra.Transport.TransportVehicle", b =>
                 {
                     b.HasOne("ShikshaMitra.Transport.TransportProvider", null)
                         .WithMany()
                         .HasForeignKey("TransportProviderId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Transport.TransportVehicleSeatLayout", b =>
+                {
+                    b.HasOne("ShikshaMitra.Transport.TransportSeatLayout", null)
+                        .WithMany()
+                        .HasForeignKey("TemplateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ShikshaMitra.Transport.TransportVehicle", null)
+                        .WithMany()
+                        .HasForeignKey("VehicleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Volo.Abp.AuditLogging.AuditLogAction", b =>

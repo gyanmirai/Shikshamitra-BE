@@ -12,6 +12,13 @@ namespace ShikshaMitra.HR.Payroll;
 
 public class PayrollSalaryProtectionTests
 {
+	[Fact]
+	public void Missing_professional_tax_band_blocks_payroll_instead_of_assuming_zero()
+	{
+		var result = PayrollSalaryProtection.Calculate(26, 0, 26, 26, Components(), new(null, []), 20000m);
+		result.StatutoryIssueCodes.ShouldContain("PROFESSIONAL_TAX_RULE_REQUIRED");
+	}
+
 	[Theory]
 	[InlineData(26, 20000, 17857, 2143)]
 	[InlineData(13, 10000, 8929, 1071)]

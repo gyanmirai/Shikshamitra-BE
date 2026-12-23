@@ -80,6 +80,8 @@ public partial class HrSetupReviewApi_Tests
 			var run = new PayrollPreviewRun(id, school.TenantId, school.ActorId, "2026-06", school.YearId, fingerprint, 1, DateTime.UtcNow);
 			run.Start(revision, DateTime.UtcNow); run.Complete("{}", DateTime.UtcNow);
 			await services.GetRequiredService<IRepository<PayrollPreviewRun, Guid>>().InsertAsync(run, true);
+			await services.GetRequiredService<IRepository<PayrollRunItemSnapshot, Guid>>().InsertAsync(
+				new PayrollRunItemSnapshot(Guid.NewGuid(), school.TenantId, run.Month, school.ActorId), true);
 			await services.GetRequiredService<IRepository<PayrollPreviewEmployee, Guid>>().InsertAsync(
 				new PayrollPreviewEmployee(Guid.NewGuid(), school.TenantId, id, school.ActorId, "Synthetic reviewer", "SYNTHETIC-REVIEW", "{}"), true);
 		});

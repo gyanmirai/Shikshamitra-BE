@@ -1,4 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using ShikshaMitra.Employees;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.Templates;
@@ -22,11 +23,11 @@ public class EmployeePayrollDetailsConfiguration : IEntityTypeConfiguration<Empl
 
 		builder.HasIndex(x => x.EmployeeId).IsUnique();
 
-		builder.Property(x => x.BankName).HasMaxLength(200);
-		builder.Property(x => x.BranchName).HasMaxLength(200);
-		builder.Property(x => x.AccountHolderName).HasMaxLength(200);
-		builder.Property(x => x.AccountNumber).HasMaxLength(50);
-		builder.Property(x => x.IfscCode).HasMaxLength(11);
+		builder.Property(x => x.BankName).HasConversion(EmployeeFieldProtection.Text("Payroll.BankName"));
+		builder.Property(x => x.BranchName).HasConversion(EmployeeFieldProtection.Text("Payroll.BranchName"));
+		builder.Property(x => x.AccountHolderName).HasConversion(EmployeeFieldProtection.Text("Payroll.AccountHolderName"));
+		builder.Property(x => x.AccountNumber).HasConversion(EmployeeFieldProtection.Text("Payroll.AccountNumber"));
+		builder.Property(x => x.IfscCode).HasConversion(EmployeeFieldProtection.Text("Payroll.IfscCode"));
 		builder.Property(x => x.PfRule).HasMaxLength(100);
 		builder.Property(x => x.EpfNumber).HasMaxLength(50);
 		builder.Property(x => x.UanNumber).HasMaxLength(50);

@@ -27,7 +27,8 @@ public partial class PayslipCorrectionAppService
 		await fence.LockAsync();
 		var document = await documents.GetAsync(input.DocumentId);
 		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
-		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { document.Id, Reason = input.Reason?.Trim() });
+		var reason = input.Reason?.Trim() ?? throw new BusinessException(HRErrorCodes.PayslipConflict);
+		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { document.Id, Reason = reason });
 		var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Start,
 			input.IdempotencyKey, document, fingerprint);
 		if (replay is not null)
@@ -36,7 +37,7 @@ public partial class PayslipCorrectionAppService
 			return replay;
 		}
 		var repeated = await corrections.FindAsync(x => x.SalarySlipId == document.SalarySlipId && x.RequestId == input.IdempotencyKey);
-		if (repeated is not null && (repeated.SourceDocumentId != document.Id || repeated.Reason != input.Reason?.Trim() ||
+		if (repeated is not null && (repeated.SourceDocumentId != document.Id || repeated.Reason != reason ||
 			document.CorrectionBasisVersion.HasValue || document.CorrectionBasisJson is not null ||
 			repeated.CorrectionBasisVersion.HasValue || repeated.GetProperty<bool>(PayslipCommandReceipts.RequiredReceiptProperty)))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
@@ -67,7 +68,7 @@ public partial class PayslipCorrectionAppService
 			baseline["EmployerContributionsJson"] = JsonSerializer.Serialize(prior.EmployerContributions);
 		}
 		var correction = new PayslipCorrection(GuidGenerator.Create(), document, academicYearId,
-			input.Reason, input.IdempotencyKey, baseline.ToJsonString(), basis?.RootSourceDocumentId);
+			reason, input.IdempotencyKey, baseline.ToJsonString(), basis?.RootSourceDocumentId);
 		var date = DateOnly.ParseExact(document.MonthYear + "-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 		if (basis is not null)
 		{
@@ -102,8 +103,9 @@ public partial class PayslipCorrectionAppService
 	public virtual async Task<PayslipCorrectionDto> CalculateAsync(Guid id, CalculatePayslipCorrectionDto input)
 	{
 		await EnsureEditAsync();
-		var revision = await fence.LockAsync();
+		await fence.LockAsync();
 		var correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
+		var revision = await fence.LockMonthAsync(correction.SourceMonth);
 		if (correction.CorrectionBasisVersion.HasValue)
 		{
 			if (input.AttendanceEdits is null || input.Attendance is { Count: > 0 })

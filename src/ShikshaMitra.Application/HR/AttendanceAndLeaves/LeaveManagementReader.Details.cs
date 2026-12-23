@@ -51,8 +51,8 @@ public partial class LeaveManagementReader
 	{
 		var totalDays = await readSafeLeaveUnitResolver.CalculateUnitsForReadAsync(
 			leave.EmployeeId,
-			leave.StartDate.DateTime,
-			leave.EndDate.DateTime,
+			leave.StartDate,
+			leave.EndDate,
 			leave.HalfDay,
 			leave.AcademicYearId,
 			unitCache);

@@ -20,7 +20,9 @@ public class PayrollApiDescription_Tests(ShikshaMitraApiTestFactory factory) : S
 		var document = scope.ServiceProvider.GetRequiredService<ISwaggerProvider>().GetSwagger("v1-hr");
 		document.Paths.ShouldContainKey("/api/employees/{employeeId}/payroll/statutory-profile");
 		var upload = document.Paths["/api/payroll/payslip-settings/logo"];
-		upload.Operations.Values.ShouldContain(operation => operation.RequestBody.Content.ContainsKey("multipart/form-data"));
+		upload.Operations.ShouldNotBeNull().Values.ShouldContain(operation =>
+			operation.RequestBody != null && operation.RequestBody.Content != null &&
+			operation.RequestBody.Content.ContainsKey("multipart/form-data"));
 
 		using var response = await Client.GetAsync("/swagger/v1-hr/swagger.json");
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);

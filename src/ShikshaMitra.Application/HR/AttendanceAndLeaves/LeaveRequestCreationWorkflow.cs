@@ -42,7 +42,7 @@ public class LeaveRequestCreationWorkflow(
 			throw new BusinessException(HRErrorCodes.LeaveDatesOutsideAcademicYear);
 		}
 
-		var marked = input.HalfDay || input.ShiftHalf is not null || input.ConfirmedSchoolTimeZoneId is not null ||
+		var marked = input.HalfDay || input.ConfirmedDate.HasValue || input.ShiftHalf is not null || input.ConfirmedSchoolTimeZoneId is not null ||
 			input.ConfirmedLeaveStart is not null || input.ConfirmedLeaveEnd is not null ||
 			input.ConfirmedExpectedWorkStart is not null || input.ConfirmedExpectedWorkEnd is not null;
 		Guid targetEmployeeId;
@@ -61,10 +61,11 @@ public class LeaveRequestCreationWorkflow(
 			shiftHalf = LeaveShiftCoverageService.ParseHalf(input.ShiftHalf);
 			await shiftFence.LockAsync(targetEmployeeId);
 			var date = DateOnly.FromDateTime(start);
-			LeaveShiftCoverageService.EnsureConfirmationFields(input, date);
+			var confirmedDate = input.ConfirmedDate ?? date;
+			LeaveShiftCoverageService.EnsureConfirmationFields(input, confirmedDate);
 			approvedWindow = await shiftCoverage.ResolveAsync(targetEmployeeId, date, shiftHalf.Value);
-			LeaveShiftCoverageService.Confirm(approvedWindow, input, date);
-			enforceEmployeeTimingRules = selfService || targetEmployeeId == await leaveActorAccessService.FindMarkedSelfEmployeeIdAsync();
+			LeaveShiftCoverageService.Confirm(approvedWindow, input, confirmedDate);
+			enforceEmployeeTimingRules = selfService || targetEmployeeId == await leaveActorAccessService.FindSelfEmployeeIdAsync();
 		}
 		else
 		{
@@ -73,6 +74,7 @@ public class LeaveRequestCreationWorkflow(
 				?? throw new BusinessException(selfService ? HRErrorCodes.LeaveEmployeeNotFound : HRErrorCodes.LeaveTargetEmployeeRequired);
 			await leaveActorAccessService.EnsureMayCreateLeaveOnBehalfAsync(targetEmployeeId, actorContext);
 			await availability.LockAndEnsureAvailableAsync();
+			await shiftFence.LockAsync(targetEmployeeId);
 			enforceEmployeeTimingRules = selfService || !input.ForEmployeeId.HasValue || input.ForEmployeeId == actorContext.ActorEmployeeId;
 		}
 
@@ -83,6 +85,7 @@ public class LeaveRequestCreationWorkflow(
 		{
 			throw new BusinessException(HRErrorCodes.LeaveTargetEmployeeInactive);
 		}
+		LeaveValidationService.EnsureWithinEmployment(targetEmployee, DateOnly.FromDateTime(start), DateOnly.FromDateTime(end));
 
 		if (string.IsNullOrWhiteSpace(input.PaidType))
 		{
@@ -95,8 +98,8 @@ public class LeaveRequestCreationWorkflow(
 		var resolved = await leaveValidationService.ValidateLeaveRequestAsync(
 			targetEmployee.Id,
 			paidType,
-			input.StartDate,
-			input.EndDate,
+			start,
+			end,
 			input.HalfDay,
 			academicYearId,
 			enforceEmployeeTimingRules,
@@ -107,8 +110,8 @@ public class LeaveRequestCreationWorkflow(
 			resolved.LeavePolicy.Id,
 			resolved.Rule.Id,
 			resolved.Rule.PaidType,
-			new DateTimeOffset(input.StartDate),
-			new DateTimeOffset(input.EndDate),
+			new DateTimeOffset(start),
+			new DateTimeOffset(end),
 			input.Reason,
 			input.HalfDay,
 			autoApprove: !resolved.Rule.RequiresApproval,

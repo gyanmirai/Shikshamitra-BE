@@ -20,10 +20,10 @@ internal sealed class LeaveManagementPageRow
 	public required Guid? AcademicYearId { get; init; }
 	public required string? AcademicYearName { get; init; }
 	public required LeavePaidType PaidType { get; init; }
-	public required DateTimeOffset StartDate { get; init; }
-	public required DateTimeOffset EndDate { get; init; }
 	public required DateOnly StartDateOnly { get; init; }
 	public required DateOnly EndDateOnly { get; init; }
+	public DateTime StartDate => StartDateOnly.ToDateTime(TimeOnly.MinValue);
+	public DateTime EndDate => EndDateOnly.ToDateTime(TimeOnly.MinValue);
 	public required bool HalfDay { get; init; }
 	public required LeaveHalfDaySession? HalfDaySession { get; init; }
 	public LeaveShiftHalf? ShiftHalf { get; init; }
@@ -55,8 +55,6 @@ internal static class LeaveManagementProjection
 			AcademicYearId = x.LeavePolicy != null ? x.LeavePolicy.AcademicYearId : null,
 			AcademicYearName = x.LeavePolicy != null && x.LeavePolicy.AcademicYear != null ? x.LeavePolicy.AcademicYear.Name : null,
 			PaidType = x.PaidType,
-			StartDate = x.StartDate,
-			EndDate = x.EndDate,
 			StartDateOnly = x.StartDateOnly,
 			EndDateOnly = x.EndDateOnly,
 			HalfDay = x.HalfDay,
@@ -90,8 +88,8 @@ internal static class LeaveManagementProjection
 			SubmittedByName = submitter.Name,
 			SubmittedByEmployeeCode = submitter.EmployeeCode,
 			PaidType = ToPaidType(leave.PaidType),
-			StartDate = leave.StartDate.DateTime,
-			EndDate = leave.EndDate.DateTime,
+			StartDate = leave.StartDate,
+			EndDate = leave.EndDate,
 			TotalDays = units.TotalDays,
 			HalfDay = leave.HalfDay,
 			HalfDaySession = leave.HalfDaySession,
@@ -123,8 +121,8 @@ internal static class LeaveManagementProjection
 			EmployeeName = leave.Employee?.EmployeeNameWithFather ?? "Unknown",
 			EmployeeCode = leave.Employee?.EmployeeCode ?? "Unknown",
 			PaidType = ToPaidType(leave.PaidType),
-			StartDate = leave.StartDateOnly.ToDateTime(TimeOnly.MinValue),
-			EndDate = leave.EndDateOnly.ToDateTime(TimeOnly.MinValue),
+			StartDate = leave.StartDate,
+			EndDate = leave.EndDate,
 			TotalDays = units.TotalDays,
 			HalfDay = leave.HalfDay,
 			HalfDaySession = leave.HalfDaySession,
@@ -152,8 +150,8 @@ internal static class LeaveManagementProjection
 			SubmittedByEmployeeCode = submitter.EmployeeCode,
 			LeavePolicyId = leave.LeavePolicyId,
 			PaidType = ToPaidType(leave.PaidType),
-			StartDate = leave.StartDate.DateTime,
-			EndDate = leave.EndDate.DateTime,
+			StartDate = leave.StartDate,
+			EndDate = leave.EndDate,
 			TotalDays = units.TotalDays,
 			HalfDay = leave.HalfDay,
 			HalfDaySession = leave.HalfDaySession,

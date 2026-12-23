@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using ShikshaMitra.Common;
+using Volo.Abp.Validation;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
@@ -74,7 +76,9 @@ internal static class EmployeeApplicationFormMapper
 
 	public static EmployeeApplicationWorkExperienceDto ToWorkExperienceDto(WorkExperience experience)
 	{
-		var (city, state, country) = ParseWorkExperienceAddress(experience.OrganizationAddress);
+		var (city, state, country) = experience.OrganizationAddress == null
+			? (experience.City, ToLocation(experience.StateName, experience.StateIsoCode), ToLocation(experience.CountryName, experience.CountryIsoCode))
+			: ParseWorkExperienceAddress(experience.OrganizationAddress);
 		return new EmployeeApplicationWorkExperienceDto
 		{
 			MediumStageName = experience.OrganizationName,
@@ -88,16 +92,35 @@ internal static class EmployeeApplicationFormMapper
 		};
 	}
 
+	private static EmployeeApplicationLocationInfo? ToLocation(string? name, string? isoCode) =>
+		string.IsNullOrWhiteSpace(name) ? null : new() { Name = name, IsoCode = isoCode ?? string.Empty };
+
+	public static void ValidateWorkExperiences(IReadOnlyList<EmployeeApplicationWorkExperienceDto> input, DateTime now)
+	{
+		var errors = new List<ValidationResult>();
+		PublicEmployeeApplicationSubmitValidation.ValidateWorkExperiences(input,
+			PublicEmployeeApplicationSubmitValidation.GetInstitutionDate(now), errors);
+		if (errors.Count > 0)
+		{
+			throw new AbpValidationException("Work experience validation failed.", errors);
+		}
+	}
+
 	public static WorkExperience ToWorkExperience(EmployeeApplicationWorkExperienceDto input) =>
 		new(
 			input.MediumStageName,
-			BuildAddress(input),
+			null,
 			input.StartDate.HasValue ? DateOnly.FromDateTime(input.StartDate.Value) : null,
 			input.EndDate.HasValue ? DateOnly.FromDateTime(input.EndDate.Value) : null,
 			input.Department,
 			input.Designation,
 			null,
-			null);
+			null,
+			input.City,
+			input.State?.Name,
+			input.State?.IsoCode,
+			input.Country?.Name,
+			input.Country?.IsoCode);
 
 	private static EmployeeApplicationFamilyMemberDto? ToFamilyMemberDto(
 		EmployeeApplicationFamilyMemberSnapshot? value) =>
@@ -116,29 +139,6 @@ internal static class EmployeeApplicationFormMapper
 				City = value.City,
 				Pincode = value.Pincode
 			};
-
-	private static string? BuildAddress(EmployeeApplicationWorkExperienceDto input)
-	{
-		var parts = new List<string>();
-		if (!string.IsNullOrWhiteSpace(input.City))
-		{
-			parts.Add(input.City);
-		}
-		if (!string.IsNullOrWhiteSpace(input.State?.Name))
-		{
-			parts.Add(FormatLocation(input.State));
-		}
-		if (!string.IsNullOrWhiteSpace(input.Country?.Name))
-		{
-			parts.Add(FormatLocation(input.Country));
-		}
-		return parts.Count == 0 ? null : string.Join(", ", parts);
-	}
-
-	private static string FormatLocation(EmployeeApplicationLocationInfo location) =>
-		string.IsNullOrWhiteSpace(location.IsoCode)
-			? location.Name
-			: $"{location.Name} ({location.IsoCode})";
 
 	private static (string? City, EmployeeApplicationLocationInfo? State, EmployeeApplicationLocationInfo? Country)
 		ParseWorkExperienceAddress(string? address)

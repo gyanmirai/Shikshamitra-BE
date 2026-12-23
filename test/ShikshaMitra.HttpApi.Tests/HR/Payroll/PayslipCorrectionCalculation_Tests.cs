@@ -17,8 +17,8 @@ public class PayslipCorrectionCalculation_Tests
 		var persisted = new RunPayrollItem { NetPay = 0, EmployerCost = 0 };
 		var recalculated = new RunPayrollItem
 		{
-			NetPay = BitConverter.Int64BitsToDouble(long.MinValue),
-			EmployerCost = BitConverter.Int64BitsToDouble(long.MinValue)
+			NetPay = new decimal(0, 0, 0, isNegative: true, scale: 2),
+			EmployerCost = new decimal(0, 0, 0, isNegative: true, scale: 2)
 		};
 		JsonSerializer.Serialize(persisted).ShouldNotBe(JsonSerializer.Serialize(recalculated));
 		Should.NotThrow(() => PayslipCorrectionAppService.EnsureSameCalculation(persisted, recalculated));
@@ -31,7 +31,7 @@ public class PayslipCorrectionCalculation_Tests
 		var recalculated = new RunPayrollItem
 		{
 			EarningComponents = [new() { Name = "Basic",
-			Amount = BitConverter.Int64BitsToDouble(long.MinValue), FullMonthAmount = 10000m }]
+			Amount = new decimal(0, 0, 0, isNegative: true, scale: 2), FullMonthAmount = 10000m }]
 		};
 		JsonSerializer.Serialize(persisted).ShouldNotBe(JsonSerializer.Serialize(recalculated));
 		Should.NotThrow(() => PayslipCorrectionAppService.EnsureSameCalculation(persisted, recalculated));
@@ -62,9 +62,9 @@ public class PayslipCorrectionCalculation_Tests
 		var recalculated = JsonSerializer.Deserialize<RunPayrollItem>(JsonSerializer.Serialize(persisted))!;
 		switch (changedField)
 		{
-			case "net": recalculated.NetPay = 0.000000001; break;
-			case "employer_cost": recalculated.EmployerCost = 0.01; break;
-			case "component": recalculated.EarningComponents[0].Amount += 0.000000001; break;
+			case "net": recalculated.NetPay = 0.000000001m; break;
+			case "employer_cost": recalculated.EmployerCost = 0.01m; break;
+			case "component": recalculated.EarningComponents[0].Amount += 0.000000001m; break;
 			case "component_source": recalculated.EarningComponents[0].SourceLineId = Guid.NewGuid(); break;
 			case "insurance": recalculated.EmployeeStateInsuranceNumber = "0987654321"; break;
 			case "coverage": recalculated.EmployeeStateInsuranceCoverageDecision = "ABOVE_WAGE_CEILING"; break;

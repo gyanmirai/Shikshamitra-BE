@@ -8,12 +8,14 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using ShikshaMitra.OpenIddict;
 using ShikshaMitra.Seeders;
 using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.TenantManagement;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Data;
 
@@ -23,13 +25,16 @@ public class ShikshaMitraDbMigrationService(
 	ITenantRepository tenantRepository,
 	ICurrentTenant currentTenant,
 	IConfiguration configuration,
+	IUnitOfWorkManager units,
+	OpenIddictDataSeedContributor openIddict,
 	HostTenants.HostAdministratorBootstrapper hostAdministrator)
 	: ITransientDependency
 {
     public ILogger<ShikshaMitraDbMigrationService> Logger { get; set; } = NullLogger<ShikshaMitraDbMigrationService>.Instance;
 
-    public async Task MigrateAsync()
+    public async Task MigrateAsync(bool isDevelopment = false)
     {
+        var seederOptions = ShikshaMitraSeederOptions.ForMigration(configuration, isDevelopment);
         var initialMigrationAdded = AddInitialMigrationIfNotExist();
 
         if (initialMigrationAdded)
@@ -40,10 +45,21 @@ public class ShikshaMitraDbMigrationService(
         Logger.LogInformation("Started database migrations...");
 
         await MigrateDatabaseSchemaAsync();
-        var seederOptions = ShikshaMitraSeederOptions.FromConfiguration(configuration);
-        if (seederOptions.Enabled)
+        if (seederOptions.Enabled && !seederOptions.IsDemo)
         {
-            await SeedDataAsync();
+            // Generic ABP seeding runs the identity and school contributors. Keep the
+            // first-install path on an explicit allowlist, including on every retry.
+            using (currentTenant.Change(null))
+            using (var unit = units.Begin(requiresNew: true, isTransactional: true))
+            {
+                await hostAdministrator.EnsureAsync();
+                await openIddict.BootstrapAsync();
+                await unit.CompleteAsync();
+            }
+        }
+        else if (seederOptions.Enabled)
+        {
+            await SeedDemoDataAsync();
         }
         else
         {
@@ -75,9 +91,9 @@ public class ShikshaMitraDbMigrationService(
                     }
                 }
 
-                if (tenant.ConnectionStrings.Any() && seederOptions.Enabled)
+                if (tenant.ConnectionStrings.Any() && seederOptions.IsDemo)
                 {
-                    await SeedDataAsync(tenant);
+                    await SeedDemoDataAsync(tenant);
                 }
                 else if (!tenant.ConnectionStrings.Any())
                 {
@@ -88,7 +104,7 @@ public class ShikshaMitraDbMigrationService(
                 else
                 {
                     Logger.LogInformation(
-                        "Skipping {TenantName} tenant database seed because ShikshaMitra:Seeders:Enabled=false.",
+                        "Skipping {TenantName} tenant database seed because demo seeding is off.",
                         tenant.Name);
                 }
             }
@@ -111,11 +127,11 @@ public class ShikshaMitraDbMigrationService(
         }
     }
 
-    private async Task SeedDataAsync(Tenant? tenant = null)
+    private async Task SeedDemoDataAsync(Tenant? tenant = null)
     {
         Logger.LogInformation($"Executing {(tenant == null ? "host" : tenant.Name + " tenant")} database seed...");
 
-		var context = new DataSeedContext(tenant?.Id);
+		var context = tenant == null ? ShikshaMitraSeederContributor.CreateSampleSchoolContext() : new DataSeedContext(tenant.Id);
 		if (tenant == null)
 		{
 			var admin = await hostAdministrator.EnsureAsync();

@@ -16,6 +16,7 @@ using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Settings;
 using Shouldly;
 using Volo.Abp;
@@ -205,6 +206,17 @@ public class PayslipCorrectionEvidenceApi_Tests
 		(await applied.Content.ReadAsStringAsync()).ShouldBe(await result.Content.ReadAsStringAsync());
 
 		var appliedCorrection = (await result.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
+		using (var documentCommands = new SelectCommandCapture("HR_PayslipDocuments"))
+		{
+			var history = (await api.GetFromJsonAsync<List<PayslipCorrectionDto>>(
+				$"/api/payroll/payslip-corrections?documentId={appliedCorrection.ResultDocumentId!.Value}", json))!;
+			var saved = history.Single(x => x.Id == appliedCorrection.Id);
+			saved.Status.ShouldBe(appliedCorrection.Status);
+			saved.ConcurrencyStamp.ShouldBe(appliedCorrection.ConcurrencyStamp);
+			documentCommands.Commands.Count.ShouldBe(2);
+			documentCommands.Commands.ShouldNotContain(sql => sql.Contains("\"Pdf\"", StringComparison.OrdinalIgnoreCase)
+				|| sql.Contains("\"FactsJson\"", StringComparison.OrdinalIgnoreCase));
+		}
 		var replaceCommand = new ReplacePayslipFactsDto
 		{
 			DocumentId = appliedCorrection.ResultDocumentId!.Value,

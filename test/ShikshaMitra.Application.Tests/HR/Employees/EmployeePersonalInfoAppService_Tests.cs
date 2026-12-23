@@ -1,11 +1,20 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using StaffTokenProvider = Microsoft.AspNetCore.Identity.DataProtectorTokenProvider<Volo.Abp.Identity.IdentityUser>;
+using StaffTokenOptions = Microsoft.AspNetCore.Identity.DataProtectionTokenProviderOptions;
+using StaffUserManager = Microsoft.AspNetCore.Identity.UserManager<Volo.Abp.Identity.IdentityUser>;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR;
+using ShikshaMitra.HR.Employees.FamilyInfo;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.TenantSettings;
 using Shouldly;
+using Volo.Abp;
+using Volo.Abp.Account;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
@@ -48,6 +57,47 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	}
 
 	[Fact]
+	public async Task FamilyContact_Can_Be_Readded_After_Removal_While_Preserving_History()
+	{
+		await EnsureSchoolWideActorAsync();
+		var employee = await _personalInfoAppService.CreateAsync(await BuildCreateDtoAsync());
+		var family = GetRequiredService<IEmployeeFamilyInfoAppService>();
+		var mother = new FamilyMemberInfo { Name = "Synthetic Mother" };
+		var request = new FamilyInfoRequest
+		{
+			FatherDetails = new FamilyMemberInfo { Name = "Original Parent", Occupation = "Office Assistant" },
+			MotherDetails = mother
+		};
+		await family.UpsertAsync(employee.Id, request);
+		(await family.GetAsync(employee.Id)).FatherDetails!.Name.ShouldBe("Original Parent");
+
+		await family.UpsertAsync(employee.Id, new FamilyInfoRequest { MotherDetails = mother });
+		var removed = await family.GetAsync(employee.Id);
+		removed.FatherDetails.ShouldBeNull();
+		removed.MotherDetails!.Name.ShouldBe(mother.Name);
+
+		request.FatherDetails = new FamilyMemberInfo { Name = "Readded Parent", Occupation = "Teacher" };
+		await family.UpsertAsync(employee.Id, request);
+		(await family.GetAsync(employee.Id)).FatherDetails!.Name.ShouldBe("Readded Parent");
+
+		request.FatherDetails.Name = "Updated Parent";
+		await family.UpsertAsync(employee.Id, request);
+		var current = await family.GetAsync(employee.Id);
+		current.FatherDetails!.Name.ShouldBe("Updated Parent");
+		current.MotherDetails!.Name.ShouldBe(mother.Name);
+
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using var history = GetRequiredService<IDataFilter>().Disable<ISoftDelete>();
+			var members = await GetRequiredService<IEmployeeFamilyMemberRepository>().GetByEmployeeIdAsync(employee.Id);
+			var fathers = members.Where(member => member.RelationType == FamilyRelationType.Father).ToList();
+			fathers.Count.ShouldBe(2);
+			fathers.Single(member => member.IsDeleted).Name.ShouldBe("Original Parent");
+			fathers.Single(member => !member.IsDeleted).Name.ShouldBe("Updated Parent");
+		});
+	}
+
+	[Fact]
 	public async Task CreateAsync_Should_Create_Employee_Without_ProfilePicture()
 	{
 		var input = await BuildCreateDtoAsync();
@@ -75,6 +125,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task GetAsync_Should_Return_Selected_Shift_Details()
 	{
+		await EnsureSchoolWideActorAsync();
 		var input = await BuildCreateDtoAsync($"shift.read.{Guid.NewGuid():N}@test.com");
 		var created = await _personalInfoAppService.CreateAsync(input);
 
@@ -144,7 +195,18 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	}
 
 	[Fact]
-	public async Task CreateAsync_Should_Create_Login_Credentials_That_Match_Linked_User()
+	public async Task Welcome_is_not_dispatched_if_the_outer_staff_creation_rolls_back()
+	{
+		var input = await BuildCreateDtoAsync($"rollback.{Guid.NewGuid():N}@example.invalid");
+		var mail = GetRequiredService<FakeEmployeeEmailService>();
+		using var transaction = GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
+		await _personalInfoAppService.CreateAsync(input);
+		await transaction.RollbackAsync();
+		mail.Sent.ShouldNotContain(sent => sent.Email == input.Email);
+	}
+
+	[Fact]
+		public async Task CreateAsync_Should_Create_Passwordless_Identity_And_Bound_Account_Setup()
 	{
 		var input = await BuildCreateDtoAsync($"login.credentials.{Guid.NewGuid():N}@test.com");
 
@@ -152,23 +214,44 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 
 		result.UserId.ShouldNotBeNull();
 		var linkedUser = await _userRepository.GetAsync(result.UserId.Value);
-		linkedUser.UserName.ShouldBe(input.Email);
+		linkedUser.UserName.ShouldStartWith("test-");
 		linkedUser.Email.ShouldBe(input.Email);
 		linkedUser.EmailConfirmed.ShouldBeTrue();
+		linkedUser.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
+		var welcome = GetRequiredService<FakeEmployeeEmailService>().Sent.Single(sent => sent.Email == input.Email);
+		welcome.Username.ShouldBe(linkedUser.UserName);
+		var legacyPassword = BuildLegacyPassword(input.Email!, input.MobileNo);
+		(await _userManager.CheckPasswordAsync(linkedUser, legacyPassword)).ShouldBeFalse();
 
-		var generatedPassword = BuildInitialPassword(linkedUser.UserName!, input.MobileNo);
-		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
-		canLoginWithGeneratedPassword.ShouldBeTrue();
+		(await _userManager.HasPasswordAsync(linkedUser)).ShouldBeFalse();
+		var setup = GetRequiredService<FakeEmployeeEmailService>().GetSetup(linkedUser.UserName!);
+		setup.UserId.ShouldBe(linkedUser.Id);
+		setup.TenantId.ShouldBe(linkedUser.TenantId);
+		string.IsNullOrWhiteSpace(setup.ResetToken).ShouldBeFalse();
+		// Exercise expiry with the same protection scope, without waiting or changing shared token policy.
+		var protection = GetRequiredService<IDataProtectionProvider>();
+		var configured = GetRequiredService<IOptions<StaffTokenOptions>>().Value;
+		configured.TokenLifespan.ShouldBeInRange(TimeSpan.FromSeconds(1), TimeSpan.FromDays(1));
+		var expired = new StaffTokenProvider(protection, Options.Create(new StaffTokenOptions
+		{
+			Name = configured.Name,
+			TokenLifespan = TimeSpan.Zero
+		}), NullLogger<StaffTokenProvider>.Instance);
+		(await WithUnitOfWorkAsync(async () => await _userManager.VerifyUserTokenAsync(
+			await _userManager.GetByIdAsync(linkedUser.Id), _userManager.Options.Tokens.PasswordResetTokenProvider,
+			StaffUserManager.ResetPasswordTokenPurpose, setup.ResetToken))).ShouldBeTrue();
+		(await expired.ValidateAsync(StaffUserManager.ResetPasswordTokenPurpose, setup.ResetToken, _userManager,
+			linkedUser)).ShouldBeFalse();
 	}
 
 	[Fact]
-	public async Task CreateAsync_Should_Use_Email_Login_For_Duplicate_Employee_Names()
+	public async Task CreateAsync_Should_Use_Distinct_Logins_For_Duplicate_Employee_Names()
 	{
 		var firstInput = await BuildCreateDtoAsync($"login.duplicate.first.{Guid.NewGuid():N}@test.com");
 		firstInput.FirstName = "Collision";
 		firstInput.LastName = "Login";
 		firstInput.MobileNo = "9876543211";
-		await _personalInfoAppService.CreateAsync(firstInput);
+		var first = await _personalInfoAppService.CreateAsync(firstInput);
 
 		var secondInput = await BuildCreateDtoAsync($"login.duplicate.second.{Guid.NewGuid():N}@test.com");
 		secondInput.FirstName = firstInput.FirstName;
@@ -179,17 +262,51 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 
 		result.UserId.ShouldNotBeNull();
 		var linkedUser = await _userRepository.GetAsync(result.UserId.Value);
-		linkedUser.UserName.ShouldBe(secondInput.Email);
+		var firstUser = await _userRepository.GetAsync(first.UserId!.Value);
+		firstUser.UserName.ShouldStartWith("collisio-");
+		linkedUser.UserName.ShouldStartWith("collisio-");
+		linkedUser.UserName.ShouldNotBe(firstUser.UserName);
 		linkedUser.Email.ShouldBe(secondInput.Email);
+		linkedUser.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
 
-		var generatedPassword = BuildInitialPassword(linkedUser.UserName!, secondInput.MobileNo);
-		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
-		canLoginWithGeneratedPassword.ShouldBeTrue();
+		var welcome = GetRequiredService<FakeEmployeeEmailService>();
+		var setup = welcome.GetSetup(linkedUser.UserName!);
+		var firstSetup = welcome.GetSetup(firstUser.UserName!);
+		(setup.ResetToken == firstSetup.ResetToken).ShouldBeFalse();
+		(await _userManager.VerifyUserTokenAsync(firstUser, _userManager.Options.Tokens.PasswordResetTokenProvider,
+			StaffUserManager.ResetPasswordTokenPurpose, setup.ResetToken)).ShouldBeFalse();
+	}
+
+	[Fact]
+	public async Task FirstLogin_Should_Clear_Password_Change_Requirement_After_Owner_Reset()
+	{
+		var input = await BuildCreateDtoAsync($"first.login.{Guid.NewGuid():N}@example.invalid");
+		var created = await _personalInfoAppService.CreateAsync(input);
+		created.UserId.ShouldNotBeNull();
+		var userId = created.UserId.Value;
+		var user = await _userRepository.GetAsync(userId);
+		user.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
+		(await _userManager.HasPasswordAsync(user)).ShouldBeFalse();
+		var resetToken = GetRequiredService<FakeEmployeeEmailService>().GetSetup(user.UserName!).ResetToken;
+		const string newPassword = "Local-Staff-Reset-29!";
+		await GetRequiredService<IAccountAppService>().ResetPasswordAsync(new ResetPasswordDto
+		{
+			UserId = userId,
+			ResetToken = resetToken,
+			Password = newPassword
+		});
+
+		var updated = await WithUnitOfWorkAsync(() => _userManager.GetByIdAsync(userId));
+		updated.ShouldChangePasswordOnNextLogin.ShouldBeFalse();
+		(await _userManager.CheckPasswordAsync(updated, newPassword)).ShouldBeTrue();
+		(await _userManager.VerifyUserTokenAsync(updated, _userManager.Options.Tokens.PasswordResetTokenProvider,
+			StaffUserManager.ResetPasswordTokenPurpose, resetToken)).ShouldBeFalse();
 	}
 
 	[Fact]
 	public async Task CreateWithProfilePictureAsync_Should_Create_Employee_With_Picture()
 	{
+		await EnsureSchoolWideActorAsync();
 		var input = await BuildCreateDtoAsync("pic.employee@test.com");
 		var pngBytes = BuildMinimalPng();
 
@@ -420,6 +537,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[InlineData(true, "Revised value")]
 	public async Task UpdateAsync_Should_Preserve_Only_Unspecified_Supplementary_Fields(bool specified, string? value)
 	{
+		await EnsureSchoolWideActorAsync();
 		var input = await BuildCreateDtoAsync($"supplementary.{Guid.NewGuid():N}@test.com");
 		input.Designation = "Senior Teacher";
 		input.Qualification = "M.Ed.";
@@ -456,6 +574,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Update_Basic_Info_Without_Activating_Employee()
 	{
+		await EnsureSchoolWideActorAsync();
 		var created = await _personalInfoAppService.CreateAsync(
 			await BuildCreateDtoAsync($"basic.update.{Guid.NewGuid():N}@test.com"));
 
@@ -485,6 +604,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Reject_Reserved_Role_Before_Removing_Current_Role()
 	{
+		await EnsureSchoolWideActorAsync();
 		var created = await _personalInfoAppService.CreateAsync(
 			await BuildCreateDtoAsync($"role.update.reserved.{Guid.NewGuid():N}@test.com"));
 		var parentRole = (await _roleRepository.GetListAsync()).FirstOrDefault(role =>
@@ -522,6 +642,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Reject_A_Group_Incompatible_Role_Before_Removing_Current_Role()
 	{
+		await EnsureSchoolWideActorAsync();
 		var currentRole = await CreateEmployeeRoleAsync(EmployeeGroupAudience.Teaching);
 		var input = await BuildCreateDtoAsync($"role.group.swap.{Guid.NewGuid():N}@test.com");
 		input.RoleId = currentRole.Id;
@@ -555,6 +676,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Preserve_An_Unchanged_Legacy_Custom_Role()
 	{
+		await EnsureSchoolWideActorAsync();
 		var legacyRole = await CreateEmployeeRoleAsync(EmployeeGroupAudience.Both);
 		var input = await BuildCreateDtoAsync($"role.legacy.retention.{Guid.NewGuid():N}@test.com");
 		input.RoleId = legacyRole.Id;
@@ -600,6 +722,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Reject_Group_Change_When_The_Current_Role_Is_Incompatible()
 	{
+		await EnsureSchoolWideActorAsync();
 		var teachingRole = await CreateEmployeeRoleAsync(EmployeeGroupAudience.Teaching);
 		var input = await BuildCreateDtoAsync($"role.group.update.{Guid.NewGuid():N}@test.com");
 		input.RoleId = teachingRole.Id;
@@ -632,6 +755,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Reject_Email_Change()
 	{
+		await EnsureSchoolWideActorAsync();
 		var created = await _personalInfoAppService.CreateAsync(
 			await BuildCreateDtoAsync($"email.immutable.{Guid.NewGuid():N}@test.com"));
 
@@ -661,6 +785,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Update_Pan_And_Adhar()
 	{
+		await EnsureSchoolWideActorAsync();
 		var created = await _personalInfoAppService.CreateAsync(
 			await BuildCreateDtoAsync($"identity.update.{Guid.NewGuid():N}@test.com"));
 		var panNo = UniquePan();
@@ -729,6 +854,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task UpdateAsync_Should_Preserve_Employee_Work_Shift()
 	{
+		await EnsureSchoolWideActorAsync();
 		var created = await _personalInfoAppService.CreateAsync(
 			await BuildCreateDtoAsync($"missing.shift.update.{Guid.NewGuid():N}@test.com"));
 
@@ -810,7 +936,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		};
 	}
 
-	private static string BuildInitialPassword(string username, string mobileNo)
+	private static string BuildLegacyPassword(string username, string mobileNo)
 	{
 		var last4Digits = mobileNo[^4..];
 		var capitalizedUsername = char.ToUpper(username[0]) + username[1..];

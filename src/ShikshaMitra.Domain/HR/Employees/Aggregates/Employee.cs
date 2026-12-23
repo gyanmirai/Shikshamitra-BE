@@ -87,6 +87,7 @@ public class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeG
 		EmployeeCode = employeeCode ?? string.Empty;
 		UpdateBasicInfo(basicInfo);
 		BankDetails = bankDetails ?? new BankDetails(null, null, null, null, null);
+		WorkExperience.ValidateDateRanges(workExperiences ?? []);
 		WorkExperiences = workExperiences ?? [];
 	}
 
@@ -131,6 +132,7 @@ public class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeG
 	internal Employee UpdateWorkExperiences(List<WorkExperience> workExperiences)
 	{
 		ArgumentNullException.ThrowIfNull(workExperiences);
+		WorkExperience.ValidateDateRanges(workExperiences);
 		WorkExperiences.Clear();
 		foreach (var item in workExperiences)
 		{

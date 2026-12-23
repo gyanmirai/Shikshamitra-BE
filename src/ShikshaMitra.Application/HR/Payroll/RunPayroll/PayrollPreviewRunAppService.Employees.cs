@@ -30,19 +30,28 @@ public partial class PayrollPreviewRunAppService
 		if (!string.IsNullOrEmpty(search)) query = query.Where(x => x.EmployeeName.ToLower().Contains(search) || x.EmployeeCode.ToLower().Contains(search));
 		var count = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(query.OrderBy(x => x.EmployeeName).ThenBy(x => x.EmployeeId)
-			.Skip(checked(input.Page * input.PageSize)).Take(input.PageSize));
+			.Skip(checked(input.Page * input.PageSize)).Take(input.PageSize)
+			.Select(x => new { x.EmployeeId, x.ItemJson }));
 		var summary = JsonSerializer.Deserialize<RunPayrollReadinessSummary>(run.SummaryJson!)!;
 		var (_, _, internalMonth) = PayrollRunRules.ParseMonth(run.Month);
 		var snapshotQuery = (await snapshots.GetQueryableAsync()).Where(x => x.MonthYear == internalMonth && allResults.Any(result => result.EmployeeId == x.EmployeeId));
 		var generationReviews = (await runReviews.GetQueryableAsync()).Where(x => x.PreviewRunId == id);
-		summary.ReviewedCount = await AsyncExecuter.CountAsync(snapshotQuery.Where(x => !x.IsLocked && generationReviews.Any(review => review.EmployeeId == x.EmployeeId)));
-		summary.LockedCount = await AsyncExecuter.CountAsync(snapshotQuery.Where(x => x.IsLocked));
+		// Totals cover the authorized run, including staff outside the current search and page.
+		var totals = await AsyncExecuter.ToListAsync(snapshotQuery
+			.Where(x => x.IsLocked || generationReviews.Any(review => review.EmployeeId == x.EmployeeId))
+			.GroupBy(x => x.IsLocked)
+			.Select(group => new { IsLocked = group.Key, Count = group.Count() }));
+		summary.ReviewedCount = totals.FirstOrDefault(x => !x.IsLocked)?.Count ?? 0;
+		summary.LockedCount = totals.FirstOrDefault(x => x.IsLocked)?.Count ?? 0;
 		var pageIds = rows.Select(x => x.EmployeeId).ToList();
 		var reviews = (await AsyncExecuter.ToListAsync(snapshotQuery.Where(x => pageIds.Contains(x.EmployeeId))
-			.Select(x => new { x.EmployeeId, x.IsLocked, x.ReviewStatus, x.ReviewedAt, x.ReviewedByUserId })))
+			.Select(x => new
+			{
+				x.EmployeeId, x.IsLocked, x.ReviewStatus, x.ReviewedAt, x.ReviewedByUserId,
+				ShowReview = x.IsLocked || generationReviews.Any(review => review.EmployeeId == x.EmployeeId)
+			})))
 			.ToDictionary(x => x.EmployeeId);
 		var items = rows.Select(x => JsonSerializer.Deserialize<RunPayrollItem>(x.ItemJson)!).ToList();
-		var reviewedIds = (await AsyncExecuter.ToListAsync(generationReviews.Where(x => pageIds.Contains(x.EmployeeId)).Select(x => x.EmployeeId))).ToHashSet();
 		foreach (var item in items)
 		{
 			if (!reviews.TryGetValue(item.EmployeeId, out var snapshot))
@@ -52,13 +61,13 @@ public partial class PayrollPreviewRunAppService
 				item.ReviewedByUserId = null;
 				continue;
 			}
-			item.ReviewStatus = snapshot.IsLocked || reviewedIds.Contains(item.EmployeeId) ? snapshot.ReviewStatus : ReviewStatuses.Pending;
-			item.ReviewedAt = snapshot.IsLocked || reviewedIds.Contains(item.EmployeeId) ? snapshot.ReviewedAt : null;
-			item.ReviewedByUserId = snapshot.IsLocked || reviewedIds.Contains(item.EmployeeId) ? snapshot.ReviewedByUserId : null;
+			item.ReviewStatus = snapshot.ShowReview ? snapshot.ReviewStatus : ReviewStatuses.Pending;
+			item.ReviewedAt = snapshot.ShowReview ? snapshot.ReviewedAt : null;
+			item.ReviewedByUserId = snapshot.ShowReview ? snapshot.ReviewedByUserId : null;
 			item.IsLocked = snapshot.IsLocked;
 		}
 		var isCurrent = run.HasCurrentCalculationVersion && run.Status == "SUCCEEDED"
-			&& run.InputRevision == await revisions.ReadAsync() && await IsLatestCompletedRunAsync(run);
+			&& run.InputRevision == await revisions.ReadMonthAsync(run.Month) && await IsLatestCompletedRunAsync(run);
 		summary.CanLock = isCurrent && summary.BlockingIssues.Count == 0 && summary.ReviewedCount > 0;
 		await LazyServiceProvider.LazyGetRequiredService<PayrollDocumentSchoolService>().ApplyReadinessAsync(summary);
 		return new RunPayrollResponse

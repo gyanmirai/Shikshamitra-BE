@@ -27,10 +27,17 @@ public class ReportingManagerApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Get_Reporting_Manager()
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMGet");
+		var url = $"{BaseUrl}/{empId}/reporting-manager";
+		var unassigned = await Client.GetFromJsonAsync<ReportingManagerResponse>(url, JsonOptions);
+		unassigned!.EmployeeId.ShouldBe(empId);
+		unassigned.ReportingManager.ShouldBeNull();
 
-		var response = await Client.GetAsync($"{BaseUrl}/{empId}/reporting-manager");
-
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.NotFound, HttpStatusCode.InternalServerError);
+		var managerId = await CreateActiveManagerAsync("RMRead");
+		await AssignManagerAsync(empId, managerId);
+		using var response = await Client.GetAsync(url);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var assigned = await response.Content.ReadFromJsonAsync<ReportingManagerResponse>(JsonOptions);
+		assigned!.ReportingManager!.Id.ShouldBe(managerId);
 	}
 
 	[Fact]
@@ -70,21 +77,24 @@ public class ReportingManagerApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync($"{BaseUrl}/{Guid.NewGuid()}/reporting-manager");
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError,
-			HttpStatusCode.Forbidden);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Get_Employees_Under_Manager()
 	{
-		var managerId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMManagerList");
-
-		var response = await Client.GetAsync($"{BaseUrl}/reporting-manager/{managerId}/employees");
-
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.NotFound, HttpStatusCode.InternalServerError);
+		var manager = await EmployeeTestHelper.CreateEmployeeAsync(Client, "RMManagerList");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, manager.Id);
+		var managerId = manager.Id;
+		using var caller = CreateClientAs(manager.UserId!.Value);
+		var reportId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMReport");
+		await AssignManagerAsync(reportId, managerId);
+		await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMUnassigned");
+		using var response = await caller.GetAsync($"{BaseUrl}/reporting-manager/{managerId}/employees");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var reports = await response.Content.ReadFromJsonAsync<EmployeesUnderManagerResponse>(JsonOptions);
+		reports!.Employees.ShouldHaveSingleItem().Id.ShouldBe(reportId);
 	}
 
 	[Theory]
@@ -166,14 +176,24 @@ public class ReportingManagerApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Extended)]
 	public async Task Should_Return_Correct_Count_Of_Employees_Under_Manager()
 	{
-		var managerId = await CreateActiveManagerAsync("RMCountMgr");
+		var manager = await EmployeeTestHelper.CreateEmployeeAsync(Client, "RMCountMgr");
+		var managerId = manager.Id;
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, managerId);
 		var emp1 = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMCountE1");
 		var emp2 = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMCountE2");
 
 		await AssignManagerAsync(emp1, managerId);
 		await AssignManagerAsync(emp2, managerId);
 
-		var response = await Client.GetAsync($"{BaseUrl}/reporting-manager/{managerId}/employees");
+		var route = $"{BaseUrl}/reporting-manager/{managerId}/employees";
+		using var unlinked = CreateClientAs(Guid.NewGuid());
+		unlinked.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "admin");
+		(await unlinked.GetAsync(route)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await unlinked.GetAsync($"{BaseUrl}/reporting-manager/my/employees")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var caller = CreateClientAs(manager.UserId!.Value);
+		caller.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
+		(await caller.GetAsync($"{BaseUrl}/reporting-manager/{emp1}/employees")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var response = await caller.GetAsync(route);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var body = await response.Content.ReadFromJsonAsync<EmployeesUnderManagerResponse>(JsonOptions);
 		body.ShouldNotBeNull();

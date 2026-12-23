@@ -38,7 +38,7 @@ internal static class AttendanceImportSaveEntryNormalizer
 				.WithData("rowId", input.RowId).WithData("reason", "Attendance date does not match the import row.");
 
 		EmployeeAttendanceStatusType? status = input.HasPunchEdit && !input.HasStatusWire
-			? null : AttendanceImportSaveEntryParsing.ParseDomainStatus(input.HasStatusWire ? input.StatusWire! : "PRESENT");
+			? null : AttendanceImportSaveEntryParsing.ParseDomainStatus(input.StatusWire);
 		if (input.HasPunchEdit)
 		{
 			AttendancePunchEditProtection.ParsePair(input.InPunchEdit, input.OutPunchEdit, input.HasLegacyPunch, allowDatedClock: true);

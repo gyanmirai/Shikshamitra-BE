@@ -72,6 +72,7 @@ public class EsiContributionContinuityApi_Tests(ShikshaMitraApiTestFactory facto
 		var template = templates.Items.First(x => x.IsDefault);
 		var input = new CalculateSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			EmployeeId = employeeId,
 			SalaryBasis = "GROSS",
 			MonthlyAmount = 30000m,

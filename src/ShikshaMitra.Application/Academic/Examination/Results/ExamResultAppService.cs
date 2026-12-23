@@ -509,7 +509,7 @@ public partial class ExamResultAppService(
             .WithData("Operation", "exam-result");
     }
 
-    private static string ComputeGrade(double obtained, double total, ICollection<GradeRange>? ranges = null, double scaleTotal = 100.0)
+    internal static string ComputeGrade(double obtained, double total, ICollection<GradeRange>? ranges = null, double scaleTotal = 100.0)
     {
         if (total <= 0) return "—";
         if (ranges?.Any() == true)

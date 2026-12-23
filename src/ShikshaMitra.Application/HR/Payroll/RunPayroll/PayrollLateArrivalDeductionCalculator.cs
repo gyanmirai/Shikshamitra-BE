@@ -10,7 +10,6 @@ using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Policies;
-using ShikshaMitra.TenantSettings;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -85,11 +84,6 @@ internal static class PayrollLateArrivalDeductionCalculator
 			CreateSourceId(month, employeeId));
 	}
 
-	internal static bool IsLateArrival(DateTimeOffset timeIn, EmployeeShiftAssignment shift, int graceTime) =>
-		// Attendance's HH:mm contract stores clock values at offset zero. Npgsql's legacy reader
-		// can return the same instant in the server's local offset; that must not add a late penalty.
-		(timeIn.UtcDateTime.TimeOfDay - shift.StartTime.ToTimeSpan()).TotalMinutes > graceTime;
-
 	internal static bool IsLateArrival(EmployeeAttendance row, EmployeeWorkSchedule shift, int graceTime)
 	{
 		if (row.AcceptedHalfDayLeaveId.HasValue || row.AcceptedHalfDayCaptureMode.HasValue)
@@ -97,7 +91,8 @@ internal static class PayrollLateArrivalDeductionCalculator
 				row.SchoolLocalTimeIn is TimeOnly arrival && row.SchoolLocalTimeOut is TimeOnly departure &&
 				row.ResolvedPunchInUtc is DateTimeOffset instant && row.ResolvedPunchOutUtc > instant && departure > arrival &&
 				row.AcceptedExpectedWorkStart is TimeOnly start && AttendancePolicyLateArrivalEvaluator.ExceedsGrace(arrival, start, graceTime);
-		return row.TimeIn is DateTimeOffset timeIn && IsLateArrival(timeIn, shift.Require(row.AttendanceDate), graceTime);
+		return AttendancePolicyLateArrivalEvaluator.ArrivalClock(row.SchoolLocalTimeIn, row.TimeIn) is TimeOnly clock &&
+			AttendancePolicyLateArrivalEvaluator.ExceedsGrace(clock, shift.Require(row.AttendanceDate).StartTime, graceTime);
 	}
 
 	private static Guid CreateSourceId(string internalMonthYear, Guid employeeId)

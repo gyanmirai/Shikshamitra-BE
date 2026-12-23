@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -30,7 +32,7 @@ public partial class EmployeeApplicationAppService
 				throw new BusinessException(HRErrorCodes.EmployeeApplicationAlreadyFinalized);
 			var completed = new EmployeeApplicationFinalizeResultDto
 			{
-				Application = ToApplicationDto(application, includePublicPath: true),
+				Application = EmployeeApplicationProjection.ToDto(application),
 				Employee = await personalInfoProjection.ToPersonalInfoDtoAsync(await employeeRepository.GetAsync(finalizedEmployeeId)),
 				ActivationReadiness = await activationReadiness.GetAsync(finalizedEmployeeId)
 			};
@@ -76,6 +78,19 @@ public partial class EmployeeApplicationAppService
 				input.AcademicScopes);
 		}
 
+		var family = input.FamilyInfo ?? EmployeeApplicationFormMapper.ToFamilyInfoDto(application.FamilyInfo);
+		var additional = input.AdditionalInfo ?? EmployeeApplicationFormMapper.ToAdditionalInfoDto(application.AdditionalInfo);
+		var profileErrors = new List<ValidationResult>();
+		PublicEmployeeApplicationSubmitValidation.ValidateProfileDetails(family, additional, profileErrors);
+		if (profileErrors.Count != 0)
+			throw new AbpValidationException("Staff profile validation failed.", profileErrors);
+
+		var rows = input.WorkExperiences is { Count: 0 }
+			? application.WorkExperiences.Select(EmployeeApplicationFormMapper.ToWorkExperienceDto).ToList()
+			: input.WorkExperiences;
+		EmployeeApplicationFormMapper.ValidateWorkExperiences(rows, Clock.Now);
+		var workExperiences = rows.Select(EmployeeApplicationFormMapper.ToWorkExperience).ToList();
+
 		var (photoFileName, photoContent) = await ReadProfilePhotoForFinalizationAsync(application, input.UseSubmittedPhoto);
 		var employee = await personalInfoCreationWorkflow.CreateInCurrentUnitOfWorkAsync(
 			input.PersonalInfo,
@@ -108,26 +123,14 @@ public partial class EmployeeApplicationAppService
 		if (salary.ActivationReadiness.BlockerCodes.Contains("PAYROLL_SETUP_REQUIRED"))
 			throw new AbpValidationException("Salary must cover the employee's required activation month.");
 
-		var workExperiences = (input.WorkExperiences.Count > 0
-				? input.WorkExperiences
-				: application.WorkExperiences
-					.Select(EmployeeApplicationFormMapper.ToWorkExperienceDto)
-					.ToList())
-			.Select(EmployeeApplicationFormMapper.ToWorkExperience)
-			.ToList();
-
 		if (workExperiences.Count > 0)
 		{
 			var updatedEmployee = await employeeManager.UpdateExperienceInfoByEmployeeIdAsync(employee.Id, workExperiences);
 			await employeeRepository.UpdateAsync(updatedEmployee, autoSave: true);
 		}
 
-		await ApplyFamilyInfoAsync(
-			employee.Id,
-			input.FamilyInfo ?? EmployeeApplicationFormMapper.ToFamilyInfoDto(application.FamilyInfo));
-		await ApplyAdditionalInfoAsync(
-			employee.Id,
-			input.AdditionalInfo ?? EmployeeApplicationFormMapper.ToAdditionalInfoDto(application.AdditionalInfo));
+		await ApplyFamilyInfoAsync(employee.Id, family);
+		await ApplyAdditionalInfoAsync(employee.Id, additional);
 
 		if (input.AttachResumeAsDocument)
 		{
@@ -139,7 +142,7 @@ public partial class EmployeeApplicationAppService
 
 		var result = new EmployeeApplicationFinalizeResultDto
 		{
-			Application = ToApplicationDto(application, includePublicPath: true),
+			Application = EmployeeApplicationProjection.ToDto(application),
 			Employee = employee,
 			ActivationReadiness = salary.ActivationReadiness
 		};

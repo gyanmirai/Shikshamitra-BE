@@ -80,10 +80,17 @@ public class EmployeeProfileRead_Tests(ITestOutputHelper output)
 			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 			await repository.GetWithDetailsAsync(id);
 			db.ChangeTracker.Clear();
+			var authorization = Substitute.For<IEmployeeAuthorizationService>();
+			var baseline = new EmployeePersonalInfoAppService(repository,
+				GetRequiredService<IEmployeeFamilyMemberRepository>(), null!, null!, null!, null!,
+				authorization, GetRequiredService<EmployeePersonalInfoProjection>())
+			{
+				LazyServiceProvider = GetRequiredService<IAbpLazyServiceProvider>()
+			};
 			string[] beforeSql;
 			using (var before = new AcademicQueryCounter(db.Database.GetDbConnection()))
 			{
-				await GetRequiredService<IEmployeePersonalInfoAppService>().GetWithDetailsAsync(id);
+				await baseline.GetWithDetailsAsync(id);
 				beforeSql = before.ReadCommands.ToArray();
 			}
 			db.ChangeTracker.Entries<Employee>().Count().ShouldBe(1);
@@ -91,7 +98,7 @@ public class EmployeeProfileRead_Tests(ITestOutputHelper output)
 			beforeSql.Count(sql => sql.Contains("\"AppEmployees\"", StringComparison.Ordinal) ||
 				sql.Contains("EmployeeFamilyMembers", StringComparison.Ordinal)).ShouldBe(2);
 			db.ChangeTracker.Clear();
-			var authorization = Substitute.For<IEmployeeAuthorizationService>();
+			await authorization.Received(1).CheckEmployeeAccessAsync(id, requireOwnership: true);
 			var reader = new EmployeeProfileAppService(authorization, repository,
 				GetRequiredService<EmployeeOrganizationScopeResolver>(), GetRequiredService<EmployeeShiftResolver>())
 			{

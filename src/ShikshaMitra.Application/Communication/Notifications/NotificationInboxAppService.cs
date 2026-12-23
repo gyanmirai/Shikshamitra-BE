@@ -58,6 +58,18 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		var query = await GetOwnedQueryAsync(cancellationToken);
 		if (input.SkipCount < 0 || input.MaxResultCount is < 1 or > 100) throw new BusinessException(NotificationErrorCodes.RecipientIneligible);
 		if (input.UnreadOnly) query = query.Where(x => !x.Item.ReadAt.HasValue);
+		if (!string.IsNullOrWhiteSpace(input.Category))
+		{
+			if (input.Category is NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource)
+				query = query.Where(x => x.Item.DispatchId == null && x.Item.SourceType == input.Category);
+			else
+			{
+				var keys = Categories.Where(pair => pair.Value == input.Category).Select(pair => pair.Key).ToArray();
+				query = query.Where(x => x.Item.DispatchId.HasValue && Enumerable.Contains(keys, x.EventKey));
+			}
+		}
+		if (input.ExcludeAcknowledgedAnnouncements)
+			query = query.Where(x => x.Item.SourceType != NotificationInboxItem.AnnouncementSource || !x.Item.AcknowledgedAt.HasValue);
 		var count = await AsyncExecuter.LongCountAsync(query, cancellationToken);
 		var entries = await WithActionsAsync(query);
 		var ordered = input.PrioritizeActions
@@ -171,7 +183,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 			row.SourceType == StudentNotificationEventKeys.DigestSource;
 		var isLifecycle = StudentLifecycleNotificationRecords.SourceFor(entry.EventKey) == row.SourceType;
 		var isDirectNotice = !row.DispatchId.HasValue && row.SourceType is
-			NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource;
+			NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource;
+		var isAppointment = row.SourceType == NotificationInboxItem.AppointmentSource;
 		var link = entry.HasAnnouncementDocuments
 			? $"/dashboard?openNotifications=1&announcementDocuments={row.Id:D}"
 			: SafeLink(row.RelativeLink);
@@ -181,9 +194,9 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 			HasAnnouncementDocuments = entry.HasAnnouncementDocuments,
 			Category = isDirectNotice ? row.SourceType : GetCategory(entry.EventKey),
 			AnnouncementPriority = entry.AnnouncementPriority?.ToString(),
-			SourceType = studentSource || isLifecycle || financeSource ? row.SourceType : null,
-			SourceId = studentSource || isLifecycle || financeSource ? row.SourceId : null,
-			StudentId = studentSource || financeSource ? row.StudentId : null,
+			SourceType = studentSource || isLifecycle || financeSource || isAppointment ? row.SourceType : null,
+			SourceId = studentSource || isLifecycle || financeSource || isAppointment ? row.SourceId : null,
+			StudentId = studentSource || financeSource || isAppointment ? row.StudentId : null,
 			EventKey = hasGuardianRecord || isDigest || isLifecycle || financeSource || financeAuditEvent ? entry.EventKey : null,
 			SchoolDate = hasGuardianRecord ? (entry.AttendanceDate, entry.LeaveStart) switch
 			{
@@ -194,16 +207,15 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		};
 	}
 
-	private string? GetCategory(string eventKey)
-	{
+	private string? GetCategory(string eventKey) => Categories.GetValueOrDefault(eventKey);
+
+	private Dictionary<string, string> Categories =>
 		_categories ??= LazyServiceProvider.LazyGetRequiredService<IEnumerable<INotificationEventDefinitionProvider>>()
 			.SelectMany(provider => provider.GetAll())
 			.GroupBy(definition => definition.EventKey, StringComparer.Ordinal)
 			.Select(group => new { group.Key, Categories = group.Select(NotificationPreferenceAppService.CategoryKey).Distinct(StringComparer.Ordinal).ToArray() })
 			.Where(group => group.Categories.Length == 1)
 			.ToDictionary(group => group.Key, group => group.Categories[0], StringComparer.Ordinal);
-		return _categories.GetValueOrDefault(eventKey);
-	}
 
 	private async Task<IQueryable<InboxEntry>> WithActionsAsync(IQueryable<OwnedItem> items)
 	{
@@ -297,7 +309,15 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 					 item.ContextKey == "guardian" && guardians.Contains(item.StudentId.Value)))
 			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SchoolScheduleSource, CampaignId = null, AnnouncementPriority = null };
 
-		return dispatchedItems.Concat(announcements).Concat(scheduleNotices);
+		var appointments = LazyServiceProvider.LazyGetRequiredService<IRepository<FamilyAppointment, Guid>>();
+		var appointmentNotices = from item in ownerItems
+			join appointment in await appointments.GetQueryableAsync() on item.SourceId equals appointment.Id
+			where item.DispatchId == null && item.SourceType == NotificationInboxItem.AppointmentSource &&
+				appointment.TenantId == owner.TenantId && appointment.RequesterId == owner.UserId &&
+				item.StudentId == appointment.StudentId && owner.IsVerifiedPortalAccount &&
+				item.ContextKey == "guardian" && guardians.Contains(appointment.StudentId)
+			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.AppointmentSource, CampaignId = null, AnnouncementPriority = null };
+		return dispatchedItems.Concat(announcements).Concat(scheduleNotices).Concat(appointmentNotices);
 	}
 
 	private static string? SafeLink(string value) => value.StartsWith('/') && !value.StartsWith("//", StringComparison.Ordinal) &&

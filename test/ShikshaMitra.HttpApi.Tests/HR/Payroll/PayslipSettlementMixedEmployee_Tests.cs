@@ -109,13 +109,13 @@ public class PayslipSettlementMixedEmployee_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PostAsJsonAsync(settleUrl, request, json));
 		(await workflow.StatusAsync(target.Id)).Status.ShouldBe("SUPERSEDED");
 		(await workflow.StatusAsync(target.Id)).IsCurrent.ShouldBeFalse();
-		(await api.PostAsJsonAsync("/api/payroll/run/reviews", new {
-			month = request.TargetMonth, previewRunId = target.Id, employeeIds = new[] { correctedEmployee.Id } }, json)).IsSuccessStatusCode.ShouldBeFalse();
-		(await workflow.LockAsync(target.Id, correctedEmployee.Id, targetMonth)).IsSuccessStatusCode.ShouldBeFalse();
+		await api.PostAsJsonAsync("/api/payroll/run/reviews", new {
+			month = request.TargetMonth, previewRunId = target.Id, employeeIds = new[] { correctedEmployee.Id } }, json).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
+		await workflow.LockAsync(target.Id, correctedEmployee.Id, targetMonth).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 
 		var regenerated = await workflow.CalculateAsync(targetMonth);
 		var after = await workflow.EmployeeAsync(regenerated.Id, correctedEmployee.Id);
-		Math.Round(after.NetPay - before.NetPay, 2).ShouldBe(Math.Round(calculated.Candidate!.NetPay - (double)draft.OriginalNetPay, 2));
+		Math.Round(after.NetPay - before.NetPay, 2).ShouldBe(Math.Round(calculated.Candidate!.NetPay - draft.OriginalNetPay, 2));
 		var lockedAfter = await workflow.EmployeeAsync(regenerated.Id, lockedEmployee.Id);
 		lockedAfter.IsLocked.ShouldBeTrue();
 		lockedAfter.NetPay.ShouldBe(lockedBefore.NetPay);

@@ -10,7 +10,8 @@ using Volo.Abp.Data;
 
 namespace ShikshaMitra.DbMigrator;
 
-public class DbMigratorHostedService(IHostApplicationLifetime hostApplicationLifetime, IConfiguration configuration)
+public class DbMigratorHostedService(IHostApplicationLifetime hostApplicationLifetime, IConfiguration configuration,
+	IHostEnvironment environment)
 	: IHostedService
 {
 	public async Task StartAsync(CancellationToken cancellationToken)
@@ -27,7 +28,7 @@ public class DbMigratorHostedService(IHostApplicationLifetime hostApplicationLif
 	    await application
 		    .ServiceProvider
 		    .GetRequiredService<ShikshaMitraDbMigrationService>()
-		    .MigrateAsync();
+		    .MigrateAsync(environment.IsDevelopment());
 
 	    await application.ShutdownAsync();
 

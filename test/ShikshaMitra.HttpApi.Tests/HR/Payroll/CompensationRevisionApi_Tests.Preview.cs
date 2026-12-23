@@ -60,6 +60,7 @@ public partial class CompensationRevisionApi_Tests
 			PostAndReadAsync<SalaryTemplateCalculationDto>($"/api/payroll/salary-templates/versions/{version.Id}/calculate",
 				new CalculateSalaryTemplateRequestDto
 				{
+					StatutoryProfile = "IN-GJ",
 					EmployeeId = employee, EffectiveMonth = month.AddMonths(offset), SalaryBasis = "EMPLOYER_COST",
 					MonthlyAmount = amount, EsiManagementMode = EsiManagement.External, EsiExternalReason = reason,
 					PfApplicable = false, PfEnrollment = new() { Membership = "NOT_MEMBER" }

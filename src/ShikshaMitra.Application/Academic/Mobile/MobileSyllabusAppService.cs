@@ -15,11 +15,12 @@ namespace ShikshaMitra.Academic.Mobile;
 
 [Authorize]
 [RemoteService(false)]
-public class MobileSyllabusAppService(MobileAcademicContextAppService context,
+public partial class MobileSyllabusAppService(MobileAcademicContextAppService context,
 	IRepository<AssignedSubjectChapter, Guid> chapters, IRepository<ChapterProgress, Guid> progress,
 	IRepository<Subject, Guid> subjects, IRepository<LearningResource, Guid> resources,
 	IRepository<AssignedSubjectDocument, Guid> documents, MobileAttachmentStore files,
-	MobileSyllabusSubjectTeacherReader subjectTeachers)
+	MobileSyllabusSubjectTeacherReader subjectTeachers,
+	IRepository<LessonPlan, Guid> lessonPlans, IRepository<TeacherDiary, Guid> teacherDiaries)
 	: ApplicationService, IMobileSyllabusAppService
 {
 	public async Task<List<MobileChapterDto>> ReadChaptersAsync(MobilePlacement p)
@@ -32,13 +33,15 @@ public class MobileSyllabusAppService(MobileAcademicContextAppService context,
 		List<AssignedSubject> assignments, Dictionary<Guid, List<string>> teacherNames)
 	{
 		var ids = assignments.Select(x => x.Id).ToArray();
-		var list = await chapters.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(ids, x.AssignedSubjectId) &&
-			(x.PublishStatus == "Published" || x.PublishStatus == "published") && (x.Visibility == "Students" || p.IsGuardian && x.Visibility == "Parents" || x.Visibility == "All"));
+		var list = await AsyncExecuter.ToListAsync(await VisibleChaptersAsync(p, ids));
 		var chapterIds = list.Select(x => x.Id).ToArray();
+		var planning = await ChapterPlanningProgressReader.ReadAsync(lessonPlans, teacherDiaries, AsyncExecuter,
+			p.StandardId, assignments.Select(x => x.SubjectId).ToArray(), chapterIds, p.DivisionId, p.Year.Id);
 		var coverage = await progress.GetListAsync(x => x.DivisionId == p.DivisionId && Enumerable.Contains(chapterIds, x.ChapterId));
 		return list.OrderBy(x => x.ChapterNumber).ThenBy(x => x.Id).Select(c =>
 		{
-			var value = coverage.SingleOrDefault(x => x.ChapterId == c.Id)?.Progress ?? 0;
+			var value = planning.Progress.TryGetValue(c.Id, out var calculated)
+				? calculated : coverage.SingleOrDefault(x => x.ChapterId == c.Id)?.Progress ?? 0;
 			var assignment = assignments.Single(x => x.Id == c.AssignedSubjectId);
 			return new MobileChapterDto { Id = c.Id, StandardId = p.StandardId, SubjectId = assignment.SubjectId,
 				TeacherNames = teacherNames.GetValueOrDefault(assignment.Id, []),
@@ -102,10 +105,11 @@ public class MobileSyllabusAppService(MobileAcademicContextAppService context,
 
 	public async Task<List<LearningResource>> ReadResourcesAsync(MobilePlacement p, Guid subjectId, Guid? chapterId = null)
 	{
-		var allowed = (await ReadChaptersAsync(p)).Where(x => x.SubjectId == subjectId && (!chapterId.HasValue || x.Id == chapterId)).Select(x => x.Id).ToArray();
-		return await resources.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StandardId == p.StandardId && x.SubjectId == subjectId &&
-			Enumerable.Contains(allowed, x.ChapterId) && (!x.DivisionId.HasValue || x.DivisionId == p.DivisionId) &&
-			x.Status == LearningResourceStatus.Published && (x.Visibility == LearningResourceVisibility.Students || x.Visibility == LearningResourceVisibility.Public));
+		var ids = (await context.GetSubjectsAsync(p)).Where(x => x.SubjectId == subjectId).Select(x => x.Id).ToArray();
+		var allowed = await VisibleChaptersAsync(p, ids);
+		if (chapterId.HasValue) allowed = allowed.Where(x => x.Id == chapterId);
+		var visibleResources = await PublishedResourcesAsync(p, subjectId);
+		return await AsyncExecuter.ToListAsync(visibleResources.Where(x => allowed.Any(c => c.Id == x.ChapterId)));
 	}
 
 	public async Task<MobileChapterDto> GetChapterAsync(Guid id, MobileAcademicInput input)
@@ -113,11 +117,11 @@ public class MobileSyllabusAppService(MobileAcademicContextAppService context,
 		var p = await context.ResolveAsync(input);
 		var chapter = (await ReadChaptersAsync(p)).SingleOrDefault(x => x.Id == id) ?? throw new EntityNotFoundException(typeof(AssignedSubjectChapter), id);
 		chapter.Resources = (await ReadResourcesAsync(p, chapter.SubjectId, id)).Select(r => new MobileAttachmentDto(r.Id, r.Title,
-			$"/api/mobile/v1/academics/syllabus/chapters/{id}/resources/{r.Id}/download?studentId={p.Student.Id}&academicYearId={p.Year.Id}", r.ContentType, r.Size, r.FileName)).ToList();
+			ResourceDownloadRoute(p, id, r.Id), r.ContentType, r.Size, r.FileName)).ToList();
 		foreach (var doc in await ReadDocumentsAsync(p, id)) {
 			var name = System.IO.Path.GetFileName(doc.BlobName);
 			chapter.Resources.Add(new(doc.Id, name,
-				$"/api/mobile/v1/academics/syllabus/chapters/{id}/resources/{doc.Id}/download?studentId={p.Student.Id}&academicYearId={p.Year.Id}",
+				ResourceDownloadRoute(p, id, doc.Id),
 				DocumentContentType(name), 0, name));
 		}
 		return chapter;

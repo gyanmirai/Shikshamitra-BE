@@ -86,17 +86,10 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Get_Salary_Slip()
 	{
-		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "SlipGet");
-
-		var response = await Client.GetAsync(
-			$"{BaseUrl}?employeeId={empId}&monthYear=APRIL-2026");
-
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.OK,
-			HttpStatusCode.NotFound,
-			HttpStatusCode.Forbidden,
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.InternalServerError);
+		var (employeeId, documentId) = await IssueAprilSlipAsync();
+		var slip = await GetSalarySlipResponseAsync(employeeId, "APRIL-2026");
+		slip.MonthYear.ShouldBe("APRIL-2026");
+		slip.DocumentId.ShouldBe(documentId);
 	}
 
 	[Theory]
@@ -126,28 +119,22 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Get_Salary_Slip_Pdf()
 	{
-		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "SlipPdf");
+		var (employeeId, documentId) = await IssueAprilSlipAsync();
+		using var response = await Client.GetAsync($"{BaseUrl}/pdf?employeeId={employeeId}&monthYear=APRIL-2026");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		response.Content.Headers.ContentType?.MediaType.ShouldBe("application/pdf");
+		response.Content.Headers.ContentDisposition!.FileNameStar.ShouldBe($"Payslip_{employeeId:N}_APRIL-2026.pdf");
+		var bytes = await response.Content.ReadAsByteArrayAsync();
+		bytes.ShouldBe(SeededPdf(documentId));
+		(await GetSalarySlipResponseAsync(employeeId, "APRIL-2026")).DocumentId.ShouldBe(documentId);
+	}
 
-		var response = await Client.GetAsync(
-			$"{BaseUrl}/pdf?employeeId={empId}&monthYear=APRIL-2026");
-
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.OK,
-			HttpStatusCode.NotFound,
-			HttpStatusCode.Forbidden,
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.InternalServerError);
-
-		if (response.StatusCode == HttpStatusCode.OK)
-		{
-			response.Content.Headers.ContentType?.MediaType.ShouldBe("application/pdf");
-			var bytes = await response.Content.ReadAsByteArrayAsync();
-			bytes.Length.ShouldBeGreaterThan(0);
-			bytes[0].ShouldBe((byte) '%');
-			bytes[1].ShouldBe((byte) 'P');
-			bytes[2].ShouldBe((byte) 'D');
-			bytes[3].ShouldBe((byte) 'F');
-		}
+	private async Task<(Guid EmployeeId, Guid DocumentId)> IssueAprilSlipAsync()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"AprilSlip{Guid.NewGuid():N}",
+			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+		return (employee.Id, await SeedIssuedSalarySlipAsync(employee.Id, "2026-04"));
 	}
 
 	[Fact]
@@ -156,23 +143,17 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync(BaseUrl);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.Forbidden,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("monthYear", "employeeId");
 	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Return_Error_For_Invalid_Month_Format()
 	{
-		var response = await Client.GetAsync(
-			$"{BaseUrl}?employeeId={Guid.NewGuid()}&monthYear=invalid");
+		var employeeId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "InvalidMonth");
+		using var response = await Client.GetAsync($"{BaseUrl}?employeeId={employeeId}&monthYear=invalid");
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.Forbidden,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectAsync("HR:Payroll:030005");
 	}
 
 	[Fact]
@@ -182,6 +163,8 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var employeeId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "UnissuedPayslip");
 		await AssertPublicPayslipUnavailableAsync(employeeId, "JUNE-2026");
+		using var pdf = await Client.GetAsync($"{BaseUrl}/pdf?employeeId={employeeId}&monthYear=JUNE-2026");
+		await pdf.ShouldRejectAsync(HRErrorCodes.PayslipNotAvailable);
 	}
 
 	#endregion
@@ -229,11 +212,11 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 	{
 		snapshot.EarningComponentsJson = JsonSerializer.Serialize(new[]
 		{
-			new RunPayrollComponentItem { Name = earningName, Amount = (double)earning, IsTemp = true }
+			new RunPayrollComponentItem { Name = earningName, Amount = earning, IsTemp = true }
 		});
 		snapshot.DeductionComponentsJson = JsonSerializer.Serialize(new[]
 		{
-			new RunPayrollComponentItem { Name = "Snapshot Temp Deduction", Amount = (double)deduction, IsTemp = true }
+			new RunPayrollComponentItem { Name = "Snapshot Temp Deduction", Amount = deduction, IsTemp = true }
 		});
 		snapshot.TotalDeduction = deduction;
 		snapshot.NetPay = earning - deduction;
@@ -260,6 +243,9 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 			await uow.CompleteAsync();
 		}
 	}
+
+	private static byte[] SeededPdf(Guid documentId) =>
+		System.Text.Encoding.ASCII.GetBytes($"%PDF-1.7\n% synthetic document {documentId:N}\n%%EOF");
 
 	private async Task<Guid> SeedIssuedSalarySlipAsync(Guid employeeId, string monthYear)
 	{
@@ -288,7 +274,7 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 			};
 			await services.GetRequiredService<IRepository<PayslipDocument, Guid>>().InsertAsync(new(
 				documentId, tenantId, salarySlip.Id, employeeId, monthYear, 1, DateTime.UtcNow,
-				Guid.Parse(TestAuthHandler.TestUserId), JsonSerializer.Serialize(facts), "%PDF-1.7"u8.ToArray()));
+				Guid.Parse(TestAuthHandler.TestUserId), JsonSerializer.Serialize(facts), SeededPdf(documentId)));
 			await uow.CompleteAsync();
 		}
 		return documentId;

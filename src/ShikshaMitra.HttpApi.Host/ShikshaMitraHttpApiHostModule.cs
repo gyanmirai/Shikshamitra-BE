@@ -123,7 +123,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
 			.RemoveAllLoggers();
 		services.AddHostedService<ShikshaMitra.Diagnostics.ApiRequestTimingObserver>();
-		services.AddHostedService<ShikshaMitra.Diagnostics.PayrollReadActivationWarmup>();
+		services.AddHostedService<ShikshaMitra.Diagnostics.HrReadActivationWarmup>();
 		services.AddRateLimiter(options =>
 		{
 			options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -479,7 +479,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 						.Select(o => o.RemovePostFix("/"))
 						.ToArray() ?? Array.Empty<string>())
 					.WithAbpExposedHeaders()
-					.WithExposedHeaders("Content-Disposition")
+					.WithExposedHeaders("Content-Disposition", "ETag")
 					.SetIsOriginAllowedToAllowWildcardSubdomains()
 					.AllowAnyHeader()
 					.AllowAnyMethod()

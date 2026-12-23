@@ -42,6 +42,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		{
 			var offering = await CreateSpecialRegistrationOfferingAsync(track, mode);
 			var input = SpecialRegistrationInput(offering.Id);
+			input.ApplicantDateOfBirth = new DateTime(2015, 12, 5);
 			input.GuardianEmail = "ravi.pipeline@example.test";
 			var application = await _applicationAppService.StartDirectRegistrationAsync(input);
 			var filter = new AdmissionPipelineListInput { MyCases = false, AdmissionOfferingId = offering.Id };
@@ -50,6 +51,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			row.InquiryId.ShouldBeNull();
 			row.InquiryNumber.ShouldBeNull();
 			row.SourceInquiryAvailable.ShouldBeFalse();
+			row.AssignedCounsellorId.ShouldBeNull();
 			row.StageType.ShouldBe(AdmissionWorkflowStageType.Form);
 			row.ContactPhone.ShouldBe(input.GuardianMobile);
 			row.ContactEmail.ShouldBe(input.GuardianEmail);
@@ -58,17 +60,32 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			row.HasOverdueFollowUp.ShouldBeFalse();
 			foreach (var search in new[] { input.GuardianMobile, input.GuardianEmail, application.ApplicationNumber })
 				(await _applicationAppService.GetPipelineAsync(new() { MyCases = false, AdmissionOfferingId = offering.Id, Search = search })).Items.Single().Id.ShouldBe(application.Id);
-			(await _applicationAppService.GetPipelineOptionsAsync(filter)).Stages.ShouldContain(item => item.Code == "FORM");
-			(await _applicationAppService.GetPipelineAsync(new() { MyCases = true, AdmissionOfferingId = offering.Id })).TotalCount.ShouldBe(0);
+			var options = await _applicationAppService.GetPipelineOptionsAsync(filter);
+			options.Stages.ShouldContain(item => item.Code == "FORM");
+			options.DefaultMyCases.ShouldBeFalse();
+			options.Counsellors.ShouldBeEmpty();
+			// Legacy ownership filters must not hide unassigned admissions from authorized staff.
+			var legacyMyCases = new AdmissionPipelineListInput { MyCases = true, AdmissionOfferingId = offering.Id };
+			var legacyCounsellor = new AdmissionPipelineListInput { AssignedCounsellorId = TestUserId, AdmissionOfferingId = offering.Id };
+			foreach (var legacyFilter in new[] { legacyMyCases, legacyCounsellor })
+			{
+				var legacyPage = await _applicationAppService.GetPipelineAsync(legacyFilter);
+				legacyPage.TotalCount.ShouldBe(1);
+				legacyPage.Items.Single().Id.ShouldBe(application.Id);
+			}
 			(await _applicationAppService.GetPipelineAsync(new() { MyCases = false, BoardId = Guid.NewGuid() })).TotalCount.ShouldBe(0);
 			(await _applicationAppService.GetListAsync(new() { DecisionWorkspaceOnly = true, AdmissionOfferingId = offering.Id })).TotalCount.ShouldBe(0);
 			await Should.ThrowAsync<EntityNotFoundException>(() => _applicationAppService.GetFollowUpsAsync(application.Id));
 			using (_currentTenant.Change(Guid.NewGuid()))
+			{
 				(await _applicationAppService.GetPipelineAsync(filter)).TotalCount.ShouldBe(0);
+				(await _applicationAppService.GetPipelineAsync(legacyMyCases)).TotalCount.ShouldBe(0);
+			}
 			using (_principalAccessor.Change(new ClaimsPrincipal(new ClaimsIdentity([
 				new Claim(AbpClaimTypes.UserId, Guid.NewGuid().ToString()), new Claim(AbpClaimTypes.UserName, "special-pipeline-no-scope")], "Test"))))
 			{
 				(await _applicationAppService.GetPipelineAsync(filter)).TotalCount.ShouldBe(0);
+				(await _applicationAppService.GetPipelineAsync(legacyMyCases)).TotalCount.ShouldBe(0);
 				(await _applicationAppService.GetPipelineOptionsAsync(filter)).Stages.ShouldBeEmpty();
 			}
 

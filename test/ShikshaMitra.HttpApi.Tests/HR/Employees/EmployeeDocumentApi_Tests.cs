@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees.Documents;
 using ShikshaMitra.HR.Employees.Settings;
-using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
@@ -142,10 +141,7 @@ public class EmployeeDocumentApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync($"/api/employees/{Guid.NewGuid()}/documents");
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError,
-			HttpStatusCode.Forbidden);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]
@@ -205,15 +201,13 @@ public class EmployeeDocumentApi_Tests : ShikshaMitraApiTestBase
 		var list = await Client.GetFromJsonAsync<EmployeeDocumentListResponse>(Url(first) + "?page=1&pageSize=10", JsonOptions);
 		var documentId = list!.Items.Single().DocumentId;
 		var rejected = await Client.GetAsync($"{Url(second)}/{documentId}");
-		rejected.IsSuccessStatusCode.ShouldBeFalse();
-		(await rejected.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeeDocumentNotFound);
+		await rejected.ShouldRejectAsync(HRErrorCodes.EmployeeDocumentNotFound);
 		var selected = await Client.GetAsync($"{Url(first)}/{documentId}");
 		selected.EnsureSuccessStatusCode();
 		(await selected.Content.ReadAsByteArrayAsync()).ShouldBe(MinimalPdfBytes);
-		using var foreignTenant = new HttpRequestMessage(HttpMethod.Get, $"{Url(first)}/{documentId}");
-		foreignTenant.Headers.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		var tenantDenied = await Client.SendAsync(foreignTenant);
-		tenantDenied.StatusCode.ShouldBeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
+		using var foreignTenant = await Factory.CreateOtherSchoolAdminAsync();
+		using var tenantDenied = await foreignTenant.GetAsync($"{Url(first)}/{documentId}");
+		await tenantDenied.ShouldDenyWithoutDataAsync("selected-only.pdf");
 		(await tenantDenied.Content.ReadAsByteArrayAsync()).ShouldNotBe(MinimalPdfBytes);
 	}
 
@@ -244,6 +238,7 @@ public class EmployeeDocumentApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Fail_Upload_Without_File()
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "DocNoFile");
+		var before = await Factory.TenantBlobCountAsync();
 		var docConfig = await EmployeeTestHelper.CreateDocumentConfigAsync(Client);
 
 		using var content = new MultipartFormDataContent();
@@ -251,9 +246,10 @@ public class EmployeeDocumentApi_Tests : ShikshaMitraApiTestBase
 
 		var response = await Client.PostAsync(Url(empId), content);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectAsync("HR:Employee:010027");
+		(await Factory.TenantBlobCountAsync()).ShouldBe(before);
+		var saved = await Client.GetFromJsonAsync<EmployeeDocumentListResponse>(Url(empId) + "?page=1&pageSize=10", JsonOptions);
+		saved!.Items.ShouldBeEmpty();
 	}
 
 	#endregion

@@ -14,6 +14,9 @@ public partial class ShikshaMitraDbContext
 	public DbSet<TransportScheduledTripStop> TransportScheduledTripStops { get; set; }
 	public DbSet<TransportLegacyTripLink> TransportLegacyTripLinks { get; set; }
 	public DbSet<TransportVehicleType> TransportVehicleTypes { get; set; }
+	public DbSet<TransportSeatLayout> TransportSeatLayouts { get; set; }
+	public DbSet<TransportVehicleSeatLayout> TransportVehicleSeatLayouts { get; set; }
+	public DbSet<TransportSeatAllocation> TransportSeatAllocations { get; set; }
 	public DbSet<TransportRequiredVehicleDocument> TransportRequiredVehicleDocuments { get; set; }
 	public DbSet<TransportServiceType> TransportServiceTypes { get; set; }
 	public DbSet<TransportFuelType> TransportFuelTypes { get; set; }

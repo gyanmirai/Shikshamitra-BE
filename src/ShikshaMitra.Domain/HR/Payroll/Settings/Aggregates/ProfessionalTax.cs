@@ -7,7 +7,7 @@ namespace ShikshaMitra.HR.Payroll.Settings;
 public class ProfessionalTax : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; private set; }
-	public string JurisdictionCode { get; private set; } = "IN-GJ";
+	public string JurisdictionCode { get; private set; } = string.Empty;
 	public DateTime EffectiveFrom { get; private set; }
 	public DateTime? EffectiveTo { get; private set; }
 	public decimal FromSalary { get; private set; }

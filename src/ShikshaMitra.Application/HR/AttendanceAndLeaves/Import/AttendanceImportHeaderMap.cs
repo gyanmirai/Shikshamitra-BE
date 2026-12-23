@@ -76,6 +76,11 @@ internal static class AttendanceImportHeaderMap
 			return null;
 		}
 
+		if (cell.DataType == XLDataType.Text)
+			return cell.GetString();
+		if (cell.DataType == XLDataType.TimeSpan)
+			return cell.GetTimeSpan();
+
 		if (cell.TryGetValue<DateTime>(out var dateTimeValue))
 		{
 			return dateTimeValue;

@@ -32,6 +32,7 @@ public class IndependentEsiBasisPayroll_Tests
 		var now = DateTime.UtcNow;
 		var month = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic ESIC School", "1 Synthetic Payroll Test Road");
 		await workflow.ConfigureAsync(false);
 		var pf = (await api.GetFromJsonAsync<PfCoverageSettingsDto>("/api/payroll/pf-rules/coverage", json))!;
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync("/api/payroll/pf-rules/coverage", new SavePfCoverageDto
@@ -44,10 +45,14 @@ public class IndependentEsiBasisPayroll_Tests
 		}, json));
 		var basic = await PayrollTestHelper.CreateEarningComponentAsync(api, "IndependentSchoolBasic");
 		var hra = await PayrollTestHelper.CreateEarningComponentAsync(api, "IndependentHra");
+		var policies = await api.GetFromJsonAsync<EsiPolicyDto[]>("/api/payroll/statutory-schemes/esi/policies/options", json);
+		var policyId = policies!.Single(policy => policy.IsDefault).Id;
 		var templateInput = new SaveSalaryTemplateDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Name = "Independent ESIC " + Guid.NewGuid().ToString("N"),
 			DefaultSalaryBasis = "GROSS",
+			DefaultEsiPolicyId = policyId,
 			SampleMonthlyAmount = 16000m,
 			SampleEffectiveMonth = month,
 			IdempotencyKey = Guid.NewGuid().ToString("N"),
@@ -58,7 +63,9 @@ public class IndependentEsiBasisPayroll_Tests
 		};
 		var previewResponse = await api.PostAsJsonAsync("/api/payroll/salary-templates/preview", new PreviewSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Rules = templateInput.Rules,
+			EsiPolicyId = policyId,
 			SalaryBasis = "GROSS",
 			MonthlyAmount = 16000m,
 			EffectiveMonth = month
@@ -131,8 +138,10 @@ public class IndependentEsiBasisPayroll_Tests
 		var registerResponse = await api.PostAsJsonAsync("/api/hr/reports/preview", previewRequest, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(registerResponse);
 		var register = (await registerResponse.Content.ReadFromJsonAsync<HrReportPreviewDto>(json))!;
-		register.Rows.Count.ShouldBeGreaterThanOrEqualTo(2);
-		register.QueryWarnings.ShouldContain(x => x.Contains("Preview includes"));
+		// The legacy IncludeDrafts flag cannot expose the unlocked employee in an issued register.
+		register.Rows.Single()["status"].ShouldBe("Issued");
+		register.Totals["netPay"].ShouldBe(15928);
+		register.QueryWarnings.ShouldContain("1 issued staff included in this report.");
 		var statementResponse = await api.PostAsJsonAsync("/api/hr/reports/preview", new HrReportRequestDto { ReportType = "Employee salary statement",
 			DataSource = HrReportDataSources.PayrollStatement, Filters = new() { EmployeeIds = [lockedEmployee],
 				FromDate = DateOnly.FromDateTime(month), ToDate = DateOnly.FromDateTime(month.AddMonths(2)) }, PageSize = 100 }, json);
@@ -183,7 +192,9 @@ public class IndependentEsiBasisPayroll_Tests
 			await workflow.EnrollAsync(employee.Id, "1234567890");
 			await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync($"/api/payroll/employees/{employee.Id}/compensation", await PayrollTestHelper.BindEsiPolicyVersionAsync(api, new SaveEmployeeCompensationDto
 			{
+				StatutoryProfile = "IN-GJ",
 				TemplateVersionId = template.EditableVersion.Id,
+				EsiPolicyId = policyId,
 				SalaryBasis = "GROSS",
 				MonthlyAmount = 16000m,
 				EffectiveMonth = month,

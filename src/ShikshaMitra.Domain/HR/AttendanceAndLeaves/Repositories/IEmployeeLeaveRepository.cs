@@ -12,7 +12,8 @@ public record LeaveManagementListFilters(
 	Guid AcademicYearId,
 	EmployeeLeaveStatusType? Status,
 	Guid? LeavePolicyId,
-	LeavePaidType? PaidType);
+	LeavePaidType? PaidType,
+	Guid? MediumStageId = null);
 
 public sealed class LeaveReadTarget
 {
@@ -82,8 +83,8 @@ public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 
     Task<bool> HasOverlappingLeaveAsync(
         Guid employeeId,
-        DateTimeOffset startDate,
-        DateTimeOffset endDate,
+        DateOnly startDate,
+        DateOnly endDate,
         Guid? excludeLeaveId = null);
 
 	Task<List<LeaveBalanceUnitRow>> GetLeaveBalanceRowsByRuleAsync(

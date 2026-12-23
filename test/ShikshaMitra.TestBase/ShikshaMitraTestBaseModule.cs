@@ -1,4 +1,5 @@
 ﻿using System.Threading.Tasks;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Volo.Abp;
 using Volo.Abp.Authorization;
@@ -19,6 +20,7 @@ public class ShikshaMitraTestBaseModule : AbpModule
 {
     public override void ConfigureServices(ServiceConfigurationContext context)
     {
+        HrTestKeys.Initialize();
         Configure<AbpBackgroundJobOptions>(options =>
         {
             options.IsJobExecutionEnabled = false;
@@ -30,7 +32,14 @@ public class ShikshaMitraTestBaseModule : AbpModule
     public override async Task OnApplicationInitializationAsync(ApplicationInitializationContext context)
     {
         using var scope = context.ServiceProvider.CreateScope();
-        var dataSeeder = scope.ServiceProvider.GetRequiredService<IDataSeeder>();
-        await dataSeeder.SeedAsync(new DataSeedContext());
+        await SeedSampleSchoolAsync(scope.ServiceProvider);
+    }
+
+    public static Task SeedSampleSchoolAsync(System.IServiceProvider services)
+    {
+        var configuration = services.GetRequiredService<IConfiguration>();
+        configuration["ShikshaMitra:Seeders:Profile"] ??= "FullDemo";
+        var context = new DataSeedContext().WithProperty("ShikshaMitra:SampleSchool", true);
+        return services.GetRequiredService<IDataSeeder>().SeedAsync(context);
     }
 }

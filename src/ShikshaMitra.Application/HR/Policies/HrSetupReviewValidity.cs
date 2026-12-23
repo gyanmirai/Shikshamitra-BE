@@ -24,6 +24,9 @@ internal static class HrSetupReviewValidity
 		x.Rules.Count(r => r.IsActive && r.PaidType == LeavePaidType.Unpaid) == 1 &&
 		x.Rules.Where(r => r.IsActive).All(r => r.IsUnlimited || r.LeaveCount is >= 0);
 
+	public static bool HasZeroAllocation(LeavePolicy policy) =>
+		policy.Rules.Any(rule => rule.IsActive && !rule.IsUnlimited && rule.LeaveCount == 0);
+
 	private static bool Valid<T>(Func<T> validate)
 	{
 		try { validate(); return true; }

@@ -96,7 +96,7 @@ public class PayslipSettlementBoundary_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(response);
 		var calculated = (await response.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
 		calculated.Candidate!.EmployeeStateInsuranceCoverageDecision.ShouldBe("WITHIN_WAGE_CEILING");
-		calculated.Candidate.TotalDeduction.ShouldBeLessThan((double) draft.OriginalDeductions);
+		calculated.Candidate.TotalDeduction.ShouldBeLessThan(draft.OriginalDeductions);
 		response = await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/review",
 			new PayslipCorrectionActionDto { ConcurrencyStamp = calculated.ConcurrencyStamp }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(response);
@@ -111,20 +111,20 @@ public class PayslipSettlementBoundary_Tests
 		foreach (var result in await Task.WhenAll(api.PostAsJsonAsync(settleUrl, request, json), api.PostAsJsonAsync(settleUrl, request, json)))
 			await EsiPayrollWorkflowScenario.RequireSuccess(result);
 		(await workflow.StatusAsync(target.Id)).Status.ShouldBe("SUPERSEDED");
-		(await workflow.LockAsync(target.Id, employee.Id, targetMonth)).IsSuccessStatusCode.ShouldBeFalse();
-		(await api.PostAsJsonAsync("/api/payroll/run/reviews", new
+		await workflow.LockAsync(target.Id, employee.Id, targetMonth).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
+		await api.PostAsJsonAsync("/api/payroll/run/reviews", new
 		{
 			month = request.TargetMonth,
 			previewRunId = target.Id,
 			employeeIds = new[] { employee.Id }
-		}, json)).IsSuccessStatusCode.ShouldBeFalse();
+		}, json).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 
 		var regenerated = await workflow.CalculateAsync(targetMonth);
 		var after = await workflow.EmployeeAsync(regenerated.Id, employee.Id);
 		AssertCurrentCoverage(after, coverageContinues);
 		after.EmployeeStateInsuranceWages.ShouldBe(before.EmployeeStateInsuranceWages);
-		Money(after.NetPay - before.NetPay).ShouldBe(Money(calculated.Candidate.NetPay - (double) draft.OriginalNetPay));
-		Money(after.EmployerCost - before.EmployerCost).ShouldBe(Money(calculated.Candidate.EmployerCost - (double) draft.OriginalEmployerCost));
+		Money(after.NetPay - before.NetPay).ShouldBe(Money(calculated.Candidate.NetPay - draft.OriginalNetPay));
+		Money(after.EmployerCost - before.EmployerCost).ShouldBe(Money(calculated.Candidate.EmployerCost - draft.OriginalEmployerCost));
 		await workflow.ReviewAsync(regenerated.Id, employee.Id, targetMonth);
 		await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(regenerated.Id, employee.Id, targetMonth));
 		var issuedTarget = (await api.GetFromJsonAsync<SalarySlipResponse>(
@@ -150,7 +150,7 @@ public class PayslipSettlementBoundary_Tests
 		Money(protectedSource.NetSalary).ShouldBe(Money(sourceItem.NetPay));
 	}
 
-	private static decimal Money(double amount) => Math.Round(Convert.ToDecimal(amount), 2);
+	private static decimal Money(decimal amount) => Math.Round(amount, 2);
 
 	internal static async Task ConfigureHistoricalFixtureAsync(PayslipPostgresTestFactory factory,
 		Guid tenantId, DateTime sourceMonth, DateTime targetMonth)

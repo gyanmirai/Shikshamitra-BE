@@ -18,16 +18,15 @@ public class EmployeeCreationContactGuard(
 
 		if (string.IsNullOrWhiteSpace(mobileNo))
 		{
-			logger.LogWarning("Employee creation failed: mobile number is required for email {Email}.", email);
+			logger.LogWarning("Employee creation failed: mobile number is required.");
 			throw new BusinessException(HRErrorCodes.EmployeeMobileRequired);
 		}
 
 		if (mobileNo.Length < 4)
 		{
 			logger.LogWarning(
-				"Staff creation failed: mobile number length {Length} is below the accepted minimum for email {Email}.",
-				mobileNo.Length,
-				email);
+				"Staff creation failed: mobile number length {Length} is below the accepted minimum.",
+				mobileNo.Length);
 			throw new BusinessException(HRErrorCodes.EmployeeMobileTooShort);
 		}
 

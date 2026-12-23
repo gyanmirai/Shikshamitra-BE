@@ -14,6 +14,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
@@ -90,11 +91,11 @@ public class PayslipCorrectionApi_Tests
 				new CalculatePayslipCorrectionDto { ConcurrencyStamp = draft.ConcurrencyStamp }, json)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		var stale = await client.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/calculate",
 			new CalculatePayslipCorrectionDto { ConcurrencyStamp = "obsolete", Attendance = draft.Attendance }, json);
-		stale.IsSuccessStatusCode.ShouldBeFalse();
+		await stale.ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 		var invalidAttendance = await client.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/calculate",
 			new CalculatePayslipCorrectionDto { ConcurrencyStamp = draft.ConcurrencyStamp, Attendance = [
 				new() { Date = DateOnly.FromDateTime(month.AddMonths(1)), Status = EmployeeAttendanceStatusType.Present }] }, json);
-		invalidAttendance.IsSuccessStatusCode.ShouldBeFalse();
+		await invalidAttendance.ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 		var attendance = Enumerable.Range(1, DateTime.DaysInMonth(month.Year, month.Month))
 			.Select(day => new PayslipCorrectionAttendanceDto { Date = new DateOnly(month.Year, month.Month, day),
 				Status = EmployeeAttendanceStatusType.Present }).ToList();
@@ -129,7 +130,7 @@ public class PayslipCorrectionApi_Tests
 		}
 		(await client.GetFromJsonAsync<List<PayslipDocumentDto>>(url, json))!.Count.ShouldBe(1);
 		(await client.GetFromJsonAsync<SalarySlipResponse>($"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={month:yyyy-MM}", json))!
-			.NetSalary.ShouldBe((double)draft.OriginalNetPay);
+			.NetSalary.ShouldBe(draft.OriginalNetPay);
 		(await client.GetFromJsonAsync<List<PayslipCorrectionDto>>($"/api/payroll/payslip-corrections?documentId={original.Id}", json))!
 			.Single().Status.ShouldBe("REVIEWED");
 		// Both requests use the tenant fence: payment must not pass a pending reissue.
@@ -137,7 +138,12 @@ public class PayslipCorrectionApi_Tests
 		var paymentTask = client.PostAsJsonAsync("/api/payroll/payslip-documents/payment", new RecordPayslipPaymentDto {
 			DocumentId = original.Id, IdempotencyKey = Guid.NewGuid(), PaidAt = DateTimeOffset.UtcNow.AddMinutes(-1), Reference = "Synthetic competing payment" }, json);
 		await Task.WhenAll(applyTask, paymentTask);
-		(await paymentTask).IsSuccessStatusCode.ShouldBeFalse();
+		using var payment = await paymentTask;
+		payment.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		// Payment sees either a pending correction or the already superseded document.
+		var paymentError = await payment.Content.ReadFromJsonAsync<JsonElement>(json);
+		paymentError.GetProperty("errorCode").GetString().ShouldBeOneOf(
+			HRErrorCodes.PayslipCorrectionPending, HRErrorCodes.PayslipConflict);
 		var appliedResponse = await applyTask;
 		await EsiPayrollWorkflowScenario.RequireSuccess(appliedResponse);
 		var applied = (await appliedResponse.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
@@ -157,12 +163,12 @@ public class PayslipCorrectionApi_Tests
 		{
 			(await workflow.StatusAsync(laterRunId.Value)).Status.ShouldBe("SUPERSEDED");
 			(await workflow.StatusAsync(laterRunId.Value)).IsCurrent.ShouldBeFalse();
-			(await workflow.LockAsync(laterRunId.Value, employee.Id, laterMonth)).IsSuccessStatusCode.ShouldBeFalse();
+			await workflow.LockAsync(laterRunId.Value, employee.Id, laterMonth).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 			var freshLater = await workflow.CalculateAsync(laterMonth);
 			await workflow.ReviewAsync(freshLater.Id, employee.Id, laterMonth);
 			await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(freshLater.Id, employee.Id, laterMonth));
 		}
-		(await workflow.LockAsync(run.Id, employee.Id, month)).IsSuccessStatusCode.ShouldBeFalse();
+		await workflow.LockAsync(run.Id, employee.Id, month).ShouldRejectAsync(HRErrorCodes.PayrollAlreadyLocked, HttpStatusCode.BadRequest);
 		var secondStart = await client.PostAsJsonAsync("/api/payroll/payslip-corrections", new StartPayslipCorrectionDto {
 			DocumentId = applied.ResultDocumentId!.Value, IdempotencyKey = Guid.NewGuid(), Reason = "Synthetic cancelled follow-up" }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(secondStart);
@@ -175,6 +181,15 @@ public class PayslipCorrectionApi_Tests
 		var history = (await client.GetFromJsonAsync<List<PayslipCorrectionDto>>($"/api/payroll/payslip-corrections?documentId={original.Id}", json))!;
 		history.Count.ShouldBe(2);
 		history.Single(x => x.Id == second.Id).Status.ShouldBe("CANCELLED");
+		using (var documentCommands = new SelectCommandCapture("HR_PayslipDocuments"))
+		{
+			var replacementHistory = (await client.GetFromJsonAsync<List<PayslipCorrectionDto>>(
+				$"/api/payroll/payslip-corrections?documentId={applied.ResultDocumentId!.Value}", json))!;
+			replacementHistory.Select(x => x.Id).ShouldBe(history.Select(x => x.Id));
+			documentCommands.Commands.Count.ShouldBe(1);
+			documentCommands.Commands.ShouldNotContain(sql => sql.Contains("\"Pdf\"", StringComparison.OrdinalIgnoreCase)
+				|| sql.Contains("\"FactsJson\"", StringComparison.OrdinalIgnoreCase));
+		}
 		(await client.GetFromJsonAsync<List<PayslipDocumentDto>>(url, json))!.Count.ShouldBe(2);
 	}
 }

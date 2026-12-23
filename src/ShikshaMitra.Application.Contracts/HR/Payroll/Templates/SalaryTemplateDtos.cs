@@ -40,6 +40,7 @@ public class SalaryTemplateComponentCatalogDto
 
 public class SaveSalaryTemplateDto
 {
+	public string StatutoryProfile { get; set; } = string.Empty;
 	public string PreviewToken { get; set; } = string.Empty;
 	public decimal SampleMonthlyAmount { get; set; }
 	public DateTime SampleEffectiveMonth { get; set; }

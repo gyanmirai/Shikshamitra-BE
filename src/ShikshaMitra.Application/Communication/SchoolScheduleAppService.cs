@@ -513,6 +513,26 @@ public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedule
 		var form = FormFor(state, occurrence.Key);
 		if (form.ResponseMode == "Rsvp" && input.Response is "Accepted" or "Tentative" or "Declined" && input.Guests == 0)
 		{
+			var portalInvitees = state.AudienceFor(occurrence.Key).Where(item => item.UserId == UserId)
+				.SelectMany(SchoolScheduleAccounts.Associations).Distinct().ToList();
+			if (portalInvitees.Any(link => link.AccountType == "guardian"))
+			{
+				var children = portalInvitees.Where(link => link.AccountType == "guardian" &&
+					portalLinks.Contains((link.StudentId, link.AccountType))).Select(link => link.StudentId).Distinct().ToList();
+				if (children.Count == 0) throw new AbpAuthorizationException();
+				var child = input.StudentId ?? (children.Count == 1 ? children[0] : Guid.Empty);
+				if (!children.Contains(child)) throw SchoolScheduleRecurrence.Invalid("Choose an invited child.");
+				if (input.EntireSeries && (state.Form.ResponseMode != "Rsvp" || !state.Invitees.Any(item =>
+					SchoolScheduleAccounts.IncludesChild(item, UserId, child, portalLinks, "guardian"))))
+					throw SchoolScheduleRecurrence.Invalid("Respond to this occurrence only.");
+				if (state.SetChildAnswer(input.EntireSeries ? "series" : occurrence.Key, UserId, child, input.Response))
+				{
+					state.Save(entry);
+					await schedules.UpdateAsync(entry, autoSave: true);
+				}
+				return;
+			}
+			if (input.StudentId.HasValue) throw new AbpAuthorizationException();
 			if (input.EntireSeries && (state.Form.ResponseMode != "Rsvp" || !state.Invitees.Any(item => item.UserId == UserId)))
 				throw SchoolScheduleRecurrence.Invalid("Respond to this occurrence only.");
 			SetAnswer(state, input.EntireSeries ? "series" : occurrence.Key, input);
@@ -747,7 +767,9 @@ public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedule
 		return invitees.GroupBy(item => (item.UserId.HasValue, Key: item.UserId ?? item.Id))
 			.Select(group => group.OrderBy(item => item.Email == null).ThenBy(item => item.Optional).First() with
 			{
-				Optional = group.All(item => item.Optional)
+				Optional = group.All(item => item.Optional),
+				PortalAssociations = group.SelectMany(SchoolScheduleAccounts.Associations).Distinct()
+					.OrderBy(link => link.StudentId).ThenBy(link => link.AccountType).ToList()
 			})
 			.OrderBy(item => item.UserId ?? item.Id).ToList();
 	}
@@ -779,9 +801,14 @@ public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedule
 			AudienceVersion(invitees), dates.Take(40).ToList(), dates.Count, warnings, conflicts, email);
 	}
 
-	private static string AudienceVersion(List<SchoolScheduleInvitee> invitees) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-		string.Join('|', invitees.Select(item => $"{item.UserId ?? item.Id:N}:{item.Optional}" +
-			(item.Email is null ? string.Empty : $":{item.Email}"))))));
+	private static string AudienceVersion(List<SchoolScheduleInvitee> invitees)
+	{
+		var values = invitees.Select(item => $"{item.UserId ?? item.Id:N}:{item.Optional}" +
+			(item.Email is null ? string.Empty : $":{item.Email}") +
+			string.Concat(SchoolScheduleAccounts.Associations(item).OrderBy(link => link.StudentId).ThenBy(link => link.AccountType)
+				.Select(link => $":{link.StudentId:N}:{link.AccountType}")));
+		return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('|', values))));
+	}
 
 	private static List<SchoolScheduleInvitee> Removed(List<SchoolScheduleInvitee> before, List<SchoolScheduleInvitee> after)
 	{
@@ -838,19 +865,37 @@ public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedule
 			form.Attachments = form.Attachments.Select(item => item with { Token = null }).ToList();
 			if (cancelled || state.Cancelled) { form.JoinLink = null; form.Description = null; form.Agenda = null; form.Programme = null; form.Attachments = []; }
 		}
-		var answer = state.AnswerFor(date?.Key, UserId);
-		var answers = managed ? audience.Where(item => item.UserId.HasValue).Select(item => state.AnswerFor(date?.Key, item.UserId!.Value)).ToList() : [];
+		var myInvitation = audience.FirstOrDefault(item => item.UserId == UserId);
+		var myGuardianChildren = myInvitation is not null && form.ResponseMode == "Rsvp"
+			? SchoolScheduleAccounts.Associations(myInvitation).Where(link => link.AccountType == "guardian" && portalLinks.Contains((link.StudentId, link.AccountType))).ToList() : [];
+		var answer = myGuardianChildren.Count == 1 ? state.ChildAnswerFor(date?.Key, myInvitation!, myGuardianChildren[0].StudentId) :
+			myGuardianChildren.Count > 1 ? null : state.AnswerFor(date?.Key, UserId);
+		var answers = managed ? audience.Where(item => item.UserId.HasValue).SelectMany(item => ResponsesFor(state, date?.Key, form.ResponseMode, item)).ToList() : [];
 		return new SchoolScheduleDetail(form, GetStatus(entry, cancelled, date, now), managed, dates.Where(item => item.End > now).Take(40).ToList(),
 			managed ? audience.Count : 0, date, answer?.Response, answers.Count(item => item?.Response == "Accepted"),
 			answers.Count(item => item?.Response == "Tentative"), answers.Count(item => item?.Response == "Declined"),
 			answers.Where(item => item?.Response == "Registered").Sum(item => 1 + item!.Guests),
-			!cancelled && date is not null && date.Start > now && hasInvitation && form.ResponseMode != "CalendarOnly",
+			!cancelled && date is not null && date.Start > now && hasInvitation && form.ResponseMode != "CalendarOnly" &&
+			(form.ResponseMode != "Rsvp" || myInvitation is null || !SchoolScheduleAccounts.Associations(myInvitation).Any(link => link.AccountType == "guardian") || myGuardianChildren.Count == 1),
 			date is not null ? state.Resources.GetValueOrDefault(date.Key) : null,
 			managed ? WithVersion(CopyForm(state.Form), entry) : null,
 			date is not null && state.ResourceFiles.TryGetValue(date.Key, out var attachments)
 				? attachments.Select(item => managed ? item : item with { Token = null }).ToList() : [],
 			managed ? RemainingCount(state, date?.Key) : null,
-			managed ? RemainingCount(state, dates.FirstOrDefault(item => item.Start > now)?.Key) : null);
+			managed ? RemainingCount(state, dates.FirstOrDefault(item => item.Start > now)?.Key) : null)
+		{
+			ResponseOpportunityCount = managed && form.ResponseMode == "Rsvp" ? answers.Count : null
+		};
+	}
+
+	private static IEnumerable<SchoolScheduleAnswer?> ResponsesFor(SchoolScheduleState state, string? key, string mode, SchoolScheduleInvitee person)
+	{
+		if (mode == "Rsvp")
+		{
+			var children = SchoolScheduleAccounts.Associations(person).Where(link => link.AccountType == "guardian").Select(link => link.StudentId).Distinct().ToList();
+			if (children.Count > 0) return children.Select(child => state.ChildAnswerFor(key, person, child));
+		}
+		return [state.AnswerFor(key, person.UserId!.Value)];
 	}
 
 	private static int? RemainingCount(SchoolScheduleState state, string? key)

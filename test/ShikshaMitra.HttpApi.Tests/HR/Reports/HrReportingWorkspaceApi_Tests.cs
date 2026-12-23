@@ -49,7 +49,7 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 		otherResponse.EnsureSuccessStatusCode();
 		(await otherResponse.Content.ReadFromJsonAsync<HrReportRunHistoryDto>(JsonOptions))!.Items.ShouldBeEmpty();
 		input.Criteria.Sorts[0].Column = "ownerUserId";
-		(await Client.PostAsJsonAsync(Root + "/runs/query", input, JsonOptions)).IsSuccessStatusCode.ShouldBeFalse();
+		await Client.PostAsJsonAsync(Root + "/runs/query", input, JsonOptions).ShouldRejectAsync(HRErrorCodes.ReportDesignInvalid);
 	}
 	[Theory]
 	[InlineData("hr_report_run")]
@@ -235,10 +235,10 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 	{
 		await PrepareAsync();
 		var response = await Client.GetAsync(Root + "/library"); response.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var templates = await response.Content.ReadFromJsonAsync<List<HrReportLibraryTemplateDto>>(JsonOptions);
-		templates!.Count(x => x.IsBuiltIn).ShouldBe(18);
+		var templates = (await response.Content.ReadFromJsonAsync<List<HrReportLibraryTemplateDto>>(JsonOptions)).ShouldNotBeNull();
+		templates.Count(x => x.IsBuiltIn).ShouldBe(18);
 		templates.ShouldNotContain(x => x.Definition.DataSource == "performance");
-		templates.ShouldNotBeNull().ShouldContain(x => x.Id == "builtin:in-out" && x.Definition.Parameters.Contains("period"));
+		templates.ShouldContain(x => x.Id == "builtin:in-out" && x.Definition.Parameters.Contains("period"));
 	}
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
@@ -251,7 +251,8 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 		created.Revision.ShouldBe(1); created.Definition.DefaultPeriod.ShouldBe("thisMonth");
 		body.ConcurrencyStamp = created.ConcurrencyStamp; body.Name += " changed";
 		var update = await Client.PutAsJsonAsync(Root + "/library/" + created.Id, body, JsonOptions); update.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var stale = await Client.PutAsJsonAsync(Root + "/library/" + created.Id, body, JsonOptions); stale.IsSuccessStatusCode.ShouldBeFalse();
+		var stale = await Client.PutAsJsonAsync(Root + "/library/" + created.Id, body, JsonOptions);
+		await stale.ShouldRejectAsync(HRErrorCodes.ReportTemplateConflict);
 	}
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
@@ -281,7 +282,7 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 		var run = (await response.Content.ReadFromJsonAsync<HrReportRunDto>(JsonOptions))!;
 		run.Status.ShouldBe("Queued"); run.ExpiresAt.ShouldBeGreaterThan(run.CapturedAt);
 		var bad = await Client.PostAsJsonAsync(Root + "/runs", new HrReportCreateRunDto { TemplateId = "builtin:staff-directory", Revision = 999 }, JsonOptions);
-		bad.IsSuccessStatusCode.ShouldBeFalse();
+		await bad.ShouldRejectAsync(HRErrorCodes.ReportTemplateConflict);
 	}
 	[Theory]
 	[InlineData("schedules")]

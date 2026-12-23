@@ -1,0 +1,32 @@
+---
+module: communication
+domain: testing
+content_type: Reference
+status: canonical
+updated_on: 2026-12-22
+owner: backend-team
+audience: humans-and-agents
+---
+
+# Family communication verification
+
+TL;DR: verify family scope and independent RSVP alongside existing school schedule and inbox regression suites.
+
+Run from the backend root:
+
+```powershell
+dotnet build src/ShikshaMitra.HttpApi.Host/ShikshaMitra.HttpApi.Host.csproj
+dotnet test test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.csproj --filter FullyQualifiedName~SchoolSchedule
+dotnet test test/ShikshaMitra.Domain.Tests/ShikshaMitra.Domain.Tests.csproj --filter FullyQualifiedName~FamilyCommunication_Tests
+dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter 'FullyQualifiedName~Family_suggestion_history|FullyQualifiedName~Student_cannot_create_appointment|FullyQualifiedName~Family_schedule_responses|FullyQualifiedName~Designated_teacher_decision'
+dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter FullyQualifiedName~SchoolScheduleCalendarApi_Tests
+dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter 'FullyQualifiedName~Parent_And_Student_Keep_Independent_Announcement_Receipts_And_History|FullyQualifiedName~Published_InApp_Announcement_Is_Acknowledgable_Only_In_The_Recipients_Inbox|FullyQualifiedName~Direct_announcement_priorities_and_registered_categories_are_projected_for_owned_inbox_items'
+powershell -ExecutionPolicy Bypass -File scripts/docs/validate-docs.ps1 -Module communication
+git diff --check
+```
+
+Acceptance covers personal and cross-tenant suggestion reads, anonymous staff projections, assigned teacher checks, final appointment transitions and parent-only notifications.
+Verify linked siblings have independent parent responses, students cannot RSVP, uninvited children cannot view or respond, and old web schedule behavior is compatible.
+Check recurrence, cancelled occurrences, reminder and attachment eligibility, and current relationship revocation.
+The staff Web and mobile management user interfaces are a later phase.
+

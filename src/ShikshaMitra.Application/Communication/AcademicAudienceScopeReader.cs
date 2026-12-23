@@ -124,7 +124,7 @@ internal sealed record AcademicAudienceScope(
 	}
 
 	internal bool MatchesInvitee(SchoolScheduleInvitee invitee) =>
-		invitee.PortalStudentId is { } studentId && StudentIds.Contains(studentId)
+		SchoolScheduleAccounts.Associations(invitee).Any(link => StudentIds.Contains(link.StudentId))
 		|| invitee.UserId is { } userId && StudentUserIds.Contains(userId);
 
 	private static bool Matches(List<Guid> ids, Guid? id) =>

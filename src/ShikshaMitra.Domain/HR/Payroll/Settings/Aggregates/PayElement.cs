@@ -44,10 +44,10 @@ public class PayElement : AuditedAggregateRoot<Guid>, IMultiTenant
 	{
 		public string ElementId { get; set; } = string.Empty;
 
-		private float? percentage;
-		private float? amount;
+		private decimal? percentage;
+		private decimal? amount;
 
-		public float? Percentage
+		public decimal? Percentage
 		{
 			get => percentage;
 			init
@@ -61,7 +61,7 @@ public class PayElement : AuditedAggregateRoot<Guid>, IMultiTenant
 			}
 		}
 
-		public float? Amount
+		public decimal? Amount
 		{
 			get => amount;
 			init

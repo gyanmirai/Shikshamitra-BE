@@ -27,7 +27,6 @@ public sealed partial class EsiStatutoryPreviewReader(
 	PayrollScopedEmployeeResolver scopedEmployeeResolver,
 	IClock clock, EmployeeStatutoryProfileResolver profileResolver, EsiPolicyResolver policyResolver, PayrollEsiPolicyCompensationRecalculator esiCompensation) : ITransientDependency
 {
-	private const string JurisdictionCode = "IN-GJ";
 
 	public async Task<EsiStatutoryPreviewCalculation> CalculateAsync(string monthYear, EsiConfigurationDraftDto? draft = null)
 	{

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
@@ -15,7 +17,17 @@ public class PayrollSnapshotReviewInvalidator(
 	IAsyncQueryableExecuter asyncExecuter,
 	IUnitOfWorkManager unitOfWorkManager, IRepository<ShikshaMitra.HR.Payroll.SalarySlips.SalarySlip, Guid> slips) : ITransientDependency
 {
-	public async Task InvalidateUnlockedForEmployeesAsync(IEnumerable<Guid> employeeIds)
+	internal Task InvalidateLeaveAsync(EmployeeLeave leave)
+	{
+		var first = leave.StartDateOnly.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+		var last = leave.EndDateOnly.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+		return InvalidateAsync([leave.EmployeeId], first, last);
+	}
+
+	public Task InvalidateUnlockedForEmployeesAsync(IEnumerable<Guid> employeeIds) =>
+		InvalidateAsync(employeeIds, null, null);
+
+	private async Task InvalidateAsync(IEnumerable<Guid> employeeIds, string? first, string? last)
 	{
 		var employeeIdSet = employeeIds.Where(id => id != Guid.Empty).Distinct().ToHashSet();
 		if (employeeIdSet.Count == 0)
@@ -24,6 +36,8 @@ public class PayrollSnapshotReviewInvalidator(
 		}
 
 		var snapshotQuery = await payrollRunItemSnapshotRepository.GetQueryableAsync();
+		if (first != null && last != null)
+			snapshotQuery = snapshotQuery.Where(x => string.Compare(x.MonthYear, first) >= 0 && string.Compare(x.MonthYear, last) <= 0);
 		var issued = await slips.GetQueryableAsync();
 		var snapshots = await asyncExecuter.ToListAsync(snapshotQuery.Where(x =>
 			employeeIdSet.Contains(x.EmployeeId) &&
@@ -35,9 +49,8 @@ public class PayrollSnapshotReviewInvalidator(
 		}
 
 		var affectedKeys = snapshots
-			.Select(x => new { x.MonthYear, x.EmployeeId })
-			.Distinct()
-			.ToList();
+			.Select(x => (x.MonthYear, x.EmployeeId))
+			.ToHashSet();
 		var affectedMonths = affectedKeys.Select(x => x.MonthYear).Distinct().ToHashSet();
 
 		var reviewQuery = await payrollRunReviewRepository.GetQueryableAsync();
@@ -45,7 +58,7 @@ public class PayrollSnapshotReviewInvalidator(
 			affectedMonths.Contains(x.MonthYear) &&
 			employeeIdSet.Contains(x.EmployeeId)));
 		foreach (var review in candidateReviews.Where(review =>
-			         affectedKeys.Any(key => key.MonthYear == review.MonthYear && key.EmployeeId == review.EmployeeId)))
+			         affectedKeys.Contains((review.MonthYear, review.EmployeeId))))
 		{
 			await payrollRunReviewRepository.DeleteAsync(review, autoSave: false);
 		}

@@ -140,7 +140,7 @@ public class PayslipSettlementLockRace_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(response);
 		var calculated = (await response.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
 		calculated.Candidate!.EmployeeStateInsuranceCoverageDecision.ShouldBe("WITHIN_WAGE_CEILING");
-		calculated.Candidate.TotalDeduction.ShouldBeLessThan((double) draft.OriginalDeductions);
+		calculated.Candidate.TotalDeduction.ShouldBeLessThan(draft.OriginalDeductions);
 		response = await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/review",
 			new PayslipCorrectionActionDto { ConcurrencyStamp = calculated.ConcurrencyStamp }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(response);
@@ -190,12 +190,13 @@ public class PayslipSettlementLockRace_Tests
 		correction.Status.ShouldBe(settled ? "APPLIED" : "REVIEWED");
 		if (settled)
 		{
+			await locking.ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 			(await workflow.StatusAsync(target.Id)).Status.ShouldBe("SUPERSEDED");
 			await EsiPayrollWorkflowScenario.RequireSuccess(await SettleAsync());
 			var regenerated = await workflow.CalculateAsync(targetMonth);
 			var after = await workflow.EmployeeAsync(regenerated.Id, employee.Id);
-			Math.Round(after.NetPay - before.NetPay, 2).ShouldBe(Math.Round(calculated.Candidate!.NetPay - (double) draft.OriginalNetPay, 2));
-			Math.Round(after.EmployerCost - before.EmployerCost, 2).ShouldBe(Math.Round(calculated.Candidate.EmployerCost - (double) draft.OriginalEmployerCost, 2));
+			Math.Round(after.NetPay - before.NetPay, 2).ShouldBe(Math.Round(calculated.Candidate!.NetPay - draft.OriginalNetPay, 2));
+			Math.Round(after.EmployerCost - before.EmployerCost, 2).ShouldBe(Math.Round(calculated.Candidate.EmployerCost - draft.OriginalEmployerCost, 2));
 			if (sourceMonthNumber.HasValue)
 			{
 				AssertAboveCeilingTarget(after);
@@ -210,13 +211,17 @@ public class PayslipSettlementLockRace_Tests
 			await workflow.ReviewAsync(regenerated.Id, employee.Id, targetMonth);
 			await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(regenerated.Id, employee.Id, targetMonth));
 		}
-		else (await SettleAsync()).IsSuccessStatusCode.ShouldBeFalse();
+		else
+		{
+			await settle.ShouldRejectAsync(HRErrorCodes.PayslipConflict);
+			await SettleAsync().ShouldRejectAsync(HRErrorCodes.PayslipConflict);
+		}
 		var targetDocuments = (await api.GetFromJsonAsync<List<PayslipDocumentDto>>(
 			$"/api/payroll/payslip-documents?employeeId={employee.Id}&monthYear={targetMonth:yyyy-MM}", json))!;
 		targetDocuments.Count.ShouldBe(1);
 		var targetSlip = (await api.GetFromJsonAsync<SalarySlipResponse>(
 			$"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={targetMonth:yyyy-MM}", json))!;
-		targetSlip.NetSalary.ShouldBe(settled ? before.NetPay + calculated.Candidate!.NetPay - (double) draft.OriginalNetPay : before.NetPay, 0.005);
+		targetSlip.NetSalary.ShouldBe(settled ? before.NetPay + calculated.Candidate!.NetPay - draft.OriginalNetPay : before.NetPay);
 		Math.Round(targetSlip.TotalEarning - targetSlip.TotalDeduction, 2).ShouldBe(Math.Round(targetSlip.NetSalary, 2));
 		Convert.ToHexString(SHA256.HashData(await api.GetByteArrayAsync($"/api/payroll/payslip-documents/{targetDocuments[0].Id}/pdf")))
 			.ShouldBe(targetDocuments[0].Sha256);
@@ -224,7 +229,7 @@ public class PayslipSettlementLockRace_Tests
 		Convert.ToHexString(SHA256.HashData(await api.GetByteArrayAsync($"/api/payroll/payslip-documents/{original.Id}/pdf"))).ShouldBe(original.Sha256);
 		var protectedSource = (await api.GetFromJsonAsync<SalarySlipResponse>(
 			$"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={sourceMonth:yyyy-MM}", json))!;
-		protectedSource.NetSalary.ShouldBe(sourceItem.NetPay, 0.005);
+		protectedSource.NetSalary.ShouldBe(sourceItem.NetPay);
 		factory.Messages.ShouldBeEmpty();
 	}
 

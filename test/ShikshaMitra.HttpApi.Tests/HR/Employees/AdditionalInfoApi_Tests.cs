@@ -3,10 +3,12 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.Employees.AdditionalInfo;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
+using Volo.Abp.MultiTenancy;
 using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
@@ -28,7 +30,7 @@ public class AdditionalInfoApi_Tests : ShikshaMitraApiTestBase
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "AddInfoGet");
 
 		var seed = new AdditionalInfoContract { SecondLanguage = "Hindi" };
-		var putResponse = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/additional-info", seed, JsonOptions);
+		var putResponse = (await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/additional-info", seed, JsonOptions)).EnsureSuccessStatusCode();
 		putResponse.EnsureSuccessStatusCode();
 
 		var response = await Client.GetAsync($"{BaseUrl}/{empId}/additional-info");
@@ -141,10 +143,7 @@ public class AdditionalInfoApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync($"{BaseUrl}/{Guid.NewGuid()}/additional-info");
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError,
-			HttpStatusCode.Forbidden);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]
@@ -156,13 +155,13 @@ public class AdditionalInfoApi_Tests : ShikshaMitraApiTestBase
 			SecondLanguage = "Hindi",
 		};
 
-		var response = await Client.PutAsJsonAsync(
-			$"{BaseUrl}/{Guid.NewGuid()}/additional-info", request, JsonOptions);
-
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError,
-			HttpStatusCode.Forbidden);
+		var missing = Guid.NewGuid();
+		using var response = await Client.PutAsJsonAsync($"{BaseUrl}/{missing}/additional-info", request, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		var details = scope.ServiceProvider.GetRequiredService<IEmployeeAdditionalDetailsRepository>();
+		(await details.ExistsForEmployeeAsync(missing)).ShouldBeFalse();
 	}
 
 	[Fact]
@@ -228,7 +227,7 @@ public class AdditionalInfoApi_Tests : ShikshaMitraApiTestBase
 
 		var response = await Client.GetAsync($"{BaseUrl}/{empId}/additional-info");
 
-		response.StatusCode.ShouldNotBe(HttpStatusCode.Unauthorized);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 	}
 
 	#endregion

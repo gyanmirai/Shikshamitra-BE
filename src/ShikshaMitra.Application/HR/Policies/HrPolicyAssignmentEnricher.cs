@@ -83,6 +83,7 @@ public class HrPolicyAssignmentEnricher(
 		var employees = await AsyncExecuter.ToListAsync(employeeQuery.Where(x => employeeIds.Contains(x.Id)));
 		var organizationsByUserId = await organizationScopeResolver.GetOrganizationsByUserIdsAsync(
 			employees.Select(x => x.UserId));
+		var namesByEmployeeId = employees.ToDictionary(x => x.Id, BuildEmployeeDisplayName);
 		var organizationsByEmployeeId = employees.ToDictionary(
 			x => x.Id,
 			x => x.UserId.HasValue && organizationsByUserId.TryGetValue(x.UserId.Value, out var organizations)
@@ -104,6 +105,10 @@ public class HrPolicyAssignmentEnricher(
 			}
 
 			assignment.TargetOrganizationNames = organizationNames;
+			if (string.IsNullOrWhiteSpace(assignment.TargetDisplayName))
+			{
+				assignment.TargetDisplayName = namesByEmployeeId[employeeId];
+			}
 		}
 	}
 

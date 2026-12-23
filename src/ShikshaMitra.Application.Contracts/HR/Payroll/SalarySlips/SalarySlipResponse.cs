@@ -33,18 +33,18 @@ public class SalarySlipResponse
     public string MonthYear { get; set; } = string.Empty;
 
     [Required]
-    [Range(0, double.MaxValue)]
-    public double TotalEarning { get; set; }
+    [Range(typeof(decimal), "0", "79228162514264337593543950335")]
+    public decimal TotalEarning { get; set; }
 
     [Required]
-    [Range(0, double.MaxValue)]
-    public double TotalDeduction { get; set; }
+    [Range(typeof(decimal), "0", "79228162514264337593543950335")]
+    public decimal TotalDeduction { get; set; }
 
     [Required]
-    [Range(0, double.MaxValue)]
-    public double NetPay { get; set; }
+    [Range(typeof(decimal), "0", "79228162514264337593543950335")]
+    public decimal NetPay { get; set; }
 
-    public double NetSalary { get; set; }
+    public decimal NetSalary { get; set; }
 
     public string? NetPayInWords { get; set; }
 
@@ -60,15 +60,15 @@ public class SalarySlipResponse
 
     public decimal? PayrollBasisDays { get; set; }
 
-    public double? PayableDays { get; set; }
+    public decimal? PayableDays { get; set; }
 
-    public double? PresentDays { get; set; }
+    public decimal? PresentDays { get; set; }
 
-    public double? HalfWorkingDays { get; set; }
+    public decimal? HalfWorkingDays { get; set; }
 
-    public double? LopDays { get; set; }
+    public decimal? LopDays { get; set; }
 
-    public double? ProrationFactor { get; set; }
+    public decimal? ProrationFactor { get; set; }
 
     public string? PayrollDayCalculationMode { get; set; }
 
@@ -104,8 +104,8 @@ public class SalaryComponent
     public string? Description { get; set; }
 
     [Required]
-    [Range(0, double.MaxValue)]
-    public double Amount { get; set; }
+    [Range(typeof(decimal), "0", "79228162514264337593543950335")]
+    public decimal Amount { get; set; }
 
     [Required]
     public bool IsFixed { get; set; }

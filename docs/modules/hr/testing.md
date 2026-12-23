@@ -220,8 +220,8 @@ This fixture uses synthetic authentication and does not cover network latency or
 ### HR release checks
 
 Run the HR release checks and the suites in the [security regression workflow](../../../.github/workflows/security-regression.yml) locally before merging HR work.
-The [deployment workflow](../../../.github/workflows/deploy.yml) starts on pushes to main and can migrate and deploy to staging without waiting for those suites.
-See the [deployment regression gate](#deployment-regression-gate) for the difference between the current workflow and the test expectation.
+The [backend deployment workflow](../../../.github/workflows/deploy.yml) runs security and HR release checks on main before validating the build.
+Staging migration and deployment require a manual run on main after the [deployment regression gate](#deployment-regression-gate) passes.
 The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks employee and onboarding permissions, attendance, appraisal access, payroll calculations, section review, direct payslip guards, worker recovery and concurrent closes.
 The script reports a failed check for missing results, skipped tests or failures.
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
@@ -370,8 +370,8 @@ See [payslip acceptance](references/payslip-design.md) for artifact, evidence an
 
 Check `SecurityReleaseWorkflow_Tests` when reviewing the release gate.
 The deployment contract expects security and HR checks before publishing and a manual staging deployment.
-The current workflow on main runs the migrator and deploys on push without those job dependencies.
-Report the conflict separately from the HR test results and run the [HR release checks](#hr-release-checks) locally.
+Main-branch pushes validate security, HR and the Release build. The manual staging run repeats these checks before migration and deployment.
+For populated HR protection upgrades, complete the [coordinated migration procedure](references/employee-field-protection.md#upgrade-populated-hr-storage) before starting the normal manual staging deployment. The migrator retains its maintenance safeguard.
 Deployment must stop if an unknown non-empty migration history cannot be reconciled with the current baseline.
 The migration bridge accepts only the validated legacy baseline and verifies the required baseline tables and folded admission fields before adding the current baseline alias.
 The default leave-policy migration fails if duplicate active defaults already exist and then installs the tenant-and-academic-year uniqueness guard.

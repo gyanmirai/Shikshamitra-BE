@@ -114,6 +114,7 @@ public partial class FeeAdjustmentAppService
             Kind = request.AppliesToSelectedInstallments ? FeeAdjustmentKind.OutstandingReduction : request.Kind,
             Id = request.Id, VoucherNumber = request.VoucherNumber, StudentId = request.StudentId,
             StudentName = FormatStudentName(student), StudentGrNo = student.GrNo,
+            StudentGrNumber = string.IsNullOrWhiteSpace(student.GrNumber) ? student.GrNo?.ToString() : student.GrNumber,
             RollNo = student.RollNo?.ToString(), ClassName = className, DivisionName = divisionName,
             ContactNo = student.ContactDetail?.PrimaryContactNo, AcademicYearId = request.AcademicYearId,
             BoardId = request.BoardId, EducationMediumId = request.EducationMediumId,

@@ -118,7 +118,8 @@ public partial class FeeAdjustmentAppService
             {
                 Id = request.Id, StudentId = request.StudentId, CreatorId = request.CreatorId,
                 StudentName = student.FirstName + (student.MiddleName == null || student.MiddleName == "" ? " " : " " + student.MiddleName + " ") + student.LastName,
-                GrNumber = student.GrNo.HasValue ? student.GrNo.Value.ToString() : "",
+                GrNumber = string.IsNullOrWhiteSpace(student.GrNumber)
+                    ? (student.GrNo.HasValue ? student.GrNo.Value.ToString() : "") : student.GrNumber,
                 RollNo = student.RollNo.HasValue ? student.RollNo.Value.ToString() : "",
                 StandardName = standard == null ? "" : standard.Name,
                 DivisionName = division == null ? "" : division.Name,
@@ -143,7 +144,7 @@ public partial class FeeAdjustmentAppService
             var isAmount = double.TryParse(tableQuery.Search, NumberStyles.Number,
                 CultureInfo.InvariantCulture, out var parsedAmount);
             rows = rows.Where(row =>
-                row.StudentName.ToLower().Contains(search) || row.GrNumber.Contains(search) ||
+                row.StudentName.ToLower().Contains(search) || row.GrNumber.ToLower().Contains(search) ||
                 (row.StudentName + " (" + row.GrNumber + ")").ToLower().Contains(search) ||
                 row.RollNo.Contains(search) || row.StandardName.ToLower().Contains(search) ||
                 (row.StandardName + " / " + row.DivisionName).ToLower().Contains(search) ||

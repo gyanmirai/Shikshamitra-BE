@@ -88,6 +88,7 @@ public class PayrollReviewContinuity(
 		var evidence = await ReadEvidenceAsync(marks
 			.Where(mark => mark.PreviewRunId is Guid id && validSources.Contains(id))
 			.ToDictionary(mark => mark.EmployeeId, mark => persisted[mark.EmployeeId]));
+		var invalid = new List<PayrollRunReview>();
 		foreach (var review in marks)
 		{
 			var snapshot = persisted[review.EmployeeId];
@@ -98,8 +99,9 @@ public class PayrollReviewContinuity(
 				continue;
 			}
 			tracked[review.EmployeeId].MarkPending();
-			await reviews.DeleteAsync(review, autoSave: false);
+			invalid.Add(review);
 		}
+		if (invalid.Count != 0) await reviews.DeleteManyAsync(invalid, autoSave: false);
 	}
 
 	private bool Matches(PayrollRunReview review, string digest)

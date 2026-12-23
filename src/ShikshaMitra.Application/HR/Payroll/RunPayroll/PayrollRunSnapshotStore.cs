@@ -98,7 +98,6 @@ public class PayrollRunSnapshotStore(
 					await DeleteReviewForEmployeeAsync(monthYear, item.EmployeeId);
 				}
 
-				await payrollRunItemSnapshotRepository.UpdateAsync(existing, autoSave: false);
 				continue;
 			}
 

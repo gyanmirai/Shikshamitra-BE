@@ -22,17 +22,15 @@ public partial class PayrollReviewWorkflow(
 	IRepository<PayrollSubmission, Guid> submissions,
 	ISalarySlipRepository salarySlipRepository,
 	IRepository<PayrollRunReview, Guid> payrollRunReviewRepository,
-	IRepository<PayrollRunItemSnapshot, Guid> payrollRunItemSnapshotRepository,
 	PayrollAdjustmentReader adjustmentReader,
 	PayrollScopedEmployeeResolver scopedEmployeeResolver,
-	PayrollRunSnapshotStore snapshotStore,
 	PayrollAcademicYearScopeResolver academicYearScopeResolver,
 	HrAuditWriter auditWriter,
 	IRepository<HrAuditEvent, Guid> auditEvents) : ApplicationService, ITransientDependency
 {
 	public async Task<PayrollLockResponse> MarkReviewedAsync(PayrollRunReviewRequest request)
 	{
-		await previewGuard.EnsureCurrentAsync(request.PreviewRunId, request.Month, request.AcademicYearId, request.EmployeeIds);
+		var snapshotByEmployee = await previewGuard.EnsureCurrentAsync(request.PreviewRunId, request.Month, request.AcademicYearId, request.EmployeeIds);
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(request.Month);
 		var academicYearId = await academicYearScopeResolver.ResolveAsync(request.AcademicYearId, year, month);
 		var employeeIds = PayrollRunRules.NormalizeReviewEmployeeIds(request.EmployeeIds);
@@ -40,30 +38,16 @@ public partial class PayrollReviewWorkflow(
 		const string action = "reviewed";
 		var operationKey = GetOperationKey(request, action);
 
-		var targetEmployees = await scopedEmployeeResolver.ResolveScopedTargetEmployeesAsync(year, month, employeeIds);
+		var targetIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, employeeIds);
 		await EnsureUnclaimedAsync(internalMonthYear, employeeIds, request.PreviewRunId);
 		if (await FindRecordedOperationAsync(request.PreviewRunId, operationKey) is { } recorded)
 			return BuildResponse(internalMonthYear, action, recorded);
-		await EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetEmployees);
+		await EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetIds);
 
-		var targetIds = targetEmployees.Select(e => e.Id).ToArray();
-		var existingByEmployee = await GetReviewsByEmployeeAsync(internalMonthYear, targetIds);
-		var snapshotByEmployee = (await snapshotStore.GetForEmployeesAsync(internalMonthYear, targetIds))
-			.ToDictionary(x => x.EmployeeId, x => x);
-		var missingSnapshotEmployeeIds = targetEmployees
-			.Where(e => !snapshotByEmployee.ContainsKey(e.Id))
-			.Select(e => e.Id)
-			.ToList();
-		if (missingSnapshotEmployeeIds.Count > 0)
-		{
-			throw new BusinessException(HRErrorCodes.PayrollReviewRequiredBeforeLock)
-				.WithData("month", request.Month)
-				.WithData("employeeIds", missingSnapshotEmployeeIds);
-		}
-
-		var issuesByEmployee = targetEmployees.ToDictionary(
-			employee => employee.Id,
-			employee => JsonSerializer.Deserialize<List<string>>(snapshotByEmployee[employee.Id].IssueCodesJson) ?? []);
+		var existingByEmployee = await GetReviewsByEmployeeAsync(internalMonthYear, targetIds.ToArray());
+		var issuesByEmployee = targetIds.ToDictionary(
+			employeeId => employeeId,
+			employeeId => JsonSerializer.Deserialize<List<string>>(snapshotByEmployee[employeeId].IssueCodesJson) ?? []);
 		var missingAttendanceIds = issuesByEmployee
 			.Where(entry => entry.Value.Contains(IssueCodes.NoAttendance))
 			.Select(entry => entry.Key)
@@ -75,68 +59,64 @@ public partial class PayrollReviewWorkflow(
 				.WithData("employeeIds", missingAttendanceIds);
 		}
 
-		var changes = targetEmployees.Where(employee =>
-			existingByEmployee.GetValueOrDefault(employee.Id)?.PreviewRunId != request.PreviewRunId).ToList();
+		var changes = targetIds.Where(employeeId =>
+			existingByEmployee.GetValueOrDefault(employeeId)?.PreviewRunId != request.PreviewRunId).ToList();
 		var reviewEvidence = await continuity.ReadEvidenceAsync(changes
-			.ToDictionary(employee => employee.Id, employee => snapshotByEmployee[employee.Id]));
+			.ToDictionary(employeeId => employeeId, employeeId => snapshotByEmployee[employeeId]));
 		var reviewedAt = Clock.Now;
-		var updated = 0;
+		// Existing reviews and snapshots are tracked by this unit of work.
+		var inserts = new List<PayrollRunReview>();
 
-		foreach (var employee in changes)
+		foreach (var employeeId in changes)
 		{
-			var existingReview = existingByEmployee.GetValueOrDefault(employee.Id);
-			if (!reviewEvidence.TryGetValue(employee.Id, out var digest))
+			var existingReview = existingByEmployee.GetValueOrDefault(employeeId);
+			if (!reviewEvidence.TryGetValue(employeeId, out var digest))
 				throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
-			var evidence = snapshotByEmployee[employee.Id];
+			var evidence = snapshotByEmployee[employeeId];
 			var profile = evidence.StatutoryApplicationJson == null ? null : JsonSerializer.Deserialize<ShikshaMitra.HR.Payroll.Statutory.PayrollStatutoryApplication>(evidence.StatutoryApplicationJson)?.Profile;
-			var warnings = issuesByEmployee[employee.Id];
+			var warnings = issuesByEmployee[employeeId];
 			if (existingReview is not null)
 			{
 				existingReview.Refresh(actorUserId, reviewedAt, request.PreviewRunId);
 				existingReview.AcknowledgeWarnings(warnings, profile?.VersionId);
 				continuity.Capture(existingReview, digest);
-				await payrollRunReviewRepository.UpdateAsync(existingReview, autoSave: false);
 			}
 			else
 			{
-				var review = new PayrollRunReview(GuidGenerator.Create(), CurrentTenant.Id, internalMonthYear, employee.Id, actorUserId, reviewedAt, request.PreviewRunId);
+				var review = new PayrollRunReview(GuidGenerator.Create(), CurrentTenant.Id, internalMonthYear, employeeId, actorUserId, reviewedAt, request.PreviewRunId);
 				review.AcknowledgeWarnings(warnings, profile?.VersionId);
 				continuity.Capture(review, digest);
-				await payrollRunReviewRepository.InsertAsync(review, autoSave: false);
+				inserts.Add(review);
 			}
 
-			if (snapshotByEmployee.TryGetValue(employee.Id, out var snapshot) && !snapshot.IsLocked)
-			{
-				snapshot.MarkReviewed(actorUserId, reviewedAt);
-				await payrollRunItemSnapshotRepository.UpdateAsync(snapshot, autoSave: false);
-			}
-			updated++;
+			if (evidence.IsLocked)
+				throw new BusinessException(HRErrorCodes.PayrollReviewCannotChangeLocked);
+			evidence.MarkReviewed(actorUserId, reviewedAt);
 		}
 
-		return await SaveReviewAsync(request, academicYearId, internalMonthYear, action, updated, operationKey);
+		if (inserts.Count != 0)
+			await payrollRunReviewRepository.InsertManyAsync(inserts, autoSave: false);
+		return await SaveReviewAsync(request, academicYearId, internalMonthYear, action, changes.Count, operationKey);
 	}
 
 	public async Task<PayrollLockResponse> UnmarkReviewedAsync(PayrollRunReviewRequest request)
 	{
-		await previewGuard.EnsureCurrentAsync(request.PreviewRunId, request.Month, request.AcademicYearId, request.EmployeeIds);
+		var snapshotByEmployee = await previewGuard.EnsureCurrentAsync(request.PreviewRunId, request.Month, request.AcademicYearId, request.EmployeeIds);
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(request.Month);
 		var academicYearId = await academicYearScopeResolver.ResolveAsync(request.AcademicYearId, year, month);
 		var employeeIds = PayrollRunRules.NormalizeReviewEmployeeIds(request.EmployeeIds);
 		const string action = "review_removed";
 		var operationKey = GetOperationKey(request, action);
-		var targetEmployees = await scopedEmployeeResolver.ResolveScopedTargetEmployeesAsync(year, month, employeeIds);
+		var targetIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, employeeIds);
 		await EnsureUnclaimedAsync(internalMonthYear, employeeIds);
 		if (await FindRecordedOperationAsync(request.PreviewRunId, operationKey) is { } recorded)
 			return BuildResponse(internalMonthYear, action, recorded);
-		await EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetEmployees);
+		await EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetIds);
 
-		var targetIds = targetEmployees.Select(e => e.Id).ToArray();
-		var existingByEmployee = await GetReviewsByEmployeeAsync(internalMonthYear, targetIds);
-		var snapshotByEmployee = (await snapshotStore.GetForEmployeesAsync(internalMonthYear, targetIds))
-			.ToDictionary(x => x.EmployeeId, x => x);
+		var existingByEmployee = await GetReviewsByEmployeeAsync(internalMonthYear, targetIds.ToArray());
 		var adjustmentEmployeeIds = (await adjustmentReader.GetByEmployeeAsync(
 				internalMonthYear,
-				targetEmployees.Select(x => x.Id).ToList()))
+				targetIds))
 			.Where(x => x.Value.Count > 0)
 			.Select(x => x.Key)
 			.ToList();
@@ -147,39 +127,39 @@ public partial class PayrollReviewWorkflow(
 				.WithData("employeeIds", adjustmentEmployeeIds);
 		}
 
-		var removed = 0;
-		foreach (var employee in targetEmployees)
+		var removals = new List<PayrollRunReview>();
+		foreach (var employeeId in targetIds)
 		{
-			if (!existingByEmployee.TryGetValue(employee.Id, out var existingReview) || existingReview.PreviewRunId != request.PreviewRunId)
+			if (!existingByEmployee.TryGetValue(employeeId, out var existingReview) || existingReview.PreviewRunId != request.PreviewRunId)
 			{
 				continue;
 			}
 
-			await payrollRunReviewRepository.DeleteAsync(existingReview, autoSave: false);
-			if (snapshotByEmployee.TryGetValue(employee.Id, out var snapshot))
+			removals.Add(existingReview);
+			if (snapshotByEmployee.TryGetValue(employeeId, out var snapshot))
 			{
+				if (snapshot.IsLocked) throw new BusinessException(HRErrorCodes.PayrollReviewCannotChangeLocked);
 				snapshot.MarkPending();
-				await payrollRunItemSnapshotRepository.UpdateAsync(snapshot, autoSave: false);
 			}
-			removed++;
 		}
 
-		return await SaveReviewAsync(request, academicYearId, internalMonthYear, action, removed, operationKey);
+		if (removals.Count != 0)
+			await payrollRunReviewRepository.DeleteManyAsync(removals, autoSave: false);
+		return await SaveReviewAsync(request, academicYearId, internalMonthYear, action, removals.Count, operationKey);
 	}
 
 	internal async Task EnsureReviewCanChangeAsync(
 		string internalMonthYear,
 		string requestMonth,
-		List<PayrollTargetEmployee> targetEmployees)
+		List<Guid> targetIds)
 	{
 		var existingSlips = await salarySlipRepository.GetIssuedSummariesAsync(
-			internalMonthYear, targetEmployees.Select(e => e.Id).ToArray());
+			internalMonthYear, targetIds.ToArray());
 		var lockedIds = existingSlips
 			.Select(x => x.EmployeeId)
 			.ToHashSet();
-		var lockedRequestedIds = targetEmployees
-			.Where(e => lockedIds.Contains(e.Id))
-			.Select(e => e.Id)
+		var lockedRequestedIds = targetIds
+			.Where(lockedIds.Contains)
 			.ToList();
 		if (lockedRequestedIds.Count > 0)
 		{

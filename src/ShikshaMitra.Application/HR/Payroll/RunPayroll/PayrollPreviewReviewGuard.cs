@@ -24,8 +24,9 @@ public class PayrollPreviewReviewGuard(PayrollPreviewRunAppService previews, IPa
 			!await previews.IsLatestCompletedRunAsync(run))
 			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		var ids = employeeIds.Distinct().ToList();
-		using var tracking = employees.DisableTracking();
-		var saved = await employees.GetListAsync(x => x.RunId == previewRunId && ids.Contains(x.EmployeeId));
+		List<PayrollPreviewEmployee> saved;
+		using (employees.DisableTracking())
+			saved = await employees.GetListAsync(x => x.RunId == previewRunId && ids.Contains(x.EmployeeId));
 		if (saved.Count != ids.Count)
 			throw new BusinessException(HRErrorCodes.PayrollPreviewNotFound);
 		var active = (await snapshots.GetForEmployeesAsync(run.Month, ids.ToArray())).ToDictionary(row => row.EmployeeId);

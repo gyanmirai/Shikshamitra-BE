@@ -35,8 +35,8 @@ public class PayrollAdjustmentAppWorkflow(
 	{
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(request.Month);
 		var academicYearId = await academicYearScopeResolver.ResolveAsync(request.AcademicYearId, year, month);
-		var targetEmployees = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { request.EmployeeId });
-		await reviewWorkflow.EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetEmployees);
+		var targetIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { request.EmployeeId });
+		await reviewWorkflow.EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetIds);
 		var adjustment = await adjustmentWorkflow.CreateAsync(request, internalMonthYear);
 		await snapshotRefresher.RefreshForEmployeeIdsAsync(
 			internalMonthYear,
@@ -52,8 +52,8 @@ public class PayrollAdjustmentAppWorkflow(
 	{
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(request.Month);
 		var academicYearId = await academicYearScopeResolver.ResolveAsync(request.AcademicYearId, year, month);
-		var targetEmployees = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { request.EmployeeId });
-		await reviewWorkflow.EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetEmployees);
+		var targetIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { request.EmployeeId });
+		await reviewWorkflow.EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetIds);
 		var adjustment = await adjustmentWorkflow.UpdateAsync(id, request, internalMonthYear);
 		await snapshotRefresher.RefreshForEmployeeIdsAsync(
 			internalMonthYear,
@@ -69,8 +69,8 @@ public class PayrollAdjustmentAppWorkflow(
 	{
 		var adjustment = await adjustmentReader.GetOrThrowAsync(id);
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(adjustment.MonthYear);
-		var targetEmployees = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { adjustment.EmployeeId });
-		await reviewWorkflow.EnsureReviewCanChangeAsync(adjustment.MonthYear, adjustment.MonthYear, targetEmployees);
+		var targetIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { adjustment.EmployeeId });
+		await reviewWorkflow.EnsureReviewCanChangeAsync(adjustment.MonthYear, adjustment.MonthYear, targetIds);
 		adjustment = await adjustmentWorkflow.DeleteAsync(id);
 		await snapshotRefresher.RefreshForEmployeeIdsAsync(
 			internalMonthYear,

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
@@ -14,6 +16,63 @@ namespace ShikshaMitra.HR.Payroll;
 
 public partial class PayrollPreviewPostgres_Tests
 {
+	[PayrollPostgresFact]
+	public async Task Two_batches_review_one_thousand_staff_and_one_correction_preserves_the_other_999()
+	{
+		const string month = "2026-09";
+		using var client = Factory.CreateClient();
+		var school = await SeedSchoolAsync(client, 1000, 4200);
+
+		async Task<PayrollPreviewStatusDto> CalculateAsync()
+		{
+			using var start = await client.PostAsJsonAsync(Previews, new { month });
+			start.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+			var run = (await start.Content.ReadFromJsonAsync<PayrollPreviewStatusDto>(JsonOptions))!;
+			run.EmployeeCount.ShouldBe(1000);
+			await ExecuteAsync(run.Id, school.Tenant);
+			return run;
+		}
+
+		var original = await CalculateAsync();
+		var ids = new List<Guid>();
+		for (var page = 0; page < 10; page++)
+		{
+			var rows = await client.GetFromJsonAsync<RunPayrollResponse>(
+				$"{Previews}/{original.Id}/employees?pageSize=100&page={page}", JsonOptions);
+			ids.AddRange(rows!.Items.Select(x => x.EmployeeId));
+		}
+		ids.Order().ShouldBe(school.Employees.Order());
+		foreach (var group in ids.Chunk(500))
+		{
+			var timer = Stopwatch.StartNew();
+			using var result = await client.PostAsJsonAsync("/api/payroll/run/reviews", new PayrollRunReviewRequest
+			{
+				Month = month, PreviewRunId = original.Id, AcademicYearId = original.AcademicYearId,
+				EmployeeIds = group.ToList(), OperationId = Guid.NewGuid()
+			});
+			result.StatusCode.ShouldBe(HttpStatusCode.OK);
+			output.WriteLine($"Review 500 staff in {timer.ElapsedMilliseconds} ms");
+			timer.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10));
+		}
+		var before = await client.GetFromJsonAsync<RunPayrollResponse>($"{Previews}/{original.Id}/employees?pageSize=1", JsonOptions);
+		before!.Readiness.ReviewedCount.ShouldBe(1000);
+
+		await WithDatabaseAsync(async db =>
+		{
+			var id = ids[0];
+			var date = new DateOnly(2026, 9, 10);
+			var row = await db.Set<EmployeeAttendance>().SingleAsync(x => x.EmployeeId == id && x.AttendanceDate == date);
+			row.StatusType = EmployeeAttendanceStatusType.FullDayLeave;
+			await db.SaveChangesAsync();
+		}, school.Tenant);
+		var replacement = await CalculateAsync();
+		replacement.Id.ShouldNotBe(original.Id);
+		var after = await client.GetFromJsonAsync<RunPayrollResponse>($"{Previews}/{replacement.Id}/employees?pageSize=1", JsonOptions);
+		after!.Readiness.ReviewedCount.ShouldBe(999);
+		after.Items.Single().EmployeeId.ShouldBe(ids[0]);
+		after.Items.Single().ReviewStatus.ShouldBe(ReviewStatuses.Pending);
+	}
+
 	[PayrollPostgresFact]
 	public async Task Payroll_scopes_attendance_to_its_month_and_keeps_only_unchanged_reviews_on_recalculation()
 	{

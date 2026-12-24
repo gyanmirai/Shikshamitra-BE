@@ -54,7 +54,7 @@ public class LeaveBalanceReader(
 		var year = await academicYearRepository.GetAsync(academicYearId);
 		var ids = employees.Select(x => x.Id).ToArray();
 		using var policies = hrPolicyResolver.BeginReadBatch(employees);
-		using var units = await leaveBalanceUnitService.BeginReadBatchAsync(ids);
+		using var units = await leaveBalanceUnitService.BeginReadBatchAsync(ids, academicYearId);
 		using var carry = await carryForwardBalanceReader.BeginReadBatchAsync(ids, academicYearId);
 		using var calendars = leaveBalanceUnitService.BeginCalendarReadBatch(employees);
 		var result = new Dictionary<Guid, LeaveBalanceListDto>();
@@ -66,9 +66,12 @@ public class LeaveBalanceReader(
 		var targetId = targetEmployee.Id;
 		var academicYearId = academicYear.Id;
 
+		var asOf = clock.Now.Date;
+		if (asOf < academicYear.StartDate.Date) asOf = academicYear.StartDate.Date;
+		if (asOf > academicYear.EndDate.Date) asOf = academicYear.EndDate.Date;
 		var resolved = await hrPolicyResolver.ResolveAsync(
 			targetId,
-			academicYear.StartDate.Date,
+			asOf,
 			academicYearId);
 		var policy = resolved.LeavePolicy
 			?? throw new BusinessException(HRErrorCodes.LeavePolicyNotFound);
@@ -76,14 +79,11 @@ public class LeaveBalanceReader(
 		var activeRules = policy.Rules
 			.Where(rule => rule.IsActive)
 			.ToList();
-		var unitsByPaidType = await leaveBalanceUnitService.GetBalanceUnitsByPolicyAndPaidTypeAsync(
-			targetId,
-			policy.Id,
-			activeRules.Select(rule => rule.PaidType).ToList());
-		var carryInByRule = await carryForwardBalanceReader.GetCarryInByRuleAsync(
+		var unitsByPaidType = await leaveBalanceUnitService.GetBalanceUnitsByYearAndPaidTypeAsync(
 			targetId,
 			academicYearId,
-			activeRules.Select(rule => rule.Id).ToList());
+			activeRules.Select(rule => rule.PaidType).ToList());
+		var settlement = await carryForwardBalanceReader.GetPaidSettlementAsync(targetId, academicYearId);
 
 		var items = new List<LeaveBalanceItemDto>();
 		foreach (var rule in activeRules)
@@ -91,7 +91,8 @@ public class LeaveBalanceReader(
 			unitsByPaidType.TryGetValue(rule.PaidType, out var units);
 			var used = units?.ApprovedDays ?? 0;
 			var pending = units?.PendingDays ?? 0;
-			carryInByRule.TryGetValue(rule.Id, out var carryIn);
+			var paid = rule.PaidType == LeavePaidType.Paid;
+			var carryIn = paid ? settlement.CarryIn : 0m;
 			var accrued = LeaveAccrualCalculator.CalculateAccruedDays(
 				policy,
 				rule,
@@ -115,7 +116,7 @@ public class LeaveBalanceReader(
 				CarryForwardDays = carryIn,
 				UsedDays = used,
 				PendingDays = pending,
-				RemainingDays = remaining,
+				RemainingDays = paid && settlement.IsClosed ? 0m : remaining,
 				IsUnlimited = rule.IsUnlimited,
 				AllowNegativeBalance = rule.AllowNegativeBalance
 			});

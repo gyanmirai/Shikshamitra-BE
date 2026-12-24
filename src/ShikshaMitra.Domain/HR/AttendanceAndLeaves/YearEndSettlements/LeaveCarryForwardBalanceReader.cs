@@ -9,24 +9,20 @@ using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
+public readonly record struct AnnualPaidSettlement(decimal CarryIn, bool IsClosed);
+
 public class LeaveCarryForwardBalanceReader(
 	IRepository<LeaveYearEndSettlementItem, Guid> settlementItemRepository,
 	IAsyncQueryableExecuter asyncExecuter) : ITransientDependency
 {
-	private ILookup<Guid, LeaveYearEndSettlementItem>? batchRows;
+	private IReadOnlyDictionary<Guid, AnnualPaidSettlement>? batchRows;
 	private Guid? batchAcademicYearId;
 
 	public async Task<IDisposable> BeginReadBatchAsync(IReadOnlyCollection<Guid> employeeIds, Guid academicYearId)
 	{
-		var ids = employeeIds.ToArray();
 		var previous = batchRows;
 		var previousYear = batchAcademicYearId;
-		var query = await settlementItemRepository.GetQueryableAsync();
-		batchRows = (await asyncExecuter.ToListAsync(query.Where(x =>
-			Enumerable.Contains(ids, x.EmployeeId) &&
-			x.TargetAcademicYearId == academicYearId &&
-			x.Status == LeaveYearEndSettlementItemStatus.Finalized &&
-			x.CarriedDays > 0m))).ToLookup(x => x.EmployeeId);
+		batchRows = await ReadAsync(employeeIds.ToArray(), academicYearId, default);
 		batchAcademicYearId = academicYearId;
 		return new Volo.Abp.DisposeAction(() =>
 		{
@@ -35,36 +31,34 @@ public class LeaveCarryForwardBalanceReader(
 		});
 	}
 
-	public async Task<IReadOnlyDictionary<Guid, decimal>> GetCarryInByRuleAsync(
+	public async Task<AnnualPaidSettlement> GetPaidSettlementAsync(
 		Guid employeeId,
 		Guid academicYearId,
-		IReadOnlyCollection<Guid> leavePolicyRuleIds,
 		CancellationToken cancellationToken = default)
 	{
-		if (leavePolicyRuleIds.Count == 0)
-		{
-			return new Dictionary<Guid, decimal>();
-		}
+		var rows = batchAcademicYearId == academicYearId && batchRows is not null
+			? batchRows
+			: await ReadAsync([employeeId], academicYearId, cancellationToken);
+		return rows.GetValueOrDefault(employeeId);
+	}
 
-		var ruleIds = leavePolicyRuleIds.ToList();
-		var rows = batchAcademicYearId == academicYearId
-			? batchRows?[employeeId].Where(x =>
-				x.TargetLeavePolicyRuleId.HasValue && ruleIds.Contains(x.TargetLeavePolicyRuleId.Value)).ToList()
-			: null;
-		if (rows == null)
-		{
-			var query = await settlementItemRepository.GetQueryableAsync();
-			rows = await asyncExecuter.ToListAsync(query.Where(x =>
-				x.EmployeeId == employeeId &&
-				x.TargetAcademicYearId == academicYearId &&
-				x.TargetLeavePolicyRuleId.HasValue &&
-				ruleIds.Contains(x.TargetLeavePolicyRuleId.Value) &&
-				x.Status == LeaveYearEndSettlementItemStatus.Finalized &&
-				x.CarriedDays > 0m), cancellationToken);
-		}
+	private async Task<IReadOnlyDictionary<Guid, AnnualPaidSettlement>> ReadAsync(
+		Guid[] ids, Guid academicYearId, CancellationToken cancellationToken)
+	{
+		// A policy change must neither reset a closed year nor drop a prior year's carry.
+		// Only paid leave participates in year-end settlement. Rule IDs remain audit evidence.
+		var query = await settlementItemRepository.GetQueryableAsync();
+		var items = await asyncExecuter.ToListAsync(query.Where(x =>
+			Enumerable.Contains(ids, x.EmployeeId) &&
+			x.Status == LeaveYearEndSettlementItemStatus.Finalized &&
+			(x.SourceAcademicYearId == academicYearId ||
+			 (x.TargetAcademicYearId == academicYearId && x.CarriedDays > 0m)))
+			.Select(x => new { x.EmployeeId, x.SourceAcademicYearId, x.TargetAcademicYearId, x.CarriedDays }),
+			cancellationToken);
 
-		return rows
-			.GroupBy(x => x.TargetLeavePolicyRuleId!.Value)
-			.ToDictionary(x => x.Key, x => x.Sum(item => item.CarriedDays));
+		return items.GroupBy(x => x.EmployeeId).ToDictionary(group => group.Key,
+			group => new AnnualPaidSettlement(
+				group.Where(x => x.TargetAcademicYearId == academicYearId).Sum(x => x.CarriedDays),
+				group.Any(x => x.SourceAcademicYearId == academicYearId)));
 	}
 }

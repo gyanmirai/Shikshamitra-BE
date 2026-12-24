@@ -54,11 +54,6 @@ public record ApprovedAttendanceLeaveRow(
 	TimeOnly? ApprovedExpectedWorkEnd = null,
 	LeaveShiftHalf? ShiftHalf = null);
 
-public record LeaveRuleBalanceUnits(
-	Guid LeavePolicyRuleId,
-	decimal ApprovedDays,
-	decimal PendingDays);
-
 public record LeavePaidTypeBalanceUnits(
 	LeavePaidType PaidType,
 	decimal ApprovedDays,
@@ -66,8 +61,6 @@ public record LeavePaidTypeBalanceUnits(
 
 public record LeaveBalanceUnitRow(
 	Guid EmployeeId,
-	Guid LeavePolicyId,
-	Guid LeavePolicyRuleId,
 	LeavePaidType PaidType,
 	EmployeeLeaveStatusType Status,
 	decimal ApprovedLeaveUnits,
@@ -87,14 +80,9 @@ public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
         DateOnly endDate,
         Guid? excludeLeaveId = null);
 
-	Task<List<LeaveBalanceUnitRow>> GetLeaveBalanceRowsByRuleAsync(
+	Task<List<LeaveBalanceUnitRow>> GetAnnualBalanceRowsAsync(
 		Guid employeeId,
-		IReadOnlyCollection<Guid> leavePolicyRuleIds,
-		CancellationToken cancellationToken = default);
-
-	Task<List<LeaveBalanceUnitRow>> GetLeaveBalanceRowsByPolicyAndPaidTypeAsync(
-		Guid employeeId,
-		Guid leavePolicyId,
+		Guid academicYearId,
 		IReadOnlyCollection<LeavePaidType> paidTypes,
 		CancellationToken cancellationToken = default);
 

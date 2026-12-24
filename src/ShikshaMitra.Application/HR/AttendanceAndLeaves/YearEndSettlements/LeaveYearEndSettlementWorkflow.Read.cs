@@ -14,11 +14,19 @@ public partial class LeaveYearEndSettlementWorkflow
 	{
 		var runs = await runRepository.GetQueryableAsync();
 		var items = await GetSortedItemsQueryAsync(input);
+		var years = await academicYearRepository.GetQueryableAsync();
+		var staff = await employeeRepository.GetQueryableAsync();
+		var allItems = await itemRepository.GetQueryableAsync();
+		var actor = currentUser.Id;
 
 		var page = await asyncExecuter.FirstOrDefaultAsync(runs.Where(x => x.AcademicYearId == input.AcademicYearId)
 			.Select(run => new
 			{
 				Run = run,
+				IncludesOwnPayout = actor.HasValue && allItems.Any(item =>
+					item.RunId == run.Id && item.EncashedDays > 0m &&
+					staff.Any(person => person.Id == item.EmployeeId && person.UserId == actor)),
+				EndDate = years.Where(year => year.Id == run.AcademicYearId).Select(year => (DateTime?)year.EndDate).FirstOrDefault(),
 				Items = items.Where(item => item.RunId == run.Id && item.SourceAcademicYearId == input.AcademicYearId)
 					.Skip(input.SkipCount).Take(input.MaxResultCount).ToList()
 			}));
@@ -31,7 +39,13 @@ public partial class LeaveYearEndSettlementWorkflow
 		var token = page.Run.Status == LeaveYearEndSettlementRunStatus.Draft && page.Run.TotalItems > 0
 			? CreatePageReviewToken(page.Run)
 			: null;
-		return MapRun(page.Run, page.Items, employees, token);
+		var result = MapRun(page.Run, page.Items, employees, token);
+		if (page.Run.Status == LeaveYearEndSettlementRunStatus.Draft && page.EndDate.HasValue)
+		{
+			result.AwaitingYearEnd = await AwaitingYearEndAsync(page.EndDate.Value);
+			result.IncludesOwnPayout = page.IncludesOwnPayout;
+		}
+		return result;
 	}
 
 	public async Task<List<LeaveYearEndSettlementItemDto>> GetExportAsync(

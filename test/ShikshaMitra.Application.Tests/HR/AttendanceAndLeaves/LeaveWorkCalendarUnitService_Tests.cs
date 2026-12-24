@@ -141,9 +141,9 @@ public class LeaveWorkCalendarUnitService_Tests
 		});
 
 		var balances = await WithUnitOfWorkAsync(() =>
-			_balanceUnitService.GetBalanceUnitsByPolicyAndPaidTypeAsync(
+			_balanceUnitService.GetBalanceUnitsByYearAndPaidTypeAsync(
 				setup.EmployeeId,
-				setup.LeavePolicyId,
+				setup.AcademicYearId,
 				[LeavePaidType.Paid]));
 
 		balances[LeavePaidType.Paid].ApprovedDays.ShouldBe(10m);

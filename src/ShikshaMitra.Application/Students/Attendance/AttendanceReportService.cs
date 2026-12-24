@@ -145,7 +145,7 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 					ExclusionReason = ambiguous ? "Conflicting historical attendance records require review" : expected ? null : entry?.ExcludedFromPercentage == true ? "Approved leave excluded by recorded policy" : !memberExpected ? "No confirmed attendance membership" : date > currentSchoolDate ? "Future date" : applicable.Reason });
 			}
 			if (daily == null) continue;
-			var row = new AttendanceSummaryDto { StudentId = student.Id, EnrollmentId = member.Id, AcademicYearId = yearId,
+			var row = new AttendanceSummaryDto { StudentId = student.Id, EnrollmentId = member.Id, AcademicYearId = yearId, ReportDivisionIds = [divisionId],
 				LowAttendanceThreshold = options.LowAttendanceThreshold,
 				FullName = string.Join(" ", new[] { student.FirstName, student.MiddleName, student.LastName }.Where(s => !string.IsNullOrWhiteSpace(s))), RollNo = member.AttendancePlacementOn(end)?.RollNumber ?? member.RollNumber };
 			ApplyCalculation(row, daily);

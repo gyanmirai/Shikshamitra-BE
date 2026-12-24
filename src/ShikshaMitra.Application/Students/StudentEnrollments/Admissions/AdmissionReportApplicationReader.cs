@@ -25,6 +25,7 @@ public partial class AdmissionReportApplicationReader(
 	IRepository<Standard, Guid> standards,
 	IRepository<AdmissionApplicant, Guid> applicants,
 	IRepository<IdentityUser, Guid> users,
+	IRepository<AdmissionActivity, Guid> activities,
 	IRepository<AdmissionApplicationStageInstance, Guid> stages,
 	IRepository<AdmissionApplicationWorkflowInstance, Guid> workflows,
 	AdmissionParentRegistrationAccess parentAccess,
@@ -36,9 +37,11 @@ public partial class AdmissionReportApplicationReader(
 	private readonly AdmissionInquiryScopeAccessService _inquiryScope = inquiryScope;
 	private readonly AdmissionDashboardQueryService _dashboard = dashboard;
 	private readonly IRepository<IdentityUser, Guid> _users = users;
+	private readonly IRepository<AdmissionActivity, Guid> _activities = activities;
 	private readonly IRepository<AdmissionApplicationStageInstance, Guid> _stages = stages;
 	private readonly IRepository<AdmissionApplicationWorkflowInstance, Guid> _workflows = workflows;
 	private readonly AdmissionParentRegistrationAccess _parentAccess = parentAccess;
+	private readonly IRepository<AdmissionApplicationDecisionHistory, Guid> _decisionHistory = decisions;
 
 	private async Task<IQueryable<ReportApplication>> GetApplicationsAsync(AdmissionReportInput input)
 	{
@@ -87,8 +90,10 @@ public partial class AdmissionReportApplicationReader(
 	private async Task<IQueryable<AdmissionCycle>> GetCyclesAsync(AdmissionReportInput input)
 	{
 		var tenantId = CurrentTenant.Id;
+		var scope = (AdmissionReportScopeFilters?)input.ApplicationFilters ?? (AdmissionReportScopeFilters?)input.DecisionFilters ?? input.OverviewFilters;
+		var cycleIds = AdmissionReportCriteria.Selected(scope?.CycleIds, input.CycleId);
 		return (await cycles.GetQueryableAsync()).Where(row => row.TenantId == tenantId &&
-			row.AcademicYearId == input.AcademicYearId && (!input.CycleId.HasValue || row.Id == input.CycleId));
+			row.AcademicYearId == input.AcademicYearId && (cycleIds.Length == 0 || Enumerable.Contains(cycleIds, row.Id)));
 	}
 
 	private async Task<IQueryable<AdmissionOffering>> GetTenantOfferingsAsync()
@@ -103,12 +108,20 @@ public partial class AdmissionReportApplicationReader(
 		return (await standards.GetQueryableAsync()).Where(row => row.TenantId == tenantId);
 	}
 
-	private static IQueryable<AdmissionOffering> FilterOfferings(IQueryable<AdmissionOffering> query, AdmissionReportInput input) =>
-		query.Where(row => (!input.OfferingId.HasValue || row.Id == input.OfferingId) &&
-			(!input.BoardId.HasValue || row.BoardId == input.BoardId) &&
-			(!input.MediumId.HasValue || row.MediumId == input.MediumId) &&
-			(!input.StandardId.HasValue || row.StandardId == input.StandardId) &&
-			(!input.Track.HasValue || (int)row.Track == input.Track));
+	private static IQueryable<AdmissionOffering> FilterOfferings(IQueryable<AdmissionOffering> query, AdmissionReportInput input)
+	{
+		var filters = (AdmissionReportScopeFilters?)input.ApplicationFilters ?? (AdmissionReportScopeFilters?)input.DecisionFilters ?? input.OverviewFilters;
+		var offeringIds = AdmissionReportCriteria.Selected(filters?.OfferingIds, input.OfferingId);
+		var boardIds = AdmissionReportCriteria.Selected(filters?.BoardIds, input.BoardId);
+		var mediumIds = AdmissionReportCriteria.Selected(filters?.MediumIds, input.MediumId);
+		var standardIds = AdmissionReportCriteria.Selected(filters?.StandardIds, input.StandardId);
+		var tracks = AdmissionReportCriteria.Selected(filters?.Tracks, input.Track);
+		return query.Where(row => (offeringIds.Length == 0 || Enumerable.Contains(offeringIds, row.Id)) &&
+			(boardIds.Length == 0 || Enumerable.Contains(boardIds, row.BoardId)) &&
+			(mediumIds.Length == 0 || Enumerable.Contains(mediumIds, row.MediumId)) &&
+			(standardIds.Length == 0 || Enumerable.Contains(standardIds, row.StandardId)) &&
+			(tracks.Length == 0 || Enumerable.Contains(tracks, (int)row.Track)));
+	}
 
 	private async Task<IQueryable<StudentOnboardingCase>> GetScopedOnboardingAsync(Guid academicYearId)
 	{

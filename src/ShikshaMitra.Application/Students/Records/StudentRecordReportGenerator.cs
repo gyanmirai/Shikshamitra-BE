@@ -19,9 +19,11 @@ public class StudentRecordReportGenerator(Lazy<IStudentDirectoryAppService> dire
 	public async Task<StudentRecordReportPreviewDto> GeneratePageAsync(StudentRecordReportInput input)
 	{
 		await authority.EnsureAsync(input.ReportType);
+		StudentListReportCriteria.Normalize(input);
 		if (input.SkipCount < 0 || input.MaxResultCount is < 1 or > 100) throw new BusinessException("Students:Records:InvalidReport");
 		var isBirthdayReport = input.ReportType == StudentBirthdayReportQueryService.ReportType;
-		if (input.AgeAsOf.HasValue != (input.ReportType is "AgeSummary" or StudentActiveListReportQueryService.AgeReport) ||
+		var requiresAge = input.ReportType is "AgeSummary" or StudentActiveListReportQueryService.AgeReport || (isBirthdayReport && input.ListFilters != null);
+		if (input.AgeAsOf.HasValue != requiresAge ||
 			(input.ReportType != "LeftStudentList" && (input.ExitFrom.HasValue || input.ExitTo.HasValue)) || input.ExitFrom > input.ExitTo ||
 			(!isBirthdayReport && (input.BirthdayFrom.HasValue || input.BirthdayTo.HasValue)))
 			throw new BusinessException("Students:Records:InvalidReport");

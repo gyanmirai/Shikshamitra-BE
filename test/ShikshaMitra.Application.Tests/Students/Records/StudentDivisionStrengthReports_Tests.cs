@@ -101,6 +101,15 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await GetRequiredService<StudentRecordReportRunner>().RunAsync(pdf.Id);
 		AssertRecordReportPdf(await reports.DownloadAsync(pdf.Id));
 
+		var enhancedInput = new StudentRecordReportInput { ReportType = "DivisionStrength", AcademicYearId = assigned.AcademicYearId,
+			ListFilters = new() { StandardIds = [offering.StandardId], DivisionIds = [division.Id], CapacityStatuses = ["Available"] } };
+		var enhanced = await reports.PreviewAsync(enhancedInput);
+		enhanced.Columns.ShouldBe(["Board", "Medium", "Class", "Division", "Active Students", "Capacity", "Occupied Seats", "Available Seats", "Occupancy %"]);
+		enhanced.Rows.Single()["Capacity"].ShouldBe("30");
+		enhanced.Rows.Single()["Occupied Seats"].ShouldBe("1");
+		enhanced.Rows.Single()["Available Seats"].ShouldBe("29");
+		await AssertEnhancedStudentListFilesAsync(reports, enhancedInput);
+
 		var noScope = Guid.NewGuid();
 		await EnsureTestIdentityUserAsync(noScope, $"strength-noscope-{noScope:N}");
 		using (_principalAccessor.Change(ProfilePrincipal(noScope)))

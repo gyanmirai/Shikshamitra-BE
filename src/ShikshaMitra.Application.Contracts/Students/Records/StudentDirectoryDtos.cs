@@ -122,6 +122,7 @@ public class StudentDirectoryOptionDto
 	public string Name { get; set; } = "";
 	public Guid? ParentId { get; set; }
 	public Guid? StageId { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? BoardType { get; set; }
 }
 public class StudentDirectoryOptionsDto
 {

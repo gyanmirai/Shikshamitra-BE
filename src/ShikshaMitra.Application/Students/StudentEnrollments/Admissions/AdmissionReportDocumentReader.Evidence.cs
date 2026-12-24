@@ -108,7 +108,8 @@ public partial class AdmissionReportDocumentReader
 					.Select(review => (DateTime?)review.ReviewedAt).Max();
 				var status = item.Status == "rejected" ? "replacementRequested" : item.Status;
 				var lastAction = Later(lastReview, latest?.SubmittedAt);
-				result.Add(new DocumentRow(row.CaseId, row.Name, row.Application.ApplicationNumber, section,
+				var personId = section == "Student Setup" ? row.Application.StudentId ?? row.Application.ApplicantId : row.Application.ApplicantId;
+				result.Add(new DocumentRow(row.CaseId, personId, row.Name, row.Application.ApplicationNumber, section,
 					requirement.Name, requirement.Code, requirement.DocumentTypeId, item.IsRequired, status, lastAction, item.Blockers.Count == 0));
 			}
 		}
@@ -133,7 +134,7 @@ public partial class AdmissionReportDocumentReader
 			let satisfied = verified.HasValue || upload?.ValidatedAt.HasValue == true
 			let action = Later(verified, upload?.ValidatedAt?.UtcDateTime ?? upload?.CreationTime)
 			let status = satisfied ? "accepted" : upload == null ? "missing" : "pendingReview"
-			select new DocumentRow(row.Case.Id, row.Name, row.Application.ApplicationNumber, "Student Setup", type.Name,
+			select new DocumentRow(row.Case.Id, row.Case.StudentId, row.Name, row.Application.ApplicationNumber, "Student Setup", type.Name,
 				type.Id.ToString("D"), type.Id, type.IsRequired, status, action, satisfied);
 	}
 

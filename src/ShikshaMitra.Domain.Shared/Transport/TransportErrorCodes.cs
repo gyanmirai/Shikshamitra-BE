@@ -61,6 +61,10 @@ public static class TransportErrorCodes
 	public const string ApplicationLocationInvalid = "TR:Application:080008";
 	public const string ApplicationTransferChanged = "TR:Application:080009";
 	public const string ApplicationTransferConfirmationRequired = "TR:Application:080010";
+	public const string DiscontinuationChanged = "TR:Application:080011";
+	public const string DiscontinuationBlocked = "TR:Application:080012";
+	public const string DiscontinuationDateInvalid = "TR:Application:080013";
+	public const string DiscontinuationRequired = "TR:Application:080014";
 	public const string ZoneAreaAlreadyExists = "TR:Fee:090001";
 	public const string FeeConfigurationInvalid = "TR:Fee:090002";
 	public const string FeeConfigurationAlreadyExists = "TR:Fee:090003";

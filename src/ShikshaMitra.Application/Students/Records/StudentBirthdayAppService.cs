@@ -44,13 +44,23 @@ public class StudentBirthdayAppService(
 		return result;
 	}
 
-	internal async Task<IQueryable<StudentBirthdayOccurrences.Occurrence>?> GetReportOccurrencesAsync(StudentBirthdayQueryDto input, Guid[]? studentIds)
+	internal async Task<BirthdayReportRoster?> GetReportOccurrencesAsync(StudentBirthdayQueryDto input, Guid[]? studentIds,
+		StudentListReportFilters? filters)
 	{
-		var (_, roster) = await GetRosterAsync(input, studentIds);
-		return roster?.Occurrences;
+		var (_, roster) = await GetRosterAsync(input, studentIds, filters);
+		if (roster == null) return null;
+		IQueryable<Guid>? ageEligibleIds = null;
+		if (filters != null && await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View) &&
+			!StudentRecordVisibility.IsMasked(roster.Policy, "general", await access.GetDatabaseRoleNamesAsync()))
+		{
+			var readable = await access.FilterReadableProfileStudentsAsync(roster.Population, roster.Policy);
+			ageEligibleIds = readable.Select(student => student.Id);
+		}
+		return new(roster.Occurrences, ageEligibleIds);
 	}
 
-	private async Task<(StudentBirthdayPageDto Result, BirthdayRoster? Roster)> GetRosterAsync(StudentBirthdayQueryDto input, Guid[]? studentIds = null)
+	private async Task<(StudentBirthdayPageDto Result, BirthdayRoster? Roster)> GetRosterAsync(StudentBirthdayQueryDto input, Guid[]? studentIds = null,
+		StudentListReportFilters? filters = null)
 	{
 		await AuthorizationService.CheckAsync(BirthdayPermissions.View);
 		var schoolDate = DateOnly.FromDateTime(AdmissionCycleWindowEvaluator.GetInstitutionDate(AdmissionEventUtcTime.Normalize(Clock.Now)));
@@ -63,6 +73,12 @@ public class StudentBirthdayAppService(
 		var context = await GetContextAsync(input.AcademicYearId, input.AssignedOnly);
 		if (context == null) return (result, null);
 		ValidateHierarchy(input, context.Options);
+		if (filters != null && (
+			filters.BoardIds?.Any(id => !context.Options.Boards.Any(option => option.Id == id)) == true ||
+			filters.MediumIds?.Any(id => !context.Options.Mediums.Any(option => option.Id == id)) == true ||
+			filters.StandardIds?.Any(id => !context.Options.Standards.Any(option => option.Id == id)) == true ||
+			filters.DivisionIds?.Any(id => !context.Options.Divisions.Any(option => option.Id == id)) == true))
+			throw new BusinessException(StudentRecordsErrorCodes.InvalidBirthdayQuery);
 		if (!context.OfficeScope && context.Options.Divisions.Count == 0) return (result, null);
 
 		var population = await directory.GetPopulationAsync(new StudentDirectoryRequest
@@ -72,6 +88,10 @@ public class StudentBirthdayAppService(
 			MediumId = input.MediumId,
 			StandardId = input.StandardId,
 			DivisionId = input.DivisionId,
+			BoardIds = filters?.BoardIds?.ToList() ?? [],
+			MediumIds = filters?.MediumIds?.ToList() ?? [],
+			StandardIds = filters?.StandardIds?.ToList() ?? [],
+			DivisionIds = filters?.DivisionIds?.ToList() ?? [],
 			IncludeActiveStudentList = true,
 			Population = "Active"
 		});
@@ -148,5 +168,6 @@ public class StudentBirthdayAppService(
 	}
 
 	private sealed record BirthdayContext(StudentDirectoryOptionsDto Options, StudentRecordsPolicy Policy, bool OfficeScope);
+	internal sealed record BirthdayReportRoster(IQueryable<StudentBirthdayOccurrences.Occurrence> Occurrences, IQueryable<Guid>? AgeEligibleIds);
 	private sealed record BirthdayRoster(IQueryable<Student> Population, IQueryable<StudentBirthdayOccurrences.Occurrence> Occurrences, StudentRecordsPolicy Policy);
 }

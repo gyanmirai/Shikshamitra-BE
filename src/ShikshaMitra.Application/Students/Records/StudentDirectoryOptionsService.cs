@@ -42,7 +42,7 @@ public class StudentDirectoryOptionsService(IUserScopeAccessService scopes, IRep
 				scope.WildcardDivisionStandardIds.Contains(standard.Id) || divisionQuery.Any(d => d.StandardId == standard.Id && scope.DivisionIds.Contains(d.Id))
 			select new { Standard = standard, Stage = stage, Medium = medium, Board = board };
 		var boardOptions = await AsyncExecuter.ToListAsync(hierarchy.Select(h => new { h.Board.Id, h.Board.Type, h.Board.AcademicYearId }).Distinct());
-		result.Boards = boardOptions.Select(b => new StudentDirectoryOptionDto { Id = b.Id, Name = b.Type.ToString(), ParentId = b.AcademicYearId }).OrderBy(b => b.Name).ToList();
+		result.Boards = boardOptions.Select(b => new StudentDirectoryOptionDto { Id = b.Id, Name = b.Type.ToString(), BoardType = b.Type.ToString(), ParentId = b.AcademicYearId }).OrderBy(b => b.Name).ToList();
 		result.Mediums = await AsyncExecuter.ToListAsync(hierarchy.Select(h => new StudentDirectoryOptionDto { Id = h.Medium.Id, Name = h.Medium.Name, ParentId = h.Board.Id }).Distinct().OrderBy(o => o.Name));
 		result.Stages = await AsyncExecuter.ToListAsync(hierarchy.Select(h => new { h.Stage.Id, h.Stage.Name, ParentId = h.Medium.Id, h.Stage.SortOrder })
 			.Distinct().OrderBy(o => o.ParentId).ThenBy(o => o.SortOrder).ThenBy(o => o.Name).ThenBy(o => o.Id)

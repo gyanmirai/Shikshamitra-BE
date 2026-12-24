@@ -22,7 +22,7 @@ internal static class ReportDateTimeDisplay
 		"Fare effective from", "Status date", "Demand date", "Due date", "Balance date", "Requested", "Effective",
 		"Last UDISE export", "Exit date", "Activation date", "Inquiry date", "Next follow-up", "Started date",
 		"Submitted date", "Decision date", "Finalized date", "Activated date", "Last action date", "Opening date",
-		"Closing date"
+		"Closing date", "Week Starting", "Birthday Date"
 	};
 	private static readonly string[] InputDateFormats = ["yyyy-MM-dd", "dd/MM/yyyy", DateFormat];
 	private static readonly string[] InputWallClockFormats =

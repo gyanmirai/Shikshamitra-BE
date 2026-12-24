@@ -103,7 +103,7 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 				SchoolName = result.SchoolName, SchoolAddress = result.SchoolAddress, Warnings = result.Warnings
 			}, HrReportingEngine.Json));
 			var renderStarted = Stopwatch.GetTimestamp();
-			var bytes = request.Format == "pdf" ? HrReportingDocumentWriter.Pdf(current, result) : HrReportingDocumentWriter.Excel(current, result);
+			var bytes = request.Format == "pdf" ? HrReportingDocumentWriter.Pdf(current, result) : await HrReportingDocumentWriter.ExcelAsync(current, result);
 			var rendered = Stopwatch.GetTimestamp();
 			foreach (var page in HrReportingEngine.CreatePages(current, result))
 				await pages.InsertAsync(page);

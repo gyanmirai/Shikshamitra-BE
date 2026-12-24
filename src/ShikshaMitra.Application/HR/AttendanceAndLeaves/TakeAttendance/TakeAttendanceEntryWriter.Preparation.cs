@@ -23,11 +23,19 @@ public partial class TakeAttendanceEntryWriter
 		IReadOnlyDictionary<Guid, Guid?> employeeStageMap,
 		EmployeeAttendance? existing,
 		IReadOnlyList<ApprovedAttendanceLeaveRow> approvedLeaves,
-		AttendanceRecordSource? source = null)
+		AttendanceRecordSource? source = null,
+		LockedAttendanceDay? batch = null)
 	{
 		var entry = parsedEntry.Entry;
 		var normalizedRemarks = TakeAttendanceSaveEntryParser.TruncateForStorage(entry.Remarks, AttendanceRemarksMaxLength);
-		var employee = await employeeRepository.GetAsync(parsedEntry.EmployeeId);
+		var employee = batch is null
+			? await employeeRepository.GetAsync(parsedEntry.EmployeeId)
+			: batch.Employees.GetValueOrDefault(parsedEntry.EmployeeId)
+				?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(Employee), parsedEntry.EmployeeId);
+
+		Task<AttendanceSchoolTimeZoneSetting> ResolveZoneAsync(ApprovedAttendanceLeaveRow? leave) =>
+			batch is not null && existing is null && leave is null ? batch.Zone.Value : timeZones.ResolveAsync(existing, leave);
+
 		employeeStageMap.TryGetValue(parsedEntry.EmployeeId, out var assignmentStageId);
 		var resolvedStageId = assignmentStageId ?? existing?.EducationMediumStageId;
 		await accessService.EnsureEmployeeScopeAllowedAsync(scope, resolvedStageId);
@@ -75,7 +83,7 @@ public partial class TakeAttendanceEntryWriter
 				desired.TimeOut = parsedEntry.FromImportLog ? parsedEntry.LegacyOut : TakeAttendanceSaveEntryParser.TryParseTime(entry.OutTime, dateOnly);
 				if (!string.IsNullOrWhiteSpace(entry.InTime) || !string.IsNullOrWhiteSpace(entry.OutTime))
 				{
-					var zone = await timeZones.ResolveAsync(existing, null);
+					var zone = await ResolveZoneAsync(null);
 					var arrival = AttendanceSchoolClockParser.ResolveSource(dateOnly, entry.InTime, desired.TimeIn, zone.Zone!);
 					var departure = AttendanceSchoolClockParser.ResolveSource(dateOnly, entry.OutTime, desired.TimeOut, zone.Zone!);
 					AttendancePunchEvidenceRules.Validate(arrival, departure, employee.Id, dateOnly, approvedHalfDay: false);
@@ -86,7 +94,8 @@ public partial class TakeAttendanceEntryWriter
 					desired.CanonicalPunchAdopted = true;
 					desired.AcceptedSchoolTimeZoneId = zone.Key;
 				}
-				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
+				var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
+					batch is null ? null : (policies, batch.Shifts, batch.History), employee, dateOnly,
 					desired.TimeIn, desired.TimeOut,
 					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn,
 					schoolLocalDeparture: desired.SchoolLocalTimeOut,
@@ -104,7 +113,7 @@ public partial class TakeAttendanceEntryWriter
 			var hasReplacement = edits.Value.In.Operation == AttendancePunchOperation.Replace ||
 				edits.Value.Out.Operation == AttendancePunchOperation.Replace;
 			var zone = protectedTarget || hasReplacement
-				? await timeZones.ResolveAsync(existing, currentLeave) : default;
+				? await ResolveZoneAsync(currentLeave) : default;
 			var punchIn = ResolveSide(edits.Value.In, new(existing?.TimeIn, existing?.SchoolLocalTimeIn, existing?.ResolvedPunchInUtc), entry.InPunchEdit?.Value);
 			var punchOut = ResolveSide(edits.Value.Out, new(existing?.TimeOut, existing?.SchoolLocalTimeOut, existing?.ResolvedPunchOutUtc), entry.OutPunchEdit?.Value);
 			AttendancePunchEvidenceRules.Validate(punchIn, punchOut, employee.Id, dateOnly, currentLeave is not null);
@@ -130,7 +139,8 @@ public partial class TakeAttendanceEntryWriter
 			}
 			else if (!statusOnly && !(punchIn.IsCanonical && punchOut.IsCanonical && punchOut.SchoolClock <= punchIn.SchoolClock))
 			{
-				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
+				var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
+					batch is null ? null : (policies, batch.Shifts, batch.History), employee, dateOnly,
 					desired.TimeIn, desired.TimeOut,
 					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn,
 					schoolLocalDeparture: desired.SchoolLocalTimeOut,

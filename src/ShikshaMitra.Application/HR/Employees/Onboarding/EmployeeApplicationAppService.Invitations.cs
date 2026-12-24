@@ -18,8 +18,9 @@ public partial class EmployeeApplicationAppService
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Add)]
 	public async Task<EmployeeApplicationInviteDto> CreateAsync(CreateEmployeeApplicationInviteDto input)
 	{
-		if (!CurrentTenant.Id.HasValue)
-			throw new Volo.Abp.Authorization.AbpAuthorizationException();
+		// Do not hold the request transaction across the independent invite insert.
+		using (unitOfWorkManager.Begin(requiresNew: true, isTransactional: false))
+			await RequireSchoolScopeAsync();
 		var workAssignment = input.WorkAssignment == null ? null : await workAssignmentValidator.ValidateAsync(input.WorkAssignment);
 
 		var token = CreateRawToken();

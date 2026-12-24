@@ -85,17 +85,20 @@ public partial class EmployeePayrollAppService(
 		var statutory = await statutoryProfiles.GetProjectionAsync(employeeId);
 		dto.PayrollDetails.EpfNumber = statutory.Profile.PfNumber;
 		dto.PayrollDetails.UanNumber = statutory.Profile.UanNumber;
-		dto.PayrollDetails.AccountNumber = await VisibleAccountNumberAsync(dto.PayrollDetails.AccountNumber);
+		dto.PayrollDetails.AccountNumber = await VisibleAccountNumberAsync(employeeId, dto.PayrollDetails.AccountNumber);
 		return dto;
 	}
 
-	private async Task<string?> VisibleAccountNumberAsync(string? accountNumber)
+	private async Task<string?> VisibleAccountNumberAsync(Guid employeeId, string? accountNumber)
 	{
 		if (string.IsNullOrWhiteSpace(accountNumber)) return null;
 
 		if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add) &&
 			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit))
+		{
+			await bankAudit.RecordRevealAsync(employeeId);
 			return accountNumber;
+		}
 
 		return SalarySlipProjectionFormatting.MaskAccountNumber(accountNumber);
 	}

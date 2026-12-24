@@ -3,7 +3,7 @@ module: hr
 domain: payslips
 content_type: Reference
 status: active
-updated_on: 2026-10-07
+updated_on: 2026-12-24
 owner: product-and-engineering
 audience: humans-and-agents
 ---
@@ -96,8 +96,24 @@ Existing self-contained access tokens remain subject to the unchanged host valid
 Concurrency covers both records, duplicate addresses are rejected, and request replay cannot undo a later account change.
 No separate payslip address, arbitrary recipient override, new grant seed or real-email verification transport is introduced.
 Queued delivery resolves the current account address when claimed.
-Changing the address after claim but before transport fails that attempt with RECIPIENT_CHANGED; HR must request a new attempt explicitly.
-An in-progress provider call and an account change serialize on the existing tenant fence, so the account change cannot commit between the final recipient check and that provider call.
+Changing the address after claim but before transport fails that attempt with `RECIPIENT_CHANGED`.
+HR must request a new attempt explicitly.
+The worker rechecks the requester, employee scope, recipient and current document before committing a `SENDING` marker under the tenant fence.
+History shows this as `PROCESSING`.
+The worker releases the fence and transaction before calling SMTP.
+An active handoff blocks a change to that employee's account email or a replacement of that document with HTTP 409 (`HR:Payroll:030051`).
+Other employee and school writes can proceed.
+Retry a blocked edit after delivery finishes.
+
+Only direct DNS lookup failures and connection refusals qualify for automatic retry.
+The worker schedules retries after one and five minutes on the same attempt and reports `QUEUED` with `SEND_RETRY_SCHEDULED`.
+Attempts retain the originally claimed address and repeat authorization and currency checks.
+The third connection failure ends the attempt as `FAILED` with `SEND_CONNECTION_FAILED`.
+A new manual send conflicts with a pending retry or active claim, and repeating the original request key returns the existing attempt.
+Connection resets, timeouts and other ambiguous transport errors result in `UNCERTAIN`.
+The recovery job checks the 30-minute lease and records abandoned handoffs as `UNCERTAIN` without resending.
+Confirm receipt before explicitly resending.
+Use `PayslipDeliveryRetry_Tests`, `PayslipDeliveryCurrency_Tests` and the [interrupted worker test](../testing.md) with separate disposable databases.
 
 | ID | Requirement | Acceptance evidence |
 | --- | --- | --- |

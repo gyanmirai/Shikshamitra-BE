@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.Timetable.Substitutions;
 using ShikshaMitra.Common;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
@@ -36,6 +37,13 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 		await new Scenario(factory, output).RunAsync();
 	}
 
+	[AttendanceRegisterCapacityPostgresFact(AttendanceRegisterCapacityPostgresFactory.BulkVariable)]
+	public async Task Bulk_attendance_reuses_staff_and_policy_reads_and_locks_the_shift_set_once()
+	{
+		using var factory = new AttendanceRegisterCapacityPostgresFactory(AttendanceRegisterCapacityPostgresFactory.BulkVariable);
+		await new Scenario(factory, output).SaveBulkAsync();
+	}
+
 	private sealed partial class Scenario(PayrollPostgresTestFactory factory, ITestOutputHelper output, bool dense = false) : ShikshaMitraApiTestBase(factory)
 	{
 		private const string StaffPrefix = "Capacity Staff";
@@ -45,6 +53,51 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 		private readonly int[] markedOffsets = dense || Environment.GetEnvironmentVariable("HR_ATTENDANCE_REGISTER_DENSE") == "1"
 			? Enumerable.Range(0, 44 * 7).Where(offset => offset % 7 < 5).ToArray()
 			: Enumerable.Range(0, 8).Select(index => 1 + index * 28).ToArray();
+
+		public async Task SaveBulkAsync()
+		{
+			await EnsureDefaultTestUserHasTenantWideScopeAsync();
+			var date = SeededAttendanceCalendar.WorkingDay;
+			var (_, employees) = await SeedAsync(100, start: date.AddDays(-28));
+			using var commands = new SqlCommandCount();
+			var start = Stopwatch.GetTimestamp();
+			using var response = await Client.PostAsJsonAsync("/api/hr/attendance/take-attendance/day/save", new
+			{
+				attendanceDate = date.ToString("yyyy-MM-dd"),
+				entries = employees.Select(employeeId => new { employeeId, statusWire = "PRESENT", inTime = "09:00", outTime = "17:00" })
+			}, JsonOptions);
+			output.WriteLine($"Bulk save n={employees.Length}: {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms, {commands.Count} commands, {commands.ShiftLocks} employee lock commands, {commands.StaffReads} staff reads, {commands.PolicyReads} attendance policy reads, {commands.ShiftReads} shift reads, {commands.AvailabilityReads} timetable reads.");
+			response.IsSuccessStatusCode.ShouldBeTrue(await response.Content.ReadAsStringAsync());
+			var saved = await response.Content.ReadFromJsonAsync<TakeAttendance.TakeAttendanceSaveOutput>(JsonOptions);
+			saved!.UpsertedCount.ShouldBe(employees.Length);
+			commands.ShiftLocks.ShouldBe(1);
+			commands.StaffReads.ShouldBeInRange(1, 20);
+			commands.PolicyReads.ShouldBeInRange(1, 10);
+			commands.ShiftReads.ShouldBeInRange(1, 10);
+			commands.AvailabilityReads.ShouldBe(1);
+			await AssertTimetableMatchesAsync(date, employees);
+		}
+
+		private async Task AssertTimetableMatchesAsync(DateOnly date, Guid[] employees)
+		{
+			using var scope = Factory.Services.CreateScope();
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var attendance = await services.GetRequiredService<IEmployeeAttendanceRepository>().GetListAsync(x =>
+				x.AttendanceDate == date && Enumerable.Contains(employees, x.EmployeeId));
+			attendance.Count.ShouldBe(employees.Length);
+			var when = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+			var availability = await services.GetRequiredService<IRepository<TeacherAvailability, Guid>>().GetListAsync(x =>
+				x.AvailabilityDate == when && x.SourceType == TeacherAvailabilitySource.Attendance && !x.IsCancelled &&
+				x.TeacherId.HasValue && Enumerable.Contains(employees, x.TeacherId.Value));
+			var unavailable = attendance.Where(x => x.StatusType != EmployeeAttendanceStatusType.Present).ToList();
+			availability.Count.ShouldBe(unavailable.Count);
+			var byTeacher = availability.ToDictionary(x => x.TeacherId!.Value);
+			foreach (var row in unavailable)
+				byTeacher[row.EmployeeId].SourceEntityId.ShouldBe(row.Id);
+			await unit.CompleteAsync();
+		}
 
 		public async Task RunAsync()
 		{
@@ -167,7 +220,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 			}
 		}
 
-		private async Task<(DateOnly First, Guid[] EmployeeIds)> SeedAsync(int staffCount, SchoolSeed? school = null)
+		private async Task<(DateOnly First, Guid[] EmployeeIds)> SeedAsync(int staffCount, SchoolSeed? school = null, DateOnly? start = null)
 		{
 			using var scope = Factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
@@ -175,7 +228,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
 			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(school?.YearId ?? Factory.SeededAcademicYearId);
-			var first = DateOnly.FromDateTime(year.StartDate);
+			var first = start ?? DateOnly.FromDateTime(year.StartDate);
 			var shift = await services.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>().GetAsync(school?.ShiftId ?? Factory.SeededShiftId);
 			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 			var template = school?.Template ?? await db.Set<Employee>().AsNoTracking().FirstAsync(employee => employee.TenantId == tenantId);
@@ -242,6 +295,16 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 		private readonly IDisposable all;
 		private readonly List<IDisposable> subscriptions = [];
 		private int count;
+		private int staffReads;
+		private int policyReads;
+		public int StaffReads => Volatile.Read(ref staffReads);
+		public int PolicyReads => Volatile.Read(ref policyReads);
+		private int availabilityReads;
+		public int AvailabilityReads => Volatile.Read(ref availabilityReads);
+		private int shiftReads;
+		public int ShiftReads => Volatile.Read(ref shiftReads);
+		private int shiftLocks;
+		public int ShiftLocks => Volatile.Read(ref shiftLocks);
 		private int fullPunchReads;
 		private int groupedPunchReads;
 		private int trackedStaff;
@@ -270,8 +333,20 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 				Interlocked.Increment(ref trackedStaff);
 			if (value.Key != RelationalEventId.CommandExecuted.Name) return;
 			Interlocked.Increment(ref count);
-			if (value.Value is not CommandExecutedEventData data ||
-				!data.Command.CommandText.Contains("\"AppEmployeeAttendances\"", StringComparison.Ordinal)) return;
+			if (value.Value is not CommandExecutedEventData data) return;
+			var sql = data.Command.CommandText;
+			if (sql.Contains("FROM \"AppEmployees\"", StringComparison.Ordinal))
+			{
+				if (sql.Contains("FOR UPDATE", StringComparison.Ordinal)) Interlocked.Increment(ref shiftLocks);
+				else Interlocked.Increment(ref staffReads);
+			}
+			if (sql.Contains("FROM \"HR_AttendancePolicies\"", StringComparison.Ordinal))
+				Interlocked.Increment(ref policyReads);
+			if (sql.Contains("FROM \"HR_EmployeeShiftAssignments\"", StringComparison.Ordinal))
+				Interlocked.Increment(ref shiftReads);
+			if (sql.Contains("FROM \"academic_TeacherAvailabilities\"", StringComparison.Ordinal))
+				Interlocked.Increment(ref availabilityReads);
+			if (!sql.Contains("\"AppEmployeeAttendances\"", StringComparison.Ordinal)) return;
 			if (data.Command.CommandText.Contains("\"ResolvedPunchInUtc\"", StringComparison.Ordinal))
 				Interlocked.Increment(ref fullPunchReads);
 			if (data.Command.CommandText.Contains("GROUP BY", StringComparison.OrdinalIgnoreCase))
@@ -292,15 +367,16 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 
 public sealed class AttendanceRegisterCapacityPostgresFactAttribute : FactAttribute
 {
-	public AttendanceRegisterCapacityPostgresFactAttribute()
+	public AttendanceRegisterCapacityPostgresFactAttribute(string variable = AttendanceRegisterCapacityPostgresFactory.Variable)
 	{
-		if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(AttendanceRegisterCapacityPostgresFactory.Variable)))
-			Skip = "Set HR_ATTENDANCE_REGISTER_CAPACITY_TEST_POSTGRES to an empty, disposable loopback payroll_tests_* database.";
+		if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(variable)))
+			Skip = $"Set {variable} to an empty, disposable loopback payroll_tests_* database.";
 	}
 }
 
-internal sealed class AttendanceRegisterCapacityPostgresFactory : PayrollPostgresTestFactory
+internal sealed class AttendanceRegisterCapacityPostgresFactory(string variable = AttendanceRegisterCapacityPostgresFactory.Variable) : PayrollPostgresTestFactory
 {
 	internal const string Variable = "HR_ATTENDANCE_REGISTER_CAPACITY_TEST_POSTGRES";
-	protected override string ConnectionVariable => Variable;
+	internal const string BulkVariable = "HR_ATTENDANCE_BULK_TEST_POSTGRES";
+	protected override string ConnectionVariable => variable;
 }

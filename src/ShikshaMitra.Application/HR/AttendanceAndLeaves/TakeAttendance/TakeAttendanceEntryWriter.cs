@@ -6,6 +6,7 @@ using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Policies;
+using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -19,6 +20,7 @@ public partial class TakeAttendanceEntryWriter(
 	IRepository<Employee, Guid> employeeRepository,
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
 	TakeAttendanceAccessService accessService,
+	EmployeeShiftResolver shiftResolver,
 	HrPolicyResolver policyResolver,
 	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
 	HrAttendanceTimeZoneStore timeZones,
@@ -26,6 +28,37 @@ public partial class TakeAttendanceEntryWriter(
 	: ApplicationService, ITransientDependency
 {
 	private const int AttendanceRemarksMaxLength = 512;
+
+	internal sealed record LockedAttendanceDay(
+		IReadOnlyDictionary<Guid, Employee> Employees,
+		IReadOnlyDictionary<Guid, EmployeeWorkShift> Shifts,
+		Lazy<Task<AttendanceLateReadBatch>> History,
+		Lazy<Task<AttendanceSchoolTimeZoneSetting>> Zone,
+		IDisposable PolicyReads) : IDisposable
+	{
+		public void Dispose() => PolicyReads.Dispose();
+	}
+
+	internal async Task<LockedAttendanceDay> LoadLockedDayAsync(List<Guid> staff, DateOnly date)
+	{
+		var tenant = CurrentTenant.Id;
+		var employees = await employeeRepository.GetListAsync(x => x.TenantId == tenant && staff.Contains(x.Id));
+		var shifts = await shiftResolver.ForDateAsync(staff, date);
+		return new(employees.ToDictionary(x => x.Id), shifts, new(ReadHistoryAsync), new(() => timeZones.ResolveAsync(null, null)),
+			policyResolver.BeginReadBatch(employees, restrictAssignmentsToPage: true));
+
+		// Most days need no late history. When they do, read only this day's staff and earlier punches this month.
+		async Task<AttendanceLateReadBatch> ReadHistoryAsync()
+		{
+			var monthStart = new DateOnly(date.Year, date.Month, 1);
+			using var tracking = employeeAttendanceRepository.DisableTracking();
+			var rows = await employeeAttendanceRepository.GetListAsync(x => x.TenantId == tenant &&
+				staff.Contains(x.EmployeeId) && x.AttendanceDate >= monthStart && x.AttendanceDate < date &&
+				(x.TimeIn.HasValue || x.SchoolLocalTimeIn.HasValue));
+			var assignments = await shiftResolver.LoadAsync(staff, monthStart, date);
+			return new(rows.ToLookup(row => row.EmployeeId), assignments.ToLookup(shift => shift.EmployeeId));
+		}
+	}
 
 	internal async Task<TakeAttendanceSavedEntry> ApplyAsync(PreparedTakeAttendanceEntry entry)
 	{

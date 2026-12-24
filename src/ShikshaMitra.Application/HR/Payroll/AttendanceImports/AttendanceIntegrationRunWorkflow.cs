@@ -46,6 +46,7 @@ public class AttendanceIntegrationRunWorkflow(
 		await payrollWriteGuard.EnsureEditableAsync(parsedRows.Select(x => (x.Row.EmployeeId, x.AttendanceDate)));
 		foreach (var employeeId in parsedRows.Select(row => row.Row.EmployeeId).Distinct().OrderBy(id => id))
 			await shiftFence.LockAsync(employeeId);
+		await accessService.EnsureIndependentImportAsync(parsedRows.Select(x => x.Row.EmployeeId));
 		var batch = CreateBatch(input, batchId, monthYear);
 
 		await attendanceImportBatchRepository.InsertAsync(batch, autoSave: true);

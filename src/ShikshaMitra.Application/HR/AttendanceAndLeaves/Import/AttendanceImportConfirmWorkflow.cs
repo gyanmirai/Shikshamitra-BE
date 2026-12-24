@@ -36,6 +36,8 @@ public class AttendanceImportConfirmWorkflow(
 	IEmployeeRepository employeeRepository,
 	AttendanceImportPunchClassifier punchClassifier,
 	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
+	AttendanceLatePenaltyReconciler latePenalties,
+	TakeAttendanceAccessService access,
 	TakeAttendanceTeacherAvailabilitySyncService availability)
 	: ApplicationService
 {
@@ -66,6 +68,7 @@ public class AttendanceImportConfirmWorkflow(
 		var targets = await scopeReader.ResolveAsync(scope, requested);
 		if (targets.Count != requested.Count)
 			throw new BusinessException(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
+		await access.EnsureIndependentImportAsync(staffIds);
 
 		var availabilityRevision = await availabilityGuard.EnsureAvailableUnderFenceAsync();
 		if (cached.Version != AttendanceImportPreviewCacheItem.CurrentVersion || cached.AvailabilityRevision != availabilityRevision)
@@ -82,6 +85,7 @@ public class AttendanceImportConfirmWorkflow(
 		var confirmedFacts = await VerifyAllRowsAsync(cached.Rows, targets, captureModeLookup, employees, approvalLookup, staffIds);
 		var createdCount = 0;
 		var replacedCount = 0;
+		var punches = new List<AttendancePunchChange>();
 		foreach (var row in cached.Rows)
 		{
 			var key = (row.EmployeeId, row.AttendanceDate);
@@ -93,6 +97,7 @@ public class AttendanceImportConfirmWorkflow(
 			{
 				TenantId = CurrentTenant.Id, EmployeeId = row.EmployeeId, AttendanceDate = row.AttendanceDate
 			};
+			punches.Add(new(attendance, AttendancePunchChange.Capture(existing)));
 			facts.ApplyTo(attendance);
 			attendance.StatusType = row.StatusType;
 			attendance.Source = AttendanceRecordSource.CsvImport;
@@ -112,6 +117,7 @@ public class AttendanceImportConfirmWorkflow(
 				await availability.SyncAsync(new TakeAttendanceSavedEntry(employees[row.EmployeeId], attendance, HadAcceptedHalfDay: hadAcceptedHalf));
 		}
 
+		await latePenalties.ReconcileAsync(punches);
 		importBatch.MarkConfirmed(cached.Rows.Count, createdCount, replacedCount, Clock.Now);
 		await attendanceImportBatchRepository.UpdateAsync(importBatch, autoSave: true);
 

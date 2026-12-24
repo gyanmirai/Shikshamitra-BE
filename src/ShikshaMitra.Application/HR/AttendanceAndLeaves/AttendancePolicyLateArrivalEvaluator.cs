@@ -12,11 +12,15 @@ using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
+internal sealed record AttendanceLateReadBatch(
+	ILookup<Guid, EmployeeAttendance> Rows,
+	ILookup<Guid, EmployeeShiftAssignment> Shifts);
+
 public class AttendancePolicyLateArrivalEvaluator(
 	IEmployeeAttendanceRepository employeeAttendanceRepository, EmployeeShiftResolver shiftResolver)
 	: ITransientDependency
 {
-	public async Task<EmployeeAttendanceStatusType> EvaluateAsync(
+	internal async Task<EmployeeAttendanceStatusType> EvaluateAsync(
 		Guid employeeId,
 		DateOnly attendanceDate,
 		AttendancePolicy policy,
@@ -27,7 +31,8 @@ public class AttendancePolicyLateArrivalEvaluator(
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext,
 		CancellationToken cancellationToken,
 		TimeOnly? schoolLocalArrival = null,
-		TimeOnly? expectedWorkStart = null)
+		TimeOnly? expectedWorkStart = null,
+		Lazy<Task<AttendanceLateReadBatch>>? history = null)
 	{
 		var comparisonClock = schoolLocalArrival?.ToTimeSpan() ?? timeIn.UtcDateTime.TimeOfDay;
 		var lateMinutes = (comparisonClock - (expectedWorkStart ?? shift.StartTime).ToTimeSpan()).TotalMinutes;
@@ -41,17 +46,9 @@ public class AttendancePolicyLateArrivalEvaluator(
 			attendanceDate,
 			policy.GraceTime,
 			currentMonthPunchContext,
-			cancellationToken) + 1;
-		var effectiveTrigger = Math.Max(
-			policy.MaxLateAllowedPerMonth + 1,
-			policy.PenaltyCountThreshold > 0 ? policy.PenaltyCountThreshold : 1);
-
-		var penaltyStatus = policy.PenaltyType switch
-		{
-			AttendancePenaltyType.DeductHalfDay => EmployeeAttendanceStatusType.HalfDayLeave,
-			AttendancePenaltyType.DeductFullDay => EmployeeAttendanceStatusType.FullDayLeave,
-			_ => (EmployeeAttendanceStatusType?) null
-		};
+			cancellationToken, history is null ? null : await history.Value) + 1;
+		var effectiveTrigger = Trigger(policy);
+		var penaltyStatus = PenaltyStatus(policy);
 
 		if (policy.PenaltyType == AttendancePenaltyType.None)
 		{
@@ -114,9 +111,10 @@ public class AttendancePolicyLateArrivalEvaluator(
 		DateOnly attendanceDate,
 		int graceTime,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		AttendanceLateReadBatch? batch)
 	{
-		var history = await ReadPriorEvidenceAsync(employeeId, attendanceDate, currentMonthPunchContext, cancellationToken);
+		var history = await ReadPriorEvidenceAsync(employeeId, attendanceDate, currentMonthPunchContext, cancellationToken, batch);
 		return history.Count(day => day.Clock is TimeOnly arrival && day.Expected is TimeOnly start &&
 			ExceedsGrace(arrival, start, graceTime));
 	}
@@ -129,10 +127,10 @@ public class AttendancePolicyLateArrivalEvaluator(
 
 	internal async Task<IReadOnlyList<AttendancePriorLateEvidence>> ReadPriorEvidenceAsync(
 		Guid employeeId, DateOnly attendanceDate, IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext,
-		CancellationToken cancellationToken = default)
+		CancellationToken cancellationToken = default, AttendanceLateReadBatch? batch = null)
 	{
 		var monthStart = new DateOnly(attendanceDate.Year, attendanceDate.Month, 1);
-		var rows = await employeeAttendanceRepository.GetListAsync(
+		var rows = batch?.Rows[employeeId] ?? await employeeAttendanceRepository.GetListAsync(
 			x => x.EmployeeId == employeeId &&
 				 x.AttendanceDate >= monthStart &&
 				 x.AttendanceDate < attendanceDate &&
@@ -145,7 +143,7 @@ public class AttendancePolicyLateArrivalEvaluator(
 		var currentBatchDates = currentBatchPunches
 			.Select(x => x.AttendanceDate)
 			.ToHashSet();
-		var assignments = await shiftResolver.LoadAsync([employeeId], monthStart, attendanceDate);
+		var assignments = batch?.Shifts[employeeId] ?? await shiftResolver.LoadAsync([employeeId], monthStart, attendanceDate);
 		AttendancePriorLateEvidence ToEvidence(AttendancePolicyEvaluationPunchContext punch)
 		{
 			if (punch.SchoolLocalArrival is TimeOnly arrival && punch.AcceptedExpectedStart is TimeOnly start)
@@ -160,7 +158,17 @@ public class AttendancePolicyLateArrivalEvaluator(
 			.OrderBy(punch => punch.AttendanceDate).Select(ToEvidence).ToList();
 	}
 
-	private static int GetStatusSeverity(EmployeeAttendanceStatusType status) => status switch
+	internal static int Trigger(AttendancePolicy policy) =>
+		Math.Max(policy.MaxLateAllowedPerMonth + 1, Math.Max(1, policy.PenaltyCountThreshold));
+
+	internal static EmployeeAttendanceStatusType? PenaltyStatus(AttendancePolicy policy) => policy.PenaltyType switch
+	{
+		AttendancePenaltyType.DeductHalfDay => EmployeeAttendanceStatusType.HalfDayLeave,
+		AttendancePenaltyType.DeductFullDay => EmployeeAttendanceStatusType.FullDayLeave,
+		_ => null
+	};
+
+	internal static int GetStatusSeverity(EmployeeAttendanceStatusType status) => status switch
 	{
 		EmployeeAttendanceStatusType.FullDayLeave => 3,
 		EmployeeAttendanceStatusType.HalfDayLeave => 2,

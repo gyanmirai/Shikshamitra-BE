@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.SalarySlips;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -24,7 +25,8 @@ namespace ShikshaMitra.HR.Employees.PersonalInfo;
 [RemoteService(false)]
 public class EmployeeAccountEmailAppService(IEmployeeRepository employees, IdentityUserManager users,
 	IEmployeeAuthorizationService access, IPayrollInputRevisionStore fence, HrAuditWriter audit,
-	IRepository<HrAuditEvent, Guid> auditEvents, EmployeeCredentialRevoker credentials) : ApplicationService, IEmployeeAccountEmailAppService
+	IRepository<HrAuditEvent, Guid> auditEvents, EmployeeCredentialRevoker credentials,
+	PayslipDeliveryQueue deliveryQueue) : ApplicationService, IEmployeeAccountEmailAppService
 {
 	private const string AuditAction = "account_email_changed";
 
@@ -66,6 +68,7 @@ public class EmployeeAccountEmailAppService(IEmployeeRepository employees, Ident
 		}
 		if (!string.Equals(Map(employee, user).ConcurrencyToken, input.ConcurrencyToken, StringComparison.Ordinal))
 			throw new BusinessException(HRErrorCodes.EmployeeAccountEmailConflict);
+		await deliveryQueue.EnsureRecipientCanChangeAsync(employeeId);
 		var duplicate = await users.FindByEmailAsync(email);
 		var usesEmailAsUserName = string.Equals(user.UserName, user.Email, StringComparison.OrdinalIgnoreCase);
 		var duplicateName = usesEmailAsUserName ? await users.FindByNameAsync(email) : null;

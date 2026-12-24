@@ -129,7 +129,7 @@ public class TakeAttendanceDayReader(
 				.OrderBy(e => e.FirstName).ThenBy(e => e.LastName).ThenBy(e => e.Id)
 				.Skip(skip).Take(size)
 				.Select(e => new TakeAttendanceDayProjection.EmployeeRow(
-					e.Id, e.EmployeeGroup, e.FirstName, e.MiddleName, e.LastName, e.EmployeeCode, e.Department)));
+					e.Id, e.EmployeeGroup, e.FirstName, e.MiddleName, e.LastName, e.EmployeeCode, e.Department, e.UserId == scope.UserId)));
 
 			var ids = employees.Select(e => e.Id).ToList();
 			var attendanceRows = await asyncExecuter.ToListAsync(attendanceQuery
@@ -157,6 +157,9 @@ public class TakeAttendanceDayReader(
 
 			response.Items = TakeAttendanceDayProjection.BuildRows(employees, attendanceByEmployee, leaveByEmployee,
 				shifts, captureModes, date, holiday, holidayReason);
+			if (employees.Any(e => e.IsOwnAttendance) && await accessService.CanEditOwnAttendanceAsync())
+				foreach (var row in response.Items.Where(x => x.IsOwnAttendance))
+					row.CanEditOwnAttendance = true;
 			var distinctCaptureModes = response.Items.Select(x => x.CaptureMode)
 				.Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToList();
 			if (distinctCaptureModes.Count == 1)

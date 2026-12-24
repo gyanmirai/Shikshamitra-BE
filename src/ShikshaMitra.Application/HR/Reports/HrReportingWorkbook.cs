@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using System.Xml;
 using ClosedXML.Excel;
 
@@ -16,8 +17,8 @@ internal sealed partial class HrReportingWorkbook(XmlWriter sheet, List<string> 
 	private const int Header = 5;
 	private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
-	internal static byte[] Write(HrReportingResult report, string name, string context, string timezone,
-		bool reviewSheet, IEnumerable<string> details)
+	internal static async Task<byte[]> WriteAsync(HrReportingResult report, string name, string context, string timezone,
+		bool reviewSheet, IEnumerable<string> details, IAsyncEnumerable<List<Dictionary<string, object?>>>? pages)
 	{
 		using var data = new MemoryStream();
 		using (var archive = new ZipArchive(data, ZipArchiveMode.Create, leaveOpen: true))
@@ -25,7 +26,7 @@ internal sealed partial class HrReportingWorkbook(XmlWriter sheet, List<string> 
 			WritePackage(archive);
 			var escaped = new List<string>();
 			using (var writer = Worksheet(archive, 1))
-				new HrReportingWorkbook(writer, escaped).WriteReport(report, name, context, timezone, reviewSheet);
+				await new HrReportingWorkbook(writer, escaped).WriteReportAsync(report, name, context, timezone, reviewSheet, pages);
 			using (var writer = Worksheet(archive, 2))
 				new HrReportingWorkbook(writer, escaped).WriteDetails(details);
 			WriteEscapedStrings(archive, escaped);
@@ -49,8 +50,12 @@ internal sealed partial class HrReportingWorkbook(XmlWriter sheet, List<string> 
 		sheet.WriteEndElement();
 	}
 
-	private void WriteReport(HrReportingResult report, string name, string context, string timezone, bool reviewSheet)
+	private async Task WriteReportAsync(HrReportingResult report, string name, string context, string timezone,
+		bool reviewSheet, IAsyncEnumerable<List<Dictionary<string, object?>>>? pages)
 	{
+		await using var iterator = pages?.GetAsyncEnumerator();
+		var rows = iterator == null ? report.Rows : await iterator.MoveNextAsync() ? iterator.Current : [];
+		var written = 0;
 		var columns = report.Columns;
 		var zone = TimeZoneInfo.FindSystemTimeZoneById(timezone);
 		sheet.WriteStartElement("worksheet", Ns);
@@ -59,7 +64,7 @@ internal sealed partial class HrReportingWorkbook(XmlWriter sheet, List<string> 
 		{
 			sheet.WriteStartElement("cols", Ns);
 			for (var i = 0; i < columns.Count; i++)
-				WriteColumn(i + 1, SampleWidth(report, columns[i]));
+				WriteColumn(i + 1, SampleWidth(rows, columns[i]));
 			sheet.WriteEndElement();
 		}
 		sheet.WriteStartElement("sheetData", Ns);
@@ -71,22 +76,28 @@ internal sealed partial class HrReportingWorkbook(XmlWriter sheet, List<string> 
 		foreach (var column in columns) Text(column.Label, "1");
 		sheet.WriteEndElement();
 
-		foreach (var row in report.Rows)
+		while (rows.Count > 0)
 		{
-			sheet.WriteStartElement("row", Ns);
-			foreach (var field in columns)
+			foreach (var row in rows)
 			{
-				var wrap = reviewSheet && field.Id is "earningBreakdown" or "deductionBreakdown";
-				WriteCell(field.Type, HrReportingDocumentWriter.Scalar(row.GetValueOrDefault(field.Id)), zone, wrap);
+				sheet.WriteStartElement("row", Ns);
+				foreach (var field in columns)
+				{
+					var wrap = reviewSheet && field.Id is "earningBreakdown" or "deductionBreakdown";
+					WriteCell(field.Type, HrReportingDocumentWriter.Scalar(row.GetValueOrDefault(field.Id)), zone, wrap);
+				}
+				sheet.WriteEndElement();
 			}
-			sheet.WriteEndElement();
+			written += rows.Count;
+			if (iterator == null || !await iterator.MoveNextAsync()) break;
+			rows = iterator.Current;
 		}
 		if (report.Totals.Count > 0) WriteTotals(report);
 		sheet.WriteEndElement();
 		if (columns.Count > 0)
 		{
 			sheet.WriteStartElement("autoFilter", Ns);
-			sheet.WriteAttributeString("ref", $"A{Header}:{XLHelper.GetColumnLetterFromNumber(columns.Count)}{Header + report.Rows.Count}");
+			sheet.WriteAttributeString("ref", $"A{Header}:{XLHelper.GetColumnLetterFromNumber(columns.Count)}{Header + written}");
 			sheet.WriteEndElement();
 		}
 		sheet.WriteEndElement();
@@ -109,11 +120,11 @@ internal sealed partial class HrReportingWorkbook(XmlWriter sheet, List<string> 
 		sheet.WriteEndElement();
 	}
 
-	private static int SampleWidth(HrReportingResult report, HrReportFieldDto field)
+	private static int SampleWidth(List<Dictionary<string, object?>> rows, HrReportFieldDto field)
 	{
 		var width = field.Type switch { "datetime" => 22, "date" => 15, _ => 12 };
 		width = Math.Max(width, field.Label.Length + 5);
-		foreach (var row in report.Rows.Take(195))
+		foreach (var row in rows.Take(195))
 		{
 			var text = HrReportingDocumentWriter.Scalar(row.GetValueOrDefault(field.Id));
 			width = Math.Max(width, (text?.Length ?? 0) + 3);

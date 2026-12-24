@@ -11,6 +11,7 @@ using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.BlobStoring;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities;
@@ -42,13 +43,15 @@ public partial class EmployeeApplicationAppService(
 	IPayrollInputRevisionStore payrollFence,
 	EmployeePersonalInfoProjection personalInfoProjection,
 	EmployeeActivationReadinessService activationReadiness,
-	EmployeeWorkAssignmentValidator workAssignmentValidator)
+	EmployeeWorkAssignmentValidator workAssignmentValidator,
+	HrUserScopeAccessService scopes)
 	: ApplicationService, IEmployeeApplicationAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
 	public async Task<PagedResultDto<EmployeeApplicationListItemDto>> GetListAsync(GetEmployeeApplicationListInput input)
 	{
-		var query = await applicationRepository.GetQueryableAsync();
+		var school = await RequireSchoolScopeAsync();
+		var query = (await applicationRepository.GetQueryableAsync()).Where(x => x.TenantId == school);
 
 		if (input.Status.HasValue)
 		{
@@ -114,9 +117,22 @@ public partial class EmployeeApplicationAppService(
 		await applicationRepository.DeleteAsync(application, autoSave: true);
 	}
 
-	private async Task<EmployeeApplication> GetApplicationAsync(Guid id)
+	// A proposed work assignment cannot establish a candidate's academic access boundary.
+	private async Task<Guid> RequireSchoolScopeAsync()
 	{
-		return await applicationRepository.GetAsync(id)
+		if (CurrentTenant.Id is not Guid school || CurrentUser.Id is not Guid actor)
+			throw new AbpAuthorizationException();
+		var scope = await scopes.GetUserScopeAsync(actor);
+		if (scope.TenantId != school || !HrUserScopeAccess.HasHrWideAccess(scope))
+			throw new AbpAuthorizationException();
+		return school;
+	}
+
+	private async Task<EmployeeApplication> GetApplicationAsync(Guid id, bool forFinalization = false)
+	{
+		var school = await RequireSchoolScopeAsync();
+		if (forFinalization) await payrollFence.LockAsync();
+		return await applicationRepository.GetAsync(x => x.Id == id && x.TenantId == school)
 			?? throw new EntityNotFoundException(typeof(EmployeeApplication), id);
 	}
 }

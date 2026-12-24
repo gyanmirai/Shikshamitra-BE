@@ -10,6 +10,7 @@ public static partial class HRErrorCodes
 	public const string PayslipDocumentRequired = "HR:Payroll:030045";
 	public const string PayslipSchoolDetailsRequired = "HR:Payroll:030046";
 	public const string PayslipConflict = "HR:Payroll:030047";
+	public const string PayslipDeliveryInProgress = "HR:Payroll:030051";
 	public const string PayslipCorrectionPending = "HR:Payroll:030048";
 	public const string SalaryTdsReviewRequired = "HR:Payroll:030050";
 	public const string PayslipSettlementInvalid = "HR:Payroll:030049";

@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-23
+updated_on: 2026-12-24
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -439,6 +439,17 @@ Use trusted localhost HTTPS, payroll preview workers, automatic email off and ca
    Set `PAYSLIP_BROWSER_SETTLEMENT_EMPLOYEE` to that employee's ID and `PAYSLIP_BROWSER_SETTLEMENT_MONTH` to the target `yyyy-MM`, then run `prepare-settlement-attendance` exactly once.
 
 ## HR review regression checks
+
+For `Bulk_attendance_reuses_staff_and_policy_reads_and_locks_the_shift_set_once`, set `HR_ATTENDANCE_BULK_TEST_POSTGRES` to an empty disposable loopback database named `payroll_tests_*`.
+Use a fresh database for each run.
+The HTTP request saves late arrivals for 100 employees and checks the saved count, bounded staff and policy reads and a single employee lock query.
+Compare SQL counts and elapsed time separately.
+
+Test administrator self-edits with and without a reason, non-administrator edits, and operator imports that include the caller.
+Correct an earlier late arrival and verify the later penalty changes or the full operation rolls back when a dependent day is locked.
+Check that revealing a full bank account generates an audit event without any account values.
+Use an ineffective ESIC policy for one employee and verify the other employee remains reviewable.
+Run `HrReportingPostgres_Tests` on a separate disposable database to exercise missing pages, cross-page downloads and expired file removal.
 
 Use a new disposable loopback database for each PostgreSQL class.
 Use a payroll operator whose login is independent of the staff being reviewed.

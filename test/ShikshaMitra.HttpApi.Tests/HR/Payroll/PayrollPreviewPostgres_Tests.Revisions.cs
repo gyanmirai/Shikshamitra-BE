@@ -17,6 +17,40 @@ namespace ShikshaMitra.HR.Payroll;
 public partial class PayrollPreviewPostgres_Tests
 {
 	[PayrollPostgresFact]
+	public async Task Ineffective_esi_policy_blocks_only_the_affected_staff_member()
+	{
+		const string month = "2026-09";
+		using var client = Factory.CreateClient();
+		var school = await SeedSchoolAsync(client, 2, 4231);
+		var blocked = school.Employees[0];
+		await WithDatabaseAsync(async db =>
+		{
+			var policy = new Statutory.EsiPolicy(Guid.NewGuid(), school.Tenant, "No effective rule", "NO_RULE", false);
+			db.Add(policy);
+			await db.SaveChangesAsync();
+			await db.Set<Compensation.EmployeeCompensationRevision>().Where(x => x.EmployeeId == blocked)
+				.ExecuteUpdateAsync(set => set.SetProperty(x => x.EsiPolicyId, policy.Id));
+		}, school.Tenant);
+		using var start = await client.PostAsJsonAsync(Previews, new { month });
+		start.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+		var run = (await start.Content.ReadFromJsonAsync<PayrollPreviewStatusDto>(JsonOptions))!;
+		await ExecuteAsync(run.Id, school.Tenant);
+		var rows = await client.GetFromJsonAsync<RunPayrollResponse>($"{Previews}/{run.Id}/employees", JsonOptions);
+		rows!.Items.Single(x => x.EmployeeId == blocked).IssueCodes.ShouldContain("ESI_POLICY_REQUIRED");
+		rows.Items.Single(x => x.EmployeeId != blocked).IssueCodes.ShouldNotContain("ESI_POLICY_REQUIRED");
+		foreach (var id in school.Employees)
+		{
+			using var response = await client.PostAsJsonAsync("/api/payroll/run/reviews", new PayrollRunReviewRequest
+			{
+				Month = month, PreviewRunId = run.Id, AcademicYearId = run.AcademicYearId,
+				EmployeeIds = [id], OperationId = Guid.NewGuid()
+			});
+			if (id == blocked) ((int)response.StatusCode).ShouldBeInRange(400, 499);
+			else response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		}
+	}
+
+	[PayrollPostgresFact]
 	public async Task Two_batches_review_one_thousand_staff_and_one_correction_preserves_the_other_999()
 	{
 		const string month = "2026-09";

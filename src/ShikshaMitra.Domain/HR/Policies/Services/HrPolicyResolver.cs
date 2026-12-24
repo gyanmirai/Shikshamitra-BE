@@ -71,7 +71,7 @@ public partial class HrPolicyResolver(
 		HrPolicyAssignment? proposedAssignment = null,
 		Guid? replacedAssignmentId = null)
 	{
-		var resolvedAcademicYearId = academicYearId ?? await ResolveAcademicYearIdAsync(date, cancellationToken);
+		var resolvedAcademicYearId = academicYearId ?? await ReadAsync($"date:{date.Date.Ticks}", () => ResolveAcademicYearIdAsync(date, cancellationToken));
 		var targetDate = date.Date;
 		var employee = await ReadAsync($"employee:{employeeId}", () => employeeRepository.GetAsync(employeeId, cancellationToken: cancellationToken));
 		var resolution = await assignmentResolver.ResolveForEmployeeAsync(

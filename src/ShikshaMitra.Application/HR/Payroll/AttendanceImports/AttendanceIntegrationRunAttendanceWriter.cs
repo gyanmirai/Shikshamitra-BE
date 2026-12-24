@@ -20,6 +20,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
 	IEmployeeLeaveRepository leaveRepository,
 	AttendanceImportPunchClassifier punchClassifier,
+	AttendanceLatePenaltyReconciler latePenalties,
 	TakeAttendanceTeacherAvailabilitySyncService availability)
 	: ApplicationService, ITransientDependency
 {
@@ -41,6 +42,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 				group.Select(row => row.Row.EmployeeId).Distinct().ToList(), group.Key)).Select(leave => (group.Key, leave)));
 		var approveLookup = approved.ToLookup(item => (item.Leave.EmployeeId, item.Date), item => item.Leave);
 		var outcome = new AttendanceIntegrationRunOutcome();
+		var punches = new List<AttendancePunchChange>();
 		foreach (var (parsedRow, index) in parsedRows.Select((row, index) => (row, index))
 			.OrderBy(item => item.row.AttendanceDate).ThenBy(item => item.row.Row.EmployeeId))
 		{
@@ -53,6 +55,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 				employeeById,
 				existingLookup,
 				earlier,
+				punches,
 				captureMode,
 				approveLookup[(parsedRow.Row.EmployeeId, parsedRow.AttendanceDate)].ToList());
 			outcome.ImportRows.Add(importRow.Row);
@@ -60,6 +63,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 			outcome.Replaced += importRow.Replaced ? 1 : 0;
 		}
 
+		await latePenalties.ReconcileAsync(punches);
 		return outcome;
 	}
 
@@ -95,6 +99,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		Dictionary<Guid, Employee> employeeById,
 		Dictionary<string, EmployeeAttendance> existingLookup,
 		List<AttendancePolicyEvaluationPunchContext> punchContext,
+		List<AttendancePunchChange> punches,
 		AttendanceCaptureMode captureMode,
 		IReadOnlyList<ApprovedAttendanceLeaveRow> approved)
 	{
@@ -135,6 +140,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		{
 			TenantId = CurrentTenant.Id, EmployeeId = row.EmployeeId, AttendanceDate = dateOnly
 		};
+		punches.Add(new(attendance, AttendancePunchChange.Capture(existing)));
 		facts.ApplyTo(attendance);
 		attendance.StatusType = status;
 		attendance.Source = AttendanceRecordSource.Integration;

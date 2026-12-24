@@ -86,6 +86,12 @@ public class PayslipWorkerProcess_Tests
 	[PayslipWorkerChildFact]
 	public async Task Delivery_worker_child()
 	{
+		// The seed host generated disposable keys. The child must open the same encrypted fixture.
+		var key = Environment.GetEnvironmentVariable("SHIKSHAMITRA_HR_KEY_1");
+		var lookup = Environment.GetEnvironmentVariable("SHIKSHAMITRA_HR_LOOKUP_KEY");
+		HrTestKeys.Initialize();
+		Environment.SetEnvironmentVariable("SHIKSHAMITRA_HR_KEY_1", key);
+		Environment.SetEnvironmentVariable("SHIKSHAMITRA_HR_LOOKUP_KEY", lookup);
 		using var factory = new PayslipWorkerAttachFactory();
 		using var scope = factory.Services.CreateScope();
 		var directory = Environment.GetEnvironmentVariable("PAYSLIP_WORKER_CHILD_ARTIFACTS")!;

@@ -1,6 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
+using System.Net;
 using System.IO;
 using System.Linq;
 using System.Net.Mail;
@@ -12,7 +12,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Npgsql;
 using NSubstitute;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
@@ -156,21 +155,21 @@ public class PayslipDeliveryCurrency_Tests
 			{
 				factory.BlockNextProviderCall();
 				var sending = ExecuteAsync(factory, oldAttempt.Id);
-				Task<PayslipCorrectionDto>? reissue = null;
 				try
 				{
 					await factory.ProviderReached.WaitAsync(TimeSpan.FromSeconds(25));
 					factory.Messages.Count.ShouldBe(before);
-					factory.Barrier.Observe("INSERT INTO \"HR_PayrollInputRevisions\"");
-					reissue = ReissueAsync();
-					await factory.Barrier.Observed.WaitAsync(TimeSpan.FromSeconds(25));
-					await WaitForBlockedMutationAsync();
-					reissue.IsCompleted.ShouldBeFalse();
+					// Unrelated HR writes must progress while the provider is stalled.
+					await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync(
+						"/api/payroll/payslip-settings", settings, Json).WaitAsync(TimeSpan.FromSeconds(10)));
+					await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/apply",
+						new PayslipCorrectionActionDto { ConcurrencyStamp = reviewed.ConcurrencyStamp }, Json)
+						.ShouldRejectAsync(HRErrorCodes.PayslipDeliveryInProgress, HttpStatusCode.Conflict);
 					(await api.GetFromJsonAsync<List<PayslipDocumentDto>>(documentsUrl, Json))!.Single(x => x.IsCurrent).Id.ShouldBe(original.Id);
 				}
 				finally { factory.ReleaseProvider(); }
 				await sending;
-				completed = await reissue.ShouldNotBeNull();
+				completed = await ReissueAsync();
 				var acceptedOriginal = factory.Messages.Skip(before).Single();
 				acceptedOriginal.Recipient.ShouldBe(original.RecipientEmail);
 				Convert.ToHexString(SHA256.HashData(acceptedOriginal.Pdf)).ShouldBe(original.Sha256);
@@ -292,20 +291,19 @@ public class PayslipDeliveryCurrency_Tests
 			{
 				factory.BlockNextProviderCall();
 				var sending = ExecuteAsync(factory, attempt.Id);
-				Task? changing = null;
 				try
 				{
 					await factory.ProviderReached.WaitAsync(TimeSpan.FromSeconds(25));
-					factory.Barrier.Observe("INSERT INTO \"HR_PayrollInputRevisions\"");
-					changing = ChangeAsync();
-					await factory.Barrier.Observed.WaitAsync(TimeSpan.FromSeconds(25));
-					await WaitForBlockedMutationAsync();
-					changing.IsCompleted.ShouldBeFalse();
+					await api.PutAsJsonAsync(accountUrl, input, Json).WaitAsync(TimeSpan.FromSeconds(10))
+						.ShouldRejectAsync(HRErrorCodes.PayslipDeliveryInProgress, HttpStatusCode.Conflict);
+					await api.PostAsJsonAsync("/api/payroll/payslip-documents/replace-facts",
+						new ReplacePayslipFactsDto { DocumentId = original.Id, Reason = "Check in-flight guard", IdempotencyKey = Guid.NewGuid() }, Json)
+						.ShouldRejectAsync(HRErrorCodes.PayslipDeliveryInProgress, HttpStatusCode.Conflict);
 					(await api.GetFromJsonAsync<EmployeeAccountEmailDto>(accountUrl, Json))!.AccountEmail.ShouldBe(account.AccountEmail);
 				}
 				finally { factory.ReleaseProvider(); }
 				await sending;
-				await changing.ShouldNotBeNull();
+				await ChangeAsync();
 				var accepted = factory.Messages.Skip(before).Single();
 				accepted.Recipient.ShouldBe(account.AccountEmail);
 				Convert.ToHexString(SHA256.HashData(accepted.Pdf)).ShouldBe(original.Sha256);
@@ -364,27 +362,5 @@ public class PayslipDeliveryCurrency_Tests
 			if (++_locks == 2) await beforeSend();
 			return await inner.LockAsync();
 		}
-	}
-
-	private static async Task WaitForBlockedMutationAsync()
-	{
-		var options = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("PAYROLL_PAYSLIP_CURRENCY_TEST_POSTGRES"));
-		if (options.Host is not ("127.0.0.1" or "localhost" or "::1") || options.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)
-			throw new InvalidOperationException("Only inspect the owned loopback fixture.");
-		await using var connection = new NpgsqlConnection(options.ConnectionString);
-		await connection.OpenAsync();
-		await using var command = new NpgsqlCommand("""
-			SELECT COUNT(*)::int FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-			AND query LIKE '%HR_PayrollInputRevisions%'
-			AND cardinality(pg_blocking_pids(pid)) > 0
-			""", connection);
-		var watch = Stopwatch.StartNew();
-		while (watch.Elapsed < TimeSpan.FromSeconds(10))
-		{
-			if ((int) (await command.ExecuteScalarAsync())! > 0) return;
-			await Task.Delay(25);
-		}
-		throw new InvalidOperationException("The mutation did not become blocked on the provider's real PostgreSQL fence.");
 	}
 }

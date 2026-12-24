@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -44,9 +42,15 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 			await access.EnsureDesignAsync(JsonSerializer.Deserialize<HrReportDesignDto>(run.DefinitionJson, HrReportingEngine.Json)!, run.OwnerUserId);
 			await capturedAccess.EnsureAsync(run);
 			var result = JsonSerializer.Deserialize<HrReportingResult>(run.ResultJson, HrReportingEngine.Json)!;
-			var stored = await executor.ToListAsync((await pages.GetQueryableAsync()).Where(x => x.RunId == run.Id).OrderBy(x => x.PageNumber));
-			result.Rows = stored.SelectMany(x => JsonSerializer.Deserialize<List<Dictionary<string, object?>>>(x.RowsJson, HrReportingEngine.Json)!).ToList();
-			var bytes = args.Format == "excel" ? HrReportingDocumentWriter.Excel(run, result) : HrReportingDocumentWriter.Pdf(run, result);
+			byte[] bytes;
+			if (args.Format == "excel")
+				bytes = await HrReportingDocumentWriter.ExcelAsync(run, result, HrReportingPages.ReadAsync(run, pages, executor));
+			else
+			{
+				HrReportingDocumentWriter.EnsurePdfSize(run.RowCount, result.Columns.Count);
+				await foreach (var page in HrReportingPages.ReadAsync(run, pages, executor)) result.Rows.AddRange(page);
+				bytes = HrReportingDocumentWriter.Pdf(run, result);
+			}
 			if (run.ExpiresAt <= clock.Now) throw HrReportingEngine.Invalid("This result expired during file preparation. Generate a new report.");
 			await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(run, args.Format), bytes, overrideExisting: true);
 			run.AttachExport(args.Format); await runs.UpdateAsync(run, true); await uow.CompleteAsync();

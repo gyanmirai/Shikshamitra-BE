@@ -67,6 +67,13 @@ public class HrReportExportJob : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		ErrorMessage = null;
 	}
 
+	public void ReleaseExpiredFile(DateTime now)
+	{
+		if (Status != HrReportExportStatus.Completed || ExpiresAt > now)
+			throw new InvalidOperationException("Only expired completed exports can release their files.");
+		BlobName = null;
+	}
+
 	public void MarkFailed(string errorMessage, DateTime completedAt)
 	{
 		Status = HrReportExportStatus.Failed;

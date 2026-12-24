@@ -13,6 +13,11 @@ public partial class PayrollSnapshotRefresher
 	private async Task AddStatutoryAndSettlementEvidenceAsync(
 		List<RunPayrollItem> computedItems, PayrollComputationInputs inputs, string internalMonthYear, int year, int month)
 	{
+		// Keep the ESIC blocker even when another policy forced the setup-only row.
+		foreach (var item in computedItems)
+			if (inputs.MissingEsiPolicy.Contains(item.EmployeeId))
+				item.IssueCodes.Add(IssueCodes.EsiPolicyRequired);
+
 		var pfMonth = new DateTime(year, month, DateTime.DaysInMonth(year, month));
 		var pfMemberHistory = inputs.PfHandledExternally ? new Dictionary<Guid, bool>() :
 			await pfEligibilityResolver.GetMemberHistoryAsync(computedItems.Select(x => x.EmployeeId).ToList(), pfMonth);

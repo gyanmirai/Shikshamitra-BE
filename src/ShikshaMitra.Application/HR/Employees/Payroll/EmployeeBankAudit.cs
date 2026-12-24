@@ -18,6 +18,10 @@ public class EmployeeBankAudit(HrAuditWriter audit) : ITransientDependency
 		internal readonly string? RoutingCode = details?.IfscCode;
 	}
 
+	internal Task RecordRevealAsync(Guid employeeId) =>
+		audit.WriteAsync(null, "employee_bank", employeeId, "Staff bank account", "revealed",
+			"Staff bank account number viewed.");
+
 	internal Task RecordAsync(Guid employeeId, Before before, EmployeePayrollDetails after)
 	{
 		var changes = new List<HrAuditChangedFieldDto>();

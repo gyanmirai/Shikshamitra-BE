@@ -32,7 +32,7 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
-public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTestBase
+public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTestBase, IAsyncLifetime
 {
 	private readonly IEmployeeApplicationAppService _applications;
 	private readonly IEmployeePersonalInfoAppService _personalInfoAppService;
@@ -81,6 +81,19 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		_currentTenant = GetRequiredService<ICurrentTenant>();
 		_unitOfWorkManager = GetRequiredService<IUnitOfWorkManager>();
 		_guidGenerator = GetRequiredService<IGuidGenerator>();
+	}
+
+	public Task InitializeAsync() => WithUnitOfWorkAsync(() => OnboardingOperatorFixture.GrantSchoolScopeAsync(ServiceProvider));
+	public Task DisposeAsync() => Task.CompletedTask;
+
+	[Fact]
+	public async Task Missing_operator_cannot_read_applications_even_with_claimed_admin_role()
+	{
+		var invite = await CreateInviteAsync($"scope-{Guid.NewGuid():N}@example.test");
+		using var actor = GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity(
+			[new Claim(AbpClaimTypes.UserId, Guid.NewGuid().ToString()), new Claim(AbpClaimTypes.Role, "admin")], "Test")));
+		await Should.ThrowAsync<Volo.Abp.Authorization.AbpAuthorizationException>(() => _applications.GetListAsync(new()));
+		await Should.ThrowAsync<Volo.Abp.Authorization.AbpAuthorizationException>(() => _applications.GetAsync(invite.Application.Id));
 	}
 
 	[Fact]

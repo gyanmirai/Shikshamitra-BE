@@ -530,6 +530,8 @@
         "HR:Payroll:030053": "This school requires payroll approval. Ask the payroll approver to complete this correction.",
         "HR:Payroll:030054": "You prepared part of this correction. Ask another person to recalculate and review it.",
         "HR:Payroll:030057": "You started this correction, so you cannot approve it. Cancel it and ask another person to start a new one.",
+        "HR:Payroll:030055": "Enter a reason of up to 512 characters for deducting no TDS.",
+        "HR:Payroll:030056": "This payroll row does not need a TDS decision. Refresh payroll and check the current issues.",
         "HR:Payroll:030050": "Review salary TDS. Check the tax year, tax inputs, calculated deduction and any existing income tax line.",
         "HR:Payroll:030049": "{reason}",
         "HR:Employee:010039": "The account changed. Reload the account, review the address and try again.",

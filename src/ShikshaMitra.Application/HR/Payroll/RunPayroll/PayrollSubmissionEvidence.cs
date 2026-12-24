@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.DataProtection;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
@@ -26,6 +27,7 @@ public class PayrollSubmissionEvidence(
 	IEmployeePayrollDetailsRepository bankDetails,
 	ISalarySlipRepository slips,
 	PayrollPreviewRunAppService previews,
+	SalaryTdsReviewer salaryTds,
 	IDataProtectionProvider protection,
 	IAsyncQueryableExecuter queries) : ITransientDependency
 {
@@ -92,7 +94,7 @@ public class PayrollSubmissionEvidence(
 				: Fingerprint(projection);
 			result.Add(new(row, item, snapshot, digest));
 		}
-		return result;
+		return await salaryTds.BlocksLockAsync(result.Select(x => x.Item).ToList(), staff.Values, year, monthNumber) ? null : result;
 	}
 
 	internal static string Fingerprint<T>(T value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));

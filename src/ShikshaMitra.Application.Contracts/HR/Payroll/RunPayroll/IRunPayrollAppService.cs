@@ -26,4 +26,6 @@ public interface IRunPayrollAppService : IApplicationService
 	Task<PayrollAdjustmentDto> UpdateAdjustmentAsync(Guid id, PayrollAdjustmentRequest request);
 
 	Task DeleteAdjustmentAsync(Guid id);
+
+	Task RecordNoTdsDueAsync(SalaryTdsDecisionRequest request);
 }

@@ -47,7 +47,7 @@ public partial class PayrollSnapshotRefresher(
 	EsiPayrollConfigurationResolver esiConfigurationResolver,
 	IProfessionalTaxRepository professionalTaxRepository,
 	IRepository<PayslipCorrection, Guid> payslipCorrections,
-	ILogger<PayrollSnapshotRefresher> logger, PfEligibilityResolver pfEligibilityResolver, EmployeeStatutoryProfileResolver statutoryProfiles, PayrollEsiPolicyCompensationRecalculator esiCompensation)
+	ILogger<PayrollSnapshotRefresher> logger, PfEligibilityResolver pfEligibilityResolver, EmployeeStatutoryProfileResolver statutoryProfiles, PayrollEsiPolicyCompensationRecalculator esiCompensation, SalaryTdsReviewer salaryTds)
 	: ITransientDependency
 {
 	public async Task RefreshForEmployeeIdsAsync(

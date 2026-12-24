@@ -10,6 +10,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Setup;
 using ShikshaMitra.Library.Shared;
 using Volo.Abp.MultiTenancy;
@@ -117,6 +118,8 @@ public partial class ShikshaMitraDbContext
 		PayrollAdjustment adjustment when entry.State != EntityState.Modified ||
 			Equals(entry.Property(nameof(adjustment.MonthYear)).OriginalValue, adjustment.MonthYear)
 			=> PayrollRunRules.ParseMonth(adjustment.MonthYear).InternalFormat,
+		// Other months keep their results. Their own calculation reads the decision when it next runs.
+		SalaryTdsDecision decision when entry.State != EntityState.Deleted => decision.RecordedMonth,
 		_ => null
 	};
 

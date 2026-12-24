@@ -51,7 +51,8 @@ public class HrReportingPostgresFactory : ShikshaMitraApiTestFactory
 
 [Trait("Database", "PostgreSQL")]
 [Collection(ApiTestCollection.Name)]
-public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : ShikshaMitraApiTestBase(factory), IClassFixture<HrReportingPostgresFactory>
+public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit.Abstractions.ITestOutputHelper output)
+	: ShikshaMitraApiTestBase(factory), IClassFixture<HrReportingPostgresFactory>
 {
 	private const string Root = "/api/hr/reports/runs";
 	[HrReportingPostgresFact]
@@ -389,6 +390,75 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		// A different tenant must not retrieve a captured run, even with the same action permissions.
 		using var other = await Factory.CreateOtherSchoolAdminAsync();
 		await other.GetAsync(Root + "/" + run.Id).ShouldDenyWithoutDataAsync("templateId");
+	}
+	[HrReportingPostgresFact]
+	public async Task Filtered_page_should_bound_allocations_and_preserve_stable_ties_across_batches()
+	{
+		await PrepareIdentityAsync();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var source = await PostAndReadAsync<HrReportRunDto>(Root, new HrReportCreateRunDto { TemplateId = "builtin:staff-directory", Revision = 1 });
+		var id = Guid.NewGuid();
+		const int count = 10000;
+		using (var services = Factory.Services.CreateScope())
+		{
+			var provider = services.ServiceProvider;
+			using var tenant = provider.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = provider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var runs = provider.GetRequiredService<IRepository<HrReportRun, Guid>>();
+			var stored = await runs.GetAsync(source.Id);
+			var run = new HrReportRun(id, tenantId, stored.OwnerUserId, "Large directory", stored.TemplateId, stored.Revision,
+				stored.DataSource, stored.DefinitionJson, stored.ParametersJson, stored.ScopeJson, DateTimeOffset.UtcNow);
+			var result = new HrReportingResult { Columns = HrReportingCatalogue.Datasets().Single(d => d.Id == "employee").Fields };
+			run.Start(run.AttemptId, DateTimeOffset.UtcNow);
+			run.Complete(run.AttemptId, count, JsonSerializer.Serialize(result, JsonOptions));
+			await runs.InsertAsync(run, true);
+			var pages = provider.GetRequiredService<IRepository<HrReportRunPage, Guid>>();
+			foreach (var indices in Enumerable.Range(0, count).Chunk(HrReportingEngine.StoredPageSize))
+			{
+				var rows = indices.Select(i => new {
+					employeeCode = $"ID{i:00000}", employeeName = "Synthetic staff", department = i % 3 == 0 ? "South" : "North",
+					designation = $"Grade {i % 7}", email = "example@example.invalid", status = "Active",
+					dateOfJoining = "2026-01-01", mobileNo = "", gender = "", dateOfBirth = "", leavingDate = "", statusEffectiveDate = ""
+				});
+				await pages.InsertAsync(new(Guid.NewGuid(), tenantId, id, indices[0] / HrReportingEngine.StoredPageSize,
+					JsonSerializer.Serialize(rows, JsonOptions), run.ExpiresAt));
+			}
+			await uow.CompleteAsync();
+		}
+
+		var criteria = new HrReportTableQueryDto {
+			Filters = [new() { Column = "department", Type = "equals", Value = JsonSerializer.SerializeToElement("North") }],
+			Sorts = [new() { Column = "designation", Direction = "desc" }, new() { Column = "department", Direction = "asc" }] };
+		var expected = Enumerable.Range(0, count).Where(i => i % 3 != 0).OrderByDescending(i => i % 7).ToArray();
+		async Task CheckPage(int page)
+		{
+			var request = new HrReportTablePageQueryDto { Page = page, PageSize = 50, Criteria = criteria };
+			var response = await PostAndReadAsync<HrReportResultPageDto>($"{Root}/{id}/rows/query", request);
+			response.TotalCount.ShouldBe(expected.Length);
+			response.Rows.Select(x => x["employeeCode"]!.ToString()).ShouldBe(expected.Skip((page - 1) * 50).Take(50).Select(i => $"ID{i:00000}"));
+		}
+		await CheckPage(1);
+		var allocations = new List<long>();
+		var durations = new List<double>();
+		for (var sample = 0; sample < 20; sample++)
+		{
+			var before = GC.GetTotalAllocatedBytes(true);
+			var started = System.Diagnostics.Stopwatch.GetTimestamp();
+			await CheckPage(2);
+			durations.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+			allocations.Add(GC.GetTotalAllocatedBytes(true) - before);
+		}
+		output.WriteLine($"Filtered 10k rows: {allocations.Min()} B minimum, {string.Join(", ", durations.Select(x => x.ToString("F1")))} ms.");
+		// Allocation counters include the entire test host. Use the quietest warm sample.
+		allocations.Min().ShouldBeLessThan(40000000L);
+		await CheckPage(134);
+		await CheckPage(201);
+		criteria.Sorts.Clear();
+		expected = expected.Order().ToArray();
+		await CheckPage(130);
+		criteria.Search = "id099";
+		expected = expected.Where(i => i >= 9900).ToArray();
+		await CheckPage(2);
 	}
 	private async Task RenderAgainAsync(Guid runId, Guid tenantId, string format)
 	{

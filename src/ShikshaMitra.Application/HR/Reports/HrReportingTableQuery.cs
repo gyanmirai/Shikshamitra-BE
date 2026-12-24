@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace ShikshaMitra.HR.Reports;
 
-public sealed class HrReportingTableQuery
+public sealed partial class HrReportingTableQuery
 {
 	private readonly HrReportTableQueryDto _query;
 	private readonly Dictionary<string, HrReportFieldDto> _fields;

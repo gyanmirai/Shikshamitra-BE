@@ -61,10 +61,8 @@ public partial class HrReportingWorkspaceAppService
 		var start = (long)(page - 1) * pageSize;
 		if (start > int.MaxValue - pageSize) throw HrReportingEngine.Invalid("Page is outside this result.");
 		if (criteria?.HasCriteria == true)
-		{
-			var matching = table.Apply(await ReadCapturedRowsAsync(run), row => row).ToList();
-			return new() { TotalCount = matching.Count, Page = page, PageSize = pageSize, Rows = matching.Skip((int)start).Take(pageSize).ToList() };
-		}
+			return await table.QueryPageAsync(run.RowCount, page, pageSize, (int)start,
+				selection => HrReportingPages.JsonPagesAsync(run, pages, AsyncExecuter, selection));
 		var firstPage = (int)start / HrReportingEngine.StoredPageSize;
 		var lastPage = ((int)start + pageSize - 1) / HrReportingEngine.StoredPageSize;
 		var stored = await ReadCapturedRowsAsync(run, firstPage, lastPage);
@@ -77,10 +75,13 @@ public partial class HrReportingWorkspaceAppService
 		var run = await AuthorizedAsync(id); EnsureReady(run);
 		var metadata = Map(run);
 		var table = new HrReportingTableQuery(criteria, metadata.Columns, metadata.Parameters.TimeZone);
-		return table.Apply(await ReadCapturedRowsAsync(run), row => row).ToList();
+		var matching = new List<Dictionary<string, object?>>();
+		await foreach (var page in HrReportingPages.ReadAsync(run, pages, AsyncExecuter))
+			matching.AddRange(page.Where(table.Matches));
+		return criteria.Sorts.Count == 0 ? matching : table.Order(matching, row => row).ToList();
 	}
 	private async Task<List<Dictionary<string, object?>>> ReadCapturedRowsAsync(
-		HrReportRun run, int firstPage = 0, int? lastPage = null)
+		HrReportRun run, int firstPage, int lastPage)
 	{
 		var result = new List<Dictionary<string, object?>>();
 		await foreach (var page in HrReportingPages.ReadAsync(run, pages, AsyncExecuter, firstPage, lastPage))

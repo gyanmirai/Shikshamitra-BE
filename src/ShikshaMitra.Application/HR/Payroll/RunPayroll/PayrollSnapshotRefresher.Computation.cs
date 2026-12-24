@@ -75,16 +75,7 @@ public partial class PayrollSnapshotRefresher
 					workingUnitsByDate,
 					payrollPolicyIssueCodes);
 				if (frozen is not null)
-				{
-					if (!frozen.Basis.Days.Any(day => day.EmploymentEligible))
-						throw FrozenPayrollAttendanceBasis.Invalid();
-					workingUnitsByDate = frozen.Basis.Days.ToDictionary(day => day.Date, day => day.MaximumPayableUnits);
-					basis = new PayrollBasisDaysResult(frozen.Basis.BasisDays, frozen.Basis.DayCalculationMode,
-						frozen.Basis.UsedDefaultDayCalculation, WorkingUnitsByDate: workingUnitsByDate)
-					{
-						EmploymentEndDate = frozen.Basis.Days.Where(day => day.EmploymentEligible).Max(day => day.Date)
-					};
-				}
+					(basis, workingUnitsByDate) = ResolveFrozenBasis(frozen.Basis);
 				payrollContextByEmployee[employee.Id] = new PayrollEmployeeComputationContext(
 					resolvedPolicies,
 					workCalendarHolidays,

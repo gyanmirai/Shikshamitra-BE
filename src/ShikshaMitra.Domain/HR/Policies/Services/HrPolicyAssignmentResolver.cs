@@ -146,24 +146,6 @@ public partial class HrPolicyAssignmentResolver(
 		return new HrPolicyAssignmentResolution(winner, steps);
 	}
 
-	private async Task<HrPolicyAssignment[]> GetRankedCandidatesAsync(IEmployeeGroupCandidate employee, Guid academicYearId,
-		(DateTime Start, DateTime End) period, CancellationToken cancellationToken)
-	{
-		var key = (academicYearId, employee.Id);
-		if (!batchRankedAssignments!.TryGetValue(key, out var ranked))
-		{
-			var batchTargetKeys = await GetTargetKeysAsync(employee, null, academicYearId, cancellationToken);
-			var byTarget = await ReadBatchCandidatesAsync(academicYearId, period, cancellationToken);
-			ranked = batchTargetKeys.OrderByDescending(target => target.Specificity)
-				.GroupBy(target => target.Specificity)
-				.SelectMany(tier => tier.SelectMany(target => byTarget[target.TargetKey].Where(candidate => candidate.TargetType == target.TargetType))
-					.OrderByDescending(candidate => candidate.Priority).ThenByDescending(candidate => candidate.EffectiveFrom)
-					.ThenBy(candidate => candidate.Id)).ToArray();
-			batchRankedAssignments.Add(key, ranked);
-		}
-		return ranked;
-	}
-
 	private async Task<List<PolicyTargetKey>> GetTargetKeysAsync(
 		IEmployeeGroupCandidate? employee, Guid? groupId, Guid year, CancellationToken cancellationToken)
 	{

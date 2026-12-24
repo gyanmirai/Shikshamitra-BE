@@ -151,4 +151,12 @@ public partial class LeaveYearEndSettlementWorkflow
 		return (await asyncExecuter.ToListAsync(query.Where(x => employeeIds.Contains(x.Id))))
 			.ToDictionary(x => x.Id);
 	}
+
+	private async Task<bool> AwaitingYearEndAsync(DateTime endDate)
+	{
+		var zone = (await timeZones.ReadAsync()).Zone
+			?? throw new BusinessException(HRErrorCodes.AttendanceTimeZoneUnavailable);
+		var schoolToday = TimeZoneInfo.ConvertTimeFromUtc(clock.Now.ToUniversalTime(), zone).Date;
+		return schoolToday <= endDate.Date;
+	}
 }

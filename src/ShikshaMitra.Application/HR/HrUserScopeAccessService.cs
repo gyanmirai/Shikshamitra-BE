@@ -19,6 +19,9 @@ public class HrUserScopeAccessService(HrMediumStageScopeReader stageScopeReader,
 {
 	public Task<UserScopeContext> GetUserScopeAsync(Guid userId) => scopes.GetUserScopeAsync(userId);
 
+	internal Task<IReadOnlyDictionary<Guid, UserScopeContext>> GetUserScopesAsync(IReadOnlyCollection<Guid> userIds) =>
+		scopes.GetUserScopesAsync(userIds);
+
 	internal Task<UserScopeContext> GetDelegationAuthorityAsync(ICurrentUser actor) =>
 		AcademicScopeDelegation.ResolveAsync(actor, scopes);
 

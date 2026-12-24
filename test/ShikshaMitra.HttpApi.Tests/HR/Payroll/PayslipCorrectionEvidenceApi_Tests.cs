@@ -34,7 +34,7 @@ public sealed class PayslipCorrectionEvidenceFactAttribute : FactAttribute
 	public PayslipCorrectionEvidenceFactAttribute()
 	{
 		if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYROLL_PAYSLIP_CORRECTION_EVIDENCE_TEST_POSTGRES")))
-			Skip = "Set PAYROLL_PAYSLIP_CORRECTION_EVIDENCE_TEST_POSTGRES to a fresh owned loopback payroll_tests_* database.";
+			Skip = "Set PAYROLL_PAYSLIP_CORRECTION_EVIDENCE_TEST_POSTGRES to a fresh owned loopback payroll_tests_* database and run each PostgreSQL test separately.";
 	}
 }
 

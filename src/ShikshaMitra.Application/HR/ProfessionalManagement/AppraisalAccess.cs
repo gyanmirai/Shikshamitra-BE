@@ -31,7 +31,7 @@ public record AppraisalActor(Guid TenantId, Guid UserId, Guid? EmployeeId, HashS
 }
 
 public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTenant, HrReportingAccess identities,
-	IPermissionChecker permissions, IUserScopeService scopes, HrEmployeeScopeQueryService employeeScope,
+	IPermissionChecker permissions, HrUserScopeAccessService scopes, HrEmployeeScopeQueryService employeeScope,
 	HrMediumStageScopeReader stageScopes,
 	IRepository<Employee, Guid> employees, IAsyncQueryableExecuter queryer,
 	IRepository<IdentityUser, Guid> accounts, AdminPermissionAccess permissionRoles, IUserPermissionDenyStore denies) : ITransientDependency
@@ -130,7 +130,7 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 			var scope = resolved[users[pair.ReviewerId]];
 			if (!links.TryGetValue(pair.EmployeeId, out var assigned) ||
 				!assigned.Any(id => stages.TryGetValue(id, out var stage) && stage.AcademicYearId == yearId &&
-					scope.CanAccessMediumStage(id, stage.MediumId, stage.BoardId, stage.AcademicYearId)))
+					HrUserScopeAccess.CanAccessStage(scope, stage)))
 				throw new BusinessException(AppraisalErrors.IneligibleAssignment);
 		}
 	}

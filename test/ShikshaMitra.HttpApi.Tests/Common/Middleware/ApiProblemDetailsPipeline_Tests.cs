@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Localization;
 using Microsoft.Extensions.Logging.Abstractions;
 using ShikshaMitra.Common.Middleware;
+using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.HR;
 using ShikshaMitra.Localization;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
@@ -172,6 +173,9 @@ public class ApiProblemDetailsPipeline_Tests
 	public async Task Proration_clone_errors_preserve_specific_recovery_in_problem_json(bool useResultFilter, string rule, string recovery)
 	{
 		var code = "Finance:ProrationPolicy:" + rule;
+		var expectedStatus = code == ProrationPolicyErrorCodes.DefaultPolicyCannotBeRemoved
+			? StatusCodes.Status409Conflict
+			: StatusCodes.Status400BadRequest;
 		var assembly = typeof(ShikshaMitraDomainSharedModule).Assembly;
 		using var resource = assembly.GetManifestResourceStream(assembly.GetManifestResourceNames()
 			.Single(name => name.EndsWith("Localization.ShikshaMitra.en.json")))!;
@@ -199,7 +203,9 @@ public class ApiProblemDetailsPipeline_Tests
 				new List<IFilterMetadata>(), new ObjectResult(payload) { StatusCode = 400 }, new object());
 			await new ApiProblemDetailsResultFilter(resolver).OnResultExecutionAsync(context,
 				() => Task.FromResult(new ResultExecutedContext(context, new List<IFilterMetadata>(), context.Result, new object())));
-			var result = ((ObjectResult)context.Result).Value.ShouldBeOfType<ProblemDetails>();
+			var response = (ObjectResult)context.Result;
+			response.StatusCode.ShouldBe(expectedStatus);
+			var result = response.Value.ShouldBeOfType<ProblemDetails>();
 			AssertRecovery(result.Detail);
 			result.Extensions["errorCode"].ShouldBe(code);
 		}
@@ -210,7 +216,7 @@ public class ApiProblemDetailsPipeline_Tests
 			foreach (var pair in data) exception.WithData(pair.Key, pair.Value!);
 			await new ApiProblemDetailsMiddleware(_ => throw exception,
 				NullLogger<ApiProblemDetailsMiddleware>.Instance, resolver).InvokeAsync(http);
-			http.Response.StatusCode.ShouldBe(400);
+			http.Response.StatusCode.ShouldBe(expectedStatus);
 			http.Response.ContentType.ShouldBe("application/problem+json");
 			http.Response.Body.Position = 0;
 			using var result = await JsonDocument.ParseAsync(http.Response.Body);

@@ -17,9 +17,10 @@ public partial class HrPolicyResolver
 	{
 		var targetDate = date.Date;
 		var query = await academicYearRepository.GetQueryableAsync();
-		var academicYear = await AsyncExecuter.FirstOrDefaultAsync(query.Where(x =>
-			x.StartDate <= targetDate &&
-			x.EndDate >= targetDate), cancellationToken);
+		// Match the attendance register when academic years overlap.
+		var academicYear = await AsyncExecuter.FirstOrDefaultAsync(query
+			.Where(x => x.StartDate <= targetDate && x.EndDate >= targetDate)
+			.OrderByDescending(x => x.StartDate).ThenBy(x => x.Id), cancellationToken);
 
 		return academicYear?.Id ?? throw new BusinessException(HRErrorCodes.AcademicYearRequiredForPolicyResolution);
 	}

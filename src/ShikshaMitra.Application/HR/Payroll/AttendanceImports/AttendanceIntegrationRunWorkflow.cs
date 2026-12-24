@@ -23,7 +23,11 @@ public class AttendanceIntegrationRunWorkflow(
 	AttendanceIntegrationRunAttendanceWriter attendanceWriter)
 	: ApplicationService, ITransientDependency
 {
-	public async Task<AttendanceIntegrationRunResponseDto> RecordIntegrationRunAsync(AttendanceIntegrationRunRequestDto input)
+	public Task<AttendanceIntegrationRunResponseDto> RecordIntegrationRunAsync(AttendanceIntegrationRunRequestDto input) =>
+		RecordAsync(input, null);
+
+	internal async Task<AttendanceIntegrationRunResponseDto> RecordAsync(
+		AttendanceIntegrationRunRequestDto input, AttendanceDeviceDay? device)
 	{
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
 		if (!CurrentTenant.Id.HasValue || scope.TenantId != CurrentTenant.Id || !HrUserScopeAccess.HasHrWideAccess(scope))
@@ -80,7 +84,7 @@ public class AttendanceIntegrationRunWorkflow(
 
 		await attendanceImportBatchRepository.InsertAsync(batch, autoSave: true);
 
-		var outcome = await attendanceWriter.UpsertAttendanceAndBuildImportRowsAsync(parsedRows, batchId);
+		var outcome = await attendanceWriter.UpsertAttendanceAndBuildImportRowsAsync(parsedRows, batchId, device);
 
 		if (outcome.ImportRows.Count > 0)
 		{

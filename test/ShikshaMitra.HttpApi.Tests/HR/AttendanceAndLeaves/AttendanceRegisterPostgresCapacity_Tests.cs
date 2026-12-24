@@ -78,11 +78,11 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 			await AssertTimetableMatchesAsync(date, employees);
 		}
 
-		private async Task AssertTimetableMatchesAsync(DateOnly date, Guid[] employees)
+		private async Task AssertTimetableMatchesAsync(DateOnly date, Guid[] employees, Guid? tenantId = null)
 		{
 			using var scope = Factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
-			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId ?? Guid.Parse(TestAuthHandler.TestTenantId));
 			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			var attendance = await services.GetRequiredService<IEmployeeAttendanceRepository>().GetListAsync(x =>
 				x.AttendanceDate == date && Enumerable.Contains(employees, x.EmployeeId));
@@ -220,7 +220,8 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 			}
 		}
 
-		private async Task<(DateOnly First, Guid[] EmployeeIds)> SeedAsync(int staffCount, SchoolSeed? school = null, DateOnly? start = null)
+		private async Task<(DateOnly First, Guid[] EmployeeIds)> SeedAsync(int staffCount, SchoolSeed? school = null,
+			DateOnly? start = null, bool seedMarks = true)
 		{
 			using var scope = Factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
@@ -278,6 +279,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 					};
 				}));
 			await unit.CompleteAsync();
+			if (!seedMarks) return (first, employees.Select(employee => employee.Id).ToArray());
 			// Bound tracking and post-commit events when seeding dense histories.
 			var attendance = services.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
 			foreach (var batch in punches.Chunk(2_000))

@@ -32,7 +32,7 @@ public partial class AttendanceDeviceEventAppService(
 	{
 		// Commit the input first. A policy failure for one employee must not lose the other events.
 		List<AttendanceDeviceEventDto> result;
-		Guid[] targets;
+		AttendanceDeviceEventDto[] targets;
 		using (var receive = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true))
 		{
 			var school = await RequireSchoolAsync();
@@ -42,8 +42,9 @@ public partial class AttendanceDeviceEventAppService(
 		}
 
 		if (targets.Length == 0) return result;
-		foreach (var id in targets)
-			await ProcessAsync(id, retry: false);
+		// Later punches may depend on prior late arrivals. Preserve input order in the receipts only.
+		foreach (var day in targets.GroupBy(x => x.AttendanceDate!.Value).OrderBy(group => group.Key))
+			await ProcessDayAsync(day.Key, day.ToArray());
 
 		using var read = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: false);
 		var tenant = await RequireSchoolAsync();

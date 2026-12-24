@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
@@ -14,56 +15,74 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
+internal sealed record AttendanceDeviceDay(
+	TakeAttendanceEntryWriter.LockedAttendanceDay Day,
+	IReadOnlyDictionary<Guid, HrResolvedPolicies> Policies,
+	AttendanceSchoolTimeZoneSetting Zone);
+
 public class AttendanceDevicePairWriter(
 	IEmployeeAttendanceRepository attendance,
-	HrAttendanceWorkCalendarResolver calendars,
 	WorkCalendarHolidayResolver holidays,
-	EmployeeShiftResolver shifts,
+	TakeAttendanceEntryWriter entries,
 	IEmployeeShiftWriteFence shiftFence,
-	HrAttendanceTimeZoneStore zones,
 	AttendanceIntegrationRunWorkflow integration) : ITransientDependency
 {
-	public async Task<Guid> PostAsync(AttendanceDeviceEvent first, AttendanceDeviceEvent second)
+	internal async Task<Guid> PostAsync(IReadOnlyList<(AttendanceDeviceEvent First, AttendanceDeviceEvent Second)> pairs)
 	{
-		var (arrival, departure) = first.Direction == "in" ? (first, second) : (second, first);
-		if (arrival.Direction != "in" || departure.Direction != "out" || arrival.OccurredAt >= departure.OccurredAt ||
-			arrival.IntegrationProvider != departure.IntegrationProvider)
-			throw new BusinessException(HRErrorCodes.AttendanceDeviceAmbiguousPair);
-
-		var zone = (await zones.ReadAsync()).Zone ?? throw new BusinessException(HRErrorCodes.AttendanceTimeZoneUnavailable);
-		if (zone.Id != arrival.SchoolTimeZone || zone.Id != departure.SchoolTimeZone)
-			throw new BusinessException(HRErrorCodes.AttendanceTimeZoneSettingChanged);
-
-		var employee = arrival.EmployeeId;
-		var date = arrival.AttendanceDate;
-		await shiftFence.LockAsync(employee);
-		if (await attendance.AnyAsync(x => x.TenantId == arrival.TenantId &&
-			x.EmployeeId == employee && x.AttendanceDate == date))
-			throw new BusinessException(HRErrorCodes.AttendanceDeviceExistingMark);
-
-		var (policy, calendar) = await calendars.ResolveAttendanceAsync(employee, date.ToDateTime(TimeOnly.MinValue));
-		if (policy.CaptureMode != AttendanceCaptureMode.Integrated)
-			throw new BusinessException(HRErrorCodes.AttendanceDevicePolicyRequired);
-		if (PayrollMonthCalendar.IsWeeklyOff(date.DayOfWeek, calendar.WeeklyOffPattern, calendar.GetCustomWeeklyOffs()) ||
-			(await holidays.GetAsync(calendar.AcademicYearId, calendar))
-				.Any(x => x.IsIncluded && x.FromDate <= date && x.ToDate >= date))
-			throw new BusinessException(HRErrorCodes.AttendanceDeviceNotScheduled);
-		await shifts.RequireAsync(employee, date);
-
-		var receipt = await integration.RecordIntegrationRunAsync(new AttendanceIntegrationRunRequestDto
+		var source = pairs[0].First;
+		var date = source.AttendanceDate;
+		var staff = pairs.Select(x => x.First.EmployeeId).ToList();
+		var request = new AttendanceIntegrationRunRequestDto
 		{
 			FileName = "device-events.json",
 			ExternalCorrelationId = $"device-{Guid.NewGuid():N}",
-			IntegrationProvider = arrival.IntegrationProvider,
-			Rows = [new()
+			IntegrationProvider = source.IntegrationProvider
+		};
+
+		await shiftFence.LockManyAsync(staff);
+		if (await attendance.AnyAsync(x => x.TenantId == source.TenantId &&
+			staff.Contains(x.EmployeeId) && x.AttendanceDate == date))
+			throw new BusinessException(HRErrorCodes.AttendanceDeviceExistingMark);
+
+		using var day = await entries.LoadLockedDayAsync(staff, date);
+		var setting = await day.Zone.Value;
+		var zone = setting.Zone ?? throw new BusinessException(HRErrorCodes.AttendanceTimeZoneUnavailable);
+		var policies = new Dictionary<Guid, HrResolvedPolicies>();
+		var checkedCalendars = new HashSet<Guid>();
+		foreach (var (first, second) in pairs)
+		{
+			var (arrival, departure) = first.Direction == "in" ? (first, second) : (second, first);
+			if (arrival.Direction != "in" || departure.Direction != "out" || arrival.OccurredAt >= departure.OccurredAt ||
+				arrival.IntegrationProvider != departure.IntegrationProvider || arrival.IntegrationProvider != source.IntegrationProvider)
+				throw new BusinessException(HRErrorCodes.AttendanceDeviceAmbiguousPair);
+			if (zone.Id != arrival.SchoolTimeZone || zone.Id != departure.SchoolTimeZone)
+				throw new BusinessException(HRErrorCodes.AttendanceTimeZoneSettingChanged);
+
+			var employee = arrival.EmployeeId;
+			var resolved = await day.Policies(employee);
+			policies.Add(employee, resolved);
+			if (resolved.AttendancePolicy.CaptureMode != AttendanceCaptureMode.Integrated)
+				throw new BusinessException(HRErrorCodes.AttendanceDevicePolicyRequired);
+			var calendar = resolved.AttendanceWorkCalendarPolicy;
+			if (checkedCalendars.Add(calendar.Id) &&
+				(PayrollMonthCalendar.IsWeeklyOff(date.DayOfWeek, calendar.WeeklyOffPattern, calendar.GetCustomWeeklyOffs()) ||
+				 (await holidays.GetAsync(calendar.AcademicYearId, calendar))
+					.Any(x => x.IsIncluded && x.FromDate <= date && x.ToDate >= date)))
+				throw new BusinessException(HRErrorCodes.AttendanceDeviceNotScheduled);
+			if (!day.Shifts.ContainsKey(employee))
+				throw new BusinessException(HRErrorCodes.ShiftAssignmentMissing);
+
+			request.Rows.Add(new()
 			{
 				EmployeeId = employee, AttendanceDate = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
 				Status = EmployeeAttendanceStatusType.Present,
 				TimeIn = TimeZoneInfo.ConvertTime(arrival.OccurredAt, zone).ToString("O", CultureInfo.InvariantCulture),
 				TimeOut = TimeZoneInfo.ConvertTime(departure.OccurredAt, zone).ToString("O", CultureInfo.InvariantCulture)
-			}]
-		});
-		if (receipt.CreatedCount != 1 || receipt.ReplacedCount != 0)
+			});
+		}
+
+		var receipt = await integration.RecordAsync(request, new AttendanceDeviceDay(day, policies, setting));
+		if (receipt.CreatedCount != pairs.Count || receipt.ReplacedCount != 0)
 			throw new BusinessException(HRErrorCodes.AttendanceDeviceExistingMark);
 		return receipt.BatchId;
 	}

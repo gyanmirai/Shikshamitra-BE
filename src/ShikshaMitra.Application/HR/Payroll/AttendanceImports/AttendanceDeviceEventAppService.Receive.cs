@@ -9,7 +9,7 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
 public partial class AttendanceDeviceEventAppService
 {
-	private async Task<(List<AttendanceDeviceEventDto> Receipts, Guid[] Process)> ReceiveAsync(
+	private async Task<(List<AttendanceDeviceEventDto> Receipts, AttendanceDeviceEventDto[] Process)> ReceiveAsync(
 		AttendanceDeviceSubmissionDto input, Guid school)
 	{
 		var provider = input.IntegrationProvider.Trim();
@@ -56,7 +56,7 @@ public partial class AttendanceDeviceEventAppService
 			.GroupBy(x => new { x.EmployeeId, x.AttendanceDate }).Where(g => g.Count() > 1).Select(g => g.Key));
 		var ready = days.Select(x => (x.EmployeeId, x.AttendanceDate)).ToHashSet();
 		var targets = pending.GroupBy(x => (x.EmployeeId!.Value, x.AttendanceDate!.Value))
-			.Where(g => ready.Contains(g.Key)).Select(g => g.First().Id!.Value).ToArray();
+			.Where(g => ready.Contains(g.Key)).Select(g => g.First()).ToArray();
 		return (receipts, targets);
 	}
 

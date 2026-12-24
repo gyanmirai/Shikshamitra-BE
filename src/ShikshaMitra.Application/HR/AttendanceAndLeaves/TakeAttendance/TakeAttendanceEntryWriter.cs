@@ -34,6 +34,7 @@ public partial class TakeAttendanceEntryWriter(
 		IReadOnlyDictionary<Guid, EmployeeWorkShift> Shifts,
 		Lazy<Task<AttendanceLateReadBatch>> History,
 		Lazy<Task<AttendanceSchoolTimeZoneSetting>> Zone,
+		Func<Guid, Task<HrResolvedPolicies>> Policies,
 		IDisposable PolicyReads) : IDisposable
 	{
 		public void Dispose() => PolicyReads.Dispose();
@@ -45,6 +46,7 @@ public partial class TakeAttendanceEntryWriter(
 		var employees = await employeeRepository.GetListAsync(x => x.TenantId == tenant && staff.Contains(x.Id));
 		var shifts = await shiftResolver.ForDateAsync(staff, date);
 		return new(employees.ToDictionary(x => x.Id), shifts, new(ReadHistoryAsync), new(() => timeZones.ResolveAsync(null, null)),
+			id => policyResolver.ResolveAsync(id, date.ToDateTime(TimeOnly.MinValue)),
 			policyResolver.BeginReadBatch(employees, restrictAssignmentsToPage: true));
 
 		// Most days need no late history. When they do, read only this day's staff and earlier punches this month.

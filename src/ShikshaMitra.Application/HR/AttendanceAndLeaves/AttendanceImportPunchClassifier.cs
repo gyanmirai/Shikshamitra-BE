@@ -36,7 +36,8 @@ public class AttendanceImportPunchClassifier(
 		EmployeeAttendance? previous, IReadOnlyList<ApprovedAttendanceLeaveRow> approved,
 		AttendanceCaptureMode mode, EmployeeAttendanceStatusType requested,
 		AttendanceSourcePunch inPunch, AttendanceSourcePunch outPunch,
-		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? context = null)
+		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? context = null,
+		AttendanceSchoolTimeZoneSetting? schoolZone = null)
 	{
 		var marked = approved.Any(leave => leave.HasShiftRelativeEvidence);
 		var protectedAttendance = AttendancePunchEditProtection.HasAcceptedAttendanceEvidence(previous);
@@ -45,9 +46,11 @@ public class AttendanceImportPunchClassifier(
 			throw new BusinessException(HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed);
 
 		var statusOnly = mode == AttendanceCaptureMode.ManualStatus;
-		var zone = protectedAttendance || marked || !statusOnly && (inPunch.IsPresent || outPunch.IsPresent)
+		var zone = protectedAttendance || marked
 			? await zones.ResolveAsync(previous, marked ? approved[0] : null)
-			: default;
+			: !statusOnly && (inPunch.IsPresent || outPunch.IsPresent)
+				? schoolZone ?? await zones.ResolveAsync(null, null)
+				: default;
 
 		var arrival = ReadSide(inPunch);
 		var departure = ReadSide(outPunch);

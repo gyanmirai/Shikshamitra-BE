@@ -23,7 +23,8 @@ public class StudentSubmissionAppService(
     StudentSubmissionManager submissionManager,
     IStudentRepository studentRepository,
     IUserScopeService userScopeService,
-    IAsyncQueryableExecuter asyncExecuter
+    IAsyncQueryableExecuter asyncExecuter,
+    LearningTaskEnrollmentEligibility eligibility
 ) : ApplicationService, IStudentSubmissionAppService
 {
     public async Task<SubmissionUploadResponseDto> UploadHomeworkSubmissionAsync(
@@ -55,6 +56,8 @@ public class StudentSubmissionAppService(
                 .WithData("DivisionId", divisionId);
         }
 
+        await eligibility.EnsureEligibleAsync(homework.AcademicYearId, divisionId,
+            LearningTaskEnrollmentEligibility.AssignedDate(homework, divisionId), input.StudentId);
         var dueDate = schedule?.DueDate ?? homework.DueDate ?? DateTime.UtcNow.AddDays(7);
 
         var submission = await submissionManager.CreateOrGetSubmissionAsync(
@@ -106,6 +109,8 @@ public class StudentSubmissionAppService(
                 .WithData("DivisionId", divisionId);
         await EnsureCurrentUserCanAccessDivisionAsync(assignment, divisionId, nameof(UploadAssignmentSubmissionAsync));
         EnsureAssignmentOpenForSubmission(assignment, schedule);
+        await eligibility.EnsureEligibleAsync(assignment.AcademicYearId, divisionId,
+            LearningTaskEnrollmentEligibility.AssignedDate(assignment, divisionId), input.StudentId);
         var dueDate = schedule.DueDate;
 
         var submission = await submissionManager.CreateOrGetSubmissionForAssignmentAsync(

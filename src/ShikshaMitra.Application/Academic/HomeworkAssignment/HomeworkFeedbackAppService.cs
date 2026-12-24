@@ -35,6 +35,7 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 	private readonly StudentSubmissionManager _submissionManager;
 	private readonly HomeworkAppService _homeworkAppService;
 	private readonly LearningTaskFeedbackEventCapture _feedbackEvents;
+	private readonly LearningTaskEnrollmentEligibility _eligibility;
 
 	public HomeworkFeedbackAppService(
 		IRepository<HomeworkAssignmentEntity, Guid> homeworkRepository,
@@ -46,7 +47,8 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 		IAsyncQueryableExecuter asyncExecuter,
 		StudentSubmissionManager submissionManager,
 		HomeworkAppService homeworkAppService,
-		LearningTaskFeedbackEventCapture feedbackEvents
+		LearningTaskFeedbackEventCapture feedbackEvents,
+		LearningTaskEnrollmentEligibility eligibility
 	)
 	{
 		_homeworkRepository = homeworkRepository;
@@ -59,6 +61,7 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 		_submissionManager = submissionManager;
 		_homeworkAppService = homeworkAppService;
 		_feedbackEvents = feedbackEvents;
+		_eligibility = eligibility;
 	}
 
 	/// <summary>
@@ -145,8 +148,11 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 			})
 		);
 
+		var lateStudents = await _eligibility.GetLateStudentIdsAsync(homework.AcademicYearId, filter.DivisionId,
+			LearningTaskEnrollmentEligibility.AssignedDate(homework, filter.DivisionId), students.Select(student => student.Id).ToArray());
+
 		// 4. Get existing submissions for this homework and division
-		if (studentId.HasValue && students.Count == 0)
+		if (studentId.HasValue && (students.Count == 0 || lateStudents.Contains(studentId.Value)))
 			throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
 		var submissionsQuery = (await _submissionRepository.GetQueryableAsync()).Where(row =>
 			row.HomeworkAssignmentId == filter.HomeworkId && row.DivisionId == filter.DivisionId &&
@@ -189,6 +195,8 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 			{
 				Id = submission?.Id.ToString() ?? Guid.Empty.ToString(),
 				StudentId = student.Id,
+				IsLateJoiner = lateStudents.Contains(student.Id),
+				EligibilityReason = lateStudents.Contains(student.Id) ? LearningTaskEnrollmentEligibility.LateJoinerReason : null,
 				RollNumber = student.RollNo?.ToString() ?? string.Empty,
 				GrNumber = student.GrNumber ?? student.GrNo?.ToString() ?? string.Empty,
 				StudentName =
@@ -215,6 +223,12 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 				SubmissionAttachments = SubmissionAttachmentMapper.Map(submission)
 			};
 
+			if (dto.IsLateJoiner)
+			{
+				dto.EvaluationStatus = "Not Applicable";
+				dto.SubmissionStatusLabel = "Not Applicable";
+				dto.FeedbackStatus = "Not Applicable";
+			}
 			submissionDtos.Add(dto);
 		}
 
@@ -242,6 +256,7 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 
 	private static EvaluationWorkspaceSummaryDto BuildSummary(List<HomeworkSubmissionDto> submissions)
 	{
+		submissions = submissions.Where(row => !row.IsLateJoiner).ToList();
 		var reviewedRows = submissions.Where(s => s.Marks.HasValue && s.TotalMarks.HasValue).ToList();
 
 		return new EvaluationWorkspaceSummaryDto
@@ -334,6 +349,9 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 			homeworkId
 		);
 
+		var divisionId = submission?.DivisionId ?? ResolveStudentDivisionForHomework(studentId, student.DivisionId, homework);
+		await _eligibility.EnsureEligibleAsync(homework.AcademicYearId, divisionId,
+			LearningTaskEnrollmentEligibility.AssignedDate(homework, divisionId), studentId);
 		if (submission == null)
 		{
 			if (homework.SubmissionType != SubmissionType.InPersonSubmission)
@@ -343,7 +361,6 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 					.WithData("HomeworkId", homeworkId);
 			}
 
-			var divisionId = ResolveStudentDivisionForHomework(studentId, student.DivisionId, homework);
 			var dueDate = homework.DivisionSchedules.FirstOrDefault(ds => ds.DivisionId == divisionId)?.DueDate
 				?? homework.DueDate
 				?? DateTime.UtcNow;
@@ -434,6 +451,8 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 				.WithData("HomeworkId", homeworkId);
 		}
 
+		await _eligibility.EnsureEligibleAsync(homework.AcademicYearId, submission.DivisionId,
+			LearningTaskEnrollmentEligibility.AssignedDate(homework, submission.DivisionId), studentId);
 		EnsureStatusTransitionAllowed(submission, input.Status);
 
 		// 3. Update status

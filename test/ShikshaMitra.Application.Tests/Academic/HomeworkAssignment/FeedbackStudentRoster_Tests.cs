@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Homework;
+using ShikshaMitra.Academic.Reports;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.AcademicSetups;
@@ -11,6 +12,7 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.TenantSettings.Divisions;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 using Xunit;
 
@@ -21,7 +23,7 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
-	public async Task Feedback_Should_Include_Active_Students_Admitted_After_The_Task(bool assignment)
+	public async Task Feedback_Should_Show_Late_Joiners_Without_Counting_Them_As_Pending(bool assignment)
 	{
 		await WithUnitOfWorkAsync(async () =>
 		{
@@ -31,6 +33,7 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 				await SeedAllocationAsync();
 				var medium = await GetRequiredService<IRepository<EducationMedium, Guid>>().GetAsync(AcademicMediumId);
 				var taskId = Guid.NewGuid();
+				var assignedAt = DateTime.UtcNow.AddDays(-2);
 				if (assignment)
 				{
 					var type = await GetRequiredService<AssignmentTypeManager>().CreateAsync(AcademicMediumId, "Roster assignment",
@@ -39,7 +42,8 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 						SubmissionType.OnlineText, 10, TenantId, YearId, educationBoardId: medium.EducationBoardId,
 						educationMediumId: AcademicMediumId, evaluationRequired: true, evaluationMethod: EvaluationMethod.Marks);
 					task.DivisionSchedules.Add(new AssignmentDivisionSchedule(Guid.NewGuid(), taskId, DivisionId,
-						null, DateTime.UtcNow.AddDays(1), TenantId));
+						assignedAt, DateTime.UtcNow.AddDays(1), TenantId));
+					task.DivisionSchedules.Single().Publish(assignedAt);
 					await GetRequiredService<IRepository<AssignmentEntity, Guid>>().InsertAsync(task, autoSave: true);
 				}
 				else
@@ -49,7 +53,10 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 						SubmissionType.OnlineText, TenantId, YearId, educationBoardId: medium.EducationBoardId,
 						educationMediumId: AcademicMediumId);
 					task.DivisionSchedules.Add(new HomeworkDivisionSchedule(Guid.NewGuid(), taskId, DivisionId,
-						null, DateTime.UtcNow.AddDays(1), TenantId));
+						assignedAt, DateTime.UtcNow.AddDays(1), TenantId));
+					task.DivisionSchedules.Single().Publish();
+					task.DivisionSchedules.Single().PublishedAt = assignedAt;
+					task.DivisionSchedules.Single().PublishDate = assignedAt;
 					await GetRequiredService<IRepository<HomeworkAssignmentEntity, Guid>>().InsertAsync(task, autoSave: true);
 				}
 
@@ -71,6 +78,9 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 				var seeded = Person("Existing", 1, StudentLifeCycleStatusEnum.Admission);
 				seeded.ApproveAdmission();
 				await students.InsertAsync(seeded, autoSave: true);
+				await GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(
+					StudentEnrollment.Create(Guid.NewGuid(), TenantId, seeded.Id, YearId, StandardId, DivisionId,
+						admissionEffectiveDate: LearningTaskScheduleTimestamp.ToSchoolDate(assignedAt)), autoSave: true);
 				async Task<HomeworkSubmissionsResponseDto> ReadAsync()
 				{
 					if (!assignment) return await GetRequiredService<IHomeworkFeedbackAppService>().GetSubmissionsAsync(AcademicMediumId,
@@ -84,6 +94,9 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 				admitted.AssignGrNumber("GR-000013", null, "Onboarding identifier allocation");
 				admitted.AdmissionApprovalStatus.ShouldBe(StudentEnrollmentApprovalState.Pending);
 				await students.InsertAsync(admitted, autoSave: true);
+				await GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(
+					StudentEnrollment.Create(Guid.NewGuid(), TenantId, admitted.Id, YearId, StandardId, DivisionId,
+						admissionEffectiveDate: DateTime.UtcNow.Date), autoSave: true);
 				foreach (var excluded in new[]
 				{
 					Person("Inactive", 5, StudentLifeCycleStatusEnum.InActive),
@@ -103,9 +116,28 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 				result.Data.Select(row => row.StudentId).ShouldBe(new[] { seeded.Id, admitted.Id });
 				result.Data[1].GrNumber.ShouldBe("GR-000013");
 				result.Data[1].Status.ShouldBe((int)SubmissionStatus.NotSubmitted);
-				result.Data[1].EvaluationStatus.ShouldBe("Not Started");
-				result.Summary.TotalStudents.ShouldBe(2);
-				result.Summary.NotSubmitted.ShouldBe(2);
+				result.Data[1].IsLateJoiner.ShouldBeTrue();
+				result.Data[1].EvaluationStatus.ShouldBe("Not Applicable");
+				result.Data[1].EligibilityReason.ShouldBe(LearningTaskEnrollmentEligibility.LateJoinerReason);
+				result.Data[0].IsLateJoiner.ShouldBeFalse();
+				result.Summary.TotalStudents.ShouldBe(1);
+				result.Summary.NotSubmitted.ShouldBe(1);
+				var eligibility = GetRequiredService<LearningTaskEnrollmentEligibility>();
+				(await Should.ThrowAsync<BusinessException>(() => eligibility.EnsureEligibleAsync(YearId, DivisionId, assignedAt, admitted.Id)))
+					.Code.ShouldBe(HomeworkAssignmentErrorCodes.StudentJoinedAfterAssignment);
+				var stale = assignment
+					? new StudentSubmissionEntity(Guid.NewGuid(), taskId, admitted.Id, DivisionId, DateTime.UtcNow.AddDays(1), TenantId, true)
+					: new StudentSubmissionEntity(Guid.NewGuid(), taskId, admitted.Id, DivisionId, DateTime.UtcNow.AddDays(1), TenantId);
+				await GetRequiredService<IRepository<StudentSubmissionEntity, Guid>>().InsertAsync(stale, autoSave: true);
+				var report = new AcademicReportRequestDto
+				{
+					ReportType = assignment ? AcademicReportTypes.MissingAssignmentReport : AcademicReportTypes.PendingHomeworkReport,
+					Filters = new() { ClassIds = [StandardId], DivisionIds = [DivisionId], StudentIds = [admitted.Id] }
+				};
+				var generator = GetRequiredService<AcademicReportGenerator>();
+				(await generator.GenerateAsync(report, ActorId, TenantId, exportAllRows: false)).Rows.ShouldBeEmpty();
+				(await generator.GenerateAsync(report, ActorId, TenantId, exportAllRows: true)).Rows.ShouldBeEmpty();
+
 
 				var files = new[]
 				{

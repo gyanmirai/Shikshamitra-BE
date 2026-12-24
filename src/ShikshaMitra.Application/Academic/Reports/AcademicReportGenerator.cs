@@ -42,7 +42,8 @@ public partial class AcademicReportGenerator(
     IRepository<HomeworkAssignmentEntity, Guid> homeworkRepository,
     IRepository<StudentSubmissionEntity, Guid> submissionRepository,
     IRepository<AssignmentEntity, Guid> assignmentRepository,
-    IRepository<GradingScale, Guid> gradingScaleRepository) : ITransientDependency
+    IRepository<GradingScale, Guid> gradingScaleRepository,
+    LearningTaskEnrollmentEligibility learningTaskEligibility) : ITransientDependency
 {
     private const int MaxPreviewPageSize = 500;
     private const int MaxFilterIds = 250;
@@ -3568,7 +3569,7 @@ public partial class AcademicReportGenerator(
         List<StudentSubmissionEntity> submissions = [];
         if (hwIds.Any())
         {
-            var subQ = await submissionRepository.GetQueryableAsync();
+            var subQ = await GetEligibleLearningSubmissionsAsync(filters, assignments: false);
             subQ = subQ.Where(s => s.HomeworkAssignmentId.HasValue && hwIds.Contains(s.HomeworkAssignmentId.Value));
             if (filters.DivisionIds?.Any() == true)
                 subQ = subQ.Where(s => filters.DivisionIds.Contains(s.DivisionId));
@@ -3609,13 +3610,8 @@ public partial class AcademicReportGenerator(
             .ToDictionary(g => g.Key, g => g.ToList());
 
         // Load student counts per division
-        var divisionIds = homeworks.SelectMany(GetHomeworkSchedules).Select(x => x.DivisionId).Distinct().ToList();
-        var studentQ = await studentRepository.GetQueryableAsync();
-        var studentCountByDiv = await asyncExecuter.ToListAsync(
-            studentQ.Where(s => s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value))
-                    .GroupBy(s => s.DivisionId!.Value)
-                    .Select(g => new { DivisionId = g.Key, Count = g.Count() }));
-        var studentCountMap = studentCountByDiv.ToDictionary(x => x.DivisionId, x => x.Count);
+        var schedules = await LoadLearningPreviewScheduleKeysAsync(request.Filters, false);
+        var studentCountMap = await ReadLearningScheduleStudentCountsAsync(schedules);
 
         var rows = new List<Dictionary<string, string?>>();
         foreach (var hw in homeworks.OrderBy(h => h.CreationTime))
@@ -3627,7 +3623,7 @@ public partial class AcademicReportGenerator(
             foreach (var (divId, dueDate) in GetHomeworkSchedules(hw))
             {
                 var divName = divisions.GetValueOrDefault(divId, "—");
-                var totalStudents = studentCountMap.GetValueOrDefault(divId, 0);
+                var totalStudents = studentCountMap.GetValueOrDefault((hw.Id, divId), 0);
                 var subs = submissionsByHw.GetValueOrDefault((hw.Id, divId), new());
                 var submittedCount = subs.Count(s => s.Status is SubmissionStatus.Submitted
                     or SubmissionStatus.Late or SubmissionStatus.Reviewed
@@ -3681,13 +3677,8 @@ public partial class AcademicReportGenerator(
             .GroupBy(s => (s.HomeworkAssignmentId!.Value, s.DivisionId))
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        var divisionIds = homeworks.SelectMany(GetHomeworkSchedules).Select(x => x.DivisionId).Distinct().ToList();
-        var studentQ = await studentRepository.GetQueryableAsync();
-        var studentCountByDiv = await asyncExecuter.ToListAsync(
-            studentQ.Where(s => s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value))
-                    .GroupBy(s => s.DivisionId!.Value)
-                    .Select(g => new { DivisionId = g.Key, Count = g.Count() }));
-        var studentCountMap = studentCountByDiv.ToDictionary(x => x.DivisionId, x => x.Count);
+        var schedules = await LoadLearningPreviewScheduleKeysAsync(request.Filters, false);
+        var studentCountMap = await ReadLearningScheduleStudentCountsAsync(schedules);
 
         var rows = new List<Dictionary<string, string?>>();
         foreach (var hw in homeworks.OrderBy(h => h.StandardId).ThenBy(h => h.SubjectId))
@@ -3698,7 +3689,7 @@ public partial class AcademicReportGenerator(
 
             foreach (var (divId, dueDate) in GetHomeworkSchedules(hw))
             {
-                var total = studentCountMap.GetValueOrDefault(divId, 0);
+                var total = studentCountMap.GetValueOrDefault((hw.Id, divId), 0);
                 var subs = submissionsByHw.GetValueOrDefault((hw.Id, divId), new());
                 var submitted = subs.Count(s => s.Status is SubmissionStatus.Submitted
                     or SubmissionStatus.Late or SubmissionStatus.Reviewed
@@ -3749,13 +3740,8 @@ public partial class AcademicReportGenerator(
             .GroupBy(s => s.HomeworkAssignmentId!.Value)
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        var divisionIds = homeworks.SelectMany(GetHomeworkSchedules).Select(x => x.DivisionId).Distinct().ToList();
-        var studentQ = await studentRepository.GetQueryableAsync();
-        var studentCountByDiv = await asyncExecuter.ToListAsync(
-            studentQ.Where(s => s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value))
-                    .GroupBy(s => s.DivisionId!.Value)
-                    .Select(g => new { DivisionId = g.Key, Count = g.Count() }));
-        var studentCountMap = studentCountByDiv.ToDictionary(x => x.DivisionId, x => x.Count);
+        var schedules = await LoadLearningPreviewScheduleKeysAsync(request.Filters, false);
+        var studentCountMap = await ReadLearningScheduleStudentCountsAsync(schedules);
 
         var rows = homeworks
             .GroupBy(h => h.SubjectId)
@@ -3778,7 +3764,7 @@ public partial class AcademicReportGenerator(
                 var rates = hwList.Select(hw =>
                 {
                     var hwSubs = submissionsByHw.GetValueOrDefault(hw.Id, new());
-                    var total = GetHomeworkSchedules(hw).Sum(x => studentCountMap.GetValueOrDefault(x.DivisionId, 0));
+                    var total = GetHomeworkSchedules(hw).Sum(x => studentCountMap.GetValueOrDefault((hw.Id, x.DivisionId), 0));
                     var submitted = hwSubs.Count(s => s.Status is SubmissionStatus.Submitted
                         or SubmissionStatus.Late or SubmissionStatus.Reviewed
                         or SubmissionStatus.Excused or SubmissionStatus.NeedsReview);
@@ -3831,13 +3817,8 @@ public partial class AcademicReportGenerator(
 
         if (!homeworks.Any()) { payload.TotalCount = 0; return payload; }
 
-        var divisionIds = homeworks.SelectMany(GetHomeworkSchedules).Select(x => x.DivisionId).Distinct().ToList();
-        var studentQ = await studentRepository.GetQueryableAsync();
-        var studentCountByDiv = await asyncExecuter.ToListAsync(
-            studentQ.Where(s => s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value))
-                    .GroupBy(s => s.DivisionId!.Value)
-                    .Select(g => new { DivisionId = g.Key, Count = g.Count() }));
-        var studentCountMap = studentCountByDiv.ToDictionary(x => x.DivisionId, x => x.Count);
+        var schedules = await LoadLearningPreviewScheduleKeysAsync(request.Filters, false);
+        var studentCountMap = await ReadLearningScheduleStudentCountsAsync(schedules);
 
         // Expand: one row per (creatorId, subjectId, standardId, divisionId)
         var expanded = homeworks
@@ -3856,14 +3837,15 @@ public partial class AcademicReportGenerator(
                 var className = standards.GetValueOrDefault(g.Key.StandardId, "—");
                 var divName = divisions.GetValueOrDefault(g.Key.Item4, "—");
                 var hwIds = g.Select(x => x.hw.Id).Distinct().ToHashSet();
-                var total = studentCountMap.GetValueOrDefault(g.Key.Item4, 0);
+                var eligible = hwIds.Select(id => studentCountMap.GetValueOrDefault((id, g.Key.Item4), 0)).ToList();
+                var total = eligible.DefaultIfEmpty().Max();
                 var subs = submissions.Where(s =>
                     s.HomeworkAssignmentId.HasValue && hwIds.Contains(s.HomeworkAssignmentId.Value)
                     && s.DivisionId == g.Key.Item4).ToList();
                 var submitted = subs.Count(s => s.Status is SubmissionStatus.Submitted
                     or SubmissionStatus.Late or SubmissionStatus.Reviewed
                     or SubmissionStatus.Excused or SubmissionStatus.NeedsReview);
-                var rate = total > 0 ? Math.Round((double)submitted / (total * hwIds.Count) * 100, 2) : 0;
+                var rate = eligible.Sum() > 0 ? Math.Round((double)submitted / eligible.Sum() * 100, 2) : 0;
 
                 return new Dictionary<string, string?>
                 {
@@ -3986,13 +3968,16 @@ public partial class AcademicReportGenerator(
             .GroupBy(s => s.HomeworkAssignmentId!.Value)
             .ToDictionary(g => g.Key, g => g.ToList());
 
+        var scheduleCounts = await ReadLearningScheduleStudentCountsAsync(await LoadLearningPreviewScheduleKeysAsync(request.Filters, false));
+        var totals = scheduleCounts.GroupBy(pair => pair.Key.TaskId).ToDictionary(g => g.Key, g => g.Sum(pair => pair.Value));
+
         var rows = homeworks
             .OrderBy(h => h.CreationTime)
             .Select(hw =>
             {
                 var subjectName = subjects.GetValueOrDefault(hw.SubjectId, "—");
                 var hwSubs = submissionsByHw.GetValueOrDefault(hw.Id, new());
-                var assignedStudents = hwSubs.Select(s => s.StudentId).Distinct().Count();
+                var assignedStudents = totals.GetValueOrDefault(hw.Id);
                 var submitted = hwSubs.Count(s => s.Status is SubmissionStatus.Submitted
                     or SubmissionStatus.Late or SubmissionStatus.Reviewed
                     or SubmissionStatus.Excused or SubmissionStatus.NeedsReview);
@@ -4370,7 +4355,7 @@ public partial class AcademicReportGenerator(
         List<StudentSubmissionEntity> submissions = [];
         if (aIds.Any())
         {
-            var subQ = await submissionRepository.GetQueryableAsync();
+            var subQ = await GetEligibleLearningSubmissionsAsync(filters, assignments: true);
             subQ = subQ.Where(s => s.AssignmentId.HasValue && aIds.Contains(s.AssignmentId.Value));
             if (filters.DivisionIds?.Any() == true)
                 subQ = subQ.Where(s => filters.DivisionIds.Contains(s.DivisionId));
@@ -4405,13 +4390,8 @@ public partial class AcademicReportGenerator(
 
         if (!assignments.Any()) { payload.TotalCount = 0; return payload; }
 
-        var divisionIds = assignments.SelectMany(GetAssignmentSchedules).Select(x => x.DivisionId).Distinct().ToList();
-        var studentQ = await studentRepository.GetQueryableAsync();
-        var studentCountByDiv = await asyncExecuter.ToListAsync(
-            studentQ.Where(s => s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value))
-                    .GroupBy(s => s.DivisionId!.Value)
-                    .Select(g => new { DivisionId = g.Key, Count = g.Count() }));
-        var studentCountMap = studentCountByDiv.ToDictionary(x => x.DivisionId, x => x.Count);
+        var schedules = await LoadLearningPreviewScheduleKeysAsync(request.Filters, true);
+        var studentCountMap = await ReadLearningScheduleStudentCountsAsync(schedules);
 
         var rows = new List<Dictionary<string, string?>>();
         foreach (var a in assignments.OrderBy(a => a.CreationTime))
@@ -4423,7 +4403,7 @@ public partial class AcademicReportGenerator(
             foreach (var (divId, dueDate) in GetAssignmentSchedules(a))
             {
                 var divName = divisions.GetValueOrDefault(divId, "—");
-                var totalStudents = studentCountMap.GetValueOrDefault(divId, 0);
+                var totalStudents = studentCountMap.GetValueOrDefault((a.Id, divId), 0);
                 rows.Add(new Dictionary<string, string?>
                 {
                     { "AssignmentTitle", a.Title },
@@ -4893,6 +4873,9 @@ public partial class AcademicReportGenerator(
             .GroupBy(s => s.AssignmentId!.Value)
             .ToDictionary(g => g.Key, g => g.ToList());
 
+        var scheduleCounts = await ReadLearningScheduleStudentCountsAsync(await LoadLearningPreviewScheduleKeysAsync(request.Filters, true));
+        var totals = scheduleCounts.GroupBy(pair => pair.Key.TaskId).ToDictionary(g => g.Key, g => g.Sum(pair => pair.Value));
+
         var rows = assignments
             .GroupBy(a => (a.StandardId, a.SubjectId))
             .OrderBy(g => standards.GetValueOrDefault(g.Key.StandardId, ""))
@@ -4919,8 +4902,9 @@ public partial class AcademicReportGenerator(
                 var submitted = allSubs.Count(s => s.Status is SubmissionStatus.Submitted
                     or SubmissionStatus.Late or SubmissionStatus.Reviewed
                     or SubmissionStatus.Excused or SubmissionStatus.NeedsReview);
-                var completionRate = allSubs.Count > 0
-                    ? Math.Round((double)submitted / allSubs.Count * 100, 2) : 0;
+                var eligible = aList.Sum(task => totals.GetValueOrDefault(task.Id));
+                var completionRate = eligible > 0
+                    ? Math.Round((double)submitted / eligible * 100, 2) : 0;
 
                 var avgScore = gradedSubs.Any()
                     ? Math.Round(gradedSubs.Average(x => x.total > 0 ? x.obtained / x.total * 100 : 0), 2) : 0;

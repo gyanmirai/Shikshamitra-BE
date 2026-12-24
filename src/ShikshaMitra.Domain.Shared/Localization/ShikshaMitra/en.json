@@ -1289,6 +1289,7 @@
         "Academic:HomeworkAssignment:020001": "Homework type '{Name}' already exists. Please use a different name.",
         "Academic:HomeworkAssignment:020002": "Homework type was not found.",
         "Academic:HomeworkAssignment:090001": "Academic medium not found.",
+        "Academic:HomeworkAssignment:090009": "This student joined after the task was assigned.",
 
         "Academic:Timetable:010001": "Weekly lecture slot configuration already exists for the selected class.",
         "Academic:Timetable:010002": "Weekly lecture slot configuration was not found.",

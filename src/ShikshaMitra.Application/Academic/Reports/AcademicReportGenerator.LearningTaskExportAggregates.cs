@@ -16,7 +16,7 @@ public partial class AcademicReportGenerator
     {
         var tasks = await GetLearningExportTasksAsync(filters, assignments);
         var ids = tasks.Select(t => t.Id);
-        var submissions = await submissionRepository.GetQueryableAsync();
+        var submissions = await GetEligibleLearningSubmissionsAsync(filters, assignments);
         submissions = assignments
             ? submissions.Where(s => s.AssignmentId.HasValue && ids.Contains(s.AssignmentId.Value))
             : submissions.Where(s => s.HomeworkAssignmentId.HasValue && ids.Contains(s.HomeworkAssignmentId.Value));
@@ -75,6 +75,7 @@ public partial class AcademicReportGenerator
                    {
                        Task = task, Id = schedule == null ? root.Id : schedule.Id,
                        DivisionId = schedule == null ? root.DivisionId : schedule.DivisionId,
+                       AssignedAt = schedule == null ? root.CreationTime : schedule.PublishedAt ?? schedule.PublishDate ?? root.CreationTime,
                        DueDate = schedule == null ? DateTime.MaxValue : schedule.DueDate
                    };
         }
@@ -89,9 +90,26 @@ public partial class AcademicReportGenerator
                    {
                        Task = task, Id = schedule == null ? root.Id : schedule.Id,
                        DivisionId = schedule == null ? root.DivisionId!.Value : schedule.DivisionId,
+                       AssignedAt = schedule == null ? root.CreationTime : schedule.PublishedAt ?? schedule.PublishDate ?? root.CreationTime,
                        DueDate = schedule == null ? root.DueDate!.Value : schedule.DueDate
                    };
         }
+    }
+
+    private async Task<IQueryable<StudentSubmissionEntity>> GetEligibleLearningSubmissionsAsync(
+        AcademicReportFilterDto filters, bool assignments)
+    {
+        var schedules = await GetLearningExportSchedulesAsync(filters, assignments);
+        var starts = await learningTaskEligibility.QueryEnrollmentStartsAsync();
+        var submissions = await submissionRepository.GetQueryableAsync();
+        return submissions.Where(submission => !schedules.Any(schedule =>
+            schedule.Task.Id == (assignments ? submission.AssignmentId : submission.HomeworkAssignmentId) &&
+            schedule.DivisionId == submission.DivisionId && starts.Any(start => start.StudentId == submission.StudentId &&
+                start.DivisionId == submission.DivisionId &&
+                (!schedule.Task.AcademicYearId.HasValue || start.AcademicYearId == schedule.Task.AcademicYearId.Value) &&
+                (start.EffectiveDate.HasValue
+                    ? start.EffectiveDate.Value.Date > schedule.AssignedAt.AddMinutes(330).Date
+                    : start.OnboardedAt.HasValue && start.OnboardedAt.Value.AddMinutes(330).Date > schedule.AssignedAt.AddMinutes(330).Date))));
     }
 
     private async IAsyncEnumerable<LearningScheduleStat> ReadLearningScheduleStatsAsync(
@@ -100,7 +118,6 @@ public partial class AcademicReportGenerator
     {
         var schedules = await GetLearningExportSchedulesAsync(filters, assignments, taskIds);
         var submissions = await GetLearningExportSubmissionsAsync(filters, assignments);
-        var students = await studentRepository.GetQueryableAsync();
         for (var offset = 0; ; offset += batchSize)
         {
             var batch = await asyncExecuter.ToListAsync(schedules.OrderBy(s => s.Task.Id).ThenBy(s => s.Id)
@@ -117,13 +134,12 @@ public partial class AcademicReportGenerator
                     Submitted = g.Count(s => s.Status == SubmissionStatus.Submitted || s.Status == SubmissionStatus.Late ||
                         s.Status == SubmissionStatus.Reviewed || s.Status == SubmissionStatus.Excused || s.Status == SubmissionStatus.NeedsReview)
                 }), cancellationToken)).ToDictionary(s => (s.TaskId, s.DivisionId));
-            var studentCounts = (await asyncExecuter.ToListAsync(students.Where(s => s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value))
-                .GroupBy(s => s.DivisionId!.Value).Select(g => new { Id = g.Key, Count = g.Count() }), cancellationToken)).ToDictionary(s => s.Id, s => s.Count);
+            var studentCounts = await ReadLearningScheduleStudentCountsAsync(batch);
             await EnrichLearningExportAsync(batch, cancellationToken);
             foreach (var source in batch)
             {
                 counts.TryGetValue((source.Task.Id, source.DivisionId), out var count);
-                yield return new(source, count?.Count ?? 0, count?.Submitted ?? 0, studentCounts.GetValueOrDefault(source.DivisionId),
+                yield return new(source, count?.Count ?? 0, count?.Submitted ?? 0, studentCounts.GetValueOrDefault((source.Task.Id, source.DivisionId)),
                     count?.MarkedCount ?? 0, count?.ScoreSum ?? 0);
             }
             if (batch.Count < batchSize) yield break;
@@ -195,9 +211,9 @@ public partial class AcademicReportGenerator
             yield return new(stat.Source, new()
             {
                 ["HomeworkTitle"] = stat.Source.Task.Title, ["Subject"] = stat.Source.Task.SubjectName,
-                ["AssignedStudents"] = stat.DistinctStudents.ToString(), ["Submitted"] = stat.Submitted.ToString(),
-                ["Pending"] = Math.Max(0, stat.DistinctStudents - stat.Submitted).ToString(),
-                ["CompletionPercent"] = LearningPercent(stat.Submitted, stat.DistinctStudents)
+                ["AssignedStudents"] = stat.TotalStudentsAcrossSchedules.ToString(), ["Submitted"] = stat.Submitted.ToString(),
+                ["Pending"] = Math.Max(0, stat.TotalStudentsAcrossSchedules - stat.Submitted).ToString(),
+                ["CompletionPercent"] = LearningPercent(stat.Submitted, stat.TotalStudentsAcrossSchedules)
             });
     }
 

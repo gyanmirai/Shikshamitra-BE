@@ -25,7 +25,8 @@ public class RubricAssessmentAppService(
 		IRepository<AssignmentEntity, Guid> assignmentRepository,
 		IStudentSubmissionRepository submissionRepository,
 		IUserScopeService userScopeService,
-		LearningTaskFeedbackEventCapture feedbackEvents
+		LearningTaskFeedbackEventCapture feedbackEvents,
+		LearningTaskEnrollmentEligibility eligibility
 
 ) : ApplicationService, IRubricAssessmentAppService
 {
@@ -604,11 +605,20 @@ public class RubricAssessmentAppService(
 	{
 		if (!submission.AssignmentId.HasValue)
 		{
+			if (submission.HomeworkAssignmentId.HasValue)
+			{
+				var homeworks = await homeworkRepository.WithDetailsAsync(task => task.DivisionSchedules);
+				var homework = await AsyncExecuter.SingleAsync(homeworks.Where(task => task.Id == submission.HomeworkAssignmentId.Value));
+				await eligibility.EnsureEligibleAsync(homework.AcademicYearId, submission.DivisionId,
+					LearningTaskEnrollmentEligibility.AssignedDate(homework, submission.DivisionId), submission.StudentId);
+			}
 			return;
 		}
 
 		var assignment = await assignmentRepository.GetAsync(submission.AssignmentId.Value, includeDetails: true);
 		await EnsureCurrentUserCanAccessAssignmentDivisionAsync(assignment, submission.DivisionId, operation);
+		await eligibility.EnsureEligibleAsync(assignment.AcademicYearId, submission.DivisionId,
+			LearningTaskEnrollmentEligibility.AssignedDate(assignment, submission.DivisionId), submission.StudentId);
 	}
 
 	private async Task EnsureCurrentUserCanAccessAssignmentDivisionAsync(

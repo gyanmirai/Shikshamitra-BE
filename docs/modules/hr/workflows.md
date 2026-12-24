@@ -76,6 +76,24 @@ Employee workflows create and maintain staff records:
 | Employee status change | Submit target status and remarks, then persist transition and audit metadata | Required remarks, blocked transitions, idempotent same-status behavior, and payroll or attendance eligibility impact |
 | Employee documents | Upload, list, download, replace, and delete configured document types | File size, file type, magic bytes, blob storage, and tenant scope |
 
+### Permanent exit and return
+
+Reassign active direct reports before closing employment.
+Use Staff Status to mark a person Left or Retired.
+The permanent exit closes the linked login and records the last day in the service book atomically.
+Open loans, equipment and settlement checks do not delay revocation.
+Record returns through Library and review equipment and settlement separately in the former employee's service book.
+A restricted Library count remains unknown.
+Review evidence records a decision only and does not post a payment or return an item.
+
+For a return, start a new employment from the last closed record in the same school.
+Supply an assignable role and initial shift and complete fresh payroll setup.
+The prior employee retains their personal details, access history and clearance tasks.
+When the returning person uses the same email, only the disabled identity's login email moves to a reserved non-deliverable address.
+The new account remains disabled until an authorized operator activates the new record.
+Activation schedules the welcome message after commit.
+Do not reuse an earlier credential, direct scope grant, salary or status.
+
 ## Attendance workflows
 
 The HR attendance register resolves the employee's continuous assigned shift for each date.

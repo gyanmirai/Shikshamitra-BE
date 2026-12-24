@@ -9,30 +9,20 @@ namespace ShikshaMitra.HR.Policies;
 public static class HrPolicyGroupMembership
 {
 	public static bool MatchesEmployee(Group group, IEmployeeGroupCandidate employee) =>
-		!group.GetExcludedEmployeeIds().Contains(employee.Id) && MatchesIncludedEmployee(group, employee);
+		BuildMatcher(group)(employee);
 
-	private static bool MatchesIncludedEmployee(Group group, IEmployeeGroupCandidate employee)
+	public static Func<IEmployeeGroupCandidate, bool> BuildMatcher(Group group)
 	{
-		if (group.Members.Any(member =>
-			member.MemberType == GroupMemberType.Employee &&
-			member.MemberId == employee.Id))
-		{
-			return true;
-		}
-
+		var excluded = group.GetExcludedEmployeeIds().ToHashSet();
+		var direct = group.Members.Where(x => x.MemberType == GroupMemberType.Employee)
+			.Select(x => x.MemberId).ToHashSet();
+		var roles = group.RuleBasedRoleIds.ToHashSet();
 		var rules = group.GetRuleBasedEmployeeRules().ToList();
-		var hasDynamicEmployeeSelection = group.RuleBasedRoleIds.Count > 0 || rules.Count > 0;
-		if (!hasDynamicEmployeeSelection)
-		{
-			return false;
-		}
-
-		if (group.RuleBasedRoleIds.Count > 0 && !group.RuleBasedRoleIds.Contains(employee.RoleId))
-		{
-			return false;
-		}
-
-		return rules.All(rule => MatchesRule(employee, rule));
+		return employee => !excluded.Contains(employee.Id) &&
+			(direct.Contains(employee.Id) ||
+				(roles.Count > 0 || rules.Count > 0) &&
+				(roles.Count == 0 || roles.Contains(employee.RoleId)) &&
+				rules.All(rule => MatchesRule(employee, rule)));
 	}
 
 	public static List<Guid> ResolveEmployeeIds(Group group, IReadOnlyList<Employee> employees)
@@ -42,8 +32,7 @@ public static class HrPolicyGroupMembership
 			.Where(member => member.MemberType == GroupMemberType.Employee && !excluded.Contains(member.MemberId))
 			.Select(member => member.MemberId));
 
-		foreach (var employee in employees.Where(employee =>
-			!excluded.Contains(employee.Id) && MatchesIncludedEmployee(group, employee)))
+		foreach (var employee in employees.Where(BuildMatcher(group)))
 		{
 			ids.Add(employee.Id);
 		}

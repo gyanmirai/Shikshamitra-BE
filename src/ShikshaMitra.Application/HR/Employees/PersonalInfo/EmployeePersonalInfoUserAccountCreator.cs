@@ -33,6 +33,7 @@ public class EmployeePersonalInfoUserAccountCreator(
 		var username = EmployeeLoginCredentials.CreateUsername(input.FirstName);
 
 		var user = new IdentityUser(guidGenerator.Create(), username, input.Email, currentTenant.Id);
+		if (input.PreviousEmploymentId.HasValue) user.SetIsActive(false);
 		user.Name = input.FirstName;
 		user.Surname = input.LastName;
 		user.SetEmailConfirmed(true);
@@ -47,6 +48,7 @@ public class EmployeePersonalInfoUserAccountCreator(
 			throw new BusinessException(HRErrorCodes.EmployeeUserCreationFailed).WithData("details", errors);
 		}
 
+		if (input.PreviousEmploymentId.HasValue) return new EmployeePersonalInfoUserAccount(user, null);
 		return new EmployeePersonalInfoUserAccount(user, new EmployeeAccountSetup(
 			user.Id, user.TenantId, username, await userManager.GeneratePasswordResetTokenAsync(user)));
 	}
@@ -75,4 +77,4 @@ public class EmployeePersonalInfoUserAccountCreator(
 
 public sealed record EmployeePersonalInfoUserAccount(
 	IdentityUser User,
-	EmployeeAccountSetup Setup);
+	EmployeeAccountSetup? Setup);

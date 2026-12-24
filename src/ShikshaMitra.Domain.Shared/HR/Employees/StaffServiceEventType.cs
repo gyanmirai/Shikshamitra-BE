@@ -11,5 +11,7 @@ public enum StaffServiceEventType
 	ExitNotice = 7,
 	Exit = 8,
 	Handover = 9,
-	DocumentIssued = 10
+	DocumentIssued = 10,
+	EquipmentReviewed = 11,
+	SettlementReviewed = 12
 }

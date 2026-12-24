@@ -15,11 +15,14 @@ public partial class HrPolicyAssignmentResolver(
 	IGroupRepository groupRepository)
 	: DomainService
 {
-	private Dictionary<Guid, List<Group>>? batchGroups;
+	private sealed record GroupData(Dictionary<string, Func<IEmployeeGroupCandidate, bool>> Groups, ILookup<Guid, HrPolicyGroupChange> Changes);
+	private sealed record TargetSet(List<PolicyTargetKey> All, DatedPolicyMembership? Membership);
+	private sealed record Ranked(HrPolicyAssignment[] Rows, DatedPolicyMembership Membership);
+	private Dictionary<Guid, GroupData>? batchGroups;
 	private Dictionary<(Guid, DateTime), List<HrPolicyAssignment>>? batchAssignments;
 	private Dictionary<Guid, ILookup<string, HrPolicyAssignment>>? batchAssignmentsByTarget;
-	private Dictionary<(Guid Year, Guid Employee), List<PolicyTargetKey>>? batchTargets;
-	private Dictionary<(Guid Year, Guid Employee), HrPolicyAssignment[]>? batchRankedAssignments;
+	private Dictionary<(Guid Year, Guid Employee), TargetSet>? batchTargets;
+	private Dictionary<(Guid Year, Guid Employee), Ranked>? batchRankedAssignments;
 	private (DateTime Start, DateTime End)? batchPeriod;
 	private PageAssignments? pageAssignments;
 
@@ -32,10 +35,12 @@ public partial class HrPolicyAssignmentResolver(
 		return EffectiveAssignment(ranked, previous)?.AttendancePolicyId == EffectiveAssignment(ranked, next)?.AttendancePolicyId;
 	}
 
-	private static HrPolicyAssignment? EffectiveAssignment(HrPolicyAssignment[] candidates, DateTime date)
+	private static HrPolicyAssignment? EffectiveAssignment(Ranked candidates, DateTime date)
 	{
-		foreach (var candidate in candidates)
-			if (candidate.IsEffectiveOn(date)) return candidate;
+		var groups = candidates.Membership.On(DateOnly.FromDateTime(date));
+		foreach (var candidate in candidates.Rows)
+			if (candidate.IsEffectiveOn(date) && (candidate.TargetType == HrPolicyAssignmentTargetType.Employee ||
+				groups.Contains(candidate.TargetKey))) return candidate;
 		return null;
 	}
 
@@ -52,7 +57,7 @@ public partial class HrPolicyAssignmentResolver(
 		batchGroups = new();
 		batchAssignments = period == null && pageEmployees == null ? new() : null;
 		batchAssignmentsByTarget = period != null ? new() : null;
-		batchTargets = period != null || pageEmployees != null ? new() : null;
+		batchTargets = new();
 		batchRankedAssignments = period != null && pageEmployees == null ? new() : null;
 		batchPeriod = period;
 		return new Volo.Abp.DisposeAction(() =>
@@ -100,6 +105,9 @@ public partial class HrPolicyAssignmentResolver(
 		Guid? replacedAssignmentId,
 		bool includeSteps = true)
 	{
+		// The cached membership query only covers the original employees and dates.
+		using var isolated = employee != null && (pageAssignments != null && !pageAssignments.Ids.Contains(employee.Id) ||
+			batchPeriod is { } window && (date < window.Start || date > window.End)) ? BeginReadBatch() : null;
 		if (employee is not null && !includeSteps && proposedAssignment is null && replacedAssignmentId is null &&
 			batchPeriod is { } period && date >= period.Start && date <= period.End && batchRankedAssignments is not null)
 		{
@@ -107,7 +115,10 @@ public partial class HrPolicyAssignmentResolver(
 			return new HrPolicyAssignmentResolution(EffectiveAssignment(ranked, date), []);
 		}
 
-		var targets = await GetTargetKeysAsync(employee, groupId, academicYearId, cancellationToken);
+		var all = await GetTargetKeysAsync(employee, groupId, academicYearId, cancellationToken);
+		var matched = all.Membership?.On(DateOnly.FromDateTime(date));
+		var targets = matched == null ? all.All :
+			all.All.Where(x => x.TargetType == HrPolicyAssignmentTargetType.Employee || matched.Contains(x.TargetKey)).ToList();
 		if (targets.Count == 0)
 		{
 			return new HrPolicyAssignmentResolution(null, [BuildDefaultStep("matched", "default_fallback")]);
@@ -145,43 +156,4 @@ public partial class HrPolicyAssignmentResolver(
 		steps.Add(BuildDefaultStep(winner is null ? "matched" : "skipped", winner is null ? "default_fallback" : "lower_specificity"));
 		return new HrPolicyAssignmentResolution(winner, steps);
 	}
-
-	private async Task<List<PolicyTargetKey>> GetTargetKeysAsync(
-		IEmployeeGroupCandidate? employee, Guid? groupId, Guid year, CancellationToken cancellationToken)
-	{
-		if (batchTargets == null || employee == null)
-			return await BuildTargetKeysAsync(employee, groupId, year, cancellationToken);
-
-		var key = (year, employee.Id);
-		if (!batchTargets.TryGetValue(key, out var targets))
-			batchTargets[key] = targets = await BuildTargetKeysAsync(employee, groupId, year, cancellationToken);
-		return targets;
-	}
-
-	private async Task<List<PolicyTargetKey>> BuildTargetKeysAsync(
-		IEmployeeGroupCandidate? employee,
-		Guid? groupId,
-		Guid academicYearId,
-		CancellationToken cancellationToken)
-	{
-		var targets = new List<PolicyTargetKey>();
-		if (employee != null)
-		{
-			targets.Add(new PolicyTargetKey(HrPolicyAssignmentTargetType.Employee, employee.Id.ToString("D").ToLowerInvariant(), 100));
-			if (batchGroups != null && !batchGroups.ContainsKey(academicYearId))
-				batchGroups[academicYearId] = await groupRepository.GetListWithDetailsAsync(academicYearId, cancellationToken: cancellationToken);
-			var groups = batchGroups != null ? batchGroups[academicYearId] : await groupRepository.GetListWithDetailsAsync(academicYearId, cancellationToken: cancellationToken);
-			targets.AddRange(groups
-				.Where(group => HrPolicyGroupMembership.MatchesEmployee(group, employee))
-				.Select(group => new PolicyTargetKey(HrPolicyAssignmentTargetType.Group, group.Id.ToString("D").ToLowerInvariant(), 50)));
-		}
-		else if (groupId.HasValue)
-		{
-			targets.Add(new PolicyTargetKey(HrPolicyAssignmentTargetType.Group, groupId.Value.ToString("D").ToLowerInvariant(), 50));
-		}
-
-		return targets;
-	}
-
-	private sealed record PolicyTargetKey(HrPolicyAssignmentTargetType TargetType, string TargetKey, int Specificity);
 }

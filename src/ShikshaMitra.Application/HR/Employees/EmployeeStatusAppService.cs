@@ -1,4 +1,3 @@
-using ShikshaMitra.HR.Payroll.RunPayroll;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
@@ -7,6 +6,8 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
+using Volo.Abp.Authorization;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
@@ -17,13 +18,15 @@ namespace ShikshaMitra.HR.Employees;
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 public class EmployeeStatusAppService(
-	IPayrollInputRevisionStore payrollFence,
+	EmployeeLifecycleLock lifecycleLock,
 	IEmployeeRepository employeeRepository,
 	IEmployeeAuthorizationService employeeAuthorizationService,
 	EmployeeActivationReadinessService activationReadinessService,
 	IEmployeeCacheManager employeeCacheManager,
 	EmployeeManager employeeManager,
 	EmployeeAccountExit accountExit,
+	IStaffServiceBookWriteLock serviceBookLock,
+	IRepository<StaffServiceBookEntry, Guid> serviceBook,
 	EmployeeStatusTransitionValidator statusTransitionValidator,
 	LibraryStaffClearanceReader libraryClearance,
 	IDistributedEventBus distributedEventBus)
@@ -58,11 +61,20 @@ public class EmployeeStatusAppService(
 	[UnitOfWork(true)]
 	public virtual async Task<EmployeeStatusResponseDto> ChangeStatusAsync(Guid employeeId, ChangeEmployeeStatusDto input)
 	{
-		await payrollFence.LockAsync();
+		var exiting = input.EmployeeStatusType is EmployeeStatusType.Left or EmployeeStatusType.Retired;
+		if (exiting)
+		{
+			if (CurrentTenant.Id is not Guid school || CurrentUser.TenantId != school || !CurrentUser.Id.HasValue)
+				throw new AbpAuthorizationException();
+			// Match the lock order of a service-book write that also pins an employee document.
+			await serviceBookLock.AcquireAsync(school, employeeId);
+		}
+		var login = await lifecycleLock.AcquireAsync(employeeId);
 		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
 
 		var employee = await employeeRepository.GetAsync(employeeId)
 			?? throw new EntityNotFoundException(typeof(Employee), employeeId);
+		EmployeeLifecycleLock.CheckLink(employee, login);
 
 		var effectiveDate = NormalizeStatusEffectiveDate(input.EmployeeStatusType, input.EffectiveDate);
 		var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(Clock.Now.ToUniversalTime(),
@@ -105,8 +117,19 @@ public class EmployeeStatusAppService(
 			effectiveDate);
 
 		await employeeRepository.UpdateAsync(employee);
-		if (input.EmployeeStatusType is EmployeeStatusType.Left or EmployeeStatusType.Retired)
+		if (exiting)
+		{
 			await accountExit.DisableAsync(employee);
+			// Keep private status remarks out of the printable service history.
+			await serviceBook.InsertAsync(new StaffServiceBookEntry(GuidGenerator.Create(), CurrentTenant.Id!.Value,
+				employee.Id, StaffServiceEventType.Exit, effectiveDate, null, null, null, false, "Staff Status",
+				$"Employment ended ({input.EmployeeStatusType}).", null, null, null, null,
+				CurrentUser.Id!.Value, Clock.Now, new StaffServiceTerms(null, null, null, null)));
+		}
+		else if (input.EmployeeStatusType == EmployeeStatusType.Active)
+		{
+			await accountExit.ApproveRehireAsync(employee);
+		}
 
 		await employeeCacheManager.InvalidateEmployeeAsync(employeeId);
 

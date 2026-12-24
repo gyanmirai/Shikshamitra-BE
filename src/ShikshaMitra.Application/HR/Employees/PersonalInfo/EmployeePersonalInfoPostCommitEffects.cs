@@ -45,6 +45,7 @@ public class EmployeePersonalInfoPostCommitEffects(
 			TenantId = currentTenant.Id,
 			CreatedAt = clock.Now
 		});
+		if (userAccount.Setup == null) return;
 		await emailService.ScheduleWelcomeAsync(
 			unitOfWorkManager.Current, currentTenant, logger, employee.Id, input.Email,
 			fullName,
@@ -114,6 +115,7 @@ public class EmployeePersonalInfoPostCommitEffects(
 					employeeId, exception.GetType().Name);
 			}
 
+			if (userAccount.Setup == null) return;
 			await emailService.SendAfterCommitAsync(
 				logger, employeeId, employeeEmail,
 				fullName,

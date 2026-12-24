@@ -46,6 +46,8 @@ public class EmployeeAccountEmailAppService(IEmployeeRepository employees, Ident
 		await fence.LockAsync();
 		await access.CheckEmployeeModifyAccessAsync(employeeId);
 		var employee = await employees.GetAsync(employeeId);
+		if (employee.HasSubsequentEmployment)
+			throw new BusinessException(HRErrorCodes.EmployeeEmploymentHistoryProtected);
 		var user = await GetLinkedUserAsync(employee);
 		var email = input.Email.Trim();
 		var normalizedEmail = email.ToUpperInvariant();

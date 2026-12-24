@@ -46,7 +46,9 @@ public class HRDashboardCalendarReader(
 			x.EffectiveFrom <= end && (!x.EffectiveTo.HasValue || x.EffectiveTo >= start)));
 		var groups = await LoadAssignedGroupsAsync(assignments);
 		var groupKeys = AttendanceCaptureModeReadLookup.BuildGroupKeysByEmployeeYear(employees, groups);
-		var index = new AttendanceAssignmentIndex(assignments, groupKeys);
+		var timelines = await AttendanceCaptureModeReadLookup.LoadTimelinesAsync(
+			groupRepository, groups.Keys, employees.Select(x => x.Id).ToArray(), dates.Min(), groupKeys);
+		var index = new AttendanceAssignmentIndex(assignments, groupKeys, timelines);
 		var activeCalendarIds = policies.Select(x => x.WorkCalendarPolicyId).Distinct().ToList();
 		var calendarsQuery = await calendarRepository.GetQueryableAsync();
 		var calendars = (await executer.ToListAsync(calendarsQuery.Where(x =>

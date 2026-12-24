@@ -10,6 +10,8 @@ namespace ShikshaMitra.HR.Employees.PersonalInfo;
 
 public class PersonalInfoRequest
 {
+	public Guid? PreviousEmploymentId { get; set; }
+
 	public string FirstName { get; set; } = string.Empty;
 
 	public string? MiddleName { get; set; }

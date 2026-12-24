@@ -26,12 +26,17 @@ public partial class StaffServiceBookAppService
 		if (string.Equals(configuration[$"StaffServiceBook:Schools:{tenantId:D}:WritesEnabled"], "false",
 			StringComparison.OrdinalIgnoreCase))
 			throw new BusinessException(HRErrorCodes.ServiceBookRecordingPaused);
+		Validate(input);
 		var query = await ScopedEntriesAsync(tenantId, employeeId);
 		var prior = await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == input.RequestId));
 		if (prior != null)
+		{
+			if (!await IsSameRequestAsync(query, prior, input))
+				throw new BusinessException(HRErrorCodes.ServiceBookDecisionRecorded);
 			return ToDto(prior, await AsyncExecuter.AnyAsync(query.Where(x => x.CorrectsEntryId == prior.Id)));
+		}
 
-		Validate(input);
+		await ValidateEmploymentAsync(tenantId, employeeId, input);
 		StaffServiceBookEntry? original = null;
 		if (input.CorrectsEntryId is Guid originalId)
 		{
@@ -41,8 +46,8 @@ public partial class StaffServiceBookAppService
 				await AsyncExecuter.AnyAsync(query.Where(x => x.CorrectsEntryId == originalId)))
 				throw new BusinessException(HRErrorCodes.ServiceBookLatestVersionRequired);
 		}
-		else if (!input.Historical && input.Type is StaffServiceEventType.Appointment or
-			StaffServiceEventType.Confirmation or StaffServiceEventType.Exit &&
+		else if (!input.Historical && (IsClearanceReview(input.Type) ||
+			input.Type is StaffServiceEventType.Appointment or StaffServiceEventType.Confirmation) &&
 			await AsyncExecuter.AnyAsync(query.Where(x => !x.Historical && x.Type == input.Type)))
 		{
 			throw new BusinessException(HRErrorCodes.ServiceBookDecisionRecorded);
@@ -55,7 +60,7 @@ public partial class StaffServiceBookAppService
 
 		var evidenceVersionId = input.DocumentId.HasValue || input.DocumentVersionId.HasValue
 			? await ResolveEvidenceAsync(tenantId, employeeId, input) : original?.DocumentVersionId;
-		if (input.Type == StaffServiceEventType.DocumentIssued && evidenceVersionId == null &&
+		if ((input.Type == StaffServiceEventType.DocumentIssued || IsClearanceReview(input.Type)) && evidenceVersionId == null &&
 			string.IsNullOrWhiteSpace(input.PaperReference))
 			throw new BusinessException(HRErrorCodes.ServiceBookEvidenceRequired);
 		var entry = new StaffServiceBookEntry(input.RequestId, tenantId, employeeId, input.Type,
@@ -78,6 +83,8 @@ public partial class StaffServiceBookAppService
 			throw new BusinessException(HRErrorCodes.ServiceBookHistoricalEntryRequired);
 		if (input.Type == StaffServiceEventType.Exit && !input.Historical && input.EffectiveDate > Today)
 			throw new BusinessException(HRErrorCodes.ServiceBookExitTooEarly);
+		if (input.Type == StaffServiceEventType.Exit && !input.Historical && !input.CorrectsEntryId.HasValue)
+			throw new BusinessException(HRErrorCodes.ServiceBookExitUsesStaffStatus);
 		if (input.ProbationEndDate.HasValue && (input.ProbationEndDate < input.EffectiveDate ||
 			input.Type is not (StaffServiceEventType.Appointment or StaffServiceEventType.ProbationExtension)))
 			throw new BusinessException(HRErrorCodes.ServiceBookProbationEndDateInvalid);
@@ -95,6 +102,29 @@ public partial class StaffServiceBookAppService
 		if (!string.IsNullOrWhiteSpace(input.RoleOrPosting) &&
 			input.Type is not (StaffServiceEventType.Appointment or StaffServiceEventType.PostingChange))
 			throw new BusinessException(HRErrorCodes.ServiceBookPostingInvalid);
+	}
+
+	private async Task<bool> IsSameRequestAsync(IQueryable<StaffServiceBookEntry> query,
+		StaffServiceBookEntry prior, RecordStaffServiceEventRequest input)
+	{
+		if (prior.RecordedBy != CurrentUser.Id || prior.Type != input.Type || prior.Historical != input.Historical ||
+			prior.EffectiveDate != input.EffectiveDate || prior.CorrectsEntryId != input.CorrectsEntryId ||
+			prior.PaperReference != Clean(input.PaperReference) || prior.Summary != input.Summary.Trim() ||
+			prior.Authority != input.Authority.Trim() || prior.CorrectionReason != Clean(input.CorrectionReason) ||
+			prior.DecisionDate != input.DecisionDate || prior.ProbationEndDate != input.ProbationEndDate ||
+			prior.JoiningDate != input.JoiningDate || prior.EmploymentBasis != Clean(input.EmploymentBasis) ||
+			prior.HistoricalPeriodStart != input.HistoricalPeriodStart || prior.NoticeDays != input.NoticeDays ||
+			prior.RoleOrPosting != Clean(input.RoleOrPosting))
+			return false;
+		// A retry of a logical document keeps the exact version pinned on the first save.
+		if (input.DocumentId is Guid documentId)
+			return await AsyncExecuter.AnyAsync((await versions.GetQueryableAsync()).Where(x =>
+				x.TenantId == prior.TenantId && x.EmployeeId == prior.EmployeeId && x.Id == prior.DocumentVersionId &&
+				x.DocumentId == documentId));
+		var version = input.DocumentVersionId;
+		if (version == null && input.CorrectsEntryId is Guid original)
+			version = await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == original).Select(x => x.DocumentVersionId));
+		return version == prior.DocumentVersionId;
 	}
 
 	private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

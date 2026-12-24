@@ -12,6 +12,10 @@ public static class EmployeeProfileProjection
 	public static Expression<Func<Employee, EmployeeDetails>> Details => employee => new EmployeeDetails
 	{
 		Id = employee.Id,
+		HasSubsequentEmployment = employee.HasSubsequentEmployment,
+		IsRehire = employee.PreviousEmploymentId.HasValue,
+		AwaitingRehireApproval = employee.AwaitingRehireApproval,
+		StatusEffectiveDate = employee.StatusEffectiveDate,
 		UserId = employee.UserId,
 		RoleName = employee.Role != null ? employee.Role.Name : null,
 		FullName = JoinName(employee.FirstName, employee.LastName),

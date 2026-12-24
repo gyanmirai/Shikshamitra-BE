@@ -10,6 +10,7 @@ public static partial class PersonalInfoContractMapper
 		return new PersonalInfoResponse
 		{
 			Id = dto.Id,
+			PreviousEmploymentId = dto.PreviousEmploymentId,
 			EmployeeCode = dto.EmployeeCode,
 			FullName = dto.FullName,
 			UserId = dto.UserId,

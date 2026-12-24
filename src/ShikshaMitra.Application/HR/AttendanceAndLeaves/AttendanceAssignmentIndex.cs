@@ -7,7 +7,8 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 internal sealed class AttendanceAssignmentIndex(
 	IEnumerable<HrPolicyAssignment> assignments,
-	Dictionary<(Guid EmployeeId, Guid AcademicYearId), HashSet<string>> groupKeys)
+	Dictionary<(Guid EmployeeId, Guid AcademicYearId), HashSet<string>> groupKeys,
+	Dictionary<(Guid, Guid), DatedPolicyMembership>? timelines = null)
 {
 	private readonly ILookup<string, HrPolicyAssignment> _byTarget =
 		assignments.ToLookup(x => x.TargetKey, StringComparer.OrdinalIgnoreCase);
@@ -17,7 +18,10 @@ internal sealed class AttendanceAssignmentIndex(
 		var day = date.ToDateTime(TimeOnly.MinValue);
 		HrPolicyAssignment? best = null;
 		Consider(employeeId.ToString("D"), HrPolicyAssignmentTargetType.Employee);
-		if (best == null && groupKeys.TryGetValue((employeeId, yearId), out var groups))
+		if (best != null) return best;
+		var key = (employeeId, yearId);
+		var groups = timelines?.GetValueOrDefault(key)?.On(date) ?? groupKeys.GetValueOrDefault(key);
+		if (groups != null)
 		{
 			foreach (var group in groups) Consider(group, HrPolicyAssignmentTargetType.Group);
 		}

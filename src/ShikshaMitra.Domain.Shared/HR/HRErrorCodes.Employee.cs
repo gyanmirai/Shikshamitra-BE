@@ -92,4 +92,8 @@ public static partial class HRErrorCodes
 	public const string ServiceBookAppointmentRequired = "HR:ServiceBook:010014";
 	public const string ServiceBookEmploymentTermsInvalid = "HR:ServiceBook:010015";
 	public const string ServiceBookPostingInvalid = "HR:ServiceBook:010016";
+	public const string ServiceBookExitUsesStaffStatus = "HR:ServiceBook:010017";
+	public const string ServiceBookClearanceRequiresExit = "HR:ServiceBook:010018";
+	public const string ServiceBookClearanceDateInvalid = "HR:ServiceBook:010019";
+	public const string ServiceBookEmploymentClosed = "HR:ServiceBook:010020";
 }

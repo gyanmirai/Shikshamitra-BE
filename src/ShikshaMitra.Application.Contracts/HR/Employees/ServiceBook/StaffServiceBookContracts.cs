@@ -37,12 +37,13 @@ public sealed record StaffServiceEventDto(Guid Id, StaffServiceEventType Type, D
 
 public sealed record StaffServiceBookDto(string EmployeeName, string StaffCode, string? StaffStatus,
 	DateOnly? StatusEffectiveDate, DateOnly? ProbationDueDate, DateOnly? LastWorkingDay, DateOnly Today,
-	IReadOnlyList<StaffServiceEventDto> Entries, bool HasMore);
+	IReadOnlyList<StaffServiceEventDto> Entries, bool HasMore, bool IsRehire, bool AwaitingRehireApproval);
 
 public sealed record StaffDocumentVersionDto(Guid Id, string FileName, DateTime RecordedAt, bool Current);
 public sealed record StaffServiceDocumentDto(Guid DocumentId, string FileName);
 
-public sealed record StaffServiceBookClearanceDto(string LoanStatus, int? OutstandingLoans, int? OutstandingCustody);
+public sealed record StaffServiceBookClearanceDto(string LoanStatus, int? OutstandingLoans, int? OutstandingCustody,
+	bool EquipmentReviewed, bool SettlementReviewed);
 public sealed record StaffProbationDueRow(Guid EmployeeId, string EmployeeName, string StaffCode, DateOnly DueDate);
 public sealed record StaffProbationDuePage(DateOnly Today, IReadOnlyList<StaffProbationDueRow> Items, bool HasMore);
 

@@ -1,4 +1,5 @@
-using System.Threading;
+using Microsoft.Extensions.Logging;
+using Volo.Abp.Uow;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.Security.UserScope;
@@ -13,16 +14,35 @@ using Volo.Abp.Users;
 namespace ShikshaMitra.HR.Employees;
 
 public class EmployeeAccountExit(IEmployeeRepository employees, IdentityUserManager users, ICurrentTenant tenant,
-	ICurrentUser actor, EmployeeCredentialRevoker credentials, IUserScopeWriteLock scopeLock,
-	IUserScopeAssignmentRepository assignments, HrUserScopeAccessService scopes) : ITransientDependency
+	ICurrentUser actor, EmployeeCredentialRevoker credentials,
+	IUserScopeAssignmentRepository assignments, HrUserScopeAccessService scopes,
+	IUnitOfWorkManager units, IEmployeeEmailService mailer, ILogger<EmployeeAccountExit> logger) : ITransientDependency
 {
+	public async Task ApproveRehireAsync(Employee employee)
+	{
+		if (!employee.AwaitingRehireApproval) return;
+		if (employee.UserId is not { } id || actor.Id == null || actor.Id == id ||
+			tenant.Id == null || tenant.Id != employee.TenantId)
+			throw new AbpAuthorizationException();
+		var user = await users.FindByIdAsync(id.ToString());
+		if (user == null || user.IsActive || user.TenantId != tenant.Id || await scopes.IsAdminUserAsync(id) ||
+			await employees.AnyAsync(x => x.UserId == id && x.Id != employee.Id))
+			throw new BusinessException(HRErrorCodes.EmployeeAccountLinkInvalid);
+		employee.ApproveRehire();
+		await employees.UpdateAsync(employee, autoSave: true);
+		user.SetIsActive(true);
+		if (!(await users.UpdateSecurityStampAsync(user)).Succeeded)
+			throw new BusinessException(HRErrorCodes.EmployeeAccountLinkInvalid);
+		await mailer.ScheduleWelcomeAsync(units.Current, tenant, logger, employee.Id, user.Email, employee.EmployeeName,
+			new EmployeeAccountSetup(id, tenant.Id, user.UserName, await users.GeneratePasswordResetTokenAsync(user)));
+	}
+
 	public async Task DisableAsync(Employee employee)
 	{
 		if (employee.UserId is not { } id) return;
 		if (actor.Id == null || actor.Id == id || employee.TenantId != tenant.Id || tenant.Id == null)
 			throw new AbpAuthorizationException();
 
-		await scopeLock.AcquireAsync([id], CancellationToken.None);
 		var user = await users.FindByIdAsync(id.ToString());
 		if (user == null || user.TenantId != tenant.Id || await employees.AnyAsync(x => x.UserId == id && x.Id != employee.Id))
 			throw new BusinessException(HRErrorCodes.EmployeeAccountLinkInvalid);

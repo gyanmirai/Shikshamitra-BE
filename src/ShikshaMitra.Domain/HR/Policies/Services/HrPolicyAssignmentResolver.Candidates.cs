@@ -60,7 +60,7 @@ public partial class HrPolicyAssignmentResolver
 			x.AcademicYearId == year && x.IsActive && x.EffectiveFrom <= date &&
 			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= date));
 
-	private async Task<HrPolicyAssignment[]> GetRankedCandidatesAsync(IEmployeeGroupCandidate employee, Guid academicYearId,
+	private async Task<Ranked> GetRankedCandidatesAsync(IEmployeeGroupCandidate employee, Guid academicYearId,
 		(DateTime Start, DateTime End) period, CancellationToken cancellationToken)
 	{
 		var key = (academicYearId, employee.Id);
@@ -68,13 +68,64 @@ public partial class HrPolicyAssignmentResolver
 		{
 			var batchTargetKeys = await GetTargetKeysAsync(employee, null, academicYearId, cancellationToken);
 			var byTarget = await ReadBatchCandidatesAsync(academicYearId, period, cancellationToken);
-			ranked = batchTargetKeys.OrderByDescending(target => target.Specificity)
+			var rows = batchTargetKeys.All.OrderByDescending(target => target.Specificity)
 				.GroupBy(target => target.Specificity)
 				.SelectMany(tier => tier.SelectMany(target => byTarget[target.TargetKey].Where(candidate => candidate.TargetType == target.TargetType))
 					.OrderByDescending(candidate => candidate.Priority).ThenByDescending(candidate => candidate.EffectiveFrom)
 					.ThenBy(candidate => candidate.Id)).ToArray();
+			ranked = new Ranked(rows, batchTargetKeys.Membership!);
 			batchRankedAssignments.Add(key, ranked);
 		}
 		return ranked;
 	}
+
+	internal async Task<IEnumerable<DateTime>> MembershipDatesAsync(Employee employee, Guid year) =>
+		(await GetTargetKeysAsync(employee, null, year, default)).Membership!.ChangeDates;
+
+	private async Task<TargetSet> GetTargetKeysAsync(
+		IEmployeeGroupCandidate? employee, Guid? groupId, Guid year, CancellationToken cancellationToken)
+	{
+		if (batchTargets == null || employee == null)
+			return await BuildTargetKeysAsync(employee, groupId, year, cancellationToken);
+
+		var key = (year, employee.Id);
+		if (!batchTargets.TryGetValue(key, out var targets))
+			batchTargets[key] = targets = await BuildTargetKeysAsync(employee, groupId, year, cancellationToken);
+		return targets;
+	}
+
+	private async Task<TargetSet> BuildTargetKeysAsync(
+		IEmployeeGroupCandidate? employee,
+		Guid? groupId,
+		Guid academicYearId,
+		CancellationToken cancellationToken)
+	{
+		var targets = new List<PolicyTargetKey>();
+		DatedPolicyMembership? membership = null;
+		if (employee != null)
+		{
+			targets.Add(new PolicyTargetKey(HrPolicyAssignmentTargetType.Employee, employee.Id.ToString("D").ToLowerInvariant(), 100));
+			if (batchGroups == null || !batchGroups.TryGetValue(academicYearId, out var data))
+			{
+				var groups = await groupRepository.GetListWithDetailsAsync(academicYearId, cancellationToken: cancellationToken);
+				Guid[]? ids = batchGroups == null ? [employee.Id] : pageAssignments?.Ids.ToArray();
+				var changes = await groupRepository.ReadPolicyChangesAsync(academicYearId,
+					DateOnly.FromDateTime(batchPeriod?.Start ?? DateTime.MinValue), ids, cancellationToken: cancellationToken);
+				data = new GroupData(groups.ToDictionary(g => g.Id.ToString("D"), HrPolicyGroupMembership.BuildMatcher), (changes ?? []).ToLookup(x => x.EmployeeId));
+				batchGroups?.Add(academicYearId, data);
+			}
+			var current = data.Groups.Where(group => group.Value(employee))
+				.Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+			membership = new DatedPolicyMembership(current, data.Changes[employee.Id]);
+			targets.AddRange(membership.AllKeys.Distinct().Select(key => new PolicyTargetKey(HrPolicyAssignmentTargetType.Group, key, 50)));
+		}
+		else if (groupId.HasValue)
+		{
+			targets.Add(new PolicyTargetKey(HrPolicyAssignmentTargetType.Group, groupId.Value.ToString("D").ToLowerInvariant(), 50));
+		}
+
+		return new(targets, membership);
+	}
+
+	private sealed record PolicyTargetKey(HrPolicyAssignmentTargetType TargetType, string TargetKey, int Specificity);
 }

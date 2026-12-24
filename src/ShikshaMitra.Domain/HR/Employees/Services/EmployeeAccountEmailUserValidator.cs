@@ -17,13 +17,16 @@ public class EmployeeAccountEmailUserValidator(IRepository<IdentityUser, Guid> u
 		var saved = await queries.FirstOrDefaultAsync((await users.GetQueryableAsync()).Where(x => x.Id == user.Id).Select(x => new { x.Email, x.IsActive }));
 		if (user.IsActive && saved is { IsActive: false } &&
 			await employees.AnyAsync(x => x.UserId == user.Id &&
-				(x.EmployeeStatusType == EmployeeStatusType.Left || x.EmployeeStatusType == EmployeeStatusType.Retired)))
+				(x.AwaitingRehireApproval || x.EmployeeStatusType == EmployeeStatusType.Left || x.EmployeeStatusType == EmployeeStatusType.Retired)))
 			return IdentityResult.Failed(new IdentityError
 			{
 				Code = HRErrorCodes.EmployeeStatusInvalidTransition,
 				Description = "An exited staff account cannot be reactivated."
 			});
 		if (saved == null || string.Equals(saved.Email, user.Email, StringComparison.OrdinalIgnoreCase)) return IdentityResult.Success;
+		if (!saved.IsActive && !user.IsActive && user.Email == RetiredAddress(user.Id) &&
+			await employees.AnyAsync(e => e.UserId == user.Id && e.HasSubsequentEmployment))
+			return IdentityResult.Success;
 		var address = (user.Email ?? string.Empty).ToUpperInvariant();
 		var mismatch = await queries.AnyAsync((await employees.GetQueryableAsync()).Where(x => x.UserId == user.Id &&
 			(x.Email == null || x.Email.ToUpper() != address)));
@@ -33,4 +36,6 @@ public class EmployeeAccountEmailUserValidator(IRepository<IdentityUser, Guid> u
 			Description = "Use the controlled employee account email change."
 		}) : IdentityResult.Success;
 	}
+
+	public static string RetiredAddress(Guid id) => $"previous-{id:N}@staff.invalid";
 }

@@ -84,6 +84,8 @@ public static class StaffServiceBookPdf
 		StaffServiceEventType.TermsChange => "Terms change",
 		StaffServiceEventType.ExitNotice => "Exit notice",
 		StaffServiceEventType.DocumentIssued => "Issued document",
+		StaffServiceEventType.EquipmentReviewed => "Equipment handover reviewed",
+		StaffServiceEventType.SettlementReviewed => "Settlement reviewed",
 		_ => type.ToString()
 	};
 }

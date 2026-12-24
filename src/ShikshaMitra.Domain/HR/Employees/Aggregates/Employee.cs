@@ -4,7 +4,6 @@ using ShikshaMitra.TenantSettings;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Mail;
 using Volo.Abp;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.Identity;
@@ -12,7 +11,7 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Employees;
 
-public class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeGroupCandidate
+public partial class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeGroupCandidate
 {
 	public Guid? TenantId { get; private set; }
 	public Guid? UserId { get; private set; }
@@ -93,6 +92,10 @@ public class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeG
 
 	internal Employee UpdateBasicInfo(EmployeeBasicInfo basicInfo)
 	{
+		if (HasSubsequentEmployment || (PreviousEmploymentId.HasValue &&
+			(DateOfJoining != basicInfo.DateOfJoining || DateOfBirth != basicInfo.DateOfBirth ||
+			 PanNo != basicInfo.PanNo || AdharNo != basicInfo.AdharNo || EmployeeStatusType != basicInfo.EmployeeStatusType)))
+			throw new BusinessException(HRErrorCodes.EmployeeEmploymentHistoryProtected);
 		ProfilePictureBlobName = basicInfo.ProfilePictureBlobName;
 		LastName = basicInfo.LastName;
 		FirstName = basicInfo.FirstName;
@@ -164,13 +167,6 @@ public class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeG
 	internal void AddDocument(EmployeeDocument document) => Documents.Add(document);
 	internal void UpdateProfilePicture(string? profilePictureBlobName) => ProfilePictureBlobName = profilePictureBlobName;
 	internal void UpdateUserId(Guid id) => UserId = id;
-	public void ChangeAccountEmail(string email)
-	{
-		if (string.IsNullOrWhiteSpace(email) || email.Length > 256 ||
-			!MailAddress.TryCreate(email, out var address) || address.Address != email || email.Contains('\r') || email.Contains('\n'))
-			throw new BusinessException(HRErrorCodes.EmployeeAccountEmailRejected).WithData("field", "Email");
-		Email = email;
-	}
 	public void AssignReportingManager(Guid reportingManagerId)
 	{
 		ReportingManagerId = reportingManagerId;

@@ -16,6 +16,21 @@ TL;DR: use this page for the shared work calendar, attendance policy, payroll po
 
 HR uses a shared calendar for dates, but payroll and attendance interpret those dates differently. A calendar holiday is neutral: it says what date is a holiday or event. Attendance policy decides whether attendance is required and how holiday work is handled. Payroll policy decides whether the date affects pay, payroll basis days, or paid/unpaid treatment.
 
+## Effective group membership
+
+Policy selection uses the school date in India when a rule, membership or employee attribute changes.
+Initial group setup provides a baseline for the academic year.
+Under the payroll write lock, compare matching employees before and after edits and store the first prior membership value for each school, year, group, employee and day.
+For an earlier policy date, reverse changes strictly after that date.
+Multiple edits on the same day preserve membership before the first edit and use the latest result for today.
+This history drives policy calculations only.
+Current permissions and staff visibility always use the current access scope.
+
+The assignment impact preview limits the affected employee directory sample to 100.
+Conflicts cover all currently visible affected employees, including those beyond the sample.
+Named details require Staff View and current scope.
+The payroll impact check retains prior employees for affected months even after a permanent exit.
+
 ## Model
 
 | Concept | Owner | Responsibility |

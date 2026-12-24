@@ -108,7 +108,7 @@ internal static class HrPolicyImpactWarningBuilder
 		{
 			Severity = "warning",
 			Code = HRErrorCodes.DefaultPolicyWillBeReplaced,
-			Message = $"Saving this policy as the default will replace the current default \"{existingDefaultName}\". Review affected staff before confirming."
+			Message = $"Saving this policy as the default will replace the current default \"{existingDefaultName}\". This applies to the entire academic year, including earlier unlocked months. Review affected staff before confirming."
 		});
 	}
 
@@ -166,7 +166,7 @@ internal static class HrPolicyImpactWarningBuilder
 					? $"{preview.Warnings.Count} non-blocking notice(s) found; no confirmation is required."
 				: "No policy risks detected for this action.";
 
-		preview.ResolutionSummary = preview.AffectedEmployeeCount > 0
+		preview.ResolutionSummary ??= preview.AffectedEmployeeCount > 0
 			? $"{preview.AffectedEmployeeCount} staff members and {preview.AffectedAssignmentCount} assignment(s) may be affected by this {preview.PolicyType.Replace("_", " ")} {preview.Action}."
 			: $"No staff are currently affected by this {preview.PolicyType.Replace("_", " ")} {preview.Action}.";
 

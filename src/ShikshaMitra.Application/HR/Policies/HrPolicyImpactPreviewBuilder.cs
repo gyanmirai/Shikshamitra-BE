@@ -18,7 +18,6 @@ public partial class HrPolicyImpactPreviewBuilder(
 	HrPolicyWorkCalendarReferenceResolver workCalendarReferenceResolver,
 	HrPolicyAffectedEmployeeResolver affectedEmployeeResolver,
 	HrPolicyPayrollRiskReader payrollRiskReader,
-	HrPolicyDefaultReplacementWarningService defaultReplacementWarningService,
 	HrPolicyProposedRuleDifferenceReader ruleDifferences,
 	IAsyncQueryableExecuter asyncExecuter, EmployeeShiftResolver shiftResolver)
 	: ITransientDependency
@@ -50,18 +49,21 @@ public partial class HrPolicyImpactPreviewBuilder(
 		preview.AffectedAssignmentCount = affectedAssignments.Count;
 		await archiveFallbackWarningService.AddAsync(preview, affectedAssignments);
 
-		var affectedEmployees = await affectedEmployeeResolver.ResolveAsync(academicYearId, affectedAssignments);
-		preview.AffectedEmployeeCount = affectedEmployees.Count;
-		var currentShifts = await shiftResolver.ForDateAsync(affectedEmployees.Sample.Select(x => x.Id), await shiftResolver.TodayAsync());
-		preview.AffectedEmployees = affectedEmployees.Sample.Select(employee => HrPolicyAssignmentProjection.MapAffectedEmployee(employee, currentShifts.GetValueOrDefault(employee.Id)?.Id)).ToList();
 		if (!isRestoreDraft)
 		{
-			await payrollRiskReader.FillPayrollRiskAsync(preview, policyType, input.PolicyId);
+			var impact = await affectedEmployeeResolver.ResolveAsync(preview, input, workCalendarRefs);
+			if (!impact.ChangesRules) preview.AffectedAssignmentCount = 0;
+			if (impact.Sample.Count > 0)
+			{
+				var shifts = await shiftResolver.ForDateAsync(impact.Sample.Select(x => x.Id), await shiftResolver.TodayAsync());
+				preview.AffectedEmployees = impact.Sample.Select(employee =>
+					HrPolicyAssignmentProjection.MapAffectedEmployee(employee, shifts.GetValueOrDefault(employee.Id)?.Id)).ToList();
+			}
+			await payrollRiskReader.FillPayrollRiskAsync(preview, impact);
 		}
 		HrPolicyImpactWarningBuilder.AddWorkCalendarReferenceWarning(preview, workCalendarRefs);
 		AddProposedWorkCalendarDeactivationWarning(preview, workCalendarRefs, input);
 		await AddProposedWorkCalendarStatusWarningAsync(preview, input);
-		await defaultReplacementWarningService.AddAsync(preview, input);
 		HrPolicyImpactWarningBuilder.AddWarnings(preview);
 		if (isRestoreDraft)
 		{
@@ -116,13 +118,26 @@ public partial class HrPolicyImpactPreviewBuilder(
 	{
 		if (!preview.PolicyId.HasValue) { return; }
 
-		preview.CurrentVersion = preview.PolicyType switch
+		var id = preview.PolicyId.Value;
+		Guid year;
+		switch (preview.PolicyType)
 		{
-			"work_calendar" => (await workCalendarPolicyRepository.GetAsync(preview.PolicyId.Value)).Version,
-			"payroll" => (await payrollPolicyRepository.GetAsync(preview.PolicyId.Value)).Version,
-			"attendance" => (await attendancePolicyRepository.GetAsync(preview.PolicyId.Value)).Version,
-			_ => null
-		};
+			case "work_calendar":
+				var calendar = await workCalendarPolicyRepository.GetAsync(id);
+				(year, preview.CurrentVersion) = (calendar.AcademicYearId, calendar.Version);
+				break;
+			case "payroll":
+				var payroll = await payrollPolicyRepository.GetAsync(id);
+				(year, preview.CurrentVersion) = (payroll.AcademicYearId, payroll.Version);
+				break;
+			case "attendance":
+				var attendance = await attendancePolicyRepository.GetAsync(id);
+				(year, preview.CurrentVersion) = (attendance.AcademicYearId, attendance.Version);
+				break;
+			default:
+				throw new BusinessException(HRErrorCodes.HrPolicyInvalidType);
+		}
+		if (year != preview.AcademicYearId) throw new BusinessException(HRErrorCodes.HrPolicyAssignmentAcademicYearMismatch);
 	}
 
 	private async Task<List<HrPolicyAssignment>> GetAffectedAssignmentsAsync(
@@ -134,7 +149,7 @@ public partial class HrPolicyImpactPreviewBuilder(
 		var query = (await assignmentRepository.GetQueryableAsync())
 			.Where(x => x.AcademicYearId == academicYearId && x.IsActive);
 
-		if (!policyId.HasValue) { return await asyncExecuter.ToListAsync(query); }
+		if (!policyId.HasValue) { return []; }
 
 		query = policyType switch
 		{

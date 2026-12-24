@@ -59,7 +59,8 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 			month = year.EndDate.ToString("yyyy-MM", CultureInfo.InvariantCulture);
 			var lastDay = DateOnly.FromDateTime(year.EndDate);
 			employees = await db.Set<Employee>()
-				.Where(x => x.TenantId == TenantId && x.DateOfJoining <= lastDay && x.EmployeeStatusType == EmployeeStatusType.Active)
+				.Where(x => x.TenantId == TenantId && x.UserId != HrUserId &&
+					x.DateOfJoining <= lastDay && x.EmployeeStatusType == EmployeeStatusType.Active)
 				.OrderBy(x => x.Id).Select(x => x.Id).Take(2).ToListAsync();
 			employees.Count.ShouldBe(2);
 			var secondStage = await services.GetRequiredService<EducationMediumStageManager>()

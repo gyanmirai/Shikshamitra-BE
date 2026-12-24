@@ -32,7 +32,8 @@ public partial class AppraisalAppService
 		var today = Today;
 		foreach (var period in comparison)
 		{
-			var visible = (await VisibleAsync(actor, period.Id)).Where(x => x.IsManager);
+			var visible = (await VisibleAsync(actor, period.Id, includeHistory: true)).Where(x => x.IsManager &&
+				(!x.IsHistorical || x.Review.Status == AppraisalStatus.Acknowledged || x.Review.Status == AppraisalStatus.Resolved));
 			var totals = new Dictionary<string, (int Count, long Sum)>(StringComparer.OrdinalIgnoreCase);
 			var summaries = new List<ReportRow>();
 			int plans = 0, completedPlans = 0;

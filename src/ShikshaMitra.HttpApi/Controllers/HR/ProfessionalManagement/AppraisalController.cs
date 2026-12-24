@@ -20,10 +20,14 @@ public partial class AppraisalController(IAppraisalAppService service) : AbpCont
 	public Task<IReadOnlyList<AppraisalYearDto>> GetYearsAsync() => service.GetYearsAsync();
 
 	[HttpGet("staff")]
-	public Task<PagedResultDto<AppraisalStaffDto>> GetStaffAsync([FromQuery] AppraisalListInput input) => service.GetStaffAsync(input);
+	public Task<PagedResultDto<AppraisalStaffDto>> GetStaffAsync([FromQuery] AppraisalStaffListInput input) => service.GetStaffAsync(input);
 
 	[HttpPost("cycles")]
 	public Task<AppraisalResultDto> LaunchAsync(AppraisalCycleInput input) => service.LaunchAsync(input);
+
+	[HttpPost("cycles/{id:guid}/assignments")]
+	public Task<AppraisalResultDto> AddAssignmentsAsync(Guid id, AppraisalAssignmentsInput input) =>
+		service.AddAssignmentsAsync(id, input);
 
 	[HttpGet("reviews")]
 	public Task<PagedResultDto<AppraisalSummaryDto>> GetReviewsAsync([FromQuery] AppraisalReviewListInput input) => service.GetReviewsAsync(input);

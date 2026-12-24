@@ -32,13 +32,21 @@ public partial class AppraisalAppService(AppraisalAccess access, IRepository<Aca
 			.Select(x => new AppraisalYearDto(x.Id, x.Name, DateOnly.FromDateTime(x.StartDate), DateOnly.FromDateTime(x.EndDate))));
 	}
 
-	public async Task<PagedResultDto<AppraisalStaffDto>> GetStaffAsync(AppraisalListInput input)
+	public async Task<PagedResultDto<AppraisalStaffDto>> GetStaffAsync(AppraisalStaffListInput input)
 	{
 		var actor = await access.GetActorAsync();
 		actor.Require(Permissions.Manage);
 		if (!await years.AnyAsync(y => y.Id == input.AcademicYearId && y.TenantId == actor.TenantId))
 			throw new AbpAuthorizationException();
 		var staff = await access.ScopedEmployeesAsync(actor, input.AcademicYearId);
+		if (input.ExcludeCycleId is Guid cycleId)
+		{
+			await RequireManagedCycleAsync(actor, cycleId, input.AcademicYearId);
+			var existing = (await reviews.GetQueryableAsync())
+				.Where(x => x.TenantId == actor.TenantId && x.CycleId == cycleId)
+				.Select(x => x.EmployeeId);
+			staff = staff.Where(e => !existing.Contains(e.Id));
+		}
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
 			var term = input.Search.Trim().ToUpperInvariant();
@@ -57,23 +65,13 @@ public partial class AppraisalAppService(AppraisalAccess access, IRepository<Aca
 		var actor = await access.GetActorAsync();
 		actor.Require(Permissions.Manage);
 		var year = await years.FindAsync(y => y.TenantId == actor.TenantId && y.Id == input.AcademicYearId);
-		if (year is null || input.StartsOn < DateOnly.FromDateTime(year.StartDate) || input.EndsOn > DateOnly.FromDateTime(year.EndDate) ||
-			input.Assignments is not { Length: >= 1 and <= 100 } || input.Assignments.Any(a => a is null) ||
-			input.Assignments.Select(a => a.EmployeeId).Distinct().Count() != input.Assignments.Length)
+		if (year is null || input.StartsOn < DateOnly.FromDateTime(year.StartDate) || input.EndsOn > DateOnly.FromDateTime(year.EndDate))
 			throw new BusinessException(AppraisalErrors.InvalidInput);
 
 		var cycle = new AppraisalCycle(GuidGenerator.Create(), actor.TenantId, year.Id, input.Name, input.StartsOn, input.EndsOn, input.Criteria);
-		if (input.Assignments.Any(a => a.Contributors is { Length: > 8 } || a.Contributors?.Any(c => c is null) == true))
-			throw new BusinessException(AppraisalErrors.InvalidInput);
-		var pairs = input.Assignments.Concat(input.Assignments.SelectMany(a => (a.Contributors ?? [])
-			.Select(c => new AppraisalAssignmentInput(a.EmployeeId, c.EmployeeId)))).ToArray();
-		var users = await access.RequirePairsAsync(actor, year.Id, pairs);
+		var rows = await BuildReviewsAsync(actor, cycle, input.ApprovalLevels, input.Assignments);
 		if (await cycles.AnyAsync(c => c.TenantId == actor.TenantId && c.AcademicYearId == year.Id && c.Name == cycle.Name))
 			throw new BusinessException(AppraisalErrors.Conflict);
-		var launchedAt = UtcNow;
-		var rows = input.Assignments.Select(a => new StaffAppraisal(GuidGenerator.Create(), cycle, a.EmployeeId,
-			a.ReviewerId, users[a.EmployeeId], users[a.ReviewerId], actor.UserId, launchedAt, input.ApprovalLevels,
-			a.Contributors?.Select(c => new AppraisalInvitation(c.EmployeeId, users[c.EmployeeId], c.Relationship)).ToArray())).ToList();
 		try
 		{
 			await cycles.InsertAsync(cycle, autoSave: true);

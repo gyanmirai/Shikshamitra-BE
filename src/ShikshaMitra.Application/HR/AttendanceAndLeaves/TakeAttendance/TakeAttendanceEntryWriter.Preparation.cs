@@ -95,7 +95,7 @@ public partial class TakeAttendanceEntryWriter
 					desired.AcceptedSchoolTimeZoneId = zone.Key;
 				}
 				var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
-					batch is null ? null : (policies, batch.Shifts), employee, dateOnly,
+					batch is null ? null : (policies, batch.Shifts, batch.History), employee, dateOnly,
 					desired.TimeIn, desired.TimeOut,
 					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn,
 					schoolLocalDeparture: desired.SchoolLocalTimeOut,
@@ -140,7 +140,7 @@ public partial class TakeAttendanceEntryWriter
 			else if (!statusOnly && !(punchIn.IsCanonical && punchOut.IsCanonical && punchOut.SchoolClock <= punchIn.SchoolClock))
 			{
 				var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
-					batch is null ? null : (policies, batch.Shifts), employee, dateOnly,
+					batch is null ? null : (policies, batch.Shifts, batch.History), employee, dateOnly,
 					desired.TimeIn, desired.TimeOut,
 					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn,
 					schoolLocalDeparture: desired.SchoolLocalTimeOut,

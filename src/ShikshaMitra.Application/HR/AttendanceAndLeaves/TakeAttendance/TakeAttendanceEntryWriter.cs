@@ -32,6 +32,7 @@ public partial class TakeAttendanceEntryWriter(
 	internal sealed record LockedAttendanceDay(
 		IReadOnlyDictionary<Guid, Employee> Employees,
 		IReadOnlyDictionary<Guid, EmployeeWorkShift> Shifts,
+		Lazy<Task<AttendanceLateReadBatch>> History,
 		Lazy<Task<AttendanceSchoolTimeZoneSetting>> Zone,
 		IDisposable PolicyReads) : IDisposable
 	{
@@ -43,8 +44,20 @@ public partial class TakeAttendanceEntryWriter(
 		var tenant = CurrentTenant.Id;
 		var employees = await employeeRepository.GetListAsync(x => x.TenantId == tenant && staff.Contains(x.Id));
 		var shifts = await shiftResolver.ForDateAsync(staff, date);
-		return new(employees.ToDictionary(x => x.Id), shifts, new(() => timeZones.ResolveAsync(null, null)),
+		return new(employees.ToDictionary(x => x.Id), shifts, new(ReadHistoryAsync), new(() => timeZones.ResolveAsync(null, null)),
 			policyResolver.BeginReadBatch(employees, restrictAssignmentsToPage: true));
+
+		// Most days need no late history. When they do, read only this day's staff and earlier punches this month.
+		async Task<AttendanceLateReadBatch> ReadHistoryAsync()
+		{
+			var monthStart = new DateOnly(date.Year, date.Month, 1);
+			using var tracking = employeeAttendanceRepository.DisableTracking();
+			var rows = await employeeAttendanceRepository.GetListAsync(x => x.TenantId == tenant &&
+				staff.Contains(x.EmployeeId) && x.AttendanceDate >= monthStart && x.AttendanceDate < date &&
+				(x.TimeIn.HasValue || x.SchoolLocalTimeIn.HasValue));
+			var assignments = await shiftResolver.LoadAsync(staff, monthStart, date);
+			return new(rows.ToLookup(row => row.EmployeeId), assignments.ToLookup(shift => shift.EmployeeId));
+		}
 	}
 
 	internal async Task<TakeAttendanceSavedEntry> ApplyAsync(PreparedTakeAttendanceEntry entry)

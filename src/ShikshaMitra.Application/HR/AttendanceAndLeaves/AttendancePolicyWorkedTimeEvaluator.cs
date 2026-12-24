@@ -7,10 +7,8 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
-using ShikshaMitra.TenantSettings;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
@@ -53,28 +51,25 @@ public class AttendancePolicyWorkedTimeEvaluator(
 	public Task<AttendanceWorkedTimeEvaluation> EvaluateAsync(
 		Employee employee,
 		DateOnly attendanceDate,
-		DateTimeOffset? timeIn,
-		DateTimeOffset? timeOut,
+		DateTimeOffset? timeIn, DateTimeOffset? timeOut,
 		EmployeeAttendanceStatusType requestedStatus,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext = null,
 		CancellationToken cancellationToken = default,
-		TimeOnly? schoolLocalArrival = null,
-		TimeOnly? schoolLocalDeparture = null,
+		TimeOnly? schoolLocalArrival = null, TimeOnly? schoolLocalDeparture = null,
 		TimeSpan? canonicalElapsed = null) =>
 		EvaluateEntryAsync(null, employee, attendanceDate, timeIn, timeOut, requestedStatus, currentMonthPunchContext,
 			cancellationToken, schoolLocalArrival, schoolLocalDeparture, canonicalElapsed);
 
 	internal async Task<AttendanceWorkedTimeEvaluation> EvaluateEntryAsync(
-		(HrResolvedPolicies Policies, IReadOnlyDictionary<Guid, EmployeeWorkShift> Shifts)? locked,
+		(HrResolvedPolicies Policies, IReadOnlyDictionary<Guid, EmployeeWorkShift> Shifts,
+			Lazy<Task<AttendanceLateReadBatch>> History)? locked,
 		Employee employee,
 		DateOnly attendanceDate,
-		DateTimeOffset? timeIn,
-		DateTimeOffset? timeOut,
+		DateTimeOffset? timeIn, DateTimeOffset? timeOut,
 		EmployeeAttendanceStatusType requestedStatus,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext = null,
 		CancellationToken cancellationToken = default,
-		TimeOnly? schoolLocalArrival = null,
-		TimeOnly? schoolLocalDeparture = null,
+		TimeOnly? schoolLocalArrival = null, TimeOnly? schoolLocalDeparture = null,
 		TimeSpan? canonicalElapsed = null)
 	{
 		if (locked is null)
@@ -174,7 +169,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 			warnings,
 			currentMonthPunchContext,
 			cancellationToken,
-			schoolLocalArrival);
+			schoolLocalArrival, history: locked?.History);
 
 		AttendancePolicyWorkedTimeWarningBuilder.AddEarlyExitWarning(policy, shift, schoolLocalDeparture?.ToTimeSpan() ?? timeOut!.Value.TimeOfDay, warnings);
 		return new AttendanceWorkedTimeEvaluation(evaluatedStatus, warnings);

@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.Timetable.Substitutions;
 using ShikshaMitra.Common;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
@@ -65,13 +66,37 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 				attendanceDate = date.ToString("yyyy-MM-dd"),
 				entries = employees.Select(employeeId => new { employeeId, statusWire = "PRESENT", inTime = "09:00", outTime = "17:00" })
 			}, JsonOptions);
-			output.WriteLine($"Bulk save n={employees.Length}: {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms, {commands.Count} commands, {commands.ShiftLocks} employee lock commands, {commands.StaffReads} staff reads, {commands.PolicyReads} attendance policy reads.");
+			output.WriteLine($"Bulk save n={employees.Length}: {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms, {commands.Count} commands, {commands.ShiftLocks} employee lock commands, {commands.StaffReads} staff reads, {commands.PolicyReads} attendance policy reads, {commands.ShiftReads} shift reads, {commands.AvailabilityReads} timetable reads.");
 			response.IsSuccessStatusCode.ShouldBeTrue(await response.Content.ReadAsStringAsync());
 			var saved = await response.Content.ReadFromJsonAsync<TakeAttendance.TakeAttendanceSaveOutput>(JsonOptions);
 			saved!.UpsertedCount.ShouldBe(employees.Length);
 			commands.ShiftLocks.ShouldBe(1);
 			commands.StaffReads.ShouldBeInRange(1, 20);
 			commands.PolicyReads.ShouldBeInRange(1, 10);
+			commands.ShiftReads.ShouldBeInRange(1, 10);
+			commands.AvailabilityReads.ShouldBe(1);
+			await AssertTimetableMatchesAsync(date, employees);
+		}
+
+		private async Task AssertTimetableMatchesAsync(DateOnly date, Guid[] employees)
+		{
+			using var scope = Factory.Services.CreateScope();
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var attendance = await services.GetRequiredService<IEmployeeAttendanceRepository>().GetListAsync(x =>
+				x.AttendanceDate == date && Enumerable.Contains(employees, x.EmployeeId));
+			attendance.Count.ShouldBe(employees.Length);
+			var when = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+			var availability = await services.GetRequiredService<IRepository<TeacherAvailability, Guid>>().GetListAsync(x =>
+				x.AvailabilityDate == when && x.SourceType == TeacherAvailabilitySource.Attendance && !x.IsCancelled &&
+				x.TeacherId.HasValue && Enumerable.Contains(employees, x.TeacherId.Value));
+			var unavailable = attendance.Where(x => x.StatusType != EmployeeAttendanceStatusType.Present).ToList();
+			availability.Count.ShouldBe(unavailable.Count);
+			var byTeacher = availability.ToDictionary(x => x.TeacherId!.Value);
+			foreach (var row in unavailable)
+				byTeacher[row.EmployeeId].SourceEntityId.ShouldBe(row.Id);
+			await unit.CompleteAsync();
 		}
 
 		public async Task RunAsync()
@@ -274,6 +299,10 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 		private int policyReads;
 		public int StaffReads => Volatile.Read(ref staffReads);
 		public int PolicyReads => Volatile.Read(ref policyReads);
+		private int availabilityReads;
+		public int AvailabilityReads => Volatile.Read(ref availabilityReads);
+		private int shiftReads;
+		public int ShiftReads => Volatile.Read(ref shiftReads);
 		private int shiftLocks;
 		public int ShiftLocks => Volatile.Read(ref shiftLocks);
 		private int fullPunchReads;
@@ -313,6 +342,10 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 			}
 			if (sql.Contains("FROM \"HR_AttendancePolicies\"", StringComparison.Ordinal))
 				Interlocked.Increment(ref policyReads);
+			if (sql.Contains("FROM \"HR_EmployeeShiftAssignments\"", StringComparison.Ordinal))
+				Interlocked.Increment(ref shiftReads);
+			if (sql.Contains("FROM \"academic_TeacherAvailabilities\"", StringComparison.Ordinal))
+				Interlocked.Increment(ref availabilityReads);
 			if (!sql.Contains("\"AppEmployeeAttendances\"", StringComparison.Ordinal)) return;
 			if (data.Command.CommandText.Contains("\"ResolvedPunchInUtc\"", StringComparison.Ordinal))
 				Interlocked.Increment(ref fullPunchReads);

@@ -112,8 +112,7 @@ public class TakeAttendanceSaveWorkflow(
 			}
 		}
 		await latePenalties.ReconcileAsync(punches, selfEditReason);
-		foreach (var saved in changed)
-			await teacherAvailabilitySyncService.SyncAsync(saved);
+		await teacherAvailabilitySyncService.SyncBatchAsync(changed);
 
 		if (UnitOfWorkManager.Current != null)
 		{

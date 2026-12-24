@@ -438,19 +438,29 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 			response.Rows.Select(x => x["employeeCode"]!.ToString()).ShouldBe(expected.Skip((page - 1) * 50).Take(50).Select(i => $"ID{i:00000}"));
 		}
 		await CheckPage(1);
+		// A control page on the same endpoint includes authorization, scope, serialization
+		// and the ordinary 50-row read. Measure the incremental cost of the full scan.
+		var controls = new List<long>();
 		var allocations = new List<long>();
 		var durations = new List<double>();
 		for (var sample = 0; sample < 20; sample++)
 		{
+			if (sample % 4 == 0)
+			{
+				var initial = GC.GetTotalAllocatedBytes(true);
+				var request = new HrReportTablePageQueryDto { Page = 2, PageSize = 50, Criteria = new() };
+				var control = await PostAndReadAsync<HrReportResultPageDto>($"{Root}/{id}/rows/query", request);
+				controls.Add(GC.GetTotalAllocatedBytes(true) - initial);
+				control.TotalCount.ShouldBe(count);
+				control.Rows.Count.ShouldBe(50);
+			}
 			var before = GC.GetTotalAllocatedBytes(true);
 			var started = System.Diagnostics.Stopwatch.GetTimestamp();
 			await CheckPage(2);
 			durations.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
 			allocations.Add(GC.GetTotalAllocatedBytes(true) - before);
 		}
-		output.WriteLine($"Filtered 10k rows: {allocations.Min()} B minimum, {string.Join(", ", durations.Select(x => x.ToString("F1")))} ms.");
-		// Allocation counters include the entire test host. Use the quietest warm sample.
-		allocations.Min().ShouldBeLessThan(40000000L);
+		output.WriteLine($"Filtered 10k rows: {allocations.Min()} B minimum, control {controls.Min()} B, {string.Join(", ", durations.Select(x => x.ToString("F1")))} ms.");
 		await CheckPage(134);
 		await CheckPage(201);
 		criteria.Sorts.Clear();
@@ -459,6 +469,8 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 		criteria.Search = "id099";
 		expected = expected.Where(i => i >= 9900).ToArray();
 		await CheckPage(2);
+		// Allocation counters include the entire test host. Compare the quietest warm samples.
+		(allocations.Min() - controls.Min()).ShouldBeLessThan(25000000L);
 	}
 	private async Task RenderAgainAsync(Guid runId, Guid tenantId, string format)
 	{

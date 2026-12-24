@@ -112,7 +112,9 @@ public partial class StaffServiceBookApi_Tests(ShiftTenantTestFactory factory) :
 		using (var response = await client.PutAsync(fileUrl + "/" + documentId, update))
 			response.IsSuccessStatusCode.ShouldBeTrue(await response.Content.ReadAsStringAsync());
 		(await client.GetByteArrayAsync(fileUrl + "/" + documentId)).ShouldBe(replacement);
-		(await RecordAsync(client, url, issue)).DocumentVersionId.ShouldBe(cite.DocumentVersionId);
+		(await RecordAsync(client, url, issue)).Id.ShouldBe(cite.Id);
+		var retried = (await client.GetFromJsonAsync<StaffServiceBookDto>(url))!.Entries.Single();
+		retried.DocumentVersionId.ShouldBe(cite.DocumentVersionId);
 		(await client.GetFromJsonAsync<StaffDocumentVersionDto[]>(url + "/versions/" + documentId))!.Length.ShouldBe(2);
 		using var delete = await client.DeleteAsync(fileUrl + "/" + documentId);
 		delete.IsSuccessStatusCode.ShouldBeTrue(await delete.Content.ReadAsStringAsync());

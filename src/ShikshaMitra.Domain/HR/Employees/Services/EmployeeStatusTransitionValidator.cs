@@ -9,6 +9,11 @@ public class EmployeeStatusTransitionValidator : DomainService
 {
 	public void Validate(EmployeeStatusType? from, EmployeeStatusType to, string? remarks)
 	{
+		if (from is EmployeeStatusType.Left or EmployeeStatusType.Retired)
+		{
+			throw new BusinessException(HRErrorCodes.EmployeeStatusInvalidTransition);
+		}
+
 		if (from == to)
 		{
 			return;
@@ -20,12 +25,6 @@ public class EmployeeStatusTransitionValidator : DomainService
 			{
 				throw new BusinessException(HRErrorCodes.EmployeeStatusRemarksRequired);
 			}
-		}
-
-		var fromTerminal = from is EmployeeStatusType.Left or EmployeeStatusType.Retired;
-		if (fromTerminal && to == EmployeeStatusType.Active)
-		{
-			throw new BusinessException(HRErrorCodes.EmployeeStatusInvalidTransition);
 		}
 	}
 }

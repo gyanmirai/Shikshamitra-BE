@@ -31,6 +31,16 @@ namespace ShikshaMitra.HR.Reports;
 public class HrOperationalTableQuery_UnitTests(ITestOutputHelper output)
 {
 	[Fact]
+	public void Payroll_export_marks_every_lock_blocker_as_critical()
+	{
+		foreach (var issue in ShikshaMitra.HR.Payroll.RunPayroll.PayrollLockPreconditionGuard.BlockingIssueCodes)
+		{
+			var row = JsonSerializer.SerializeToElement(new { issueCodes = new[] { issue } });
+			HrTableExportProjection.Value("payroll-monthly-workbench-table", "issueFilter", row).ShouldBe("CRITICAL");
+		}
+	}
+
+	[Fact]
 	public async Task Salary_Criteria_Can_Use_Deductions_Added_By_The_Preview()
 	{
 		var source = new HrTableExportSources(null!);

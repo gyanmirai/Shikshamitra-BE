@@ -68,6 +68,7 @@ public partial class RunPayrollApi_Tests
 		approved.GrossSalary.ShouldBeLessThan(approved.EmployerCost, "The approved quote must include employer PF.");
 		await ActivateCalculationFixtureAsync(employee.Id);
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 6, 10));
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 6, 10));
 
 		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&page=0&pageSize=100&forceRefresh=true");
 		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);

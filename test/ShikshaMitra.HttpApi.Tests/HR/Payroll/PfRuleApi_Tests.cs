@@ -104,7 +104,7 @@ public class PfRuleApi_Tests : ShikshaMitraApiTestBase
 		var updateDto = new CreateUpdateProvidentFundDto
 		{
 			Name = TestDataHelper.UniqueName("UpdatedPF"),
-			Code = BuildValidPfCode("UPF"),
+			Code = "STD-" + BuildValidPfCode("UPF")[..12],
 			EmployeePercentage = 15m,
 			EmployerPercentage = 13m,
 		};

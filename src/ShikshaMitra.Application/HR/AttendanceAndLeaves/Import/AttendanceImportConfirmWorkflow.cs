@@ -151,6 +151,7 @@ public class AttendanceImportConfirmWorkflow(
 		foreach (var row in rows.OrderBy(row => row.AttendanceDate).ThenBy(row => row.EmployeeId))
 		{
 			var target = targets[(row.EmployeeId, row.AttendanceDate)];
+			TakeAttendanceEntryWriter.EnsureEmployeeCanTakeAttendanceOnDate(employees[row.EmployeeId], row.AttendanceDate);
 			var currentAction = target.AttendanceId.HasValue ? "replace" : "create";
 			if (!target.IsEligible || row.Action != currentAction || row.ExistingAttendanceId != target.AttendanceId
 				|| row.AttendanceLastModifiedAt != target.LastModifiedAt

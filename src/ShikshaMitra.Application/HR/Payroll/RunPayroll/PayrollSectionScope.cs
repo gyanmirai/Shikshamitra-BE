@@ -111,6 +111,6 @@ public class PayrollSectionScope(
 			new HrEmployeeScopeOptions { EducationMediumStageId = stage.StageId });
 		var ids = employeeIds.Distinct().ToArray();
 		return await queries.CountAsync(employeesInStage.Where(employee =>
-			employee.TenantId == tenant.Id && Enumerable.Contains(ids, employee.Id))) == ids.Length;
+			employee.TenantId == tenant.Id && employee.UserId != userId && Enumerable.Contains(ids, employee.Id))) == ids.Length;
 	}
 }

@@ -25,7 +25,7 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 	EmployeeStatutoryProfileResolver resolver, IEmployeeAuthorizationService access,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots, IRepository<PayrollRunReview, Guid> reviews,
 	IRepository<SalarySlip, Guid> slips, IPayrollInputRevisionStore fence, IClock clock, PayrollScopedEmployeeResolver employeeScope,
-	PfEligibilityResolver pfEligibility)
+	PfEligibilityResolver pfEligibility, PayrollSelfActionGuard selfActions)
 	: ApplicationService, IEmployeeStatutoryProfileAppService
 {
 	public async Task<PayrollRegistrationReadinessDto> GetReadinessAsync(string? month = null, int page = 1, int pageSize = 25, string? search = null)
@@ -74,6 +74,7 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 		var requested = ParseMonth(input.EffectiveMonth);
 		if (requested < CurrentMonth()) throw new BusinessException("HR:Payroll:StatutoryProfilePastMonth");
 		await fence.LockAsync();
+		await selfActions.EnsureIndependentAsync(employeeId);
 		var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(input))));
 		var duplicate = await versions.FindAsync(x => x.EmployeeId == employeeId && x.RequestId == input.IdempotencyKey);
 		if (duplicate != null)

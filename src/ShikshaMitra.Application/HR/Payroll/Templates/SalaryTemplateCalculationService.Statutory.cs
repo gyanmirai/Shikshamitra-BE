@@ -55,14 +55,14 @@ public partial class SalaryTemplateCalculationService
 	}
 
 	private static SalaryTemplateEvaluation ApplyPfEvidence(SalaryTemplateEvaluation evaluation, PfEligibilityDecision eligibility,
-		ProvidentFund? rule, decimal pfWages)
+		ProvidentFund? rule, decimal pfWages, Services.PfWagePeriod period)
 	{
 		if (evaluation.StatutoryApplication is not { } application) return evaluation;
 		var wages = rule?.ContributionBasis == PfContributionBasis.BasicAndDearnessAllowance ? pfWages : evaluation.Basic;
 		var evidence = application.ProvidentFund with
 		{
 			Eligible = eligibility.Status is "MANDATORY" or "CONTINUING_MEMBER" || application.ProvidentFund.Eligible,
-			ContributionWages = rule == null ? 0m : Math.Min(wages, rule.WageCeiling ?? decimal.MaxValue)
+			ContributionWages = rule == null ? 0m : period.Contribution(evaluation.Gross, wages, rule.WageCeiling)
 		};
 		return evaluation with { StatutoryApplication = application with { ProvidentFund = evidence } };
 	}

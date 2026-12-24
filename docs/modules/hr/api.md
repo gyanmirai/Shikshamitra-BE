@@ -129,6 +129,15 @@ The deactivation check returns reporting-manager eligibility and advisory `libra
 
 An employee status change to a non-active status requires an effective date from the employee's employment start through the current school date. `HR:Employee:010045` identifies an effective date before joining.
 The staff record retains the reason for a status change.
+Left and Retired are terminal.
+Repeating the same exit status and effective date returns the stored response.
+Changing the date or moving to another status, including Inactive, is forbidden.
+The same transaction disables the linked tenant account, rotates its security stamp, revokes valid OpenIddict tokens and authorizations and ends active direct academic scope assignments.
+Staff cannot close their own or a school administrator's login through this operation.
+Tenant API requests check the account's current active and deletion flags to reject still-valid bearer tokens on any server.
+Run the account lookup after authentication and tenant resolution, before the request middleware reserves the endpoint unit of work.
+The lookup uses its own nontransactional unit of work so that bulk commands can start independent transactions for individual records.
+Run `EmployeeIdentityBoundaryApi_Tests` and `StudentFeeAssignmentApi_Tests` together when changing this middleware to verify account revocation and independent write transactions.
 Operational status-change logs include the employee ID and transition and omit the free-text reason.
 
 `libraryOutstandingCustodyCount` is a separate advisory count of outstanding classroom copies assigned to the staff member. It requires school-wide scope with exact `Library.Custody.View` and `Library.AllBooks.View`. The field is null when the caller lacks this independent authority.
@@ -136,6 +145,11 @@ Operational status-change logs include the employee ID and transition and omit t
 Staff Academic Permission reads use `academicYearId` and return the existing scope hierarchy shape.
 PUT accepts `BulkScopeAssignmentDto`, with exactly the employee's linked user ID.
 Existing-account scope management requires `ShikshaMitra.UserScope.BulkAssign`.
+The staff endpoint forbids editing your own academic access, including with Bulk Assign.
+Global assignments to your own account or to a role require school administrator membership.
+Single and bulk scope grants, manual edits, reactivation and staff onboarding require assigned academic authority over every new branch.
+Replacing, clearing, revoking, deactivating and editing existing assignments also require access to every affected branch.
+Access inherited through reporting or derived from classroom assignments does not authorize delegation.
 
 - Without that global grant, Staff Add/Edit may complete only the caller's inactive, never-transitioned staff draft and caller-created identity, with no other employee sharing that identity.
 - Every submitted branch must fit within the caller's live academic scope. Ancestor IDs from a narrower assignment never authorize its parent subtree.
@@ -170,7 +184,12 @@ An absent revision returns 428 and a stale revision returns 412 without writing 
 The school and employee write lock covers the revision check and replacement.
 Reload the current version and reconcile the draft before retrying.
 The staff role lookup returns `items` containing only `id`, `name`, `roleAudience`, `employeeGroupAudience`, and `employeeOnboardingAssignable` for explicitly approved Employee-audience roles in the current tenant.
-Reserved Admin, Super Admin, Student, and Parent names are excluded; Identity role-management APIs retain their own permissions.
+Reserved Admin, Super Admin, Student, Parent and configured school administrator roles are excluded.
+The lookup, creation and role change paths exclude any role with a permission the caller lacks.
+Changing another employee's role also requires `AbpIdentity.Users.Update` alongside Staff Edit.
+You cannot change your own role through Staff Edit.
+Director, Principal, Vice Principal and IT Administrator start with staff onboarding approval disabled.
+Aadhaar input must consist of 12 ASCII digits starting with 2 through 9.
 Creating personal information with `policyOverride` requires `HR.Policies.Assign`; the onboarding default-policy confirmation marker also requires `HR.Policies.PreviewImpact`.
 The common creation workflow checks these existing policy actions before creating an identity or staff record, and returns HTTP 403 with `errorCode: HR:Employee:010043` and `data.missingPermissions` when access is missing.
 Creating personal information without an override keeps its existing Staff Add permission contract.
@@ -1303,3 +1322,27 @@ An empty list permits paper references and denies linking or retrieving digital 
 School leadership should keep separately restricted material out of Staff Documents evidence types and use neutral paper references.
 Setting `StaffServiceBook:Schools:{tenantId}:WritesEnabled` to `false` pauses milestone writes and preserves scoped reads.
 Account cut-off, retention, and exceptional disposal remain school-owned policies.
+
+## Public application uploads
+
+The submit route checks invitation eligibility before multipart model binding and again when writing the submission.
+The API limits this route to 30 attempts per minute per remote address on each instance.
+This limit is local to the instance and does not impose a shared cluster quota.
+
+## Reviewed payroll adjustments and statutory checks
+
+For salary tax, submit an ordinary deduction named `TDS` through the existing reviewed-row adjustment API.
+Supply `salaryTds.annualSalary`, `salaryTds.priorWithholding` and `salaryTds.confirmedResidentSalaryOnly` with the amount shown in the preview.
+The server recomputes the installment under the month lock and rejects mismatches or duplicate tax lines with `HR:Payroll:030050`.
+A manual exception omits `salaryTds`.
+A calculated posting keeps its calculation evidence on the adjustment and requires fresh inputs when edited.
+The audit contributor removes serialized adjustment parameters while retaining the action metadata.
+The payslip and registers show the deduction without the annual projection.
+
+For PF the API evaluates uncapped wages before capping employee and employer contributions.
+Mandatory internal membership with PF disabled prevents locking even when HR has recorded a reason for disabling PF.
+Externally managed PF continues to use the school's external configuration.
+
+Year-end settlement reads include `awaitingYearEnd` and `includesOwnPayout`.
+An early finalization returns `HR:Leave:020048`.
+The operator cannot finalize an encashment that benefits them.

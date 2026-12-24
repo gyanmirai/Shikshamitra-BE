@@ -28,7 +28,7 @@ public class EmployeePolicyAccess_Tests
 		checker.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Policies.PreviewImpact).Returns(preview);
 		var writer = new EmployeePersonalInfoPolicyOverrideWriter(null!, checker);
 		var workflow = new EmployeePersonalInfoCreationWorkflow(
-			null!, null!, null!, null!, null!, null!, writer, null!, null!, null!, null!, null!, null!);
+			null!, null!, null!, null!, null!, null!, null!, writer, null!, null!, null!, null!, null!, null!);
 
 		var exception = await Should.ThrowAsync<BusinessException>(() => workflow.CreateAsync(
 			new CreateEmployeePersonalInfoDto
@@ -87,7 +87,7 @@ public class EmployeePolicyAccess_Tests
 	public async Task Direct_Role_Lookup_Should_Reject_Before_Reading_Identity_Records()
 	{
 		var repository = Substitute.For<IIdentityRoleRepository>();
-		var service = new EmployeeAssignableRoleAppService(repository, Substitute.For<IPermissionChecker>());
+		var service = new EmployeeAssignableRoleAppService(repository, Substitute.For<IPermissionChecker>(), null!);
 
 		await Should.ThrowAsync<AbpAuthorizationException>(() => service.GetListAsync());
 

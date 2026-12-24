@@ -73,8 +73,7 @@ public static partial class HrTableExportProjection
 	{
 		var codes = row.TryGetProperty("issueCodes", out var issues) ? issues.EnumerateArray().Select(issue => issue.GetString() ?? "").ToList() : [];
 		if (codes.Count == 0) return "CLEAN";
-		string[] critical = ["ESI_COMPONENT_REQUIRED", "PF_MEMBERSHIP_REVIEW_REQUIRED", "PF_ENROLLMENT_REQUIRED", "PF_CONSENT_REQUIRED", "PF_ESTABLISHMENT_NOT_COVERED", "ESI_BASIC_COMPONENT_REQUIRED", "PROFESSIONAL_TAX_RULE_REQUIRED", "PF_WAGE_BASIS_REQUIRED", "MISSING_SALARY_STRUCTURE", "NO_ATTENDANCE", "NEGATIVE_NET_PAY", "PAYROLL_POLICY_CONFIGURATION", "ESI_ESTABLISHMENT_INACTIVE", "ESI_WAGE_CLASSIFICATION_REQUIRED", "ESI_ENROLLMENT_REVIEW_REQUIRED", "COMPENSATION_REVISION_REQUIRED", "COMPENSATION_TARGET_VARIANCE"];
-		return codes.Any(code => Enumerable.Contains(critical, code)) ? "CRITICAL" : "HAS_ISSUES";
+		return codes.Any(ShikshaMitra.HR.Payroll.RunPayroll.PayrollLockPreconditionGuard.IsBlockingLockIssue) ? "CRITICAL" : "HAS_ISSUES";
 	}
 	public static HrReportFieldDto Field(HrTableExportColumn column)
 	{

@@ -1,3 +1,4 @@
+using System;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using Volo.Abp;
 
@@ -60,6 +61,11 @@ public static class AttendancePolicyRuleValidator
 			 penaltyDeductionAmount.Value > 1_000_000m))
 		{
 			throw new BusinessException(HRErrorCodes.InvalidAttendancePolicyRule);
+		}
+
+		if (overtimeEnabled && overtimeRate.HasValue && !Enum.IsDefined(overtimeRate.Value))
+		{
+			throw new BusinessException(HRErrorCodes.UnsupportedAttendanceOvertimeRate);
 		}
 
 		if (overtimeEnabled && (!overtimeRate.HasValue || !minOvertimeMinutes.HasValue || minOvertimeMinutes is < 0 or > MaxOvertimeMinutes))

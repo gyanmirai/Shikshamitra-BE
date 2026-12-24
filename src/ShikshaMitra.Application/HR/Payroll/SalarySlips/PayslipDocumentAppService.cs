@@ -107,7 +107,7 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.Add);
 		await fence.LockAsync();
 		var document = await documents.GetAsync(input.DocumentId);
-		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
+		await access.EnsureEmployeeWriteAllowedAsync(document.EmployeeId);
 		var slip = await slips.GetAsync(document.SalarySlipId);
 		if (slip.Status == SalarySlipStatus.Finalized) await EnsureNoPendingCorrectionAsync(slip.Id);
 		if ((await issuance.GetCurrentAsync(slip.Id)).Id != document.Id || input.PaidAt == default || input.PaidAt.UtcDateTime > Clock.Now.ToUniversalTime())
@@ -122,7 +122,7 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.Add);
 		await fence.LockAsync();
 		var document = await documents.GetAsync(input.DocumentId);
-		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
+		await access.EnsureEmployeeWriteAllowedAsync(document.EmployeeId);
 		var reason = input.Reason?.Trim() ?? throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { document.Id, Reason = reason });
 		var replay = await commandReceipts.ReplayAsync<PayslipDocumentDto>(PayslipCommandReceipts.Replace,

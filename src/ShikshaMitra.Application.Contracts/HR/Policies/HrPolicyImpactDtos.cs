@@ -71,6 +71,8 @@ public class HrPolicyImpactPreviewDto
 	public string Action { get; set; } = string.Empty;
 	public int? CurrentVersion { get; set; }
 	public int? ProposedVersion { get; set; }
+	[System.Text.Json.Serialization.JsonIgnore]
+	public string? AssessmentFingerprint { get; set; }
 	public int AffectedEmployeeCount { get; set; }
 	public int AffectedAssignmentCount { get; set; }
 	public List<HrPolicyAffectedEmployeeDto> AffectedEmployees { get; set; } = [];

@@ -13,6 +13,10 @@ public class ProvidentFund : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public decimal EmployerPercentage { get; private set; }
 	public PfContributionBasis ContributionBasis { get; private set; }
 	public decimal? WageCeiling { get; private set; }
+
+	public bool RequiresCeilingReview(int year, int month) =>
+		WageCeiling is { } cap && cap is not (15_000m or 25_000m) &&
+		cap < new ShikshaMitra.HR.Payroll.Services.PfWagePeriod(new DateTime(year, month, 1)).Ceiling;
 	public DateTime EffectiveFrom { get; private set; }
 	public DateTime? EffectiveTo { get; private set; }
 	public bool IsActive { get; private set; }

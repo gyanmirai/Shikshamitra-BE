@@ -50,6 +50,7 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 	{
 		using var client = CreatePermissionClient(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Add);
 		var input = EmployeeTestHelper.BuildPersonalInfoRequest("DelegatedCreator");
+		input.RoleId = await EmployeeTestHelper.CreateUnprivilegedRoleAsync(Factory);
 		input.PolicyOverride.ShouldBeNull();
 		using var content = new MultipartFormDataContent();
 		content.Add(new StringContent(JsonSerializer.Serialize(input, JsonOptions)), "data");
@@ -429,7 +430,7 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
 		var payload = await response.Content.ReadAsStringAsync();
 		payload.ShouldContain("PAN must be in format AAAAA9999A.");
-		payload.ShouldContain("Aadhaar number must be 12 digits.");
+		payload.ShouldContain("Aadhaar number must be 12 digits starting with 2 through 9.");
 	}
 
 	[Fact]

@@ -64,22 +64,18 @@ public partial class LeaveValidationService
 			return 0;
 		}
 
-		var approvedDays = await _leaveBalanceUnitService.GetApprovedUsedByPolicyAndPaidTypeAsync(
-			employeeId,
-			rule.LeavePolicyId,
-			rule.PaidType);
-
-		if (rule.IsUnlimited)
-		{
-			return decimal.MaxValue;
-		}
-
 		var policy = await _leavePolicyRepository.GetWithRulesAsync(rule.LeavePolicyId);
 		if (policy == null)
 		{
 			return 0;
 		}
 
+		var settlement = await PaidSettlementAsync(employeeId, policy.AcademicYearId, rule.PaidType);
+		if (settlement.IsClosed) return 0m;
+		if (rule.IsUnlimited) return decimal.MaxValue;
+
+		var approvedDays = await _leaveBalanceUnitService.GetApprovedUsedByYearAndPaidTypeAsync(
+			employeeId, policy.AcademicYearId, rule.PaidType);
 		var academicYear = await _academicYearRepository.GetAsync(policy.AcademicYearId);
 		var employee = await _employeeRepository.GetAsync(employeeId);
 		var accrued = LeaveAccrualCalculator.CalculateAccruedDays(
@@ -89,7 +85,7 @@ public partial class LeaveValidationService
 			academicYear.EndDate,
 			employee.DateOfJoining,
 			Clock.Now.Date);
-		var carryIn = await GetCarryInAsync(employeeId, policy.AcademicYearId, rule.Id);
+		var carryIn = settlement.CarryIn;
 
 		return (accrued ?? 0m) + carryIn - approvedDays;
 	}
@@ -101,14 +97,18 @@ public partial class LeaveValidationService
 		decimal requestedUnits,
 		DateTime evaluationDate)
 	{
+		var settlement = await PaidSettlementAsync(employeeId, policy.AcademicYearId, rule.PaidType);
+		if (settlement.IsClosed)
+			throw new BusinessException(HRErrorCodes.LeaveYearEndSettlementAlreadyFinalized);
+
 		if (rule.IsUnlimited || rule.AllowNegativeBalance)
 		{
 			return;
 		}
 
-		var approvedDaysForRule = await _leaveBalanceUnitService.GetApprovedUsedByPolicyAndPaidTypeAsync(
+		var approvedDays = await _leaveBalanceUnitService.GetApprovedUsedByYearAndPaidTypeAsync(
 			employeeId,
-			rule.LeavePolicyId,
+			policy.AcademicYearId,
 			rule.PaidType);
 		var academicYear = await _academicYearRepository.GetAsync(policy.AcademicYearId);
 		var employee = await _employeeRepository.GetAsync(employeeId);
@@ -119,20 +119,25 @@ public partial class LeaveValidationService
 			academicYear.EndDate,
 			employee.DateOfJoining,
 			evaluationDate);
-		var carryIn = await GetCarryInAsync(employeeId, policy.AcademicYearId, rule.Id);
-		var remainingBalance = (accrued ?? 0m) + carryIn - approvedDaysForRule;
+		var carryIn = settlement.CarryIn;
+		var remainingBalance = (accrued ?? 0m) + carryIn - approvedDays;
 		if (requestedUnits > remainingBalance)
 		{
 			throw new BusinessException(HRErrorCodes.LeaveInsufficientBalance);
 		}
 	}
 
-	private async Task<decimal> GetCarryInAsync(Guid employeeId, Guid academicYearId, Guid ruleId)
+	public async Task EnsureCancellationAllowedAsync(EmployeeLeave leave)
 	{
-		var carryInByRule = await _carryForwardBalanceReader.GetCarryInByRuleAsync(
-			employeeId,
-			academicYearId,
-			new[] { ruleId });
-		return carryInByRule.GetValueOrDefault(ruleId);
+		if ((leave.ApprovedPaidType ?? leave.PaidType) != LeavePaidType.Paid) return;
+
+		var policy = await _leavePolicyRepository.GetAsync(leave.LeavePolicyId);
+		if ((await _carryForwardBalanceReader.GetPaidSettlementAsync(leave.EmployeeId, policy.AcademicYearId)).IsClosed)
+			throw new BusinessException(HRErrorCodes.LeaveYearEndSettlementAlreadyFinalized);
 	}
+
+	private Task<AnnualPaidSettlement> PaidSettlementAsync(Guid employeeId, Guid academicYearId, LeavePaidType type) =>
+		type == LeavePaidType.Paid
+			? _carryForwardBalanceReader.GetPaidSettlementAsync(employeeId, academicYearId)
+			: Task.FromResult(default(AnnualPaidSettlement));
 }

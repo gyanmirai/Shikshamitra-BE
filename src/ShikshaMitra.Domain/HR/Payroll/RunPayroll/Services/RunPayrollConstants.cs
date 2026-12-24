@@ -10,6 +10,9 @@ public static class ReviewStatuses
 public static class IssueCodes
 {
 	public const string AttendanceCoverageReviewRequired = "ATTENDANCE_COVERAGE_REVIEW_REQUIRED";
+	public const string DuplicateTds = "DUPLICATE_TDS";
+	public const string PfRuleReviewRequired = "PF_RULE_REVIEW_REQUIRED";
+	public const string PayrollDayCoverageRequired = "PAYROLL_DAY_COVERAGE_REQUIRED";
 	public const string ProfessionalTaxRuleRequired = "PROFESSIONAL_TAX_RULE_REQUIRED";
 	public const string PfWageBasisRequired = "PF_WAGE_BASIS_REQUIRED";
 	public const string MissingSalaryStructure = "MISSING_SALARY_STRUCTURE";

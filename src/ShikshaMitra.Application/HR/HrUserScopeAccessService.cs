@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Users;
 
 namespace ShikshaMitra.HR;
 
@@ -17,6 +18,13 @@ public class HrUserScopeAccessService(HrMediumStageScopeReader stageScopeReader,
 	: ApplicationService, ITransientDependency
 {
 	public Task<UserScopeContext> GetUserScopeAsync(Guid userId) => scopes.GetUserScopeAsync(userId);
+
+	internal Task<UserScopeContext> GetDelegationAuthorityAsync(ICurrentUser actor) =>
+		AcademicScopeDelegation.ResolveAsync(actor, scopes);
+
+	internal Task<bool> IsAdminUserAsync(Guid userId) => scopes.IsAdminUserAsync(userId);
+
+	internal Task InvalidateUserScopeCacheAsync(Guid userId) => scopes.InvalidateUserScopeCacheAsync(userId);
 
 	internal async Task<bool> IsSchoolWideAdminAsync(Guid userId)
 	{

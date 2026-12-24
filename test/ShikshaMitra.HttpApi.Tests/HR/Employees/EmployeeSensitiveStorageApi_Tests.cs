@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Employees.Payroll;
+using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
@@ -49,6 +50,11 @@ public class EmployeeSensitiveStorageApi_Tests(ShikshaMitraApiTestFactory factor
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		var change = await db.Set<HrAuditEvent>().SingleAsync(x => x.EntityId == employee.Id && x.EntityType == "employee_bank");
+		change.ActorUserId.ShouldNotBeNull();
+		change.ChangedFieldsJson.ShouldNotBeNull().ShouldContain("7890");
+		foreach (var value in new[] { bank.AccountNumber, bank.IfscCode, bank.AccountHolderName, bank.BankName })
+			change.ChangedFieldsJson!.ShouldNotContain(value!);
 		var stored = await db.Database.SqlQuery<string>($"""
 			SELECT e."PanNo" AS "Value" FROM "AppEmployees" e WHERE e."Id" = {employee.Id}
 			UNION ALL SELECT e."AdharNo" FROM "AppEmployees" e WHERE e."Id" = {employee.Id}

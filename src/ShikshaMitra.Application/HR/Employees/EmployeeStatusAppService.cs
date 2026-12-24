@@ -6,6 +6,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
+using Volo.Abp.Uow;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.EventBus.Distributed;
@@ -20,6 +21,7 @@ public class EmployeeStatusAppService(
 	EmployeeActivationReadinessService activationReadinessService,
 	IEmployeeCacheManager employeeCacheManager,
 	EmployeeManager employeeManager,
+	EmployeeAccountExit accountExit,
 	EmployeeStatusTransitionValidator statusTransitionValidator,
 	LibraryStaffClearanceReader libraryClearance,
 	IDistributedEventBus distributedEventBus)
@@ -51,7 +53,8 @@ public class EmployeeStatusAppService(
 		};
 	}
 
-	public async Task<EmployeeStatusResponseDto> ChangeStatusAsync(Guid employeeId, ChangeEmployeeStatusDto input)
+	[UnitOfWork(true)]
+	public virtual async Task<EmployeeStatusResponseDto> ChangeStatusAsync(Guid employeeId, ChangeEmployeeStatusDto input)
 	{
 		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
 
@@ -99,6 +102,8 @@ public class EmployeeStatusAppService(
 			effectiveDate);
 
 		await employeeRepository.UpdateAsync(employee);
+		if (input.EmployeeStatusType is EmployeeStatusType.Left or EmployeeStatusType.Retired)
+			await accountExit.DisableAsync(employee);
 
 		await employeeCacheManager.InvalidateEmployeeAsync(employeeId);
 

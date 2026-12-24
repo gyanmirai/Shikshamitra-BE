@@ -19,73 +19,44 @@ public class LeaveBalanceUnitService(
 
 	public async Task<IDisposable> BeginReadBatchAsync(
 		IReadOnlyCollection<Guid> employeeIds,
-		IReadOnlyCollection<Guid>? leavePolicyRuleIds = null)
+		Guid academicYearId)
 	{
 		var ids = employeeIds.ToArray();
-		var query = (await employeeLeaveRepository.GetQueryableAsync()).Where(x => Enumerable.Contains(ids, x.EmployeeId) && (x.Status == EmployeeLeaveStatusType.Approved || x.Status == EmployeeLeaveStatusType.Pending));
-		if (leavePolicyRuleIds != null)
-		{
-			var ruleIds = leavePolicyRuleIds.ToArray();
-			query = query.Where(x => Enumerable.Contains(ruleIds, x.LeavePolicyRuleId));
-		}
-		else if (await AsyncExecuter.CountAsync(query) > 500000)
+		var query = (await employeeLeaveRepository.GetQueryableAsync()).Where(x =>
+			Enumerable.Contains(ids, x.EmployeeId) &&
+			x.LeavePolicy != null && x.LeavePolicy.AcademicYearId == academicYearId &&
+			(x.Status == EmployeeLeaveStatusType.Approved ||
+			 x.Status == EmployeeLeaveStatusType.Pending ||
+			 x.Status == EmployeeLeaveStatusType.Reviewed));
+		if (await AsyncExecuter.CountAsync(query) > 500000)
 		{
 			throw new Volo.Abp.BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 		}
 		var previous = batchRows;
 		batchRows = (await AsyncExecuter.ToListAsync(query.Select(x => new LeaveBalanceUnitRow(
-			x.EmployeeId, x.LeavePolicyId, x.LeavePolicyRuleId, x.PaidType, x.Status, x.ApprovedLeaveUnits,
-			x.StartDate, x.EndDate, x.HalfDay, x.LeavePolicy != null ? x.LeavePolicy.AcademicYearId : null))))
+			x.EmployeeId, x.ApprovedPaidType ?? x.PaidType, x.Status, x.ApprovedLeaveUnits,
+			x.StartDate, x.EndDate, x.HalfDay, academicYearId))))
 			.ToLookup(x => x.EmployeeId);
 		return new Volo.Abp.DisposeAction(() => batchRows = previous);
 	}
-	public async Task<decimal> GetApprovedUsedByPolicyAndPaidTypeAsync(
+	public async Task<decimal> GetApprovedUsedByYearAndPaidTypeAsync(
 		Guid employeeId,
-		Guid leavePolicyId,
+		Guid academicYearId,
 		LeavePaidType paidType,
 		CancellationToken cancellationToken = default)
 	{
-		var rows = batchRows?[employeeId].Where(x => x.LeavePolicyId == leavePolicyId && x.PaidType == paidType).ToList() ?? await employeeLeaveRepository.GetLeaveBalanceRowsByPolicyAndPaidTypeAsync(
+		var rows = batchRows?[employeeId].Where(x => x.AcademicYearId == academicYearId && x.PaidType == paidType).ToList() ?? await employeeLeaveRepository.GetAnnualBalanceRowsAsync(
 			employeeId,
-			leavePolicyId,
+			academicYearId,
 			[paidType],
 			cancellationToken);
 
 		return SumApprovedUnits(rows);
 	}
 
-	public async Task<IReadOnlyDictionary<Guid, LeaveRuleBalanceUnits>> GetBalanceUnitsByRuleAsync(
+	public async Task<IReadOnlyDictionary<LeavePaidType, LeavePaidTypeBalanceUnits>> GetBalanceUnitsByYearAndPaidTypeAsync(
 		Guid employeeId,
-		IReadOnlyCollection<Guid> leavePolicyRuleIds,
-		CancellationToken cancellationToken = default)
-	{
-		if (leavePolicyRuleIds.Count == 0)
-		{
-			return new Dictionary<Guid, LeaveRuleBalanceUnits>();
-		}
-
-		var rows = batchRows?[employeeId].Where(x => leavePolicyRuleIds.Contains(x.LeavePolicyRuleId)).ToList()
-			?? await employeeLeaveRepository.GetLeaveBalanceRowsByRuleAsync(
-			employeeId,
-			leavePolicyRuleIds,
-			cancellationToken);
-		var pendingCache = new Dictionary<LeaveUnitCacheKey, decimal>();
-		var result = new Dictionary<Guid, LeaveRuleBalanceUnits>();
-
-		foreach (var group in rows.GroupBy(x => x.LeavePolicyRuleId))
-		{
-			result[group.Key] = new LeaveRuleBalanceUnits(
-				group.Key,
-				SumApprovedUnits(group),
-				await SumPendingUnitsAsync(group, pendingCache, cancellationToken));
-		}
-
-		return result;
-	}
-
-	public async Task<IReadOnlyDictionary<LeavePaidType, LeavePaidTypeBalanceUnits>> GetBalanceUnitsByPolicyAndPaidTypeAsync(
-		Guid employeeId,
-		Guid leavePolicyId,
+		Guid academicYearId,
 		IReadOnlyCollection<LeavePaidType> paidTypes,
 		CancellationToken cancellationToken = default)
 	{
@@ -94,9 +65,9 @@ public class LeaveBalanceUnitService(
 			return new Dictionary<LeavePaidType, LeavePaidTypeBalanceUnits>();
 		}
 
-		var rows = batchRows?[employeeId].Where(x => x.LeavePolicyId == leavePolicyId && paidTypes.Contains(x.PaidType)).ToList() ?? await employeeLeaveRepository.GetLeaveBalanceRowsByPolicyAndPaidTypeAsync(
+		var rows = batchRows?[employeeId].Where(x => x.AcademicYearId == academicYearId && paidTypes.Contains(x.PaidType)).ToList() ?? await employeeLeaveRepository.GetAnnualBalanceRowsAsync(
 			employeeId,
-			leavePolicyId,
+			academicYearId,
 			paidTypes,
 			cancellationToken);
 		var pendingCache = new Dictionary<LeaveUnitCacheKey, decimal>();
@@ -124,7 +95,7 @@ public class LeaveBalanceUnitService(
 		CancellationToken cancellationToken)
 	{
 		var total = 0m;
-		foreach (var row in rows.Where(x => x.Status == EmployeeLeaveStatusType.Pending))
+		foreach (var row in rows.Where(x => x.Status is EmployeeLeaveStatusType.Pending or EmployeeLeaveStatusType.Reviewed))
 		{
 			total += await CalculateRequestedUnitsAsync(row, cache, cancellationToken);
 		}

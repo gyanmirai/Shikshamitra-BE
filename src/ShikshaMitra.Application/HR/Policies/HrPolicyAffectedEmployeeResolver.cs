@@ -1,104 +1,114 @@
-using ShikshaMitra.Common;
-using ShikshaMitra.Groups;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading.Tasks;
+using Volo.Abp;
+using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization.Permissions;
+using Volo.Abp.Threading;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Linq;
-using Volo.Abp;
 
 namespace ShikshaMitra.HR.Policies;
 
+internal sealed record HrEffectiveImpact(
+	List<Employee> Sample, List<HrPolicyAssignmentWindow> Windows, Guid? ReplacedId, bool ChangesRules, bool InitialDefaultOnly);
+
+[RemoteService(false)]
 public class HrPolicyAffectedEmployeeResolver(
 	IRepository<Employee, Guid> employeeRepository,
-	IGroupRepository groupRepository,
-	IAsyncQueryableExecuter asyncExecuter) : ITransientDependency
+	IRepository<AcademicYear, Guid> years,
+	HrPolicyAssignmentResolver assignments,
+	HrEmployeeScopeQueryService employeeScopes,
+	HrUserScopeAccessService scopes,
+	IPermissionChecker permissions,
+	ICancellationTokenProvider cancellation,
+	HrPolicyDefaultReplacementWarningService defaultsReader) : ApplicationService, ITransientDependency
 {
-	internal async Task<AffectedEmployeePreview> ResolveAsync(Guid academicYearId, IReadOnlyList<HrPolicyAssignment> assignments)
+	internal async Task<HrEffectiveImpact> ResolveAsync(
+		HrPolicyImpactPreviewDto preview, HrPolicyImpactPreviewRequestDto input, WorkCalendarPolicyReferences calendars)
 	{
-		if (assignments.Count == 0)
+		var year = await years.GetAsync(preview.AcademicYearId);
+		var defaults = await defaultsReader.ReadAsync(preview, input);
+		var changesRules = preview.PolicyId.HasValue && preview.Action != "set-default" &&
+			(preview.RuleDifferencesStatus != "calculated" || preview.RuleDifferences.Any(x => x.Field != "isDefault"));
+		var from = year.StartDate.Date;
+		var to = year.EndDate.Date;
+		var windows = new List<HrPolicyAssignmentWindow>();
+		var initialDefaultOnly = defaults.FirstDefault && !changesRules;
+		var changesFallback = defaults.FirstDefault || defaults.ReplacedId.HasValue;
+		if (changesRules || changesFallback)
 		{
-			return AffectedEmployeePreview.Empty;
+			var tenant = CurrentTenant.Id;
+			var query = (await employeeRepository.GetQueryableAsync()).Where(x => x.TenantId == tenant)
+				.ApplyPayrollMonthEligibility(DateOnly.FromDateTime(from), DateOnly.FromDateTime(to));
+			if (await AsyncExecuter.CountAsync(query) > 500000)
+				throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
+
+			var employees = await AsyncExecuter.ToListAsync(query.OrderBy(x => x.Id)
+				.Select(x => new HrPolicyImpactEmployee(x.Id, x.EmployeeCode, x.FirstName, x.LastName,
+					x.RoleId, x.Department, x.EmployeeGroup, x.GenderType, x.DateOfJoining, x.CreationTime,
+					x.EmployeeStatusType, x.StatusEffectiveDate)));
+			var periods = await assignments.ResolveWindowsAsync(employees, year.Id, from, to, cancellation.Token);
+			windows = periods.Where(period =>
+				(period.Winner == null && changesFallback) ||
+				(changesRules && UsesPolicy(preview, period.Winner, defaults, calendars))).ToList();
 		}
 
-		var directEmployeeIds = assignments
-			.Where(assignment => assignment.TargetType == HrPolicyAssignmentTargetType.Employee && Guid.TryParse(assignment.TargetKey, out _))
-			.Select(assignment => Guid.Parse(assignment.TargetKey))
-			.ToHashSet();
-		var groupIds = assignments
-			.Where(assignment => assignment.TargetType == HrPolicyAssignmentTargetType.Group && Guid.TryParse(assignment.TargetKey, out _))
-			.Select(assignment => Guid.Parse(assignment.TargetKey))
-			.ToHashSet();
-
-		var groups = groupIds.Count == 0
-			? new Dictionary<Guid, Group>()
-			: (await groupRepository.GetListWithDetailsAsync(academicYearId))
-				.Where(group => groupIds.Contains(group.Id))
-				.ToDictionary(group => group.Id);
-		var groupsHaveRuleBasedMembership = groups.Values.Any(HasRuleBasedEmployeeMembership);
-		var employeeQuery = ActiveEmployeeQuery(await employeeRepository.GetQueryableAsync());
-		if (await asyncExecuter.CountAsync(employeeQuery) > 500000) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
-
-		if (groups.Count == 0)
+		var ids = windows.Select(x => x.EmployeeId).Distinct().ToList();
+		preview.AffectedEmployeeCount = ids.Count;
+		var sample = await ReadSampleAsync(ids, year.Id);
+		preview.AssessmentFingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
 		{
-			return await BuildEmployeePreviewFromIdsAsync(employeeQuery, directEmployeeIds);
-		}
+			Tenant = CurrentTenant.Id, Actor = CurrentUser.Id, from, to, defaults, preview.CurrentVersion,
+			input.PayrollPolicy, input.AttendancePolicy, input.WorkCalendarPolicy,
+			Windows = windows.Select(x => new { x.EmployeeId, x.From, x.To, Id = x.Winner?.Id, Stamp = x.Winner?.ConcurrencyStamp })
+		})));
 
-		if (!groupsHaveRuleBasedMembership)
+		if (ids.Count > 0)
 		{
-			var employeeIds = groups.Values
-				.SelectMany(group => group.Members)
-				.Where(member => member.MemberType == GroupMemberType.Employee)
-				.Select(member => member.MemberId)
-				.Concat(directEmployeeIds)
-				.ToHashSet();
-			return await BuildEmployeePreviewFromIdsAsync(employeeQuery, employeeIds);
+			var message = initialDefaultOnly
+				? $"The first school default covers {ids.Count} staff with unassigned dates from {from:yyyy-MM-dd} to {to:yyyy-MM-dd}."
+				: $"Coverage spans {from:yyyy-MM-dd} to {to:yyyy-MM-dd}. Each staff member is counted once across effective assignments and school defaults.";
+			if (sample.Count < ids.Count)
+				message += $" Showing {sample.Count} staff in your scope (up to 100).";
+			preview.ResolutionSummary ??= message;
 		}
-
-		var employees = await asyncExecuter.ToListAsync(employeeQuery);
-		var matchedEmployees = employees
-			.Where(employee =>
-				directEmployeeIds.Contains(employee.Id) ||
-				assignments.Any(assignment => Matches(employee, assignment, groups)))
-			.GroupBy(employee => employee.Id)
-			.Select(group => group.First())
-			.ToList();
-
-		return new AffectedEmployeePreview(
-			matchedEmployees.Count,
-			matchedEmployees,
-			matchedEmployees.Select(x => x.Id).ToList());
+		return new(sample, windows, defaults.ReplacedId, changesRules, initialDefaultOnly);
 	}
 
-	private async Task<AffectedEmployeePreview> BuildEmployeePreviewFromIdsAsync(
-		IQueryable<Employee> employeeQuery,
-		IReadOnlyCollection<Guid> employeeIds)
+	private static bool UsesPolicy(HrPolicyImpactPreviewDto preview, HrPolicyAssignment? winner,
+		HrPolicyDefaults defaults, WorkCalendarPolicyReferences calendars)
 	{
-		if (employeeIds.Count == 0)
+		var payroll = winner?.PayrollPolicyId ?? defaults.PayrollId;
+		var attendance = winner?.AttendancePolicyId ?? defaults.AttendanceId;
+		return preview.PolicyType switch
 		{
-			return AffectedEmployeePreview.Empty;
-		}
-
-		var query = employeeQuery.Where(employee => employeeIds.Contains(employee.Id));
-		var resolvedEmployeeIds = await asyncExecuter.ToListAsync(query.Select(employee => employee.Id));
-		var sample = await asyncExecuter.ToListAsync(query.OrderBy(x => x.Id));
-		return new AffectedEmployeePreview(resolvedEmployeeIds.Count, sample, resolvedEmployeeIds);
+			"payroll" => preview.PolicyId == payroll,
+			"attendance" => preview.PolicyId == attendance,
+			"work_calendar" => (payroll.HasValue && calendars.PayrollPolicyIds.Contains(payroll.Value)) ||
+				(attendance.HasValue && calendars.AttendancePolicyIds.Contains(attendance.Value)),
+			_ => false
+		};
 	}
 
-	private static IQueryable<Employee> ActiveEmployeeQuery(IQueryable<Employee> query) =>
-		query.Where(employee => !employee.EmployeeStatusType.HasValue || employee.EmployeeStatusType == EmployeeStatusType.Active);
-
-	private static bool HasRuleBasedEmployeeMembership(Group group) =>
-		group.RuleBasedRoleIds.Count > 0 || group.GetRuleBasedEmployeeRules().Any();
-
-	private static bool Matches(Employee employee, HrPolicyAssignment assignment, IReadOnlyDictionary<Guid, Group> groups) => assignment.TargetType switch
+	private async Task<List<Employee>> ReadSampleAsync(List<Guid> ids, Guid year)
 	{
-		HrPolicyAssignmentTargetType.Employee => employee.Id.ToString("D").Equals(assignment.TargetKey, StringComparison.OrdinalIgnoreCase),
-		HrPolicyAssignmentTargetType.Group when Guid.TryParse(assignment.TargetKey, out var groupId) && groups.TryGetValue(groupId, out var group) =>
-			HrPolicyGroupMembership.MatchesEmployee(group, employee),
-		_ => false
-	};
+		if (ids.Count == 0 || !CurrentUser.Id.HasValue ||
+			!await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View))
+			return [];
+		var scope = await scopes.GetUserScopeAsync(CurrentUser.Id.Value);
+		if (!HrUserScopeAccess.HasHrWideAccess(scope) && !HrUserScopeAccess.HasAnyConcreteHrStageAccess(scope))
+			return [];
+		var query = await employeeScopes.BuildScopedEmployeeQueryAsync(scope, new()
+		{
+			AcademicYearId = year, IncludeUnassignedEmployeesWhenAcademicYearScoped = true
+		});
+		return await AsyncExecuter.ToListAsync(query.Where(x => ids.Contains(x.Id)).OrderBy(x => x.Id).Take(100));
+	}
 }

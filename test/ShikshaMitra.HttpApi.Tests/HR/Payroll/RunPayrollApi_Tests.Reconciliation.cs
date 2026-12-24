@@ -32,6 +32,7 @@ public partial class RunPayrollApi_Tests
 		async Task<decimal> ReconcileAsync(string month, string slipMonth, string attendanceDate, decimal credit, decimal? previousNet = null)
 		{
 			await MarkAttendanceAsync(staff.Id, attendanceDate);
+			await CompleteMonthAsync(staff.Id, DateOnly.ParseExact(month + "-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
 			if (credit > 0) await CreatePayrollAdjustmentAsync(staff.Id, month, credit);
 			var preview = await GetPayrollPreviewAsync(month, forceRefresh: true);
 			var item = preview.Items.Single(row => row.EmployeeId == staff.Id);

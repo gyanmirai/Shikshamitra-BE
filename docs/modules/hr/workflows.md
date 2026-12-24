@@ -196,6 +196,12 @@ Finalizing settlement items advances the revision so payroll recalculates with t
 
 ## Payroll workflows
 
+A payroll operator cannot change their own compensation, salary structure, payroll profile, statutory enrollment or statutory overrides.
+The same restriction applies to adjustments, reviews, submission, section approval, issuance, payment and payslip corrections.
+The server checks the selected employee records against the signed-in user's account in the current school and rejects the whole batch if any record belongs to that user.
+Route that employee separately to another authorized operator and choose an independent approver for their batch.
+When a school allows self-finalization, a submitter can still finalize other employees' pay.
+
 Payroll lock blocks affected selected employees when the register reports an approved leave coverage conflict.
 Issuance uses the reviewed snapshot and preserves required version 2 attendance evidence with the original document.
 Version 2 correction can restore either original punch independently and recalculates from the frozen source-month attendance inputs.
@@ -323,6 +329,10 @@ Policy workflows resolve effective behavior for employees:
 | Payroll policy | Define day calculation, Saturday units, manual month days, and payroll holiday overrides | Payroll basis days and locked-month safety |
 | Policy assignment | Assign policy to employee or group with effective dates and priority | Overlap detection, specificity, priority, and preview explanation |
 | Policy versioning | Compare, restore, clone, archive, and audit policy versions | Immutable snapshots, semantic holiday changes, readable weekly-off days, and restore-as-draft behavior |
+
+Attendance policies support overtime at `1.5x` or `2.0x` after the configured minimum minutes.
+Choose the multiplier appropriate to the employee's policy.
+The API rejects `flat` because the policy has no fixed payout amount.
 
 Archived work-calendar, attendance, payroll, and leave policies release their name for reuse while active and draft records remain protected by tenant- and academic-year-scoped unique indexes.
 Current and archived policy workspaces use independent server-side search, count, and pagination so accumulated history cannot hide live policies.
@@ -563,3 +573,36 @@ The migrator needs permission to install the `btree_gist` extension if it is abs
 Use [CBSE SQAAF section 3.1.3](https://cbseacademic.nic.in/web_material/Circulars/2023/SQAA_Framework_Apr2023.pdf#page=147) and [Gujarat quality and assessment guidance](https://samagrashiksha.ssagujarat.org/en/Quality-Education,-Assessment-Monitoring) as inputs to school policy.
 The examples do not constitute board certification or a prescribed GSEB formula.
 Coaching notes, CPD credits, salary decisions and retired appraisal records remain separate.
+
+## Payroll review for Indian salary deductions
+
+Use the [Income Tax Department salary withholding guidance](https://www.incometaxindia.gov.in/hi/w/tds-rates) and [tax computation reference](https://wm.incometaxindia.gov.in/w/tax-rates-and-computation) when checking a calculation.
+Salary TDS is selected per reviewed employee and month.
+The supported case is a resident with a valid PAN, salary-only income, regular monthly payments through March, and the default new tax regime in April 2026 through March 2027.
+Include salary and withholding from prior employers in the reviewed figures.
+The calculator deducts INR 75,000 once, applies annual slabs, rebate, marginal relief and cess, then allocates the balance after prior withholding across remaining months including this month.
+Recalculate from updated totals each month and reconcile in March.
+Use manual review for other tax years, projected salary above INR 5,075,000, short payment schedules, excess prior withholding, other income, exemptions or any other exceptions.
+No adjustment is needed when nothing is due.
+A salary or attendance change requires the operator to revisit the projection.
+
+For regular cash earnings the configured PF components are subject to the half-pay wage floor from the first full month under the new definition.
+The standard INR 15,000 and INR 25,000 capped schedules follow the ceiling in force for the payroll month without editing the stored rule.
+Higher and uncapped agreements retain their own ceiling.
+September 2026 uses 16 days under the earlier ceiling and 14 under the new one.
+First-time entrants over the earlier ceiling have no contribution for the first period.
+Check the [EPFO transition examples](https://arfma.org/resources/government-circulars/epfo-wage-ceiling-faqs-2026.pdf#page=2) and [Ministry FAQ 121](https://www.labour.gov.in/static/uploads/2026/11/da640b1558a315e81e22ce5ac12f463f.pdf#page=25).
+Partially paid transition months require separate review.
+Verify unusual allowances, noncash earnings, higher-wage agreements and fund remittance allocations separately.
+
+## Annual settlement and default policy impact
+
+Finalize after the last day of the academic year in the school's time zone.
+A settled employee's paid leave cannot be reused by creating, approving or cancelling a request against the closed year.
+Policy transfers retain earlier consumption by paid type.
+Yearly and monthly accrual rules remain separate.
+
+Payroll, attendance and linked work calendar previews count distinct employed staff over resolved assignment periods, including inherited defaults.
+Changing a default may reach earlier unlocked months of that academic year.
+Review locked snapshot warnings and recalculate after any change to staff membership, assignment dates or the proposal.
+School-wide totals can exceed the scoped detail sample of up to 100 people.

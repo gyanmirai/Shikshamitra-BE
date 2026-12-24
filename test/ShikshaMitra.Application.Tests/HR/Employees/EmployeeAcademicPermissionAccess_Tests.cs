@@ -19,7 +19,7 @@ public class EmployeeAcademicPermissionAccess_Tests
 		authorization.CheckEmployeeAccessAsync(employeeId)
 			.Returns(Task.FromException(new AbpAuthorizationException("Denied employee access")));
 		var employees = Substitute.For<IEmployeeRepository>();
-		var service = new EmployeeAcademicPermissionAppService(employees, authorization, null!, null!, null!, null!, null!);
+		var service = new EmployeeAcademicPermissionAppService(employees, authorization, null!, null!, null!, null!);
 
 		await Should.ThrowAsync<AbpAuthorizationException>(() => service.GetAsync(employeeId, Guid.NewGuid()));
 		employees.ReceivedCalls().ShouldBeEmpty();
@@ -33,7 +33,7 @@ public class EmployeeAcademicPermissionAccess_Tests
 		authorization.CheckEmployeeModifyAccessAsync(employeeId)
 			.Returns(Task.FromException(new AbpAuthorizationException("Denied employee write")));
 		var employees = Substitute.For<IEmployeeRepository>();
-		var service = new EmployeeAcademicPermissionAppService(employees, authorization, null!, null!, null!, null!, null!);
+		var service = new EmployeeAcademicPermissionAppService(employees, authorization, null!, null!, null!, null!);
 
 		await Should.ThrowAsync<AbpAuthorizationException>(() => service.UpdateAsync(employeeId, new BulkScopeAssignmentDto()));
 		employees.ReceivedCalls().ShouldBeEmpty();

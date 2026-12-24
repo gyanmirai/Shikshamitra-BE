@@ -26,6 +26,17 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Invalid_invite_is_rejected_before_form_validation()
+	{
+		using var content = new MultipartFormDataContent();
+		content.Add(new StringContent("{"), "Data");
+		using var response = await CreateAnonymousClient().PostAsync($"{PublicBaseUrl}/{Guid.NewGuid():N}/submit", content);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeeApplicationTokenInvalid);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Add_Alone_Can_Issue_A_New_Invitation()
 	{
 		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ActionPermission.Add);

@@ -47,6 +47,7 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		const string exportsUrl = "/api/hr/table-exports";
 		var hrId = Guid.Parse(TestAuthHandler.TestUserId);
 		var approverId = Guid.NewGuid();
+		var operatorId = Guid.NewGuid();
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		await WithDatabaseAsync(async db =>
 		{
@@ -54,6 +55,12 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 				db.Add(new IdentityUser(hrId, "payroll-hr-fixture", "payroll-hr-fixture@example.invalid", TenantId));
 			db.Add(new IdentityUser(approverId, "payroll-approver-fixture", "payroll-approver-fixture@example.invalid", TenantId));
 			db.Add(new UserScopeAssignment(Guid.NewGuid(), TenantId, userId: approverId));
+			db.Add(new IdentityUser(operatorId, "payroll-operator-fixture", "payroll-operator-fixture@example.invalid", TenantId));
+			db.Add(new UserScopeAssignment(Guid.NewGuid(), TenantId, userId: operatorId));
+			var participants = await EligibleStaff(db).ToListAsync();
+			participants.Count.ShouldBe(6);
+			db.Entry(participants[0]).Property(x => x.UserId).CurrentValue = operatorId;
+			db.Entry(participants[5]).Property(x => x.UserId).CurrentValue = approverId;
 			var school = await db.Set<Tenant>().SingleAsync(x => x.Id == TenantId);
 			school.SetProperty("InstituteName", "Test school for payroll approval");
 			school.SetProperty("Address1", "Synthetic testing address");
@@ -78,10 +85,7 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		var ids = new List<Guid>();
 		await WithDatabaseAsync(async db =>
 		{
-			var people = await db.Set<Employee>().Where(x => x.DateOfJoining < new DateOnly(2027, 1, 1)
-				&& x.EmployeeStatusType == ShikshaMitra.Common.EmployeeStatusType.Active)
-				.OrderBy(x => x.Id).Take(5).ToListAsync();
-			people.Count.ShouldBe(5);
+			var people = await EligibleStaff(db).ToListAsync();
 			ids = people.Select(x => x.Id).ToList();
 			var stored = await db.PayrollPreviewRuns.SingleAsync(x => x.Id == run.Id);
 			var revision = await db.Set<PayrollInputRevision>().Where(x => x.Id == TenantId).Select(x => x.Revision).SingleAsync();
@@ -102,8 +106,23 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 			}
 			stored.Complete(JsonSerializer.Serialize(new RunPayrollReadinessSummary { Month = month }), DateTime.UtcNow);
 		});
+		using var employee = CreateClientAs(operatorId);
+		using (var mixed = await employee.PostAsJsonAsync("/api/payroll/run/reviews",
+			new PayrollRunReviewRequest { Month = month, PreviewRunId = run.Id, EmployeeIds = [ids[1], ids[0]] }))
+			mixed.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		await WithDatabaseAsync(async db =>
+			(await db.Set<PayrollRunReview>().AnyAsync(review => review.PreviewRunId == run.Id)).ShouldBeFalse());
 		await PostAsync<PayrollLockResponse>(Client, "/api/payroll/run/reviews",
 			new PayrollRunReviewRequest { Month = month, PreviewRunId = run.Id, EmployeeIds = ids });
+		using (var adjustment = await employee.PostAsJsonAsync("/api/payroll/run/adjustments",
+			new PayrollAdjustmentRequest { Month = month, EmployeeId = ids[0], Amount = 10m, Name = "Fee", Reason = "Own deduction" }))
+			adjustment.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using (var conflict = await Client.PostAsJsonAsync(submissionsUrl, new SubmitPayrollCommand
+		{
+			Month = month, PreviewRunId = run.Id, EmployeeIds = [ids[1], ids[5]],
+			CommandKey = Guid.NewGuid(), ExpectedSettingsVersion = settings.Version
+		}))
+			await conflict.ShouldRejectAsync("PAYROLL_APPROVER_UNAVAILABLE");
 		using var legacy = await Client.PostAsJsonAsync("/api/payroll/run", new RunPayrollRequest
 		{ Month = month, PreviewRunId = run.Id, EmployeeIds = [ids[0]] });
 		await legacy.ShouldRejectAsync("PAYROLL_SUBMISSION_REQUIRED", HttpStatusCode.Conflict);
@@ -130,6 +149,17 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		var replay = await PostAsync<PayrollSubmissionDto>(approver, $"{submissionsUrl}/{first.Id}/finalize", firstConfirm);
 		replay.Version.ShouldBe(firstFinal.Version);
 		await approver.GetAsync($"{exportsUrl}/{approverSheet.Id}/download").ShouldRejectAsync("PAYROLL_REVIEW_SHEET_EXPIRED", HttpStatusCode.Conflict);
+
+		var documentId = Guid.Empty;
+		await WithDatabaseAsync(async db => documentId = await db.Set<PayslipDocument>()
+			.Where(x => x.MonthYear == month && x.EmployeeId == ids[0]).Select(x => x.Id).SingleAsync());
+		using (var payment = await employee.PostAsJsonAsync("/api/payroll/payslip-documents/payment",
+			new RecordPayslipPaymentDto { DocumentId = documentId, IdempotencyKey = Guid.NewGuid(),
+				PaidAt = DateTimeOffset.UtcNow.AddMinutes(-1), Reference = "Own payment" }))
+			payment.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using (var correction = await employee.PostAsJsonAsync("/api/payroll/payslip-corrections",
+			new StartPayslipCorrectionDto { DocumentId = documentId, IdempotencyKey = Guid.NewGuid(), Reason = "Own correction" }))
+			correction.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 
 		var second = await SubmitAsync(ids[1], ids[2]);
 		var beforeFailure = await CountsAsync();
@@ -167,6 +197,11 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		register.IsGenerated.ShouldBeFalse();
 		register.Items.Single(x => x.EmployeeId == ids[3]).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
 		register.Items.Single(x => x.EmployeeId == ids[4]).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
+
+		static IQueryable<Employee> EligibleStaff(ShikshaMitraDbContext db) =>
+			db.Set<Employee>().Where(x => x.DateOfJoining < new DateOnly(2027, 1, 1)
+				&& x.EmployeeStatusType == ShikshaMitra.Common.EmployeeStatusType.Active)
+				.OrderBy(x => x.Id).Take(6);
 
 		Task<PayrollSubmissionDto> SubmitAsync(params Guid[] employees) => PostAsync<PayrollSubmissionDto>(Client,
 			submissionsUrl, new SubmitPayrollCommand

@@ -221,11 +221,14 @@ public partial class PermissionConsistencyApi_Tests(ShikshaMitraApiTestFactory f
                 .GetEmployeeByUserIdAsync(Guid.Parse(TestAuthHandler.TestUserId));
             employeeId = employee!.Id;
         }
-        var url = $"/api/payroll/statutory-schemes/esi/employees/{employeeId}";
+        var ownUrl = $"/api/payroll/statutory-schemes/esi/employees/{employeeId}";
+        var other = await ShikshaMitra.HR.Employees.EmployeeTestHelper.CreateEmployeeAsync(Client, "IndependentEsi");
+        var url = $"/api/payroll/statutory-schemes/esi/employees/{other.Id}";
         using var editor = Factory.CreateClient();
         editor.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
             ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.ManageEnrollment);
         var input = new UpdateEmployeeStatutoryEnrollmentDto { Status = "RegistrationPending", StatusReason = "Synthetic permission regression" };
+        (await editor.PutAsJsonAsync(ownUrl + "/enrollment", input)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         using var saved = await editor.PutAsJsonAsync(url + "/enrollment", input);
         saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
         (await editor.GetAsync(url + "/enrollment")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);

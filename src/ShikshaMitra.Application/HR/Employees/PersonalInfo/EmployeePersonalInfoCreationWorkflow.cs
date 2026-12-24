@@ -17,6 +17,7 @@ namespace ShikshaMitra.HR.Employees.PersonalInfo;
 public partial class EmployeePersonalInfoCreationWorkflow(
 	IEmployeeRepository employeeRepository,
 	EmployeeManager employeeManager,
+	EmployeeUserRoleManager roles,
 	EmployeeIdentityUniquenessChecker identityUniquenessChecker,
 	EmployeePersonalInfoUserAccountCreator userAccountCreator,
 	EmployeePersonalInfoProjection personalInfoProjection,
@@ -70,6 +71,8 @@ public partial class EmployeePersonalInfoCreationWorkflow(
 	{
 		await policyOverrideWriter.CheckAccessAsync(input.PolicyOverride);
 		input.EmployeeStatusType = EmployeeStatusType.Inactive;
+		// Reject a forbidden selection before creating the linked account. The write checks it again.
+		await roles.EnsureRoleIsAssignableAsync(input.RoleId, input.EmployeeGroup);
 		var contact = contactGuard.RequireContactDetails(input.Email, input.MobileNo);
 		input.Email = contact.Email;
 		input.MobileNo = contact.MobileNo;

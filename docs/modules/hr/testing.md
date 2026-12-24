@@ -231,6 +231,19 @@ The concurrent payroll test sends five matching preview requests per school for 
 It checks schools with 1,000 and 275 employees, including every preview and register page, foreign run denials and an out-of-range register page.
 Use the TRX output from the preview suite to compare p50, p95 and p99 across the five endpoints and both staff counts.
 
+### Cross-process payroll and attendance
+
+Set `PAYROLL_MULTIPROCESS_POSTGRES` securely to a fresh empty loopback database named `payroll_tests_*`.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~PayrollMultiProcess_Tests" --logger "console;verbosity=detailed"` from the backend root and verify one test passed without skips.
+The [coordinator](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollMultiProcess_Tests.cs) starts a separate test process with the same PostgreSQL database and temporary employee encryption keys.
+Each process runs its own ASP.NET Core test host with synthetic authentication.
+The [scenario](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollMultiProcessScenario.cs) races preview requests in two schools, runs a worker on each host, and checks foreign preview denial.
+Each of 200 rounds per host requests a rotating page from schools with 1,000 and 275 staff while correcting the same staff attendance record in a third school.
+Both processes must reject the stale lock after one changes paid attendance on a reviewed row.
+Both hosts submit and retry the same reviewed payroll command, check that further corrections are blocked and verify one receipt, one finalized salary slip and one issued document.
+Compare first requests separately from the 400 warm samples per route and school, using the one-second p95 interactive target.
+Measurements include the full HTTP response and exclude network transport and real token validation.
+
 ### Durable payroll PostgreSQL tests
 
 Use two separate, empty PostgreSQL databases on loopback, each with a name beginning `payroll_tests_`.
@@ -424,3 +437,33 @@ Use trusted localhost HTTPS, payroll preview workers, automatic email off and ca
    Repeat the synthetic identity and client setup with separate outputs and sign in against this database.
    Record payment for `Test_PayslipMatrix_partial_`, restore its unpaid working day to present and apply the reviewed arrears to the next month before adding target attendance.
    Set `PAYSLIP_BROWSER_SETTLEMENT_EMPLOYEE` to that employee's ID and `PAYSLIP_BROWSER_SETTLEMENT_MONTH` to the target `yyyy-MM`, then run `prepare-settlement-attendance` exactly once.
+
+## HR review regression checks
+
+Use a new disposable loopback database for each PostgreSQL class.
+Use a payroll operator whose login is independent of the staff being reviewed.
+Review a mixed batch with one unmarked scheduled day and confirm that no row changes.
+Enter an explicit presence or absence for the missing day, recalculate, then review and lock.
+An approved leave replaces only the units it covers.
+A scheduled half-day with half a day of unpaid leave must deduct half a unit with or without a mark.
+A calendar or manual basis credits rest days once and deducts scheduled shortfalls.
+When all scheduled units are explicitly absent or unpaid, no base salary accrues for rest days.
+For partial employment, the base is proportional to employed calendar days before subtracting shortfalls.
+Corrections use the employment window captured at issue.
+
+Compare a linked calendar with an explicit exclusion and a manual calendar.
+A new central holiday should affect linked calendars unless overridden.
+If a central closure is still required by a payroll calendar, align the calendar before generating payroll.
+Check the same dates with manual, file and device attendance.
+Approve and cancel leave spanning a locked payroll month and verify both requests fail without changing the balance.
+
+Edit the PF code STD-PF and check that hyphens are accepted.
+Check the effective capped schedule and reject unavailable rules and nonstandard caps below the statutory ceiling.
+See [Ministry of Labour FAQ 121](https://www.labour.gov.in/static/uploads/2026/11/da640b1558a315e81e22ce5ac12f463f.pdf#page=25).
+Use `PfWagePeriod_Tests` for the first-time, existing capped and existing higher-wage transition examples.
+Run `SalaryTdsCalculator_Tests` and `RunPayrollApi_Tests.Salary_Tds_rejects_incorrect_amounts_and_duplicate_monthly_postings` to check tax boundaries, final-month reconciliation and server verification.
+Run `PublicEmployeeApplicationLogProtection_Tests` to check adjustment audit redaction.
+
+Change an account through the payroll contract, details and profile routes.
+Verify one employee_bank event per actual change, with no full account, routing, holder, branch or bank values in the audit.
+Only a school-wide payroll auditor with salary structure read access should retrieve the event.

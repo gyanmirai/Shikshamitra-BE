@@ -89,7 +89,7 @@ public class CreateUpdateAttendancePolicyDtoValidator : AbstractValidator<Create
 			.WithMessage("Penalty type must be none, warning, salary_deduction, deduct_half_day, or deduct_full_day.");
 		RuleFor(x => x.OvertimeRate)
 			.Must(BeKnownAttendanceOvertimeRate)
-			.WithMessage("Overtime rate must be 1.5x, 2.0x, or flat.");
+			.WithMessage("Overtime rate must be 1.5x or 2.0x.");
 		RuleFor(x => x.HolidayWorkBehavior)
 			.Must(BeKnownAttendanceHolidayWorkBehavior)
 			.WithMessage("Holiday work behavior must be comp_off, paid, both, ot_payout, or no_benefit.");

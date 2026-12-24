@@ -11,6 +11,7 @@ public static partial class HRErrorCodes
 	public const string PayslipSchoolDetailsRequired = "HR:Payroll:030046";
 	public const string PayslipConflict = "HR:Payroll:030047";
 	public const string PayslipCorrectionPending = "HR:Payroll:030048";
+	public const string SalaryTdsReviewRequired = "HR:Payroll:030050";
 	public const string PayslipSettlementInvalid = "HR:Payroll:030049";
 	public const string EsiConfigurationInvalidMonth = "HR:Payroll:EsiConfigurationInvalidMonth";
 	public const string EsiConfigurationLocked = "HR:Payroll:EsiConfigurationLocked";

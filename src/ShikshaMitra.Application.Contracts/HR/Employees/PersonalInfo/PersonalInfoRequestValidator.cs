@@ -62,8 +62,8 @@ public class PersonalInfoRequestValidator : AbstractValidator<PersonalInfoReques
 
 		RuleFor(x => x.AdharNo)
 			.MaximumLength(12)
-			.Matches(@"^\d{12}$")
-			.WithMessage("Aadhaar number must be 12 digits.")
+			.Matches(EmployeeAadhaar.Pattern)
+			.WithMessage(EmployeeAadhaar.Error)
 			.When(x => !string.IsNullOrWhiteSpace(x.AdharNo));
 
 		RuleFor(x => x.Doj).NotEmpty();

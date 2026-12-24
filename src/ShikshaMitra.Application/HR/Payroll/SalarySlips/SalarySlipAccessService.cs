@@ -12,6 +12,7 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
 [RemoteService(false)]
 public class SalarySlipAccessService(
+	PayrollSelfActionGuard selfActions,
 	IUserScopeService userScopeService,
 	HrUserScopeAccessService hrScopeAccessService,
 	HrEmployeeScopeQueryService employeeScopeQueryService)
@@ -32,6 +33,12 @@ public class SalarySlipAccessService(
 		var scope = await EnsureCanOperatePayrollAsync();
 		if (scope.TenantId != CurrentTenant.Id || !HrUserScopeAccess.HasHrWideAccess(scope))
 			throw new BusinessException(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
+	}
+
+	internal async Task EnsureEmployeeWriteAllowedAsync(Guid employeeId)
+	{
+		await EnsureEmployeeScopeAllowedAsync(employeeId);
+		await selfActions.EnsureIndependentAsync(employeeId);
 	}
 
 	public async Task EnsureEmployeeScopeAllowedAsync(Guid employeeId)

@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json.Serialization;
 using FluentValidation;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
@@ -23,8 +24,15 @@ public class PayrollAdjustmentDto
 	public Guid? CreatorId { get; set; }
 }
 
+public sealed record SalaryTdsInput(
+	[property: JsonRequired] decimal AnnualSalary,
+	[property: JsonRequired] decimal PriorWithholding,
+	[property: JsonRequired] bool ConfirmedResidentSalaryOnly);
+
 public class PayrollAdjustmentRequest
 {
+	[Volo.Abp.Auditing.DisableAuditing]
+	public SalaryTdsInput? SalaryTds { get; set; }
 	public Guid? EarningComponentId { get; set; }
 	public string Month { get; set; } = string.Empty;
 	public Guid? AcademicYearId { get; set; }

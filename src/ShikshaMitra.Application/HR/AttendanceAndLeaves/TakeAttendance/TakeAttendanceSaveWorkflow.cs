@@ -14,11 +14,9 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 
 [RemoteService(false)]
 public class TakeAttendanceSaveWorkflow(
-	IStaffAttendanceDayLockRepository staffAttendanceDayLockRepository,
 	IEmployeeLeaveRepository employeeLeaveRepository,
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
 	TakeAttendanceAccessService accessService,
-	TakeAttendanceHolidayReader holidayReader,
 	TakeAttendanceEmployeeStageResolver employeeStageResolver,
 	TakeAttendanceEntryWriter entryWriter,
 	TakeAttendanceTeacherAvailabilitySyncService teacherAvailabilitySyncService,
@@ -63,7 +61,6 @@ public class TakeAttendanceSaveWorkflow(
 		foreach (var group in datedEntries)
 		{
 			var date = group.Key;
-			await EnsureDayEditableAsync(date);
 			var staff = group.Select(item => item.Entry.EmployeeId).ToList();
 			var existing = (await AsyncExecuter.ToListAsync(existingQuery.Where(row => row.AttendanceDate == date && staff.Contains(row.EmployeeId))))
 				.ToDictionary(row => row.EmployeeId);
@@ -101,16 +98,6 @@ public class TakeAttendanceSaveWorkflow(
 
 		foreach (var group in changed.GroupBy(saved => saved.Attendance.AttendanceDate))
 			await payrollSnapshotInvalidator.InvalidateAsync(group.Key, group.Select(saved => saved.Employee.Id).ToList());
-	}
-
-	private async Task EnsureDayEditableAsync(DateOnly date)
-	{
-		var holiday = await holidayReader.FindHolidayAsync(date);
-		if (holiday != null)
-			throw new BusinessException(HRErrorCodes.TakeAttendanceHolidayNotAllowed)
-				.WithData("attendanceDate", date).WithData("holidayName", holiday.HolidayName);
-		if (await staffAttendanceDayLockRepository.FindAsync(date) != null)
-			throw new BusinessException(HRErrorCodes.TakeAttendanceDayLocked);
 	}
 
 	private async Task EnsureRequestedEmployeesAreInScopeAsync(

@@ -16,7 +16,6 @@ public static partial class PayrollAttendanceCalculator
 		IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>? leaveUnitsByDate,
 		DateOnly startDate,
 		DateOnly endDate,
-		PayrollBasisDaysResult basis,
 		IReadOnlyDictionary<DateOnly, decimal> workingUnitsByDate)
 	{
 		if (leaveUnitsByDate is not { Count: > 0 })
@@ -31,14 +30,12 @@ public static partial class PayrollAttendanceCalculator
 				continue;
 			}
 
-			if (basis.EffectiveMode == DayCalculationType.WorkingDays && !IsWorkingDay(date, workingUnitsByDate))
+			if (!IsWorkingDay(date, workingUnitsByDate))
 			{
 				continue;
 			}
 
-			var maxUnitsForDate = basis.EffectiveMode == DayCalculationType.WorkingDays
-				? GetWorkingUnit(date, workingUnitsByDate)
-				: 1m;
+			var maxUnitsForDate = GetWorkingUnit(date, workingUnitsByDate);
 			var currentUnits = payableByDate.GetValueOrDefault(date);
 			var resolvedUnits = ResolvePayableUnitsWithApprovedLeave(currentUnits, leaveUnits, maxUnitsForDate);
 			if (resolvedUnits == currentUnits)

@@ -17,7 +17,8 @@ namespace ShikshaMitra.HR.Employees.PersonalInfo;
 [Authorize]
 public class EmployeeAssignableRoleAppService(
 	IIdentityRoleRepository roleRepository,
-	IPermissionChecker permissionChecker) : ApplicationService, IEmployeeAssignableRoleAppService
+	IPermissionChecker permissionChecker,
+	EmployeeRoleDelegation delegation) : ApplicationService, IEmployeeAssignableRoleAppService
 {
 	public async Task<ListResultDto<EmployeeAssignableRoleDto>> GetListAsync()
 	{
@@ -27,11 +28,10 @@ public class EmployeeAssignableRoleAppService(
 			throw new AbpAuthorizationException();
 		}
 
-		var tenantId = CurrentTenant.Id;
 		var roles = await roleRepository.GetListAsync();
+		var permitted = await delegation.AllowedIdsAsync(roles);
 		var items = roles
-			.Where(role => role.TenantId == tenantId &&
-				EmployeeRoleEligibility.IsOnboardingAssignable(role))
+			.Where(role => permitted.Contains(role.Id))
 			.OrderBy(role => role.Name)
 			.ThenBy(role => role.Id)
 			.Select(role => new EmployeeAssignableRoleDto

@@ -657,6 +657,8 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 	public async Task Review_activity_is_durable_and_new_completed_preview_rejects_old_commands()
 	{
 		const string month = "2026-05";
+		await UseIndependentReviewerAsync();
+		await CompleteMonthAsync(new DateOnly(2026, 5, 1));
 		const string reviews = "/api/payroll/run/reviews";
 		const string activity = $"/api/hr/audit-events?entityType=payroll_run&payrollMonth={month}";
 		var original = await StartAsync(month);
@@ -778,6 +780,18 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
 		return await scope.ServiceProvider.GetRequiredService<IPayrollInputRevisionStore>().ReadMonthAsync(month);
 	}
+
+	private Task CompleteMonthAsync(DateOnly first) => WithDatabaseAsync(async db =>
+	{
+		var last = first.AddMonths(1).AddDays(-1);
+		await db.Database.ExecuteSqlInterpolatedAsync($"""
+			INSERT INTO "AppEmployeeAttendances" ("Id", "TenantId", "EmployeeId", "AttendanceDate", "StatusType", "Source", "Remarks", "CreationTime", "IsDeleted")
+			SELECT gen_random_uuid(), e."TenantId", e."Id", d::date, 'Present', 0, 'Complete payroll month', NOW(), false
+			FROM "AppEmployees" e CROSS JOIN generate_series({first}::timestamp, {last}::timestamp, '1 day') d
+			WHERE e."TenantId" = {TenantId} AND e."EmployeeCode" NOT LIKE 'PERF-%'
+			AND NOT EXISTS (SELECT 1 FROM "AppEmployeeAttendances" a WHERE a."EmployeeId" = e."Id" AND a."AttendanceDate" = d::date);
+			""");
+	});
 
 	private Task ChangeAttendanceAsync(DateOnly date) => RecordAttendanceAsync(date, toggle: true);
 

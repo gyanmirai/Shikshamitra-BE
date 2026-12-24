@@ -30,6 +30,7 @@ public static partial class PayrollAttendanceCalculator
 	{
 		var monthStartDate = DateOnly.FromDateTime(new DateTime(year, month, 1));
 		var endDate = DateOnly.FromDateTime(new DateTime(year, month, DateTime.DaysInMonth(year, month)));
+		if (basis.EmploymentEndDate is { } exit && exit < endDate) endDate = exit;
 		var startDate = employmentStartDate.HasValue && employmentStartDate.Value > monthStartDate
 			? employmentStartDate.Value
 			: monthStartDate;
@@ -58,22 +59,16 @@ public static partial class PayrollAttendanceCalculator
 			a => a.Date,
 			a =>
 			{
-				var maxUnits = basis.EffectiveMode == DayCalculationType.WorkingDays
-					? GetWorkingUnit(a.Date, workingUnitsByDate)
-					: 1m;
+				var maxUnits = GetWorkingUnit(a.Date, workingUnitsByDate);
 				return Math.Clamp(a.PayableUnits, 0m, maxUnits);
 			});
 
-		var payableDays = ApplyApprovedLeaveUnits(
-			payableByDate.Values.Sum(),
-			payableByDate,
+		return CompleteMonth(present, half, payableByDate,
 			leaveUnitsByDate,
 			startDate,
 			endDate,
 			basis,
 			workingUnitsByDate);
-
-		return new PayrollAttendancePayableDays(present, half, Math.Max(0m, payableDays));
 	}
 
 	public static PayrollAttendancePayableDays CalculatePayableDays(
@@ -87,6 +82,7 @@ public static partial class PayrollAttendanceCalculator
 	{
 		var monthStartDate = DateOnly.FromDateTime(new DateTime(year, month, 1));
 		var endDate = DateOnly.FromDateTime(new DateTime(year, month, DateTime.DaysInMonth(year, month)));
+		if (basis.EmploymentEndDate is { } exit && exit < endDate) endDate = exit;
 		var startDate = employmentStartDate.HasValue && employmentStartDate.Value > monthStartDate
 			? employmentStartDate.Value
 			: monthStartDate;
@@ -116,26 +112,52 @@ public static partial class PayrollAttendanceCalculator
 			a => a.AttendanceDate,
 			a =>
 			{
-				var dayUnit = basis.EffectiveMode == DayCalculationType.WorkingDays
-					? GetWorkingUnit(a.AttendanceDate, workingUnitsByDate)
-					: 1m;
+				var dayUnit = GetWorkingUnit(a.AttendanceDate, workingUnitsByDate);
 
 				return GetPayableUnitsForStatus(a.StatusType, dayUnit);
 			});
 
-		var payableDays = ApplyApprovedLeaveUnits(
-			attendancePayableByDate.Values.Sum(),
-			attendancePayableByDate,
+		return CompleteMonth(present, half, attendancePayableByDate,
 			leaveUnitsByDate,
 			startDate,
 			endDate,
 			basis,
 			workingUnitsByDate);
+	}
 
-		return new PayrollAttendancePayableDays(
-			present,
-			half,
-			Math.Max(0m, payableDays));
+	private static PayrollAttendancePayableDays CompleteMonth(
+		int present, int half, Dictionary<DateOnly, decimal> payableByDate,
+		IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>? leaveUnitsByDate,
+		DateOnly startDate, DateOnly endDate, PayrollBasisDaysResult basis,
+		IReadOnlyDictionary<DateOnly, decimal> workingUnitsByDate)
+	{
+		// Check the source marks before applying leave. A half-day approval alone
+		// cannot account for the other half of a scheduled full day.
+		var missing = new List<DateOnly>();
+		foreach (var (date, scheduled) in workingUnitsByDate)
+		{
+			if (scheduled <= 0 || date < startDate || date > endDate || payableByDate.ContainsKey(date)) continue;
+			var leave = leaveUnitsByDate?.GetValueOrDefault(date);
+			if (leave is null || leave.PaidUnits + leave.UnpaidUnits < scheduled) missing.Add(date);
+		}
+
+		var payable = ApplyApprovedLeaveUnits(payableByDate.Values.Sum(), payableByDate,
+			leaveUnitsByDate, startDate, endDate, workingUnitsByDate);
+		if (missing.Count == 0 && basis.EffectiveMode != DayCalculationType.WorkingDays)
+		{
+			// Subtract only scheduled shortfalls. A punch on a paid rest day
+			// cannot compensate for an absence or create extra base salary.
+			var scheduledDays = workingUnitsByDate
+				.Where(x => x.Key >= startDate && x.Key <= endDate && x.Value > 0).ToList();
+			var shortfall = scheduledDays.Sum(x => Math.Max(0m, x.Value - payableByDate.GetValueOrDefault(x.Key)));
+			var monthLength = DateTime.DaysInMonth(endDate.Year, endDate.Month);
+			var eligibleDays = Math.Max(0, endDate.DayNumber - startDate.DayNumber + 1);
+			var fullyUnpaid = scheduledDays.Count > 0 && scheduledDays.All(day =>
+				payableByDate.GetValueOrDefault(day.Key) <= 0m);
+			payable = fullyUnpaid ? 0m : basis.BasisDays * eligibleDays / monthLength - shortfall;
+		}
+
+		return new PayrollAttendancePayableDays(present, half, Math.Max(0m, payable)) { MissingDates = missing };
 	}
 
 	private static bool IsWorkingDay(DateOnly date, IReadOnlyDictionary<DateOnly, decimal> workingUnitsByDate) =>

@@ -125,7 +125,7 @@ public static class ApiProblemDetailsMapper
 			HRErrorCodes.TakeAttendanceMediumStageOutOfScope => StatusCodes.Status403Forbidden,
 			HRErrorCodes.LeaveInsufficientBalance => StatusCodes.Status400BadRequest,
 			HRErrorCodes.LeaveAlreadyCancelled => StatusCodes.Status409Conflict,
-			HRErrorCodes.LeaveConflictTerminalState => StatusCodes.Status409Conflict,
+			HRErrorCodes.LeavePayrollLocked or HRErrorCodes.LeaveConflictTerminalState => StatusCodes.Status409Conflict,
 			HRErrorCodes.AttendanceAvailabilityUnavailable => StatusCodes.Status503ServiceUnavailable,
 			HRErrorCodes.AttendanceWritesPaused or HRErrorCodes.AttendanceAvailabilityChanged => StatusCodes.Status409Conflict,
 			HRErrorCodes.AttendanceTimeZoneUnavailable or HRErrorCodes.AttendanceTimeZoneConflict or

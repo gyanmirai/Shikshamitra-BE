@@ -210,6 +210,24 @@ public partial class HrPolicyAppService_Tests : EmployeeWorkShiftTestBase
 	}
 
 	[Fact]
+	public async Task Linked_calendar_includes_new_central_holidays_in_payroll_and_leave()
+	{
+		var context = await CreatePolicyContextAsync();
+		var employee = await CreateActiveLeaveImpactEmployeeAsync();
+		var date = new DateTime(2026, 8, 10);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var units = GetRequiredService<AttendanceAndLeaves.LeaveWorkCalendarUnitService>();
+			(await units.CalculateUnitsAsync(employee.Id, date, date, false, context.AcademicYearId)).ShouldBe(1m);
+			var holiday = await CreateHolidayAsync(context.AcademicYearId, "Shared calendar", date);
+			var holidays = await GetRequiredService<PayrollBasisPreviewResolver>()
+				.GetIncludedWorkCalendarHolidaysAsync(context.WorkCalendar.Id, date.Year, date.Month);
+			holidays.ShouldContain(x => x.Id == holiday.Id);
+			(await units.CalculateUnitsAsync(employee.Id, date, date, false, context.AcademicYearId)).ShouldBe(0m);
+		});
+	}
+
+	[Fact]
 	public async Task Holiday_Import_Preview_Should_Copy_Central_Holiday_Dates_Without_Shift()
 	{
 		var academicYearId = await CreateAcademicYearAsync();

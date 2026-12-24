@@ -68,7 +68,7 @@ public partial class TakeAttendanceEntryWriter(
 		new BusinessException(HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed)
 			.WithData("employeeId", employeeId).WithData("attendanceDate", date).WithData("reason", reason);
 
-	private static void EnsureEmployeeCanTakeAttendanceOnDate(
+	internal static void EnsureEmployeeCanTakeAttendanceOnDate(
 		Employee employee,
 		DateOnly attendanceDate)
 	{

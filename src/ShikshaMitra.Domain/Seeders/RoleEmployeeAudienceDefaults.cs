@@ -9,16 +9,12 @@ internal static class RoleEmployeeAudienceDefaults
 	private static readonly HashSet<string> EmployeeOnboardingRoles =
 		new(StringComparer.OrdinalIgnoreCase)
 		{
-			"Director",
-			"Principal",
 			"Teacher",
 			"Clerk",
 			RolesSeederContributor.HodRoleName,
-			"Vice Principal",
 			"Administrative Manager",
 			"HR Manager",
 			"Finance Officer",
-			"IT Administrator",
 			"Office Assistant",
 			"Admissions Receptionist",
 			"Admissions Counselor",

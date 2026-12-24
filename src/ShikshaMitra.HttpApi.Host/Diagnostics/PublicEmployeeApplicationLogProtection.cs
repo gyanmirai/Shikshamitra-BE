@@ -4,6 +4,8 @@ using System.Text.Json.Nodes;
 using Serilog.Core;
 using Serilog.Events;
 using ShikshaMitra.Controllers.HR.Employees;
+using ShikshaMitra.Controllers.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.HR.Employees.Payroll;
@@ -73,6 +75,11 @@ public sealed class PublicEmployeeApplicationLogProtection : AuditLogContributor
 	}
 
 	private static bool ContainsSensitiveStaffData(AuditLogActionInfo action) =>
+		(action.MethodName is nameof(RunPayrollController.CreateAdjustmentAsync) or nameof(RunPayrollController.UpdateAdjustmentAsync) &&
+			(action.ServiceName == typeof(RunPayrollController).FullName ||
+			 action.ServiceName == typeof(RunPayrollAppService).FullName ||
+			 action.ServiceName == typeof(IRunPayrollAppService).FullName ||
+			 action.ServiceName == typeof(PayrollAdjustmentAppWorkflow).FullName)) ||
 		action.ServiceName == typeof(PersonalInfoController).FullName ||
 		action.ServiceName == typeof(PayrollController).FullName ||
 		action.ServiceName == typeof(EmployeePayrollAppService).FullName ||

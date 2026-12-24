@@ -36,6 +36,8 @@ internal sealed record SalaryTemplateEvaluation(
 	public decimal EmployerCost => Math.Round(Gross + EmployerContributionTotal, 2, MidpointRounding.AwayFromZero);
 }
 
+internal sealed record TemplatePfRule(ProvidentFund Rule, PfWagePeriod? Period);
+
 internal static partial class SalaryTemplateCalculator
 {
 	public static SalaryTemplateEvaluation Calculate(
@@ -46,15 +48,16 @@ internal static partial class SalaryTemplateCalculator
 		ProvidentFund? pfRule,
 		IReadOnlyList<ProfessionalTax> professionalTaxSlabs,
 		SalaryTemplateEsiEvaluationContext? esiContext = null,
-		bool includeBreakdown = false)
+		bool includeBreakdown = false, PfWagePeriod? pfPeriod = null)
 	{
 		ValidateRules(rules);
 		monthlyAmount = Round(monthlyAmount);
 		if (monthlyAmount <= 0m) throw new BusinessException("HR:Payroll:SalaryTemplateInvalidAmount");
+		var schedule = pfRule == null ? null : new TemplatePfRule(pfRule, pfPeriod);
 		var gross = inputBasis == SalaryInputBasis.Gross
 			? Round(monthlyAmount)
-			: SolveGross(inputBasis, monthlyAmount, rules, components, pfRule, professionalTaxSlabs, esiContext);
-		return EvaluateGross(gross, rules, components, pfRule, professionalTaxSlabs,
+			: SolveGross(inputBasis, monthlyAmount, rules, components, schedule, professionalTaxSlabs, esiContext);
+		return EvaluateGross(gross, rules, components, schedule, professionalTaxSlabs,
 			esiContext: esiContext, includeBreakdown: includeBreakdown);
 	}
 

@@ -32,6 +32,7 @@ public partial class RunPayrollApi_Tests
 	{
 		var id = await PrepareCalculationEmployeeAsync("FinalizeMeta");
 		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 6, 10));
+		await CompleteMonthAsync(id, new DateOnly(2026, 6, 10));
 		await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&forceRefresh=true&pageSize=100");
 		await EnsureCalculationDraftAsync(id, "2026-06");
 		using var review = await Client.PostAsJsonAsync(ReviewUrl,
@@ -99,6 +100,7 @@ public partial class RunPayrollApi_Tests
 		await CreateApprovedCompensationRevisionAsync(id, null, "Consolidated Pay", 10000m, null, "", 0m,
 			rule.Id, PayrollComponentSemanticType.Ordinary);
 		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 6, 10));
+		await CompleteMonthAsync(id, new DateOnly(2026, 6, 10));
 		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&forceRefresh=true&pageSize=100");
 		preview.Items.Single(x => x.EmployeeId == id).IssueCodes.ShouldContain(IssueCodes.PfWageBasisRequired);
 		preview.Readiness.BlockingIssues.ShouldContain(IssueCodes.PfWageBasisRequired);
@@ -116,11 +118,13 @@ public partial class RunPayrollApi_Tests
 		await AssignTotalMonthEmployeeOverrideAsync(id, new DateTime(2026, 6, 1));
 		var date = new DateOnly(2026, 6, 10);
 		await SeedAttendanceOnDateAsync(id, date);
-		await ChangeCalculationAttendanceAsync(id, EmployeeAttendanceStatusType.HalfDayLeave);
+		await CompleteMonthAsync(id, date);
+		await ChangeCalculationAttendanceAsync(id, date, EmployeeAttendanceStatusType.HalfDayLeave);
 		var leavePolicy = await EnsureActiveDefaultLeavePolicyAsync(new DateTime(2026, 6, 1));
 		await SeedApprovedLeaveAsync(id, leavePolicy, date.ToDateTime(TimeOnly.MinValue), LeavePaidType.Paid, 0.5m, halfDay: true);
 		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&forceRefresh=true&pageSize=100");
-		preview.Items.Single(x => x.EmployeeId == id).PayableDays.ShouldBe(1m);
+		// Eight rest days plus the two paid halves of June 10.
+		preview.Items.Single(x => x.EmployeeId == id).PayableDays.ShouldBe(9m);
 	}
 
 	[PayrollWorkflowPostgresFact]
@@ -128,7 +132,9 @@ public partial class RunPayrollApi_Tests
 	{
 		var id = await PrepareCalculationEmployeeAsync("MonthlyAdjustments");
 		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 5, 11));
+		await CompleteMonthAsync(id, new DateOnly(2026, 5, 11));
 		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 6, 10));
+		await CompleteMonthAsync(id, new DateOnly(2026, 6, 10));
 		const string earningName = "May adjustment earning";
 		const string deductionName = "May adjustment deduction";
 		foreach (var adjustment in new[]
@@ -181,7 +187,8 @@ public partial class RunPayrollApi_Tests
 		await AssignSalaryStructureAsync(employee.Id, "ZeroBasicFix", 10000m, 0m, pfRuleId: rule.Id);
 		await ActivateCalculationFixtureAsync(employee.Id);
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 5, 11));
-		await ChangeCalculationAttendanceAsync(employee.Id, EmployeeAttendanceStatusType.FullDayLeave);
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 5, 11));
+		await ChangeCalculationAttendanceAsync(employee.Id, new DateOnly(2026, 5, 11), EmployeeAttendanceStatusType.FullDayLeave);
 		await CreatePayrollAdjustmentAsync(employee.Id, "2026-05", 1000m);
 		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-05&forceRefresh=true&pageSize=100");
 		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
@@ -199,6 +206,7 @@ public partial class RunPayrollApi_Tests
 	{
 		var id = await PrepareCalculationEmployeeAsync("DraftMeta");
 		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 5, 11));
+		await CompleteMonthAsync(id, new DateOnly(2026, 5, 11));
 		await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-05&forceRefresh=true&pageSize=100");
 		var unavailable = await Client.GetAsync($"/api/payroll/salary-slips?employeeId={id}&monthYear=2026-05");
 		unavailable.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
@@ -282,13 +290,13 @@ public partial class RunPayrollApi_Tests
 		await uow.CompleteAsync();
 	}
 
-	private async Task ChangeCalculationAttendanceAsync(Guid id, EmployeeAttendanceStatusType status)
+	private async Task ChangeCalculationAttendanceAsync(Guid id, DateOnly date, EmployeeAttendanceStatusType status)
 	{
 		using var scope = Factory.Services.CreateScope();
 		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var repository = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
-		var attendance = await repository.GetAsync(x => x.EmployeeId == id);
+		var attendance = await repository.GetAsync(x => x.EmployeeId == id && x.AttendanceDate == date);
 		attendance.StatusType = status;
 		await repository.UpdateAsync(attendance);
 		await uow.CompleteAsync();

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.HR.Employees.PersonalInfo;
@@ -38,6 +39,8 @@ public class PublicEmployeeApplicationController(IEmployeeApplicationAppService 
 	}
 
 	[HttpPost("{token}/submit")]
+	[EnableRateLimiting("public-employee-application")]
+	[TypeFilter(typeof(EmployeeApplicationUploadGate))]
 	[Consumes("multipart/form-data")]
 	[RequestFormLimits(MultipartBodyLengthLimit = MultipartMaxBytes)]
 	[ProducesResponseType(typeof(EmployeeApplicationDto), StatusCodes.Status200OK)]

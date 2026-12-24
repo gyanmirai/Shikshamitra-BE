@@ -50,8 +50,7 @@ public partial class LeaveYearEndSettlementWorkflow
 		}
 
 		var employeeIds = sources.Select(x => x.Employee.Id).ToArray();
-		var sourceRuleIds = sources.Select(x => x.Rule.Id).Distinct().ToArray();
-		using var balances = await leaveBalanceUnitService.BeginReadBatchAsync(employeeIds, sourceRuleIds);
+		using var balances = await leaveBalanceUnitService.BeginReadBatchAsync(employeeIds, sourceYear.Id);
 		using var carryForward = await carryForwardBalanceReader.BeginReadBatchAsync(employeeIds, sourceYear.Id);
 		using var workCalendars = leaveWorkCalendarUnitService.BeginReadBatch();
 		var payrollInputsByMonth = new Dictionary<string, PayrollMonthInputs>();
@@ -59,10 +58,9 @@ public partial class LeaveYearEndSettlementWorkflow
 		foreach (var (employee, sourcePolicy, sourceRule) in sources)
 		{
 			var issues = new List<string>();
-			var unitsByRule = await leaveBalanceUnitService.GetBalanceUnitsByRuleAsync(
-				employee.Id,
-				new[] { sourceRule.Id });
-			unitsByRule.TryGetValue(sourceRule.Id, out var units);
+			var unitsByType = await leaveBalanceUnitService.GetBalanceUnitsByYearAndPaidTypeAsync(
+				employee.Id, sourceYear.Id, [sourceRule.PaidType]);
+			unitsByType.TryGetValue(sourceRule.PaidType, out var units);
 			var approvedUsed = units?.ApprovedDays ?? 0m;
 			var pending = units?.PendingDays ?? 0m;
 			if (pending > 0m)
@@ -70,11 +68,7 @@ public partial class LeaveYearEndSettlementWorkflow
 				issues.Add(LeaveYearEndSettlementIssueCodes.PendingLeave);
 			}
 
-			var carryIn = (await carryForwardBalanceReader.GetCarryInByRuleAsync(
-					employee.Id,
-					sourceYear.Id,
-					new[] { sourceRule.Id }))
-				.GetValueOrDefault(sourceRule.Id);
+			var carryIn = (await carryForwardBalanceReader.GetPaidSettlementAsync(employee.Id, sourceYear.Id)).CarryIn;
 			var accrued = LeaveAccrualCalculator.CalculateAccruedDays(
 				sourcePolicy,
 				sourceRule,

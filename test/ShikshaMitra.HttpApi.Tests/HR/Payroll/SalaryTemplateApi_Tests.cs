@@ -69,12 +69,12 @@ public class SalaryTemplateApi_Tests : ShikshaMitraApiTestBase
 		body.RootElement.GetProperty("detail").GetString()!.ShouldContain("Employee deductions do not reduce employer cost");
 		body.RootElement.GetProperty("data").GetProperty("field").GetString().ShouldBe("monthlyAmount");
 		body.RootElement.GetProperty("data").GetProperty("relatedField").GetString().ShouldBe("rules");
-		input.MonthlyAmount = 52240m;
+		input.MonthlyAmount = 55000m;
 		var preview = await PostAndReadAsync<SalaryTemplatePreviewDto>($"{BaseUrl}/preview", input);
 		preview.PreviewToken.ShouldNotBeNullOrWhiteSpace();
 		preview.Calculation.GrossSalary.ShouldBe(52000m);
-		preview.Calculation.EmployerCost.ShouldBe(52240m);
-		preview.Calculation.NetSalary.ShouldBe(51560m);
+		preview.Calculation.EmployerCost.ShouldBe(55000m);
+		preview.Calculation.NetSalary.ShouldBe(48800m);
 		preview.Calculation.EmployeeStateInsurance.PolicyId.ShouldBe(esi.Id);
 		preview.Calculation.TargetResult.IsExact.ShouldBeTrue();
 		(await GetAndReadAsync<SalaryTemplateListDto>(BaseUrl)).Items.Count.ShouldBe(before);

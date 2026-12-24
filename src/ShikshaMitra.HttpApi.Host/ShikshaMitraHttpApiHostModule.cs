@@ -127,6 +127,9 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		services.AddRateLimiter(options =>
 		{
 			options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+			options.AddPolicy("public-employee-application", context =>
+				RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+					_ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 			options.AddPolicy("public-admission-registration", context =>
 				RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
 					_ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -571,6 +574,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			app.UseMultiTenancy();
 		}
 
+		// Check the resolved tenant account before reserving the endpoint unit of work.
+		app.UseMiddleware<ShikshaMitra.Middleware.EmployeeSessionMiddleware>();
 		app.UseUnitOfWork();
 		app.UseDynamicClaims();
 		app.UseMiddleware<ShikshaMitra.Middleware.StudentPortalSessionMiddleware>();

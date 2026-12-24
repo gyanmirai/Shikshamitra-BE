@@ -21,7 +21,6 @@ public class EmployeeAcademicPermissionAppService(
 	IEmployeeAuthorizationService employeeAuthorization,
 	IIdentityUserRepository users,
 	IUserScopeAssignmentRepository assignments,
-	IUserScopeService scopes,
 	IPermissionChecker permissions,
 	UserScopeAppService scopeWriter) : ApplicationService, IEmployeeAcademicPermissionAppService
 {
@@ -42,14 +41,14 @@ public class EmployeeAcademicPermissionAppService(
 		await employeeAuthorization.CheckEmployeeModifyAccessAsync(employeeId);
 		var employee = await employees.GetAsync(employeeId);
 		EnsureTarget(employee);
-		if (input.UserIds == null || input.UserIds.Count != 1 || input.UserIds[0] != employee.UserId)
+		if (employee.UserId == CurrentUser.Id || input.UserIds == null || input.UserIds.Count != 1 || input.UserIds[0] != employee.UserId)
 			throw new AbpAuthorizationException("Academic permissions must target this staff member's linked account.");
 
 		if (!await permissions.IsGrantedAsync(ShikshaMitraPermissions.UserScope.BulkAssign))
 		{
 			if (!await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Add) ||
 				employee.CreatorId != CurrentUser.Id || employee.EmployeeStatusType != EmployeeStatusType.Inactive ||
-				employee.StatusLastChangedAt.HasValue || employee.UserId == CurrentUser.Id ||
+				employee.StatusLastChangedAt.HasValue ||
 				await AsyncExecuter.AnyAsync((await employees.GetQueryableAsync())
 					.Where(x => x.UserId == employee.UserId && x.Id != employeeId)))
 				throw new AbpAuthorizationException("Scope management permission is required for an existing staff account.");
@@ -61,11 +60,6 @@ public class EmployeeAcademicPermissionAppService(
 				.Where(x => x.UserId == employee.UserId));
 			if (existing.Any(x => x.CreatorId != CurrentUser.Id || x.Description != DraftAssignmentDescription))
 				throw new AbpAuthorizationException("Existing academic assignments require scope management permission.");
-
-			var callerScope = await scopes.GetUserScopeAsync(CurrentUser.Id!.Value);
-			if (input.Scopes == null || input.Scopes.Any(row => row == null ||
-				!ContainsAssignment(callerScope, input.AcademicYearId, row)))
-				throw new AbpAuthorizationException("Select academic permissions within your assigned academic access.");
 		}
 
 		input.Description = DraftAssignmentDescription;
@@ -76,16 +70,5 @@ public class EmployeeAcademicPermissionAppService(
 	{
 		if (!CurrentUser.Id.HasValue || employee.TenantId != CurrentTenant.Id || !employee.UserId.HasValue)
 			throw new AbpAuthorizationException("A staff account in the current school is required.");
-	}
-
-	private static bool ContainsAssignment(UserScopeContext scope, Guid? yearId, BulkScopeAssignmentScopeDto row)
-	{
-		if (!yearId.HasValue) return false;
-		if (scope.HasAcademicYearWideScope(yearId)) return true;
-		return (row.EducationBoardId.HasValue && scope.WildcardMediumBoardIds.Contains(row.EducationBoardId.Value)) ||
-			(row.EducationMediumId.HasValue && scope.WildcardMediumStageMediumIds.Contains(row.EducationMediumId.Value)) ||
-			(row.EducationMediumStageId.HasValue && scope.WildcardStandardMediumStageIds.Contains(row.EducationMediumStageId.Value)) ||
-			(row.StandardId.HasValue && scope.WildcardDivisionStandardIds.Contains(row.StandardId.Value)) ||
-			(row.DivisionId.HasValue && scope.DivisionIds.Contains(row.DivisionId.Value));
 	}
 }

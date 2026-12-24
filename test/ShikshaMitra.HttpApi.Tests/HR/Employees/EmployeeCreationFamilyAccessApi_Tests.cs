@@ -238,7 +238,9 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 	{
 		// Do not use CreateEmployeeAsync: it assigns academic scope after the personal-info save.
 		using var body = new MultipartFormDataContent();
-		body.Add(new StringContent(JsonSerializer.Serialize(EmployeeTestHelper.BuildPersonalInfoRequest("DraftFamily"), JsonOptions)), "data");
+		var draft = EmployeeTestHelper.BuildPersonalInfoRequest("DraftFamily");
+		draft.RoleId = await EmployeeTestHelper.CreateUnprivilegedRoleAsync(Factory);
+		body.Add(new StringContent(JsonSerializer.Serialize(draft, JsonOptions)), "data");
 		var response = await client.PostAsync("/api/employees/personal-info", body);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		return (await response.Content.ReadFromJsonAsync<PersonalInfoResponse>(JsonOptions))!.Id;

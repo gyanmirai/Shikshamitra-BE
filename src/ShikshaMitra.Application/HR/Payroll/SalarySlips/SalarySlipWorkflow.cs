@@ -149,7 +149,7 @@ public class SalarySlipWorkflow(
 		logger.LogInformation("DeleteSalarySlip request - Id: {Id}", id);
 
 		var salarySlip = await salarySlipRepository.GetAsync(id);
-		await accessService.EnsureEmployeeScopeAllowedAsync(salarySlip.EmployeeId);
+		await accessService.EnsureEmployeeWriteAllowedAsync(salarySlip.EmployeeId);
 
 		if (salarySlip.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 		{

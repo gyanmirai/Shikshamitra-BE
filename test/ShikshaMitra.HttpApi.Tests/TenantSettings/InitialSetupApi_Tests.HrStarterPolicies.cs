@@ -154,7 +154,7 @@ public partial class InitialSetupApi_Tests
 			role.ShouldNotBeNull();
 			var employeeInput = new CreateEmployeePersonalInfoDto {
 				FirstName = "Synthetic", LastName = "Starter", MobileNo = "9000000001", Email = "starter@example.test",
-				PanNo = "ABCDE1234F", AdharNo = "123456789012", CastType = CastType.General, FamilyCaste = "Synthetic",
+				PanNo = "ABCDE1234F", AdharNo = "923456789012", CastType = CastType.General, FamilyCaste = "Synthetic",
 				EmployeeGroup = EmployeeGroupType.Teaching, RoleId = role.Id, InitialWorkShiftAssignment = new InitialWorkShiftInput { WorkShiftId = shift.Id, EffectiveFrom = HR.Employees.EmployeeTestHelper.SchoolToday }, DateOfJoining = new DateOnly(2026, 7, 1),
 				PolicyOverride = new CreateEmployeePolicyOverrideDto { AcademicYearId = yearId,
 					AttendancePolicyId = attendance.Id, PayrollPolicyId = payroll.Id, LeavePolicyId = leave.Id, EffectiveFrom = new DateTime(2026, 7, 1) } };

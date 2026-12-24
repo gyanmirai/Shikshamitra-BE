@@ -117,6 +117,7 @@ public class EmployeeOnboardingPermissionApi_Tests(ShikshaMitraApiTestFactory fa
 		};
 		using var client = CreatePermissionClient(permissions);
 		var input = EmployeeTestHelper.BuildPersonalInfoRequest("PolicyAccessDenied");
+		input.RoleId = await InsertRoleAsync(TenantId, true, EmployeeRoleAudience.Employee);
 		input.PolicyOverride = new PersonalInfoPolicyOverrideRequest
 		{
 			AcademicYearId = Factory.SeededAcademicYearId,
@@ -152,6 +153,7 @@ public class EmployeeOnboardingPermissionApi_Tests(ShikshaMitraApiTestFactory fa
 			ShikshaMitraSubmodulePermissions.HR.Policies.Assign,
 			ShikshaMitraSubmodulePermissions.HR.Policies.PreviewImpact);
 		var input = EmployeeTestHelper.BuildPersonalInfoRequest("PolicyAccessAllowed");
+		input.RoleId = await InsertRoleAsync(TenantId, true, EmployeeRoleAudience.Employee);
 		input.PolicyOverride = await InsertPoliciesAsync();
 
 		using var response = await CreateEmployeeAsync(client, input);

@@ -44,14 +44,14 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 		await new Scenario(factory, output).SaveBulkAsync();
 	}
 
-	private sealed partial class Scenario(PayrollPostgresTestFactory factory, ITestOutputHelper output, bool dense = false) : ShikshaMitraApiTestBase(factory)
+	private sealed partial class Scenario(PayrollPostgresTestFactory factory, ITestOutputHelper output, bool dense = false, bool exports = false) : ShikshaMitraApiTestBase(factory)
 	{
 		private const string StaffPrefix = "Capacity Staff";
 		private const int StaffCount = 500;
 		private const int DateCount = 367;
 		private const int Samples = 20;
 		private readonly int[] markedOffsets = dense || Environment.GetEnvironmentVariable("HR_ATTENDANCE_REGISTER_DENSE") == "1"
-			? Enumerable.Range(0, 44 * 7).Where(offset => offset % 7 < 5).ToArray()
+			? Enumerable.Range(0, (exports ? 40 : 44) * 7).Where(offset => offset % 7 < 5).ToArray()
 			: Enumerable.Range(0, 8).Select(index => 1 + index * 28).ToArray();
 
 		public async Task SaveBulkAsync()
@@ -221,7 +221,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 		}
 
 		private async Task<(DateOnly First, Guid[] EmployeeIds)> SeedAsync(int staffCount, SchoolSeed? school = null,
-			DateOnly? start = null, bool seedMarks = true)
+			DateOnly? start = null, bool seedMarks = true, string? exportSchool = null)
 		{
 			using var scope = Factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
@@ -247,7 +247,8 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 				}
 				values[nameof(Employee.UserId)] = null;
 				values[nameof(Employee.EmployeeCode)] = $"CAP{index:D4}";
-				values[nameof(Employee.FirstName)] = "Capacity";
+				values[nameof(Employee.FirstName)] = exports ? exportSchool : "Capacity";
+				if (exports) values[nameof(Employee.Department)] = index % 2 == 0 ? "Science" : "Arts";
 				values[nameof(Employee.MiddleName)] = null;
 				values[nameof(Employee.LastName)] = $"Staff {index:D4}";
 				values[nameof(Employee.PanNo)] = $"CAPAA{index:D4}A";

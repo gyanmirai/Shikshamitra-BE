@@ -15,7 +15,6 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
-using Volo.Abp.BackgroundJobs;
 using Volo.Abp.BlobStoring;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.SettingManagement;
@@ -28,7 +27,7 @@ public partial class HrReportingWorkspaceAppService(
 	IRepository<HrReportRun, Guid> runs, IRepository<HrReportRunPage, Guid> pages,
 	HrReportingTemplateService templates, HrReportingAccess access, HrReportingDataReader reader,
 	IUserScopeService scopes, HrReportExportScopeAuthorizationService scopeAuthorization, HrReportingCapturedAccess capturedAccess,
-	IBackgroundJobManager jobs, IBlobContainer blobs, HrAuditWriter audit,
+	HrReportingAdmission admission, IBlobContainer blobs, HrAuditWriter audit,
 	HrReportingTimeZone reportingTimeZone, IRepository<AcademicYear, Guid> years,
 	IRepository<ProfessionalReviewCycle, Guid> cycles, IRepository<EducationMediumStage, Guid> sections, HrUserScopeAccessService hrScope,
 	ProfessionalManagementReadScopeService reviewScope, IRepository<PerformanceReviewAssignment, Guid> assignments)
@@ -104,8 +103,8 @@ public partial class HrReportingWorkspaceAppService(
 		var run = new HrReportRun(GuidGenerator.Create(), CurrentTenant.Id, UserId(), name, templateId, revision, definition.DataSource,
 			JsonSerializer.Serialize(definition, HrReportingEngine.Json), JsonSerializer.Serialize(p, HrReportingEngine.Json), JsonSerializer.Serialize(scope), Clock.Now);
 		if (PayrollIssuedReportBoundary.IsSalaryDocument(definition.DataSource)) run.ExtraProperties["issuedSalaryDocumentsOnly"] = true;
+		await admission.EnqueueAsync(run.TenantId);
 		await runs.InsertAsync(run, true);
-		await jobs.EnqueueAsync(new HrReportingRunJobArgs { RunId = run.Id, TenantId = run.TenantId, AttemptId = run.AttemptId });
 		await audit.WriteAsync(null, "hr_report_run", run.Id, "HR report", "report_queued", name);
 		return Map(run);
 	}
@@ -139,8 +138,8 @@ public partial class HrReportingWorkspaceAppService(
 		var run = await AuthorizedAsync(id); EnsureReady(run); EnsureFormat(format);
 		if ((format == "excel" && run.ExcelReady) || (format == "pdf" && run.PdfReady)) return;
 		if (!run.QueueExport(format, Clock.Now)) return;
+		await admission.EnqueueAsync(run.TenantId);
 		await runs.UpdateAsync(run, true);
-		await jobs.EnqueueAsync(new HrReportingRenderJobArgs { RunId = run.Id, TenantId = run.TenantId, Format = format });
 	}
 	public async Task<HrReportDownloadDto> DownloadAsync(Guid id, string format)
 	{

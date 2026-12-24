@@ -88,6 +88,12 @@ public partial class AttendanceRegisterReader(
 
 	private async Task<RegisterBatches> LoadScopedBatchesAsync(GetAttendanceRegisterInput input, bool aggregate = false)
 	{
+		var (startDate, endDate, scope) = await ValidateScopeAsync(input);
+		return await rowReader.LoadBatchesAsync(input, startDate, endDate, scope, aggregate: aggregate);
+	}
+
+	internal async Task<(DateOnly Start, DateOnly End, UserScopeContext Scope)> ValidateScopeAsync(GetAttendanceRegisterInput input)
+	{
 		var (startDate, endDate) = ParseDateRange(input.StartDate, input.EndDate);
 		var scope = await EnsureCanUseRegisterAsync();
 		if (input.EducationMediumStageId.HasValue)
@@ -100,7 +106,7 @@ public partial class AttendanceRegisterReader(
 			await EnsureStageInScopeAsync(scope, stageId);
 		}
 
-		return await rowReader.LoadBatchesAsync(input, startDate, endDate, scope, aggregate: aggregate);
+		return (startDate, endDate, scope);
 	}
 
 	private async Task EnsureStageInScopeAsync(UserScopeContext scope, Guid? stageId)

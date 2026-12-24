@@ -39,9 +39,12 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 	private sealed partial class Scenario
 	{
 		private static void ConfigureDevicePolicies(ShikshaMitraDbContext db, AcademicYear year,
-			AttendanceCaptureMode mode = AttendanceCaptureMode.Integrated)
+			AttendanceCaptureMode mode = AttendanceCaptureMode.Integrated, bool exportCalendar = false)
 		{
 			var calendar = HrStarterPolicyDefaults.Calendar(Guid.NewGuid(), year);
+			if (exportCalendar)
+				calendar.Update(calendar.Name, calendar.Status, year.StartDate, year.EndDate,
+					AttendanceWeeklyOffPattern.Custom, [5, 6], calendar.HolidaySyncMode);
 			db.AddRange(calendar, HrStarterPolicyDefaults.Payroll(Guid.NewGuid(), year, calendar.Id),
 				HrStarterPolicyDefaults.Leave(Guid.NewGuid(), year, Guid.NewGuid(), Guid.NewGuid()),
 				new AttendancePolicy(Guid.NewGuid(), year.TenantId, year.Id, calendar.Id, "Gate", HrPolicyStatus.Active,

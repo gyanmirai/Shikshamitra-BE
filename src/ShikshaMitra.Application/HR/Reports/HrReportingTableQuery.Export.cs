@@ -18,9 +18,10 @@ public sealed partial class HrReportingTableQuery
 		var values = new Dictionary<string, object?>(query.Length);
 		using var sorted = new ExportSort(this);
 		var count = 0;
-		await foreach (var (_, rows) in pages)
+		await foreach (var (number, rows) in pages)
 		{
-			await ensureActive();
+			// Check once per fetched block, including scans whose filters match no rows.
+			if (number % HrReportingPages.BatchSize == 0) await ensureActive();
 			foreach (var row in rows.EnumerateArray())
 			{
 				foreach (var column in query)

@@ -14,8 +14,9 @@ public static partial class HrReportingEngine
 		var dataset = Validate(d);
 		if (source.Count > MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 		var filters = ResolveFilters(d, parameters);
-		var filtered = source.Where(x => Matches(x, filters, dataset)).ToList();
-		var result = new HrReportingResult { EmployeeIds = filtered.Where(x => x.ContainsKey("__employeeId")).Select(x => Guid.Parse(x["__employeeId"]!.ToString()!)).Distinct().ToList() };
+		var filtered = filters.Conditions.Count == 0 && filters.Groups.Count == 0
+			? source : source.Where(x => Matches(x, filters, dataset)).ToList();
+		var result = new HrReportingResult { EmployeeIds = filtered.Where(x => x.ContainsKey("__employeeId")).Select(x => x["__employeeId"] is Guid id ? id : Guid.Parse(x["__employeeId"]!.ToString()!)).Distinct().ToList() };
 		result.AssignmentIds = filtered.Where(x => x.ContainsKey("__assignmentId")).Select(x => Guid.Parse(x["__assignmentId"]!.ToString()!)).Distinct().ToList();
 		result.Warnings = source.SelectMany(x => x.GetValueOrDefault("__warnings") as IEnumerable<string> ?? []).Distinct().ToList();
 		if (source.Count == 0) result.Warnings.Add("No source records match this selection.");
@@ -121,7 +122,7 @@ public static partial class HrReportingEngine
 		var values = rows.Select(r => r.GetValueOrDefault(field)).Where(x => x != null).ToList();
 		if (function == "count") return rows.Count();
 		if (function == "distinct") return values.Select(x => x!.ToString()).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-		var numbers = values.Select(x => decimal.TryParse(Convert.ToString(x, CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out var n) ? (decimal?) n : null).Where(x => x.HasValue).Select(x => x!.Value).ToList();
+		var numbers = values.Select(x => x is decimal number ? number : decimal.TryParse(Convert.ToString(x, CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out var n) ? (decimal?) n : null).Where(x => x.HasValue).Select(x => x!.Value).ToList();
 		return numbers.Count == 0 ? null : function == "avg" ? numbers.Average() : numbers.Sum();
 	}
 	private static HrReportChartPreviewDto BuildChart(List<Dictionary<string, object?>> rows, HrReportChartDefinitionDto c)

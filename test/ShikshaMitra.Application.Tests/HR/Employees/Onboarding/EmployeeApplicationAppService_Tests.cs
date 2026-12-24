@@ -104,7 +104,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		var invite = await CreateInviteAsync($"onboarding.invite.{Guid.NewGuid():N}@test.com");
 
 		invite.Token.ShouldNotBeNullOrWhiteSpace();
-		invite.PublicPath.ShouldBe($"/employee-application/{invite.Token}");
+		invite.PublicPath.ShouldBe($"/employee-application#token={invite.Token}");
 		invite.Application.PublicPath.ShouldBe(invite.PublicPath);
 		invite.EmailDeliverySucceeded.ShouldBeTrue();
 		invite.EmailDeliveryMessage.ShouldBe("Invite email sent.");
@@ -189,7 +189,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 
 		invite.EmailDeliverySucceeded.ShouldBeFalse();
 		invite.EmailDeliveryMessage.ShouldBe("Invite was created, but email could not be sent.");
-		invite.PublicPath.ShouldBe($"/employee-application/{invite.Token}");
+		invite.PublicPath.ShouldBe($"/employee-application#token={invite.Token}");
 		_emailService.Sent.Single().ApplicationId.ShouldBe(invite.Application.Id);
 
 		var persisted = await _applicationRepository.GetAsync(invite.Application.Id);
@@ -287,7 +287,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		detail.PublicPath.ShouldBeNull();
 
 		var regenerated = await _applications.RegenerateLinkAsync(legacy.Id);
-		regenerated.PublicPath.ShouldBe($"/employee-application/{regenerated.Token}");
+		regenerated.PublicPath.ShouldBe($"/employee-application#token={regenerated.Token}");
 		regenerated.Application.PublicPath.ShouldBe(regenerated.PublicPath);
 		_emailService.Sent.Single().ApplicationId.ShouldBe(legacy.Id);
 
@@ -335,7 +335,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		var regenerated = await _applications.RegenerateLinkAsync(invite.Application.Id);
 
 		regenerated.Token.ShouldNotBe(oldToken);
-		regenerated.PublicPath.ShouldBe($"/employee-application/{regenerated.Token}");
+		regenerated.PublicPath.ShouldBe($"/employee-application#token={regenerated.Token}");
 		regenerated.Application.PublicPath.ShouldBe(regenerated.PublicPath);
 		regenerated.EmailDeliverySucceeded.ShouldBeTrue();
 		_emailService.Sent.Count.ShouldBe(2);

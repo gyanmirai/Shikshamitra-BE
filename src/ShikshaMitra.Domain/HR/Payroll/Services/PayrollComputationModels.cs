@@ -28,6 +28,7 @@ public sealed record PayrollStatutoryRuleSet(
 	Guid? EsiConfigurationId = null)
 {
 	public PayrollStatutoryProfile? StatutoryProfile { get; init; }
+	public PfWagePeriod? PfPeriod { get; init; }
 	public bool PfHandledExternally { get; init; }
 }
 
@@ -83,7 +84,10 @@ public sealed record PayrollComputationResult(
 public sealed record PayrollAttendancePayableDays(
 	int PresentDays,
 	int HalfWorkingDays,
-	decimal PayableDays);
+	decimal PayableDays)
+{
+	public IReadOnlyList<DateOnly> MissingDates { get; init; } = [];
+}
 
 public sealed record PayrollPaidLeaveDay(
 	DateOnly Date,
@@ -106,7 +110,10 @@ public sealed record PayrollBasisDaysResult(
 	DayCalculationType EffectiveMode,
 	bool UsedTenantDefault,
 	SaturdayWorkPolicy SaturdayWorkPolicy = SaturdayWorkPolicy.FullDay,
-	IReadOnlyDictionary<DateOnly, decimal>? WorkingUnitsByDate = null);
+	IReadOnlyDictionary<DateOnly, decimal>? WorkingUnitsByDate = null)
+{
+	public DateOnly? EmploymentEndDate { get; init; }
+}
 
 public sealed record PayrollResolvedHolidayDay(
 	DateOnly Date,

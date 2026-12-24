@@ -4,6 +4,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
+using ShikshaMitra.HR;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
@@ -811,6 +812,7 @@ public class UserScopeAppService_BulkAssign_Tests
 
     private async Task<IdentityUser> CreateUserAsync()
     {
+        await WithUnitOfWorkAsync(() => HrSchoolScopeTestHelper.EnsureCurrentActorAsync(ServiceProvider));
         return await WithUnitOfWorkAsync(async () =>
         {
             var id = Guid.NewGuid();

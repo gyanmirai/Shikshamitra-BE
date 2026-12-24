@@ -9,7 +9,7 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public class PayrollPreviewRun : AggregateRoot<Guid>, IMultiTenant
 {
-	public const int CurrentCalculationVersion = 4;
+	public const int CurrentCalculationVersion = 6;
 	public const string CalculationVersionProperty = "CalculationVersion";
 	[NotMapped]
 	public int CalculationVersion => this.GetProperty<int>(CalculationVersionProperty, 0);

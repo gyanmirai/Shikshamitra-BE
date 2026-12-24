@@ -37,6 +37,7 @@ public partial class EsiStatutoryAppService
 		await AuthorizationService.CheckAsync(EsiPermissions.ManageEnrollment);
 		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.ManageEnrollment);
 		ArgumentNullException.ThrowIfNull(input);
+		await selfActions.EnsureIndependentAsync(employeeId);
 		await employeeRepository.GetAsync(employeeId);
 		if (!Enum.TryParse<EmployeeStatutoryEnrollmentStatus>(input.Status, true, out var status) ||
 			!Enum.TryParse<StatutoryWageCeilingCategory>(input.WageCeilingCategory, true, out var ceilingCategory))
@@ -76,6 +77,7 @@ public partial class EsiStatutoryAppService
 		await AuthorizationService.CheckAsync(EsiPermissions.ApproveOverride);
 		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.ApproveOverride);
 		ArgumentNullException.ThrowIfNull(input);
+		await selfActions.EnsureIndependentAsync(employeeId);
 		await employeeRepository.GetAsync(employeeId);
 		if (!Enum.TryParse<StatutoryOverrideType>(input.OverrideType, true, out var overrideType) ||
 			(overrideType is StatutoryOverrideType.EmployeeAmount or StatutoryOverrideType.EmployerAmount && !input.Amount.HasValue))

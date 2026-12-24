@@ -14,6 +14,7 @@ namespace ShikshaMitra.HR.Employees;
 
 public class EmployeeUserRoleManager(
 	IIdentityUserRepository userRepository,
+	EmployeeRoleDelegation delegation,
 	IIdentityRoleRepository roleRepository,
 	UserManager<IdentityUser> userManager,
 	ILogger<EmployeeUserRoleManager> logger
@@ -57,14 +58,22 @@ public class EmployeeUserRoleManager(
 		return role;
 	}
 
+	public async Task EnsureUnlinkedRoleChangeAsync(Guid roleId, EmployeeGroupType? group)
+	{
+		await delegation.EnsureChangeAllowedAsync(null);
+		await EnsureRoleIsAssignableAsync(roleId, group);
+	}
+
 	public async Task SwapRoleAsync(
 		Guid userId,
 		Guid currentRoleId,
 		Guid newRoleId,
 		EmployeeGroupType? employeeGroup = null)
 	{
+		await delegation.EnsureChangeAllowedAsync(userId);
 		var user = await GetUserAsync(userId);
 		var oldRole = await GetRoleAsync(currentRoleId);
+		await delegation.EnsureAllowedAsync(oldRole);
 		var newRole = await EnsureRoleIsAssignableAsync(newRoleId, employeeGroup);
 
 		var removeResult = await userManager.RemoveFromRoleAsync(user, GetRoleName(oldRole));
@@ -87,6 +96,7 @@ public class EmployeeUserRoleManager(
 		var role = await GetRoleAsync(roleId);
 		EnsureEmployeeAssignableRole(role);
 		EnsureEmployeeGroupAssignableRole(role, employeeGroup);
+		await delegation.EnsureAllowedAsync(role);
 		return role;
 	}
 

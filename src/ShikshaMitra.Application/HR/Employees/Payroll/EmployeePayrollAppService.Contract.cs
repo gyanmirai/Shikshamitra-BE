@@ -51,6 +51,7 @@ public partial class EmployeePayrollAppService
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 	public async Task UpdatePayrollContractAsync(Guid employeeId, PayrollContract input)
 	{
+		await payrollSelfActionGuard.EnsureIndependentAsync(employeeId);
 		await payrollContractWorkflow.UpdateAsync(employeeId, input);
 		await employeeCacheManager.InvalidateEmployeeAsync(employeeId);
 		await payrollSnapshotReviewInvalidator.InvalidateUnlockedForEmployeesAsync(new[] { employeeId });

@@ -65,11 +65,9 @@ public class PayrollProvidentFundComponentBuilder(
 			return result;
 		}
 
-		var baseAmount = Math.Max(0m, result.Where(x => PayrollProvidentFundBasis.IsEligible(x, rule.ContributionBasis)).Sum(x => x.Amount));
-		if (rule.WageCeiling.HasValue)
-		{
-			baseAmount = Math.Min(baseAmount, rule.WageCeiling.Value);
-		}
+		var period = new PfWagePeriod(new DateTime(year, month, 1));
+		var baseAmount = period.Contribution(result.Where(x => x.IsEarning && !x.IsTemp).Sum(x => x.Amount),
+			result.Where(x => PayrollProvidentFundBasis.IsEligible(x, rule.ContributionBasis)).Sum(x => x.Amount), rule.WageCeiling);
 		var amount = Math.Round(baseAmount * (decimal)rule.EmployeePercentage / 100m, 0, MidpointRounding.AwayFromZero);
 		var existing = result.FirstOrDefault(x => x.SemanticType == PayrollComponentSemanticType.EmployeeProvidentFund);
 		if (existing != null)

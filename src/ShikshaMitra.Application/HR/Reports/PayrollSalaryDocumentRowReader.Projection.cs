@@ -21,7 +21,6 @@ public partial class PayrollSalaryDocumentRowReader
 	{
 		var facts = row.FactsJson == null ? null : JsonSerializer.Deserialize<SalarySlipDto>(row.FactsJson);
 		var deductions = facts?.Deductions.Select(x => (x.Name, x.Amount)).ToList() ?? ReadLines(row.DeductionsJson);
-		decimal Sum(params string[] names) => deductions.Where(x => names.Any(name => string.Equals(x.Name.Replace(" ", ""), name, StringComparison.OrdinalIgnoreCase))).Sum(x => x.Amount);
 		bool Named(string name, params string[] aliases) => aliases.Any(alias => string.Equals(name.Replace(" ", ""), alias, StringComparison.OrdinalIgnoreCase));
 		decimal? LegacyAmount(Guid? ruleId, Func<(string Name, decimal Amount), bool> matches)
 		{
@@ -36,7 +35,7 @@ public partial class PayrollSalaryDocumentRowReader
 		var typedDeductions = facts?.StatutoryDeductionAmounts ?? (row.SnapshotJson == null || row.DeductionsJson == null ? null : ShikshaMitra.HR.Payroll.SalarySlips.SalarySlipProjection.ReadStatutoryDeductions(row.DeductionsJson));
 		var pt = typedDeductions?.GetValueOrDefault("pt") ?? LegacyAmount(facts?.ProfessionalTaxRuleId,
 			x => x.Name.Contains("Professional", StringComparison.OrdinalIgnoreCase) || Named(x.Name, "PT", "P.T."));
-		var tds = typedDeductions?.GetValueOrDefault("tds") ?? Sum("TDS", "T.D.S.", "TaxDeductedAtSource");
+		var tds = typedDeductions?.GetValueOrDefault("tds") ?? deductions.Where(x => Payroll.Statutory.SalaryTdsCalculator.IsIncomeTax(x.Name)).Sum(x => x.Amount);
 		var leave = facts?.LeaveUnitsByType ?? (row.LeaveJson == null ? null : JsonSerializer.Deserialize<Dictionary<string, decimal>>(row.LeaveJson));
 		string? Money(decimal? value) => value?.ToString("0.00", CultureInfo.InvariantCulture);
 		return new()

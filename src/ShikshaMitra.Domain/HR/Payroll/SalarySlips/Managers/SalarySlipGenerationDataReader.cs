@@ -16,7 +16,7 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 public class SalarySlipGenerationDataReader(
 	IRepository<EmployeeAttendance, Guid> attendanceRepository,
 	IRepository<PayrollAdjustment, Guid> payrollAdjustmentRepository,
-	IRepository<WorkCalendarHoliday, Guid> workCalendarHolidayRepository)
+	WorkCalendarHolidayResolver holidayResolver)
 	: DomainService
 {
 	public async Task<List<EmployeeAttendance>> GetAttendanceForEmployeeMonthAsync(
@@ -47,24 +47,10 @@ public class SalarySlipGenerationDataReader(
 			cancellationToken);
 	}
 
-	public async Task<List<Holiday>> GetIncludedWorkCalendarHolidaysAsync(
+	public Task<List<Holiday>> GetIncludedWorkCalendarHolidaysAsync(
 		Guid workCalendarPolicyId,
 		int year,
 		int month,
 		CancellationToken cancellationToken)
-	{
-		var start = new DateOnly(year, month, 1);
-		var end = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
-		var query = await workCalendarHolidayRepository.GetQueryableAsync();
-		var rows = await AsyncExecuter.ToListAsync(query.Where(x =>
-			x.WorkCalendarPolicyId == workCalendarPolicyId &&
-			x.IsIncluded &&
-			x.ToDate >= start &&
-			x.FromDate <= end), cancellationToken);
-		return rows
-			.OrderBy(x => x.FromDate)
-			.ThenBy(x => x.HolidayName)
-			.Select(x => x.ToCalendarHoliday(CurrentTenant.Id))
-			.ToList();
-	}
+		=> holidayResolver.GetIncludedAsync(workCalendarPolicyId, year, month, cancellationToken);
 }

@@ -12,7 +12,7 @@ internal static partial class SalaryTemplateCalculator
 		decimal gross,
 		IReadOnlyList<SalaryTemplateRule> rules,
 		IReadOnlyDictionary<Guid, SalaryTemplateComponent> components,
-		ProvidentFund? pfRule,
+		TemplatePfRule? pfRule,
 		IReadOnlyList<ProfessionalTax> professionalTaxSlabs,
 		SalaryTemplateEsiEvaluationContext? esiContext = null,
 		bool allowUnallocated = false,
@@ -64,7 +64,7 @@ internal static partial class SalaryTemplateCalculator
 					}
 
 					(amount, detail) = AddProvidentFund(
-						rule, pfRule, basic, orderedRules, values, employerContributions, trace, includeBreakdown);
+						rule, pfRule, gross, basic, orderedRules, values, employerContributions, trace, includeBreakdown);
 					break;
 				case SalaryTemplateFormulaType.ProfessionalTax:
 					var slab = ResolveProfessionalTax(gross, professionalTaxSlabs);

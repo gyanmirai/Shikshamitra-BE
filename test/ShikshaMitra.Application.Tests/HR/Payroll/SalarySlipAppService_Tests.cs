@@ -733,6 +733,22 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 			new DateTimeOffset(new DateTime(2026, 6, 30, 23, 59, 59)),
 			approvedUnits: 8m);
 
+		var incomplete = await Should.ThrowAsync<BusinessException>(() => WithUnitOfWorkAsync(async () =>
+		{
+			await GetRequiredService<SalarySlipManager>().GenerateOrGetSalarySlipAsync(employee.Id, monthYear);
+		}));
+		incomplete.Code.ShouldBe(HRErrorCodes.PayrollReviewAttendanceRequired);
+		for (var day = 1; day < 19; day++)
+			await _attendanceRepository.InsertAsync(new EmployeeAttendance
+			{
+				TenantId = _currentTenant.Id,
+				EmployeeId = employee.Id,
+				EducationMediumStageId = context.OrganizationId,
+				AttendanceDate = new DateOnly(2026, 6, day),
+				StatusType = EmployeeAttendanceStatusType.FullDayLeave,
+				Remarks = "Explicit absence before the approved leave"
+			}, autoSave: true);
+
 		var salarySlip = await WithUnitOfWorkAsync(async () =>
 		{
 			var salarySlipManager = GetRequiredService<SalarySlipManager>();
@@ -911,6 +927,20 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		DateOnly? date = null)
 	{
 		var attendanceDate = date ?? FirstDayOfMonth(monthYear);
+		var first = FirstDayOfMonth(monthYear);
+		for (var day = first; day < first.AddMonths(1); day = day.AddDays(1))
+		{
+			if (day == attendanceDate) continue;
+			await _attendanceRepository.InsertAsync(new EmployeeAttendance
+			{
+				TenantId = _currentTenant.Id,
+				EmployeeId = employeeId,
+				EducationMediumStageId = organizationId,
+				AttendanceDate = day,
+				StatusType = EmployeeAttendanceStatusType.FullDayLeave,
+				Remarks = "Explicit absence"
+			}, autoSave: true);
+		}
 		var attendanceDateTime = attendanceDate.ToDateTime(TimeOnly.MinValue);
 		var resolvedTimeIn = timeIn ?? new TimeOnly(9, 0);
 		var resolvedTimeOut = timeOut ?? new TimeOnly(17, 0);

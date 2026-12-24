@@ -20,6 +20,11 @@ public class AdmissionCyclesController(IAdmissionCycleAppService appService) : A
 	public async Task<Result<PagedResultDto<AdmissionCycleDto>>> GetList([FromQuery] AdmissionCycleListInput input) =>
 		Result.Success(await appService.GetListAsync(input));
 
+	[HttpGet("periods")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.Admissions.View)]
+	public async Task<Result<PagedResultDto<AdmissionCycleDto>>> GetPeriods([FromQuery] AdmissionPeriodListInput input) =>
+		Result.Success(await appService.GetPeriodsAsync(input));
+
 	[HttpGet("{id:guid}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Admissions.View)]
 	public async Task<Result<AdmissionCycleDto>> Get(Guid id) => Result.Success(await appService.GetAsync(id));

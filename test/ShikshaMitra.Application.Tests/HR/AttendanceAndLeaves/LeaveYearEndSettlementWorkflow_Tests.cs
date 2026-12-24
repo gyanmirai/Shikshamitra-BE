@@ -15,6 +15,10 @@ using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings;
 using ShikshaMitra.TenantSettings.AcademicYears;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using Volo.Abp.Timing;
+using Volo.Abp.Users;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
@@ -25,8 +29,9 @@ using Xunit;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
+public partial class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
+	private readonly IClock _settlementClock = Substitute.For<IClock>();
 	private readonly LeaveYearEndSettlementWorkflow _workflow;
 	private readonly IAcademicYearRepository _academicYearRepository;
 	private readonly IEmployeeRepository _employeeRepository;
@@ -45,7 +50,12 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 
 	public LeaveYearEndSettlementWorkflow_Tests()
 	{
-		_workflow = GetRequiredService<LeaveYearEndSettlementWorkflow>();
+		_settlementClock.Now.Returns(new DateTime(2027, 4, 1, 0, 0, 0, DateTimeKind.Utc));
+		var user = Substitute.For<ICurrentUser>();
+		user.Id.Returns(Guid.NewGuid());
+		var guard = ActivatorUtilities.CreateInstance<PayrollSelfActionGuard>(ServiceProvider, user);
+		_workflow = ActivatorUtilities.CreateInstance<LeaveYearEndSettlementWorkflow>(
+			ServiceProvider, _settlementClock, user, guard);
 		_academicYearRepository = GetRequiredService<IAcademicYearRepository>();
 		_employeeRepository = GetRequiredService<IEmployeeRepository>();
 		_leaveRepository = GetRequiredService<IEmployeeLeaveRepository>();

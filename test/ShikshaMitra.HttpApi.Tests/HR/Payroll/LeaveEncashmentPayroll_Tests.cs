@@ -1,8 +1,11 @@
 using System;
 using System.Linq;
+using System.Net;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using Volo.Abp.Timing;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
@@ -11,7 +14,9 @@ using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Policies;
+using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
@@ -31,7 +36,7 @@ public class LeaveEncashmentPayroll_Tests
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Year_end_settlement_uses_payroll_month_salary_and_issues_three_days_exactly_once()
 	{
-		using var factory = new PayrollWorkflowPostgresTestFactory();
+		using var factory = new SettlementFactory();
 		var workflow = new EsiPayrollWorkflowScenario(factory);
 		var api = workflow.Api;
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
@@ -59,6 +64,30 @@ public class LeaveEncashmentPayroll_Tests
 		item.EncashedDays.ShouldBe(3m);
 		item.PayrollMonth.ShouldBe(month.ToString("yyyy-MM"));
 		item.Amount.ShouldBe(3000m);
+		factory.SettlementClock.Now.Returns(year.EndDate.Date.AddHours(6));
+		using var premature = await api.PostAsJsonAsync($"{url}/{run.Id}/finalize", new { run.ReviewToken });
+		premature.IsSuccessStatusCode.ShouldBeFalse();
+		(await premature.Content.ReadAsStringAsync()).ShouldContain("HR:Leave:020048");
+		factory.SettlementClock.Now.Returns(year.EndDate.Date.AddDays(1).AddHours(6));
+		var actor = employee.UserId!.Value;
+		using (var scope = factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Tenant);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+				new UserScopeAssignment(Guid.NewGuid(), Tenant, userId: actor), autoSave: true);
+			await unit.CompleteAsync();
+		}
+
+		using var caller = factory.CreateClient();
+		caller.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, actor.ToString());
+		var filtered = await caller.GetFromJsonAsync<LeaveYearEndSettlementRunDto>(
+			$"{url}/page?academicYearId={year.Id}&blockedOnly=true");
+		filtered!.Items.ShouldBeEmpty();
+		filtered.IncludesOwnPayout.ShouldBe(true);
+		using var ownPayout = await caller.PostAsJsonAsync($"{url}/{run.Id}/finalize", new { run.ReviewToken });
+		ownPayout.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		var adjustment = await FinalizeAsync();
 		(await FinalizeAsync()).ShouldBe(adjustment);
 
@@ -83,6 +112,21 @@ public class LeaveEncashmentPayroll_Tests
 			await RequireSuccess(response);
 			var finalized = (await response.Content.ReadFromJsonAsync<LeaveYearEndSettlementRunDto>())!;
 			return finalized.Items.Single(x => x.EmployeeId == employee.Id).PayrollAdjustmentId!.Value;
+		}
+	}
+
+	private sealed class SettlementFactory : PayrollPostgresTestFactory
+	{
+		protected override bool SeedPayslipSchoolProfile => true;
+		protected override string ConnectionVariable => "PAYROLL_WORKFLOW_TEST_POSTGRES";
+		public IClock SettlementClock { get; } = Substitute.For<IClock>();
+
+		protected override void ConfigureTestDatabase(IServiceCollection services)
+		{
+			base.ConfigureTestDatabase(services);
+			SettlementClock.Now.Returns(DateTime.UtcNow);
+			services.AddTransient(provider =>
+				ActivatorUtilities.CreateInstance<LeaveYearEndSettlementWorkflow>(provider, SettlementClock));
 		}
 	}
 

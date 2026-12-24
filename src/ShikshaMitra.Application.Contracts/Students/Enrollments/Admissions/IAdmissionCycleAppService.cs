@@ -8,6 +8,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public interface IAdmissionCycleAppService : IApplicationService
 {
+	Task<PagedResultDto<AdmissionCycleDto>> GetPeriodsAsync(AdmissionPeriodListInput input);
 	Task<PagedResultDto<AdmissionCycleDto>> GetListAsync(AdmissionCycleListInput input);
 	Task<AdmissionCycleDto> GetAsync(Guid id);
 	Task<AdmissionCycleDto> CreateAsync(CreateUpdateAdmissionCycleDto input);

@@ -49,7 +49,7 @@ public class CreateEmployeePersonalInfoDtoValidator : AbstractValidator<CreateEm
 			.Matches(@"^[A-Z]{5}[0-9]{4}[A-Z]$").WithMessage("PAN must be in format AAAAA9999A.");
 		RuleFor(x => x.AdharNo).NotEmpty().WithMessage("Aadhaar number is required.")
 			.MaximumLength(12)
-			.Matches(@"^\d{12}$").WithMessage("Aadhaar number must be 12 digits.");
+			.Matches(EmployeeAadhaar.Pattern).WithMessage(EmployeeAadhaar.Error);
 		RuleFor(x => x.Department).MaximumLength(256);
 		RuleFor(x => x.Designation).MaximumLength(256);
 		RuleFor(x => x.Qualification).MaximumLength(512);

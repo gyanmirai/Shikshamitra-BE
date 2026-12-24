@@ -44,7 +44,7 @@ public abstract class EmployeeBasicInfoValidator<T> : AbstractValidator<T> where
 
 		RuleFor(x => x.AdharNo)
 			.NotEmpty().WithMessage("Aadhaar number is required.")
-			.Matches(@"^\d{12}$").WithMessage("Aadhaar number must be 12 digits.");
+			.Matches(EmployeeAadhaar.Pattern).WithMessage(EmployeeAadhaar.Error);
 
 		RuleFor(x => x.Department).MaximumLength(256);
 		RuleFor(x => x.Designation).MaximumLength(256);

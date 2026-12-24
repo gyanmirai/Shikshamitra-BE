@@ -14,6 +14,8 @@ using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Employees.Settings;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Auth;
+using Volo.Abp.Data;
+using Volo.Abp.Identity;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
@@ -22,6 +24,22 @@ namespace ShikshaMitra.HR.Employees;
 
 public static class EmployeeTestHelper
 {
+	// Limited staff writers can only delegate roles whose grants they also hold.
+	public static async Task<Guid> CreateUnprivilegedRoleAsync(ShikshaMitraApiTestFactory factory)
+	{
+		using var scope = factory.Services.CreateScope();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var role = new IdentityRole(Guid.NewGuid(), $"Draft staff {Guid.NewGuid():N}", tenantId);
+		role.SetProperty(EmployeeRoleAudience.ExtraPropertyName, EmployeeRoleAudience.Employee);
+		role.SetProperty(EmployeeGroupAudience.ExtraPropertyName, EmployeeGroupAudience.Teaching);
+		role.SetProperty(EmployeeOnboardingRoleAssignment.ExtraPropertyName, true);
+		await scope.ServiceProvider.GetRequiredService<IIdentityRoleRepository>().InsertAsync(role);
+		await unit.CompleteAsync();
+		return role.Id;
+	}
+
 	public static async Task SetActiveStatusForTestAsync(ShikshaMitraApiTestFactory factory, Guid employeeId)
 	{
 		using var scope = factory.Services.CreateScope();

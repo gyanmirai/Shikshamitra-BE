@@ -4,6 +4,8 @@ using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using ShikshaMitra.Controllers.HR.Employees;
+using ShikshaMitra.Controllers.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.Diagnostics;
 using ShikshaMitra.HR.Employees.Onboarding;
 using Shouldly;
@@ -14,6 +16,26 @@ namespace ShikshaMitra.HR.Employees;
 
 public class PublicEmployeeApplicationLogProtection_Tests
 {
+	[Theory]
+	[InlineData(nameof(RunPayrollController.CreateAdjustmentAsync))]
+	[InlineData(nameof(RunPayrollController.UpdateAdjustmentAsync))]
+	public void Salary_tax_inputs_are_removed_from_adjustment_audits(string method)
+	{
+		using var services = new ServiceCollection().BuildServiceProvider();
+		foreach (var type in new[] { typeof(RunPayrollController), typeof(IRunPayrollAppService), typeof(RunPayrollAppService), typeof(PayrollAdjustmentAppWorkflow) })
+		{
+			var action = new AuditLogActionInfo
+			{
+				ServiceName = type.FullName!, MethodName = method,
+				Parameters = """{"request":{"salaryTds":{"annualSalary":1675000,"priorWithholding":24800}}}"""
+			};
+			var audit = new AuditLogInfo { Actions = [action] };
+			new PublicEmployeeApplicationLogProtection().PostContribute(new AuditLogContributionContext(services, audit));
+			action.Parameters.ShouldBe("{}");
+			action.MethodName.ShouldBe(method);
+		}
+	}
+
 	[Theory]
 	[InlineData("/api/public/employee-applications/candidate-secret", "/api/public/employee-applications/{token}")]
 	[InlineData("/API/PUBLIC/EMPLOYEE-APPLICATIONS/candidate-secret/submit", "/api/public/employee-applications/{token}/submit")]

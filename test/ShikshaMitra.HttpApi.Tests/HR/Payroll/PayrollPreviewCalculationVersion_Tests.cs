@@ -22,6 +22,8 @@ public partial class PayrollPreviewPostgres_Tests
 	public async Task Legacy_completed_preview_cannot_be_reviewed_or_locked_and_fresh_preview_resets_review()
 	{
 		var employeeId = await RecordAttendanceAsync(new DateOnly(2026, 6, 4));
+		await UseIndependentReviewerAsync();
+		await CompleteMonthAsync(new DateOnly(2026, 6, 1));
 		var run = await StartAsync("2026-06", refresh: true);
 		await ExecuteAsync(run.Id);
 		var rows = await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{run.Id}/employees?pageSize=100");

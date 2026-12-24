@@ -134,8 +134,8 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Csv_Import_Excludes_Unassigned_Employees_And_Rejects_Revoked_Assignments()
 	{
-		var allowed = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"CsvScoped{Guid.NewGuid():N}");
-		var denied = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"CsvUnassigned{Guid.NewGuid():N}");
+		var allowed = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"CsvScoped{Guid.NewGuid():N}", dateOfJoining: new DateTime(2025, 4, 1));
+		var denied = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"CsvUnassigned{Guid.NewGuid():N}", dateOfJoining: new DateTime(2025, 4, 1));
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, allowed.Id);
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, denied.Id);
 		var callerId = Guid.NewGuid();
@@ -308,7 +308,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = new DateOnly(2026, 4, 11);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"ManualCsv{Guid.NewGuid():N}");
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"ManualCsv{Guid.NewGuid():N}", dateOfJoining: new DateTime(2025, 4, 1));
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		await AssignCapturePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
 		using var previewContent = BuildCsvUpload($"11-04-2026,{employee.EmployeeCode},09:00 AM,09:30 AM,,Short raw punch,{employee.FullName},{employee.MobileNo}");
@@ -335,12 +335,41 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Integration_respects_a_locked_attendance_day()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = new DateOnly(2026, 5, 19);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportBoundary", dateOfJoining: new DateTime(2026, 4, 1));
+		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualStatus);
+		using var scope = Factory.Services.CreateScope();
+		var tenant = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+		var locks = scope.ServiceProvider.GetRequiredService<IRepository<StaffAttendanceDayLock, Guid>>();
+		var day = new StaffAttendanceDayLock(Guid.NewGuid(), tenant, date, Guid.NewGuid(), DateTime.UtcNow);
+		await locks.InsertAsync(day, true);
+		try
+		{
+			using var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
+			{
+				FileName = $"attendance-{Guid.NewGuid():N}.json", RunSource = AttendanceImportRunSource.Integration,
+				IntegrationProvider = "regression-test",
+				Rows = [new() { EmployeeId = employee.Id, AttendanceDate = "2026-05-19", Status = EmployeeAttendanceStatusType.Present }]
+			}, JsonOptions);
+			response.IsSuccessStatusCode.ShouldBeFalse();
+			(await response.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020304");
+		}
+		finally { await locks.DeleteAsync(day, true); }
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Integration_Run_Should_Strip_Raw_Punches_For_Manual_Status_Policy()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = new DateOnly(2026, 4, 12);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"ManualIntegration{Guid.NewGuid():N}");
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"ManualIntegration{Guid.NewGuid():N}", dateOfJoining: new DateTime(2025, 4, 1));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		await AssignCapturePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
 
 		var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
@@ -376,7 +405,8 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = new DateOnly(2026, 4, 13);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"IntegrationTimeOnly{Guid.NewGuid():N}");
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"IntegrationTimeOnly{Guid.NewGuid():N}", dateOfJoining: new DateTime(2025, 4, 1));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId, attendanceDate);
 
 		var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
@@ -415,7 +445,8 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = new DateOnly(2026, 4, 14);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"IntegrationNormalize{Guid.NewGuid():N}");
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"IntegrationNormalize{Guid.NewGuid():N}", dateOfJoining: new DateTime(2025, 4, 1));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId, attendanceDate);
 
 		var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
@@ -457,7 +488,8 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"IntegrationTimestamp{Guid.NewGuid():N}");
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"IntegrationTimestamp{Guid.NewGuid():N}", dateOfJoining: new DateTime(2025, 4, 1));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
 		{
@@ -510,7 +542,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Preview_Should_Reject_Timestamp_AttendanceDate_String()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"ImportTimestamp{Guid.NewGuid():N}");
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"ImportTimestamp{Guid.NewGuid():N}", dateOfJoining: new DateTime(2025, 4, 1));
 		using var content = BuildCsvUpload($"2026-04-16T22:15:34-07:00,{employee.EmployeeCode},09:00 AM,05:30 PM,,Timestamp date,{employee.FullName},{employee.MobileNo}");
 
 		var response = await Client.PostAsync($"{BaseUrl}/preview", content);

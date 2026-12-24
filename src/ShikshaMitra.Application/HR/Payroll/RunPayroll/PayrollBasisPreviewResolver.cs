@@ -15,9 +15,7 @@ using Volo.Abp.MultiTenancy;
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public class PayrollBasisPreviewResolver(
-	IRepository<WorkCalendarHoliday, Guid> workCalendarHolidayRepository,
-	ICurrentTenant currentTenant,
-	IAsyncQueryableExecuter asyncExecuter,
+	WorkCalendarHolidayResolver holidayResolver,
 	ILogger<PayrollBasisPreviewResolver> logger) : ITransientDependency
 {
 	public PayrollBasisDaysResult Resolve(
@@ -56,20 +54,6 @@ public class PayrollBasisPreviewResolver(
 		}
 	}
 
-	public async Task<List<Holiday>> GetIncludedWorkCalendarHolidaysAsync(Guid workCalendarPolicyId, int year, int month)
-	{
-		var start = new DateOnly(year, month, 1);
-		var end = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
-		var query = await workCalendarHolidayRepository.GetQueryableAsync();
-		var rows = await asyncExecuter.ToListAsync(query.Where(x =>
-			x.WorkCalendarPolicyId == workCalendarPolicyId &&
-			x.IsIncluded &&
-			x.ToDate >= start &&
-			x.FromDate <= end));
-		return rows
-			.OrderBy(x => x.FromDate)
-			.ThenBy(x => x.HolidayName)
-			.Select(x => x.ToCalendarHoliday(currentTenant.Id))
-			.ToList();
-	}
+	public Task<List<Holiday>> GetIncludedWorkCalendarHolidaysAsync(Guid workCalendarPolicyId, int year, int month)
+		=> holidayResolver.GetIncludedAsync(workCalendarPolicyId, year, month);
 }

@@ -11,7 +11,7 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public class PayrollAdjustmentWorkflow(
+public partial class PayrollAdjustmentWorkflow(
 	IRepository<PayrollAdjustment, Guid> payrollAdjustmentRepository,
 	IRepository<PayrollRunItemSnapshot, Guid> payrollRunItemSnapshotRepository,
 	PayrollAdjustmentReader adjustmentReader,
@@ -38,6 +38,7 @@ public class PayrollAdjustmentWorkflow(
 			request.Reason,
 			request.Description, earningComponentId: request.EarningComponentId);
 
+		await VerifySalaryTdsAsync(adjustment, request, internalMonthYear);
 		await payrollAdjustmentRepository.InsertAsync(adjustment, autoSave: true);
 		return PayrollRunProjection.ToAdjustmentDto(adjustment);
 	}
@@ -64,6 +65,7 @@ public class PayrollAdjustmentWorkflow(
 			request.Reason,
 			request.Description, request.EarningComponentId);
 
+		await VerifySalaryTdsAsync(adjustment, request, internalMonthYear);
 		await payrollAdjustmentRepository.UpdateAsync(adjustment, autoSave: true);
 		return PayrollRunProjection.ToAdjustmentDto(adjustment);
 	}

@@ -17,6 +17,7 @@ using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Timing;
 using Volo.Abp.Uow;
+using Volo.Abp.Users;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
@@ -39,6 +40,9 @@ public partial class LeaveYearEndSettlementWorkflow(
 	IGuidGenerator guidGenerator,
 	ICurrentTenant currentTenant,
 	IClock clock,
+	ICurrentUser currentUser,
+	PayrollSelfActionGuard selfActionGuard,
+	HrAttendanceTimeZoneStore timeZones,
 	IAsyncQueryableExecuter asyncExecuter,
 	IUnitOfWorkManager unitOfWorkManager) : ITransientDependency
 {
@@ -112,6 +116,9 @@ public partial class LeaveYearEndSettlementWorkflow(
 		}
 
 		var sourceYear = await academicYearRepository.GetAsync(run.AcademicYearId);
+		if (await AwaitingYearEndAsync(sourceYear.EndDate))
+			throw new BusinessException(HRErrorCodes.LeaveYearEndSettlementTooEarly);
+
 		var targetYear = await FindTargetAcademicYearAsync(sourceYear);
 		var employees = await GetActiveEmployeesForYearEndAsync(sourceYear);
 		var items = await BuildDraftItemsAsync(run, sourceYear, targetYear, employees, reviewedItems);
@@ -122,6 +129,11 @@ public partial class LeaveYearEndSettlementWorkflow(
 		}
 
 		EnsureReviewed(run.Id, targetYear?.Id, items, storedToken);
+
+		// Check the complete recalculated payout set under the payroll lock before posting any row.
+		var recipients = items.Where(x => x.EncashedDays > 0m).Select(x => x.EmployeeId).ToArray();
+		if (recipients.Length != 0)
+			await selfActionGuard.EnsureIndependentAsync(recipients);
 
 		var refreshedPayrollKeys = new Dictionary<string, HashSet<Guid>>();
 		foreach (var item in items)
@@ -179,5 +191,13 @@ public partial class LeaveYearEndSettlementWorkflow(
 
 		var employeeLookup = await GetEmployeeLookupAsync(items.Select(x => x.EmployeeId).ToHashSet());
 		return MapRun(run, items, employeeLookup);
+	}
+
+	private async Task<bool> AwaitingYearEndAsync(DateTime endDate)
+	{
+		var zone = (await timeZones.ReadAsync()).Zone
+			?? throw new BusinessException(HRErrorCodes.AttendanceTimeZoneUnavailable);
+		var schoolToday = TimeZoneInfo.ConvertTimeFromUtc(clock.Now.ToUniversalTime(), zone).Date;
+		return schoolToday <= endDate.Date;
 	}
 }

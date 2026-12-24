@@ -18,6 +18,16 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class LeaveActorAccessService
 {
+	internal async Task EnsureIndependentApproverAsync(Guid employeeId)
+	{
+		if (currentUser.Id is not Guid userId || currentTenant.Id is not Guid tenantId)
+			throw new AbpAuthorizationException();
+		var employees = await employeeRepository.GetQueryableAsync();
+		if (await asyncExecuter.AnyAsync(employees.Where(x =>
+			x.TenantId == tenantId && x.Id == employeeId && x.UserId == userId)))
+			throw new AbpAuthorizationException();
+	}
+
 	internal async Task EnsureMarkedApproverAsync(Guid employeeId, bool allowOwnRequest = false)
 	{
 		var userId = currentUser.Id ?? throw new AbpAuthorizationException();
@@ -33,6 +43,7 @@ public partial class LeaveActorAccessService
 		if (!await asyncExecuter.AnyAsync(scopedEmployees.Where(employee => employee.Id == employeeId)))
 			throw new AbpAuthorizationException();
 
+		if (!allowOwnRequest) await EnsureIndependentApproverAsync(employeeId);
 		if (HrUserScopeAccess.HasHrWideAccess(scope) && await adminAccess.IsAdminAsync(userId))
 			return;
 

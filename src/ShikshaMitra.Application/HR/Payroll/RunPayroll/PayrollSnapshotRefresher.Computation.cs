@@ -7,6 +7,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Services;
+using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
@@ -75,9 +76,14 @@ public partial class PayrollSnapshotRefresher
 					payrollPolicyIssueCodes);
 				if (frozen is not null)
 				{
+					if (!frozen.Basis.Days.Any(day => day.EmploymentEligible))
+						throw FrozenPayrollAttendanceBasis.Invalid();
 					workingUnitsByDate = frozen.Basis.Days.ToDictionary(day => day.Date, day => day.MaximumPayableUnits);
 					basis = new PayrollBasisDaysResult(frozen.Basis.BasisDays, frozen.Basis.DayCalculationMode,
-						frozen.Basis.UsedDefaultDayCalculation, WorkingUnitsByDate: workingUnitsByDate);
+						frozen.Basis.UsedDefaultDayCalculation, WorkingUnitsByDate: workingUnitsByDate)
+					{
+						EmploymentEndDate = frozen.Basis.Days.Where(day => day.EmploymentEligible).Max(day => day.Date)
+					};
 				}
 				payrollContextByEmployee[employee.Id] = new PayrollEmployeeComputationContext(
 					resolvedPolicies,
@@ -113,6 +119,10 @@ public partial class PayrollSnapshotRefresher
 		var adjustmentsByEmployee = await ResolveLateArrivalAdjustmentsAsync(
 			internalMonthYear, year, month, scopedEmployees, inputs, payrollContextByEmployee, correctionEmployeeId, frozen);
 
+		var period = new PfWagePeriod(new DateTime(year, month, 1));
+		var priorMembers = period.IsTransition && !inputs.PfHandledExternally
+			? await pfEligibilityResolver.GetMemberHistoryAsync(scopedEmployees.Select(x => x.Id).ToList(), period.Month, priorMonthsOnly: true)
+			: null;
 		using var attendanceBatch = attendanceBasisCapture.BeginBatch(scopedEmployees, firstDay);
 		foreach (var employee in scopedEmployees)
 		{
@@ -131,6 +141,10 @@ public partial class PayrollSnapshotRefresher
 				year,
 				month);
 			var itemIssueCodes = payrollContext.PayrollPolicyIssueCodes.ToList();
+			if (!inputs.PfHandledExternally && revision?.PfRuleId is not null &&
+				inputs.ApplicationProfiles.GetValueOrDefault(employee.Id)?.ApplyPf != false &&
+				(pfRule == null || pfRule.RequiresCeilingReview(year, month)))
+				itemIssueCodes.Add(IssueCodes.PfRuleReviewRequired);
 			if (revision == null)
 			{
 				itemIssueCodes.Add(IssueCodes.CompensationRevisionRequired);
@@ -161,15 +175,24 @@ public partial class PayrollSnapshotRefresher
 				correctionEmployeeId.HasValue ? null : inputs.ReviewByEmployee.GetValueOrDefault(employee.Id),
 				inputs.PreviousMonthNetPayByEmployee.GetValueOrDefault(employee.Id),
 				itemIssueCodes,
-				frozen is null ? PayrollRunRules.GetEffectiveEmploymentStartDate(employee) : firstDay,
+				frozen is null ? PayrollRunRules.GetEffectiveEmploymentStartDate(employee)
+					: frozen.Basis.Days.Where(day => day.EmploymentEligible).Min(day => day.Date),
 				ResolveShift(employee, inputs.ShiftsById),
 				new PayrollStatutoryRuleSet(
 					pfRule,
 					revision == null ? [] : inputs.ProfessionalTaxSlabs.GetValueOrDefault(revision.StatutoryProfile) ?? [],
 					EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month),
 					inputs.EsiContexts.GetValueOrDefault(employee.Id), inputs.EsiConfigurationId)
-				{ StatutoryProfile = inputs.ApplicationProfiles.GetValueOrDefault(employee.Id), PfHandledExternally = inputs.PfHandledExternally },
-				revision, frozen?.Basis.MonthlyPolicy
+				{
+					StatutoryProfile = inputs.ApplicationProfiles.GetValueOrDefault(employee.Id),
+					PfHandledExternally = inputs.PfHandledExternally,
+					PfPeriod = pfRule == null ? null : period with
+					{
+						FirstEnrollment = priorMembers != null && !priorMembers.ContainsKey(employee.Id) &&
+							PfEligibilityResolver.Declaration(revision).Membership == "NOT_MEMBER"
+					}
+				},
+				revision, frozen?.Basis.MonthlyPolicy, inputs.Calendar.Holidays
 			));
 			if (reportProgress != null && (computedItems.Count % 25 == 0 || computedItems.Count == scopedEmployees.Count))
 				await reportProgress(computedItems.Count + immutableCount);

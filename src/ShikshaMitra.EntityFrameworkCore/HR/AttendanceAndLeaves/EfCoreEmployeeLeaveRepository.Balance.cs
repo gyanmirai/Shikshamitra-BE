@@ -15,44 +15,9 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class EfCoreEmployeeLeaveRepository
 {
-	public async Task<List<LeaveBalanceUnitRow>> GetLeaveBalanceRowsByRuleAsync(
+	public async Task<List<LeaveBalanceUnitRow>> GetAnnualBalanceRowsAsync(
 		Guid employeeId,
-		IReadOnlyCollection<Guid> leavePolicyRuleIds,
-		CancellationToken cancellationToken = default)
-	{
-		if (leavePolicyRuleIds.Count == 0)
-		{
-			return new List<LeaveBalanceUnitRow>();
-		}
-
-		var ruleIds = leavePolicyRuleIds.ToList();
-		var dbSet = await GetDbSetAsync();
-		return await dbSet
-			.IgnoreAutoIncludes()
-			.AsNoTracking()
-			.Where(x =>
-				x.EmployeeId == employeeId &&
-				ruleIds.Contains(x.LeavePolicyRuleId) &&
-				!x.IsDeleted &&
-				(x.Status == EmployeeLeaveStatusType.Approved ||
-				 x.Status == EmployeeLeaveStatusType.Pending))
-			.Select(x => new LeaveBalanceUnitRow(
-				x.EmployeeId,
-				x.LeavePolicyId,
-				x.LeavePolicyRuleId,
-				x.PaidType,
-				x.Status,
-				x.ApprovedLeaveUnits,
-				x.StartDate,
-				x.EndDate,
-				x.HalfDay,
-				x.LeavePolicy != null ? x.LeavePolicy.AcademicYearId : (Guid?)null))
-			.ToListAsync(cancellationToken);
-	}
-
-	public async Task<List<LeaveBalanceUnitRow>> GetLeaveBalanceRowsByPolicyAndPaidTypeAsync(
-		Guid employeeId,
-		Guid leavePolicyId,
+		Guid academicYearId,
 		IReadOnlyCollection<LeavePaidType> paidTypes,
 		CancellationToken cancellationToken = default)
 	{
@@ -61,29 +26,28 @@ public partial class EfCoreEmployeeLeaveRepository
 			return new List<LeaveBalanceUnitRow>();
 		}
 
-		var typeIds = paidTypes.ToList();
+		var typeIds = paidTypes.ToArray();
 		var dbSet = await GetDbSetAsync();
 		return await dbSet
 			.IgnoreAutoIncludes()
 			.AsNoTracking()
 			.Where(x =>
 				x.EmployeeId == employeeId &&
-				x.LeavePolicyId == leavePolicyId &&
-				typeIds.Contains(x.PaidType) &&
+				x.LeavePolicy != null && x.LeavePolicy.AcademicYearId == academicYearId &&
+				Enumerable.Contains(typeIds, x.ApprovedPaidType ?? x.PaidType) &&
 				!x.IsDeleted &&
 				(x.Status == EmployeeLeaveStatusType.Approved ||
-				 x.Status == EmployeeLeaveStatusType.Pending))
+				 x.Status == EmployeeLeaveStatusType.Pending ||
+				 x.Status == EmployeeLeaveStatusType.Reviewed))
 			.Select(x => new LeaveBalanceUnitRow(
 				x.EmployeeId,
-				x.LeavePolicyId,
-				x.LeavePolicyRuleId,
-				x.PaidType,
+				x.ApprovedPaidType ?? x.PaidType,
 				x.Status,
 				x.ApprovedLeaveUnits,
 				x.StartDate,
 				x.EndDate,
 				x.HalfDay,
-				x.LeavePolicy != null ? x.LeavePolicy.AcademicYearId : (Guid?)null))
+				academicYearId))
 			.ToListAsync(cancellationToken);
 	}
 

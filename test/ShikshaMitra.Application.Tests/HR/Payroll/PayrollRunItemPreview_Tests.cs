@@ -12,6 +12,7 @@ using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings;
 using Shouldly;
+using Volo.Abp;
 using Xunit;
 
 namespace ShikshaMitra.HR.Payroll;
@@ -67,16 +68,39 @@ public class PayrollRunItemPreview_Tests
 		};
 	}
 
-	[Fact]
-	public void Overtime_can_be_replayed_from_the_frozen_policy_without_a_live_policy()
+	[Theory]
+	[InlineData(AttendanceOvertimeRate.OnePointFiveX)]
+	[InlineData(AttendanceOvertimeRate.TwoX)]
+	public void Overtime_can_be_replayed_from_the_frozen_policy_without_a_live_policy(AttendanceOvertimeRate rate)
 	{
 		var attendance = CreateAttendance(
 			new DateTimeOffset(2027, 3, 1, 7, 0, 0, TimeSpan.Zero),
 			new DateTimeOffset(2027, 3, 1, 19, 0, 0, TimeSpan.Zero));
-		AssertNinetyMinuteOvertime(attendance, replay: true);
+		AssertNinetyMinuteOvertime(attendance, replay: true, rate);
 	}
 
-	private static void AssertNinetyMinuteOvertime(EmployeeAttendance attendance, bool replay = false)
+	[Fact]
+	public void Payroll_rejects_unsupported_rate_instead_of_omitting_overtime_pay()
+	{
+		var attendance = CreateAttendance(
+			new DateTimeOffset(2027, 3, 1, 7, 0, 0, TimeSpan.Zero),
+			new DateTimeOffset(2027, 3, 1, 19, 0, 0, TimeSpan.Zero));
+		Should.Throw<BusinessException>(() => AssertNinetyMinuteOvertime(attendance, rate: (AttendanceOvertimeRate)2))
+			.Code.ShouldBe(HRErrorCodes.UnsupportedAttendanceOvertimeRate);
+	}
+
+	[Fact]
+	public void Attendance_policy_rejects_flat_overtime_at_the_request_boundary()
+	{
+		var input = new CreateUpdateAttendancePolicyDto { OvertimeEnabled = true, OvertimeRate = "flat", MinOvertimeMinutes = 30 };
+		new CreateUpdateAttendancePolicyDtoValidator().Validate(input).Errors
+			.ShouldContain(error => error.PropertyName == nameof(input.OvertimeRate));
+		Should.Throw<BusinessException>(() => HrPolicyMapping.ParseOvertimeRate(input.OvertimeRate))
+			.Code.ShouldBe(HRErrorCodes.UnsupportedAttendanceOvertimeRate);
+	}
+
+	private static void AssertNinetyMinuteOvertime(EmployeeAttendance attendance, bool replay = false,
+		AttendanceOvertimeRate rate = AttendanceOvertimeRate.TwoX)
 	{
 		var component = new EmployeePayrollComponent(
 			Guid.NewGuid(),
@@ -119,7 +143,7 @@ public class PayrollRunItemPreview_Tests
 			earlyExitEnabled: false,
 			earlyExitGraceTime: 0,
 			overtimeEnabled: true,
-			AttendanceOvertimeRate.TwoX,
+			rate,
 			minOvertimeMinutes: 30,
 			AttendanceHolidayWorkBehavior.Paid,
 			payrollPreviewEnabled: true);
@@ -142,6 +166,6 @@ public class PayrollRunItemPreview_Tests
 		var overtime = preview.Computation.Earnings.Single(x => x.Source.Name == "Overtime Pay");
 		overtime.Source.Id.ShouldBe(policy.Id);
 		overtime.Source.Description.ShouldBe("90 overtime minutes");
-		overtime.Amount.ShouldBeGreaterThan(0m);
+		overtime.Amount.ShouldBe(rate == AttendanceOvertimeRate.OnePointFiveX ? 238.10m : 317.46m);
 	}
 }

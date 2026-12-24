@@ -57,6 +57,8 @@ public class LeaveYearEndSettlementRunDto
 	public Guid AcademicYearId { get; set; }
 	public Guid? TargetAcademicYearId { get; set; }
 	public string Status { get; set; } = string.Empty;
+	public bool? AwaitingYearEnd { get; set; }
+	public bool? IncludesOwnPayout { get; set; }
 	public DateTime PreviewedAt { get; set; }
 	public DateTime? FinalizedAt { get; set; }
 	public int TotalItems { get; set; }

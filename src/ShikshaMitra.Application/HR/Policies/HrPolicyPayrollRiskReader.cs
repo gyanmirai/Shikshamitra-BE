@@ -13,35 +13,43 @@ public class HrPolicyPayrollRiskReader(
 	IRepository<PayrollRunItemSnapshot, Guid> payrollSnapshotRepository,
 	IAsyncQueryableExecuter asyncExecuter) : ITransientDependency
 {
-	public async Task FillPayrollRiskAsync(HrPolicyImpactPreviewDto preview, string policyType, Guid? policyId)
+	internal async Task FillPayrollRiskAsync(HrPolicyImpactPreviewDto preview, HrEffectiveImpact impact)
 	{
-		if (!policyId.HasValue)
-		{
-			return;
-		}
-
+		if (!impact.ChangesRules && impact.ReplacedId == null) return;
 		var query = await payrollSnapshotRepository.GetQueryableAsync();
-		var snapshots = await asyncExecuter.ToListAsync(query.Where(x =>
-			(policyType == "payroll" && x.PayrollPolicyId == policyId.Value) ||
-			(policyType == "attendance" && x.AttendancePolicyId == policyId.Value) ||
-			(policyType == "work_calendar" && x.WorkCalendarPolicyId == policyId.Value)));
+		var changed = impact.ChangesRules ? preview.PolicyId : null;
+		var displaced = impact.ReplacedId;
+		query = preview.PolicyType switch
+		{
+			"payroll" => query.Where(x => x.PayrollPolicyId != null &&
+				(x.PayrollPolicyId == changed || x.PayrollPolicyId == displaced)),
+			"attendance" => query.Where(x => x.AttendancePolicyId != null &&
+				(x.AttendancePolicyId == changed || x.AttendancePolicyId == displaced)),
+			_ => query.Where(x => x.WorkCalendarPolicyId != null && x.WorkCalendarPolicyId == changed)
+		};
+		var snapshots = await asyncExecuter.ToListAsync(query.Select(x => new
+		{
+			x.EmployeeId, x.MonthYear, x.IsLocked, x.PayrollPolicyId, x.AttendancePolicyId
+		}));
+		var inherited = impact.Windows.Where(x => x.Winner == null).ToLookup(x => x.EmployeeId);
+		var affected = snapshots.Where(x => !displaced.HasValue ||
+			(preview.PolicyType == "payroll" ? x.PayrollPolicyId : x.AttendancePolicyId) != displaced ||
+			inherited[x.EmployeeId].Any(window => MonthOverlapsAssignment(x.MonthYear, window.From, window.To))).ToList();
 
-		preview.AffectedPayrollMonths = snapshots
+		preview.AffectedPayrollMonths = affected
 			.GroupBy(x => x.MonthYear)
 			.Select(x => BuildPeriod(x.Key, x.Count(), "snapshot"))
 			.OrderBy(x => x.Year)
 			.ThenBy(x => x.Month)
 			.ThenBy(x => x.Label, StringComparer.Ordinal)
-			.Take(12)
 			.ToList();
-		preview.LockedPayrollMonths = snapshots
+		preview.LockedPayrollMonths = affected
 			.Where(x => x.IsLocked)
 			.GroupBy(x => x.MonthYear)
 			.Select(x => BuildPeriod(x.Key, x.Count(), "locked"))
 			.OrderBy(x => x.Year)
 			.ThenBy(x => x.Month)
 			.ThenBy(x => x.Label, StringComparer.Ordinal)
-			.Take(12)
 			.ToList();
 		preview.HasStalePayrollRisk = preview.LockedPayrollMonths.Count > 0;
 	}

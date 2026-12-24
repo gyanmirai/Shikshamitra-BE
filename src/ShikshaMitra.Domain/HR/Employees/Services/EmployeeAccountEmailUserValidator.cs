@@ -1,4 +1,5 @@
 ﻿using System;
+using ShikshaMitra.Common;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Identity;
@@ -13,8 +14,16 @@ public class EmployeeAccountEmailUserValidator(IRepository<IdentityUser, Guid> u
 {
 	public async Task<IdentityResult> ValidateAsync(UserManager<IdentityUser> manager, IdentityUser user)
 	{
-		var savedEmail = await queries.FirstOrDefaultAsync((await users.GetQueryableAsync()).Where(x => x.Id == user.Id).Select(x => x.Email));
-		if (savedEmail == null || string.Equals(savedEmail, user.Email, StringComparison.OrdinalIgnoreCase)) return IdentityResult.Success;
+		var saved = await queries.FirstOrDefaultAsync((await users.GetQueryableAsync()).Where(x => x.Id == user.Id).Select(x => new { x.Email, x.IsActive }));
+		if (user.IsActive && saved is { IsActive: false } &&
+			await employees.AnyAsync(x => x.UserId == user.Id &&
+				(x.EmployeeStatusType == EmployeeStatusType.Left || x.EmployeeStatusType == EmployeeStatusType.Retired)))
+			return IdentityResult.Failed(new IdentityError
+			{
+				Code = HRErrorCodes.EmployeeStatusInvalidTransition,
+				Description = "An exited staff account cannot be reactivated."
+			});
+		if (saved == null || string.Equals(saved.Email, user.Email, StringComparison.OrdinalIgnoreCase)) return IdentityResult.Success;
 		var address = (user.Email ?? string.Empty).ToUpperInvariant();
 		var mismatch = await queries.AnyAsync((await employees.GetQueryableAsync()).Where(x => x.UserId == user.Id &&
 			(x.Email == null || x.Email.ToUpper() != address)));

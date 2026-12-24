@@ -10,6 +10,7 @@ using Volo.Abp.DependencyInjection;
 namespace ShikshaMitra.HR.Payroll.SalaryStructure;
 
 public class EmployeeSalaryStructureUpdateWorkflow(
+	PayrollSelfActionGuard selfActions,
 	IEmployeePayrollComponentRepository payrollComponentRepository,
 	IEmployeePayrollDetailsRepository payrollDetailsRepository,
 	SalaryStructureMasterResolver masterResolver,
@@ -19,6 +20,7 @@ public class EmployeeSalaryStructureUpdateWorkflow(
 {
 	public async Task UpdateAsync(Guid employeeId, UpdateSalaryStructureDto input)
 	{
+		await selfActions.EnsureIndependentAsync(employeeId);
 		var existingEarnings = await payrollComponentRepository.GetEarningsByEmployeeIdAsync(employeeId);
 		var existingDeductions = await payrollComponentRepository.GetDeductionsByEmployeeIdAsync(employeeId);
 		var existingEarningById = existingEarnings.ToDictionary(x => x.Id);

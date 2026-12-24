@@ -31,6 +31,7 @@ public class AdmissionFeeStructureCandidateDto
 
 public class AdmissionFeeSelectionSnapshotDto : AdmissionFeeStructureCandidateDto
 {
+	public PreviewAdmissionPaymentJoiningDateDto? AssignmentDraft { get; set; }
 	public string? Currency { get; set; }
 	public Guid SavedBy { get; set; }
 	public DateTimeOffset SavedAt { get; set; }
@@ -78,6 +79,7 @@ public class AdmissionFeeCollectionDeferralDto
 
 public class SaveAdmissionFeeSelectionDto
 {
+	public PreviewAdmissionPaymentJoiningDateDto? AssignmentDraft { get; set; }
 	public Guid StructureId { get; set; }
 	[MaxLength(100)] public List<Guid> OptionalHeadIds { get; set; } = [];
 	[Required, MaxLength(40)] public string ConcurrencyStamp { get; set; } = string.Empty;

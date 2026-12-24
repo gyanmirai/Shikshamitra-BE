@@ -9,6 +9,8 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 [RemoteService(false)]
 public class PayrollAdjustmentAppWorkflow(
+	PayrollSelfActionGuard selfActions,
+	IPayrollInputRevisionStore revisions,
 	PayrollAdjustmentReader adjustmentReader,
 	PayrollAdjustmentWorkflow adjustmentWorkflow,
 	PayrollScopedEmployeeResolver scopedEmployeeResolver,
@@ -36,7 +38,7 @@ public class PayrollAdjustmentAppWorkflow(
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(request.Month);
 		var academicYearId = await academicYearScopeResolver.ResolveAsync(request.AcademicYearId, year, month);
 		var targetIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { request.EmployeeId });
-		await reviewWorkflow.EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetIds);
+		await EnsureAdjustmentAllowedAsync(internalMonthYear, request.Month, targetIds);
 		var adjustment = await adjustmentWorkflow.CreateAsync(request, internalMonthYear);
 		await snapshotRefresher.RefreshForEmployeeIdsAsync(
 			internalMonthYear,
@@ -53,7 +55,7 @@ public class PayrollAdjustmentAppWorkflow(
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(request.Month);
 		var academicYearId = await academicYearScopeResolver.ResolveAsync(request.AcademicYearId, year, month);
 		var targetIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { request.EmployeeId });
-		await reviewWorkflow.EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetIds);
+		await EnsureAdjustmentAllowedAsync(internalMonthYear, request.Month, targetIds);
 		var adjustment = await adjustmentWorkflow.UpdateAsync(id, request, internalMonthYear);
 		await snapshotRefresher.RefreshForEmployeeIdsAsync(
 			internalMonthYear,
@@ -65,12 +67,19 @@ public class PayrollAdjustmentAppWorkflow(
 		return adjustment;
 	}
 
+	private async Task EnsureAdjustmentAllowedAsync(string month, string requestMonth, List<Guid> targetIds)
+	{
+		await revisions.LockMonthAsync(month);
+		await selfActions.EnsureIndependentAsync(targetIds);
+		await reviewWorkflow.EnsureReviewCanChangeAsync(month, requestMonth, targetIds);
+	}
+
 	public async Task DeleteAdjustmentAsync(Guid id)
 	{
 		var adjustment = await adjustmentReader.GetOrThrowAsync(id);
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(adjustment.MonthYear);
 		var targetIds = await scopedEmployeeResolver.ResolveScopedTargetIdsAsync(year, month, new List<Guid> { adjustment.EmployeeId });
-		await reviewWorkflow.EnsureReviewCanChangeAsync(adjustment.MonthYear, adjustment.MonthYear, targetIds);
+		await EnsureAdjustmentAllowedAsync(internalMonthYear, adjustment.MonthYear, targetIds);
 		adjustment = await adjustmentWorkflow.DeleteAsync(id);
 		await snapshotRefresher.RefreshForEmployeeIdsAsync(
 			internalMonthYear,

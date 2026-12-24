@@ -40,7 +40,8 @@ internal static partial class PayrollRunItemBuilder
 		EmployeeWorkSchedule? shift = null,
 		PayrollStatutoryRuleSet? statutoryRules = null,
 		EmployeeCompensationRevision? compensationRevision = null,
-		FrozenAttendancePolicy? frozenAttendancePolicy = null)
+		FrozenAttendancePolicy? frozenAttendancePolicy = null,
+		IReadOnlyList<Holiday>? schoolHolidays = null)
 	{
 		var resolvedShift = shift;
 		var itemAttendancePolicyWarnings = new List<string>();
@@ -59,9 +60,16 @@ internal static partial class PayrollRunItemBuilder
 			itemAttendancePolicyWarnings.Add(lateArrivalDeductionWarning);
 		}
 
+		if (statutoryRules?.ProvidentFund != null)
+		{
+			var period = statutoryRules.PfPeriod ?? new PfWagePeriod(new DateTime(year, month, 1));
+			statutoryRules = statutoryRules with { PfPeriod = period };
+		}
 		var compensation = BuildCompensationProjection(compensationRevision, components, statutoryRules);
 		var target = !isLocked && compensationRevision is { SalaryBasis: SalaryInputBasis.EmployerCost, ProtectionPolicy: CompensationProtectionPolicy.ProtectEmployerCost } &&
 			compensation?.ExpectedApplicationChange != true ? compensationRevision.ProtectedMonthlyAmount : (decimal?) null;
+		if (frozenAttendancePolicy is null && EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month))
+			basis = basis with { EmploymentEndDate = employee.StatusEffectiveDate };
 		var preview = PayrollRunItemPreview.Prepare(
 			attendanceRecords,
 			components,
@@ -76,6 +84,24 @@ internal static partial class PayrollRunItemBuilder
 			resolvedShift,
 			resolvedPolicies.AttendancePolicy,
 			statutoryRules, target, frozenAttendancePolicy);
+		// A monthly amount cannot identify which side of 17 September an unpaid day falls on.
+		if (statutoryRules?.PfPeriod is { IsTransition: true } && statutoryRules.StatutoryProfile?.ApplyPf != false &&
+			preview.AttendanceSummary.PayableDays != basis.BasisDays)
+			issueCodes.Add(IssueCodes.PfRuleReviewRequired);
+		if (preview.AttendanceSummary.MissingDates.Count > 0)
+		{
+			issueCodes.Add(IssueCodes.PayrollDayCoverageRequired);
+			if (schoolHolidays is not null && preview.AttendanceSummary.MissingDates.Any(date =>
+				schoolHolidays.Any(holiday => holiday.StartDate <= date && holiday.EndDate >= date)))
+			{
+				issueCodes.Add(IssueCodes.PayrollPolicyConfiguration);
+				itemAttendancePolicyWarnings.Add("Attendance is closed for a school holiday. Include the holiday in the payroll work calendar or correct the school calendar before recalculating.");
+			}
+			itemAttendancePolicyWarnings.Add("Missing attendance: " + string.Join(", ",
+				preview.AttendanceSummary.MissingDates.Order().Select(date => date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture))));
+		}
+		if (preview.Computation.Deductions.Count(line => Statutory.SalaryTdsCalculator.IsIncomeTax(line.Source.Name)) > 1)
+			issueCodes.Add(IssueCodes.DuplicateTds);
 		var protection = preview.Computation.Protection;
 		if (protection is { Status: not "BLOCKED" })
 			compensation = new CompensationProjection(protection.MonthlyTarget, 0m, false, false);

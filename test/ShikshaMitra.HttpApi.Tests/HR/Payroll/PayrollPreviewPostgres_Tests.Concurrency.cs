@@ -120,6 +120,18 @@ public partial class PayrollPreviewPostgres_Tests
 		received.Order().ShouldBe(employees.Order());
 	}
 
+	private async Task UseIndependentReviewerAsync()
+	{
+		var reviewer = Guid.NewGuid();
+		await WithDatabaseAsync(async db =>
+		{
+			db.Add(new IdentityUser(reviewer, $"review{reviewer:N}", $"{reviewer:N}@example.invalid", TenantId));
+			db.Add(new UserScopeAssignment(Guid.NewGuid(), TenantId, userId: reviewer, description: "Independent reviewer"));
+			await db.SaveChangesAsync();
+		});
+		Client.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, reviewer.ToString());
+	}
+
 	private async Task<(Guid Tenant, Guid[] Employees)> SeedSchoolAsync(HttpClient client, int count, int batch)
 	{
 		using var scope = Factory.Services.CreateScope();

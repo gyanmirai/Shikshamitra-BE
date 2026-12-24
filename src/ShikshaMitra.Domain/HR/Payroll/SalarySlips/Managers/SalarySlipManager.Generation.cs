@@ -95,6 +95,8 @@ public partial class SalarySlipManager
 		var allComponents = components
 			.Concat(adjustments.Select(SalarySlipAdjustmentComponentMapper.ToPayrollComponent))
 			.ToList();
+		if (EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month))
+			basis = basis with { EmploymentEndDate = employee.StatusEffectiveDate };
 		var attendanceSummary = PayrollAttendanceCalculator.CalculatePayableDays(
 			attendance,
 			basis,
@@ -103,6 +105,9 @@ public partial class SalarySlipManager
 			workCalendarHolidays,
 			leaveUnitsByEmployee.GetValueOrDefault(employeeId),
 			SalarySlipGenerationRules.GetEffectiveEmploymentStartDate(employee));
+		if (attendanceSummary.MissingDates.Count > 0)
+			throw new BusinessException(HRErrorCodes.PayrollReviewAttendanceRequired)
+				.WithData("employeeId", employeeId).WithData("missingDates", attendanceSummary.MissingDates);
 		var computation = PayrollComputation.Calculate(
 			attendanceSummary.PresentDays,
 			attendanceSummary.HalfWorkingDays,

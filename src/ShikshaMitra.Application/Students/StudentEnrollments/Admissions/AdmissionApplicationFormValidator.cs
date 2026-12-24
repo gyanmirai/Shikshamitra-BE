@@ -308,6 +308,8 @@ public class AdmissionApplicationFormValidator(AdmissionWorkflowConditionEvaluat
 		ICollection<string> errors)
 	{
 		if (field.FieldType != AdmissionFormFieldType.Date || !DateTime.TryParse(value, out var date)) return;
+		if (rule.TryGetProperty("disableFuture", out var disableFuture) && disableFuture.ValueKind == JsonValueKind.True && date.Date > DateTime.UtcNow.Date)
+			errors.Add(Message(field, "disableFuture", $"{field.Label} cannot be in the future."));
 		if (rule.TryGetProperty("minDate", out var minDate) && date.Date < minDate.GetDateTime().Date)
 			errors.Add(Message(field, "minDate", $"{field.Code} is before the allowed date."));
 		if (rule.TryGetProperty("maxDate", out var maxDate) && date.Date > maxDate.GetDateTime().Date)

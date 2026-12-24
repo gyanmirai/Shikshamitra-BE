@@ -22,13 +22,13 @@ public class PfEligibilityResolver(IRepository<PfCoverageConfiguration, Guid> co
 		var wasMember = !handledExternally && employeeId.HasValue &&
 			(await GetMemberHistoryAsync([employeeId.Value], month)).ContainsKey(employeeId.Value);
 		return PfEligibilityCalculator.Calculate(grossSalary, contributionWages, configuration?.IsCovered,
-			declaration, wasMember, enrolled, handledExternally);
+			declaration, wasMember, enrolled, month, handledExternally);
 	}
 
-	public async Task<IReadOnlyDictionary<Guid, bool>> GetMemberHistoryAsync(IReadOnlyCollection<Guid> ids, DateTime month)
+	public async Task<IReadOnlyDictionary<Guid, bool>> GetMemberHistoryAsync(IReadOnlyCollection<Guid> ids, DateTime month, bool priorMonthsOnly = false)
 	{
 		var members = await executer.ToListAsync((await revisions.GetQueryableAsync()).Where(x =>
-			ids.Contains(x.EmployeeId) && x.EffectiveMonth <= month && x.PfRuleId != null &&
+			ids.Contains(x.EmployeeId) && (priorMonthsOnly ? x.EffectiveMonth < month : x.EffectiveMonth <= month) && x.PfRuleId != null &&
 			(x.Status == CompensationRevisionStatus.Approved || x.Status == CompensationRevisionStatus.Superseded))
 			.Select(x => new { x.EmployeeId, x.CalculationSnapshotJson }));
 		var monthKey = month.ToString("yyyy-MM");
@@ -41,6 +41,15 @@ public class PfEligibilityResolver(IRepository<PfCoverageConfiguration, Guid> co
 			.Concat(locked.Concat(issued).Where(x => AppliedMembership(x.StatutoryApplicationJson)).Select(x => x.EmployeeId))
 			.Distinct().ToDictionary(x => x, _ => true);
 	}
+	public async Task<Services.PfWagePeriod> GetPeriodAsync(Guid? employeeId, DateTime month, PfEnrollmentDeclaration declaration)
+	{
+		var period = new Services.PfWagePeriod(month);
+		if (!period.IsTransition || declaration.Membership != "NOT_MEMBER") return period;
+		var continuing = employeeId.HasValue &&
+			(await GetMemberHistoryAsync([employeeId.Value], month, priorMonthsOnly: true)).ContainsKey(employeeId.Value);
+		return period with { FirstEnrollment = !continuing };
+	}
+
 	public async Task<PfCoverageConfiguration?> GetCoverageAsync(DateTime month) =>
 		(await coverage.GetListAsync(x => !x.IsCancelled && x.EffectiveMonth <= month))
 			.OrderByDescending(x => x.EffectiveMonth).FirstOrDefault();

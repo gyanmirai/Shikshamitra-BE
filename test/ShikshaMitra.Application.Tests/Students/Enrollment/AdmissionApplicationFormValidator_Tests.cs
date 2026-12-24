@@ -8,6 +8,24 @@ namespace ShikshaMitra.Students;
 
 public class AdmissionApplicationFormValidator_Tests
 {
+	[Fact]
+	public void Date_restriction_uses_current_day()
+	{
+		var field = new AdmissionFormFieldDefinition(Guid.NewGuid(), Guid.NewGuid(), SectionId, "PAST_DATE", "Past date",
+			AdmissionFormFieldType.Date, AdmissionFormBindingType.Custom, null, false, false, 0, null, null, null,
+			"{\"disableFuture\":true}", null);
+		var validator = new AdmissionApplicationFormValidator(new AdmissionWorkflowConditionEvaluator());
+
+		validator.Validate([field], [Section(SectionId)], new Dictionary<string, string>
+		{
+			[field.Code] = DateTime.UtcNow.ToString("yyyy-MM-dd")
+		}).Errors.ShouldBeEmpty();
+		validator.Validate([field], [Section(SectionId)], new Dictionary<string, string>
+		{
+			[field.Code] = DateTime.UtcNow.AddDays(1).ToString("yyyy-MM-dd")
+		}).FieldErrors.ShouldContainKey(field.Code);
+	}
+
 	[Theory]
 	[InlineData("Applicant.LastName")]
 	[InlineData("Applicant.MiddleName")]

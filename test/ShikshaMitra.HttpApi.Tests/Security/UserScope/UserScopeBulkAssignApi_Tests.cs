@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.TenantSettings.EducationBoards;
@@ -35,10 +36,11 @@ public class UserScopeBulkAssignApi_Tests : ShikshaMitraApiTestBase
     public async Task BulkAssign_Should_Explain_Invalid_User_And_Academic_References(
         bool missingUser, string expectedCode, string expectedRecovery)
     {
+        var target = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ScopeValidation");
         var response = await Client.PostAsJsonAsync(BaseUrl, new
         {
             academicYearId = Factory.SeededAcademicYearId,
-            userIds = new[] { missingUser ? Guid.NewGuid() : Guid.Parse(TestAuthHandler.TestUserId) },
+            userIds = new[] { missingUser ? Guid.NewGuid() : target.UserId!.Value },
             scopes = new[] { new { educationBoardId = missingUser ? Factory.SeededBoardId : Guid.NewGuid() } },
             clearExisting = false
         }, JsonOptions);
@@ -61,12 +63,13 @@ public class UserScopeBulkAssignApi_Tests : ShikshaMitraApiTestBase
         Factory.SeededBoardId.ShouldNotBe(Guid.Empty);
         var mismatchedMediumId = await GetMediumFromDifferentBoardAsync(Factory.SeededBoardId);
 
+        var target = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ScopeValidation");
         var response = await Client.PostAsJsonAsync(
             BaseUrl,
             new
             {
                 academicYearId = Factory.SeededAcademicYearId,
-                userIds = new[] { Guid.Parse(TestAuthHandler.TestUserId) },
+                userIds = new[] { target.UserId!.Value },
                 scopes = new[]
                 {
                     new

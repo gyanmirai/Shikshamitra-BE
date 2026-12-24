@@ -10,7 +10,7 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public class PayrollPreviewReviewGuard(PayrollPreviewRunAppService previews, IPayrollInputRevisionStore revisions,
 	IRepository<PayrollRunReview, Guid> reviews, IRepository<PayrollPreviewEmployee, Guid> employees,
-	PayrollRunSnapshotStore snapshots) : ITransientDependency
+	PayrollRunSnapshotStore snapshots, PayrollSelfActionGuard selfActions) : ITransientDependency
 {
 	public async Task<Dictionary<Guid, PayrollRunItemSnapshot>> EnsureCurrentAsync(Guid previewRunId, string month, Guid? academicYearId, IReadOnlyCollection<Guid>? employeeIds)
 	{
@@ -29,6 +29,7 @@ public class PayrollPreviewReviewGuard(PayrollPreviewRunAppService previews, IPa
 			saved = await employees.GetListAsync(x => x.RunId == previewRunId && ids.Contains(x.EmployeeId));
 		if (saved.Count != ids.Count)
 			throw new BusinessException(HRErrorCodes.PayrollPreviewNotFound);
+		await selfActions.EnsureIndependentAsync(ids);
 		var active = (await snapshots.GetForEmployeesAsync(run.Month, ids.ToArray())).ToDictionary(row => row.EmployeeId);
 		if (saved.Any(row => !active.TryGetValue(row.EmployeeId, out var snapshot) ||
 			!FrozenPayrollAttendanceBasis.MatchesPreview(row, snapshot, revision)))

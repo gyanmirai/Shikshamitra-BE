@@ -14,6 +14,7 @@ using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Xunit;
 using Volo.Abp.Domain.Repositories;
@@ -28,6 +29,57 @@ public partial class CompensationRevisionApi_Tests : ShikshaMitraApiTestBase
 {
 	public CompensationRevisionApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory)
 	{
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task A_payroll_operator_cannot_save_their_own_compensation()
+	{
+		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(Factory);
+		await EnsureEsiOnlySchoolAsync();
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "SelfPay");
+		var actor = employee.UserId!.Value;
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+				new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: actor), autoSave: true);
+			await uow.CompleteAsync();
+		}
+
+		using var caller = CreateClientAs(actor);
+		var profileUrl = $"/api/employees/{employee.Id}/payroll/statutory-profile";
+		var profile = (await Client.GetFromJsonAsync<EmployeeStatutoryProfileDto>(profileUrl, JsonOptions))!;
+		using var registration = await caller.PutAsJsonAsync(profileUrl, new SaveEmployeeStatutoryProfileDto
+		{
+			Profile = profile.Profile, UpdatePf = false, UpdateEsic = true,
+			ConcurrencyStamp = profile.ConcurrencyStamp, IdempotencyKey = Guid.NewGuid()
+		}, JsonOptions);
+		registration.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var esi = $"/api/payroll/statutory-schemes/esi/employees/{employee.Id}";
+		using var enrollment = await caller.PutAsJsonAsync($"{esi}/enrollment", new UpdateEmployeeStatutoryEnrollmentDto
+		{
+			Status = "RegistrationPending", WageCeilingCategory = "Standard"
+		}, JsonOptions);
+		enrollment.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var exemption = await caller.PostAsJsonAsync($"{esi}/overrides", new CreateStatutoryOverrideDto
+		{
+			OverrideType = "ForceCovered", EffectiveFrom = new(2027, 1, 1), EffectiveTo = new(2027, 1, 31),
+			Reason = "Synthetic enrollment correction", EvidenceReference = "SYNTHETIC"
+		}, JsonOptions);
+		exemption.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		var request = await Request(await GetDefaultTemplateAsync(Client), 50000m, Guid.NewGuid().ToString("N"));
+		var url = $"/api/payroll/employees/{employee.Id}/compensation";
+		using var denied = await caller.PutAsJsonAsync(url, request, JsonOptions);
+		denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var history = await Client.GetFromJsonAsync<CompensationRevisionListDto>(url, JsonOptions);
+		history!.Items.ShouldBeEmpty();
+		using var accepted = await Client.PutAsJsonAsync(url, request, JsonOptions);
+		accepted.StatusCode.ShouldBe(HttpStatusCode.OK);
 	}
 
 	[Fact]

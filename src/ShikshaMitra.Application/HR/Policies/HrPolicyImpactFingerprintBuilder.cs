@@ -42,6 +42,7 @@ internal static class HrPolicyImpactFingerprintBuilder
 		var payload = new
 		{
 			LeaveFingerprint = preview.LeaveImpact?.Fingerprint,
+			preview.AssessmentFingerprint,
 			preview.AffectedEmployeeCount,
 			preview.AffectedAssignmentCount,
 			Warnings = preview.Warnings

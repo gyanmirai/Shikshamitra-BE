@@ -49,7 +49,7 @@ public partial class PayrollReviewWorkflow(
 			employeeId => employeeId,
 			employeeId => JsonSerializer.Deserialize<List<string>>(snapshotByEmployee[employeeId].IssueCodesJson) ?? []);
 		var missingAttendanceIds = issuesByEmployee
-			.Where(entry => entry.Value.Contains(IssueCodes.NoAttendance))
+			.Where(entry => entry.Value.Contains(IssueCodes.NoAttendance) || entry.Value.Contains(IssueCodes.PayrollDayCoverageRequired))
 			.Select(entry => entry.Key)
 			.ToList();
 		if (missingAttendanceIds.Count > 0)

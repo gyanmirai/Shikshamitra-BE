@@ -21,8 +21,9 @@ public partial class PayrollSnapshotRefresher
 			var wages = resolution?.Components.Where(x => x.IsEarning && !x.IsTemp &&
 				x.SemanticType is Templates.PayrollComponentSemanticType.Basic or Templates.PayrollComponentSemanticType.DearnessAllowance).Sum(x => x.Amount) ?? 0m;
 			var declaration = PfEligibilityResolver.Declaration(resolution?.Revision);
+			var applyPf = inputs.ApplicationProfiles.GetValueOrDefault(item.EmployeeId)?.ApplyPf != false;
 			var decision = PfEligibilityCalculator.Calculate(resolution?.Revision.GrossSalary ?? (decimal) item.FullGrossSalary, wages,
-				inputs.PfCoverage?.IsCovered, declaration, pfMemberHistory.GetValueOrDefault(item.EmployeeId), item.ProvidentFundRuleId.HasValue, inputs.PfHandledExternally);
+				inputs.PfCoverage?.IsCovered, declaration, pfMemberHistory.GetValueOrDefault(item.EmployeeId), applyPf && item.ProvidentFundRuleId.HasValue, pfMonth, inputs.PfHandledExternally);
 			item.PfEligibilityDetailsJson = System.Text.Json.JsonSerializer.Serialize(decision);
 			if (item.StatutoryApplicationJson != null)
 			{
@@ -36,9 +37,8 @@ public partial class PayrollSnapshotRefresher
 			}
 			if (decision.IssueCode != null)
 			{
-				var profile = inputs.ApplicationProfiles.GetValueOrDefault(item.EmployeeId);
-				var suppressed = profile != null && !profile.ApplyPf;
-				var issue = suppressed && decision.IssueCode is "PF_ENROLLMENT_REQUIRED" or "PF_MEMBERSHIP_REVIEW_REQUIRED"
+				// Saving a disabled profile cannot exempt an internally covered mandatory member at lock.
+				var issue = !applyPf && !decision.EnrollmentRequired && decision.IssueCode == "PF_MEMBERSHIP_REVIEW_REQUIRED"
 					? "PF_APPLY_DISABLED" : decision.IssueCode;
 				if (!item.IssueCodes.Contains(issue)) item.IssueCodes.Add(issue);
 			}

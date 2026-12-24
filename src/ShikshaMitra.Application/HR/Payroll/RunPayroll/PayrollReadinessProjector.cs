@@ -13,7 +13,8 @@ internal static class PayrollReadinessProjector
 		int? employeeCountOverride = null,
 		int? lockedCountOverride = null)
 	{
-		var missingAttendanceCount = items.Count(x => x.IssueCodes.Contains(IssueCodes.NoAttendance));
+		var missingAttendanceCount = items.Count(x => x.IssueCodes.Contains(IssueCodes.NoAttendance) ||
+			x.IssueCodes.Contains(IssueCodes.PayrollDayCoverageRequired));
 		var missingSalaryStructureCount = items.Count(x => x.IssueCodes.Contains(IssueCodes.MissingSalaryStructure));
 		var policyConfigurationIssueCount = items.Count(x =>
 			x.IssueCodes.Contains(IssueCodes.PayrollPolicyConfiguration) ||
@@ -26,7 +27,10 @@ internal static class PayrollReadinessProjector
 
 		if (missingAttendanceCount > 0)
 		{
-			blockingIssues.Add(IssueCodes.NoAttendance);
+			if (items.Any(x => x.IssueCodes.Contains(IssueCodes.NoAttendance)))
+				blockingIssues.Add(IssueCodes.NoAttendance);
+			if (items.Any(x => x.IssueCodes.Contains(IssueCodes.PayrollDayCoverageRequired)))
+				blockingIssues.Add(IssueCodes.PayrollDayCoverageRequired);
 			recommendedActions.Add("review-attendance");
 			recommendedActions.Add("import-attendance");
 		}

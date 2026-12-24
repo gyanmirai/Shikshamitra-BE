@@ -96,6 +96,8 @@ public partial class PayrollPreviewPostgres_Tests
 			});
 			await db.SaveChangesAsync();
 		});
+		await UseIndependentReviewerAsync();
+		await CompleteMonthAsync(new DateOnly(2026, 4, 1));
 		var original = await StartAsync(month, refresh: true);
 		await ExecuteAsync(original.Id);
 		var command = new PayrollRunReviewRequest

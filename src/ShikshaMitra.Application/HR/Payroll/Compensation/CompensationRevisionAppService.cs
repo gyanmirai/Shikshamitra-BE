@@ -22,6 +22,7 @@ namespace ShikshaMitra.HR.Payroll.Compensation;
 
 [RemoteService(false)]
 public partial class CompensationRevisionAppService(
+	PayrollSelfActionGuard selfActions,
 	IRepository<EmployeeCompensationRevision, Guid> revisionRepository,
 	IRepository<EmployeeCompensationRevisionLine, Guid> lineRepository,
 	IRepository<PayrollRunItemSnapshot, Guid> payrollSnapshotRepository,
@@ -41,6 +42,7 @@ public partial class CompensationRevisionAppService(
 		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId,
 			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_CompensationRevisions.Manage);
 		await inputRevisionStore.LockAsync();
+		await selfActions.EnsureIndependentAsync(employeeId);
 		var replay = await asyncExecuter.FirstOrDefaultAsync(
 			(await revisionRepository.GetQueryableAsync()).Where(x =>
 				x.EmployeeId == employeeId && x.IdempotencyKey == input.IdempotencyKey));

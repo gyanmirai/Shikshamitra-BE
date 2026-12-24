@@ -29,7 +29,15 @@ public class AdmissionCycleAppService(
 	AdmissionApplicationScopeAccessService applicationScope) : ApplicationService, IAdmissionCycleAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Admissions.View)]
-	public async Task<PagedResultDto<AdmissionCycleDto>> GetListAsync(AdmissionCycleListInput input)
+	public Task<PagedResultDto<AdmissionCycleDto>> GetPeriodsAsync(AdmissionPeriodListInput input) =>
+		GetListCoreAsync(input, null, null);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.Admissions.View)]
+	public Task<PagedResultDto<AdmissionCycleDto>> GetListAsync(AdmissionCycleListInput input) =>
+		GetListCoreAsync(input, input.AcademicYearId, input.WindowStatus);
+
+	private async Task<PagedResultDto<AdmissionCycleDto>> GetListCoreAsync(AdmissionPeriodListInput input,
+		Guid? academicYearId, AdmissionCycleWindowStatus? windowStatus)
 	{
 		var today = AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now);
 		var queryable = await cycleRepository.GetQueryableAsync();
@@ -39,10 +47,10 @@ public class AdmissionCycleAppService(
 			queryable = queryable.Where(cycle => scope.AcademicYearIds.Contains(cycle.AcademicYearId));
 		queryable = queryable.Where(x =>
 			(string.IsNullOrWhiteSpace(input.Search) || x.Name.Contains(input.Search) || x.Code.Contains(input.Search)) &&
-			(!input.AcademicYearId.HasValue || x.AcademicYearId == input.AcademicYearId.Value) &&
+			(!academicYearId.HasValue || x.AcademicYearId == academicYearId.Value) &&
 			(!input.Status.HasValue || x.Status == input.Status.Value));
 
-		queryable = ApplyWindowFilter(queryable, input.WindowStatus, today);
+		queryable = ApplyWindowFilter(queryable, windowStatus, today);
 		var scopedOfferings = await applicationScope.GetScopedOfferingsAsync();
 		var scopedApplications = await applicationScope.GetScopedApplicationsAsync();
 		if (!string.IsNullOrWhiteSpace(input.ColumnFilters))

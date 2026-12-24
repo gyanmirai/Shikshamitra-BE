@@ -39,7 +39,7 @@ internal static class HrPolicyRequestValidation
 		IsOneOf(value, "none", "warning", "salary_deduction", "deduct_half_day", "deduct_full_day");
 
 	public static bool BeKnownAttendanceOvertimeRate(string? value) =>
-		string.IsNullOrWhiteSpace(value) || IsOneOf(value, "1.5x", "2.0x", "flat");
+		string.IsNullOrWhiteSpace(value) || IsOneOf(value, "1.5x", "2.0x");
 
 	public static bool BeKnownAttendanceHolidayWorkBehavior(string? value) =>
 		IsOneOf(value, "comp_off", "paid", "both", "ot_payout", "no_benefit");

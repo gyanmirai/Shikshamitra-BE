@@ -11,6 +11,7 @@ using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings;
+using Volo.Abp;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -113,7 +114,7 @@ internal sealed record PayrollRunItemPreview(
 		var rate = frozen is null ? attendancePolicy?.OvertimeRate : frozen.OvertimeRate;
 		var minimum = frozen is null ? attendancePolicy?.MinOvertimeMinutes : frozen.MinimumOvertimeMinutes;
 		if (shift == null || !policyId.HasValue ||
-			!enabled || rate == AttendanceOvertimeRate.Flat || !minimum.HasValue ||
+			!enabled || !minimum.HasValue ||
 			basis.BasisDays <= 0m)
 		{
 			return null;
@@ -121,7 +122,12 @@ internal sealed record PayrollRunItemPreview(
 
 		var eligible = attendanceRecords.Where(x => x.AttendanceDate.Year == year && x.AttendanceDate.Month == month && (!employmentStartDate.HasValue || x.AttendanceDate >= employmentStartDate) && x.StatusType == EmployeeAttendanceStatusType.Present && x.TimeIn.HasValue && x.TimeOut.HasValue).GroupBy(x => x.AttendanceDate).Select(x => x.Last()).ToList();
 		var fullGrossSalary = components.Where(c => c.IsEarning && !c.IsTemp).Sum(c => c.Amount);
-		var multiplier = rate == AttendanceOvertimeRate.OnePointFiveX ? 1.5m : rate == AttendanceOvertimeRate.TwoX ? 2m : 0m;
+		var multiplier = rate switch
+		{
+			AttendanceOvertimeRate.OnePointFiveX => 1.5m,
+			AttendanceOvertimeRate.TwoX => 2m,
+			_ => throw new BusinessException(HRErrorCodes.UnsupportedAttendanceOvertimeRate)
+		};
 		decimal overtimeMinutes = 0, weightedDays = 0;
 		foreach (var day in eligible)
 		{

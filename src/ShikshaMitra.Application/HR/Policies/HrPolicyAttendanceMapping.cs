@@ -68,7 +68,6 @@ internal static partial class HrPolicyMapping
 	{
 		"1.5x" => AttendanceOvertimeRate.OnePointFiveX,
 		"2.0x" => AttendanceOvertimeRate.TwoX,
-		"flat" => AttendanceOvertimeRate.Flat,
 		"" => null,
 		_ => throw new BusinessException(HRErrorCodes.UnsupportedAttendanceOvertimeRate)
 	};
@@ -77,8 +76,8 @@ internal static partial class HrPolicyMapping
 	{
 		AttendanceOvertimeRate.OnePointFiveX => "1.5x",
 		AttendanceOvertimeRate.TwoX => "2.0x",
-		AttendanceOvertimeRate.Flat => "flat",
-		_ => null
+		null => null,
+		_ => throw new BusinessException(HRErrorCodes.UnsupportedAttendanceOvertimeRate)
 	};
 
 	public static AttendanceHolidayWorkBehavior ParseHolidayWorkBehavior(string value) => Normalize(value) switch

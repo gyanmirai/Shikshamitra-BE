@@ -330,6 +330,10 @@ Policy workflows resolve effective behavior for employees:
 | Policy assignment | Assign policy to employee or group with effective dates and priority | Overlap detection, specificity, priority, and preview explanation |
 | Policy versioning | Compare, restore, clone, archive, and audit policy versions | Immutable snapshots, semantic holiday changes, readable weekly-off days, and restore-as-draft behavior |
 
+Attendance policies support overtime at `1.5x` or `2.0x` after the configured minimum minutes.
+Choose the multiplier appropriate to the employee's policy.
+The API rejects `flat` because the policy has no fixed payout amount.
+
 Archived work-calendar, attendance, payroll, and leave policies release their name for reuse while active and draft records remain protected by tenant- and academic-year-scoped unique indexes.
 Current and archived policy workspaces use independent server-side search, count, and pagination so accumulated history cannot hide live policies.
 Leave policies are restored as drafts, and restoration stops with the standard duplicate-name error if a current policy has reused the archived name.

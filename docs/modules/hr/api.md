@@ -1381,11 +1381,27 @@ Expired counters are reclaimed in small batches as traffic arrives.
 ### Individual device punches
 
 Use `POST /api/hr/attendance/device-events` for individual arrivals and departures.
+The clock or its connector verifies the person and maps the vendor's staff identifier to a school employee UUID before submission.
+Keep fingerprint or face templates out of attendance payloads.
 Send an `integrationProvider` of 1 to 100 characters and an `events` array with 1 to 100 items within 128 KiB.
 Each event needs a stable `externalEventId` of 1 to 100 characters, an `employeeId` UUID, a `direction` of `in` or `out` and an ISO 8601 `occurredAt` with Z or an explicit offset and at most microsecond precision.
 Keep the same school, operator, provider, event IDs and payload when retrying an interrupted submission.
 Check each result in input order.
 Malformed rows, unknown staff, self-actions and conflicting references are rejected without creating a new event.
+
+Arrival and departure events are saved before pairing.
+A successful response reports the result for each event after attempted posting.
+Only `applied` confirms a posted mark.
+The host can reject a busy device submission or retry before processing with HTTP 429.
+Database connection exhaustion can return HTTP 503 after some events have already been recorded.
+For either status respect `Retry-After`, then retry with increasing delays and jitter and the original IDs.
+Use the same idempotent retry after a timeout or lost response.
+Do not assign a fresh reference to clear an uncertain result.
+
+For a vendor that provides a daily spreadsheet, map the columns to the school attendance template, then preview and confirm the Excel or CSV file.
+Each row represents one employee and attendance date.
+Review replacement rows before confirmation.
+An unpaired list of raw scans needs explicit pairing and exception review before it can serve as a daily attendance file.
 
 The school date determines the pairing day.
 Within a submission, ready pairs are evaluated in school date order so later dates see earlier punches.

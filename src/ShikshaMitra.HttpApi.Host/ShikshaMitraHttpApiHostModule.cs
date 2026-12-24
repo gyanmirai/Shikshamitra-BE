@@ -122,6 +122,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
 			.RemoveAllLoggers();
 		services.AddHostedService<ShikshaMitra.Diagnostics.ApiRequestTimingObserver>();
+		services.AddSingleton<ShikshaMitra.Middleware.AttendanceDeviceAdmission>();
 		services.AddHostedService<ShikshaMitra.Diagnostics.HrReadActivationWarmup>();
 		services.AddRateLimiter(options =>
 		{
@@ -217,6 +218,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		{
 			options.Filters.Add(new IgnoreAntiforgeryTokenAttribute());
 			options.Filters.AddService<ApiProblemDetailsResultFilter>();
+			options.Filters.AddService<ShikshaMitra.Middleware.AttendanceDeviceAdmission>(int.MaxValue);
 		});
 
 		context.Services.Configure<ApiBehaviorOptions>(options =>
@@ -564,6 +566,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		if (timeRequestPhases) ApiRequestTimingCheckpoints.BeforeAuth(app);
 		app.UseAuthentication();
 		app.UseAbpOpenIddictValidation();
+		app.UseMiddleware<ShikshaMitra.Middleware.AttendanceDeviceAdmission>();
 
 		if (MultiTenancyConsts.IsEnabled)
 		{

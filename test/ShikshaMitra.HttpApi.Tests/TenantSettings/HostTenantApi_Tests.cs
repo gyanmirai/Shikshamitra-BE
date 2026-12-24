@@ -13,11 +13,13 @@ using OpenIddict.Abstractions;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using Shouldly;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Security.Claims;
@@ -305,6 +307,52 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 			firstChange.Reason.ShouldBe(pause.Reason);
 			history.Single(change => change.Revision == resumed.Revision).PreviousRevision.ShouldBe(paused.Revision);
 		});
+	}
+
+	[Fact]
+	public async Task Routing_separates_schools_without_repeating_activity_checks()
+	{
+		const string route = "SyntheticRoute";
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var current = services.GetRequiredService<ICurrentTenant>();
+		using var host = current.Change(null);
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		async Task<Guid> CreateSchoolAsync(string value)
+		{
+			using var setup = units.Begin(requiresNew: true, isTransactional: true);
+			var tenant = await services.GetRequiredService<TenantManager>().CreateAsync($"Route{Guid.NewGuid():N}");
+			tenant.SetConnectionString(route, value);
+			await services.GetRequiredService<ITenantRepository>().InsertAsync(tenant);
+			await setup.CompleteAsync();
+			return tenant.Id;
+		}
+
+		var first = await CreateSchoolAsync("first");
+		var second = await CreateSchoolAsync("second");
+		var resolver = services.GetRequiredService<IConnectionStringResolver>();
+		var store = services.GetRequiredService<ITenantStore>();
+		using var read = units.Begin(requiresNew: true, isTransactional: false);
+		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		(await store.FindAsync(first))!.IsActive.ShouldBeTrue();
+		(await store.FindAsync(second))!.IsActive.ShouldBeTrue();
+		(await store.FindAsync(Guid.NewGuid())).ShouldBeNull();
+		using var commands = new SelectCommandCapture("AbpTenants", connection: db.Database.GetDbConnection());
+		using (current.Change(first))
+		{
+			(await resolver.ResolveAsync(route)).ShouldBe("first");
+			using (current.Change(second))
+				(await resolver.ResolveAsync(route)).ShouldBe("second");
+			(await resolver.ResolveAsync(route)).ShouldBe("first");
+			commands.Commands.ShouldBeEmpty();
+
+			// Each independent authorization or worker lookup still checks the live host row.
+			(await store.FindAsync(first))!.IsActive.ShouldBeTrue();
+			(await store.FindAsync(first))!.IsActive.ShouldBeTrue();
+			commands.Commands.Count.ShouldBe(2);
+		}
+		current.Id.ShouldBeNull();
+		await read.CompleteAsync();
 	}
 
 	[Fact]

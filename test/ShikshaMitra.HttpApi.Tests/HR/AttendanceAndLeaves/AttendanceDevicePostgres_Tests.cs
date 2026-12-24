@@ -9,6 +9,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.NotificationHistories;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll;
+using ShikshaMitra.HR.Payroll.AttendanceImports;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
 using Xunit;
@@ -28,7 +29,9 @@ public class AttendanceDevicePostgres_Tests
 		using var a = first.CreateClient();
 		using var second = new AttachedFactory();
 		using var b = second.CreateClient();
-		await new Scenario(first).RunAsync(employee, a, b);
+		var scenario = new Scenario(first);
+		await scenario.RunAsync(employee, a, b);
+		await scenario.VerifyBatchRecoveryAsync(first.Barrier, a, b, await setup.CreateStaffAsync(), await setup.CreateStaffAsync());
 	}
 
 	private sealed class Scenario(ShikshaMitraApiTestFactory factory) : AttendanceApiTestBase(factory)
@@ -68,6 +71,44 @@ public class AttendanceDevicePostgres_Tests
 			history!.TotalCount.ShouldBe(1);
 			history.Items.Single().DeliveryStatus.ShouldBe("PENDING");
 			history.Items.Single().AttendanceDate.ShouldBe(Date);
+		}
+
+		internal async Task VerifyBatchRecoveryAsync(PayrollCalculationBarrier barrier, HttpClient a, HttpClient b,
+			Guid first, Guid second)
+		{
+			const string provider = "batch-recovery";
+			var request = new
+			{
+				integrationProvider = provider,
+				events = new[]
+				{
+					Punch(first, "in", "08:00", "a1"), Punch(first, "out", "17:00", "a2"),
+					Punch(second, "in", "08:15", "b1"), Punch(second, "out", "17:15", "b2")
+				}
+			};
+			barrier.FailNextCommand("INSERT INTO \"HR_AttendanceImportRows\"",
+				new Npgsql.PostgresException("Connection limit reached", "ERROR", "ERROR", "53300"));
+			using var failed = await a.PostAsJsonAsync(Route, request, JsonOptions);
+			barrier.InjectedCommandFailed.ShouldBeTrue();
+			failed.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable, await failed.Content.ReadAsStringAsync());
+			failed.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
+			var pending = await b.GetFromJsonAsync<PagedResultDto<AttendanceDeviceEventDto>>(
+				$"{Route}?status=pending", JsonOptions);
+			var original = pending!.Items.Where(x => x.IntegrationProvider == provider)
+				.ToDictionary(x => x.ExternalEventId!, x => x.Id!.Value);
+			original.Count.ShouldBe(4);
+
+			using var retry = await b.PostAsJsonAsync(Route, request, JsonOptions);
+			retry.StatusCode.ShouldBe(HttpStatusCode.OK, await retry.Content.ReadAsStringAsync());
+			var rows = (await retry.Content.ReadFromJsonAsync<AttendanceDeviceEventDto[]>(JsonOptions))!;
+			rows.Length.ShouldBe(4);
+			rows.ShouldAllBe(x => x.Status == "applied" && x.Id == original[x.ExternalEventId!] && x.BatchId.HasValue);
+			rows.Select(x => x.BatchId).Distinct().Count().ShouldBe(1);
+			(await GetAttendanceAsync(first, Date)).StatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
+			(await GetAttendanceAsync(second, Date)).StatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
+			var history = await a.GetFromJsonAsync<PagedResultDto<NotificationInfoDto>>(
+				"/api/attendance/notifications", JsonOptions);
+			history!.TotalCount.ShouldBe(3);
 		}
 	}
 }

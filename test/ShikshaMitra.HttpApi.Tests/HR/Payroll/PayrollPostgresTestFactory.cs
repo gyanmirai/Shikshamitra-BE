@@ -108,8 +108,11 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 	private string? _failureFragment;
 	public bool InjectedCommandFailed { get; private set; }
 
-	public void FailNextCommand(string commandFragment)
+	private Exception? _commandFailure;
+
+	public void FailNextCommand(string commandFragment, Exception? failure = null)
 	{
+		_commandFailure = failure;
 		InjectedCommandFailed = false;
 		Interlocked.Exchange(ref _failureFragment, commandFragment);
 	}
@@ -121,7 +124,7 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 			Interlocked.CompareExchange(ref _failureFragment, null, fragment) == fragment)
 		{
 			InjectedCommandFailed = true;
-			throw new NpgsqlException("Synthetic payroll transaction failure");
+			throw _commandFailure ?? new NpgsqlException("Synthetic payroll transaction failure");
 		}
 	}
 	private TaskCompletionSource _reached = NewSignal();

@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-10-08
+updated_on: 2026-12-24
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -29,7 +29,11 @@ TL;DR: ABP Tenant remains the tenant aggregate; a host-owned history records acc
 
 IsActive and InstituteName are mapped tenant extensions.
 TenantStatusChanges is host-owned, so TargetTenantId deliberately does not implement an IMultiTenant filter key.
-TenantActivityStore preserves ordinary cached tenant configuration but refreshes status from the database on every lookup.
+TenantActivityStore preserves ordinary cached tenant configuration and refreshes status for each explicit asynchronous lookup by ID or name.
+TenantConnectionStringResolver reads the same ABP configuration for database routing without opening a host unit of work to check activity on every repository call.
+ABP still selects named connections and default routes.
+Routing is never an authorization decision.
+Middleware, token grants and worker eligibility checks must continue to read current status.
 TenantActivityChecker opens an independent, read-only host unit of work because middleware resolution precedes the request unit of work.
 Query errors are never converted into active status.
 

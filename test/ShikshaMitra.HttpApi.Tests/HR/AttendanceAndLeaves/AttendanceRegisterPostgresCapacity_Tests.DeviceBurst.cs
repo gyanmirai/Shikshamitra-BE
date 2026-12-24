@@ -97,6 +97,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				samples.Sort();
 				double Quantile(double q) => samples[(int)Math.Ceiling(samples.Count * q) - 1];
 				output.WriteLine($"Device departure={departure} n={samples.Count} size=5 concurrency=2 p50={Quantile(.5):F1} p95={Quantile(.95):F1} p99={Quantile(.99):F1} ms SQL={commands.Count}");
+				commands.Count.ShouldBeLessThan(75 * samples.Count);
 
 				var before = commands.Count;
 				var locks = commands.ShiftLocks;
@@ -107,8 +108,8 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				burst[0].Rows.Select(x => x.BatchId).ShouldBe(burst[2].Rows.Select(x => x.BatchId));
 				burst[0].Rows.Select(x => x.Id).Intersect(burst[1].Rows.Select(x => x.Id)).ShouldBeEmpty();
 				if (!departure) continue;
-				(commands.ShiftLocks - locks).ShouldBeLessThanOrEqualTo(10);
-				(commands.Count - before).ShouldBeLessThan(2000);
+				(commands.ShiftLocks - locks).ShouldBe(2);
+				(commands.Count - before).ShouldBeLessThan(220);
 				foreach (var response in burst)
 					response.Rows.Select(row => row.BatchId).Distinct().Count().ShouldBe(1);
 			}

@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
@@ -13,7 +15,8 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.Import;
 public class AttendanceImportPreviewRowEnricher(
 	IEmployeeRepository employeeRepository,
 	AttendanceImportScopeReader scopeReader,
-	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
+	IEmployeeShiftWriteFence shiftFence,
+	TakeAttendanceEntryWriter entries,
 	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
 	IEmployeeLeaveRepository leaveRepository,
 	AttendanceImportPunchClassifier punchClassifier)
@@ -58,29 +61,23 @@ public class AttendanceImportPreviewRowEnricher(
 			matchedRows.Add((row, employee));
 		}
 
-		var datedRows = matchedRows
-			.Where(x => x.Row.AttendanceDateValue.HasValue)
-			.ToList();
-		var captureModeLookup = datedRows.Count == 0
-			? new Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>()
-			: await captureModeLookupResolver.ResolveForPairsAsync(
-				datedRows.Select(x => (x.Employee.Id, x.Row.AttendanceDateValue!.Value)));
-		var history = datedRows.Select(item => item.Employee.Id).Distinct()
+		var history = matchedRows.Select(item => item.Employee.Id).Distinct()
 			.ToDictionary(id => id, _ => new List<AttendancePolicyEvaluationPunchContext>());
-
-		var approved = new List<(DateOnly Date, ApprovedAttendanceLeaveRow Leave)>();
-		foreach (var group in datedRows.GroupBy(item => item.Row.AttendanceDateValue!.Value))
-			approved.AddRange((await leaveRepository.GetApprovedAttendanceLeaveRowsForDateAsync(
-				group.Select(item => item.Employee.Id).Distinct().ToList(), group.Key)).Select(leave => (group.Key, leave)));
-		var approvalLookup = approved.ToLookup(item => (item.Leave.EmployeeId, item.Date), item => item.Leave);
-		foreach (var (row, employee) in datedRows.OrderBy(item => item.Row.AttendanceDateValue).ThenBy(item => item.Employee.Id))
+		await shiftFence.LockManyAsync(history.Keys);
+		foreach (var group in matchedRows.GroupBy(item => item.Row.AttendanceDateValue!.Value).OrderBy(group => group.Key))
 		{
-			var key = (EmployeeId: employee.Id, Date: row.AttendanceDateValue!.Value);
-			var earlier = history[employee.Id];
-			await EvaluatePolicyAsync(row, employee, captureModeLookup, earlier,
-				targets[key].Attendance, approvalLookup[key].ToList());
-			if (row.Errors.Count == 0 && row.PunchFacts is { } facts)
-				earlier.Add(AttendancePolicyEvaluationPunchContext.From(key.Date, facts));
+			var staff = group.Select(item => item.Employee.Id).Distinct().ToList();
+			using var day = await entries.LoadLockedDayAsync(staff, group.Key);
+			var approved = (await leaveRepository.GetApprovedAttendanceLeaveRowsForDateAsync(staff, group.Key))
+				.ToLookup(leave => leave.EmployeeId);
+			foreach (var (row, employee) in group.OrderBy(item => item.Employee.Id))
+			{
+				var earlier = history[employee.Id];
+				await EvaluatePolicyAsync(row, employee, day, earlier,
+					targets[(employee.Id, group.Key)].Attendance, approved[employee.Id].ToList());
+				if (row.Errors.Count == 0 && row.PunchFacts is { } facts)
+					earlier.Add(AttendancePolicyEvaluationPunchContext.From(group.Key, facts));
+			}
 		}
 	}
 
@@ -102,7 +99,7 @@ public class AttendanceImportPreviewRowEnricher(
 	private async Task EvaluatePolicyAsync(
 		AttendanceImportPreviewRow row,
 		Employee employee,
-		Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode> captureModeLookup,
+		TakeAttendanceEntryWriter.LockedAttendanceDay day,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? punchContext,
 		EmployeeAttendance? existing, IReadOnlyList<ApprovedAttendanceLeaveRow> approved)
 	{
@@ -111,13 +108,14 @@ public class AttendanceImportPreviewRowEnricher(
 			return;
 		}
 
+		var policies = await day.Policies(employee.Id);
 		try
 		{
-			row.CaptureMode = captureModeLookup.GetValueOrDefault((employee.Id, row.AttendanceDateValue.Value));
+			row.CaptureMode = policies.AttendancePolicy.CaptureMode;
 			row.RequestedStatus = row.StatusValue;
 			row.PunchFacts = await punchClassifier.ResolveAsync(employee.Id, row.AttendanceDateValue.Value, existing, approved,
-				row.CaptureMode, row.StatusValue, FilePunch(row.TimeInValue), FilePunch(row.TimeOutValue), punchContext);
-			row.ReviewBasis = await punchClassifier.ReviewBasisAsync(employee.Id, row.AttendanceDateValue.Value, row.PunchFacts,
+				row.CaptureMode, row.StatusValue, FilePunch(row.TimeInValue), FilePunch(row.TimeOutValue), punchContext, day.Zone);
+			row.ReviewBasis = await punchClassifier.ReviewBasisAsync(day, policies, employee.Id, row.AttendanceDateValue.Value, row.PunchFacts,
 				row.CaptureMode, punchContext);
 			if (row.PunchFacts.HalfDayStatus is { } classified)
 			{
@@ -134,7 +132,8 @@ public class AttendanceImportPreviewRowEnricher(
 			}
 			if (row.PunchFacts.HalfDayStatus.HasValue) return;
 
-			var evaluation = await workedTimeEvaluator.EvaluateAsync(
+			var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
+				(policies, day.Shifts, day.History),
 				employee,
 				row.AttendanceDateValue.Value,
 				row.TimeInValue,

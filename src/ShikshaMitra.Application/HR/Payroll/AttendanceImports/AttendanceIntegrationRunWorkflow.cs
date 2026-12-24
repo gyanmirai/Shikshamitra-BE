@@ -62,8 +62,17 @@ public class AttendanceIntegrationRunWorkflow(
 			})
 		});
 		var employees = parsedRows.Select(row => row.Row.EmployeeId).Distinct().ToArray();
-		await payrollWriteGuard.EnsureEditableAsync(parsedRows.Select(x => (x.Row.EmployeeId, x.AttendanceDate)));
-		await shiftFence.LockManyAsync(employees);
+		var targets = parsedRows.Select(x => (x.Row.EmployeeId, x.AttendanceDate));
+		if (device == null)
+		{
+			await payrollWriteGuard.EnsureEditableAsync(targets);
+			await shiftFence.LockManyAsync(employees);
+		}
+		else
+		{
+			// The device posting transaction already holds the school fence and the employee rows.
+			await payrollWriteGuard.EnsureEditableUnderFenceAsync(targets);
+		}
 		await accessService.EnsureIndependentImportAsync(employees);
 
 		// The school payroll fence serializes the indexed receipt lookup and insert across API instances.
@@ -82,18 +91,12 @@ public class AttendanceIntegrationRunWorkflow(
 		var batch = CreateBatch(input, batchId, monthYear, reference, provider);
 		batch.ExtraProperties[FingerprintKey] = fingerprint;
 
-		await attendanceImportBatchRepository.InsertAsync(batch, autoSave: true);
-
-		var outcome = await attendanceWriter.UpsertAttendanceAndBuildImportRowsAsync(parsedRows, batchId, device);
-
-		if (outcome.ImportRows.Count > 0)
-		{
-			await attendanceImportRowRepository.InsertManyAsync(outcome.ImportRows, autoSave: false);
-		}
-
+		var outcome = await attendanceWriter.WriteUnderFenceAsync(parsedRows, batchId, device);
 		batch.SetRunTiming(batch.RunStartedAt, Clock.Now);
 		batch.MarkConfirmed(input.Rows.Count, outcome.Created, outcome.Replaced, Clock.Now);
-		await attendanceImportBatchRepository.UpdateAsync(batch, autoSave: true);
+		// Device receipts and marks are flushed together when the posting transaction completes.
+		await attendanceImportBatchRepository.InsertAsync(batch, autoSave: false);
+		await attendanceImportRowRepository.InsertManyAsync(outcome.ImportRows, autoSave: device == null);
 		return Receipt(batch);
 	}
 

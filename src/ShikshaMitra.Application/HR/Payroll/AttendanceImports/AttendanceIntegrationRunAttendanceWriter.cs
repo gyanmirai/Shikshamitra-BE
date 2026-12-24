@@ -9,18 +9,21 @@ using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
+using ShikshaMitra.HR.Policies;
+using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.WorkShifts;
 
 namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
 [RemoteService(false)]
 public partial class AttendanceIntegrationRunAttendanceWriter(
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
-	IRepository<Employee, Guid> employeeRepository,
+	TakeAttendanceEntryWriter entries,
 	HrEmployeeScopeQueryService employeeScope,
 	HrMediumStageScopeReader stageScope,
 	IAcademicYearRepository academicYears,
-	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
+	IPayrollInputRevisionStore payrollFence,
+	IEmployeeShiftWriteFence shiftFence,
 	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
 	IEmployeeLeaveRepository leaveRepository,
 	AttendanceImportPunchClassifier punchClassifier,
@@ -30,61 +33,57 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 {
 	private const int RowRemarksMaxLength = 512;
 
-	public Task<AttendanceIntegrationRunOutcome> UpsertAttendanceAndBuildImportRowsAsync(
-		List<ParsedIntegrationRow> parsedRows, Guid batchId) =>
-		UpsertAttendanceAndBuildImportRowsAsync(parsedRows, batchId, null);
+	public async Task<AttendanceIntegrationRunOutcome> UpsertAttendanceAndBuildImportRowsAsync(
+		List<ParsedIntegrationRow> parsedRows, Guid batchId)
+	{
+		await payrollFence.LockAsync();
+		await shiftFence.LockManyAsync(parsedRows.Select(row => row.Row.EmployeeId).Distinct().ToList());
+		return await WriteUnderFenceAsync(parsedRows, batchId, null);
+	}
 
-	internal async Task<AttendanceIntegrationRunOutcome> UpsertAttendanceAndBuildImportRowsAsync(
+	internal async Task<AttendanceIntegrationRunOutcome> WriteUnderFenceAsync(
 		List<ParsedIntegrationRow> parsedRows, Guid batchId, AttendanceDeviceDay? device)
 	{
 		var employeeIds = parsedRows.Select(r => r.Row.EmployeeId).Distinct().ToList();
-		var employeeById = device?.Day.Employees ?? await LoadEmployeesAsync(employeeIds);
-		var existingLookup = await LoadExistingAttendanceAsync(employeeIds, parsedRows);
+		// Device pairs have already been checked for existing marks under the employee locks.
+		Dictionary<string, EmployeeAttendance> existingLookup = device == null
+			? await LoadExistingAttendanceAsync(employeeIds, parsedRows)
+			: [];
 		await ValidateStagesAsync(parsedRows, existingLookup);
 		var history = employeeIds.ToDictionary(id => id, _ => new List<AttendancePolicyEvaluationPunchContext>());
-		var captureModeLookup = device != null ? null : await captureModeLookupResolver.ResolveForPairsAsync(
-			parsedRows.Select(x => (x.Row.EmployeeId, x.AttendanceDate)));
-		var approved = new List<(DateOnly Date, ApprovedAttendanceLeaveRow Leave)>();
-		foreach (var group in parsedRows.GroupBy(row => row.AttendanceDate))
-			approved.AddRange((await leaveRepository.GetApprovedAttendanceLeaveRowsForDateAsync(
-				group.Select(row => row.Row.EmployeeId).Distinct().ToList(), group.Key)).Select(leave => (group.Key, leave)));
-		var approveLookup = approved.ToLookup(item => (item.Leave.EmployeeId, item.Date), item => item.Leave);
 		var outcome = new AttendanceIntegrationRunOutcome();
 		var punches = new List<AttendancePunchChange>();
 		var saved = new List<TakeAttendanceSavedEntry>(parsedRows.Count);
-		foreach (var (parsedRow, index) in parsedRows.Select((row, index) => (row, index))
-			.OrderBy(item => item.row.AttendanceDate).ThenBy(item => item.row.Row.EmployeeId))
+		var inserts = new List<EmployeeAttendance>(parsedRows.Count);
+		var dated = parsedRows.Select((row, index) => (row, index))
+			.GroupBy(item => item.row.AttendanceDate).OrderBy(group => group.Key);
+		foreach (var group in dated)
 		{
-			var earlier = history[parsedRow.Row.EmployeeId];
-			var captureMode = device?.Policies[parsedRow.Row.EmployeeId].AttendancePolicy.CaptureMode ??
-				captureModeLookup!.GetValueOrDefault((parsedRow.Row.EmployeeId, parsedRow.AttendanceDate));
-			var importRow = await UpsertAttendanceAndBuildImportRowAsync(
-				parsedRow,
-				batchId,
-				index + 1,
-				employeeById,
-				existingLookup,
-				earlier,
-				punches,
-				saved,
-				captureMode,
-				device,
-				approveLookup[(parsedRow.Row.EmployeeId, parsedRow.AttendanceDate)].ToList());
-			outcome.ImportRows.Add(importRow.Row);
-			outcome.Created += importRow.Created ? 1 : 0;
-			outcome.Replaced += importRow.Replaced ? 1 : 0;
+			var staff = group.Select(item => item.row.Row.EmployeeId).Distinct().ToList();
+			// The device caller owns its already validated day. Full-day files load each date once.
+			using var loaded = device == null ? await entries.LoadLockedDayAsync(staff, group.Key) : null;
+			var day = device?.Day ?? loaded!;
+			var approved = (await leaveRepository.GetApprovedAttendanceLeaveRowsForDateAsync(staff, group.Key))
+				.ToLookup(leave => leave.EmployeeId);
+			foreach (var (parsedRow, index) in group.OrderBy(item => item.row.Row.EmployeeId))
+			{
+				var id = parsedRow.Row.EmployeeId;
+				var policies = device?.Policies[id] ?? await day.Policies(id);
+				var importRow = await UpsertAttendanceAndBuildImportRowAsync(
+					parsedRow, batchId, index + 1, existingLookup, history[id], punches, saved, inserts,
+					policies, day, approved[id].ToList());
+				outcome.ImportRows.Add(importRow.Row);
+				outcome.Created += importRow.Created ? 1 : 0;
+				outcome.Replaced += importRow.Replaced ? 1 : 0;
+			}
 		}
 
+		// Assign all new mark IDs before deriving timetable entries and reconciling later punches.
+		if (inserts.Count > 0)
+			await employeeAttendanceRepository.InsertManyAsync(inserts, autoSave: false);
 		await latePenalties.ReconcileAsync(punches);
 		await availability.SyncBatchAsync(saved);
 		return outcome;
-	}
-
-	private async Task<Dictionary<Guid, Employee>> LoadEmployeesAsync(List<Guid> employeeIds)
-	{
-		var employeeQuery = await employeeRepository.GetQueryableAsync();
-		var employees = await AsyncExecuter.ToListAsync(employeeQuery.Where(x => employeeIds.Contains(x.Id)));
-		return employees.ToDictionary(x => x.Id);
 	}
 
 	private async Task<Dictionary<string, EmployeeAttendance>> LoadExistingAttendanceAsync(
@@ -109,13 +108,13 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 		ParsedIntegrationRow parsedRow,
 		Guid batchId,
 		int rowNumber,
-		IReadOnlyDictionary<Guid, Employee> employeeById,
 		Dictionary<string, EmployeeAttendance> existingLookup,
 		List<AttendancePolicyEvaluationPunchContext> punchContext,
 		List<AttendancePunchChange> punches,
 		List<TakeAttendanceSavedEntry> saved,
-		AttendanceCaptureMode captureMode,
-		AttendanceDeviceDay? device,
+		List<EmployeeAttendance> inserts,
+		HrResolvedPolicies policies,
+		TakeAttendanceEntryWriter.LockedAttendanceDay day,
 		IReadOnlyList<ApprovedAttendanceLeaveRow> approved)
 	{
 		var row = parsedRow.Row;
@@ -123,7 +122,8 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 		var normalizedRemarks = AttendanceIntegrationRunParsing.Truncate(row.Remarks, RowRemarksMaxLength);
 		var key = BuildAttendanceKey(row.EmployeeId, dateOnly);
 		var action = existingLookup.ContainsKey(key) ? "replace" : "create";
-		if (!employeeById.TryGetValue(row.EmployeeId, out var employee))
+		var captureMode = policies.AttendancePolicy.CaptureMode;
+		if (!day.Employees.TryGetValue(row.EmployeeId, out var employee))
 		{
 			throw new BusinessException(HRErrorCodes.EmployeeNotFound)
 				.WithData("employeeId", row.EmployeeId);
@@ -136,13 +136,13 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 		IReadOnlyList<string> warnings = [];
 		var replaced = existingLookup.TryGetValue(key, out var existing);
 		var facts = await punchClassifier.ResolveAsync(row.EmployeeId, dateOnly, existing, approved, captureMode,
-			status, new AttendanceSourcePunch(tIn, row.TimeIn), new AttendanceSourcePunch(tOut, row.TimeOut), punchContext, device?.Zone);
+			status, new AttendanceSourcePunch(tIn, row.TimeIn), new AttendanceSourcePunch(tOut, row.TimeOut), punchContext, day.Zone);
 		if (facts.HalfDayStatus.HasValue)
 			status = facts.HalfDayStatus.Value;
 		else if (captureMode != AttendanceCaptureMode.ManualStatus)
 		{
 			var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
-				device == null ? null : (device.Policies[row.EmployeeId], device.Day.Shifts, device.Day.History),
+				(policies, day.Shifts, day.History),
 				employee, dateOnly, tIn, tOut, status, punchContext,
 				schoolLocalArrival: facts.In.SchoolClock,
 				schoolLocalDeparture: facts.Out.SchoolClock,
@@ -165,7 +165,7 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 		if (replaced)
 			await employeeAttendanceRepository.UpdateAsync(attendance, autoSave: false);
 		else
-			await employeeAttendanceRepository.InsertAsync(attendance, autoSave: false);
+			inserts.Add(attendance);
 		saved.Add(new TakeAttendanceSavedEntry(employee, attendance, HadAcceptedHalfDay: hadAcceptedHalf));
 		punchContext.Add(AttendancePolicyEvaluationPunchContext.From(dateOnly, facts));
 

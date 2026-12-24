@@ -26,7 +26,7 @@ public partial class PayrollSubmissionWorkflow
 		var roleIds = await access.GetCurrentRoleIdsAsync(actor);
 		var manager = await access.CanManageAsync();
 		var setting = await access.ReadSettingsAsync();
-		var revision = await revisions.ReadAsync();
+		var revision = await revisions.ReadMonthAsync(period);
 		var query = (await submissions.GetQueryableAsync()).Where(x => x.Month == period && x.AcademicYearId == academicYear &&
 			(manager || x.SubmitterId == actor || x.ApproverId == actor ||
 				(x.ReviewerRoleId.HasValue && Enumerable.Contains(roleIds, x.ReviewerRoleId.Value))));
@@ -49,7 +49,7 @@ public partial class PayrollSubmissionWorkflow
 		var setting = await access.ReadSettingsAsync();
 		var roles = await ReadRolesAsync(batch, setting, rows);
 		if (!roles.CanRead) throw new AbpAuthorizationException();
-		var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows, await revisions.ReadAsync()) == null;
+		var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows, await revisions.ReadMonthAsync(batch.Month)) == null;
 		var previewIds = rows.Select(x => x.PreviewEmployeeId).ToList();
 		var saved = await AsyncExecuter.ToListAsync((await previewRows.GetQueryableAsync()).Where(x => previewIds.Contains(x.Id))
 			.OrderBy(x => x.EmployeeName).ThenBy(x => x.EmployeeId));
@@ -57,7 +57,7 @@ public partial class PayrollSubmissionWorkflow
 		return new(await DescribeAsync(batch, roles, setting, stale), items);
 	}
 
-	internal async Task<(string Month, List<PayrollVerifiedRow> Rows)> ReadPendingForExportAsync(Guid id, int version, Guid revision)
+	internal async Task<(string Month, List<PayrollVerifiedRow> Rows)> ReadPendingForExportAsync(Guid id, int version)
 	{
 		var batch = await GetBatchAsync(id);
 		var rows = await ReadRowsAsync(batch);
@@ -65,7 +65,7 @@ public partial class PayrollSubmissionWorkflow
 		if (!roles.CanRead) throw new AbpAuthorizationException();
 		if (batch.State != PayrollSubmission.Pending || batch.Version != version)
 			throw new BusinessException("PAYROLL_REVIEW_SHEET_EXPIRED");
-		var verified = await ReadCurrentAsync(batch, rows, revision)
+		var verified = await ReadCurrentAsync(batch, rows, await revisions.LockMonthAsync(batch.Month))
 			?? throw new BusinessException("PAYROLL_REVIEW_SHEET_EXPIRED");
 		return (batch.Month, verified);
 	}

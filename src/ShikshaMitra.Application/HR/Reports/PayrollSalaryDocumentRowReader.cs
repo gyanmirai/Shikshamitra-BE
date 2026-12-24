@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Security.UserScope;
@@ -62,6 +63,9 @@ public partial class PayrollSalaryDocumentRowReader(IRepository<PayslipDocument,
 					   };
 		IQueryable<DocumentRow> query = official;
 		// Salary documents and exports never expose unlocked payroll, including legacy IncludeDrafts requests.
+		if (statement)
+			return await ReadStatementAsync(input, staff, query, first, last, exportAllRows);
+
 		var financialTotals = await executer.FirstOrDefaultAsync(query.GroupBy(_ => 1).Select(group => new
 		{
 			Count = group.Count(),
@@ -70,14 +74,13 @@ public partial class PayrollSalaryDocumentRowReader(IRepository<PayslipDocument,
 			Net = group.Sum(row => row.NetPay)
 		}));
 		var total = financialTotals?.Count ?? 0;
-		var warnings = new List<string>();
-		if (!statement)
+		var monthCoverage = await coverage.ReadAsync(firstMonth, await payrollScope.GetEmployeeQueryForUserAsync(scope.UserId));
+		var scopeLabel = HrUserScopeAccess.HasHrWideAccess(scope) ? "across the school" : "within your staff access";
+		var warnings = new List<string>
 		{
-			var monthCoverage = await coverage.ReadAsync(firstMonth, await payrollScope.GetEmployeeQueryForUserAsync(scope.UserId));
-			var scopeLabel = HrUserScopeAccess.HasHrWideAccess(scope) ? "across the school" : "within your staff access";
-			warnings.Add($"{monthCoverage.Issued} of {monthCoverage.EligibleOrIssued} staff finalized {scopeLabel}.");
-			warnings.Add($"{total} issued staff included in this report.");
-		}
+			$"{monthCoverage.Issued} of {monthCoverage.EligibleOrIssued} staff finalized {scopeLabel}.",
+			$"{total} issued staff included in this report."
+		};
 		var take = exportAllRows ? HrReportRequestProcessor.MaxExportRows : input.PageSize;
 		var skip = exportAllRows ? 0 : (input.Page - 1) * input.PageSize;
 		var sort = input.Sorts?.FirstOrDefault();
@@ -90,35 +93,47 @@ public partial class PayrollSalaryDocumentRowReader(IRepository<PayslipDocument,
 			"employeeCode" when sort.Direction == "desc" => query.OrderByDescending(x => x.EmployeeCode).ThenBy(x => x.Month),
 			_ => query.OrderBy(x => x.EmployeeCode).ThenBy(x => x.Month)
 		};
-		var records = total <= (statement ? 0 : skip) ? [] : await executer.ToListAsync(
-			statement ? sorted.Take(HrReportRequestProcessor.MaxExportRows) : sorted.Skip(skip).Take(take));
-		var rows = records.Select(ToRow).ToList();
-		if (statement)
-		{
-			var employee = await executer.FirstOrDefaultAsync(staff.Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName }));
-			if (employee == null) return new([], 0, true);
-			var months = rows.Select(x => x["month"]).ToHashSet();
-			for (var index = 0; index <= (last.Year - first.Year) * 12 + last.Month - first.Month; index++)
-			{
-				var month = first.AddMonths(index);
-				if (!months.Contains(month.ToString("yyyy-MM"))) rows.Add(new()
-				{
-					["__employeeId"] = employee.Id.ToString(),
-					["month"] = month.ToString("yyyy-MM"),
-					["employeeCode"] = employee.EmployeeCode,
-					["employeeName"] = $"{employee.FirstName} {employee.LastName}".Trim(),
-					["status"] = "Unavailable"
-				});
-			}
-			rows = rows.OrderBy(x => x["month"]).ToList();
-			total = rows.Count;
-			if (!exportAllRows) rows = rows.Skip(skip).Take(take).ToList();
-		}
-		return new(rows, total, true)
+		var records = total <= skip ? [] : await executer.ToListAsync(sorted.Skip(skip).Take(take));
+		return new(records.Select(ToRow).ToList(), total, true)
 		{
 			Warnings = warnings,
 			Totals = financialTotals == null ? new() : new()
 			{ ["totalEarnings"] = financialTotals.Earnings, ["totalDeduction"] = financialTotals.Deductions, ["netPay"] = financialTotals.Net }
+		};
+	}
+
+	private async Task<HrReportRowsResult> ReadStatementAsync(HrReportRequestDto input, IQueryable<Employee> staff,
+		IQueryable<DocumentRow> query, DateOnly first, DateOnly last, bool exportAllRows)
+	{
+		var records = await executer.ToListAsync(query);
+		var employee = await executer.FirstOrDefaultAsync(staff.Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName }));
+		if (employee == null) return new([], 0, true);
+
+		var rows = records.Select(ToRow).ToList();
+		var months = rows.Select(x => x["month"]).ToHashSet();
+		for (var index = 0; index <= (last.Year - first.Year) * 12 + last.Month - first.Month; index++)
+		{
+			var month = first.AddMonths(index).ToString("yyyy-MM");
+			if (!months.Contains(month)) rows.Add(new()
+			{
+				["__employeeId"] = employee.Id.ToString(),
+				["month"] = month,
+				["employeeCode"] = employee.EmployeeCode,
+				["employeeName"] = $"{employee.FirstName} {employee.LastName}".Trim(),
+				["status"] = "Unavailable"
+			});
+		}
+		var total = rows.Count;
+		rows = rows.OrderBy(x => x["month"]).ToList();
+		if (!exportAllRows) rows = rows.Skip((input.Page - 1) * input.PageSize).Take(input.PageSize).ToList();
+		return new(rows, total, true)
+		{
+			Totals = records.Count == 0 ? new() : new()
+			{
+				["totalEarnings"] = records.Sum(row => row.TotalEarnings),
+				["totalDeduction"] = records.Sum(row => row.TotalDeduction),
+				["netPay"] = records.Sum(row => row.NetPay)
+			}
 		};
 	}
 }

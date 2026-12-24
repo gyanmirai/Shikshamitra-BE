@@ -11,7 +11,7 @@ public class ConfigureStatutoryEstablishmentDtoValidator : AbstractValidator<Con
 {
 	public ConfigureStatutoryEstablishmentDtoValidator()
 	{
-		RuleFor(x => x.JurisdictionCode).Equal("IN-GJ");
+		RuleFor(x => x.JurisdictionCode).Must(PayrollJurisdiction.IsSupported).WithMessage("Choose an Indian state or union territory.");
 		RuleFor(x => x.RegistrationNumber).MaximumLength(100);
 		RuleFor(x => x.EmployeeCount).GreaterThanOrEqualTo(0);
 		RuleFor(x => x.EvidenceReference).MaximumLength(1000);

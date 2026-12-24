@@ -13,6 +13,8 @@ public static class InitialSetupErrorCodes
 	public const string CompleteStructureRequired = "ShikshaMitra:InitialSetup:CompleteStructureRequired";
 	public const string ActiveAdministratorRequired = "ShikshaMitra:InitialSetup:ActiveAdministratorRequired";
 	public const string UserRequestReused = "ShikshaMitra:InitialSetup:UserRequestReused";
+	public const string DuplicateUserName = "ShikshaMitra:InitialSetup:DuplicateUserName";
+	public const string DuplicateEmail = "ShikshaMitra:InitialSetup:DuplicateEmail";
 	public const string UserLimitReached = "ShikshaMitra:InitialSetup:UserLimitReached";
 	public const string LegacyWriteUnsupported = "ShikshaMitra:InitialSetup:LegacyWriteUnsupported";
 	public const string UnconfirmedChanges = "ShikshaMitra:InitialSetup:UnconfirmedChanges";

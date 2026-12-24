@@ -3,7 +3,7 @@ module: institute-setup
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-13
+updated_on: 2026-12-23
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -272,6 +272,11 @@ Host identities cannot enter this school API.
 Writes require both `InstituteSetup.BasicInformation.Edit` and `InstituteSetup.AcademicSetup.Add`.
 Mutating existing academic records additionally requires `InstituteSetup.AcademicSetup.Edit`; reusing unchanged records does not.
 Creating staff additionally requires `AbpIdentity.Users.Create`, with Identity enforcing role and password rules.
+An authorized duplicate user name or email returns HTTP 400 with `errorCode` set to `ShikshaMitra:InitialSetup:DuplicateUserName` or `ShikshaMitra:InitialSetup:DuplicateEmail`.
+Duplicate validation leaves the request ID unused and saves neither progress nor a user.
+Correct the indicated field and retry with the same concurrency stamp.
+The form issues a new request ID after an edit.
+Replaying a successful request with its original ID and matching account details returns current progress without creating another account.
 The school session context at `api/host/session-context` exposes `setupCompleted` and `canManageSetup`; its existing host capabilities remain separate.
 
 | Response or error | Meaning |

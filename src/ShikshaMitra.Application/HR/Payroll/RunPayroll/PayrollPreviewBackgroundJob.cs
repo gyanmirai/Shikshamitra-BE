@@ -110,7 +110,7 @@ public partial class PayrollPreviewBackgroundJob(
 					await ineligibleRowCleaner.CleanupAsync(cleanupMonthKey, allScopedEmployees, eligibleEmployees);
 					if (eligibleEmployees.Count > 0)
 						await esiConfigurations.EnsureDefaultAsync();
-					run.Start(await revisions.ReadAsync(), clock.Now);
+					run.Start(await revisions.ReadMonthAsync(run.Month), clock.Now);
 					ownedAttempt = run.Attempts;
 					await runs.UpdateAsync(run, autoSave: true);
 					await start.CompleteAsync();
@@ -120,19 +120,19 @@ public partial class PayrollPreviewBackgroundJob(
 				var scoped = await scopeResolver.GetScopedPayrollEmployeesAsync(year, month, false);
 				if (PayrollPreviewRunAppService.ScopeFingerprint(scoped.Select(x => x.Id)) != run.ScopeFingerprint)
 					throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
-				if (await revisions.ReadAsync() != run.InputRevision) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
+				if (await revisions.ReadMonthAsync(run.Month) != run.InputRevision) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 				await refresher.RefreshAsync(internalMonth, year, month, run.AcademicYearId, scoped, false,
 					completed => ReportProgressAsync(run.Id, ownedAttempt.Value, completed),
 					async () =>
 					{
-						if (await revisions.LockAsync() != run.InputRevision)
+						if (await revisions.LockMonthAsync(run.Month) != run.InputRevision)
 							throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 						// Query scalar state to avoid a tracked entity hiding concurrent invalidation.
 						var state = await executor.FirstOrDefaultAsync((await runs.GetQueryableAsync())
 							.Where(x => x.Id == run.Id).Select(x => new { x.Status, x.Attempts }));
 						if (state?.Status != "RUNNING" || state.Attempts != run.Attempts)
 							throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
-					});
+					}, publishingRun: run);
 				var ids = scoped.Select(x => x.Id).Distinct().ToArray();
 				var persisted = (await snapshots.GetForEmployeesAsync(internalMonth, ids, trackChanges: false))
 					.ToDictionary(row => row.EmployeeId);
@@ -143,7 +143,7 @@ public partial class PayrollPreviewBackgroundJob(
 					(decimal) item.PayableDays, (decimal) item.NetPay, (decimal?) item.NetPayDelta, item.IssueCodes.ToArray(),
 					persisted[item.EmployeeId].CorrectionBasisVersion,
 					FrozenPayrollAttendanceBasis.SnapshotDigest(persisted[item.EmployeeId]))), autoSave: true);
-				if (await revisions.LockAsync() != run.InputRevision) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
+				if (await revisions.LockMonthAsync(run.Month) != run.InputRevision) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 				await checkLease();
 				var current = await runs.GetAsync(run.Id);
 				if (current.Attempts != run.Attempts || current.Status != "RUNNING") throw new BusinessException(HRErrorCodes.PayrollPreviewStale);

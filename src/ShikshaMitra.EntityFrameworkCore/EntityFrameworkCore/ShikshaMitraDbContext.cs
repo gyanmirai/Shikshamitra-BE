@@ -3,6 +3,7 @@ using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Finance.Accounts.CashManagement;
 using ShikshaMitra.Finance.Fees.FeeRefund;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Employees.Payroll;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.BackgroundJobs.EntityFrameworkCore;
 using Volo.Abp.BlobStoring.Database.EntityFrameworkCore;
@@ -89,6 +90,11 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 		builder.Ignore<CashCommandRecord>();
 
 		builder.ApplyConfigurationsFromAssembly(typeof(ShikshaMitraDbContext).Assembly);
+		// These payroll children carry only EmployeeId. Scope every query through their owning staff record.
+		builder.Entity<EmployeePayrollDetails>().HasQueryFilter(x =>
+			CurrentTenant.Id.HasValue && x.Employee.TenantId == CurrentTenant.Id && !x.Employee.IsDeleted);
+		builder.Entity<EmployeePayrollComponent>().HasQueryFilter(x =>
+			CurrentTenant.Id.HasValue && x.Employee.TenantId == CurrentTenant.Id && !x.Employee.IsDeleted);
 		builder.Entity<TeacherDiary>(b =>
 		{
 			b.ToTable(ShikshaMitraConsts.AcademicDbTablePrefix + "TeacherDiaries", ShikshaMitraConsts.DbSchema);

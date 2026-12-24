@@ -30,7 +30,7 @@ public class EmployeeCompensationRevision : FullAuditedAggregateRoot<Guid>, IMul
 	public string EsiManagementMode { get; private set; } = ShikshaMitra.HR.Payroll.Statutory.EsiManagement.InPlatform;
 	public Guid? EsiPolicyId { get; private set; }
 	public string? EsiExternalReason { get; private set; }
-	public string StatutoryProfile { get; private set; } = "IN-GJ";
+	public string StatutoryProfile { get; private set; } = string.Empty;
 	public string CalculationSnapshotJson { get; private set; } = "{}";
 	public string IdempotencyKey { get; private set; } = string.Empty;
 	public string OverridesJson { get; private set; } = "[]";

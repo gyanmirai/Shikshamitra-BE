@@ -131,14 +131,16 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		using (var seed = uows.Begin(requiresNew: true, isTransactional: true))
 		{
 			var db = await services.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var identifiers = ProtectedStaffFixture.Identifiers(services.ServiceProvider.GetRequiredService<ICurrentTenant>(),
+				Guid.Parse(TestAuthHandler.TestTenantId), 25001, 0);
 			await db.Database.ExecuteSqlInterpolatedAsync($"""
 				WITH clones AS MATERIALIZED (
-				SELECT jsonb_populate_record(NULL::"AppEmployees", to_jsonb(source) || jsonb_build_object(
+				SELECT jsonb_populate_record(NULL::"AppEmployees", to_jsonb(source) || staff.fields || jsonb_build_object(
 				  'Id', gen_random_uuid(), 'UserId', NULL, 'EmployeeCode', 'REPORT-BULK-' || n,
 				  'Department', 'Reporting bulk acceptance', 'FirstName', 'Synthetic bulk staff',
-				  'Email', NULL, 'PanNo', 'RBUL' || lpad(n::text, 6, '0'), 'AdharNo', '999' || lpad(n::text, 9, '0'))) AS employee
+				  'Email', NULL)) AS employee
 				FROM (SELECT * FROM "AppEmployees" WHERE "TenantId" = {Guid.Parse(TestAuthHandler.TestTenantId)} AND NOT "IsDeleted" LIMIT 1) source
-				CROSS JOIN generate_series(1, 25001) n
+				CROSS JOIN jsonb_array_elements({identifiers}::jsonb) WITH ORDINALITY AS staff(fields, n)
 				)
 				INSERT INTO "AppEmployees" SELECT (employee).* FROM clones
 				""");

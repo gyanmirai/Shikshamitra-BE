@@ -42,6 +42,7 @@ public class PayrollSettingsActionWorkflow_Tests : ShikshaMitraApplicationTestBa
 		service.LazyServiceProvider = new AbpLazyServiceProvider(new AuthorizationProvider(ServiceProvider, authorization));
 		var input = new SaveSalaryTemplateDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Name = "Synthetic independent authority", Description = "In-memory authorization regression",
 			DefaultSalaryBasis = "EMPLOYER_COST", DefaultProtectionPolicy = "PROTECT_EMPLOYER_COST",
 			DefaultEsiManagementMode = "EXTERNAL", DefaultEsiExternalReason = "Synthetic component-only fixture",
@@ -56,6 +57,7 @@ public class PayrollSettingsActionWorkflow_Tests : ShikshaMitraApplicationTestBa
 			input.SampleEffectiveMonth = new DateTime(2026, 9, 1);
 			var preview = await WithUnitOfWorkAsync(() => service.PreviewAsync(new()
 			{
+				StatutoryProfile = input.StatutoryProfile,
 				TemplateId = id, ExpectedActiveVersionId = input.ExpectedActiveVersionId, ConcurrencyStamp = input.ConcurrencyStamp,
 				Rules = input.Rules, SalaryBasis = input.DefaultSalaryBasis, ProtectionPolicy = input.DefaultProtectionPolicy,
 				MonthlyAmount = input.SampleMonthlyAmount, EffectiveMonth = input.SampleEffectiveMonth,

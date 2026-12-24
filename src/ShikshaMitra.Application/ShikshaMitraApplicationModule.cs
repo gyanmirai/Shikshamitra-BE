@@ -36,7 +36,7 @@ public class ShikshaMitraApplicationModule : AbpModule
 			options.ValueProviders.Add<DatabaseRolePermissionValueProvider>();
 			options.ValueProviders.Add<UserPermissionDenyValueProvider>();
 		});
-		context.Services.AddDataProtection();
+		SharedDataProtection.Configure(context.Services, context.Services.GetConfiguration());
 		context.Services.Replace(ServiceDescriptor.Transient<IPermissionAppService, ShikshaMitraPermissionAppService>());
 		context.Services.Replace(ServiceDescriptor.Transient<PermissionAppService, ShikshaMitraPermissionAppService>());
 		context.Services.Replace(ServiceDescriptor.Transient<IIdentityRoleAppService, SchoolIdentityRoleAppService>());

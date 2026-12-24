@@ -104,6 +104,7 @@ public class FeeAdjustmentDetailDto
     public Guid StudentId { get; set; }
     public string StudentName { get; set; } = string.Empty;
     public int? StudentGrNo { get; set; }
+    public string? StudentGrNumber { get; set; }
     public string? RollNo { get; set; }
     public string? ClassName { get; set; }
     public string? DivisionName { get; set; }

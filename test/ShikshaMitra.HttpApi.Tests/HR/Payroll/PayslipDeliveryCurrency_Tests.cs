@@ -123,7 +123,7 @@ public class PayslipDeliveryCurrency_Tests
 				new CalculatePayslipCorrectionDto { ConcurrencyStamp = draft.ConcurrencyStamp, Attendance = draft.Attendance }, Json);
 			await EsiPayrollWorkflowScenario.RequireSuccess(response);
 			var calculated = (await response.Content.ReadFromJsonAsync<PayslipCorrectionDto>(Json))!;
-			calculated.Candidate!.NetPay.ShouldBeLessThan((double) draft.OriginalNetPay);
+			calculated.Candidate!.NetPay.ShouldBeLessThan(draft.OriginalNetPay);
 			response = await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/review",
 				new PayslipCorrectionActionDto { ConcurrencyStamp = calculated.ConcurrencyStamp }, Json);
 			await EsiPayrollWorkflowScenario.RequireSuccess(response);
@@ -357,6 +357,8 @@ public class PayslipDeliveryCurrency_Tests
 	{
 		private int _locks;
 		public Task<Guid> ReadAsync() => inner.ReadAsync();
+		public Task<Guid> ReadMonthAsync(string month) => inner.ReadMonthAsync(month);
+		public Task<Guid> LockMonthAsync(string month) => inner.LockMonthAsync(month);
 		public async Task<Guid> LockAsync()
 		{
 			if (++_locks == 2) await beforeSend();

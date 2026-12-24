@@ -32,6 +32,7 @@ Search by type name.
 ## For agents
 
 - Check [policy interactions](./references/policy-architecture.md) and [export authorization](./references/hr-table-exports.md) before changing shared behavior.
+- Configure [employee field protection](./references/employee-field-protection.md) before reading or seeding employee data.
 - Consult [ESIC](./references/esic-compensation-design.md) and [payslip requirements](./references/payslip-design.md) for payroll design and pending work.
 - HR owns [employee shifts](product.md#employee-work-shifts), [shift APIs](api.md#employee-work-shift-apis) and [cutover](workflows.md#employee-work-shift-cutover).
   Institute Setup owns school shifts.

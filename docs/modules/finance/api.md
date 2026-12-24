@@ -574,6 +574,10 @@ Use backend constants as the security source of truth.
 Known Finance families include `Finance.Fees.Charges.*`, `Finance.Fees.Concession.*`, `Finance.Fees.Adjustment.*`, and related Fees, Accounts, Reports, and Audit permissions.
 
 Fee adjustments define `Finance.Fees.Adjustment.{View|Add|Approve|Reject|Delete}`.
+Adjustment application rows return the current display GR number as `grNumber`. Adjustment details
+return it as `studentGrNumber`, preserving prefixes and zero padding, with the legacy numeric GR
+number used when no formatted value exists. The nullable numeric `studentGrNo` remains available
+for existing clients. Adjustment search and student column filters use the same display value.
 Add does not confer a decision grant; Apply and its context require Approve, while
 Reject requires Reject. Explicit decisions require an independent reviewer with View,
 the exact decision grant, and current student scope. Ordinary reviewers also require a

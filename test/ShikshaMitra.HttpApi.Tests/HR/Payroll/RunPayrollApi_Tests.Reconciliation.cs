@@ -29,21 +29,21 @@ public partial class RunPayrollApi_Tests
 		var original = await GetSalarySlipResponseAsync(staff.Id, "JUNE-2026");
 		original.NetPay.ShouldBe(june);
 
-		async Task<double> ReconcileAsync(string month, string slipMonth, string attendanceDate, decimal credit, double? previousNet = null)
+		async Task<decimal> ReconcileAsync(string month, string slipMonth, string attendanceDate, decimal credit, decimal? previousNet = null)
 		{
 			await MarkAttendanceAsync(staff.Id, attendanceDate);
 			if (credit > 0) await CreatePayrollAdjustmentAsync(staff.Id, month, credit);
 			var preview = await GetPayrollPreviewAsync(month, forceRefresh: true);
 			var item = preview.Items.Single(row => row.EmployeeId == staff.Id);
 			if (previousNet.HasValue) item.PreviousMonthNetPay.ShouldBe(previousNet);
-			item.PayableDays.ShouldBe(1d);
+			item.PayableDays.ShouldBe(1m);
 			item.BasisDays.ShouldBeGreaterThan(0);
 
 			var regular = Math.Round(monthlyGross / (decimal)item.BasisDays, 2, MidpointRounding.AwayFromZero);
 			var staffPf = Math.Round(regular * 0.12m, 0, MidpointRounding.AwayFromZero);
-			var takeHome = (double)(regular + credit - staffPf);
-			item.GrossSalary.ShouldBe((double)regular);
-			item.TotalDeduction.ShouldBe((double)staffPf);
+			var takeHome = (regular + credit - staffPf);
+			item.GrossSalary.ShouldBe(regular);
+			item.TotalDeduction.ShouldBe(staffPf);
 			item.NetPay.ShouldBe(takeHome);
 
 			await ReviewAndLockPayrollAsync(staff.Id, month);
@@ -51,7 +51,7 @@ public partial class RunPayrollApi_Tests
 			issued.AdditionalEarnings.ShouldBe(credit);
 			issued.NetPay.ShouldBe(takeHome);
 			issued.Deductions.Single(line => line.Name.StartsWith("Provident Fund -", StringComparison.OrdinalIgnoreCase))
-				.Amount.ShouldBe((double)staffPf);
+				.Amount.ShouldBe(staffPf);
 			return takeHome;
 		}
 	}

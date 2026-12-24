@@ -503,6 +503,7 @@ public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Em
 			$"/api/payroll/employees/{employeeId}/compensation",
 			await PayrollTestHelper.BindEsiPolicyVersionAsync(Client, new SaveEmployeeCompensationDto
 			{
+				StatutoryProfile = "IN-GJ",
 				TemplateVersionId = version.Id,
 				SalaryBasis = version.DefaultSalaryBasis,
 				ProtectionPolicy = version.DefaultProtectionPolicy,

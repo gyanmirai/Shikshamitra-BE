@@ -17,6 +17,7 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 public class PayrollRunSnapshotStore(
 	IRepository<PayrollRunReview, Guid> payrollRunReviewRepository,
 	IRepository<PayrollRunItemSnapshot, Guid> payrollRunItemSnapshotRepository,
+	PayrollReviewContinuity continuity,
 	ICurrentTenant currentTenant,
 	IGuidGenerator guidGenerator,
 	IUnitOfWorkManager unitOfWorkManager,
@@ -50,7 +51,8 @@ public class PayrollRunSnapshotStore(
 			new Dictionary<Guid, PayrollBasisCaptureResult>());
 
 	internal async Task UpsertWithAttendanceBasisAsync(string monthYear, IReadOnlyCollection<RunPayrollItem> items,
-		bool preserveReviewedSnapshots, Guid inputRevision, IReadOnlyDictionary<Guid, PayrollBasisCaptureResult> attendanceEvidence)
+		bool preserveReviewedSnapshots, Guid inputRevision, IReadOnlyDictionary<Guid, PayrollBasisCaptureResult> attendanceEvidence,
+		PayrollPreviewRun? publishingRun = null)
 	{
 		var existingByEmployee = (await GetForEmployeesAsync(monthYear, items.Select(x => x.EmployeeId).ToArray()))
 			.ToDictionary(x => x.EmployeeId, x => x);
@@ -82,7 +84,7 @@ public class PayrollRunSnapshotStore(
 					existing.GetProperty<bool>(CurrentZoneUnavailableProperty) != currentZoneUnavailable;
 				if (basisChanged && preserveReviewedSnapshots && existing.ReviewStatus == ReviewStatuses.Reviewed)
 					throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
-				var shouldResetReview = !preserveReviewedSnapshots &&
+				var shouldResetReview = publishingRun is null && !preserveReviewedSnapshots &&
 					existing.ReviewStatus == ReviewStatuses.Reviewed &&
 					(basisChanged || PayrollRunProjection.SnapshotValuesChanged(existing, item, issuesJson, attendancePolicyWarningsJson,
 						earningsJson, deductionsJson, employerContributionsJson, adjustmentsJson));
@@ -96,7 +98,6 @@ public class PayrollRunSnapshotStore(
 					await DeleteReviewForEmployeeAsync(monthYear, item.EmployeeId);
 				}
 
-				await payrollRunItemSnapshotRepository.UpdateAsync(existing, autoSave: false);
 				continue;
 			}
 
@@ -116,6 +117,17 @@ public class PayrollRunSnapshotStore(
 			await payrollRunItemSnapshotRepository.InsertManyAsync(newSnapshots, autoSave: false);
 
 		await unitOfWorkManager.Current!.SaveChangesAsync();
+
+		// Compare stored values after database rounding and JSON normalization, under the publication lock.
+		if (publishingRun != null)
+		{
+			var reviewedIds = existingByEmployee.Values.Where(x => !x.IsLocked && x.ReviewStatus == ReviewStatuses.Reviewed)
+				.Select(x => x.EmployeeId).ToArray();
+			if (reviewedIds.Length == 0) return;
+			var persisted = (await GetForEmployeesAsync(monthYear, reviewedIds, trackChanges: false)).ToDictionary(x => x.EmployeeId);
+			await continuity.ReconcileAsync(publishingRun, existingByEmployee, persisted);
+			await unitOfWorkManager.Current.SaveChangesAsync();
+		}
 	}
 
 	private static void SetZoneEvidence(PayrollRunItemSnapshot snapshot, bool unavailable)

@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-10-08
+updated_on: 2026-12-23
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -14,12 +14,31 @@ TL;DR: bootstrap one host account, provision schools transactionally and suspend
 
 ## Bootstrap
 
-Configure ShikshaMitra__HostAdmin__Email and ShikshaMitra__HostAdmin__Password through secure environment configuration before the first migrator seed.
-ShikshaMitra__HostAdmin__UserName defaults to admin.
+Routine deployment with `ShikshaMitra__Seeders__Enabled=false` applies only schema changes.
+For an approved first installation, run DbMigrator separately with `ShikshaMitra__Seeders__Enabled=true` and `ShikshaMitra__Seeders__Profile=Minimal`.
+Set `DOTNET_ENVIRONMENT` explicitly to the target environment and run the Release DLL from its directory for both preflight and installation.
+When running from source, use `dotnet run --no-launch-profile -c Release` because the development launch profile selects Development and skips production checks.
+Set `ShikshaMitra__HostAdmin__Email` and `ShikshaMitra__HostAdmin__Password` through secure configuration.
+`ShikshaMitra__HostAdmin__UserName` defaults to admin.
+Keep the same username on reruns.
+Configure client IDs and redirect URLs for the destination.
+Outside Development, supply a distinct `OpenIddict__Applications__ShikshaMitra_NextJs__ClientSecret` through secure configuration if that confidential client is enabled.
+Set the matching client ID and secret for the frontend server's sign-in and token refresh handlers before testing.
+Keep these credentials out of browser code, logs and documentation.
+Bootstrap does not rotate existing client secrets.
+Use `--check-bootstrap-configuration` to validate first-install credentials are present and the active profile and confidential client settings pass preflight without contacting the database.
+Verify each root URL separately because the packaged defaults target local development.
+Minimal registers only configured callbacks and skips the extra localhost aliases used by demo seeding.
+
+Minimal creates the host account and missing OpenID scopes and applications in one transaction.
+It skips generic identity and sample-school seeding even when test logins or forced reruns are enabled.
+An omitted or blank profile selects Minimal.
+Unknown profiles fail before migration when seeding is enabled.
+Only an explicit FastDemo or FullDemo profile with `DOTNET_ENVIRONMENT=Development` can run sample-school seeding.
+Use demo profiles only on isolated disposable development databases.
+
 An existing account is reused untouched.
 A new account is created with normal identity validation and assigned the admin role.
-Generic identity seeding receives the same username, preventing a second default host login.
-The [ABP 9 identity seeder](https://github.com/abpframework/abp/blob/9.0.0/modules/identity/src/Volo.Abp.Identity.Domain/Volo/Abp/Identity/IdentityDataSeeder.cs) returns when that administrator already exists.
 Only a newly created host admin role receives the four tenant-management defaults.
 Existing roles and accounts keep their current grants, including deliberate revocations.
 An operator must explicitly grant `AbpTenantManagement.Tenants.ManageStatus` to an existing authorized host administrator through ABP permission management before enabling status changes.

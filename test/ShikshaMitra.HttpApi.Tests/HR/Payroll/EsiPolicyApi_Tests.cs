@@ -41,7 +41,7 @@ public class EsiPolicyApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMit
 		var policy = await CreateAsync();
 		var catalog = await GetAndReadAsync<SalaryTemplateComponentCatalogDto>("/api/payroll/salary-templates/component-catalog");
 		var earning = catalog.Items.First(x => x.LineKind == "EARNING");
-		var request = new PreviewSalaryTemplateRequestDto { SalaryBasis = "GROSS", MonthlyAmount = 10000m,
+		var request = new PreviewSalaryTemplateRequestDto { StatutoryProfile = "IN-GJ", SalaryBasis = "GROSS", MonthlyAmount = 10000m,
 			EffectiveMonth = new(2046, 4, 1), EsiPolicyId = policy.Id, Rules = [new SalaryTemplateRuleDto
 			{ ComponentId = earning.ComponentId, SemanticType = "BASIC", LineKind = "EARNING", FormulaType = "PERCENTAGE_OF_GROSS", Value = 100m }] };
 		var first = await PostAndReadAsync<SalaryTemplatePreviewDto>("/api/payroll/salary-templates/preview", request);
@@ -58,7 +58,7 @@ public class EsiPolicyApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMit
 		var second = await PostAndReadAsync<SalaryTemplatePreviewDto>("/api/payroll/salary-templates/preview", request);
 		second.Calculation.EmployeeStateInsurance.EmployeeContribution.ShouldBe(100m);
 		second.Calculation.EmployeeStateInsurance.EmployerContribution.ShouldBe(400m);
-		var save = new SaveSalaryTemplateDto { Name = "ESIC policy round trip " + Guid.NewGuid().ToString("N")[..8], Rules = request.Rules,
+		var save = new SaveSalaryTemplateDto { StatutoryProfile = "IN-GJ", Name = "ESIC policy round trip " + Guid.NewGuid().ToString("N")[..8], Rules = request.Rules,
 			DefaultSalaryBasis = "GROSS", DefaultEsiPolicyId = policy.Id, SampleMonthlyAmount = 10000m, SampleEffectiveMonth = request.EffectiveMonth,
 			PreviewToken = second.PreviewToken, IdempotencyKey = Guid.NewGuid().ToString("N") };
 		var template = await PostAndReadAsync<SalaryTemplateDto>("/api/payroll/salary-templates", save);

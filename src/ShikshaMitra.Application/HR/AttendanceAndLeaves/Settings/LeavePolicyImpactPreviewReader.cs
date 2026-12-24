@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -25,24 +26,7 @@ public class LeavePolicyImpactPreviewReader(
 		var revisionBefore = await revisions.ReadAsync();
 		var year = await years.GetAsync(input.AcademicYearId);
 		if (year.TenantId != CurrentTenant.Id) throw new EntityNotFoundException(typeof(AcademicYear), year.Id);
-		var from = (input.FromDate ?? input.AsOfDate).Date;
-		var to = (input.ToDate ?? input.AsOfDate).Date;
-		if (input.AsOfDate == default || from > to || input.AsOfDate.Date < from || input.AsOfDate.Date > to ||
-			from < year.StartDate.Date || to > year.EndDate.Date || (to - from).TotalDays > 400)
-			throw new BusinessException(HRErrorCodes.PolicyAssignmentRangeInvalid);
-		if (input.Action is not ("inspect" or "update" or "create" or "set-default" or "archive"))
-			throw new BusinessException(HRErrorCodes.HrPolicyInvalidType);
-		if (input.Action == "create" && input.PolicyId.HasValue)
-			throw new BusinessException(HRErrorCodes.HrPolicyInvalidVersionSnapshot);
-		if (input.Action is "update" or "create")
-		{
-			if (input.Proposal == null) throw new BusinessException(HRErrorCodes.HrPolicyInvalidVersionSnapshot);
-			var validation = await new LeavePolicyCreateRequestValidator().ValidateAsync(input.Proposal);
-			if (!validation.IsValid) throw new Volo.Abp.Validation.AbpValidationException(validation.ToString());
-			input.Proposal.Rules = input.Proposal.Rules.OrderBy(x => x.PaidType, StringComparer.Ordinal).ToList();
-			input.Proposal.ImpactScope = new() { AsOfDate = input.AsOfDate.Date, FromDate = input.FromDate?.Date,
-				ToDate = input.ToDate?.Date, ExpectedVersion = input.ExpectedVersion };
-		}
+		var (from, to) = await ValidateProposalAsync(input, year);
 		var all = await policies.GetListByAcademicYearIdAsync(year.Id, includeInactive: true);
 		var policy = input.PolicyId.HasValue ? all.SingleOrDefault(x => x.Id == input.PolicyId) : null;
 		if (input.Action != "create" && policy == null) throw new EntityNotFoundException(typeof(LeavePolicy), input.PolicyId);
@@ -101,9 +85,39 @@ public class LeavePolicyImpactPreviewReader(
 		Count("salaryDifferences", null, "No salary simulation or automatic payroll recalculation is performed.", "not_calculated");
 		result.Fingerprint = LeavePolicyImpactFingerprintBuilder.Build(CurrentTenant.Id, CurrentUser.Id,
 			revisionBefore, input, result, all, population, refs, complete);
+		var preview = BuildPreview(input, policy, result, complete);
+		return new(preview, population, refs, Differences(input, policy));
+	}
+
+	private static async Task<(DateTime From, DateTime To)> ValidateProposalAsync(LeavePolicyImpactRequest input, AcademicYear year)
+	{
+		var from = (input.FromDate ?? input.AsOfDate).Date;
+		var to = (input.ToDate ?? input.AsOfDate).Date;
+		if (input.AsOfDate == default || from > to || input.AsOfDate.Date < from || input.AsOfDate.Date > to ||
+			from < year.StartDate.Date || to > year.EndDate.Date || (to - from).TotalDays > 400)
+			throw new BusinessException(HRErrorCodes.PolicyAssignmentRangeInvalid);
+		if (input.Action is not ("inspect" or "update" or "create" or "set-default" or "archive"))
+			throw new BusinessException(HRErrorCodes.HrPolicyInvalidType);
+		if (input.Action == "create" && input.PolicyId.HasValue)
+			throw new BusinessException(HRErrorCodes.HrPolicyInvalidVersionSnapshot);
+		if (input.Action is "update" or "create")
+		{
+			if (input.Proposal == null) throw new BusinessException(HRErrorCodes.HrPolicyInvalidVersionSnapshot);
+			var validation = await new LeavePolicyCreateRequestValidator().ValidateAsync(input.Proposal);
+			if (!validation.IsValid) throw new Volo.Abp.Validation.AbpValidationException(validation.ToString());
+			input.Proposal.Rules = input.Proposal.Rules.OrderBy(x => x.PaidType, StringComparer.Ordinal).ToList();
+			input.Proposal.ImpactScope = new() { AsOfDate = input.AsOfDate.Date, FromDate = input.FromDate?.Date,
+				ToDate = input.ToDate?.Date, ExpectedVersion = input.ExpectedVersion };
+		}
+		return (from, to);
+	}
+
+	private static HrPolicyImpactPreviewDto BuildPreview(LeavePolicyImpactRequest input, LeavePolicy? policy,
+		LeavePolicyImpactDto result, bool complete)
+	{
 		var preview = new HrPolicyImpactPreviewDto
 		{
-			PolicyType = "leave", PolicyId = input.PolicyId, AcademicYearId = year.Id, Action = input.Action,
+			PolicyType = "leave", PolicyId = input.PolicyId, AcademicYearId = input.AcademicYearId, Action = input.Action,
 			CurrentVersion = policy?.Version, ProposedVersion = (policy?.Version ?? 0) + 1, LeaveImpact = result
 		};
 		var noChange = policy != null && (input.Action == "inspect" || input.Action == "set-default" && policy.IsDefault ||
@@ -117,20 +131,21 @@ public class LeavePolicyImpactPreviewReader(
 			input.Action == "update" && input.Proposal?.Status == "Active"))
 			preview.Warnings.Add(new() { Severity = "warning", Code = HRErrorCodes.AffectedEmployees,
 				Message = "Review the exact proposal and reference assessment before changing an active/default leave policy. Uncalculated balance and salary outcomes are not zero." });
-		var differences = new System.Collections.Generic.List<HrPolicyVersionDifferenceDto>();
-		if (policy != null && input.Action != "inspect")
-		{
-			var current = LeavePolicySnapshots.Capture(policy);
-			var proposed = input.Proposal ?? LeavePolicySnapshots.Capture(policy);
-			if (input.Action == "set-default") proposed.IsDefault = true;
-			if (input.Action == "archive") { proposed.Status = "Archived"; proposed.IsDefault = false; }
-			differences = HrPolicyVersionDiffBuilder.BuildDifferences(LeavePolicySnapshots.Configuration(current),
-				LeavePolicySnapshots.Configuration(proposed), new HrPolicyVersionDisplayContext());
-		}
-		return new(preview, population, refs, differences);
+		return preview;
+	}
+
+	private static List<HrPolicyVersionDifferenceDto> Differences(LeavePolicyImpactRequest input, LeavePolicy? policy)
+	{
+		if (policy is null || input.Action == "inspect") return [];
+		var current = LeavePolicySnapshots.Capture(policy);
+		var proposed = input.Proposal ?? LeavePolicySnapshots.Capture(policy);
+		if (input.Action == "set-default") proposed.IsDefault = true;
+		if (input.Action == "archive") { proposed.Status = "Archived"; proposed.IsDefault = false; }
+		return HrPolicyVersionDiffBuilder.BuildDifferences(LeavePolicySnapshots.Configuration(current),
+			LeavePolicySnapshots.Configuration(proposed), new HrPolicyVersionDisplayContext());
 	}
 }
 
 public sealed record LeavePolicyImpactAssessment(HrPolicyImpactPreviewDto Preview,
 	LeaveImpactPopulation Population, LeaveImpactReferences References,
-	System.Collections.Generic.List<HrPolicyVersionDifferenceDto> Differences);
+	List<HrPolicyVersionDifferenceDto> Differences);

@@ -42,7 +42,7 @@ public partial class PayrollPreviewRunAppService(
 		var academicYear = await academicYearResolver.ResolveAsync(request.AcademicYearId, year, month);
 		var scopedIds = await scopeResolver.ReadScopedEligibleIdsAsync(year, month);
 		var fingerprint = ScopeFingerprint(scopedIds);
-		var revision = await revisions.LockAsync();
+		var revision = await revisions.LockMonthAsync(canonicalMonth);
 		const string command = "start-preview";
 		var actor = CurrentUser.Id!.Value;
 		var requestFingerprint = PayrollSubmissionEvidence.Fingerprint(new { canonicalMonth, academicYear, fingerprint, request.Refresh });
@@ -109,7 +109,7 @@ public partial class PayrollPreviewRunAppService(
 
 	private async Task<PayrollPreviewStatusDto> ReadStatusAsync(PayrollPreviewRun run)
 	{
-		var status = ToStatus(run, await revisions.ReadAsync());
+		var status = ToStatus(run, await revisions.ReadMonthAsync(run.Month));
 		status.IsCurrent = status.IsCurrent && await IsLatestCompletedRunAsync(run);
 		if (!run.HasCurrentCalculationVersion && status.Status is "QUEUED" or "RUNNING")
 			status.Status = "SUPERSEDED";

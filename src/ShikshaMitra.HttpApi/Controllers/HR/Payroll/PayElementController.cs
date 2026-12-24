@@ -7,6 +7,7 @@ using ShikshaMitra.HR.Payroll.Settings;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.AspNetCore.Mvc;
+using Structure = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure;
 
 namespace ShikshaMitra.Controllers.HR.Payroll;
 
@@ -23,6 +24,7 @@ public class PayElementController : AbpControllerBase
         _payElementAppService = payElementAppService;
     }
 
+    [Authorize(Structure.View)]
     [HttpGet]
     [ProducesResponseType(typeof(PagedResultDto<PayElementDto>), StatusCodes.Status200OK)]
     public virtual async Task<PagedResultDto<PayElementDto>> GetListAsync([FromQuery] PagedAndSortedResultRequestDto input)
@@ -30,6 +32,7 @@ public class PayElementController : AbpControllerBase
         return await _payElementAppService.GetListAsync(input);
     }
 
+    [Authorize(Structure.View)]
     [HttpGet("{id}")]
     [ProducesResponseType(typeof(PayElementDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -38,6 +41,7 @@ public class PayElementController : AbpControllerBase
         return await _payElementAppService.GetAsync(id);
     }
 
+    [Authorize(Structure.Add)]
     [HttpPost]
     [ProducesResponseType(typeof(PayElementDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -47,6 +51,7 @@ public class PayElementController : AbpControllerBase
         return StatusCode(StatusCodes.Status201Created, result);
     }
 
+    [Authorize(Structure.Add)]
     [HttpPut("{id}")]
     [ProducesResponseType(typeof(PayElementDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -56,6 +61,7 @@ public class PayElementController : AbpControllerBase
         return await _payElementAppService.UpdateAsync(id, input);
     }
 
+    [Authorize(Structure.Delete)]
     [HttpDelete("{id}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

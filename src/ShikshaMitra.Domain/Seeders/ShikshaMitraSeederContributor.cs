@@ -42,8 +42,19 @@ public class ShikshaMitraSeederContributor : IDataSeedContributor, ITransientDep
 		_logger = logger;
 	}
 
+	private const string SampleSchoolKey = "ShikshaMitra:SampleSchool";
+
+	// Only the Development demo migrator and isolated test fixtures request this pipeline.
+	internal static DataSeedContext CreateSampleSchoolContext() =>
+		new DataSeedContext().WithProperty(SampleSchoolKey, true);
+
+	internal static bool IsSampleSchoolContext(DataSeedContext context) =>
+		!context.TenantId.HasValue && context.Properties.TryGetValue(SampleSchoolKey, out var requested) && requested is true;
+
 	public async Task SeedAsync(DataSeedContext context)
 	{
+		if (!IsSampleSchoolContext(context)) return;
+
 		var options = Seeders.ShikshaMitraSeederOptions.FromConfiguration(_configuration);
 		context.WithProperty(Seeders.ShikshaMitraSeederProfile.ContextPropertyName, options.Profile);
 

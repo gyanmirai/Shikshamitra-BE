@@ -70,6 +70,39 @@ public class PublicEmployeeApplicationLogProtection_Tests
 		audit.Actions[1].Parameters.ShouldBe("{}");
 	}
 
+	[Fact]
+	public void Sensitive_staff_actions_keep_audit_metadata_without_serialized_arguments()
+	{
+		var audit = new AuditLogInfo
+		{
+			Actions =
+			[
+				new AuditLogActionInfo
+				{
+					ServiceName = typeof(PersonalInfoController).FullName!,
+					MethodName = nameof(PersonalInfoController.CreateAsync),
+					Parameters = """{"request":{"data":"serialized personal info"}}"""
+				},
+				new AuditLogActionInfo
+				{
+					ServiceName = typeof(Payroll.EmployeePayrollAppService).FullName!,
+					MethodName = nameof(Payroll.EmployeePayrollAppService.UpdatePayrollContractAsync),
+					Parameters = """{"input":{"bankDetails":{"accountNumber":"sensitive"}}}"""
+				},
+				new AuditLogActionInfo
+				{
+					ServiceName = typeof(EmployeeApplicationController).FullName!,
+					MethodName = nameof(EmployeeApplicationController.FinalizeAsync),
+					Parameters = "malformed data"
+				}
+			]
+		};
+		using var services = new ServiceCollection().BuildServiceProvider();
+		new PublicEmployeeApplicationLogProtection().PostContribute(new AuditLogContributionContext(services, audit));
+		audit.Actions.Count.ShouldBe(3);
+		audit.Actions.ShouldAllBe(action => action.Parameters == "{}");
+	}
+
 	private sealed class RecordingSink : ILogEventSink
 	{
 		public List<LogEvent> Events { get; } = [];

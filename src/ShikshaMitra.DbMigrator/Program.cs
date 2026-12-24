@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serilog;
 using Serilog.Events;
+using ShikshaMitra.Seeders;
 
 namespace ShikshaMitra.DbMigrator;
 
@@ -35,6 +36,7 @@ static class Program
 				using var host = CreateHostBuilder(args).Build();
 				var configuration = host.Services.GetRequiredService<IConfiguration>();
 				var environment = host.Services.GetRequiredService<IHostEnvironment>();
+				ShikshaMitraSeederOptions.ForMigration(configuration, environment.IsDevelopment());
 				var hasEmail = !string.IsNullOrWhiteSpace(configuration["ShikshaMitra:HostAdmin:Email"]);
 				var hasPassword = !string.IsNullOrWhiteSpace(configuration["ShikshaMitra:HostAdmin:Password"]);
 				Log.Information("Bootstrap configuration check: Environment={Environment}, EmailConfigured={EmailConfigured}, PasswordConfigured={PasswordConfigured}. No migrations or seeders were run.",

@@ -1377,6 +1377,61 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
 	}
 
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Payroll_requires_both_employee_and_salary_view(bool employeeView)
+	{
+		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "PayScope");
+		var url = $"{BaseUrl}/{id}/payroll";
+		var seed = BuildPayrollContract();
+		(await Client.PutAsJsonAsync(url, seed, JsonOptions)).EnsureSuccessStatusCode();
+		using var reader = CreatePermissionClient(employeeView ? ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View :
+			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View);
+		using var response = await reader.GetAsync(url);
+		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await response.Content.ReadAsStringAsync()).ShouldNotContain(seed.BankDetails!.AccountNumber!);
+	}
+
+	[Theory]
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	[InlineData(true, true)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Payroll_readers_need_both_edit_actions_for_full_bank_account(bool employeeEdit, bool payrollEdit)
+	{
+		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "PayMask");
+		var url = $"{BaseUrl}/{id}/payroll";
+		var seed = BuildPayrollContract();
+		(await Client.PutAsJsonAsync(url, seed, JsonOptions)).EnsureSuccessStatusCode();
+		var grants = new List<string> { ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View,
+			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View };
+		if (employeeEdit) grants.Add(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit);
+		if (payrollEdit) grants.Add(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add);
+		using var reader = CreatePermissionClient(grants.ToArray());
+		var result = await reader.GetFromJsonAsync<EmployeePayrollResponse>(url, JsonOptions);
+		var number = seed.BankDetails!.AccountNumber!;
+		result!.BankDetails!.AccountNumber.ShouldBe(employeeEdit && payrollEdit ? number : "XXXX" + number[^4..]);
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Directory_readers_cannot_see_personal_tax_or_identity_numbers()
+	{
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "PrivateIds");
+		using var reader = CreatePermissionClient(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View);
+		var path = $"{BaseUrl}/{employee.Id}/personal-info";
+		var full = await Client.GetStringAsync(path);
+		var limited = await reader.GetStringAsync(path);
+		foreach (var value in new[] { employee.PanNo, employee.AdharNo })
+		{
+			value.ShouldNotBeNullOrWhiteSpace();
+			full.ShouldContain(value!);
+			limited.ShouldNotContain(value!);
+		}
+	}
+
 	private HttpClient CreatePermissionClient(params string[] permissions)
 	{
 		var client = Factory.CreateClient();

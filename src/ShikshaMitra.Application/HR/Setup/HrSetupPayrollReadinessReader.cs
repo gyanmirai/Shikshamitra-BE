@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Payroll.Templates;
@@ -38,7 +39,7 @@ public class HrSetupPayrollReadinessReader(
 				CanConfigure = await permissions.IsGrantedAsync(H.PayrollManagement_SettingsEarningComponents.View) && await permissions.IsGrantedAsync(H.PayrollManagement_SettingsEarningComponents.Add) }
 		};
 		var templateRows = await templates.GetListAsync(x => x.TenantId == tenantId);
-		var versionRows = await versions.GetListAsync(x => x.TenantId == tenantId);
+		var versionRows = await versions.GetListAsync(x => x.TenantId == tenantId && x.Status == SalaryTemplateStatus.Published);
 		var deductionIds = (await deductions.GetListAsync(x => x.TenantId == tenantId && x.IsActive)).Select(x => x.Id).ToHashSet();
 		var month = new DateTime(now.Year, now.Month, 1);
 		var schoolNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(now, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
@@ -54,35 +55,14 @@ public class HrSetupPayrollReadinessReader(
 		var pfRules = await pf.GetListAsync(x => x.TenantId == tenantId && x.IsActive && x.EffectiveFrom <= coverageMonth &&
 			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= coverageMonth) && (x.EmployeePercentage > 0 || x.EmployerPercentage > 0));
 		var coverageRequiresRule = currentCoverage?.IsCovered == true;
-		var taxRules = await professionalTax.GetForPayrollMonthAsync(month, "IN-GJ", tenantId);
+		var taxRules = await professionalTax.GetByJurisdictionAsync(coverageMonth, tenantId);
 		var esiRules = await esiPolicies.ResolveAllAsync(month);
 		var configurations = await esiConfigurations.GetListAsync(x => x.TenantId == tenantId && !x.IsCancelled && x.EffectiveMonth <= month);
-		var dependencies = new HashSet<string>();
-		var usable = false;
-		foreach (var template in templateRows.Where(x => x.Status == SalaryTemplateStatus.Published))
-		{
-			var version = versionRows.SingleOrDefault(x => x.TemplateId == template.Id && x.VersionNumber == template.PublishedVersion && x.Status == SalaryTemplateStatus.Published);
-			if (version == null) continue;
-			try
-			{
-				var rules = version.GetRules();
-				SalaryTemplateCalculator.ValidateRules(rules);
-				var missing = new HashSet<string>();
-				if (rules.Any(x => x.LineKind == SalaryTemplateLineKind.Earning && !valid.Contains(x.ComponentId))) missing.Add("earnings");
-				if (rules.Any(x => x.LineKind == SalaryTemplateLineKind.Deduction && !deductionIds.Contains(x.ComponentId))) missing.Add("deductions");
-				if ((version.DefaultPfApplicable || rules.Any(x => x.FormulaType == SalaryTemplateFormulaType.EmployeeProvidentFund)) &&
-					(!version.DefaultPfRuleId.HasValue || !pfRules.Any(x => x.Id == version.DefaultPfRuleId))) missing.Add("pf");
-				if (rules.Any(x => x.FormulaType == SalaryTemplateFormulaType.ProfessionalTax) && !taxRules.Any(x => x.JurisdictionCode == "IN-GJ")) missing.Add("professional-tax");
-				if (version.DefaultEsiManagementMode == EsiManagement.InPlatform &&
-					(!version.DefaultEsiPolicyId.HasValue || !esiRules.TryGetValue(version.DefaultEsiPolicyId.Value, out var esi) || esi.Policy.IsArchived || configurations.Count == 0)) missing.Add("esi");
-				dependencies.UnionWith(missing);
-				if (missing.Count == 0 && !SalaryTemplateAppService.RequiresSetup(version)) { usable = true; break; }
-			}
-			catch (BusinessException) { /* Persisted invalid rules require template repair. */ }
-			catch (JsonException) { /* Persisted malformed rules must not be reported as usable. */ }
-			catch (ArgumentException) { /* Persisted invalid fields require template repair. */ }
-		}
-		result.Add(new() { Code = "salary-template", Step = "salary", State = usable ? "ready" : templateRows.Count == 0 ? "missing" : templateRows.All(x => x.Status == SalaryTemplateStatus.Archived) ? "inactive" : "invalid",
+		var available = new TemplateDependencies(valid, deductionIds, pfRules.Select(x => x.Id).ToHashSet(),
+			taxRules.Keys.Any(PayrollJurisdiction.IsSupported),
+			configurations.Count == 0 ? [] : esiRules.Where(x => !x.Value.Policy.IsArchived).Select(x => x.Key).ToHashSet());
+		var (usable, dependencies) = AssessTemplates(templateRows, versionRows, available);
+		result.Add(new() { Code = "salary-template", Step = "salary", State = TemplateState(templateRows, usable),
 			Reason = usable ? "An active salary template and its required dependencies are usable." : "Create or repair an active salary template, preview it, and resolve its required dependencies.",
 			CanConfigure = await permissions.IsGrantedAsync(H.PayrollManagement_SettingsSalaryTemplates.View) && (await permissions.IsGrantedAsync(H.PayrollManagement_SettingsSalaryTemplates.Add) || await permissions.IsGrantedAsync(H.PayrollManagement_SettingsSalaryTemplates.Edit)) });
 		if (coverageRequiresRule)
@@ -97,6 +77,49 @@ public class HrSetupPayrollReadinessReader(
 				result.Add(new() { Code = dependency, Step = "salary", State = "missing", Reason = $"Resolve {dependency} configuration required by the salary template, then preview and save the template again.",
 					CanConfigure = await CanConfigureDependencyAsync(dependency) });
 		return result;
+	}
+
+	private static string TemplateState(IReadOnlyCollection<SalaryStructureTemplate> templates, bool usable)
+	{
+		if (usable) return "ready";
+		if (templates.Count == 0) return "missing";
+		return templates.All(x => x.Status == SalaryTemplateStatus.Archived) ? "inactive" : "invalid";
+	}
+
+	private sealed record TemplateDependencies(HashSet<Guid> Earnings, HashSet<Guid> Deductions, HashSet<Guid> PfRules,
+		bool HasTaxSlabs, HashSet<Guid> EsiPolicies);
+
+	private static (bool Usable, HashSet<string> Missing) AssessTemplates(
+		IEnumerable<SalaryStructureTemplate> templateRows, IEnumerable<SalaryStructureTemplateVersion> versionRows,
+		TemplateDependencies available)
+	{
+		var dependencies = new HashSet<string>();
+		var published = versionRows.ToLookup(x => (x.TemplateId, x.VersionNumber));
+		foreach (var template in templateRows.Where(x => x.Status == SalaryTemplateStatus.Published))
+		{
+			if (template.PublishedVersion is not { } number) continue;
+			var version = published[(template.Id, number)].SingleOrDefault();
+			if (version == null) continue;
+			try
+			{
+				var rules = version.GetRules();
+				SalaryTemplateCalculator.ValidateRules(rules);
+				var missing = new HashSet<string>();
+				if (rules.Any(x => x.LineKind == SalaryTemplateLineKind.Earning && !available.Earnings.Contains(x.ComponentId))) missing.Add("earnings");
+				if (rules.Any(x => x.LineKind == SalaryTemplateLineKind.Deduction && !available.Deductions.Contains(x.ComponentId))) missing.Add("deductions");
+				if ((version.DefaultPfApplicable || rules.Any(x => x.FormulaType == SalaryTemplateFormulaType.EmployeeProvidentFund)) &&
+					(version.DefaultPfRuleId is not { } pfId || !available.PfRules.Contains(pfId))) missing.Add("pf");
+				if (rules.Any(x => x.FormulaType == SalaryTemplateFormulaType.ProfessionalTax) && !available.HasTaxSlabs) missing.Add("professional-tax");
+				if (version.DefaultEsiManagementMode == EsiManagement.InPlatform &&
+					(version.DefaultEsiPolicyId is not { } esiId || !available.EsiPolicies.Contains(esiId))) missing.Add("esi");
+				dependencies.UnionWith(missing);
+				if (missing.Count == 0 && !SalaryTemplateAppService.RequiresSetup(version)) return (true, dependencies);
+			}
+			catch (BusinessException) { /* Persisted invalid rules require template repair. */ }
+			catch (JsonException) { /* Persisted malformed rules must not be reported as usable. */ }
+			catch (ArgumentException) { /* Persisted invalid fields require template repair. */ }
+		}
+		return (false, dependencies);
 	}
 
 	private async Task<bool> CanConfigureDependencyAsync(string dependency) => dependency switch

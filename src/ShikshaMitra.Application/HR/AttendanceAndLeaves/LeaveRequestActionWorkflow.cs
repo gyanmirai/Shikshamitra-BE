@@ -80,7 +80,7 @@ public partial class LeaveRequestActionWorkflow(
 			approvedLeaveUnits,
 			approvedWindow,
 			input?.Remarks);
-		await payrollSnapshotReviewInvalidator.InvalidateUnlockedForEmployeesAsync(new[] { leave.EmployeeId });
+		await payrollSnapshotReviewInvalidator.InvalidateLeaveAsync(leave);
 
 		return new LeaveActionResultDto
 		{
@@ -109,7 +109,6 @@ public partial class LeaveRequestActionWorkflow(
 			leave,
 			EmployeeLeaveStatusType.Rejected,
 			rejectionReason: input.Remarks);
-		await payrollSnapshotReviewInvalidator.InvalidateUnlockedForEmployeesAsync(new[] { leave.EmployeeId });
 
 		return new LeaveActionResultDto
 		{

@@ -30,7 +30,6 @@ public class SalaryTemplateEsiContextResolver(
 
 	internal async Task<SalaryTemplateEsiResolution> ResolveAsync(
 		DateTime effectiveMonth,
-		string jurisdictionCode,
 		Guid? employeeId, Guid? policyId = null, bool allowArchived = true)
 	{
 		var monthStart = new DateTime(effectiveMonth.Year, effectiveMonth.Month, 1);

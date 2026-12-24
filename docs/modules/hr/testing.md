@@ -176,7 +176,7 @@ Compare the per-route warm p95 with the 1,000 ms target and check the combined E
 The fixture uses synthetic authentication and defaults to eight marked days per employee.
 For a dense history of 110,000 attendance records, use a fresh disposable database and set `HR_ATTENDANCE_REGISTER_DENSE=1` to seed 220 marked days for each of 500 employees.
 The command observer verifies that summaries omit detailed punch evidence and that expanding an employee retrieves it.
-Test concurrent writes and browser latency separately.
+Use the mixed school test below for concurrent corrections and measure browser latency separately.
 
 #### Sustained attendance reads
 
@@ -200,11 +200,28 @@ Only successful requests contribute to latency percentiles, and p99 at this samp
 Use [server timing diagnostics](../../common/testing/api-performance-diagnostics.md) to interpret the database and connection timings.
 This stress profile excludes network, real token validation, browser rendering, other tenants and concurrent writes.
 
+#### Concurrent attendance corrections across schools
+
+Set `HR_ATTENDANCE_REGISTER_MIXED_TEST_POSTGRES` to a new empty loopback `payroll_tests_*` database.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~Measures_register_reads_during_corrections" --logger "console;verbosity=detailed"` and verify one test ran without skips.
+The [mixed workload](../../../test/ShikshaMitra.HttpApi.Tests/HR/AttendanceAndLeaves/AttendanceRegisterPostgresCapacity_Tests.Mixed.cs) gives two synthetic schools the same staff names, codes and dates but distinct identities and records.
+Each school has 500 employees with 220 recorded days each.
+Each of 20 rounds starts eight in-process HTTP requests, four per school.
+They cover annual pages, monthly pages filtered by present status and editable payroll, a single day of employee detail and a correction to that day's remarks that preserves both punches.
+The test checks scope, totals, pagination, accepted corrections and the final saved remark in each school.
+Review first requests separately and compare the 40 warm samples per route with the one-second p95 target.
+Set `HR_ATTENDANCE_REGISTER_SUSTAINED=1` for 100 rounds, or 200 warm samples per route, on another empty database.
+Compare the first request database and connection timings with the full response before attributing cold latency to SQL.
+The host initializes the register and payroll service graphs without reading any school data.
+After the measured rounds, two writers in each school simultaneously edit the same employee day.
+Both corrections must succeed, and the saved row must retain one of that school's remarks, present status and the original hours.
+This fixture uses synthetic authentication and does not cover network latency or changes to paid time.
+
 ### HR release checks
 
 Run the HR release checks and the suites in the [security regression workflow](../../../.github/workflows/security-regression.yml) locally before merging HR work.
-The [deployment workflow](../../../.github/workflows/deploy.yml) starts on pushes to main and can migrate and deploy to staging without waiting for those suites.
-See the [deployment regression gate](#deployment-regression-gate) for the difference between the current workflow and the test expectation.
+The [backend deployment workflow](../../../.github/workflows/deploy.yml) runs security and HR release checks on main before validating the build.
+Staging migration and deployment require a manual run on main after the [deployment regression gate](#deployment-regression-gate) passes.
 The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks employee and onboarding permissions, attendance, appraisal access, payroll calculations, section review, direct payslip guards, worker recovery and concurrent closes.
 The script reports a failed check for missing results, skipped tests or failures.
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
@@ -313,6 +330,11 @@ View permission without employee scope must fail through HTTP before any review 
 
 ## Payroll calculations and delivery
 
+Run `EmployeePayrollApi_Tests` for the permission matrix and masked reads, and `PayrollContractBoundary_Tests` for decimal serialization and overlapping ranges across jurisdictions.
+Use `SalarySummaryApi_Tests` for preview and saved-state parity and `SalaryTemplatePreviewProof_Tests` for separate service providers sharing an encrypted key ring.
+The `ProtectEmployeeDataAndScopePayrollMonths` migration requires empty employee, payroll detail and issued document tables in both directions.
+Use a fresh disposable database for migration tests.
+
 ### CTC protection checks
 
 Run `PayrollSalaryProtectionTests` for period proration, PF rounding, ESIC coverage, one-time amounts, and unsolvable earning allocations.
@@ -348,8 +370,8 @@ See [payslip acceptance](references/payslip-design.md) for artifact, evidence an
 
 Check `SecurityReleaseWorkflow_Tests` when reviewing the release gate.
 The deployment contract expects security and HR checks before publishing and a manual staging deployment.
-The current workflow on main runs the migrator and deploys on push without those job dependencies.
-Report the conflict separately from the HR test results and run the [HR release checks](#hr-release-checks) locally.
+Main-branch pushes validate security, HR and the Release build. The manual staging run repeats these checks before migration and deployment.
+For populated HR protection upgrades, complete the [coordinated migration procedure](references/employee-field-protection.md#upgrade-populated-hr-storage) before starting the normal manual staging deployment. The migrator retains its maintenance safeguard.
 Deployment must stop if an unknown non-empty migration history cannot be reconciled with the current baseline.
 The migration bridge accepts only the validated legacy baseline and verifies the required baseline tables and folded admission fields before adding the current baseline alias.
 The default leave-policy migration fails if duplicate active defaults already exist and then installs the tenant-and-academic-year uniqueness guard.

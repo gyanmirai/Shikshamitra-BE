@@ -67,9 +67,12 @@ public class LeavePolicyImpactPopulationReader(
 		return new(complete, rows, boundaryRows.Select(x => $"{x.Id}:{x.ConcurrencyStamp}").ToList());
 	}
 
-	private static string OperationalConfiguration(LeavePolicyCreateRequest input) => System.Text.Json.JsonSerializer.Serialize(new
+	private static string OperationalConfiguration(LeavePolicyCreateRequest input) => LeavePolicySnapshots.Configuration(new()
 	{
-		input.Status, input.EffectiveFrom, input.EffectiveTo, Rules = input.Rules.Where(x => x.IsActive).OrderBy(x => x.PaidType)
+		Status = input.Status,
+		EffectiveFrom = input.EffectiveFrom,
+		EffectiveTo = input.EffectiveTo,
+		Rules = input.Rules.Where(x => x.IsActive).ToList()
 	});
 }
 

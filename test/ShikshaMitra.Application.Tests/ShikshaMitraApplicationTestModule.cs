@@ -94,6 +94,8 @@ internal sealed class NonTransactionalPayrollInputRevisionStore(
             .Select(x => x.Revision).FirstOrDefaultAsync();
     }
     public Task<Guid> LockAsync() => ReadAsync();
+    public Task<Guid> ReadMonthAsync(string month) => new EfCorePayrollInputRevisionStore(provider, tenant).ReadMonthAsync(month);
+    public Task<Guid> LockMonthAsync(string month) => ReadMonthAsync(month);
 }
 
 public sealed record SentEmployeeOnboardingInvitation(Guid ApplicationId, string? Email, string PublicPath);

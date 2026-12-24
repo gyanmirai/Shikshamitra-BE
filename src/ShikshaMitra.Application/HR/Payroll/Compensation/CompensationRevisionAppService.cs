@@ -50,6 +50,7 @@ public partial class CompensationRevisionAppService(
 				replay.SourceSalaryTemplateVersionId != input.TemplateVersionId ||
 				replay.SalaryBasis != ParseEnum<SalaryInputBasis>(input.SalaryBasis) ||
 				replay.QuotedMonthlyAmount != input.MonthlyAmount ||
+				replay.StatutoryProfile != input.StatutoryProfile ||
 				replay.CustomizationReason != (string.IsNullOrWhiteSpace(input.CustomizationReason) ? null : input.CustomizationReason.Trim()) ||
 				!JsonElement.DeepEquals(JsonElement.Parse(replay.OverridesJson), JsonSerializer.SerializeToElement(input.Overrides)))
 				throw new BusinessException("HR:Payroll:CompensationSaveConflict");

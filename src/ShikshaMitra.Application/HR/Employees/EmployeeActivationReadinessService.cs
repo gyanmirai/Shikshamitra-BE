@@ -53,7 +53,7 @@ public class EmployeeActivationReadinessService(
 	{
 		if (revision.EsiManagementMode == EsiManagement.External) return [];
 		if (!revision.EsiPolicyId.HasValue) return ["ESI_POLICY_REQUIRED"];
-		var resolution = await esiContextResolver.ResolveAsync(month, revision.StatutoryProfile, employeeId, revision.EsiPolicyId);
+		var resolution = await esiContextResolver.ResolveAsync(month, employeeId, revision.EsiPolicyId);
 		if (resolution.Context is not { } context)
 			return resolution.Warnings.ToList();
 

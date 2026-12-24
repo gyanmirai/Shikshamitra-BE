@@ -5,7 +5,7 @@ namespace ShikshaMitra.HR.Payroll.Settings;
 
 public class CreateUpdateProfessionalTaxDto
 {
-	public string JurisdictionCode { get; set; } = "IN-GJ";
+	public string JurisdictionCode { get; set; } = string.Empty;
 	public DateTime EffectiveFrom { get; set; } = new(2022, 4, 1);
 	public DateTime? EffectiveTo { get; set; }
 	public decimal FromSalary { get; set; }
@@ -17,7 +17,7 @@ public class CreateUpdateProfessionalTaxDto
 
 public class ProfessionalTaxDto : AuditedEntityDto<Guid>
 {
-	public string JurisdictionCode { get; set; } = "IN-GJ";
+	public string JurisdictionCode { get; set; } = string.Empty;
 	public DateTime EffectiveFrom { get; set; }
 	public DateTime? EffectiveTo { get; set; }
 	public decimal FromSalary { get; set; }

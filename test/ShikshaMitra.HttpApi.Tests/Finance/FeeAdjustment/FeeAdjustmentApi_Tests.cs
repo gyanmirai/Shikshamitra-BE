@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -65,6 +66,34 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
     private const string Approve = ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Approve;
     private const string AuditView = ShikshaMitraSubmodulePermissions.Finance.Auditing.View;
     private string CreateUrl => $"/api/fee-adjustments?academicYearId={Factory.SeededAcademicYearId}";
+
+    [Theory]
+    [InlineData("GR-QA-001", null, "GR-QA-001")]
+    [InlineData("0086793", 86793, "0086793")]
+    [InlineData(null, 761927, "761927")]
+    public async Task Adjustment_list_and_detail_preserve_current_and_legacy_gr_numbers(
+        string? grNumber, int? grNo, string expected)
+    {
+        var (actor, student, source, _, _) = await SeedAsync(false, grNumber, grNo);
+        using var client = CreateClientAs(actor);
+        client.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "admin");
+        client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, $"{Add},{View}");
+        using var created = await client.PostAsJsonAsync(CreateUrl, new CreateFeeAdjustmentDto
+        {
+            IdempotencyKey = Guid.NewGuid().ToString("N"), StudentId = student,
+            Reason = "Verify adjustment identification",
+            SourceLines = [new() { DueFeeId = source, Amount = 10 }],
+        }, JsonOptions);
+        created.StatusCode.ShouldBe(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        var createdDetail = (await created.Content.ReadFromJsonAsync<FeeAdjustmentDetailDto>(JsonOptions))!;
+        var listUrl = $"/api/fee-adjustments/applications?academicYearId={Factory.SeededAcademicYearId}&boardId={Factory.SeededBoardId}&educationMediumId={Factory.SeededMediumId}&filter={Uri.EscapeDataString(expected.ToLowerInvariant())}";
+        var list = (await client.GetFromJsonAsync<FeeAdjustmentApplicationsDto>(listUrl, JsonOptions))!;
+        list.Items.Single(item => item.Id == createdDetail.Id).GrNumber.ShouldBe(expected);
+
+        var detail = await client.GetFromJsonAsync<JsonElement>($"/api/fee-adjustments/{createdDetail.Id}", JsonOptions);
+        detail.GetProperty("studentGrNumber").GetString().ShouldBe(expected);
+        if (grNo.HasValue) detail.GetProperty("studentGrNo").GetInt32().ShouldBe(grNo.Value);
+    }
 
     [Theory]
     [InlineData(true, true, HttpStatusCode.Created, FeeAdjustmentStatus.Applied)]
@@ -295,7 +324,7 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
     }
 
     private async Task<(Guid Actor, Guid Student, Guid Source, Guid Destination, Guid LaterDestination)> SeedAsync(
-        bool administrator)
+        bool administrator, string? grNumber = null, int? grNo = null)
     {
         using var scope = Factory.Services.CreateScope();
         var services = scope.ServiceProvider;
@@ -324,6 +353,8 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
             Factory.SeededAcademicYearId, Factory.SeededBoardId, Factory.SeededMediumId, Factory.SeededMediumStageId,
             Factory.SeededStandardId, Factory.SeededDivisionId, DateTimeOffset.UtcNow.AddYears(-8),
             GenderEnum.Male, TestDataHelper.UniquePhone());
+        if (grNumber != null) student.AssignGrNumber(grNumber, grNo);
+        else if (grNo.HasValue) student.AssignGrNo(grNo);
         await services.GetRequiredService<IRepository<Student, Guid>>().InsertAsync(student);
         var category = new FeeCategory(Guid.NewGuid(), TenantId, Factory.SeededAcademicYearId,
             $"Adjustment {student.Id:N}", null);

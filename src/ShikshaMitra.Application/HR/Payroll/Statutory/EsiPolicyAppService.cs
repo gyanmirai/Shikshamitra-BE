@@ -114,7 +114,7 @@ public class EsiPolicyAppService(IRepository<EsiPolicy, Guid> policies,
 		if ((settings.EligibilityComponentId.HasValue && !await earnings.AnyAsync(x => x.Id == settings.EligibilityComponentId && x.IsActive)) ||
 			(settings.CalculationComponentId.HasValue && !await earnings.AnyAsync(x => x.Id == settings.CalculationComponentId && x.IsActive)))
 			throw new BusinessException(HRErrorCodes.PayrollComponentInactive);
-		var version = new StatutoryRuleVersion(VersionId(input.IdempotencyKey), CurrentTenant.Id, "ESI", "IN-GJ", number,
+		var version = new StatutoryRuleVersion(VersionId(input.IdempotencyKey), CurrentTenant.Id, "ESI", "IN", number,
 			input.EffectiveFrom, null, input.EstablishmentThreshold, input.StandardWageCeiling, input.DisabilityWageCeiling,
 			input.EmployeePercentage, input.EmployerPercentage, input.ExclusionCapPercentage, input.InKindCapPercentage,
 			Enum.Parse<StatutoryRoundingPolicy>(input.RoundingPolicy), input.SourceUrl, input.SourceVerifiedOn,

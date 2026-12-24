@@ -19,6 +19,7 @@ namespace ShikshaMitra.HR.Employees.Payroll;
 public partial class EmployeePayrollAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View)]
 	public async Task<EmployeePayrollResponse> GetPayrollContractAsync(Guid employeeId)
 	{
 		await employeeAuthorizationService.CheckEmployeeScopeAccessAsync(employeeId);
@@ -40,6 +41,8 @@ public partial class EmployeePayrollAppService
 		var statutory = await statutoryProfiles.GetProjectionAsync(employeeId);
 		response.SalaryDetails!.EpfNumber = statutory.Profile.PfNumber;
 		response.SalaryDetails.UanNumber = statutory.Profile.UanNumber;
+		if (response.BankDetails != null)
+			response.BankDetails.AccountNumber = await VisibleAccountNumberAsync(response.BankDetails.AccountNumber);
 		return response;
 	}
 

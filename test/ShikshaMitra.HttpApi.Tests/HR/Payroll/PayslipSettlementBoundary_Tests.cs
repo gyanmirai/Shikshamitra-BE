@@ -96,7 +96,7 @@ public class PayslipSettlementBoundary_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(response);
 		var calculated = (await response.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
 		calculated.Candidate!.EmployeeStateInsuranceCoverageDecision.ShouldBe("WITHIN_WAGE_CEILING");
-		calculated.Candidate.TotalDeduction.ShouldBeLessThan((double) draft.OriginalDeductions);
+		calculated.Candidate.TotalDeduction.ShouldBeLessThan(draft.OriginalDeductions);
 		response = await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/review",
 			new PayslipCorrectionActionDto { ConcurrencyStamp = calculated.ConcurrencyStamp }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(response);
@@ -123,8 +123,8 @@ public class PayslipSettlementBoundary_Tests
 		var after = await workflow.EmployeeAsync(regenerated.Id, employee.Id);
 		AssertCurrentCoverage(after, coverageContinues);
 		after.EmployeeStateInsuranceWages.ShouldBe(before.EmployeeStateInsuranceWages);
-		Money(after.NetPay - before.NetPay).ShouldBe(Money(calculated.Candidate.NetPay - (double) draft.OriginalNetPay));
-		Money(after.EmployerCost - before.EmployerCost).ShouldBe(Money(calculated.Candidate.EmployerCost - (double) draft.OriginalEmployerCost));
+		Money(after.NetPay - before.NetPay).ShouldBe(Money(calculated.Candidate.NetPay - draft.OriginalNetPay));
+		Money(after.EmployerCost - before.EmployerCost).ShouldBe(Money(calculated.Candidate.EmployerCost - draft.OriginalEmployerCost));
 		await workflow.ReviewAsync(regenerated.Id, employee.Id, targetMonth);
 		await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(regenerated.Id, employee.Id, targetMonth));
 		var issuedTarget = (await api.GetFromJsonAsync<SalarySlipResponse>(
@@ -150,7 +150,7 @@ public class PayslipSettlementBoundary_Tests
 		Money(protectedSource.NetSalary).ShouldBe(Money(sourceItem.NetPay));
 	}
 
-	private static decimal Money(double amount) => Math.Round(Convert.ToDecimal(amount), 2);
+	private static decimal Money(decimal amount) => Math.Round(amount, 2);
 
 	internal static async Task ConfigureHistoricalFixtureAsync(PayslipPostgresTestFactory factory,
 		Guid tenantId, DateTime sourceMonth, DateTime targetMonth)

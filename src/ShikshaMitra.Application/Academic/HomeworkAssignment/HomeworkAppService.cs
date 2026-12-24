@@ -254,7 +254,7 @@ public partial class HomeworkAppService(
         var chapterLookup = chapters.ToDictionary(c => c.Id, c => c.ChapterName);
         var hwTypeLookup = hwTypes.ToDictionary(t => t.Id);
         var divisionLookup = divisions.ToDictionary(d => d.Id, d => d.Name);
-        var userLookup = users.ToDictionary(u => u.Id, u => $"{u.Name} {u.Surname}".Trim());
+        var userLookup = users.ToDictionary(u => u.Id, GetUserDisplayName);
 
         var dtos = items
             .Select(h => MapToHomeworkDto(h, academicMediumId, standardLookup, subjectLookup,
@@ -1014,19 +1014,28 @@ public partial class HomeworkAppService(
         if (h.CreatorId.HasValue)
         {
             var creator = await userRepository.FindAsync(h.CreatorId.Value);
-            createdBy = creator != null ? $"{creator.Name} {creator.Surname}".Trim() : string.Empty;
+            createdBy = GetUserDisplayName(creator);
         }
 
         if (h.LastModifierId.HasValue)
         {
             var updater = await userRepository.FindAsync(h.LastModifierId.Value);
-            updatedBy = updater != null ? $"{updater.Name} {updater.Surname}".Trim() : string.Empty;
+            updatedBy = GetUserDisplayName(updater);
         }
         var submissionSummary = (await GetHomeworkSubmissionSummariesAsync([h.Id])).GetValueOrDefault(h.Id);
 
         return BuildHomeworkDto(h, academicMediumId, standardName, subjectName, chapterName,
             chapterIds, chapterNames, hwType, divisionLookup, createdBy, updatedBy,
             submissionSummary);
+    }
+
+    private static string GetUserDisplayName(IdentityUser? user)
+    {
+        if (user == null)
+            return string.Empty;
+
+        var fullName = $"{user.Name} {user.Surname}".Trim();
+        return string.IsNullOrWhiteSpace(fullName) ? user.UserName : fullName;
     }
 
     private static HomeworkDto MapToHomeworkDto(

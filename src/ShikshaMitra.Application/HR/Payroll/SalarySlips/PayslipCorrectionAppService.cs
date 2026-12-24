@@ -12,6 +12,7 @@ using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 
@@ -43,9 +44,10 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	public async Task<List<PayslipCorrectionDto>> GetAsync(Guid documentId)
 	{
 		await EnsureReadAsync();
-		var document = await documents.GetAsync(documentId);
+		var document = await FindDocumentBasisAsync(documentId)
+			?? throw new EntityNotFoundException(typeof(PayslipDocument), documentId);
 		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
-		await ReadDocumentBasisAsync(document);
+		await ReadIssuedBasisAsync(document);
 		return (await corrections.GetListAsync(x => x.SalarySlipId == document.SalarySlipId))
 			.OrderByDescending(x => x.CreationTime).Select(ToDto).ToList();
 	}
@@ -54,8 +56,9 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	{
 		await EnsureEditAsync();
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Add);
-		var revision = await fence.LockAsync();
+		await fence.LockAsync();
 		var correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
+		var revision = await fence.LockMonthAsync(correction.SourceMonth);
 		var candidate = JsonSerializer.Deserialize<RunPayrollItem>(correction.CandidateJson ?? "null")
 			?? throw new BusinessException(HRErrorCodes.PayslipConflict);
 		EnsureSameCalculation(candidate, await RecalculateAsync(correction));
@@ -99,48 +102,6 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		return correction;
 	}
-
-	private static void EnsureCorrectionSource(PayslipCorrection correction, PayslipDocument source, FrozenPayrollAttendanceBasis? basis)
-	{
-		if (source.Id != correction.SourceDocumentId || source.TenantId != correction.TenantId)
-			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		if (source.EmployeeId != correction.EmployeeId || source.SalarySlipId != correction.SalarySlipId ||
-			source.MonthYear != correction.SourceMonth || source.CorrectionBasisVersion != correction.CorrectionBasisVersion ||
-			basis is not null && !SameBasis(basis, ReadCorrectionBasis(correction)))
-			throw new BusinessException(HRErrorCodes.PayslipConflict);
-	}
-
-	private async Task<FrozenPayrollAttendanceBasis?> ReadDocumentBasisAsync(PayslipDocument document, bool exactReplay = false)
-	{
-		try { return await ReadIssuedBasisAsync(document); }
-		catch (BusinessException) when (exactReplay) { throw new BusinessException(HRErrorCodes.PayslipConflict); }
-	}
-
-	private async Task<FrozenPayrollAttendanceBasis?> ReadIssuedBasisAsync(PayslipDocument document)
-	{
-		var basis = PayslipIssuanceService.ValidateDocumentBasis(document);
-		if (basis?.RootSourceDocumentId is Guid rootId && document.Id != rootId)
-		{
-			var root = await documents.FindAsync(rootId);
-			if (root is null || root.Revision != 1 || root.SalarySlipId != document.SalarySlipId ||
-				PayslipIssuanceService.ValidateDocumentBasis(root) is not { } original || !SameBasis(basis, original))
-				throw new BusinessException(HRErrorCodes.PayslipDocumentInvalid);
-		}
-		return basis;
-	}
-
-	private static FrozenPayrollAttendanceBasis ReadCorrectionBasis(PayslipCorrection correction)
-	{
-		var basis = FrozenPayrollAttendanceBasis.Read(correction.CorrectionBasisVersion, correction.OriginalAttendanceEvidenceJson);
-		if (basis is null || basis.RootSourceDocumentId != correction.RootSourceDocumentId ||
-			basis.EmployeeId != correction.EmployeeId || basis.TenantId != correction.TenantId || basis.Month != correction.SourceMonth ||
-			basis.AcademicYearId != correction.AcademicYearId)
-			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		return basis;
-	}
-
-	private static bool SameBasis(FrozenPayrollAttendanceBasis left, FrozenPayrollAttendanceBasis right) =>
-		JsonElement.DeepEquals(JsonSerializer.SerializeToElement(left), JsonSerializer.SerializeToElement(right));
 
 	private static PayslipCorrectionDto ToDto(PayslipCorrection value)
 	{

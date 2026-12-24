@@ -794,6 +794,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		var templates = GetRequiredService<ISalaryTemplateAppService>();
 		var input = new SaveSalaryTemplateDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Name = $"Onboarding salary {Guid.NewGuid():N}", DefaultSalaryBasis = "GROSS",
 			DefaultEsiManagementMode = "EXTERNAL", DefaultEsiExternalReason = "Synthetic component-only fixture",
 			SampleMonthlyAmount = 50000m, SampleEffectiveMonth = month, IdempotencyKey = Guid.NewGuid().ToString("N"),
@@ -801,12 +802,14 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		};
 		input.PreviewToken = (await templates.PreviewAsync(new PreviewSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			Rules = input.Rules, SalaryBasis = input.DefaultSalaryBasis, MonthlyAmount = input.SampleMonthlyAmount,
 			EffectiveMonth = month, PfApplicable = false, EsiManagementMode = "EXTERNAL", EsiExternalReason = input.DefaultEsiExternalReason
 		})).PreviewToken;
 		var template = await templates.CreateAsync(input);
 		return new SaveEmployeeCompensationDto
 		{
+			StatutoryProfile = "IN-GJ",
 			TemplateVersionId = template.EditableVersion.Id, SalaryBasis = "GROSS", MonthlyAmount = 50000m,
 			EffectiveMonth = month, PfApplicable = false, PfEnrollment = new() { Membership = "NOT_MEMBER" },
 			EsiManagementMode = "EXTERNAL", EsiExternalReason = input.DefaultEsiExternalReason,
@@ -838,6 +841,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		var profile = await GetRequiredService<EmployeeStatutoryProfileAppService>().GetAsync(first.Employee.Id, input.Salary.EffectiveMonth.ToString("yyyy-MM"));
 		var preview = new CalculateSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			EmployeeId = first.Employee.Id, SalaryBasis = "GROSS", MonthlyAmount = 50000m,
 			EffectiveMonth = input.Salary.EffectiveMonth, PfApplicable = false, PfEnrollment = input.Salary.PfEnrollment,
 			EsiManagementMode = "EXTERNAL", EsiExternalReason = input.Salary.EsiExternalReason,

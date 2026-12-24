@@ -48,6 +48,7 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 		}, JsonOptions));
 		var previewInput = new CalculateSalaryTemplateRequestDto
 		{
+			StatutoryProfile = "IN-GJ",
 			EsiPolicyId = template.EditableVersion.DefaultEsiPolicyId,
 			EmployeeId = employee, EffectiveMonth = month, SalaryBasis = basis, MonthlyAmount = 18000m,
 			PfApplicable = true, PfRuleId = pf.Id, PfEnrollment = new() { Membership = "NOT_MEMBER" }
@@ -63,6 +64,7 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 		preview.StatutorySummary.Count.ShouldBe(3);
 		var saveResponse = await Client.PutAsJsonAsync($"/api/payroll/employees/{employee}/compensation", await PayrollTestHelper.BindEsiPolicyVersionAsync(Client, new SaveEmployeeCompensationDto
 		{
+			StatutoryProfile = "IN-GJ",
 			TemplateVersionId = template.EditableVersion.Id, EffectiveMonth = month, SalaryBasis = basis, MonthlyAmount = 18000m,
 			PfApplicable = true, PfRuleId = pf.Id, PfEnrollment = previewInput.PfEnrollment, IdempotencyKey = Guid.NewGuid().ToString("N")
 		}), JsonOptions);
@@ -92,9 +94,10 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 	}
 
 	[Theory]
-	[InlineData(false, 100)]
-	[InlineData(true, 0)]
-	public async Task Preview_and_saved_summary_follow_effective_professional_tax(bool cessationMonth, decimal expectedTax)
+	[InlineData(false, 100, "IN-KA")]
+	[InlineData(false, 100, "IN-GJ")]
+	[InlineData(true, 0, "IN-GJ")]
+	public async Task Preview_and_saved_summary_follow_effective_professional_tax(bool cessationMonth, decimal expectedTax, string state)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(Factory);
@@ -113,7 +116,7 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 			using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			var repository = scope.ServiceProvider.GetRequiredService<IRepository<ProfessionalTax, Guid>>();
-			if (!remove) priorRuleIds = (await repository.GetListAsync(x => x.IsActive && x.JurisdictionCode == "IN-GJ")).Select(x => x.Id).ToArray();
+			if (!remove) priorRuleIds = (await repository.GetListAsync(x => x.IsActive && x.JurisdictionCode == state)).Select(x => x.Id).ToArray();
 			foreach (var id in priorRuleIds)
 			{
 				var rule = await repository.GetAsync(id);
@@ -127,8 +130,8 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 			}
 			else
 			{
-				await repository.InsertAsync(new ProfessionalTax(oldRuleId, Guid.Parse(TestAuthHandler.TestTenantId), "IN-GJ", month.AddMonths(-1), null, 15000m, null, 200m, deductInCessationMonth: false));
-				await repository.InsertAsync(new ProfessionalTax(ruleId, Guid.Parse(TestAuthHandler.TestTenantId), "IN-GJ", month, null, 0m, null, 100m, deductInCessationMonth: false));
+				await repository.InsertAsync(new ProfessionalTax(oldRuleId, Guid.Parse(TestAuthHandler.TestTenantId), state, month.AddMonths(-1), null, 15000m, null, 200m, deductInCessationMonth: false));
+				await repository.InsertAsync(new ProfessionalTax(ruleId, Guid.Parse(TestAuthHandler.TestTenantId), state, month, null, 0m, null, 100m, deductInCessationMonth: false));
 			}
 			await unit.CompleteAsync();
 		}
@@ -137,11 +140,12 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 		{
 			var template = (await GetAndReadAsync<SalaryTemplateListDto>("/api/payroll/salary-templates/active")).Items.First(x => x.IsDefault);
 			var pf = await PayrollTestHelper.CreatePfRuleAsync(Client);
-			var input = await PayrollTestHelper.BindEsiPolicyVersionAsync(Client, new SaveEmployeeCompensationDto { TemplateVersionId = template.EditableVersion.Id,
+			var input = await PayrollTestHelper.BindEsiPolicyVersionAsync(Client, new SaveEmployeeCompensationDto { StatutoryProfile = state, TemplateVersionId = template.EditableVersion.Id,
 				EffectiveMonth = month, SalaryBasis = "GROSS", MonthlyAmount = 18000m, PfApplicable = true, PfRuleId = pf.Id,
 				PfEnrollment = new() { Membership = "EXISTING_MEMBER" }, IdempotencyKey = Guid.NewGuid().ToString("N") });
 			var response = await Client.PostAsJsonAsync($"/api/payroll/salary-templates/versions/{template.EditableVersion.Id}/calculate", new CalculateSalaryTemplateRequestDto
 			{
+				StatutoryProfile = state,
 				EsiPolicyId = input.EsiPolicyId,
 				EmployeeId = employee, EffectiveMonth = month, SalaryBasis = input.SalaryBasis, MonthlyAmount = input.MonthlyAmount,
 				PfApplicable = input.PfApplicable, PfRuleId = pf.Id, PfEnrollment = input.PfEnrollment
@@ -181,6 +185,7 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 			var enrollment = new PfEnrollmentDeclaration { Membership = "EXISTING_MEMBER" };
 			var previewResponse = await Client.PostAsJsonAsync($"/api/payroll/salary-templates/versions/{template.EditableVersion.Id}/calculate", new CalculateSalaryTemplateRequestDto
 			{
+				StatutoryProfile = "IN-GJ",
 				EmployeeId = employee, EffectiveMonth = month, SalaryBasis = "EMPLOYER_COST", MonthlyAmount = 18000m,
 				PfApplicable = true, PfEnrollment = enrollment, EsiManagementMode = EsiManagement.External, EsiExternalReason = "Test fixture"
 			}, JsonOptions);
@@ -196,6 +201,7 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 			var saveUrl = $"/api/payroll/employees/{employee}/compensation";
 			var input = new SaveEmployeeCompensationDto
 			{
+				StatutoryProfile = "IN-GJ",
 				TemplateVersionId = template.EditableVersion.Id, EffectiveMonth = month, MonthlyAmount = 18000m,
 				PfApplicable = true, PfEnrollment = enrollment, EsiManagementMode = EsiManagement.External, EsiExternalReason = "Test fixture",
 				ExpectedPfHandledExternally = false, IdempotencyKey = Guid.NewGuid().ToString("N")

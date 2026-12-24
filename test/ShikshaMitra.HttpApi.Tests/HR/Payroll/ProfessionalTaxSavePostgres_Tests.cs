@@ -91,6 +91,7 @@ public class ProfessionalTaxSavePostgres_Tests(ITestOutputHelper output)
 
 		private static CreateUpdateProfessionalTaxDto Input(int startsInMonth, int endsBeforeMonth) => new()
 		{
+			JurisdictionCode = "IN-GJ",
 			EffectiveFrom = new DateTime(FixtureYear, startsInMonth, 1),
 			EffectiveTo = new DateTime(FixtureYear, endsBeforeMonth, 1).AddDays(-1),
 			FromSalary = 20_000m,

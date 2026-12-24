@@ -292,6 +292,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 	{
 		count.ShouldBeGreaterThan(0);
 		var school = targetTenant ?? TenantId;
+		var identifiers = ProtectedStaffFixture.Identifiers(Factory.Services.GetRequiredService<ICurrentTenant>(), school, count, batch);
 		var source = await db.Set<EmployeeCompensationRevision>()
 			.Where(x => x.Status == CompensationRevisionStatus.Approved && !x.EmployeeId.Equals(Guid.Empty))
 			.OrderBy(x => x.GrossSalary).FirstAsync();
@@ -299,14 +300,14 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		// recalculates the composite once per column and times out on large fixtures.
 		await db.Database.ExecuteSqlInterpolatedAsync($"""
 			INSERT INTO "AppEmployees"
-			SELECT clone.* FROM "AppEmployees" e CROSS JOIN generate_series(1, {count}) n
-			CROSS JOIN LATERAL jsonb_populate_record(NULL::"AppEmployees", to_jsonb(e) || jsonb_build_object(
+			SELECT clone.* FROM "AppEmployees" e CROSS JOIN jsonb_array_elements({identifiers}::jsonb) WITH ORDINALITY AS staff(fields, n)
+			CROSS JOIN LATERAL jsonb_populate_record(NULL::"AppEmployees", to_jsonb(e) || staff.fields || jsonb_build_object(
 			  'Id', gen_random_uuid(), 'TenantId', {school}, 'UserId', NULL, 'EmployeeCode', 'PERF-' || {batch} || '-' || n,
 			  'RoleId', COALESCE({roleId}::uuid, e."RoleId"), 'ShiftId', CASE WHEN {school} = e."TenantId" THEN e."ShiftId" END,
 			  'ReportingManagerUserId', NULL, 'FirstName', 'PayrollPerf', 'LastName', {batch} || '-' || n,
 			  'Email', 'payroll-perf-' || {batch} || '-' || n || '@example.invalid',
-			  'PanNo', 'TEST' || lpad(({batch} + n)::text, 6, '0'),
-			  'AdharNo', 'TEST' || lpad(({batch} + n)::text, 8, '0'),
+			  'BankDetails_BankName', NULL, 'BankDetails_BranchName', NULL, 'BankDetails_AccountHolderName', NULL,
+			  'BankDetails_AccountNumber', NULL, 'BankDetails_IfscCode', NULL,
 			  'DateOfJoining', '2026-04-01', 'ConcurrencyStamp', gen_random_uuid()::text)) clone
 			WHERE e."Id" = {source.EmployeeId};
 			INSERT INTO "HR_EmployeeCompensationRevisions"
@@ -537,13 +538,12 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			}
 			(await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}")).Status.ShouldBe("QUEUED");
 			Guid baselineId = default;
-			Guid revision = default;
+			var revision = await ReadMonthRevisionAsync(month);
 			await WithDatabaseAsync(async db =>
 			{
 				var baseline = await db.Set<EsiPayrollConfiguration>().SingleAsync();
 				baseline.RequestFingerprint.ShouldBe(EsiPayrollConfigurationResolver.BaselineKey);
 				baselineId = baseline.Id;
-				revision = (await db.PayrollInputRevisions.SingleAsync(x => x.Id == TenantId)).Revision;
 				(await db.PayrollPreviewRuns.SingleAsync(x => x.Id == run.Id)).InputRevision.ShouldBe(revision);
 			});
 
@@ -561,7 +561,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 				var preview = await db.PayrollPreviewEmployees.SingleAsync(x => x.RunId == run.Id && x.EmployeeId == staffId);
 				var item = JsonSerializer.Deserialize<RunPayrollItem>(preview.ItemJson)!;
 				snapshot.ProrationFactor.ShouldBeInRange(0.0001m, 0.9999m);
-				item.ProrationFactor.ShouldBe((double) snapshot.ProrationFactor);
+				item.ProrationFactor.ShouldBe(snapshot.ProrationFactor);
 				item.HolidayImpactJson.ShouldBe(snapshot.HolidayImpactJson);
 			});
 
@@ -571,7 +571,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			await WithDatabaseAsync(async db =>
 			{
 				(await db.Set<EsiPayrollConfiguration>().SingleAsync()).Id.ShouldBe(baselineId);
-				(await db.PayrollInputRevisions.SingleAsync(x => x.Id == TenantId)).Revision.ShouldBe(revision);
+				(await ReadMonthRevisionAsync(month)).ShouldBe(revision);
 			});
 		}
 		finally
@@ -769,6 +769,14 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		using var scope = Factory.Services.CreateScope();
 		await scope.ServiceProvider.GetRequiredService<PayrollPreviewBackgroundJob>().ExecuteAsync(
 			new PayrollPreviewJobArgs { TenantId = school ?? TenantId, RunId = runId });
+	}
+
+	private async Task<Guid> ReadMonthRevisionAsync(string month)
+	{
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantId);
+		using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
+		return await scope.ServiceProvider.GetRequiredService<IPayrollInputRevisionStore>().ReadMonthAsync(month);
 	}
 
 	private Task ChangeAttendanceAsync(DateOnly date) => RecordAttendanceAsync(date, toggle: true);

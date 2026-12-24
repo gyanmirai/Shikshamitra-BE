@@ -53,6 +53,7 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 		foreach (var code in new[] { "shift", "teaching-role", "non-teaching-role", "calendar", "payroll-policy", "leave-policy", "attendance-policy", "earnings", "salary-template", "pf-coverage" })
 			result.Checks.Single(x => x.Code == code).State.ShouldBe("missing");
 		result.Checks.Where(x => x.Code != "academic-year").All(x => !x.CanConfigure).ShouldBeTrue();
+		result.Checks.ShouldAllBe(x => x.Warning == null);
 		await InAsync(school.Tenant, async services =>
 		{
 			(await services.GetRequiredService<IRepository<EsiPayrollConfiguration, Guid>>().GetCountAsync()).ShouldBe(0);
@@ -127,7 +128,64 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 		var school = await SeedAsync(complete: true); using var client = As(school);
 		var result = await GetAsync(client, school.Year);
 		result.IsReady.ShouldBeTrue(); result.Checks.ShouldAllBe(x => x.State == "ready");
+		result.Checks.Single(x => x.Warning != null).Code.ShouldBe("leave-policy");
+		result.Checks.Single(x => x.Code == "leave-policy").Warning.ShouldNotBeNull().ShouldContain("zero days");
 		result.Checks.ShouldNotContain(x => x.Code == "pf" || x.Code == "esi" || x.Code == "deductions");
+	}
+
+	[Fact]
+	public async Task Edit_only_operators_need_a_non_archived_policy_to_configure_leave()
+	{
+		var school = await SeedAsync();
+		using var editor = As(school, "HR.LeaveManagement.Setting.LeavePolicy.View,HR.LeaveManagement.Setting.LeavePolicy.Edit");
+		async Task<bool> CanConfigureAsync() =>
+			(await GetAsync(editor, school.Year)).Checks.Single(x => x.Code == "leave-policy").CanConfigure;
+
+		(await CanConfigureAsync()).ShouldBeFalse();
+		await InAsync(school.Tenant, async services =>
+		{
+			var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(school.Year);
+			var policy = HrStarterPolicyDefaults.Leave(Guid.NewGuid(), year, Guid.NewGuid(), Guid.NewGuid());
+			policy.Update("Draft", year.StartDate, year.EndDate, HrPolicyStatus.Draft, false, null);
+			await services.GetRequiredService<ILeavePolicyRepository>().InsertAsync(policy, true);
+		});
+		(await CanConfigureAsync()).ShouldBeTrue();
+	}
+
+	[Fact]
+	public async Task Positive_paid_and_unlimited_unpaid_leave_need_no_allocation_warning()
+	{
+		var school = await SeedAsync();
+		await InAsync(school.Tenant, async services =>
+		{
+			var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(school.Year);
+			var policy = HrStarterPolicyDefaults.Leave(Guid.NewGuid(), year, Guid.NewGuid(), Guid.NewGuid());
+			foreach (var rule in policy.Rules)
+				rule.Update(rule.PaidType,
+					rule.PaidType == LeavePaidType.Paid ? LeaveEntitlementMode.Limited : LeaveEntitlementMode.Unlimited,
+					LeaveAccrualPolicyType.Yearly, rule.PaidType == LeavePaidType.Paid ? 12 : null,
+					false, null, false, null, true, 0, 30, true, null, false, true);
+			await services.GetRequiredService<ILeavePolicyRepository>().InsertAsync(policy, true);
+		});
+		using var client = As(school);
+		var check = (await GetAsync(client, school.Year)).Checks.Single(x => x.Code == "leave-policy");
+		check.State.ShouldBe("ready");
+		check.Warning.ShouldBeNull();
+	}
+
+	[Fact]
+	public async Task Staff_creation_access_alone_does_not_reveal_leave_allocation()
+	{
+		var school = await SeedAsync(complete: true);
+		using var client = As(school, "HR.Employee.EmployeeList.Add");
+		var check = (await GetAsync(client, school.Year)).Checks.Single(x => x.Code == "leave-policy");
+		check.State.ShouldBe("ready");
+		check.Warning.ShouldBeNull();
+		check.CanConfigure.ShouldBeFalse();
+		using var creator = As(school, "HR.LeaveManagement.Setting.LeavePolicy.View,HR.LeaveManagement.Setting.LeavePolicy.Add");
+		var review = (await GetAsync(creator, school.Year)).Checks.Single(x => x.Code == "leave-policy");
+		review.Warning.ShouldNotBeNull();
+		review.CanConfigure.ShouldBeFalse();
 	}
 
 	[Fact]

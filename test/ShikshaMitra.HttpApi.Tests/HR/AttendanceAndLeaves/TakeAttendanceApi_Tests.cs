@@ -188,7 +188,7 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
 			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
-			return (await services.GetRequiredService<IRepository<PayrollInputRevision, Guid>>().GetAsync(tenantId)).Revision;
+			return await services.GetRequiredService<IPayrollInputRevisionStore>().ReadMonthAsync($"{date:yyyy-MM}");
 		}
 
 		async Task ConfigureAsync(string zone, bool seedShift = false)

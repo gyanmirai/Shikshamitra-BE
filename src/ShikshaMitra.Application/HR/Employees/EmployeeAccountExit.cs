@@ -1,0 +1,43 @@
+using System.Threading;
+using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees.PersonalInfo;
+using ShikshaMitra.Security.UserScope;
+using Volo.Abp;
+using Volo.Abp.Authorization;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Users;
+
+namespace ShikshaMitra.HR.Employees;
+
+public class EmployeeAccountExit(IEmployeeRepository employees, IdentityUserManager users, ICurrentTenant tenant,
+	ICurrentUser actor, EmployeeCredentialRevoker credentials, IUserScopeWriteLock scopeLock,
+	IUserScopeAssignmentRepository assignments, IUserScopeService scopes) : ITransientDependency
+{
+	public async Task DisableAsync(Employee employee)
+	{
+		if (employee.UserId is not { } id) return;
+		if (actor.Id == null || actor.Id == id || employee.TenantId != tenant.Id || tenant.Id == null)
+			throw new AbpAuthorizationException();
+
+		await scopeLock.AcquireAsync([id], CancellationToken.None);
+		var user = await users.FindByIdAsync(id.ToString());
+		if (user == null || user.TenantId != tenant.Id || await employees.AnyAsync(x => x.UserId == id && x.Id != employee.Id))
+			throw new BusinessException(HRErrorCodes.EmployeeAccountLinkInvalid);
+
+		if (await scopes.IsAdminUserAsync(id))
+			throw new AbpAuthorizationException();
+
+		user.SetIsActive(false);
+		if (!(await users.UpdateSecurityStampAsync(user)).Succeeded)
+			throw new BusinessException(HRErrorCodes.EmployeeAccountLinkInvalid);
+		await credentials.RevokeAsync(id, HRErrorCodes.EmployeeAccountLinkInvalid);
+
+		var direct = await assignments.GetListAsync(x => x.UserId == id && x.IsActive);
+		foreach (var scope in direct) scope.Deactivate();
+		if (direct.Count != 0) await assignments.UpdateManyAsync(direct);
+		await scopes.InvalidateUserScopeCacheAsync(id);
+	}
+}

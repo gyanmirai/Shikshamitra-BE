@@ -56,7 +56,7 @@ public partial class EmployeeManager
 		}
 		else if (roleChanged)
 		{
-			await userRoleManager.EnsureRoleIsAssignableAsync(targetRoleId, targetEmployeeGroup);
+			await userRoleManager.EnsureUnlinkedRoleChangeAsync(targetRoleId, targetEmployeeGroup);
 		}
 		else
 		{

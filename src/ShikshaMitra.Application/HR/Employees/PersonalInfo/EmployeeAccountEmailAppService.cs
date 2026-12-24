@@ -6,10 +6,8 @@ using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
-using OpenIddict.Abstractions;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -18,8 +16,6 @@ using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
-using Volo.Abp.OpenIddict.Tokens;
-using Volo.Abp.OpenIddict.Authorizations;
 using Volo.Abp.Uow;
 using Volo.Abp.Validation;
 
@@ -28,9 +24,7 @@ namespace ShikshaMitra.HR.Employees.PersonalInfo;
 [RemoteService(false)]
 public class EmployeeAccountEmailAppService(IEmployeeRepository employees, IdentityUserManager users,
 	IEmployeeAuthorizationService access, IPayrollInputRevisionStore fence, HrAuditWriter audit,
-	IRepository<HrAuditEvent, Guid> auditEvents, IOpenIddictTokenManager tokens,
-	IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenCache<OpenIddictTokenModel> tokenCache,
-	IOpenIddictAuthorizationCache<OpenIddictAuthorizationModel> authorizationCache) : ApplicationService, IEmployeeAccountEmailAppService
+	IRepository<HrAuditEvent, Guid> auditEvents, EmployeeCredentialRevoker credentials) : ApplicationService, IEmployeeAccountEmailAppService
 {
 	private const string AuditAction = "account_email_changed";
 
@@ -88,7 +82,7 @@ public class EmployeeAccountEmailAppService(IEmployeeRepository employees, Ident
 		user.SetEmailConfirmed(true);
 		if (!(await users.UpdateSecurityStampAsync(user)).Succeeded)
 			throw new BusinessException(HRErrorCodes.EmployeeAccountEmailRejected);
-		await RevokeCredentialsAsync(user.Id);
+		await credentials.RevokeAsync(user.Id, HRErrorCodes.EmployeeAccountEmailRejected);
 		await audit.WriteAsync(null, "employee", employeeId, employee.EmployeeName, AuditAction,
 			"Changed the linked account email and payslip recipient", reason,
 			changedFields: HrAuditWriter.Diff(before, new { employee.Email, AccountEmail = user.Email, user.UserName }),
@@ -114,32 +108,6 @@ public class EmployeeAccountEmailAppService(IEmployeeRepository employees, Ident
 			await AsyncExecuter.AnyAsync(query.Where(x => x.UserId == user.Id && x.Id != employee.Id)))
 			throw new BusinessException(HRErrorCodes.EmployeeAccountLinkInvalid);
 		return user;
-	}
-
-	private async Task RevokeCredentialsAsync(Guid userId)
-	{
-		await foreach (var token in tokens.FindBySubjectAsync(userId.ToString()))
-		{
-			if (await tokens.GetStatusAsync(token) != OpenIddictConstants.Statuses.Valid) continue;
-			var model = (OpenIddictTokenModel) token;
-			CurrentUnitOfWork!.OnCompleted(async () => await tokenCache.RemoveAsync(model, CancellationToken.None));
-			try
-			{
-				if (!await tokens.TryRevokeAsync(token)) throw new BusinessException(HRErrorCodes.EmployeeAccountEmailRejected);
-			}
-			finally { await tokenCache.RemoveAsync(model, CancellationToken.None); }
-		}
-		await foreach (var authorization in authorizations.FindBySubjectAsync(userId.ToString()))
-		{
-			if (await authorizations.GetStatusAsync(authorization) != OpenIddictConstants.Statuses.Valid) continue;
-			var model = (OpenIddictAuthorizationModel) authorization;
-			CurrentUnitOfWork!.OnCompleted(async () => await authorizationCache.RemoveAsync(model, CancellationToken.None));
-			try
-			{
-				if (!await authorizations.TryRevokeAsync(authorization)) throw new BusinessException(HRErrorCodes.EmployeeAccountEmailRejected);
-			}
-			finally { await authorizationCache.RemoveAsync(model, CancellationToken.None); }
-		}
 	}
 
 	private static void Validate(ChangeEmployeeAccountEmailDto input)

@@ -47,8 +47,8 @@ public class UpdateEmployeePersonalInfoDtoValidator : AbstractValidator<UpdateEm
 			.WithMessage("PAN must be in format AAAAA9999A.")
 			.When(x => !string.IsNullOrWhiteSpace(x.PanNo));
 		RuleFor(x => x.AdharNo)
-			.Matches(@"^\d{12}$")
-			.WithMessage("Aadhaar number must be 12 digits.")
+			.Matches(EmployeeAadhaar.Pattern)
+			.WithMessage(EmployeeAadhaar.Error)
 			.When(x => !string.IsNullOrWhiteSpace(x.AdharNo));
 
 		RuleFor(x => x.Department).MaximumLength(256);

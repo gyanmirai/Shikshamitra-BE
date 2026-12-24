@@ -81,6 +81,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     public async Task<UserScopeAssignmentDto> AssignScopeAsync(CreateUserScopeAssignmentDto input)
     {
         CheckManualScopeDescription(input.Description);
+        if (CurrentUser.Id is not { } actor ||
+            ((input.UserId == actor || !string.IsNullOrWhiteSpace(input.RoleName)) &&
+                !await _userScopeService.IsAdminUserAsync(actor)))
+            throw new AbpAuthorizationException();
         try
         {
             _logger.LogInformation("Attempting to assign scope. UserId: {UserId}, RoleName: {RoleName}",
@@ -144,6 +148,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     internal async Task<BulkScopeAssignmentResultDto> ReplaceEmployeeScopesAsync(
         BulkScopeAssignmentDto input, string? expectedManualRevision = null)
     {
+        if (CurrentUser.Id is not { } actor ||
+            (input.UserIds?.Contains(actor) == true && !await _userScopeService.IsAdminUserAsync(actor)))
+            throw new AbpAuthorizationException();
+
         var correlationId = Guid.NewGuid();
 
         try

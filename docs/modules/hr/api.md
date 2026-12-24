@@ -129,6 +129,12 @@ The deactivation check returns reporting-manager eligibility and advisory `libra
 
 An employee status change to a non-active status requires an effective date from the employee's employment start through the current school date. `HR:Employee:010045` identifies an effective date before joining.
 The staff record retains the reason for a status change.
+Left and Retired are terminal.
+Repeating the same exit status and effective date returns the stored response.
+Changing the date or moving to another status, including Inactive, is forbidden.
+The same transaction disables the linked tenant account, rotates its security stamp, revokes valid OpenIddict tokens and authorizations and ends active direct academic scope assignments.
+Staff cannot close their own or a school administrator's login through this operation.
+Tenant API requests check the account's current active and deletion flags to reject still-valid bearer tokens on any server.
 Operational status-change logs include the employee ID and transition and omit the free-text reason.
 
 `libraryOutstandingCustodyCount` is a separate advisory count of outstanding classroom copies assigned to the staff member. It requires school-wide scope with exact `Library.Custody.View` and `Library.AllBooks.View`. The field is null when the caller lacks this independent authority.
@@ -136,6 +142,8 @@ Operational status-change logs include the employee ID and transition and omit t
 Staff Academic Permission reads use `academicYearId` and return the existing scope hierarchy shape.
 PUT accepts `BulkScopeAssignmentDto`, with exactly the employee's linked user ID.
 Existing-account scope management requires `ShikshaMitra.UserScope.BulkAssign`.
+The staff endpoint forbids editing your own academic access, including with Bulk Assign.
+Global assignments to your own account or to a role require school administrator membership.
 
 - Without that global grant, Staff Add/Edit may complete only the caller's inactive, never-transitioned staff draft and caller-created identity, with no other employee sharing that identity.
 - Every submitted branch must fit within the caller's live academic scope. Ancestor IDs from a narrower assignment never authorize its parent subtree.
@@ -170,7 +178,12 @@ An absent revision returns 428 and a stale revision returns 412 without writing 
 The school and employee write lock covers the revision check and replacement.
 Reload the current version and reconcile the draft before retrying.
 The staff role lookup returns `items` containing only `id`, `name`, `roleAudience`, `employeeGroupAudience`, and `employeeOnboardingAssignable` for explicitly approved Employee-audience roles in the current tenant.
-Reserved Admin, Super Admin, Student, and Parent names are excluded; Identity role-management APIs retain their own permissions.
+Reserved Admin, Super Admin, Student, Parent and configured school administrator roles are excluded.
+The lookup, creation and role change paths exclude any role with a permission the caller lacks.
+Changing another employee's role also requires `AbpIdentity.Users.Update` alongside Staff Edit.
+You cannot change your own role through Staff Edit.
+Director, Principal, Vice Principal and IT Administrator start with staff onboarding approval disabled.
+Aadhaar input must consist of 12 ASCII digits starting with 2 through 9.
 Creating personal information with `policyOverride` requires `HR.Policies.Assign`; the onboarding default-policy confirmation marker also requires `HR.Policies.PreviewImpact`.
 The common creation workflow checks these existing policy actions before creating an identity or staff record, and returns HTTP 403 with `errorCode: HR:Employee:010043` and `data.missingPermissions` when access is missing.
 Creating personal information without an override keeps its existing Staff Add permission contract.

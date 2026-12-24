@@ -573,6 +573,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 
 		app.UseUnitOfWork();
 		app.UseDynamicClaims();
+		app.UseMiddleware<ShikshaMitra.Middleware.EmployeeSessionMiddleware>();
 		app.UseMiddleware<ShikshaMitra.Middleware.StudentPortalSessionMiddleware>();
 		app.Use(next => httpContext =>
 		{

@@ -22,6 +22,7 @@ using ShikshaMitra.HealthChecks;
 using ShikshaMitra.MultiTenancy;
 using ShikshaMitra.BackgroundWorkers;
 using ShikshaMitra.Security;
+using ShikshaMitra.Settings;
 using System;
 using Volo.Abp.BackgroundWorkers;
 using System.Collections.Generic;
@@ -45,11 +46,9 @@ using Volo.Abp.AspNetCore.Mvc.UI.Theme.Shared;
 using Volo.Abp.AspNetCore.Serilog;
 using Volo.Abp.Auditing;
 using Volo.Abp.Autofac;
-using Volo.Abp.Emailing;
 using Volo.Abp.Modularity;
 using Volo.Abp.OpenIddict;
 using Volo.Abp.Security.Claims;
-using Volo.Abp.SettingManagement;
 using Volo.Abp.Swashbuckle;
 using Volo.Abp.UI.Navigation.Urls;
 using Volo.Abp.VirtualFileSystem;
@@ -630,25 +629,11 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		app.UseConfiguredEndpoints();
 	}
 
-	private async Task ConfigureSmtpPasswordAsync(IServiceProvider serviceProvider)
-	{
-		var configuration = serviceProvider.GetRequiredService<IConfiguration>();
-		var smtpPassword = configuration["Settings:SmtpPassword"];
-		if (!string.IsNullOrEmpty(smtpPassword))
-		{
-			var settingManager = serviceProvider.GetService<SettingManager>();
-			if (settingManager is not null)
-			{
-				await settingManager.SetGlobalAsync(EmailSettingNames.Smtp.Password, smtpPassword);
-			}
-		}
-	}
-
 	public override async Task OnApplicationInitializationAsync(ApplicationInitializationContext context)
 	{
 		OnApplicationInitialization(context);
         if (!context.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>("BackgroundWorkers:IsEnabled", true)) return;
-		await ConfigureSmtpPasswordAsync(context.ServiceProvider);
+		await SmtpPasswordStartupInitializer.ConfigureAsync(context.ServiceProvider);
 		await context.AddBackgroundWorkerAsync<AssignmentScheduledPublicationWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationDispatchWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationReminderWorker>();

@@ -8,6 +8,7 @@ suffix=$(date +%s)_$$
 for name in preview workflow close sections slips; do
     createdb --maintenance-db=postgres "payroll_tests_${name}_$suffix"
 done
+createdb --maintenance-db=postgres "smtp_startup_tests_$suffix"
 connection="Host=$PGHOST;Port=${PGPORT:-5432};Username=$PGUSER;Password=$PGPASSWORD"
 export PAYROLL_TEST_POSTGRES="$connection;Database=payroll_tests_preview_$suffix"
 export PAYROLL_WORKFLOW_TEST_POSTGRES="$connection;Database=payroll_tests_workflow_$suffix"
@@ -15,6 +16,7 @@ export PAYROLL_REGISTRATION_TEST_POSTGRES="$connection;Database=payroll_tests_cl
 
 export PAYROLL_SECTION_REVIEW_TEST_POSTGRES="$connection;Database=payroll_tests_sections_$suffix"
 export PAYROLL_PAYSLIP_DIRECT_GUARD_TEST_POSTGRES="$connection;Database=payroll_tests_slips_$suffix"
+export SMTP_STARTUP_TEST_POSTGRES="$connection;Database=smtp_startup_tests_$suffix"
 
 results=$(mktemp -d)
 check_suites() {
@@ -45,6 +47,7 @@ check_suites HttpApi authorization HrMaintainabilityGuard_Tests EmployeeOptionsA
     EmployeeOnboardingPermissionApi_Tests AttendanceImportApi_Tests TakeAttendanceApi_Tests \
     AppraisalApi_Tests.Grants_are_distinct CompensationRevisionApi_Tests.Compensation_permissions_should \
     PayrollSectionReviewerApi_Tests
+check_suites HttpApi smtp-startup SmtpStartupConcurrency_Tests
 check_suites HttpApi sections PayrollSectionReviewPostgres_Tests
 check_suites HttpApi slips PayslipDirectGuard_Tests
 check_suites HttpApi workflow RunPayrollApi_Tests

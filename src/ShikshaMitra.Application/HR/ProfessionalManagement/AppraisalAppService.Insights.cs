@@ -13,7 +13,7 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 public partial class AppraisalAppService
 {
 	private sealed record ReportRow(string Cycle, string? Department, AppraisalStatus Status, DateOnly EndsOn,
-		decimal? Score, string? Ratings, string? Criteria, string? Workflow, DateOnly? FollowUp)
+		decimal? Score, byte[]? Scores, string? Criteria, bool HasPlan, DateOnly? FollowUp)
 	{
 		public bool Completed => Status is AppraisalStatus.Acknowledged or AppraisalStatus.Resolved;
 	}
@@ -74,31 +74,32 @@ public partial class AppraisalAppService
 			var summary = new Breakdown();
 			var departments = new Dictionary<string, Breakdown>(StringComparer.OrdinalIgnoreCase);
 			var cycleTotals = new Dictionary<string, Breakdown>(StringComparer.Ordinal);
+			var rubrics = new Dictionary<string, AppraisalCriterion[]>(StringComparer.Ordinal);
 			int plans = 0, completedPlans = 0;
 			// One ordered read per year preserves the first spelling of each department without retaining review rows.
 			var query = visible.OrderBy(x => x.Review.Id).Select(x => new ReportRow(
 				x.Cycle.Name, x.Department, x.Review.Status, x.Cycle.EndsOn, x.Review.WeightedScore,
-				x.Review.PublisherUserId == null ? null : x.Review.CorrectedRatingsJson ?? x.Review.RatingsJson,
+				x.Review.PublisherUserId == null ? null : x.Review.CompetencyScores,
 				x.Review.PublisherUserId == null ? null : x.Cycle.CriteriaJson,
-				x.Review.PublisherUserId == null ? null : x.Review.WorkflowJson, x.Review.NextFollowUp));
+				x.Review.PublisherUserId != null && x.Review.HasImprovementPlan, x.Review.NextFollowUp));
 			await foreach (var row in ((IAsyncEnumerable<ReportRow>)query).WithCancellation(cancellation))
 			{
 				cancellation.ThrowIfCancellationRequested();
 				summary.Add(row, today);
 				Group(departments, string.IsNullOrWhiteSpace(row.Department) ? "Unassigned" : row.Department.Trim()).Add(row, today);
 				Group(cycleTotals, row.Cycle).Add(row, today);
-				if (row.Workflow != null && JsonSerializer.Deserialize<AppraisalWorkflow>(row.Workflow)?.ImprovementPlan != null)
+				if (row.HasPlan)
 				{
 					plans++;
 					if (row.FollowUp == null) completedPlans++;
 				}
-				if (!row.Completed || row.Criteria == null || row.Ratings == null) continue;
-				var criteria = JsonSerializer.Deserialize<AppraisalCriterion[]>(row.Criteria)!;
-				var ratings = JsonSerializer.Deserialize<AppraisalRating[]>(row.Ratings)!;
-				foreach (var (criterion, rating) in criteria.Zip(ratings))
+				if (!row.Completed || row.Criteria == null || row.Scores == null) continue;
+				if (!rubrics.TryGetValue(row.Criteria, out var criteria))
+					rubrics[row.Criteria] = criteria = JsonSerializer.Deserialize<AppraisalCriterion[]>(row.Criteria)!;
+				foreach (var (criterion, score) in criteria.Zip(row.Scores))
 				{
 					var entry = totals.GetValueOrDefault(criterion.Name);
-					totals[criterion.Name] = (entry.Count + 1, entry.Sum + rating.Score);
+					totals[criterion.Name] = (entry.Count + 1, entry.Sum + score);
 				}
 			}
 			result.Add(new(period.Name, summary.Result(period.Name),

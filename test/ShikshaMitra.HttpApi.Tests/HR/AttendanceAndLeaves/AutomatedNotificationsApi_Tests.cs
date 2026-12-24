@@ -23,6 +23,14 @@ public class AutomatedNotificationsApi_Tests : ShikshaMitraApiTestBase
 	public AutomatedNotificationsApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
 	[Fact]
+	public async Task Omitted_status_must_not_enable_present_email()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		using var response = await Client.PostAsJsonAsync(BaseUrl, new { notificationMethods = new[] { 0 } }, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
+
+	[Fact]
 	public async Task View_Alone_Cannot_Change_School_Settings()
 	{
 		var saved = await CreateSettingAsync();

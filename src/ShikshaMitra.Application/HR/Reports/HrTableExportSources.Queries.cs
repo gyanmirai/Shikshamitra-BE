@@ -89,18 +89,17 @@ public partial class HrTableExportSources
 		var id = run.Id;
 		var service = Service<IHrReportingWorkspaceAppService>();
 		var criteria = ReportingCriteria(request);
-		if (criteria.HasCriteria)
-		{
-			var key = request.Query.GetRawText();
-			if (_capturedQuery != key)
-			{
-				_capturedRows = await service.GetExportRowsAsync(id, criteria);
-				_capturedQuery = key;
-			}
-			return new(_capturedRows!.Skip(offset).Take(size).Select(x => JsonSerializer.SerializeToElement(x, Json)).ToList(), _capturedRows!.Count);
-		}
 		var page = await service.GetRowsAsync(id, offset / size + 1, size, criteria);
 		return new(page.Rows.Select(x => JsonSerializer.SerializeToElement(x, Json)).ToList(), page.TotalCount);
+	}
+
+	internal async Task<(Guid Id, HrReportingTableQuery Query)?> AuthorizeCaptureAsync(HrTableExportRequest request)
+	{
+		if (request.Table != "hr-generated-report") return null;
+		ValidateForExport(request);
+		await CheckScreenAccessAsync(request.Table);
+		var run = await CapturedRunAsync(request);
+		return (run.Id, new HrReportingTableQuery(ReportingCriteria(request), run.Columns, run.Parameters.TimeZone));
 	}
 
 	private static JsonObject BuildPageQuery(HrTableExportRequest request, int offset, int size)

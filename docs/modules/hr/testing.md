@@ -353,6 +353,22 @@ After live writes exist, preserve pilot data during rollback and use the applica
 Complete role-specific browser checks before live activation.
 View permission without employee scope must fail through HTTP before any review or evidence is serialized.
 
+## Attendance delivery and report measurements
+
+Run `AttendanceDeviceEventApi_Tests` and `AutomatedNotificationsApi_Tests` through the HTTP test host.
+Run `AttendanceDevicePostgres_Tests` and `AttendanceMailPostgres_Tests` separately with a different empty loopback `payroll_tests_*` database in `PAYROLL_TEST_POSTGRES` for each class.
+Use only the synthetic loopback SMTP capture in the mail fixture.
+Check provider acceptance, transient and permanent rejection, cancellation and duplicate claims independently of the history screen.
+Check split punches, retries and the queue after a successful pair.
+
+Run `Completed_insights_count_corrections_and_plans_without_reading_private_evidence` with a freshly migrated loopback `teacher_pilot_tests_*` database in `TEACHER_PILOT_TEST_POSTGRES`.
+The test covers 2,300 completed appraisals including 1,150 corrected ratings and completed plans.
+Collect cold and warm timings separately and check that the insights queries select no narrative evidence or workflow JSON.
+Run `Filtered_page_should_bound_allocations_and_preserve_stable_ties_across_batches` with a separate disposable `reporting_tests_*` database in `HR_REPORTING_TEST_POSTGRES`.
+It checks filtered paging over 10,000 rows and compares all 6,666 matching codes in the downloaded workbook in order.
+Use detailed console logging to measure source reads, elapsed time and process allocations.
+The writer still assembles the final document in memory.
+
 ## Payroll calculations and delivery
 
 Run `EmployeePayrollApi_Tests` for the permission matrix and masked reads, and `PayrollContractBoundary_Tests` for decimal serialization and overlapping ranges across jurisdictions.

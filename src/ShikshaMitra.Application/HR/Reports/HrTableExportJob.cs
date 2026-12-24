@@ -60,25 +60,38 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 			var parameters = JsonSerializer.Deserialize<HrReportParametersDto>(current.ParametersJson, HrReportingEngine.Json)!;
 			var schoolToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(current.CapturedAt, TimeZoneInfo.FindSystemTimeZoneById(parameters.TimeZone)).DateTime);
 			var codes = new HashSet<string>();
-			var offset = 0;
-			while (true)
+			Dictionary<string, object?> Project(JsonElement item)
 			{
-				await cancellation.EnsureActiveAsync(current);
+				var id = item.TryGetProperty("employeeId", out var employee) ? employee : request.Table == "employee-table" && item.TryGetProperty("id", out employee) ? employee : default;
+				if (id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var employeeId)) staff.Add(employeeId);
+				if (request.Table == "hr-salary-documents" && item.TryGetProperty("employeeCode", out var code) && !string.IsNullOrWhiteSpace(code.GetString())) codes.Add(code.GetString()!);
+				return request.Columns.ToDictionary(x => x.Id, x => {
+					var value = HrTableExportProjection.Value(request.Table, x.Id, item, schoolToday);
+					return dateFields.Contains(x.Id) && value is string text && text.Length >= 10 && DateOnly.TryParse(text[..10], out var date) ? date : value;
+				});
+			}
+
+			await cancellation.EnsureActiveAsync(current);
+			var captured = await sources.AuthorizeCaptureAsync(request);
+			if (captured is { } source)
+			{
+				// Read the authorized snapshot in this transaction and retain only the projected output.
+				var report = await runs.GetAsync(source.Id);
+				result.Rows = await source.Query.ProjectExportAsync(
+					HrReportingPages.JsonPagesAsync(report, pages, executor), Project,
+					() => cancellation.EnsureActiveAsync(current));
+				if (report.ExpiresAt <= clock.Now) throw new BusinessException(HRErrorCodes.ReportResultExpired);
+			}
+			var offset = 0;
+			while (captured == null)
+			{
+				if (offset > 0) await cancellation.EnsureActiveAsync(current);
 				var page = await sources.ReadAsync(request, offset, pageSize);
 				if (page.Total > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 				if (offset == 0 && request.Table == "hr-salary-documents" &&
 					page.Envelope.TryGetProperty("queryWarnings", out var notices))
 					result.Warnings.AddRange(notices.Deserialize<List<string>>()?.Take(1) ?? []);
-				foreach (var item in page.Rows)
-				{
-					result.Rows.Add(request.Columns.ToDictionary(x => x.Id, x => {
-						var value = HrTableExportProjection.Value(request.Table, x.Id, item, schoolToday);
-						return dateFields.Contains(x.Id) && value is string text && text.Length >= 10 && DateOnly.TryParse(text[..10], out var date) ? date : value;
-					}));
-					var id = item.TryGetProperty("employeeId", out var employee) ? employee : request.Table == "employee-table" && item.TryGetProperty("id", out employee) ? employee : default;
-					if (id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var employeeId)) staff.Add(employeeId);
-					if (request.Table == "hr-salary-documents" && item.TryGetProperty("employeeCode", out var code) && !string.IsNullOrWhiteSpace(code.GetString())) codes.Add(code.GetString()!);
-				}
+				foreach (var item in page.Rows) result.Rows.Add(Project(item));
 				offset = page.NextOffset ?? offset + page.Rows.Count;
 				if (offset >= page.Total) break;
 				if ((page.Rows.Count == 0 && !page.NextOffset.HasValue) || offset > HrReportingEngine.MaximumPopulation) throw HrReportingEngine.Invalid("The table source returned an incomplete population. Retry the export.");

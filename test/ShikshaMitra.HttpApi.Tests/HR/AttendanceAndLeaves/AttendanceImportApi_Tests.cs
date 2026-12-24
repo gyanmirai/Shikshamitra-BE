@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.Timetable.Substitutions;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.AttendanceAndLeaves.Import;
@@ -679,6 +680,40 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		var result = await Client.GetFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(
 			$"/api/payroll/attendance-imports?search={fileName}", JsonOptions);
 		result!.TotalCount.ShouldBe(0);
+	}
+
+	[Fact]
+	public async Task File_confirmation_creates_and_clears_attendance_owned_timetable_blocks()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var day = SeededAttendanceCalendar.WorkingDay;
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"FileCalendar{Guid.NewGuid():N}",
+			dateOfJoining: day.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, Factory.SeededShiftId, day);
+		await AssignCapturePolicyAsync(employee.Id, day, AttendanceCaptureMode.ManualStatus);
+
+		async Task ApplyAsync(string status, int expectedBlocks)
+		{
+			var values = status == "Present" ? "09:00 AM,05:00 PM," : ",,FullDayLeave";
+			var preview = await PreviewCsvAsync(Client, $"{day:dd-MM-yyyy},{employee.EmployeeCode},{values},File,,");
+			using var response = await Client.PostAsJsonAsync($"{BaseUrl}/confirm",
+				new AttendanceImportConfirmRequestDto { PreviewToken = preview.PreviewToken! }, JsonOptions);
+			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+			var mark = await GetAttendanceAsync(employee.Id, day);
+			mark.StatusType.ToString().ShouldBe(status);
+			using var scope = Factory.Services.CreateScope();
+			using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var storage = scope.ServiceProvider.GetRequiredService<IRepository<TeacherAvailability, Guid>>();
+			var blocks = await storage.GetListAsync(x => x.TeacherId == employee.Id && !x.IsCancelled &&
+				x.SourceType == TeacherAvailabilitySource.Attendance && x.SourceEntityId == mark.Id);
+			blocks.Count.ShouldBe(expectedBlocks);
+			await unit.CompleteAsync();
+		}
+
+		await ApplyAsync("FullDayLeave", 1);
+		await ApplyAsync("Present", 0);
 	}
 
 	private static MultipartFormDataContent BuildCsvUpload(string row)

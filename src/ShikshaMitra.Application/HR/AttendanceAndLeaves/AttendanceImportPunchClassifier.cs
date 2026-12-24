@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Policies;
-using ShikshaMitra.HR.WorkShifts;
+using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 
@@ -14,21 +14,22 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public class AttendanceImportPunchClassifier(
 	HrAttendanceTimeZoneStore zones,
 	HrPolicyResolver policies,
-	EmployeeShiftResolver shifts,
 	AttendancePolicyLateArrivalEvaluator late,
 	ApprovedHalfDayAttendanceEvaluator evaluator) : ITransientDependency
 {
-	internal async Task<AttendanceImportReviewBasis> ReviewBasisAsync(Guid employeeId, DateOnly date,
+	internal async Task<AttendanceImportReviewBasis> ReviewBasisAsync(
+		TakeAttendanceEntryWriter.LockedAttendanceDay day, HrResolvedPolicies resolved, Guid employeeId, DateOnly date,
 		AttendanceImportedPunchFacts facts, AttendanceCaptureMode mode, IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? context)
 	{
-		var policy = (await policies.ResolveAsync(employeeId, date.ToDateTime(TimeOnly.MinValue))).AttendancePolicy;
-		var shift = await shifts.FindAsync(employeeId, date);
+		var policy = resolved.AttendancePolicy;
+		var shift = day.Shifts.GetValueOrDefault(employeeId);
 		string? history = null;
 		var clock = facts.In.SchoolClock?.ToTimeSpan() ?? facts.In.LegacyValue?.UtcDateTime.TimeOfDay;
 		var start = facts.WorkStart ?? shift?.StartTime;
 		if (mode != AttendanceCaptureMode.ManualStatus && facts.In.IsPresent && facts.Out.IsPresent && start.HasValue &&
 			clock.HasValue && (clock.Value - start.Value.ToTimeSpan()).TotalMinutes > policy.GraceTime)
-			history = PayrollSubmissionEvidence.Fingerprint(await late.ReadPriorEvidenceAsync(employeeId, date, context));
+			history = PayrollSubmissionEvidence.Fingerprint(await late.ReadPriorEvidenceAsync(
+				employeeId, date, context, batch: await day.History.Value));
 		return new(policy.Id, policy.Version, shift?.StartTime, shift?.EndTime, history);
 	}
 
@@ -37,7 +38,7 @@ public class AttendanceImportPunchClassifier(
 		AttendanceCaptureMode mode, EmployeeAttendanceStatusType requested,
 		AttendanceSourcePunch inPunch, AttendanceSourcePunch outPunch,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? context = null,
-		AttendanceSchoolTimeZoneSetting? schoolZone = null)
+		Lazy<Task<AttendanceSchoolTimeZoneSetting>>? schoolZone = null)
 	{
 		var marked = approved.Any(leave => leave.HasShiftRelativeEvidence);
 		var protectedAttendance = AttendancePunchEditProtection.HasAcceptedAttendanceEvidence(previous);
@@ -49,7 +50,7 @@ public class AttendanceImportPunchClassifier(
 		var zone = protectedAttendance || marked
 			? await zones.ResolveAsync(previous, marked ? approved[0] : null)
 			: !statusOnly && (inPunch.IsPresent || outPunch.IsPresent)
-				? schoolZone ?? await zones.ResolveAsync(null, null)
+				? await (schoolZone?.Value ?? zones.ResolveAsync(null, null))
 				: default;
 
 		var arrival = ReadSide(inPunch);

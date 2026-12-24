@@ -372,6 +372,36 @@ Compare the device burst SQL and lock counts for concurrent schools, a simultane
 The default uses ten paired rounds.
 Set `HR_ATTENDANCE_DEVICE_SUSTAINED=1` for 100 rounds with 551 staff per school and 200 warm observations per direction.
 
+For the [device checkout test](../../../test/ShikshaMitra.HttpApi.Tests/HR/AttendanceAndLeaves/AttendanceRegisterPostgresCapacity_Tests.Checkout.cs), set `PAYROLL_TEST_POSTGRES` to another empty loopback `payroll_tests_*` database.
+Run only this selection in the test process so the EF observer counts only its commands.
+Use the same fixture, GC mode, CPU allocation and database connection limits on the baseline and change, with a fresh database each time.
+
+```bash
+DOTNET_gcServer=1 dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter 'FullyQualifiedName~Multi_school_device_checkout' --logger 'console;verbosity=detailed'
+```
+
+Two in-process hosts share 20 synthetic schools with 551 employees each.
+After arrivals and a separate warmup, one and two simulated gates per school each target one person every two seconds.
+Compare five-person checkouts for 5, 10 and 20 concurrent schools, including 600 requests at 20 schools.
+The 50-person device batches replay through the opposite host and must retain event and batch IDs, applied history and timetable consistency.
+Set `HR_ATTENDANCE_DEVICE_OVERLOAD=1` to add five waves of 20 requests 150 ms apart without waiting for earlier replies.
+Report this overload separately from paced traffic.
+On another empty database set `HR_ATTENDANCE_DEVICE_GATES=100` for a separate gate simulation with 100 schools of 50 employees, ten rounds per gate configuration and five-person replays.
+This mode skips the synchronized and overload scenarios.
+Review complete HTTP p50, p95 and p99, the per-school p95 range, maximum dispatch lag, errors, timeouts, successful punches per second, SQL per request, staff locks, process allocations and GC pauses.
+Synchronized rounds wait for all replies.
+Each paced gate waits only for its own previous reply and honors `Retry-After` on 429 or 503 for up to three retries of the original event.
+Scheduled p95 includes dispatch lag and retry time.
+Check that lag, retry counts and successful throughput before assuming the offered rate was sustained.
+Record synthetic authentication, shared runtime and background contention as limits when interpreting the one-second p95 target.
+
+Run `Attendance_workbook_batches_staff_checks_and_preserves_confirmed_rows` alone with a separate empty loopback `PAYROLL_TEST_POSTGRES`.
+It sends an Excel workbook through preview and confirmation, rejects reused preview tokens, then checks a 100-person whole-day integration in another school.
+Compare command counts separately for preview, confirmation and the integration.
+Run `AttendanceImportApi_Tests` to check that a confirmed file absence blocks the teacher and replacing it with Present clears that block.
+Run `AttendanceDeviceAdmission_Tests` for queue limits, FIFO admission, cancellation and permit recovery.
+The two-host PostgreSQL device test injects a database capacity error after event receipt and retries on the other host.
+
 Run `Completed_insights_count_corrections_and_plans_without_reading_private_evidence` with a freshly migrated loopback `teacher_pilot_tests_*` database in `TEACHER_PILOT_TEST_POSTGRES`.
 The test covers 2,300 completed appraisals including 1,150 corrected ratings and completed plans.
 Collect cold and warm timings separately and check that the insights queries select no narrative evidence or workflow JSON.

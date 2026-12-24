@@ -30,6 +30,26 @@ Attendance register lock lookup projects requested distinct lock dates in one qu
 
 Attendance import preview and confirmation share the tenant-qualified cache key and staff eligibility projection.
 Confirmation rechecks scope and staleness under the payroll write fence, then loads full attendance entities only for the validated replacement IDs.
+Preview, confirmation and whole-day integrations lock employee rows in one ordered statement under the school fence.
+They load policy inputs and shifts by school date, lazily read earlier late punches and carry earlier rows forward in date order.
+Confirmation rebuilds these inputs independently of preview.
+It synchronizes attendance-owned timetable blocks for every confirmed row, including full-day absences and replacements with Present.
+It leaves blocks from other sources intact.
+
+Device submissions commit raw events before trying to post pairs.
+The pairing transaction checks for existing marks under the school and employee locks and shares its day data and locks with the integration writer.
+Marks, import rows, receipts and event outcomes commit together for each successful posting transaction.
+Retry with the same event IDs after a failure between commits.
+
+The host admits authenticated device writes before tenant resolution and reservation of the request unit of work.
+The authenticated school claim selects a queue only.
+Tenant activity, account checks, permissions and HR scope still apply after admission.
+Each API process admits one device write per school, with eight waiting per school, then up to `Attendance:DeviceConcurrency` active writes across schools (default 12), with 64 waiting for host capacity.
+Both queues use oldest-first admission and share a three-second wait budget.
+Waiting consumes no attendance transaction or employee lock.
+These limits apply independently on each host.
+Budget database connections across all hosts, workers and non-device traffic before raising the limit.
+The database fences still serialize competing writers across hosts.
 
 Payroll previews calculate asynchronously and keep versioned results.
 The monthly register, preview start and status resolve current eligibility from the same narrow lifecycle projection.

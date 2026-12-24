@@ -17,8 +17,7 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
 internal sealed record AttendanceDeviceDay(
 	TakeAttendanceEntryWriter.LockedAttendanceDay Day,
-	IReadOnlyDictionary<Guid, HrResolvedPolicies> Policies,
-	AttendanceSchoolTimeZoneSetting Zone);
+	IReadOnlyDictionary<Guid, HrResolvedPolicies> Policies);
 
 public class AttendanceDevicePairWriter(
 	IEmployeeAttendanceRepository attendance,
@@ -81,7 +80,7 @@ public class AttendanceDevicePairWriter(
 			});
 		}
 
-		var receipt = await integration.RecordAsync(request, new AttendanceDeviceDay(day, policies, setting));
+		var receipt = await integration.RecordAsync(request, new AttendanceDeviceDay(day, policies));
 		if (receipt.CreatedCount != pairs.Count || receipt.ReplacedCount != 0)
 			throw new BusinessException(HRErrorCodes.AttendanceDeviceExistingMark);
 		return receipt.BatchId;

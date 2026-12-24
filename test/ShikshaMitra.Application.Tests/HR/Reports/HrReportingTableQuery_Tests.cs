@@ -88,6 +88,15 @@ public class HrReportingTableQuery_Tests
 	[InlineData("date", "equals", "31-02-2026")]
 	public void Invalid_Columns_Operators_And_Typed_Values_Should_Be_Rejected(string column, string operation, string value) =>
 		Should.Throw<BusinessException>(() => Apply(new() { Filters = [Filter(column, operation, value)] }));
+	[Theory]
+	[InlineData("""{"filters":[{"column":null,"type":"equals","value":1}]}""")]
+	[InlineData("""{"filters":[{"column":"amount","type":"equals"}]}""")]
+	public void Incomplete_parsed_filters_should_produce_a_report_validation_error(string json)
+	{
+		var exception = Should.Throw<BusinessException>(() => Apply(HrReportTableQueryDto.Parse(json)));
+		exception.Code.ShouldBe(HRErrorCodes.ReportDesignInvalid);
+	}
+
 	[Fact]
 	public void Malformed_Queries_And_Reversed_Ranges_Should_Be_Rejected()
 	{

@@ -26,6 +26,17 @@ namespace ShikshaMitra.HR.Reports;
 public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	private const string Root = "/api/hr/reports";
+	[Theory]
+	[InlineData("""{"column":null,"type":"equals","value":"staff"}""", "VALIDATION_ERROR")]
+	[InlineData("""{"column":"name","type":"equals"}""", HRErrorCodes.ReportDesignInvalid)]
+	public async Task History_query_should_reject_incomplete_filters(string filter, string code)
+	{
+		await PrepareAsync();
+		using var payload = System.Text.Json.JsonDocument.Parse(filter);
+		var input = new { criteria = new { filters = new[] { payload.RootElement } } };
+		await Client.PostAsJsonAsync(Root + "/runs/query", input, JsonOptions).ShouldRejectAsync(code);
+	}
+
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task History_Query_Should_Filter_Owned_Runs_And_Reject_Unknown_Columns()

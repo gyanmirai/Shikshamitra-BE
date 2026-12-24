@@ -71,7 +71,9 @@ public class PayrollEsiPolicyCompensationRecalculator(IRepository<SalaryStructur
 			context.Enrollment, context.ComponentTreatments, context.Overrides, context.DeductionSource.ComponentId ?? context.DeductionSource.Id,
 			context.DeductionSource.Name) { CalculationSettings = context.CalculationSettings, PayrollProfile = profile };
 		var calculated = SalaryTemplateCalculator.Calculate(SalaryInputBasis.EmployerCost, revision.QuotedMonthlyAmount,
-			rules, catalog, profile is { ApplyPf: false } ? null : pf, tax, profile is { ApplyEsic: false } ? null : esi);
+			rules, catalog, profile is { ApplyPf: false } ? null : pf, tax, profile is { ApplyEsic: false } ? null : esi,
+			pfPeriod: new Services.PfWagePeriod(context.PayrollMonth, revision.EffectiveMonth == context.PayrollMonth &&
+				Statutory.PfEligibilityResolver.Declaration(revision).Membership == "NOT_MEMBER"));
 		var amounts = calculated.Earnings.Concat(calculated.Deductions.Where(x => !x.IsStatutory)).ToDictionary(x => x.ComponentId, x => x.Amount);
 		foreach (var component in components.Where(x => !x.IsTemp && x.ComponentId.HasValue))
 			if (amounts.TryGetValue(component.ComponentId!.Value, out var amount)) component.Amount = amount;

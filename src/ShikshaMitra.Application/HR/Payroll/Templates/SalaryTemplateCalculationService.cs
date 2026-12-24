@@ -68,13 +68,14 @@ public partial class SalaryTemplateCalculationService(
 			? new SalaryTemplateEsiResolution(null, [], false, null)
 			: await esiContextResolver.ResolveAsync(effectiveMonth, input.EmployeeId, input.EsiPolicyId, savedRevision?.EsiPolicyId == input.EsiPolicyId);
 		var applicationProfile = await ResolveApplicationProfileAsync(input, effectiveMonth, savedRevision);
+		var pfPeriod = await pfEligibilityResolver.GetPeriodAsync(input.EmployeeId, effectiveMonth, input.PfEnrollment);
 		var resolvedGross = preserveGross ? savedRevision!.GrossSalary : basis == SalaryInputBasis.Gross ? input.MonthlyAmount :
 			SalaryTemplateCalculator.Calculate(basis, input.MonthlyAmount, rules, components,
 				applicationProfile == null || applicationProfile.ApplyPf ? pfRule : null,
 				applicableTaxSlabs,
-				applicationProfile == null || applicationProfile.ApplyEsic ? esiResolution.Context : null).Gross;
+				applicationProfile == null || applicationProfile.ApplyEsic ? esiResolution.Context : null, pfPeriod: pfPeriod).Gross;
 		var evaluation = SalaryTemplateCalculator.Calculate(SalaryInputBasis.Gross, resolvedGross, rules, components, pfRule,
-			applicableTaxSlabs, esiResolution.Context, includeBreakdown);
+			applicableTaxSlabs, esiResolution.Context, includeBreakdown, pfPeriod);
 		if (applicationProfile != null)
 			evaluation = SalaryTemplateStatutoryApplication.Apply(evaluation, applicationProfile, pfRule != null, pfHandledExternally);
 		var pfWages = evaluation.Earnings.Where(x => x.SemanticType is "BASIC" or "DEARNESS_ALLOWANCE").Sum(x => x.Amount);
@@ -82,7 +83,7 @@ public partial class SalaryTemplateCalculationService(
 			input.PfEnrollment, pfApplicable, pfCoverage);
 		if (applicationProfile is { ApplyPf: false } && pfEligibility.IssueCode is "PF_ENROLLMENT_REQUIRED" or "PF_MEMBERSHIP_REVIEW_REQUIRED")
 			pfEligibility = pfEligibility with { CanSave = true };
-		evaluation = ApplyPfEvidence(evaluation, pfEligibility, pfRule, pfWages);
+		evaluation = ApplyPfEvidence(evaluation, pfEligibility, pfRule, pfWages, pfPeriod);
 		if (!pfHandledExternally && applicationProfile is { ApplyPf: true } && pfEligibility.Status != "NOT_APPLICABLE")
 		{
 			if (pfRule == null) throw new BusinessException("HR:Payroll:PfRuleNotFound");

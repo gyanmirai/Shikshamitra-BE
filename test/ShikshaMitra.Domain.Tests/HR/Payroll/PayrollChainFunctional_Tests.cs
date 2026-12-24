@@ -20,10 +20,11 @@ public class PayrollChainFunctional_Tests
 {
 	[Theory]
 	[InlineData(8, 15000, false)]
-	[InlineData(9, 15000, true)]
-	[InlineData(10, 15000, true)]
+	[InlineData(9, 15000, false)]
+	[InlineData(10, 15000, false)]
+	[InlineData(10, 17000, true)]
 	[InlineData(10, 25000, false)]
-	public void Pf_rule_review_blocks_outdated_caps_without_rewriting_the_rule(int month, int ceiling, bool required)
+	public void Pf_rule_review_blocks_nonstandard_low_caps_without_rewriting_the_rule(int month, int ceiling, bool required)
 	{
 		var rule = new ProvidentFund(Guid.NewGuid(), null, "STD-PF", "Standard", 12m, 12m, PfContributionBasis.Basic, ceiling);
 		rule.RequiresCeilingReview(2026, month).ShouldBe(required);

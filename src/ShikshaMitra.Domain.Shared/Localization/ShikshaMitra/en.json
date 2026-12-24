@@ -518,6 +518,7 @@
         "HR:Payroll:030046": "Complete the school name and address in Institute Setup, then save Payslip settings before finalizing payroll.",
         "HR:Payroll:030047": "The payslip or settings changed. Refresh the current version and review your action.",
         "HR:Payroll:030048": "Complete or cancel the pending payroll correction before recording payment or replacing document details.",
+        "HR:Payroll:030050": "Review salary TDS. Check the tax year, tax inputs, calculated deduction and any existing income tax line.",
         "HR:Payroll:030049": "{reason}",
         "HR:Employee:010039": "The account changed. Reload the account, review the address and try again.",
         "HR:Employee:010040": "This staff member has no unique linked account. Ask an account administrator to review the link.",

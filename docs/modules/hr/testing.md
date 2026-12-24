@@ -458,9 +458,11 @@ Check the same dates with manual, file and device attendance.
 Approve and cancel leave spanning a locked payroll month and verify both requests fail without changing the balance.
 
 Edit the PF code STD-PF and check that hyphens are accepted.
-Internal PF assignments that no longer resolve or that cap wages below INR 25,000 from September 2026 require review before locking.
+Check the effective capped schedule and reject unavailable rules and nonstandard caps below the statutory ceiling.
 See [Ministry of Labour FAQ 121](https://www.labour.gov.in/static/uploads/2026/11/da640b1558a315e81e22ce5ac12f463f.pdf#page=25).
-This check does not calculate a September split, replace school-specific rules, change enrolment tests or implement automatic TDS.
+Use `PfWagePeriod_Tests` for the first-time, existing capped and existing higher-wage transition examples.
+Run `SalaryTdsCalculator_Tests` and `RunPayrollApi_Tests.Salary_Tds_rejects_incorrect_amounts_and_duplicate_monthly_postings` to check tax boundaries, final-month reconciliation and server verification.
+Run `PublicEmployeeApplicationLogProtection_Tests` to check adjustment audit redaction.
 
 Change an account through the payroll contract, details and profile routes.
 Verify one employee_bank event per actual change, with no full account, routing, holder, branch or bank values in the audit.

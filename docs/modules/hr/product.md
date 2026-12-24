@@ -46,7 +46,7 @@ HR behavior is split by operational area:
 | Reports | Implemented | Reusable private/school templates, guided generation, captured results, and Excel/PDF downloads |
 | Notifications | Partial | Read-only attendance delivery history requires school-wide access because the records have no employee or academic scope key. See [HR routes](../../../../Shikshamitra-FE/docs/hr/routes.md) for UI availability. |
 | Events and holidays | Partial | Calendar contracts exist, but frontend HR navigation must be verified before treating HR menu access as shipped |
-| TDS | Partial | Payroll settings and statutory behavior require separate verification before use. |
+| TDS | Partial | Reviewed monthly adjustments calculate default-regime salary withholding for eligible residents for tax year 2026-27. |
 | Training | Unconfirmed | Treat as product-unconfirmed until the frontend menu and backend ownership are verified |
 
 ## Business rules that protect data
@@ -101,7 +101,7 @@ Do not treat these as fully shipped without checking frontend navigation and bac
 | Surface | Current rule |
 |---|---|
 | HR events and holidays | Pages and contracts exist, but active navigation may belong to Calendar instead of HR |
-| TDS | Payroll setting pages exist, but active product status depends on menu and backend route verification |
+| TDS | Use payroll adjustments for supported salary cases and manual review for exceptions. There is no general tax declaration or filing workflow. |
 | Professional tax | Domain and data transfer objects exist, but no canonical HTTP controller is documented |
 | Training | Pages exist outside the main HR menu model, so confirm ownership before extending |
 | Older performance routes | Prefer professional-management routes and verify `/hr/performance` before reuse |

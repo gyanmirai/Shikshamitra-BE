@@ -7,6 +7,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Services;
+using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
@@ -118,6 +119,10 @@ public partial class PayrollSnapshotRefresher
 		var adjustmentsByEmployee = await ResolveLateArrivalAdjustmentsAsync(
 			internalMonthYear, year, month, scopedEmployees, inputs, payrollContextByEmployee, correctionEmployeeId, frozen);
 
+		var period = new PfWagePeriod(new DateTime(year, month, 1));
+		var priorMembers = period.IsTransition && !inputs.PfHandledExternally
+			? await pfEligibilityResolver.GetMemberHistoryAsync(scopedEmployees.Select(x => x.Id).ToList(), period.Month, priorMonthsOnly: true)
+			: null;
 		using var attendanceBatch = attendanceBasisCapture.BeginBatch(scopedEmployees, firstDay);
 		foreach (var employee in scopedEmployees)
 		{
@@ -178,7 +183,15 @@ public partial class PayrollSnapshotRefresher
 					revision == null ? [] : inputs.ProfessionalTaxSlabs.GetValueOrDefault(revision.StatutoryProfile) ?? [],
 					EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month),
 					inputs.EsiContexts.GetValueOrDefault(employee.Id), inputs.EsiConfigurationId)
-				{ StatutoryProfile = inputs.ApplicationProfiles.GetValueOrDefault(employee.Id), PfHandledExternally = inputs.PfHandledExternally },
+				{
+					StatutoryProfile = inputs.ApplicationProfiles.GetValueOrDefault(employee.Id),
+					PfHandledExternally = inputs.PfHandledExternally,
+					PfPeriod = pfRule == null ? null : period with
+					{
+						FirstEnrollment = priorMembers != null && !priorMembers.ContainsKey(employee.Id) &&
+							PfEligibilityResolver.Declaration(revision).Membership == "NOT_MEMBER"
+					}
+				},
 				revision, frozen?.Basis.MonthlyPolicy, inputs.Calendar.Holidays
 			));
 			if (reportProgress != null && (computedItems.Count % 25 == 0 || computedItems.Count == scopedEmployees.Count))

@@ -23,8 +23,11 @@ public class PayrollAdjustmentDto
 	public Guid? CreatorId { get; set; }
 }
 
+public sealed record SalaryTdsInput(decimal AnnualSalary, decimal PriorWithholding, bool ConfirmedResidentSalaryOnly);
+
 public class PayrollAdjustmentRequest
 {
+	public SalaryTdsInput? SalaryTds { get; set; }
 	public Guid? EarningComponentId { get; set; }
 	public string Month { get; set; } = string.Empty;
 	public Guid? AcademicYearId { get; set; }

@@ -15,7 +15,7 @@ internal static partial class SalaryTemplateCalculator
 		decimal target,
 		IReadOnlyList<SalaryTemplateRule> rules,
 		IReadOnlyDictionary<Guid, SalaryTemplateComponent> components,
-		ProvidentFund? pfRule,
+		TemplatePfRule? pfRule,
 		IReadOnlyList<ProfessionalTax> slabs,
 		SalaryTemplateEsiEvaluationContext? esiContext)
 	{
@@ -138,7 +138,7 @@ internal static partial class SalaryTemplateCalculator
 		decimal gross,
 		IReadOnlyList<SalaryTemplateRule> rules,
 		IReadOnlyDictionary<Guid, SalaryTemplateComponent> components,
-		ProvidentFund? pfRule,
+		TemplatePfRule? pfRule,
 		IReadOnlyList<ProfessionalTax> slabs,
 		SalaryTemplateEsiEvaluationContext? esiContext,
 		bool allowUnallocated = false)

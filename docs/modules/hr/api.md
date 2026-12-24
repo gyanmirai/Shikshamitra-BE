@@ -1325,3 +1325,21 @@ Account cut-off, retention, and exceptional disposal remain school-owned policie
 The submit route checks invitation eligibility before multipart model binding and again when writing the submission.
 The API limits this route to 30 attempts per minute per remote address on each instance.
 This limit is local to the instance and does not impose a shared cluster quota.
+
+## Reviewed payroll adjustments and statutory checks
+
+For salary tax, submit an ordinary deduction named `TDS` through the existing reviewed-row adjustment API.
+Supply `salaryTds.annualSalary`, `salaryTds.priorWithholding` and `salaryTds.confirmedResidentSalaryOnly` with the amount shown in the preview.
+The server recomputes the installment under the month lock and rejects mismatches or duplicate tax lines with `HR:Payroll:030050`.
+A manual exception omits `salaryTds`.
+A calculated posting keeps its calculation evidence on the adjustment and requires fresh inputs when edited.
+The audit contributor removes serialized adjustment parameters while retaining the action metadata.
+The payslip and registers show the deduction without the annual projection.
+
+For PF the API evaluates uncapped wages before capping employee and employer contributions.
+Mandatory internal membership with PF disabled prevents locking even when HR has recorded a reason for disabling PF.
+Externally managed PF continues to use the school's external configuration.
+
+Year-end settlement reads include `awaitingYearEnd` and `includesOwnPayout`.
+An early finalization returns `HR:Leave:020048`.
+The operator cannot finalize an encashment that benefits them.

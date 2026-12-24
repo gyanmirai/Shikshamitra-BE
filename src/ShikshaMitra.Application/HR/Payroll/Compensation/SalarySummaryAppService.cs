@@ -73,7 +73,10 @@ public class SalarySummaryAppService(
 		var cessationMonth = EmployeeLifecycleEligibility.IsEmploymentCessationMonth(await employees.GetAsync(employeeId), date.Year, date.Month);
 		var result = PayrollComputation.Calculate(0, 0, 1m, 1m, components,
 			new PayrollStatutoryRuleSet(pfRule, slabs, cessationMonth, EmployeeStateInsurance: esiContext, EsiConfigurationId: configuration?.Id)
-			{ StatutoryProfile = profile, PfHandledExternally = pfHandledExternally });
+			{
+				StatutoryProfile = profile, PfHandledExternally = pfHandledExternally,
+				PfPeriod = await pfEligibility.GetPeriodAsync(employeeId, date, PfEligibilityResolver.Declaration(salary.Revision))
+			});
 		summary.GrossSalary = result.FullGrossSalary;
 		var pfWages = components.Where(x => x.IsEarning && x.SemanticType is PayrollComponentSemanticType.Basic or PayrollComponentSemanticType.DearnessAllowance).Sum(x => x.Amount);
 		var decision = await pfEligibility.ResolveAsync(employeeId, date.AddMonths(1).AddDays(-1), result.GrossSalary, pfWages,

@@ -14,10 +14,9 @@ public class ProvidentFund : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public PfContributionBasis ContributionBasis { get; private set; }
 	public decimal? WageCeiling { get; private set; }
 
-	// A monthly rule cannot represent a mid-month transition. Require review
-	// of the lower cap from the transition month without rewriting school rules.
 	public bool RequiresCeilingReview(int year, int month) =>
-		(year > 2026 || year == 2026 && month >= 9) && WageCeiling is < 25_000m;
+		WageCeiling is { } cap && cap is not (15_000m or 25_000m) &&
+		cap < new ShikshaMitra.HR.Payroll.Services.PfWagePeriod(new DateTime(year, month, 1)).Ceiling;
 	public DateTime EffectiveFrom { get; private set; }
 	public DateTime? EffectiveTo { get; private set; }
 	public bool IsActive { get; private set; }

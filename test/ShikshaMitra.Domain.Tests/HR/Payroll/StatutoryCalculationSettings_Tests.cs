@@ -16,20 +16,20 @@ public class StatutoryCalculationSettings_Tests
 	[InlineData(24999, "MANDATORY", false)]
 	[InlineData(25000, "MANDATORY", false)]
 	[InlineData(25001, "VOLUNTARY", true)]
-	public void Pf_coverage_boundary_uses_gross_salary(decimal grossSalary, string status, bool canSave)
+	public void Pf_coverage_boundary_uses_uncapped_wages(decimal grossSalary, string status, bool canSave)
 	{
-		var result = PfEligibilityCalculator.Calculate(grossSalary, grossSalary * 0.6m, true,
-			new() { Membership = "NOT_MEMBER" }, false, false);
+		var result = PfEligibilityCalculator.Calculate(grossSalary, grossSalary, true,
+			new() { Membership = "NOT_MEMBER" }, false, false, new DateTime(2026, 10, 1));
 		result.Status.ShouldBe(status);
 		result.CanSave.ShouldBe(canSave);
 		result.GrossSalary.ShouldBe(grossSalary);
-		result.Wages.ShouldBe(grossSalary * 0.6m);
+		result.Wages.ShouldBe(grossSalary);
 	}
 	[Fact]
 	public void Existing_pf_membership_is_preserved_above_the_gross_ceiling()
 	{
 		var result = PfEligibilityCalculator.Calculate(60000m, 36000m, true,
-			new() { Membership = "NOT_MEMBER" }, true, false);
+			new() { Membership = "NOT_MEMBER" }, true, false, new DateTime(2026, 10, 1));
 		result.Status.ShouldBe("CONTINUING_MEMBER");
 		result.IssueCode.ShouldBe("PF_ENROLLMENT_REQUIRED");
 	}
@@ -37,27 +37,27 @@ public class StatutoryCalculationSettings_Tests
 	public void Voluntary_pf_requires_consent_and_unknown_coverage_requires_review()
 	{
 		var declaration = new PfEnrollmentDeclaration { Membership = "NOT_MEMBER" };
-		PfEligibilityCalculator.Calculate(35000m, 21000m, true, declaration, false, true)
+		PfEligibilityCalculator.Calculate(45000m, 26000m, true, declaration, false, true, new DateTime(2026, 10, 1))
 			.IssueCode.ShouldBe("PF_CONSENT_REQUIRED");
-		PfEligibilityCalculator.Calculate(35000m, 21000m, true,
-			declaration with { ConsentReference = "Employee declaration" }, false, true).CanSave.ShouldBeTrue();
-		PfEligibilityCalculator.Calculate(35000m, 21000m, null, declaration, false, false)
+		PfEligibilityCalculator.Calculate(45000m, 26000m, true,
+			declaration with { ConsentReference = "Employee declaration" }, false, true, new DateTime(2026, 10, 1)).CanSave.ShouldBeTrue();
+		PfEligibilityCalculator.Calculate(45000m, 26000m, null, declaration, false, false, new DateTime(2026, 10, 1))
 			.Status.ShouldBe("NEEDS_REVIEW");
 	}
 	[Fact]
-	public void Gross_salary_above_the_ceiling_is_optional_even_when_basic_is_below_it()
+	public void Gross_salary_above_the_ceiling_does_not_exclude_covered_wages()
 	{
 		var result = PfEligibilityCalculator.Calculate(30000m, 18000m, true,
-			new() { Membership = "NOT_MEMBER" }, false, false);
-		result.Status.ShouldBe("VOLUNTARY");
-		result.CanSave.ShouldBeTrue();
-		result.EnrollmentRequired.ShouldBeFalse();
+			new() { Membership = "NOT_MEMBER" }, false, false, new DateTime(2026, 10, 1));
+		result.Status.ShouldBe("MANDATORY");
+		result.CanSave.ShouldBeFalse();
+		result.EnrollmentRequired.ShouldBeTrue();
 	}
 	[Fact]
 	public void Opting_in_still_requires_a_positive_pf_contribution_basis()
 	{
 		var result = PfEligibilityCalculator.Calculate(30000m, 0m, true,
-			new() { Membership = "NOT_MEMBER", ConsentReference = "Employee consent" }, false, true);
+			new() { Membership = "NOT_MEMBER", ConsentReference = "Employee consent" }, false, true, new DateTime(2026, 10, 1));
 		result.IssueCode.ShouldBe("PF_WAGE_BASIS_REQUIRED");
 	}
 	[Fact]

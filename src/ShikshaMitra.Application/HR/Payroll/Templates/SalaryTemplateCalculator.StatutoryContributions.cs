@@ -11,7 +11,8 @@ internal static partial class SalaryTemplateCalculator
 {
 	private static (decimal Amount, SalaryLineCalculationDetailDto? Detail) AddProvidentFund(
 		SalaryTemplateRule rule,
-		ProvidentFund pfRule,
+		TemplatePfRule schedule,
+		decimal gross,
 		decimal basic,
 		IReadOnlyList<SalaryTemplateRule> orderedRules,
 		IReadOnlyDictionary<string, decimal> values,
@@ -19,6 +20,7 @@ internal static partial class SalaryTemplateCalculator
 		List<string> trace,
 		bool includeBreakdown)
 	{
+		var pfRule = schedule.Rule;
 		var eligibleWage = basic;
 		if (pfRule.ContributionBasis == PfContributionBasis.BasicAndDearnessAllowance)
 		{
@@ -27,17 +29,15 @@ internal static partial class SalaryTemplateCalculator
 				            x.SemanticType == PayrollComponentSemanticType.DearnessAllowance)
 				.Sum(x => values.GetValueOrDefault(x.Code));
 		}
-		var wageCeilingApplied = pfRule.WageCeiling is { } ceiling && eligibleWage > ceiling
-			? pfRule.WageCeiling : null;
-		if (wageCeilingApplied.HasValue)
-		{
-			eligibleWage = wageCeilingApplied.Value;
-		}
+		var uncapped = schedule.Period?.Wages(gross, eligibleWage) ?? eligibleWage;
+		eligibleWage = schedule.Period?.Contribution(gross, eligibleWage, pfRule.WageCeiling)
+			?? Math.Min(eligibleWage, pfRule.WageCeiling ?? decimal.MaxValue);
+		decimal? wageCeilingApplied = eligibleWage < uncapped ? eligibleWage : null;
 		var amount = Math.Round(eligibleWage * pfRule.EmployeePercentage / 100m, 0, MidpointRounding.AwayFromZero);
 		var employerAmount = Math.Round(eligibleWage * pfRule.EmployerPercentage / 100m, 0, MidpointRounding.AwayFromZero);
 		SalaryLineCalculationDetailDto? detail = null;
 		if (includeBreakdown)
-			detail = new(eligibleWage, pfRule.ContributionBasis == PfContributionBasis.BasicAndDearnessAllowance
+			detail = new(eligibleWage, schedule.Period.HasValue ? "PF wages" : pfRule.ContributionBasis == PfContributionBasis.BasicAndDearnessAllowance
 				? "basic + dearness allowance" : "basic salary", pfRule.EmployeePercentage, wageCeilingApplied,
 				Treatment: "NEAREST_RUPEE");
 		employerContributions.Add(new CalculatedSalaryLineDto

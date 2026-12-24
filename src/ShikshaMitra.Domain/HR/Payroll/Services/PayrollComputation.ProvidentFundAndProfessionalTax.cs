@@ -26,11 +26,11 @@ public static partial class PayrollComputation
 			var eligibleEarnings = earnings.Where(x => PayrollProvidentFundBasis.IsEligible(x.Source, pfRule.ContributionBasis)).ToList();
 			if (eligibleEarnings.Count == 0)
 				statutoryIssueCodes.Add(RunPayroll.IssueCodes.PfWageBasisRequired);
-			var contributionBase = Math.Max(0m, eligibleEarnings.Sum(x => x.Amount));
-			if (pfRule.WageCeiling.HasValue)
-			{
-				contributionBase = Math.Min(contributionBase, pfRule.WageCeiling.Value);
-			}
+			var regularPay = earnings.Where(x => !x.Source.IsTemp).Sum(x => x.Amount);
+			var included = eligibleEarnings.Sum(x => x.Amount);
+			var contributionBase = statutoryRules?.PfPeriod is { } period
+				? period.Contribution(regularPay, included, pfRule.WageCeiling)
+				: Math.Min(Math.Max(0m, included), pfRule.WageCeiling ?? decimal.MaxValue);
 
 			var employeePf = Math.Round(contributionBase * pfRule.EmployeePercentage / 100m, 0, MidpointRounding.AwayFromZero);
 			var employerPf = Math.Round(contributionBase * pfRule.EmployerPercentage / 100m, 0, MidpointRounding.AwayFromZero);

@@ -68,7 +68,8 @@ public class PayslipDeliveryAppService(IRepository<PayslipDocument, Guid> docume
 	}
 
 	private static PayslipDeliveryDto ToDto(PayslipDelivery delivery, int revision, string? requesterName) => new(delivery.Id,
-		delivery.DocumentId, revision, delivery.Recipient, delivery.Status, delivery.ErrorCategory, delivery.Automatic,
+		delivery.DocumentId, revision, delivery.Recipient, delivery.Status == PayslipDelivery.Sending ? "PROCESSING" : delivery.Status,
+		delivery.ErrorCategory, delivery.Automatic,
 		delivery.RequestedBy, delivery.CreationTime, delivery.StartedAt, delivery.CompletedAt)
 	{ RequestedByDisplayName = requesterName, IdempotencyKey = delivery.RequestId };
 }

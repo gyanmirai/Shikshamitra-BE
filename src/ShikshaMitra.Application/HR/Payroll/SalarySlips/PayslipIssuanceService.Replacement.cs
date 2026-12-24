@@ -42,6 +42,7 @@ public partial class PayslipIssuanceService
 		if (ensureNoPendingCorrectionAsync is not null) await ensureNoPendingCorrectionAsync();
 		if (historical is not null) return historical;
 		if ((await GetCurrentAsync(slip.Id)).Id != previous.Id) throw new BusinessException(HRErrorCodes.PayslipConflict);
+		await deliveryQueue.EnsureDocumentCanChangeAsync(previous.Id);
 		var employee = employeeBatch?.GetValueOrDefault(slip.EmployeeId) ?? await employees.GetAsync(slip.EmployeeId, includeDetails: false);
 		var details = bankBatch == null ? await payrollDetails.GetByEmployeeIdAsync(slip.EmployeeId) : bankBatch.GetValueOrDefault(slip.EmployeeId);
 		var school = await EnsureSchoolConfiguredAsync();

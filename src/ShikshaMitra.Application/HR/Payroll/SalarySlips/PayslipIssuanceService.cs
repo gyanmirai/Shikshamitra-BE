@@ -109,6 +109,7 @@ public partial class PayslipIssuanceService(
 	{
 		if (slip.Status != SalarySlipStatus.Finalized || (await GetCurrentAsync(slip.Id)).Id != previous.Id)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		await deliveryQueue.EnsureDocumentCanChangeAsync(previous.Id);
 		var employee = employeeBatch?.GetValueOrDefault(slip.EmployeeId) ?? await employees.GetAsync(slip.EmployeeId, includeDetails: false);
 		var details = bankBatch == null ? await payrollDetails.GetByEmployeeIdAsync(slip.EmployeeId) : bankBatch.GetValueOrDefault(slip.EmployeeId);
 		var snapshot = await snapshots.GetAsync(slip.EmployeeId, slip.MonthYear);

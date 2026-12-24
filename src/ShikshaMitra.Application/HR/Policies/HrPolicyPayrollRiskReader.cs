@@ -152,8 +152,8 @@ public class HrPolicyPayrollRiskReader(
 		var monthEnd = monthStart.AddMonths(1).AddDays(-1);
 		var assignmentEnd = effectiveTo?.Date ?? DateTime.MaxValue.Date;
 		if (effectiveFrom.Date > monthEnd || assignmentEnd < monthStart) return false;
-		return members?.Memberships.TryGetValue(employeeId, out var history) != true ||
-			history.Includes(members.TargetKey, effectiveFrom.Date > monthStart ? effectiveFrom : monthStart,
+		if (members == null || !members.Memberships.TryGetValue(employeeId, out var history)) return true;
+		return history.Includes(members.TargetKey, effectiveFrom.Date > monthStart ? effectiveFrom : monthStart,
 				assignmentEnd < monthEnd ? assignmentEnd : monthEnd);
 	}
 }

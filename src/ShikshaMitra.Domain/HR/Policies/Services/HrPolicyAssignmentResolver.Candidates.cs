@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees;
 
 namespace ShikshaMitra.HR.Policies;
 
@@ -58,4 +59,22 @@ public partial class HrPolicyAssignmentResolver
 		(await assignmentRepository.GetQueryableAsync()).Where(x =>
 			x.AcademicYearId == year && x.IsActive && x.EffectiveFrom <= date &&
 			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= date));
+
+	private async Task<HrPolicyAssignment[]> GetRankedCandidatesAsync(IEmployeeGroupCandidate employee, Guid academicYearId,
+		(DateTime Start, DateTime End) period, CancellationToken cancellationToken)
+	{
+		var key = (academicYearId, employee.Id);
+		if (!batchRankedAssignments!.TryGetValue(key, out var ranked))
+		{
+			var batchTargetKeys = await GetTargetKeysAsync(employee, null, academicYearId, cancellationToken);
+			var byTarget = await ReadBatchCandidatesAsync(academicYearId, period, cancellationToken);
+			ranked = batchTargetKeys.OrderByDescending(target => target.Specificity)
+				.GroupBy(target => target.Specificity)
+				.SelectMany(tier => tier.SelectMany(target => byTarget[target.TargetKey].Where(candidate => candidate.TargetType == target.TargetType))
+					.OrderByDescending(candidate => candidate.Priority).ThenByDescending(candidate => candidate.EffectiveFrom)
+					.ThenBy(candidate => candidate.Id)).ToArray();
+			batchRankedAssignments.Add(key, ranked);
+		}
+		return ranked;
+	}
 }

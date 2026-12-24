@@ -318,6 +318,7 @@ Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 | Attendance import | `/api/attendance-import/*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance runs | `/api/hr/attendance/automated-runs*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance ingestion | `POST /api/hr/attendance/integration-runs` | `HR.AttendanceAndLeave.BiometricAttendance.Add` and school-wide HR scope |
+| Raw clock events | `/api/hr/attendance/device-events` | School-wide HR scope with BiometricAttendance Add for POST, View for GET and both for POST to `/{id}/retry` |
 | Attendance evaluations | `/api/hr/attendance/evaluations*` | `HR.AttendanceAndLeave.Evaluations.*` |
 | Leave policies | `/api/leave-policies`, `/api/hr-leave-types` | `HR.AttendanceAndLeave.Setting.LeavePolicy.*` |
 | Leave management | `/api/leave-management*` | `HR.AttendanceAndLeave.LeaveManagement.*` |
@@ -1377,6 +1378,25 @@ Expired counters are reclaimed in small batches as traffic arrives.
 
 ## Attendance integrations and delivery history
 
+### Individual device punches
+
+Use `POST /api/hr/attendance/device-events` for individual arrivals and departures.
+Send an `integrationProvider` of 1 to 100 characters and an `events` array with 1 to 100 items within 128 KiB.
+Each event needs a stable `externalEventId` of 1 to 100 characters, an `employeeId` UUID, a `direction` of `in` or `out` and an ISO 8601 `occurredAt` with Z or an explicit offset and at most microsecond precision.
+Keep the same school, operator, provider, event IDs and payload when retrying an interrupted submission.
+Check each result in input order.
+Malformed rows, unknown staff, self-actions and conflicting references are rejected without creating a new event.
+
+The school date determines the pairing day.
+One arrival and one later departure from the same provider can create a mark only on an unmarked working day under an integrated attendance policy.
+The normal attendance workflow enforces school availability, shift and payroll restrictions.
+HR can inspect exceptions with `GET /api/hr/attendance/device-events` using `skipCount`, `maxResultCount` up to 100 and optional `status` of `pending`, `failed` or `applied`.
+Use `POST /api/hr/attendance/device-events/{id}/retry` only when `canRetry` is true and the underlying issue is resolved.
+This also lets an operator recheck a pending day with multiple events after an interrupted submission.
+Review ambiguous events and existing marks in the attendance register.
+
+### Whole-day attendance
+
 Send a stable, nonblank `externalCorrelationId` of up to 100 characters for each device or internal submission to `POST /api/hr/attendance/integration-runs`.
 Keep the school, provider, operator, file name, source and data unchanged for retries.
 An exact retry returns the original batch and counts after access and lock checks.
@@ -1386,10 +1406,29 @@ These requests synchronize attendance-owned timetable availability.
 Omitting the stage preserves the recorded stage on replacement.
 An explicit stage must be assigned to the employee, match any recorded stage and cover the attendance date in the school's academic year.
 
+### Staff attendance email
+
+At `/api/attendance/automated-notifications`, enable one rule per attendance status with `notificationMethods: [0]` for email.
+Use `employeeAttendanceStatusType` 0 for present, 1 for half day or 2 for absent.
+PUT cannot change the chosen status.
+Disable a rule by deleting it.
+Saving a rule does not send historical notifications.
+A new or changed attendance mark can queue one message per school, employee, attendance date and status in the same transaction.
+The worker rechecks the rule, current mark, school, employee and confirmed active school login before sending.
+It never uses a directory fallback address.
+
 `GET /api/attendance/notifications` defaults to descending notification time and ID.
-Sort on NotificationTime, NotificationType, ReceiverName, ReceiverRole, IsDelivered or Id with an optional direction.
+Sort on NotificationTime, AttendanceDate, DeliveryStatus, NotificationType, ReceiverName, ReceiverRole, IsDelivered or Id with an optional direction.
 Unknown sorts return HTTP 400.
 The history endpoint does not schedule new messages.
+Read `deliveryStatus` for the outcome.
+`PENDING` includes scheduled retries and `PROCESSING` identifies a claimed attempt.
+`ACCEPTED` confirms provider acceptance only.
+`CANCELLED` means the rule, mark or recipient no longer qualified.
+Only explicit transient rejection can retry automatically, after one and then five minutes.
+`FAILED` is a terminal rejection.
+An unknown provider response or a claim outstanding for 15 minutes becomes `UNCERTAIN`.
+Check provider records before considering any separate contact.
 
 ## Reviewed payroll adjustments and statutory checks
 

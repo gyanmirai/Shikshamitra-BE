@@ -42,8 +42,6 @@ public record HrTableExportPage(List<JsonElement> Rows, long Total, int? NextOff
 
 public partial class HrTableExportSources(IAbpLazyServiceProvider services) : ITransientDependency
 {
-	private List<Dictionary<string, object?>>? _capturedRows;
-	private string? _capturedQuery;
 	private readonly Dictionary<Guid, string?> _calendarNames = [];
 	private readonly Dictionary<Guid, string?> _organizationNames = [];
 	private List<HrOperationalTableRow>? _operationalRows;

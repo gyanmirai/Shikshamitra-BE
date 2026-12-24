@@ -65,6 +65,7 @@ public partial class ShikshaMitraDbContext
     public DbSet<PayslipCorrection> PayslipCorrections { get; set; }
     public DbSet<AttendanceImportBatch> AttendanceImportBatches { get; set; }
     public DbSet<AttendanceImportRow> AttendanceImportRows { get; set; }
+    public DbSet<AttendanceDeviceEvent> AttendanceDeviceEvents { get; set; }
     public DbSet<PayrollRunReview> PayrollRunReviews { get; set; }
     public DbSet<PayrollRunItemSnapshot> PayrollRunItemSnapshots { get; set; }
     public DbSet<PayrollAdjustment> PayrollAdjustments { get; set; }

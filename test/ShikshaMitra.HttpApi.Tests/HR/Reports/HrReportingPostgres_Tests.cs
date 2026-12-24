@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
+using System.Threading;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
@@ -39,13 +42,32 @@ public class HrReportingPostgresFactAttribute : FactAttribute
 }
 public class HrReportingPostgresFactory : ShikshaMitraApiTestFactory
 {
+	internal CapturedRunReadCounter SourceReads { get; } = new();
+
 	protected override void ConfigureTestDatabase(IServiceCollection services)
 	{
 		var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("HR_REPORTING_TEST_POSTGRES"));
 		if (connection.Host is not ("localhost" or "127.0.0.1" or "::1") || connection.Database?.StartsWith("reporting_tests_", StringComparison.Ordinal) != true) throw new InvalidOperationException("Reporting tests require an empty disposable loopback reporting_tests_* database.");
-		services.Configure<AbpDbContextOptions>(options => options.Configure(context => context.DbContextOptions.UseNpgsql(connection.ConnectionString)));
+		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
+			context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(SourceReads)));
 		using var database = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(connection.ConnectionString).Options);
 		database.GetService<IRelationalDatabaseCreator>().CreateTables();
+	}
+}
+
+internal sealed class CapturedRunReadCounter : DbCommandInterceptor
+{
+	public Guid RunId { get; set; }
+	private int reads;
+	public int Count => Volatile.Read(ref reads);
+
+	public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+		CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+	{
+		if (RunId != Guid.Empty && command.CommandText.Contains("\"DefinitionJson\"", StringComparison.Ordinal)
+			&& command.Parameters.Cast<DbParameter>().Any(p => p.Value is Guid id && id == RunId))
+			Interlocked.Increment(ref reads);
+		return ValueTask.FromResult(result);
 	}
 }
 
@@ -463,6 +485,29 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 		output.WriteLine($"Filtered 10k rows: {allocations.Min()} B minimum, control {controls.Min()} B, {string.Join(", ", durations.Select(x => x.ToString("F1")))} ms.");
 		await CheckPage(134);
 		await CheckPage(201);
+		var export = await PostAndReadAsync<HrTableExportStatus>("/api/hr/table-exports", new HrTableExportRequest
+		{
+			Table = "hr-generated-report", Query = JsonSerializer.SerializeToElement(new { runId = id, criteria }, JsonOptions),
+			Columns = [new() { Id = "employeeCode", Label = "Code" }]
+		});
+		factory.SourceReads.RunId = id;
+		var reads = factory.SourceReads.Count;
+		var timer = System.Diagnostics.Stopwatch.StartNew();
+		var allocated = GC.GetTotalAllocatedBytes(true);
+		using (var services = Factory.Services.CreateScope())
+			await services.ServiceProvider.GetRequiredService<HrTableExportJob>().ExecuteAsync(new()
+				{ RunId = export.Id, TenantId = tenantId, AttemptId = await AttemptAsync(export.Id) });
+		var sourceReads = factory.SourceReads.Count - reads;
+		output.WriteLine($"Export {expected.Length} rows: {timer.ElapsedMilliseconds} ms, {GC.GetTotalAllocatedBytes(true) - allocated} B, {sourceReads} source reads.");
+		using (var book = new XLWorkbook(new MemoryStream(await Client.GetByteArrayAsync($"/api/hr/table-exports/{export.Id}/download"))))
+		{
+			var sheet = book.Worksheets.First();
+			var header = sheet.RowsUsed().Single(row => row.Cell(1).GetString() == "Code");
+			var codes = sheet.RowsUsed().Where(row => row.RowNumber() > header.RowNumber())
+				.Select(row => row.Cell(1).GetString()).Where(code => code.StartsWith("ID", StringComparison.Ordinal));
+			codes.ShouldBe(expected.Select(i => $"ID{i:00000}"));
+		}
+		sourceReads.ShouldBeInRange(1, 8);
 		criteria.Sorts.Clear();
 		expected = expected.Order().ToArray();
 		await CheckPage(130);

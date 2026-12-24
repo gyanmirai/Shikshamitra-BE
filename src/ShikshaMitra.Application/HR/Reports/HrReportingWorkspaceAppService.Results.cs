@@ -69,17 +69,6 @@ public partial class HrReportingWorkspaceAppService
 		var rows = stored.Skip((int)start % HrReportingEngine.StoredPageSize).Take(pageSize).ToList();
 		return new() { TotalCount = run.RowCount, Page = page, PageSize = pageSize, Rows = rows };
 	}
-	// Internal application-service contract only. The HTTP controller never exposes this bulk reader.
-	public async Task<List<Dictionary<string, object?>>> GetExportRowsAsync(Guid id, HrReportTableQueryDto criteria)
-	{
-		var run = await AuthorizedAsync(id); EnsureReady(run);
-		var metadata = Map(run);
-		var table = new HrReportingTableQuery(criteria, metadata.Columns, metadata.Parameters.TimeZone);
-		var matching = new List<Dictionary<string, object?>>();
-		await foreach (var page in HrReportingPages.ReadAsync(run, pages, AsyncExecuter))
-			matching.AddRange(page.Where(table.Matches));
-		return criteria.Sorts.Count == 0 ? matching : table.Order(matching, row => row).ToList();
-	}
 	private async Task<List<Dictionary<string, object?>>> ReadCapturedRowsAsync(
 		HrReportRun run, int firstPage, int lastPage)
 	{

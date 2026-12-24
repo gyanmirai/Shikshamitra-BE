@@ -16734,12 +16734,29 @@ namespace ShikshaMitra.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly?>("AttendanceDate")
+                        .HasColumnType("date");
+
                     b.Property<string>("ConcurrencyStamp")
                         .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)")
                         .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<string>("DeliveryStatus")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime?>("DueAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("EmployeeId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("ExtraProperties")
                         .IsRequired()
@@ -16763,11 +16780,23 @@ namespace ShikshaMitra.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("RuleId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("TenantId");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DueAt", "TenantId", "Id")
+                        .HasFilter("\"DueAt\" IS NOT NULL");
+
+                    b.HasIndex("TenantId", "NotificationTime", "Id");
+
+                    b.HasIndex("TenantId", "EmployeeId", "AttendanceDate", "NotificationType")
+                        .IsUnique()
+                        .HasDatabaseName("IX_HR_AttendanceMail_Once");
 
                     b.ToTable("AppNotificationInfos", (string)null);
                 });
@@ -16801,6 +16830,10 @@ namespace ShikshaMitra.Migrations
                         .HasColumnName("TenantId");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "EmployeeAttendanceStatusType")
+                        .IsUnique()
+                        .HasDatabaseName("IX_HR_AttendanceMail_Status");
 
                     b.ToTable("AppAutomatedNotificationsSettings", (string)null);
                 });
@@ -19371,6 +19404,106 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("AppStaffServiceBookEntries", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.HR.Payroll.AttendanceImports.AttendanceDeviceEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("AttendanceDate")
+                        .HasColumnType("date");
+
+                    b.Property<Guid?>("BatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ErrorCode")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ExternalEventId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<string>("IntegrationProvider")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("PairedOccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ProcessedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SchoolTimeZone")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<Guid>("SubmittedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CreationTime", "Id")
+                        .HasDatabaseName("IX_HR_DeviceEvents_Created");
+
+                    b.HasIndex("TenantId", "EmployeeId", "AttendanceDate")
+                        .HasDatabaseName("IX_HR_DeviceEvents_StaffDate");
+
+                    b.HasIndex("TenantId", "IntegrationProvider", "ExternalEventId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_HR_DeviceEvents_Reference");
+
+                    b.HasIndex("TenantId", "Status", "CreationTime", "Id")
+                        .HasDatabaseName("IX_HR_DeviceEvents_Status");
+
+                    b.ToTable("HR_AttendanceDeviceEvents", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.HR.Payroll.AttendanceImports.AttendanceImportBatch", b =>
                 {
                     b.Property<Guid>("Id")
@@ -19626,12 +19759,12 @@ namespace ShikshaMitra.Migrations
                         .HasColumnName("TenantId");
 
                     b.Property<string>("TimeIn")
-                        .HasMaxLength(32)
-                        .HasColumnType("character varying(32)");
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<string>("TimeOut")
-                        .HasMaxLength(32)
-                        .HasColumnType("character varying(32)");
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<string>("Warnings")
                         .IsRequired()
@@ -25214,6 +25347,9 @@ namespace ShikshaMitra.Migrations
                         .IsRequired()
                         .HasColumnType("uuid[]");
 
+                    b.Property<byte[]>("CompetencyScores")
+                        .HasColumnType("bytea");
+
                     b.Property<string>("ConcurrencyStamp")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -25263,6 +25399,9 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<string>("Feedback")
                         .HasColumnType("text");
+
+                    b.Property<bool>("HasImprovementPlan")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("HistoryJson")
                         .IsRequired()

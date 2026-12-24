@@ -22,6 +22,8 @@ public partial class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTena
 	public string? Reflection { get; private set; }
 	public string? RatingsJson { get; private set; }
 	public string? CorrectedRatingsJson { get; private set; }
+	// Numeric projection in rubric order. Insights never need the accompanying private evidence.
+	public byte[]? CompetencyScores { get; private set; }
 	public string? Feedback { get; private set; }
 	public string? DevelopmentPlan { get; private set; }
 	public decimal? WeightedScore { get; private set; }
@@ -79,6 +81,7 @@ public partial class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTena
 		if (improvementPlan != null) SetImprovementPlan(cycle, improvementPlan);
 		WeightedScore = score;
 		RatingsJson = JsonSerializer.Serialize(ratings);
+		CompetencyScores = ratings.Select(rating => checked((byte)rating.Score)).ToArray();
 		Feedback = summary;
 		DevelopmentPlan = plan;
 		Advance(now, userId, ApprovalLevels > 1 ? AppraisalStatus.AwaitingApproval : AppraisalStatus.AwaitingPublication);
@@ -109,6 +112,7 @@ public partial class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTena
 		{
 			WeightedScore = Score(cycle, ratings);
 			CorrectedRatingsJson = JsonSerializer.Serialize(ratings);
+			CompetencyScores = ratings.Select(rating => checked((byte)rating.Score)).ToArray();
 		}
 		Resolution = reason;
 		Advance(now, userId, AppraisalStatus.Resolved);

@@ -64,6 +64,16 @@ public class NotificationInfoApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 		list.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 	}
 
+	[Theory]
+	[InlineData("deliveryStatus")]
+	[InlineData("attendanceDate")]
+	public async Task Email_history_sort_fields_are_supported(string field)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		using var list = await Client.GetAsync($"{BaseUrl}?Sorting={field}%20desc");
+		list.StatusCode.ShouldBe(HttpStatusCode.OK);
+	}
+
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task School_Wide_Scope_With_Add_Alone_Does_Not_Grant_View()

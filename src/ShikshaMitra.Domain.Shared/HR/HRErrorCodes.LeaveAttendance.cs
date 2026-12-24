@@ -91,6 +91,10 @@ public static partial class HRErrorCodes
 	public const string AttendanceSelfActionForbidden = "HR:Attendance:020317";
 	public const string AttendanceSelfReasonRequired = "HR:Attendance:020318";
 	public const string AttendanceIntegrationConflict = "HR:Attendance:020319";
+	public const string AttendanceDeviceExistingMark = "HR:Attendance:020320";
+	public const string AttendanceDevicePolicyRequired = "HR:Attendance:020321";
+	public const string AttendanceDeviceAmbiguousPair = "HR:Attendance:020322";
+	public const string AttendanceDeviceNotScheduled = "HR:Attendance:020323";
 	public const string LeaveFileTooLarge = "HR:Leave:020101";
 	public const string LeaveFileEmpty = "HR:Leave:020102";
 	public const string LeaveFileInvalidExtension = "HR:Leave:020103";

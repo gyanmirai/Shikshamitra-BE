@@ -52,11 +52,13 @@ internal sealed class TeacherPilotWriteProbe : DbCommandInterceptor
 	private TaskCompletionSource contending = Signal();
 	private TaskCompletionSource released = Signal();
 	private int commands;
+	private int narrativeReads;
 	private string? racePrefix;
 	private TaskCompletionSource raceReady = Signal();
 	private int arrivals;
 
 	public int Commands => Volatile.Read(ref commands);
+	public int NarrativeReads => Volatile.Read(ref narrativeReads);
 
 	public void RacePair(string prefix)
 	{
@@ -112,6 +114,11 @@ internal sealed class TeacherPilotWriteProbe : DbCommandInterceptor
 	private void BeforeCommand(DbCommand command)
 	{
 		Interlocked.Increment(ref commands);
+		if (command.CommandText.Contains("FROM \"AppStaffAppraisals\"", StringComparison.Ordinal) &&
+			(command.CommandText.Contains("RatingsJson\"", StringComparison.Ordinal) ||
+			 command.CommandText.Contains("\"WorkflowJson\"", StringComparison.Ordinal) ||
+			 command.CommandText.Contains("\"Feedback\"", StringComparison.Ordinal)))
+			Interlocked.Increment(ref narrativeReads);
 		if (writing.Task.IsCompleted && (command.CommandText.Contains("FROM \"AppTeacherPilotCohorts\"", StringComparison.Ordinal) ||
 			command.CommandText.Contains("pg_advisory_xact_lock", StringComparison.Ordinal)))
 			contending.TrySetResult();

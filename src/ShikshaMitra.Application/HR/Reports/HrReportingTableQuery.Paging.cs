@@ -10,14 +10,53 @@ public sealed partial class HrReportingTableQuery
 {
 	private readonly record struct Rank(int Position, object?[] Keys);
 
+	private string[] QueryColumns() => string.IsNullOrWhiteSpace(_query.Search)
+		? _query.Filters.Select(x => x.Column).Concat(_query.Sorts.Select(x => x.Column)).Distinct().ToArray()
+		: _fields.Keys.ToArray();
+
+	private Rank RankRow(int index, Dictionary<string, object?> values)
+	{
+		var keys = new object?[_query.Sorts.Count];
+		for (var i = 0; i < keys.Length; i++)
+		{
+			var column = _query.Sorts[i].Column;
+			keys[i] = SortValue(values[column], _fields[column].Type);
+		}
+		return new Rank(index, keys);
+	}
+
+	internal async Task<List<Dictionary<string, object?>>> ProjectExportAsync(
+		IAsyncEnumerable<(int Number, JsonElement Rows)> pages,
+		Func<JsonElement, Dictionary<string, object?>> project, Func<Task> ensureActive)
+	{
+		var query = QueryColumns();
+		var values = new Dictionary<string, object?>(query.Length);
+		var matching = new List<Dictionary<string, object?>>();
+		var order = new List<Rank>();
+		await foreach (var (_, rows) in pages)
+		{
+			await ensureActive();
+			foreach (var row in rows.EnumerateArray())
+			{
+				foreach (var column in query)
+					values[column] = row.TryGetProperty(column, out var field) ? field : null;
+				if (!Matches(values)) continue;
+				if (_query.Sorts.Count > 0) order.Add(RankRow(matching.Count, values));
+				matching.Add(project(row));
+			}
+		}
+		if (order.Count == 0) return matching;
+		await ensureActive();
+		order.Sort(Compare);
+		return order.Select(key => matching[key.Position]).ToList();
+	}
+
 	internal async Task<HrReportResultPageDto> QueryPageAsync(int population, int page, int size, int skip,
 		Func<int[]?, IAsyncEnumerable<(int Number, JsonElement Rows)>> readPages)
 	{
 		var result = new HrReportResultPageDto { Page = page, PageSize = size };
 		var sort = _query.Sorts.Count != 0;
-		var columns = string.IsNullOrWhiteSpace(_query.Search)
-			? _query.Filters.Select(x => x.Column).Concat(_query.Sorts.Select(x => x.Column)).Distinct().ToArray()
-			: _fields.Keys.ToArray();
+		var columns = QueryColumns();
 		var values = new Dictionary<string, object?>(columns.Length);
 		// Retain only keys and captured positions. A late page can use the shorter suffix
 		// because the number of matches never exceeds the size of the original capture.
@@ -42,13 +81,7 @@ public sealed partial class HrReportingTableQuery
 					if (offset >= skip && result.Rows.Count < size) result.Rows.Add(Copy(row));
 					continue;
 				}
-				var keys = new object?[_query.Sorts.Count];
-				for (var i = 0; i < keys.Length; i++)
-				{
-					var column = _query.Sorts[i].Column;
-					keys[i] = SortValue(values[column], _fields[column].Type);
-				}
-				var rank = new Rank(index, keys);
+				var rank = RankRow(index, values);
 				if (heap.Count < limit) heap.Enqueue(index, rank);
 				else heap.EnqueueDequeue(index, rank);
 			}

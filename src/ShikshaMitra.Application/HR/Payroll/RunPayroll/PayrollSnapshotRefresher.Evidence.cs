@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Payroll.Statutory;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
@@ -49,5 +50,19 @@ public partial class PayrollSnapshotRefresher
 		foreach (var item in computedItems)
 			foreach (var settlement in settlements.Where(x => x.EmployeeId == item.EmployeeId).OrderBy(x => x.CompletedAt).ThenBy(x => x.Id))
 				PayslipSettlementProjection.Apply(item, settlement);
+	}
+
+	private static (PayrollBasisDaysResult Basis, Dictionary<DateOnly, decimal> WorkingUnitsByDate) ResolveFrozenBasis(
+		FrozenPayrollAttendanceBasis frozenBasis)
+	{
+		if (!frozenBasis.Days.Any(day => day.EmploymentEligible))
+			throw FrozenPayrollAttendanceBasis.Invalid();
+		var workingUnitsByDate = frozenBasis.Days.ToDictionary(day => day.Date, day => day.MaximumPayableUnits);
+		var basis = new PayrollBasisDaysResult(frozenBasis.BasisDays, frozenBasis.DayCalculationMode,
+			frozenBasis.UsedDefaultDayCalculation, WorkingUnitsByDate: workingUnitsByDate)
+		{
+			EmploymentEndDate = frozenBasis.Days.Where(day => day.EmploymentEligible).Max(day => day.Date)
+		};
+		return (basis, workingUnitsByDate);
 	}
 }

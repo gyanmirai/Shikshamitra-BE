@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -191,13 +191,5 @@ public partial class LeaveYearEndSettlementWorkflow(
 
 		var employeeLookup = await GetEmployeeLookupAsync(items.Select(x => x.EmployeeId).ToHashSet());
 		return MapRun(run, items, employeeLookup);
-	}
-
-	private async Task<bool> AwaitingYearEndAsync(DateTime endDate)
-	{
-		var zone = (await timeZones.ReadAsync()).Zone
-			?? throw new BusinessException(HRErrorCodes.AttendanceTimeZoneUnavailable);
-		var schoolToday = TimeZoneInfo.ConvertTimeFromUtc(clock.Now.ToUniversalTime(), zone).Date;
-		return schoolToday <= endDate.Date;
 	}
 }

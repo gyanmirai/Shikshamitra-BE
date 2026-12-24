@@ -186,24 +186,4 @@ internal static partial class PayrollRunItemBuilder
 			PayrollAdjustments = adjustments.Select(PayrollRunProjection.ToAdjustmentDto).ToList()
 		};
 	}
-
-	public static string BuildHolidayImpactJson(
-		int year,
-		int month,
-		IReadOnlyList<Holiday> holidays,
-		IReadOnlyList<PayrollHolidayOverride> holidayOverrides)
-	{
-		var items = PayrollMonthCalendar.GetResolvedHolidayDaysInMonth(year, month, holidays, holidayOverrides)
-			.Select(x => new
-			{
-				date = x.Date.ToString("yyyy-MM-dd"),
-				calendarHolidayId = x.CalendarHolidayId,
-				holidayName = x.HolidayName,
-				payrollImpact = "excluded",
-				x.IsPayrollOnly
-			})
-			.ToList();
-
-		return JsonSerializer.Serialize(items);
-	}
 }

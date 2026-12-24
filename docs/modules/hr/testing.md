@@ -356,16 +356,21 @@ View permission without employee scope must fail through HTTP before any review 
 ## Attendance delivery and report measurements
 
 Run `AttendanceDeviceEventApi_Tests` and `AutomatedNotificationsApi_Tests` through the HTTP test host.
-Run `AttendanceDevicePostgres_Tests` and `AttendanceMailPostgres_Tests` separately with a different empty loopback `payroll_tests_*` database in `PAYROLL_TEST_POSTGRES` for each class.
+Run `AttendanceDevicePostgres_Tests`, `AttendanceMailPostgres_Tests`, `AttendanceHistoryPostgres_Tests` and `Concurrent_school_device_bursts` separately with a different empty loopback `payroll_tests_*` database in `PAYROLL_TEST_POSTGRES` for each selection.
 Use only the synthetic loopback SMTP capture in the mail fixture.
 Check provider acceptance, transient and permanent rejection, cancellation and duplicate claims independently of the history screen.
+Verify that two workers serve the smaller school while older messages remain in the larger school and that the next window reaches school 101.
+The history fixture checks pending items oldest first and failed items newest first at four concurrent readers over 10,000 school messages and 1,000 messages in another school.
+Record first requests separately from the 20 warm samples for each filter.
 Check split punches, retries and the queue after a successful pair.
+Compare the device burst SQL and lock counts for concurrent schools and a simultaneous duplicate submission.
 
 Run `Completed_insights_count_corrections_and_plans_without_reading_private_evidence` with a freshly migrated loopback `teacher_pilot_tests_*` database in `TEACHER_PILOT_TEST_POSTGRES`.
 The test covers 2,300 completed appraisals including 1,150 corrected ratings and completed plans.
 Collect cold and warm timings separately and check that the insights queries select no narrative evidence or workflow JSON.
 Run `Filtered_page_should_bound_allocations_and_preserve_stable_ties_across_batches` with a separate disposable `reporting_tests_*` database in `HR_REPORTING_TEST_POSTGRES`.
-It checks filtered paging over 10,000 rows and compares all 6,666 matching codes in the downloaded workbook in order.
+It checks filtered paging over 10,000 rows and compares all 6,666 matching codes in both sorted and source order in the downloaded workbooks.
+It verifies that EF tracks at most ten output pages at a save and that an interruption on the second batch rolls back the first.
 Use detailed console logging to measure source reads, elapsed time and process allocations.
 The writer still assembles the final document in memory.
 

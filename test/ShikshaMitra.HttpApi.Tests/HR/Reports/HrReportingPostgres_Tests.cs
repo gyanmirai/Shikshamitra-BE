@@ -43,15 +43,37 @@ public class HrReportingPostgresFactAttribute : FactAttribute
 public class HrReportingPostgresFactory : ShikshaMitraApiTestFactory
 {
 	internal CapturedRunReadCounter SourceReads { get; } = new();
+	internal ReportPageSaveProbe PageSaves { get; } = new();
 
 	protected override void ConfigureTestDatabase(IServiceCollection services)
 	{
 		var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("HR_REPORTING_TEST_POSTGRES"));
 		if (connection.Host is not ("localhost" or "127.0.0.1" or "::1") || connection.Database?.StartsWith("reporting_tests_", StringComparison.Ordinal) != true) throw new InvalidOperationException("Reporting tests require an empty disposable loopback reporting_tests_* database.");
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(SourceReads)));
+			context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(SourceReads, PageSaves)));
 		using var database = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(connection.ConnectionString).Options);
 		database.GetService<IRelationalDatabaseCreator>().CreateTables();
+	}
+}
+
+internal sealed class ReportPageSaveProbe : SaveChangesInterceptor
+{
+	public Guid RunId { get; set; }
+	public int PeakPages { get; private set; }
+	public int? FailOnBatch { get; set; }
+	public int Batches { get; set; }
+
+	public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+		InterceptionResult<int> result, CancellationToken cancellationToken = default)
+	{
+		if (RunId != Guid.Empty && eventData.Context is { } db)
+		{
+			var tracked = db.ChangeTracker.Entries<HrReportRunPage>().Count(x => x.Entity.RunId == RunId);
+			PeakPages = Math.Max(PeakPages, tracked);
+			if (tracked > 0 && ++Batches == FailOnBatch)
+				throw new IOException("Simulated export batch failure.");
+		}
+		return ValueTask.FromResult(result);
 	}
 }
 
@@ -485,32 +507,59 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 		output.WriteLine($"Filtered 10k rows: {allocations.Min()} B minimum, control {controls.Min()} B, {string.Join(", ", durations.Select(x => x.ToString("F1")))} ms.");
 		await CheckPage(134);
 		await CheckPage(201);
-		var export = await PostAndReadAsync<HrTableExportStatus>("/api/hr/table-exports", new HrTableExportRequest
+		async Task CheckExport(bool interrupt = false)
 		{
-			Table = "hr-generated-report", Query = JsonSerializer.SerializeToElement(new { runId = id, criteria }, JsonOptions),
-			Columns = [new() { Id = "employeeCode", Label = "Code" }]
-		});
-		factory.SourceReads.RunId = id;
-		var reads = factory.SourceReads.Count;
-		var timer = System.Diagnostics.Stopwatch.StartNew();
-		var allocated = GC.GetTotalAllocatedBytes(true);
-		using (var services = Factory.Services.CreateScope())
-			await services.ServiceProvider.GetRequiredService<HrTableExportJob>().ExecuteAsync(new()
-				{ RunId = export.Id, TenantId = tenantId, AttemptId = await AttemptAsync(export.Id) });
-		var sourceReads = factory.SourceReads.Count - reads;
-		output.WriteLine($"Export {expected.Length} rows: {timer.ElapsedMilliseconds} ms, {GC.GetTotalAllocatedBytes(true) - allocated} B, {sourceReads} source reads.");
-		using (var book = new XLWorkbook(new MemoryStream(await Client.GetByteArrayAsync($"/api/hr/table-exports/{export.Id}/download"))))
-		{
-			var sheet = book.Worksheets.First();
-			var header = sheet.RowsUsed().Single(row => row.Cell(1).GetString() == "Code");
-			var codes = sheet.RowsUsed().Where(row => row.RowNumber() > header.RowNumber())
-				.Select(row => row.Cell(1).GetString()).Where(code => code.StartsWith("ID", StringComparison.Ordinal));
-			codes.ShouldBe(expected.Select(i => $"ID{i:00000}"));
+			var export = await PostAndReadAsync<HrTableExportStatus>("/api/hr/table-exports", new HrTableExportRequest
+			{
+				Table = "hr-generated-report", Query = JsonSerializer.SerializeToElement(new { runId = id, criteria }, JsonOptions),
+				Columns = [new() { Id = "employeeCode", Label = "Code" }]
+			});
+			factory.SourceReads.RunId = id;
+			factory.PageSaves.RunId = export.Id;
+			factory.PageSaves.Batches = 0;
+			factory.PageSaves.FailOnBatch = interrupt ? 2 : null;
+			var reads = factory.SourceReads.Count;
+			var timer = System.Diagnostics.Stopwatch.StartNew();
+			var allocated = GC.GetTotalAllocatedBytes(true);
+			using (var services = Factory.Services.CreateScope())
+				await services.ServiceProvider.GetRequiredService<HrTableExportJob>().ExecuteAsync(new()
+					{ RunId = export.Id, TenantId = tenantId, AttemptId = await AttemptAsync(export.Id) });
+			var sourceReads = factory.SourceReads.Count - reads;
+			if (interrupt)
+			{
+				factory.PageSaves.Batches.ShouldBe(2);
+				using var verify = Factory.Services.CreateScope();
+				var provider = verify.ServiceProvider;
+				using var tenant = provider.GetRequiredService<ICurrentTenant>().Change(tenantId);
+				using var uow = provider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+				var db = await provider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+				(await db.Set<HrReportRunPage>().AnyAsync(x => x.RunId == export.Id)).ShouldBeFalse();
+				var failed = await db.Set<HrReportRun>().SingleAsync(x => x.Id == export.Id);
+				failed.Status.ShouldBe("Failed");
+				failed.ExcelReady.ShouldBeFalse();
+				await uow.CompleteAsync();
+				return;
+			}
+			output.WriteLine($"Export {expected.Length} rows: {timer.ElapsedMilliseconds} ms, {GC.GetTotalAllocatedBytes(true) - allocated} B, {sourceReads} source reads.");
+			using (var book = new XLWorkbook(new MemoryStream(await Client.GetByteArrayAsync($"/api/hr/table-exports/{export.Id}/download"))))
+			{
+				var sheet = book.Worksheets.First();
+				book.Worksheets.Last().CellsUsed().Any(cell => cell.GetString() == $"Rows: {expected.Length}").ShouldBeTrue();
+				var header = sheet.RowsUsed().Single(row => row.Cell(1).GetString() == "Code");
+				var codes = sheet.RowsUsed().Where(row => row.RowNumber() > header.RowNumber())
+					.Select(row => row.Cell(1).GetString()).Where(code => code.StartsWith("ID", StringComparison.Ordinal));
+				codes.ShouldBe(expected.Select(i => $"ID{i:00000}"));
+			}
+			sourceReads.ShouldBeInRange(1, 8);
 		}
-		sourceReads.ShouldBeInRange(1, 8);
+		await CheckExport();
 		criteria.Sorts.Clear();
 		expected = expected.Order().ToArray();
 		await CheckPage(130);
+		await CheckExport();
+		await CheckExport(interrupt: true);
+		output.WriteLine($"Peak tracked output pages: {factory.PageSaves.PeakPages}");
+		factory.PageSaves.PeakPages.ShouldBeInRange(1, 10);
 		criteria.Search = "id099";
 		expected = expected.Where(i => i >= 9900).ToArray();
 		await CheckPage(2);

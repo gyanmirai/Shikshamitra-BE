@@ -49,6 +49,10 @@ The job rebuilds the current database principal, rechecks access and reads a ser
 Every matching row is processed before publishing Completed metadata and file bytes atomically.
 Filters and counts run before pagination in the owning source.
 Generated report exports read materialized captured rows and never rerun source calculations.
+Excel exports from generated reports stage the selected fields in batches of at most ten 200-row pages in the capture transaction.
+Without a requested sort, matching rows flow directly into these batches in capture order.
+A requested sort retains matching projections and sort keys in memory and resolves ties by capture order.
+The renderer reads the staged pages back in order and assembles the final workbook in memory.
 Cancellation and failed attempts cannot publish an incomplete file.
 Retry creates a new export using the current screen query.
 Rows and files expire after seven days through the report retention worker.

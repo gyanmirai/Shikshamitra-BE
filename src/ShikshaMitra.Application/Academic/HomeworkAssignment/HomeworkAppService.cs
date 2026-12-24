@@ -42,7 +42,8 @@ public partial class HomeworkAppService(
     IRepository<AcademicCalendarDay, Guid> calendarDayRepository,
     IRepository<Employee, Guid> employeeRepository,
     IReportingManagerAccessService reportingManagerAccessService,
-    HomeworkPublicationEventCapture publicationEvents
+    HomeworkPublicationEventCapture publicationEvents,
+    LearningTaskEnrollmentEligibility eligibility
 ) : ApplicationService, IHomeworkAppService
 {
 
@@ -548,7 +549,11 @@ public partial class HomeworkAppService(
         var submissions = await studentSubmissionRepository.GetListAsync(s =>
             s.HomeworkAssignmentId == homeworkId &&
             targetDivisionIds.Contains(s.DivisionId));
-        var pendingSubmissionCount = submissions.Count(s =>
+        var lateStudents = new HashSet<Guid>();
+        foreach (var schedule in targetSchedules)
+            lateStudents.UnionWith(await eligibility.GetLateStudentIdsAsync(homework.AcademicYearId, schedule.DivisionId,
+                LearningTaskEnrollmentEligibility.AssignedDate(homework, schedule.DivisionId)));
+        var pendingSubmissionCount = submissions.Count(s => !lateStudents.Contains(s.StudentId) &&
             s.Status is SubmissionStatus.NotSubmitted or SubmissionStatus.Draft or SubmissionStatus.Submitted or SubmissionStatus.Late or SubmissionStatus.NeedsReview);
 
         await homeworkRepository.UpdateAsync(homework, autoSave: true);

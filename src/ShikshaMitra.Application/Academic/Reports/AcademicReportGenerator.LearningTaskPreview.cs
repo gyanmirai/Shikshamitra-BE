@@ -69,7 +69,7 @@ public partial class AcademicReportGenerator
     {
         var tasks = await GetLearningExportTasksAsync(filters, assignments);
         var ids = tasks.Select(task => task.Id);
-        var submissions = await submissionRepository.GetQueryableAsync();
+        var submissions = await GetEligibleLearningSubmissionsAsync(filters, assignments);
         submissions = assignments
             ? submissions.Where(submission => submission.AssignmentId.HasValue && ids.Contains(submission.AssignmentId.Value))
             : submissions.Where(submission => submission.HomeworkAssignmentId.HasValue && ids.Contains(submission.HomeworkAssignmentId.Value));
@@ -112,15 +112,11 @@ public partial class AcademicReportGenerator
                     source.Status == SubmissionStatus.Reviewed || source.Status == SubmissionStatus.Excused || source.Status == SubmissionStatus.NeedsReview)
             }));
         var countsByPair = counts.ToDictionary(row => (row.TaskId, row.DivisionId), row => row.Submitted);
-        var students = await studentRepository.GetQueryableAsync();
-        var studentCounts = await asyncExecuter.ToListAsync(students.Where(student => student.DivisionId.HasValue &&
-                Enumerable.Contains(divisionIds, student.DivisionId.Value))
-            .GroupBy(student => student.DivisionId!.Value).Select(group => new { Id = group.Key, Count = group.Count() }));
-        var studentsByDivision = studentCounts.ToDictionary(row => row.Id, row => row.Count);
+        var studentCounts = await ReadLearningScheduleStudentCountsAsync(page);
         foreach (var source in page)
         {
             var task = source.Task;
-            var total = studentsByDivision.GetValueOrDefault(source.DivisionId);
+            var total = studentCounts.GetValueOrDefault((task.Id, source.DivisionId));
             var submitted = countsByPair.GetValueOrDefault((task.Id, source.DivisionId));
             payload.Rows.Add(request.ReportType switch
             {

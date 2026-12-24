@@ -43,7 +43,8 @@ public partial class AssignmentV2AppService(
     IRepository<EducationMedium, Guid> mediumRepository,
     IRepository<EducationMediumStage, Guid> mediumStageRepository,
     IRepository<AssignedSubject, Guid> assignedSubjectRepository,
-    IRepository<AssignedSubjectChapter, Guid> chapterRepository
+    IRepository<AssignedSubjectChapter, Guid> chapterRepository,
+    LearningTaskEnrollmentEligibility eligibility
 ) : ApplicationService, IAssignmentV2AppService
 {
 
@@ -483,7 +484,11 @@ public partial class AssignmentV2AppService(
         var submissions = await studentSubmissionRepository.GetListAsync(s =>
             s.AssignmentId == assignmentId &&
             targetDivisionIds.Contains(s.DivisionId));
-        var pendingSubmissionCount = submissions.Count(s =>
+        var lateStudents = new HashSet<Guid>();
+        foreach (var schedule in targetSchedules)
+            lateStudents.UnionWith(await eligibility.GetLateStudentIdsAsync(assignment.AcademicYearId, schedule.DivisionId,
+                LearningTaskEnrollmentEligibility.AssignedDate(assignment, schedule.DivisionId)));
+        var pendingSubmissionCount = submissions.Count(s => !lateStudents.Contains(s.StudentId) &&
             s.Status is SubmissionStatus.NotSubmitted or SubmissionStatus.Draft or SubmissionStatus.Submitted or SubmissionStatus.Late or SubmissionStatus.NeedsReview);
 
         await assignmentRepository.UpdateAsync(assignment, autoSave: true);

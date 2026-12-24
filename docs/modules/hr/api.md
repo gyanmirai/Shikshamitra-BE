@@ -800,6 +800,7 @@ See [approval, feedback and plan options](references/appraisal-workflow.md).
 | GET `/insights?academicYearId={id}` | Manage, aggregate comparison with up to two earlier academic years |
 | GET or POST `/rubrics`, DELETE `/rubrics/{id}` | Manage, shared school criteria with an archive operation |
 | GET `/staff`, POST `/cycles` | Manage within the selected academic year and employee scope |
+| POST `/cycles/{id}/assignments` | Manage with independent access to an existing review in that cycle and scope over each new subject |
 | GET `/reviews`, GET `/reviews/{id}` | Own Self, assigned Review, independent Manage or eligible Resolve for disputed and resolved cases |
 | POST `/reviews/{id}/reflect`, `/respond` | Self on the named employee account |
 | POST `/reviews/{id}/review` | Review on the named reviewer account with current access to the subject |
@@ -813,6 +814,12 @@ End dates use `dd-MM-yyyy` with `before`, `after` or `equals`.
 Status uses `equals` with the enum name.
 
 Staff and review lists accept `academicYearId`, `search`, `skipCount` and `maxResultCount` up to 100 per page.
+Use `excludeCycleId` on the staff list to omit employees already assigned to a managed cycle.
+Send 1 to 100 distinct employees in the `assignments` array per batch.
+Adding a duplicate subject returns HTTP 409 and rolls back the batch.
+Refresh the list and confirm the remaining choices before retrying.
+Reviews for employees marked Left or Retired remain available to authorized readers as read-only history.
+They no longer appear in pending work or deadlines.
 Reviews also accept `cycleId` and the exact status name.
 Send date-only ISO values for the period and the current `expectedRevision` on each transition.
 Reload after a conflict and reconfirm the action.

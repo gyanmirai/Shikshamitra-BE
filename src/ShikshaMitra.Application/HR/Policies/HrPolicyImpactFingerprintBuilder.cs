@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -9,7 +10,7 @@ internal static class HrPolicyImpactFingerprintBuilder
 {
 	public static string BuildAssignment(
 		Guid? tenantId, Guid? userId, string action, HrPolicyAssignmentTargetType targetType, string targetKey,
-		CreateUpdateHrPolicyAssignmentDto proposal, HrPolicyAssignment? existing)
+		CreateUpdateHrPolicyAssignmentDto proposal, HrPolicyAssignment? existing, List<HrPolicyAssignment> otherOverrides)
 	{
 		var upsert = action == HrPolicyAssignmentImpactService.EmployeeOverrideUpsertAction;
 		var removing = action is "delete" or HrPolicyAssignmentImpactService.EmployeeOverrideDisableAction;
@@ -21,6 +22,7 @@ internal static class HrPolicyImpactFingerprintBuilder
 			targetType,
 			targetKey,
 			Version = existing?.ConcurrencyStamp,
+			Overrides = otherOverrides.OrderBy(x => x.Id).Select(x => new { x.Id, x.ConcurrencyStamp }),
 			From = DateOnly.FromDateTime(proposal.EffectiveFrom),
 			Reason = upsert ? reason ?? "Staff payroll step override" : reason,
 			Changes = removing ? null : new

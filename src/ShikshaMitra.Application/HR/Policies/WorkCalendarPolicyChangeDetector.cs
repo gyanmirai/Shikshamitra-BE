@@ -58,17 +58,27 @@ public static class WorkCalendarPolicyChangeDetector
 			string.Equals(pair.First.Notes, pair.Second.Notes, StringComparison.Ordinal));
 	}
 
+	// Match by persisted content. Manual IDs are used by payroll overrides and
+	// caller-supplied row IDs cannot establish ownership.
+	internal static (List<WorkCalendarHolidayDto> Removed, List<WorkCalendarHolidayDto> Added) Changes(
+		IReadOnlyList<WorkCalendarHolidayDto> before, IReadOnlyList<WorkCalendarHolidayDto> after, Guid year)
+	{
+		var existing = before.GroupBy(x => Normalize(x, year))
+			.ToDictionary(x => x.Key, x => new Queue<WorkCalendarHolidayDto>(x));
+		var added = new List<WorkCalendarHolidayDto>();
+		foreach (var row in after)
+			if (!existing.TryGetValue(Normalize(row, year), out var matches) || !matches.TryDequeue(out _))
+				added.Add(row);
+		return (existing.Values.SelectMany(x => x).ToList(), added);
+	}
+
+	private static NormalizedHolidayRow Normalize(WorkCalendarHolidayDto row, Guid year) => new(
+		year, ResolveHolidayFromDate(row), ResolveHolidayToDate(row), row.HolidayName?.Trim() ?? string.Empty,
+		HrPolicyMapping.MapWorkCalendarHolidaySource(HrPolicyMapping.ParseWorkCalendarHolidaySource(row.Source)),
+		row.CalendarHolidayId, row.IsIncluded, row.Notes?.Trim() ?? string.Empty);
+
 	private static List<NormalizedHolidayRow> NormalizeHolidayRows(IReadOnlyList<WorkCalendarHolidayDto> rows) =>
-		rows
-			.Select(row => new NormalizedHolidayRow(
-				row.AcademicYearId,
-				ResolveHolidayFromDate(row),
-				ResolveHolidayToDate(row),
-				row.HolidayName.Trim(),
-				row.Source,
-				row.CalendarHolidayId,
-				row.IsIncluded,
-				row.Notes?.Trim() ?? string.Empty))
+		rows.Select(row => Normalize(row, row.AcademicYearId))
 			.OrderBy(row => row.FromDate)
 			.ThenBy(row => row.ToDate)
 			.ThenBy(row => row.HolidayName)

@@ -1,4 +1,9 @@
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using ShikshaMitra.HR;
+using Volo.Abp;
 using ShikshaMitra.Employees;
 using ShikshaMitra.HR.Employees;
 
@@ -22,5 +27,34 @@ public partial class ShikshaMitraDbContext
 				entry.Property("AdharLookup").CurrentValue = EmployeeFieldProtection.AdharLookup(employee.TenantId, employee.AdharNo);
 			}
 		};
+	}
+
+	// The unique index is authoritative when two requests pass the initial duplicate check.
+	private static string? EmployeeIdentifierConflict(DbUpdateException error) =>
+		error.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } database
+			? database.ConstraintName switch
+			{
+				"IX_Employees_TenantId_PanLookup_Unique" => HRErrorCodes.EmployeePanAlreadyExists,
+				"IX_Employees_TenantId_AdharLookup_Unique" => HRErrorCodes.EmployeeAdharAlreadyExists,
+				_ => null
+			}
+			: null;
+
+	private int SaveEmployeeChanges(bool acceptAllChangesOnSuccess)
+	{
+		try { return SaveGrNumberChanges(acceptAllChangesOnSuccess); }
+		catch (DbUpdateException error) when (EmployeeIdentifierConflict(error) is { } code)
+		{
+			throw new BusinessException(code);
+		}
+	}
+
+	private async Task<int> SaveEmployeeChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken)
+	{
+		try { return await SaveGrNumberChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
+		catch (DbUpdateException error) when (EmployeeIdentifierConflict(error) is { } code)
+		{
+			throw new BusinessException(code);
+		}
 	}
 }

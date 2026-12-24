@@ -1,3 +1,4 @@
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
@@ -16,6 +17,7 @@ namespace ShikshaMitra.HR.Employees;
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 public class EmployeeStatusAppService(
+	IPayrollInputRevisionStore payrollFence,
 	IEmployeeRepository employeeRepository,
 	IEmployeeAuthorizationService employeeAuthorizationService,
 	EmployeeActivationReadinessService activationReadinessService,
@@ -56,6 +58,7 @@ public class EmployeeStatusAppService(
 	[UnitOfWork(true)]
 	public virtual async Task<EmployeeStatusResponseDto> ChangeStatusAsync(Guid employeeId, ChangeEmployeeStatusDto input)
 	{
+		await payrollFence.LockAsync();
 		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
 
 		var employee = await employeeRepository.GetAsync(employeeId)

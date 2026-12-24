@@ -105,9 +105,16 @@ public class FirstEmployeeReportingManagerApi_Tests(InitialSetupTestFactory fact
 	public async Task Administrator_candidates_require_an_active_unlocked_account()
 	{
 		using var host = await HostAsync(); var tenant = await CreateAsync(host); Guid adminId = default;
+		var observerId = Guid.NewGuid();
 		await InTenantAsync(tenant.Id, async services =>
-			adminId = (await services.GetRequiredService<IdentityUserManager>().FindByNameAsync("admin"))!.Id);
-		using var school = SchoolClient(tenant.Id, adminId);
+		{
+			var users = services.GetRequiredService<IdentityUserManager>();
+			adminId = (await users.FindByNameAsync("admin"))!.Id;
+			var observer = new IdentityUser(observerId, $"observer{observerId:N}", $"{observerId:N}@example.test", tenant.Id);
+			(await users.CreateAsync(observer)).Succeeded.ShouldBeTrue();
+			(await users.AddToRoleAsync(observer, "admin")).Succeeded.ShouldBeTrue();
+		});
+		using var school = SchoolClient(tenant.Id, observerId);
 		await InTenantAsync(tenant.Id, async services =>
 		{
 			var users = services.GetRequiredService<IdentityUserManager>(); var admin = (await users.FindByNameAsync("admin"))!;
@@ -122,6 +129,9 @@ public class FirstEmployeeReportingManagerApi_Tests(InitialSetupTestFactory fact
 			(await users.SetLockoutEndDateAsync(admin, null)).Succeeded.ShouldBeTrue();
 			admin.SetIsActive(false); (await users.UpdateAsync(admin)).Succeeded.ShouldBeTrue();
 		});
+		using var inactive = SchoolClient(tenant.Id, adminId);
+		using var response = await inactive.GetAsync("/api/employees/reporting-manager/options");
+		response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 		(await school.GetFromJsonAsync<List<HR.Employees.ReportingManager.EmployeeBasicDto>>("/api/employees/reporting-manager/options"))!
 			.ShouldNotContain(option => option.Id == adminId);
 		await InTenantAsync(tenant.Id, async services =>

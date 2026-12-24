@@ -311,6 +311,9 @@ Never reverse the migration on a populated school because it drops both appraisa
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~AppraisalApi_Tests --logger "console;verbosity=detailed"`.
 The concurrency case synchronizes competing SQL writes and requires one success, one HTTP 409, a single committed history and no payroll input revision change.
 The load case launches 100-person cycles, then searches and pages 2,300 reviews with four concurrent readers.
+Race two additions for the same 101st employee and verify one success, one conflict and 101 distinct reviews.
+Compare the SQL command count for 100 staff across ten reviewers against one reviewer with equivalent stage restrictions.
+Check that departed subjects retain read-only history without appearing in pending work.
 It also measures deadline aggregation and the multi-year report.
 Apply the full chain including `20261217041441_CompletePerformanceManagement` before running these tests.
 Run `PerformanceMigration_Tests` with `PERFORMANCE_MIGRATION_TEST_POSTGRES` pointing to a fresh, empty loopback `teacher_pilot_tests_*` database.
@@ -439,6 +442,13 @@ Use trusted localhost HTTPS, payroll preview workers, automatic email off and ca
    Set `PAYSLIP_BROWSER_SETTLEMENT_EMPLOYEE` to that employee's ID and `PAYSLIP_BROWSER_SETTLEMENT_MONTH` to the target `yyyy-MM`, then run `prepare-settlement-attendance` exactly once.
 
 ## HR review regression checks
+
+Run `EmployeeIntegrityPostgres_Tests` and `PolicyWritesPostgres_Tests` separately, each with its own empty loopback `PAYROLL_TEST_POSTGRES` database named `payroll_tests_*`.
+Concurrent reporting changes must keep the hierarchy acyclic and duplicate PAN and Aadhaar saves must return a validation error.
+Use `ReportingManagerApi_Tests` to check that the next request sees a committed transfer without waiting for a cache timeout.
+Competing policy assignments must produce one accepted save.
+Check that moving an assignment or retiring a competing override includes locked months lost from the previous coverage.
+Run `CalendarPayrollImpactApi_Tests` to check unrelated holiday edits, stable holiday IDs and locked dates.
 
 Run `EmployeeUploadQuotaPostgres_Tests` against its own empty disposable loopback `PAYROLL_TEST_POSTGRES` database.
 Two test hosts share an address and must reject two of 32 simultaneous invalid submissions.

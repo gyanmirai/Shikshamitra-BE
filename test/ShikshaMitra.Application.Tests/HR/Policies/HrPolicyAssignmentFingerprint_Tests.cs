@@ -18,7 +18,7 @@ public class HrPolicyAssignmentFingerprint_Tests
 			EffectiveFrom = new DateTime(2026, 4, 1), AssignmentReason = "Reviewed"
 		};
 		string Review(Guid tenant, Guid user) => HrPolicyImpactFingerprintBuilder.BuildAssignment(
-			tenant, user, "update", HrPolicyAssignmentTargetType.Employee, target, input, null);
+			tenant, user, "update", HrPolicyAssignmentTargetType.Employee, target, input, null, []);
 
 		var reviewed = Review(tenantId, actorId);
 		Review(Guid.NewGuid(), actorId).ShouldNotBe(reviewed);
@@ -36,5 +36,27 @@ public class HrPolicyAssignmentFingerprint_Tests
 		input.Priority--;
 		input.LeavePolicyId = Guid.NewGuid();
 		Review(tenantId, actorId).ShouldNotBe(reviewed);
+	}
+
+	[Fact]
+	public void Repair_confirmation_tracks_the_competing_override_revision()
+	{
+		var tenant = Guid.NewGuid();
+		var actor = Guid.NewGuid();
+		var target = Guid.NewGuid().ToString("D");
+		var input = new CreateUpdateHrPolicyAssignmentDto
+		{
+			AcademicYearId = Guid.NewGuid(), EffectiveFrom = new DateTime(2026, 4, 1),
+			AttendancePolicyId = Guid.NewGuid(), PayrollPolicyId = Guid.NewGuid(), LeavePolicyId = Guid.NewGuid()
+		};
+		var competing = new HrPolicyAssignment(Guid.NewGuid(), tenant, input.AcademicYearId,
+			HrPolicyAssignmentTargetType.Employee, target, "Staff", input.AttendancePolicyId,
+			input.PayrollPolicyId, input.LeavePolicyId, input.EffectiveFrom, null, true, 100, "Repair");
+		string Review() => HrPolicyImpactFingerprintBuilder.BuildAssignment(tenant, actor,
+			HrPolicyAssignmentImpactService.EmployeeOverrideUpsertAction, HrPolicyAssignmentTargetType.Employee,
+			target, input, null, [competing]);
+		var reviewed = Review();
+		competing.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+		Review().ShouldNotBe(reviewed);
 	}
 }

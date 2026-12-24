@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Audit;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
@@ -10,6 +11,7 @@ namespace ShikshaMitra.HR.Policies;
 
 [RemoteService(false)]
 public class WorkCalendarPolicyWorkflow(
+	IPayrollInputRevisionStore payrollFence,
 	IRepository<WorkCalendarPolicy, Guid> repository,
 	WorkCalendarHolidaySnapshotService holidaySnapshotService,
 	IHrPolicySafetyAppService policySafetyAppService,
@@ -51,6 +53,7 @@ public class WorkCalendarPolicyWorkflow(
 
 	public async Task<WorkCalendarPolicyDto> UpdateAsync(Guid id, CreateUpdateWorkCalendarPolicyDto input)
 	{
+		await payrollFence.LockAsync();
 		var entity = await repository.GetAsync(id);
 		HrPolicyStatusGuard.EnsureEditable(entity.Status);
 		EnsureAcademicYearUnchanged(entity.AcademicYearId, input.AcademicYearId);

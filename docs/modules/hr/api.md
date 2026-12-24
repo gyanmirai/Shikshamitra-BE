@@ -1319,3 +1319,9 @@ An empty list permits paper references and denies linking or retrieving digital 
 School leadership should keep separately restricted material out of Staff Documents evidence types and use neutral paper references.
 Setting `StaffServiceBook:Schools:{tenantId}:WritesEnabled` to `false` pauses milestone writes and preserves scoped reads.
 Account cut-off, retention, and exceptional disposal remain school-owned policies.
+
+## Public application uploads
+
+The submit route checks invitation eligibility before multipart model binding and again when writing the submission.
+The API limits this route to 30 attempts per minute per remote address on each instance.
+This limit is local to the instance and does not impose a shared cluster quota.

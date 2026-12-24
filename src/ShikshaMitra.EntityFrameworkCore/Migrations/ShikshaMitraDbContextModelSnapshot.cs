@@ -16789,10 +16789,13 @@ namespace ShikshaMitra.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("DueAt", "TenantId", "Id")
+                    b.HasIndex("TenantId", "DueAt", "Id")
                         .HasFilter("\"DueAt\" IS NOT NULL");
 
                     b.HasIndex("TenantId", "NotificationTime", "Id");
+
+                    b.HasIndex("TenantId", "DeliveryStatus", "NotificationTime", "Id")
+                        .HasDatabaseName("IX_HR_AttendanceMail_History");
 
                     b.HasIndex("TenantId", "EmployeeId", "AttendanceDate", "NotificationType")
                         .IsUnique()

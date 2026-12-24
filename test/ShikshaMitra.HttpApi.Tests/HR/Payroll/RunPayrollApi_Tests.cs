@@ -727,8 +727,10 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				shiftEnd,
 				overtimeMinutes: 90m,
 				multiplier: 2m);
+			// This calendar month includes eight rest days and one attended day.
+			item.PayableDays.ShouldBe(9m);
 			var expectedRegularGross = Math.Round(
-				monthlyGross / (decimal)item.BasisDays,
+				monthlyGross * 9m / (decimal)item.BasisDays,
 				2,
 				MidpointRounding.AwayFromZero);
 			var expectedTotalEarnings = expectedRegularGross + expectedOvertime;

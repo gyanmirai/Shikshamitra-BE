@@ -119,11 +119,12 @@ public partial class RunPayrollApi_Tests
 		var date = new DateOnly(2026, 6, 10);
 		await SeedAttendanceOnDateAsync(id, date);
 		await CompleteMonthAsync(id, date);
-		await ChangeCalculationAttendanceAsync(id, EmployeeAttendanceStatusType.HalfDayLeave);
+		await ChangeCalculationAttendanceAsync(id, date, EmployeeAttendanceStatusType.HalfDayLeave);
 		var leavePolicy = await EnsureActiveDefaultLeavePolicyAsync(new DateTime(2026, 6, 1));
 		await SeedApprovedLeaveAsync(id, leavePolicy, date.ToDateTime(TimeOnly.MinValue), LeavePaidType.Paid, 0.5m, halfDay: true);
 		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&forceRefresh=true&pageSize=100");
-		preview.Items.Single(x => x.EmployeeId == id).PayableDays.ShouldBe(1m);
+		// Eight rest days plus the two paid halves of June 10.
+		preview.Items.Single(x => x.EmployeeId == id).PayableDays.ShouldBe(9m);
 	}
 
 	[PayrollWorkflowPostgresFact]
@@ -187,7 +188,7 @@ public partial class RunPayrollApi_Tests
 		await ActivateCalculationFixtureAsync(employee.Id);
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 5, 11));
 		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 5, 11));
-		await ChangeCalculationAttendanceAsync(employee.Id, EmployeeAttendanceStatusType.FullDayLeave);
+		await ChangeCalculationAttendanceAsync(employee.Id, new DateOnly(2026, 5, 11), EmployeeAttendanceStatusType.FullDayLeave);
 		await CreatePayrollAdjustmentAsync(employee.Id, "2026-05", 1000m);
 		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-05&forceRefresh=true&pageSize=100");
 		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
@@ -289,13 +290,13 @@ public partial class RunPayrollApi_Tests
 		await uow.CompleteAsync();
 	}
 
-	private async Task ChangeCalculationAttendanceAsync(Guid id, EmployeeAttendanceStatusType status)
+	private async Task ChangeCalculationAttendanceAsync(Guid id, DateOnly date, EmployeeAttendanceStatusType status)
 	{
 		using var scope = Factory.Services.CreateScope();
 		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var repository = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
-		var attendance = await repository.GetAsync(x => x.EmployeeId == id);
+		var attendance = await repository.GetAsync(x => x.EmployeeId == id && x.AttendanceDate == date);
 		attendance.StatusType = status;
 		await repository.UpdateAsync(attendance);
 		await uow.CompleteAsync();

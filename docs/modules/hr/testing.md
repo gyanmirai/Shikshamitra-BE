@@ -426,8 +426,9 @@ See [payslip acceptance](references/payslip-design.md) for artifact, evidence an
 
 Check `SecurityReleaseWorkflow_Tests` when reviewing the release gate.
 The deployment contract expects the security and HR checks to run locally and staging deployment to stay manual.
-Main-branch pushes validate only the Release build and startup regression tests.
-The manual staging run repeats those two steps before migration and deployment, so confirm the local security and HR results first.
+Main-branch pushes only build and publish the Release output.
+The manual staging run repeats the build before migration and deployment, so confirm the local security, HR and startup regression results first.
+Run the startup regression tests with `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~OpenIddictCertificateStore_Tests"`.
 For populated HR protection upgrades, complete the [coordinated migration procedure](references/employee-field-protection.md#upgrade-populated-hr-storage) before starting the normal manual staging deployment. The migrator retains its maintenance safeguard.
 Deployment must stop if an unknown non-empty migration history cannot be reconciled with the current baseline.
 The migration bridge accepts only the validated legacy baseline and verifies the required baseline tables and folded admission fields before adding the current baseline alias.

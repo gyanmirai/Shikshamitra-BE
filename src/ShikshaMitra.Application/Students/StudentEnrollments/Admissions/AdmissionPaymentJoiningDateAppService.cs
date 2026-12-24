@@ -63,11 +63,15 @@ public class AdmissionPaymentJoiningDateAppService(
 			allowIncompletePreview: input.DraftStructureId.HasValue);
 		return new()
 		{
-			JoiningDate = date, TotalAmount = calculated.Preview.ProratedTotal,
+			JoiningDate = date,
+			TotalAmount = calculated.Preview.ProratedTotal,
 			IsPartial = calculated.Preview.Heads.Any(head => head.Included && head.IsVariable && head.EffectiveAmount == null),
-			ScheduledAmount = calculated.Preview.ScheduledTotal, ReductionAmount = calculated.Preview.ReductionTotal,
-			FullYearTotal = calculated.Preview.FullYearTotal, Currency = calculated.Preview.Currency,
-			Heads = calculated.Preview.Heads, Lines = calculated.Preview.Lines,
+			ScheduledAmount = calculated.Preview.ScheduledTotal,
+			ReductionAmount = calculated.Preview.ReductionTotal,
+			FullYearTotal = calculated.Preview.FullYearTotal,
+			Currency = calculated.Preview.Currency,
+			Heads = calculated.Preview.Heads,
+			Lines = calculated.Preview.Lines,
 			Proration = AdmissionFeeCollectionAppService.ProrationResult(calculated.Preview, calculated.Dues),
 			ProrationPolicy = AdmissionFeeCollectionAppService.ProrationPolicy(calculated.Preview),
 			Warnings = calculated.Preview.Warnings
@@ -118,8 +122,14 @@ public class AdmissionPaymentJoiningDateAppService(
 			optionalHeadIds.Any(id => !candidate.Heads.Any(head => head.IsOptional && head.FeeHeadId == id)))
 			throw new BusinessException(AdmissionFeeSelectionErrorCodes.InvalidSelection,
 				"Choose a published fee structure and valid optional fee heads for this application.");
-		return source with { StructureId = candidate.StructureId, StructureRevision = candidate.RevisionNumber,
-			OptionalHeadIds = optionalHeadIds, CanCollect = true, Blocker = null };
+		return source with
+		{
+			StructureId = candidate.StructureId,
+			StructureRevision = candidate.RevisionNumber,
+			OptionalHeadIds = optionalHeadIds,
+			CanCollect = true,
+			Blocker = null
+		};
 	}
 
 	private async Task<AdmissionPaymentJoiningDateDto> ReadAsync(AdmissionApplication application, AdmissionFinanceContext source,
@@ -150,7 +160,7 @@ public class AdmissionPaymentJoiningDateAppService(
 		{
 			var context = await access.GetContextAsync(application);
 			canPrepareDate = context.IsEditable && context.Owner is
-				{ StageType: AdmissionWorkflowStageType.Payment, Status: AdmissionRuntimeStageStatus.Pending };
+			{ StageType: AdmissionWorkflowStageType.Payment, Status: AdmissionRuntimeStageStatus.Pending };
 		}
 		var canEdit = canConfirm && (active || canPrepareDate || canRecordAfterActivation);
 		var canPreview = canEdit && (active || draftSelection) && source.StructureId.HasValue;
@@ -161,8 +171,11 @@ public class AdmissionPaymentJoiningDateAppService(
 		var policyOptions = canSelectPolicy ? await resolver.GetActiveVersionsAsync(source.AcademicYearId) : [];
 		return new()
 		{
-			JoiningDate = joiningDate, ConcurrencyStamp = application.ConcurrencyStamp,
-			CanEdit = canEdit, CanPreview = canPreview, IsLocked = locked,
+			JoiningDate = joiningDate,
+			ConcurrencyStamp = application.ConcurrencyStamp,
+			CanEdit = canEdit,
+			CanPreview = canPreview,
+			IsLocked = locked,
 			LockReason = locked ? "Fees have already been prepared. Ask Finance to review a joining date correction." :
 				canEdit ? null :
 				!source.CanCollect ? source.Blocker :
@@ -170,10 +183,16 @@ public class AdmissionPaymentJoiningDateAppService(
 				"Joining date changes are unavailable at this stage.",
 			AcademicYearStartDate = DateTime.SpecifyKind(year.StartDate.Date, DateTimeKind.Utc),
 			AcademicYearEndDate = DateTime.SpecifyKind(year.EndDate.Date, DateTimeKind.Utc),
-			CanSelectProrationPolicy = canSelectPolicy, DefaultProrationPolicyVersionId = defaultPolicy?.Id,
+			CanSelectProrationPolicy = canSelectPolicy,
+			DefaultProrationPolicyVersionId = defaultPolicy?.Id,
 			ProrationPolicies = policyOptions.Select(x => new AdmissionProrationPolicyOptionDto
-			{ PolicyId = x.PolicyId, PolicyVersionId = x.Id, PolicyName = x.PolicyName, PolicyVersion = x.VersionNumber,
-				IsDefault = x.Id == defaultPolicy?.Id }).ToList()
+			{
+				PolicyId = x.PolicyId,
+				PolicyVersionId = x.Id,
+				PolicyName = x.PolicyName,
+				PolicyVersion = x.VersionNumber,
+				IsDefault = x.Id == defaultPolicy?.Id
+			}).ToList()
 		};
 	}
 

@@ -123,6 +123,13 @@ public partial class AdmissionFeeCollectionAppService(
 				try { calculated = await AssignmentCalculator.PrepareAdmissionAsync(source, account?.Id ?? GuidGenerator.Create(), []); }
 				catch (BusinessException error) when (error.Code == ProrationPolicyErrorCodes.JoiningDateRequired)
 				{
+					// Price the full academic year independently of the missing actual joining date.
+					// Only expose the annual baseline; the payable balance still needs the actual date.
+					var annual = await AssignmentCalculator.PrepareAdmissionAsync(
+						source with { JoiningDate = year.StartDate.Date }, account?.Id ?? GuidGenerator.Create(), []);
+					result.StructureName = annual.Preview.StructureName;
+					result.StructureRevision = annual.Preview.RevisionNumber;
+					result.FullYearTotal = annual.Preview.FullYearTotal;
 					result.CanCollect = false;
 					result.Blocker = "Complete the actual joining date in the registration form before preparing fees.";
 					return result;

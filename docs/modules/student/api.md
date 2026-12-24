@@ -655,7 +655,8 @@ Base route: `/api/student/enrollment/admissions/cycles`.
 
 | Method | Route | Permission | Purpose |
 |---|---|---|---|
-| GET | `/` | `Students.Admissions.View` | Server-paged search and Academic Year, lifecycle, or window filtering |
+| GET | `/` | `Students.Admissions.View` | Operational cycle lookup with Academic Year, lifecycle, or window filtering |
+| GET | `/periods` | `Students.Admissions.View` | Admission Periods list with server-paged search, lifecycle and column criteria |
 | GET | `/{id}` | `Students.Admissions.View` | Details with lifecycle, window, schedules, and usage counts |
 | GET | `/{id}/impact` | `Students.Admissions.View` | Offering and Application dependency counts |
 | GET | `/{id}/history` | `Students.Admissions.View` | Immutable lifecycle/activity history |
@@ -1299,13 +1300,15 @@ The service returns server-controlled ownership, requiredness, locking and confi
 |---|---|
 | GET base | Read the application's saved selection and current capabilities |
 | GET `/candidates` | Read eligible published Finance structures for the Offering class and admission-cycle academic year. `isClassDefault` identifies the effective Finance class default when it is eligible. |
-| PUT base | Save `structureId`, `optionalHeadIds` and application `concurrencyStamp`; mandatory heads are included by the server |
+| PUT base | Save `structureId`, `optionalHeadIds` and application `concurrencyStamp`; mandatory heads are included by the server. Optional `assignmentDraft` uses the joining-date preview input contract and requires Finance Fee Collections View/Add and applicable policy/date override permissions. |
 | POST `/confirm-onboarding` | Explicitly confirm the saved choice with application `concurrencyStamp` |
 
 Reads accept the existing Applicant View, Application View or linked Onboarding View capability, with record scope enforced separately.
 Saving requires `Students.Admissions.Applications.Add`; confirmation requires the existing Student Onboarding edit capability.
 These endpoints preserve the standard `Result<T>` envelope.
 They do not create Finance assignments, dues, allocations or receipts.
+
+When an assignment draft is supplied, the server validates it through the existing Finance preview against the selected revision and heads. It synchronizes the actual joining date and stores validated assignment inputs with that selection in the same transaction. Finance collection viewers receive `selection.assignmentDraft` through Admissions and Onboarding fee-selection reads. An unchanged selection retains the saved draft; changing the revision or included heads discards the previous draft. Existing selections without a draft continue to load normally. Finance preparation remains the authority for obligations and revalidates the inputs before collection.
 
 Payment summary reads remain at `/api/student/enrollment/admissions/payments/applications/{applicationId}/stages/{stageId}` and include the runtime completion decision with feeStructureRequired, collectionPending, partiallyPaid, pendingVerification, financeCleared or historical collectionDeferred status. Confirmed payment verification retains Finance collection View permission; zero-payable clearance consumes the existing scoped internal Finance settlement contract. Legacy admission record/review/waive/reverse capabilities remain false; the Finance adapter owns collection.
 

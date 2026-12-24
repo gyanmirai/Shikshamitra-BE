@@ -660,6 +660,8 @@ public class AdmissionFormAppService(
 			using var document = JsonDocument.Parse(json);
 			var root = document.RootElement;
 			if (root.ValueKind != JsonValueKind.Object) { result.Errors.Add($"{AdmissionFormErrorCodes.InvalidValidationRule}:{code}"); return; }
+			if (root.TryGetProperty("disableFuture", out var disableFuture) && disableFuture.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+				result.Errors.Add($"{AdmissionFormErrorCodes.InvalidValidationRule}:{code}");
 			if (root.TryGetProperty("min", out var min) && root.TryGetProperty("max", out var max) && min.TryGetDecimal(out var minValue) && max.TryGetDecimal(out var maxValue) && minValue > maxValue)
 				result.Errors.Add($"{AdmissionFormErrorCodes.InvalidValidationRule}:{code}");
 			if (root.TryGetProperty("minLength", out var minLength) && root.TryGetProperty("maxLength", out var maxLength) && minLength.TryGetInt32(out var minLengthValue) && maxLength.TryGetInt32(out var maxLengthValue) && minLengthValue > maxLengthValue)

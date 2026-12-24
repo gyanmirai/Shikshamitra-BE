@@ -733,12 +733,28 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
                 .Code.ShouldBe(AdmissionFeeSelectionErrorCodes.InvalidSelection);
             await selections.SaveAsync(fixture.Application.Id, new()
             {
-                StructureId = revision.Id, ConcurrencyStamp = selected.ConcurrencyStamp
+                StructureId = revision.Id, ConcurrencyStamp = selected.ConcurrencyStamp,
+                AssignmentDraft = new()
+                {
+                    JoiningDate = date, VariableFeeHeads = request.VariableFeeHeads, ServicePeriods = request.ServicePeriods,
+                    Policies = request.Policies, AssignmentPolicyOverrideReason = request.AssignmentPolicyOverrideReason
+                }
             });
-            await joining.SaveAsync(fixture.Application.Id, new()
-            {
-                JoiningDate = date, ConcurrencyStamp = (await joining.GetAsync(fixture.Application.Id)).ConcurrencyStamp
-            });
+            var savedDraft = (await selections.GetAsync(fixture.Application.Id)).Selection!.AssignmentDraft.ShouldNotBeNull();
+            savedDraft.JoiningDate.ShouldBe(date);
+            savedDraft.VariableFeeHeads.Single().Amount.ShouldBe(750m);
+            savedDraft.VariableFeeHeads.Single().IsMonthlyRate.ShouldBeTrue();
+            savedDraft.ServicePeriods.Single().EndDate.ShouldBe(request.ServicePeriods.Single().EndDate);
+            savedDraft.Policies.Single().VersionId.ShouldBe(policy.CurrentVersionId);
+            (await joining.GetAsync(fixture.Application.Id)).JoiningDate.ShouldBe(preview.JoiningDate);
+            (await AccountCountAsync(fixture.Application.Id)).ShouldBe(0);
+            await CompleteCollectibleDecisionAsync(fixture.Application.Id);
+            var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "assignment-draft-handoff");
+            var onboarding = GetRequiredService<IStudentOnboardingAppService>();
+            var inherited = (await onboarding.GetFeeStructureAsync(finalized.OnboardingCaseId)).Selection!.AssignmentDraft.ShouldNotBeNull();
+            inherited.VariableFeeHeads.Single().Amount.ShouldBe(750m);
+            inherited.ServicePeriods.Single().EndDate.ShouldBe(request.ServicePeriods.Single().EndDate);
+            (await joining.GetAsync(fixture.Application.Id)).JoiningDate.ShouldBe(preview.JoiningDate);
             var prepared = await fees.PrepareAsync(fixture.Application.Id, request);
             prepared.TotalAmount.ShouldBe(preview.TotalAmount);
             var locked = prepared.AssignmentEditor.ShouldNotBeNull();

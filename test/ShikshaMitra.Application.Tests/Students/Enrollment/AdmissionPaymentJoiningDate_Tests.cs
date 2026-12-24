@@ -131,7 +131,11 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await ConfigureProrationAsync(fixture);
 		var service = GetRequiredService<IAdmissionPaymentJoiningDateAppService>();
 		var collection = GetRequiredService<IAdmissionFeeCollectionAppService>();
-		(await collection.GetSummaryAsync(fixture.Application.Id)).CanCollect.ShouldBeFalse();
+		var summary = await collection.GetSummaryAsync(fixture.Application.Id);
+		summary.CanCollect.ShouldBeFalse();
+		summary.FullYearTotal.ShouldBe(12000m);
+		summary.OutstandingAmount.ShouldBeNull();
+		summary.ConfirmedPaidAmount.ShouldBe(0m);
 		var state = await service.GetAsync(fixture.Application.Id);
 		state.CanPreview.ShouldBeTrue();
 		var candidate = state.AcademicYearStartDate.AddMonths(2).ToString("yyyy-MM-dd");

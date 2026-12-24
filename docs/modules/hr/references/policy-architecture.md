@@ -3,7 +3,7 @@ module: hr
 domain: hr-policy-architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-10-27
+updated_on: 2026-12-24
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -121,6 +121,18 @@ Payroll owns paid/unpaid and basis-day behavior. Attendance owns work/non-work, 
 - required attendance with overtime treatment;
 - unpaid or excluded for a part-time employee;
 - overridden for one employee or dynamic employee group through policy assignment.
+
+### Checks before saving
+
+Calendar edits that only change holidays check payroll for months covered by removed and added dates, including linked central dates hidden or restored by an override.
+Unchanged holiday rows retain their identifiers so existing payroll references still resolve.
+Changes to weekly schedules, policy dates, status or sync mode require a full impact check.
+
+When a policy assignment moves, the preview checks both lost and newly covered dates and both groups of staff if the target changes.
+A repair that deactivates competing employee overrides checks each entire displaced period.
+Disabling an override from a specific day checks coverage from that day forward.
+Changing only the leave reference preserves the payroll rules.
+The write transaction checks the proposal and affected overrides again under the school payroll lock.
 
 ## Migration note
 

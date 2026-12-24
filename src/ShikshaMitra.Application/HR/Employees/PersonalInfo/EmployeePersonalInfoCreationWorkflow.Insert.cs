@@ -86,9 +86,7 @@ public partial class EmployeePersonalInfoCreationWorkflow
 			var message = current.Message;
 			if (
 				message.Contains("IX_Employees_TenantId_EmployeeCode_Unique", StringComparison.OrdinalIgnoreCase) ||
-				message.Contains("AppEmployees.TenantId, AppEmployees.EmployeeCode", StringComparison.OrdinalIgnoreCase) ||
-				message.Contains("duplicate key value violates unique constraint", StringComparison.OrdinalIgnoreCase) ||
-				message.Contains("Cannot insert duplicate key row", StringComparison.OrdinalIgnoreCase))
+				message.Contains("AppEmployees.TenantId, AppEmployees.EmployeeCode", StringComparison.OrdinalIgnoreCase))
 			{
 				return true;
 			}

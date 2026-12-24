@@ -87,8 +87,15 @@ public class WorkCalendarHolidaySnapshotService(
 	{
 		var normalizedRows = await NormalizeAndValidateAsync(academicYearId, holidays);
 
-		await holidaySnapshotRepository.DeleteAsync(x => x.WorkCalendarPolicyId == workCalendarPolicyId, autoSave: true);
-		foreach (var row in normalizedRows)
+		var existing = await GetHolidaysAsync(workCalendarPolicyId);
+		var (removed, added) = WorkCalendarPolicyChangeDetector.Changes(existing, normalizedRows, academicYearId);
+		if (removed.Count > 0)
+		{
+			var ids = removed.Select(x => x.Id!.Value).ToList();
+			await holidaySnapshotRepository.DeleteAsync(x => x.WorkCalendarPolicyId == workCalendarPolicyId &&
+				ids.Contains(x.Id), autoSave: true);
+		}
+		foreach (var row in added)
 		{
 			var fromDate = WorkCalendarPolicyChangeDetector.ResolveHolidayFromDate(row);
 			var toDate = WorkCalendarPolicyChangeDetector.ResolveHolidayToDate(row);

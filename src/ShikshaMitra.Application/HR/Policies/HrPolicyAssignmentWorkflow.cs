@@ -14,6 +14,7 @@ public class HrPolicyAssignmentWorkflow(
 	HrPolicyAssignmentAuditWriter auditWriter,
 	HrPolicyAssignmentImpactService assignmentImpactService,
 	ILeavePolicyReferenceLock leaveReferenceLock,
+	Payroll.RunPayroll.IPayrollInputRevisionStore payrollFence,
 	HrPolicyEmployeeOverrideWorkflow employeeOverrideWorkflow)
 	: ApplicationService, ITransientDependency
 {
@@ -76,6 +77,7 @@ public class HrPolicyAssignmentWorkflow(
 
 	public async Task DeleteAsync(Guid id)
 	{
+		await payrollFence.LockAsync();
 		var entity = await repository.GetAsync(id);
 		if (!entity.IsActive)
 		{

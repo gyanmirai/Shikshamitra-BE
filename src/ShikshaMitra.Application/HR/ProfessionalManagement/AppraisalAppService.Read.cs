@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Common;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Authorization;
@@ -25,11 +26,12 @@ public partial class AppraisalAppService
 		public bool IsReviewer { get; init; }
 		public bool IsManager { get; init; }
 		public bool IsResolver { get; init; }
+		public bool IsHistorical { get; init; }
 	}
 
-	private async Task<IQueryable<ReviewRow>> VisibleAsync(AppraisalActor actor, Guid yearId)
+	private async Task<IQueryable<ReviewRow>> VisibleAsync(AppraisalActor actor, Guid yearId, bool includeHistory = false)
 	{
-		var staff = await access.ScopedEmployeesAsync(actor, yearId);
+		var staff = await access.ScopedEmployeesAsync(actor, yearId, includeHistory && actor.Can(Permissions.Manage));
 		var people = (await employees.GetQueryableAsync()).Where(e => e.TenantId == actor.TenantId);
 		var contributorKey = AppraisalInvitation.Key(actor.EmployeeId, actor.UserId);
 		var self = actor.Can(Permissions.Self);
@@ -54,17 +56,19 @@ public partial class AppraisalAppService
 			   let isManager = manage && independent
 			   let isResolver = resolve && !hasApproved && independent && actor.UserId != r.PublisherUserId &&
 				   (r.Status == AppraisalStatus.Disputed || r.Status == AppraisalStatus.Resolved)
-			   where isContributor || isSubject || isReviewer || isManager || isResolver
+			   let historical = e.EmployeeStatusType != EmployeeStatusType.Active
+			   where isManager || (!historical && (isContributor || isSubject || isReviewer || isResolver))
 			   select new ReviewRow
 			   {
 				   Review = r, Cycle = c, EmployeeName = (e.FirstName ?? "") + " " + (e.LastName ?? ""),
 				   EmployeeCode = e.EmployeeCode, Department = e.Department, IsContributor = isContributor, HasApproved = hasApproved,
 				   ReviewerName = reviewer == null ? "" : (reviewer.FirstName ?? "") + " " + (reviewer.LastName ?? ""),
-				   IsSubject = isSubject, IsReviewer = isReviewer, IsManager = isManager, IsResolver = isResolver
+				   IsSubject = isSubject, IsReviewer = isReviewer, IsManager = isManager,
+				   IsResolver = !historical && isResolver, IsHistorical = historical
 			   };
 	}
 
-	private async Task<ReviewRow> LoadAsync(AppraisalActor actor, Guid id)
+	private async Task<ReviewRow> LoadAsync(AppraisalActor actor, Guid id, bool includeHistory = false)
 	{
 		var yearId = await AsyncExecuter.SingleOrDefaultAsync(
 			from r in await reviews.GetQueryableAsync()
@@ -72,14 +76,14 @@ public partial class AppraisalAppService
 			where r.Id == id && r.TenantId == actor.TenantId && c.TenantId == actor.TenantId
 			select (Guid?)c.AcademicYearId);
 		if (!yearId.HasValue) throw new AbpAuthorizationException();
-		return await AsyncExecuter.SingleOrDefaultAsync((await VisibleAsync(actor, yearId.Value)).Where(x => x.Review.Id == id))
+		return await AsyncExecuter.SingleOrDefaultAsync((await VisibleAsync(actor, yearId.Value, includeHistory)).Where(x => x.Review.Id == id))
 			?? throw new AbpAuthorizationException();
 	}
 
 	public async Task<PagedResultDto<AppraisalSummaryDto>> GetReviewsAsync(AppraisalReviewListInput input)
 	{
 		var actor = await access.GetActorAsync();
-		var query = await VisibleAsync(actor, input.AcademicYearId);
+		var query = await VisibleAsync(actor, input.AcademicYearId, includeHistory: true);
 		if (input.CycleId.HasValue) query = query.Where(x => x.Cycle.Id == input.CycleId);
 		if (!string.IsNullOrWhiteSpace(input.Status))
 		{
@@ -101,19 +105,19 @@ public partial class AppraisalAppService
 				x.Review.EmployeeId, x.Review.ReviewerId, x.EmployeeName, x.ReviewerName, x.Cycle.StartsOn, x.Cycle.EndsOn,
 				x.Review.Status, x.Review.Revision, x.IsSubject, x.IsReviewer, x.IsManager, x.IsResolver,
 				x.IsContributor, x.HasApproved, x.Review.ApprovalLevels, x.Review.ApproverUserIds.Length,
-				x.Review.PublisherUserId.HasValue, x.Review.NextFollowUp.HasValue)));
+				x.Review.PublisherUserId.HasValue, x.Review.NextFollowUp.HasValue, x.IsHistorical)));
 		return new(count, items);
 	}
 
 	public async Task<AppraisalDetailDto> GetReviewAsync(Guid id)
 	{
-		var row = await LoadAsync(await access.GetActorAsync(), id);
+		var row = await LoadAsync(await access.GetActorAsync(), id, includeHistory: true);
 		var r = row.Review;
 		var c = row.Cycle;
 		var dto = Summary<AppraisalDetailDto>(r.Id, c.Id, c.Name, r.EmployeeId, r.ReviewerId, row.EmployeeName, row.ReviewerName,
 			c.StartsOn, c.EndsOn, r.Status, r.Revision, row.IsSubject, row.IsReviewer, row.IsManager, row.IsResolver,
 			row.IsContributor, row.HasApproved, r.ApprovalLevels, r.ApproverUserIds.Length,
-			r.PublisherUserId.HasValue, r.NextFollowUp.HasValue);
+			r.PublisherUserId.HasValue, r.NextFollowUp.HasValue, row.IsHistorical);
 		dto.Criteria = c.Criteria();
 		dto.IsContributorOnly = row.IsContributor;
 		if (row.IsContributor) return dto;
@@ -146,20 +150,21 @@ public partial class AppraisalAppService
 	private static T Summary<T>(Guid id, Guid cycleId, string cycleName, Guid employeeId, Guid reviewerId,
 		string employeeName, string reviewerName, DateOnly startsOn, DateOnly endsOn, AppraisalStatus status,
 		int revision, bool subject, bool reviewer, bool manager, bool resolver, bool contributor,
-		bool hasApproved, int levels, int approvals, bool published, bool hasPlan) where T : AppraisalSummaryDto, new() => new()
+		bool hasApproved, int levels, int approvals, bool published, bool hasPlan, bool historical) where T : AppraisalSummaryDto, new() => new()
 	{
 		Id = id, CycleId = cycleId, CycleName = cycleName, EmployeeId = employeeId, ReviewerId = reviewerId,
 		EmployeeName = employeeName, ReviewerName = reviewerName, StartsOn = startsOn, EndsOn = endsOn,
 		Status = status.ToString(), Revision = revision,
 		ApprovalLevels = levels, ApprovalsCompleted = approvals + (published ? 1 : 0),
-		CanApprove = manager && !hasApproved && status == AppraisalStatus.AwaitingApproval,
+		CanAddAssignments = manager, IsHistorical = historical,
+		CanApprove = !historical && manager && !hasApproved && status == AppraisalStatus.AwaitingApproval,
 		CanContribute = contributor,
-		CanFollowUp = (manager || reviewer) && published && hasPlan && status != AppraisalStatus.Disputed,
+		CanFollowUp = !historical && (manager || reviewer) && published && hasPlan && status != AppraisalStatus.Disputed,
 		CanReflect = subject && status == AppraisalStatus.AwaitingReflection,
 		CanReview = reviewer && status == AppraisalStatus.AwaitingReview,
-		CanPublish = manager && !hasApproved && status == AppraisalStatus.AwaitingPublication,
+		CanPublish = !historical && manager && !hasApproved && status == AppraisalStatus.AwaitingPublication,
 		CanRespond = subject && status == AppraisalStatus.Published,
 		CanResolve = resolver && status == AppraisalStatus.Disputed,
-		CanReassign = manager && status is AppraisalStatus.AwaitingReflection or AppraisalStatus.AwaitingReview
+		CanReassign = !historical && manager && status is AppraisalStatus.AwaitingReflection or AppraisalStatus.AwaitingReview
 	};
 }

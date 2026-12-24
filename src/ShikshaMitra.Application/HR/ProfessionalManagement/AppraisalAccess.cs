@@ -31,7 +31,8 @@ public record AppraisalActor(Guid TenantId, Guid UserId, Guid? EmployeeId, HashS
 }
 
 public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTenant, HrReportingAccess identities,
-	IPermissionChecker permissions, HrUserScopeAccessService scopes, HrEmployeeScopeQueryService employeeScope,
+	IPermissionChecker permissions, IUserScopeService scopes, HrEmployeeScopeQueryService employeeScope,
+	HrMediumStageScopeReader stageScopes,
 	IRepository<Employee, Guid> employees, IAsyncQueryableExecuter queryer,
 	IRepository<IdentityUser, Guid> accounts, AdminPermissionAccess permissionRoles, IUserPermissionDenyStore denies) : ITransientDependency
 {
@@ -55,9 +56,11 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 		return new(tenantId, userId, links.SingleOrDefault(), grants, scope);
 	}
 
-	public async Task<IQueryable<Employee>> ScopedEmployeesAsync(AppraisalActor actor, Guid yearId) =>
+	public async Task<IQueryable<Employee>> ScopedEmployeesAsync(AppraisalActor actor, Guid yearId, bool includeDeparted = false) =>
 		(await employeeScope.BuildScopedEmployeeQueryAsync(actor.Scope, new HrEmployeeScopeOptions { AcademicYearId = yearId }))
-			.Where(e => e.TenantId == actor.TenantId && e.EmployeeStatusType == EmployeeStatusType.Active && e.UserId.HasValue);
+			.Where(e => e.TenantId == actor.TenantId && e.UserId.HasValue &&
+				(e.EmployeeStatusType == EmployeeStatusType.Active || (includeDeparted &&
+					(e.EmployeeStatusType == EmployeeStatusType.Left || e.EmployeeStatusType == EmployeeStatusType.Retired))));
 
 	public async Task<Dictionary<Guid, Guid>> RequirePairsAsync(AppraisalActor actor, Guid yearId,
 		IReadOnlyList<AppraisalAssignmentInput> assignments)
@@ -99,19 +102,36 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 			foreach (var employeeId in assignments.Select(a => a.EmployeeId).Distinct())
 				await RequireGrantAsync(users[employeeId], Permissions.Self);
 
-			foreach (var group in assignments.GroupBy(a => a.ReviewerId))
-			{
-				var reviewer = users[group.Key];
+			var reviewers = assignments.Select(a => users[a.ReviewerId]).Distinct().ToArray();
+			foreach (var reviewer in reviewers)
 				await RequireGrantAsync(reviewer, Permissions.Review);
-				var scope = await scopes.GetUserScopeAsync(reviewer);
-				if (!HrUserScopeAccess.HasAnyConcreteHrStageAccess(scope))
-					throw new BusinessException(AppraisalErrors.IneligibleAssignment);
-				var subjects = group.Select(a => a.EmployeeId).Distinct().ToArray();
-				var accessible = await ScopedEmployeesAsync(actor with { Scope = scope }, yearId);
-				if (await queryer.CountAsync(accessible.Where(e => Enumerable.Contains(subjects, e.Id))) != subjects.Length)
-					throw new BusinessException(AppraisalErrors.IneligibleAssignment);
-			}
+			await RequireReviewerScopesAsync(actor.TenantId, yearId, reviewers, users, assignments);
 			return users;
 		});
+	}
+
+	private async Task RequireReviewerScopesAsync(Guid tenantId, Guid yearId, Guid[] reviewers,
+		Dictionary<Guid, Guid> users, IReadOnlyList<AppraisalAssignmentInput> assignments)
+	{
+		var resolved = await scopes.GetUserScopesAsync(reviewers);
+		foreach (var reviewer in reviewers)
+			if (!resolved.TryGetValue(reviewer, out var scope) || scope.TenantId != tenantId ||
+				!HrUserScopeAccess.HasAnyConcreteHrStageAccess(scope))
+				throw new BusinessException(AppraisalErrors.IneligibleAssignment);
+
+		// The manager query already checked every active subject in the cycle year.
+		// Restricted reviewers also need a matching assignment in that same year.
+		var restricted = assignments.Where(a => !HrUserScopeAccess.HasHrWideAccess(resolved[users[a.ReviewerId]])).ToArray();
+		if (restricted.Length == 0) return;
+		var links = await employeeScope.BuildEmployeeStageLookupAsync(restricted.Select(a => a.EmployeeId));
+		var stages = await stageScopes.GetByStageIdsAsync(links.Values.SelectMany(ids => ids).Distinct().ToArray());
+		foreach (var pair in restricted)
+		{
+			var scope = resolved[users[pair.ReviewerId]];
+			if (!links.TryGetValue(pair.EmployeeId, out var assigned) ||
+				!assigned.Any(id => stages.TryGetValue(id, out var stage) && stage.AcademicYearId == yearId &&
+					scope.CanAccessMediumStage(id, stage.MediumId, stage.BoardId, stage.AcademicYearId)))
+				throw new BusinessException(AppraisalErrors.IneligibleAssignment);
+		}
 	}
 }

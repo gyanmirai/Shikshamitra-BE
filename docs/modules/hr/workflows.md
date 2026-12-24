@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-12-23
+updated_on: 2026-12-24
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -567,8 +567,10 @@ The migrator needs permission to install the `btree_gist` extension if it is abs
 ## Run a staff appraisal
 
 1. Choose an academic year, a unique cycle name and a period within the year.
-2. Define 1 to 20 criteria with positive integer percentage weights totalling 100 and assign up to 100 distinct employees to named reviewers.
+2. Define 1 to 20 criteria with positive integer percentage weights totalling 100 and assign up to 100 distinct employees to named reviewers per batch.
 3. Launch to freeze the terms and open self-reflection immediately.
+   An independent manager can open an existing review and use Add staff to cycle for additional batches.
+   Each batch inherits the original criteria and approval levels and leaves existing feedback and scores unchanged.
    Dates describe the assessment period, so late responses remain possible.
 4. After reflection, the reviewer supplies evidence and a 1 to 5 rating for every criterion, feedback and a development plan.
    A manager may change the reviewer with a reason before ratings are submitted.

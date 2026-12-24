@@ -4,6 +4,10 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Security.UserScope;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Uow;
 using ShikshaMitra.HR.Employees.ReportingManagerInfo;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
@@ -19,6 +23,38 @@ public class ReportingManagerApi_Tests : ShikshaMitraApiTestBase
 	private const string BaseUrl = "/api/employees";
 
 	public ReportingManagerApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Reporting_access_uses_the_committed_hierarchy_on_the_next_request()
+	{
+		var manager = await EmployeeTestHelper.CreateEmployeeAsync(Client, "OriginalManager");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, manager.Id);
+		var replacement = await CreateActiveManagerAsync("NewManager");
+		var employee = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "MovingReport");
+		await AssignManagerAsync(employee, manager.Id);
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		var access = services.GetRequiredService<IReportingManagerAccessService>();
+		using (var read = units.Begin(requiresNew: true))
+		{
+			(await access.GetReporteeEmployeeIdsAsync(manager.UserId!.Value)).ShouldContain(employee);
+			await read.CompleteAsync();
+		}
+		// Exercise the shared employee persistence path independently of the HTTP cache hook.
+		using (var write = units.Begin(requiresNew: true))
+		{
+			var staff = services.GetRequiredService<IEmployeeRepository>();
+			var row = await staff.GetAsync(employee);
+			row.AssignReportingManager(replacement);
+			await staff.UpdateAsync(row, autoSave: true);
+			await write.CompleteAsync();
+		}
+		using var next = units.Begin(requiresNew: true);
+		(await access.GetReporteeEmployeeIdsAsync(manager.UserId!.Value)).ShouldNotContain(employee);
+		await next.CompleteAsync();
+	}
 
 	#region Tier 0 — Critical
 

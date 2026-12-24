@@ -1,35 +1,78 @@
-using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
-using Volo.Abp;
-using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Entities;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Policies;
 
 public partial class HrPolicyAssignmentImpactService
 {
+	private async Task<List<HrPolicyAssignment>> FindOtherOverridesAsync(
+		string action, CreateUpdateHrPolicyAssignmentDto assignment,
+		HrPolicyAssignmentTargetType targetType, string targetKey, HrPolicyAssignment? existing)
+	{
+		if (targetType != HrPolicyAssignmentTargetType.Employee) return [];
+		var start = assignment.EffectiveFrom;
+		if (action == EmployeeOverrideDisableAction)
+			return await overrides.FindActiveAsync(assignment.AcademicYearId, targetKey, start, start);
+		if (action == EmployeeOverrideUpsertAction && existing != null)
+			return await overrides.FindActiveAsync(assignment.AcademicYearId, targetKey, start, assignment.EffectiveTo, existing.Id);
+		return [];
+	}
+
 	private async Task AddAssignmentPayrollRiskAsync(
 		HrPolicyImpactPreviewDto preview,
 		AffectedEmployeePreview affectedEmployees,
-		CreateUpdateHrPolicyAssignmentDto assignment)
+		CreateUpdateHrPolicyAssignmentDto assignment, HrPolicyAssignment? existing,
+		HrPolicyAssignmentTargetType targetType, string targetKey, List<HrPolicyAssignment> otherOverrides)
 	{
-		if (affectedEmployees.EmployeeIds.Count == 0)
+		var periods = new List<AssignmentCoverage>();
+		var disable = preview.Action == EmployeeOverrideDisableAction;
+		// A repair deactivates each competing row in full. A disable only ends future coverage.
+		foreach (var row in otherOverrides)
+			periods.Add(new(affectedEmployees.EmployeeIds.ToHashSet(),
+				disable ? assignment.EffectiveFrom : row.EffectiveFrom, row.EffectiveTo));
+
+		if (disable)
 		{
+			await payrollRiskReader.FillCoverageRiskAsync(preview, periods);
 			return;
 		}
+		if (existing == null)
+		{
+			periods.Add(new(affectedEmployees.EmployeeIds.ToHashSet(), assignment.EffectiveFrom, assignment.EffectiveTo));
+		}
+		else
+		{
+			var sameTarget = existing.TargetType == targetType && existing.TargetKey == targetKey;
+			var previous = sameTarget ? affectedEmployees :
+				await ResolveAffectedEmployeesAsync(existing.TargetType, existing.TargetKey, allowMissingTarget: true);
+			var sameRules = preview.Action != "delete" && sameTarget && existing.IsActive && assignment.IsActive &&
+				existing.AttendancePolicyId == assignment.AttendancePolicyId &&
+				existing.PayrollPolicyId == assignment.PayrollPolicyId && existing.Priority == assignment.Priority;
+			// A date-only edit changes the days gained or lost, not the shared interval.
+			if (existing.IsActive)
+				Add(previous, existing.EffectiveFrom, existing.EffectiveTo, assignment.EffectiveFrom, assignment.EffectiveTo);
+			if (assignment.IsActive && preview.Action != "delete")
+				Add(affectedEmployees, assignment.EffectiveFrom, assignment.EffectiveTo, existing.EffectiveFrom, existing.EffectiveTo);
 
-		await payrollRiskReader.FillAssignmentPayrollRiskAsync(
-			preview,
-			affectedEmployees.EmployeeIds,
-			assignment.EffectiveFrom,
-			assignment.EffectiveTo);
+			void Add(AffectedEmployeePreview staff, DateTime start, DateTime? end, DateTime otherStart, DateTime? otherEnd)
+			{
+				var ids = staff.EmployeeIds.ToHashSet();
+				if (!sameRules)
+				{
+					periods.Add(new(ids, start, end));
+					return;
+				}
+				var last = end?.Date ?? DateTime.MaxValue.Date;
+				if (start.Date < otherStart.Date)
+					periods.Add(new(ids, start, last < otherStart.Date ? last : otherStart.Date.AddDays(-1)));
+				if (otherEnd.HasValue && last > otherEnd.Value.Date)
+					periods.Add(new(ids, start.Date > otherEnd.Value.Date ? start : otherEnd.Value.Date.AddDays(1), end));
+			}
+		}
+
+		await payrollRiskReader.FillCoverageRiskAsync(preview, periods);
 	}
 
 	private static bool AssignmentChangeCanAffectPayroll(

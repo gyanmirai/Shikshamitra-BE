@@ -20,7 +20,7 @@ public partial class HrPolicyAssignmentImpactService(
 	HrPolicyAssignmentReferenceWarningService referenceWarningService,
 	HrPolicyPayrollRiskReader payrollRiskReader,
 	HrPolicyAssignmentOverlapChecker overlapChecker,
-	HrPolicyEmployeeOverrideImpactCounter employeeOverrideImpactCounter,
+	HrPolicyEmployeeOverrideReader overrides,
 	IRepository<HrPolicyAssignment, Guid> assignmentRepository,
 	ICurrentTenant currentTenant,
 	ICurrentUser currentUser,
@@ -72,7 +72,8 @@ public partial class HrPolicyAssignmentImpactService(
 		preview.AffectedEmployees = affectedEmployees.Sample
 			.Select(employee => HrPolicyAssignmentProjection.MapAffectedEmployee(employee, currentShifts.GetValueOrDefault(employee.Id)?.Id))
 			.ToList();
-		if (AssignmentChangeCanAffectPayroll(
+		var otherOverrides = await FindOtherOverridesAsync(action, assignment, targetType, targetKey, existing);
+		if (otherOverrides.Count > 0 || AssignmentChangeCanAffectPayroll(
 				action,
 				existing,
 				targetType,
@@ -80,7 +81,7 @@ public partial class HrPolicyAssignmentImpactService(
 				assignment,
 				isDelete))
 		{
-			await AddAssignmentPayrollRiskAsync(preview, affectedEmployees, assignment);
+			await AddAssignmentPayrollRiskAsync(preview, affectedEmployees, assignment, existing, targetType, targetKey, otherOverrides);
 		}
 		HrPolicyImpactWarningBuilder.AddLockedPayrollWarning(preview);
 		if (!isDelete && referencesAreUsable)
@@ -93,9 +94,7 @@ public partial class HrPolicyAssignmentImpactService(
 				assignmentId);
 		}
 
-		preview.AffectedAssignmentCount = isEmployeeOverrideDisable
-			? await employeeOverrideImpactCounter.CountActiveAsync(assignment, targetType, targetKey)
-			: 1;
+		preview.AffectedAssignmentCount = otherOverrides.Count + (isEmployeeOverrideDisable ? 0 : 1);
 
 		if (!isDelete)
 		{
@@ -105,7 +104,7 @@ public partial class HrPolicyAssignmentImpactService(
 		HrPolicyImpactWarningBuilder.AddAffectedEmployeeNotice(preview, warnWhenEmpty: true);
 
 		var proposal = HrPolicyImpactFingerprintBuilder.BuildAssignment(
-			currentTenant.Id, currentUser.Id, action, targetType, targetKey, assignment, existing);
+			currentTenant.Id, currentUser.Id, action, targetType, targetKey, assignment, existing, otherOverrides);
 		return (preview, proposal);
 	}
 

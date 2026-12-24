@@ -223,6 +223,7 @@ public class UserScopeService(
         {
             uow.Items.Remove(LocalCacheKey);
             uow.Items.Remove(AssignedScopeCacheKey);
+            uow.Items.Remove(ReportingManagerAccessService.CacheKey);
         }
     }
 }

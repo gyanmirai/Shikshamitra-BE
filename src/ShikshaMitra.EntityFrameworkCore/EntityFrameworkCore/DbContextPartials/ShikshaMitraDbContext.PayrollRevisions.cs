@@ -37,7 +37,7 @@ public partial class ShikshaMitraDbContext
 		ShikshaMitra.Library.InventoryVerification.LibraryStockVerificationEvidenceGuard.Validate(this);
 		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
 		var changes = ReadInputChanges();
-		if (changes.Length == 0) return SaveGrNumberChanges(acceptAllChangesOnSuccess);
+		if (changes.Length == 0) return SaveEmployeeChanges(acceptAllChangesOnSuccess);
 		using var transaction = Database.CurrentTransaction == null ? Database.BeginTransaction() : null;
 		foreach (var change in changes)
 		{
@@ -46,7 +46,7 @@ public partial class ShikshaMitraDbContext
 				Database.ExecuteSqlInterpolated(InvalidatePayrollMonth(change.Tenant!.Value, month));
 			if (change.HrSetup) Database.ExecuteSqlInterpolated(InvalidateHrSetup(change.Tenant!.Value));
 		}
-		var result = SaveGrNumberChanges(acceptAllChangesOnSuccess);
+		var result = SaveEmployeeChanges(acceptAllChangesOnSuccess);
 		transaction?.Commit();
 		return result;
 	}
@@ -60,7 +60,7 @@ public partial class ShikshaMitraDbContext
 		ShikshaMitra.Library.InventoryVerification.LibraryStockVerificationEvidenceGuard.Validate(this);
 		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
 		var changes = ReadInputChanges();
-		if (changes.Length == 0) return await SaveGrNumberChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+		if (changes.Length == 0) return await SaveEmployeeChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
 		// The fence and the input write must commit together, including callers without an ABP transaction.
 		await using var transaction = Database.CurrentTransaction == null ? await Database.BeginTransactionAsync(cancellationToken) : null;
 		foreach (var change in changes)
@@ -70,7 +70,7 @@ public partial class ShikshaMitraDbContext
 				await Database.ExecuteSqlInterpolatedAsync(InvalidatePayrollMonth(change.Tenant!.Value, month), cancellationToken);
 			if (change.HrSetup) await Database.ExecuteSqlInterpolatedAsync(InvalidateHrSetup(change.Tenant!.Value), cancellationToken);
 		}
-		var result = await SaveGrNumberChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+		var result = await SaveEmployeeChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
 		if (transaction != null) await transaction.CommitAsync(cancellationToken);
 		return result;
 	}

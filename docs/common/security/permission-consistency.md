@@ -196,7 +196,7 @@ Never use a database reset or blanket reseed as an access repair.
 
 Run the backend and frontend Security Regression checks locally before merging feature work.
 GitHub Actions restricts the reusable security workflows to `main`.
-Routine backend deployment requires the reusable Security Regression workflow.
+The backend deployment workflow does not run Security Regression, so the local run is the only one before deployment.
 The combined backend release job validates the publish profile, verifies the selected SDK, builds, runs startup regressions, and publishes the API host before running DbMigrator.
 Backend runs are serialized without cancelling an in-progress deployment.
 Do not add pull-request triggers or require PR workflow runs; every job must guard `github.ref == 'refs/heads/main'`.

@@ -135,6 +135,8 @@ Changing the date or moving to another status, including Inactive, is forbidden.
 The same transaction disables the linked tenant account, rotates its security stamp, revokes valid OpenIddict tokens and authorizations and ends active direct academic scope assignments.
 Staff cannot close their own or a school administrator's login through this operation.
 Tenant API requests check the account's current active and deletion flags to reject still-valid bearer tokens on any server.
+The account lookup runs in its own nontransactional unit of work and releases it before the endpoint begins.
+Run `EmployeeIdentityBoundaryApi_Tests` and `StudentFeeAssignmentApi_Tests` together when changing this middleware to verify account revocation and independent write transactions.
 Operational status-change logs include the employee ID and transition and omit the free-text reason.
 
 `libraryOutstandingCustodyCount` is a separate advisory count of outstanding classroom copies assigned to the staff member. It requires school-wide scope with exact `Library.Custody.View` and `Library.AllBooks.View`. The field is null when the caller lacks this independent authority.

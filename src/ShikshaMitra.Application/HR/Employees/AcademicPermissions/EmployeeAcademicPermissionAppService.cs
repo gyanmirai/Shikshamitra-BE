@@ -21,7 +21,6 @@ public class EmployeeAcademicPermissionAppService(
 	IEmployeeAuthorizationService employeeAuthorization,
 	IIdentityUserRepository users,
 	IUserScopeAssignmentRepository assignments,
-	IUserScopeService scopes,
 	IPermissionChecker permissions,
 	UserScopeAppService scopeWriter) : ApplicationService, IEmployeeAcademicPermissionAppService
 {
@@ -63,11 +62,6 @@ public class EmployeeAcademicPermissionAppService(
 				throw new AbpAuthorizationException("Existing academic assignments require scope management permission.");
 		}
 
-		var callerScope = await scopes.GetUserScopeAsync(CurrentUser.Id!.Value);
-		if (input.Scopes == null || input.Scopes.Any(row => row == null ||
-			!ContainsAssignment(callerScope, input.AcademicYearId, row)))
-			throw new AbpAuthorizationException("Select academic permissions within your assigned academic access.");
-
 		input.Description = DraftAssignmentDescription;
 		return await scopeWriter.ReplaceEmployeeScopesAsync(input);
 	}
@@ -76,16 +70,5 @@ public class EmployeeAcademicPermissionAppService(
 	{
 		if (!CurrentUser.Id.HasValue || employee.TenantId != CurrentTenant.Id || !employee.UserId.HasValue)
 			throw new AbpAuthorizationException("A staff account in the current school is required.");
-	}
-
-	private static bool ContainsAssignment(UserScopeContext scope, Guid? yearId, BulkScopeAssignmentScopeDto row)
-	{
-		if (!yearId.HasValue) return false;
-		if (scope.HasAcademicYearWideScope(yearId)) return true;
-		return (row.EducationBoardId.HasValue && scope.WildcardMediumBoardIds.Contains(row.EducationBoardId.Value)) ||
-			(row.EducationMediumId.HasValue && scope.WildcardMediumStageMediumIds.Contains(row.EducationMediumId.Value)) ||
-			(row.EducationMediumStageId.HasValue && scope.WildcardStandardMediumStageIds.Contains(row.EducationMediumStageId.Value)) ||
-			(row.StandardId.HasValue && scope.WildcardDivisionStandardIds.Contains(row.StandardId.Value)) ||
-			(row.DivisionId.HasValue && scope.DivisionIds.Contains(row.DivisionId.Value));
 	}
 }

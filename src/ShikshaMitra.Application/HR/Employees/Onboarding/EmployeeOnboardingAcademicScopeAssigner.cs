@@ -8,6 +8,7 @@ using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Uow;
+using Volo.Abp.Users;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
@@ -16,7 +17,7 @@ public class EmployeeOnboardingAcademicScopeAssigner(
 	IUserScopeAssignmentRepository scopeRepository,
 	EmployeeOrganizationAssignmentSyncer organizationAssignmentSyncer,
 	IUnitOfWorkManager unitOfWorkManager,
-	IPermissionChecker permissionChecker) : ITransientDependency
+	IPermissionChecker permissionChecker, IUserScopeService userScopes, ICurrentUser actor) : ITransientDependency
 {
 	private const string AssignmentDescription = "Staff onboarding academic permission";
 
@@ -59,8 +60,11 @@ public class EmployeeOnboardingAcademicScopeAssigner(
 				$"Required permission: {ShikshaMitraPermissions.UserScope.BulkAssign}");
 		}
 
+		var authority = await AcademicScopeDelegation.ResolveAsync(actor, userScopes);
 		foreach (var scope in NormalizeScopes(scopes))
 		{
+			AcademicScopeDelegation.RequirePath(authority, academicYearId, scope.EducationBoardId, scope.EducationMediumId,
+				scope.EducationMediumStageId, scope.StandardId, scope.DivisionId);
 			await assignmentManager.ValidateAcademicHierarchyAsync(
 				academicYearId,
 				scope.EducationBoardId,

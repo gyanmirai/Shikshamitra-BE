@@ -14,7 +14,6 @@ using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using Shouldly;
-using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -240,18 +239,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 		// Do not use CreateEmployeeAsync: it assigns academic scope after the personal-info save.
 		using var body = new MultipartFormDataContent();
 		var draft = EmployeeTestHelper.BuildPersonalInfoRequest("DraftFamily");
-		using (var scope = Factory.Services.CreateScope())
-		using (var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
-		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
-		{
-			var role = new IdentityRole(Guid.NewGuid(), $"Draft staff {Guid.NewGuid():N}", Guid.Parse(TestAuthHandler.TestTenantId));
-			role.SetProperty(EmployeeRoleAudience.ExtraPropertyName, EmployeeRoleAudience.Employee);
-			role.SetProperty(EmployeeGroupAudience.ExtraPropertyName, EmployeeGroupAudience.Teaching);
-			role.SetProperty(EmployeeOnboardingRoleAssignment.ExtraPropertyName, true);
-			await scope.ServiceProvider.GetRequiredService<IIdentityRoleRepository>().InsertAsync(role);
-			draft.RoleId = role.Id;
-			await unit.CompleteAsync();
-		}
+		draft.RoleId = await EmployeeTestHelper.CreateUnprivilegedRoleAsync(Factory);
 		body.Add(new StringContent(JsonSerializer.Serialize(draft, JsonOptions)), "data");
 		var response = await client.PostAsync("/api/employees/personal-info", body);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());

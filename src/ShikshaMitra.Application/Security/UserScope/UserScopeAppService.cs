@@ -81,10 +81,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     public async Task<UserScopeAssignmentDto> AssignScopeAsync(CreateUserScopeAssignmentDto input)
     {
         CheckManualScopeDescription(input.Description);
-        if (CurrentUser.Id is not { } actor ||
-            ((input.UserId == actor || !string.IsNullOrWhiteSpace(input.RoleName)) &&
-                !await _userScopeService.IsAdminUserAsync(actor)))
-            throw new AbpAuthorizationException();
+        var authority = await AcademicScopeDelegation.ResolveAsync(CurrentUser, _userScopeService,
+            input.UserId is { } id ? [id] : [], input.RoleName);
+        AcademicScopeDelegation.RequirePath(authority, input.AcademicYearId, input.EducationBoardId,
+            input.EducationMediumId, input.EducationMediumStageId, input.StandardId, input.DivisionId);
         try
         {
             _logger.LogInformation("Attempting to assign scope. UserId: {UserId}, RoleName: {RoleName}",
@@ -144,14 +144,11 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
         return await ReplaceEmployeeScopesAsync(input);
     }
 
-    // The HR entry point checks the employee, draft ownership and delegation bounds first.
+    // The HR entry point checks the employee and draft ownership first.
     internal async Task<BulkScopeAssignmentResultDto> ReplaceEmployeeScopesAsync(
         BulkScopeAssignmentDto input, string? expectedManualRevision = null)
     {
-        if (CurrentUser.Id is not { } actor ||
-            (input.UserIds?.Contains(actor) == true && !await _userScopeService.IsAdminUserAsync(actor)))
-            throw new AbpAuthorizationException();
-
+        var authority = await AcademicScopeDelegation.ResolveAsync(CurrentUser, _userScopeService, input.UserIds);
         var correlationId = Guid.NewGuid();
 
         try
@@ -175,6 +172,9 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
             }
             var targetAcademicYearId = input.AcademicYearId.Value;
             var scopeRows = NormalizeBulkScopeRows(input);
+            foreach (var row in scopeRows)
+                AcademicScopeDelegation.RequirePath(authority, targetAcademicYearId, row.EducationBoardId,
+                    row.EducationMediumId, row.EducationMediumStageId, row.StandardId, row.DivisionId);
 
             // Validate all users exist before processing - OPTIMIZED: Batch validation
             var distinctUserIds = input.UserIds.Distinct().ToList();
@@ -339,6 +339,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
         {
             throw;
         }
+        catch (AbpAuthorizationException) { throw; }
         catch (OperationCanceledException)
         {
             throw;
@@ -837,6 +838,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     public async Task ActivateScopeAsync(Guid id)
     {
         var assignment = await _repository.GetAsync(id);
+        var authority = await AcademicScopeDelegation.ResolveAsync(CurrentUser, _userScopeService,
+            assignment.UserId is { } userId ? [userId] : [], assignment.RoleName);
+        AcademicScopeDelegation.RequirePath(authority, assignment.AcademicYearId, assignment.EducationBoardId,
+            assignment.EducationMediumId, assignment.EducationMediumStageId, assignment.StandardId, assignment.DivisionId);
         assignment.Activate();
         await _repository.UpdateAsync(assignment);
 

@@ -144,6 +144,8 @@ PUT accepts `BulkScopeAssignmentDto`, with exactly the employee's linked user ID
 Existing-account scope management requires `ShikshaMitra.UserScope.BulkAssign`.
 The staff endpoint forbids editing your own academic access, including with Bulk Assign.
 Global assignments to your own account or to a role require school administrator membership.
+Single and bulk scope grants, manual edits, reactivation and staff onboarding require direct academic authority over every new branch.
+Access inherited through reporting or derived from classroom assignments does not authorize delegation.
 
 - Without that global grant, Staff Add/Edit may complete only the caller's inactive, never-transitioned staff draft and caller-created identity, with no other employee sharing that identity.
 - Every submitted branch must fit within the caller's live academic scope. Ancestor IDs from a narrower assignment never authorize its parent subtree.

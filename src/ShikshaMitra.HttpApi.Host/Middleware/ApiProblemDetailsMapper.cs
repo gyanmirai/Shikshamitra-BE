@@ -123,7 +123,7 @@ public static class ApiProblemDetailsMapper
 			"PAYROLL_SUBMISSION_NOT_FOUND" => StatusCodes.Status404NotFound,
 			HRErrorCodes.LeaveEmployeeNotFound => StatusCodes.Status403Forbidden,
 			HRErrorCodes.EmployeePolicyAccessRequired => StatusCodes.Status403Forbidden,
-			HRErrorCodes.TakeAttendanceMediumStageOutOfScope => StatusCodes.Status403Forbidden,
+			HRErrorCodes.TakeAttendanceMediumStageOutOfScope or HRErrorCodes.AttendanceSelfActionForbidden => StatusCodes.Status403Forbidden,
 			HRErrorCodes.LeaveInsufficientBalance => StatusCodes.Status400BadRequest,
 			HRErrorCodes.LeaveAlreadyCancelled => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeavePayrollLocked or HRErrorCodes.LeaveConflictTerminalState => StatusCodes.Status409Conflict,

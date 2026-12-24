@@ -130,11 +130,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 
 		var workedMinutes = elapsed.TotalMinutes;
 		var workedPercentage = workedMinutes / shiftMinutes * 100d;
-		var evaluatedStatus = workedPercentage >= policy.FullDayThresholdPercentage
-			? EmployeeAttendanceStatusType.Present
-			: workedPercentage >= policy.AbsentThresholdPercentage
-				? EmployeeAttendanceStatusType.HalfDayLeave
-				: EmployeeAttendanceStatusType.FullDayLeave;
+		var evaluatedStatus = StatusForPercentage(policy, workedPercentage);
 
 		var warnings = new List<string>();
 		if (evaluatedStatus != requestedStatus)
@@ -162,6 +158,11 @@ public class AttendancePolicyWorkedTimeEvaluator(
 		AttendancePolicyWorkedTimeWarningBuilder.AddEarlyExitWarning(policy, shift, schoolLocalDeparture?.ToTimeSpan() ?? timeOut!.Value.TimeOfDay, warnings);
 		return new AttendanceWorkedTimeEvaluation(evaluatedStatus, warnings);
 	}
+
+	internal static EmployeeAttendanceStatusType StatusForPercentage(AttendancePolicy policy, double percentage) =>
+		percentage >= policy.FullDayThresholdPercentage ? EmployeeAttendanceStatusType.Present
+			: percentage >= policy.AbsentThresholdPercentage ? EmployeeAttendanceStatusType.HalfDayLeave
+			: EmployeeAttendanceStatusType.FullDayLeave;
 
 	internal static AttendanceWorkedTimeEvaluation EvaluateMissingPunch(AttendancePolicy policy)
 	{

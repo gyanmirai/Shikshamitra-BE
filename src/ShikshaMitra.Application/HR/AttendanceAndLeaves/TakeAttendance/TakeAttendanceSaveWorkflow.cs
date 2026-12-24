@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
@@ -22,6 +23,8 @@ public class TakeAttendanceSaveWorkflow(
 	TakeAttendanceTeacherAvailabilitySyncService teacherAvailabilitySyncService,
 	TakeAttendancePayrollSnapshotInvalidator payrollSnapshotInvalidator,
 	AttendancePayrollWriteGuard payrollWriteGuard,
+	AttendanceLatePenaltyReconciler latePenalties,
+	HrAuditWriter audit,
 	IEmployeeShiftWriteFence shiftFence
 	)
 	: ApplicationService, ITransientDependency
@@ -32,7 +35,7 @@ public class TakeAttendanceSaveWorkflow(
 			throw new BusinessException(HRErrorCodes.TakeAttendanceEmptyEntries);
 		var date = DateOnly.FromDateTime(TakeAttendanceDateParser.ParseNonFutureDate(input.AttendanceDate, Clock.Now));
 		var prepared = await PrepareWritesAsync(input.Entries.Select(entry => (date, TakeAttendanceSaveEntryParser.Parse(entry))).ToList());
-		await ApplyWritesAsync(prepared);
+		await ApplyWritesAsync(prepared, input.SelfEditReason, manualSave: true);
 		return new TakeAttendanceSaveOutput { UpsertedCount = prepared.Count };
 	}
 
@@ -79,15 +82,36 @@ public class TakeAttendanceSaveWorkflow(
 		return prepared;
 	}
 
-	internal async Task ApplyWritesAsync(IReadOnlyList<PreparedTakeAttendanceEntry> prepared)
+	internal async Task ApplyWritesAsync(IReadOnlyList<PreparedTakeAttendanceEntry> prepared, string? selfEditReason = null, bool manualSave = false)
 	{
+		var actor = CurrentUser.Id;
+		bool IsOwnAttendance(PreparedTakeAttendanceEntry entry) => actor.HasValue && entry.Employee.UserId == actor;
+		if (prepared.Any(IsOwnAttendance))
+		{
+			if (!manualSave) throw new BusinessException(HRErrorCodes.AttendanceSelfActionForbidden);
+			selfEditReason = await accessService.RequireSelfEditReasonAsync(selfEditReason, 256);
+		}
 		var changed = new List<TakeAttendanceSavedEntry>();
+		var punches = new List<AttendancePunchChange>();
 		foreach (var entry in prepared)
 		{
+			var before = AttendancePunchChange.Capture(entry.Existing);
+			var previous = IsOwnAttendance(entry) ? AuditValues(entry.Existing) : null;
 			var saved = await entryWriter.ApplyAsync(entry);
+			if (previous != null)
+			{
+				var row = saved.Attendance;
+				await audit.WriteAsync(null, "employee_attendance", row.Id, $"{row.EmployeeId}:{row.AttendanceDate:yyyy-MM-dd}",
+					"adjusted", "School administrator recorded their own attendance.", selfEditReason,
+					HrAuditWriter.Diff(previous, AuditValues(row)), new { row.EmployeeId, row.AttendanceDate });
+			}
 			if (saved.AttendanceFactsChanged)
+			{
 				changed.Add(saved);
+				punches.Add(new(saved.Attendance, before));
+			}
 		}
+		await latePenalties.ReconcileAsync(punches, selfEditReason);
 		foreach (var saved in changed)
 			await teacherAvailabilitySyncService.SyncAsync(saved);
 
@@ -99,6 +123,11 @@ public class TakeAttendanceSaveWorkflow(
 		foreach (var group in changed.GroupBy(saved => saved.Attendance.AttendanceDate))
 			await payrollSnapshotInvalidator.InvalidateAsync(group.Key, group.Select(saved => saved.Employee.Id).ToList());
 	}
+
+	private static object AuditValues(EmployeeAttendance? row) => new
+	{
+		Status = row?.StatusType, Arrival = row?.SchoolLocalTimeIn, Departure = row?.SchoolLocalTimeOut
+	};
 
 	private async Task EnsureRequestedEmployeesAreInScopeAsync(
 		List<Guid> requestedEmployeeIds,

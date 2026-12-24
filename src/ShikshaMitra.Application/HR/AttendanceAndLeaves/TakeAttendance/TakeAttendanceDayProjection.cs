@@ -13,7 +13,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 internal static class TakeAttendanceDayProjection
 {
 	internal sealed record EmployeeRow(Guid Id, EmployeeGroupType? EmployeeGroup,
-		string? FirstName, string? MiddleName, string? LastName, string? EmployeeCode, string? Department);
+		string? FirstName, string? MiddleName, string? LastName, string? EmployeeCode, string? Department, bool IsOwnAttendance);
 
 	internal sealed record AttendanceRow(Guid EmployeeId, EmployeeAttendanceStatusType StatusType,
 		DateTimeOffset? TimeIn, DateTimeOffset? TimeOut, string? Remarks, AttendanceRecordSource Source,
@@ -46,6 +46,7 @@ internal static class TakeAttendanceDayProjection
 			items.Add(new TakeAttendanceEmployeeRowDto
 			{
 				EmployeeId = employee.Id,
+				IsOwnAttendance = employee.IsOwnAttendance,
 				IsTeaching = employee.EmployeeGroup == EmployeeGroupType.Teaching,
 				FullName = FormatName(employee.FirstName, employee.MiddleName, employee.LastName),
 				EmployeeCode = employee.EmployeeCode ?? string.Empty,

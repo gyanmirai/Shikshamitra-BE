@@ -33,7 +33,7 @@ public class AttendanceRegisterExistingRowAdjuster(
 		string? remarks,
 		IReadOnlyDictionary<DateOnly, HolidayInfo> holidayLookup,
 		List<AttendanceRegisterAdjustmentRowResult> results,
-		HashSet<(Guid EmployeeId, string MonthYear)> changedEmployeeMonths,
+		List<AttendancePunchChange> punches,
 		Security.UserScope.UserScopeContext scope)
 	{
 		if (!await hrScopeAccessService.CanAccessEmployeeStageAsync(scope, row.EducationMediumStageId))
@@ -62,6 +62,7 @@ public class AttendanceRegisterExistingRowAdjuster(
 			return;
 		}
 
+		var arrival = AttendancePunchChange.Capture(row);
 		var before = new
 		{
 			row.StatusType,
@@ -103,7 +104,7 @@ public class AttendanceRegisterExistingRowAdjuster(
 			}
 		}
 		if (prepared?.MetadataOnly != true)
-			changedEmployeeMonths.Add((row.EmployeeId, ToMonthYear(row.AttendanceDate)));
+			punches.Add(new(row, arrival));
 
 		await auditWriter.WriteAsync(
 			academicYearId: null,

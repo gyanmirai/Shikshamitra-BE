@@ -42,16 +42,8 @@ public class AttendancePolicyLateArrivalEvaluator(
 			policy.GraceTime,
 			currentMonthPunchContext,
 			cancellationToken) + 1;
-		var effectiveTrigger = Math.Max(
-			policy.MaxLateAllowedPerMonth + 1,
-			policy.PenaltyCountThreshold > 0 ? policy.PenaltyCountThreshold : 1);
-
-		var penaltyStatus = policy.PenaltyType switch
-		{
-			AttendancePenaltyType.DeductHalfDay => EmployeeAttendanceStatusType.HalfDayLeave,
-			AttendancePenaltyType.DeductFullDay => EmployeeAttendanceStatusType.FullDayLeave,
-			_ => (EmployeeAttendanceStatusType?) null
-		};
+		var effectiveTrigger = Trigger(policy);
+		var penaltyStatus = PenaltyStatus(policy);
 
 		if (policy.PenaltyType == AttendancePenaltyType.None)
 		{
@@ -160,7 +152,17 @@ public class AttendancePolicyLateArrivalEvaluator(
 			.OrderBy(punch => punch.AttendanceDate).Select(ToEvidence).ToList();
 	}
 
-	private static int GetStatusSeverity(EmployeeAttendanceStatusType status) => status switch
+	internal static int Trigger(AttendancePolicy policy) =>
+		Math.Max(policy.MaxLateAllowedPerMonth + 1, Math.Max(1, policy.PenaltyCountThreshold));
+
+	internal static EmployeeAttendanceStatusType? PenaltyStatus(AttendancePolicy policy) => policy.PenaltyType switch
+	{
+		AttendancePenaltyType.DeductHalfDay => EmployeeAttendanceStatusType.HalfDayLeave,
+		AttendancePenaltyType.DeductFullDay => EmployeeAttendanceStatusType.FullDayLeave,
+		_ => null
+	};
+
+	internal static int GetStatusSeverity(EmployeeAttendanceStatusType status) => status switch
 	{
 		EmployeeAttendanceStatusType.FullDayLeave => 3,
 		EmployeeAttendanceStatusType.HalfDayLeave => 2,

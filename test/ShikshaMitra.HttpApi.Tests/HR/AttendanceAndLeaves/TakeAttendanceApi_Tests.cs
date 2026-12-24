@@ -15,8 +15,10 @@ using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceTracking;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.HR.WorkShifts;
@@ -30,6 +32,7 @@ using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.SettingManagement;
 using Volo.Abp.Uow;
@@ -42,6 +45,102 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : AttendanceApiTestBase(factory)
 {
 	private const string BaseUrl = "/api/hr/attendance/take-attendance";
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Attendance_operator_must_not_record_or_correct_their_own_attendance()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var employee = await CreateActiveEmployeeAsync($"SelfAttendance{Guid.NewGuid():N}",
+			dateOfJoining: date.AddDays(-10).ToDateTime(TimeOnly.MinValue));
+		await AssignCaptureModePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualStatus);
+		var actor = employee.UserId!.Value;
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			var school = Guid.Parse(TestAuthHandler.TestTenantId);
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(school);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+				new UserScopeAssignment(Guid.NewGuid(), school, userId: actor, description: "School attendance manager"));
+			await unit.CompleteAsync();
+			await services.GetRequiredService<IUserScopeService>().InvalidateUserScopeCacheAsync(actor);
+		}
+		using var manager = Factory.CreateClient();
+		manager.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, actor.ToString());
+		var attendanceDate = date.ToString("yyyy-MM-dd");
+		var request = new { attendanceDate, entries = new[] { new { employeeId = employee.Id, statusWire = "PRESENT" } } };
+		var url = $"{BaseUrl}/day?attendanceDate={attendanceDate}&search={employee.EmployeeCode}";
+		var own = (await manager.GetFromJsonAsync<TakeAttendanceDayResponse>(url, JsonOptions))!.Items.Single();
+		own.IsOwnAttendance.ShouldBeTrue();
+		own.CanEditOwnAttendance.ShouldBeFalse();
+		(await Client.GetFromJsonAsync<TakeAttendanceDayResponse>(url, JsonOptions))!.Items.Single().IsOwnAttendance.ShouldBeFalse();
+		using var direct = await manager.PostAsJsonAsync($"{BaseUrl}/day/save", request);
+		direct.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await direct.Content.ReadAsStringAsync());
+		(await direct.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020317");
+		using var other = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", request);
+		other.EnsureSuccessStatusCode();
+		var attendance = await GetAttendanceAsync(employee.Id, date);
+		using var edit = await manager.PostAsJsonAsync("/api/hr/attendance/register/adjust",
+			new { attendanceId = attendance.Id, statusWire = "ABSENT", reason = "Correction" });
+		edit.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await GetAttendanceAsync(employee.Id, date)).StatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
+
+		using var scope2 = Factory.Services.CreateScope();
+		var provider = scope2.ServiceProvider;
+		var schoolId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var current = provider.GetRequiredService<ICurrentTenant>().Change(schoolId);
+		var units = provider.GetRequiredService<IUnitOfWorkManager>();
+		using (var unit = units.Begin(requiresNew: true))
+		{
+			var users = provider.GetRequiredService<IdentityUserManager>();
+			var roles = provider.GetRequiredService<IdentityRoleManager>();
+			if (await roles.FindByNameAsync("admin") is null)
+				(await roles.CreateAsync(new IdentityRole(Guid.NewGuid(), "admin", schoolId))).Succeeded.ShouldBeTrue();
+			(await users.AddToRoleAsync(await users.GetByIdAsync(actor), "admin")).Succeeded.ShouldBeTrue();
+			await unit.CompleteAsync();
+		}
+		(await manager.GetFromJsonAsync<TakeAttendanceDayResponse>(url, JsonOptions))!.Items.Single().CanEditOwnAttendance.ShouldBeTrue();
+		using var noReason = await manager.PostAsJsonAsync($"{BaseUrl}/day/save", request);
+		noReason.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await noReason.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020318");
+		using var blankReason = await manager.PostAsJsonAsync("/api/hr/attendance/register/bulk-adjust",
+			new { attendanceIds = new[] { attendance.Id }, statusWire = "ABSENT", reason = " " });
+		blankReason.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await blankReason.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020318");
+		using var imported = await manager.PostAsJsonAsync("/api/hr/attendance/integration-runs", new AttendanceIntegrationRunRequestDto
+		{
+			FileName = $"self-{Guid.NewGuid():N}.json",
+			Rows = [new AttendanceIntegrationRunRowDto
+			{
+				EmployeeId = employee.Id, AttendanceDate = attendanceDate, Status = EmployeeAttendanceStatusType.FullDayLeave
+			}]
+		}, JsonOptions);
+		imported.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await imported.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020317");
+		using var allowed = await manager.PostAsJsonAsync($"{BaseUrl}/day/save", new
+		{
+			attendanceDate, selfEditReason = " Verified on duty log ",
+			entries = new[] { new { employeeId = employee.Id, statusWire = "ABSENT" } }
+		});
+		allowed.StatusCode.ShouldBe(HttpStatusCode.OK, await allowed.Content.ReadAsStringAsync());
+		(await GetAttendanceAsync(employee.Id, date)).StatusType.ShouldBe(EmployeeAttendanceStatusType.FullDayLeave);
+		using var read = units.Begin(requiresNew: true);
+		var audit = await provider.GetRequiredService<IRepository<HrAuditEvent, Guid>>()
+			.GetAsync(x => x.EntityId == attendance.Id && x.ActorUserId == actor);
+		audit.Reason.ShouldBe("Verified on duty log");
+		audit.ChangedFieldsJson.ShouldContain("status");
+		await read.CompleteAsync();
+		read.Dispose();
+		using var adjusted = await manager.PostAsJsonAsync("/api/hr/attendance/register/adjust",
+			new { attendanceId = attendance.Id, statusWire = "PRESENT", reason = "Checked duty log" });
+		adjusted.EnsureSuccessStatusCode();
+		(await GetAttendanceAsync(employee.Id, date)).StatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
+		using var final = units.Begin(requiresNew: true);
+		(await provider.GetRequiredService<IRepository<HrAuditEvent, Guid>>()
+			.AnyAsync(x => x.EntityId == attendance.Id && x.ActorUserId == actor && x.Reason == "Checked duty log")).ShouldBeTrue();
+		await final.CompleteAsync();
+	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]

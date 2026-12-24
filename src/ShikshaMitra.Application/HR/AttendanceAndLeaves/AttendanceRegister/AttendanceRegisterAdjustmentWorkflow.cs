@@ -21,6 +21,8 @@ public class AttendanceRegisterAdjustmentWorkflow(
 	AttendanceRegisterExistingRowAdjuster existingRowAdjuster,
 	AttendanceRegisterMissingRowCreator missingRowCreator,
 	HrAvailabilityWriteGuard availability,
+	AttendanceLatePenaltyReconciler latePenalties,
+	TakeAttendance.TakeAttendanceAccessService access,
 	IEmployeeShiftWriteFence shiftFence)
 	: ApplicationService, ITransientDependency
 {
@@ -58,7 +60,7 @@ public class AttendanceRegisterAdjustmentWorkflow(
 			AttendancePunchEditProtection.ParsePair(input.InPunchEdit, input.OutPunchEdit, input.HasLegacyPunch, allowDatedClock: true);
 
 		var results = new List<AttendanceRegisterAdjustmentRowResult>();
-		var changedEmployeeMonths = new HashSet<(Guid EmployeeId, string MonthYear)>();
+		var punches = new List<AttendancePunchChange>();
 		var attendanceQuery = await employeeAttendanceRepository.GetQueryableAsync();
 		var uniqueIds = attendanceIds.Distinct().ToList();
 		await availability.LockAndEnsureAvailableAsync();
@@ -66,6 +68,7 @@ public class AttendanceRegisterAdjustmentWorkflow(
 		foreach (var employeeId in employeeDates.Select(date => date.EmployeeId).Concat(targetIds).Distinct().OrderBy(id => id))
 			await shiftFence.LockAsync(employeeId);
 		var processed = new HashSet<(Guid EmployeeId, DateOnly Date)>();
+		await access.EnsureRegisterOperatorAsync(employeeDates.Select(x => x.EmployeeId).Concat(targetIds), input.Reason);
 
 		if (uniqueIds.Count > 0)
 		{
@@ -87,7 +90,7 @@ public class AttendanceRegisterAdjustmentWorkflow(
 				}
 
 				if (!processed.Add((row.EmployeeId, row.AttendanceDate))) continue;
-				await existingRowAdjuster.TryAdjustRowAsync(input, row, status, timeIn, timeOut, remarks, holidayLookup, results, changedEmployeeMonths, scope);
+				await existingRowAdjuster.TryAdjustRowAsync(input, row, status, timeIn, timeOut, remarks, holidayLookup, results, punches, scope);
 			}
 		}
 
@@ -111,16 +114,18 @@ public class AttendanceRegisterAdjustmentWorkflow(
 
 				if (existingRow != null)
 				{
-					await existingRowAdjuster.TryAdjustRowAsync(input, existingRow, status, timeIn, timeOut, remarks, holidayLookupForDates, results, changedEmployeeMonths, scope);
+					await existingRowAdjuster.TryAdjustRowAsync(input, existingRow, status, timeIn, timeOut, remarks, holidayLookupForDates, results, punches, scope);
 				}
 				else
 				{
-					await missingRowCreator.TryCreateRowAsync(input, empDate.EmployeeId, parsedDate, status, timeIn, timeOut, remarks, results, changedEmployeeMonths, scope);
+					await missingRowCreator.TryCreateRowAsync(input, empDate.EmployeeId, parsedDate, status, timeIn, timeOut, remarks, results, punches, scope);
 				}
 			}
 		}
 
-		await snapshotInvalidator.InvalidateUnlockedSnapshotsAsync(changedEmployeeMonths);
+		await latePenalties.ReconcileAsync(punches, input.Reason);
+		await snapshotInvalidator.InvalidateUnlockedSnapshotsAsync(punches
+			.Select(change => (change.Row.EmployeeId, ToMonthYear(change.Row.AttendanceDate))).ToHashSet());
 		if (UnitOfWorkManager.Current != null)
 		{
 			await UnitOfWorkManager.Current.SaveChangesAsync();

@@ -145,6 +145,15 @@ The lookup uses its own nontransactional unit of work so that bulk commands can 
 Run `EmployeeIdentityBoundaryApi_Tests` and `StudentFeeAssignmentApi_Tests` together when changing this middleware to verify account revocation and independent write transactions.
 Operational status-change logs include the employee ID and transition and omit the free-text reason.
 
+For a return after Left or Retired, post a new multipart `data` object to `POST /api/employees/personal-info` with `previousEmploymentId`.
+This requires Add and scoped View and Edit on the previous employee in the current school.
+Application finalization cannot request a rehire.
+Supply fresh onboarding fields and a new joining date after the last working day and no later than today in India.
+PAN and Aadhaar must match the prior identity, as must an existing date of birth.
+The employee list and detail expose `statusEffectiveDate`, `hasSubsequentEmployment`, `isRehire` and `awaitingRehireApproval`.
+Approval uses the regular change to Active after payroll readiness checks.
+See [returning staff](./workflows.md#permanent-exit-and-return) for access and clearance rules.
+
 `libraryOutstandingCustodyCount` is a separate advisory count of outstanding classroom copies assigned to the staff member. It requires school-wide scope with exact `Library.Custody.View` and `Library.AllBooks.View`. The field is null when the caller lacks this independent authority.
 
 Staff Academic Permission reads use `academicYearId` and return the existing scope hierarchy shape.
@@ -1337,12 +1346,16 @@ The routes below are relative to `/api/employees/{employeeId}/service-book`.
 | `POST /milestones` | A new immutable milestone or a correction referencing the latest recorded entry. |
 | `GET /documents` and `GET /versions/{documentId}` | School-approved current Staff Documents and eligible known versions. |
 | `GET /evidence/{versionId}` | Scope-checked bytes of a cited version. |
-| `GET /clearance` | Separate Library loan scope and outstanding custody counts. |
+| `GET /clearance` | Separate Library loan scope and outstanding custody counts, plus equipment and settlement review flags. |
 | `GET /inspection?offset=0` | Single-employee PDF summary and evidence index for one timeline part. |
 
 `GET /api/hr/staff-service-book/probation?offset=0` lists 25 scoped staff with a recorded pending probation date, earliest due first.
 Historical records do not start live probation, post payroll or change identity or staff status.
-Exit recording on the last working day in the school's India time zone or later permits independent clearance and does not execute Staff Status.
+Staff Status records the operational exit in the same transaction as the permanent status change.
+Only a correction with the same last working day can amend that live entry.
+Use milestone type 11 for equipment review or 12 for settlement review, with a paper reference or approved document evidence.
+Each review requires a permanent exit and a date between the last working day and today's school date inclusive.
+Repeat an identical request ID and payload to recover a receipt, or correct the latest entry with a new request ID and reason.
 Only a genuinely cited version can be downloaded through the Service Book.
 Replacing an approved file publishes a new Staff Documents version; ordinarily removing a versioned logical document leaves its historical versions retained.
 

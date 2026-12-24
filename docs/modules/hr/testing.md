@@ -10,6 +10,14 @@ audience: humans-and-agents
 
 # Validate HR backend changes
 
+## Employment periods and dated policies
+
+Run `EmployeeStatusApi_Tests`, `StaffServiceBookApi_Tests`, `EmployeeIdentityBoundaryApi_Tests`, `EmployeeAccountEmailApi_Tests` and the `HR.Policies` HTTP suite together.
+Check that failed rehire setup preserves the old record and that the new login remains disabled until payroll setup and approval succeed.
+Verify a group edit changes today's policy without changing the prior period.
+Run `EmployeeRehirePostgres_Tests` and `EmployeeIntegrityPostgres_Tests` separately, each with `PAYROLL_TEST_POSTGRES` pointing at its own empty disposable loopback `payroll_tests_*` database.
+The rehire test shares one database between two local API hosts and requires one accepted successor and an unchanged archived contact.
+
 Use the SDK in `global.json` from the repository root.
 Start with the affected suites below.
 Run the broader HTTP suite for shared contracts, permissions and tenant scope.

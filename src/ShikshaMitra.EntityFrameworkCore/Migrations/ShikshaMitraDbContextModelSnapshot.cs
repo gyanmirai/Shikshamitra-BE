@@ -18043,6 +18043,9 @@ namespace ShikshaMitra.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<bool>("AwaitingRehireApproval")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("BloodGroup")
                         .HasColumnType("text");
 
@@ -18120,6 +18123,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<int?>("GenderType")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("HasSubsequentEmployment")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("IdentificationMark1")
                         .HasColumnType("text");
 
@@ -18162,6 +18168,9 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<string>("PinCode")
                         .HasColumnType("text");
+
+                    b.Property<Guid?>("PreviousEmploymentId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("ProfilePictureBlobName")
                         .HasMaxLength(512)
@@ -18229,6 +18238,9 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("Email")
                         .HasDatabaseName("IX_Employees_Email");
 
+                    b.HasIndex("PreviousEmploymentId")
+                        .IsUnique();
+
                     b.HasIndex("ReportingManagerId")
                         .HasDatabaseName("IX_Employees_ReportingManagerId");
 
@@ -18245,7 +18257,7 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("TenantId", "AdharLookup")
                         .IsUnique()
                         .HasDatabaseName("IX_Employees_TenantId_AdharLookup_Unique")
-                        .HasFilter("\"IsDeleted\" = false");
+                        .HasFilter("\"IsDeleted\" = false AND \"HasSubsequentEmployment\" = false");
 
                     b.HasIndex("TenantId", "EmployeeCode")
                         .IsUnique()
@@ -18257,7 +18269,7 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("TenantId", "PanLookup")
                         .IsUnique()
                         .HasDatabaseName("IX_Employees_TenantId_PanLookup_Unique")
-                        .HasFilter("\"IsDeleted\" = false");
+                        .HasFilter("\"IsDeleted\" = false AND \"HasSubsequentEmployment\" = false");
 
                     b.HasIndex("TenantId", "EmployeeStatusType", "StatusEffectiveDate")
                         .HasDatabaseName("IX_Employees_TenantId_Status_EffectiveDate");
@@ -23411,6 +23423,43 @@ namespace ShikshaMitra.Migrations
                         .HasDatabaseName("IX_HR_PolicyAssignments_Resolver");
 
                     b.ToTable("HR_PolicyAssignments", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.HR.Policies.HrPolicyGroupChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AcademicYearId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("EffectiveFrom")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.Property<bool>("WasMember")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "AcademicYearId", "GroupId", "EffectiveFrom")
+                        .HasDatabaseName("IX_HR_PolicyGroupChanges_Group");
+
+                    b.HasIndex("TenantId", "AcademicYearId", "EmployeeId", "EffectiveFrom", "GroupId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_HR_PolicyGroupChanges_Staff");
+
+                    b.ToTable("HR_PolicyGroupChanges", (string)null);
                 });
 
             modelBuilder.Entity("ShikshaMitra.HR.Policies.HrPolicyVersion", b =>
@@ -49419,6 +49468,11 @@ namespace ShikshaMitra.Migrations
 
             modelBuilder.Entity("ShikshaMitra.HR.Employees.Employee", b =>
                 {
+                    b.HasOne("ShikshaMitra.HR.Employees.Employee", null)
+                        .WithMany()
+                        .HasForeignKey("PreviousEmploymentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ShikshaMitra.HR.Employees.Employee", "ReportingManager")
                         .WithMany()
                         .HasForeignKey("ReportingManagerId")

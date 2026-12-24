@@ -502,6 +502,42 @@ public class StudentDiaryRemarkAppService(
 		if (actorIds.Length > 0)
 			foreach (var user in await users.GetListByIdsAsync(actorIds))
 				actorNames[user.Id] = string.Join(" ", new[] { user.Name, user.Surname }.Where(n => !string.IsNullOrWhiteSpace(n))) is { Length: > 0 } name ? name : user.UserName ?? string.Empty;
+		var authorRoles = new Dictionary<Guid, string>();
+		var classTeacherRemarkIds = new HashSet<Guid>();
+		if (family)
+		{
+			var diaryRoles = new[] { "Class Teacher", "Subject Teacher", "Principal", "Vice Principal", "School Admin", "School Administrator", "Teacher", "Admin" };
+			var authorIds = entities.Where(x => x.CreatorId.HasValue).Select(x => x.CreatorId!.Value).Distinct().ToArray();
+			foreach (var authorId in authorIds)
+			{
+				if (!actorNames.ContainsKey(authorId)) continue;
+				var roles = (await users.GetRolesAsync(authorId)).Select(x => x.Name).ToArray();
+				var specific = diaryRoles.Take(6).Where(role => roles.Contains(role, StringComparer.OrdinalIgnoreCase)).ToArray();
+				var matched = specific.Length == 0
+					? diaryRoles.Skip(6).Where(role => roles.Contains(role, StringComparer.OrdinalIgnoreCase)).ToArray()
+					: specific;
+				if (matched.Length == 1) authorRoles[authorId] = matched[0];
+			}
+			if (authorIds.Length > 0)
+			{
+				var authorEmployees = await employees.GetListAsync(x => x.TenantId == CurrentTenant.Id &&
+					x.UserId.HasValue && Enumerable.Contains(authorIds, x.UserId.Value) && x.EmployeeStatusType == EmployeeStatusType.Active);
+				var employeeIds = authorEmployees.Select(x => x.Id).ToArray();
+				var assignments = await classTeachers.GetListAsync(x => x.TenantId == CurrentTenant.Id &&
+					Enumerable.Contains(employeeIds, x.TeacherId) && x.Status == ClassTeacherAssignmentStatus.Active);
+				var employeeUsers = authorEmployees.ToDictionary(x => x.Id, x => x.UserId);
+				foreach (var remark in entities)
+				{
+					if (!remark.CreatorId.HasValue) continue;
+					var role = authorRoles.GetValueOrDefault(remark.CreatorId.Value);
+					if (role != null && (IsSchoolWideRole(role) || role == "Admin")) continue;
+					if (assignments.Any(a => employeeUsers.GetValueOrDefault(a.TeacherId) == remark.CreatorId &&
+						a.StandardId == remark.StandardId && a.DivisionId == remark.DivisionId &&
+						(!a.AcademicYearId.HasValue || a.AcademicYearId == remark.AcademicYearId)))
+						classTeacherRemarkIds.Add(remark.Id);
+				}
+			}
+		}
 		var studentIds = entities.Select(x => x.StudentId).Distinct().ToArray();
 		var studentRows = await AsyncExecuter.ToListAsync((await students.GetQueryableWithoutAutoIncludesAsync())
 			.Where(s => Enumerable.Contains(studentIds, s.Id))
@@ -536,6 +572,7 @@ public class StudentDiaryRemarkAppService(
 			RecipientUserId = x.RecipientUserId,
 			RecipientName = actorNames.GetValueOrDefault(x.RecipientUserId ?? Guid.Empty),
 			AuthorName = actorNames.GetValueOrDefault(x.CreatorId ?? Guid.Empty),
+			AuthorRole = classTeacherRemarkIds.Contains(x.Id) ? "Class Teacher" : authorRoles.GetValueOrDefault(x.CreatorId ?? Guid.Empty),
 			CreationTime = x.CreationTime,
 			LastModificationTime = x.LastModificationTime,
 			IsWithdrawn = x.IsWithdrawn,

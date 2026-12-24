@@ -32,7 +32,8 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 	HrTableExportSources sources, HrTableExportAccess access, HrReportingAccess principals, ICurrentPrincipalAccessor principal,
 	IHrReportingRunLock runLock, HrReportingRunCancellation cancellation, IBlobContainer blobs, ICurrentTenant tenant,
 	IUnitOfWorkManager uows, IClock clock, ITenantRepository tenants, IRepository<PayslipSettings, Guid> settings,
-	IAsyncQueryableExecuter executor, ILogger<HrTableExportJob> logger, PayrollDocumentSchoolService school)
+	IAsyncQueryableExecuter executor, ILogger<HrTableExportJob> logger, PayrollDocumentSchoolService school,
+	IHrReportPageWriter pageWriter)
 	: AsyncBackgroundJob<HrTableExportJobArgs>, ITransientDependency
 {
 	public override async Task ExecuteAsync(HrTableExportJobArgs args)
@@ -60,8 +61,10 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 			var parameters = JsonSerializer.Deserialize<HrReportParametersDto>(current.ParametersJson, HrReportingEngine.Json)!;
 			var schoolToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(current.CapturedAt, TimeZoneInfo.FindSystemTimeZoneById(parameters.TimeZone)).DateTime);
 			var codes = new HashSet<string>();
+			var projectedCount = 0;
 			Dictionary<string, object?> Project(JsonElement item)
 			{
+				if (request.Format == "pdf") HrReportingDocumentWriter.EnsurePdfSize(++projectedCount, result.Columns.Count);
 				var id = item.TryGetProperty("employeeId", out var employee) ? employee : request.Table == "employee-table" && item.TryGetProperty("id", out employee) ? employee : default;
 				if (id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var employeeId)) staff.Add(employeeId);
 				if (request.Table == "hr-salary-documents" && item.TryGetProperty("employeeCode", out var code) && !string.IsNullOrWhiteSpace(code.GetString())) codes.Add(code.GetString()!);
@@ -73,13 +76,19 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 
 			await cancellation.EnsureActiveAsync(current);
 			var captured = await sources.AuthorizeCaptureAsync(request);
+			int? stagedCount = null;
 			if (captured is { } source)
 			{
 				// Read the authorized snapshot in this transaction and retain only the projected output.
 				var report = await runs.GetAsync(source.Id);
-				result.Rows = await source.Query.ProjectExportAsync(
+				var projected = source.Query.ProjectExportAsync(
 					HrReportingPages.JsonPagesAsync(report, pages, executor), Project,
 					() => cancellation.EnsureActiveAsync(current));
+				if (request.Format == "excel")
+					stagedCount = await HrReportingPages.StageAsync(current, projected, pageWriter,
+						() => cancellation.EnsureActiveAsync(current));
+				else
+					await foreach (var row in projected) result.Rows.Add(row);
 				if (report.ExpiresAt <= clock.Now) throw new BusinessException(HRErrorCodes.ReportResultExpired);
 			}
 			var offset = 0;
@@ -111,16 +120,20 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 				result.SchoolAddress = details.Address;
 			}
 			await cancellation.EnsureActiveAsync(current);
-			current.Complete(args.AttemptId, result.Rows.Count, JsonSerializer.Serialize(new HrReportingResult {
+			current.Complete(args.AttemptId, stagedCount ?? result.Rows.Count, JsonSerializer.Serialize(new HrReportingResult {
 				Columns = result.Columns, Totals = result.Totals, EmployeeIds = result.EmployeeIds, EmployeeCodes = result.EmployeeCodes,
 				SchoolName = result.SchoolName, SchoolAddress = result.SchoolAddress, Warnings = result.Warnings
 			}, HrReportingEngine.Json));
 			var renderStarted = Stopwatch.GetTimestamp();
-			var bytes = request.Format == "pdf" ? HrReportingDocumentWriter.Pdf(current, result) : await HrReportingDocumentWriter.ExcelAsync(current, result);
+			var bytes = request.Format == "pdf" ? HrReportingDocumentWriter.Pdf(current, result)
+				: await HrReportingDocumentWriter.ExcelAsync(current, result,
+					stagedCount.HasValue ? HrReportingPages.ReadAsync(current, pages, executor) : null);
 			var rendered = Stopwatch.GetTimestamp();
-			foreach (var page in HrReportingEngine.CreatePages(current, result))
-				await pages.InsertAsync(page);
+			if (!stagedCount.HasValue)
+				foreach (var page in HrReportingEngine.CreatePages(current, result))
+					await pages.InsertAsync(page);
 			result.Rows = [];
+			await cancellation.EnsureActiveAsync(current);
 			await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(current, request.Format), bytes, overrideExisting: false);
 			current.AttachExport(request.Format);
 			await runs.UpdateAsync(current, true); await capture.CompleteAsync();

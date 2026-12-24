@@ -27,18 +27,19 @@ using Volo.Abp.MailKit;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 [Collection(ApiTestCollection.Name)]
-public class AttendanceMailPostgres_Tests
+public partial class AttendanceMailPostgres_Tests(ITestOutputHelper output)
 {
 	[PayrollPostgresFact]
 	public async Task Recorded_attendance_dispatches_only_once_to_the_current_staff_login()
 	{
 		await using var mailbox = new LoopbackSmtpMailbox();
 		using var host = new DeliveryFactory(mailbox.Configuration);
-		await new Scenario(host).VerifyAsync(mailbox);
+		await new Scenario(host).VerifyAsync(mailbox, output);
 	}
 
 	private sealed class DeliveryFactory(ISmtpEmailSenderConfiguration smtp) : PayrollPostgresTestFactory
@@ -57,11 +58,11 @@ public class AttendanceMailPostgres_Tests
 			services.PostConfigure<AbpMailKitOptions>(options => options.SecureSocketOption = SecureSocketOptions.None);
 		});
 
-	private sealed class Scenario(DeliveryFactory host) : AttendanceApiTestBase(host)
+	private sealed partial class Scenario(DeliveryFactory host) : AttendanceApiTestBase(host)
 	{
 		private const string Settings = "/api/attendance/automated-notifications";
 		private const string History = "/api/attendance/notifications";
-		public async Task VerifyAsync(LoopbackSmtpMailbox mailbox)
+		public async Task VerifyAsync(LoopbackSmtpMailbox mailbox, ITestOutputHelper output)
 		{
 			await EnsureDefaultTestUserHasTenantWideScopeAsync();
 			var date = SeededAttendanceCalendar.WorkingDay;
@@ -88,7 +89,7 @@ public class AttendanceMailPostgres_Tests
 			using var attached = new AttachedFactory();
 			using var peer = attached.WithWebHostBuilder(builder => ConfigureMailbox(builder, mailbox.Configuration));
 			var second = peer.Services;
-			await Task.WhenAll(RunAsync(), RunAsync(second));
+			await CheckBacklogAsync(second, date, output);
 			(await FindAsync(date)).DeliveryStatus.ShouldBe("ACCEPTED");
 			var sent = mailbox.Accepted.Single();
 			sent.Message.Subject.ShouldBe("Staff attendance update");
@@ -133,6 +134,8 @@ public class AttendanceMailPostgres_Tests
 			await DisableAccountAsync(employee.Id);
 			await RunAsync(second);
 			(await FindAsync(inactive)).DeliveryStatus.ShouldBe("CANCELLED");
+			mailbox.Accepted.Count.ShouldBe(2);
+			await CheckSchoolCursorAsync(date);
 			mailbox.Accepted.Count.ShouldBe(2);
 		}
 

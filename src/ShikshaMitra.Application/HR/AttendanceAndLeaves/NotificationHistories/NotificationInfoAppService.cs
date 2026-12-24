@@ -17,14 +17,20 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.NotificationHistories;
 public class NotificationInfoAppService(
 	IRepository<NotificationInfo, Guid> repository,
 	HrNotificationAccess access)
-	: ReadOnlyAppService<NotificationInfo, NotificationInfoDto, Guid, PagedAndSortedResultRequestDto>(repository),
+	: ReadOnlyAppService<NotificationInfo, NotificationInfoDto, Guid, NotificationHistoryRequestDto>(repository),
 		INotificationInfoAppService
 {
-	public override async Task<PagedResultDto<NotificationInfoDto>> GetListAsync(PagedAndSortedResultRequestDto input)
+	public override async Task<PagedResultDto<NotificationInfoDto>> GetListAsync(NotificationHistoryRequestDto input)
 	{
-		await access.RequireSchoolAsync();
+		var school = await access.RequireSchoolAsync();
 		await CheckGetListPolicyAsync();
-		var query = await CreateFilteredQueryAsync(input);
+		var query = (await CreateFilteredQueryAsync(input)).Where(x => x.TenantId == school);
+		if (input.DeliveryStatus is { } status)
+		{
+			if (status is not ("PENDING" or "PROCESSING" or "FAILED" or "ACCEPTED" or "CANCELLED" or "UNCERTAIN"))
+				throw new AbpValidationException("Choose a valid attendance email status.");
+			query = query.Where(x => x.DeliveryStatus == status);
+		}
 		// Validate even on an empty page. ABP normally skips sorting if the count is zero.
 		var ordered = ApplySorting(query, input);
 		var count = await AsyncExecuter.CountAsync(query);
@@ -41,7 +47,7 @@ public class NotificationInfoAppService(
 	}
 
 	protected override IQueryable<NotificationInfo> ApplySorting(
-		IQueryable<NotificationInfo> query, PagedAndSortedResultRequestDto input)
+		IQueryable<NotificationInfo> query, NotificationHistoryRequestDto input)
 	{
 		var sort = input.Sorting?.Trim().ToLowerInvariant();
 		if (string.IsNullOrEmpty(sort) || sort == "notificationtime desc, id desc")

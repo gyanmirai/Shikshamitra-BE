@@ -186,7 +186,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 					row.RecordedDays == recorded && row.Present == present);
 		}
 
-		private async Task<School> CreateSchoolAsync(HttpClient client, string name)
+		private async Task<School> CreateSchoolAsync(HttpClient client, string name, DateOnly? punchDate = null, int count = StaffCount)
 		{
 			using var scope = Factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
@@ -210,7 +210,10 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 			{
 				var db = await provider.GetDbContextAsync();
 				template = await db.Set<Employee>().AsNoTracking().FirstAsync();
-				var original = await db.Set<AcademicYear>().SingleAsync(y => y.Id == Factory.SeededAcademicYearId);
+				var original = punchDate is { } day
+					? await db.Set<AcademicYear>().SingleAsync(y => y.StartDate <= day.ToDateTime(TimeOnly.MinValue) &&
+						y.EndDate >= day.ToDateTime(TimeOnly.MinValue))
+					: await db.Set<AcademicYear>().SingleAsync(y => y.Id == Factory.SeededAcademicYearId);
 				var values = db.Entry(original).CurrentValues.Clone();
 				values[nameof(AcademicYear.Id)] = Guid.NewGuid();
 				values[nameof(AcademicYear.TenantId)] = id;
@@ -228,12 +231,14 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				db.AddRange(year, shift, new IdentityRole(role, "Staff", id),
 					new IdentityUser(user, name, $"{name}@example.invalid", id),
 					new UserScopeAssignment(Guid.NewGuid(), id, userId: user, description: "Attendance operator"));
+				if (punchDate.HasValue) ConfigureDevicePolicies(db, year);
 				await db.SaveChangesAsync();
 				await school.CompleteAsync();
 			}
 			client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, id.ToString());
 			client.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, user.ToString());
-			var (first, employees) = await SeedAsync(StaffCount, new SchoolSeed(id, year.Id, role, shift.Id, template));
+			var (first, employees) = await SeedAsync(count, new SchoolSeed(id, year.Id, role, shift.Id, template), punchDate,
+				seedMarks: punchDate == null);
 			return new School(client, name, first, employees[0], employees.ToHashSet());
 		}
 	}

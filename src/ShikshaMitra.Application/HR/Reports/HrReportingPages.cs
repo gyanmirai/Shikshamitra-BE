@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
@@ -10,6 +11,41 @@ namespace ShikshaMitra.HR.Reports;
 
 internal static class HrReportingPages
 {
+	private const int BatchSize = 10;
+
+	internal static async Task<int> StageAsync(HrReportRun run, IAsyncEnumerable<Dictionary<string, object?>> rows,
+		IHrReportPageWriter writer, Func<Task> ensureActive)
+	{
+		var batch = new List<HrReportRunPage>(BatchSize);
+		var chunk = new List<Dictionary<string, object?>>(HrReportingEngine.StoredPageSize);
+		var count = 0;
+		var number = 0;
+		await foreach (var row in rows)
+		{
+			chunk.Add(row);
+			count++;
+			if (chunk.Count == HrReportingEngine.StoredPageSize) AddPage();
+			if (batch.Count == BatchSize) await FlushAsync();
+		}
+		if (chunk.Count > 0) AddPage();
+		if (batch.Count > 0) await FlushAsync();
+		return count;
+
+		void AddPage()
+		{
+			batch.Add(new HrReportRunPage(Guid.NewGuid(), run.TenantId, run.Id, number++,
+				JsonSerializer.Serialize(chunk, HrReportingEngine.Json), run.ExpiresAt));
+			chunk.Clear();
+		}
+
+		async Task FlushAsync()
+		{
+			await ensureActive();
+			await writer.WriteBatchAsync(batch);
+			batch.Clear();
+		}
+	}
+
 	// Project payloads so EF does not track all saved pages while rendering a large file.
 	internal static async IAsyncEnumerable<List<Dictionary<string, object?>>> ReadAsync(
 		HrReportRun run, IRepository<HrReportRunPage, Guid> pages, IAsyncQueryableExecuter executor,
@@ -45,7 +81,6 @@ internal static class HrReportingPages
 			throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 
 		const int size = HrReportingEngine.StoredPageSize;
-		const int batchSize = 10;
 		var query = (await pages.GetQueryableAsync()).Where(x => x.RunId == run.Id);
 		var end = (run.RowCount + size - 1) / size;
 		if (selectedPages != null)
@@ -61,7 +96,7 @@ internal static class HrReportingPages
 		while (true)
 		{
 			var batch = await executor.ToListAsync(query.Where(x => x.PageNumber >= next)
-				.OrderBy(x => x.PageNumber).Take(batchSize).Select(x => new { x.PageNumber, x.RowsJson }));
+				.OrderBy(x => x.PageNumber).Take(BatchSize).Select(x => new { x.PageNumber, x.RowsJson }));
 			foreach (var page in batch)
 			{
 				if (seen == expected || page.PageNumber != (selectedPages?[seen] ?? next)) throw Incomplete();
@@ -69,7 +104,7 @@ internal static class HrReportingPages
 				seen++;
 				yield return (page.PageNumber, page.RowsJson, Math.Min(size, run.RowCount - page.PageNumber * size));
 			}
-			if (batch.Count < batchSize) break;
+			if (batch.Count < BatchSize) break;
 		}
 		if (seen != expected) throw Incomplete();
 	}

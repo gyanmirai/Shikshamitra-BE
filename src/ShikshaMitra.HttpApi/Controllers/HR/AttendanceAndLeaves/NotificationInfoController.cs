@@ -25,7 +25,7 @@ public class NotificationInfoController : AbpControllerBase
 
     [HttpGet]
     [ProducesResponseType(typeof(PagedResultDto<NotificationInfoDto>), StatusCodes.Status200OK)]
-    public virtual async Task<PagedResultDto<NotificationInfoDto>> GetListAsync([FromQuery] PagedAndSortedResultRequestDto input)
+    public virtual async Task<PagedResultDto<NotificationInfoDto>> GetListAsync([FromQuery] NotificationHistoryRequestDto input)
     {
         return await _notificationInfoAppService.GetListAsync(input);
     }

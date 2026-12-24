@@ -1388,6 +1388,10 @@ Check each result in input order.
 Malformed rows, unknown staff, self-actions and conflicting references are rejected without creating a new event.
 
 The school date determines the pairing day.
+Within a submission, ready pairs are evaluated in school date order so later dates see earlier punches.
+When academic years overlap, date-based HR policy selection follows the register and chooses the latest start date, then the lowest year ID.
+Same-day pairs can share one integration batch ID.
+Match receipts by event ID and keep input order when reporting results.
 One arrival and one later departure from the same provider can create a mark only on an unmarked working day under an integrated attendance policy.
 The normal attendance workflow enforces school availability, shift and payroll restrictions.
 HR can inspect exceptions with `GET /api/hr/attendance/device-events` using `skipCount`, `maxResultCount` up to 100 and optional `status` of `pending`, `failed` or `applied`.
@@ -1416,10 +1420,16 @@ Saving a rule does not send historical notifications.
 A new or changed attendance mark can queue one message per school, employee, attendance date and status in the same transaction.
 The worker rechecks the rule, current mark, school, employee and confirmed active school login before sending.
 It never uses a directory fallback address.
+Each worker rotates through schools with due messages and schedules up to 100 attempts per pass.
+PostgreSQL workers skip locked rows and commit each live claim before handing it to the email provider.
 
 `GET /api/attendance/notifications` defaults to descending notification time and ID.
+Use the optional `deliveryStatus` query parameter to select one of the six uppercase outcomes below.
+Filtering happens within the authorized school before counting and paging.
+For the oldest waiting items request `?deliveryStatus=PENDING&sorting=NotificationTime%20asc`.
+The notification time is the original queue time, including any wait for a scheduled retry.
 Sort on NotificationTime, AttendanceDate, DeliveryStatus, NotificationType, ReceiverName, ReceiverRole, IsDelivered or Id with an optional direction.
-Unknown sorts return HTTP 400.
+Unknown statuses and sorts return HTTP 400.
 The history endpoint does not schedule new messages.
 Read `deliveryStatus` for the outcome.
 `PENDING` includes scheduled retries and `PROCESSING` identifies a claimed attempt.

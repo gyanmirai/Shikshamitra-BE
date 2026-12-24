@@ -30,16 +30,19 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 {
 	private const int RowRemarksMaxLength = 512;
 
-	public async Task<AttendanceIntegrationRunOutcome> UpsertAttendanceAndBuildImportRowsAsync(
-		List<ParsedIntegrationRow> parsedRows,
-		Guid batchId)
+	public Task<AttendanceIntegrationRunOutcome> UpsertAttendanceAndBuildImportRowsAsync(
+		List<ParsedIntegrationRow> parsedRows, Guid batchId) =>
+		UpsertAttendanceAndBuildImportRowsAsync(parsedRows, batchId, null);
+
+	internal async Task<AttendanceIntegrationRunOutcome> UpsertAttendanceAndBuildImportRowsAsync(
+		List<ParsedIntegrationRow> parsedRows, Guid batchId, AttendanceDeviceDay? device)
 	{
 		var employeeIds = parsedRows.Select(r => r.Row.EmployeeId).Distinct().ToList();
-		var employeeById = await LoadEmployeesAsync(employeeIds);
+		var employeeById = device?.Day.Employees ?? await LoadEmployeesAsync(employeeIds);
 		var existingLookup = await LoadExistingAttendanceAsync(employeeIds, parsedRows);
 		await ValidateStagesAsync(parsedRows, existingLookup);
 		var history = employeeIds.ToDictionary(id => id, _ => new List<AttendancePolicyEvaluationPunchContext>());
-		var captureModeLookup = await captureModeLookupResolver.ResolveForPairsAsync(
+		var captureModeLookup = device != null ? null : await captureModeLookupResolver.ResolveForPairsAsync(
 			parsedRows.Select(x => (x.Row.EmployeeId, x.AttendanceDate)));
 		var approved = new List<(DateOnly Date, ApprovedAttendanceLeaveRow Leave)>();
 		foreach (var group in parsedRows.GroupBy(row => row.AttendanceDate))
@@ -53,7 +56,8 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 			.OrderBy(item => item.row.AttendanceDate).ThenBy(item => item.row.Row.EmployeeId))
 		{
 			var earlier = history[parsedRow.Row.EmployeeId];
-			captureModeLookup.TryGetValue((parsedRow.Row.EmployeeId, parsedRow.AttendanceDate), out var captureMode);
+			var captureMode = device?.Policies[parsedRow.Row.EmployeeId].AttendancePolicy.CaptureMode ??
+				captureModeLookup!.GetValueOrDefault((parsedRow.Row.EmployeeId, parsedRow.AttendanceDate));
 			var importRow = await UpsertAttendanceAndBuildImportRowAsync(
 				parsedRow,
 				batchId,
@@ -64,6 +68,7 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 				punches,
 				saved,
 				captureMode,
+				device,
 				approveLookup[(parsedRow.Row.EmployeeId, parsedRow.AttendanceDate)].ToList());
 			outcome.ImportRows.Add(importRow.Row);
 			outcome.Created += importRow.Created ? 1 : 0;
@@ -104,12 +109,13 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 		ParsedIntegrationRow parsedRow,
 		Guid batchId,
 		int rowNumber,
-		Dictionary<Guid, Employee> employeeById,
+		IReadOnlyDictionary<Guid, Employee> employeeById,
 		Dictionary<string, EmployeeAttendance> existingLookup,
 		List<AttendancePolicyEvaluationPunchContext> punchContext,
 		List<AttendancePunchChange> punches,
 		List<TakeAttendanceSavedEntry> saved,
 		AttendanceCaptureMode captureMode,
+		AttendanceDeviceDay? device,
 		IReadOnlyList<ApprovedAttendanceLeaveRow> approved)
 	{
 		var row = parsedRow.Row;
@@ -130,13 +136,14 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 		IReadOnlyList<string> warnings = [];
 		var replaced = existingLookup.TryGetValue(key, out var existing);
 		var facts = await punchClassifier.ResolveAsync(row.EmployeeId, dateOnly, existing, approved, captureMode,
-			status, new AttendanceSourcePunch(tIn, row.TimeIn), new AttendanceSourcePunch(tOut, row.TimeOut), punchContext);
+			status, new AttendanceSourcePunch(tIn, row.TimeIn), new AttendanceSourcePunch(tOut, row.TimeOut), punchContext, device?.Zone);
 		if (facts.HalfDayStatus.HasValue)
 			status = facts.HalfDayStatus.Value;
 		else if (captureMode != AttendanceCaptureMode.ManualStatus)
 		{
-			var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
-				tIn, tOut, status, punchContext,
+			var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
+				device == null ? null : (device.Policies[row.EmployeeId], device.Day.Shifts, device.Day.History),
+				employee, dateOnly, tIn, tOut, status, punchContext,
 				schoolLocalArrival: facts.In.SchoolClock,
 				schoolLocalDeparture: facts.Out.SchoolClock,
 				canonicalElapsed: facts.Out.UtcInstant - facts.In.UtcInstant);

@@ -30,6 +30,28 @@ public class NotificationInfoApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 	private static readonly Guid School = Guid.Parse(TestAuthHandler.TestTenantId);
 
 	[Fact]
+	public async Task Filter_delivery_outcomes_before_counting_and_paging_within_the_school()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, View);
+		var oldest = new DateTimeOffset(2026, 1, 6, 7, 0, 0, TimeSpan.Zero);
+		await SeedAsync(School, time: oldest.AddMinutes(-1));
+		await SeedAsync(Guid.NewGuid(), time: oldest, failed: true);
+		var first = await SeedAsync(School, time: oldest, failed: true);
+		var next = await SeedAsync(School, time: oldest.AddMinutes(1), failed: true);
+		const string request = BaseUrl + "?deliveryStatus=FAILED&Sorting=NotificationTime%20asc&MaxResultCount=1";
+		foreach (var (offset, expected) in new[] { (0, first), (1, next) })
+		{
+			var page = await GetAndReadAsync<PagedResultDto<NotificationInfoDto>>($"{request}&SkipCount={offset}");
+			page.TotalCount.ShouldBe(2);
+			page.Items.Single().Id.ShouldBe(expected.Id);
+			page.Items.Single().DeliveryStatus.ShouldBe("FAILED");
+		}
+		using var invalid = await Client.GetAsync($"{BaseUrl}?deliveryStatus=INVALID");
+		invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
+
+	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task School_Wide_Viewer_Can_Read_Only_Current_Tenant_History()
 	{
@@ -113,7 +135,8 @@ public class NotificationInfoApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 		(list.StatusCode, detail.StatusCode).ShouldBe((HttpStatusCode.Forbidden, HttpStatusCode.Forbidden));
 	}
 
-	private async Task<NotificationInfo> SeedAsync(Guid tenantId, Guid? userId = null, bool yearOnly = false, DateTimeOffset? time = null)
+	private async Task<NotificationInfo> SeedAsync(Guid tenantId, Guid? userId = null, bool yearOnly = false,
+		DateTimeOffset? time = null, bool failed = false)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var services = scope.ServiceProvider;
@@ -133,6 +156,14 @@ public class NotificationInfoApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 			ReceiverRole = "Staff",
 			NotificationTime = time ?? DateTimeOffset.UtcNow
 		};
+		if (failed)
+		{
+			var instant = row.NotificationTime.UtcDateTime;
+			row = NotificationInfo.Queue(tenantId, Guid.NewGuid(), Guid.NewGuid(), DateOnly.FromDateTime(instant),
+				EmployeeAttendanceStatusType.Present, row.ReceiverName, instant);
+			row.TryClaim(instant, true).ShouldBeTrue();
+			row.RecordOutcome(1, instant, false, false);
+		}
 		db.Add(row).Property(item => item.TenantId).CurrentValue = tenantId;
 		await unit.CompleteAsync();
 		return row;

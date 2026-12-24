@@ -46,7 +46,7 @@ public partial class AttendanceDeviceEventAppService
 					{
 						try
 						{
-							batch = await writer.PostAsync(peers[0], peers[1]);
+							batch = await writer.PostAsync([(peers[0], peers[1])]);
 						}
 						catch (BusinessException failure) when (failure.Code is { Length: > 0 and <= 128 })
 						{

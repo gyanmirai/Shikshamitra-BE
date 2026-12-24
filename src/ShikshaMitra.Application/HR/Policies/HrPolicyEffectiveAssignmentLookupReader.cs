@@ -12,7 +12,6 @@ namespace ShikshaMitra.HR.Policies;
 
 public class HrPolicyEffectiveAssignmentLookupReader(
 	IRepository<HrPolicyAssignment, Guid> assignmentRepository,
-	IRepository<Employee, Guid> employeeRepository,
 	IGroupRepository groupRepository,
 	IRepository<AttendancePolicy, Guid> attendancePolicyRepository,
 	IRepository<PayrollPolicy, Guid> payrollPolicyRepository,
@@ -20,14 +19,18 @@ public class HrPolicyEffectiveAssignmentLookupReader(
 {
 	public async Task<HrPolicyEffectiveAssignmentLookup> ReadAsync(
 		CreateUpdateHrPolicyAssignmentDto proposed,
-		IReadOnlyCollection<HrPolicyAffectedEmployeeDto> affectedEmployees,
+		IQueryable<Employee> affectedEmployees,
 		Guid proposedGroupId,
 		Guid? proposedAssignmentId)
 	{
 		var groups = await groupRepository.GetListWithDetailsAsync(proposed.AcademicYearId);
 		var proposedGroup = groups.FirstOrDefault(x => x.Id == proposedGroupId);
 		var activeAssignments = await GetActiveAssignmentsAsync(proposed, proposedAssignmentId);
-		var employees = await GetEmployeesAsync(affectedEmployees);
+		// Evaluate the authorized population independently of the directory sample.
+		// Only project the fields needed to compare group rules and identify a conflict.
+		var employees = await asyncExecuter.ToListAsync(affectedEmployees.Select(e =>
+			new HrPolicyImpactEmployee(e.Id, e.EmployeeCode, e.FirstName, e.LastName, e.RoleId, e.Department,
+				e.EmployeeGroup, e.GenderType, e.DateOfJoining, e.CreationTime, e.EmployeeStatusType, e.StatusEffectiveDate)));
 		var changes = await groupRepository.ReadPolicyChangesAsync(proposed.AcademicYearId,
 			DateOnly.FromDateTime(proposed.EffectiveFrom), employees.Select(x => x.Id).ToArray());
 
@@ -39,13 +42,6 @@ public class HrPolicyEffectiveAssignmentLookupReader(
 			(changes ?? []).ToLookup(x => x.EmployeeId),
 			await GetPayrollNamesAsync(activeAssignments, proposed.PayrollPolicyId),
 			await GetAttendanceNamesAsync(activeAssignments, proposed.AttendancePolicyId));
-	}
-
-	private async Task<List<Employee>> GetEmployeesAsync(IReadOnlyCollection<HrPolicyAffectedEmployeeDto> affectedEmployees)
-	{
-		var affectedEmployeeIds = affectedEmployees.Select(e => e.EmployeeId).ToList();
-		var employeeQuery = await employeeRepository.GetQueryableAsync();
-		return await asyncExecuter.ToListAsync(employeeQuery.Where(x => affectedEmployeeIds.Contains(x.Id)));
 	}
 
 	private async Task<List<HrPolicyAssignment>> GetActiveAssignmentsAsync(
@@ -87,7 +83,7 @@ public class HrPolicyEffectiveAssignmentLookupReader(
 
 public sealed record HrPolicyEffectiveAssignmentLookup(
 	Group? ProposedGroup,
-	IReadOnlyCollection<Employee> Employees,
+	IReadOnlyCollection<HrPolicyImpactEmployee> Employees,
 	IReadOnlyCollection<HrPolicyAssignment> ActiveAssignments,
 	IReadOnlyDictionary<Guid, Group> GroupMap,
 	ILookup<Guid, HrPolicyGroupChange> Changes,

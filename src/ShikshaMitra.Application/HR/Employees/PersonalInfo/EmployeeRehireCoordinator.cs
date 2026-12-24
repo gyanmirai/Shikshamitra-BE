@@ -44,7 +44,7 @@ public class EmployeeRehireCoordinator(
 			throw new BusinessException(HRErrorCodes.EmployeeAccountLinkInvalid);
 
 		// Keep the original contact on the employment record. Release only the disabled login's address.
-		if (string.Equals(input.Email.Trim(), user.Email, StringComparison.OrdinalIgnoreCase) &&
+		if (input.Email is { } address && string.Equals(address.Trim(), user.Email, StringComparison.OrdinalIgnoreCase) &&
 			!(await users.SetEmailAsync(user, EmployeeAccountEmailUserValidator.RetiredAddress(id))).Succeeded)
 			throw new BusinessException(HRErrorCodes.EmployeeAccountLinkInvalid);
 	}

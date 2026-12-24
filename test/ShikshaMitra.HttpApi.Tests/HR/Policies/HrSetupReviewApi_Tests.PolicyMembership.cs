@@ -15,12 +15,61 @@ using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.Identity;
 using Xunit;
 
 namespace ShikshaMitra.HR.Policies;
 
 public partial class HrSetupReviewApi_Tests
 {
+	[Fact]
+	public async Task Assignment_conflicts_include_visible_staff_beyond_the_directory_sample()
+	{
+		var school = await SeedAsync(withStaff: true);
+		using var client = As(school);
+		var proposed = new CreateUpdateHrPolicyAssignmentDto();
+		var role = Guid.Empty;
+		await InAsync(school.TenantId, async services =>
+		{
+			var staff = services.GetRequiredService<IRepository<Employee, Guid>>();
+			role = (await staff.GetAsync(school.ActorId)).RoleId;
+			var users = Enumerable.Range(1, 100).Select(i => new IdentityUser(Guid.NewGuid(),
+				$"review{i}", $"review{i}@example.test", school.TenantId)).ToList();
+			await services.GetRequiredService<IIdentityUserRepository>().InsertManyAsync(users, true);
+			await staff.InsertManyAsync(users.Select((u, i) =>
+				HrSetupReviewTestData.Employee(u.Id, school.TenantId, role, i + 1)).ToList(), true);
+			proposed = new CreateUpdateHrPolicyAssignmentDto
+			{
+				TargetType = "group", TargetDisplayName = "Proposed team", AcademicYearId = school.YearId,
+				AttendancePolicyId = (await services.GetRequiredService<IRepository<AttendancePolicy, Guid>>().GetAsync(x => x.AcademicYearId == school.YearId)).Id,
+				PayrollPolicyId = (await services.GetRequiredService<IRepository<PayrollPolicy, Guid>>().GetAsync(x => x.AcademicYearId == school.YearId)).Id,
+				LeavePolicyId = (await services.GetRequiredService<ILeavePolicyRepository>().GetAsync(x => x.AcademicYearId == school.YearId)).Id,
+				IsActive = true, EffectiveFrom = new DateTime(2026, 6, 1), Priority = 95, AssignmentReason = "Verify full conflict coverage"
+			};
+		});
+		async Task<string> CreateGroupAsync(string name)
+		{
+			using var creation = await client.PostAsJsonAsync($"/api/groups?academicYearId={school.YearId}",
+				new CreateUpdateGroupDto { Name = name, RuleBased = new() { RoleIds = [role] } }, JsonOptions);
+			creation.EnsureSuccessStatusCode();
+			return (await creation.Content.ReadFromJsonAsync<GroupDto>(JsonOptions))!.Id.ToString("D");
+		}
+		var original = await CreateGroupAsync("Existing team");
+		proposed.TargetKey = await CreateGroupAsync("Proposed team");
+		await InAsync(school.TenantId, async services =>
+			await services.GetRequiredService<IRepository<HrPolicyAssignment, Guid>>().InsertAsync(new HrPolicyAssignment(
+				Guid.NewGuid(), school.TenantId, school.YearId, HrPolicyAssignmentTargetType.Group, original,
+				"Existing team", proposed.AttendancePolicyId, proposed.PayrollPolicyId, proposed.LeavePolicyId,
+				proposed.EffectiveFrom, null, true), true));
+		using var preview = await client.PostAsJsonAsync("/api/hr/policy-assignments/impact-preview",
+			new HrPolicyAssignmentImpactPreviewRequestDto { Action = "create", Assignment = proposed }, JsonOptions);
+		preview.StatusCode.ShouldBe(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
+		var result = (await preview.Content.ReadFromJsonAsync<HrPolicyImpactPreviewDto>(JsonOptions))!;
+		result.AffectedEmployeeCount.ShouldBe(101);
+		result.AffectedEmployees.Count.ShouldBe(100);
+		result.EffectiveAssignmentConflicts.Select(x => x.EmployeeId).Distinct().Count().ShouldBe(101);
+	}
+
 	[Fact]
 	public async Task Editing_a_group_must_not_reassign_earlier_employee_policy_dates()
 	{

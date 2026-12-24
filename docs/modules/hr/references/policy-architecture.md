@@ -26,6 +26,11 @@ Multiple edits on the same day preserve membership before the first edit and use
 This history drives policy calculations only.
 Current permissions and staff visibility always use the current access scope.
 
+The assignment impact preview limits the affected employee directory sample to 100.
+Conflicts cover all currently visible affected employees, including those beyond the sample.
+Named details require Staff View and current scope.
+The payroll impact check retains prior employees for affected months even after a permanent exit.
+
 ## Model
 
 | Concept | Owner | Responsibility |

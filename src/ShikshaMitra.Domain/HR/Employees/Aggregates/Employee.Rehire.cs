@@ -1,4 +1,5 @@
 using System;
+using System.Net.Mail;
 using Volo.Abp;
 
 namespace ShikshaMitra.HR.Employees;
@@ -8,6 +9,16 @@ public partial class Employee
 	public Guid? PreviousEmploymentId { get; private set; }
 	public bool HasSubsequentEmployment { get; private set; }
 	public bool AwaitingRehireApproval { get; private set; }
+
+	public void ChangeAccountEmail(string email)
+	{
+		if (HasSubsequentEmployment)
+			throw new BusinessException(HRErrorCodes.EmployeeEmploymentHistoryProtected);
+		if (string.IsNullOrWhiteSpace(email) || email.Length > 256 ||
+			!MailAddress.TryCreate(email, out var address) || address.Address != email || email.Contains('\r') || email.Contains('\n'))
+			throw new BusinessException(HRErrorCodes.EmployeeAccountEmailRejected).WithData("field", "Email");
+		Email = email;
+	}
 
 	public void ReserveRehire(DateOnly joining, DateOnly today, string pan, string aadhaar, DateOnly? birth)
 	{

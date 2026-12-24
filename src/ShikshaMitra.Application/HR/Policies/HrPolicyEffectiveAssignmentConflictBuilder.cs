@@ -15,10 +15,10 @@ public class HrPolicyEffectiveAssignmentConflictBuilder(
 		HrPolicyAssignmentTargetType targetType,
 		string targetKey,
 		CreateUpdateHrPolicyAssignmentDto proposed,
-		IReadOnlyCollection<HrPolicyAffectedEmployeeDto> affectedEmployees,
+		IQueryable<Employee> affectedEmployees,
 		Guid? proposedAssignmentId = null)
 	{
-		if (targetType != HrPolicyAssignmentTargetType.Group || affectedEmployees.Count == 0 || !Guid.TryParse(targetKey, out var proposedGroupId))
+		if (targetType != HrPolicyAssignmentTargetType.Group || !Guid.TryParse(targetKey, out var proposedGroupId))
 		{
 			return [];
 		}
@@ -34,12 +34,13 @@ public class HrPolicyEffectiveAssignmentConflictBuilder(
 		var conflicts = new List<HrPolicyEffectiveAssignmentConflictDto>();
 		var matchers = lookup.GroupMap.Values.ToDictionary(g => g.Id.ToString("D"), HrPolicyGroupMembership.BuildMatcher);
 		var end = proposed.EffectiveTo?.Date ?? DateTime.MaxValue.Date;
+		var byTarget = lookup.ActiveAssignments.ToLookup(x => x.TargetKey, StringComparer.OrdinalIgnoreCase);
 		foreach (var employee in lookup.Employees)
 		{
 			var current = matchers.Where(x => x.Value(employee)).Select(x => x.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 			var membership = new DatedPolicyMembership(current, lookup.Changes[employee.Id]);
 			var possible = membership.AllKeys.Append(employee.Id.ToString("D")).ToHashSet(StringComparer.OrdinalIgnoreCase);
-			var assignments = lookup.ActiveAssignments.Where(x => possible.Contains(x.TargetKey)).ToList();
+			var assignments = possible.SelectMany(key => byTarget[key]).ToList();
 			var boundaries = assignments.Select(x => x.EffectiveFrom.Date).Concat(membership.ChangeDates)
 				.Append(start).Where(d => d >= start && d <= end).Distinct().Order();
 			foreach (var date in boundaries)
@@ -66,7 +67,7 @@ public class HrPolicyEffectiveAssignmentConflictBuilder(
 	}
 
 	private static List<HrPolicyEffectiveAssignmentCandidateDto> BuildCandidates(
-		Employee employee,
+		HrPolicyImpactEmployee employee,
 		DateTime date,
 		string targetKey,
 		CreateUpdateHrPolicyAssignmentDto proposed,
@@ -115,7 +116,7 @@ public class HrPolicyEffectiveAssignmentConflictBuilder(
 
 	private static bool MatchesEmployee(
 		HrPolicyAssignment assignment,
-		Employee employee,
+		HrPolicyImpactEmployee employee,
 		HashSet<string> groups) => assignment.TargetType switch
 	{
 		HrPolicyAssignmentTargetType.Employee =>

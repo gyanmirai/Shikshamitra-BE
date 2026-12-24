@@ -70,7 +70,7 @@ public partial class HrPolicyAssignmentImpactService(
 		var affectedEmployees = await ResolveAffectedEmployeesAsync(targetType, targetKey, isDelete,
 			assignment.AcademicYearId, assignment.EffectiveFrom, assignment.EffectiveTo);
 		preview.AffectedEmployeeCount = affectedEmployees.ActiveIds.Count;
-		var sample = await scopedEmployees.ReadSampleAsync(affectedEmployees.ActiveIds, assignment.AcademicYearId);
+		var (visible, sample) = await scopedEmployees.ReadVisibleAsync(affectedEmployees.ActiveIds, assignment.AcademicYearId);
 		preview.AssessmentFingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
 			System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
 			{
@@ -93,13 +93,13 @@ public partial class HrPolicyAssignmentImpactService(
 			await AddAssignmentPayrollRiskAsync(preview, affectedEmployees, assignment, existing, targetType, targetKey, otherOverrides);
 		}
 		HrPolicyImpactWarningBuilder.AddLockedPayrollWarning(preview);
-		if (!isDelete && referencesAreUsable)
+		if (!isDelete && referencesAreUsable && visible != null)
 		{
 			preview.EffectiveAssignmentConflicts = await effectiveConflictBuilder.BuildAsync(
 				targetType,
 				targetKey,
 				assignment,
-				preview.AffectedEmployees,
+				visible,
 				assignmentId);
 		}
 

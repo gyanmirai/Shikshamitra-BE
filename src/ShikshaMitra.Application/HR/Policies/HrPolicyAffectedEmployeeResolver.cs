@@ -62,7 +62,7 @@ public class HrPolicyAffectedEmployeeResolver(
 
 		var ids = windows.Select(x => x.EmployeeId).Distinct().ToList();
 		preview.AffectedEmployeeCount = ids.Count;
-		var sample = await ReadSampleAsync(ids, year.Id);
+		var (_, sample) = await ReadVisibleAsync(ids, year.Id);
 		preview.AssessmentFingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
 		{
 			Tenant = CurrentTenant.Id, Actor = CurrentUser.Id, from, to, defaults, preview.CurrentVersion,
@@ -97,18 +97,19 @@ public class HrPolicyAffectedEmployeeResolver(
 		};
 	}
 
-	internal async Task<List<Employee>> ReadSampleAsync(List<Guid> ids, Guid year)
+	internal async Task<(IQueryable<Employee>? Visible, List<Employee> Sample)> ReadVisibleAsync(List<Guid> ids, Guid year)
 	{
 		if (ids.Count == 0 || !CurrentUser.Id.HasValue ||
 			!await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View))
-			return [];
+			return (null, []);
 		var scope = await scopes.GetUserScopeAsync(CurrentUser.Id.Value);
 		if (!HrUserScopeAccess.HasHrWideAccess(scope) && !HrUserScopeAccess.HasAnyConcreteHrStageAccess(scope))
-			return [];
+			return (null, []);
 		var query = await employeeScopes.BuildScopedEmployeeQueryAsync(scope, new()
 		{
 			AcademicYearId = year, IncludeUnassignedEmployeesWhenAcademicYearScoped = true
 		});
-		return await AsyncExecuter.ToListAsync(query.Where(x => ids.Contains(x.Id)).OrderBy(x => x.Id).Take(100));
+		var visible = query.Where(x => ids.Contains(x.Id)).OrderBy(x => x.Id);
+		return (visible, await AsyncExecuter.ToListAsync(visible.Take(100)));
 	}
 }

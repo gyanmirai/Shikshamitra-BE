@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using Volo.Abp;
 using Volo.Abp.BackgroundJobs;
@@ -33,118 +34,34 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 	IHrReportingRunLock runLock, HrReportingRunCancellation cancellation, IBlobContainer blobs, ICurrentTenant tenant,
 	IUnitOfWorkManager uows, IClock clock, ITenantRepository tenants, IRepository<PayslipSettings, Guid> settings,
 	IAsyncQueryableExecuter executor, ILogger<HrTableExportJob> logger, PayrollDocumentSchoolService school,
-	IHrReportPageWriter pageWriter)
+	IHrReportPageWriter pageWriter, IServiceScopeFactory scopes)
 	: AsyncBackgroundJob<HrTableExportJobArgs>, ITransientDependency
 {
 	public override async Task ExecuteAsync(HrTableExportJobArgs args)
 	{
 		using var changeTenant = tenant.Change(args.TenantId);
+		// A failure before the claim commits leaves the request queued. Let ABP redeliver its notification.
+		var claimed = false;
 		try
 		{
-			using (var claim = uows.Begin(requiresNew: true, isTransactional: true))
+			await HrReportingRetry.RunAsync(async () =>
 			{
+				using var claim = uows.Begin(requiresNew: true, isTransactional: true);
 				await runLock.LockAsync(args.RunId, args.TenantId);
 				var run = await runs.FindAsync(args.RunId);
 				if (run == null || !run.DataSource.StartsWith("table:", StringComparison.Ordinal) || !run.Start(args.AttemptId, clock.Now)) return;
 				await runs.UpdateAsync(run, true); await claim.CompleteAsync();
-			}
-			using var capture = uows.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
-			var current = await runs.GetAsync(args.RunId);
-			using var actor = principal.Change(await principals.PrincipalAsync(current.OwnerUserId));
-			await access.EnsureAsync(current);
-			var request = HrTableExportAppService.Request(current);
-			var started = Stopwatch.GetTimestamp();
-			var result = new HrReportingResult { Columns = await sources.ColumnsAsync(request) };
-			var pageSize = HrTableExportSources.CapturePageSize(request.Table);
-			var dateFields = result.Columns.Where(x => x.Type == "date").Select(x => x.Id).ToHashSet();
-			var staff = new HashSet<Guid>();
-			var parameters = JsonSerializer.Deserialize<HrReportParametersDto>(current.ParametersJson, HrReportingEngine.Json)!;
-			var schoolToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(current.CapturedAt, TimeZoneInfo.FindSystemTimeZoneById(parameters.TimeZone)).DateTime);
-			var codes = new HashSet<string>();
-			var projectedCount = 0;
-			Dictionary<string, object?> Project(JsonElement item)
+				claimed = true;
+			}, logger);
+			if (!claimed) return;
+			// The source readers cache authorized pages within a capture. Never carry them across a rollback.
+			await HrReportingRetry.RunAsync(async () =>
 			{
-				if (request.Format == "pdf") HrReportingDocumentWriter.EnsurePdfSize(++projectedCount, result.Columns.Count);
-				var id = item.TryGetProperty("employeeId", out var employee) ? employee : request.Table == "employee-table" && item.TryGetProperty("id", out employee) ? employee : default;
-				if (id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var employeeId)) staff.Add(employeeId);
-				if (request.Table == "hr-salary-documents" && item.TryGetProperty("employeeCode", out var code) && !string.IsNullOrWhiteSpace(code.GetString())) codes.Add(code.GetString()!);
-				return request.Columns.ToDictionary(x => x.Id, x => {
-					var value = HrTableExportProjection.Value(request.Table, x.Id, item, schoolToday);
-					return dateFields.Contains(x.Id) && value is string text && text.Length >= 10 && DateOnly.TryParse(text[..10], out var date) ? date : value;
-				});
-			}
-
-			await cancellation.EnsureActiveAsync(current);
-			var captured = await sources.AuthorizeCaptureAsync(request);
-			int? stagedCount = null;
-			if (captured is { } source)
-			{
-				// Read the authorized snapshot in this transaction and retain only the projected output.
-				var report = await runs.GetAsync(source.Id);
-				var projected = source.Query.ProjectExportAsync(
-					HrReportingPages.JsonPagesAsync(report, pages, executor), Project,
-					() => cancellation.EnsureActiveAsync(current), request.Format == "pdf" ? result.Columns.Count : null);
-				if (request.Format == "excel")
-					stagedCount = await HrReportingPages.StageAsync(current, projected, pageWriter,
-						() => cancellation.EnsureActiveAsync(current));
-				else
-					await foreach (var row in projected) result.Rows.Add(row);
-				if (report.ExpiresAt <= clock.Now) throw new BusinessException(HRErrorCodes.ReportResultExpired);
-			}
-			var offset = 0;
-			while (captured == null)
-			{
-				if (offset > 0) await cancellation.EnsureActiveAsync(current);
-				var page = await sources.ReadAsync(request, offset, pageSize);
-				if (page.Total > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
-				if (offset == 0 && request.Table == "hr-salary-documents" &&
-					page.Envelope.TryGetProperty("queryWarnings", out var notices))
-					result.Warnings.AddRange(notices.Deserialize<List<string>>()?.Take(1) ?? []);
-				foreach (var item in page.Rows) result.Rows.Add(Project(item));
-				offset = page.NextOffset ?? offset + page.Rows.Count;
-				if (offset >= page.Total) break;
-				if ((page.Rows.Count == 0 && !page.NextOffset.HasValue) || offset > HrReportingEngine.MaximumPopulation) throw HrReportingEngine.Invalid("The table source returned an incomplete population. Retry the export.");
-			}
-			result.EmployeeIds = staff.ToList();
-			if (request.Table == "hr-salary-documents")
-				result.Warnings.Add($"{result.Rows.Count} issued rows included in this report.");
-			result.Totals = await sources.TotalsAsync(request, result);
-			result.EmployeeCodes = codes.ToList();
-			var identity = await executor.FirstOrDefaultAsync(await settings.GetQueryableAsync());
-			result.SchoolName = identity?.SchoolName ?? (await tenants.GetAsync(args.TenantId!.Value)).Name;
-			result.SchoolAddress = identity?.SchoolAddress ?? "";
-			if (request.Table == "hr-salary-documents")
-			{
-				var details = await school.ReadAsync();
-				result.SchoolName = details.Name;
-				result.SchoolAddress = details.Address;
-			}
-			await cancellation.EnsureActiveAsync(current);
-			current.Complete(args.AttemptId, stagedCount ?? result.Rows.Count, JsonSerializer.Serialize(new HrReportingResult {
-				Columns = result.Columns, Totals = result.Totals, EmployeeIds = result.EmployeeIds, EmployeeCodes = result.EmployeeCodes,
-				SchoolName = result.SchoolName, SchoolAddress = result.SchoolAddress, Warnings = result.Warnings
-			}, HrReportingEngine.Json));
-			var renderStarted = Stopwatch.GetTimestamp();
-			var bytes = request.Format == "pdf" ? HrReportingDocumentWriter.Pdf(current, result)
-				: await HrReportingDocumentWriter.ExcelAsync(current, result,
-					stagedCount.HasValue ? HrReportingPages.ReadAsync(current, pages, executor) : null);
-			var rendered = Stopwatch.GetTimestamp();
-			if (!stagedCount.HasValue)
-				foreach (var page in HrReportingEngine.CreatePages(current, result))
-					await pages.InsertAsync(page);
-			result.Rows = [];
-			await cancellation.EnsureActiveAsync(current);
-			await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(current, request.Format), bytes, overrideExisting: false);
-			current.AttachExport(request.Format);
-			await runs.UpdateAsync(current, true); await capture.CompleteAsync();
-			logger.LogInformation(
-				"HR table export completed for {Table} in {Format} with {RowCount} rows, {Bytes} bytes, capture {CaptureMs} ms, render {RenderMs} ms, persist {PersistMs} ms.",
-				request.Table, request.Format, current.RowCount, bytes.Length,
-				(long)Stopwatch.GetElapsedTime(started, renderStarted).TotalMilliseconds,
-				(long)Stopwatch.GetElapsedTime(renderStarted, rendered).TotalMilliseconds,
-				(long)Stopwatch.GetElapsedTime(rendered).TotalMilliseconds);
+				using var scope = scopes.CreateScope();
+				await scope.ServiceProvider.GetRequiredService<HrTableExportJob>().ProcessAsync(args);
+			}, logger);
 		}
-		catch (Exception exception)
+		catch (Exception exception) when (claimed)
 		{
 			logger.LogError(exception, "HR table export {RunId} failed", args.RunId);
 			using var failed = uows.Begin(requiresNew: true, isTransactional: true);
@@ -158,5 +75,105 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 			}
 			await failed.CompleteAsync();
 		}
+	}
+
+	private async Task ProcessAsync(HrTableExportJobArgs args)
+	{
+		using var capture = uows.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
+		var current = await runs.GetAsync(args.RunId);
+		if (current.Status != "Running" || current.AttemptId != args.AttemptId) return;
+		using var actor = principal.Change(await principals.PrincipalAsync(current.OwnerUserId));
+		await access.EnsureAsync(current);
+		var request = HrTableExportAppService.Request(current);
+		var started = Stopwatch.GetTimestamp();
+		var result = new HrReportingResult { Columns = await sources.ColumnsAsync(request) };
+		var pageSize = HrTableExportSources.CapturePageSize(request.Table);
+		var dateFields = result.Columns.Where(x => x.Type == "date").Select(x => x.Id).ToHashSet();
+		var staff = new HashSet<Guid>();
+		var parameters = JsonSerializer.Deserialize<HrReportParametersDto>(current.ParametersJson, HrReportingEngine.Json)!;
+		var schoolToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(current.CapturedAt, TimeZoneInfo.FindSystemTimeZoneById(parameters.TimeZone)).DateTime);
+		var codes = new HashSet<string>();
+		var projectedCount = 0;
+		Dictionary<string, object?> Project(JsonElement item)
+		{
+			if (request.Format == "pdf") HrReportingDocumentWriter.EnsurePdfSize(++projectedCount, result.Columns.Count);
+			var id = item.TryGetProperty("employeeId", out var employee) ? employee : request.Table == "employee-table" && item.TryGetProperty("id", out employee) ? employee : default;
+			if (id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var employeeId)) staff.Add(employeeId);
+			if (request.Table == "hr-salary-documents" && item.TryGetProperty("employeeCode", out var code) && !string.IsNullOrWhiteSpace(code.GetString())) codes.Add(code.GetString()!);
+			return request.Columns.ToDictionary(x => x.Id, x => {
+				var value = HrTableExportProjection.Value(request.Table, x.Id, item, schoolToday);
+				return dateFields.Contains(x.Id) && value is string text && text.Length >= 10 && DateOnly.TryParse(text[..10], out var date) ? date : value;
+			});
+		}
+
+		await cancellation.EnsureActiveAsync(current);
+		var captured = await sources.AuthorizeCaptureAsync(request);
+		int? stagedCount = null;
+		if (captured is { } source)
+		{
+			// Read the authorized snapshot in this transaction and retain only the projected output.
+			var report = await runs.GetAsync(source.Id);
+			var projected = source.Query.ProjectExportAsync(
+				HrReportingPages.JsonPagesAsync(report, pages, executor), Project,
+				() => cancellation.EnsureActiveAsync(current), request.Format == "pdf" ? result.Columns.Count : null);
+			if (request.Format == "excel")
+				stagedCount = await HrReportingPages.StageAsync(current, projected, pageWriter,
+					() => cancellation.EnsureActiveAsync(current));
+			else
+				await foreach (var row in projected) result.Rows.Add(row);
+			if (report.ExpiresAt <= clock.Now) throw new BusinessException(HRErrorCodes.ReportResultExpired);
+		}
+		var offset = 0;
+		while (captured == null)
+		{
+			if (offset > 0) await cancellation.EnsureActiveAsync(current);
+			var page = await sources.ReadAsync(request, offset, pageSize);
+			if (page.Total > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
+			if (offset == 0 && request.Table == "hr-salary-documents" &&
+				page.Envelope.TryGetProperty("queryWarnings", out var notices))
+				result.Warnings.AddRange(notices.Deserialize<List<string>>()?.Take(1) ?? []);
+			foreach (var item in page.Rows) result.Rows.Add(Project(item));
+			offset = page.NextOffset ?? offset + page.Rows.Count;
+			if (offset >= page.Total) break;
+			if ((page.Rows.Count == 0 && !page.NextOffset.HasValue) || offset > HrReportingEngine.MaximumPopulation) throw HrReportingEngine.Invalid("The table source returned an incomplete population. Retry the export.");
+		}
+		result.EmployeeIds = staff.ToList();
+		if (request.Table == "hr-salary-documents")
+			result.Warnings.Add($"{result.Rows.Count} issued rows included in this report.");
+		result.Totals = await sources.TotalsAsync(request, result);
+		result.EmployeeCodes = codes.ToList();
+		var identity = await executor.FirstOrDefaultAsync(await settings.GetQueryableAsync());
+		result.SchoolName = identity?.SchoolName ?? (await tenants.GetAsync(args.TenantId!.Value)).Name;
+		result.SchoolAddress = identity?.SchoolAddress ?? "";
+		if (request.Table == "hr-salary-documents")
+		{
+			var details = await school.ReadAsync();
+			result.SchoolName = details.Name;
+			result.SchoolAddress = details.Address;
+		}
+		await cancellation.EnsureActiveAsync(current);
+		current.Complete(args.AttemptId, stagedCount ?? result.Rows.Count, JsonSerializer.Serialize(new HrReportingResult {
+			Columns = result.Columns, Totals = result.Totals, EmployeeIds = result.EmployeeIds, EmployeeCodes = result.EmployeeCodes,
+			SchoolName = result.SchoolName, SchoolAddress = result.SchoolAddress, Warnings = result.Warnings
+		}, HrReportingEngine.Json));
+		var renderStarted = Stopwatch.GetTimestamp();
+		var bytes = request.Format == "pdf" ? HrReportingDocumentWriter.Pdf(current, result)
+			: await HrReportingDocumentWriter.ExcelAsync(current, result,
+				stagedCount.HasValue ? HrReportingPages.ReadAsync(current, pages, executor) : null);
+		var rendered = Stopwatch.GetTimestamp();
+		if (!stagedCount.HasValue)
+			foreach (var page in HrReportingEngine.CreatePages(current, result))
+				await pages.InsertAsync(page);
+		result.Rows = [];
+		await cancellation.EnsureActiveAsync(current);
+		await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(current, request.Format), bytes, overrideExisting: false);
+		current.AttachExport(request.Format);
+		await runs.UpdateAsync(current, true); await capture.CompleteAsync();
+		logger.LogInformation(
+			"HR table export completed for {Table} in {Format} with {RowCount} rows, {Bytes} bytes, capture {CaptureMs} ms, render {RenderMs} ms, persist {PersistMs} ms.",
+			request.Table, request.Format, current.RowCount, bytes.Length,
+			(long)Stopwatch.GetElapsedTime(started, renderStarted).TotalMilliseconds,
+			(long)Stopwatch.GetElapsedTime(renderStarted, rendered).TotalMilliseconds,
+			(long)Stopwatch.GetElapsedTime(rendered).TotalMilliseconds);
 	}
 }

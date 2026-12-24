@@ -22,73 +22,90 @@ namespace ShikshaMitra.HR.Reports;
 
 public partial class HrReportingDataReader
 {
-	private async Task<List<Dictionary<string, object?>>> ReadAttendanceAndLeaveAsync(
-		string dataset, HrReportParametersDto p, UserScopeContext scope, DateTimeOffset now, string timezone,
+	private async Task<List<Dictionary<string, object?>>> ReadLeaveAsync(
+		HrReportParametersDto p,
 		Guid[] staffIds, Func<Guid, (string EmployeeCode, string EmployeeName, string? Department)> getStaffIdentity)
 	{
 		var from = p.FromDate ?? throw HrReportingEngine.Invalid("Choose a date range."); var to = p.ToDate!.Value;
 		var leaveQuery = (await leaveRepository.GetQueryableAsync()).Where(x => Enumerable.Contains(staffIds, x.EmployeeId) && x.EndDateOnly >= from && x.StartDateOnly <= to);
 		if (await executor.CountAsync(leaveQuery) > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 		var leaves = await executor.ToListAsync(leaveQuery);
-		if (dataset == "leave")
+		var result = new List<Dictionary<string, object?>>();
+		foreach (var leave in leaves)
 		{
-			var result = new List<Dictionary<string, object?>>();
-			foreach (var leave in leaves)
+			var employee = getStaffIdentity(leave.EmployeeId);
+			var units = leave.ApprovedLeaveUnits;
+			if (leave.Status == EmployeeLeaveStatusType.Approved && (leave.StartDateOnly < from || leave.EndDateOnly > to))
+				units = Math.Min(units, await leaveUnits.CalculateUnitsAsync(leave.EmployeeId, (leave.StartDateOnly < from ? from : leave.StartDateOnly).ToDateTime(TimeOnly.MinValue), (leave.EndDateOnly > to ? to : leave.EndDateOnly).ToDateTime(TimeOnly.MinValue), leave.HalfDay, p.AcademicYearId));
+			result.Add(new()
 			{
-				var employee = getStaffIdentity(leave.EmployeeId);
-				var units = leave.ApprovedLeaveUnits;
-				if (leave.Status == EmployeeLeaveStatusType.Approved && (leave.StartDateOnly < from || leave.EndDateOnly > to))
-					units = Math.Min(units, await leaveUnits.CalculateUnitsAsync(leave.EmployeeId, (leave.StartDateOnly < from ? from : leave.StartDateOnly).ToDateTime(TimeOnly.MinValue), (leave.EndDateOnly > to ? to : leave.EndDateOnly).ToDateTime(TimeOnly.MinValue), leave.HalfDay, p.AcademicYearId));
-				result.Add(new()
-				{
-					["requestNo"] = leave.PublicId,
-					["__employeeId"] = leave.EmployeeId,
-					["employeeCode"] = employee.EmployeeCode,
-					["employeeName"] = employee.EmployeeName,
-					["department"] = employee.Department,
-					["leaveType"] = (leave.ApprovedPaidType ?? leave.PaidType).ToString(),
-					["startDate"] = leave.StartDateOnly,
-					["endDate"] = leave.EndDateOnly,
-					["status"] = leave.Status.ToString(),
-					["approvedUnits"] = units,
-					["description"] = leave.Description
-				});
-			}
-			return result;
+				["requestNo"] = leave.PublicId,
+				["__employeeId"] = leave.EmployeeId,
+				["employeeCode"] = employee.EmployeeCode,
+				["employeeName"] = employee.EmployeeName,
+				["department"] = employee.Department,
+				["leaveType"] = (leave.ApprovedPaidType ?? leave.PaidType).ToString(),
+				["startDate"] = leave.StartDateOnly,
+				["endDate"] = leave.EndDateOnly,
+				["status"] = leave.Status.ToString(),
+				["approvedUnits"] = units,
+				["description"] = leave.Description
+			});
 		}
-		if ((long) staffIds.Length * (to.DayNumber - from.DayNumber + 1) > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
-		var staffAssignments = await shiftResolver.LoadAsync(staffIds, from, to);
-		var register = await attendanceReader.BuildRowsAsync(new GetAttendanceRegisterInput { AcademicYearId = p.AcademicYearId, EducationMediumStageId = p.EducationMediumStageId }, from, to, scope, staffIds, includeWeeklyOffs: true);
-		var approved = leaves.Where(x => x.Status == EmployeeLeaveStatusType.Approved).ToLookup(x => x.EmployeeId);
-		return register.Select(x =>
+		return result;
+	}
+
+	internal async IAsyncEnumerable<List<Dictionary<string, object?>>> AttendanceBatchesAsync(
+		HrReportParametersDto p, UserScopeContext scope, DateTimeOffset now, string timezone, Func<Task>? ensureActive)
+	{
+		var from = p.FromDate ?? throw HrReportingEngine.Invalid("Choose a date range.");
+		var to = p.ToDate!.Value;
+		var employees = await EmployeesAsync("attendance", p, scope);
+		var limit = HrReportingEngine.MaximumPopulation / (to.DayNumber - from.DayNumber + 1);
+		var staffIds = (await executor.ToListAsync(employees.Select(e => e.Id).Take(limit + 1))).ToArray();
+		if (staffIds.Length > limit) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
+		if (staffIds.Length == 0) yield break;
+
+		using var tracking = leaveRepository.DisableTracking();
+		var leaves = (await leaveRepository.GetQueryableAsync()).Where(x => Enumerable.Contains(staffIds, x.EmployeeId)
+			&& x.EndDateOnly >= from && x.StartDateOnly <= to);
+		if (await executor.CountAsync(leaves) > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
+		var approved = (await executor.ToListAsync(leaves.Where(x => x.Status == EmployeeLeaveStatusType.Approved)
+			.Select(x => new { x.EmployeeId, x.StartDateOnly, x.EndDateOnly, x.HalfDay }))).ToLookup(x => x.EmployeeId);
+		var assignments = (await shiftResolver.LoadAsync(staffIds, from, to)).ToLookup(a => a.EmployeeId);
+		var input = new GetAttendanceRegisterInput { AcademicYearId = p.AcademicYearId, EducationMediumStageId = p.EducationMediumStageId };
+		await foreach (var register in attendanceReader.ReportBatchesAsync(input, from, to, scope, staffIds, ensureActive))
 		{
-			var shift = staffAssignments.SingleOrDefault(a => a.EmployeeId == x.EmployeeId && a.Covers(x.AttendanceDate));
-			var dayState = HrReportingAttendanceDay.State(x.AttendanceDate, now, timezone, shift?.StartTime, shift?.EndTime);
-			var dayLeaves = approved[x.EmployeeId].Where(l => l.StartDateOnly <= x.AttendanceDate && l.EndDateOnly >= x.AttendanceDate).ToList();
-			var isLeave = dayLeaves.Any();
-			var leaveClassification = dayLeaves.Any(l => !l.HalfDay) ? "Approved leave" : "Half-day approved leave";
-			var classification = x.IsHoliday ? x.HolidayName == "Weekly off" ? "Non-working day" : "Holiday" : isLeave ? leaveClassification : dayState == "Future" ? "Future" : x.Status == AttendanceRegisterStatus.NotMarked ? dayState == "Open" ? "Open day" : "Not recorded" : x.Status.ToString();
-			var exception = x.IsHoliday || isLeave || dayState != "Closed" ? "" : !x.IsMarked ? "Not recorded" : IsMissingPunch(x) ? "Missing punch" : "";
-			var punchIssue = exception != "Missing punch" ? "" : !x.TimeIn.HasValue && !x.TimeOut.HasValue ? "Missing both punches" : !x.TimeIn.HasValue ? "Missing in-punch" : "Missing out-punch";
-			return new Dictionary<string, object?>
+			yield return register.Select(x =>
 			{
-				["__employeeId"] = x.EmployeeId,
-				["employeeId"] = x.EmployeeId.ToString(),
-				["attendanceDate"] = x.AttendanceDate,
-				["employeeCode"] = x.EmployeeCode,
-				["employeeName"] = x.EmployeeName,
-				["department"] = x.Department,
-				["status"] = x.Status.ToString(),
-				["classification"] = classification,
-				["exception"] = exception,
-				["timeIn"] = x.TimeIn,
-				["timeOut"] = x.TimeOut,
-				["hoursWorked"] = x.TimeIn.HasValue && x.TimeOut.HasValue ? (decimal?) (x.TimeOut.Value - x.TimeIn.Value).TotalHours : null,
-				["periodState"] = dayState,
-				["punchIssue"] = punchIssue,
-				["remarks"] = x.Remarks,
-				["holiday"] = x.HolidayName
-			};
-		}).ToList();
+				var shift = assignments[x.EmployeeId].SingleOrDefault(a => a.Covers(x.AttendanceDate));
+				var dayState = HrReportingAttendanceDay.State(x.AttendanceDate, now, timezone, shift?.StartTime, shift?.EndTime);
+				var dayLeaves = approved[x.EmployeeId].Where(l => l.StartDateOnly <= x.AttendanceDate && l.EndDateOnly >= x.AttendanceDate).ToList();
+				var isLeave = dayLeaves.Any();
+				var leaveClassification = dayLeaves.Any(l => !l.HalfDay) ? "Approved leave" : "Half-day approved leave";
+				var classification = x.IsHoliday ? x.HolidayName == "Weekly off" ? "Non-working day" : "Holiday" : isLeave ? leaveClassification : dayState == "Future" ? "Future" : x.Status == AttendanceRegisterStatus.NotMarked ? dayState == "Open" ? "Open day" : "Not recorded" : x.Status.ToString();
+				var exception = x.IsHoliday || isLeave || dayState != "Closed" ? "" : !x.IsMarked ? "Not recorded" : IsMissingPunch(x) ? "Missing punch" : "";
+				var punchIssue = exception != "Missing punch" ? "" : !x.TimeIn.HasValue && !x.TimeOut.HasValue ? "Missing both punches" : !x.TimeIn.HasValue ? "Missing in-punch" : "Missing out-punch";
+				return new Dictionary<string, object?>
+				{
+					["__employeeId"] = x.EmployeeId,
+					["employeeId"] = x.EmployeeId.ToString(),
+					["attendanceDate"] = x.AttendanceDate,
+					["employeeCode"] = x.EmployeeCode,
+					["employeeName"] = x.EmployeeName,
+					["department"] = x.Department,
+					["status"] = x.Status.ToString(),
+					["classification"] = classification,
+					["exception"] = exception,
+					["timeIn"] = x.TimeIn,
+					["timeOut"] = x.TimeOut,
+					["hoursWorked"] = x.TimeIn.HasValue && x.TimeOut.HasValue ? (decimal?) (x.TimeOut.Value - x.TimeIn.Value).TotalHours : null,
+					["periodState"] = dayState,
+					["punchIssue"] = punchIssue,
+					["remarks"] = x.Remarks,
+					["holiday"] = x.HolidayName
+				};
+			}).ToList();
+		}
 	}
 }

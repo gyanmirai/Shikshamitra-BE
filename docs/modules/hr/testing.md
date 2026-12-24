@@ -414,6 +414,16 @@ Use detailed console logging to measure source reads, elapsed time and process a
 Run `HrReportingSortedExport_Tests` and `HrReportingWorkbook_Tests` in the application project to verify on-demand projection, typed ties across sorted batches and large workbook round trips.
 Distinguish total allocations from live heap samples and peak process memory.
 
+### Attendance export regression
+
+Run `Export_preserves_school_clocks_and_gives_other_schools_a_turn` with `HR_ATTENDANCE_EXPORT_TEST_POSTGRES` set to a separate empty loopback `payroll_tests_*` database.
+The fixture uses two synthetic schools, overlapping staff codes, different owners, a custom weekend and a 280-day period.
+It checks queue admission, cancellation, the next school's turn, isolation, summary counts, nine detail columns, descending staff codes, ascending dates and school-local punches.
+Set `HR_ATTENDANCE_EXPORT_WIDE=1` for 200 staff, 40,000 marked days and 56,000 eligible staff-dates before the Present filter.
+Use a new database for each run.
+The test logs dispatch time separately from workbook assertions.
+Measure process memory in a separate worker when comparing resource use, since the test host also seeds data and opens the workbook.
+
 ## Payroll calculations and delivery
 
 Run `EmployeePayrollApi_Tests` for the permission matrix and masked reads, and `PayrollContractBoundary_Tests` for decimal serialization and overlapping ranges across jurisdictions.

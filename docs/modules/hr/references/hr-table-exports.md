@@ -42,6 +42,22 @@ Client page limits are replaced by bounded server batches.
 Unsupported source sorting is not executed as arbitrary dynamic input.
 Action controls are excluded and sensitive values retain the owning reader masking.
 
+## Scheduling across schools
+
+The report run is the durable record of work.
+Each accepted capture, table export or file preparation enqueues an ABP notification in the same transaction.
+PostgreSQL admits up to four waiting items per school.
+A request above the limit returns a validation error and can be resubmitted when the queue clears.
+The dispatcher chooses the oldest waiting run for each school and favors schools with the least recent service.
+It reads routing metadata across schools, then restores the chosen school and rechecks the owner's current access in the job.
+Session advisory locks allow two simultaneous jobs in a shared PostgreSQL database and one per school.
+A busy worker defers its notification by two seconds, subject to the ABP polling interval.
+Use session-based connections for this worker and drain older job types before a rolling upgrade.
+Database serialization failures and deadlocks retry the complete affected transaction up to twice with jitter.
+Ambiguous database commits are excluded from that retry policy.
+This queue covers the report workspace and shared table exports.
+The older report delivery service has its own queue.
+
 ## Capture and state transitions
 
 A new export starts Queued, claims an attempt and transitions to Running.
@@ -78,6 +94,19 @@ Unavailable historical values remain unavailable.
 Reporting never recalculates payroll.
 
 ## Source and scope details
+
+The grouped attendance export always selects summaries.
+Validation checks register view access, date range, selected stages and staff scope without building daily rows.
+The worker captures the grouped population once and serves export pages from it.
+The interactive register can still expand individual days.
+
+Attendance report capture reads projected punches without tracking, preferring resolved UTC instants over legacy values.
+Workbook rendering applies the reporting time zone once.
+A capture processes whole employees in windows of at most 2,000 staff-dates within the supported period.
+Detail layouts without report-level sorting or charts stage these windows inside one repeatable-read transaction.
+Report-level sorts, charts, summaries and matrices still retain the combined input.
+Staff identities, leave intervals and shift assignments remain scoped to the selection.
+The final workbook and download still use byte arrays.
 
 Staff directory reads use current database UserScope rather than role-name claims.
 The existing own-record exception is preserved.

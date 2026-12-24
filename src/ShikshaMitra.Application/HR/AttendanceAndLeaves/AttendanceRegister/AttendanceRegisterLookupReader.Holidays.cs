@@ -49,10 +49,26 @@ public partial class AttendanceRegisterLookupReader
 		return lookup;
 	}
 
+	// Reuse policy assignments and holiday intervals while building bounded windows of staff-days.
+	internal sealed class ReportCalendar(IDisposable batch) : IDisposable
+	{
+		internal Dictionary<Guid, IReadOnlyList<int>> WeeklyOffs { get; } = [];
+		internal Dictionary<Guid, Dictionary<DateOnly, HolidayInfo>> Holidays { get; } = [];
+		public void Dispose() => batch.Dispose();
+	}
+
+	internal async Task<ReportCalendar> OpenReportCalendarAsync(Guid[] ids, DateOnly start, DateOnly end)
+	{
+		using var tracking = employeeRepository.DisableTracking();
+		var staff = await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync())
+			.Where(x => Enumerable.Contains(ids, x.Id)));
+		return new(await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end));
+	}
+
 	internal async Task<Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>> BuildEmployeeCalendarLookupAsync(
 		IEnumerable<Guid> employeeIds,
 		IEnumerable<DateOnly> dates,
-		bool includeWeeklyOffs = false, bool holidaysOnly = false)
+		bool includeWeeklyOffs = false, bool holidaysOnly = false, ReportCalendar? report = null)
 	{
 		var distinctEmployeeIds = employeeIds.Distinct().ToList();
 		var dateList = dates.Distinct().OrderBy(x => x).ToList();
@@ -64,7 +80,8 @@ public partial class AttendanceRegisterLookupReader
 		var result = new Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>();
 		var start = dateList.First();
 		var end = dateList.Last();
-		var centralHolidayLookup = await BuildHolidayLookupAsync(dateList);
+		// When weekly offs are requested an unresolved policy is an error, so there is no fallback.
+		var centralHolidayLookup = includeWeeklyOffs ? new Dictionary<DateOnly, HolidayInfo>() : await BuildHolidayLookupAsync(dateList);
 		var query = await workCalendarHolidayRepository.GetQueryableAsync();
 		if (holidaysOnly && !includeWeeklyOffs)
 		{
@@ -86,10 +103,13 @@ public partial class AttendanceRegisterLookupReader
 		// A summary only reads staff to resolve policies. Tracking the entire school
 		// adds repeated change detection to the remaining register queries.
 		using var tracking = holidaysOnly ? employeeRepository.DisableTracking() : null;
-		var staff = await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id)));
-		using var batch = await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end);
-		var weeklyOffsByCalendar = new Dictionary<Guid, IReadOnlyList<int>>();
-		var holidaysByCalendar = new Dictionary<Guid, Dictionary<DateOnly, HolidayInfo>>();
+		using var batch = report == null
+			? await attendanceWorkCalendarResolver.BeginReadBatchAsync(
+				await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id))),
+				start, end)
+			: null;
+		var weeklyOffsByCalendar = report?.WeeklyOffs ?? [];
+		var holidaysByCalendar = report?.Holidays ?? [];
 
 		foreach (var employeeId in distinctEmployeeIds)
 		{

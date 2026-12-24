@@ -7,7 +7,6 @@ using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
-using Volo.Abp.BackgroundJobs;
 using Volo.Abp.BlobStoring;
 using Volo.Abp.Domain.Repositories;
 
@@ -15,7 +14,7 @@ namespace ShikshaMitra.HR.Reports;
 
 [Authorize, RemoteService(false)]
 public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTableExportSources sources,
-	HrTableExportAccess access, HrReportExportScopeAuthorizationService scope, IBackgroundJobManager jobs,
+	HrTableExportAccess access, HrReportExportScopeAuthorizationService scope, HrReportingAdmission admission,
 	IBlobContainer blobs, HrReportingTimeZone timezone, PayrollReviewSheetSource reviewSheets) : ApplicationService, IHrTableExportAppService
 {
 	public async Task<HrTableExportStatus> CreateAsync(HrTableExportRequest request)
@@ -38,8 +37,8 @@ public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTabl
 		if (request.Table == "hr-salary-documents") run.ExtraProperties["issuedSalaryDocumentsOnly"] = true;
 		run.ExtraProperties["tableExportRequest"] = JsonSerializer.Serialize(request, HrReportingEngine.Json);
 		run.ExtraProperties["tableExportContext"] = presentation.Context;
+		await admission.EnqueueAsync(run.TenantId);
 		await runs.InsertAsync(run, true);
-		await jobs.EnqueueAsync(new HrTableExportJobArgs { RunId = run.Id, TenantId = run.TenantId, AttemptId = run.AttemptId });
 		return Status(run);
 	}
 	public async Task<HrTableExportStatus> GetAsync(Guid id) => Status(await AuthorizedAsync(id));
@@ -62,6 +61,7 @@ public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTabl
 		if (run == null || run.TenantId != CurrentTenant.Id || run.OwnerUserId != CurrentUser.Id || !run.DataSource.StartsWith("table:", StringComparison.Ordinal)) throw new AbpAuthorizationException();
 		if (run.ExpiresAt <= Clock.Now) throw HrReportingEngine.Invalid("This export expired. Export the table again.");
 		await access.EnsureAsync(run);
+		run.RecoverInterruptedWork(Clock.Now);
 		return run;
 	}
 	internal static HrTableExportRequest Request(HrReportRun run) => JsonSerializer.Deserialize<HrTableExportRequest>(run.ExtraProperties["tableExportRequest"]!.ToString()!, HrReportingEngine.Json)!;

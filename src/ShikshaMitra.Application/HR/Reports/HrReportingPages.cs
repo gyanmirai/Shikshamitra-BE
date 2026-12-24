@@ -11,7 +11,7 @@ namespace ShikshaMitra.HR.Reports;
 
 internal static class HrReportingPages
 {
-	private const int BatchSize = 10;
+	internal const int BatchSize = 10;
 
 	internal static async Task<int> StageAsync(HrReportRun run, IAsyncEnumerable<Dictionary<string, object?>> rows,
 		IHrReportPageWriter writer, Func<Task> ensureActive)

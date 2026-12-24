@@ -65,6 +65,13 @@ public partial class HrReportingDataReader(
 	}
 	private async Task<List<Dictionary<string, object?>>> ReadRowsAsync(HrReportDesignDto d, HrReportParametersDto p, UserScopeContext scope, DateTimeOffset now, string timezone, List<string> warnings, Func<Task>? ensureActive)
 	{
+		if (d.DataSource == "attendance")
+		{
+			var attendance = new List<Dictionary<string, object?>>();
+			await foreach (var batch in AttendanceBatchesAsync(p, scope, now, timezone, ensureActive))
+				attendance.AddRange(batch);
+			return attendance;
+		}
 		var employees = await EmployeesAsync(d.DataSource, p, scope);
 		if (await executor.CountAsync(employees) > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 		var staff = await executor.ToListAsync(employees.Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, x.Department, x.Designation, x.EmployeeStatusType, x.StatusEffectiveDate, x.DateOfJoining, x.MobileNo, x.Email, x.DateOfBirth, x.GenderType, x.ShiftId }));
@@ -143,8 +150,8 @@ public partial class HrReportingDataReader(
 			}
 			return result;
 		}
-		if (d.DataSource is "attendance" or "leave")
-			return await ReadAttendanceAndLeaveAsync(d.DataSource, p, scope, now, timezone, staffIds, id =>
+		if (d.DataSource == "leave")
+			return await ReadLeaveAsync(p, staffIds, id =>
 			{
 				var employee = staffById[id];
 				return (employee.EmployeeCode, (employee.FirstName + " " + employee.LastName).Trim(), employee.Department);

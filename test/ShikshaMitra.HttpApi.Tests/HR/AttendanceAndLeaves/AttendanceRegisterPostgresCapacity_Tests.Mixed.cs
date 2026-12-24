@@ -231,14 +231,14 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				db.AddRange(year, shift, new IdentityRole(role, "Staff", id),
 					new IdentityUser(user, name, $"{name}@example.invalid", id),
 					new UserScopeAssignment(Guid.NewGuid(), id, userId: user, description: "Attendance operator"));
-				if (punchDate.HasValue) ConfigureDevicePolicies(db, year);
+				if (punchDate.HasValue || exports) ConfigureDevicePolicies(db, year, exportCalendar: exports);
 				await db.SaveChangesAsync();
 				await school.CompleteAsync();
 			}
 			client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, id.ToString());
 			client.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, user.ToString());
 			var (first, employees) = await SeedAsync(count, new SchoolSeed(id, year.Id, role, shift.Id, template), punchDate,
-				seedMarks: punchDate == null);
+				seedMarks: punchDate == null, exportSchool: name);
 			return new School(client, name, first, employees[0], employees.ToHashSet());
 		}
 	}

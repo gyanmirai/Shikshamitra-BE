@@ -113,7 +113,15 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 			_ = new HrReportingTableQuery(ReportingCriteria(request), run.Columns, run.Parameters.TimeZone);
 			return;
 		}
-		await ReadUnfilteredAsync(request, 0, 1);
+		if (request.Table == "hr-attendance-register")
+		{
+			await CheckScreenAccessAsync(request.Table);
+			GetGroupedAttendanceRegisterInput input;
+			try { input = BuildPageQuery(request, 0, 1).Deserialize<GetGroupedAttendanceRegisterInput>(Json)!; }
+			catch (JsonException) { throw HrReportingEngine.Invalid("One or more table filters have an invalid value."); }
+			await Service<AttendanceRegisterReader>().ValidateScopeAsync(input);
+		}
+		else await ReadUnfilteredAsync(request, 0, 1);
 		if (ReportingCriteria(request).HasCriteria)
 			_ = new HrReportingTableQuery(ReportingCriteria(request), await OperationalColumnsAsync(request), await Service<HrReportingTimeZone>().GetAsync());
 	}

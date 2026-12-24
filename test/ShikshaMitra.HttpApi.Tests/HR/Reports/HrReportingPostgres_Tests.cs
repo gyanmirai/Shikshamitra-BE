@@ -63,6 +63,7 @@ internal sealed class ReportPageSaveProbe : SaveChangesInterceptor
 	public Guid RunId { get; set; }
 	public int PeakPages { get; private set; }
 	public int? FailOnBatch { get; set; }
+	public bool SerializationFailure { get; set; }
 	public int Batches { get; set; }
 
 	public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
@@ -74,7 +75,11 @@ internal sealed class ReportPageSaveProbe : SaveChangesInterceptor
 			PeakPages = Math.Max(PeakPages, tracked);
 			if (MeasureHeap && tracked > 0 && Batches == 0) FirstSaveHeap = GC.GetTotalMemory(true);
 			if (tracked > 0 && ++Batches == FailOnBatch)
+			{
+				if (SerializationFailure)
+					throw new DbUpdateException("Simulated conflict.", new PostgresException("Serialization failure", "ERROR", "ERROR", "40001"));
 				throw new IOException("Simulated export batch failure.");
+			}
 		}
 		return ValueTask.FromResult(result);
 	}
@@ -512,7 +517,7 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 		output.WriteLine($"Filtered {count} rows: {allocations.Min()} B minimum, control {controls.Min()} B, {string.Join(", ", durations.Select(x => x.ToString("F1")))} ms.");
 		await CheckPage(134);
 		await CheckPage(count / 50 + 1);
-		async Task CheckExport(bool interrupt = false)
+		async Task CheckExport(bool interrupt = false, bool retry = false)
 		{
 			var columns = new List<HrTableExportColumn> { new() { Id = "employeeCode", Label = "Code" } };
 			if (wide)
@@ -526,7 +531,8 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 			factory.SourceReads.RunId = id;
 			factory.PageSaves.RunId = export.Id;
 			factory.PageSaves.Batches = 0;
-			factory.PageSaves.FailOnBatch = interrupt ? 2 : null;
+			factory.PageSaves.FailOnBatch = interrupt || retry ? 2 : null;
+			factory.PageSaves.SerializationFailure = retry;
 			factory.PageSaves.MeasureHeap = wide && !interrupt;
 			var initialHeap = factory.PageSaves.MeasureHeap ? GC.GetTotalMemory(true) : 0;
 			var reads = factory.SourceReads.Count;
@@ -562,9 +568,15 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 					.Select(row => row.Cell(1).GetString()).Where(code => code.StartsWith("ID", StringComparison.Ordinal));
 				codes.ShouldBe(expected.Select(i => $"ID{i:00000}"));
 			}
-			sourceReads.ShouldBeInRange(1, 8);
+			if (retry)
+			{
+				factory.PageSaves.Batches.ShouldBe(2 + (expected.Length + 1999) / 2000);
+				sourceReads.ShouldBeInRange(2, 16);
+			}
+			else sourceReads.ShouldBeInRange(1, 8);
 		}
 		await CheckExport();
+		await CheckExport(retry: true);
 		await CheckExport(interrupt: true);
 		criteria.Sorts.Clear();
 		expected = expected.Order().ToArray();

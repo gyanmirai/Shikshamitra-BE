@@ -26,6 +26,10 @@ public static class HrUserScopeAccess
 	public static bool HasSingleConcreteMediumStage(UserScopeContext scope) =>
 		scope.MediumStageIds.Count == 1;
 
+	internal static bool CanAccessStageInYear(UserScopeContext scope, HrMediumStageScope stage, Guid academicYearId) =>
+		stage.AcademicYearId == academicYearId &&
+		scope.CanAccessMediumStage(stage.StageId, stage.MediumId, stage.BoardId, stage.AcademicYearId);
+
 	public static bool CanAccessEmployeeStage(UserScopeContext scope, Guid? employeeStageId) =>
 		HasHrWideAccess(scope) ||
 		(employeeStageId.HasValue && scope.CanAccessMediumStage(employeeStageId.Value));

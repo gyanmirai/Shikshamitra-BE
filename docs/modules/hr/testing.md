@@ -311,6 +311,9 @@ Salary-slip fixtures must create effective compensation revisions before calcula
 
 ### Staff appraisal checks
 
+Run `HrUserScopeCertificationGuardrail_Tests` and `HrUserScopeAccess_Tests` in Application.Tests.
+Reviewer assignments resolve scopes in one batch through `HrUserScopeAccessService`.
+For a restricted reviewer, verify that the subject has a permitted stage in the cycle year even when a board wildcard applies.
 Run `StaffAppraisal_Tests` in Domain.Tests and `AppraisalApi_Tests` in HttpApi.Tests alongside the existing pilot and permission consistency suites.
 Check denial after revocation, cross-school IDs, draft confidentiality, revision conflicts, weighted scoring and independent resolution.
 Set `TEACHER_PILOT_TEST_POSTGRES` to a migrated, disposable loopback database named `teacher_pilot_tests_*` for the concurrency and latency cases.

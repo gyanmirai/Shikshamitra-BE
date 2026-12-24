@@ -9,6 +9,20 @@ namespace ShikshaMitra.HR;
 
 public class HrUserScopeAccess_Tests
 {
+	[Fact]
+	public void Stage_access_requires_the_cycle_year_even_for_a_matching_stage_or_board()
+	{
+		var stage = new HrMediumStageScope(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+		var exact = new UserScopeContext { MediumStageIds = [stage.StageId] };
+		var board = new UserScopeContext { WildcardMediumBoardIds = [stage.BoardId] };
+
+		HrUserScopeAccess.CanAccessStageInYear(exact, stage, stage.AcademicYearId).ShouldBeTrue();
+		HrUserScopeAccess.CanAccessStageInYear(exact, stage, Guid.NewGuid()).ShouldBeFalse();
+		HrUserScopeAccess.CanAccessStageInYear(board, stage, stage.AcademicYearId).ShouldBeTrue();
+		HrUserScopeAccess.CanAccessStageInYear(board, stage, Guid.NewGuid()).ShouldBeFalse();
+		HrUserScopeAccess.CanAccessStageInYear(board, stage with { BoardId = Guid.NewGuid() }, stage.AcademicYearId).ShouldBeFalse();
+	}
+
 	[Theory]
 	[InlineData(true)]
 	[InlineData(false)]

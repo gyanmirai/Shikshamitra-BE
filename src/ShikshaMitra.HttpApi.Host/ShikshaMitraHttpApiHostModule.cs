@@ -574,9 +574,10 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			app.UseMultiTenancy();
 		}
 
+		// Check the resolved tenant account before reserving the endpoint unit of work.
+		app.UseMiddleware<ShikshaMitra.Middleware.EmployeeSessionMiddleware>();
 		app.UseUnitOfWork();
 		app.UseDynamicClaims();
-		app.UseMiddleware<ShikshaMitra.Middleware.EmployeeSessionMiddleware>();
 		app.UseMiddleware<ShikshaMitra.Middleware.StudentPortalSessionMiddleware>();
 		app.Use(next => httpContext =>
 		{

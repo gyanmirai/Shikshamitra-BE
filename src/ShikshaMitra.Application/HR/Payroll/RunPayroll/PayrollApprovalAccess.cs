@@ -135,7 +135,8 @@ public class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, Guid> se
 		try
 		{
 			var visible = await staff.GetEmployeeQueryForUserAsync(userId);
-			return await queries.CountAsync(visible.Where(x => ids.Contains(x.Id))) == ids.Count;
+			// An approver or submitter must cover every employee independently, even in self-finalization mode.
+			return await queries.CountAsync(visible.Where(x => x.UserId != userId && ids.Contains(x.Id))) == ids.Count;
 		}
 		catch (AbpAuthorizationException)
 		{

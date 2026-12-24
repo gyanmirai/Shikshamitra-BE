@@ -27,7 +27,7 @@ public partial class PayslipCorrectionAppService
 		await fence.LockAsync();
 		var correction = await corrections.GetAsync(id);
 		var revision = await fence.LockMonthAsync(correction.SourceMonth);
-		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
+		await access.EnsureEmployeeWriteAllowedAsync(correction.EmployeeId);
 		var source = await documents.GetAsync(correction.SourceDocumentId);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { id, input.ConcurrencyStamp });
 		var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Apply, id, source, fingerprint, correction);
@@ -91,7 +91,7 @@ public partial class PayslipCorrectionAppService
 		await fence.LockAsync();
 		var correction = await corrections.GetAsync(id);
 		var revision = await fence.LockMonthAsync(correction.SourceMonth);
-		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
+		await access.EnsureEmployeeWriteAllowedAsync(correction.EmployeeId);
 		var source = await documents.GetAsync(correction.SourceDocumentId);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { id, input.ConcurrencyStamp, input.TargetMonth, input.PreviewRunId });
 		var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Settle, id, source, fingerprint, correction, input.PreviewRunId);

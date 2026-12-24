@@ -80,7 +80,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 		await EnsureEditAsync();
 		await fence.LockAsync();
 		var existing = await corrections.GetAsync(id);
-		await access.EnsureEmployeeScopeAllowedAsync(existing.EmployeeId);
+		await access.EnsureEmployeeWriteAllowedAsync(existing.EmployeeId);
 		if (existing.Status == "CANCELLED") return ToDto(existing);
 		var correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
 		correction.Cancel(CurrentUser.Id ?? Guid.Empty, Clock.Now);
@@ -90,7 +90,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	private async Task<PayslipCorrection> LoadForChangeAsync(Guid id, string stamp)
 	{
 		var correction = await corrections.GetAsync(id);
-		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
+		await access.EnsureEmployeeWriteAllowedAsync(correction.EmployeeId);
 		var source = await documents.GetAsync(correction.SourceDocumentId);
 		var basis = await ReadDocumentBasisAsync(source);
 		EnsureCorrectionSource(correction, source, basis);

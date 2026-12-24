@@ -26,7 +26,7 @@ public partial class PayslipCorrectionAppService
 		await EnsureEditAsync();
 		await fence.LockAsync();
 		var document = await documents.GetAsync(input.DocumentId);
-		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
+		await access.EnsureEmployeeWriteAllowedAsync(document.EmployeeId);
 		var reason = input.Reason?.Trim() ?? throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { document.Id, Reason = reason });
 		var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Start,

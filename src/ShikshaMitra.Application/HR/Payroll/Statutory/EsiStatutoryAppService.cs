@@ -20,6 +20,7 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 
 [RemoteService(false)]
 public partial class EsiStatutoryAppService(
+	PayrollSelfActionGuard selfActions,
 	IRepository<StatutoryEstablishment, Guid> establishmentRepository,
 	IRepository<EmployeeStatutoryEnrollment, Guid> enrollmentRepository,
 	IRepository<PayrollComponentStatutoryTreatment, Guid> treatmentRepository,

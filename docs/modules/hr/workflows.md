@@ -196,6 +196,12 @@ Finalizing settlement items advances the revision so payroll recalculates with t
 
 ## Payroll workflows
 
+A payroll operator cannot change their own compensation, salary structure, payroll profile, statutory enrollment or statutory overrides.
+The same restriction applies to adjustments, reviews, submission, section approval, issuance, payment and payslip corrections.
+The server checks the selected employee records against the signed-in user's account in the current school and rejects the whole batch if any record belongs to that user.
+Route that employee separately to another authorized operator and choose an independent approver for their batch.
+When a school allows self-finalization, a submitter can still finalize other employees' pay.
+
 Payroll lock blocks affected selected employees when the register reports an approved leave coverage conflict.
 Issuance uses the reviewed snapshot and preserves required version 2 attendance evidence with the original document.
 Version 2 correction can restore either original punch independently and recalculates from the frozen source-month attendance inputs.

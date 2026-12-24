@@ -25,15 +25,15 @@ public partial class AdmissionReportDocumentReader(AdmissionApplicationScopeAcce
 	IRepository<AdmissionWorkflowTransitionDefinition, Guid> transitions) : ApplicationService, ITransientDependency
 {
 	private const int SourceBatchSize = 250;
-	private const string CaseNameColumn = "Applicant / student";
-	private const string ReferenceColumn = "Application / setup reference";
 	private const string SectionColumn = "Section";
 	private const string DocumentColumn = "Document";
 	private const string RequiredColumn = "Requirement";
 	private const string StatusColumn = "Verification status";
 	private const string ActionColumn = "Last action date";
+	private const string VerificationStatusColumn = "Verification Status";
+	private const string NextStepColumn = "Next Step";
 
-	private sealed record DocumentRow(Guid CaseId, string Name, string Reference, string Section,
+	private sealed record DocumentRow(Guid CaseId, Guid PersonId, string Name, string Reference, string Section,
 		string Document, string Code, Guid? DocumentTypeId, bool Required, string Status, DateTime? LastAction, bool Satisfied);
 
 	private sealed record PolicyRow(Guid CaseId, AdmissionApplication Application, string Name, Guid StandardId,
@@ -41,11 +41,21 @@ public partial class AdmissionReportDocumentReader(AdmissionApplicationScopeAcce
 
 	public async Task<AdmissionReportPreviewDto> ReadAsync(AdmissionReportInput input)
 	{
-		var scopedApplications = await applicationScope.GetScopedApplicationsAsync();
-		var rows = input.DocumentSection == "setup"
-			? await ReadSetupAsync(input, scopedApplications)
-			: await ReadAdmissionsAsync(input, scopedApplications);
+		var rows = await ReadRowsAsync(input);
 		var filtered = FilterRows(rows, input).ToList();
+		var page = SortRows(filtered, input.Sorting).Skip(input.SkipCount).Take(input.MaxResultCount).ToList();
+		if (input.DocumentFilters != null)
+		{
+			var pending = filtered.Where(NeedsAction).ToList();
+			return new()
+			{
+				Columns = [AdmissionReportColumns.StudentNumber, AdmissionReportColumns.Student, DocumentColumn, VerificationStatusColumn, NextStepColumn],
+				Rows = page.Select(MapVerification).ToList(),
+				TotalCount = filtered.Count,
+				Summary = new() { ["Students With Pending Documents"] = pending.Select(row => row.PersonId).Distinct().Count(), ["Pending Documents"] = pending.Count },
+				SubjectIds = page.Select(row => row.CaseId).Distinct().ToList()
+			};
+		}
 		var matchingCases = filtered.Select(row => row.CaseId).ToHashSet();
 		var requiredCases = rows.Where(row => row.Required && matchingCases.Contains(row.CaseId))
 			.GroupBy(row => row.CaseId).ToList();
@@ -55,15 +65,27 @@ public partial class AdmissionReportDocumentReader(AdmissionApplicationScopeAcce
 			summary.TryAdd(status, 0);
 		summary["verifiedCases"] = verifiedCount;
 		summary["pendingCases"] = requiredCases.Count - verifiedCount;
-		var page = SortRows(filtered, input.Sorting).Skip(input.SkipCount).Take(input.MaxResultCount).ToList();
 		return new()
 		{
-			Columns = [CaseNameColumn, ReferenceColumn, SectionColumn, DocumentColumn, RequiredColumn, StatusColumn, ActionColumn],
+			Columns = [AdmissionReportColumns.Student, AdmissionReportColumns.StudentNumber,
+				SectionColumn, DocumentColumn, RequiredColumn, StatusColumn, ActionColumn],
 			Rows = page.Select(Map).ToList(),
 			TotalCount = filtered.Count,
 			Summary = summary,
 			SubjectIds = page.Select(row => row.CaseId).Distinct().ToList()
 		};
+	}
+
+	public async Task<string[]> ReadTypeOptionsAsync(AdmissionReportInput input) =>
+		(await ReadRowsAsync(input)).Select(row => row.Document).Distinct(StringComparer.OrdinalIgnoreCase)
+			.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
+
+	private async Task<List<DocumentRow>> ReadRowsAsync(AdmissionReportInput input)
+	{
+		var scopedApplications = await applicationScope.GetScopedApplicationsAsync();
+		return input.DocumentSection == "setup"
+			? await ReadSetupAsync(input, scopedApplications)
+			: await ReadAdmissionsAsync(input, scopedApplications);
 	}
 
 	private async Task<List<DocumentRow>> ReadAdmissionsAsync(AdmissionReportInput input, IQueryable<AdmissionApplication> applications)
@@ -139,9 +161,12 @@ public partial class AdmissionReportDocumentReader(AdmissionApplicationScopeAcce
 		var assignedCases = StudentOnboardingAppService.ApplyCaseScope(
 			(await cases.GetQueryableAsync()).Where(item => item.TenantId == tenantId && item.AcademicYearId == input.AcademicYearId &&
 				item.Status != StudentOnboardingStatus.Cancelled), await userScopes.GetCurrentUserScopeAsync());
-		if (input.BoardId is Guid boardId) assignedCases = assignedCases.Where(item => item.IntendedBoardId == boardId);
-		if (input.MediumId is Guid mediumId) assignedCases = assignedCases.Where(item => item.IntendedMediumId == mediumId);
-		if (input.StandardId is Guid standardId) assignedCases = assignedCases.Where(item => item.IntendedStandardId == standardId);
+		var boardIds = AdmissionReportCriteria.Selected(input.DocumentFilters?.BoardIds, input.BoardId);
+		var mediumIds = AdmissionReportCriteria.Selected(input.DocumentFilters?.MediumIds, input.MediumId);
+		var standardIds = AdmissionReportCriteria.Selected(input.DocumentFilters?.StandardIds, input.StandardId);
+		if (boardIds.Length > 0) assignedCases = assignedCases.Where(item => Enumerable.Contains(boardIds, item.IntendedBoardId));
+		if (mediumIds.Length > 0) assignedCases = assignedCases.Where(item => Enumerable.Contains(mediumIds, item.IntendedMediumId));
+		if (standardIds.Length > 0) assignedCases = assignedCases.Where(item => Enumerable.Contains(standardIds, item.IntendedStandardId));
 		var allStudents = (await students.GetQueryableWithoutAutoIncludesAsync()).Where(student => student.TenantId == tenantId);
 		var search = input.Search?.Trim().ToLowerInvariant();
 		var source =
@@ -177,13 +202,20 @@ public partial class AdmissionReportDocumentReader(AdmissionApplicationScopeAcce
 	private async Task<IQueryable<AdmissionOffering>> GetOfferingsAsync(AdmissionReportInput input, bool useIntendedPlacement = false)
 	{
 		var tenantId = CurrentTenant.Id;
+		var filters = input.DocumentFilters;
+		var cycleIds = AdmissionReportCriteria.Selected(filters?.CycleIds, input.CycleId);
+		var offeringIds = AdmissionReportCriteria.Selected(filters?.OfferingIds, input.OfferingId);
+		var tracks = AdmissionReportCriteria.Selected(filters?.Tracks, input.Track);
+		var boardIds = AdmissionReportCriteria.Selected(filters?.BoardIds, input.BoardId);
+		var mediumIds = AdmissionReportCriteria.Selected(filters?.MediumIds, input.MediumId);
+		var standardIds = AdmissionReportCriteria.Selected(filters?.StandardIds, input.StandardId);
 		return (await offerings.GetQueryableAsync()).Where(offering => offering.TenantId == tenantId &&
-			(!input.CycleId.HasValue || offering.AdmissionCycleId == input.CycleId.Value) &&
-			(!input.OfferingId.HasValue || offering.Id == input.OfferingId.Value) &&
-			(!input.Track.HasValue || offering.Track == (AdmissionTrack)input.Track.Value) &&
-			(useIntendedPlacement || ((!input.BoardId.HasValue || offering.BoardId == input.BoardId.Value) &&
-				(!input.MediumId.HasValue || offering.MediumId == input.MediumId.Value) &&
-				(!input.StandardId.HasValue || offering.StandardId == input.StandardId.Value))));
+			(cycleIds.Length == 0 || Enumerable.Contains(cycleIds, offering.AdmissionCycleId)) &&
+			(offeringIds.Length == 0 || Enumerable.Contains(offeringIds, offering.Id)) &&
+			(tracks.Length == 0 || Enumerable.Contains(tracks, (int)offering.Track)) &&
+			(useIntendedPlacement || ((boardIds.Length == 0 || Enumerable.Contains(boardIds, offering.BoardId)) &&
+				(mediumIds.Length == 0 || Enumerable.Contains(mediumIds, offering.MediumId)) &&
+				(standardIds.Length == 0 || Enumerable.Contains(standardIds, offering.StandardId)))));
 	}
 
 	private sealed class SetupRow
@@ -198,10 +230,16 @@ public partial class AdmissionReportDocumentReader(AdmissionApplicationScopeAcce
 		var type = input.DocumentType?.Trim();
 		var isTypeId = Guid.TryParse(type, out var typeId);
 		var (start, end) = AdmissionReportCriteria.LocalWindow(input);
-		return rows.Where(row => (!input.Required.HasValue || row.Required == input.Required.Value) &&
-			(input.DocumentStatus == null || string.Equals(input.DocumentStatus, row.Status, StringComparison.Ordinal)) &&
-			(type == null || (isTypeId ? row.DocumentTypeId == typeId : row.Document.Contains(type, StringComparison.OrdinalIgnoreCase) ||
-				string.Equals(row.Code, type, StringComparison.OrdinalIgnoreCase))) &&
+		var filters = input.DocumentFilters;
+		var statuses = filters?.Statuses ?? (input.DocumentStatus == null ? [] : [input.DocumentStatus]);
+		var requirements = filters?.Requirements ?? (input.Required.HasValue ? [input.Required.Value ? "required" : "optional"] : []);
+		return rows.Where(row => (requirements.Length == 0 || requirements.Contains(row.Required ? "required" : "optional")) &&
+			(statuses.Length == 0 || statuses.Contains(row.Status) ||
+				row.Status == "missing" && statuses.Contains(row.Required ? "missingRequired" : "missingOptional")) &&
+			(filters?.DocumentTypes is { } types
+				? types.Length == 0 || types.Contains(row.Document, StringComparer.OrdinalIgnoreCase)
+				: type == null || (isTypeId ? row.DocumentTypeId == typeId : row.Document.Contains(type, StringComparison.OrdinalIgnoreCase) ||
+					string.Equals(row.Code, type, StringComparison.OrdinalIgnoreCase))) &&
 			(!start.HasValue || row.LastAction >= start) && (!end.HasValue || row.LastAction < end));
 	}
 
@@ -213,12 +251,13 @@ public partial class AdmissionReportDocumentReader(AdmissionApplicationScopeAcce
 		var comparer = StringComparer.OrdinalIgnoreCase;
 		Func<DocumentRow, string?>? selectText = column switch
 		{
-			"applicant / student" => row => row.Name,
-			"application / setup reference" => row => row.Reference,
+			"student" or "applicant / student" => row => row.Name,
+			"student number" or "application / setup reference" => row => row.Reference,
 			"section" => row => row.Section,
 			"document" => row => row.Document,
 			"requirement" => row => row.Required ? "Required" : "Optional",
-			"verification status" => row => DisplayStatus(row.Status),
+			"verification status" => row => VerificationStatus(row),
+			"next step" => NextStep,
 			_ => null
 		};
 		var ascending = sort.EndsWith(" asc", StringComparison.Ordinal);
@@ -231,14 +270,42 @@ public partial class AdmissionReportDocumentReader(AdmissionApplicationScopeAcce
 
 	private static Dictionary<string, string?> Map(DocumentRow row) => new()
 	{
-		[CaseNameColumn] = row.Name,
-		[ReferenceColumn] = row.Reference,
+		[AdmissionReportColumns.Student] = row.Name,
+		[AdmissionReportColumns.StudentNumber] = row.Reference,
 		[SectionColumn] = row.Section,
 		[DocumentColumn] = row.Document,
 		[RequiredColumn] = row.Required ? "Required" : "Optional",
 		[StatusColumn] = DisplayStatus(row.Status),
 		[ActionColumn] = row.LastAction is DateTime date
 			? AdmissionReportCriteria.LocalDate(date).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null
+	};
+
+	private static bool NeedsAction(DocumentRow row) => row.Required && !row.Satisfied || row.Status is "pendingReview" or "replacementRequested";
+
+	private static Dictionary<string, string?> MapVerification(DocumentRow row) => new()
+	{
+		[AdmissionReportColumns.StudentNumber] = row.Reference,
+		[AdmissionReportColumns.Student] = row.Name,
+		[DocumentColumn] = row.Document,
+		[VerificationStatusColumn] = VerificationStatus(row),
+		[NextStepColumn] = NextStep(row)
+	};
+
+	private static string VerificationStatus(DocumentRow row) => row.Status switch
+	{
+		"missing" => row.Required ? "Missing Required" : "Missing Optional",
+		"pendingReview" => "Pending Review",
+		"replacementRequested" => "Replacement Requested",
+		_ => DisplayStatus(row.Status)
+	};
+
+	private static string? NextStep(DocumentRow row) => row.Status switch
+	{
+		"missing" when row.Required => "Request Document",
+		"pendingReview" => "Review Upload",
+		"replacementRequested" => "Review Replacement",
+		_ when NeedsAction(row) => "Complete Verification",
+		_ => null
 	};
 
 	private static string DisplayStatus(string status) => status switch

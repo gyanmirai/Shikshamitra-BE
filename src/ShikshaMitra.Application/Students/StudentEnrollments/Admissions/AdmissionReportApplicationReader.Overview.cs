@@ -13,9 +13,22 @@ public partial class AdmissionReportApplicationReader
 	[
 		"Inquiries", "Applications started", "Applications submitted", "Decisions recorded", "Admissions finalized", "Students activated"
 	];
+	private static readonly (int Index, string Label)[] OverviewActivityMetrics =
+	[
+		(0, "Inquiries"), (2, "Applications Submitted"), (3, "Decisions Recorded"), (5, "Students Activated")
+	];
 
 	public async Task<AdmissionReportPreviewDto> ReadOverviewAsync(AdmissionReportInput input)
 	{
+		var newLayout = input.OverviewFilters != null;
+		var grouping = input.GroupBy ?? (newLayout ? "week" : "month");
+		var periodColumn = newLayout ? grouping switch
+		{
+			"day" => "Date",
+			"week" => "Week Starting",
+			_ => "Month"
+		} : "Period";
+		var metrics = newLayout ? OverviewActivityMetrics : OverviewMetrics.Select((label, index) => (Index: index, Label: label)).ToArray();
 		var applications = await GetApplicationsAsync(input);
 		var setupCases = await GetScopedOnboardingAsync(input.AcademicYearId);
 		var scopedSetup = from row in applications
@@ -24,74 +37,80 @@ public partial class AdmissionReportApplicationReader
 			select new { Case = setup, Application = row };
 		var recorded = await GetRecordedDecisionsAsync();
 		var activations = await GetActivationsAsync();
-		var groupedEvents = new List<List<OverviewCount>>();
-		groupedEvents.Add(await CountOverviewEventsAsync(await GetInquiryEventsAsync(input), input));
-		groupedEvents.Add(await CountOverviewEventsAsync(applications.Select(row => new OverviewEvent
+		var groupedEvents = new Dictionary<int, List<OverviewCount>>();
+		groupedEvents[0] = await CountOverviewEventsAsync(await GetInquiryEventsAsync(input), input, grouping);
+		if (!newLayout)
+			groupedEvents[1] = await CountOverviewEventsAsync(applications.Select(row => new OverviewEvent
 		{
 			HappenedAt = row.Application.CreationTime,
 			StandardId = row.StandardId,
 			ClassName = row.ClassName,
 			Track = row.Track
-		}), input));
-		groupedEvents.Add(await CountOverviewEventsAsync(applications.Select(row => new OverviewEvent
+		}), input, grouping);
+		groupedEvents[2] = await CountOverviewEventsAsync(applications.Select(row => new OverviewEvent
 		{
 			HappenedAt = row.FirstSubmittedAt,
 			StandardId = row.StandardId,
 			ClassName = row.ClassName,
 			Track = row.Track
-		}), input));
-		groupedEvents.Add(await CountOverviewEventsAsync(from row in applications
+		}), input, grouping);
+		groupedEvents[3] = await CountOverviewEventsAsync(from row in applications
 			join decision in recorded on row.Application.Id equals decision.ApplicationId
 			select new OverviewEvent
 			{
 				HappenedAt = decision.OccurredAt, StandardId = row.StandardId, ClassName = row.ClassName, Track = row.Track
-			}, input));
-		groupedEvents.Add(await CountOverviewEventsAsync(applications.Select(row => new OverviewEvent
+			}, input, grouping);
+		if (!newLayout)
+			groupedEvents[4] = await CountOverviewEventsAsync(applications.Select(row => new OverviewEvent
 		{
 			HappenedAt = row.Application.FinalizedAt,
 			StandardId = row.StandardId,
 			ClassName = row.ClassName,
 			Track = row.Track
-		}), input));
-		groupedEvents.Add(await CountOverviewEventsAsync(scopedSetup.Select(row => new OverviewEvent
+		}), input, grouping);
+		groupedEvents[5] = await CountOverviewEventsAsync(scopedSetup.Select(row => new OverviewEvent
 		{
 			HappenedAt = activations.Where(item => item.OnboardingCaseId == row.Case.Id).Select(item => (DateTime?)item.CreationTime).Min(),
 			StandardId = row.Application.StandardId,
 			ClassName = row.Application.ClassName,
 			Track = row.Application.Track
-		}), input));
+		}), input, grouping);
 
-		var groups = groupedEvents.SelectMany((items, metric) => items.Select(item => (Metric: metric, Item: item)))
+		var groups = groupedEvents.SelectMany(metric => metric.Value.Select(item => (Metric: metric.Key, Item: item)))
 			.GroupBy(row => new { row.Item.Period, row.Item.StandardId, row.Item.ClassName, row.Item.Track })
 			.Select(group => new OverviewGroup(group.Key.Period, group.Key.StandardId,
 				group.Key.ClassName ?? (group.Key.StandardId.HasValue ? "Class unavailable" : "Unassigned"),
-				group.Key.Track, group.ToDictionary(item => item.Metric, item => item.Item.Count)))
+				group.Key.Track, group.GroupBy(item => item.Metric).ToDictionary(metric => metric.Key, metric => metric.Sum(item => item.Item.Count))))
 			.ToList();
 		if (input.Search is { } search)
 			groups = groups.Where(group => group.Period.Contains(search, StringComparison.OrdinalIgnoreCase) ||
 				group.ClassName.Contains(search, StringComparison.OrdinalIgnoreCase) ||
 				TrackLabel(group.Track).Contains(search, StringComparison.OrdinalIgnoreCase)).ToList();
-		var rows = SortOverview(groups, input.Sorting).Skip(input.SkipCount).Take(input.MaxResultCount).Select(group =>
+		if (newLayout && input.Search != null)
+			groups = groups.GroupBy(group => new { group.Period, group.StandardId, group.ClassName })
+				.Select(group => new OverviewGroup(group.Key.Period, group.Key.StandardId, group.Key.ClassName, null,
+					group.SelectMany(item => item.Counts).GroupBy(count => count.Key).ToDictionary(metric => metric.Key, metric => metric.Sum(count => count.Value))))
+				.ToList();
+		var rows = SortOverview(groups, input.Sorting ?? (newLayout ? $"{periodColumn} asc" : null)).Skip(input.SkipCount).Take(input.MaxResultCount).Select(group =>
 		{
 			var row = new Dictionary<string, string?>
 			{
-				["Period"] = group.Period,
-				["Class"] = group.ClassName,
-				["Track"] = TrackLabel(group.Track)
+				[periodColumn] = group.Period,
+				["Class"] = group.ClassName
 			};
-			for (var index = 0; index < OverviewMetrics.Length; index++)
-				row[OverviewMetrics[index]] = group.Counts.GetValueOrDefault(index).ToString(CultureInfo.InvariantCulture);
+			if (!newLayout) row["Track"] = TrackLabel(group.Track);
+			foreach (var (index, label) in metrics)
+				row[label] = group.Counts.GetValueOrDefault(index).ToString(CultureInfo.InvariantCulture);
 			return row;
 		}).ToList();
-		var summary = OverviewMetrics.Select((metric, index) => (Metric: metric, Count: groups.Sum(group => group.Counts.GetValueOrDefault(index))))
-			.ToDictionary(item => item.Metric, item => item.Count);
+		var summary = metrics.ToDictionary(metric => metric.Label, metric => groups.Sum(group => group.Counts.GetValueOrDefault(metric.Index)));
 		summary["Currently awaiting decision"] = await AsyncExecuter.CountAsync(await PendingDecisionsAsync(applications));
 		summary["Currently awaiting finalization"] = await AsyncExecuter.CountAsync(applications.Select(row => row.Application).Where(AwaitingFinalization));
 		summary["Currently awaiting activation"] = await AsyncExecuter.CountAsync(scopedSetup.Where(row =>
 			row.Case.Status != StudentOnboardingStatus.Cancelled && !row.Case.StudentEnrollmentId.HasValue));
 		return new AdmissionReportPreviewDto
 		{
-			Columns = ["Period", "Class", "Track", .. OverviewMetrics],
+			Columns = newLayout ? [periodColumn, "Class", .. metrics.Select(metric => metric.Label)] : ["Period", "Class", "Track", .. OverviewMetrics],
 			Rows = rows,
 			TotalCount = groups.Count,
 			Summary = summary
@@ -110,7 +129,7 @@ public partial class AdmissionReportApplicationReader
 				: rows.OrderBy(row => row.ClassName, StringComparer.OrdinalIgnoreCase),
 			"track" => descending ? rows.OrderByDescending(row => TrackLabel(row.Track), StringComparer.OrdinalIgnoreCase)
 				: rows.OrderBy(row => TrackLabel(row.Track), StringComparer.OrdinalIgnoreCase),
-			"period" when !descending => rows.OrderBy(row => row.Period, StringComparer.Ordinal),
+			"period" or "date" or "weekstarting" or "month" when !descending => rows.OrderBy(row => row.Period, StringComparer.Ordinal),
 			_ when metricIndex >= 0 => descending ? rows.OrderByDescending(row => row.Counts.GetValueOrDefault(metricIndex))
 				: rows.OrderBy(row => row.Counts.GetValueOrDefault(metricIndex)),
 			_ => rows.OrderByDescending(row => row.Period, StringComparer.Ordinal)
@@ -127,8 +146,12 @@ public partial class AdmissionReportApplicationReader
 		var filteredCycles = await GetCyclesAsync(input);
 		var filteredOfferings = FilterOfferings(await GetTenantOfferingsAsync(), input);
 		var standards = await GetStandardsAsync();
-		var requiresOffering = input.OfferingId.HasValue || input.BoardId.HasValue || input.MediumId.HasValue ||
-			input.StandardId.HasValue || input.Track.HasValue;
+		var filters = input.OverviewFilters;
+		var requiresOffering = AdmissionReportCriteria.Selected(filters?.OfferingIds, input.OfferingId).Length > 0 ||
+			AdmissionReportCriteria.Selected(filters?.BoardIds, input.BoardId).Length > 0 ||
+			AdmissionReportCriteria.Selected(filters?.MediumIds, input.MediumId).Length > 0 ||
+			AdmissionReportCriteria.Selected(filters?.StandardIds, input.StandardId).Length > 0 ||
+			AdmissionReportCriteria.Selected(filters?.Tracks, input.Track).Length > 0;
 		return from inquiry in inquiries
 			join cycle in filteredCycles on inquiry.AdmissionCycleId equals cycle.Id
 			join offering in filteredOfferings on new { CycleId = cycle.Id, OfferingId = inquiry.AdmissionOfferingId }
@@ -146,7 +169,7 @@ public partial class AdmissionReportApplicationReader
 			};
 	}
 
-	private async Task<List<OverviewCount>> CountOverviewEventsAsync(IQueryable<OverviewEvent> events, AdmissionReportInput input)
+	private async Task<List<OverviewCount>> CountOverviewEventsAsync(IQueryable<OverviewEvent> events, AdmissionReportInput input, string grouping)
 	{
 		var (start, end) = AdmissionReportCriteria.LocalWindow(input);
 		events = events.Where(row => row.HappenedAt.HasValue);
@@ -154,7 +177,8 @@ public partial class AdmissionReportApplicationReader
 		if (end.HasValue) events = events.Where(row => row.HappenedAt < end);
 		// The school calendar is Asia/Kolkata, whose UTC offset is fixed for admissions data.
 		var offset = (int)AdmissionAssessmentSchedulingService.SchoolTimeZone().BaseUtcOffset.TotalMinutes;
-		var daily = input.GroupBy == "day";
+		var daily = grouping is "day" or "week";
+		var includeTrack = input.OverviewFilters == null || input.Search != null;
 		var grouped = from row in events
 			let schoolTime = row.HappenedAt!.Value.AddMinutes(offset)
 			group row by new
@@ -164,7 +188,7 @@ public partial class AdmissionReportApplicationReader
 				Day = daily ? schoolTime.Day : 1,
 				row.StandardId,
 				row.ClassName,
-				row.Track
+				Track = includeTrack ? row.Track : null
 			}
 			into groupRows
 			select new
@@ -173,9 +197,13 @@ public partial class AdmissionReportApplicationReader
 				groupRows.Key.ClassName, groupRows.Key.Track, Count = groupRows.Count()
 			};
 		var counts = await AsyncExecuter.ToListAsync(grouped);
-		return counts.Select(row => new OverviewCount(
-			new DateOnly(row.Year, row.Month, row.Day).ToString(daily ? "yyyy-MM-dd" : "yyyy-MM", CultureInfo.InvariantCulture),
-			row.StandardId, row.ClassName, row.Track, row.Count)).ToList();
+		return counts.Select(row =>
+		{
+			var date = new DateOnly(row.Year, row.Month, row.Day);
+			if (grouping == "week") date = date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
+			return new OverviewCount(date.ToString(daily ? "yyyy-MM-dd" : "yyyy-MM", CultureInfo.InvariantCulture),
+				row.StandardId, row.ClassName, row.Track, row.Count);
+		}).ToList();
 	}
 
 	private sealed class OverviewEvent

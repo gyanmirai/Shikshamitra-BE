@@ -24,10 +24,13 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		RunCertificationScenarioAsync(async () =>
 		{
 			var fixture = await CreateAcademicFilterFixtureAsync();
+			var document = new AdmissionDocumentRequirement { Code = "REPORTDOC", Name = "Report certificate" };
+			var documentFixture = await CreateReportDocumentFixtureAsync(HandoffPolicy(document));
+			await AddReportEvidenceAsync(documentFixture, document, version: 1, decision: "rejected");
 			var year = (await WithUnitOfWorkAsync(() => _cycleRepository.GetAsync(fixture.Offering.AdmissionCycleId))).AcademicYearId;
 			var proof = await CreateReportReleaseProofAsync();
 			var second = await CreateReportReleaseProofAsync();
-			foreach (var permission in new[] { P.AdmissionReports.View, P.AdmissionReports.Add, P.AdmissionInquiries.View, P.AdmissionApplications.View, P.StudentOnboarding.View })
+			foreach (var permission in new[] { P.AdmissionReports.View, P.AdmissionReports.Add, P.AdmissionInquiries.View, P.AdmissionApplications.View, P.StudentOnboarding.View, P.AdmissionDocuments.View })
 			{
 				await SetReportProofGrantAsync(proof.ActorId, permission, true);
 				await SetReportProofGrantAsync(second.ActorId, permission, true);
@@ -41,7 +44,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				GetRequiredService<IBlobContainer>(), GetRequiredService<IAdmissionReportExportLock>()) { LazyServiceProvider = lazy };
 			var request = new AdmissionReportInput
 			{
-				ReportType = "Inquiry", AcademicYearId = year, OfferingId = fixture.Offering.Id,
+				ReportType = "Inquiry", AcademicYearId = year,
+				InquiryFilters = new() { OfferingIds = [fixture.Offering.Id], FollowUps = ["scheduled", "none"] },
 				Search = "AcademicFilter", MaxResultCount = 1, ClientKey = Guid.NewGuid().ToString()
 			};
 			using var actor = _principalAccessor.Change(ProfilePrincipal(proof.ActorId));
@@ -72,11 +76,13 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			history.Items.Single().Status.ShouldBe("Completed");
 			history.Items.Single().RowCount.ShouldBe(preview.TotalCount);
 			history.Items.Single().Request.Search.ShouldBe("AcademicFilter");
+			history.Items.Single().Request.InquiryFilters!.OfferingIds.ShouldBe([fixture.Offering.Id]);
 			var workbook = await WithUnitOfWorkAsync(() => reports.DownloadAsync(job.Id));
 			history.Items.Single().Format.ShouldBe("excel");
 			workbook.FileName.ShouldEndWith(".xlsx");
 			var xml = ReadReportProofXml(workbook.Content);
-			xml.ShouldContain(preview.Rows.Single()["Applicant"]!);
+			xml.ShouldContain(preview.Rows.Single()["Student"]!);
+			foreach (var column in preview.Columns) xml.ShouldContain(column);
 			var rawDate = preview.Rows.Single()["Inquiry date"];
 			var displayedDate = ReportDateTimeDisplay.FormatCell("Inquiry date", rawDate);
 			displayedDate.ShouldNotBe(rawDate);
@@ -85,7 +91,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 
 			var pdfRequest = new AdmissionReportInput
 			{
-				ReportType = "Inquiry", AcademicYearId = year, OfferingId = fixture.Offering.Id,
+				ReportType = "Inquiry", AcademicYearId = year, InquiryFilters = request.InquiryFilters,
 				Search = "AcademicFilter", ClientKey = Guid.NewGuid().ToString(), Format = "pdf"
 			};
 			var pdfJob = await WithUnitOfWorkAsync(() => reports.CreateAsync(pdfRequest));
@@ -104,6 +110,48 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				application.Approve(proof.ActorId, null);
 				await _applicationRepository.UpdateAsync(application, true);
 			});
+			var decisionRequest = new AdmissionReportInput
+			{
+				ReportType = "Decisions", AcademicYearId = year,
+				DecisionFilters = new() { OfferingIds = [fixture.Offering.Id], Queue = "finalization" },
+				ClientKey = Guid.NewGuid().ToString()
+			};
+			var decisions = await WithUnitOfWorkAsync(() => reports.PreviewAsync(decisionRequest));
+			decisions.TotalCount.ShouldBe(1);
+			decisions.DecisionQueues.ShouldBe(new AdmissionDecisionReportQueueCounts(0, 1, 0));
+			decisions.Columns.ShouldBe(["Student Number", "Student", "Class", "Decision", "Days Waiting", "Decision By", "Finalized By"]);
+			var decisionWorkbook = await WithUnitOfWorkAsync(() => reports.CreateAsync(decisionRequest));
+			await runner.RunAsync(decisionWorkbook.Id);
+			var decisionWorkbookXml = ReadReportProofXml((await WithUnitOfWorkAsync(() => reports.DownloadAsync(decisionWorkbook.Id))).Content);
+			foreach (var column in decisions.Columns) decisionWorkbookXml.ShouldContain(column);
+			decisionWorkbookXml.ShouldContain(decisions.Rows.Single()["Student Number"]!);
+			decisionRequest.Format = "pdf";
+			decisionRequest.ClientKey = Guid.NewGuid().ToString();
+			var decisionPdf = await WithUnitOfWorkAsync(() => reports.CreateAsync(decisionRequest));
+			await runner.RunAsync(decisionPdf.Id);
+			(await WithUnitOfWorkAsync(() => reports.DownloadAsync(decisionPdf.Id))).ContentType.ShouldBe("application/pdf");
+
+			var documentRequest = new AdmissionReportInput
+			{
+				ReportType = "Documents", AcademicYearId = documentFixture.YearId, DocumentSection = "admissions",
+				DocumentFilters = new() { OfferingIds = [documentFixture.OfferingId], DocumentTypes = ["Report certificate"] },
+				ClientKey = Guid.NewGuid().ToString()
+			};
+			var documentPreview = await WithUnitOfWorkAsync(() => reports.PreviewAsync(documentRequest));
+			documentPreview.Columns.ShouldBe(["Student Number", "Student", "Document", "Verification Status", "Next Step"]);
+			documentPreview.TotalCount.ShouldBe(1);
+			(await WithUnitOfWorkAsync(() => reports.GetDocumentTypesAsync(documentFixture.YearId, "admissions"))).ShouldContain("Report certificate");
+			var documentWorkbook = await WithUnitOfWorkAsync(() => reports.CreateAsync(documentRequest));
+			await runner.RunAsync(documentWorkbook.Id);
+			var documentXml = ReadReportProofXml((await WithUnitOfWorkAsync(() => reports.DownloadAsync(documentWorkbook.Id))).Content);
+			foreach (var column in documentPreview.Columns) documentXml.ShouldContain(column);
+			documentXml.ShouldContain("Review Replacement");
+			documentRequest.Format = "pdf";
+			documentRequest.ClientKey = Guid.NewGuid().ToString();
+			var documentPdf = await WithUnitOfWorkAsync(() => reports.CreateAsync(documentRequest));
+			await runner.RunAsync(documentPdf.Id);
+			(await WithUnitOfWorkAsync(() => reports.DownloadAsync(documentPdf.Id))).ContentType.ShouldBe("application/pdf");
+
 			var overviewRequest = new AdmissionReportInput
 			{
 				ReportType = "Overview", AcademicYearId = year, OfferingId = fixture.Offering.Id,
@@ -117,6 +165,26 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var overviewXml = ReadReportProofXml((await WithUnitOfWorkAsync(() => reports.DownloadAsync(overviewJob.Id))).Content);
 			overviewXml.ShouldContain("Current queue");
 			overviewXml.ShouldContain("Currently awaiting finalization");
+
+			var groupedOverview = new AdmissionReportInput
+			{
+				ReportType = "Overview", AcademicYearId = year, GroupBy = "week",
+				OverviewFilters = new() { OfferingIds = [fixture.Offering.Id] },
+				ClientKey = Guid.NewGuid().ToString()
+			};
+			var groupedPreview = await WithUnitOfWorkAsync(() => reports.PreviewAsync(groupedOverview));
+			groupedPreview.Columns.ShouldBe(["Week Starting", "Class", "Inquiries", "Applications Submitted", "Decisions Recorded", "Students Activated"]);
+			groupedPreview.TotalCount.ShouldBeGreaterThan(0);
+			var groupedWorkbook = await WithUnitOfWorkAsync(() => reports.CreateAsync(groupedOverview));
+			await runner.RunAsync(groupedWorkbook.Id);
+			var groupedXml = ReadReportProofXml((await WithUnitOfWorkAsync(() => reports.DownloadAsync(groupedWorkbook.Id))).Content);
+			foreach (var column in groupedPreview.Columns) groupedXml.ShouldContain(column);
+			groupedXml.ShouldContain(ShikshaMitra.Common.ReportDateTimeDisplay.FormatCell("Week Starting", groupedPreview.Rows[0]["Week Starting"])!);
+			groupedOverview.Format = "pdf";
+			groupedOverview.ClientKey = Guid.NewGuid().ToString();
+			var groupedPdf = await WithUnitOfWorkAsync(() => reports.CreateAsync(groupedOverview));
+			await runner.RunAsync(groupedPdf.Id);
+			(await WithUnitOfWorkAsync(() => reports.DownloadAsync(groupedPdf.Id))).ContentType.ShouldBe("application/pdf");
 
 			await WithUnitOfWorkAsync(async () =>
 			{

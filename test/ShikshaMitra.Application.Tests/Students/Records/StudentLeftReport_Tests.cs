@@ -100,8 +100,23 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var worksheet = workbook.Worksheet(1);
 		worksheet.Cell("A2").GetString().ShouldBe("Dated Leaver");
 		worksheet.Cell("F2").GetString().ShouldBe("Exit A");
-		worksheet.Cell("G2").GetString().ShouldBe(row["Exit date"]);
+		worksheet.Cell("G2").GetString().ShouldBe(source.Date.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture));
 		worksheet.RowsUsed().Count().ShouldBe(2);
+
+		var enhanced = new StudentRecordReportInput
+		{
+			ReportType = "LeftStudentList", AcademicYearId = left.AcademicYearId,
+			ListFilters = new() { DivisionIds = [source.ExitDivisionId], ExitTypes = ["Transfer"] }
+		};
+		var enhancedPage = await service.PreviewAsync(enhanced);
+		enhancedPage.Columns.ShouldBe(["GR Number", "Student", "Class", "Division", "Exit Type", "Exit Date", "Exit Reason"]);
+		enhancedPage.Rows.Single()["Exit Type"].ShouldBe("Transfer");
+		enhancedPage.Rows.Single()["Exit Reason"].ShouldBe("Private fixture reason");
+		enhancedPage.Summary!["Total Exits"].ShouldBe(1);
+		enhancedPage.Summary["Transfers"].ShouldBe(1);
+		await AssertEnhancedStudentListFilesAsync(service, enhanced);
+		enhanced.ListFilters.ExitTypes = ["Withdraw"];
+		(await service.PreviewAsync(enhanced)).TotalCount.ShouldBe(0);
 
 		await WithUnitOfWorkAsync(async () =>
 		{
@@ -118,5 +133,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var masked = (await service.PreviewAsync(input)).Rows.Single();
 		masked["Student"].ShouldBe("Restricted student");
 		masked["GR number"].ShouldBeNull();
+		enhanced.ListFilters.DivisionIds = [source.OtherDivisionId];
+		enhanced.ListFilters.ExitTypes = ["Transfer"];
+		(await service.PreviewAsync(enhanced)).Rows.Single()["Exit Reason"].ShouldBeNull();
 	});
 }

@@ -7,8 +7,11 @@ using System.Net.Http.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Academic.Performance;
 using ShikshaMitra.Common;
@@ -21,6 +24,7 @@ using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.Portal;
+using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Transport.Notifications;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -31,6 +35,7 @@ using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Timing;
 using Volo.Abp.Uow;
 using Xunit;
 using static ShikshaMitra.Communication.Notifications.TransportNotificationEventKeys;
@@ -60,6 +65,16 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		Guid conductorEmployeeId = Guid.Empty;
 		await InTenantAsync(factory, async services =>
 		{
+			var years = services.GetRequiredService<IRepository<AcademicYear, Guid>>();
+			var year = await years.GetAsync(factory.SeededAcademicYearId);
+			var today = DateTime.UtcNow.Date;
+			if (year.StartDate.Date > today || year.EndDate.Date < today.AddDays(3))
+			{
+				var start = year.StartDate.Date > today ? today.AddDays(-1) : year.StartDate;
+				var end = year.EndDate.Date < today.AddDays(3) ? today.AddDays(3) : year.EndDate;
+				await (await years.GetQueryableAsync()).Where(row => row.Id == year.Id)
+					.ExecuteUpdateAsync(setters => setters.SetProperty(row => row.StartDate, start).SetProperty(row => row.EndDate, end));
+			}
 			var adminRole = await services.GetRequiredService<IIdentityRoleRepository>().FindByNormalizedNameAsync("ADMIN");
 			adminRole ??= await InsertAsync(services, new IdentityRole(Guid.NewGuid(), "admin", School));
 			var adminUser = await services.GetRequiredService<IRepository<IdentityUser, Guid>>().GetAsync(Actor);
@@ -73,6 +88,10 @@ public sealed class TransportNotificationDeliveryApi_Tests
 				new("Primary guardian", null, null, "primary@example.invalid", null, null, null, null, null, null, null, null, null), null, []);
 			StudentFamilyContactSelection.Select(student, "mother");
 			await InsertAsync(services, student);
+			var legacyAccess = new StudentRecordLegacyOverride(Guid.NewGuid(), School, studentId, Actor,
+				"Verified historical enrollment in the Transport notice fixture", null);
+			legacyAccess.Decide(Guid.NewGuid(), true, "Reviewed fixture", DateTime.UtcNow);
+			await InsertAsync(services, legacyAccess);
 			await InsertAsync(services, StudentEnrollment.Create(Guid.NewGuid(), School, studentId,
 				factory.SeededAcademicYearId, factory.SeededStandardId, factory.SeededDivisionId));
 			var unrelatedStudentId = Guid.NewGuid();
@@ -197,7 +216,7 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		await RunQueueAsync(factory);
 		await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{change.Id}/route-stop{medium}",
 			new AssignTransportApplicationRouteStopDto { RouteId = route.Id, StopId = newStop.Id });
-		await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{change.Id}/status{medium}", approval);
+		var changed = await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{change.Id}/status{medium}", approval);
 		var tripIds = new[] { Guid.NewGuid(), Guid.NewGuid() };
 		var memberId = accepted.MemberId!.Value;
 		var serviceDate = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -254,11 +273,26 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		await RunQueueAsync(factory);
 		await MarkAsync(tripIds[1], TransportAttendanceActions.UndoDidNotRide, "Corrected QA absence");
 		await RunQueueAsync(factory);
-		await PutAsync<TransportMemberDto>(admin, $"/api/transport/members/{memberId}/status{medium}",
-			new ChangeTransportMemberStatusDto { Status = TransportMemberStatus.Inactive, Remarks = "QA deactivation" });
+		var profile = (await admin.GetFromJsonAsync<Result<TransportStudentProfileDto>>(
+			$"/api/transport/student-profile/{studentId}?academicYearId={factory.SeededAcademicYearId}"))!.Data!;
+		var discontinuePath = $"/api/transport/student-profile/{studentId}/discontinue";
+		profile.Assignment.ShouldNotBeNull().ApplicationId.ShouldBe(changed.Id);
+		var stopRequest = new TransportDiscontinuationInput(factory.SeededAcademicYearId, profile.Assignment!.Id,
+			profile.AsOfDate, "QA deactivation", Guid.NewGuid());
+		var preview = await PostResultAsync<TransportDiscontinuationResult>(admin, discontinuePath + "/preview", stopRequest);
+		preview.CanConfirm.ShouldBeTrue(preview.BlockedReason);
+		var stopped = await PostResultAsync<TransportDiscontinuationResult>(admin, discontinuePath,
+			stopRequest with { PreviewToken = preview.PreviewToken });
+		factory.Clock.Override = stopped.EffectiveEndDate.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc);
+		using (var activationScope = factory.Services.CreateScope())
+			await activationScope.ServiceProvider.GetRequiredService<TransportDiscontinuationActivationJob>()
+				.ExecuteAsync(new(School, stopRequest.AssignmentId, stopRequest.RequestId));
 		await RunQueueAsync(factory);
-		await PutAsync<TransportMemberDto>(admin, $"/api/transport/members/{memberId}/status{medium}",
-			new ChangeTransportMemberStatusDto { Status = TransportMemberStatus.Active, Remarks = "QA reactivation" });
+		var restarted = await NewRequestAsync();
+		await RunQueueAsync(factory);
+		await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{restarted.Id}/route-stop{medium}",
+			new AssignTransportApplicationRouteStopDto { RouteId = route.Id, StopId = newStop.Id });
+		await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{restarted.Id}/status{medium}", approval);
 		await RunQueueAsync(factory);
 		using var guardian = Recipient(factory, guardianId, "Guardian");
 		using var otherGuardian = Recipient(factory, otherGuardianId, "Guardian");
@@ -269,7 +303,8 @@ public sealed class TransportNotificationDeliveryApi_Tests
 			"Transport request received", "Transport request received", "Transport request received", "Transport request received",
 			"Transport request on hold", "Transport request cancelled", "Student route assigned", "Transport stop changed",
 			"Student boarded transport", "Student dropped off", "Student did not ride", "Transport attendance corrected",
-			"Transport membership ended", "Transport membership activated" }, ignoreOrder: true);
+			"Transport membership ended", "Transport membership activated", "Transport request received", "Transport request approved",
+			"Student route assigned" }, ignoreOrder: true);
 		(await otherGuardian.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items.ShouldBeEmpty();
 		var driverNotices = (await assignedDriver.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items;
 		driverNotices.Select(x => x.Title).ShouldBe(new[] { "Transport route assigned", "Vehicle maintenance recorded", "Transport staff enrolled", "Stop added to your route" }, ignoreOrder: true);
@@ -280,7 +315,7 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		var officeNotices = (await admin.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items;
 		officeNotices.Select(x => x.Title).ShouldBe(new[] { "New transport route created", "New transport stop created", "New transport stop created",
 			"Transport vehicle registered", "Vehicle compliance expires soon", "Vehicle compliance expired", "Transport request awaiting review",
-			"Transport request awaiting review", "Transport request awaiting review", "Transport request awaiting review" }, ignoreOrder: true);
+			"Transport request awaiting review", "Transport request awaiting review", "Transport request awaiting review", "Transport request awaiting review" }, ignoreOrder: true);
 		officeNotices.Single(x => x.Title == "Vehicle compliance expires soon").Body.ShouldContain("insurance");
 		var history = (await admin.GetFromJsonAsync<PagedResultDto<TransportNotificationHistoryItemDto>>(
 			$"{Root}/history?academicYearId={factory.SeededAcademicYearId}&maxResultCount=100"))!.Items;
@@ -288,7 +323,7 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		{
 			Approved, Approved, Rejected, Submitted, Submitted, Submitted, Submitted, OnHold, Cancelled, RouteAssigned, StopChanged,
 			DriverAssigned, ConductorAssigned, RouteStopAdded, MaintenanceRecorded, StaffAdded, StaffAdded,
-			Boarded, DroppedOff, DidNotRide, AttendanceCorrected, MembershipEnded, MembershipActivated
+			Boarded, DroppedOff, DidNotRide, AttendanceCorrected, MembershipEnded, MembershipActivated, Submitted, Approved, RouteAssigned
 		}, ignoreOrder: true);
 		history.Where(x => StaffSelector(x.EventKey) == Office).Select(x => x.EventKey).Distinct().ShouldBe(new[]
 		{
@@ -364,6 +399,8 @@ public sealed class TransportNotificationDeliveryApi_Tests
 
 	private sealed class TransportNotificationApiFactory : AcademicPerformancePostgresTestFactory
 	{
+		public NoticeClock Clock { get; } = new();
+
 		protected override void ConfigureWebHost(IWebHostBuilder builder)
 		{
 			base.ConfigureWebHost(builder);
@@ -371,6 +408,19 @@ public sealed class TransportNotificationDeliveryApi_Tests
 			{
 				["App:ClientUrl"] = "https://school.example.invalid"
 			}));
+			builder.ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton<IClock>(Clock)));
 		}
+	}
+
+	private sealed class NoticeClock : IClock
+	{
+		public DateTime? Override { get; set; }
+		public DateTime Now => Override ?? DateTime.UtcNow;
+		public DateTimeKind Kind => DateTimeKind.Utc;
+		public bool SupportsMultipleTimezone => false;
+		public DateTime ConvertToUserTime(DateTime value) => value;
+		public DateTimeOffset ConvertToUserTime(DateTimeOffset value) => value;
+		public DateTime ConvertToUtc(DateTime value) => value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value.ToUniversalTime();
+		public DateTime Normalize(DateTime value) => ConvertToUtc(value);
 	}
 }

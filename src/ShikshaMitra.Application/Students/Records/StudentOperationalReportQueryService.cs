@@ -29,21 +29,23 @@ public partial class StudentOperationalReportQueryService(StudentRecordReportPop
 	: ApplicationService, ITransientDependency
 {
 	private static readonly string[] RegisterColumns = ["Student", "GR number", "Board", "Medium", "Class", "Division", "Status"];
+	private static readonly string[] EnhancedRegisterColumns = ["GR Number", "Student", "Board", "Medium", "Class", "Division", "Roll Number", "Status"];
 
 	internal async Task<StudentRecordReportPreviewDto> GenerateAsync(StudentRecordReportInput input)
 	{
 		Validate(input);
+		var enhanced = input.ListFilters != null;
 		var result = new StudentRecordReportPreviewDto
 		{
 			AsOf = new DateTimeOffset(Clock.Now.ToUniversalTime()),
 			ExportSubjects = [],
 			Columns = input.ReportType switch
 			{
-				AddressLabels => ["Student", "Address"],
+				AddressLabels => enhanced ? ["Student", "Address", "Address Source"] : ["Student", "Address"],
 				DetailForm => ["Section", "Field", "Value"],
-				Register => [.. RegisterColumns],
-				RegisterWithAddress => [.. RegisterColumns, "Local address", "Permanent address"],
-				Verification => ["Student", "GR number", "Class", "Division", "Issues"],
+				Register => enhanced ? [.. EnhancedRegisterColumns] : [.. RegisterColumns],
+				RegisterWithAddress => enhanced ? [.. EnhancedRegisterColumns, "Local Address", "Permanent Address"] : [.. RegisterColumns, "Local address", "Permanent address"],
+				Verification => enhanced ? ["GR Number", "Student", "Class", "Division", "Missing Details", "Issue Count"] : ["Student", "GR number", "Class", "Division", "Issues"],
 				_ => throw new BusinessException("Students:Records:InvalidReport")
 			}
 		};
@@ -54,10 +56,13 @@ public partial class StudentOperationalReportQueryService(StudentRecordReportPop
 			return result;
 		}
 
-		var rows = await GetRowsAsync(input, cohort);
+		var source = await GetRowsAsync(input, cohort, applyFilters: !enhanced);
 		var labels = input.ReportType == AddressLabels;
+		var rows = enhanced ? ApplyOperationalFilters(source, input) : source;
 		result.TotalCount = await AsyncExecuter.LongCountAsync(rows);
-		if (labels)
+		if (enhanced)
+			result.Summary = await ReadOperationalSummaryAsync(input, source, rows, result.TotalCount);
+		else if (labels)
 			result.SkippedCount = await AsyncExecuter.LongCountAsync(cohort) - result.TotalCount;
 		if (input.SkipCount >= result.TotalCount) return result;
 
@@ -65,7 +70,7 @@ public partial class StudentOperationalReportQueryService(StudentRecordReportPop
 			rows.OrderBy(row => row.GrNumber == null).ThenBy(row => row.GrNumber).ThenBy(row => row.StudentId);
 		foreach (var row in await AsyncExecuter.ToListAsync(ordered.Skip(input.SkipCount).Take(input.MaxResultCount)))
 		{
-			result.Rows.Add(FormatRow(row, input.ReportType));
+			result.Rows.Add(FormatRow(row, input.ReportType, enhanced));
 			result.ExportSubjects.Add(row.ToSubject());
 		}
 		return result;
@@ -100,23 +105,22 @@ public partial class StudentOperationalReportQueryService(StudentRecordReportPop
 
 		var students = await directory.GetPopulationAsync(new() { StudentId = input.StudentId });
 		if (studentIds != null) students = students.Where(student => Enumerable.Contains(studentIds, student.Id));
-		var enrollments = await enrollmentScope.FilterHierarchyAsync(await enrollmentScope.GetQueryableAsync(), input.BoardId, input.MediumId);
+		var enrollments = await enrollmentScope.FilterReportScopeAsync(await enrollmentScope.GetQueryableAsync(), input);
 		// Onboarding and Records create enrollments at activation. Draft placement and seat reservations have no enrollment row.
 		return from enrollment in enrollments
 			join student in students on enrollment.StudentId equals student.Id
-			where enrollment.AcademicYearId == input.AcademicYearId &&
-				(!input.StandardId.HasValue || enrollment.StandardId == input.StandardId) &&
-				(!input.DivisionId.HasValue || enrollment.DivisionId == input.DivisionId)
+			where enrollment.AcademicYearId == input.AcademicYearId
 			select new StudentRecordReportPopulation.ActivePlacement { Student = student, Enrollment = enrollment };
 	}
 
 	private async Task<IQueryable<OperationalRow>> GetRowsAsync(StudentRecordReportInput input,
-		IQueryable<StudentRecordReportPopulation.ActivePlacement> cohort)
+		IQueryable<StudentRecordReportPopulation.ActivePlacement> cohort, bool applyFilters = true)
 	{
 		var year = input.AcademicYearId!.Value;
 		var labels = input.ReportType == AddressLabels;
 		var showAddress = labels || input.ReportType == RegisterWithAddress;
 		var verification = input.ReportType == Verification;
+		var enhancedVerification = verification && input.ListFilters != null;
 		var register = input.ReportType is Register or RegisterWithAddress;
 		var canViewTransfers = register && await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.View);
 		var masks = await GetPolicyYearsAsync(cohort, year);
@@ -158,6 +162,11 @@ public partial class StudentOperationalReportQueryService(StudentRecordReportPop
 			let contact = student.ContactDetail
 			let grNumber = student.GrNumber != null && student.GrNumber!.Trim() != "" ? student.GrNumber!.Trim() :
 				student.GrNo.HasValue ? student.GrNo!.Value.ToString() : null
+			let statusOutcome = statusEvents.Where(item => item.StudentId == student.Id && (item.Outcome == "Return"
+					? item.TargetEnrollmentId == member.Enrollment.Id : item.SourceEnrollmentId == member.Enrollment.Id))
+				.OrderByDescending(item => item.EffectiveDate).ThenByDescending(item => item.AppliedAt).ThenByDescending(item => item.Id)
+				.Select(item => item.Outcome == "Return" || item.Outcome == "Transfer" && canViewTransfers ? item.Outcome : "Left")
+				.FirstOrDefault()
 			select new OperationalRow
 			{
 				StudentId = student.Id,
@@ -171,18 +180,20 @@ public partial class StudentOperationalReportQueryService(StudentRecordReportPop
 				Division = division == null ? null : division.Name,
 				Board = standard.Board,
 				Medium = standard.Medium,
-				Active = member.Enrollment.IsActive,
-				CurrentStatus = sourceYear == year ? student.Status : null,
-				StatusOutcome = statusEvents.Where(item => item.StudentId == student.Id && (item.Outcome == "Return"
-						? item.TargetEnrollmentId == member.Enrollment.Id : item.SourceEnrollmentId == member.Enrollment.Id))
-					.OrderByDescending(item => item.EffectiveDate).ThenByDescending(item => item.AppliedAt).ThenByDescending(item => item.Id)
-					.Select(item => item.Outcome == "Return" || item.Outcome == "Transfer" && canViewTransfers ? item.Outcome : "Left")
-					.FirstOrDefault(),
+				RollNumber = identityVisible ? member.Enrollment.RollNumber : null,
+				ContactVisible = contactVisible,
+				Status = member.Enrollment.IsActive && (sourceYear != year ||
+					student.Status != StudentLifeCycleStatusEnum.Left && student.Status != StudentLifeCycleStatusEnum.InActive) ? "Enrolled" :
+					statusOutcome == "Transfer" ? "Transferred" :
+					statusOutcome == "Left" || sourceYear == year && student.Status == StudentLifeCycleStatusEnum.Left ? "Left" : "Inactive",
 				MissingGrNumber = verification && identityVisible && grNumber == null,
 				MissingBirthDate = verification && contactVisible && (!dob.HasValue || dob == DateTimeOffset.MinValue || dob == DateTimeOffset.MaxValue),
 				MissingDivision = verification && division == null,
 				MissingPhone = verification && contactVisible && (contact == null || contact!.TenantId != CurrentTenant.Id ||
 					string.IsNullOrWhiteSpace(contact!.PrimaryContactNo)),
+				MissingGender = enhancedVerification && identityVisible && contactVisible && (student.AdditionalDetail == null ||
+					(student.AdditionalDetail.Gender != GenderEnum.Male && student.AdditionalDetail.Gender != GenderEnum.Female && student.AdditionalDetail.Gender != GenderEnum.Other)),
+				MissingRollNumber = enhancedVerification && identityVisible && division != null && !member.Enrollment.RollNumber.HasValue,
 				HasLocalAddress = !string.IsNullOrWhiteSpace(address.LocalAddress!.Address1) || !string.IsNullOrWhiteSpace(address.LocalAddress!.Address2) ||
 					!string.IsNullOrWhiteSpace(address.LocalAddress!.Address3),
 				HasPermanentAddress = !string.IsNullOrWhiteSpace(address.PermanentAddress!.Address1) || !string.IsNullOrWhiteSpace(address.PermanentAddress!.Address2) ||
@@ -192,20 +203,97 @@ public partial class StudentOperationalReportQueryService(StudentRecordReportPop
 				PermanentAddress = new ReportAddress(address.PermanentAddress!.Address1, address.PermanentAddress!.Address2, address.PermanentAddress!.Address3,
 					address.PermanentAddress!.City, address.PermanentAddress!.State!.Name, address.PermanentAddress!.Country!.Name, address.PermanentAddress!.Pincode)
 			};
+		if (input.ListFilters != null) return applyFilters ? ApplyOperationalFilters(rows, input) : rows;
 		if (labels) return rows.Where(row => row.Name != null && row.Name != "" && (row.HasLocalAddress || row.HasPermanentAddress));
 		if (verification) return rows.Where(row => row.MissingGrNumber || row.MissingBirthDate || row.MissingDivision || row.MissingPhone);
 		return rows;
 	}
 
-	private static Dictionary<string, string?> FormatRow(OperationalRow row, string reportType)
+	private static IQueryable<OperationalRow> ApplyOperationalFilters(IQueryable<OperationalRow> rows, StudentRecordReportInput input)
+	{
+		var filters = input.ListFilters!;
+		if (input.ReportType == Verification)
+		{
+			var issues = filters.VerificationIssues ?? [];
+			var gr = issues.Length == 0 || issues.Contains("GrNumber");
+			var birth = issues.Length == 0 || issues.Contains("BirthDate");
+			var division = issues.Length == 0 || issues.Contains("Division");
+			var phone = issues.Length == 0 || issues.Contains("PrimaryPhone");
+			var gender = issues.Length == 0 || issues.Contains("Gender");
+			var roll = issues.Length == 0 || issues.Contains("RollNumber");
+			return rows.Where(row => gr && row.MissingGrNumber || birth && row.MissingBirthDate || division && row.MissingDivision ||
+				phone && row.MissingPhone || gender && row.MissingGender || roll && row.MissingRollNumber);
+		}
+		if (filters.Statuses is { Length: > 0 } statuses)
+			rows = rows.Where(row => Enumerable.Contains(statuses, row.Status));
+		var addresses = filters.AddressAvailability ?? [];
+		if (input.ReportType == AddressLabels)
+		{
+			var local = addresses.Length == 0 || addresses.Contains("Local");
+			var permanent = addresses.Length == 0 || addresses.Contains("Permanent");
+			var missing = addresses.Contains("Missing");
+			return rows.Where(row => row.Name != null && row.Name != "" && row.ContactVisible &&
+				(row.HasLocalAddress ? local : row.HasPermanentAddress ? permanent : missing));
+		}
+		if (addresses.Length > 0)
+		{
+			var local = addresses.Contains("Local");
+			var permanent = addresses.Contains("Permanent");
+			var missing = addresses.Contains("Missing");
+			rows = rows.Where(row => row.ContactVisible && (local && row.HasLocalAddress ||
+				permanent && row.HasPermanentAddress || missing && !row.HasLocalAddress && !row.HasPermanentAddress));
+		}
+		return rows;
+	}
+
+	private async Task<Dictionary<string, int>> ReadOperationalSummaryAsync(StudentRecordReportInput input,
+		IQueryable<OperationalRow> source, IQueryable<OperationalRow> rows, long total)
+	{
+		var summary = new Dictionary<string, int> { [input.ReportType == AddressLabels ? "Matching Rows" : "Students"] = (int)total };
+		if (input.ReportType == Verification)
+		{
+			var countsByIssue = await AsyncExecuter.FirstOrDefaultAsync(rows.GroupBy(_ => 1).Select(group => new
+			{
+				Gr = group.Sum(row => row.MissingGrNumber ? 1 : 0), Birth = group.Sum(row => row.MissingBirthDate ? 1 : 0),
+				Division = group.Sum(row => row.MissingDivision ? 1 : 0), Phone = group.Sum(row => row.MissingPhone ? 1 : 0),
+				Gender = group.Sum(row => row.MissingGender ? 1 : 0), Roll = group.Sum(row => row.MissingRollNumber ? 1 : 0)
+			}));
+			var result = new Dictionary<string, int> { ["Students With Issues"] = (int)total, ["Total Issues"] =
+				(countsByIssue?.Gr ?? 0) + (countsByIssue?.Birth ?? 0) + (countsByIssue?.Division ?? 0) + (countsByIssue?.Phone ?? 0) + (countsByIssue?.Gender ?? 0) + (countsByIssue?.Roll ?? 0),
+				["Missing GR Number"] = countsByIssue?.Gr ?? 0, ["Missing DOB"] = countsByIssue?.Birth ?? 0,
+				["Missing Division"] = countsByIssue?.Division ?? 0, ["Missing Primary Phone"] = countsByIssue?.Phone ?? 0,
+				["Missing Gender"] = countsByIssue?.Gender ?? 0, ["Missing Roll Number"] = countsByIssue?.Roll ?? 0 };
+			return result;
+		}
+		if (input.ReportType == AddressLabels)
+		{
+			summary["Printable Labels"] = await AsyncExecuter.CountAsync(source.Where(row => row.ContactVisible &&
+				row.Name != null && row.Name != "" && (row.HasLocalAddress || row.HasPermanentAddress)));
+			summary["Missing Addresses"] = await AsyncExecuter.CountAsync(source.Where(row => row.ContactVisible && !row.HasLocalAddress && !row.HasPermanentAddress));
+			return summary;
+		}
+		var counts = await AsyncExecuter.ToListAsync(rows.GroupBy(row => row.Status)
+			.Select(group => new { Status = group.Key, Count = group.Count() }));
+		foreach (var status in new[] { "Enrolled", "Inactive", "Left", "Transferred" })
+			summary[status] = counts.FirstOrDefault(row => row.Status == status)?.Count ?? 0;
+		if (input.ReportType == RegisterWithAddress)
+			summary["Missing Addresses"] = await AsyncExecuter.CountAsync(rows.Where(row => row.ContactVisible && !row.HasLocalAddress && !row.HasPermanentAddress));
+		return summary;
+	}
+
+	private static Dictionary<string, string?> FormatRow(OperationalRow row, string reportType, bool enhanced)
 	{
 		var name = string.IsNullOrWhiteSpace(row.Name) ? "Restricted student" : row.Name;
 		if (reportType == AddressLabels)
-			return new() { ["Student"] = name, ["Address"] = row.HasLocalAddress ? row.LocalAddress.Format() : row.PermanentAddress.Format() };
+		{
+			var label = new Dictionary<string, string?> { ["Student"] = name, ["Address"] = row.HasLocalAddress ? row.LocalAddress.Format() : row.PermanentAddress.Format() };
+			if (enhanced) label["Address Source"] = row.HasLocalAddress ? "Local Address" : row.HasPermanentAddress ? "Permanent Address (Fallback)" : "Missing Address";
+			return label;
+		}
 		var result = new Dictionary<string, string?>
 		{
 			["Student"] = name,
-			["GR number"] = row.GrNumber,
+			[enhanced ? "GR Number" : "GR number"] = row.GrNumber,
 			["Class"] = row.Class ?? "Unassigned class",
 			["Division"] = row.Division ?? "Unassigned division"
 		};
@@ -216,18 +304,24 @@ public partial class StudentOperationalReportQueryService(StudentRecordReportPop
 			if (row.MissingBirthDate) issues.Add("Missing date of birth");
 			if (row.MissingDivision) issues.Add("Missing division");
 			if (row.MissingPhone) issues.Add("Missing primary phone");
-			result["Issues"] = string.Join(", ", issues);
+			if (enhanced)
+			{
+				if (row.MissingGender) issues.Add("Missing gender");
+				if (row.MissingRollNumber) issues.Add("Missing roll number");
+				result["Missing Details"] = string.Join(", ", issues);
+				result["Issue Count"] = issues.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+			}
+			else result["Issues"] = string.Join(", ", issues);
 			return result;
 		}
 		result["Board"] = row.Board is { } board ? EducationBoardNames.DisplayName(board) : "Unassigned board";
 		result["Medium"] = row.Medium ?? "Unassigned medium";
-		result["Status"] = row.Active && row.CurrentStatus is not (StudentLifeCycleStatusEnum.Left or StudentLifeCycleStatusEnum.InActive) ? "Enrolled" :
-			row.StatusOutcome == "Transfer" ? "Transferred" :
-			row.StatusOutcome == "Left" || row.CurrentStatus == StudentLifeCycleStatusEnum.Left ? "Left" : "Inactive";
+		result["Status"] = row.Status;
+		if (enhanced) result["Roll Number"] = row.RollNumber?.ToString(System.Globalization.CultureInfo.InvariantCulture);
 		if (reportType == RegisterWithAddress)
 		{
-			result["Local address"] = row.LocalAddress.Format();
-			result["Permanent address"] = row.PermanentAddress.Format();
+			result[enhanced ? "Local Address" : "Local address"] = row.LocalAddress.Format();
+			result[enhanced ? "Permanent Address" : "Permanent address"] = row.PermanentAddress.Format();
 		}
 		return result;
 	}
@@ -253,13 +347,15 @@ public partial class StudentOperationalReportQueryService(StudentRecordReportPop
 		public string? Division { get; init; }
 		public EducationBoardType? Board { get; init; }
 		public string? Medium { get; init; }
-		public bool Active { get; init; }
-		public StudentLifeCycleStatusEnum? CurrentStatus { get; init; }
-		public string? StatusOutcome { get; init; }
+		public int? RollNumber { get; init; }
+		public bool ContactVisible { get; init; }
+		public string Status { get; init; } = "";
 		public bool MissingGrNumber { get; init; }
 		public bool MissingBirthDate { get; init; }
 		public bool MissingDivision { get; init; }
 		public bool MissingPhone { get; init; }
+		public bool MissingGender { get; init; }
+		public bool MissingRollNumber { get; init; }
 		public bool HasLocalAddress { get; init; }
 		public bool HasPermanentAddress { get; init; }
 		public required ReportAddress LocalAddress { get; init; }

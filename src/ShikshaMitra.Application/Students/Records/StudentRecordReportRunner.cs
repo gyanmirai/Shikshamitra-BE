@@ -148,12 +148,12 @@ public class StudentRecordReportRunner(IRepository<StudentRecordReportJob, Guid>
 	{
 		report = report with { Rows = ReportDateTimeDisplay.FormatRows(report.Rows, report.Columns.Select(column => (column, column))) };
 		if (!isPdf)
-			return Task.FromResult(excel.GenerateExcelAsBytes(BuildWorkbook(admissionInput?.ReportType ?? type, report)));
+			return Task.FromResult(excel.GenerateExcelAsBytes(BuildWorkbook(admissionInput?.ReportType ?? type, report, admissionInput?.OverviewFilters != null)));
 		if (admissionInput != null)
 			return LazyServiceProvider.LazyGetRequiredService<AdmissionReportPdfExporter>()
 				.GenerateAsync(admissionInput, report.Columns, report.Rows, report.Summary);
 		return LazyServiceProvider.LazyGetRequiredService<StudentRecordReportPdfExporter>()
-			.GenerateAsync(type, report.Columns, report.Rows, report.GrandTotal, report.AgeAsOf, report.PrintBranding);
+			.GenerateAsync(type, report.Columns, report.Rows, report.GrandTotal, report.AgeAsOf, report.PrintBranding, report.Summary);
 	}
 
 	private async Task<ReportWorkbookData> ReadAdmissionsAsync(AdmissionReportInput input)
@@ -173,7 +173,7 @@ public class StudentRecordReportRunner(IRepository<StudentRecordReportJob, Guid>
 	private async Task<ReportWorkbookData> ReadRecordsAsync(StudentRecordReportInput input, bool isPdf)
 	{
 		var rows = new List<Dictionary<string, string?>>();
-		List<StudentRecordReportSubject>? subjects = StudentListReportExportScopeGuard.IsNamedList(input.ReportType) ? [] : null;
+		List<StudentRecordReportSubject>? subjects = StudentListReportExportScopeGuard.IsNamedList(input) ? [] : null;
 		input.SkipCount = 0;
 		input.MaxResultCount = 100;
 		while (true)
@@ -201,14 +201,14 @@ public class StudentRecordReportRunner(IRepository<StudentRecordReportJob, Guid>
 				}
 				if (rows.Count == 0 && StudentRecordReportFormats.UsesPrintLayout(input.ReportType))
 					throw new BusinessException("Students:Records:ReportNoRows");
-				return new(page.Columns, rows, GrandTotal: page.GrandTotal, AgeAsOf: input.AgeAsOf,
+				return new(page.Columns, rows, Summary: page.Summary, GrandTotal: page.GrandTotal, AgeAsOf: input.AgeAsOf,
 					NamedScope: subjects == null ? null : new(input, subjects), PrintBranding: branding);
 			}
 			if (page.Rows.Count == 0) throw new BusinessException("Students:Records:ReportSourceChanged");
 			input.SkipCount += page.Rows.Count;
 		}
 	}
-	private static ExcelDocument BuildWorkbook(string type, ReportWorkbookData report)
+	private static ExcelDocument BuildWorkbook(string type, ReportWorkbookData report, bool overviewLayout)
 	{
 		var rows = new List<ExcelRow> { Row(report.Columns.Cast<object>().ToArray()) };
 		rows.AddRange(report.Rows.Select(row => new ExcelRow
@@ -220,7 +220,9 @@ public class StudentRecordReportRunner(IRepository<StudentRecordReportJob, Guid>
 				{
 					("AgeSummary" or StudentActiveListReportQueryService.AgeReport, StudentActiveListReportQueryService.AgeColumn) => true,
 					(StudentActiveListReportQueryService.DivisionReport, StudentActiveListReportQueryService.SerialColumn or StudentActiveListReportQueryService.RollColumn) => true,
-					_ => report.GrandTotal.HasValue && column == StudentDivisionStrengthReportQueryService.ActiveStudentsColumn
+					(_, "Sr. No." or "Roll Number") => true,
+					_ => report.GrandTotal.HasValue && column == StudentDivisionStrengthReportQueryService.ActiveStudentsColumn ||
+						report.Summary != null && StudentSummaryReportDisplay.IsNumericColumn(column)
 				};
 				if (numeric &&
 					long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
@@ -234,25 +236,33 @@ public class StudentRecordReportRunner(IRepository<StudentRecordReportJob, Guid>
 		}));
 		if (report.GrandTotal is long total)
 		{
+			var totals = StudentSummaryReportDisplay.TotalsRow(report.Columns, total, report.Summary);
 			rows.Add(new ExcelRow
 			{
 				Cells = report.Columns.Select((column, index) => new ExcelCell
 				{
-					Value = index == 0 ? "Grand total" : column == StudentDivisionStrengthReportQueryService.ActiveStudentsColumn ? total : string.Empty,
+					Value = long.TryParse(totals.GetValueOrDefault(column), NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : totals.GetValueOrDefault(column) ?? string.Empty,
 					BackgroundColor = "#EEF2F7"
 				}).ToList()
 			});
 		}
-		var sheetName = report.AgeAsOf is DateOnly date
+		var sheetName = type == StudentBirthdayReportQueryService.ReportType && report.AgeAsOf is DateOnly birthdayReference
+			? "Birthdays as of " + birthdayReference.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture)
+			: type == "LeftStudentList" && report.Summary != null ? "Student Exits"
+			: report.AgeAsOf is DateOnly enhancedDate && report.Summary != null
+			? StudentRecordReportAppService.ReportTitle(type) + " " + enhancedDate.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture)
+			: report.AgeAsOf is DateOnly date
 			? (type == StudentActiveListReportQueryService.AgeReport ? "Age List " : "Age Summary ") + date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-			: type;
+			: report.Summary != null && (type is "DivisionStrength" or "GenderStrength" or "GenderSummary" or "AdmissionCategoryList" or "StudentDataVerification" || StudentDemographicReportQueryService.IsDemographicDistribution(type) || StudentComplianceReportQueryService.IsComplianceReport(type))
+			? StudentRecordReportAppService.ReportTitle(type)
+			: overviewLayout ? "Admissions Overview" : type;
 		var workbook = new ExcelDocument { Sheets = [new() { SheetName = sheetName, Rows = rows }] };
 		if (report.Summary is not { Count: > 0 } summary) return workbook;
 
 		if (type == "Overview")
 		{
 			workbook.Sheets.Add(CountSheet("Activity totals", summary.Where(item => !AdmissionReportCriteria.IsQueueMetric(item.Key))));
-			workbook.Sheets.Add(CountSheet("Current queue", summary.Where(item => AdmissionReportCriteria.IsQueueMetric(item.Key))));
+			workbook.Sheets.Add(CountSheet(overviewLayout ? "Current Pending Work" : "Current queue", summary.Where(item => AdmissionReportCriteria.IsQueueMetric(item.Key))));
 		}
 		else
 		{

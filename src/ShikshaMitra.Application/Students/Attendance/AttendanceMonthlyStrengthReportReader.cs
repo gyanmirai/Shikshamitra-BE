@@ -16,12 +16,15 @@ public class AttendanceMonthlyStrengthReportReader(AttendanceRegisterQueryServic
 
 	internal async Task<AttendanceExportData> ReadAsync(AttendanceReportRequest input, AttendanceReportDefinition definition)
 	{
-		string[] columns = definition.MonthlyAttendance ? [.. StrengthColumns, .. AttendanceStrengthCounts.Columns] : StrengthColumns;
+		var enhanced = input.Criteria != null;
+		var gendersSelected = input.Criteria?.Genders ?? (input.Gender == null ? [] : [input.Gender]);
+		string[] strengthColumns = enhanced ? ["Month", "Board", "Medium", "Class", "Division", "Opening date", "Opening strength", "Closing date", "Closing strength", "Net Change"] : StrengthColumns;
+		string[] columns = definition.MonthlyAttendance ? [.. strengthColumns, .. AttendanceStrengthCounts.Columns] : strengthColumns;
 		var range = await reports.RangeAsync(input.AcademicYearId, input.StartDate, input.EndDate, definition.SingleMonth);
 		var paths = await register.GetExportPathsAsync(input);
 		var calendar = await reports.ReadStrengthCalendarAsync(input.AcademicYearId, range.Start, range.End, paths);
 		var windows = BuildWindows(paths, calendar);
-		if (input.Gender != null) await dimensions.EnsureGenderVisibleAsync(input.AcademicYearId, []);
+		if (gendersSelected.Length > 0) await dimensions.EnsureGenderVisibleAsync(input.AcademicYearId, []);
 		if (windows.Count == 0) return new(columns, [], []);
 
 		var labels = await dimensions.ReadLabelsAsync(paths.Select(path => path.Division).ToArray());
@@ -34,11 +37,10 @@ public class AttendanceMonthlyStrengthReportReader(AttendanceRegisterQueryServic
 			var applicable = batch.Where(fact => calendar.ApplicableDays[fact.DivisionId].Contains(fact.Date)).ToList();
 			subjects.UnionWith(applicable.Select(fact => fact.EnrollmentId));
 			if (subjects.Count > 100_000) throw new BusinessException(AttendanceRegisterExportService.TooLarge);
-			if (input.Gender != null)
+			if (gendersSelected.Length > 0)
 			{
 				var genders = await dimensions.ReadGendersAsync(applicable.Select(fact => fact.StudentId).Distinct().ToArray(), input.AcademicYearId);
-				var requested = input.Gender == "NotRecorded" ? AttendanceStrengthReportDimensions.NotRecorded : input.Gender;
-				applicable = applicable.Where(fact => genders.GetValueOrDefault(fact.StudentId, AttendanceStrengthReportDimensions.NotRecorded) == requested).ToList();
+				applicable = applicable.Where(fact => AttendanceEnhancedReport.GenderMatches(gendersSelected, genders.GetValueOrDefault(fact.StudentId))).ToList();
 			}
 			var approved = definition.MonthlyAttendance
 				? await dimensions.ReadUnsubmittedLeavesAsync(input.AcademicYearId, firstDay, lastDay, applicable)
@@ -66,9 +68,11 @@ public class AttendanceMonthlyStrengthReportReader(AttendanceRegisterQueryServic
 				var label = classLabels[item.Key.Standard];
 				var division = item.Key.Division is Guid divisionId ? labels[divisionId].DivisionName : "Class total";
 				var window = windows[item.Key];
-				object?[] row = [item.Key.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture), label.ClassName, division,
+				object?[] placement = enhanced ? [item.Key.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture), label.BoardName, label.MediumName, label.ClassName, division] : [item.Key.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture), label.ClassName, division];
+				object?[] row = [.. placement,
 					DateLabel(window.FirstOpening, window.LastOpening), item.Value.OpeningStrength,
 					DateLabel(window.FirstClosing, window.LastClosing), item.Value.ClosingStrength];
+				if (enhanced) row = [.. row, item.Value.ClosingStrength - item.Value.OpeningStrength];
 				return definition.MonthlyAttendance ? [.. row, .. item.Value.Attendance.Export()] : row;
 			}).ToList();
 		return new(columns, rows, subjects.ToArray());

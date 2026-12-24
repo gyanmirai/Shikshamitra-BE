@@ -73,7 +73,7 @@ internal static class StudentBirthdayOccurrences
 				where occurrence >= startKey && occurrence <= endKey && occurrence >= birth.BirthDateKey
 				select new Occurrence
 				{
-					StudentId = birth.StudentId, StudentName = birth.Name, DateKey = occurrence,
+					StudentId = birth.StudentId, StudentName = birth.Name, DateKey = occurrence, BirthDateKey = birth.BirthDateKey,
 					StandardId = birth.StandardId, DivisionId = birth.DivisionId,
 					StandardName = birth.StandardName, DivisionName = birth.DivisionName
 				};
@@ -82,7 +82,7 @@ internal static class StudentBirthdayOccurrences
 		return start.Year == end.Year ? InYear(start.Year) : InYear(start.Year).Concat(InYear(end.Year));
 	}
 
-	private static int DateKey(DateOnly date) => date.Year * 10000 + date.Month * 100 + date.Day;
+	internal static int DateKey(DateOnly date) => date.Year * 10000 + date.Month * 100 + date.Day;
 
 	internal static DateOnly FromDateKey(int key) => new(key / 10000, key / 100 % 100, key % 100);
 
@@ -98,5 +98,6 @@ internal static class StudentBirthdayOccurrences
 		public string? StandardName { get; init; }
 		public string? DivisionName { get; init; }
 		public int DateKey { get; init; }
+		public int BirthDateKey { get; init; }
 	}
 }

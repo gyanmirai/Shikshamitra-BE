@@ -26,13 +26,28 @@ public class StudentLeftReportQueryService(StudentDirectoryQueryService director
 	internal async Task<StudentRecordReportPreviewDto> GenerateAsync(StudentRecordReportInput input)
 	{
 		var cohort = await GetCohortAsync(input);
+		var enhanced = input.ListFilters != null;
 		var result = new StudentRecordReportPreviewDto
 		{
 			AsOf = new DateTimeOffset(Clock.Now.ToUniversalTime()),
-			Columns = ["Student", "GR number", "Board", "Medium", "Class", "Division", "Exit date"],
+			Columns = enhanced ? ["GR Number", "Student", "Class", "Division", "Exit Type", "Exit Date", "Exit Reason"] :
+				["Student", "GR number", "Board", "Medium", "Class", "Division", "Exit date"],
 			TotalCount = await AsyncExecuter.LongCountAsync(cohort),
 			ExportSubjects = []
 		};
+		if (enhanced)
+		{
+			var outcomes = await AsyncExecuter.ToListAsync(cohort.GroupBy(row => row.Exit.Outcome)
+				.Select(group => new { Outcome = group.Key, Count = group.Count() }));
+			var counts = outcomes.ToDictionary(row => row.Outcome, row => row.Count);
+			result.Summary = new()
+			{
+				["Total Exits"] = checked((int)result.TotalCount),
+				["Withdrawals"] = counts.GetValueOrDefault("Withdraw"),
+				["Transfers"] = counts.GetValueOrDefault("Transfer"),
+				["Graduations"] = counts.GetValueOrDefault("Graduate")
+			};
+		}
 		if (input.SkipCount >= result.TotalCount) return result;
 
 		var classes = (await standards.GetQueryableAsync()).Where(standard => standard.TenantId == CurrentTenant.Id &&
@@ -60,28 +75,51 @@ public class StudentLeftReportQueryService(StudentDirectoryQueryService director
 			{
 				StudentId = row.Student.Id, ExitId = row.Exit.Id, ProfileYearId = row.Student.AcademicYearId,
 				SourceYearId = row.Enrollment.AcademicYearId, ExitDate = row.Exit.EffectiveDate,
+				row.Exit.Outcome, row.Exit.Reason,
 				row.Student.FirstName, row.Student.MiddleName, row.Student.LastName, row.Student.GrNumber, row.Student.GrNo,
 				standard.Board, standard.Medium, Class = standard.Name, Division = division == null ? null : division.Name
 			};
 		var rows = await AsyncExecuter.ToListAsync(projection);
 		var roles = await access.GetDatabaseRoleNamesAsync();
 		var maskedYears = new HashSet<Guid?>();
+		var privateTextMaskedYears = new HashSet<Guid?>();
 		foreach (var yearId in rows.Select(row => row.ProfileYearId).Concat(rows.Select(row => (Guid?)row.SourceYearId))
 			.Append(input.AcademicYearId).Distinct())
-			if ((await policies.ResolveAsync(yearId)).Policy.IsMasked("Identity", roles)) maskedYears.Add(yearId);
+		{
+			var policy = (await policies.ResolveAsync(yearId)).Policy;
+			if (policy.IsMasked("Identity", roles)) maskedYears.Add(yearId);
+			if (enhanced && StudentRecordsPolicy.SensitiveGroups.Any(group => policy.IsMasked(group, roles))) privateTextMaskedYears.Add(yearId);
+		}
 
 		foreach (var row in rows)
 		{
 			var masked = maskedYears.Contains(input.AcademicYearId) || maskedYears.Contains(row.SourceYearId) || maskedYears.Contains(row.ProfileYearId);
-			result.Rows.Add(new()
+			var name = masked ? "Restricted student" : string.Join(' ', new[] { row.FirstName, row.MiddleName, row.LastName }.Where(name => !string.IsNullOrWhiteSpace(name)));
+			var grNumber = masked ? null : row.GrNumber ?? row.GrNo?.ToString(CultureInfo.InvariantCulture);
+			var exitDate = row.ExitDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+			if (enhanced)
 			{
-				["Student"] = masked ? "Restricted student" : string.Join(' ', new[] { row.FirstName, row.MiddleName, row.LastName }.Where(name => !string.IsNullOrWhiteSpace(name))),
-				["GR number"] = masked ? null : row.GrNumber ?? row.GrNo?.ToString(CultureInfo.InvariantCulture),
+				var reasonMasked = privateTextMaskedYears.Contains(input.AcademicYearId) || privateTextMaskedYears.Contains(row.SourceYearId) || privateTextMaskedYears.Contains(row.ProfileYearId);
+				result.Rows.Add(new()
+				{
+					["GR Number"] = grNumber,
+					["Student"] = name,
+					["Class"] = row.Class ?? "Unassigned class",
+					["Division"] = row.Division ?? "Unassigned division",
+					["Exit Type"] = row.Outcome switch { "Withdraw" => "Withdrawal", "Graduate" => "Graduation", _ => "Transfer" },
+					["Exit Date"] = exitDate,
+					["Exit Reason"] = reasonMasked ? null : row.Reason
+				});
+			}
+			else result.Rows.Add(new()
+			{
+				["Student"] = name,
+				["GR number"] = grNumber,
 				["Board"] = row.Board is { } board ? EducationBoardNames.DisplayName(board) : "Unassigned board",
 				["Medium"] = row.Medium ?? "Unassigned medium",
 				["Class"] = row.Class ?? "Unassigned class",
 				["Division"] = row.Division ?? "Unassigned division",
-				["Exit date"] = row.ExitDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+				["Exit date"] = exitDate
 			});
 			result.ExportSubjects.Add(new(row.StudentId, row.ExitId, row.ProfileYearId));
 		}
@@ -116,7 +154,8 @@ public class StudentLeftReportQueryService(StudentDirectoryQueryService director
 
 		var students = (await directory.GetPopulationAsync(new() { Population = "Former" }))
 			.Where(student => student.Status == StudentLifeCycleStatusEnum.Left);
-		var enrollments = await enrollmentScope.FilterHierarchyAsync(await enrollmentScope.GetQueryableAsync(), input.BoardId, input.MediumId);
+		var enrollments = await enrollmentScope.FilterReportScopeAsync(await enrollmentScope.GetQueryableAsync(), input);
+		var exitTypes = input.ListFilters?.ExitTypes ?? [];
 		var items = (await transitions.GetQueryableAsync()).Where(item => item.TenantId == CurrentTenant.Id);
 		var exits = items.Where(exit => exit.Status == "Applied" && exit.AppliedAt.HasValue && exit.EffectiveDate <= schoolDate &&
 			(exit.Outcome == "Withdraw" || exit.Outcome == "Transfer" || exit.Outcome == "Graduate") &&
@@ -127,8 +166,7 @@ public class StudentLeftReportQueryService(StudentDirectoryQueryService director
 			join enrollment in enrollments on exit.SourceEnrollmentId equals (Guid?)enrollment.Id
 			where exit.EffectiveDate >= firstDate && exit.EffectiveDate <= lastDate &&
 				enrollment.StudentId == student.Id && enrollment.AcademicYearId == exit.AcademicYearId &&
-				(!input.StandardId.HasValue || enrollment.StandardId == input.StandardId) &&
-				(!input.DivisionId.HasValue || enrollment.DivisionId == input.DivisionId) &&
+				(exitTypes.Length == 0 || Enumerable.Contains(exitTypes, exit.Outcome)) &&
 				exit.Id == exits.Where(candidate => candidate.StudentId == student.Id)
 					.OrderByDescending(candidate => candidate.EffectiveDate).ThenByDescending(candidate => candidate.AppliedAt)
 					.ThenByDescending(candidate => candidate.Id).Select(candidate => candidate.Id).FirstOrDefault()

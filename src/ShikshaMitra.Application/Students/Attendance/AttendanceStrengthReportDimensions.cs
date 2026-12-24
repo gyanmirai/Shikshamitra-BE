@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Students.Records;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Students.StudentRecords;
 using ShikshaMitra.TenantSettings.Divisions;
@@ -24,8 +25,24 @@ public class AttendanceStrengthReportDimensions(IRepository<Division, Guid> divi
 	internal async Task<Dictionary<Guid, AttendanceStrengthDivisionLabel>> ReadLabelsAsync(Guid[] divisionIds) =>
 		(await AsyncExecuter.ToListAsync((await divisions.GetQueryableAsync()).Where(division =>
 			division.TenantId == CurrentTenant.Id && Enumerable.Contains(divisionIds, division.Id))
-			.Select(division => new AttendanceStrengthDivisionLabel(division.Id, division.StandardId, division.Standard.Name, division.Standard.SortOrder, division.Name))))
+			.Select(division => new AttendanceStrengthDivisionLabel(division.Id, division.StandardId, division.Standard.Name, division.Standard.SortOrder, division.Name,
+				division.Standard.EducationMediumStage.EducationMedium.EducationBoard.Type, division.Standard.EducationMediumStage.EducationMedium.Name))))
 		.ToDictionary(label => label.Id);
+
+	internal async Task<Dictionary<Guid, string?>> ReadGrNumbersAsync(Guid yearId, Guid[] studentIds)
+	{
+		var sourceYears = new HashSet<Guid?> { yearId };
+		var result = new Dictionary<Guid, string?>();
+		foreach (var batch in studentIds.Chunk(1000))
+		{
+			sourceYears.UnionWith(await ReadIdentityYearsAsync(batch));
+			var identities = await AsyncExecuter.ToListAsync((await students.GetQueryableWithoutAutoIncludesAsync()).Where(student =>
+				student.TenantId == CurrentTenant.Id && Enumerable.Contains(batch, student.Id)).Select(student => new { student.Id, student.GrNumber, student.GrNo }));
+			foreach (var item in identities) result[item.Id] = item.GrNumber ?? item.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture);
+		}
+		await EnsureYearsVisibleAsync(sourceYears);
+		return result;
+	}
 
 	internal async Task EnsureGenderVisibleAsync(Guid academicYearId, Guid[] enrollmentIds)
 	{
@@ -90,7 +107,11 @@ public class AttendanceStrengthReportDimensions(IRepository<Division, Guid> divi
 	}
 }
 
-internal sealed record AttendanceStrengthDivisionLabel(Guid Id, Guid StandardId, string ClassName, int ClassOrder, string DivisionName);
+internal sealed record AttendanceStrengthDivisionLabel(Guid Id, Guid StandardId, string ClassName, int ClassOrder, string DivisionName,
+	EducationBoardType BoardType, string MediumName)
+{
+	internal string BoardName => EducationBoardNames.DisplayName(BoardType);
+}
 
 internal sealed class AttendanceStrengthCounts
 {

@@ -34,7 +34,7 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 	{
 		await actors.EnsureActiveAsync();
 		var definition = Export.Definition(input.ReportType);
-		if (!definition.Summary) throw new BusinessException(Export.Invalid);
+		if (!definition.Summary && input.Criteria == null) throw new BusinessException(Export.Invalid);
 		Export.Normalize(input, definition);
 		using var read = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions
 		{
@@ -105,8 +105,8 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 		}
 		if (!string.IsNullOrEmpty(term))
 		{
-			var matchingTypes = Export.Definitions.Where(report => report.Title.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-				report.FileStem.Contains(term, StringComparison.Ordinal)).Select(report => report.JobType).ToArray();
+			var matchingTypes = Export.Definitions.Where(report => report.Title.Contains(term, StringComparison.OrdinalIgnoreCase) || report.DisplayTitle(true).Contains(term, StringComparison.OrdinalIgnoreCase) ||
+				report.FileStem.Contains(term, StringComparison.Ordinal) || report.DisplayFileStem(true).Contains(term, StringComparison.Ordinal)).Select(report => report.JobType).ToArray();
 			var matchesReady = "report ready".Contains(term, StringComparison.Ordinal);
 			query = query.Where(row => Enumerable.Contains(matchingTypes, row.ReportType) ||
 				(row.ExpiresAt <= now ? "expired" : row.Status.ToLower()).Contains(term) ||
@@ -157,7 +157,7 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 		var content = await blobs.GetAllBytesOrNullAsync(job.BlobName) ?? throw new BusinessException(Export.NotReady);
 		await read.CompleteAsync();
 		return new(content, request.Format == Export.Pdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-			FileName(job, definition, request.Format));
+			FileName(job, definition, request.Format, request.Criteria != null));
 	}
 
 	private async Task<StudentRecordReportJob> GetOwnedAsync(Guid id)
@@ -174,21 +174,22 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 		var canDownload = false;
 		if (!expired && job.Status == "Completed" && job.BlobName != null)
 		{
-			var key = new ScopeKey(request.AcademicYearId, request.BoardId, request.EducationMediumId, request.StandardId, request.DivisionId, request.AssignedClassesOnly);
+			var key = new ScopeKey(request.AcademicYearId, request.BoardId, request.EducationMediumId, request.StandardId, request.DivisionId, request.AssignedClassesOnly,
+				request.Criteria == null ? null : JsonSerializer.Serialize(new { request.Criteria.BoardIds, request.Criteria.MediumIds, request.Criteria.ClassIds, request.Criteria.DivisionIds }));
 			if (!cache.TryGetValue(key, out var hash)) cache[key] = hash = await export.CaptureAsync(request);
 			canDownload = hash == job.AuthorityHash;
 		}
 		return new()
 		{
-			Id = job.Id, ReportType = definition.ReportType, Request = request, Format = request.Format, FileName = FileName(job, definition, request.Format),
+			Id = job.Id, ReportType = definition.ReportType, Request = request, Format = request.Format, FileName = FileName(job, definition, request.Format, request.Criteria != null),
 			Status = expired ? "Expired" : job.Status, CreationTime = job.CreationTime, ExpiresAt = job.ExpiresAt, RowCount = job.RowCount,
 			CompletedAt = job.Status == "Completed" ? job.LastModificationTime : null, ErrorCode = job.ErrorCode,
 			CanDownload = canDownload, CanCancel = canCancel && !expired && job.Status is "Queued" or "Generating"
 		};
 	}
 
-	private static string FileName(StudentRecordReportJob job, AttendanceReportDefinition definition, string format) =>
-		$"{definition.FileStem}-{job.CreationTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.{(format == Export.Pdf ? "pdf" : "xlsx")}";
+	private static string FileName(StudentRecordReportJob job, AttendanceReportDefinition definition, string format, bool enhanced) =>
+		$"{definition.DisplayFileStem(enhanced)}-{job.CreationTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.{(format == Export.Pdf ? "pdf" : "xlsx")}";
 
 	private static bool TryReadFileSearch(string? term, out DateTime date, out string format, out string jobType)
 	{
@@ -201,7 +202,7 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 		var stemEnd = extensionStart - dateFormat.Length - 1;
 		if (stemEnd <= 0 || term[stemEnd] != '-') return false;
 		var stem = term[..stemEnd];
-		var definition = Export.Definitions.FirstOrDefault(report => report.FileStem == stem);
+		var definition = Export.Definitions.FirstOrDefault(report => report.FileStem == stem || report.DisplayFileStem(true) == stem);
 		if (definition == null || !DateTime.TryParseExact(term.AsSpan(stemEnd + 1, dateFormat.Length), dateFormat, CultureInfo.InvariantCulture,
 			DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out date) || date.Date == DateTime.MaxValue.Date) return false;
 		format = term[(extensionStart + 1)..] switch { "pdf" => Export.Pdf, "xlsx" => Export.Excel, _ => string.Empty };
@@ -228,5 +229,5 @@ public class AttendanceRegisterExportAppService(IRepository<StudentRecordReportJ
 			_ => query.OrderByDescending(row => row.CreationTime)
 		};
 
-	private sealed record ScopeKey(Guid Year, Guid? Board, Guid? Medium, Guid? Standard, Guid? Division, bool AssignedOnly);
+	private sealed record ScopeKey(Guid Year, Guid? Board, Guid? Medium, Guid? Standard, Guid? Division, bool AssignedOnly, string? Criteria);
 }

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
 using Volo.Abp.Security.Claims;
 using Xunit;
 
@@ -43,7 +44,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var page = await WithUnitOfWorkAsync(() => reader.ReadAsync(request));
 			page.TotalCount.ShouldBe(1);
 			page.Rows.Single()["Registration handoff"].ShouldBe("Transferred");
-			page.Rows.Single()["Applicant"].ShouldBe("AcademicFilter Patel");
+			page.Rows.Single()["Student"].ShouldBe("AcademicFilter Patel");
 			request.SkipCount = 1;
 			page = await WithUnitOfWorkAsync(() => reader.ReadAsync(request));
 			page.TotalCount.ShouldBe(1);
@@ -63,6 +64,63 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			request.Sorting = "Inquiry date asc";
 			page = await WithUnitOfWorkAsync(() => reader.ReadAsync(request));
 			page.Rows.Single()["Inquiry date"].ShouldBe("2026-10-10");
+		});
+
+	[Fact]
+	public Task Inquiry_report_matches_multiple_choices_and_uses_the_latest_recorded_staff_actions() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var first = await CreateAcademicFilterFixtureAsync();
+			var second = await CreateAcademicFilterFixtureAsync();
+			var year = (await WithUnitOfWorkAsync(() => _cycleRepository.GetAsync(first.Offering.AdmissionCycleId))).AcademicYearId;
+			var handler = Guid.NewGuid();
+			var followUpActor = Guid.NewGuid();
+			var oldActor = Guid.NewGuid();
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var users = GetRequiredService<IIdentityUserRepository>();
+				foreach (var (id, name) in new[] { (handler, "Last Handler"), (followUpActor, "Latest Follow-up"), (oldActor, "Earlier Staff") })
+					await users.InsertAsync(new IdentityUser(id, id.ToString("N"), $"{id:N}@example.test", TestTenantId) { Name = name }, true);
+				var application = await _applicationRepository.GetAsync(first.ApplicationId);
+				var inquiry = await GetRequiredService<IRepository<AdmissionInquiry, Guid>>().GetAsync(application.InquiryId!.Value);
+				var events = GetRequiredService<IRepository<AdmissionActivity, Guid>>();
+				foreach (var (type, id, metadata) in new (string, Guid, string?)[]
+				{
+					("InquiryDetailsUpdated", oldActor, null), ("InquiryContactRecorded", handler, null),
+					("InquiryFollowUpNoteRecorded", oldActor, null), ("InquiryFollowUpCompleted", followUpActor, null),
+					("InquiryFollowUpScheduled", oldActor, null), ("InquiryCreated", oldActor, """{"IsPublic":true}""")
+				})
+				{
+					var item = new AdmissionActivity(Guid.NewGuid(), TestTenantId, type, type, inquiry.ApplicantId,
+						inquiryId: inquiry.Id, metadataJson: metadata);
+					item.RecordHandler(id, null);
+					await events.InsertAsync(item, true);
+				}
+			});
+
+			var reader = GetRequiredService<AdmissionReportInquiryReader>();
+			var request = new AdmissionReportInput
+			{
+				AcademicYearId = year, MaxResultCount = 1,
+				InquiryFilters = new() { OfferingIds = [first.Offering.Id, second.Offering.Id], InquiryStatuses = [0, 2] }
+			};
+			(await WithUnitOfWorkAsync(() => reader.ReadAsync(request))).TotalCount.ShouldBe(2);
+			request.InquiryFilters.HandlerIds = [handler];
+			request.InquiryFilters.FollowUpActorIds = [followUpActor, oldActor];
+			var preview = await WithUnitOfWorkAsync(() => reader.ReadAsync(request));
+			preview.TotalCount.ShouldBe(1);
+			preview.Rows.Single()["Last Handled By"].ShouldBe("Last Handler");
+			preview.Rows.Single()["Latest Follow-up By"].ShouldBe("Latest Follow-up");
+			preview.Columns.ShouldNotContain("Counsellor");
+			var actorOptions = await WithUnitOfWorkAsync(async () =>
+			{
+				var scoped = await GetRequiredService<AdmissionInquiryScopeAccessService>().GetScopedQueryAsync();
+				return await reader.ReadActorOptionsAsync(scoped.Where(inquiry => inquiry.AdmissionOfferingId == first.Offering.Id));
+			});
+			actorOptions.Handlers.Single().Id.ShouldBe(handler);
+			actorOptions.FollowUpActors.Single().Id.ShouldBe(followUpActor);
+			request.InquiryFilters.FollowUpActorIds = [oldActor];
+			(await WithUnitOfWorkAsync(() => reader.ReadAsync(request))).TotalCount.ShouldBe(0);
 		});
 
 	[Fact]
@@ -122,6 +180,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			};
 
 			var page = await WithUnitOfWorkAsync(() => reader.ReadAsync(request));
+			page.Columns.Take(2).ShouldBe(["Student", "Student Number"]);
 			page.TotalCount.ShouldBe(1);
 			page.Rows.Single()["Document"].ShouldBe("Birth certificate");
 			page.Rows.Single()["Verification status"].ShouldBe("Replacement requested");
@@ -129,6 +188,41 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			page.Summary["verifiedCases"].ShouldBe(0);
 			request.DocumentStatus = "missing";
 			(await WithUnitOfWorkAsync(() => reader.ReadAsync(request))).TotalCount.ShouldBe(0);
+		});
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public Task Document_verification_filters_and_totals_use_the_same_rows(bool requiredOnly) =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var birth = new AdmissionDocumentRequirement { Code = "BIRTH", Name = "Birth certificate" };
+			var optional = new AdmissionDocumentRequirement { Code = "EXTRA", Name = "Extra certificate", Requirement = "optional" };
+			var fixture = await CreateReportDocumentFixtureAsync(HandoffPolicy(birth, optional));
+			await AddReportEvidenceAsync(fixture, birth, version: 1, decision: "rejected");
+			var reader = GetRequiredService<AdmissionReportDocumentReader>();
+			var request = new AdmissionReportInput
+			{
+				ReportType = "Documents", DocumentSection = "admissions", AcademicYearId = fixture.YearId,
+				DocumentFilters = new() { OfferingIds = [fixture.OfferingId], DocumentTypes = ["Birth certificate", "Extra certificate"],
+					Statuses = ["replacementRequested", "missing"], Requirements = requiredOnly ? ["required"] : [] },
+				MaxResultCount = 1, Sorting = "Document asc"
+			};
+			var page = await WithUnitOfWorkAsync(() => reader.ReadAsync(request));
+			page.Columns.ShouldBe(["Student Number", "Student", "Document", "Verification Status", "Next Step"]);
+			page.TotalCount.ShouldBe(requiredOnly ? 1 : 2);
+			page.Summary!["Students With Pending Documents"].ShouldBe(1);
+			page.Summary["Pending Documents"].ShouldBe(1);
+			page.Rows.Single()["Verification Status"].ShouldBe("Replacement Requested");
+			page.Rows.Single()["Next Step"].ShouldBe("Review Replacement");
+			request.DocumentFilters.DocumentTypes = ["Extra certificate"];
+			var optionalReport = await WithUnitOfWorkAsync(() => reader.ReadAsync(request));
+			optionalReport.TotalCount.ShouldBe(requiredOnly ? 0 : 1);
+			optionalReport.Summary!["Pending Documents"].ShouldBe(0);
+			if (!requiredOnly) optionalReport.Rows.Single()["Verification Status"].ShouldBe("Missing Optional");
+			var options = await WithUnitOfWorkAsync(() => reader.ReadTypeOptionsAsync(request));
+			options.ShouldContain("Birth certificate");
+			options.ShouldContain("Extra certificate");
 		});
 
 	[Theory]

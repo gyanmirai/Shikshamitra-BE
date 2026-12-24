@@ -182,6 +182,14 @@ public class TransportMemberApplicationAppService(
 		var member = await GetMemberForYearAsync(memberId, academicYearId);
 		var previousStatus = member.Status;
 		var effectiveDate = input.EffectiveDate ?? Clock.Now;
+		if (member.MemberType == TransportMemberType.Student)
+		{
+			var latest = await GetLatestMemberAssignmentAsync(member.Id, academicYearId);
+			if (input.Status == TransportMemberStatus.Inactive && member.Status == TransportMemberStatus.Active && latest != null &&
+				(latest.IsCurrent || latest.GetDiscontinuation() != null || latest.EffectiveTo?.Date >= Clock.Now.Date) ||
+				input.Status == TransportMemberStatus.Active && latest?.GetDiscontinuation() != null)
+				throw new BusinessException(TransportErrorCodes.DiscontinuationRequired);
+		}
 
 		if (input.Status == TransportMemberStatus.Inactive)
 		{
@@ -764,6 +772,9 @@ public class TransportMemberApplicationAppService(
 		}
 
 		var prior = member == null ? null : await GetLatestMemberAssignmentAsync(member.Id, yearScopeId);
+		if (application.ApplicationType is TransportApplicationType.StopChange or TransportApplicationType.RouteTransfer &&
+			prior?.GetDiscontinuation() != null)
+			throw new BusinessException(TransportErrorCodes.DiscontinuationChanged);
 		if (application.ApplicationType == TransportApplicationType.RouteTransfer)
 		{
 			if (application.GetParentConfirmationMethod() == null)
@@ -829,6 +840,7 @@ public class TransportMemberApplicationAppService(
 		var seatPlanForNewAssignment = await seating.PrepareApprovalAsync(yearScopeId, routeId.Value, assignmentId,
 			priorAssignmentId, selection.Pickup, selection.Drop, application.StudentId.HasValue, effectiveDate, input.SeatSelections);
 		var fare = await ResolveFareAsync(yearId, routeId.Value, selection, date);
+		var reactivatingDiscontinuedMember = member?.Status == TransportMemberStatus.Inactive && prior?.GetDiscontinuation() != null;
 		if (application.ApplicationType == TransportApplicationType.RouteTransfer &&
 			(application.EstimatedFeeAmount != fare?.Amount ||
 			 application.GetTransferConfirmedFeePeriod() != (await pricingModel.ResolveAsync(yearId, date))?.FeePeriod))
@@ -874,7 +886,11 @@ public class TransportMemberApplicationAppService(
 		await memberAssignmentRepository.InsertAsync(assignment, autoSave: false);
 		await seating.CommitAsync(seatPlanForNewAssignment, effectiveDate);
 		if (date <= schoolToday)
+		{
 			await sourceFlags.SetAsync(member.MemberType, member.SourceId, true);
+			if (reactivatingDiscontinuedMember)
+				await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureMembershipAsync(member);
+		}
 		else
 		{
 			var localStart = date.ToDateTime(TimeOnly.MinValue);
@@ -996,6 +1012,8 @@ public class TransportMemberApplicationAppService(
 		{
 			throw new BusinessException(TransportErrorCodes.MemberNotFound);
 		}
+		if ((await GetLatestMemberAssignmentAsync(member.Id, academicYearId))?.GetDiscontinuation() != null)
+			throw new BusinessException(TransportErrorCodes.DiscontinuationChanged);
 
 		return member;
 	}
@@ -1135,6 +1153,13 @@ public class TransportMemberApplicationAppService(
 		var existingMember = existingMemberId.HasValue
 			? await memberRepository.FindAsync(existingMemberId.Value)
 			: await FindMemberBySourceAsync(academicYearId, input.MemberType, sourceId);
+		if (input.ApplicationType == TransportApplicationType.NewEnrollment && existingMember is { Status: TransportMemberStatus.Active, MemberType: TransportMemberType.Student })
+		{
+			var latest = await GetLatestMemberAssignmentAsync(existingMember.Id, academicYearId);
+			if (latest?.GetDiscontinuation() != null)
+				existingMember = await LazyServiceProvider.LazyGetRequiredService<TransportDiscontinuationFinalizer>()
+					.FinalizeAsync(latest, await pricingModel.GetSchoolDateAsync(Clock.Now));
+		}
 
 		if (input.ApplicationType == TransportApplicationType.NewEnrollment &&
 			existingMember is { Status: TransportMemberStatus.Active })
@@ -1669,12 +1694,13 @@ public class TransportMemberApplicationAppService(
 		var memberAssignmentQuery = await memberAssignmentRepository.GetQueryableAsync();
 		var memberQuery = await memberRepository.GetQueryableAsync();
 		var tenantId = CurrentTenant.Id;
+		var reservationDate = reserveFrom ?? ToTimestamp(await pricingModel.GetSchoolDateAsync(Clock.Now));
 		var currentMemberAssignments = await AsyncExecuter.ToListAsync(
 			from assignment in memberAssignmentQuery
 			join member in memberQuery on assignment.MemberId equals member.Id
 			where assignment.AcademicYearId == academicYearId && member.AcademicYearId == academicYearId &&
 				assignment.TenantId == tenantId && member.TenantId == tenantId &&
-				(assignment.EffectiveTo == null || reserveFrom.HasValue && assignment.EffectiveTo > reserveFrom) &&
+				(assignment.EffectiveTo == null || assignment.EffectiveTo > reservationDate) &&
 				Enumerable.Contains(routeIds, assignment.RouteId) &&
 				(!excludingMemberId.HasValue || assignment.MemberId != excludingMemberId.Value)
 			select new { assignment.RouteId, assignment.PickupStopId, assignment.DropStopId, member.MemberType,

@@ -37,8 +37,8 @@ public partial class StudentFeeStructureAppService
 			.GetListAsync(row => row.TenantId == CurrentTenant.Id && row.AcademicYearId == input.AcademicYearId &&
 				row.StudentId == studentId && row.EntityId == assignment.Id && row.EntityType == FinanceAuditEntityTypes.FeeAdjustment &&
 				(row.Action == OptionalServiceStopped || row.Action == OptionalServiceRestarted || row.Action == OptionalServiceEnabled ||
-					row.Action == TransportStudentFeeSyncJob.Applied));
-		var serviceLog = serviceEvents.Where(row => row.Action != TransportStudentFeeSyncJob.Applied).ToList();
+					row.Action == TransportStudentFeeSyncJob.Applied || row.Action == TransportFeeDiscontinued || row.Action == TransportFeeDiscontinuationReviewRequired));
+		var serviceLog = serviceEvents.Where(row => row.Action is OptionalServiceStopped or OptionalServiceRestarted or OptionalServiceEnabled).ToList();
 		var transportFees = serviceEvents.Where(row => row.Action == TransportStudentFeeSyncJob.Applied).ToDictionary(row => row.Id,
 			row => ReadAssignmentHistory<TransportFeeAppliedEvidence>(row.ContextJson, ref incomplete, OptionalServiceAuditJson));
 
@@ -167,6 +167,24 @@ public partial class StudentFeeStructureAppService
 				new("New assigned amount", null, fee.AssignedAmount, "money"),
 			];
 			activity.Add(new(row.Id.ToString(), "Approved transport fee synchronized", UtcTimestamp(row.OccurredAt),
+				row.ActorUserId, row.ActorNameSnapshot, row.Reason, details));
+		}
+		foreach (var row in serviceEvents.Where(row => row.Action is TransportFeeDiscontinued or TransportFeeDiscontinuationReviewRequired))
+		{
+			var discontinuation = ReadAssignmentHistory<TransportDiscontinuationAuditEvidence>(row.ContextJson, ref incomplete, OptionalServiceAuditJson);
+			if (discontinuation == null) continue;
+			var outcome = discontinuation.Outcome;
+			List<AssignmentHistoryChange> details =
+			[
+				new("Last transport service date", null, FormatHistoryDate(discontinuation.Request.LastServiceDate), "date"),
+				new("Installments cancelled", null, outcome.CancelledInstallmentCount, null),
+				new("Amount cancelled", null, outcome.CancelledAmount, "money"),
+				new("Installments retained", null, outcome.RetainedInstallmentCount, null),
+				new("Amount retained", null, outcome.RetainedAmount, "money"),
+			];
+			if (outcome.ReviewMessage != null) details.Add(new("Finance review", null, outcome.ReviewMessage, null));
+			activity.Add(new(row.Id.ToString(), row.Action == TransportFeeDiscontinuationReviewRequired
+				? "Transport discontinued — Finance review required" : "Transport fee discontinued", UtcTimestamp(row.OccurredAt),
 				row.ActorUserId, row.ActorNameSnapshot, row.Reason, details));
 		}
 

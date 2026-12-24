@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Students;
+using ShikshaMitra.Transport.Notifications;
 using Volo.Abp.BackgroundJobs;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
@@ -24,7 +25,7 @@ public sealed class TransportAssignmentActivationJob(
 	IRepository<TransportMember, Guid> members,
 	TransportMemberSourceFlags sourceFlags,
 	TransportPricingModelReader pricingModel,
-	IClock clock) : AsyncBackgroundJob<TransportAssignmentActivationArgs>, ITransientDependency
+	IClock clock, TransportWorkflowNotificationCapture notifications) : AsyncBackgroundJob<TransportAssignmentActivationArgs>, ITransientDependency
 {
 	public override async Task ExecuteAsync(TransportAssignmentActivationArgs input)
 	{
@@ -37,14 +38,18 @@ public sealed class TransportAssignmentActivationJob(
 			(!assignment.EffectiveTo.HasValue || DateOnly.FromDateTime(assignment.EffectiveTo.Value) > today))
 		{
 			var member = await members.FindAsync(assignment.MemberId);
-			if (member is { Status: TransportMemberStatus.Active } && member.TenantId == assignment.TenantId &&
+			if (member != null && (member.Status == TransportMemberStatus.Active ||
+				member.Status == TransportMemberStatus.Inactive && member.EffectiveTo.HasValue && assignment.EffectiveFrom >= member.EffectiveTo.Value && assignment.ApplicationId.HasValue) &&
+				member.TenantId == assignment.TenantId &&
 				member.AcademicYearId == assignment.AcademicYearId &&
 				(member.AcademicYearId.HasValue || member.AcademicMediumId == assignment.AcademicMediumId) &&
 				(!member.EffectiveFrom.HasValue || member.EffectiveFrom <= assignment.EffectiveFrom))
 			{
+				var reactivating = member.Status == TransportMemberStatus.Inactive;
 				member.Activate(assignment.RouteId, assignment.StopId, assignment.EffectiveFrom, assignment.Remarks);
 				await members.UpdateAsync(member, autoSave: false);
 				await sourceFlags.SetAsync(member.MemberType, member.SourceId, true);
+				if (reactivating) await notifications.CaptureMembershipAsync(member);
 			}
 		}
 

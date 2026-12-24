@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Students.Compliance;
 using ShikshaMitra.Students.Records;
@@ -17,6 +18,94 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Enhanced_compliance_reports_filter_saved_statuses_and_protect_exports() => RunCertificationScenarioAsync(async () =>
+	{
+		var offering = await CreateAvailableOfferingAsync((await CreateAndPublishWorkflowAsync()).Id);
+		var recorded = await CreateExistingStudentAsync(offering, "ComplianceRecorded", "Student");
+		var missing = await CreateExistingStudentAsync(offering, "ComplianceMissing", "Student");
+		var complete = await CreateExistingStudentAsync(offering, "ComplianceComplete", "Student");
+		foreach (var student in new[] { recorded, missing, complete }) await GrantCompletedRecordAsync(student);
+		await SetPortalFixturePropertyAsync<EducationBoard>(offering.BoardId, nameof(EducationBoard.Type), EducationBoardType.GSEB);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var repository = GetRequiredService<IRepository<StudentIdentityCompliance, Guid>>();
+			var first = new StudentIdentityCompliance(Guid.NewGuid(), TestTenantId, recorded.Id);
+			first.SetAadhaar("fixture-encrypted", "fixture-hash", "1234", null, IdentityVerificationStatus.Mismatch);
+			first.SetApaar("123456789012", ConsentStatus.Refused, DateTimeOffset.UtcNow, IdentityVerificationStatus.Pending);
+			first.MarkUdiseExported(new DateTimeOffset(2026, 12, 1, 20, 0, 0, TimeSpan.Zero));
+			first.SetAdministrativeIdentifiers("PEN12345678", "UDISE12345678", UdiseSyncStatus.NeedsCorrection);
+			first.SetBenefitTracking(true, ScholarshipStatus.Applied, "Fixture scheme", "APP12345678", "CAST12345678", IdentityVerificationStatus.Pending);
+			await repository.InsertAsync(first, true);
+			var second = new StudentIdentityCompliance(Guid.NewGuid(), TestTenantId, complete.Id);
+			second.SetAadhaar("fixture-encrypted-two", "fixture-hash-two", "9876", null, IdentityVerificationStatus.Verified);
+			second.SetApaar("987654321012", ConsentStatus.Granted, DateTimeOffset.UtcNow, IdentityVerificationStatus.Verified);
+			second.SetAdministrativeIdentifiers("PEN87654321", "UDISE87654321", UdiseSyncStatus.Ready);
+			second.SetBenefitTracking(false, ScholarshipStatus.Approved, "Fixture scheme", "APP87654321", "CAST87654321", IdentityVerificationStatus.Verified);
+			await repository.InsertAsync(second, true);
+		});
+		var reports = GetRequiredService<IStudentRecordReportAppService>();
+		var input = new StudentRecordReportInput { ReportType = "UdiseBaseline", AcademicYearId = recorded.AcademicYearId,
+			ListFilters = new() { StandardIds = [offering.StandardId], AadhaarStatuses = ["Mismatch"], PenAvailability = ["Recorded"],
+				LastUdiseExportFrom = new DateOnly(2026, 12, 2), LastUdiseExportTo = new DateOnly(2026, 12, 2) } };
+		var udise = await reports.PreviewAsync(input);
+		udise.Columns.ShouldBe(["GR Number", "Student", "Board", "Medium", "Class", "Division", "Aadhaar (Masked)", "Aadhaar Verification", "APAAR (Masked)", "APAAR Verification",
+			"APAAR Consent", "PEN (Masked)", "UDISE Code (Masked)", "UDISE Sync Status", "Last UDISE Export"]);
+		udise.Rows.Single()["UDISE Sync Status"].ShouldBe("Needs Correction");
+		udise.Rows.Single()["Aadhaar (Masked)"].ShouldBe("XXXX-XXXX-1234");
+		udise.Summary!["Needs Correction"].ShouldBe(1);
+		JsonSerializer.Serialize(udise).ShouldNotContain("123456789012");
+		await AssertEnhancedStudentListFilesAsync(reports, input);
+		input.ListFilters.LastUdiseExportFrom = new DateOnly(2026, 12, 3);
+		input.ListFilters.LastUdiseExportTo = new DateOnly(2026, 12, 3);
+		(await reports.PreviewAsync(input)).TotalCount.ShouldBe(0);
+		input.ReportType = "GujaratCompliance";
+		input.ListFilters = new() { BoardIds = [offering.BoardId], StandardIds = [offering.StandardId], ComplianceMissingFields = ["MissingRecord", "Pen"] };
+		var gseb = await reports.PreviewAsync(input);
+		gseb.Columns.ShouldBe(udise.Columns);
+		gseb.Rows.Single()["Student"].ShouldBe("ComplianceMissing Student");
+		gseb.Summary!["Missing Compliance Records"].ShouldBe(1);
+		await AssertEnhancedStudentListFilesAsync(reports, input);
+		input.ReportType = "IdentityExceptions";
+		input.ListFilters = new() { StandardIds = [offering.StandardId], IdentityIssueTypes = ["AadhaarVerification", "ApaarConsent"], AadhaarStatuses = ["Mismatch", "NotProvided"] };
+		var issues = await reports.PreviewAsync(input);
+		issues.Columns.ShouldBe(["GR Number", "Student", "Class", "Division", "Aadhaar (Masked)", "Aadhaar Verification", "APAAR (Masked)", "APAAR Verification", "APAAR Consent", "Issues", "Issue Count"]);
+		issues.TotalCount.ShouldBe(2);
+		issues.Summary!["Students With Issues"].ShouldBe(2);
+		issues.Summary["Total Issues"].ShouldBe(7);
+		issues.Rows.Single(row => row["Student"] == "ComplianceRecorded Student")["Issue Count"].ShouldBe("3");
+		await AssertEnhancedStudentListFilesAsync(reports, input);
+		input.ClientKey = Guid.NewGuid().ToString("N");
+		var issueJob = await reports.CreateAsync(input);
+		await GetRequiredService<StudentRecordReportRunner>().RunAsync(issueJob.Id);
+		input.ReportType = "EligibilityTracking";
+		input.ListFilters = new() { StandardIds = [offering.StandardId], RteStatuses = ["Yes", "NotRecorded"], ScholarshipStatuses = ["Applied", "NotRecorded"] };
+		var benefits = await reports.PreviewAsync(input);
+		benefits.Columns.ShouldBe(["GR Number", "Student", "Class", "Division", "RTE Status", "Scholarship Scheme", "Scholarship Status", "Application Number (Masked)", "Caste Certificate (Masked)", "Caste Certificate Verification"]);
+		benefits.Summary!["RTE Students"].ShouldBe(1);
+		benefits.Summary["Scholarship Applied"].ShouldBe(1);
+		benefits.Rows.Single(row => row["Student"] == "ComplianceMissing Student")["RTE Status"].ShouldBe("Not Recorded");
+		JsonSerializer.Serialize(benefits).ShouldNotContain("APP12345678");
+		await AssertEnhancedStudentListFilesAsync(reports, input);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var repository = GetRequiredService<IRepository<StudentIdentityCompliance, Guid>>();
+			var row = await repository.GetAsync(item => item.StudentId == recorded.Id);
+			row.SetAadhaar("fixture-encrypted", "fixture-hash", "1234", null, IdentityVerificationStatus.Verified);
+			row.SetApaar("123456789012", ConsentStatus.Granted, DateTimeOffset.UtcNow, IdentityVerificationStatus.Verified);
+			await repository.UpdateAsync(row, true);
+		});
+		(await Should.ThrowAsync<BusinessException>(() => reports.DownloadAsync(issueJob.Id))).Code.ShouldBe("Students:Records:ReportAuthorityChanged");
+		var policy = StudentRecordsPolicy.Starter();
+		policy.Access.Masks = [new() { FieldGroup = "Identity", AllowedRoleNames = [] }];
+		await PublishDirectoryPolicyAsync(policy);
+		(await Should.ThrowAsync<BusinessException>(() => reports.PreviewAsync(input))).Code.ShouldBe("Students:Records:RestrictedFields");
+		input.ListFilters = new() { StandardIds = [offering.StandardId] };
+		var restricted = await reports.PreviewAsync(input);
+		restricted.Summary!.Keys.ShouldBe(["Total Students"]);
+		restricted.Rows.ShouldAllBe(row => row["Scholarship Status"] == "Restricted");
+	});
+
 	[Theory]
 	[InlineData("UdiseBaseline")]
 	[InlineData("GujaratCompliance")]

@@ -13,6 +13,18 @@ public class AttendanceReportRequest : AttendanceRegisterInput
 {
 	[MaxLength(32), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ReportType { get; set; }
 	[MaxLength(11), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Gender { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public AttendanceReportCriteria? Criteria { get; set; }
+}
+
+public class AttendanceReportCriteria
+{
+	public Guid[] BoardIds { get; set; } = [];
+	public Guid[] MediumIds { get; set; } = [];
+	public Guid[] ClassIds { get; set; } = [];
+	public Guid[] DivisionIds { get; set; } = [];
+	public string[] Genders { get; set; } = [];
+	public string[] AttendanceStatuses { get; set; } = [];
+	public string[] RecordingStatuses { get; set; } = [];
 }
 
 public class AttendanceRegisterExportInput : AttendanceReportRequest
@@ -26,6 +38,7 @@ public class AttendanceReportPreviewDto
 	public string[] Columns { get; set; } = [];
 	public List<Dictionary<string, string?>> Rows { get; set; } = [];
 	public int TotalCount { get; set; }
+	public Dictionary<string, string>? Summary { get; set; }
 }
 
 public class AttendanceRegisterExportHistoryInput : PagedAndSortedResultRequestDto

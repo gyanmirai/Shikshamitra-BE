@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Audit;
@@ -44,13 +45,26 @@ public class EmployeeSensitiveStorageApi_Tests(ShikshaMitraApiTestFactory factor
 		response.EnsureSuccessStatusCode();
 		var payroll = await Client.GetFromJsonAsync<EmployeePayrollResponse>(url, JsonOptions);
 		payroll!.BankDetails!.AccountNumber.ShouldBe(bank.AccountNumber);
+		using var reader = Factory.CreateClient();
+		reader.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			$"{ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View},{ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View}");
+		var masked = await reader.GetFromJsonAsync<EmployeePayrollResponse>(url, JsonOptions);
+		masked!.BankDetails!.AccountNumber.ShouldBe("XXXX7890");
 
 		using var scope = Factory.Services.CreateScope();
 		var services = scope.ServiceProvider;
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-		var change = await db.Set<HrAuditEvent>().SingleAsync(x => x.EntityId == employee.Id && x.EntityType == "employee_bank");
+		var entries = await db.Set<HrAuditEvent>().Where(x => x.EntityId == employee.Id && x.EntityType == "employee_bank").ToListAsync();
+		var reveal = entries.SingleOrDefault(x => x.Action == "revealed");
+		reveal.ShouldNotBeNull();
+		reveal.ActorUserId.ShouldBe(Guid.Parse(TestAuthHandler.TestUserId));
+		reveal.TenantId.ShouldBe(Guid.Parse(TestAuthHandler.TestTenantId));
+		reveal.ChangedFieldsJson.ShouldBeNull();
+		reveal.ContextJson.ShouldBeNull();
+		reveal.Summary.ShouldBe("Staff bank account number viewed.");
+		var change = entries.Single(x => x.Action == "updated");
 		change.ActorUserId.ShouldNotBeNull();
 		change.ChangedFieldsJson.ShouldNotBeNull().ShouldContain("7890");
 		foreach (var value in new[] { bank.AccountNumber, bank.IfscCode, bank.AccountHolderName, bank.BankName })

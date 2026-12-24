@@ -23,8 +23,7 @@ public partial class EmployeeApplicationAppService
 		using var finalizationUnitOfWork = unitOfWorkManager.Begin(
 			new AbpUnitOfWorkOptions { IsTransactional = true },
 			requiresNew: true);
-		await payrollFence.LockAsync();
-		var application = await GetApplicationAsync(id);
+		var application = await GetApplicationAsync(id, forFinalization: true);
 		var salaryRequestKey = $"onboarding:{id:D}";
 		if (application.Status == EmployeeApplicationStatus.Finalized && application.FinalizedEmployeeId is { } finalizedEmployeeId)
 		{

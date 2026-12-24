@@ -68,6 +68,7 @@ public sealed class StudentDiaryRemarkDto : EntityDto<Guid>
 	public Guid? RecipientUserId { get; set; }
 	public string? RecipientName { get; set; }
 	public string? AuthorName { get; set; }
+	public string? AuthorRole { get; set; }
 	public DateTime CreationTime { get; set; }
 	public DateTime? LastModificationTime { get; set; }
 	public bool IsWithdrawn { get; set; }

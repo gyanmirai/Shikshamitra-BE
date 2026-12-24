@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Finance.Accounts.CashManagement;
 using ShikshaMitra.Finance.Fees.FeeRefund;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
@@ -90,6 +91,11 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 		builder.Ignore<CashCommandRecord>();
 
 		builder.ApplyConfigurationsFromAssembly(typeof(ShikshaMitraDbContext).Assembly);
+		// SQLite cannot order DateTimeOffset directly. Keep server-side pagination in chronological order.
+		if (Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")
+			builder.Entity<NotificationInfo>().Property(x => x.NotificationTime)
+				.HasConversion(value => value.UtcTicks, ticks => new System.DateTimeOffset(ticks, System.TimeSpan.Zero));
+
 		// These payroll children carry only EmployeeId. Scope every query through their owning staff record.
 		builder.Entity<EmployeePayrollDetails>().HasQueryFilter(x =>
 			CurrentTenant.Id.HasValue && x.Employee.TenantId == CurrentTenant.Id && !x.Employee.IsDeleted);

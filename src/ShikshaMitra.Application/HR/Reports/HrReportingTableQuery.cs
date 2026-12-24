@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace ShikshaMitra.HR.Reports;
 
-public sealed class HrReportingTableQuery
+public sealed partial class HrReportingTableQuery
 {
 	private readonly HrReportTableQueryDto _query;
 	private readonly Dictionary<string, HrReportFieldDto> _fields;
@@ -17,11 +17,16 @@ public sealed class HrReportingTableQuery
 		_query = query ?? new();
 		_fields = fields.ToDictionary(x => x.Id);
 		_timezone = TimeZoneInfo.FindSystemTimeZoneById(timezone);
-		if (_query.Search == null || _query.Search.Length > 256 || JsonSerializer.Serialize(_query, HrReportingEngine.Json).Length > 32768 || _query.Filters == null || _query.Sorts == null || _query.Filters.Count > 30 || _query.Sorts.Count > 60)
+		if (_query.Search == null || _query.Search.Length > 256 || _query.Filters == null || _query.Sorts == null || _query.Filters.Count > 30 || _query.Sorts.Count > 60)
 			throw HrReportingEngine.Invalid("Use up to 30 filters, 60 sort columns, and a search of at most 256 characters.");
 		if (_query.Sorts.Any(x => x == null || string.IsNullOrWhiteSpace(x.Column) || !_fields.ContainsKey(x.Column) || x.Direction is not ("asc" or "desc")) || _query.Sorts.Select(x => x.Column).Distinct().Count() != _query.Sorts.Count)
 			throw HrReportingEngine.Invalid("Choose distinct columns present in this report and ascending or descending order.");
-		if (_query.Filters.Any(x => x == null || !_fields.ContainsKey(x.Column))) throw HrReportingEngine.Invalid("Choose filter columns present in this report.");
+		if (_query.Filters.Any(x => x == null || string.IsNullOrWhiteSpace(x.Column) || !_fields.ContainsKey(x.Column)))
+			throw HrReportingEngine.Invalid("Choose filter columns present in this report.");
+		if (_query.Filters.Any(x => x.Value.ValueKind == JsonValueKind.Undefined))
+			throw HrReportingEngine.Invalid("Enter a valid filter value.");
+		if (JsonSerializer.Serialize(_query, HrReportingEngine.Json).Length > 32768)
+			throw HrReportingEngine.Invalid("Provide valid report table criteria of at most 32 KB.");
 		_filters = _query.Filters.GroupBy(x => x.Column).Select(group => group.Select(Compile).ToList()).ToList();
 	}
 	public IEnumerable<T> Apply<T>(IEnumerable<T> rows, Func<T, Dictionary<string, object?>> values) =>

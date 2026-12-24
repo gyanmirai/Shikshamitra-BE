@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
@@ -13,9 +14,12 @@ using Volo.Abp.Domain.Repositories;
 namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
 [RemoteService(false)]
-public class AttendanceIntegrationRunAttendanceWriter(
+public partial class AttendanceIntegrationRunAttendanceWriter(
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
 	IRepository<Employee, Guid> employeeRepository,
+	HrEmployeeScopeQueryService employeeScope,
+	HrMediumStageScopeReader stageScope,
+	IAcademicYearRepository academicYears,
 	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
 	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
 	IEmployeeLeaveRepository leaveRepository,
@@ -33,6 +37,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		var employeeIds = parsedRows.Select(r => r.Row.EmployeeId).Distinct().ToList();
 		var employeeById = await LoadEmployeesAsync(employeeIds);
 		var existingLookup = await LoadExistingAttendanceAsync(employeeIds, parsedRows);
+		await ValidateStagesAsync(parsedRows, existingLookup);
 		var history = employeeIds.ToDictionary(id => id, _ => new List<AttendancePolicyEvaluationPunchContext>());
 		var captureModeLookup = await captureModeLookupResolver.ResolveForPairsAsync(
 			parsedRows.Select(x => (x.Row.EmployeeId, x.AttendanceDate)));
@@ -43,6 +48,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		var approveLookup = approved.ToLookup(item => (item.Leave.EmployeeId, item.Date), item => item.Leave);
 		var outcome = new AttendanceIntegrationRunOutcome();
 		var punches = new List<AttendancePunchChange>();
+		var saved = new List<TakeAttendanceSavedEntry>(parsedRows.Count);
 		foreach (var (parsedRow, index) in parsedRows.Select((row, index) => (row, index))
 			.OrderBy(item => item.row.AttendanceDate).ThenBy(item => item.row.Row.EmployeeId))
 		{
@@ -56,6 +62,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 				existingLookup,
 				earlier,
 				punches,
+				saved,
 				captureMode,
 				approveLookup[(parsedRow.Row.EmployeeId, parsedRow.AttendanceDate)].ToList());
 			outcome.ImportRows.Add(importRow.Row);
@@ -64,6 +71,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		}
 
 		await latePenalties.ReconcileAsync(punches);
+		await availability.SyncBatchAsync(saved);
 		return outcome;
 	}
 
@@ -100,6 +108,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		Dictionary<string, EmployeeAttendance> existingLookup,
 		List<AttendancePolicyEvaluationPunchContext> punchContext,
 		List<AttendancePunchChange> punches,
+		List<TakeAttendanceSavedEntry> saved,
 		AttendanceCaptureMode captureMode,
 		IReadOnlyList<ApprovedAttendanceLeaveRow> approved)
 	{
@@ -144,14 +153,13 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		facts.ApplyTo(attendance);
 		attendance.StatusType = status;
 		attendance.Source = AttendanceRecordSource.Integration;
-		attendance.EducationMediumStageId = row.EducationMediumStageId;
+		attendance.EducationMediumStageId = row.EducationMediumStageId ?? existing?.EducationMediumStageId;
 		attendance.Remarks = normalizedRemarks;
 		if (replaced)
 			await employeeAttendanceRepository.UpdateAsync(attendance, autoSave: false);
 		else
 			await employeeAttendanceRepository.InsertAsync(attendance, autoSave: false);
-		if (facts.LeaveId.HasValue || hadAcceptedHalf)
-			await availability.SyncAsync(new TakeAttendanceSavedEntry(employee, attendance, HadAcceptedHalfDay: hadAcceptedHalf));
+		saved.Add(new TakeAttendanceSavedEntry(employee, attendance, HadAcceptedHalfDay: hadAcceptedHalf));
 		punchContext.Add(AttendancePolicyEvaluationPunchContext.From(dateOnly, facts));
 
 		return new AttendanceIntegrationImportRowOutcome(

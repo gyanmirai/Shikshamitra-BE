@@ -46,8 +46,10 @@ public partial class AcademicOrganizationOptionsApi_Tests
 		response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
 		var invite = (await response.Content.ReadFromJsonAsync<EmployeeApplicationInviteDto>(JsonOptions))!;
 		invite.Application.WorkAssignment!.OrganizationLabels.ShouldBe(["CBSE - English - Secondary", "GSEB - Gujarati - Primary"]);
-		var publicResponse = await CreateAnonymousClient().GetFromJsonAsync<PublicEmployeeApplicationDto>(
-			$"/api/public/employee-applications/{invite.Token}", JsonOptions);
+		using var applicant = CreateAnonymousClient();
+		applicant.DefaultRequestHeaders.Add("X-Employee-Application-Token", invite.Token);
+		var publicResponse = await applicant.GetFromJsonAsync<PublicEmployeeApplicationDto>(
+			"/api/public/employee-applications", JsonOptions);
 		publicResponse!.WorkAssignment!.OrganizationIds.ShouldBe([seeded.CbseEnglishSecondaryStageId, seeded.GsebGujaratiPrimaryStageId]);
 	}
 

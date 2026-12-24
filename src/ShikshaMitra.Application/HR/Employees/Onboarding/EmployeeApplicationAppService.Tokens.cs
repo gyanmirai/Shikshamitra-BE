@@ -29,7 +29,7 @@ public partial class EmployeeApplicationAppService
 		}
 	}
 
-	private static string CreatePublicPath(string token) => $"/employee-application/{token}";
+	private static string CreatePublicPath(string token) => $"/employee-application#token={token}";
 
 	private static string CreateRawToken()
 	{

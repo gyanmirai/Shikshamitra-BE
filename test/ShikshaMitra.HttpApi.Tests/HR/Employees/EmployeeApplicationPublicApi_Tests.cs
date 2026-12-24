@@ -26,11 +26,26 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Invitations_use_a_fragment_and_a_private_uncached_header()
+	{
+		var invite = await CreateInviteAsync("protected-header");
+		using var client = CreateAnonymousClient();
+		client.DefaultRequestHeaders.Add("X-Employee-Application-Token", invite.Token);
+		using var response = await client.GetAsync(PublicBaseUrl);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		response.Headers.CacheControl!.NoStore.ShouldBeTrue();
+		invite.PublicPath.ShouldBe($"/employee-application#token={invite.Token}");
+		using var retired = await client.GetAsync($"{PublicBaseUrl}/{invite.Token}");
+		retired.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Invalid_invite_is_rejected_before_form_validation()
 	{
 		using var content = new MultipartFormDataContent();
 		content.Add(new StringContent("{"), "Data");
-		using var response = await CreateAnonymousClient().PostAsync($"{PublicBaseUrl}/{Guid.NewGuid():N}/submit", content);
+		using var response = await InvitationClient(Guid.NewGuid().ToString("N")).PostAsync($"{PublicBaseUrl}/submit", content);
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeeApplicationTokenInvalid);
 	}
@@ -42,7 +57,7 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ActionPermission.Add);
 		var invite = await CreateInviteAsync("new-invitation");
 		invite.Token.ShouldNotBeNullOrWhiteSpace();
-		invite.PublicPath.ShouldBe($"/employee-application/{invite.Token}");
+		invite.PublicPath.ShouldBe($"/employee-application#token={invite.Token}");
 		invite.Application.PublicPath.ShouldBe(invite.PublicPath);
 	}
 
@@ -124,8 +139,8 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 		var invite = await CreateInviteAsync("bad-payload");
 		using var content = BuildMultipart(BadPayload(), includeValidFiles: true);
 
-		var response = await CreateAnonymousClient()
-			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
+		var response = await InvitationClient(invite.Token)
+			.PostAsync($"{PublicBaseUrl}/submit", content);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		var problem = await ReadProblemDetailsAsync(response);
@@ -155,8 +170,8 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 		payload["workExperiences"]![0]!["endDate"] = DateTime.UtcNow.AddDays(3).ToString("yyyy-MM-dd");
 		using var content = BuildMultipart(payload, includeValidFiles: true);
 
-		var response = await CreateAnonymousClient()
-			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
+		var response = await InvitationClient(invite.Token)
+			.PostAsync($"{PublicBaseUrl}/submit", content);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		var problem = await ReadProblemDetailsAsync(response);
@@ -187,8 +202,8 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 		row["state"] = new JsonObject { ["name"] = "Maharashtra", ["isoCode"] = "MH" };
 		using var content = BuildMultipart(payload, includeValidFiles: true);
 
-		var response = await CreateAnonymousClient()
-			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
+		var response = await InvitationClient(invite.Token)
+			.PostAsync($"{PublicBaseUrl}/submit", content);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
@@ -201,8 +216,8 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 		experience.Country.ShouldBeNull();
 
 		using var duplicateContent = BuildMultipart(payload, includeValidFiles: true);
-		var duplicateResponse = await CreateAnonymousClient()
-			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", duplicateContent);
+		var duplicateResponse = await InvitationClient(invite.Token)
+			.PostAsync($"{PublicBaseUrl}/submit", duplicateContent);
 
 		duplicateResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await duplicateResponse.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeeApplicationAlreadySubmitted);
@@ -216,8 +231,8 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 		string scenario, bool oversized, string expectedError)
 	{
 		var invite = await CreateInviteAsync(scenario);
-		using var client = CreateAnonymousClient();
-		var url = $"{PublicBaseUrl}/{invite.Token}";
+		using var client = InvitationClient(invite.Token);
+		const string url = PublicBaseUrl;
 		var before = await Factory.TenantBlobCountAsync();
 		using var content = BuildMultipart(ValidPayload(scenario),
 			includeInvalidResume: !oversized, includeOversizedResume: oversized);
@@ -246,8 +261,8 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 		payload["workExperiences"]![0]!["startDate"] = null;
 		using var content = BuildMultipart(payload, includeValidFiles: true);
 
-		var response = await CreateAnonymousClient()
-			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
+		var response = await InvitationClient(invite.Token)
+			.PostAsync($"{PublicBaseUrl}/submit", content);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		var problem = await ReadProblemDetailsAsync(response);
@@ -282,8 +297,8 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 			ValidPayload($"unsafe-{scenario}"),
 			securityUploadScenario: scenario);
 
-		var response = await CreateAnonymousClient()
-			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
+		var response = await InvitationClient(invite.Token)
+			.PostAsync($"{PublicBaseUrl}/submit", content);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 	}
@@ -298,8 +313,8 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 			includeValidResume: true,
 			includeJpegAliasPhoto: true);
 
-		var response = await CreateAnonymousClient()
-			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
+		var response = await InvitationClient(invite.Token)
+			.PostAsync($"{PublicBaseUrl}/submit", content);
 
 		var submitBody = await response.Content.ReadAsStringAsync();
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, submitBody);
@@ -307,6 +322,13 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 			$"{BaseUrl}/{invite.Application.Id}/photo");
 		photoResponse.EnsureSuccessStatusCode();
 		photoResponse.Content.Headers.ContentType!.MediaType.ShouldBe("image/jpeg");
+	}
+
+	private HttpClient InvitationClient(string token)
+	{
+		var client = CreateAnonymousClient();
+		client.DefaultRequestHeaders.Add("X-Employee-Application-Token", token);
+		return client;
 	}
 
 	private async Task<EmployeeApplicationInviteDto> CreateInviteAsync(string prefix)

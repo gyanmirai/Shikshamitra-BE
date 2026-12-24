@@ -56,7 +56,9 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 				FirstName = "Synthetic", LastName = "Salary", Email = $"salary-invite.{Guid.NewGuid():N}@test.com", MobileNo = "9876543210"
 			});
 			using var submission = EmployeeApplicationPublicApi_Tests.BuildMultipart(EmployeeApplicationPublicApi_Tests.ValidPayload("salary-onboarding"), includeValidFiles: true);
-			var submitted = await Client.PostAsync($"/api/public/employee-applications/{invite.Token}/submit", submission);
+			using var applicant = CreateAnonymousClient();
+			applicant.DefaultRequestHeaders.Add("X-Employee-Application-Token", invite.Token);
+			var submitted = await applicant.PostAsync("/api/public/employee-applications/submit", submission);
 			submitted.StatusCode.ShouldBe(HttpStatusCode.OK, await submitted.Content.ReadAsStringAsync());
 			var templates = (await Client.GetFromJsonAsync<SalaryTemplateListDto>("/api/payroll/salary-templates/active", JsonOptions))!;
 			var personal = EmployeeTestHelper.BuildFullPersonalInfoRequest("SalaryOnboarding");

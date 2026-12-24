@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using Shouldly;
 using Volo.Abp;
 using Xunit;
@@ -15,6 +16,38 @@ public class HrReportingTableQuery_Tests
 		new() { Id = "date", Type = "date" }, new() { Id = "at", Type = "datetime" }, new() { Id = "active", Type = "boolean" } ];
 	private static HrReportTableFilterDto Filter(string column, string type, object value) => new() { Column = column, Type = type, Value = JsonSerializer.SerializeToElement(value) };
 	private static List<Dictionary<string, object?>> Apply(HrReportTableQueryDto query, params Dictionary<string, object?>[] rows) => new HrReportingTableQuery(query, Columns, "Asia/Kolkata").Apply(rows, row => row).ToList();
+	[Fact]
+	public async Task Stored_page_sort_should_match_full_export_for_nulls_ties_and_mixed_typed_columns()
+	{
+		var rows = Enumerable.Range(0, 815).Select(i => new Dictionary<string, object?>
+		{
+			["name"] = $"Row {i}",
+			["amount"] = i % 13 == 0 ? null : i % 9 * 0.25m,
+			["at"] = i % 4 == 0 ? "2026-10-25T01:15:00Z" : "2026-10-25T00:30:00Z",
+			["active"] = i % 8 != 1
+		}).ToArray();
+		var table = new HrReportingTableQuery(new()
+		{
+			Filters = [Filter("active", "equals", true)],
+			Sorts = [new() { Column = "amount", Direction = "asc" }, new() { Column = "at", Direction = "desc" }]
+		}, Columns, "Europe/London");
+		var expected = table.Apply(rows, row => row).Select(row => row["name"]!.ToString()).ToList();
+		var chunks = rows.Chunk(HrReportingEngine.StoredPageSize).Select(chunk => JsonSerializer.SerializeToElement(chunk)).ToArray();
+		async IAsyncEnumerable<(int, JsonElement)> ReadAsync(int[]? selection)
+		{
+			await Task.Yield();
+			foreach (var index in selection ?? Enumerable.Range(0, chunks.Length).ToArray())
+				yield return (index, chunks[index]);
+		}
+		const int size = 33;
+		for (var skip = 0; skip < rows.Length + size; skip += size)
+		{
+			var result = await table.QueryPageAsync(rows.Length, skip / size + 1, size, skip, ReadAsync);
+			result.TotalCount.ShouldBe(expected.Count);
+			result.Rows.Select(row => row["name"]!.ToString()).ShouldBe(expected.Skip(skip).Take(size));
+		}
+	}
+
 	[Fact]
 	public void Numeric_Sorting_And_Ranges_Should_Apply_Before_Paging_With_Stable_Ties()
 	{
@@ -55,6 +88,15 @@ public class HrReportingTableQuery_Tests
 	[InlineData("date", "equals", "31-02-2026")]
 	public void Invalid_Columns_Operators_And_Typed_Values_Should_Be_Rejected(string column, string operation, string value) =>
 		Should.Throw<BusinessException>(() => Apply(new() { Filters = [Filter(column, operation, value)] }));
+	[Theory]
+	[InlineData("""{"filters":[{"column":null,"type":"equals","value":1}]}""")]
+	[InlineData("""{"filters":[{"column":"amount","type":"equals"}]}""")]
+	public void Incomplete_parsed_filters_should_produce_a_report_validation_error(string json)
+	{
+		var exception = Should.Throw<BusinessException>(() => Apply(HrReportTableQueryDto.Parse(json)));
+		exception.Code.ShouldBe(HRErrorCodes.ReportDesignInvalid);
+	}
+
 	[Fact]
 	public void Malformed_Queries_And_Reversed_Ranges_Should_Be_Rejected()
 	{

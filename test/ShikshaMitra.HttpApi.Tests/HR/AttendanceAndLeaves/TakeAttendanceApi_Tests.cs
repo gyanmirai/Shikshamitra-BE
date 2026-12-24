@@ -110,6 +110,7 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 		(await blankReason.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020318");
 		using var imported = await manager.PostAsJsonAsync("/api/hr/attendance/integration-runs", new AttendanceIntegrationRunRequestDto
 		{
+			ExternalCorrelationId = Guid.NewGuid().ToString("N"),
 			FileName = $"self-{Guid.NewGuid():N}.json",
 			Rows = [new AttendanceIntegrationRunRowDto
 			{

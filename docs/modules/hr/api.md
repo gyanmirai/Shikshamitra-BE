@@ -105,7 +105,7 @@ Employee APIs manage staff identity, profile data, documents, status, reporting,
 | Document settings | `/api/employees/document-config` | `HR.Employee.Setting.DocumentTypes.*` |
 | Employee documents | `/api/employees/{id}/documents` | `HR.Employee.EmployeeList.*` |
 | Employee onboarding | `/api/employee-applications*` | `HR.Employee.EmployeeOnboarding.*` |
-| Public employee application | `/api/public/employee-applications/{token}`, `/api/public/employee-applications/{token}/submit` | Anonymous token |
+| Public employee application | `GET /api/public/employee-applications`, `POST /api/public/employee-applications/submit` | Anonymous with `X-Employee-Application-Token` |
 
 Employee create and update flows must protect email, mobile, date of birth, date of joining, role, and academic scope consistency.
 
@@ -241,7 +241,10 @@ Attempts to advance or finalize an unsubmitted application return `HR:Employee:0
 Profile-picture storage, employee-created publication, and the welcome email run only after that finalization unit of work commits.
 Invitation application numbers use the varying sequential-GUID tail and retry only application-number uniqueness collisions in a bounded new transaction.
 Treat public employee application invitation tokens as credentials.
-Host request logs and database audit URLs keep the public route with a `{token}` placeholder, and audit action parameters omit the token while retaining the action evidence.
+Invitation links use `/employee-application#token=...` so the page request never carries the credential in its path or query.
+Pass one `X-Employee-Application-Token` header on both public API calls.
+Public responses are uncached and audit records retain the action without recording the submitted parameters.
+Never log the header, full link or file contents.
 The public link returns candidate name, email, and mobile for form prefill while the application accepts submissions.
 Closed, submitted, and expired links still return application state and work assignment without candidate name or contact values.
 Public submission uses multipart fields named `data`, `resume`, and `photo`, limits the complete form to 20MB, limits a resume to 10MB, limits a photo to 5MB, and checks each file length before copying it into application memory.
@@ -1345,8 +1348,28 @@ Account cut-off, retention, and exceptional disposal remain school-owned policie
 ## Public application uploads
 
 The submit route checks invitation eligibility before multipart model binding and again when writing the submission.
-The API limits this route to 30 attempts per minute per remote address on each instance.
-This limit is local to the instance and does not impose a shared cluster quota.
+Hosts sharing the same database share a limit of 30 submissions per address per 60-second window and a separate budget of 30 invitation reads.
+The request's remote address is normalized and hashed with the operation before storage.
+No invitation token or tenant header selects the quota.
+Invalid requests consume an attempt even if validation later fails.
+HTTP 429 includes `Retry-After: 60`.
+Expired counters are reclaimed in small batches as traffic arrives.
+
+## Attendance integrations and delivery history
+
+Send a stable, nonblank `externalCorrelationId` of up to 100 characters for each device or internal submission to `POST /api/hr/attendance/integration-runs`.
+Keep the school, provider, operator, file name, source and data unchanged for retries.
+An exact retry returns the original batch and counts after access and lock checks.
+Reusing the same reference with different input returns a conflict.
+Use a new reference only for a deliberate full-day replacement.
+These requests synchronize attendance-owned timetable availability.
+Omitting the stage preserves the recorded stage on replacement.
+An explicit stage must be assigned to the employee, match any recorded stage and cover the attendance date in the school's academic year.
+
+`GET /api/attendance/notifications` defaults to descending notification time and ID.
+Sort on NotificationTime, NotificationType, ReceiverName, ReceiverRole, IsDelivered or Id with an optional direction.
+Unknown sorts return HTTP 400.
+The history endpoint does not schedule new messages.
 
 ## Reviewed payroll adjustments and statutory checks
 

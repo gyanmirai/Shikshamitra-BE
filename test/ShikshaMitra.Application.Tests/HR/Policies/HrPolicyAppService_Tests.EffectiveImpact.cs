@@ -110,4 +110,40 @@ public partial class HrPolicyAppService_Tests
 		blocked.BlockingWarnings.ShouldContain(x => x.Code == HRErrorCodes.LockedPayrollImpact);
 		await unit.CompleteAsync();
 	}
+
+	[Theory]
+	[InlineData("create-default")]
+	[InlineData("set-default")]
+	[InlineData("update")]
+	public async Task FirstDefault_Reports_Only_Unassigned_Staff_During_Initial_Setup(string action)
+	{
+		using var tenant = _currentTenant.Change(Guid.NewGuid());
+		var year = await CreateAcademicYearAsync();
+		var calendar = await CreateWorkCalendarAsync(year, "Initial setup");
+		var employee = await CreateEmployeeAsync();
+		var proposal = new CreateUpdatePayrollPolicyDto
+		{
+			AcademicYearId = year, WorkCalendarPolicyId = calendar.Id, Name = "First payroll",
+			Status = "active", DayCalculationType = "working-days", SaturdayWorkPolicy = "full-day"
+		};
+		var candidate = action == "create-default" ? null : await _payrollPolicies.CreateAsync(proposal);
+		proposal.IsDefault = true;
+		var impact = await _policySafety.PreviewPolicyImpactAsync(new()
+		{
+			AcademicYearId = year, PolicyType = "payroll", PolicyId = candidate?.Id, Action = action,
+			PayrollPolicy = action == "set-default" ? null : proposal
+		});
+		impact.AffectedEmployeeCount.ShouldBe(1);
+		impact.AffectedEmployees.Single().EmployeeId.ShouldBe(employee.Id);
+		impact.AffectedAssignmentCount.ShouldBe(0);
+		impact.Warnings.ShouldNotContain(x => x.Code == HRErrorCodes.DefaultPolicyWillBeReplaced);
+		impact.RequiresConfirmation.ShouldBeFalse();
+		var saved = action switch
+		{
+			"create-default" => await _payrollPolicies.CreateAsync(proposal),
+			"set-default" => await _payrollPolicies.SetDefaultAsync(candidate!.Id),
+			_ => await _payrollPolicies.UpdateAsync(candidate!.Id, proposal)
+		};
+		saved.IsDefault.ShouldBeTrue();
+	}
 }

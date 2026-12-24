@@ -60,11 +60,13 @@ public partial class HrPolicyImpactPreviewBuilder(
 					HrPolicyAssignmentProjection.MapAffectedEmployee(employee, shifts.GetValueOrDefault(employee.Id)?.Id)).ToList();
 			}
 			await payrollRiskReader.FillPayrollRiskAsync(preview, impact);
+			HrPolicyImpactWarningBuilder.AddLockedPayrollWarning(preview);
+			// Initial coverage has no prior default to replace. Keep setup available without a token.
+			if (!impact.InitialDefaultOnly) HrPolicyImpactWarningBuilder.AddAffectedEmployeeNotice(preview, warnWhenEmpty: false);
 		}
 		HrPolicyImpactWarningBuilder.AddWorkCalendarReferenceWarning(preview, workCalendarRefs);
 		AddProposedWorkCalendarDeactivationWarning(preview, workCalendarRefs, input);
 		await AddProposedWorkCalendarStatusWarningAsync(preview, input);
-		HrPolicyImpactWarningBuilder.AddWarnings(preview);
 		if (isRestoreDraft)
 		{
 			preview.BlockingWarnings = HrPolicyImpactWarningBuilder.GetBlockingWarnings(preview);

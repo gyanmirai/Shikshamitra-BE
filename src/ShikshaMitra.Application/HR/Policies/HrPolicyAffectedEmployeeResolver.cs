@@ -17,7 +17,7 @@ using Volo.Abp.Domain.Repositories;
 namespace ShikshaMitra.HR.Policies;
 
 internal sealed record HrEffectiveImpact(
-	List<Employee> Sample, List<HrPolicyAssignmentWindow> Windows, Guid? ReplacedId, bool ChangesRules);
+	List<Employee> Sample, List<HrPolicyAssignmentWindow> Windows, Guid? ReplacedId, bool ChangesRules, bool InitialDefaultOnly);
 
 [RemoteService(false)]
 public class HrPolicyAffectedEmployeeResolver(
@@ -40,7 +40,9 @@ public class HrPolicyAffectedEmployeeResolver(
 		var from = year.StartDate.Date;
 		var to = year.EndDate.Date;
 		var windows = new List<HrPolicyAssignmentWindow>();
-		if (changesRules || defaults.ReplacedId.HasValue)
+		var initialDefaultOnly = defaults.FirstDefault && !changesRules;
+		var changesFallback = defaults.FirstDefault || defaults.ReplacedId.HasValue;
+		if (changesRules || changesFallback)
 		{
 			var tenant = CurrentTenant.Id;
 			var query = (await employeeRepository.GetQueryableAsync()).Where(x => x.TenantId == tenant)
@@ -54,7 +56,7 @@ public class HrPolicyAffectedEmployeeResolver(
 					x.EmployeeStatusType, x.StatusEffectiveDate)));
 			var periods = await assignments.ResolveWindowsAsync(employees, year.Id, from, to, cancellation.Token);
 			windows = periods.Where(period =>
-				(period.Winner == null && defaults.ReplacedId.HasValue) ||
+				(period.Winner == null && changesFallback) ||
 				(changesRules && UsesPolicy(preview, period.Winner, defaults, calendars))).ToList();
 		}
 
@@ -70,12 +72,14 @@ public class HrPolicyAffectedEmployeeResolver(
 
 		if (ids.Count > 0)
 		{
-			var message = $"Coverage spans {from:yyyy-MM-dd} to {to:yyyy-MM-dd}. Each staff member is counted once across effective assignments and school defaults.";
+			var message = initialDefaultOnly
+				? $"The first school default covers {ids.Count} staff with unassigned dates from {from:yyyy-MM-dd} to {to:yyyy-MM-dd}."
+				: $"Coverage spans {from:yyyy-MM-dd} to {to:yyyy-MM-dd}. Each staff member is counted once across effective assignments and school defaults.";
 			if (sample.Count < ids.Count)
 				message += $" Showing {sample.Count} staff in your scope (up to 100).";
 			preview.ResolutionSummary ??= message;
 		}
-		return new(sample, windows, defaults.ReplacedId, changesRules);
+		return new(sample, windows, defaults.ReplacedId, changesRules, initialDefaultOnly);
 	}
 
 	private static bool UsesPolicy(HrPolicyImpactPreviewDto preview, HrPolicyAssignment? winner,

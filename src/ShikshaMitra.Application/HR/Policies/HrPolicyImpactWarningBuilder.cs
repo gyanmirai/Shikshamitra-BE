@@ -59,12 +59,6 @@ internal static class HrPolicyImpactWarningBuilder
 		});
 	}
 
-	public static void AddWarnings(HrPolicyImpactPreviewDto preview)
-	{
-		AddLockedPayrollWarning(preview);
-		AddAffectedEmployeeNotice(preview, warnWhenEmpty: false);
-	}
-
 	public static void AddAffectedEmployeeNotice(HrPolicyImpactPreviewDto preview, bool warnWhenEmpty)
 	{
 		if (preview.AffectedEmployeeCount > 0)

@@ -7,7 +7,7 @@ using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Policies;
 
-internal sealed record HrPolicyDefaults(Guid? PayrollId, Guid? AttendanceId, Guid? ReplacedId);
+internal sealed record HrPolicyDefaults(Guid? PayrollId, Guid? AttendanceId, Guid? ReplacedId, bool FirstDefault);
 
 public class HrPolicyDefaultReplacementWarningService(
 	IRepository<PayrollPolicy, Guid> payrollPolicyRepository,
@@ -37,11 +37,12 @@ public class HrPolicyDefaultReplacementWarningService(
 		}
 
 		var existing = preview.PolicyType == "payroll" ? payroll?.SingleOrDefault() : attendance?.SingleOrDefault();
-		var replaces = existing != null && existing.Id != preview.PolicyId && await IsChangingToActiveDefaultAsync(preview, input);
-		if (replaces)
-			HrPolicyImpactWarningBuilder.AddDefaultReplacementWarning(preview, existing!.Name);
+		var promotes = (existing == null || existing.Id != preview.PolicyId) && await IsChangingToActiveDefaultAsync(preview, input);
+		if (promotes && existing != null)
+			HrPolicyImpactWarningBuilder.AddDefaultReplacementWarning(preview, existing.Name);
 
-		return new(payroll?.SingleOrDefault()?.Id, attendance?.SingleOrDefault()?.Id, replaces ? existing!.Id : null);
+		return new(payroll?.SingleOrDefault()?.Id, attendance?.SingleOrDefault()?.Id,
+			promotes ? existing?.Id : null, promotes && existing == null);
 	}
 
 	private static void BlockAmbiguousDefault(HrPolicyImpactPreviewDto preview, string code, string kind)

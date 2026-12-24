@@ -134,7 +134,7 @@ public static class ApiProblemDetailsMapper
 				HRErrorCodes.AttendanceImportEmployeeIdentityUnavailable or
 				HRErrorCodes.TakeAttendanceEditorRefreshRequired or HRErrorCodes.AttendanceImportEditorRefreshRequired => StatusCodes.Status409Conflict,
 			HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed => StatusCodes.Status409Conflict,
-			HRErrorCodes.AttendancePayrollLocked => StatusCodes.Status409Conflict,
+			HRErrorCodes.AttendancePayrollLocked or HRErrorCodes.AttendanceIntegrationConflict => StatusCodes.Status409Conflict,
 			HRErrorCodes.StatutoryPreviewStale => StatusCodes.Status409Conflict,
 			HRErrorCodes.EsiPolicyInUse => StatusCodes.Status409Conflict,
 			HRErrorCodes.CompensationPreviewStale or HRErrorCodes.PfManagementChanged => StatusCodes.Status409Conflict,

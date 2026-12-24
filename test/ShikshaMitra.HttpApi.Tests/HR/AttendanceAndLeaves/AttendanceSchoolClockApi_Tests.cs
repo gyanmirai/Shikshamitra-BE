@@ -135,6 +135,7 @@ public class AttendanceSchoolClockApi_Tests(ShikshaMitraApiTestFactory factory) 
 			await SaveAsync(id, later, "09:07", "17:00");
 			using var run = await Client.PostAsJsonAsync("/api/hr/attendance/integration-runs", new AttendanceIntegrationRunRequestDto
 			{
+				ExternalCorrelationId = Guid.NewGuid().ToString("N"),
 				FileName = $"backdated-{Guid.NewGuid():N}.json",
 				Rows = [new AttendanceIntegrationRunRowDto
 				{

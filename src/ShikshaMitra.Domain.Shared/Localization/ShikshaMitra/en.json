@@ -1196,6 +1196,7 @@
         "HR:Attendance:020316": "Attendance cannot be changed because payroll for this staff member and month is locked or finalized.",
         "HR:Attendance:020317": "Ask another authorized staff member to record your attendance.",
         "HR:Attendance:020318": "Enter a reason for changing your own attendance.",
+        "HR:Attendance:020319": "This attendance reference has already been used. Verify the original run before submitting corrections with a new reference.",
         "HR:Payroll:030009": "Select a staff member to continue.",
         "HR:Payroll:030010": "An error occurred while fetching the salary slip. Please try again.",
         "HR:Payroll:030019": "Payroll is unavailable until a system update is complete. Contact your administrator.",

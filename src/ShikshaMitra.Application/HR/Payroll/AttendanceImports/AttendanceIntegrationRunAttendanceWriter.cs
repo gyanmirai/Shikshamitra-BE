@@ -43,6 +43,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		var approveLookup = approved.ToLookup(item => (item.Leave.EmployeeId, item.Date), item => item.Leave);
 		var outcome = new AttendanceIntegrationRunOutcome();
 		var punches = new List<AttendancePunchChange>();
+		var saved = new List<TakeAttendanceSavedEntry>(parsedRows.Count);
 		foreach (var (parsedRow, index) in parsedRows.Select((row, index) => (row, index))
 			.OrderBy(item => item.row.AttendanceDate).ThenBy(item => item.row.Row.EmployeeId))
 		{
@@ -56,6 +57,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 				existingLookup,
 				earlier,
 				punches,
+				saved,
 				captureMode,
 				approveLookup[(parsedRow.Row.EmployeeId, parsedRow.AttendanceDate)].ToList());
 			outcome.ImportRows.Add(importRow.Row);
@@ -64,6 +66,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		}
 
 		await latePenalties.ReconcileAsync(punches);
+		await availability.SyncBatchAsync(saved);
 		return outcome;
 	}
 
@@ -100,6 +103,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		Dictionary<string, EmployeeAttendance> existingLookup,
 		List<AttendancePolicyEvaluationPunchContext> punchContext,
 		List<AttendancePunchChange> punches,
+		List<TakeAttendanceSavedEntry> saved,
 		AttendanceCaptureMode captureMode,
 		IReadOnlyList<ApprovedAttendanceLeaveRow> approved)
 	{
@@ -150,8 +154,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 			await employeeAttendanceRepository.UpdateAsync(attendance, autoSave: false);
 		else
 			await employeeAttendanceRepository.InsertAsync(attendance, autoSave: false);
-		if (facts.LeaveId.HasValue || hadAcceptedHalf)
-			await availability.SyncAsync(new TakeAttendanceSavedEntry(employee, attendance, HadAcceptedHalfDay: hadAcceptedHalf));
+		saved.Add(new TakeAttendanceSavedEntry(employee, attendance, HadAcceptedHalfDay: hadAcceptedHalf));
 		punchContext.Add(AttendancePolicyEvaluationPunchContext.From(dateOnly, facts));
 
 		return new AttendanceIntegrationImportRowOutcome(

@@ -442,6 +442,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		using var integration = await Client.PostAsJsonAsync("/api/hr/attendance/integration-runs",
 			new AttendanceIntegrationRunRequestDto
 			{
+				ExternalCorrelationId = Guid.NewGuid().ToString("N"),
 				FileName = $"integration-{Guid.NewGuid():N}.json",
 				Rows = [new AttendanceIntegrationRunRowDto
 				{

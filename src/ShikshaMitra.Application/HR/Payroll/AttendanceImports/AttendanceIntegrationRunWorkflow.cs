@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.WorkShifts;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -35,7 +36,11 @@ public class AttendanceIntegrationRunWorkflow(
 			throw new BusinessException(HRErrorCodes.AttendanceImportNoValidRows);
 		}
 
-		var batchId = GuidGenerator.Create();
+		var reference = input.ExternalCorrelationId?.Trim();
+		if (string.IsNullOrEmpty(reference) || reference.Length > 100 ||
+			input.RunSource is not (AttendanceImportRunSource.Integration or AttendanceImportRunSource.Internal))
+			throw new BusinessException(HRErrorCodes.AttendanceImportRowMismatch);
+		var provider = string.IsNullOrWhiteSpace(input.IntegrationProvider) ? null : input.IntegrationProvider.Trim();
 		var parsedRows = input.Rows
 			.Select(x => new ParsedIntegrationRow(x, AttendanceIntegrationRunParsing.ParseRowDate(x.AttendanceDate)))
 			.ToList();
@@ -43,11 +48,35 @@ public class AttendanceIntegrationRunWorkflow(
 		if (parsedRows.Select(row => (row.Row.EmployeeId, row.AttendanceDate)).Distinct().Count() != parsedRows.Count)
 			throw new BusinessException(HRErrorCodes.AttendanceImportRowMismatch)
 				.WithData("reason", "Duplicate staff/date rows are not allowed.");
+		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new
+		{
+			input.FileName, input.RunSource,
+			Rows = parsedRows.OrderBy(x => x.Row.EmployeeId).ThenBy(x => x.AttendanceDate).Select(x => new
+			{
+				x.Row.EmployeeId, x.AttendanceDate, x.Row.TimeIn, x.Row.TimeOut, x.Row.Status,
+				x.Row.EducationMediumStageId, x.Row.Remarks
+			})
+		});
+		var employees = parsedRows.Select(row => row.Row.EmployeeId).Distinct().ToArray();
 		await payrollWriteGuard.EnsureEditableAsync(parsedRows.Select(x => (x.Row.EmployeeId, x.AttendanceDate)));
-		foreach (var employeeId in parsedRows.Select(row => row.Row.EmployeeId).Distinct().OrderBy(id => id))
-			await shiftFence.LockAsync(employeeId);
-		await accessService.EnsureIndependentImportAsync(parsedRows.Select(x => x.Row.EmployeeId));
-		var batch = CreateBatch(input, batchId, monthYear);
+		await shiftFence.LockManyAsync(employees);
+		await accessService.EnsureIndependentImportAsync(employees);
+
+		// The school payroll fence serializes the indexed receipt lookup and insert across API instances.
+		var school = CurrentTenant.Id.Value;
+		var prior = await attendanceImportBatchRepository.FindAsync(x => x.TenantId == school &&
+			x.ExternalCorrelationId == reference && x.IntegrationProvider == provider);
+		if (prior != null)
+		{
+			if (prior.ImportedByUserId != CurrentUser.Id || prior.Status != AttendanceImportBatchStatus.Confirmed ||
+				!prior.ExtraProperties.TryGetValue(FingerprintKey, out var stored) || stored as string != fingerprint)
+				throw new BusinessException(HRErrorCodes.AttendanceIntegrationConflict);
+			return Receipt(prior);
+		}
+
+		var batchId = GuidGenerator.Create();
+		var batch = CreateBatch(input, batchId, monthYear, reference, provider);
+		batch.ExtraProperties[FingerprintKey] = fingerprint;
 
 		await attendanceImportBatchRepository.InsertAsync(batch, autoSave: true);
 
@@ -58,17 +87,21 @@ public class AttendanceIntegrationRunWorkflow(
 			await attendanceImportRowRepository.InsertManyAsync(outcome.ImportRows, autoSave: false);
 		}
 
-		await MarkBatchConfirmedAsync(batchId, batch.RunStartedAt, input.Rows.Count, outcome.Created, outcome.Replaced);
-
-		return new AttendanceIntegrationRunResponseDto
-		{
-			BatchId = batchId,
-			CreatedCount = outcome.Created,
-			ReplacedCount = outcome.Replaced
-		};
+		batch.SetRunTiming(batch.RunStartedAt, Clock.Now);
+		batch.MarkConfirmed(input.Rows.Count, outcome.Created, outcome.Replaced, Clock.Now);
+		await attendanceImportBatchRepository.UpdateAsync(batch, autoSave: true);
+		return Receipt(batch);
 	}
 
-	private AttendanceImportBatch CreateBatch(AttendanceIntegrationRunRequestDto input, Guid batchId, string monthYear)
+	private const string FingerprintKey = "AttendanceIntegrationFingerprint";
+
+	private static AttendanceIntegrationRunResponseDto Receipt(AttendanceImportBatch batch) => new()
+	{
+		BatchId = batch.Id, CreatedCount = batch.CreatedCount, ReplacedCount = batch.ReplacedCount
+	};
+
+	private AttendanceImportBatch CreateBatch(AttendanceIntegrationRunRequestDto input, Guid batchId, string monthYear,
+		string reference, string? provider)
 	{
 		var userId = CurrentUser.Id ?? throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);
 		var userName = CurrentUser.UserName ?? "system";
@@ -94,8 +127,8 @@ public class AttendanceIntegrationRunWorkflow(
 			errorsSummary: [],
 			warningsSummary: [],
 			runSource: input.RunSource,
-			externalCorrelationId: AttendanceIntegrationRunParsing.Truncate(input.ExternalCorrelationId, 128),
-			integrationProvider: AttendanceIntegrationRunParsing.Truncate(input.IntegrationProvider, 128),
+			externalCorrelationId: reference,
+			integrationProvider: provider,
 			runStartedAt: Clock.Now,
 			runFinishedAt: null,
 			isBatchLocked: false);
@@ -110,17 +143,6 @@ public class AttendanceIntegrationRunWorkflow(
 		}
 
 		return $"{firstDate:yyyy-MM}";
-	}
-
-	private async Task MarkBatchConfirmedAsync(Guid batchId, DateTime? runStartedAt, int totalRows, int created, int replaced)
-	{
-		var persisted = await attendanceImportBatchRepository.FindAsync(batchId);
-		if (persisted != null)
-		{
-			persisted.SetRunTiming(runStartedAt, Clock.Now);
-			persisted.MarkConfirmed(totalRows, created, replaced, Clock.Now);
-			await attendanceImportBatchRepository.UpdateAsync(persisted, autoSave: true);
-		}
 	}
 
 }

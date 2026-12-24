@@ -229,7 +229,7 @@ This fixture uses synthetic authentication and does not cover network latency or
 ### HR release checks
 
 Run the HR release checks and the suites in the [security regression workflow](../../../.github/workflows/security-regression.yml) locally before merging HR work.
-The [backend deployment workflow](../../../.github/workflows/deploy.yml) runs security and HR release checks on main before validating the build.
+The [backend deployment workflow](../../../.github/workflows/deploy.yml) does not run either set of checks.
 Staging migration and deployment require a manual run on main after the [deployment regression gate](#deployment-regression-gate) passes.
 The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks employee and onboarding permissions, attendance, appraisal access, payroll calculations, section review, direct payslip guards, worker recovery and concurrent closes.
 The script reports a failed check for missing results, skipped tests or failures.
@@ -425,8 +425,9 @@ See [payslip acceptance](references/payslip-design.md) for artifact, evidence an
 ## Deployment regression gate
 
 Check `SecurityReleaseWorkflow_Tests` when reviewing the release gate.
-The deployment contract expects security and HR checks before publishing and a manual staging deployment.
-Main-branch pushes validate security, HR and the Release build. The manual staging run repeats these checks before migration and deployment.
+The deployment contract expects the security and HR checks to run locally and staging deployment to stay manual.
+Main-branch pushes validate only the Release build and startup regression tests.
+The manual staging run repeats those two steps before migration and deployment, so confirm the local security and HR results first.
 For populated HR protection upgrades, complete the [coordinated migration procedure](references/employee-field-protection.md#upgrade-populated-hr-storage) before starting the normal manual staging deployment. The migrator retains its maintenance safeguard.
 Deployment must stop if an unknown non-empty migration history cannot be reconciled with the current baseline.
 The migration bridge accepts only the validated legacy baseline and verifies the required baseline tables and folded admission fields before adding the current baseline alias.

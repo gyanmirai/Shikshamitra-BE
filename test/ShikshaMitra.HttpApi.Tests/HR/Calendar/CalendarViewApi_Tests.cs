@@ -334,9 +334,17 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
 			await unit.CompleteAsync();
 		}
 
+		var list = $"{BaseUrl}/view?academicYearId={year}&search={marker}";
+		if (reason == "disabled-login")
+		{
+			// The account check rejects the whole session before any calendar lookup.
+			(await caller.GetAsync(details)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+			(await caller.GetAsync(list)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+			return;
+		}
+
 		(await caller.GetAsync(details)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
-		var page = await caller.GetFromJsonAsync<PagedResultDto<CalendarViewItemDto>>(
-			$"{BaseUrl}/view?academicYearId={year}&search={marker}", JsonOptions);
+		var page = await caller.GetFromJsonAsync<PagedResultDto<CalendarViewItemDto>>(list, JsonOptions);
 		page.ShouldNotBeNull();
 		page.TotalCount.ShouldBe(0);
 		page.Items.ShouldBeEmpty();

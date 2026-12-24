@@ -129,8 +129,8 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 		{
 			var scope = resolved[users[pair.ReviewerId]];
 			if (!links.TryGetValue(pair.EmployeeId, out var assigned) ||
-				!assigned.Any(id => stages.TryGetValue(id, out var stage) &&
-					HrUserScopeAccess.CanAccessStageInYear(scope, stage, yearId)))
+				!assigned.Any(id => stages.TryGetValue(id, out var stage) && stage.AcademicYearId == yearId &&
+					HrUserScopeAccess.CanAccessStage(scope, stage)))
 				throw new BusinessException(AppraisalErrors.IneligibleAssignment);
 		}
 	}

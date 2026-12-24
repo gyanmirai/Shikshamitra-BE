@@ -695,7 +695,8 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 
 		async Task ApplyAsync(string status, int expectedBlocks)
 		{
-			var preview = await PreviewCsvAsync(Client, $"{day:dd-MM-yyyy},{employee.EmployeeCode},,,{status},File,,");
+			var values = status == "Present" ? "09:00 AM,05:00 PM," : ",,FullDayLeave";
+			var preview = await PreviewCsvAsync(Client, $"{day:dd-MM-yyyy},{employee.EmployeeCode},{values},File,,");
 			using var response = await Client.PostAsJsonAsync($"{BaseUrl}/confirm",
 				new AttendanceImportConfirmRequestDto { PreviewToken = preview.PreviewToken! }, JsonOptions);
 			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());

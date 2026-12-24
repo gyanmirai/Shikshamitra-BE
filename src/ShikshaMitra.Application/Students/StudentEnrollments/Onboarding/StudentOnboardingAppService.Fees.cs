@@ -55,9 +55,13 @@ public partial class StudentOnboardingAppService
 		}
 		else
 		{
+			var previous = application.GetFeeSelection();
 			snapshot = await LazyServiceProvider.LazyGetRequiredService<AdmissionFeeStructureReader>().CreateSnapshotAsync(application,
-				application.GetFeeSelection()?.OwnerStageId ?? item.Id, AdmissionFeeStructureReader.ReferenceCurrency,
+				previous?.OwnerStageId ?? item.Id, AdmissionFeeStructureReader.ReferenceCurrency,
 				new SaveAdmissionFeeSelectionDto { StructureId = input.StructureId, OptionalHeadIds = input.OptionalHeadIds }, actor);
+			if (previous != null && previous.StructureId == snapshot.StructureId && previous.RevisionNumber == snapshot.RevisionNumber &&
+				previous.Heads.Select(h => h.FeeHeadId).Order().SequenceEqual(snapshot.Heads.Select(h => h.FeeHeadId).Order()))
+				snapshot = snapshot with { AssignmentDraftJson = previous.AssignmentDraftJson };
 			application.SaveOnboardingFeeSelection(snapshot);
 		}
 		await applicationRepository.UpdateAsync(application, false);

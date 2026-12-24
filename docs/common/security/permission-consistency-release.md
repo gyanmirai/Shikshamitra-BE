@@ -13,7 +13,7 @@ audience: humans-and-agents
 ## Routine staging deployments
 
 The backend deployment runs only for a push or merge to `main`.
-The build job checks the .NET 10 SDK selected by `global.json`, compiles the solution once, runs the startup regression tests, and publishes the host and DbMigrator to a single workflow artifact.
+The build job checks the .NET 10 SDK selected by `global.json`, compiles the solution once, and publishes the host and DbMigrator to a single workflow artifact.
 The deploy job downloads that artifact and validates the publish profile before starting DbMigrator.
 The full Security Regression workflow remains reusable and independent of routine backend deployments.
 DbMigrator still applies schema migrations using the `DB_CONNECTION_STRING` secret, but `ShikshaMitra__Seeders__Enabled=false` disables demo/business/permission seeding.
@@ -59,7 +59,7 @@ The exposed credential remains an outstanding security risk; neither deleting a 
 
 | Repository | Trigger | Current target | Behavior |
 | --- | --- | --- | --- |
-| Backend | Push or merge to `main` | Azure `shikshamitra-dev` | Release build, startup tests, artifact handoff, publish profile validation, DbMigrator, API deployment, startup check |
+| Backend | Push or merge to `main` | Azure `shikshamitra-dev` | Release build, artifact handoff, publish profile validation, DbMigrator, API deployment, startup check |
 | Frontend | Push or merge to `main` | Azure `dev-gyanmirai-fe` | Security checks, HR checks, build, UI deployment |
 | Either feature branch | Push alone | No deployment | Does not run the deployment seeder |
 
@@ -99,7 +99,7 @@ Credential rotation is an explicitly deferred risk, not evidence that the exposu
    Ensure the migrator identity can create and update schema objects; do not assume the application identity can create databases.
 3. Merge the reviewed backend PR to `main`.
    Validate Security Regression separately for this reset.
-   Wait for startup tests, publish validation, and **Run DbMigrator** to succeed before accepting deployment.
+   Run the startup regression tests locally first, then wait for publish validation and **Run DbMigrator** to succeed before accepting deployment.
    Check the migrator's successful completion log and investigate any partial or failed seed step.
    Confirm the backend is running and the workflow startup check passes at `https://stage-api.gyanmirai.in/.well-known/openid-configuration`.
    A deliberately stopped App Service may need to be started by the operator after deployment for this check.

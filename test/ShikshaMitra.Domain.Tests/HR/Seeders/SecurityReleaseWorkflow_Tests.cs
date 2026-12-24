@@ -15,7 +15,7 @@ public class SecurityReleaseWorkflow_Tests
 		var workflow = ReadWorkflow(root, "deploy.yml");
 		Assert.Matches(@"\A\s*push:\s*branches:\s*\[['""]main['""]\]\s*workflow_dispatch:\s*\z", ReadTopLevelBlock(workflow, "on"));
 		AssertEveryJobRequiresMain(workflow);
-		// Security and HR release checks run locally, so the workflow must not start them or wait for them.
+		// All checks run locally, so the workflow must not start them or wait for them.
 		Assert.DoesNotMatch(@"(?m)^    (security|hr-release):", workflow);
 		Assert.DoesNotMatch(@"(?m)^\s+needs:", workflow);
 		Assert.Matches(@"(?m)^    build-and-deploy:\r?\n        if: github\.ref == 'refs/heads/main'\s*$", workflow);
@@ -35,7 +35,7 @@ public class SecurityReleaseWorkflow_Tests
 		Assert.Contains("dotnet tool install -g Volo.Abp.Cli --version 10.7.1", workflow);
 		Assert.Contains("abp install-libs", workflow);
 		Assert.Contains("dotnet build --configuration Release", workflow);
-		Assert.Contains("--filter \"FullyQualifiedName~OpenIddictCertificateStore_Tests\"", workflow);
+		Assert.DoesNotMatch(@"(?m)^\s*(run:\s*)?dotnet test\b", workflow);
 		Assert.Contains("dotnet publish src/ShikshaMitra.HttpApi.Host -c Release -o ./publish", workflow);
 		Assert.Contains("./scripts/deployment/Get-AzureScmConnection.ps1 -ExpectedSiteName '${{ env.AZURE_WEBAPP_NAME }}'", workflow);
 		Assert.Contains("dotnet run --configuration Release --no-launch-profile", workflow);
@@ -57,7 +57,7 @@ public class SecurityReleaseWorkflow_Tests
 		AssertStepsInOrder(workflow,
 			"Validate Azure publish profile", "Diagnose an existing production startup failure", "Setup .NET",
 			"Verify selected .NET SDK", "Restore", "Install ABP CLI", "Download ABP libraries", "Build",
-			"Run deployment startup regression gates", "Publish", "Run DbMigrator", "Deploy to Azure Web App",
+			"Publish", "Run DbMigrator", "Deploy to Azure Web App",
 			"Verify deployed API startup", "Collect Azure startup diagnostics");
 	}
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Policies;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Groups;
@@ -11,6 +12,9 @@ namespace ShikshaMitra.Groups;
 /// </summary>
 public interface IGroupRepository : IRepository<Group, Guid>
 {
+    Task<List<HrPolicyGroupChange>> ReadPolicyChangesAsync(Guid year, DateOnly from, Guid[]? employees = null,
+        Guid? group = null, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Gets a group with all related entities (rules and members)
     /// </summary>

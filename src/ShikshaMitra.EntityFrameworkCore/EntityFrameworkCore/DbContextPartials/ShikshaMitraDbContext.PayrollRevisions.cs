@@ -46,7 +46,9 @@ public partial class ShikshaMitraDbContext
 				Database.ExecuteSqlInterpolated(InvalidatePayrollMonth(change.Tenant!.Value, month));
 			if (change.HrSetup) Database.ExecuteSqlInterpolated(InvalidateHrSetup(change.Tenant!.Value));
 		}
+		var membership = CaptureGroupsAsync(true, default).GetAwaiter().GetResult();
 		var result = SaveEmployeeChanges(acceptAllChangesOnSuccess);
+		SaveGroupChangesAsync(membership, true, default).GetAwaiter().GetResult();
 		transaction?.Commit();
 		return result;
 	}
@@ -70,7 +72,9 @@ public partial class ShikshaMitraDbContext
 				await Database.ExecuteSqlInterpolatedAsync(InvalidatePayrollMonth(change.Tenant!.Value, month), cancellationToken);
 			if (change.HrSetup) await Database.ExecuteSqlInterpolatedAsync(InvalidateHrSetup(change.Tenant!.Value), cancellationToken);
 		}
+		var membership = await CaptureGroupsAsync(false, cancellationToken);
 		var result = await SaveEmployeeChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+		await SaveGroupChangesAsync(membership, false, cancellationToken);
 		if (transaction != null) await transaction.CommitAsync(cancellationToken);
 		return result;
 	}
@@ -161,6 +165,7 @@ public partial class ShikshaMitraDbContext
 	internal static bool IsPayrollInput(object entity, Type? entityType = null)
 	{
 		if (entity is PayrollAdjustment adjustment) return !adjustment.IsSystemGenerated;
+		if (entity is StaffServiceBookEntry) return false;
 		if (entity is EmployeeFamilyMember or NotificationInfo or ShikshaMitra.HR.AttendanceAndLeaves.Settings.AutomatedNotificationsSettings or StaffAttendanceDayLock)
 			return false;
 		if (entity is LeaveYearEndSettlementRun) return false;

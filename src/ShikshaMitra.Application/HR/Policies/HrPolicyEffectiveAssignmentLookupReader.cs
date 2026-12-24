@@ -28,12 +28,15 @@ public class HrPolicyEffectiveAssignmentLookupReader(
 		var proposedGroup = groups.FirstOrDefault(x => x.Id == proposedGroupId);
 		var activeAssignments = await GetActiveAssignmentsAsync(proposed, proposedAssignmentId);
 		var employees = await GetEmployeesAsync(affectedEmployees);
+		var changes = await groupRepository.ReadPolicyChangesAsync(proposed.AcademicYearId,
+			DateOnly.FromDateTime(proposed.EffectiveFrom), employees.Select(x => x.Id).ToArray());
 
 		return new HrPolicyEffectiveAssignmentLookup(
 			proposedGroup,
 			employees,
 			activeAssignments,
 			groups.ToDictionary(x => x.Id),
+			(changes ?? []).ToLookup(x => x.EmployeeId),
 			await GetPayrollNamesAsync(activeAssignments, proposed.PayrollPolicyId),
 			await GetAttendanceNamesAsync(activeAssignments, proposed.AttendancePolicyId));
 	}
@@ -87,5 +90,6 @@ public sealed record HrPolicyEffectiveAssignmentLookup(
 	IReadOnlyCollection<Employee> Employees,
 	IReadOnlyCollection<HrPolicyAssignment> ActiveAssignments,
 	IReadOnlyDictionary<Guid, Group> GroupMap,
+	ILookup<Guid, HrPolicyGroupChange> Changes,
 	IReadOnlyDictionary<Guid, string> PayrollNames,
 	IReadOnlyDictionary<Guid, string> AttendanceNames);

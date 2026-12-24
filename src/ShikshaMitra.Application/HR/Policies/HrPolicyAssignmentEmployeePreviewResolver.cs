@@ -9,7 +9,6 @@ using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 using Volo.Abp;
-using static ShikshaMitra.HR.Policies.HrPolicyAssignmentProjection;
 
 namespace ShikshaMitra.HR.Policies;
 
@@ -21,97 +20,60 @@ public class HrPolicyAssignmentEmployeePreviewResolver(
 {
 	internal async Task<AffectedEmployeePreview> ResolveAsync(
 		HrPolicyAssignmentTargetType targetType,
-		string targetKey)
+		string targetKey, Guid year, DateTime from, DateTime? to)
 	{
-		var employeeQuery = ActiveEmployeeQuery(await employeeRepository.GetQueryableAsync());
-		if (await asyncExecuter.CountAsync(employeeQuery) > 500000) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
+		var employees = await employeeRepository.GetQueryableAsync();
+		if (await asyncExecuter.CountAsync(employees) > 500000) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
+		if (!Guid.TryParse(targetKey, out var targetId)) return AffectedEmployeePreview.Empty;
+
+		HashSet<Guid> ids;
+		var histories = new Dictionary<Guid, DatedPolicyMembership>();
 		if (targetType == HrPolicyAssignmentTargetType.Group)
 		{
-			return await ResolveGroupEmployeesAsync(employeeQuery, targetKey);
-		}
-
-		var query = targetType switch
-		{
-			HrPolicyAssignmentTargetType.Employee when Guid.TryParse(targetKey, out var employeeId) => employeeQuery.Where(x => x.Id == employeeId),
-			_ => employeeQuery.Where(_ => false)
-		};
-
-		return await BuildEmployeePreviewFromQueryAsync(query);
-	}
-
-	private async Task<AffectedEmployeePreview> ResolveGroupEmployeesAsync(
-		IQueryable<Employee> employeeQuery,
-		string targetKey)
-	{
-		if (!Guid.TryParse(targetKey, out var groupId))
-		{
-			return AffectedEmployeePreview.Empty;
-		}
-
-		var group = await groupRepository.GetWithDetailsAsync(groupId);
-		if (group == null)
-		{
-			return AffectedEmployeePreview.Empty;
-		}
-
-		var excludedEmployeeIds = group.GetExcludedEmployeeIds();
-		if (excludedEmployeeIds.Length > 0)
-			employeeQuery = employeeQuery.Where(employee => !Enumerable.Contains(excludedEmployeeIds, employee.Id));
-
-		var directEmployeeIds = group.Members
-			.Where(member => member.MemberType == GroupMemberType.Employee)
-			.Select(member => member.MemberId)
-			.ToHashSet();
-		var rules = group.GetRuleBasedEmployeeRules().ToList();
-		if (group.RuleBasedRoleIds.Count == 0 && rules.Count == 0)
-		{
-			return await BuildEmployeePreviewFromQueryAsync(employeeQuery.Where(employee => directEmployeeIds.Contains(employee.Id)));
-		}
-
-		if (group.RuleBasedRoleIds.Count > 0 && rules.Count == 0)
-		{
-			var roleQuery = employeeQuery.Where(employee => group.RuleBasedRoleIds.Contains(employee.RoleId));
-			if (directEmployeeIds.Count > 0)
+			ids = await ResolveGroupEmployeesAsync(employees, targetId);
+			var changes = await groupRepository.ReadPolicyChangesAsync(year, DateOnly.FromDateTime(from), group: targetId);
+			foreach (var employee in (changes ?? []).GroupBy(x => x.EmployeeId))
 			{
-				roleQuery = employeeQuery.Where(employee =>
-					directEmployeeIds.Contains(employee.Id) ||
-					group.RuleBasedRoleIds.Contains(employee.RoleId));
+				var membership = new DatedPolicyMembership(ids.Contains(employee.Key) ? [targetKey] : [], employee);
+				histories.Add(employee.Key, membership);
+				if (membership.Includes(targetKey, from, to)) ids.Add(employee.Key);
+				else ids.Remove(employee.Key);
 			}
-
-			return await BuildEmployeePreviewFromQueryAsync(roleQuery);
 		}
+		else if (targetType == HrPolicyAssignmentTargetType.Employee) ids = [targetId];
+		else return AffectedEmployeePreview.Empty;
 
-		var employeesForGroupQuery = employeeQuery;
-		if (group.RuleBasedRoleIds.Count > 0)
-		{
-			employeesForGroupQuery = directEmployeeIds.Count == 0
-				? employeesForGroupQuery.Where(employee => group.RuleBasedRoleIds.Contains(employee.RoleId))
-				: employeesForGroupQuery.Where(employee =>
-					directEmployeeIds.Contains(employee.Id) ||
-					group.RuleBasedRoleIds.Contains(employee.RoleId));
-		}
-
-		var employeesForGroup = await asyncExecuter.ToListAsync(employeesForGroupQuery);
-		var employeeIds = HrPolicyGroupMembership.ResolveEmployeeIds(group, employeesForGroup);
-		var affected = employeesForGroup
-			.Where(x => employeeIds.Contains(x.Id))
-			.ToList();
-
-		return new AffectedEmployeePreview(affected.Count, affected, affected.Select(x => x.Id).ToList());
+		// Retain former employees for historical payroll checks. Only active staff count in the live preview.
+		var active = await asyncExecuter.ToListAsync(employees.Where(e => ids.Contains(e.Id) &&
+				(!e.EmployeeStatusType.HasValue || e.EmployeeStatusType == EmployeeStatusType.Active))
+			.Select(e => e.Id));
+		return new(active, ids, targetKey, histories);
 	}
 
-	private async Task<AffectedEmployeePreview> BuildEmployeePreviewFromQueryAsync(IQueryable<Employee> query)
+	private async Task<HashSet<Guid>> ResolveGroupEmployeesAsync(IQueryable<Employee> employees, Guid groupId)
 	{
-		var employeeIds = await asyncExecuter.ToListAsync(query.Select(employee => employee.Id));
-		if (employeeIds.Count == 0)
+		var group = await groupRepository.GetWithDetailsAsync(groupId);
+		if (group == null) return [];
+
+		var direct = group.Members.Where(m => m.MemberType == GroupMemberType.Employee)
+			.Select(m => m.MemberId).ToHashSet();
+		var hasRules = group.GetRuleBasedEmployeeRules().Any();
+		if (group.RuleBasedRoleIds.Count > 0)
+			employees = employees.Where(e => direct.Contains(e.Id) || group.RuleBasedRoleIds.Contains(e.RoleId));
+		else if (!hasRules)
+			employees = employees.Where(e => direct.Contains(e.Id));
+
+		if (!hasRules)
 		{
-			return AffectedEmployeePreview.Empty;
+			var excluded = group.GetExcludedEmployeeIds().ToHashSet();
+			var matched = await asyncExecuter.ToListAsync(employees.Select(e => e.Id));
+			return matched.Where(id => !excluded.Contains(id)).ToHashSet();
 		}
-
-		var sample = await asyncExecuter.ToListAsync(query.OrderBy(x => x.Id));
-		return new AffectedEmployeePreview(employeeIds.Count, sample, employeeIds);
+		var matches = HrPolicyGroupMembership.BuildMatcher(group);
+		var candidates = await asyncExecuter.ToListAsync(employees.Select(e =>
+			new HrPolicyImpactEmployee(e.Id, e.EmployeeCode, e.FirstName, e.LastName,
+				e.RoleId, e.Department, e.EmployeeGroup, e.GenderType, e.DateOfJoining, e.CreationTime,
+				e.EmployeeStatusType, e.StatusEffectiveDate)));
+		return candidates.Where(e => matches(e)).Select(e => e.Id).ToHashSet();
 	}
-
-	private static IQueryable<Employee> ActiveEmployeeQuery(IQueryable<Employee> query) =>
-		query.Where(employee => !employee.EmployeeStatusType.HasValue || employee.EmployeeStatusType == EmployeeStatusType.Active);
 }

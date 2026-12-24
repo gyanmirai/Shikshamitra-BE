@@ -9,7 +9,7 @@ using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Policies;
 
-internal sealed record AssignmentCoverage(HashSet<Guid> Staff, DateTime From, DateTime? To);
+internal sealed record AssignmentCoverage(HashSet<Guid> Staff, DateTime From, DateTime? To, AffectedEmployeePreview? Members = null);
 
 public class HrPolicyPayrollRiskReader(
 	IRepository<PayrollRunItemSnapshot, Guid> payrollSnapshotRepository,
@@ -87,7 +87,7 @@ public class HrPolicyPayrollRiskReader(
 		var snapshots = await asyncExecuter.ToListAsync(query.Where(x => employeeIds.Contains(x.EmployeeId))
 			.Select(x => new { x.EmployeeId, x.MonthYear, x.IsLocked }));
 		var affected = snapshots
-			.Where(x => periods.Any(p => p.Staff.Contains(x.EmployeeId) && MonthOverlapsAssignment(x.MonthYear, p.From, p.To)))
+			.Where(x => periods.Any(p => p.Staff.Contains(x.EmployeeId) && MonthOverlapsAssignment(x.MonthYear, p.From, p.To, p.Members, x.EmployeeId)))
 			.ToList();
 
 		preview.AffectedPayrollMonths = affected
@@ -138,7 +138,9 @@ public class HrPolicyPayrollRiskReader(
 	private static bool MonthOverlapsAssignment(
 		string monthYear,
 		DateTime effectiveFrom,
-		DateTime? effectiveTo)
+		DateTime? effectiveTo,
+		AffectedEmployeePreview? members = null,
+		Guid employeeId = default)
 	{
 		var (year, month) = ParseMonthYear(monthYear);
 		if (year <= 0 || month <= 0)
@@ -149,6 +151,9 @@ public class HrPolicyPayrollRiskReader(
 		var monthStart = new DateTime(year, month, 1);
 		var monthEnd = monthStart.AddMonths(1).AddDays(-1);
 		var assignmentEnd = effectiveTo?.Date ?? DateTime.MaxValue.Date;
-		return effectiveFrom.Date <= monthEnd && assignmentEnd >= monthStart;
+		if (effectiveFrom.Date > monthEnd || assignmentEnd < monthStart) return false;
+		return members?.Memberships.TryGetValue(employeeId, out var history) != true ||
+			history.Includes(members.TargetKey, effectiveFrom.Date > monthStart ? effectiveFrom : monthStart,
+				assignmentEnd < monthEnd ? assignmentEnd : monthEnd);
 	}
 }

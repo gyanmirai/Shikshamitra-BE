@@ -12,6 +12,7 @@ public partial class HrPolicyAssignmentResolver
 	private sealed class PageAssignments(Employee[] employees)
 	{
 		public Employee[] Employees { get; } = employees;
+		public HashSet<Guid> Ids { get; } = employees.Select(e => e.Id).ToHashSet();
 		public Dictionary<Guid, HashSet<string>> KeysByYear { get; } = new();
 		public Dictionary<(Guid, DateTime), ILookup<string, HrPolicyAssignment>> ByDate { get; } = new();
 	}
@@ -25,7 +26,7 @@ public partial class HrPolicyAssignmentResolver
 			foreach (var employee in page.Employees)
 			{
 				var targets = await GetTargetKeysAsync(employee, null, year, cancellationToken);
-				keys.UnionWith(targets.Select(target => target.TargetKey));
+				keys.UnionWith(targets.All.Select(target => target.TargetKey));
 			}
 
 			page.KeysByYear.Add(year, keys);

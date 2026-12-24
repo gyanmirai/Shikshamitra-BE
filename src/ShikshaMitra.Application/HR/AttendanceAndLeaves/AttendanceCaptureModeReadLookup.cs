@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using ShikshaMitra.Groups;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Policies;
@@ -25,11 +26,10 @@ internal static class AttendanceCaptureModeReadLookup
 		foreach (var (academicYearId, groups) in groupsByYear)
 		{
 			if (groups.Count == 0) continue;
+			var matches = groups.ToDictionary(group => ToTargetKey(group.Id), HrPolicyGroupMembership.BuildMatcher);
 			foreach (var employee in employees)
 			{
-				var keys = groups
-					.Where(group => HrPolicyGroupMembership.MatchesEmployee(group, employee))
-					.Select(group => ToTargetKey(group.Id))
+				var keys = matches.Where(group => group.Value(employee)).Select(group => group.Key)
 					.ToHashSet(StringComparer.OrdinalIgnoreCase);
 				if (keys.Count > 0)
 				{
@@ -41,12 +41,31 @@ internal static class AttendanceCaptureModeReadLookup
 		return lookup;
 	}
 
+	internal static async Task<Dictionary<(Guid, Guid), DatedPolicyMembership>> LoadTimelinesAsync(
+		IGroupRepository repository, IEnumerable<Guid> years, Guid[] ids, DateOnly first,
+		Dictionary<(Guid, Guid), HashSet<string>> current)
+	{
+		var timelines = new Dictionary<(Guid, Guid), DatedPolicyMembership>();
+		foreach (var year in years)
+		{
+			var changes = await repository.ReadPolicyChangesAsync(year, first, ids);
+			foreach (var staff in (changes ?? []).GroupBy(x => x.EmployeeId))
+			{
+				var key = (staff.Key, year);
+				timelines[key] = new DatedPolicyMembership(current.GetValueOrDefault(key) ?? [], staff);
+			}
+		}
+		return timelines;
+	}
+
 	internal static List<string> BuildTargetKeys(
 		List<Guid> employeeIds,
-		Dictionary<(Guid EmployeeId, Guid AcademicYearId), HashSet<string>> groupKeysByEmployeeYear) =>
+		Dictionary<(Guid EmployeeId, Guid AcademicYearId), HashSet<string>> groupKeysByEmployeeYear,
+		IEnumerable<DatedPolicyMembership> timelines) =>
 		employeeIds
 			.Select(ToTargetKey)
 			.Concat(groupKeysByEmployeeYear.Values.SelectMany(x => x))
+			.Concat(timelines.SelectMany(x => x.AllKeys))
 			.Distinct(StringComparer.OrdinalIgnoreCase)
 			.ToList();
 

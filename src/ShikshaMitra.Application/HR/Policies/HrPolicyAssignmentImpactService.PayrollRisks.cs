@@ -30,7 +30,7 @@ public partial class HrPolicyAssignmentImpactService
 		var disable = preview.Action == EmployeeOverrideDisableAction;
 		// A repair deactivates each competing row in full. A disable only ends future coverage.
 		foreach (var row in otherOverrides)
-			periods.Add(new(affectedEmployees.EmployeeIds.ToHashSet(),
+			periods.Add(new(affectedEmployees.PayrollIds,
 				disable ? assignment.EffectiveFrom : row.EffectiveFrom, row.EffectiveTo));
 
 		if (disable)
@@ -40,13 +40,16 @@ public partial class HrPolicyAssignmentImpactService
 		}
 		if (existing == null)
 		{
-			periods.Add(new(affectedEmployees.EmployeeIds.ToHashSet(), assignment.EffectiveFrom, assignment.EffectiveTo));
+			periods.Add(new(affectedEmployees.PayrollIds, assignment.EffectiveFrom, assignment.EffectiveTo, affectedEmployees));
 		}
 		else
 		{
 			var sameTarget = existing.TargetType == targetType && existing.TargetKey == targetKey;
-			var previous = sameTarget ? affectedEmployees :
-				await ResolveAffectedEmployeesAsync(existing.TargetType, existing.TargetKey, allowMissingTarget: true);
+			var sameDates = existing.AcademicYearId == assignment.AcademicYearId &&
+				existing.EffectiveFrom == assignment.EffectiveFrom && existing.EffectiveTo == assignment.EffectiveTo;
+			var previous = sameTarget && (sameDates || targetType == HrPolicyAssignmentTargetType.Employee) ? affectedEmployees :
+				await ResolveAffectedEmployeesAsync(existing.TargetType, existing.TargetKey, true,
+					existing.AcademicYearId, existing.EffectiveFrom, existing.EffectiveTo);
 			var sameRules = preview.Action != "delete" && sameTarget && existing.IsActive && assignment.IsActive &&
 				existing.AttendancePolicyId == assignment.AttendancePolicyId &&
 				existing.PayrollPolicyId == assignment.PayrollPolicyId && existing.Priority == assignment.Priority;
@@ -58,17 +61,17 @@ public partial class HrPolicyAssignmentImpactService
 
 			void Add(AffectedEmployeePreview staff, DateTime start, DateTime? end, DateTime otherStart, DateTime? otherEnd)
 			{
-				var ids = staff.EmployeeIds.ToHashSet();
+				var ids = staff.PayrollIds;
 				if (!sameRules)
 				{
-					periods.Add(new(ids, start, end));
+					periods.Add(new(ids, start, end, staff));
 					return;
 				}
 				var last = end?.Date ?? DateTime.MaxValue.Date;
 				if (start.Date < otherStart.Date)
-					periods.Add(new(ids, start, last < otherStart.Date ? last : otherStart.Date.AddDays(-1)));
+					periods.Add(new(ids, start, last < otherStart.Date ? last : otherStart.Date.AddDays(-1), staff));
 				if (otherEnd.HasValue && last > otherEnd.Value.Date)
-					periods.Add(new(ids, start.Date > otherEnd.Value.Date ? start : otherEnd.Value.Date.AddDays(1), end));
+					periods.Add(new(ids, start.Date > otherEnd.Value.Date ? start : otherEnd.Value.Date.AddDays(1), end, staff));
 			}
 		}
 

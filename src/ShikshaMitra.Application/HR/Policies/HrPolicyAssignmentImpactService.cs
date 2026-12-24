@@ -16,6 +16,7 @@ public partial class HrPolicyAssignmentImpactService(
 	HrPolicyImpactConfirmationService confirmationService,
 	HrPolicyAssignmentTargetValidator targetValidator,
 	HrPolicyAssignmentEmployeePreviewResolver employeePreviewResolver,
+	HrPolicyAffectedEmployeeResolver scopedEmployees,
 	HrPolicyEffectiveAssignmentConflictBuilder effectiveConflictBuilder,
 	HrPolicyAssignmentReferenceWarningService referenceWarningService,
 	HrPolicyPayrollRiskReader payrollRiskReader,
@@ -66,10 +67,18 @@ public partial class HrPolicyAssignmentImpactService(
 
 		var referencesAreUsable = isDelete ||
 			await referenceWarningService.AddReferenceWarningsAsync(preview, assignment);
-		var affectedEmployees = await ResolveAffectedEmployeesAsync(targetType, targetKey, isDelete);
-		preview.AffectedEmployeeCount = affectedEmployees.Count;
-		var currentShifts = await shiftResolver.ForDateAsync(affectedEmployees.Sample.Select(x => x.Id), await shiftResolver.TodayAsync());
-		preview.AffectedEmployees = affectedEmployees.Sample
+		var affectedEmployees = await ResolveAffectedEmployeesAsync(targetType, targetKey, isDelete,
+			assignment.AcademicYearId, assignment.EffectiveFrom, assignment.EffectiveTo);
+		preview.AffectedEmployeeCount = affectedEmployees.ActiveIds.Count;
+		var sample = await scopedEmployees.ReadSampleAsync(affectedEmployees.ActiveIds, assignment.AcademicYearId);
+		preview.AssessmentFingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+			System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+			{
+				Active = affectedEmployees.ActiveIds.Order(),
+				Payroll = affectedEmployees.PayrollIds.Order()
+			})));
+		var currentShifts = await shiftResolver.ForDateAsync(sample.Select(x => x.Id), await shiftResolver.TodayAsync());
+		preview.AffectedEmployees = sample
 			.Select(employee => HrPolicyAssignmentProjection.MapAffectedEmployee(employee, currentShifts.GetValueOrDefault(employee.Id)?.Id))
 			.ToList();
 		var otherOverrides = await FindOtherOverridesAsync(action, assignment, targetType, targetKey, existing);
@@ -167,11 +176,11 @@ public partial class HrPolicyAssignmentImpactService(
 	private async Task<AffectedEmployeePreview> ResolveAffectedEmployeesAsync(
 		HrPolicyAssignmentTargetType targetType,
 		string targetKey,
-		bool allowMissingTarget)
+		bool allowMissingTarget, Guid year, DateTime from, DateTime? to)
 	{
 		try
 		{
-			return await employeePreviewResolver.ResolveAsync(targetType, targetKey);
+			return await employeePreviewResolver.ResolveAsync(targetType, targetKey, year, from, to);
 		}
 		catch (EntityNotFoundException) when (allowMissingTarget)
 		{

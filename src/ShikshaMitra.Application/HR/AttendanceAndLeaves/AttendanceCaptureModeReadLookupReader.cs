@@ -59,11 +59,13 @@ public class AttendanceCaptureModeReadLookupReader(
 
 		var groupsByYear = await LoadGroupsByYearAsync(yearIds);
 		var groupKeysByEmployeeYear = AttendanceCaptureModeReadLookup.BuildGroupKeysByEmployeeYear(employees, groupsByYear);
-		var targetKeys = AttendanceCaptureModeReadLookup.BuildTargetKeys(ids, groupKeysByEmployeeYear);
+		var timelines = await AttendanceCaptureModeReadLookup.LoadTimelinesAsync(
+			groupRepository, yearIds, ids.ToArray(), days.First(), groupKeysByEmployeeYear);
+		var targetKeys = AttendanceCaptureModeReadLookup.BuildTargetKeys(ids, groupKeysByEmployeeYear, timelines.Values);
 		var assignments = targetKeys.Count == 0
 			? []
 			: await LoadAssignmentsAsync(yearIds, targetKeys, days.First(), days.Last());
-		var index = new AttendanceAssignmentIndex(assignments, groupKeysByEmployeeYear);
+		var index = new AttendanceAssignmentIndex(assignments, groupKeysByEmployeeYear, timelines);
 		var policyLookup = await LoadPolicyModesAsync(yearIds, assignments.Select(x => x.AttendancePolicyId));
 
 		foreach (var employee in employees)

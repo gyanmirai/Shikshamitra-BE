@@ -97,7 +97,7 @@ public class HrPolicyAffectedEmployeeResolver(
 		};
 	}
 
-	private async Task<List<Employee>> ReadSampleAsync(List<Guid> ids, Guid year)
+	internal async Task<List<Employee>> ReadSampleAsync(List<Guid> ids, Guid year)
 	{
 		if (ids.Count == 0 || !CurrentUser.Id.HasValue ||
 			!await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View))

@@ -29,7 +29,7 @@ Staging deployment requires a manual run of `.github/workflows/deploy.yml` on `m
 Do not add pull-request, feature-branch, tag, scheduled, or other manual-dispatch triggers.
 Every job, including reusable workflow callers and called jobs, must have `if: github.ref == 'refs/heads/main'` to reject calls from every other ref.
 Keep optional validation workflows reusable-only; do not add standalone triggers.
-Keep security and release gates on `main`, and run relevant checks locally before merging feature work.
+Run the Security Regression and HR release checks locally before merging feature work; the deployment workflow does not run them.
 Do not restore PR build requirements or broaden workflow triggers without explicit user authorization.
 
 ## Start here

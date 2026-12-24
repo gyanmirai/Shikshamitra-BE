@@ -15,10 +15,10 @@ public class SecurityReleaseWorkflow_Tests
 		var workflow = ReadWorkflow(root, "deploy.yml");
 		Assert.Matches(@"\A\s*push:\s*branches:\s*\[['""]main['""]\]\s*workflow_dispatch:\s*\z", ReadTopLevelBlock(workflow, "on"));
 		AssertEveryJobRequiresMain(workflow);
-		Assert.Matches(@"(?m)^    security:\r?\n        if: github\.ref == 'refs/heads/main'\r?\n        uses: \./\.github/workflows/security-regression\.yml\s*$", workflow);
-		Assert.Matches(@"(?m)^    hr-release:\r?\n        if: github\.ref == 'refs/heads/main'\s*$", workflow);
-		Assert.Contains("run: bash scripts/deployment/check-hr-release.sh", workflow);
-		Assert.Matches(@"(?m)^    build-and-deploy:\r?\n        if: github\.ref == 'refs/heads/main'\r?\n        needs: \[security, hr-release\]\s*$", workflow);
+		// Security and HR release checks run locally, so the workflow must not start them or wait for them.
+		Assert.DoesNotMatch(@"(?m)^    (security|hr-release):", workflow);
+		Assert.DoesNotMatch(@"(?m)^\s+needs:", workflow);
+		Assert.Matches(@"(?m)^    build-and-deploy:\r?\n        if: github\.ref == 'refs/heads/main'\s*$", workflow);
 		var concurrency = ReadTopLevelBlock(workflow, "concurrency");
 		Assert.Contains("group: deploy-backend-${{ github.ref }}", concurrency);
 		Assert.Contains("cancel-in-progress: false", concurrency);

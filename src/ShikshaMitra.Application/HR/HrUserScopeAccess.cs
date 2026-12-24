@@ -30,6 +30,9 @@ public static class HrUserScopeAccess
 		HasHrWideAccess(scope) ||
 		(employeeStageId.HasValue && scope.CanAccessMediumStage(employeeStageId.Value));
 
+	internal static bool CanAccessStage(UserScopeContext scope, HrMediumStageScope stage) =>
+		scope.CanAccessMediumStage(stage.StageId, stage.MediumId, stage.BoardId, stage.AcademicYearId);
+
 	public static string BuildScopeSummaryKey(UserScopeContext scope)
 	{
 		if (HasHrWideAccess(scope))

@@ -58,6 +58,8 @@ public class HrReportingPostgresFactory : ShikshaMitraApiTestFactory
 
 internal sealed class ReportPageSaveProbe : SaveChangesInterceptor
 {
+	public bool MeasureHeap { get; set; }
+	public long FirstSaveHeap { get; private set; }
 	public Guid RunId { get; set; }
 	public int PeakPages { get; private set; }
 	public int? FailOnBatch { get; set; }
@@ -70,6 +72,7 @@ internal sealed class ReportPageSaveProbe : SaveChangesInterceptor
 		{
 			var tracked = db.ChangeTracker.Entries<HrReportRunPage>().Count(x => x.Entity.RunId == RunId);
 			PeakPages = Math.Max(PeakPages, tracked);
+			if (MeasureHeap && tracked > 0 && Batches == 0) FirstSaveHeap = GC.GetTotalMemory(true);
 			if (tracked > 0 && ++Batches == FailOnBatch)
 				throw new IOException("Simulated export batch failure.");
 		}
@@ -442,7 +445,8 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 		var source = await PostAndReadAsync<HrReportRunDto>(Root, new HrReportCreateRunDto { TemplateId = "builtin:staff-directory", Revision = 1 });
 		var id = Guid.NewGuid();
-		const int count = 10000;
+		var wide = Environment.GetEnvironmentVariable("HR_REPORTING_WIDE") == "1";
+		var count = wide ? 60000 : 10000;
 		using (var services = Factory.Services.CreateScope())
 		{
 			var provider = services.ServiceProvider;
@@ -460,8 +464,9 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 			foreach (var indices in Enumerable.Range(0, count).Chunk(HrReportingEngine.StoredPageSize))
 			{
 				var rows = indices.Select(i => new {
-					employeeCode = $"ID{i:00000}", employeeName = "Synthetic staff", department = i % 3 == 0 ? "South" : "North",
-					designation = $"Grade {i % 7}", email = "example@example.invalid", status = "Active",
+					employeeCode = $"ID{i:00000}", employeeName = wide ? Guid.NewGuid().ToString() : "Synthetic staff",
+					department = i % 3 == 0 ? "South" : "North", designation = $"Grade {i % 7}",
+					email = wide ? $"{Guid.NewGuid()}@example.invalid" : "example@example.invalid", status = "Active",
 					dateOfJoining = "2026-01-01", mobileNo = "", gender = "", dateOfBirth = "", leavingDate = "", statusEffectiveDate = ""
 				});
 				await pages.InsertAsync(new(Guid.NewGuid(), tenantId, id, indices[0] / HrReportingEngine.StoredPageSize,
@@ -504,20 +509,26 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 			durations.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
 			allocations.Add(GC.GetTotalAllocatedBytes(true) - before);
 		}
-		output.WriteLine($"Filtered 10k rows: {allocations.Min()} B minimum, control {controls.Min()} B, {string.Join(", ", durations.Select(x => x.ToString("F1")))} ms.");
+		output.WriteLine($"Filtered {count} rows: {allocations.Min()} B minimum, control {controls.Min()} B, {string.Join(", ", durations.Select(x => x.ToString("F1")))} ms.");
 		await CheckPage(134);
-		await CheckPage(201);
+		await CheckPage(count / 50 + 1);
 		async Task CheckExport(bool interrupt = false)
 		{
+			var columns = new List<HrTableExportColumn> { new() { Id = "employeeCode", Label = "Code" } };
+			if (wide)
+				foreach (var field in new[] { "employeeName", "department", "designation", "email", "dateOfJoining" })
+					columns.Add(new() { Id = field, Label = field });
 			var export = await PostAndReadAsync<HrTableExportStatus>("/api/hr/table-exports", new HrTableExportRequest
 			{
 				Table = "hr-generated-report", Query = JsonSerializer.SerializeToElement(new { runId = id, criteria }, JsonOptions),
-				Columns = [new() { Id = "employeeCode", Label = "Code" }]
+				Columns = columns
 			});
 			factory.SourceReads.RunId = id;
 			factory.PageSaves.RunId = export.Id;
 			factory.PageSaves.Batches = 0;
 			factory.PageSaves.FailOnBatch = interrupt ? 2 : null;
+			factory.PageSaves.MeasureHeap = wide && !interrupt;
+			var initialHeap = factory.PageSaves.MeasureHeap ? GC.GetTotalMemory(true) : 0;
 			var reads = factory.SourceReads.Count;
 			var timer = System.Diagnostics.Stopwatch.StartNew();
 			var allocated = GC.GetTotalAllocatedBytes(true);
@@ -541,6 +552,7 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 				return;
 			}
 			output.WriteLine($"Export {expected.Length} rows: {timer.ElapsedMilliseconds} ms, {GC.GetTotalAllocatedBytes(true) - allocated} B, {sourceReads} source reads.");
+			if (wide) output.WriteLine($"Managed heap change at first save: {factory.PageSaves.FirstSaveHeap - initialHeap} B.");
 			using (var book = new XLWorkbook(new MemoryStream(await Client.GetByteArrayAsync($"/api/hr/table-exports/{export.Id}/download"))))
 			{
 				var sheet = book.Worksheets.First();
@@ -553,6 +565,7 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 			sourceReads.ShouldBeInRange(1, 8);
 		}
 		await CheckExport();
+		await CheckExport(interrupt: true);
 		criteria.Sorts.Clear();
 		expected = expected.Order().ToArray();
 		await CheckPage(130);
@@ -561,10 +574,10 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 		output.WriteLine($"Peak tracked output pages: {factory.PageSaves.PeakPages}");
 		factory.PageSaves.PeakPages.ShouldBeInRange(1, 10);
 		criteria.Search = "id099";
-		expected = expected.Where(i => i >= 9900).ToArray();
+		expected = expected.Where(i => i is >= 9900 and < 10000).ToArray();
 		await CheckPage(2);
 		// Allocation counters include the entire test host. Compare the quietest warm samples.
-		(allocations.Min() - controls.Min()).ShouldBeLessThan(25000000L);
+		(allocations.Min() - controls.Min()).ShouldBeLessThan(2500L * count);
 	}
 	private async Task RenderAgainAsync(Guid runId, Guid tenantId, string format)
 	{

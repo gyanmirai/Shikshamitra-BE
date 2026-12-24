@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.BackgroundWorkers;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
@@ -19,6 +20,27 @@ public partial class AttendanceMailPostgres_Tests
 {
 	private sealed partial class Scenario
 	{
+		private async Task CheckUnreachableRecipientsAsync(DateOnly date, Guid rule, DeliveryFactory factory, ITestOutputHelper output)
+		{
+			await ChangeFixtureAsync(db =>
+			{
+				var first = DateTime.UtcNow.AddMinutes(-20);
+				for (var i = 0; i < 100; i++)
+					db.NotificationInfos.Add(NotificationInfo.Queue(Guid.Parse(TestAuthHandler.TestTenantId), Guid.NewGuid(),
+						rule, date, EmployeeAttendanceStatusType.Present, "Unreachable", first.AddSeconds(i)));
+				return Task.CompletedTask;
+			});
+			var before = factory.Barrier.ReadCounts.Selects;
+			var started = Stopwatch.GetTimestamp();
+			await RunAsync();
+			var reads = factory.Barrier.ReadCounts.Selects - before;
+			output.WriteLine($"Unreachable recipients n=100 elapsed={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1}ms selects={reads}");
+			await ChangeFixtureAsync(async db =>
+				(await db.NotificationInfos.CountAsync(n => n.ReceiverName == "Unreachable" && n.DeliveryStatus == "CANCELLED"))
+				.ShouldBe(100));
+			reads.ShouldBeLessThan(150);
+		}
+
 		private async Task CheckSchoolCursorAsync(DateOnly date)
 		{
 			using var scope = Factory.Services.CreateScope();

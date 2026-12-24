@@ -54,8 +54,10 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 		{
 			using var a = Factory.CreateClient();
 			using var b = peer.CreateClient();
-			var east = await CreateSchoolAsync(a, "East", Date, 101);
-			var west = await CreateSchoolAsync(b, "West", Date, 101);
+			var rounds = Environment.GetEnvironmentVariable("HR_ATTENDANCE_DEVICE_SUSTAINED") == "1" ? 100 : 10;
+			var burstOffset = 1 + rounds * 5;
+			var east = await CreateSchoolAsync(a, "East", Date, burstOffset + 50);
+			var west = await CreateSchoolAsync(b, "West", Date, burstOffset + 50);
 			using var eastPeer = peer.CreateClient();
 			foreach (var header in new[] { TestAuthHandler.TestTenantIdHeader, TestAuthHandler.TestUserIdHeader })
 				eastPeer.DefaultRequestHeaders.Add(header, a.DefaultRequestHeaders.GetValues(header));
@@ -71,6 +73,8 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				using var response = await (client ?? school.Client).PostAsJsonAsync(
 					AttendanceDeviceEventApi_Tests.Route, new { integrationProvider = "Gate", events }, JsonOptions);
 				var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+				if (offset == 0)
+					output.WriteLine($"{school.Name} departure={departure} first={elapsed:F1}ms db={Timing(response, "db"):F1}ms db-open={Timing(response, "db-open"):F1}ms");
 				response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 				var rows = (await response.Content.ReadFromJsonAsync<AttendanceDeviceEventDto[]>(JsonOptions))!;
 				rows.Select(row => row.EmployeeId!.Value).ShouldBe(ids);
@@ -85,18 +89,19 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				output.WriteLine($"Device cold departure={departure} max={cold.Max(r => r.Ms):F1}ms");
 				var samples = new List<double>();
 				using var commands = new SqlCommandCount();
-				for (var offset = 1; offset <= 50; offset += 5)
+				for (var offset = 1; offset < burstOffset; offset += 5)
 				{
 					var responses = await Task.WhenAll(Submit(east, offset, 5, departure), Submit(west, offset, 5, departure));
 					samples.AddRange(responses.Select(r => r.Ms));
 				}
 				samples.Sort();
-				output.WriteLine($"Device departure={departure} n=20 size=5 concurrency=2 p50={samples[9]:F1} p95={samples[18]:F1} p99={samples[19]:F1} ms SQL={commands.Count}");
+				double Quantile(double q) => samples[(int)Math.Ceiling(samples.Count * q) - 1];
+				output.WriteLine($"Device departure={departure} n={samples.Count} size=5 concurrency=2 p50={Quantile(.5):F1} p95={Quantile(.95):F1} p99={Quantile(.99):F1} ms SQL={commands.Count}");
 
 				var before = commands.Count;
 				var locks = commands.ShiftLocks;
-				var burst = await Task.WhenAll(Submit(east, 51, 50, departure), Submit(west, 51, 50, departure),
-					Submit(east, 51, 50, departure, eastPeer));
+				var burst = await Task.WhenAll(Submit(east, burstOffset, 50, departure), Submit(west, burstOffset, 50, departure),
+					Submit(east, burstOffset, 50, departure, eastPeer));
 				output.WriteLine($"Device burst departure={departure} size=50 concurrency=3 max={burst.Max(r => r.Ms):F1}ms SQL={commands.Count - before} shiftLocks={commands.ShiftLocks - locks}");
 				burst[0].Rows.Select(x => x.Id).ShouldBe(burst[2].Rows.Select(x => x.Id));
 				burst[0].Rows.Select(x => x.BatchId).ShouldBe(burst[2].Rows.Select(x => x.BatchId));
@@ -107,17 +112,37 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				foreach (var response in burst)
 					response.Rows.Select(row => row.BatchId).Distinct().Count().ShouldBe(1);
 			}
+			await VerifyExcessPunchesAsync(east, west);
 			foreach (var school in new[] { east, west })
 			{
 				var result = await school.Client.GetFromJsonAsync<PagedResultDto<AttendanceDeviceEventDto>>(
 					$"{AttendanceDeviceEventApi_Tests.Route}?status=applied&maxResultCount=100", JsonOptions);
-				result!.TotalCount.ShouldBe(202);
+				result!.TotalCount.ShouldBe(2 * school.Staff.Count);
 				result.Items.ShouldAllBe(x => school.Staff.Contains(x.EmployeeId!.Value) && x.BatchId != null);
 				var tenant = Guid.Parse(school.Client.DefaultRequestHeaders.GetValues(TestAuthHandler.TestTenantIdHeader).Single());
 				await AssertTimetableMatchesAsync(Date, school.Staff.ToArray(), tenant);
 			}
 			await VerifyInterleavedDaysAsync(east);
 			await VerifyOverlappingManualYearAsync(east);
+		}
+
+		private async Task VerifyExcessPunchesAsync(params School[] schools)
+		{
+			using var commands = new SqlCommandCount();
+			var start = Stopwatch.GetTimestamp();
+			await Task.WhenAll(schools.Select(async school =>
+			{
+				var events = school.Staff.Take(50).Select((id, i) => Punch(id, "out", "18:00", $"extra-{i}"));
+				using var response = await school.Client.PostAsJsonAsync(AttendanceDeviceEventApi_Tests.Route,
+					new { integrationProvider = "Gate", events }, JsonOptions);
+				response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+				var rows = (await response.Content.ReadFromJsonAsync<AttendanceDeviceEventDto[]>(JsonOptions))!;
+				rows.Select(x => x.EmployeeId!.Value).ShouldBe(school.Staff.Take(50));
+				rows.ShouldAllBe(x => x.ErrorCode == HRErrorCodes.AttendanceDeviceExistingMark &&
+					x.Status == "failed" && !x.CanRetry && x.BatchId == null);
+			}));
+			output.WriteLine($"Device excess size=50 concurrency=2 elapsed={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1}ms SQL={commands.Count}");
+			commands.Count.ShouldBeLessThan(500);
 		}
 
 		private async Task VerifyOverlappingManualYearAsync(School school)

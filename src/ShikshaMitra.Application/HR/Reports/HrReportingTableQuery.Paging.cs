@@ -25,35 +25,6 @@ public sealed partial class HrReportingTableQuery
 		return new Rank(index, keys);
 	}
 
-	internal async IAsyncEnumerable<Dictionary<string, object?>> ProjectExportAsync(
-		IAsyncEnumerable<(int Number, JsonElement Rows)> pages,
-		Func<JsonElement, Dictionary<string, object?>> project, Func<Task> ensureActive)
-	{
-		var query = QueryColumns();
-		var values = new Dictionary<string, object?>(query.Length);
-		var matching = new List<(Rank Key, Dictionary<string, object?> Row)>();
-		await foreach (var (_, rows) in pages)
-		{
-			await ensureActive();
-			foreach (var row in rows.EnumerateArray())
-			{
-				foreach (var column in query)
-					values[column] = row.TryGetProperty(column, out var field) ? field : null;
-				if (!Matches(values)) continue;
-				if (_query.Sorts.Count == 0) yield return project(row);
-				else matching.Add((RankRow(matching.Count, values), project(row)));
-			}
-		}
-		if (matching.Count == 0) yield break;
-		await ensureActive();
-		matching.Sort((left, right) => Compare(left.Key, right.Key));
-		for (var i = 0; i < matching.Count; i++)
-		{
-			yield return matching[i].Row;
-			matching[i] = default;
-		}
-	}
-
 	internal async Task<HrReportResultPageDto> QueryPageAsync(int population, int page, int size, int skip,
 		Func<int[]?, IAsyncEnumerable<(int Number, JsonElement Rows)>> readPages)
 	{

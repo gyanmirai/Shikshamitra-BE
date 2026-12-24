@@ -25,12 +25,11 @@ public sealed class AttendanceMailDispatcher(
 	IRepository<NotificationInfo, Guid> queue, IAttendanceMailClaimStore claims, IAutomatedNotificationsRepository rules,
 	IRepository<EmployeeAttendance, Guid> marks, IRepository<Employee, Guid> employees,
 	IRepository<IdentityUser, Guid> users, IAsyncQueryableExecuter queries,
-	IEnumerable<INotificationChannelSender> senders) : ITransientDependency
+	SmtpNotificationChannelSender sender) : ITransientDependency
 {
 	public async Task DispatchNextAsync(DateTime cutoff, int capacity, CancellationToken token)
 	{
 		if (tenant.Id is not Guid school) return;
-		var sender = senders.Single(x => x.Channel == CommunicationChannelType.Email);
 		while (capacity > 0)
 		{
 			(int Consumed, NotificationChannelSendRequest? Request) result;
@@ -45,11 +44,11 @@ public sealed class AttendanceMailDispatcher(
 			}
 			if (result.Consumed == 0) return;
 			capacity -= result.Consumed;
-			if (result.Request != null) await SendAsync(sender, school, result.Request, token);
+			if (result.Request != null) await SendAsync(school, result.Request, token);
 		}
 	}
 
-	private async Task SendAsync(INotificationChannelSender sender, Guid school, NotificationChannelSendRequest request,
+	private async Task SendAsync(Guid school, NotificationChannelSendRequest request,
 		CancellationToken token)
 	{
 		var result = await sender.SendAsync(request, token);
@@ -72,21 +71,18 @@ public sealed class AttendanceMailDispatcher(
 		using var claim = units.Begin(requiresNew: true, isTransactional: true);
 		var rows = await claims.LockNextAsync(cutoff, capacity, token);
 		if (rows.Count == 0) return (0, null);
-		var active = await schools.FindAsync(school) is { IsActive: true };
-		var enabled = active ? (await rules.GetListAsync(x => x.TenantId == school, cancellationToken: token))
-			.Where(x => x.NotificationMethods.Contains(NotificationMethodType.Email))
-			.Select(x => (x.Id, x.EmployeeAttendanceStatusType)).ToHashSet() : [];
+		var addresses = await ResolveAddressesAsync(school, rows, token);
 		// Settle expired claims and withdrawn rules together. Only ever reserve one live send.
 		NotificationChannelSendRequest? request = null;
 		var consumed = 0;
 		foreach (var row in rows)
 		{
 			if (row.TenantId != school || row.DueAt is null || row.DueAt > cutoff) break;
-			var address = row.DeliveryStatus == "PENDING" && row.RuleId is Guid rule && enabled.Contains((rule, row.NotificationType))
-				? await ResolveAddressAsync(school, row, token) : null;
+			var email = addresses.GetValueOrDefault(row.Id);
+			var eligible = MailAddress.TryCreate(email, out var address) && address.Address == email;
 			consumed++;
-			if (!row.TryClaim(clock.Now.ToUniversalTime(), address != null)) continue;
-			request = CreateRequest(row, address!);
+			if (!row.TryClaim(clock.Now.ToUniversalTime(), eligible)) continue;
+			request = CreateRequest(row, email!);
 			break;
 		}
 		await queue.UpdateManyAsync(rows.Take(consumed), cancellationToken: token);
@@ -108,19 +104,32 @@ public sealed class AttendanceMailDispatcher(
 			null, "en", row.Attempts);
 	}
 
-	private async Task<string?> ResolveAddressAsync(Guid school, NotificationInfo row, CancellationToken token)
+	private async Task<Dictionary<Guid, string?>> ResolveAddressesAsync(
+		Guid school, List<NotificationInfo> rows, CancellationToken token)
 	{
+		if (!rows.Any(x => x.DeliveryStatus == "PENDING") || await schools.FindAsync(school) is not { IsActive: true })
+			return [];
+		var enabled = (await rules.GetListAsync(x => x.TenantId == school, cancellationToken: token))
+			.Where(x => x.NotificationMethods.Contains(NotificationMethodType.Email))
+			.Select(x => (x.Id, x.EmployeeAttendanceStatusType)).ToHashSet();
+		var ids = rows.Where(row => row.DeliveryStatus == "PENDING" && row.RuleId is Guid rule &&
+			enabled.Contains((rule, row.NotificationType))).Select(row => row.Id).ToArray();
+		if (ids.Length == 0) return [];
+
+		// Only this claim may use the results. The next claim must recheck every live address.
 		var now = new DateTimeOffset(clock.Now.ToUniversalTime());
-		var recipient = from employee in await employees.GetQueryableAsync()
+		var recipients = from row in await queue.GetQueryableAsync()
+			join employee in await employees.GetQueryableAsync() on row.EmployeeId equals employee.Id
 			join user in await users.GetQueryableAsync() on employee.UserId equals user.Id
 			join mark in await marks.GetQueryableAsync() on employee.Id equals mark.EmployeeId
-			where employee.TenantId == school && employee.Id == row.EmployeeId &&
+			where row.TenantId == school && Enumerable.Contains(ids, row.Id) && employee.TenantId == school &&
 				employee.EmployeeStatusType == EmployeeStatusType.Active &&
 				user.TenantId == school && user.IsActive && user.EmailConfirmed &&
 				(user.LockoutEnd == null || user.LockoutEnd <= now) &&
-				mark.TenantId == school && mark.AttendanceDate == row.AttendanceDate && mark.StatusType == row.NotificationType
-			select user.Email;
-		var email = await queries.SingleOrDefaultAsync(recipient, token);
-		return MailAddress.TryCreate(email, out var address) && address.Address == email ? email : null;
+				mark.TenantId == school && mark.AttendanceDate == row.AttendanceDate
+			select new { row.Id, row.NotificationType, mark.StatusType, user.Email };
+		// The mark stores the status as text and the queue as an integer. Compare the decoded enums.
+		return (await queries.ToListAsync(recipients, token)).Where(x => x.StatusType == x.NotificationType)
+			.ToDictionary(x => x.Id, x => (string?)x.Email);
 	}
 }

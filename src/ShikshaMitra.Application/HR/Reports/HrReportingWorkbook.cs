@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
@@ -20,7 +19,7 @@ internal sealed partial class HrReportingWorkbook(XmlWriter sheet, List<string> 
 	internal static async Task<byte[]> WriteAsync(HrReportingResult report, string name, string context, string timezone,
 		bool reviewSheet, IEnumerable<string> details, IAsyncEnumerable<List<Dictionary<string, object?>>>? pages)
 	{
-		using var data = new MemoryStream();
+		using var data = new HrWorkbookBuffer();
 		using (var archive = new ZipArchive(data, ZipArchiveMode.Create, leaveOpen: true))
 		{
 			WritePackage(archive);

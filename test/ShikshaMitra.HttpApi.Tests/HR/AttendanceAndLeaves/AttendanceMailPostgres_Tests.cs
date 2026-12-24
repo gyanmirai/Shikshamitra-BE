@@ -129,14 +129,28 @@ public partial class AttendanceMailPostgres_Tests(ITestOutputHelper output)
 			await RunAsync(second);
 			(await FindAsync(cancelled)).DeliveryStatus.ShouldBe("CANCELLED");
 
+			// A single locked group can include two live sends and a mark corrected in between.
+			await MarkAsync(employee.Id, date.AddDays(9));
+			await MarkAsync(employee.Id, date.AddDays(12));
+			await MarkAsync(employee.Id, date.AddDays(12), "ABSENT");
+			await MarkAsync(employee.Id, date.AddDays(13));
+			await RunAsync();
+			(await FindAsync(date.AddDays(9))).DeliveryStatus.ShouldBe("ACCEPTED");
+			(await FindAsync(date.AddDays(12))).DeliveryStatus.ShouldBe("CANCELLED");
+			(await FindAsync(date.AddDays(13))).DeliveryStatus.ShouldBe("ACCEPTED");
+			mailbox.Accepted.ShouldAllBe(x => x.Recipient == employee.Email);
+			mailbox.Accepted.Count.ShouldBe(4);
+
 			var inactive = date.AddDays(8);
 			await MarkAsync(employee.Id, inactive);
 			await DisableAccountAsync(employee.Id);
 			await RunAsync(second);
 			(await FindAsync(inactive)).DeliveryStatus.ShouldBe("CANCELLED");
-			mailbox.Accepted.Count.ShouldBe(2);
+			mailbox.Accepted.Count.ShouldBe(4);
+			var activeRule = (await reenabled.Content.ReadFromJsonAsync<AutomatedNotificationsSettingsDto>(JsonOptions))!;
+			await CheckUnreachableRecipientsAsync(date, activeRule.Id, host, output);
 			await CheckSchoolCursorAsync(date);
-			mailbox.Accepted.Count.ShouldBe(2);
+			mailbox.Accepted.Count.ShouldBe(4);
 		}
 
 		private async Task<NotificationInfoDto> FindAsync(DateOnly date)

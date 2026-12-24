@@ -11,6 +11,7 @@ public partial class AttendanceDeviceEventAppService
 {
 	private async Task<AttendanceDeviceEventDto> ProcessAsync(Guid id, bool retry)
 	{
+		var writer = PairWriter;
 		// The integration workflow may have started writing a batch when it detects an exception.
 		// Dispose its entire transaction before recording the reason under a new lock.
 		string? error = null;

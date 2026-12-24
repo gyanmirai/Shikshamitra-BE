@@ -18,6 +18,8 @@ namespace ShikshaMitra.Domain.Finance.Policies;
 
 public class CollectionPolicyAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
+	private static readonly Guid TestTenantId = Guid.Parse("77777777-7777-7777-7777-777777777777");
+
 	private readonly ICollectionPolicyAppService _collectionPolicies;
 	private readonly IStudentFeePolicyOverrideAppService _overrides;
 	private readonly IGuidGenerator _guidGenerator;
@@ -25,6 +27,7 @@ public class CollectionPolicyAppService_Tests : ShikshaMitraApplicationTestBase<
 	private readonly IRepository<FeeCategory, Guid> _feeCategoryRepository;
 	private readonly IRepository<FeeHead, Guid> _feeHeadRepository;
 	private readonly IRepository<CollectionPolicy, Guid> _collectionPolicyRepository;
+	private readonly IDisposable _tenantScope;
 
 	public CollectionPolicyAppService_Tests()
 	{
@@ -35,6 +38,14 @@ public class CollectionPolicyAppService_Tests : ShikshaMitraApplicationTestBase<
 		_feeCategoryRepository = GetRequiredService<IRepository<FeeCategory, Guid>>();
 		_feeHeadRepository = GetRequiredService<IRepository<FeeHead, Guid>>();
 		_collectionPolicyRepository = GetRequiredService<IRepository<CollectionPolicy, Guid>>();
+		// Finance access requires an active identity in a school, so run as a tenant instead of the host.
+		_tenantScope = GetRequiredService<ICurrentTenant>().Change(TestTenantId);
+	}
+
+	public override void Dispose()
+	{
+		_tenantScope.Dispose();
+		base.Dispose();
 	}
 
 	private async Task<CreateUpdateCollectionPolicyDto> BuildInputAsync(
@@ -43,19 +54,18 @@ public class CollectionPolicyAppService_Tests : ShikshaMitraApplicationTestBase<
 		// The real scope resolver requires a persisted identity and assignment;
 		// the fake principal's admin claim alone grants no academic access.
 		var userId = GetRequiredService<ICurrentUser>().Id!.Value;
-		var tenantId = GetRequiredService<ICurrentTenant>().Id;
 		var users = GetRequiredService<IRepository<IdentityUser, Guid>>();
 		if (await users.FindAsync(userId) == null)
 		{
-			await users.InsertAsync(new IdentityUser(userId, "policy-editor", "policy-editor@example.test", tenantId), autoSave: true);
+			await users.InsertAsync(new IdentityUser(userId, "policy-editor", "policy-editor@example.test", TestTenantId), autoSave: true);
 		}
 		var assignments = GetRequiredService<IRepository<UserScopeAssignment, Guid>>();
 		if ((await assignments.GetListAsync(x => x.UserId == userId)).Count == 0)
-			await assignments.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: userId), autoSave: true);
+			await assignments.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: userId), autoSave: true);
 		if (await _academicYearRepository.FindAsync(academicYearId) is null)
 		{
 			await _academicYearRepository.InsertAsync(new AcademicYear(
-				academicYearId, null, $"Test {academicYearId:N}",
+				academicYearId, TestTenantId, $"Test {academicYearId:N}",
 				new DateTime(2025, 4, 1), new DateTime(2026, 3, 31)), autoSave: true);
 		}
 
@@ -63,16 +73,17 @@ public class CollectionPolicyAppService_Tests : ShikshaMitraApplicationTestBase<
 		var lateFeeHeadId = _guidGenerator.Create();
 		var waiverFeeHeadId = _guidGenerator.Create();
 		await _feeCategoryRepository.InsertAsync(new FeeCategory(
-			categoryId, null, academicYearId, $"Category {categoryId:N}", null), autoSave: true);
+			categoryId, TestTenantId, academicYearId, $"Category {categoryId:N}", null), autoSave: true);
+		// Tests build several inputs per year, and account head names are unique within a school year.
 		var incomeCategoryId = await ShikshaMitra.Finance.Fees.FeeHeadAccountingTestData.CreateIncomeCategoryAsync(
 			GetRequiredService<IRepository<ShikshaMitra.Domain.Finance.Accounts.Settings.AccountHead, Guid>>(),
 			GetRequiredService<IRepository<ShikshaMitra.Domain.Finance.Accounts.Settings.TransactionCategory, Guid>>(),
-			academicYearId, null, "Policy Fee");
+			academicYearId, TestTenantId, $"Policy Fee {Guid.NewGuid().ToString("N")[..8]}");
 		await _feeHeadRepository.InsertAsync(new FeeHead(
-			lateFeeHeadId, null, academicYearId, categoryId, "Tuition Fee",
+			lateFeeHeadId, TestTenantId, academicYearId, categoryId, "Tuition Fee",
 			FeeHeadModule.Finance, false, null, incomeCategoryId), autoSave: true);
 		await _feeHeadRepository.InsertAsync(new FeeHead(
-			waiverFeeHeadId, null, academicYearId, categoryId, "Transport Fee",
+			waiverFeeHeadId, TestTenantId, academicYearId, categoryId, "Transport Fee",
 			FeeHeadModule.Finance, false, null, incomeCategoryId), autoSave: true);
 
 		return new CreateUpdateCollectionPolicyDto

@@ -27,12 +27,25 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 	IUserPermissionDenyStore permissionDenies) : ITransientDependency
 {
 	private static readonly string[] ApproverPermissions = [Permission.View, Permission.Lock];
+	// The designated approver also completes payslip corrections, which cannot be opened without payslip access.
+	private static readonly string[] DesignatedApproverPermissions = [.. ApproverPermissions,
+		ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View];
 
 	internal Guid TenantId => tenant.Id ?? throw new AbpAuthorizationException();
 	internal Guid ActorId => currentUser.Id ?? throw new AbpAuthorizationException();
 
-	internal async Task<PayrollApprovalSettings?> ReadSettingsAsync() =>
-		await settings.FindAsync(x => x.TenantId == TenantId);
+	internal async Task<PayrollApprovalSettings?> ReadSettingsAsync()
+	{
+		// Resolved outside the query so a host caller is denied instead of failing query translation.
+		var tenantId = TenantId;
+		return await settings.FindAsync(x => x.TenantId == tenantId);
+	}
+
+	// An untracked read before the payroll fence cannot hide a setting that changes before the lock is held.
+	internal async Task<PayrollApprovalSettings?> PeekSettingsAsync()
+	{
+		using (settings.DisableTracking()) return await ReadSettingsAsync();
+	}
 
 	internal async Task EnsureLegacyIssuanceAsync()
 	{
@@ -147,6 +160,8 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 		selfFinalize
 			? CanAsync(userId, Permission.View, Permission.Add, Permission.Submit, Permission.Lock)
 			: CanAsync(userId, ApproverPermissions);
+
+	internal Task<bool> CanBeDesignatedApproverAsync(Guid userId) => CanAsync(userId, DesignatedApproverPermissions);
 
 	internal static bool MatchesRoute(PayrollSubmission batch, PayrollApprovalSettings? setting) =>
 		setting != null && (batch.SelfFinalization

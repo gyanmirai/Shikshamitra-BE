@@ -139,7 +139,7 @@ public class PayslipCorrectionContinuity_Tests : ShikshaMitraApplicationTestBase
 			EmployeeStateInsuranceRuleId = Guid.NewGuid(),
 			EmployeeStateInsuranceCoverageDecision = correctedDecision,
 			EmployeeStateInsuranceNumber = "CORRECTED-ESI"
-		}), revision);
+		}), revision, Guid.NewGuid());
 		correction.Review(revision, Guid.NewGuid(), completedAt);
 		if (apply) correction.Complete(revision, Guid.NewGuid(), completedAt, null, settlementMonth);
 		await GetRequiredService<IRepository<PayslipCorrection, Guid>>().InsertAsync(correction);

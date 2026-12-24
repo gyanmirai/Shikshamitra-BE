@@ -28,12 +28,19 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	PayrollSnapshotRefresher calculator, SalarySlipSnapshotWriter writer,
 	EsiContinuityInvalidator continuity, IRepository<PayrollPreviewRun, Guid> previewRuns,
 	IRepository<PayrollPreviewEmployee, Guid> previewEmployees, IRepository<PayrollRunReview, Guid> payrollReviews,
-	PayrollScopedEmployeeResolver employeeScope) : ApplicationService, IPayslipCorrectionAppService
+	PayrollScopedEmployeeResolver employeeScope, PayslipCorrectionApproval approval) : ApplicationService, IPayslipCorrectionAppService
 {
 	private async Task EnsureReadAsync()
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View);
+	}
+	private async Task EnsureCompleteAsync()
+	{
+		await EnsureReadAsync();
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
+		// Only an approval workflow lets someone complete a correction without permission to prepare one.
+		if (!await approval.IsRequiredAsync()) await EnsureEditAsync();
 	}
 	private async Task EnsureEditAsync()
 	{
@@ -48,8 +55,11 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			?? throw new EntityNotFoundException(typeof(PayslipDocument), documentId);
 		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
 		await ReadIssuedBasisAsync(document);
-		return (await corrections.GetListAsync(x => x.SalarySlipId == document.SalarySlipId))
-			.OrderByDescending(x => x.CreationTime).Select(ToDto).ToList();
+		var history = new List<PayslipCorrectionDto>();
+		foreach (var correction in (await corrections.GetListAsync(x => x.SalarySlipId == document.SalarySlipId))
+			.OrderByDescending(x => x.CreationTime))
+			history.Add(await WithApprovalAsync(correction));
+		return history;
 	}
 	[UnitOfWork(true)]
 	public virtual async Task<PayslipCorrectionDto> ReviewAsync(Guid id, PayslipCorrectionActionDto input)
@@ -72,7 +82,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			new Dictionary<Guid, PayrollRunItemSnapshot> { [correction.EmployeeId] = snapshot }, correction.SourceMonth);
 		correction.Review(revision, CurrentUser.Id ?? Guid.Empty, Clock.Now);
 		await corrections.UpdateAsync(correction, autoSave: true);
-		return ToDto(correction);
+		return await WithApprovalAsync(correction);
 	}
 	[UnitOfWork(true)]
 	public virtual async Task<PayslipCorrectionDto> CancelAsync(Guid id, PayslipCorrectionActionDto input)
@@ -102,6 +112,9 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		return correction;
 	}
+
+	private async Task<PayslipCorrectionDto> WithApprovalAsync(PayslipCorrection correction) =>
+		ToDto(correction) with { Approval = await approval.DescribeAsync(correction) };
 
 	private static PayslipCorrectionDto ToDto(PayslipCorrection value)
 	{

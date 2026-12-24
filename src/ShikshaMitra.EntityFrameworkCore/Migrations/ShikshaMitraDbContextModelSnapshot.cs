@@ -3624,14 +3624,6 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("HomeworkId");
 
-                    b.HasIndex(new[] { "HomeworkId" }, "UX_AssessmentRubrics_PublishedHomework")
-                        .IsUnique()
-                        .HasFilter("\"HomeworkId\" IS NOT NULL AND \"Status\" = 1 AND \"IsDeleted\" = FALSE");
-
-                    b.HasIndex(new[] { "AssignmentId" }, "UX_AssessmentRubrics_PublishedAssignment")
-                        .IsUnique()
-                        .HasFilter("\"AssignmentId\" IS NOT NULL AND \"Status\" = 1 AND \"IsDeleted\" = FALSE");
-
                     b.HasIndex("HomeworkTypeId");
 
                     b.HasIndex("IsTemplate");
@@ -3645,6 +3637,14 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("Visibility");
 
                     b.HasIndex("StandardId", "SubjectId");
+
+                    b.HasIndex(new[] { "AssignmentId" }, "UX_AssessmentRubrics_PublishedAssignment")
+                        .IsUnique()
+                        .HasFilter("\"AssignmentId\" IS NOT NULL AND \"Status\" = 1 AND \"IsDeleted\" = FALSE");
+
+                    b.HasIndex(new[] { "HomeworkId" }, "UX_AssessmentRubrics_PublishedHomework")
+                        .IsUnique()
+                        .HasFilter("\"HomeworkId\" IS NOT NULL AND \"Status\" = 1 AND \"IsDeleted\" = FALSE");
 
                     b.ToTable("academic_AssessmentRubrics", (string)null);
                 });
@@ -21070,6 +21070,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<string>("AttendanceJson")
                         .IsRequired()
                         .HasColumnType("jsonb");
+
+                    b.Property<Guid?>("CalculatedBy")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("CandidateJson")
                         .HasColumnType("jsonb");

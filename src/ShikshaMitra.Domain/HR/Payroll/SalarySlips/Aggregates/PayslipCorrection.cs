@@ -24,6 +24,7 @@ public class PayslipCorrection : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	[JsonIgnore] public Guid? RootSourceDocumentId { get; private set; }
 	[JsonIgnore] public string? OriginalAttendanceEvidenceJson { get; private set; }
 	public Guid? InputRevision { get; private set; }
+	public Guid? CalculatedBy { get; private set; }
 	public string Status { get; private set; } = "DRAFT";
 	public Guid? ReviewedBy { get; private set; }
 	public DateTime? ReviewedAt { get; private set; }
@@ -57,14 +58,15 @@ public class PayslipCorrection : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		OriginalAttendanceEvidenceJson = source.CorrectionBasisJson;
 	}
 
-	public void Calculate(string attendanceJson, string candidateJson, Guid inputRevision)
+	public void Calculate(string attendanceJson, string candidateJson, Guid inputRevision, Guid actor)
 	{
 		EnsureActive();
-		if (string.IsNullOrWhiteSpace(attendanceJson) || string.IsNullOrWhiteSpace(candidateJson))
+		if (string.IsNullOrWhiteSpace(attendanceJson) || string.IsNullOrWhiteSpace(candidateJson) || actor == Guid.Empty)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		AttendanceJson = attendanceJson;
 		CandidateJson = candidateJson;
 		InputRevision = inputRevision;
+		CalculatedBy = actor;
 		ReviewedBy = null;
 		ReviewedAt = null;
 		Status = "CALCULATED";
@@ -108,6 +110,8 @@ public class PayslipCorrection : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		CompletedAt = now;
 		Status = "CANCELLED";
 	}
+
+	public bool WasPreparedBy(Guid actor) => actor == CreatorId || actor == CalculatedBy || actor == ReviewedBy;
 
 	private void EnsureActive()
 	{

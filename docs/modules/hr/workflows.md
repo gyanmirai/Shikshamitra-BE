@@ -507,6 +507,11 @@ The existing same-day attendance clock contract applies; multi-day and overnight
 Review and reissue recalculate under the tenant transaction fence and reject changed statutory or ordinary input evidence.
 Generated statutory and overtime lines retain stable component, rule, or attendance-policy references across calculation and review.
 Reissue applies the existing component, total and missing-insurance guards, replaces unpaid payroll and stores the next PDF revision atomically.
+Reissue and settlement follow the school's payroll approval setting, so a correction cannot bypass an independent approver.
+The approver must not have started, last calculated or reviewed the correction, and must still have access to the employee.
+Changing the approver or pausing approval takes effect on the next reissue or settlement.
+Each completed correction writes a payslip_correction audit event with the preparers, the approver and the approval setting version.
+There is no separate approval queue or notification for corrections, so the preparer must tell the approver when one is ready.
 The original PDF and correction evidence remain readable.
 Subsequent corrections start from the latest applied correction attendance, including after a non-monetary document replacement, so recalculation cannot silently restore older raw attendance.
 The resulting payroll evidence identifies its attendance source as payslip_correction.

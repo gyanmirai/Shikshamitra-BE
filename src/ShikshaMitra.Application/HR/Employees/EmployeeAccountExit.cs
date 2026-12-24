@@ -14,7 +14,7 @@ namespace ShikshaMitra.HR.Employees;
 
 public class EmployeeAccountExit(IEmployeeRepository employees, IdentityUserManager users, ICurrentTenant tenant,
 	ICurrentUser actor, EmployeeCredentialRevoker credentials, IUserScopeWriteLock scopeLock,
-	IUserScopeAssignmentRepository assignments, IUserScopeService scopes) : ITransientDependency
+	IUserScopeAssignmentRepository assignments, HrUserScopeAccessService scopes) : ITransientDependency
 {
 	public async Task DisableAsync(Employee employee)
 	{

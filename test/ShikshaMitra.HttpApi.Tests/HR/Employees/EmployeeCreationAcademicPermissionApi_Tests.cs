@@ -17,6 +17,28 @@ namespace ShikshaMitra.HR.Employees;
 
 public partial class EmployeeCreationFamilyAccessApi_Tests
 {
+	[Fact]
+	public async Task A_stage_operator_cannot_clear_an_existing_board_grant()
+	{
+		using var creator = await CreateScopedTeacherAsync();
+		var employeeId = await CreateUnassignedEmployeeAsync(creator);
+		var input = await AcademicRequestAsync(creator, employeeId);
+		var target = input.UserIds.Single();
+		using var original = await Client.PostAsJsonAsync("/api/app/user-scope/assign-scope", new CreateUserScopeAssignmentDto
+		{
+			UserId = target, AcademicYearId = input.AcademicYearId, EducationBoardId = Factory.SeededBoardId
+		}, JsonOptions);
+		original.EnsureSuccessStatusCode();
+
+		creator.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+		creator.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "ShikshaMitra.UserScope.BulkAssign");
+		input.Scopes = [];
+		input.ClearExisting = true;
+		using var clear = await creator.PostAsJsonAsync("/api/app/user-scope/bulk-assign", input, JsonOptions);
+		clear.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await ReadSavedAcademicAssignmentsAsync(target)).ShouldHaveSingleItem().EducationBoardId.ShouldBe(Factory.SeededBoardId);
+	}
+
 	[Theory, InlineData("direct"), InlineData("bulk"), InlineData("staff")]
 	public async Task A_stage_operator_cannot_grant_another_user_the_whole_board(string route)
 	{

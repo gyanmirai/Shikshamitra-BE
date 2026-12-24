@@ -25,7 +25,7 @@ public class EmployeeOnboardingAcademicScopeAssigner_Tests
 		user.Id.Returns(actorId);
 		authority.GetAssignedAcademicScopeAsync(actorId).Returns(new UserScopeContext());
 		var assigner = new EmployeeOnboardingAcademicScopeAssigner(
-			null!, null!, null!, null!, checker, authority, user);
+			null!, null!, null!, null!, checker, new HrUserScopeAccessService(null!, authority, null!), user);
 		await Should.ThrowAsync<AbpAuthorizationException>(() =>
 			assigner.ValidateAsync(Guid.NewGuid(), [new EmployeeApplicationAcademicScopeDto()]));
 	}

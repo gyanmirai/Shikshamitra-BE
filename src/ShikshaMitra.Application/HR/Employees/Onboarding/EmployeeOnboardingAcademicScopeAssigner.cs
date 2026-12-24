@@ -17,7 +17,7 @@ public class EmployeeOnboardingAcademicScopeAssigner(
 	IUserScopeAssignmentRepository scopeRepository,
 	EmployeeOrganizationAssignmentSyncer organizationAssignmentSyncer,
 	IUnitOfWorkManager unitOfWorkManager,
-	IPermissionChecker permissionChecker, IUserScopeService userScopes, ICurrentUser actor) : ITransientDependency
+	IPermissionChecker permissionChecker, HrUserScopeAccessService userScopes, ICurrentUser actor) : ITransientDependency
 {
 	private const string AssignmentDescription = "Staff onboarding academic permission";
 
@@ -60,7 +60,7 @@ public class EmployeeOnboardingAcademicScopeAssigner(
 				$"Required permission: {ShikshaMitraPermissions.UserScope.BulkAssign}");
 		}
 
-		var authority = await AcademicScopeDelegation.ResolveAsync(actor, userScopes);
+		var authority = await userScopes.GetDelegationAuthorityAsync(actor);
 		foreach (var scope in NormalizeScopes(scopes))
 		{
 			AcademicScopeDelegation.RequirePath(authority, academicYearId, scope.EducationBoardId, scope.EducationMediumId,

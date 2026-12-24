@@ -155,6 +155,31 @@ public class EmployeeIdentityBoundaryApi_Tests(ShikshaMitraApiTestFactory factor
 		saved.StatusCode.ShouldBe(HttpStatusCode.OK);
 	}
 
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Deleted_tenant_account_cannot_continue_with_an_existing_session()
+	{
+		var id = Guid.NewGuid();
+		var name = $"retired-{id:N}";
+		await InSchoolAsync(async services =>
+		{
+			await services.GetRequiredService<IIdentityUserRepository>()
+				.InsertAsync(new IdentityUser(id, name, name + "@example.invalid", School));
+			return true;
+		});
+		using var client = Limited(Staff.Add);
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, id.ToString());
+		using var active = await client.GetAsync("/api/employees/assignable-roles");
+		active.StatusCode.ShouldBe(HttpStatusCode.OK);
+		await InSchoolAsync(async services =>
+		{
+			var users = services.GetRequiredService<IIdentityUserRepository>();
+			await users.DeleteAsync(await users.GetAsync(id));
+			return true;
+		});
+		using var stale = await client.GetAsync("/api/employees/assignable-roles");
+		stale.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+	}
+
 	private HttpClient Limited(params string[] permissions)
 	{
 		var client = Factory.CreateClient();

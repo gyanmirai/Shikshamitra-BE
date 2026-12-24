@@ -240,6 +240,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
                     scopeRowsToInsert = scopeRows.Where(x => !currentPaths.Contains(ScopePath.From(x))).ToList();
                 }
 
+                // A replacement can remove unrelated branches, including when ClearExisting supplies no rows.
+                foreach (var existing in existingAssignments)
+                    AcademicScopeDelegation.RequirePath(authority, existing);
+
                 var newAssignments = new List<UserScopeAssignment>(distinctUserIds.Count * scopeRowsToInsert.Count);
 
                 foreach (var userId in distinctUserIds)
@@ -423,6 +427,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
                     .WithData("AssignmentId", id);
             }
 
+            await CheckAssignmentAccessAsync(assignment);
             await _repository.DeleteAsync(assignment);
 
             // Invalidate cache for user or role
@@ -442,6 +447,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
         {
             throw;
         }
+        catch (AbpAuthorizationException) { throw; }
         catch (Exception ex)
         {
             var correlationId = Guid.NewGuid();
@@ -454,7 +460,12 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     [Authorize(ShikshaMitraPermissions.UserScope.Revoke)]
     public async Task RevokeUserScopesAsync(Guid userId)
     {
-        await _scopeRepository.DeleteUserAssignmentsAsync(userId);
+        var authority = await AcademicScopeDelegation.ResolveAsync(CurrentUser, _userScopeService, [userId]);
+        await _scopeWriteLock.AcquireAsync([userId], LazyServiceProvider.LazyGetRequiredService<ICancellationTokenProvider>().Token);
+        var assignments = await _scopeRepository.GetListAsync(x => x.UserId == userId);
+        foreach (var assignment in assignments)
+            AcademicScopeDelegation.RequirePath(authority, assignment);
+        await _scopeRepository.DeleteManyAsync(assignments);
         await _userScopeService.InvalidateUserScopeCacheAsync(userId);
     }
 
@@ -838,10 +849,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     public async Task ActivateScopeAsync(Guid id)
     {
         var assignment = await _repository.GetAsync(id);
-        var authority = await AcademicScopeDelegation.ResolveAsync(CurrentUser, _userScopeService,
-            assignment.UserId is { } userId ? [userId] : [], assignment.RoleName);
-        AcademicScopeDelegation.RequirePath(authority, assignment.AcademicYearId, assignment.EducationBoardId,
-            assignment.EducationMediumId, assignment.EducationMediumStageId, assignment.StandardId, assignment.DivisionId);
+        await CheckAssignmentAccessAsync(assignment);
         assignment.Activate();
         await _repository.UpdateAsync(assignment);
 
@@ -860,6 +868,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     public async Task DeactivateScopeAsync(Guid id)
     {
         var assignment = await _repository.GetAsync(id);
+        await CheckAssignmentAccessAsync(assignment);
         assignment.Deactivate();
         await _repository.UpdateAsync(assignment);
 
@@ -882,8 +891,16 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
             throw new BusinessException(UserScopeErrorCodes.AcademicSourceDescriptionManaged);
 
         CheckManualScopeDescription(description);
+        await CheckAssignmentAccessAsync(assignment);
         assignment.UpdateDescription(description);
         await _repository.UpdateAsync(assignment);
+    }
+
+    private async Task CheckAssignmentAccessAsync(UserScopeAssignment assignment)
+    {
+        var authority = await AcademicScopeDelegation.ResolveAsync(CurrentUser, _userScopeService,
+            assignment.UserId is { } userId ? [userId] : [], assignment.RoleName);
+        AcademicScopeDelegation.RequirePath(authority, assignment);
     }
 
     private static void CheckManualScopeDescription(string? description)

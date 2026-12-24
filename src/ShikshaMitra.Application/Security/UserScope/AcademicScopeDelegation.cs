@@ -20,6 +20,10 @@ internal static class AcademicScopeDelegation
 		return authority;
 	}
 
+	public static void RequirePath(UserScopeContext authority, UserScopeAssignment assignment) =>
+		RequirePath(authority, assignment.AcademicYearId, assignment.EducationBoardId, assignment.EducationMediumId,
+			assignment.EducationMediumStageId, assignment.StandardId, assignment.DivisionId);
+
 	public static void RequirePath(UserScopeContext authority, Guid? year, Guid? board, Guid? medium,
 		Guid? stage, Guid? standard, Guid? division)
 	{

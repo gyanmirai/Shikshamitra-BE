@@ -98,9 +98,24 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		var uows = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
 		var blobs = services.ServiceProvider.GetRequiredService<IBlobContainer>();
 		var names = new List<string>();
+		var expiredId = Guid.NewGuid();
+		var currentId = Guid.NewGuid();
+		var currentName = "";
 		using (var update = uows.Begin(requiresNew: true, isTransactional: true))
 		{
 			var db = await services.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			foreach (var id in new[] { expiredId, currentId })
+			{
+				var owner = Guid.NewGuid();
+				var name = HrReportExportBackgroundJob.BuildBlobName(id, Guid.NewGuid(), tenantId, owner, "pdf");
+				var job = new HrReportExportJob(id, tenantId, owner, "payroll", "pdf", "{}", "{}",
+					DateTime.UtcNow.AddDays(id == expiredId ? -1 : 1));
+				job.MarkCompleted(name, DateTime.UtcNow.AddDays(-8), 2, 3);
+				db.Add(job);
+				await blobs.SaveAsync(name, new byte[] { 1, 2, 3 });
+				if (id == expiredId) names.Add(name);
+				else currentName = name;
+			}
 			var stored = await db.Set<HrReportRun>().SingleAsync(x => x.Id == run.Id);
 			stored.Status.ShouldBe("Completed");
 			db.Entry(stored).Property(x => x.ExpiresAt).CurrentValue = DateTimeOffset.UtcNow.AddDays(-1);
@@ -116,7 +131,14 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		history.Status.ShouldBe("Expired"); history.IsExpired.ShouldBeTrue(); history.Name.ShouldBe(run.Name);
 		await Client.GetAsync(Root + "/" + run.Id + "/rows").ShouldRejectAsync(HRErrorCodes.ReportResultExpired);
 		foreach (var name in names) (await blobs.ExistsAsync(name)).ShouldBeFalse();
+		await services.ServiceProvider.GetRequiredService<HrReportingRetentionService>().PurgeAsync();
+		(await blobs.ExistsAsync(currentName)).ShouldBeTrue();
 		using var check = uows.Begin(requiresNew: true);
+		var exports = services.ServiceProvider.GetRequiredService<IRepository<HrReportExportJob, Guid>>();
+		var historyJob = await exports.GetAsync(expiredId);
+		historyJob.BlobName.ShouldBeNull();
+		historyJob.Status.ShouldBe(HrReportExportStatus.Completed);
+		(await exports.GetAsync(currentId)).BlobName.ShouldBe(currentName);
 		var pages = services.ServiceProvider.GetRequiredService<IRepository<HrReportRunPage, Guid>>();
 		(await pages.CountAsync(x => x.RunId == run.Id)).ShouldBe(0);
 		await check.CompleteAsync();
@@ -288,6 +310,7 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		}
 		Guid capturedId;
 		Guid chunkedRunId;
+		var incompleteRunId = Guid.NewGuid();
 		using (var services = Factory.Services.CreateScope())
 		{
 			using var tenant = services.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
@@ -309,6 +332,11 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 				await pageRepository.InsertAsync(new(Guid.NewGuid(), tenantId, chunked.Id, page, JsonSerializer.Serialize(values, HrReportingEngine.Json), chunked.ExpiresAt));
 			}
 			chunkedRunId = chunked.Id;
+			var incomplete = new HrReportRun(incompleteRunId, tenantId, userId, "Missing page", stored.TemplateId, stored.Revision,
+				stored.DataSource, stored.DefinitionJson, stored.ParametersJson, stored.ScopeJson, DateTimeOffset.UtcNow);
+			incomplete.Start(incomplete.AttemptId, DateTimeOffset.UtcNow);
+			incomplete.Complete(incomplete.AttemptId, 1, chunked.ResultJson);
+			await services.ServiceProvider.GetRequiredService<IRepository<HrReportRun, Guid>>().InsertAsync(incomplete, true);
 			await uow.CompleteAsync();
 		}
 		(await Client.GetStringAsync(Root + "/" + run.Id + "/rows")).ShouldBe(before);
@@ -318,6 +346,17 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		var crossing = (await Client.GetFromJsonAsync<HrReportResultPageDto>(Root + "/" + chunkedRunId + "/rows?page=2&pageSize=125", JsonOptions))!;
 		crossing.Rows.Count.ShouldBe(125); crossing.TotalCount.ShouldBe(250);
 		crossing.Rows.First()["employeeCode"]!.ToString().ShouldBe("125"); crossing.Rows.Last()["employeeCode"]!.ToString().ShouldBe("249");
+		await RenderAgainAsync(chunkedRunId, tenantId, "excel");
+		var bytesAcrossPages = await Client.GetByteArrayAsync(Root + "/" + chunkedRunId + "/download?format=excel");
+		using (var workbook = new XLWorkbook(new MemoryStream(bytesAcrossPages)))
+		{
+			var sheet = workbook.Worksheet(1);
+			sheet.Row(205).CellsUsed().Any(cell => cell.GetString() == "199").ShouldBeTrue();
+			sheet.Row(255).CellsUsed().Any(cell => cell.GetString() == "249").ShouldBeTrue();
+		}
+		await RenderAgainAsync(incompleteRunId, tenantId, "excel");
+		using (var incompleteFile = await Client.GetAsync(Root + "/" + incompleteRunId + "/download?format=excel"))
+			incompleteFile.IsSuccessStatusCode.ShouldBeFalse();
 		var criteria = new HrReportTableQueryDto {
 			Filters = [new() { Column = "employeeCode", Type = "startsWith", Value = JsonSerializer.SerializeToElement("2") }],
 			Sorts = [new() { Column = "employeeCode", Direction = "desc" }] };

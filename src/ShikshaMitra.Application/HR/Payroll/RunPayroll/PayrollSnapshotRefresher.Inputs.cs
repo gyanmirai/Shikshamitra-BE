@@ -68,15 +68,14 @@ public partial class PayrollSnapshotRefresher
 		var adjustmentsByEmployee = await adjustmentReader.GetByEmployeeAsync(internalMonthYear, employeeIds);
 		var professionalTaxSlabs = await professionalTaxRepository.GetByJurisdictionAsync(payrollMonth);
 		var esiConfiguration = await esiConfigurationResolver.ResolveAsync(new DateTime(year, month, 1));
-		var esiContexts = await esiContextResolver.ResolveAsync(
-			year,
-			month,
-			employeeIds,
-			compensationComponentsByEmployee, compensationByEmployee);
+		var missingEsiPolicy = new HashSet<Guid>();
+		var esiContexts = await esiContextResolver.ResolveForConfigurationAsync(
+			payrollMonth, employeeIds, compensationComponentsByEmployee, compensationByEmployee, esiConfiguration,
+			correctionEmployeeId.HasValue ? null : missingEsiPolicy);
 		await esiCompensation.RecalculateAsync(compensationByEmployee, esiContexts, applicationProfiles, payrollMonth, pfHandledExternally);
 		return new PayrollComputationInputs(calendar, pfCoverage, pfHandledExternally, applicationProfiles,
 			previousMonthNetPayByEmployee, reviewByEmployee, attendanceByEmployee, payrollDetailsByEmployee, shiftsById,
-			compensationByEmployee, adjustmentsByEmployee, professionalTaxSlabs, esiConfiguration?.Id, esiContexts);
+			compensationByEmployee, adjustmentsByEmployee, professionalTaxSlabs, esiConfiguration?.Id, esiContexts, missingEsiPolicy);
 	}
 
 	private sealed record PayrollComputationInputs(
@@ -93,5 +92,6 @@ public partial class PayrollSnapshotRefresher
 		Dictionary<Guid, List<PayrollAdjustment>> AdjustmentsByEmployee,
 		IReadOnlyDictionary<string, IReadOnlyList<ProfessionalTax>> ProfessionalTaxSlabs,
 		Guid? EsiConfigurationId,
-		IReadOnlyDictionary<Guid, PayrollEsiStatutoryContext> EsiContexts);
+		IReadOnlyDictionary<Guid, PayrollEsiStatutoryContext> EsiContexts,
+		IReadOnlySet<Guid> MissingEsiPolicy);
 }

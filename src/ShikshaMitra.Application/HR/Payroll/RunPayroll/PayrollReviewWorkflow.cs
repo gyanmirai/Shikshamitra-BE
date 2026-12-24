@@ -48,6 +48,8 @@ public partial class PayrollReviewWorkflow(
 		var issuesByEmployee = targetIds.ToDictionary(
 			employeeId => employeeId,
 			employeeId => JsonSerializer.Deserialize<List<string>>(snapshotByEmployee[employeeId].IssueCodesJson) ?? []);
+		if (issuesByEmployee.Values.Any(issues => issues.Contains(IssueCodes.EsiPolicyRequired)))
+			throw new BusinessException(HRErrorCodes.EsiPolicyNotEffective).WithData("month", request.Month);
 		var missingAttendanceIds = issuesByEmployee
 			.Where(entry => entry.Value.Contains(IssueCodes.NoAttendance) || entry.Value.Contains(IssueCodes.PayrollDayCoverageRequired))
 			.Select(entry => entry.Key)

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -172,7 +173,7 @@ public class HrReportingEngine_Tests
 		Should.Throw<BusinessException>(() => run.Complete(run.AttemptId, 1, "{}"));
 	}
 	[Fact]
-	public void Excel_Should_Preserve_Typed_Numbers_Dates_And_Literal_Text()
+	public async Task Excel_Should_Preserve_Typed_Numbers_Dates_And_Literal_Text()
 	{
 		var run = NewRun(); var result = new HrReportingResult
 		{
@@ -180,12 +181,12 @@ public class HrReportingEngine_Tests
 			Columns = [HrReportingCatalogue.Field("net", "Net", "money"), HrReportingCatalogue.Field("day", "Day", "date"), HrReportingCatalogue.Field("name", "Name", "string")],
 			Rows = [new() { ["net"] = 123.45m, ["day"] = new DateOnly(2026, 9, 1), ["name"] = "=SUM(A1:A2)" }]
 		};
-		using var stream = new MemoryStream(HrReportingDocumentWriter.Excel(run, result)); using var workbook = new XLWorkbook(stream);
+		using var stream = new MemoryStream(await HrReportingDocumentWriter.ExcelAsync(run, result)); using var workbook = new XLWorkbook(stream);
 		var sheet = workbook.Worksheet("Report"); sheet.Cell(6, 1).GetValue<decimal>().ShouldBe(123.45m);
 		sheet.Cell(6, 2).GetDateTime().Date.ShouldBe(new DateTime(2026, 9, 1)); sheet.Cell(6, 3).HasFormula.ShouldBeFalse();
 	}
 	[Fact]
-	public void School_Payroll_Register_Writers_Should_Keep_All_300_Rows_And_Ordered_Columns()
+	public async Task School_Payroll_Register_Writers_Should_Keep_All_300_Rows_And_Ordered_Columns()
 	{
 		var capturedAt = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
 		var run = new HrReportRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "School payroll register",
@@ -208,7 +209,7 @@ public class HrReportingEngine_Tests
 				.ToList(),
 			Totals = new() { ["netPay"] = 3750075m }
 		};
-		using var stream = new MemoryStream(HrReportingDocumentWriter.Excel(run, result));
+		using var stream = new MemoryStream(await HrReportingDocumentWriter.ExcelAsync(run, result));
 		using var workbook = new XLWorkbook(stream);
 		var sheet = workbook.Worksheet("Report");
 		sheet.Cell(3, 1).GetString().ShouldContain(run.Id.ToString());

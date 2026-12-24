@@ -198,6 +198,10 @@ public partial class PayrollSnapshotRefresher
 				await reportProgress(computedItems.Count + immutableCount);
 		}
 
+		// Keep the ESIC blocker even when another policy forced the setup-only row.
+		foreach (var item in computedItems)
+			if (inputs.MissingEsiPolicy.Contains(item.EmployeeId))
+				item.IssueCodes.Add(IssueCodes.EsiPolicyRequired);
 		await AddStatutoryAndSettlementEvidenceAsync(computedItems, inputs, internalMonthYear, year, month);
 		if (beforePersist != null) await beforePersist();
 		if (!correctionEmployeeId.HasValue)

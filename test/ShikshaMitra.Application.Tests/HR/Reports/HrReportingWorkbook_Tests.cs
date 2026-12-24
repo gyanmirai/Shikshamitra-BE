@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -14,7 +15,7 @@ namespace ShikshaMitra.HR.Reports;
 public class HrReportingWorkbook_Tests
 {
 	[Fact]
-	public void Review_export_wraps_payroll_lines_and_never_converts_formula_like_fallbacks()
+	public async Task Review_export_wraps_payroll_lines_and_never_converts_formula_like_fallbacks()
 	{
 		var report = new HrReportingResult
 		{
@@ -30,7 +31,7 @@ public class HrReportingWorkbook_Tests
 				["deductionBreakdown"] = "Tax 30\nOther 10"
 			}]
 		};
-		using var data = new MemoryStream(HrReportingDocumentWriter.Excel(ReviewRun(), report));
+		using var data = new MemoryStream(await HrReportingDocumentWriter.ExcelAsync(ReviewRun(), report));
 		using var workbook = new XLWorkbook(data);
 		var sheet = workbook.Worksheet("Report");
 		sheet.Cell("A6").Style.Alignment.WrapText.ShouldBeTrue();
@@ -40,21 +41,21 @@ public class HrReportingWorkbook_Tests
 	}
 
 	[Fact]
-	public void Oversized_text_fails_instead_of_truncating_the_export()
+	public async Task Oversized_text_fails_instead_of_truncating_the_export()
 	{
 		var report = new HrReportingResult
 		{
 			Columns = [HrReportingCatalogue.Field("name", "Name", "string")],
 			Rows = [new() { ["name"] = new string('x', 32768) }]
 		};
-		Should.Throw<Volo.Abp.BusinessException>(() => HrReportingDocumentWriter.Excel(ReviewRun(), report));
+		await Should.ThrowAsync<Volo.Abp.BusinessException>(() => HrReportingDocumentWriter.ExcelAsync(ReviewRun(), report));
 	}
 
 	private static HrReportRun ReviewRun() => new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Review",
 		"table-export", 1, "table:payroll-review-sheet", "{}", "{}", "{}", DateTimeOffset.UtcNow);
 
 	[Fact]
-	public void Export_preserves_literals_types_layout_and_totals_across_columns()
+	public async Task Export_preserves_literals_types_layout_and_totals_across_columns()
 	{
 		var run = new HrReportRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Report",
 			"table-export", 1, "table:employee-table", "{}", """{"timeZone":"Asia/Kolkata"}""", "{}", DateTimeOffset.UtcNow);
@@ -77,7 +78,7 @@ public class HrReportingWorkbook_Tests
 			Totals = new() { ["salary"] = 987.65m },
 			Warnings = ["Check balances"]
 		};
-		using var data = new MemoryStream(HrReportingDocumentWriter.Excel(run, report));
+		using var data = new MemoryStream(await HrReportingDocumentWriter.ExcelAsync(run, report));
 		using (var document = SpreadsheetDocument.Open(data, false))
 			new OpenXmlValidator().Validate(document).Select(e => e.Description).ShouldBeEmpty();
 		data.Position = 0;

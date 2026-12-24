@@ -44,9 +44,15 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 			await access.EnsureDesignAsync(JsonSerializer.Deserialize<HrReportDesignDto>(run.DefinitionJson, HrReportingEngine.Json)!, run.OwnerUserId);
 			await capturedAccess.EnsureAsync(run);
 			var result = JsonSerializer.Deserialize<HrReportingResult>(run.ResultJson, HrReportingEngine.Json)!;
-			var stored = await executor.ToListAsync((await pages.GetQueryableAsync()).Where(x => x.RunId == run.Id).OrderBy(x => x.PageNumber));
-			result.Rows = stored.SelectMany(x => JsonSerializer.Deserialize<List<Dictionary<string, object?>>>(x.RowsJson, HrReportingEngine.Json)!).ToList();
-			var bytes = args.Format == "excel" ? HrReportingDocumentWriter.Excel(run, result) : HrReportingDocumentWriter.Pdf(run, result);
+			byte[] bytes;
+			if (args.Format == "excel")
+				bytes = await HrReportingDocumentWriter.ExcelAsync(run, result, ReadPagesAsync(run));
+			else
+			{
+				HrReportingDocumentWriter.EnsurePdfSize(run.RowCount, result.Columns.Count);
+				await foreach (var page in ReadPagesAsync(run)) result.Rows.AddRange(page);
+				bytes = HrReportingDocumentWriter.Pdf(run, result);
+			}
 			if (run.ExpiresAt <= clock.Now) throw HrReportingEngine.Invalid("This result expired during file preparation. Generate a new report.");
 			await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(run, args.Format), bytes, overrideExisting: true);
 			run.AttachExport(args.Format); await runs.UpdateAsync(run, true); await uow.CompleteAsync();
@@ -70,5 +76,31 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 			}
 			await failed.CompleteAsync();
 		}
+	}
+	// Project only the page payload so EF does not retain every chunk in the change tracker.
+	private async IAsyncEnumerable<List<Dictionary<string, object?>>> ReadPagesAsync(HrReportRun run)
+	{
+		var query = (await pages.GetQueryableAsync()).Where(x => x.RunId == run.Id);
+		var next = 0;
+		var remaining = run.RowCount;
+		const int batchSize = 10;
+		while (true)
+		{
+			var batch = await executor.ToListAsync(query.Where(x => x.PageNumber >= next)
+				.OrderBy(x => x.PageNumber).Take(batchSize).Select(x => new { x.PageNumber, x.RowsJson }));
+			foreach (var page in batch)
+			{
+				var rows = JsonSerializer.Deserialize<List<Dictionary<string, object?>>>(page.RowsJson, HrReportingEngine.Json);
+				if (page.PageNumber != next || rows == null || rows.Count != Math.Min(remaining, HrReportingEngine.StoredPageSize))
+					throw Incomplete();
+				next++;
+				remaining -= rows.Count;
+				yield return rows;
+			}
+			if (batch.Count < batchSize) break;
+		}
+		if (remaining != 0) throw Incomplete();
+
+		static Exception Incomplete() => HrReportingEngine.Invalid("The saved report is incomplete. Generate a new report.");
 	}
 }

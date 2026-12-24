@@ -43,7 +43,8 @@ public class PayrollEsiContextResolver(
 		IReadOnlyCollection<Guid> employeeIds,
 		ILookup<Guid, EmployeePayrollComponent> componentsByEmployee,
 		IReadOnlyDictionary<Guid, PayrollCompensationRevisionResolution>? compensation,
-		EsiPayrollConfiguration? configuration)
+		EsiPayrollConfiguration? configuration,
+		ISet<Guid>? missingPolicyEmployees = null)
 	{
 		var monthEnd = payrollMonth.AddMonths(1).AddDays(-1);
 		var establishment = configuration?.ToCalculationEstablishment();
@@ -90,11 +91,17 @@ public class PayrollEsiContextResolver(
 		{
 			var revision = compensation?.GetValueOrDefault(employeeId)?.Revision;
 			if (compensation != null && revision == null) continue;
-			if (revision is { EsiPolicyId: null, EsiManagementMode: EsiManagement.InPlatform }) throw EsiPolicyResolver.NotEffective(null, payrollMonth);
 			if (revision?.EsiManagementMode == EsiManagement.External) continue;
 			var policy = revision?.EsiPolicyId is { } policyId ? effectivePolicies.GetValueOrDefault(policyId)
+				: revision?.EsiManagementMode == EsiManagement.InPlatform ? null
 				: effectivePolicies.Values.SingleOrDefault(x => x.Policy.IsDefault);
-			if (policy == null) throw EsiPolicyResolver.NotEffective(revision?.EsiPolicyId, payrollMonth);
+			if (policy == null)
+			{
+				// Only a preview can represent a failed row. Direct calculations must stop.
+				if (missingPolicyEmployees == null) throw EsiPolicyResolver.NotEffective(revision?.EsiPolicyId, payrollMonth);
+				missingPolicyEmployees.Add(employeeId);
+				continue;
+			}
 			var rule = policy.Rule;
 			var calculationSettings = rule.GetPolicySettings() ?? configurationSettings;
 			calculationSettings = calculationSettings with {

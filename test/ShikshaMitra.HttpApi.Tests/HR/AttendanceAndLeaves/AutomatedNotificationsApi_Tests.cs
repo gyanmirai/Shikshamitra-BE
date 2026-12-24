@@ -80,7 +80,6 @@ public class AutomatedNotificationsApi_Tests : ShikshaMitraApiTestBase
 			NotificationMethods = new List<NotificationMethodType>
 			{
 				NotificationMethodType.Email,
-				NotificationMethodType.SMS,
 			},
 		};
 
@@ -108,22 +107,19 @@ public class AutomatedNotificationsApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Update_Notification_Setting()
+	public async Task View_and_add_allow_same_status_updates_but_cannot_retarget_a_rule()
 	{
 		var created = await CreateSettingAsync();
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, $"{Permission.View},{Permission.Add}");
 
-		var updateDto = new AutomatedNotificationsSettingsDto
-		{
-			EmployeeAttendanceStatusType = EmployeeAttendanceStatusType.HalfDayLeave,
-			NotificationMethods = new List<NotificationMethodType>
-			{
-				NotificationMethodType.PushNotification,
-			},
-		};
-
-		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{created.Id}", updateDto, JsonOptions);
-
+		var url = $"{BaseUrl}/{created.Id}";
+		using var response = await Client.PutAsJsonAsync(url, created, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		created.EmployeeAttendanceStatusType = EmployeeAttendanceStatusType.HalfDayLeave;
+		using var retarget = await Client.PutAsJsonAsync(url, created, JsonOptions);
+		retarget.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var saved = await Client.GetFromJsonAsync<AutomatedNotificationsSettingsDto>(url, JsonOptions);
+		saved!.EmployeeAttendanceStatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
 	}
 
 	[Fact]
@@ -140,6 +136,19 @@ public class AutomatedNotificationsApi_Tests : ShikshaMitraApiTestBase
 	#endregion
 
 	#region Helpers
+
+	[Theory]
+	[InlineData(NotificationMethodType.SMS)]
+	[InlineData(NotificationMethodType.PushNotification)]
+	public async Task Reject_unavailable_delivery_channels(NotificationMethodType unsupported)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		using var response = await Client.PostAsJsonAsync(BaseUrl, new AutomatedNotificationsSettingsDto
+		{
+			NotificationMethods = [NotificationMethodType.Email, unsupported]
+		}, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
 
 	private async Task<AutomatedNotificationsSettingsDto> CreateSettingAsync()
 	{

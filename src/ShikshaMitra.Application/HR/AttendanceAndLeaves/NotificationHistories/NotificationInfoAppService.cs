@@ -54,6 +54,8 @@ public class NotificationInfoAppService(
 		return parts[0] switch
 		{
 			"notificationtime" => Order(x => x.NotificationTime),
+			"attendancedate" => Order(x => x.AttendanceDate),
+			"deliverystatus" => Order(x => x.DeliveryStatus),
 			"notificationtype" => Order(x => x.NotificationType),
 			"receivername" => Order(x => x.ReceiverName),
 			"receiverrole" => Order(x => x.ReceiverRole),

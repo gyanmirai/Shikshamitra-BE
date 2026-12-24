@@ -10,4 +10,6 @@ public class NotificationInfoDto : EntityDto<Guid>
     public string ReceiverRole { get; set; } = string.Empty;
     public EmployeeAttendanceStatusType NotificationType { get; set; }
     public bool IsDelivered { get; set; }
+    public string DeliveryStatus { get; set; } = string.Empty;
+    public DateOnly? AttendanceDate { get; set; }
 }

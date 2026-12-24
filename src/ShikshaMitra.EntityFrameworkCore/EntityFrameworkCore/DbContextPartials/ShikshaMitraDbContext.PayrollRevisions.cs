@@ -47,6 +47,7 @@ public partial class ShikshaMitraDbContext
 			if (change.HrSetup) Database.ExecuteSqlInterpolated(InvalidateHrSetup(change.Tenant!.Value));
 		}
 		var membership = CaptureGroupsAsync(true, default).GetAwaiter().GetResult();
+		QueueAttendanceMailAsync(true, default).GetAwaiter().GetResult();
 		var result = SaveEmployeeChanges(acceptAllChangesOnSuccess);
 		SaveGroupChangesAsync(membership, true, default).GetAwaiter().GetResult();
 		transaction?.Commit();
@@ -73,6 +74,7 @@ public partial class ShikshaMitraDbContext
 			if (change.HrSetup) await Database.ExecuteSqlInterpolatedAsync(InvalidateHrSetup(change.Tenant!.Value), cancellationToken);
 		}
 		var membership = await CaptureGroupsAsync(false, cancellationToken);
+		await QueueAttendanceMailAsync(false, cancellationToken);
 		var result = await SaveEmployeeChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
 		await SaveGroupChangesAsync(membership, false, cancellationToken);
 		if (transaction != null) await transaction.CommitAsync(cancellationToken);

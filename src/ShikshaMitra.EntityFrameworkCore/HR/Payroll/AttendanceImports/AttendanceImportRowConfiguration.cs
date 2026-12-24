@@ -33,11 +33,12 @@ public class AttendanceImportRowConfiguration : IEntityTypeConfiguration<Attenda
 		builder.Property(x => x.ContactNo)
 			.HasMaxLength(64);
 
+		// Match the integration DTO, including ISO round-trip timestamps with explicit offsets.
 		builder.Property(x => x.TimeIn)
-			.HasMaxLength(32);
+			.HasMaxLength(40);
 
 		builder.Property(x => x.TimeOut)
-			.HasMaxLength(32);
+			.HasMaxLength(40);
 
 		builder.Property(x => x.Status)
 			.HasMaxLength(64);

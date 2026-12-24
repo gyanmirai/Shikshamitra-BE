@@ -1769,7 +1769,7 @@ All routes use `/api/app/student-diary`.
 | `PUT /remarks/{id}` | Author, employee `Edit own` capability and `Academics.StudentDiary.Add` | Edit before any shared guardian action. |
 | `POST /remarks/{id}/withdraw` | Author, employee `Withdraw` capability and `Academics.StudentDiary.Delete` | Withdraw and post replacement. |
 | `GET /capabilities/me` | Authenticated staff identity | Return role-derived Student Diary capabilities for UI presentation. These flags do not replace action permissions or server-side class/subject scope checks. |
-| `GET /family/remarks?studentId=...&skipCount=...&maxResultCount=...` | Verified student or guardian portal link | Paged published remarks for the linked student, without recipient filtering. Omit paging fields for the old all-items response. Withdrawn text and comment are suppressed. |
+| `GET /family/remarks?studentId=...&skipCount=...&maxResultCount=...` | Verified student or guardian portal link | Paged published remarks for the linked student, without recipient filtering. Omit paging fields for the old all-items response. Withdrawn text and comment are suppressed. Returns `authorName` and optional `authorRole`, resolved from current staff roles and matching class-teacher assignments. |
 | `POST /family/remarks/{id}/acknowledge` | Verified guardian link | Record shared acknowledgement actor/time once. |
 | `POST /family/remarks/{id}/comment` | Verified guardian link | Record one comment (max 1,000 chars) and shared acknowledgement in the same operation. |
 

@@ -6,6 +6,7 @@ using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Policies;
+using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -19,6 +20,7 @@ public partial class TakeAttendanceEntryWriter(
 	IRepository<Employee, Guid> employeeRepository,
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
 	TakeAttendanceAccessService accessService,
+	EmployeeShiftResolver shiftResolver,
 	HrPolicyResolver policyResolver,
 	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
 	HrAttendanceTimeZoneStore timeZones,
@@ -26,6 +28,24 @@ public partial class TakeAttendanceEntryWriter(
 	: ApplicationService, ITransientDependency
 {
 	private const int AttendanceRemarksMaxLength = 512;
+
+	internal sealed record LockedAttendanceDay(
+		IReadOnlyDictionary<Guid, Employee> Employees,
+		IReadOnlyDictionary<Guid, EmployeeWorkShift> Shifts,
+		Lazy<Task<AttendanceSchoolTimeZoneSetting>> Zone,
+		IDisposable PolicyReads) : IDisposable
+	{
+		public void Dispose() => PolicyReads.Dispose();
+	}
+
+	internal async Task<LockedAttendanceDay> LoadLockedDayAsync(List<Guid> staff, DateOnly date)
+	{
+		var tenant = CurrentTenant.Id;
+		var employees = await employeeRepository.GetListAsync(x => x.TenantId == tenant && staff.Contains(x.Id));
+		var shifts = await shiftResolver.ForDateAsync(staff, date);
+		return new(employees.ToDictionary(x => x.Id), shifts, new(() => timeZones.ResolveAsync(null, null)),
+			policyResolver.BeginReadBatch(employees, restrictAssignmentsToPage: true));
+	}
 
 	internal async Task<TakeAttendanceSavedEntry> ApplyAsync(PreparedTakeAttendanceEntry entry)
 	{

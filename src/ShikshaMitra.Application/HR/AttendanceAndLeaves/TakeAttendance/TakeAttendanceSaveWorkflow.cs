@@ -55,8 +55,7 @@ public class TakeAttendanceSaveWorkflow(
 			await EnsureRequestedEmployeesAreInScopeAsync(group.Select(item => item.Entry.EmployeeId).ToList(), group.Key, scope, stages);
 		}
 		await payrollWriteGuard.EnsureEditableAsync(targets);
-		foreach (var employeeId in employees)
-			await shiftFence.LockAsync(employeeId);
+		await shiftFence.LockManyAsync(employees);
 		stages = await employeeStageResolver.ResolveEmployeeStagesAsync(employees, scope);
 		var existingQuery = await employeeAttendanceRepository.GetQueryableAsync();
 		var prepared = new List<PreparedTakeAttendanceEntry>();
@@ -65,6 +64,7 @@ public class TakeAttendanceSaveWorkflow(
 		{
 			var date = group.Key;
 			var staff = group.Select(item => item.Entry.EmployeeId).ToList();
+			using var batch = await entryWriter.LoadLockedDayAsync(staff, date);
 			var existing = (await AsyncExecuter.ToListAsync(existingQuery.Where(row => row.AttendanceDate == date && staff.Contains(row.EmployeeId))))
 				.ToDictionary(row => row.EmployeeId);
 			var approved = (await employeeLeaveRepository.GetApprovedAttendanceLeaveRowsForDateAsync(staff, date)).ToLookup(leave => leave.EmployeeId);
@@ -73,7 +73,7 @@ public class TakeAttendanceSaveWorkflow(
 				var employeeId = item.Entry.EmployeeId;
 				var previous = existing.GetValueOrDefault(employeeId);
 				var accepted = await entryWriter.PrepareAsync(item.Entry with { MonthContext = history[employeeId] }, date, scope, stages,
-					previous, approved[employeeId].ToList());
+					previous, approved[employeeId].ToList(), batch: batch);
 				prepared.Add(accepted);
 				if (!accepted.MetadataOnly)
 					history[employeeId].Add(AttendancePolicyEvaluationPunchContext.From(accepted.Desired));

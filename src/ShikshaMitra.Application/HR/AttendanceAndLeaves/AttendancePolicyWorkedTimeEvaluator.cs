@@ -50,7 +50,22 @@ public class AttendancePolicyWorkedTimeEvaluator(
 	AttendancePolicyLateArrivalEvaluator lateArrivalEvaluator, IEmployeeShiftWriteFence shiftFence, IPayrollInputRevisionStore payrollFence)
 	: ITransientDependency
 {
-	public async Task<AttendanceWorkedTimeEvaluation> EvaluateAsync(
+	public Task<AttendanceWorkedTimeEvaluation> EvaluateAsync(
+		Employee employee,
+		DateOnly attendanceDate,
+		DateTimeOffset? timeIn,
+		DateTimeOffset? timeOut,
+		EmployeeAttendanceStatusType requestedStatus,
+		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext = null,
+		CancellationToken cancellationToken = default,
+		TimeOnly? schoolLocalArrival = null,
+		TimeOnly? schoolLocalDeparture = null,
+		TimeSpan? canonicalElapsed = null) =>
+		EvaluateEntryAsync(null, employee, attendanceDate, timeIn, timeOut, requestedStatus, currentMonthPunchContext,
+			cancellationToken, schoolLocalArrival, schoolLocalDeparture, canonicalElapsed);
+
+	internal async Task<AttendanceWorkedTimeEvaluation> EvaluateEntryAsync(
+		(HrResolvedPolicies Policies, IReadOnlyDictionary<Guid, EmployeeWorkShift> Shifts)? locked,
 		Employee employee,
 		DateOnly attendanceDate,
 		DateTimeOffset? timeIn,
@@ -62,8 +77,11 @@ public class AttendancePolicyWorkedTimeEvaluator(
 		TimeOnly? schoolLocalDeparture = null,
 		TimeSpan? canonicalElapsed = null)
 	{
-		await payrollFence.LockAsync();
-		await shiftFence.LockAsync(employee.Id);
+		if (locked is null)
+		{
+			await payrollFence.LockAsync();
+			await shiftFence.LockAsync(employee.Id);
+		}
 		var hasTimeIn = timeIn.HasValue;
 		var hasTimeOut = timeOut.HasValue;
 
@@ -90,7 +108,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 			return new AttendanceWorkedTimeEvaluation(requestedStatus, []);
 		}
 
-		var policies = await policyResolver.ResolveAsync(
+		var policies = locked?.Policies ?? await policyResolver.ResolveAsync(
 			employee.Id,
 			attendanceDate.ToDateTime(TimeOnly.MinValue),
 			cancellationToken: cancellationToken);
@@ -110,7 +128,10 @@ public class AttendancePolicyWorkedTimeEvaluator(
 				"Time Out must be after Time In.");
 		}
 
-		var shift = EmployeeShiftResolver.Snapshot(await shiftResolver.RequireAsync(employee.Id, attendanceDate));
+		var shift = locked is { } day
+			? day.Shifts.GetValueOrDefault(employee.Id)
+				?? throw new BusinessException(HRErrorCodes.ShiftAssignmentMissing, "No employee work shift is assigned for this date.")
+			: EmployeeShiftResolver.Snapshot(await shiftResolver.RequireAsync(employee.Id, attendanceDate));
 
 		var shiftMinutes = (shift.EndTime.ToTimeSpan() - shift.StartTime.ToTimeSpan()).TotalMinutes;
 		if (shiftMinutes <= 0)

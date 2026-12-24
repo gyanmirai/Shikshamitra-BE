@@ -11,7 +11,7 @@ using Volo.Abp.Emailing;
 
 namespace ShikshaMitra.Communication.Notifications;
 
-[RemoteService(false), DisableAuditing, ExposeServices(typeof(INotificationChannelSender))]
+[RemoteService(false), DisableAuditing, ExposeServices(typeof(INotificationChannelSender), typeof(SmtpNotificationChannelSender))]
 public sealed class SmtpNotificationChannelSender(IEmailSender emails) : INotificationChannelSender, ITransientDependency
 {
 	public CommunicationChannelType Channel => CommunicationChannelType.Email;

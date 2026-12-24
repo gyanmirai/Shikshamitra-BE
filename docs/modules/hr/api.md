@@ -1393,6 +1393,8 @@ When academic years overlap, date-based HR policy selection follows the register
 Same-day pairs can share one integration batch ID.
 Match receipts by event ID and keep input order when reporting results.
 One arrival and one later departure from the same provider can create a mark only on an unmarked working day under an integrated attendance policy.
+Three or more punches for one employee and day require review.
+An extra punch after posting leaves the applied pair and mark intact, even when other staff in the submission have clear pairs.
 The normal attendance workflow enforces school availability, shift and payroll restrictions.
 HR can inspect exceptions with `GET /api/hr/attendance/device-events` using `skipCount`, `maxResultCount` up to 100 and optional `status` of `pending`, `failed` or `applied`.
 Use `POST /api/hr/attendance/device-events/{id}/retry` only when `canRetry` is true and the underlying issue is resolved.
@@ -1421,6 +1423,8 @@ A new or changed attendance mark can queue one message per school, employee, att
 The worker rechecks the rule, current mark, school, employee and confirmed active school login before sending.
 It never uses a directory fallback address.
 Each worker rotates through schools with due messages and schedules up to 100 attempts per pass.
+The worker checks eligibility for a small group of messages together and claims at most one live email per transaction.
+The next claim checks the current login again.
 PostgreSQL workers skip locked rows and commit each live claim before handing it to the email provider.
 
 `GET /api/attendance/notifications` defaults to descending notification time and ID.

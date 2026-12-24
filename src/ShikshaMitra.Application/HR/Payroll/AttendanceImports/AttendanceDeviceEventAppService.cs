@@ -23,9 +23,11 @@ public partial class AttendanceDeviceEventAppService(
 	IRepository<Employee, Guid> employees,
 	HrAvailabilityWriteGuard availability,
 	TakeAttendanceAccessService access,
-	HrAttendanceTimeZoneStore zones,
-	AttendanceDevicePairWriter writer) : ApplicationService, IAttendanceDeviceEventAppService
+	HrAttendanceTimeZoneStore zones) : ApplicationService, IAttendanceDeviceEventAppService
 {
+	// Listing events and receiving single punches need no payroll or attendance write services.
+	private AttendanceDevicePairWriter PairWriter => LazyServiceProvider.LazyGetRequiredService<AttendanceDevicePairWriter>();
+
 	[Authorize(Biometric.Add)]
 	[UnitOfWork(IsDisabled = true)]
 	public virtual async Task<List<AttendanceDeviceEventDto>> SubmitAsync(AttendanceDeviceSubmissionDto input)

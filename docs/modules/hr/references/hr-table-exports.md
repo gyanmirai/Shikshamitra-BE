@@ -3,7 +3,7 @@ module: hr
 domain: references
 content_type: Reference
 status: canonical
-updated_on: 2026-12-16
+updated_on: 2026-12-24
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -51,8 +51,15 @@ Filters and counts run before pagination in the owning source.
 Generated report exports read materialized captured rows and never rerun source calculations.
 Excel exports from generated reports stage the selected fields in batches of at most ten 200-row pages in the capture transaction.
 Without a requested sort, matching rows flow directly into these batches in capture order.
-A requested sort retains matching projections and sort keys in memory and resolves ties by capture order.
-The renderer reads the staged pages back in order and assembles the final workbook in memory.
+A requested sort builds consecutive runs of up to 4,096 matches, also starting a new run when the previous one reached 4 MiB of source JSON.
+For larger results the worker merges sorted runs, breaking ties by capture order, and projects the selected fields as it consumes each row.
+Each merge reads at most 16 runs at once, with one block per run.
+Blocks close after reaching 32 KiB at a row boundary.
+Additional merge passes use additional temporary disk space.
+The renderer reads staged pages in order and writes the compressed workbook in 256 KiB blocks before allocating the final byte array.
+Large sorts and workbooks require a writable temporary directory with enough free space for the job.
+Each scratch file uses exclusive access, delete on close and block protection with an in-memory key unique to that operation.
+Scratch I/O failures fail the attempt without publishing a partial file.
 Cancellation and failed attempts cannot publish an incomplete file.
 Retry creates a new export using the current screen query.
 Rows and files expire after seven days through the report retention worker.
@@ -106,7 +113,7 @@ Every new query request recaptures its population.
 The XLSX writer streams worksheet XML into the compressed package, avoiding a second in-memory workbook model.
 Text stays literal, including formula-like values.
 Only strings requiring SpreadsheetML escapes are held for the shared string part.
-The captured population, stored pages and final compressed bytes still grow with export size.
+Operational captures, exceptional Excel shared strings and the final byte array for blob storage can still grow with export size.
 Successful jobs log the allowlisted table, format, row and byte counts and elapsed capture, render and persistence times without query content or staff identifiers.
 
 Synthetic owning-reader measurements on this Windows host: 10,000 rows / 100 pages / 288 ms / about 50.5 MB allocated; 25,000 rows / 250 pages / 544 ms / about 120.4 MB allocated. Both return ten response rows and reuse the same captured population for export within the operation. These measurements exclude production database latency and are allocation totals, not peak resident memory. They do not establish performance at 500,000 rows. Changed-population and over-cap tests explicitly verify failure rather than partial answers. No migration, permission grant, hierarchy expansion or production data mutation is required.

@@ -311,6 +311,9 @@ Salary-slip fixtures must create effective compensation revisions before calcula
 
 ### Staff appraisal checks
 
+Run `HrUserScopeCertificationGuardrail_Tests` and `HrUserScopeAccess_Tests` in Application.Tests.
+Reviewer assignments resolve scopes in one batch through `HrUserScopeAccessService`.
+For a restricted reviewer, verify that the subject has a permitted stage in the cycle year even when a board wildcard applies.
 Run `StaffAppraisal_Tests` in Domain.Tests and `AppraisalApi_Tests` in HttpApi.Tests alongside the existing pilot and permission consistency suites.
 Check denial after revocation, cross-school IDs, draft confidentiality, revision conflicts, weighted scoring and independent resolution.
 Set `TEACHER_PILOT_TEST_POSTGRES` to a migrated, disposable loopback database named `teacher_pilot_tests_*` for the concurrency and latency cases.
@@ -361,9 +364,13 @@ Use only the synthetic loopback SMTP capture in the mail fixture.
 Check provider acceptance, transient and permanent rejection, cancellation and duplicate claims independently of the history screen.
 Verify that two workers serve the smaller school while older messages remain in the larger school and that the next window reaches school 101.
 The history fixture checks pending items oldest first and failed items newest first at four concurrent readers over 10,000 school messages and 1,000 messages in another school.
-Record first requests separately from the 20 warm samples for each filter.
+Use two hosts and record first requests and warmups separately from the 200 warm samples per filter.
+Set `PerformanceDiagnostics__IncludeRequestPhases=true` to separate authentication, endpoint and database timings.
+Verify that 100 unreachable recipients with an enabled rule settle without individual address reads and that the eligible email reaches loopback SMTP only once.
 Check split punches, retries and the queue after a successful pair.
-Compare the device burst SQL and lock counts for concurrent schools and a simultaneous duplicate submission.
+Compare the device burst SQL and lock counts for concurrent schools, a simultaneous duplicate submission and extra punches after posting.
+The default uses ten paired rounds.
+Set `HR_ATTENDANCE_DEVICE_SUSTAINED=1` for 100 rounds with 551 staff per school and 200 warm observations per direction.
 
 Run `Completed_insights_count_corrections_and_plans_without_reading_private_evidence` with a freshly migrated loopback `teacher_pilot_tests_*` database in `TEACHER_PILOT_TEST_POSTGRES`.
 The test covers 2,300 completed appraisals including 1,150 corrected ratings and completed plans.
@@ -371,8 +378,11 @@ Collect cold and warm timings separately and check that the insights queries sel
 Run `Filtered_page_should_bound_allocations_and_preserve_stable_ties_across_batches` with a separate disposable `reporting_tests_*` database in `HR_REPORTING_TEST_POSTGRES`.
 It checks filtered paging over 10,000 rows and compares all 6,666 matching codes in both sorted and source order in the downloaded workbooks.
 It verifies that EF tracks at most ten output pages at a save and that an interruption on the second batch rolls back the first.
+Set `HR_REPORTING_WIDE=1` for 60,000 source rows and 40,000 matches across six exported columns.
+This variant forces collection before the job and at the first output save to sample the managed heap delta.
 Use detailed console logging to measure source reads, elapsed time and process allocations.
-The writer still assembles the final document in memory.
+Run `HrReportingSortedExport_Tests` and `HrReportingWorkbook_Tests` in the application project to verify on-demand projection, typed ties across sorted batches and large workbook round trips.
+Distinguish total allocations from live heap samples and peak process memory.
 
 ## Payroll calculations and delivery
 

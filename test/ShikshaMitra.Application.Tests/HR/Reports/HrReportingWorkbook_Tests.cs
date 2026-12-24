@@ -15,6 +15,29 @@ namespace ShikshaMitra.HR.Reports;
 public class HrReportingWorkbook_Tests
 {
 	[Fact]
+	public async Task Large_workbook_reads_back_after_crossing_multiple_buffer_boundaries()
+	{
+		var random = new Random(42);
+		var report = new HrReportingResult
+		{
+			Columns = [HrReportingCatalogue.Field("name", "Name", "string")]
+		};
+		for (var i = 0; i < 100; i++)
+		{
+			var bytes = new byte[8192];
+			random.NextBytes(bytes);
+			report.Rows.Add(new() { ["name"] = Convert.ToBase64String(bytes) });
+		}
+
+		using var data = new MemoryStream(await HrReportingDocumentWriter.ExcelAsync(ReviewRun(), report));
+		data.Length.ShouldBeGreaterThan(512L * 1024);
+		using var workbook = new XLWorkbook(data);
+		var sheet = workbook.Worksheet("Report");
+		for (var i = 0; i < report.Rows.Count; i++)
+			sheet.Cell(i + 6, 1).GetString().ShouldBe((string)report.Rows[i]["name"]!);
+	}
+
+	[Fact]
 	public async Task Review_export_wraps_payroll_lines_and_never_converts_formula_like_fallbacks()
 	{
 		var report = new HrReportingResult

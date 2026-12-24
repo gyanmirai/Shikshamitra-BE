@@ -160,14 +160,15 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 	}
 
 	[Theory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public async Task Missing_or_inactive_current_tenant_identity_cannot_use_the_personal_api(bool inactive)
+	[InlineData(false, HttpStatusCode.Forbidden)]
+	[InlineData(true, HttpStatusCode.Unauthorized)]
+	public async Task Missing_or_inactive_current_tenant_identity_cannot_use_the_personal_api(bool inactive, HttpStatusCode expected)
 	{
 		var userId = inactive ? await CreatePersonalUserAsync(false) : Guid.NewGuid();
 		using var client = CreateClientAs(userId);
 		using var response = await client.GetAsync($"{Route}/inbox");
-		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+		// EmployeeSessionMiddleware rejects a disabled school login before the inbox checks membership.
+		response.StatusCode.ShouldBe(expected, await response.Content.ReadAsStringAsync());
 	}
 
 	[Fact]

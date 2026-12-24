@@ -32,22 +32,38 @@ public partial class AttendanceDeviceEventAppService
 
 	private async Task<bool> TryPostDayAsync(DateOnly date, AttendanceDeviceEventDto[] targets)
 	{
+		var writer = PairWriter;
 		using var transaction = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true);
 		var school = await RequireSchoolAsync();
 		await availability.LockAndEnsureAvailableAsync();
 		var staff = targets.Select(x => x.EmployeeId!.Value).ToArray();
 		await access.EnsureIndependentImportAsync(staff);
+		// Keep common double taps in this transaction. Never infer a pair from a truncated day.
+		var limit = 4 * staff.Length;
 		var rows = await AsyncExecuter.ToListAsync((await ledger.GetQueryableAsync()).Where(x =>
 			x.TenantId == school && x.AttendanceDate == date && Enumerable.Contains(staff, x.EmployeeId))
-			.Take(2 * staff.Length + 1));
-		if (rows.Count != 2 * staff.Length) return false;
+			.Take(limit + 1));
+		if (rows.Count > limit) return false;
 
 		var pairs = new List<(AttendanceDeviceEvent First, AttendanceDeviceEvent Second)>();
+		var changes = new List<AttendanceDeviceEvent>();
 		var byEmployee = rows.ToLookup(x => x.EmployeeId);
 		foreach (var target in targets)
 		{
 			var pair = byEmployee[target.EmployeeId!.Value].ToList();
-			if (pair.Count != 2 || !pair.Any(x => x.Id == target.Id)) return false;
+			if (pair.Count < 2 || !pair.Any(x => x.Id == target.Id)) return false;
+			if (pair.Count > 2)
+			{
+				var reason = pair.Any(x => x.Status == AttendanceDeviceEvent.Applied)
+					? HRErrorCodes.AttendanceDeviceExistingMark : HRErrorCodes.AttendanceDeviceAmbiguousPair;
+				foreach (var row in pair.Where(x => x.Status == AttendanceDeviceEvent.Pending ||
+					x.Status == AttendanceDeviceEvent.Failed && x.ErrorCode != reason))
+				{
+					row.RecordOutcome(CurrentUser.Id!.Value, Clock.Now, null, reason, null);
+					changes.Add(row);
+				}
+				continue;
+			}
 			// A competing host may already have settled this pair while we waited for the school lock.
 			if (pair.All(x => x.Status != AttendanceDeviceEvent.Pending)) continue;
 			if (pair.Any(x => x.Status != AttendanceDeviceEvent.Pending)) return false;
@@ -62,8 +78,9 @@ public partial class AttendanceDeviceEventAppService
 				first.RecordOutcome(CurrentUser.Id!.Value, Clock.Now, batch, null, second.OccurredAt);
 				second.RecordOutcome(CurrentUser.Id!.Value, Clock.Now, batch, null, first.OccurredAt);
 			}
-			await ledger.UpdateManyAsync(pairs.SelectMany(pair => new[] { pair.First, pair.Second }));
+			changes.AddRange(pairs.SelectMany(pair => new[] { pair.First, pair.Second }));
 		}
+		if (changes.Count > 0) await ledger.UpdateManyAsync(changes);
 		await transaction.CompleteAsync();
 		return true;
 	}

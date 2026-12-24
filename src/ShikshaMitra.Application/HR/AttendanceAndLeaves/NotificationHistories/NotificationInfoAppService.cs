@@ -36,8 +36,13 @@ public class NotificationInfoAppService(
 		var count = await AsyncExecuter.CountAsync(query);
 		if (count <= input.SkipCount)
 			return new(count, []);
-		var rows = await AsyncExecuter.ToListAsync(ApplyPaging(ordered, input));
-		return new(count, await MapToGetListOutputDtosAsync(rows));
+		var rows = ApplyPaging(ordered, input).Select(x => new NotificationInfoDto
+		{
+			Id = x.Id, ReceiverName = x.ReceiverName, ReceiverRole = x.ReceiverRole,
+			NotificationTime = x.NotificationTime, NotificationType = x.NotificationType,
+			AttendanceDate = x.AttendanceDate, DeliveryStatus = x.DeliveryStatus, IsDelivered = x.IsDelivered
+		});
+		return new(count, await AsyncExecuter.ToListAsync(rows));
 	}
 
 	public override async Task<NotificationInfoDto> GetAsync(Guid id)

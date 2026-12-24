@@ -83,7 +83,7 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 				var report = await runs.GetAsync(source.Id);
 				var projected = source.Query.ProjectExportAsync(
 					HrReportingPages.JsonPagesAsync(report, pages, executor), Project,
-					() => cancellation.EnsureActiveAsync(current));
+					() => cancellation.EnsureActiveAsync(current), request.Format == "pdf" ? result.Columns.Count : null);
 				if (request.Format == "excel")
 					stagedCount = await HrReportingPages.StageAsync(current, projected, pageWriter,
 						() => cancellation.EnsureActiveAsync(current));

@@ -16,6 +16,7 @@ using ShikshaMitra.HR.Employees.Status;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Policies;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.Settings;
 using ShikshaMitra.Infrastructure.Auth;
@@ -555,6 +556,64 @@ public partial class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, rawPayload);
 		var payload = JsonSerializer.Deserialize<JsonElement>(rawPayload);
 		payload.GetProperty("errorCode").GetString().ShouldBe(HRErrorCodes.LeaveTargetEmployeeInactive);
+	}
+
+	[Fact]
+	public async Task Admin_cannot_approve_leave_for_their_own_employee_record()
+	{
+		var actor = await Factory.SeedVerifiedLeaveAdminAsync();
+		using var admin = CreateClientAs(actor);
+		var (start, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var date = FirstNonSunday(start);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"AdminSelfLeave{Guid.NewGuid():N}", dateOfJoining: start);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		var policy = await CreateLeavePolicyFixtureAsync("AdminSelfLeave");
+		var rule = policy.Rules.Single(x => x.PaidType == "Paid");
+		var id = await SeedPendingLeaveRequestAsync(employee.Id, policy.Id, rule.Id, LeavePaidType.Paid, date, "Payroll boundary");
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		var repository = scope.ServiceProvider.GetRequiredService<IEmployeeRepository>();
+		var profile = await repository.GetAsync(employee.Id);
+		typeof(Employee).GetProperty(nameof(Employee.UserId))!.SetValue(profile, actor);
+		await repository.UpdateAsync(profile, autoSave: true);
+		using var result = await admin.PatchAsJsonAsync($"{BaseUrl}/{id}/approve", new LeaveApprovalRequestDto { Remarks = "Reviewed" }, JsonOptions);
+		result.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Locked_payroll_rejects_leave_changes_without_mutation(bool cancel)
+	{
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
+		var (start, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var date = FirstNonSunday(start);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"LockLeave{Guid.NewGuid():N}", dateOfJoining: start);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		var policy = await CreateLeavePolicyFixtureAsync("LockedLeave");
+		var rule = policy.Rules.Single(x => x.PaidType == "Paid");
+		var id = await SeedPendingLeaveRequestAsync(employee.Id, policy.Id, rule.Id, LeavePaidType.Paid, date, "Payroll boundary");
+		var url = $"{BaseUrl}/{id}";
+		var input = new LeaveApprovalRequestDto { Remarks = "Reviewed" };
+		if (cancel) (await admin.PatchAsJsonAsync($"{url}/approve", input, JsonOptions)).EnsureSuccessStatusCode();
+
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var tenant = Guid.Parse(TestAuthHandler.TestTenantId);
+			using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var snapshot = new PayrollRunItemSnapshot(Guid.NewGuid(), tenant, date.ToString("yyyy-MM"), employee.Id);
+			snapshot.MarkLocked();
+			await scope.ServiceProvider.GetRequiredService<IRepository<PayrollRunItemSnapshot, Guid>>().InsertAsync(snapshot, true);
+			await unit.CompleteAsync();
+		}
+
+		using var response = cancel ? await admin.DeleteAsync(url) : await admin.PatchAsJsonAsync($"{url}/approve", input, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		(await response.Content.ReadAsStringAsync()).ShouldContain("HR:Leave:PayrollLocked");
+		var detail = await admin.GetFromJsonAsync<LeaveRequestDetailsResponse>(url, JsonOptions);
+		detail!.Status.ShouldBe(cancel ? "APPROVED" : "PENDING");
 	}
 
 	[Fact]

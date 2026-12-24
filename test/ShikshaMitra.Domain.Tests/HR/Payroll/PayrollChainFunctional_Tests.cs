@@ -18,6 +18,20 @@ namespace ShikshaMitra.HR.Payroll;
 
 public class PayrollChainFunctional_Tests
 {
+	[Theory]
+	[InlineData(8, 15000, false)]
+	[InlineData(9, 15000, true)]
+	[InlineData(10, 15000, true)]
+	[InlineData(10, 25000, false)]
+	public void Pf_rule_review_blocks_outdated_caps_without_rewriting_the_rule(int month, int ceiling, bool required)
+	{
+		var rule = new ProvidentFund(Guid.NewGuid(), null, "STD-PF", "Standard", 12m, 12m, PfContributionBasis.Basic, ceiling);
+		rule.RequiresCeilingReview(2026, month).ShouldBe(required);
+		rule.WageCeiling.ShouldBe((decimal)ceiling);
+		RunPayroll.PayrollLockPreconditionGuard.IsBlockingLockIssue(RunPayroll.IssueCodes.PfRuleReviewRequired).ShouldBeTrue();
+		RunPayroll.PayrollLockPreconditionGuard.IsBlockingLockIssue(RunPayroll.IssueCodes.PayrollDayCoverageRequired).ShouldBeTrue();
+	}
+
 	[Fact]
 	public void Component_Month_Scope_Should_Include_Temp_Rows_Only_For_Applicable_Month()
 	{
@@ -259,6 +273,43 @@ public class PayrollChainFunctional_Tests
 
 		factor.ShouldBe(Math.Min(1m, 20m / expectedBasisDays));
 		PayrollDayCalculationApiLabels.ToApiString(mode).ShouldNotBeNullOrWhiteSpace();
+	}
+
+	[Theory]
+	[InlineData(DayCalculationType.TotalMonthDays, 31)]
+	[InlineData(DayCalculationType.ManualDays, 30)]
+	public void Full_working_month_receives_full_salary_basis(DayCalculationType mode, int days)
+	{
+		var units = BuildWeekdayUnits(2026, 10);
+		var basis = new PayrollBasisDaysResult(days, mode, false, SaturdayWorkPolicy.FullDay, units);
+		var records = units.Where(x => x.Value > 0).Select(x => BuildAttendance(x.Key, EmployeeAttendanceStatusType.Present)).ToList();
+		var result = PayrollAttendanceCalculator.CalculatePayableDays(records, basis, 2026, 10, []);
+		result.PayableDays.ShouldBe((decimal)days);
+		result.MissingDates.ShouldBeEmpty();
+		var partialBasis = basis with { EmploymentEndDate = new DateOnly(2026, 10, 25) };
+		var partialMonth = PayrollAttendanceCalculator.CalculatePayableDays(records, partialBasis, 2026, 10, [],
+			employmentStartDate: new DateOnly(2026, 10, 16));
+		partialMonth.PayableDays.ShouldBe(days * 10m / 31m);
+		partialMonth.MissingDates.ShouldBeEmpty();
+		var shortDay = records[1].AttendanceDate;
+		units[shortDay] = 0.5m;
+		var unpaidShortDay = new Dictionary<DateOnly, PayrollLeaveUnits> { [shortDay] = new(0m, 0.5m) };
+		PayrollAttendanceCalculator.CalculatePayableDays(records, basis, 2026, 10, [], unpaidShortDay)
+			.PayableDays.ShouldBe(days - 0.5m);
+		var approvedDays = records.Select(x => new PayrollApprovedAttendanceDay(x.AttendanceDate, x.StatusType, 1m)).ToList();
+		PayrollAttendanceCalculator.CalculatePayableDays(approvedDays, basis, 2026, 10, [], unpaidShortDay)
+			.PayableDays.ShouldBe(days - 0.5m);
+		var missed = records[0].AttendanceDate;
+		records.RemoveAt(0);
+		PayrollAttendanceCalculator.CalculatePayableDays(records, basis, 2026, 10, []).MissingDates.ShouldBe([missed]);
+		var leave = new Dictionary<DateOnly, PayrollLeaveUnits> { [missed] = new(0m, 1m) };
+		var unpaid = PayrollAttendanceCalculator.CalculatePayableDays(records, basis, 2026, 10, [], leave);
+		unpaid.PayableDays.ShouldBe(days - 1m);
+		unpaid.MissingDates.ShouldBeEmpty();
+		records.Add(BuildAttendance(missed, EmployeeAttendanceStatusType.FullDayLeave));
+		var absent = PayrollAttendanceCalculator.CalculatePayableDays(records, basis, 2026, 10, []);
+		absent.PayableDays.ShouldBe(days - 1m);
+		absent.MissingDates.ShouldBeEmpty();
 	}
 
 	[Fact]

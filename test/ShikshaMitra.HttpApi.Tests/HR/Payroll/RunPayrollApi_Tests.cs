@@ -65,7 +65,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		await AssignSalaryStructureAsync(blocked.Id, "PayrollReviewMissingAttendance");
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, ready.Id);
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, blocked.Id);
-		await SeedAttendanceOnDateAsync(ready.Id, new DateOnly(2026, 6, 4));
+		await CompleteMonthAsync(ready.Id, new DateOnly(2026, 6, 4));
 
 		var first = await GetPayrollPreviewAsync(month, forceRefresh: true);
 		first.Items.Single(x => x.EmployeeId == ready.Id).IssueCodes.ShouldNotContain(IssueCodes.NoAttendance);
@@ -82,6 +82,15 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		await AssertPayrollReviewInvalidatedAsync(blocked.Id, month);
 
 		await SeedAttendanceOnDateAsync(blocked.Id, new DateOnly(2026, 6, 4));
+		var partial = await GetPayrollPreviewAsync(month, forceRefresh: true);
+		partial.Items.Single(x => x.EmployeeId == blocked.Id).IssueCodes.ShouldContain(IssueCodes.PayrollDayCoverageRequired);
+		using var incomplete = await Client.PostAsJsonAsync(ReviewUrl, new PayrollRunReviewRequest
+		{
+			Month = month, PreviewRunId = LastPreviewId(month), EmployeeIds = [ready.Id, blocked.Id]
+		}, JsonOptions);
+		incomplete.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await incomplete.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollReviewAttendanceRequired);
+		await CompleteMonthAsync(blocked.Id, new DateOnly(2026, 6, 4));
 		var refreshed = await GetPayrollPreviewAsync(month, forceRefresh: true);
 		refreshed.Items.Single(x => x.EmployeeId == blocked.Id).IssueCodes.ShouldNotContain(IssueCodes.NoAttendance);
 		var request = new PayrollRunReviewRequest
@@ -370,6 +379,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		await AssignSalaryStructureAsync(employee.Id, "PayrollLeftFinal");
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 3, 11));
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 3, 11));
 		await SetEmployeeStatusAsync(employee.Id, 2, new DateOnly(2026, 3, 20));
 
 		using var csv = new MultipartFormDataContent();
@@ -886,6 +896,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		savedPayroll.SalaryDetails.ShouldNotBeNull();
 		savedPayroll.SalaryDetails.PfRuleId.ShouldBe(pfRule.Id);
 		await MarkAttendanceAsync(employee.Id, "10-06-2026");
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 6, 10));
 
 		var preview = await GetPayrollPreviewAsync(month, forceRefresh: true);
 		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
@@ -1261,6 +1272,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 		await AssignSalaryStructureAsync(employee.Id, "PayrollPolicyRefresh");
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 6, 4));
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 6, 4));
 
 		var firstPreview = await GetPreviewFromQueryAsync(
 			$"{BaseUrl}?month=2026-06&page=0&pageSize=100&forceRefresh=true");
@@ -1306,6 +1318,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 		await AssignSalaryStructureAsync(employee.Id, "SalaryFreshness", earningAmount: 25000m, useMasterComponents: false);
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 6, 4));
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 6, 4));
 
 		var firstPreview = await GetPreviewFromQueryAsync(
 			$"{BaseUrl}?month=2026-06&page=0&pageSize=100&forceRefresh=true");
@@ -1363,6 +1376,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 		await AssignSalaryStructureAsync(employee.Id, "AdjustmentReviewReset", earningAmount: 25000m, useMasterComponents: false);
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 6, 4));
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 6, 4));
 
 		var firstPreview = await GetPayrollPreviewAsync("2026-06", forceRefresh: true);
 		var firstItem = firstPreview.Items.Single(x => x.EmployeeId == employee.Id);
@@ -1435,6 +1449,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 		await AssignSalaryStructureAsync(employee.Id, "MidOverride");
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 6, 4));
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 6, 4));
 		var overridePayrollPolicyId = await AssignTotalMonthEmployeeOverrideAsync(
 			employee.Id,
 			new DateTime(2026, 6, 4));
@@ -2830,6 +2845,28 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			await employeeRepository.UpdateAsync(employee, autoSave: false);
 			await uow.CompleteAsync();
 		}
+	}
+
+	private async Task CompleteMonthAsync(Guid employeeId, DateOnly date)
+	{
+		using var scope = Factory.Services.CreateScope();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var repository = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
+		var first = new DateOnly(date.Year, date.Month, 1);
+		var end = first.AddMonths(1);
+		var existing = (await repository.GetListAsync(x => x.EmployeeId == employeeId && x.AttendanceDate >= first && x.AttendanceDate < end))
+			.Select(x => x.AttendanceDate).ToHashSet();
+		for (var day = first; day < end; day = day.AddDays(1))
+			if (!existing.Contains(day))
+				await repository.InsertAsync(new EmployeeAttendance
+				{
+					TenantId = tenantId, EmployeeId = employeeId, AttendanceDate = day,
+					EducationMediumStageId = EmployeeTestHelper.DefaultMediumStageId,
+					StatusType = EmployeeAttendanceStatusType.FullDayLeave, Remarks = "Explicit absence"
+				});
+		await unit.CompleteAsync();
 	}
 
 	private async Task SeedAttendanceOnDateAsync(Guid employeeId, DateOnly attendanceDate)

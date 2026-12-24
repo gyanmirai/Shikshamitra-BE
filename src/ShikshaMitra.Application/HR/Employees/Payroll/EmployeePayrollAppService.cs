@@ -22,12 +22,14 @@ namespace ShikshaMitra.HR.Employees.Payroll;
 public partial class EmployeePayrollAppService(
 	IEmployeeRepository employeeRepository,
 	IEmployeePayrollDetailsRepository payrollDetailsRepository,
+	EmployeeBankAudit bankAudit,
 	IEmployeePayrollComponentRepository payrollComponentRepository,
 	IEarningComponentRepository earningComponentRepository,
 	IDeductionComponentRepository deductionComponentRepository,
 	IEmployeeCacheManager employeeCacheManager,
 	IGuidGenerator guidGenerator,
 	EmployeePayrollContractWorkflow payrollContractWorkflow,
+	PayrollSelfActionGuard payrollSelfActionGuard,
 	IEmployeeAuthorizationService employeeAuthorizationService,
 	PayrollSnapshotReviewInvalidator payrollSnapshotReviewInvalidator, ShikshaMitra.HR.Payroll.Statutory.EmployeeStatutoryProfileAppService statutoryProfiles)
 	: ApplicationService, IEmployeePayrollAppService
@@ -38,12 +40,14 @@ public partial class EmployeePayrollAppService(
 	public async Task UpdateProfileDetailsAsync(Guid employeeId, EmployeePayrollProfileDetailsPatch input)
 	{
 		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
+		await payrollSelfActionGuard.EnsureIndependentAsync(employeeId);
 		var validation = await new EmployeePayrollProfileDetailsPatchValidator().ValidateAsync(input);
 		if (!validation.IsValid)
 			throw new Volo.Abp.Validation.AbpValidationException("Invalid payroll profile details.",
 				validation.Errors.Select(x => new System.ComponentModel.DataAnnotations.ValidationResult(x.ErrorMessage, new[] { x.PropertyName })).ToList());
 
 		var details = await payrollDetailsRepository.GetByEmployeeIdAsync(employeeId);
+		var before = new EmployeeBankAudit.Before(details);
 		var isNew = details == null;
 		details ??= new EmployeePayrollDetails(guidGenerator.Create(), employeeId);
 		if (input.BankDetails is { } bank)
@@ -60,6 +64,7 @@ public partial class EmployeePayrollAppService(
 			details.PunchId = attendance.PunchId;
 			details.TotalWorkingHourPerMonth = attendance.TotalWorkingHourPerMonth;
 		}
+		await bankAudit.RecordAsync(employeeId, before, details);
 		if (isNew) await payrollDetailsRepository.InsertAsync(details);
 		else await payrollDetailsRepository.UpdateAsync(details);
 		await employeeCacheManager.InvalidateEmployeeAsync(employeeId);
@@ -106,6 +111,7 @@ public partial class EmployeePayrollAppService(
 
 		await employeeAuthorizationService.CheckEmployeeScopeAccessAsync(employeeId);
 		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
+		await payrollSelfActionGuard.EnsureIndependentAsync(employeeId);
 		await employeeRepository.GetAsync(employeeId);
 
 		var payrollDetails = await payrollDetailsRepository.GetByEmployeeIdAsync(employeeId);
@@ -114,6 +120,7 @@ public partial class EmployeePayrollAppService(
 			ShikshaMitra.HR.Payroll.Statutory.EmployeeStatutoryProfileVersion.NormalizeNumber(input.PayrollDetails.UanNumber) != identifiers.UanNumber)
 			throw new BusinessException("HR:Payroll:UseStatutoryProfile");
 
+		var before = new EmployeeBankAudit.Before(payrollDetails);
 		if (payrollDetails == null)
 		{
 			payrollDetails = new EmployeePayrollDetails(guidGenerator.Create(), employeeId);
@@ -136,6 +143,7 @@ public partial class EmployeePayrollAppService(
 			await payrollDetailsRepository.UpdateAsync(payrollDetails);
 		}
 
+		await bankAudit.RecordAsync(employeeId, before, payrollDetails);
 		await payrollComponentRepository.DeleteByEmployeeIdAsync(employeeId, isEarning: true);
 		await payrollComponentRepository.DeleteByEmployeeIdAsync(employeeId, isEarning: false);
 

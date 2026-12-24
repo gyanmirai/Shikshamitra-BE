@@ -62,6 +62,8 @@ internal static partial class PayrollRunItemBuilder
 		var compensation = BuildCompensationProjection(compensationRevision, components, statutoryRules);
 		var target = !isLocked && compensationRevision is { SalaryBasis: SalaryInputBasis.EmployerCost, ProtectionPolicy: CompensationProtectionPolicy.ProtectEmployerCost } &&
 			compensation?.ExpectedApplicationChange != true ? compensationRevision.ProtectedMonthlyAmount : (decimal?) null;
+		if (frozenAttendancePolicy is null && EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month))
+			basis = basis with { EmploymentEndDate = employee.StatusEffectiveDate };
 		var preview = PayrollRunItemPreview.Prepare(
 			attendanceRecords,
 			components,
@@ -76,6 +78,12 @@ internal static partial class PayrollRunItemBuilder
 			resolvedShift,
 			resolvedPolicies.AttendancePolicy,
 			statutoryRules, target, frozenAttendancePolicy);
+		if (preview.AttendanceSummary.MissingDates.Count > 0)
+		{
+			issueCodes.Add(IssueCodes.PayrollDayCoverageRequired);
+			itemAttendancePolicyWarnings.Add("Missing attendance: " + string.Join(", ",
+				preview.AttendanceSummary.MissingDates.Order().Select(date => date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture))));
+		}
 		var protection = preview.Computation.Protection;
 		if (protection is { Status: not "BLOCKED" })
 			compensation = new CompensationProjection(protection.MonthlyTarget, 0m, false, false);

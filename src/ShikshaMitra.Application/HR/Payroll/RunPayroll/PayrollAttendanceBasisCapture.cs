@@ -129,8 +129,7 @@ internal sealed class PayrollAttendanceBasisBatch(
 	{
 		var approvedMode = evidence.ApprovedHalf;
 		var leave = approvedMode ? evidence.Leave : null;
-		var maxUnits = employment ? basis.EffectiveMode == DayCalculationType.WorkingDays
-			? basis.WorkingUnitsByDate?.GetValueOrDefault(date) ?? 0m : 1m : 0m;
+		var maxUnits = employment ? basis.WorkingUnitsByDate?.GetValueOrDefault(date) ?? 0m : 0m;
 		var arrival = new AttendancePunchEvidence(row?.TimeIn, row?.SchoolLocalTimeIn, row?.ResolvedPunchInUtc);
 		var departure = new AttendancePunchEvidence(row?.TimeOut, row?.SchoolLocalTimeOut, row?.ResolvedPunchOutUtc);
 		var start = approvedMode ? leave?.WorkStart : assignment?.StartTime;

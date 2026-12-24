@@ -12,13 +12,17 @@ public static class TakeAttendanceDateParser
 	public static DateTime ParseNonFutureDate(string dateString, DateTime now)
 	{
 		var date = ParseDate(dateString);
+		EnsureNonFuture(DateOnly.FromDateTime(date), now);
+		return date;
+	}
+
+	internal static void EnsureNonFuture(DateOnly date, DateTime now)
+	{
 		var today = TimeZoneInfo.ConvertTimeFromUtc(now.ToUniversalTime(), SchoolTimeZone).Date;
-		if (date > today)
+		if (date > DateOnly.FromDateTime(today))
 		{
 			throw new BusinessException(HRErrorCodes.TakeAttendanceFutureDateNotAllowed);
 		}
-
-		return date;
 	}
 
 	public static DateTime ParseDate(string dateString)

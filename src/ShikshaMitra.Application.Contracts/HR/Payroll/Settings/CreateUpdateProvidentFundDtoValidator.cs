@@ -15,7 +15,7 @@ public class CreateUpdateProvidentFundDtoValidator : AbstractValidator<CreateUpd
 			.NotEmpty()
 			.MinimumLength(2)
 			.MaximumLength(20)
-			.Matches(@"^[A-Z_]+$");
+			.Matches(@"^[A-Z_-]+$");
 
 		RuleFor(x => x.EmployeePercentage).InclusiveBetween(0m, 100m);
 

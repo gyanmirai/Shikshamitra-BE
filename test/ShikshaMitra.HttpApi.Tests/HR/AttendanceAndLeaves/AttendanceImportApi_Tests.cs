@@ -335,6 +335,34 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Integration_respects_a_locked_attendance_day()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = new DateOnly(2026, 5, 19);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportBoundary", dateOfJoining: new DateTime(2026, 4, 1));
+		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualStatus);
+		using var scope = Factory.Services.CreateScope();
+		var tenant = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var current = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+		var locks = scope.ServiceProvider.GetRequiredService<IRepository<StaffAttendanceDayLock, Guid>>();
+		var day = new StaffAttendanceDayLock(Guid.NewGuid(), tenant, date, Guid.NewGuid(), DateTime.UtcNow);
+		await locks.InsertAsync(day, true);
+		try
+		{
+			using var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
+			{
+				FileName = $"attendance-{Guid.NewGuid():N}.json", RunSource = AttendanceImportRunSource.Integration,
+				IntegrationProvider = "regression-test",
+				Rows = [new() { EmployeeId = employee.Id, AttendanceDate = "2026-05-19", Status = EmployeeAttendanceStatusType.Present }]
+			}, JsonOptions);
+			response.IsSuccessStatusCode.ShouldBeFalse();
+			(await response.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020304");
+		}
+		finally { await locks.DeleteAsync(day, true); }
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Integration_Run_Should_Strip_Raw_Punches_For_Manual_Status_Policy()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();

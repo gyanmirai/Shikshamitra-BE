@@ -44,7 +44,11 @@ public class HrAuditTrailAccessService(
 		if (await Granted(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_Evaluations.ViewAudit))
 			allowed.Add("employee_attendance");
 		if (schoolWide && await Granted(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.ViewAudit))
+		{
 			allowed.Add("payroll_run");
+			if (await Granted(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View))
+				allowed.Add("employee_bank");
+		}
 		return [.. allowed];
 	}
 

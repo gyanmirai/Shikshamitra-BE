@@ -27,6 +27,7 @@ public partial class LeaveRequestActionWorkflow(
 	PayrollSnapshotReviewInvalidator payrollSnapshotReviewInvalidator,
 	LeaveShiftCoverageService shiftCoverage,
 	HrAvailabilityWriteGuard availability,
+	AttendancePayrollWriteGuard payrollWriteGuard,
 	IHostTenantHrAvailabilityStore availabilityStore)
 	: ApplicationService
 {
@@ -50,6 +51,7 @@ public partial class LeaveRequestActionWorkflow(
 			throw new BusinessException(HRErrorCodes.LeaveCannotActOnLeaveState);
 		}
 
+		await payrollWriteGuard.EnsureLeaveEditableUnderFenceAsync(leave.EmployeeId, leave.StartDateOnly, leave.EndDateOnly);
 		HalfDayLeaveWindowResolver.Window? approvedWindow = null;
 		if (leave.HasShiftRelativeEvidence)
 		{

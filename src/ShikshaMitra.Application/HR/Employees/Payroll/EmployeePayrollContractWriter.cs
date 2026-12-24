@@ -11,6 +11,7 @@ namespace ShikshaMitra.HR.Employees.Payroll;
 
 public class EmployeePayrollContractWriter(
 	IEmployeePayrollDetailsRepository payrollDetailsRepository,
+	EmployeeBankAudit bankAudit,
 	EmployeeSalaryStructurePersistenceWorkflow persistenceWorkflow,
 	IGuidGenerator guidGenerator) : ITransientDependency
 {
@@ -35,6 +36,7 @@ public class EmployeePayrollContractWriter(
 		PayrollContract input)
 	{
 		var payrollDetails = await payrollDetailsRepository.GetByEmployeeIdAsync(employeeId);
+		var before = new EmployeeBankAudit.Before(payrollDetails);
 		if (payrollDetails == null)
 		{
 			payrollDetails = new EmployeePayrollDetails(guidGenerator.Create(), employeeId);
@@ -50,6 +52,7 @@ public class EmployeePayrollContractWriter(
 				input.SalaryDetails?.PunchId,
 				input.SalaryDetails?.TotalWorkingHourPerMonth);
 			ApplySalaryGeneration(payrollDetails, input.SalaryDetails);
+			await bankAudit.RecordAsync(employeeId, before, payrollDetails);
 			return (payrollDetails, false, input.SalaryDetails?.SourceSalaryTemplateVersionId.HasValue == true);
 		}
 
@@ -68,6 +71,7 @@ public class EmployeePayrollContractWriter(
 			salary != null ? salary.TotalWorkingHourPerMonth : payrollDetails.TotalWorkingHourPerMonth);
 		var salaryGenerationRefreshed = IsSalaryGenerationRefreshed(payrollDetails, salary);
 		ApplySalaryGeneration(payrollDetails, salary);
+		await bankAudit.RecordAsync(employeeId, before, payrollDetails);
 		return (payrollDetails, true, salaryGenerationRefreshed);
 	}
 

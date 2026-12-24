@@ -40,6 +40,8 @@ public partial class LeaveRequestActionWorkflow
 		}
 
 		await availability.EnsureAvailableUnderFenceAsync();
+		if (isApprovedLeaveCancellation)
+			await payrollWriteGuard.EnsureLeaveEditableUnderFenceAsync(leave.EmployeeId, leave.StartDateOnly, leave.EndDateOnly);
 		await employeeLeaveManager.CancelAsync(leave, allowApproved: isApprovedLeaveCancellation);
 		if (isApprovedLeaveCancellation) await payrollSnapshotReviewInvalidator.InvalidateLeaveAsync(leave);
 

@@ -424,3 +424,30 @@ Use trusted localhost HTTPS, payroll preview workers, automatic email off and ca
    Repeat the synthetic identity and client setup with separate outputs and sign in against this database.
    Record payment for `Test_PayslipMatrix_partial_`, restore its unpaid working day to present and apply the reviewed arrears to the next month before adding target attendance.
    Set `PAYSLIP_BROWSER_SETTLEMENT_EMPLOYEE` to that employee's ID and `PAYSLIP_BROWSER_SETTLEMENT_MONTH` to the target `yyyy-MM`, then run `prepare-settlement-attendance` exactly once.
+
+## HR review regression checks
+
+Use a new disposable loopback database for each PostgreSQL class.
+Use a payroll operator whose login is independent of the staff being reviewed.
+Review a mixed batch with one unmarked scheduled day and confirm that no row changes.
+Enter an explicit presence or absence for the missing day, recalculate, then review and lock.
+An approved leave replaces only the units it covers.
+A scheduled half-day with half a day of unpaid leave must deduct half a unit with or without a mark.
+A calendar or manual basis credits rest days once and deducts scheduled shortfalls.
+For partial employment, the base is proportional to employed calendar days before subtracting shortfalls.
+Corrections use the employment window captured at issue.
+
+Compare a linked calendar with an explicit exclusion and a manual calendar.
+A new central holiday should affect linked calendars unless overridden.
+If a central closure is still required by a payroll calendar, align the calendar before generating payroll.
+Check the same dates with manual, file and device attendance.
+Approve and cancel leave spanning a locked payroll month and verify both requests fail without changing the balance.
+
+Edit the PF code STD-PF and check that hyphens are accepted.
+Internal PF assignments that no longer resolve or that cap wages below INR 25,000 from September 2026 require review before locking.
+See [Ministry of Labour FAQ 121](https://www.labour.gov.in/static/uploads/2026/11/da640b1558a315e81e22ce5ac12f463f.pdf#page=25).
+This check does not calculate a September split, replace school-specific rules, change enrolment tests or implement automatic TDS.
+
+Change an account through the payroll contract, details and profile routes.
+Verify one employee_bank event per actual change, with no full account, routing, holder, branch or bank values in the audit.
+Only a school-wide payroll auditor with salary structure read access should retrieve the event.

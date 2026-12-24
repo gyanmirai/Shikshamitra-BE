@@ -1143,6 +1143,7 @@
         "HR:Leave:020021": "The reporting chain loops back to the same person. Ask HR to correct the reporting managers.",
         "HR:Leave:020022": "This leave request is already cancelled.",
         "HR:Leave:020023": "This leave request cannot be cancelled in its current status.",
+        "HR:Leave:PayrollLocked": "Leave cannot change for a locked or finalized payroll month. Use the payroll correction process.",
         "HR:Leave:020024": "This leave request is closed. Refresh the list to see the final status.",
         "HR:Leave:020025": "Refresh the leave request to see which actions are still available.",
         "HR:Leave:020026": "Requested month '{requestedMonth}' is outside the selected academic year ({academicYearStart} to {academicYearEnd}).",

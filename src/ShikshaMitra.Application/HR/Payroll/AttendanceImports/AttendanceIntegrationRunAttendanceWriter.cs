@@ -109,6 +109,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 				.WithData("employeeId", row.EmployeeId);
 		}
 
+		TakeAttendanceEntryWriter.EnsureEmployeeCanTakeAttendanceOnDate(employee, dateOnly);
 		var tIn = AttendanceIntegrationRunParsing.NormalizeNullableOffset(row.TimeIn, dateOnly);
 		var tOut = AttendanceIntegrationRunParsing.NormalizeNullableOffset(row.TimeOut, dateOnly);
 		var status = row.Status;

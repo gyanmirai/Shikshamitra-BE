@@ -17,6 +17,31 @@ namespace ShikshaMitra.HR.Employees;
 
 public partial class EmployeeCreationFamilyAccessApi_Tests
 {
+	[Theory, InlineData("direct"), InlineData("bulk"), InlineData("staff")]
+	public async Task A_stage_operator_cannot_grant_another_user_the_whole_board(string route)
+	{
+		using var creator = await CreateScopedTeacherAsync();
+		var employeeId = await CreateUnassignedEmployeeAsync(creator);
+		var input = await AcademicRequestAsync(creator, employeeId);
+		var target = input.UserIds.Single();
+		input.Scopes = [new() { EducationBoardId = Factory.SeededBoardId }];
+		creator.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+		creator.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			$"{StaffView},{StaffEdit},{StaffAdd},ShikshaMitra.UserScope.Assign,ShikshaMitra.UserScope.BulkAssign");
+
+		using var response = route switch
+		{
+			"direct" => await creator.PostAsJsonAsync("/api/app/user-scope/assign-scope", new CreateUserScopeAssignmentDto
+			{
+				UserId = target, AcademicYearId = input.AcademicYearId, EducationBoardId = Factory.SeededBoardId
+			}, JsonOptions),
+			"bulk" => await creator.PostAsJsonAsync("/api/app/user-scope/bulk-assign", input, JsonOptions),
+			_ => await creator.PutAsJsonAsync(AcademicUrl(employeeId), input, JsonOptions)
+		};
+		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await ReadSavedAcademicAssignmentsAsync(target)).ShouldBeEmpty();
+	}
+
 	[Fact]
 	public async Task Scoped_Staff_Creator_Completes_Academic_Permission_Without_Global_Scope_Grants()
 	{

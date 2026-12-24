@@ -75,9 +75,14 @@ public partial class PayrollSnapshotRefresher
 					payrollPolicyIssueCodes);
 				if (frozen is not null)
 				{
+					if (!frozen.Basis.Days.Any(day => day.EmploymentEligible))
+						throw FrozenPayrollAttendanceBasis.Invalid();
 					workingUnitsByDate = frozen.Basis.Days.ToDictionary(day => day.Date, day => day.MaximumPayableUnits);
 					basis = new PayrollBasisDaysResult(frozen.Basis.BasisDays, frozen.Basis.DayCalculationMode,
-						frozen.Basis.UsedDefaultDayCalculation, WorkingUnitsByDate: workingUnitsByDate);
+						frozen.Basis.UsedDefaultDayCalculation, WorkingUnitsByDate: workingUnitsByDate)
+					{
+						EmploymentEndDate = frozen.Basis.Days.Where(day => day.EmploymentEligible).Max(day => day.Date)
+					};
 				}
 				payrollContextByEmployee[employee.Id] = new PayrollEmployeeComputationContext(
 					resolvedPolicies,
@@ -131,6 +136,10 @@ public partial class PayrollSnapshotRefresher
 				year,
 				month);
 			var itemIssueCodes = payrollContext.PayrollPolicyIssueCodes.ToList();
+			if (!inputs.PfHandledExternally && revision?.PfRuleId is not null &&
+				inputs.ApplicationProfiles.GetValueOrDefault(employee.Id)?.ApplyPf != false &&
+				(pfRule == null || pfRule.RequiresCeilingReview(year, month)))
+				itemIssueCodes.Add(IssueCodes.PfRuleReviewRequired);
 			if (revision == null)
 			{
 				itemIssueCodes.Add(IssueCodes.CompensationRevisionRequired);
@@ -161,7 +170,8 @@ public partial class PayrollSnapshotRefresher
 				correctionEmployeeId.HasValue ? null : inputs.ReviewByEmployee.GetValueOrDefault(employee.Id),
 				inputs.PreviousMonthNetPayByEmployee.GetValueOrDefault(employee.Id),
 				itemIssueCodes,
-				frozen is null ? PayrollRunRules.GetEffectiveEmploymentStartDate(employee) : firstDay,
+				frozen is null ? PayrollRunRules.GetEffectiveEmploymentStartDate(employee)
+					: frozen.Basis.Days.Where(day => day.EmploymentEligible).Min(day => day.Date),
 				ResolveShift(employee, inputs.ShiftsById),
 				new PayrollStatutoryRuleSet(
 					pfRule,

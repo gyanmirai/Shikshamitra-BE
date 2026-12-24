@@ -21,6 +21,7 @@ public class LeaveRequestCreationWorkflow(
 	LeaveValidationService leaveValidationService,
 	IAcademicYearRepository academicYearRepository,
 	HrAvailabilityWriteGuard availability,
+	AttendancePayrollWriteGuard payrollWriteGuard,
 	LeaveActorAccessService leaveActorAccessService,
 	IEmployeeShiftWriteFence shiftFence,
 	LeaveShiftCoverageService shiftCoverage)
@@ -104,6 +105,9 @@ public class LeaveRequestCreationWorkflow(
 			academicYearId,
 			enforceEmployeeTimingRules,
 			hasAttachment: attachmentBytes is { Length: > 0 });
+
+		if (!resolved.Rule.RequiresApproval)
+			await payrollWriteGuard.EnsureLeaveEditableUnderFenceAsync(targetEmployee.Id, DateOnly.FromDateTime(start), DateOnly.FromDateTime(end));
 
 		var leave = await employeeLeaveManager.CreateAsync(
 			targetEmployee.Id,

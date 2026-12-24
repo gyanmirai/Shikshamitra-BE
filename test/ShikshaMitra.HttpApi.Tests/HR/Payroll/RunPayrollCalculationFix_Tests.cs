@@ -32,6 +32,7 @@ public partial class RunPayrollApi_Tests
 	{
 		var id = await PrepareCalculationEmployeeAsync("FinalizeMeta");
 		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 6, 10));
+		await CompleteMonthAsync(id, new DateOnly(2026, 6, 10));
 		await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&forceRefresh=true&pageSize=100");
 		await EnsureCalculationDraftAsync(id, "2026-06");
 		using var review = await Client.PostAsJsonAsync(ReviewUrl,
@@ -99,6 +100,7 @@ public partial class RunPayrollApi_Tests
 		await CreateApprovedCompensationRevisionAsync(id, null, "Consolidated Pay", 10000m, null, "", 0m,
 			rule.Id, PayrollComponentSemanticType.Ordinary);
 		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 6, 10));
+		await CompleteMonthAsync(id, new DateOnly(2026, 6, 10));
 		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&forceRefresh=true&pageSize=100");
 		preview.Items.Single(x => x.EmployeeId == id).IssueCodes.ShouldContain(IssueCodes.PfWageBasisRequired);
 		preview.Readiness.BlockingIssues.ShouldContain(IssueCodes.PfWageBasisRequired);
@@ -116,6 +118,7 @@ public partial class RunPayrollApi_Tests
 		await AssignTotalMonthEmployeeOverrideAsync(id, new DateTime(2026, 6, 1));
 		var date = new DateOnly(2026, 6, 10);
 		await SeedAttendanceOnDateAsync(id, date);
+		await CompleteMonthAsync(id, date);
 		await ChangeCalculationAttendanceAsync(id, EmployeeAttendanceStatusType.HalfDayLeave);
 		var leavePolicy = await EnsureActiveDefaultLeavePolicyAsync(new DateTime(2026, 6, 1));
 		await SeedApprovedLeaveAsync(id, leavePolicy, date.ToDateTime(TimeOnly.MinValue), LeavePaidType.Paid, 0.5m, halfDay: true);
@@ -128,7 +131,9 @@ public partial class RunPayrollApi_Tests
 	{
 		var id = await PrepareCalculationEmployeeAsync("MonthlyAdjustments");
 		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 5, 11));
+		await CompleteMonthAsync(id, new DateOnly(2026, 5, 11));
 		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 6, 10));
+		await CompleteMonthAsync(id, new DateOnly(2026, 6, 10));
 		const string earningName = "May adjustment earning";
 		const string deductionName = "May adjustment deduction";
 		foreach (var adjustment in new[]
@@ -181,6 +186,7 @@ public partial class RunPayrollApi_Tests
 		await AssignSalaryStructureAsync(employee.Id, "ZeroBasicFix", 10000m, 0m, pfRuleId: rule.Id);
 		await ActivateCalculationFixtureAsync(employee.Id);
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 5, 11));
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 5, 11));
 		await ChangeCalculationAttendanceAsync(employee.Id, EmployeeAttendanceStatusType.FullDayLeave);
 		await CreatePayrollAdjustmentAsync(employee.Id, "2026-05", 1000m);
 		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-05&forceRefresh=true&pageSize=100");
@@ -199,6 +205,7 @@ public partial class RunPayrollApi_Tests
 	{
 		var id = await PrepareCalculationEmployeeAsync("DraftMeta");
 		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 5, 11));
+		await CompleteMonthAsync(id, new DateOnly(2026, 5, 11));
 		await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-05&forceRefresh=true&pageSize=100");
 		var unavailable = await Client.GetAsync($"/api/payroll/salary-slips?employeeId={id}&monthYear=2026-05");
 		unavailable.StatusCode.ShouldBe(HttpStatusCode.BadRequest);

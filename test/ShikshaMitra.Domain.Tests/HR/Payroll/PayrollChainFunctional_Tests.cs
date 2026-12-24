@@ -286,6 +286,14 @@ public class PayrollChainFunctional_Tests
 		var result = PayrollAttendanceCalculator.CalculatePayableDays(records, basis, 2026, 10, []);
 		result.PayableDays.ShouldBe((decimal)days);
 		result.MissingDates.ShouldBeEmpty();
+		var fullyUnpaid = units.Where(day => day.Value > 0m)
+			.ToDictionary(day => day.Key, day => new PayrollLeaveUnits(0m, day.Value));
+		PayrollAttendanceCalculator.CalculatePayableDays(Array.Empty<EmployeeAttendance>(), basis, 2026, 10, [], fullyUnpaid)
+			.PayableDays.ShouldBe(0m);
+		var absentMonth = records.Select(x => BuildAttendance(x.AttendanceDate, EmployeeAttendanceStatusType.FullDayLeave)).ToList();
+		var absentSummary = PayrollAttendanceCalculator.CalculatePayableDays(absentMonth, basis, 2026, 10, []);
+		absentSummary.PayableDays.ShouldBe(0m);
+		absentSummary.MissingDates.ShouldBeEmpty();
 		var partialBasis = basis with { EmploymentEndDate = new DateOnly(2026, 10, 25) };
 		var partialMonth = PayrollAttendanceCalculator.CalculatePayableDays(records, partialBasis, 2026, 10, [],
 			employmentStartDate: new DateOnly(2026, 10, 16));
@@ -536,7 +544,7 @@ public class PayrollChainFunctional_Tests
 		var attendance = new List<EmployeeAttendance>
 		{
 			BuildAttendance(new DateOnly(2026, 4, 24), EmployeeAttendanceStatusType.Present),
-			BuildAttendance(new DateOnly(2026, 4, 25), EmployeeAttendanceStatusType.Present),
+			BuildAttendance(new DateOnly(2026, 4, 27), EmployeeAttendanceStatusType.Present),
 			BuildAttendance(new DateOnly(2026, 4, 30), EmployeeAttendanceStatusType.Present)
 		};
 
@@ -547,7 +555,7 @@ public class PayrollChainFunctional_Tests
 			4,
 			holidays: [],
 			leaveUnitsByDate: null,
-			employmentStartDate: new DateOnly(2026, 4, 25));
+			employmentStartDate: new DateOnly(2026, 4, 27));
 
 		result.PresentDays.ShouldBe(2);
 		result.PayableDays.ShouldBe(2m);

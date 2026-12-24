@@ -47,6 +47,9 @@ public class AttendancePayrollWriteGuard(
 		foreach (var date in dates)
 			TakeAttendanceDateParser.EnsureNonFuture(date, clock.Now);
 
+		if (await dayLocks.AnyAsync(x => Enumerable.Contains(dates, x.LockDate)))
+			throw new BusinessException(HRErrorCodes.TakeAttendanceDayLocked);
+
 		var first = dates[0];
 		var last = dates[^1];
 		var ranges = await asyncExecuter.ToListAsync((await holidays.GetQueryableAsync())
@@ -61,8 +64,6 @@ public class AttendancePayrollWriteGuard(
 				throw new BusinessException(HRErrorCodes.TakeAttendanceHolidayNotAllowed)
 					.WithData("attendanceDate", dates[index]).WithData("holidayName", holiday.HolidayName);
 		}
-		if (await dayLocks.AnyAsync(x => Enumerable.Contains(dates, x.LockDate)))
-			throw new BusinessException(HRErrorCodes.TakeAttendanceDayLocked);
 	}
 
 	private async Task EnsurePayrollEditableAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance, string errorCode)

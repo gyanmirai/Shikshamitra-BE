@@ -179,7 +179,7 @@ public partial class PayrollSnapshotRefresher
 					EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month),
 					inputs.EsiContexts.GetValueOrDefault(employee.Id), inputs.EsiConfigurationId)
 				{ StatutoryProfile = inputs.ApplicationProfiles.GetValueOrDefault(employee.Id), PfHandledExternally = inputs.PfHandledExternally },
-				revision, frozen?.Basis.MonthlyPolicy
+				revision, frozen?.Basis.MonthlyPolicy, inputs.Calendar.Holidays
 			));
 			if (reportProgress != null && (computedItems.Count % 25 == 0 || computedItems.Count == scopedEmployees.Count))
 				await reportProgress(computedItems.Count + immutableCount);

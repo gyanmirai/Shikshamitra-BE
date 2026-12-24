@@ -86,14 +86,15 @@ public partial class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 			await unit.CompleteAsync();
 		}
 
+		var denial = change == "inactive" ? HttpStatusCode.Unauthorized : HttpStatusCode.Forbidden;
 		foreach (var path in new[] { $"/my/{request}", $"/balances?academicYearId={AcademicYearId}&employeeId={employee.Id}",
 			$"/export?academicYearId={AcademicYearId}" })
 		{
 			using var read = await caller.GetAsync(BaseUrl + path);
-			read.StatusCode.ShouldBe(HttpStatusCode.Forbidden, path);
+			read.StatusCode.ShouldBe(denial, path);
 		}
-		(await caller.GetAsync("/api/employees/reporting-manager/my/employees")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		(await caller.DeleteAsync($"{BaseUrl}/my/{request}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await caller.GetAsync("/api/employees/reporting-manager/my/employees")).StatusCode.ShouldBe(denial);
+		(await caller.DeleteAsync($"{BaseUrl}/my/{request}")).StatusCode.ShouldBe(denial);
 		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var unchanged = await admin.GetFromJsonAsync<LeaveRequestDetailsResponse>($"{BaseUrl}/{request}", JsonOptions);
 		unchanged!.Status.ShouldBe("PENDING");

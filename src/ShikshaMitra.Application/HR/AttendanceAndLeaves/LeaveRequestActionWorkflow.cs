@@ -134,6 +134,7 @@ public partial class LeaveRequestActionWorkflow(
 
 	private async Task EnsureLegacyApproverAsync(Guid employeeId)
 	{
+		await leaveActorAccessService.EnsureIndependentApproverAsync(employeeId);
 		var actor = await leaveActorAccessService.ResolveContextAsync();
 		if (!actor.IsAdminBypass)
 			await leaveValidationService.EnsureActorMayChangeLeaveStatusAsync(employeeId, actor.ActorEmployeeId!.Value);

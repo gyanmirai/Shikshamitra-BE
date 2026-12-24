@@ -531,6 +531,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			JsonOptions);
 		attendanceResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
 		await AssertAttendanceStagePersistedAsync(employee.Id, new DateOnly(2026, 3, 11));
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 3, 11));
 
 		var after = await GetReadinessFromQueryAsync(
 			$"{BaseUrl}/readiness?month=2026-03");
@@ -715,6 +716,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				JsonOptions);
 			var attendanceBody = await attendanceResponse.Content.ReadAsStringAsync();
 			attendanceResponse.StatusCode.ShouldBe(HttpStatusCode.OK, attendanceBody);
+			await CompleteMonthAsync(employee.Id, attendanceDate);
 
 			var preview = await GetPayrollPreviewAsync(month, forceRefresh: true);
 			var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
@@ -831,6 +833,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				JsonOptions);
 			var attendanceBody = await attendanceResponse.Content.ReadAsStringAsync();
 			attendanceResponse.StatusCode.ShouldBe(HttpStatusCode.OK, attendanceBody);
+			await CompleteMonthAsync(employee.Id, attendanceDate);
 
 			var preview = await GetPayrollPreviewAsync(month, forceRefresh: true);
 			var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
@@ -962,6 +965,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				deductionAmount: 0m,
 				useMasterComponents: false);
 			await MarkTimedAttendanceAsync(employee.Id, attendanceDate, "09:31");
+			await CompleteMonthAsync(employee.Id, attendanceDate);
 
 			var preview = await GetPayrollPreviewAsync(month, forceRefresh: true);
 			var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
@@ -1494,6 +1498,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			JsonOptions);
 		attendanceResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
 		await AssertAttendanceStagePersistedAsync(employee.Id, new DateOnly(2026, 4, 15));
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 4, 15));
 
 		var preview = await GetPreviewFromQueryAsync(
 			$"{BaseUrl}?month=2026-04&page=0&pageSize=100&forceRefresh=true");
@@ -1717,6 +1722,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		await AssignSalaryStructureAsync(employee.Id, name);
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 4, 6));
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 4, 6));
 		var preview = await GetPayrollPreviewAsync(PayrollMonth, forceRefresh: true);
 		preview.Items.Single(row => row.EmployeeId == employee.Id).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
 		return (employee.Id, preview);

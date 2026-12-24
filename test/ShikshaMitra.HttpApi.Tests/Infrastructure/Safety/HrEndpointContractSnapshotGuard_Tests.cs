@@ -21,9 +21,9 @@ namespace ShikshaMitra.Infrastructure.Safety;
 [TestModule(TestTraits.Modules.HR)]
 public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory factory)
 {
-	// Includes multipart personal-info/with-picture and offset-aware leave creation on both routes.
+	// Includes multipart personal-info/with-picture, offset-aware leave creation and optional calendar stage filtering.
 	private const int ExpectedEndpointCount = 447;
-	private const string ExpectedSnapshotHash = "0802e953928206cacab64fec22a31eb96e089c5270c56a90199ceac40720ce10";
+	private const string ExpectedSnapshotHash = "21f7361e9deb375fed5954ecaed5431a1559c61eb80d9e6c86ce856ea09c5a6d";
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]

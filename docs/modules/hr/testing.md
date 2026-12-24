@@ -434,6 +434,7 @@ Enter an explicit presence or absence for the missing day, recalculate, then rev
 An approved leave replaces only the units it covers.
 A scheduled half-day with half a day of unpaid leave must deduct half a unit with or without a mark.
 A calendar or manual basis credits rest days once and deducts scheduled shortfalls.
+When all scheduled units are explicitly absent or unpaid, no base salary accrues for rest days.
 For partial employment, the base is proportional to employed calendar days before subtracting shortfalls.
 Corrections use the employment window captured at issue.
 

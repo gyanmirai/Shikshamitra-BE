@@ -147,12 +147,14 @@ public static partial class PayrollAttendanceCalculator
 		{
 			// Subtract only scheduled shortfalls. A punch on a paid rest day
 			// cannot compensate for an absence or create extra base salary.
-			var shortfall = workingUnitsByDate
-				.Where(x => x.Key >= startDate && x.Key <= endDate && x.Value > 0)
-				.Sum(x => Math.Max(0m, x.Value - payableByDate.GetValueOrDefault(x.Key)));
+			var scheduledDays = workingUnitsByDate
+				.Where(x => x.Key >= startDate && x.Key <= endDate && x.Value > 0).ToList();
+			var shortfall = scheduledDays.Sum(x => Math.Max(0m, x.Value - payableByDate.GetValueOrDefault(x.Key)));
 			var monthLength = DateTime.DaysInMonth(endDate.Year, endDate.Month);
 			var eligibleDays = Math.Max(0, endDate.DayNumber - startDate.DayNumber + 1);
-			payable = basis.BasisDays * eligibleDays / monthLength - shortfall;
+			var fullyUnpaid = scheduledDays.Count > 0 && scheduledDays.All(day =>
+				payableByDate.GetValueOrDefault(day.Key) <= 0m);
+			payable = fullyUnpaid ? 0m : basis.BasisDays * eligibleDays / monthLength - shortfall;
 		}
 
 		return new PayrollAttendancePayableDays(present, half, Math.Max(0m, payable)) { MissingDates = missing };

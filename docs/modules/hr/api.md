@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-23
+updated_on: 2026-12-24
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -72,6 +72,11 @@ Payroll Structure filters active staff on the server; Payslips leaves status unf
 Deploy this backend endpoint before the frontend picker changes.
 
 ## Employee API families
+
+Authenticated onboarding operations require school-wide HR scope and the action permission, including table reads and file downloads.
+Applications have no reliable stage ownership before finalization.
+Public invitation submission remains token-bound.
+Each authorized full bank read records an `employee_bank` event with action `revealed`, the operator and employee, without bank values.
 
 `GET /api/employees/reporting-manager/options?search=...` requires Staff View and returns existing visible active employees plus active, unlocked, current-tenant administrator logins without an employee profile. Administrator eligibility uses current database membership in the configured administrator roles. Linked employee profiles retain the directory's active/status and joining-date rules. No role, scope, or permission is granted by this lookup.
 
@@ -279,6 +284,15 @@ Deploy this backend contract before the corresponding frontend onboarding change
 
 ## Attendance and leave API families
 
+Check `isOwnAttendance` and `canEditOwnAttendance` before offering a direct mark change.
+The server checks staff identity, attendance access and school administrator membership independently.
+For an administrator's own day save, send a nonblank `selfEditReason` of at most 256 characters.
+The register uses its existing correction reason of at most 500 characters.
+Unauthorized self-edits, including operator imports, return `HR:Attendance:020317`.
+A missing administrator reason returns `HR:Attendance:020318`.
+When a correction changes a later penalty in that month, the service checks the affected dates and writes the audited changes together.
+Locks on affected attendance or payroll stop the entire correction.
+
 Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 
 | Family | Routes | Permission family |
@@ -403,6 +417,11 @@ Refresh the preview, review the new results, and submit its token.
 This request contract requires a coordinated frontend and backend rollout.
 
 ## Payroll API families
+
+Preview reports `ESI_POLICY_REQUIRED` on staff whose in-platform ESIC policy is missing or ineffective for the period.
+The affected row cannot be reviewed or locked.
+Correct its setup and regenerate before proceeding.
+Unrelated staff remain reviewable.
 
 Supply an Indian state or union territory code such as `IN-KA` in `jurisdictionCode` for professional tax and `statutoryProfile` for template preview, save, calculation and employee compensation.
 Template samples use the selected profile for proof validation.

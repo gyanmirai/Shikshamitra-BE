@@ -3,7 +3,7 @@ module: hr
 domain: references
 content_type: Reference
 status: canonical
-updated_on: 2026-10-19
+updated_on: 2026-12-24
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -142,9 +142,15 @@ History returns `items` and `hasMore` for the requested private-history window.
 Current authorization can remove items from a window without hiding the link to older history.
 
 Excel uses numeric/date cells, friendly headers, filters, frozen identifiers, and totals.
+The Excel writer consumes saved rows in order, reading up to ten pages of 200 rows per query.
+The resulting workbook bytes still occupy memory.
+Ordinary page reads validate the requested range.
+Filtering, sorting and file generation validate all saved pages against the captured count and reject incomplete results.
+Filters and sorts can still materialize all rows in memory.
 PDF uses captured school identity, reporting context, repeating headers, page numbers, and readable column sections.
 PDF supports up to 10,000 output rows and 200,000 cells and fails explicitly above either limit.
 The retention worker removes result rows and files after seven days.
+It also deletes expired export job files, clears their file references and preserves completion history.
 Expired history remains identifiable and can lead to a fresh generation.
 
 ## Controlled cutover

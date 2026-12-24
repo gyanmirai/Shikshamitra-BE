@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -46,11 +44,11 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 			var result = JsonSerializer.Deserialize<HrReportingResult>(run.ResultJson, HrReportingEngine.Json)!;
 			byte[] bytes;
 			if (args.Format == "excel")
-				bytes = await HrReportingDocumentWriter.ExcelAsync(run, result, ReadPagesAsync(run));
+				bytes = await HrReportingDocumentWriter.ExcelAsync(run, result, HrReportingPages.ReadAsync(run, pages, executor));
 			else
 			{
 				HrReportingDocumentWriter.EnsurePdfSize(run.RowCount, result.Columns.Count);
-				await foreach (var page in ReadPagesAsync(run)) result.Rows.AddRange(page);
+				await foreach (var page in HrReportingPages.ReadAsync(run, pages, executor)) result.Rows.AddRange(page);
 				bytes = HrReportingDocumentWriter.Pdf(run, result);
 			}
 			if (run.ExpiresAt <= clock.Now) throw HrReportingEngine.Invalid("This result expired during file preparation. Generate a new report.");
@@ -76,31 +74,5 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 			}
 			await failed.CompleteAsync();
 		}
-	}
-	// Project only the page payload so EF does not retain every chunk in the change tracker.
-	private async IAsyncEnumerable<List<Dictionary<string, object?>>> ReadPagesAsync(HrReportRun run)
-	{
-		var query = (await pages.GetQueryableAsync()).Where(x => x.RunId == run.Id);
-		var next = 0;
-		var remaining = run.RowCount;
-		const int batchSize = 10;
-		while (true)
-		{
-			var batch = await executor.ToListAsync(query.Where(x => x.PageNumber >= next)
-				.OrderBy(x => x.PageNumber).Take(batchSize).Select(x => new { x.PageNumber, x.RowsJson }));
-			foreach (var page in batch)
-			{
-				var rows = JsonSerializer.Deserialize<List<Dictionary<string, object?>>>(page.RowsJson, HrReportingEngine.Json);
-				if (page.PageNumber != next || rows == null || rows.Count != Math.Min(remaining, HrReportingEngine.StoredPageSize))
-					throw Incomplete();
-				next++;
-				remaining -= rows.Count;
-				yield return rows;
-			}
-			if (batch.Count < batchSize) break;
-		}
-		if (remaining != 0) throw Incomplete();
-
-		static Exception Incomplete() => HrReportingEngine.Invalid("The saved report is incomplete. Generate a new report.");
 	}
 }

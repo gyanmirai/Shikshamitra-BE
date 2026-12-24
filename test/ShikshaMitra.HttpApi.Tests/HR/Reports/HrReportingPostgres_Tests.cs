@@ -354,6 +354,8 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 			sheet.Row(205).CellsUsed().Any(cell => cell.GetString() == "199").ShouldBeTrue();
 			sheet.Row(255).CellsUsed().Any(cell => cell.GetString() == "249").ShouldBeTrue();
 		}
+		using (var missing = await Client.GetAsync(Root + "/" + incompleteRunId + "/rows"))
+			(await missing.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.ReportDesignInvalid);
 		await RenderAgainAsync(incompleteRunId, tenantId, "excel");
 		using (var incompleteFile = await Client.GetAsync(Root + "/" + incompleteRunId + "/download?format=excel"))
 			incompleteFile.IsSuccessStatusCode.ShouldBeFalse();
@@ -361,6 +363,8 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 			Filters = [new() { Column = "employeeCode", Type = "startsWith", Value = JsonSerializer.SerializeToElement("2") }],
 			Sorts = [new() { Column = "employeeCode", Direction = "desc" }] };
 
+		using (var missing = await Client.PostAsJsonAsync(Root + "/" + incompleteRunId + "/rows/query", new HrReportTablePageQueryDto { Criteria = criteria }, JsonOptions))
+			(await missing.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.ReportDesignInvalid);
 		var expected = Enumerable.Range(0, 250).Select(i => i.ToString()).Where(code => code.StartsWith("2", StringComparison.Ordinal)).OrderByDescending(code => code, StringComparer.OrdinalIgnoreCase).ToList();
 		var filtered = await PostAndReadAsync<HrReportResultPageDto>(Root + "/" + chunkedRunId + "/rows/query", new HrReportTablePageQueryDto { Page = 2, PageSize = 25, Criteria = criteria });
 		filtered.TotalCount.ShouldBe(expected.Count);

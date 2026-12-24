@@ -62,14 +62,13 @@ public partial class HrReportingWorkspaceAppService
 		if (start > int.MaxValue - pageSize) throw HrReportingEngine.Invalid("Page is outside this result.");
 		if (criteria?.HasCriteria == true)
 		{
-			var matching = table.Apply(await ReadCapturedRowsAsync(id), row => row).ToList();
+			var matching = table.Apply(await ReadCapturedRowsAsync(run), row => row).ToList();
 			return new() { TotalCount = matching.Count, Page = page, PageSize = pageSize, Rows = matching.Skip((int)start).Take(pageSize).ToList() };
 		}
 		var firstPage = (int)start / HrReportingEngine.StoredPageSize;
 		var lastPage = ((int)start + pageSize - 1) / HrReportingEngine.StoredPageSize;
-		var stored = await AsyncExecuter.ToListAsync((await pages.GetQueryableAsync()).Where(x => x.RunId == id && x.PageNumber >= firstPage && x.PageNumber <= lastPage).OrderBy(x => x.PageNumber));
-		var rows = stored.SelectMany(HrReportingEngine.ReadPage)
-			.Skip((int)start % HrReportingEngine.StoredPageSize).Take(pageSize).ToList();
+		var stored = await ReadCapturedRowsAsync(run, firstPage, lastPage);
+		var rows = stored.Skip((int)start % HrReportingEngine.StoredPageSize).Take(pageSize).ToList();
 		return new() { TotalCount = run.RowCount, Page = page, PageSize = pageSize, Rows = rows };
 	}
 	// Internal application-service contract only. The HTTP controller never exposes this bulk reader.
@@ -78,19 +77,14 @@ public partial class HrReportingWorkspaceAppService
 		var run = await AuthorizedAsync(id); EnsureReady(run);
 		var metadata = Map(run);
 		var table = new HrReportingTableQuery(criteria, metadata.Columns, metadata.Parameters.TimeZone);
-		return table.Apply(await ReadCapturedRowsAsync(id), row => row).ToList();
+		return table.Apply(await ReadCapturedRowsAsync(run), row => row).ToList();
 	}
-	private async Task<List<Dictionary<string, object?>>> ReadCapturedRowsAsync(Guid id)
+	private async Task<List<Dictionary<string, object?>>> ReadCapturedRowsAsync(
+		HrReportRun run, int firstPage = 0, int? lastPage = null)
 	{
 		var result = new List<Dictionary<string, object?>>();
-		var query = (await pages.GetQueryableAsync()).Where(x => x.RunId == id);
-		for (var offset = 0; ; offset += 25)
-		{
-			var chunk = await AsyncExecuter.ToListAsync(query.OrderBy(x => x.PageNumber).Skip(offset).Take(25));
-			foreach (var stored in chunk) result.AddRange(HrReportingEngine.ReadPage(stored));
-			if (result.Count > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
-			if (chunk.Count < 25) break;
-		}
+		await foreach (var page in HrReportingPages.ReadAsync(run, pages, AsyncExecuter, firstPage, lastPage))
+			result.AddRange(page);
 		return result;
 	}
 }

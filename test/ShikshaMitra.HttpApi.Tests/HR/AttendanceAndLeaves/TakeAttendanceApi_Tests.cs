@@ -125,13 +125,14 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 		});
 		allowed.StatusCode.ShouldBe(HttpStatusCode.OK, await allowed.Content.ReadAsStringAsync());
 		(await GetAttendanceAsync(employee.Id, date)).StatusType.ShouldBe(EmployeeAttendanceStatusType.FullDayLeave);
-		using var read = units.Begin(requiresNew: true);
-		var audit = await provider.GetRequiredService<IRepository<HrAuditEvent, Guid>>()
-			.GetAsync(x => x.EntityId == attendance.Id && x.ActorUserId == actor);
-		audit.Reason.ShouldBe("Verified on duty log");
-		audit.ChangedFieldsJson.ShouldContain("status");
-		await read.CompleteAsync();
-		read.Dispose();
+		using (var read = units.Begin(requiresNew: true))
+		{
+			var audit = await provider.GetRequiredService<IRepository<HrAuditEvent, Guid>>()
+				.GetAsync(x => x.EntityId == attendance.Id && x.ActorUserId == actor);
+			audit.Reason.ShouldBe("Verified on duty log");
+			audit.ChangedFieldsJson.ShouldNotBeNull().ShouldContain("status");
+			await read.CompleteAsync();
+		}
 		using var adjusted = await manager.PostAsJsonAsync("/api/hr/attendance/register/adjust",
 			new { attendanceId = attendance.Id, statusWire = "PRESENT", reason = "Checked duty log" });
 		adjusted.EnsureSuccessStatusCode();

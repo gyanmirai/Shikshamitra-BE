@@ -440,6 +440,16 @@ Use trusted localhost HTTPS, payroll preview workers, automatic email off and ca
 
 ## HR review regression checks
 
+Run `EmployeeUploadQuotaPostgres_Tests` against its own empty disposable loopback `PAYROLL_TEST_POSTGRES` database.
+Two test hosts share an address and must reject two of 32 simultaneous invalid submissions.
+Use a separate empty database for `EmployeeApplicationFinalizationPostgres_Tests`.
+Check the fragment and token header, no-store responses, invalid and duplicate submissions and audit parameter removal.
+
+Run `Concurrent_device_submissions_share_one_receipt_and_keep_timetable_in_sync` with a fresh loopback `payroll_tests_*` database in `HR_ATTENDANCE_DEVICE_TEST_POSTGRES`.
+Verify duplicate device submissions cannot undo an intervening correction.
+Run `LeaveYearEndSettlementPreviewWorker_Tests` with an invalid school time zone and an isolated preview failure.
+Verify other schools and years continue independently and the next pass can retry the failure.
+
 For `Bulk_attendance_reuses_staff_and_policy_reads_and_locks_the_shift_set_once`, set `HR_ATTENDANCE_BULK_TEST_POSTGRES` to an empty disposable loopback database named `payroll_tests_*`.
 Use a fresh database for each run.
 The HTTP request saves late arrivals for 100 employees and checks the saved count, bounded staff and policy reads and a single employee lock query.

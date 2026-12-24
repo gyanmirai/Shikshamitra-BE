@@ -58,9 +58,9 @@ public class NotificationInfoApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Invalid_history_sort_returns_a_validation_error()
 	{
-		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, View);
-		using var list = await Client.GetAsync($"{BaseUrl}?Sorting=SentAt%20desc");
+		using var emptySchool = await Factory.CreateOtherSchoolAdminAsync();
+		emptySchool.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, View);
+		using var list = await emptySchool.GetAsync($"{BaseUrl}?Sorting=SentAt%20desc");
 		list.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 	}
 

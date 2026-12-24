@@ -13,17 +13,17 @@ public sealed class EmployeeApplicationQuotaStore(
 	ICurrentTenant tenant, IUnitOfWorkManager units, IDbContextProvider<ShikshaMitraDbContext> contexts)
 	: IEmployeeApplicationQuotaStore, ITransientDependency
 {
-	// One statement and one database clock for all API hosts. Expired rows are reclaimed in small
-	// batches, skipping busy addresses and the row that the upsert is about to refresh.
-	private const string Postgres = """
-		WITH expired AS (
-			DELETE FROM "HR_EmployeeApplicationQuotas" WHERE "AddressKey" IN (
-				SELECT "AddressKey" FROM "HR_EmployeeApplicationQuotas"
-				WHERE "ExpiresAt" <= floor(extract(epoch FROM statement_timestamp()))::bigint
-					AND "AddressKey" <> {0}
-				ORDER BY "ExpiresAt" LIMIT 8 FOR UPDATE SKIP LOCKED
-			)
+	// Keep cleanup in a separate autocommit statement so concurrent refreshes never
+	// hold a cleanup lock while waiting to acquire their own expired address.
+	private const string PrunePostgres = """
+		DELETE FROM "HR_EmployeeApplicationQuotas" WHERE "AddressKey" IN (
+			SELECT "AddressKey" FROM "HR_EmployeeApplicationQuotas"
+			WHERE "ExpiresAt" <= floor(extract(epoch FROM statement_timestamp()))::bigint
+			ORDER BY "ExpiresAt" LIMIT 8 FOR UPDATE SKIP LOCKED
 		)
+		""";
+
+	private const string Postgres = """
 		INSERT INTO "HR_EmployeeApplicationQuotas" AS q ("AddressKey", "ExpiresAt", "Attempts")
 		VALUES ({0}, floor(extract(epoch FROM statement_timestamp()))::bigint + 60, 1)
 		""";
@@ -49,6 +49,8 @@ public sealed class EmployeeApplicationQuotaStore(
 		var db = await contexts.GetDbContextAsync();
 		var sql = db.Database.IsNpgsql() ? Postgres + ApplyWindow : Sqlite + ApplyWindow;
 		var acquired = await db.Database.ExecuteSqlRawAsync(sql, [addressKey], cancellationToken);
+		if (acquired == 1 && db.Database.IsNpgsql())
+			await db.Database.ExecuteSqlRawAsync(PrunePostgres, cancellationToken);
 		await unit.CompleteAsync(cancellationToken);
 		return acquired == 1;
 	}

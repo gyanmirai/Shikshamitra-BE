@@ -34,6 +34,40 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 	private const string BaseUrl = "/api/attendance-import";
 	private const string IntegrationRunsUrl = "/api/hr/attendance/integration-runs";
 
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Device_preserves_recorded_stage_and_rejects_unassigned_stages()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"DeviceStage{Guid.NewGuid():N}",
+			dateOfJoining: new DateTime(2020, 4, 1));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		var date = await SetUpCsvEmployeeScopeAsync(Guid.NewGuid(), employee.Id, Guid.NewGuid());
+		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualStatus);
+		Task<HttpResponseMessage> SubmitAsync(Guid? stage) => Client.PostAsJsonAsync(IntegrationRunsUrl,
+			new AttendanceIntegrationRunRequestDto
+			{
+				FileName = "device-stage.json",
+				ExternalCorrelationId = Guid.NewGuid().ToString("N"),
+				RunSource = AttendanceImportRunSource.Integration,
+				IntegrationProvider = "school-device",
+				Rows = [new() { EmployeeId = employee.Id, AttendanceDate = $"{date:yyyy-MM-dd}",
+					EducationMediumStageId = stage, Status = EmployeeAttendanceStatusType.Present }]
+			}, JsonOptions);
+		using var unassigned = await SubmitAsync(Guid.NewGuid());
+		unassigned.IsSuccessStatusCode.ShouldBeFalse();
+		(await unassigned.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020306");
+		using var created = await SubmitAsync(Factory.SeededMediumStageId);
+		created.IsSuccessStatusCode.ShouldBeTrue(await created.Content.ReadAsStringAsync());
+		using var replaced = await SubmitAsync(null);
+		replaced.IsSuccessStatusCode.ShouldBeTrue(await replaced.Content.ReadAsStringAsync());
+		(await GetAttendanceAsync(employee.Id, date)).EducationMediumStageId.ShouldBe(Factory.SeededMediumStageId);
+		using var denied = await SubmitAsync(Guid.NewGuid());
+		denied.IsSuccessStatusCode.ShouldBeFalse();
+		(await denied.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020306");
+		(await GetAttendanceAsync(employee.Id, date)).EducationMediumStageId.ShouldBe(Factory.SeededMediumStageId);
+	}
+
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task Device_retry_returns_original_receipt_without_replacing_a_later_correction()
 	{

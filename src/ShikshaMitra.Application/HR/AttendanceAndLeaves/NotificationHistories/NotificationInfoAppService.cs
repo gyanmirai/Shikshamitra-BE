@@ -23,7 +23,15 @@ public class NotificationInfoAppService(
 	public override async Task<PagedResultDto<NotificationInfoDto>> GetListAsync(PagedAndSortedResultRequestDto input)
 	{
 		await access.RequireSchoolAsync();
-		return await base.GetListAsync(input);
+		await CheckGetListPolicyAsync();
+		var query = await CreateFilteredQueryAsync(input);
+		// Validate even on an empty page. ABP normally skips sorting if the count is zero.
+		var ordered = ApplySorting(query, input);
+		var count = await AsyncExecuter.CountAsync(query);
+		if (count <= input.SkipCount)
+			return new(count, []);
+		var rows = await AsyncExecuter.ToListAsync(ApplyPaging(ordered, input));
+		return new(count, await MapToGetListOutputDtosAsync(rows));
 	}
 
 	public override async Task<NotificationInfoDto> GetAsync(Guid id)

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
@@ -16,6 +17,9 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 public class AttendanceIntegrationRunAttendanceWriter(
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
 	IRepository<Employee, Guid> employeeRepository,
+	HrEmployeeScopeQueryService employeeScope,
+	HrMediumStageScopeReader stageScope,
+	IAcademicYearRepository academicYears,
 	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
 	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
 	IEmployeeLeaveRepository leaveRepository,
@@ -33,6 +37,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		var employeeIds = parsedRows.Select(r => r.Row.EmployeeId).Distinct().ToList();
 		var employeeById = await LoadEmployeesAsync(employeeIds);
 		var existingLookup = await LoadExistingAttendanceAsync(employeeIds, parsedRows);
+		await ValidateStagesAsync(parsedRows, existingLookup);
 		var history = employeeIds.ToDictionary(id => id, _ => new List<AttendancePolicyEvaluationPunchContext>());
 		var captureModeLookup = await captureModeLookupResolver.ResolveForPairsAsync(
 			parsedRows.Select(x => (x.Row.EmployeeId, x.AttendanceDate)));
@@ -68,6 +73,32 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		await latePenalties.ReconcileAsync(punches);
 		await availability.SyncBatchAsync(saved);
 		return outcome;
+	}
+
+	private async Task ValidateStagesAsync(List<ParsedIntegrationRow> rows, Dictionary<string, EmployeeAttendance> existing)
+	{
+		var supplied = rows.Where(x => x.Row.EducationMediumStageId.HasValue).ToList();
+		if (supplied.Count == 0)
+			return;
+
+		var assignments = await employeeScope.BuildEmployeeStageLookupAsync(supplied.Select(x => x.Row.EmployeeId));
+		var stages = await stageScope.GetByStageIdsAsync(supplied.Select(x => x.Row.EducationMediumStageId!.Value).Distinct().ToList());
+		var yearIds = stages.Values.Select(x => x.AcademicYearId).Distinct().ToList();
+		var years = (await AsyncExecuter.ToListAsync((await academicYears.GetQueryableAsync())
+			.Where(x => x.TenantId == CurrentTenant.Id && yearIds.Contains(x.Id))
+			.Select(x => new { x.Id, x.StartDate, x.EndDate }))).ToDictionary(x => x.Id);
+		foreach (var item in supplied)
+		{
+			var employee = item.Row.EmployeeId;
+			var stage = item.Row.EducationMediumStageId!.Value;
+			var date = item.AttendanceDate;
+			var recorded = existing.GetValueOrDefault(BuildAttendanceKey(employee, date))?.EducationMediumStageId;
+			if ((recorded.HasValue && recorded != stage) ||
+				!assignments.TryGetValue(employee, out var assigned) || !assigned.Contains(stage) ||
+				!stages.TryGetValue(stage, out var scope) || !years.TryGetValue(scope.AcademicYearId, out var year) ||
+				date < DateOnly.FromDateTime(year.StartDate) || date > DateOnly.FromDateTime(year.EndDate))
+				throw new BusinessException(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
+		}
 	}
 
 	private async Task<Dictionary<Guid, Employee>> LoadEmployeesAsync(List<Guid> employeeIds)
@@ -148,7 +179,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		facts.ApplyTo(attendance);
 		attendance.StatusType = status;
 		attendance.Source = AttendanceRecordSource.Integration;
-		attendance.EducationMediumStageId = row.EducationMediumStageId;
+		attendance.EducationMediumStageId = row.EducationMediumStageId ?? existing?.EducationMediumStageId;
 		attendance.Remarks = normalizedRemarks;
 		if (replaced)
 			await employeeAttendanceRepository.UpdateAsync(attendance, autoSave: false);

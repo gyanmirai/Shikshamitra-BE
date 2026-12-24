@@ -147,6 +147,13 @@ Policy assignment confirmation binds the reviewer, tenant, target, selected assi
 Changing the proposal or editing an assignment after preview requires a fresh review when confirmation is required.
 Run `LeaveRequestConcurrencyPostgres_Tests` with `PAYROLL_TEST_POSTGRES` pointing to a dedicated empty loopback `payroll_tests_*` database to verify these workflows through HTTP.
 
+### Year-end preview retries
+
+The scheduled worker uses the school's local date for year-end preview eligibility.
+A failure in one school or academic year leaves the other previews able to run.
+Review the failed scope and retry on the next scheduled pass.
+The preview does not finalize settlement.
+
 ### Historical leave reconciliation
 
 Use a verified read-only connection to the current schema and a school UUID authorized for a whole-school HR and payroll review.

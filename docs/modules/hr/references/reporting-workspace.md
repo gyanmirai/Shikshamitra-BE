@@ -146,7 +146,10 @@ The Excel writer consumes saved rows in order, reading up to ten pages of 200 ro
 The resulting workbook bytes still occupy memory.
 Ordinary page reads validate the requested range.
 Filtering, sorting and file generation validate all saved pages against the captured count and reject incomplete results.
-Filters and sorts can still materialize all rows in memory.
+Unsorted filtered pages retain only matching rows in the requested window.
+Sorted pages keep keys and positions for the shorter end of the ordered result and read the selected chunks again.
+Deep pages can still require many sort keys.
+Filtered exports materialize all matches and source aggregation can still use the full population.
 PDF uses captured school identity, reporting context, repeating headers, page numbers, and readable column sections.
 PDF supports up to 10,000 output rows and 200,000 cells and fails explicitly above either limit.
 The retention worker removes result rows and files after seven days.

@@ -57,13 +57,15 @@ public class TakeAttendanceAccessService(
 
 	internal async Task<bool> HasSchoolWideAccessAsync()
 	{
+		if (CurrentTenant.Id is not Guid school) return false;
+
 		// A current direct or role grant is sufficient. Admins and inherited grants still use full resolution.
-		if (CurrentTenant.Id is Guid school && CurrentUser.TenantId == school && CurrentUser.Id is Guid actor &&
+		if (CurrentUser.TenantId == school && CurrentUser.Id is Guid actor &&
 			await assignments.HasActiveTenantWideAssignmentAsync(actor))
 			return true;
 
 		var scope = await EnsureCanOperateAttendanceAsync();
-		return scope.TenantId == CurrentTenant.Id && HrUserScopeAccess.HasHrWideAccess(scope);
+		return scope.TenantId == school && HrUserScopeAccess.HasHrWideAccess(scope);
 	}
 
 	public async Task<UserScopeContext> EnsureCanOperateAttendanceAsync()

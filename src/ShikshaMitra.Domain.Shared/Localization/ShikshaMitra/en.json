@@ -1159,6 +1159,7 @@
         "HR:Leave:020035": "Half-day leave must start and end on the same date.",
         "HR:Leave:020043": "This settlement has blockers. Refresh the preview to see what needs attention.",
         "HR:Leave:020044": "The settlement changed. Review a refreshed preview before finalizing.",
+        "HR:Leave:020048": "Finalize leave only after the academic year ends in the school’s time zone.",
         "HR:Leave:020045": "Year-end settlements require school-wide HR access.",
         "HR:Leave:020046": "Select Morning or Afternoon for a half-day leave request.",
         "HR:Leave:020101": "Attachment file is too large.",

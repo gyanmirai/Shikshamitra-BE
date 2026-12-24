@@ -51,6 +51,7 @@ public static partial class HRErrorCodes
 	public const string LeaveYearEndSettlementAlreadyFinalized = "HR:Leave:020042";
 	public const string LeaveYearEndSettlementFinalizeBlocked = "HR:Leave:020043";
 	public const string LeaveYearEndSettlementReviewStale = "HR:Leave:020044";
+	public const string LeaveYearEndSettlementTooEarly = "HR:Leave:020048";
 	public const string LeaveYearEndSettlementScopeRequired = "HR:Leave:020045";
 	public const string LeaveHalfDaySessionInvalid = "HR:Leave:020046";
 	public const string LeaveOutsideEmployment = "HR:Leave:020047";

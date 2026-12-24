@@ -231,6 +231,19 @@ The concurrent payroll test sends five matching preview requests per school for 
 It checks schools with 1,000 and 275 employees, including every preview and register page, foreign run denials and an out-of-range register page.
 Use the TRX output from the preview suite to compare p50, p95 and p99 across the five endpoints and both staff counts.
 
+### Cross-process payroll and attendance
+
+Set `PAYROLL_MULTIPROCESS_POSTGRES` securely to a fresh empty loopback database named `payroll_tests_*`.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~PayrollMultiProcess_Tests" --logger "console;verbosity=detailed"` from the backend root and verify one test passed without skips.
+The [coordinator](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollMultiProcess_Tests.cs) starts a separate test process with the same PostgreSQL database and temporary employee encryption keys.
+Each process runs its own ASP.NET Core test host with synthetic authentication.
+The [scenario](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollMultiProcessScenario.cs) races preview requests in two schools, runs a worker on each host, and checks foreign preview denial.
+Each of 200 rounds per host requests a rotating page from schools with 1,000 and 275 staff while correcting the same staff attendance record in a third school.
+Both processes must reject the stale lock after one changes paid attendance on a reviewed row.
+Both hosts submit and retry the same reviewed payroll command, check that further corrections are blocked and verify one receipt, one finalized salary slip and one issued document.
+Compare first requests separately from the 400 warm samples per route and school, using the one-second p95 interactive target.
+Measurements include the full HTTP response and exclude network transport and real token validation.
+
 ### Durable payroll PostgreSQL tests
 
 Use two separate, empty PostgreSQL databases on loopback, each with a name beginning `payroll_tests_`.

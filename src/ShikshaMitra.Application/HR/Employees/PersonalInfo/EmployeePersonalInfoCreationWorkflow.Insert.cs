@@ -69,6 +69,8 @@ public partial class EmployeePersonalInfoCreationWorkflow
 			state: input.State, country: input.Country, pinCode: input.Pincode,
 			shiftId: input.ShiftId);
 
+		if (input.PreviousEmploymentId is Guid previous)
+			employee.LinkPreviousEmployment(previous);
 		employee = await employeeRepository.InsertAsync(employee, autoSave: true);
 		await shiftAssignments.InitializeAsync(employee, input.InitialWorkShiftAssignment!.WorkShiftId, input.InitialWorkShiftAssignment.EffectiveFrom);
 		if (input.PolicyOverride != null)

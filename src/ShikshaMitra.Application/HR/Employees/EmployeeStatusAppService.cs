@@ -1,4 +1,3 @@
-using ShikshaMitra.HR.Payroll.RunPayroll;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
@@ -19,7 +18,7 @@ namespace ShikshaMitra.HR.Employees;
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 public class EmployeeStatusAppService(
-	IPayrollInputRevisionStore payrollFence,
+	EmployeeLifecycleLock lifecycleLock,
 	IEmployeeRepository employeeRepository,
 	IEmployeeAuthorizationService employeeAuthorizationService,
 	EmployeeActivationReadinessService activationReadinessService,
@@ -70,11 +69,12 @@ public class EmployeeStatusAppService(
 			// Match the lock order of a service-book write that also pins an employee document.
 			await serviceBookLock.AcquireAsync(school, employeeId);
 		}
-		await payrollFence.LockAsync();
+		var login = await lifecycleLock.AcquireAsync(employeeId);
 		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
 
 		var employee = await employeeRepository.GetAsync(employeeId)
 			?? throw new EntityNotFoundException(typeof(Employee), employeeId);
+		EmployeeLifecycleLock.CheckLink(employee, login);
 
 		var effectiveDate = NormalizeStatusEffectiveDate(input.EmployeeStatusType, input.EffectiveDate);
 		var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(Clock.Now.ToUniversalTime(),

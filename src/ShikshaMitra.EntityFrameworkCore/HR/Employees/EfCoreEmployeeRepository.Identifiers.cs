@@ -17,7 +17,7 @@ public partial class EfCoreEmployeeRepository
 		if (panKey == null && adharKey == null) return (false, false);
 
 		var matches = await (await GetDbSetAsync()).AsNoTracking()
-			.Where(e => e.TenantId == tenantId && !e.IsDeleted && e.Id != excludeEmployeeId)
+			.Where(e => e.TenantId == tenantId && !e.IsDeleted && !e.HasSubsequentEmployment && e.Id != excludeEmployeeId)
 			.Where(e => EF.Property<string>(e, "PanLookup") == panKey || EF.Property<string>(e, "AdharLookup") == adharKey)
 			.Select(e => new
 			{

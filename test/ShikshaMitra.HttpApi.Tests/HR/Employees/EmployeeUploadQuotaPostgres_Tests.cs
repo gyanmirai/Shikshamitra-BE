@@ -47,17 +47,18 @@ public class EmployeeUploadQuotaPostgres_Tests
 		results.Count(status => status == HttpStatusCode.BadRequest).ShouldBe(30);
 	}
 
-	private sealed class AttachedFactory : PayrollPostgresTestFactory
+}
+
+internal sealed class AttachedFactory : PayrollPostgresTestFactory
+{
+	protected override bool InitializeTestData => false;
+	protected override void ConfigureTestDatabase(IServiceCollection services)
 	{
-		protected override bool InitializeTestData => false;
-		protected override void ConfigureTestDatabase(IServiceCollection services)
-		{
-			var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(ConnectionVariable));
-			if (connection.Host is not ("127.0.0.1" or "localhost" or "::1") ||
-				connection.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)
-				throw new InvalidOperationException("Use a disposable loopback payroll_tests_* database.");
-			services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-				context.DbContextOptions.UseNpgsql(connection.ConnectionString)));
-		}
+		var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(ConnectionVariable));
+		if (connection.Host is not ("127.0.0.1" or "localhost" or "::1") ||
+			connection.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)
+			throw new InvalidOperationException("Use a disposable loopback payroll_tests_* database.");
+		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
+			context.DbContextOptions.UseNpgsql(connection.ConnectionString)));
 	}
 }

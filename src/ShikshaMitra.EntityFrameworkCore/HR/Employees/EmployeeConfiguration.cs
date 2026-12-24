@@ -13,6 +13,8 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "Employees", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasOne<Employee>().WithMany().HasForeignKey(x => x.PreviousEmploymentId).OnDelete(DeleteBehavior.Restrict);
+		builder.HasIndex(x => x.PreviousEmploymentId).IsUnique();
 
 		var bank = builder.ComplexProperty(e => e.BankDetails);
 		bank.Property(x => x.BankName).HasConversion(EmployeeFieldProtection.Text("Employee.BankName"));
@@ -110,12 +112,12 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 		builder.HasIndex(nameof(Employee.TenantId), "PanLookup")
 			.IsUnique()
 			.HasDatabaseName("IX_Employees_TenantId_PanLookup_Unique")
-			.HasFilter("\"IsDeleted\" = false");
+			.HasFilter("\"IsDeleted\" = false AND \"HasSubsequentEmployment\" = false");
 
 		builder.HasIndex(nameof(Employee.TenantId), "AdharLookup")
 			.IsUnique()
 			.HasDatabaseName("IX_Employees_TenantId_AdharLookup_Unique")
-			.HasFilter("\"IsDeleted\" = false");
+			.HasFilter("\"IsDeleted\" = false AND \"HasSubsequentEmployment\" = false");
 
 		builder.HasIndex(e => e.Email)
 			.HasDatabaseName("IX_Employees_Email");

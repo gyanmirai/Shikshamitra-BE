@@ -25,6 +25,7 @@ public interface IPayrollInputRevisionStore
 {
 	Task<Guid> ReadAsync();
 	Task<Guid> LockAsync();
+	Task LockSchoolAsync() => LockAsync();
 	Task<Guid> ReadMonthAsync(string month);
 	Task<Guid> LockMonthAsync(string month);
 }

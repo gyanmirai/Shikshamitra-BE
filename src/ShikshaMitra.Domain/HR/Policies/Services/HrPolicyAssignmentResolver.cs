@@ -115,6 +115,11 @@ public partial class HrPolicyAssignmentResolver(
 			return new HrPolicyAssignmentResolution(EffectiveAssignment(ranked, date), []);
 		}
 
+		// Any dated group assignment requires the full membership history, even for a former member.
+		if (employee != null && !includeSteps && proposedAssignment == null && replacedAssignmentId == null &&
+			pageAssignments != null && !await HasPageCandidatesAsync(pageAssignments, academicYearId, date, cancellationToken))
+			return new HrPolicyAssignmentResolution(null, []);
+
 		var all = await GetTargetKeysAsync(employee, groupId, academicYearId, cancellationToken);
 		var matched = all.Membership?.On(DateOnly.FromDateTime(date));
 		var targets = matched == null ? all.All :

@@ -86,9 +86,8 @@ public partial class AttendanceDeviceEventAppService(
 
 	private async Task<Guid> RequireSchoolAsync()
 	{
-		var scope = await access.EnsureCanOperateAttendanceAsync();
 		if (CurrentTenant.Id is not Guid school || CurrentUser.Id == null || CurrentUser.TenantId != school ||
-		    scope.TenantId != school || !HrUserScopeAccess.HasHrWideAccess(scope))
+		    !await access.HasSchoolWideAccessAsync())
 			throw new AbpAuthorizationException();
 		return school;
 	}

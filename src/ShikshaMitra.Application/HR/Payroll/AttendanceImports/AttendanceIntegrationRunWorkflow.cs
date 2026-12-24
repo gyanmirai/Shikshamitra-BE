@@ -29,8 +29,7 @@ public class AttendanceIntegrationRunWorkflow(
 	internal async Task<AttendanceIntegrationRunResponseDto> RecordAsync(
 		AttendanceIntegrationRunRequestDto input, AttendanceDeviceDay? device)
 	{
-		var scope = await accessService.EnsureCanOperateAttendanceAsync();
-		if (!CurrentTenant.Id.HasValue || scope.TenantId != CurrentTenant.Id || !HrUserScopeAccess.HasHrWideAccess(scope))
+		if (!CurrentTenant.Id.HasValue || !await accessService.HasSchoolWideAccessAsync())
 		{
 			throw new BusinessException(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
 		}
@@ -67,13 +66,17 @@ public class AttendanceIntegrationRunWorkflow(
 		{
 			await payrollWriteGuard.EnsureEditableAsync(targets);
 			await shiftFence.LockManyAsync(employees);
+			await accessService.EnsureIndependentImportAsync(employees);
 		}
 		else
 		{
 			// The device posting transaction already holds the school fence and the employee rows.
 			await payrollWriteGuard.EnsureEditableUnderFenceAsync(targets);
+			// Recheck the login link from the fresh employee rows loaded after taking the write locks.
+			if (CurrentUser.Id is not Guid actor || employees.Any(id =>
+				!device.Day.Employees.TryGetValue(id, out var staff) || staff.TenantId != CurrentTenant.Id || staff.UserId == actor))
+				throw new BusinessException(HRErrorCodes.AttendanceSelfActionForbidden);
 		}
-		await accessService.EnsureIndependentImportAsync(employees);
 
 		// The school payroll fence serializes the indexed receipt lookup and insert across API instances.
 		var school = CurrentTenant.Id.Value;

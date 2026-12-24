@@ -43,10 +43,11 @@ public partial class TakeAttendanceEntryWriter(
 	internal async Task<LockedAttendanceDay> LoadLockedDayAsync(List<Guid> staff, DateOnly date)
 	{
 		var tenant = CurrentTenant.Id;
+		using var employeeReads = employeeRepository.DisableTracking();
 		var employees = await employeeRepository.GetListAsync(x => x.TenantId == tenant && staff.Contains(x.Id));
 		var shifts = await shiftResolver.ForDateAsync(staff, date);
 		return new(employees.ToDictionary(x => x.Id), shifts, new(ReadHistoryAsync), new(() => timeZones.ResolveAsync(null, null)),
-			id => policyResolver.ResolveAsync(id, date.ToDateTime(TimeOnly.MinValue)),
+			id => policyResolver.ResolveAsync(id, date.ToDateTime(TimeOnly.MinValue), includeSteps: false),
 			policyResolver.BeginReadBatch(employees, restrictAssignmentsToPage: true));
 
 		// Most days need no late history. When they do, read only this day's staff and earlier punches this month.

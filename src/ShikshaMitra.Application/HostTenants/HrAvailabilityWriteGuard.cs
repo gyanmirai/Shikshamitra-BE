@@ -17,7 +17,7 @@ public class HrAvailabilityWriteGuard(
 	public async Task<Guid> LockAndEnsureAvailableAsync()
 	{
 		await store.EnsureSharedDatabaseAsync();
-		await fence.LockAsync();
+		await fence.LockSchoolAsync();
 		return await EnsureAvailableUnderFenceAsync();
 	}
 

@@ -424,6 +424,45 @@ Use a new database for each run.
 The test logs dispatch time separately from workbook assertions.
 Measure process memory in a separate worker when comparing resource use, since the test host also seeds data and opens the workbook.
 
+### Device checkout SQL breakdown
+
+Use the warm five-person checkout above with one school-wide operator, five distinct staff, one school date, default policies, a shared linked calendar, on-time punches and mail disabled.
+The counts below compare [the previous checkout](https://github.com/gyanmirai/Shikshamitra-BE/pull/1139) with the same path after reducing repeated reads.
+Numbers in the first column are EF command ordinals from a separate trace with one request in flight.
+Each command can contain several SQL statements.
+Transaction control and time spent waiting before a command starts are outside this count.
+
+| Previous commands | Purpose | Before | After |
+| --- | --- | ---: | ---: |
+| 1, 2 | Check active tenant and caller account | 2 | 2 |
+| 3-5, 14-16, 49-51 | Check operator roles, reporting hierarchy and grants at receipt, posting and final read | 9 | 4 |
+| 6-8, 17-19 | Lock the school, read the revision, verify shared routing and HR availability in each write transaction | 6 | 4 |
+| 9, 26 | Read the school time zone at receipt and posting | 2 | 2 |
+| 10-13 | Match staff IDs and login links, find duplicate event IDs, save raw events, identify days with peers | 4 | 4 |
+| 20-25, 41 | Exclude self, read peer punches, lock staff in order, protect existing marks, load staff and shifts, recheck self | 7 | 6 |
+| 27-34 | Resolve school year, groups, membership history, assignments and payroll, attendance, leave and work calendar policies | 8 | 6 |
+| 35-40 | Check calendar overrides and central holidays, salary slips and payroll snapshots, day locks and independent school holidays | 6 | 4 |
+| 42-45 | Check the integration receipt, approved leave, later punches for penalties and timetable availability | 4 | 4 |
+| 46-48 | Advance the payroll month revision, check notification rules and flush related writes | 3 | 3 |
+| 52 | Read the committed receipts for the caller's school | 1 | 1 |
+| Total | Complete HTTP request | 52 | 40 |
+
+Command 12 inserted five raw events.
+Command 48 grouped five attendance inserts, ten event updates, one batch and five audit rows.
+The operator check now also runs against current grants inside the posting workflow after locking staff.
+Direct or role-based whole-school grants avoid loading the reporting tree.
+Admins and inherited or narrower scopes still go through full resolution when that check does not succeed.
+The two school locks remain, with no separate reads of unused revision values.
+The second self check uses staff loaded without tracking under the employee locks.
+Each time zone read now requests only that setting.
+When no active assignment could apply on that date, the attendance writer skips group and history reads.
+Dated group or employee assignments can require an additional candidate check and full resolution.
+The calendar check now covers one date, including moved and excluded overrides, and the payroll lookup combines both lock sources with locked snapshots taking priority.
+Multiple dates, calendars, exceptions, late adjustments, configured delivery and retries can all change the count.
+
+Run `AttendanceRegisterLookupPerformance_Tests`, `Attendance_page_matches_detailed_resolution` and `PermissionConsistencyApi_Tests` for the lock, calendar, policy and grant cases.
+Keep diagnostics separate from timings and avoid recording SQL parameters, school data or operator IDs.
+
 ## Payroll calculations and delivery
 
 Run `EmployeePayrollApi_Tests` for the permission matrix and masked reads, and `PayrollContractBoundary_Tests` for decimal serialization and overlapping ranges across jurisdictions.

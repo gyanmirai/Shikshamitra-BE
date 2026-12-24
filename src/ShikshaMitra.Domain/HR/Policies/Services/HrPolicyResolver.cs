@@ -69,7 +69,8 @@ public partial class HrPolicyResolver(
 		Guid? academicYearId = null,
 		CancellationToken cancellationToken = default,
 		HrPolicyAssignment? proposedAssignment = null,
-		Guid? replacedAssignmentId = null)
+		Guid? replacedAssignmentId = null,
+		bool includeSteps = true)
 	{
 		var resolvedAcademicYearId = academicYearId ?? await ReadAsync($"date:{date.Date.Ticks}", () => ResolveAcademicYearIdAsync(date, cancellationToken));
 		var targetDate = date.Date;
@@ -78,7 +79,7 @@ public partial class HrPolicyResolver(
 			employee,
 			resolvedAcademicYearId,
 			targetDate,
-			cancellationToken, proposedAssignment, replacedAssignmentId);
+			cancellationToken, proposedAssignment, replacedAssignmentId, includeSteps);
 		var assignment = resolution.Assignment;
 		var payrollPolicy = assignment is null
 			? await ReadAsync($"default-payroll:{resolvedAcademicYearId}", () => ResolveDefaultPayrollPolicyAsync(resolvedAcademicYearId, cancellationToken))

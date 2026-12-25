@@ -51,6 +51,11 @@ Run `ApplicationServiceProxy_Tests` after changing service inheritance, these ho
 The tests check the compiled application assembly and resolve services through the API host.
 
 When profiling registration, time `builder.Build()` separately from module configuration and application initialization.
+On multicore hosts [class proxy preparation](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ApplicationServiceProxies.cs) runs alongside module registration.
+Autofac generates the proxy type for concrete application services that still need class interception.
+The temporary descriptors never enter the container or resolve a service.
+ABP selects the actual interceptors and lifetimes when building the host.
+After Autofac or Castle changes, use `ApplicationServiceProxy_Tests` to check cached type reuse across scopes and independent service instances.
 On multicore hosts [constructor warmup](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/ServiceConstructorWarmup.cs) prepares Autofac constructor invokers on one worker while the host builds its container.
 It reads a snapshot of closed implementation types and never creates a service or calls a factory.
 The host waits for that worker before initialization and uses the ordinary build path on a single processor.

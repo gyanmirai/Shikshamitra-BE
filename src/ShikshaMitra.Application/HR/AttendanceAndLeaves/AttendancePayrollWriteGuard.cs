@@ -15,7 +15,7 @@ public class AttendancePayrollWriteGuard(
 	HrAvailabilityWriteGuard availability,
 	StaffHolidayReader staffHolidays,
 	IClock clock,
-	AttendanceRegisterLookupReader lookupReader) : ITransientDependency
+	AttendanceLockReader lockReader) : ITransientDependency
 {
 	/// <param name="holidayWork">People recorded as working on their own holiday, with a reason already supplied.</param>
 	public async Task EnsureEditableAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance,
@@ -27,7 +27,7 @@ public class AttendancePayrollWriteGuard(
 
 	internal async Task EnsureLeaveEditableUnderFenceAsync(Guid employeeId, DateOnly start, DateOnly end)
 	{
-		var locks = await lookupReader.BuildLockLookupAsync(Months(start, end).Select(month => (employeeId, month)));
+		var locks = await lockReader.BuildLockLookupAsync(Months(start, end).Select(month => (employeeId, month)));
 		EnsurePayrollEditable(locks, HRErrorCodes.LeavePayrollLocked);
 	}
 
@@ -48,7 +48,7 @@ public class AttendancePayrollWriteGuard(
 	internal async Task<(DateOnly? LastDay, bool OpenBeforeLocked)> FindLockedLeaveDaysAsync(Guid employeeId, DateOnly start, DateOnly end)
 	{
 		var months = Months(start, end).ToList();
-		var locks = await lookupReader.BuildLockLookupAsync(months.Select(month => (employeeId, month)));
+		var locks = await lockReader.BuildLockLookupAsync(months.Select(month => (employeeId, month)));
 		var locked = months.Where(month => locks[(employeeId, AttendanceRegisterProjection.ToMonthYear(month))].IsLocked).ToList();
 		if (locked.Count == 0) return (null, false);
 
@@ -68,7 +68,7 @@ public class AttendancePayrollWriteGuard(
 		var rows = attendance.ToList();
 		if (rows.Count == 0) return;
 		var dates = rows.Select(row => row.AttendanceDate).Distinct().Order().ToArray();
-		var (payroll, dayLocked) = await lookupReader.ReadWriteLocksAsync(rows, dates);
+		var (payroll, dayLocked) = await lockReader.ReadWriteLocksAsync(rows, dates);
 		EnsurePayrollEditable(payroll, HRErrorCodes.AttendancePayrollLocked);
 		foreach (var date in dates)
 			TakeAttendanceDateParser.EnsureNonFuture(date, clock.Now);

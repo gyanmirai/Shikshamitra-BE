@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-23
+updated_on: 2026-12-25
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -50,7 +50,11 @@ Under that lock, the posting query reads current staff and dated shifts and chec
 Only a single-date device insert with no later complete punches can omit the follow-up search for late penalties.
 Attendance pages check assignment candidates with the school year and load unambiguous defaults with their work calendars.
 Missing or duplicate defaults use the normal resolver to preserve validation errors.
+`AttendanceLockReader` serves register and write checks without loading report calendars or stage names.
 The payroll check reads finalized slips, locked snapshots and day locks together, preserving payroll, future-date and day-lock error order.
+The write guard still checks staff holidays on every posting.
+The pair writer checks for a payroll workday exception only when the attendance calendar marks the date off.
+Late history and absence windows load only when needed, while a Present mark still checks for timetable blocks to cancel.
 After commit, a one-event submission can return its terminal applied receipt once the caller's school and access have been rechecked.
 Mutable results and multi-event submissions still read back the ledger.
 

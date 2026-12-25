@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -16,6 +16,7 @@ public partial class AttendanceRegisterReader(
 	IUserScopeService userScopeService,
 	HrUserScopeAccessService hrScopeAccessService,
 	AttendanceRegisterLookupReader lookupReader,
+	AttendanceLockReader lockReader,
 	AttendanceRegisterRowReader rowReader,
 	AttendanceRegisterTimingReader timingReader,
 	ICurrentUser currentUser)
@@ -26,7 +27,7 @@ public partial class AttendanceRegisterReader(
 	public async Task<AttendanceRegisterResponse> GetAsync(GetAttendanceRegisterInput input)
 	{
 		var (filteredRows, lockLookup) = await ResolveRegisterRowsAsync(input);
-		var allDayLocks = await lookupReader.BuildDayLockLookupAsync(filteredRows.Select(x => x.AttendanceDate));
+		var allDayLocks = await lockReader.BuildDayLockLookupAsync(filteredRows.Select(x => x.AttendanceDate));
 		var totalCount = filteredRows.Count;
 		var maxResultCount = NormalizeMaxResultCount(input.MaxResultCount);
 		var skipCount = Math.Max(input.SkipCount, 0);
@@ -52,7 +53,7 @@ public partial class AttendanceRegisterReader(
 
 	internal async Task<PayrollLockInfo> ResolvePayrollLockAsync(Guid employeeId, string monthYear)
 	{
-		return await lookupReader.ResolvePayrollLockAsync(employeeId, monthYear);
+		return await lockReader.ResolvePayrollLockAsync(employeeId, monthYear);
 	}
 
 	internal Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> BuildHolidayLookupAsync(
@@ -80,7 +81,7 @@ public partial class AttendanceRegisterReader(
 	{
 		var batches = await LoadScopedBatchesAsync(input);
 		var rows = batches.Rows.SelectMany(batch => batch).ToList();
-		var locks = await lookupReader.BuildLockLookupAsync(rows);
+		var locks = await lockReader.BuildLockLookupAsync(rows);
 		return (ApplyPayrollStateFilter(rows, locks, input.PayrollState), locks);
 	}
 

@@ -19,7 +19,6 @@ public class AttendanceIntegrationRunWorkflow(
 	IRepository<AttendanceImportRow, Guid> attendanceImportRowRepository,
 	TakeAttendanceAccessService accessService,
 	AttendancePayrollWriteGuard payrollWriteGuard,
-	IEmployeeShiftWriteFence shiftFence,
 	AttendanceIntegrationRunAttendanceWriter attendanceWriter)
 	: ApplicationService, ITransientDependency
 {
@@ -65,7 +64,7 @@ public class AttendanceIntegrationRunWorkflow(
 		if (device == null)
 		{
 			await payrollWriteGuard.EnsureEditableAsync(targets);
-			await shiftFence.LockManyAsync(employees);
+			await LazyServiceProvider.LazyGetRequiredService<IEmployeeShiftWriteFence>().LockManyAsync(employees);
 			await accessService.EnsureIndependentImportAsync(employees);
 		}
 		else

@@ -20,7 +20,7 @@ internal sealed record AttendanceDeviceDay(
 
 public class AttendanceDevicePairWriter(
 	WorkCalendarHolidayResolver holidays,
-	StaffHolidayReader staffHolidays,
+	IAbpLazyServiceProvider services,
 	TakeAttendanceEntryWriter entries,
 	IEmployeeShiftWriteFence shiftFence,
 	AttendanceIntegrationRunWorkflow integration) : ITransientDependency
@@ -63,7 +63,7 @@ public class AttendanceDevicePairWriter(
 				daysOff.Add(calendar.Id, dayOff =
 					PayrollMonthCalendar.IsWeeklyOff(date.DayOfWeek, calendar.WeeklyOffPattern, calendar.GetCustomWeeklyOffs()) ||
 					await holidays.IsHolidayAsync(calendar, date));
-			if (dayOff && !await staffHolidays.IsPayrollWorkingDayAsync(employee, date))
+			if (dayOff && !await services.LazyGetRequiredService<StaffHolidayReader>().IsPayrollWorkingDayAsync(employee, date))
 				throw new BusinessException(HRErrorCodes.AttendanceDeviceNotScheduled);
 			if (!day.Shifts.ContainsKey(employee))
 				throw new BusinessException(HRErrorCodes.ShiftAssignmentMissing);

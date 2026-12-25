@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
@@ -14,6 +15,35 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceDeviceEventApi_Tests
 {
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Day_off_on_both_calendars_keeps_punches_without_creating_a_mark_or_batch()
+	{
+		var employee = await CreateStaffAsync();
+		var provider = Guid.NewGuid().ToString("N");
+		var sunday = Date.AddDays(7 - (int)Date.DayOfWeek);
+		object Scan(string direction, string time) => new
+		{
+			employeeId = employee, direction, externalEventId = direction, occurredAt = $"{sunday:yyyy-MM-dd}T{time}:00+05:30"
+		};
+
+		var arrival = (await SendAsync(provider, Scan("in", "08:00"))).Single();
+		arrival.GetProperty("status").GetString().ShouldBe("pending");
+		var departure = (await SendAsync(provider, Scan("out", "17:00"))).Single();
+		departure.GetProperty("status").GetString().ShouldBe("failed");
+		departure.GetProperty("errorCode").GetString().ShouldBe(HRErrorCodes.AttendanceDeviceNotScheduled);
+
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		var ledger = scope.ServiceProvider.GetRequiredService<IRepository<AttendanceDeviceEvent, Guid>>();
+		var events = await ledger.GetListAsync(x => x.IntegrationProvider == provider);
+		events.Count.ShouldBe(2);
+		events.ShouldAllBe(x => x.Status == AttendanceDeviceEvent.Failed && x.BatchId == null);
+		var marks = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
+		var batches = scope.ServiceProvider.GetRequiredService<IRepository<AttendanceImportBatch, Guid>>();
+		(await marks.GetListAsync(x => x.EmployeeId == employee && x.AttendanceDate == sunday)).ShouldBeEmpty();
+		(await batches.GetListAsync(x => x.IntegrationProvider == provider)).ShouldBeEmpty();
+	}
+
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task Replaying_an_interrupted_punch_checks_peers_on_the_original_school_date()
 	{

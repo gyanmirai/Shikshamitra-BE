@@ -15,20 +15,15 @@ using Volo.Abp.Uow;
 namespace ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 
 [RemoteService(false)]
-public class TakeAttendanceTeacherAvailabilitySyncService(
-	IRepository<TeacherAvailability, Guid> availabilityRepository,
-	IEmployeeAttendanceRepository attendanceRepository,
-	IRepository<Employee, Guid> employeeRepository,
-	AttendanceAvailabilityWindowResolver windowResolver,
-	IRepository<AcademicYear, Guid> academicYearRepository)
+public class TakeAttendanceTeacherAvailabilitySyncService(IRepository<TeacherAvailability, Guid> availabilityRepository)
 	: ApplicationService, ITransientDependency
 {
-
 	[UnitOfWork]
 	public virtual async Task SyncDateRangeAsync(DateTime fromDate, DateTime toDate)
 	{
 		var from = DateOnly.FromDateTime(fromDate.Date);
 		var to = DateOnly.FromDateTime(toDate.Date);
+		var attendanceRepository = LazyServiceProvider.LazyGetRequiredService<IEmployeeAttendanceRepository>();
 		var attendanceQuery = await attendanceRepository.GetQueryableAsync();
 		var rows = await AsyncExecuter.ToListAsync(
 			attendanceQuery.Where(x => x.AttendanceDate >= from && x.AttendanceDate <= to));
@@ -39,6 +34,7 @@ public class TakeAttendanceTeacherAvailabilitySyncService(
 		}
 
 		var employeeIds = rows.Select(row => row.EmployeeId).Distinct().ToList();
+		var employeeRepository = LazyServiceProvider.LazyGetRequiredService<IRepository<Employee, Guid>>();
 		var employees = await employeeRepository.GetListAsync(x => employeeIds.Contains(x.Id));
 		var employeeById = employees.ToDictionary(x => x.Id);
 
@@ -68,8 +64,11 @@ public class TakeAttendanceTeacherAvailabilitySyncService(
 				x.AvailabilityDate == availabilityDate && !x.IsCancelled && x.SourceType == TeacherAvailabilitySource.Attendance))
 				.ToLookup(x => x.TeacherId);
 			var shifts = new Lazy<Task<Dictionary<Guid, EmployeeWorkShift>>>(async () =>
-				(await windowResolver.LoadShiftsAsync(group.Select(entry => entry.Employee), date, date))
-					.ToDictionary(shift => shift.EmployeeId, EmployeeShiftResolver.Snapshot));
+			{
+				var windowResolver = LazyServiceProvider.LazyGetRequiredService<AttendanceAvailabilityWindowResolver>();
+				return (await windowResolver.LoadShiftsAsync(group.Select(entry => entry.Employee), date, date))
+					.ToDictionary(shift => shift.EmployeeId, EmployeeShiftResolver.Snapshot);
+			});
 			var year = new Lazy<Task<Guid?>>(() => ResolveYearAsync(availabilityDate));
 			foreach (var entry in group)
 			{
@@ -82,6 +81,7 @@ public class TakeAttendanceTeacherAvailabilitySyncService(
 
 	private async Task<Guid?> ResolveYearAsync(DateTime availabilityDate)
 	{
+		var academicYearRepository = LazyServiceProvider.LazyGetRequiredService<IRepository<AcademicYear, Guid>>();
 		var years = await academicYearRepository.GetQueryableAsync();
 		return await AsyncExecuter.FirstOrDefaultAsync(years
 			.Where(year => year.StartDate.Date <= availabilityDate.Date && year.EndDate.Date >= availabilityDate.Date)

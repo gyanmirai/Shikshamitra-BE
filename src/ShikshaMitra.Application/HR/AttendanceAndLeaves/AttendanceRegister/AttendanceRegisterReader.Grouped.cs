@@ -60,9 +60,9 @@ public partial class AttendanceRegisterReader
 	{
 		var batches = await LoadScopedBatchesAsync(input, aggregate: !input.IncludeDays);
 		var months = batches.Dates.DistinctBy(date => (date.Year, date.Month)).ToArray();
-		var lockLookup = await lookupReader.BuildLockLookupAsync(
+		var lockLookup = await lockReader.BuildLockLookupAsync(
 			batches.EmployeeIds.SelectMany(id => months.Select(date => (id, date))));
-		var allDayLocks = await lookupReader.BuildDayLockLookupAsync(batches.Dates);
+		var allDayLocks = await lockReader.BuildDayLockLookupAsync(batches.Dates);
 		// The builder yields each employee once in date order. Summary requests can
 		// release the daily rows before processing the next employee.
 		var groupedRows = batches.Rows

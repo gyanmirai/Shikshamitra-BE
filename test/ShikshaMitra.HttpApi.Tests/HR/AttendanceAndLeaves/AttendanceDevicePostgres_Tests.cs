@@ -16,6 +16,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
+using ShikshaMitra.HR.Policies;
 using ShikshaMitra.Students.Portal;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
@@ -39,7 +40,9 @@ public class AttendanceDevicePostgres_Tests
 		var scenario = new Scenario(first);
 		await scenario.RunAsync(employee, a, b);
 		await scenario.VerifyBatchRecoveryAsync(first.Barrier, a, b, await setup.CreateStaffAsync(), await setup.CreateStaffAsync());
-		await scenario.VerifyPostingActivationsAsync(a, await setup.CreateStaffAsync());
+		// The seeded full-day shift starts at 07:00. Only the late case needs the history check.
+		await scenario.VerifyPostingActivationsAsync(a, await setup.CreateStaffAsync(), "07:00", expectedHolidayReaders: 1);
+		await scenario.VerifyPostingActivationsAsync(a, await setup.CreateStaffAsync(), "08:00", expectedHolidayReaders: 2);
 	}
 
 	private sealed class Scenario(ShikshaMitraApiTestFactory factory) : AttendanceApiTestBase(factory)
@@ -52,11 +55,12 @@ public class AttendanceDevicePostgres_Tests
 			return (await response.Content.ReadFromJsonAsync<JsonElement[]>(JsonOptions))!.Single();
 		}
 
-		internal async Task VerifyPostingActivationsAsync(HttpClient host, Guid employee)
+		internal async Task VerifyPostingActivationsAsync(HttpClient host, Guid employee, string start, int expectedHolidayReaders)
 		{
 			// Observe only this host's request scopes. Keep the real ABP registrations and proxies.
 			var root = Factory.Services.GetRequiredService<ILifetimeScope>();
 			int entries = 0, reconcilers = 0, pairs = 0, portalActivations = 0;
+			int registerReaders = 0, windowResolvers = 0, holidayReaders = 0;
 			void Count(object? sender, ResolveRequestCompletingEventArgs args)
 			{
 				if (!args.RequestContext.NewInstanceActivated) return;
@@ -65,6 +69,9 @@ public class AttendanceDevicePostgres_Tests
 					case TakeAttendanceEntryWriter: Interlocked.Increment(ref entries); break;
 					case AttendanceLatePenaltyReconciler: Interlocked.Increment(ref reconcilers); break;
 					case AttendanceDevicePairWriter: Interlocked.Increment(ref pairs); break;
+					case AttendanceRegisterLookupReader: Interlocked.Increment(ref registerReaders); break;
+					case AttendanceAvailabilityWindowResolver: Interlocked.Increment(ref windowResolvers); break;
+					case StaffHolidayReader: Interlocked.Increment(ref holidayReaders); break;
 					case StudentAppAccessEnforcement: Interlocked.Increment(ref portalActivations); break;
 				}
 			}
@@ -79,27 +86,34 @@ public class AttendanceDevicePostgres_Tests
 			root.ChildLifetimeScopeBeginning += Observe;
 			try
 			{
-				var arrival = Punch(employee, "in", "08:00", "activation-in");
-				var departure = Punch(employee, "out", "17:00", "activation-out");
+				var arrival = Punch(employee, "in", start, $"activation-in-{employee:N}");
+				var departure = Punch(employee, "out", "17:00", $"activation-out-{employee:N}");
 				(await PostAsync(host, arrival)).GetProperty("status").GetString().ShouldBe("pending");
 				(entries, reconcilers, pairs).ShouldBe((0, 0, 0));
+				holidayReaders.ShouldBe(0);
 
 				var posted = await PostAsync(host, departure);
 				posted.GetProperty("status").GetString().ShouldBe("applied");
 				(entries, reconcilers, pairs).ShouldBe((1, 0, 1));
+				holidayReaders.ShouldBe(expectedHolidayReaders);
 
 				var replay = await PostAsync(host, departure);
 				replay.GetProperty("id").GetGuid().ShouldBe(posted.GetProperty("id").GetGuid());
 				replay.GetProperty("batchId").GetGuid().ShouldBe(posted.GetProperty("batchId").GetGuid());
 				(entries, reconcilers, pairs).ShouldBe((1, 0, 1));
+				(registerReaders, windowResolvers, holidayReaders).ShouldBe((0, 0, expectedHolidayReaders));
 				portalActivations.ShouldBe(0);
 
-				// Verify the observer can detect both deferred services.
+				// Verify the observer can detect the deferred services.
 				using var scope = Factory.Services.CreateScope();
 				scope.ServiceProvider.GetRequiredService<AttendanceLatePenaltyReconciler>();
 				scope.ServiceProvider.GetRequiredService<StudentAppAccessEnforcement>();
+				scope.ServiceProvider.GetRequiredService<AttendanceRegisterLookupReader>();
+				scope.ServiceProvider.GetRequiredService<AttendanceAvailabilityWindowResolver>();
 				reconcilers.ShouldBe(1);
 				portalActivations.ShouldBe(1);
+				registerReaders.ShouldBeGreaterThan(0);
+				windowResolvers.ShouldBeGreaterThan(0);
 			}
 			finally
 			{

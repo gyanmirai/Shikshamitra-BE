@@ -12,6 +12,9 @@ public sealed record PayrollStatutoryProfile
 	public string? PfNumber { get; init; }
 	public string? UanNumber { get; init; }
 	public string? PfDisabledReason { get; init; }
+	/// <summary>Whether PF contributions include the pension scheme (EPS). Null means nobody has answered yet and must never be read as yes or no.</summary>
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public bool? PensionMember { get; init; }
 	[System.Text.Json.Serialization.JsonRequired]
 	public bool ApplyEsic { get; init; } = true;
 	public string? EsicInsuranceNumber { get; init; }

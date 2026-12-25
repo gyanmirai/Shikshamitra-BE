@@ -71,4 +71,17 @@ public class HrProjectionValues_Tests
 
 		HrTableExportProjection.Value(table, field, row).ShouldBe(expected);
 	}
+
+	[Theory]
+	[InlineData(true, false, null, "Needs answer")]
+	[InlineData(true, false, true, "Yes")]
+	[InlineData(true, false, false, "No")]
+	[InlineData(false, false, null, "Not applicable")]
+	[InlineData(true, true, true, "Not applicable")]
+	public void Pension_Membership_Should_List_Unanswered_Staff(bool applyPf, bool external, bool? answer, string expected)
+	{
+		var row = JsonSerializer.SerializeToElement(new { applyPf, pfHandledExternally = external, pensionMember = answer });
+
+		HrTableExportProjection.Value("hr-payroll-registration-readiness", "pensionMember", row).ShouldBe(expected);
+	}
 }

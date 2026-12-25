@@ -67,6 +67,11 @@ Waiting consumes no attendance transaction or employee lock.
 These limits apply independently on each host.
 Budget database connections across all hosts, workers and non-device traffic before raising the limit.
 The database fences still serialize competing writers across hosts.
+For device receipts and posting at PostgreSQL Read Committed, the school revision upsert creates a missing row or locks the existing row without replacing it.
+PostgreSQL evaluates the [conflict update condition](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) after locking the row.
+Keep the conflict update for other callers and isolation levels.
+For example, changing payroll approval settings must replace the row so a waiting Repeatable Read submission detects its stale snapshot.
+Posting a mark still advances the corresponding payroll month revision in the same transaction.
 
 For a single valid device punch the school-locked receipt lookup checks for another event on that staff day before insertion.
 The receipt transaction saves its new row at completion.

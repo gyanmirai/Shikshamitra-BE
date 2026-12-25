@@ -182,14 +182,52 @@ public class AttendanceSchoolClockApi_Tests(ShikshaMitraApiTestFactory factory) 
 		response.StatusCode.ShouldBe(expected, await response.Content.ReadAsStringAsync());
 	}
 
-	private async Task WithShiftAsync(Func<Guid, DateOnly, Task> assertions, int penaltyThreshold = 1)
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Delayed_device_checkout_recalculates_a_later_penalty_once_across_replays()
+	{
+		await WithShiftAsync(async (employeeId, date) =>
+		{
+			var provider = Guid.NewGuid().ToString("N");
+			async Task<AttendanceDeviceEventDto> SendAsync(DateOnly day, string direction, string time)
+			{
+				var punch = new
+				{
+					employeeId, direction, externalEventId = $"{day:yyyyMMdd}-{direction}",
+					occurredAt = $"{day:yyyy-MM-dd}T{time}:00+05:30"
+				};
+				using var response = await Client.PostAsJsonAsync(AttendanceDeviceEventApi_Tests.Route,
+					new { integrationProvider = provider, events = new[] { punch } }, JsonOptions);
+				response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+				return (await response.Content.ReadFromJsonAsync<AttendanceDeviceEventDto[]>(JsonOptions))!.Single();
+			}
+
+			var later = date.AddDays(1);
+			(await SendAsync(date, "in", "09:07")).Status.ShouldBe("pending");
+			(await SendAsync(later, "in", "09:07")).Status.ShouldBe("pending");
+			(await SendAsync(later, "out", "17:00")).Status.ShouldBe("applied");
+			var original = await GetAttendanceAsync(employeeId, later);
+			original.StatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
+
+			var checkout = await SendAsync(date, "out", "17:00");
+			checkout.Status.ShouldBe("applied");
+			(await SendAsync(date, "out", "17:00")).BatchId.ShouldBe(checkout.BatchId);
+			var adjusted = await GetAttendanceAsync(employeeId, later);
+			adjusted.Id.ShouldBe(original.Id);
+			adjusted.StatusType.ShouldBe(EmployeeAttendanceStatusType.FullDayLeave);
+			adjusted.TimeIn.ShouldBe(original.TimeIn);
+			adjusted.TimeOut.ShouldBe(original.TimeOut);
+		}, penaltyThreshold: 2, mode: AttendanceCaptureMode.Integrated);
+	}
+
+	private async Task WithShiftAsync(Func<Guid, DateOnly, Task> assertions, int penaltyThreshold = 1,
+		AttendanceCaptureMode mode = AttendanceCaptureMode.ManualWithTime)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var date = SeededAttendanceCalendar.WorkingDay;
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"Clock{Guid.NewGuid():N}",
 			dateOfJoining: date.AddDays(-10).ToDateTime(TimeOnly.MinValue));
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
-		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualWithTime,
+		await AssignCapturePolicyAsync(employee.Id, date, mode,
 			penalizeLateArrival: true, penaltyThreshold: penaltyThreshold);
 		using var scope = Factory.Services.CreateScope();
 		var services = scope.ServiceProvider;

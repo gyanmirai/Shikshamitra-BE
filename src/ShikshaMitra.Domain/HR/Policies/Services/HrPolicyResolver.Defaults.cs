@@ -13,25 +13,60 @@ namespace ShikshaMitra.HR.Policies;
 
 public partial class HrPolicyResolver
 {
-	private async Task<Guid> ResolveAcademicYearIdAsync(DateTime date, CancellationToken cancellationToken)
+	private async Task<Guid> ResolveAcademicYearIdAsync(DateTime targetDate, bool attendancePage, CancellationToken cancellationToken)
 	{
-		var targetDate = date.Date;
 		var query = await academicYearRepository.GetQueryableAsync();
 		// Match the attendance register when academic years overlap.
-		var academicYear = await AsyncExecuter.FirstOrDefaultAsync(query
+		var years = query
 			.Where(x => x.StartDate <= targetDate && x.EndDate >= targetDate)
-			.OrderByDescending(x => x.StartDate).ThenBy(x => x.Id), cancellationToken);
+			.OrderByDescending(x => x.StartDate).ThenBy(x => x.Id).Select(x => x.Id);
+		var year = attendancePage
+			? await assignmentResolver.ReadPageYearAsync(years, targetDate, cancellationToken)
+			: await AsyncExecuter.FirstOrDefaultAsync(years.Select(id => (Guid?)id), cancellationToken);
 
-		return academicYear?.Id ?? throw new BusinessException(HRErrorCodes.AcademicYearRequiredForPolicyResolution);
+		return year ?? throw new BusinessException(HRErrorCodes.AcademicYearRequiredForPolicyResolution);
 	}
+
+	private async Task LoadPageDefaultsAsync(Guid year, CancellationToken cancellationToken)
+	{
+		if (readBatch == null || readBatch.ContainsKey($"default-payroll:{year}")) return;
+
+		var payroll = await DefaultPayrollQueryAsync(year);
+		var attendance = await DefaultAttendanceQueryAsync(year);
+		var calendars = await workCalendarPolicyRepository.GetQueryableAsync();
+		// Keep missing calendars visible so a broken reference cannot hide duplicate defaults.
+		var rows = await AsyncExecuter.ToListAsync((
+			from payrollPolicy in payroll
+			join attendancePolicy in attendance on payrollPolicy.AcademicYearId equals attendancePolicy.AcademicYearId
+			join payrollCalendar in calendars on payrollPolicy.WorkCalendarPolicyId equals payrollCalendar.Id into payrollCalendars
+			from payrollCalendar in payrollCalendars.DefaultIfEmpty()
+			join attendanceCalendar in calendars on attendancePolicy.WorkCalendarPolicyId equals attendanceCalendar.Id into attendanceCalendars
+			from attendanceCalendar in attendanceCalendars.DefaultIfEmpty()
+			orderby payrollPolicy.Id, attendancePolicy.Id
+			select new { Payroll = payrollPolicy, Attendance = attendancePolicy, PayrollCalendar = payrollCalendar, AttendanceCalendar = attendanceCalendar })
+			.Take(2), cancellationToken);
+
+		// Any ambiguity or missing row falls back to the normal reads and their precise errors and counts.
+		if (rows.Count != 1) return;
+		var row = rows[0];
+		if (row.PayrollCalendar == null || row.AttendanceCalendar == null) return;
+		readBatch.TryAdd($"default-payroll:{year}", row.Payroll);
+		readBatch.TryAdd($"default-attendance:{year}", row.Attendance);
+		readBatch.TryAdd($"calendar:{row.PayrollCalendar.Id}", row.PayrollCalendar);
+		readBatch.TryAdd($"calendar:{row.AttendanceCalendar.Id}", row.AttendanceCalendar);
+	}
+
+	private async Task<IQueryable<PayrollPolicy>> DefaultPayrollQueryAsync(Guid year) =>
+		(await payrollPolicyRepository.GetQueryableAsync())
+			.Where(x => x.AcademicYearId == year && x.IsDefault && x.Status == HrPolicyStatus.Active);
+
+	private async Task<IQueryable<AttendancePolicy>> DefaultAttendanceQueryAsync(Guid year) =>
+		(await attendancePolicyRepository.GetQueryableAsync())
+			.Where(x => x.AcademicYearId == year && x.IsDefault && x.Status == HrPolicyStatus.Active);
 
 	private async Task<PayrollPolicy> ResolveDefaultPayrollPolicyAsync(Guid academicYearId, CancellationToken cancellationToken)
 	{
-		var query = await payrollPolicyRepository.GetQueryableAsync();
-		var defaults = await AsyncExecuter.ToListAsync(query.Where(x =>
-			x.AcademicYearId == academicYearId &&
-			x.IsDefault &&
-			x.Status == HrPolicyStatus.Active), cancellationToken);
+		var defaults = await AsyncExecuter.ToListAsync(await DefaultPayrollQueryAsync(academicYearId), cancellationToken);
 
 		if (defaults.Count != 1)
 		{
@@ -44,11 +79,7 @@ public partial class HrPolicyResolver
 
 	private async Task<AttendancePolicy> ResolveDefaultAttendancePolicyAsync(Guid academicYearId, CancellationToken cancellationToken)
 	{
-		var query = await attendancePolicyRepository.GetQueryableAsync();
-		var defaults = await AsyncExecuter.ToListAsync(query.Where(x =>
-			x.AcademicYearId == academicYearId &&
-			x.IsDefault &&
-			x.Status == HrPolicyStatus.Active), cancellationToken);
+		var defaults = await AsyncExecuter.ToListAsync(await DefaultAttendanceQueryAsync(academicYearId), cancellationToken);
 
 		if (defaults.Count != 1)
 		{
@@ -61,15 +92,8 @@ public partial class HrPolicyResolver
 
 	private async Task<LeavePolicy?> ResolveDefaultLeavePolicyAsync(Guid academicYearId, CancellationToken cancellationToken)
 	{
-		var policies = await leavePolicyRepository.GetListByAcademicYearIdAsync(
-			academicYearId,
-			includeInactive: false,
-			cancellationToken: cancellationToken);
-		var defaults = policies
-			.Where(x => x.Status == HrPolicyStatus.Active && x.IsActive && x.IsDefault)
-			.OrderBy(x => x.PolicyName)
-			.ThenBy(x => x.Id)
-			.ToList();
+		var defaults = await leavePolicyRepository.GetActiveDefaultsAsync(academicYearId,
+			includeRules: true, cancellationToken: cancellationToken);
 
 		if (defaults.Count != 1)
 		{

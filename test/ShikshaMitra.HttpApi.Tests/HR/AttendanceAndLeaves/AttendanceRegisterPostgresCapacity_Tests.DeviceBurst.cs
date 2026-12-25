@@ -101,7 +101,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				double Quantile(double q) => samples[(int)Math.Ceiling(samples.Count * q) - 1];
 				output.WriteLine($"Device departure={departure} n={samples.Count} size=5 concurrency=2 p50={Quantile(.5):F1} p95={Quantile(.95):F1} p99={Quantile(.99):F1} ms SQL={commands.Count}");
 				// Leave room for incidental host reads, but catch a return to full hierarchy resolution.
-				commands.Count.ShouldBeLessThan((departure ? 48 : 13) * samples.Count);
+				commands.Count.ShouldBeLessThan((departure ? 44 : 13) * samples.Count);
 
 				var before = commands.Count;
 				var locks = commands.ShiftLocks;

@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Xunit;
@@ -9,6 +11,27 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceDeviceEventApi_Tests
 {
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Future_shift_does_not_cover_checkout_and_repair_allows_retry_for_only_that_employee()
+	{
+		var missing = await CreateStaffAsync();
+		var scheduled = await CreateStaffAsync();
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, missing, Factory.SeededShiftId, Date.AddDays(1));
+		var provider = Guid.NewGuid().ToString("N");
+		var receipts = await SendAsync(provider,
+			Punch(missing, "in", "08:00", "a1"), Punch(missing, "out", "17:00", "a2"),
+			Punch(scheduled, "in", "08:30", "b1"), Punch(scheduled, "out", "17:30", "b2"));
+		receipts.Take(2).ShouldAllBe(row => row.GetProperty("errorCode").GetString() == HRErrorCodes.ShiftAssignmentMissing);
+		receipts.Skip(2).ShouldAllBe(row => row.GetProperty("status").GetString() == "applied");
+		var original = await GetAttendanceAsync(scheduled, Date);
+
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, missing, Factory.SeededShiftId, Date);
+		var retry = await RetryAsync(receipts[0]);
+		retry.GetProperty("status").GetString().ShouldBe("applied");
+		retry.GetProperty("id").GetGuid().ShouldBe(receipts[0].GetProperty("id").GetGuid());
+		(await GetAttendanceAsync(scheduled, Date)).Id.ShouldBe(original.Id);
+	}
+
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task Excess_punches_stay_in_review_while_complete_pairs_apply_once()
 	{
@@ -21,7 +44,9 @@ public partial class AttendanceDeviceEventApi_Tests
 			Punch(clear, "in", "08:30", "b1"), Punch(clear, "out", "17:30", "b2"),
 			Punch(ambiguous, "out", "18:00", "a3")
 		];
+		using var reads = new SelectCommandCapture("HR_EmployeeShiftAssignments");
 		var result = await SendAsync(provider, events);
+		reads.Commands.ShouldContain(sql => sql.Contains("AppEmployees") && sql.Contains("AppEmployeeAttendances"));
 		foreach (var index in new[] { 0, 1, 4 })
 		{
 			result[index].GetProperty("errorCode").GetString().ShouldBe(HRErrorCodes.AttendanceDeviceAmbiguousPair);

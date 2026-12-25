@@ -42,7 +42,8 @@ public class EfCoreHostTenantHrAvailabilityStore(
 		{
 			var db = await provider.GetDbContextAsync();
 			var tenants = forUpdate ? db.Tenants.AsTracking() : db.Tenants.AsNoTracking();
-			return await tenants.Include(tenant => tenant.ConnectionStrings)
+			// One school and one collection. Read its status and routes from the same statement snapshot.
+			return await tenants.Include(tenant => tenant.ConnectionStrings).AsSingleQuery()
 				.SingleOrDefaultAsync(tenant => tenant.Id == schoolId);
 		}
 		catch (DbException error)

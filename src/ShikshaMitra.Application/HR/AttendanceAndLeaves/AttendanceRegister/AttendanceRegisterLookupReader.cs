@@ -40,23 +40,27 @@ public partial class AttendanceRegisterLookupReader(
 		return lookup.GetValueOrDefault((employeeId, monthYear), new PayrollLockInfo(false, null));
 	}
 
-	internal Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildLockLookupAsync(
+	internal async Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildLockLookupAsync(
 		List<RegisterProjection> rows) =>
-		BuildMonthlyLocksAsync(rows.Select(x => (x.EmployeeId, x.PayrollMonth ?? AttendanceRegisterProjection.ToMonthYear(x.AttendanceDate))));
+		(await ReadLocksAsync(rows.Select(x =>
+			(x.EmployeeId, x.PayrollMonth ?? AttendanceRegisterProjection.ToMonthYear(x.AttendanceDate))))).Payroll;
 
-	internal Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildLockLookupAsync(
+	internal async Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildLockLookupAsync(
 		IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance) =>
-		BuildMonthlyLocksAsync(attendance.Select(x => (x.EmployeeId, AttendanceRegisterProjection.ToMonthYear(x.AttendanceDate))));
+		(await ReadWriteLocksAsync(attendance, [])).Payroll;
 
-	private async Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildMonthlyLocksAsync(
-		IEnumerable<(Guid EmployeeId, string MonthYear)> attendance)
+	internal Task<(Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> Payroll, bool DayLocked)>
+		ReadWriteLocksAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance, DateOnly[] dates) =>
+		ReadLocksAsync(attendance.Select(x => (x.EmployeeId, AttendanceRegisterProjection.ToMonthYear(x.AttendanceDate))), dates);
+
+	private enum LockSource { Slip, Snapshot, Day }
+
+	private async Task<(Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> Payroll, bool DayLocked)>
+		ReadLocksAsync(IEnumerable<(Guid EmployeeId, string MonthYear)> attendance, DateOnly[]? dates = null)
 	{
 		var keys = attendance.Distinct().ToList();
 		var result = keys.ToDictionary(x => x, _ => new PayrollLockInfo(false, null));
-		if (keys.Count == 0)
-		{
-			return result;
-		}
+		if (keys.Count == 0) return (result, false);
 
 		var employeeIds = keys.Select(x => x.EmployeeId).Distinct().ToList();
 		var months = keys.Select(x => x.MonthYear).Distinct().ToList();
@@ -67,23 +71,39 @@ public partial class AttendanceRegisterLookupReader(
 				employeeIds.Contains(x.EmployeeId) &&
 				months.Contains(x.MonthYear) &&
 				(x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid))
-			.Select(x => new { x.EmployeeId, x.MonthYear, Snapshot = false });
+			.Select(x => new { Key = x.EmployeeId, x.MonthYear, Source = LockSource.Slip });
 		var lockedSnapshots = snapshotQuery.Where(x =>
 				employeeIds.Contains(x.EmployeeId) &&
 				months.Contains(x.MonthYear) &&
 				x.IsLocked)
-			.Select(x => new { x.EmployeeId, x.MonthYear, Snapshot = true });
-		foreach (var row in await asyncExecuter.ToListAsync(finalizedSlips.Concat(lockedSnapshots)))
+			.Select(x => new { Key = x.EmployeeId, x.MonthYear, Source = LockSource.Snapshot });
+		var query = finalizedSlips.Concat(lockedSnapshots);
+		if (dates is { Length: > 0 })
 		{
-			var key = (row.EmployeeId, row.MonthYear);
+			// A day lock blocks the entire submission, independently of employee and payroll month.
+			var days = await staffAttendanceDayLockRepository.GetQueryableAsync();
+			query = query.Concat(days.Where(x => Enumerable.Contains(dates, x.LockDate))
+				.OrderBy(x => x.LockDate).Take(1)
+				.Select(x => new { Key = x.Id, MonthYear = string.Empty, Source = LockSource.Day }));
+		}
+
+		var dayLocked = false;
+		foreach (var row in await asyncExecuter.ToListAsync(query))
+		{
+			if (row.Source == LockSource.Day)
+			{
+				dayLocked = true;
+				continue;
+			}
+			var key = (row.Key, row.MonthYear);
 			// A locked snapshot takes priority even if UNION ALL returns the slip last.
-			if (result.TryGetValue(key, out var current) && (row.Snapshot || !current.IsLocked))
-				result[key] = new PayrollLockInfo(true, row.Snapshot
+			if (result.TryGetValue(key, out var current) && (row.Source == LockSource.Snapshot || !current.IsLocked))
+				result[key] = new PayrollLockInfo(true, row.Source == LockSource.Snapshot
 					? $"Payroll locked for {row.MonthYear}."
 					: $"Payroll finalized for {row.MonthYear}.");
 		}
 
-		return result;
+		return (result, dayLocked);
 	}
 
 	internal async Task<Dictionary<Guid, string>> BuildStageNameLookupAsync(IEnumerable<Guid> stageIds)

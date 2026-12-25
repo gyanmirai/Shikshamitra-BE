@@ -72,8 +72,11 @@ public partial class HrPolicyResolver(
 		Guid? replacedAssignmentId = null,
 		bool includeSteps = true)
 	{
-		var resolvedAcademicYearId = academicYearId ?? await ReadAsync($"date:{date.Date.Ticks}", () => ResolveAcademicYearIdAsync(date, cancellationToken));
 		var targetDate = date.Date;
+		var attendancePage = !includeSteps && proposedAssignment == null && replacedAssignmentId == null &&
+			assignmentResolver.IsPageEmployee(employeeId);
+		var resolvedAcademicYearId = academicYearId ?? await ReadAsync($"date:{targetDate.Ticks}",
+			() => ResolveAcademicYearIdAsync(targetDate, attendancePage, cancellationToken));
 		var employee = await ReadAsync($"employee:{employeeId}", () => employeeRepository.GetAsync(employeeId, cancellationToken: cancellationToken));
 		var resolution = await assignmentResolver.ResolveForEmployeeAsync(
 			employee,
@@ -81,6 +84,8 @@ public partial class HrPolicyResolver(
 			targetDate,
 			cancellationToken, proposedAssignment, replacedAssignmentId, includeSteps);
 		var assignment = resolution.Assignment;
+		if (attendancePage && assignment == null)
+			await LoadPageDefaultsAsync(resolvedAcademicYearId, cancellationToken);
 		var payrollPolicy = assignment is null
 			? await ReadAsync($"default-payroll:{resolvedAcademicYearId}", () => ResolveDefaultPayrollPolicyAsync(resolvedAcademicYearId, cancellationToken))
 			: await ReadAsync($"payroll:{assignment.PayrollPolicyId}", () => payrollPolicyRepository.GetAsync(assignment.PayrollPolicyId, cancellationToken: cancellationToken));

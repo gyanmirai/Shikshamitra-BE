@@ -2,7 +2,6 @@ using System;
 using System.Linq;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Policies;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Timing;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -15,7 +14,6 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public class AttendancePayrollWriteGuard(
 	HrAvailabilityWriteGuard availability,
 	StaffHolidayReader staffHolidays,
-	IStaffAttendanceDayLockRepository dayLocks,
 	IClock clock,
 	AttendanceRegisterLookupReader lookupReader) : ITransientDependency
 {
@@ -29,7 +27,8 @@ public class AttendancePayrollWriteGuard(
 
 	internal async Task EnsureLeaveEditableUnderFenceAsync(Guid employeeId, DateOnly start, DateOnly end)
 	{
-		await EnsurePayrollEditableAsync(Months(start, end).Select(month => (employeeId, month)), HRErrorCodes.LeavePayrollLocked);
+		var locks = await lookupReader.BuildLockLookupAsync(Months(start, end).Select(month => (employeeId, month)));
+		EnsurePayrollEditable(locks, HRErrorCodes.LeavePayrollLocked);
 	}
 
 	/// <summary>
@@ -68,12 +67,13 @@ public class AttendancePayrollWriteGuard(
 	{
 		var rows = attendance.ToList();
 		if (rows.Count == 0) return;
-		await EnsurePayrollEditableAsync(rows, HRErrorCodes.AttendancePayrollLocked);
 		var dates = rows.Select(row => row.AttendanceDate).Distinct().Order().ToArray();
+		var (payroll, dayLocked) = await lookupReader.ReadWriteLocksAsync(rows, dates);
+		EnsurePayrollEditable(payroll, HRErrorCodes.AttendancePayrollLocked);
 		foreach (var date in dates)
 			TakeAttendanceDateParser.EnsureNonFuture(date, clock.Now);
 
-		if (await dayLocks.AnyAsync(x => Enumerable.Contains(dates, x.LockDate)))
+		if (dayLocked)
 			throw new BusinessException(HRErrorCodes.TakeAttendanceDayLocked);
 
 		// Each person follows their own calendar, so one group can work while another has the day off.
@@ -89,9 +89,9 @@ public class AttendancePayrollWriteGuard(
 					.WithData("employeeId", day.EmployeeId).WithData("attendanceDate", day.AttendanceDate);
 	}
 
-	private async Task EnsurePayrollEditableAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance, string errorCode)
+	private static void EnsurePayrollEditable(
+		IReadOnlyDictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> locks, string errorCode)
 	{
-		var locks = await lookupReader.BuildLockLookupAsync(attendance);
 		foreach (var (key, state) in locks)
 		{
 			if (state.IsLocked)

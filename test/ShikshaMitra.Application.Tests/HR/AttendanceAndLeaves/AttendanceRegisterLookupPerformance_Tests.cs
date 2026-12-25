@@ -23,6 +23,7 @@ using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Linq;
+using Volo.Abp.Timing;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -63,6 +64,56 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		locks[(slips[1].EmployeeId, "2026-06")].Reason.ShouldBe("Payroll finalized for 2026-06.");
 		locks[(slips[2].EmployeeId, "2026-06")].Reason.ShouldBe("Payroll locked for 2026-06.");
 		locks[(slips[3].EmployeeId, "2026-06")].IsLocked.ShouldBeFalse();
+	}
+
+	[Fact]
+	public async Task Attendance_writes_read_month_and_day_locks_once_and_keep_validation_order()
+	{
+		await using var connection = new SqliteConnection("Data Source=:memory:");
+		await connection.OpenAsync();
+		var recorder = new ReadRecorder();
+		await using var db = new LookupDb(new DbContextOptionsBuilder<LookupDb>()
+			.UseSqlite(connection).AddInterceptors(recorder).Options);
+		await db.Database.EnsureCreatedAsync();
+		var today = new DateOnly(2026, 6, 1);
+		var future = today.AddDays(1);
+		var locked = Guid.NewGuid();
+		var open = Guid.NewGuid();
+		db.AddRange(Lock(db.TenantId, today), Lock(db.TenantId, future), Lock(Guid.NewGuid(), today.AddDays(-1)),
+			new PayrollRunItemSnapshot(Guid.NewGuid(), db.TenantId, "2026-06", locked) { IsLocked = true });
+		await db.SaveChangesAsync();
+		var days = Substitute.For<IStaffAttendanceDayLockRepository>();
+		days.GetQueryableAsync().Returns(db.Set<StaffAttendanceDayLock>().AsQueryable());
+		var reader = new AttendanceRegisterLookupReader(null!, days, Repository<SalarySlip>(db),
+			Repository<PayrollRunItemSnapshot>(db), null!, null!, null!, null!, null!,
+			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
+		var clock = Substitute.For<IClock>();
+		clock.Now.Returns(today.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc));
+		var guard = new AttendancePayrollWriteGuard(null!, null!, clock, reader);
+
+		async Task RejectAsync(Guid employee, DateOnly date, string code)
+		{
+			recorder.Commands.Clear();
+			var failure = await Should.ThrowAsync<BusinessException>(() =>
+				guard.EnsureEditableUnderFenceAsync([(open, today), (employee, date)]));
+			failure.Code.ShouldBe(code);
+			var sql = recorder.Commands.Single();
+			sql.ShouldContain("UNION ALL");
+			sql.ShouldContain("LockDate");
+			sql.ShouldNotContain("LockedByUserId");
+		}
+
+		await RejectAsync(locked, future, HRErrorCodes.AttendancePayrollLocked);
+		await RejectAsync(open, future, HRErrorCodes.TakeAttendanceFutureDateNotAllowed);
+		await RejectAsync(open, today, HRErrorCodes.TakeAttendanceDayLocked);
+		var otherDate = today.AddDays(-1);
+		var state = await reader.ReadWriteLocksAsync([(locked, otherDate)], [otherDate]);
+		state.DayLocked.ShouldBeFalse();
+		state.Payroll.Values.Single().IsLocked.ShouldBeFalse();
+
+		recorder.Commands.Clear();
+		await guard.EnsureLeaveEditableUnderFenceAsync(open, today, future);
+		recorder.Commands.Single().ShouldNotContain("LockDate");
 	}
 
 	[Fact]

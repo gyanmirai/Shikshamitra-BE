@@ -487,24 +487,45 @@ Keep diagnostics separate from timings and avoid recording SQL parameters, schoo
 
 ### Single-person checkout
 
-With the same policy and operator, one eligible departure used 41 commands at `294e62314`.
-The single-person test above measures the full HTTP request, including the final permission check.
+The reader or connector supplies an employee ID after matching the person.
+The single-person test measures the full HTTP request through committed attendance and the last permission check.
+For the same on-time checkout, [#1144](https://github.com/gyanmirai/Shikshamitra-BE/pull/1144) reduced the original 41 commands to 36.
+After [#1151](https://github.com/gyanmirai/Shikshamitra-BE/pull/1151) the PostgreSQL test host uses the application's split-query configuration.
+The baseline at `9851b2a83` issued four additional commands for two school routing reads, employee documents and leave rules.
+This also took a warm pending replay from seven to eight commands, exceeding its original budget.
+[#1153](https://github.com/gyanmirai/Shikshamitra-BE/pull/1153) aligned the budgets with that baseline.
+The optimized path now allows at most 31 commands for a completed checkout, nine for an unpaired punch and seven for its warmed replay.
+The sustained five-person departure check again requires fewer than 44 commands per request on average.
 
-| Work | Previous | Current |
-| --- | ---: | ---: |
-| Accept the event and commit the raw receipt | 10 | 8 |
-| Recheck the school, match the pair and post the mark with the audit and timetable work | 29 | 27 |
-| Recheck the caller and return the applied receipt | 2 | 1 |
-| Total | 41 | 36 |
+| Commands at `37de0a755` | Work in order | At `9851b2a83` | Current |
+| --- | --- | ---: | ---: |
+| 1-3 | Check school activity, user account and school-wide access | 3 | 3 |
+| 4-6 | Lock school, check HR availability and database routing, read school time zone | 4 | 3 |
+| 7-8 | Check employee, operator link, prior reference and peer, then store the raw punch | 2 | 2 |
+| 9-11 | Recheck access, acquire posting lock and verify school availability and routing again | 4 | 3 |
+| 12-13 | Match event and peers, exclude self and lock employee | 2 | 2 |
+| 14-16, 31 | Check existing mark, load employee and dated shift, check later punches | 5 | 2 |
+| 17 | Verify school time zone again | 1 | 1 |
+| 18-19 | Resolve school year and check for policy assignments | 2 | 1 |
+| 20-23 | Read default payroll, attendance and leave policies, rules and shared work calendar | 5 | 2 |
+| 24-25 | Check calendar exceptions and recheck the operator grant under lock | 2 | 2 |
+| 26-27 | Check finalized slips, locked payroll snapshots and day locks | 2 | 1 |
+| 28-30 | Check school holidays, integration receipt and approved leave | 3 | 3 |
+| 32-34 | Read timetable availability, advance payroll revision and check notification settings | 3 | 3 |
+| 35 | Save one mark, both event outcomes, one import batch and one audit row | 1 | 1 |
+| 36 | Verify caller access before returning the applied receipt | 1 | 1 |
+| Total | One paired checkout | 40 | 30 |
+
+Each school check reads the single tenant and its database routes together.
+Employee documents remain a separate collection read to avoid repeating the full employee row per document.
+Leave rules load only with active defaults for the selected year.
+Missing shifts, existing marks, employee or group policies, later complete punches and enabled notifications can change the count.
+Run the attendance page cases in `HrPolicyAppService_Tests`, `AttendanceRegisterLookupPerformance_Tests`, `AttendanceDeviceEventApi_Tests`, `AttendanceSchoolClockApi_Tests` and the PostgreSQL device and school availability tests.
 
 The receipt read combines the employee login, prior reference and presence of a peer on the recorded school date.
 Posting reads the requested event, its peers and operator relationship together under the school lock.
 Only a committed applied result can omit the final ledger read.
-An unpaired first punch used eight commands, and a retry of a lone pending or already applied punch used seven.
-Those counts came from a test host that loaded related rows in a single query.
-The test hosts now use the app's PostgreSQL setup, which splits those reads.
-Under that setup a first punch uses nine commands, a retry eight and a completing departure 40.
-The four extra departure reads are tenant connection strings in both transactions, staff documents and leave policy rules.
+An unpaired first punch used eight commands, and a warm retry of a lone pending or already applied punch used seven.
 The payroll write guard reads published school holidays and included calendar ranges together.
 Only candidate days need staff and policy resolution.
 Run `Ordinary_workday_checks_both_holiday_sources_once_without_loading_staff_or_policies` alongside the calendar fallback and shared holiday tests.

@@ -502,6 +502,13 @@ Run `HrNotificationCatalogue_Tests` in the application test project to check the
 The public application case also submits the real form and rolls it back when its notice cannot be stored.
 The leave, appraisal and payroll suites check that each business action records its notice once.
 
+### Salary payment checks
+
+Run `SalaryPaymentPostgres_Tests` with `PAYROLL_SALARY_PAYMENT_TEST_POSTGRES` set to its own empty loopback `payroll_tests_*` database.
+It covers permissions, another school, sheet contents, audit events, retries, competing requests and a month with 1,000 copied payslips.
+Set `SALARY_PAYMENT_ARTIFACTS` to a private folder to keep the synthetic workbook for a visual check.
+Run `SalaryPaymentRules_Tests` in the application test project for the bank detail rules.
+
 ### Attendance export regression
 
 Run `Export_preserves_school_clocks_and_gives_other_schools_a_turn` with `HR_ATTENDANCE_EXPORT_TEST_POSTGRES` set to a separate empty loopback `payroll_tests_*` database.

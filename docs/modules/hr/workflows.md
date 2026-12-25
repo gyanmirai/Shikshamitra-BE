@@ -563,6 +563,11 @@ The document labels the recorded payroll-basis-minus-payable aggregate as Non-pa
 This label applies to newly issued documents without rewriting earlier stored PDFs or changing their payroll facts.
 Payment status, date/reference and actor are recorded separately and never regenerate the issued artifact.
 Payment timestamps use PostgreSQL microsecond precision so identical retries remain idempotent after a reload.
+For a whole month, Salary Payments lists the current payslips, prepares a bank sheet and records many payments under the school payroll lock.
+The bank sheet uses current bank details and flags staff whose details changed after their payslip was issued.
+Staff without usable bank details stay off the sheet but can still be recorded as paid by another method.
+Nobody can record their own salary payment.
+A recorded payment is final, so later corrections use the paid settlement path.
 Reasoned document-detail replacement retains monetary/attendance/statutory evidence and creates another immutable revision.
 Older revisions remain readable, but manual sending and mutating actions target only the current revision.
 

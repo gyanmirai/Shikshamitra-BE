@@ -112,7 +112,9 @@ public static class ApiProblemDetailsMapper
 			HRErrorCodes.WorkShiftReferenced or HRErrorCodes.ShiftAssignmentProtected => StatusCodes.Status409Conflict,
 			AppraisalErrors.Conflict or TeacherPilotErrors.Conflict or TeacherPilotErrors.Paused => StatusCodes.Status409Conflict,
 			HRErrorCodes.PayrollPreviewStale or HRErrorCodes.PayrollPreviewNotReady => StatusCodes.Status409Conflict,
-			HRErrorCodes.PayslipDeliveryInProgress => StatusCodes.Status409Conflict,
+			HRErrorCodes.PayslipDeliveryInProgress or HRErrorCodes.PayslipCorrectionApprovalPaused => StatusCodes.Status409Conflict,
+			HRErrorCodes.PayslipCorrectionApproverRequired or HRErrorCodes.PayslipCorrectionIndependentApproverRequired or
+			HRErrorCodes.PayslipCorrectionStartedByApprover => StatusCodes.Status403Forbidden,
 			HRErrorCodes.LeaveYearEndSettlementReviewStale => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeaveYearEndSettlementScopeRequired => StatusCodes.Status403Forbidden,
 			HRErrorCodes.PayrollPreviewNotFound => StatusCodes.Status404NotFound,

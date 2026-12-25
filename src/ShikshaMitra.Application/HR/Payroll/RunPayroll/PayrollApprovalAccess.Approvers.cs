@@ -48,8 +48,8 @@ public partial class PayrollApprovalAccess
 	{
 		try
 		{
-			var grants = await permissions.IsGrantedAsync(principal, ApproverPermissions);
-			return ApproverPermissions.All(permission =>
+			var grants = await permissions.IsGrantedAsync(principal, DesignatedApproverPermissions);
+			return DesignatedApproverPermissions.All(permission =>
 				grants.Result.TryGetValue(permission, out var result) && result == PermissionGrantResult.Granted);
 		}
 		catch (AbpAuthorizationException)

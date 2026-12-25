@@ -114,9 +114,9 @@ public partial class PayslipCorrectionAppService
 			var current = FrozenPayslipAttendanceReplay.Read(basis, correction.AttendanceJson);
 			var edited = FrozenPayslipAttendanceReplay.Edit(basis, current, input.AttendanceEdits);
 			var computed = await CalculateFrozenAsync(correction, basis, edited);
-			correction.Calculate(JsonSerializer.Serialize(edited), JsonSerializer.Serialize(computed), revision);
+			correction.Calculate(JsonSerializer.Serialize(edited), JsonSerializer.Serialize(computed), revision, CurrentUser.Id ?? Guid.Empty);
 			await corrections.UpdateAsync(correction, autoSave: true);
-			return ToDto(correction);
+			return await WithApprovalAsync(correction);
 		}
 		if (input.AttendanceEdits is not null) throw new BusinessException(HRErrorCodes.PayslipConflict);
 		if (input.Attendance == null || input.Attendance.Count > 31 || input.Attendance.Any(x => x == null))
@@ -132,9 +132,9 @@ public partial class PayslipCorrectionAppService
 		}).ToList();
 		var candidate = await calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth,
 			correction.AcademicYearId, attendance);
-		correction.Calculate(JsonSerializer.Serialize(input.Attendance), JsonSerializer.Serialize(candidate), revision);
+		correction.Calculate(JsonSerializer.Serialize(input.Attendance), JsonSerializer.Serialize(candidate), revision, CurrentUser.Id ?? Guid.Empty);
 		await corrections.UpdateAsync(correction, autoSave: true);
-		return ToDto(correction);
+		return await WithApprovalAsync(correction);
 	}
 
 	private async Task<RunPayrollItem> RecalculateAsync(PayslipCorrection correction)

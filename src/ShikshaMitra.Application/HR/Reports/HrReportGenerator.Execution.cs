@@ -1,10 +1,12 @@
 using ShikshaMitra.Common;
+using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Security.UserScope;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Timing;
@@ -42,11 +44,14 @@ public partial class HrReportGenerator
 
 		warnings.AddRange(rowResult.Warnings);
 		var salaryDocument = source is HrReportDataSources.PayrollStatement or HrReportDataSources.PayrollRegister;
-		var settings = salaryDocument ? await payslipSettings.FindAsync(x => x.TenantId == currentTenant.Id) : null;
+		var settings = salaryDocument
+			? await services.LazyGetRequiredService<IRepository<PayslipSettings, Guid>>().FindAsync(x => x.TenantId == currentTenant.Id)
+			: null;
 		var options = settings?.GetPresentation() ?? new ShikshaMitra.HR.Payroll.SalarySlips.SalaryDocumentPresentation();
 		options = options with { LogoBlobName = null };
-		var identity = salaryDocument ? await school.ReadAsync() : null;
-		var logo = salaryDocument ? await school.LogoAsync() : null;
+		var school = salaryDocument ? services.LazyGetRequiredService<PayrollDocumentSchoolService>() : null;
+		var identity = school == null ? null : await school.ReadAsync();
+		var logo = school == null ? null : await school.LogoAsync();
 		return new HrReportPreviewDto
 		{
 			Branding = identity == null ? null : new(settings?.PresentationVersionId ?? Guid.Empty, identity.Name, identity.Address, options,

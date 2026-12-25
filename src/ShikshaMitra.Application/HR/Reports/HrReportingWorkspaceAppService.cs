@@ -29,7 +29,7 @@ public partial class HrReportingWorkspaceAppService(
 	HrReportingAdmission admission, HrWorkbookFiles files, HrAuditWriter audit,
 	HrReportingTimeZone reportingTimeZone, IRepository<AcademicYear, Guid> years,
 	IRepository<ProfessionalReviewCycle, Guid> cycles, IRepository<EducationMediumStage, Guid> sections, HrUserScopeAccessService hrScope,
-	ProfessionalManagementReadScopeService reviewScope, IRepository<PerformanceReviewAssignment, Guid> assignments)
+	IRepository<PerformanceReviewAssignment, Guid> assignments)
 	: ApplicationService, IHrReportingWorkspaceAppService
 {
 	private HrReportingDataReader Reader => LazyServiceProvider.LazyGetRequiredService<HrReportingDataReader>();
@@ -64,6 +64,7 @@ public partial class HrReportingWorkspaceAppService(
 		result.Sections = (await AsyncExecuter.ToListAsync(sectionQuery.Select(x => new { x.Id, x.Name }))).Select(x => new HrReportOptionDto { Id = x.Id.ToString(), Label = x.Name }).ToList();
 		if (dataset == "performance")
 		{
+			var reviewScope = LazyServiceProvider.LazyGetRequiredService<ProfessionalManagementReadScopeService>();
 			var reviews = await reviewScope.ApplyAsync(await assignments.GetQueryableAsync());
 			var scopedStaff = await Reader.EmployeesAsync(dataset, new HrReportParametersDto(), scope);
 			var cycleIds = reviews.Where(x => scopedStaff.Select(e => e.Id).Contains(x.EmployeeId)).Select(x => x.CycleId);

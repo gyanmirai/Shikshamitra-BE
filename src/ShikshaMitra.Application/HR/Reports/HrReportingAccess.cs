@@ -15,7 +15,7 @@ using Volo.Abp.Security.Claims;
 
 namespace ShikshaMitra.HR.Reports;
 
-public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepository users, IRepository<IdentityRole, Guid> roles, ICurrentTenant tenant, HrAuditTrailAccessService auditAccess) : ITransientDependency
+public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepository users, IRepository<IdentityRole, Guid> roles, ICurrentTenant tenant, IAbpLazyServiceProvider services) : ITransientDependency
 {
 	public async Task<ClaimsPrincipal> PrincipalAsync(Guid userId)
 	{
@@ -36,6 +36,7 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 	}
 	internal async Task<string[]> ReportAuditTypesAsync(Guid userId, bool schoolWide)
 	{
+		var auditAccess = services.LazyGetRequiredService<HrAuditTrailAccessService>();
 		var allowed = await auditAccess.AllowedTypesAsync(schoolWide, await PrincipalAsync(userId));
 		return schoolWide ? allowed : allowed.Where(type => type == "policy_assignment").ToArray();
 	}

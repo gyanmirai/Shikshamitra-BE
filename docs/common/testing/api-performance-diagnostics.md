@@ -53,7 +53,11 @@ The tests check the compiled application assembly and resolve services through t
 When profiling registration, time `builder.Build()` separately from module configuration and application initialization.
 Count generated proxy types in a separate diagnostic run so inspecting the dynamic assembly does not distort first use.
 
-At process startup a background service prepares the main EF model while resolving the Run Payroll, attendance register, report workspace and table export services.
+During ABP pre-initialization the API starts one [warmup service](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/HrReadActivationWarmup.cs) using the final container.
+The host monitors that same instance without repeating the work.
+EF can serialize model creation across contexts.
+Prepare the settings model first so startup settings reads can proceed while the main model builds.
+In parallel, resolve the Run Payroll, attendance register, report workspace and table export services.
 Each step has its own short-lived scope and logs elapsed time.
 Warmup does not query a school or run a business operation.
 Failures log only the step, elapsed time and exception type.
@@ -63,6 +67,8 @@ The host can serve requests before warmup completes, so an immediate first reque
 Measure process entry to host start, first response headers and full body completion separately.
 Compare total time from process entry to a completed first request and repeat with an equal idle interval on both builds.
 Report that interval separately.
+Record both model timings, their overlap with module initialization and the time until the host starts.
+Compare allocations and working set through the first completed request because overlapping work can increase memory at host start.
 Run a fresh process for each first route and compare subsequent requests in the same process.
 The `db` timing omits model discovery, and a successful health check does not establish that the first school request is warm.
 

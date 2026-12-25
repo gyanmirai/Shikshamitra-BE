@@ -9,19 +9,37 @@ using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Reports;
+using Volo.Abp.SettingManagement.EntityFrameworkCore;
 
 namespace ShikshaMitra.Diagnostics;
 
 /// <summary>Prepares process metadata without opening a connection or running a school operation.</summary>
 public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<HrReadActivationWarmup> logger) : BackgroundService
 {
+	private readonly Lock _startLock = new();
+
+	// ABP starts preparation before module initialization. The host later starts and
+	// monitors the same singleton, including when preparation has already finished.
+	public override Task StartAsync(CancellationToken cancellationToken)
+	{
+		lock (_startLock)
+			return ExecuteTask == null ? base.StartAsync(cancellationToken) : Task.CompletedTask;
+	}
+
 	protected override Task ExecuteAsync(CancellationToken stoppingToken)
 	{
 		// Model construction and service activation are synchronous. Use separate scopes and
 		// let the host track both tasks without delaying unrelated requests or health checks.
-		var model = Task.Run(() => PrepareAsync<ShikshaMitraDbContext>("EF model", stoppingToken,
-			static context => _ = context.Model), stoppingToken);
-		return Task.WhenAll(model, ActivateServicesAsync(stoppingToken));
+		var models = Task.Run(() => PrepareModelsAsync(stoppingToken), stoppingToken);
+		return Task.WhenAll(models, ActivateServicesAsync(stoppingToken));
+	}
+
+	private async Task PrepareModelsAsync(CancellationToken token)
+	{
+		// EF serializes first model construction. Startup reads settings, so give that
+		// small model priority before building the main model in the background.
+		await PrepareAsync<SettingManagementDbContext>("Settings model", token, static context => _ = context.Model);
+		await PrepareAsync<ShikshaMitraDbContext>("EF model", token, static context => _ = context.Model);
 	}
 
 	private async Task ActivateServicesAsync(CancellationToken token)

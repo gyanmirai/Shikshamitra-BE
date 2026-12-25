@@ -23,6 +23,7 @@ using ShikshaMitra.Diagnostics;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Shouldly;
+using Volo.Abp.SettingManagement.EntityFrameworkCore;
 using Xunit;
 
 namespace ShikshaMitra.Middleware;
@@ -30,15 +31,17 @@ namespace ShikshaMitra.Middleware;
 public class ApiRequestTiming_Tests
 {
 	[Fact]
-	public async Task Hr_warmup_activates_and_disposes_services_without_executing_school_operations()
+	public async Task Hr_warmup_prepares_settings_first_and_runs_once_across_module_and_host_start()
 	{
 		var payroll = Substitute.For<IPayrollPreviewRunAppService, IDisposable>();
 		var register = Substitute.For<IAttendanceRegisterAppService, IDisposable>();
 		var reports = Substitute.For<IHrReportingWorkspaceAppService, IDisposable>();
 		var tables = Substitute.For<IHrTableExportAppService, IDisposable>();
+		var settings = Substitute.For<SettingManagementDbContext>(new DbContextOptionsBuilder<SettingManagementDbContext>().UseNpgsql().Options);
 		var database = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options);
 		var activations = 0;
 		await using var provider = new ServiceCollection()
+			.AddScoped(_ => settings)
 			.AddScoped(_ => database)
 			.AddScoped(_ => reports)
 			.AddScoped(_ => tables)
@@ -53,8 +56,18 @@ public class ApiRequestTiming_Tests
 			NullLogger<HrReadActivationWarmup>.Instance);
 
 		await warmup.StartAsync(CancellationToken.None);
-		await warmup.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+		var preparation = warmup.ExecuteTask!;
+		await preparation.WaitAsync(TimeSpan.FromSeconds(10));
+		await warmup.StartAsync(CancellationToken.None);
+		warmup.ExecuteTask.ShouldBeSameAs(preparation);
 
+		Received.InOrder(() =>
+		{
+			_ = settings.Model;
+			_ = database.Model;
+		});
+		_ = settings.Received(1).Model;
+		await settings.Received(1).DisposeAsync();
 		_ = database.Received(1).Model;
 		await database.Received(1).DisposeAsync();
 		reports.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));

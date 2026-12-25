@@ -16,6 +16,7 @@ using OpenIddict.Validation.AspNetCore;
 using QuestPDF.Infrastructure;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Common.Middleware;
+using ShikshaMitra.Diagnostics;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Extensions;
 using ShikshaMitra.HealthChecks;
@@ -125,7 +126,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			.RemoveAllLoggers();
 		services.AddHostedService<ShikshaMitra.Diagnostics.ApiRequestTimingObserver>();
 		services.AddSingleton<ShikshaMitra.Middleware.AttendanceDeviceAdmission>();
-		services.AddHostedService<ShikshaMitra.Diagnostics.HrReadActivationWarmup>();
+		services.AddSingleton<HrReadActivationWarmup>();
+		services.AddHostedService(provider => provider.GetRequiredService<HrReadActivationWarmup>());
 		services.AddHostedService<HrReportingWakeupWorker>();
 		services.AddRateLimiter(options =>
 		{
@@ -522,6 +524,13 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			config["MyAppCertificate:X590:Password"],
 			"CN=ShikshaMitra Signing",
 			X509KeyUsageFlags.DigitalSignature);
+	}
+
+	public override Task OnPreApplicationInitializationAsync(ApplicationInitializationContext context)
+	{
+		var services = context.ServiceProvider;
+		return services.GetRequiredService<HrReadActivationWarmup>()
+			.StartAsync(services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
 	}
 
 	public override void OnApplicationInitialization(ApplicationInitializationContext context)

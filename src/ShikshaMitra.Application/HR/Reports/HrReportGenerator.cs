@@ -14,12 +14,11 @@ namespace ShikshaMitra.HR.Reports;
 public partial class HrReportGenerator(
 	IUserScopeService userScopeService,
 	HrUserScopeAccessService hrScopeAccessService,
-	HrReportEmployeeQueryService employeeQueryService,
 	IAbpLazyServiceProvider services,
 	HrReportRequestValidationService requestValidationService,
 	ICurrentTenant currentTenant,
 	IAsyncQueryableExecuter asyncExecuter,
-	IClock clock, Volo.Abp.Domain.Repositories.IRepository<ShikshaMitra.HR.Payroll.SalarySlips.PayslipSettings, Guid> payslipSettings, ShikshaMitra.HR.Payroll.SalarySlips.PayrollDocumentSchoolService school) : ITransientDependency
+	IClock clock) : ITransientDependency
 {
 	public async Task<HrReportExportScopeSnapshot?> ResolveExportScopeAsync(
 		Guid userId,
@@ -117,6 +116,7 @@ public partial class HrReportGenerator(
 		using (currentTenant.Change(tenantId))
 		{
 			var scope = await userScopeService.GetUserScopeAsync(userId);
+			var employeeQueryService = services.LazyGetRequiredService<HrReportEmployeeQueryService>();
 			var employeeQuery = await employeeQueryService.BuildScopedEmployeeQueryAsync(scope);
 			var departments = await asyncExecuter.ToListAsync(
 				employeeQuery

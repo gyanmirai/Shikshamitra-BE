@@ -255,6 +255,32 @@ Issuance uses the reviewed snapshot and preserves required version 2 attendance 
 Version 2 correction can restore either original punch independently and recalculates from the frozen source-month attendance inputs.
 Command receipts retain the originally committed result for exact authorized retries.
 
+### Payroll approval and section review
+
+1. A school-wide workflow manager chooses the [approval policy](product.md#payroll-approval-choices), assigns one role per participating section and selects the principal and optional alternate where required.
+   Saving records the reason and version in the school’s audit trail.
+   Resolve or withdraw all open batches before replacing the policy.
+2. HR reviews the current preview and submits the selected staff for the month and academic year.
+   For multiple matching sections HR explicitly chooses one eligible section for that employee.
+   An unavailable reviewer blocks submission.
+3. In the combined workflow, reviewers work in parallel on their own sections.
+   Neither the submitter nor the assigned final approver can serve as the section reviewer.
+   The [review-only permission](references/permissions.md#exact-payroll-and-esi-actions) exposes attendance and payable days without salary amounts.
+   Non-teaching staff with no section assignment for the year remain in the consolidated submission and require only principal approval.
+4. The last required review automatically sends the consolidated submission to the principal.
+   The authorized alternate takes that assignment if the principal submitted payroll or cannot cover the full selection, including their own pay.
+   If neither person is eligible HR must correct the assignment or split the selection.
+   The school’s [notification rules](#hr-notifications) control delivery.
+5. Either reviewer can return staff with a reason.
+   HR corrects, recalculates as needed, reviews and resubmits the returned staff.
+   The combined workflow retains completed reviews only for unchanged employees with matching evidence and section assignments.
+   Outstanding reviews and changed evidence require fresh review.
+6. Principal approval finalizes the submitted employees together.
+   In the combined workflow HR cannot override an incomplete review, lock directly or self-finalize.
+   A pending or returned review in section-only mode can still be overridden by authorized HR with an audited reason.
+
+See the [register and approval contract](api.md#payroll-register-and-approval) for commands, status values and retry rules.
+
 ### Staff scope for monthly reads
 
 The payroll worker resolves eligible staff before querying locked snapshots, prior net pay and current issued slips.
@@ -578,7 +604,9 @@ Review and reissue recalculate under the tenant transaction fence and reject cha
 Generated statutory and overtime lines retain stable component, rule, or attendance-policy references across calculation and review.
 Reissue applies the existing component, total and missing-insurance guards, replaces unpaid payroll and stores the next PDF revision atomically.
 Reissue and settlement follow the school's payroll approval setting, so a correction cannot bypass an independent approver.
-The approver must not have started, last calculated or reviewed the correction, and must still have access to the employee.
+Both principal workflows require an eligible approver who did not start, last calculate or review the correction and still has access to the employee.
+An eligible alternate can take over if the principal prepared the correction or cannot approve that employee.
+Only principal-only approval permits the existing school-authorized self-finalization exception.
 Changing the approver or pausing approval takes effect on the next reissue or settlement.
 Each completed correction writes a payslip_correction audit event with the preparers, the approver and the approval setting version.
 The assigned approver receives an [HR notification](#hr-notifications) when a reviewed correction is ready for a second person.

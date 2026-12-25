@@ -49,6 +49,21 @@ HR behavior is split by operational area:
 | TDS | Partial | Reviewed monthly adjustments calculate default-regime salary withholding for eligible residents for tax year 2026-27. Payroll blocks locking when estimated salary suggests TDS is missing. |
 | Training | Unconfirmed | Treat as product-unconfirmed until the frontend menu and backend ownership are verified |
 
+## Payroll approval choices
+
+A school chooses one [approval workflow](workflows.md#payroll-approval-and-section-review) for future payroll submissions.
+
+| Workflow | Review and issuance |
+|---|---|
+| Direct finalization (default) | Authorized HR staff lock reviewed rows. |
+| Section review | Section heads can check staff assigned to their role and school section before HR locks payroll. |
+| Principal approval | A designated approver finalizes a submitted batch, subject to the school’s explicit self-finalization option. |
+| Section review and principal approval | Applicable sections review in parallel before a single independent approver can issue the consolidated submission. |
+
+Section review alone never issues payslips.
+Finalization issues official payslips, and payment remains a separate action.
+A person cannot act on their own salary in any mode.
+
 ## Business rules that protect data
 
 Treat these rules as critical because HR feeds payroll and staff records:

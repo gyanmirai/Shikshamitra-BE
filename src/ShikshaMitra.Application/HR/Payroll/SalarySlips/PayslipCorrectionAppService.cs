@@ -32,6 +32,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	private SalarySlipSnapshotWriter Writer => LazyServiceProvider.LazyGetRequiredService<SalarySlipSnapshotWriter>();
 	private EsiContinuityInvalidator Continuity => LazyServiceProvider.LazyGetRequiredService<EsiContinuityInvalidator>();
 	private PayrollScopedEmployeeResolver EmployeeScope => LazyServiceProvider.LazyGetRequiredService<PayrollScopedEmployeeResolver>();
+	private RehirePayOverlapService RehirePay => LazyServiceProvider.LazyGetRequiredService<RehirePayOverlapService>();
 
 	private async Task EnsureReadAsync()
 	{

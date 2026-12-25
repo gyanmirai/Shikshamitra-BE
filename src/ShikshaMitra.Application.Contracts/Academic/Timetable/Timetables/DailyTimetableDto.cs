@@ -24,7 +24,10 @@ public class DailyTimetableInput : PagedResultRequestDto
 public record DailyTimetableRowDto(Guid StandardId, string StandardName, Guid DivisionId, string DivisionName,
     Guid? TimetableId, string DayType, string? DayTitle, IReadOnlyList<DailyTimetablePeriodDto> Periods);
 
-public record DailyTimetableCoverDto(Guid Id, DateTimeOffset Start, DateTimeOffset End, string Status);
+public record DailyTimetableCoverDto(Guid Id, DateTimeOffset Start, DateTimeOffset End, string Status)
+{
+    public Guid? SubstituteTeacherId { get; init; }
+}
 
 public record DailyTimetablePeriodDto(Guid SlotId, Guid? SlotSubjectId, int? PeriodNumber,
     DateTimeOffset Start, DateTimeOffset End, string Kind)
@@ -40,5 +43,7 @@ public record DailyTimetablePeriodDto(Guid SlotId, Guid? SlotSubjectId, int? Per
     public string? RoomName { get; init; }
     public string CoverageStatus { get; init; } = "scheduled";
     public Guid? SubstitutionId { get; init; }
+    /// <summary>An assigned substitute can no longer take this period, so it needs another teacher.</summary>
+    public bool CoverNeedsReview { get; init; }
     public IReadOnlyList<DailyTimetableCoverDto> Cover { get; init; } = [];
 }

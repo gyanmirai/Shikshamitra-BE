@@ -141,7 +141,7 @@ internal sealed class PayrollAttendanceBasisBatch(
 			leave?.Id, leave?.LeaveStart, leave?.LeaveEnd,
 			leave?.WorkStart, leave?.WorkEnd, approvedMode ? row?.AcceptedHalfDayOutcome : null,
 			assignment?.StartTime, assignment?.EndTime, dailyPolicy,
-			lateRole, lateRole, lateRole);
+			lateRole, lateRole, lateRole, row?.IsHolidayWork == true);
 	}
 
 	private static TimeOnly? LateArrival(EmployeeAttendance? row, PayrollDayEvidence evidence,
@@ -150,7 +150,7 @@ internal sealed class PayrollAttendanceBasisBatch(
 		var sentinel = row?.StatusType == EmployeeAttendanceStatusType.FullDayLeave &&
 			!arrival.IsCanonical && !departure.IsCanonical &&
 			arrival.LegacyValue?.TimeOfDay == TimeSpan.Zero && departure.LegacyValue?.TimeOfDay == TimeSpan.Zero;
-		var ordinary = employment && !evidence.ApprovedHalf && !sentinel;
+		var ordinary = employment && row?.IsHolidayWork != true && !evidence.ApprovedHalf && !sentinel;
 		var completeHalf = employment && evidence.Mode == FrozenAttendanceMode.ApprovedHalfTimed &&
 			arrival.IsCanonical && departure.IsCanonical && departure.UtcInstant > arrival.UtcInstant &&
 			departure.SchoolClock > arrival.SchoolClock;

@@ -34,4 +34,6 @@ public static class IssueCodes
 	public const string EsiInsuranceNumberRequired = "ESI_INSURANCE_NUMBER_REQUIRED";
 	public const string CompensationRevisionRequired = "COMPENSATION_REVISION_REQUIRED";
 	public const string CompensationTargetVariance = "COMPENSATION_TARGET_VARIANCE";
+	public const string PreviousEmploymentPayOverlap = "PREVIOUS_EMPLOYMENT_PAY_OVERLAP";
+	public const string SameMonthRehireReview = "SAME_MONTH_REHIRE_REVIEW";
 }

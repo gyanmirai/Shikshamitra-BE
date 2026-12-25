@@ -113,5 +113,6 @@ public sealed record AttendanceImportedPunchFacts(
 		row.AcceptedExpectedWorkEnd = WorkEnd;
 		row.AcceptedHalfDayOutcome = Outcome;
 		row.AcceptedHalfDayCaptureMode = Mode;
+		row.HolidayWorkReason = null;
 	}
 }

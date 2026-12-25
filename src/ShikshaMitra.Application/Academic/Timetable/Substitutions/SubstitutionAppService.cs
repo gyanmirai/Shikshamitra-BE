@@ -45,6 +45,7 @@ public partial class SubstitutionAppService(
     IRepository<Room, Guid> roomRepository,
     IRepository<Employee, Guid> employeeRepository,
     AttendanceAvailabilityWindowResolver attendanceWindowResolver,
+    ApprovedLeaveAbsenceReader approvedLeave,
     IRepository<AcademicYear, Guid> academicYearRepository,
     IUserScopeAccessService userScopeAccessService,
     IClassTeacherAccessService classTeacherAccessService,
@@ -98,6 +99,7 @@ public partial class SubstitutionAppService(
         }
 
         await notificationDelivery.ApplyStatusAsync(paged, dtoRows);
+        await FlagSubstitutesOnLeaveAsync(paged, dtoRows);
         return new PagedResultDto<SubstitutionDto>(total, dtoRows);
     }
 
@@ -847,9 +849,11 @@ public partial class SubstitutionAppService(
             academicMediumId);
 
         var selected = suggestions.FirstOrDefault(x =>
-            (substituteTeacherId.HasValue && x.TeacherId == substituteTeacherId) ||
-            (!string.IsNullOrWhiteSpace(substituteTeacherName) &&
-             string.Equals(x.TeacherName, substituteTeacherName, StringComparison.OrdinalIgnoreCase)));
+            // Names are not unique, so a chosen teacher is matched by ID and never by someone else's name.
+            substituteTeacherId.HasValue
+                ? x.TeacherId == substituteTeacherId
+                : !string.IsNullOrWhiteSpace(substituteTeacherName) &&
+                  string.Equals(x.TeacherName, substituteTeacherName, StringComparison.OrdinalIgnoreCase));
 
         if (selected == null)
         {
@@ -978,6 +982,8 @@ public partial class SubstitutionAppService(
                 unavailable.Add(row);
             }
         }
+        var schoolDate = DateOnly.FromDateTime(date);
+        var absences = await approvedLeave.ReadAsync(schoolDate, schoolDate);
         var allocationTeacherUserIds = new HashSet<Guid>();
         if (subjectId.HasValue)
         {
@@ -995,6 +1001,7 @@ public partial class SubstitutionAppService(
             .Where(x =>
                 (!originalTeacherId.HasValue || (x.Id != originalTeacherId.Value && x.UserId != originalTeacherId.Value)) &&
                 !string.Equals(x.EmployeeName, originalTeacherName, StringComparison.OrdinalIgnoreCase) &&
+                !absences.MayBeAway(x.Id, schoolDate, startTime, endTime) &&
                 !unavailable.Any(row =>
                     row.TeacherId.HasValue
                         ? row.TeacherId == x.Id || row.TeacherId == x.UserId
@@ -1354,6 +1361,7 @@ public partial class SubstitutionAppService(
     {
         var dto = Map(row, auditLogs);
         await notificationDelivery.ApplyStatusAsync([row], [dto], notificationOperationId);
+        await FlagSubstitutesOnLeaveAsync([row], [dto]);
         if (!string.IsNullOrWhiteSpace(dto.OriginalTeacherName))
         {
             return dto;

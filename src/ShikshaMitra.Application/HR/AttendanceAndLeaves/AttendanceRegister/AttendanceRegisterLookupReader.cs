@@ -24,6 +24,7 @@ public partial class AttendanceRegisterLookupReader(
 	IRepository<Holiday, Guid> holidayRepository,
 	IRepository<WorkCalendarHoliday, Guid> workCalendarHolidayRepository,
 	HrAttendanceWorkCalendarResolver attendanceWorkCalendarResolver,
+	StaffHolidayReader staffHolidays,
 	IRepository<Employee, Guid> employeeRepository,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency

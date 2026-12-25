@@ -21,6 +21,7 @@ public class TakeAttendanceDayReader(
 	IStaffAttendanceDayLockRepository staffAttendanceDayLockRepository,
 	TakeAttendanceAccessService accessService,
 	TakeAttendanceHolidayReader holidayReader,
+	StaffHolidayReader staffHolidays,
 	HrEmployeeScopeQueryService hrEmployeeScopeQueryService,
 	EmployeeShiftResolver shiftResolver,
 	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
@@ -87,6 +88,10 @@ public class TakeAttendanceDayReader(
 			.Where(l => l.Status == EmployeeLeaveStatusType.Approved &&
 				l.StartDateOnly <= dateOnly && l.EndDateOnly >= dateOnly);
 
+		var holidayByEmployee = totalCount > 0 && await staffHolidays.AnyOnAsync(dateOnly)
+			? (await staffHolidays.ReadAsync((await asyncExecuter.ToListAsync(employeeIds)).Select(id => (id, dateOnly))))
+				.ToDictionary(x => x.Key.EmployeeId, x => x.Value)
+			: [];
 		var summary = new TakeAttendanceSummaryDto();
 		if (totalCount > 0)
 		{
@@ -102,7 +107,13 @@ public class TakeAttendanceDayReader(
 				.Where(l => employeeIds.Contains(l.EmployeeId) && !markedIds.Contains(l.EmployeeId))
 				.Select(l => l.EmployeeId)
 				.Distinct());
-			summary.NotMarked = totalCount - statusCounts.Sum(x => x.Count) - summary.OnLeave;
+			if (holidayByEmployee.Count > 0)
+			{
+				var accounted = (await asyncExecuter.ToListAsync(markedIds.Concat(approvedLeaveQuery
+					.Where(l => employeeIds.Contains(l.EmployeeId)).Select(l => l.EmployeeId)))).ToHashSet();
+				summary.OnHoliday = holidayByEmployee.Keys.Count(id => !accounted.Contains(id));
+			}
+			summary.NotMarked = totalCount - statusCounts.Sum(x => x.Count) - summary.OnLeave - summary.OnHoliday;
 		}
 
 		return async (skip, size) =>
@@ -135,7 +146,7 @@ public class TakeAttendanceDayReader(
 			var attendanceRows = await asyncExecuter.ToListAsync(attendanceQuery
 				.Where(a => ids.Contains(a.EmployeeId))
 				.Select(a => new TakeAttendanceDayProjection.AttendanceRow(
-					a.EmployeeId, a.StatusType, a.TimeIn, a.TimeOut, a.Remarks, a.Source, a.SchoolLocalTimeIn, a.SchoolLocalTimeOut,
+					a.EmployeeId, a.StatusType, a.TimeIn, a.TimeOut, a.Remarks, a.HolidayWorkReason, a.Source, a.SchoolLocalTimeIn, a.SchoolLocalTimeOut,
 					a.AcceptedSchoolTimeZoneId != null || a.CanonicalPunchAdopted == true ||
 					a.SchoolLocalTimeIn != null || a.SchoolLocalTimeOut != null || a.ResolvedPunchInUtc != null || a.ResolvedPunchOutUtc != null ||
 					a.AcceptedHalfDayLeaveId != null || a.AcceptedExpectedWorkStart != null || a.AcceptedExpectedWorkEnd != null ||
@@ -156,7 +167,7 @@ public class TakeAttendanceDayReader(
 			var captureModes = await captureModeLookupResolver.ResolveForDateOrDefaultAsync(ids, dateOnly);
 
 			response.Items = TakeAttendanceDayProjection.BuildRows(employees, attendanceByEmployee, leaveByEmployee,
-				shifts, captureModes, date, holiday, holidayReason);
+				shifts, captureModes, date, holidayByEmployee);
 			if (employees.Any(e => e.IsOwnAttendance) && await accessService.CanEditOwnAttendanceAsync())
 				foreach (var row in response.Items.Where(x => x.IsOwnAttendance))
 					row.CanEditOwnAttendance = true;

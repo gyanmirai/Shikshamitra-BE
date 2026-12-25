@@ -74,7 +74,7 @@ public class AttendanceRegisterAdjustmentWorkflow(
 		{
 			var rows = await AsyncExecuter.ToListAsync(attendanceQuery.Where(x => uniqueIds.Contains(x.Id)));
 			var foundById = rows.ToDictionary(x => x.Id);
-			var holidayLookup = await registerReader.BuildHolidayLookupAsync(rows.Select(x => x.AttendanceDate));
+			var holidayLookup = await registerReader.BuildHolidayLookupAsync(rows.Select(x => (x.EmployeeId, x.AttendanceDate)));
 
 			foreach (var id in uniqueIds)
 			{
@@ -104,7 +104,8 @@ public class AttendanceRegisterAdjustmentWorkflow(
 			);
 
 			var existingLookup = existingRows.ToLookup(x => (x.EmployeeId, x.AttendanceDate));
-			var holidayLookupForDates = await registerReader.BuildHolidayLookupAsync(dates);
+			var holidayLookupForDates = await registerReader.BuildHolidayLookupAsync(
+				employeeDates.Select(x => (x.EmployeeId, ParseAdjustmentDate(x.AttendanceDate))));
 
 			foreach (var empDate in employeeDates)
 			{

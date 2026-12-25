@@ -13,5 +13,6 @@ public enum StaffServiceEventType
 	Handover = 9,
 	DocumentIssued = 10,
 	EquipmentReviewed = 11,
-	SettlementReviewed = 12
+	SettlementReviewed = 12,
+	ExitReversed = 13
 }

@@ -25,8 +25,8 @@ public class EmployeeStatusAppService(
 	IEmployeeCacheManager employeeCacheManager,
 	EmployeeManager employeeManager,
 	EmployeeAccountExit accountExit,
+	EmployeeExitRecorder exits,
 	IStaffServiceBookWriteLock serviceBookLock,
-	IRepository<StaffServiceBookEntry, Guid> serviceBook,
 	EmployeeStatusTransitionValidator statusTransitionValidator,
 	LibraryStaffClearanceReader libraryClearance,
 	IDistributedEventBus distributedEventBus)
@@ -119,12 +119,7 @@ public class EmployeeStatusAppService(
 		await employeeRepository.UpdateAsync(employee);
 		if (exiting)
 		{
-			await accountExit.DisableAsync(employee);
-			// Keep private status remarks out of the printable service history.
-			await serviceBook.InsertAsync(new StaffServiceBookEntry(GuidGenerator.Create(), CurrentTenant.Id!.Value,
-				employee.Id, StaffServiceEventType.Exit, effectiveDate, null, null, null, false, "Staff Status",
-				$"Employment ended ({input.EmployeeStatusType}).", null, null, null, null,
-				CurrentUser.Id!.Value, Clock.Now, new StaffServiceTerms(null, null, null, null)));
+			await exits.RecordExitAsync(employee);
 		}
 		else if (input.EmployeeStatusType == EmployeeStatusType.Active)
 		{

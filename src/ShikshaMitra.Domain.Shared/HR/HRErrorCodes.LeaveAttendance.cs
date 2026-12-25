@@ -55,6 +55,11 @@ public static partial class HRErrorCodes
 	public const string LeaveYearEndSettlementScopeRequired = "HR:Leave:020045";
 	public const string LeaveHalfDaySessionInvalid = "HR:Leave:020046";
 	public const string LeaveOutsideEmployment = "HR:Leave:020047";
+	public const string LeaveEarlyReturnDateInvalid = "HR:Leave:020049";
+	public const string LeaveCreditAlreadyRecorded = "HR:Leave:020050";
+	public const string LeaveCreditNotPending = "HR:Leave:020051";
+	public const string LeaveCreditSecondPersonRequired = "HR:Leave:020052";
+	public const string LeaveEarlyReturnNothingToRestore = "HR:Leave:020053";
 	public const string LeaveHalfDayBoundaryInvalid = "HR:Leave:HalfDayBoundaryInvalid";
 	public const string LeaveHalfDayShiftRequired = "HR:Leave:HalfDayShiftRequired";
 	public const string LeaveHalfDayConfirmationRequired = "HR:Leave:HalfDayConfirmationRequired";
@@ -95,6 +100,8 @@ public static partial class HRErrorCodes
 	public const string AttendanceDevicePolicyRequired = "HR:Attendance:020321";
 	public const string AttendanceDeviceAmbiguousPair = "HR:Attendance:020322";
 	public const string AttendanceDeviceNotScheduled = "HR:Attendance:020323";
+	public const string AttendanceHolidayWorkOnWorkingDay = "HR:Attendance:020324";
+	public const string AttendanceHolidayWorkStatusInvalid = "HR:Attendance:020325";
 	public const string LeaveFileTooLarge = "HR:Leave:020101";
 	public const string LeaveFileEmpty = "HR:Leave:020102";
 	public const string LeaveFileInvalidExtension = "HR:Leave:020103";

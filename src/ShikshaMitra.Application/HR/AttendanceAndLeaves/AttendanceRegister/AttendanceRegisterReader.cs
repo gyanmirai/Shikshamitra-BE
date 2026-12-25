@@ -55,10 +55,8 @@ public partial class AttendanceRegisterReader(
 		return await lookupReader.ResolvePayrollLockAsync(employeeId, monthYear);
 	}
 
-	internal async Task<Dictionary<DateOnly, HolidayInfo>> BuildHolidayLookupAsync(IEnumerable<DateOnly> dates)
-	{
-		return await lookupReader.BuildHolidayLookupAsync(dates);
-	}
+	internal Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> BuildHolidayLookupAsync(
+		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => lookupReader.BuildStaffHolidayLookupAsync(staffDays);
 
 	public async Task<UserScopeContext> EnsureCanUseRegisterAsync()
 	{

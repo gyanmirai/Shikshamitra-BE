@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.Common;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Payroll.Statutory;
@@ -55,19 +57,27 @@ public partial class PayrollSnapshotRefresher
 		foreach (var item in computedItems)
 			foreach (var settlement in settlements.Where(x => x.EmployeeId == item.EmployeeId).OrderBy(x => x.CompletedAt).ThenBy(x => x.Id))
 				PayslipSettlementProjection.Apply(item, settlement);
+		await rehirePay.AddIssuesAsync(computedItems, internalMonthYear, year, month);
 	}
 
 	private static (PayrollBasisDaysResult Basis, Dictionary<DateOnly, decimal> WorkingUnitsByDate) ResolveFrozenBasis(
-		FrozenPayrollAttendanceBasis frozenBasis)
+		FrozenPayrollAttendanceBasis frozenBasis, Employee employee)
 	{
 		if (!frozenBasis.Days.Any(day => day.EmploymentEligible))
 			throw FrozenPayrollAttendanceBasis.Invalid();
+		var lastDay = frozenBasis.Days.Where(day => day.EmploymentEligible).Max(day => day.Date);
+		lastDay = CorrectedLastDay(employee, lastDay);
 		var workingUnitsByDate = frozenBasis.Days.ToDictionary(day => day.Date, day => day.MaximumPayableUnits);
 		var basis = new PayrollBasisDaysResult(frozenBasis.BasisDays, frozenBasis.DayCalculationMode,
 			frozenBasis.UsedDefaultDayCalculation, WorkingUnitsByDate: workingUnitsByDate)
 		{
-			EmploymentEndDate = frozenBasis.Days.Where(day => day.EmploymentEligible).Max(day => day.Date)
+			EmploymentEndDate = lastDay
 		};
 		return (basis, workingUnitsByDate);
 	}
+
+	/// <summary>An exit entered after payment ends the corrected pay on the recorded last day, even before the month began.</summary>
+	private static DateOnly CorrectedLastDay(Employee employee, DateOnly lastDay) =>
+		employee.EmployeeStatusType is not (null or EmployeeStatusType.Active) && employee.StatusEffectiveDate is { } exit && exit < lastDay
+			? exit : lastDay;
 }

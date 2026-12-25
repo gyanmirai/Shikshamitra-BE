@@ -17,7 +17,7 @@ internal sealed record AttendanceLateReadBatch(
 	ILookup<Guid, EmployeeShiftAssignment> Shifts);
 
 public class AttendancePolicyLateArrivalEvaluator(
-	IEmployeeAttendanceRepository employeeAttendanceRepository, EmployeeShiftResolver shiftResolver)
+	IEmployeeAttendanceRepository employeeAttendanceRepository, EmployeeShiftResolver shiftResolver, StaffHolidayReader staffHolidays)
 	: ITransientDependency
 {
 	internal async Task<EmployeeAttendanceStatusType> EvaluateAsync(
@@ -136,6 +136,8 @@ public class AttendancePolicyLateArrivalEvaluator(
 				 x.AttendanceDate < attendanceDate &&
 				 (x.TimeIn.HasValue || x.SchoolLocalTimeIn.HasValue),
 			cancellationToken: cancellationToken);
+
+		await staffHolidays.MarkEndedHolidayWorkAsync(rows);
 
 		var currentBatchPunches = currentMonthPunchContext?
 			.Where(x => x.AttendanceDate >= monthStart && x.AttendanceDate < attendanceDate)

@@ -75,7 +75,9 @@ public partial class PayrollSnapshotRefresher
 					workingUnitsByDate,
 					payrollPolicyIssueCodes);
 				if (frozen is not null)
-					(basis, workingUnitsByDate) = ResolveFrozenBasis(frozen.Basis);
+					(basis, workingUnitsByDate) = ResolveFrozenBasis(frozen.Basis, employee);
+				else if (correctionEmployeeId.HasValue)
+					basis = basis with { EmploymentEndDate = CorrectedLastDay(employee, PayrollRunRules.GetPayrollMonthEndDate(year, month)) };
 				payrollContextByEmployee[employee.Id] = new PayrollEmployeeComputationContext(
 					resolvedPolicies,
 					workCalendarHolidays,
@@ -97,11 +99,9 @@ public partial class PayrollSnapshotRefresher
 			}
 		}
 
-		var leaveUnitsByEmployee = frozen is null ? await ResolveApprovedLeaveAsync(scopedEmployees, year, month, payrollContextByEmployee) : new()
-		{
-			[frozen.Basis.EmployeeId] = frozen.Basis.Days.Where(day => day.EmploymentEligible && day.LeaveUnits is not null)
-				.ToDictionary(day => day.Date, day => day.LeaveUnits!)
-		};
+		var leaveUnitsByEmployee = correctionEmployeeId is Guid corrected
+			? await ResolveCorrectionLeaveAsync(corrected, inputs.AttendanceByEmployee[corrected], scopedEmployees, year, month, payrollContextByEmployee, frozen)
+			: await ResolveApprovedLeaveAsync(scopedEmployees, year, month, payrollContextByEmployee);
 		var firstDay = new DateOnly(year, month, 1);
 		var approvedCoverage = correctionEmployeeId.HasValue ? null : await attendanceBasisCapture.ReadApprovedAsync(
 			payrollContextByEmployee.Keys.ToList(), firstDay, firstDay.AddMonths(1).AddDays(-1));
@@ -183,7 +183,7 @@ public partial class PayrollSnapshotRefresher
 							PfEligibilityResolver.Declaration(revision).Membership == "NOT_MEMBER"
 					}
 				},
-				revision, frozen?.Basis.MonthlyPolicy, inputs.Calendar.Holidays
+				revision, frozen?.Basis.MonthlyPolicy
 			));
 			if (reportProgress != null && (computedItems.Count % 25 == 0 || computedItems.Count == scopedEmployees.Count))
 				await reportProgress(computedItems.Count + immutableCount);

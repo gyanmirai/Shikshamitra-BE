@@ -46,6 +46,7 @@ public class TakeAttendanceSummaryDto
 	public int Absent { get; set; }
 	public int OnLeave { get; set; }
 	public int NotMarked { get; set; }
+	public int OnHoliday { get; set; }
 }
 
 public class TakeAttendanceEmployeeRowDto
@@ -73,6 +74,7 @@ public class TakeAttendanceEmployeeRowDto
 	public bool IsHoliday { get; set; }
 	public string? HolidayName { get; set; }
 	public string? HolidayReason { get; set; }
+	public string? HolidayWorkReason { get; set; }
 	public bool IsApprovedLeave { get; set; }
 	public Guid? ApprovedLeaveId { get; set; }
 	public string? ApprovedLeaveKind { get; set; }
@@ -95,6 +97,8 @@ public class TakeAttendanceSaveInput
 public class TakeAttendanceSaveEntryDto : AttendancePunchCommandDto
 {
 	public Guid EmployeeId { get; set; }
+	/// <summary>Required to record or change work on a day that is a holiday for this person.</summary>
+	public string? HolidayWorkReason { get; set; }
 }
 
 public abstract class AttendancePunchCommandDto
@@ -149,5 +153,6 @@ public class TakeAttendanceSaveEntryDtoValidator : AbstractValidator<TakeAttenda
 		RuleFor(x => x.InTime).MaximumLength(40);
 		RuleFor(x => x.OutTime).MaximumLength(40);
 		RuleFor(x => x.Remarks).MaximumLength(500);
+		RuleFor(x => x.HolidayWorkReason).MaximumLength(256);
 	}
 }

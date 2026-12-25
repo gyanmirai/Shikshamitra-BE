@@ -128,7 +128,7 @@ public partial class AttendanceRegisterRowReader(
 			row.StatusType, row.EducationMediumStageId,
 			report ? row.ResolvedPunchInUtc ?? row.TimeIn : row.TimeIn,
 			report ? row.ResolvedPunchOutUtc ?? row.TimeOut : row.TimeOut,
-			!summaryOnly || searchRemarks ? row.Remarks : null, summaryOnly || report ? null : row)));
+			!summaryOnly || searchRemarks ? row.Remarks : null, row.HolidayWorkReason != null, summaryOnly || report ? null : row)));
 		var latest = new Dictionary<(Guid, DateOnly), RegisterPunch>(punches.Count);
 		foreach (var punch in punches)
 		{
@@ -154,4 +154,4 @@ internal sealed record RegisterBatches(List<Guid> EmployeeIds, List<DateOnly> Da
 
 internal sealed record RegisterPunch(Guid EmployeeId, DateOnly AttendanceDate, DateTime Updated,
 	EmployeeAttendanceStatusType StatusType, Guid? EducationMediumStageId, DateTimeOffset? TimeIn, DateTimeOffset? TimeOut,
-	string? Remarks, EmployeeAttendance? Details);
+	string? Remarks, bool WorkedOnHoliday, EmployeeAttendance? Details);

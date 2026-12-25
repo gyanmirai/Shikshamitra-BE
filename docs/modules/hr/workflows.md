@@ -86,6 +86,23 @@ Record returns through Library and review equipment and settlement separately in
 A restricted Library count remains unknown.
 Review evidence records a decision only and does not post a payment or return an item.
 
+Before confirming, the exit shows attendance and leave after the last day and months whose locked or paid salary runs past it.
+Attendance after the last day stays as evidence.
+Pending and approved leave wholly after the last day is cancelled, and leave that crosses it ends on that day.
+Leave days in a locked month stay on the record until a second person approves the balance credit.
+Leave in a settled leave year, or with an earlier credit, stays unchanged for separate review.
+Leave never blocks an exit.
+
+Use an exit correction for a wrong date or an exit entered by mistake.
+It needs a reason and approval by a second person with payroll lock permission.
+Undoing an exit returns the person to their status before it and keeps their login off until an administrator turns it on.
+Someone who left before activation goes back to waiting for activation.
+Changing or undoing an exit reverses the leave balance credits it created, except in a settled leave year.
+Access scopes and cancelled or shortened leave are not restored automatically.
+A returning person cannot approve through an earlier login what they started with a later one.
+Clearance reviews recorded before an undone exit do not count toward a later one.
+Neither correction is available once a return has been recorded.
+
 For a return, start a new employment from the last closed record in the same school.
 Supply an assignable role and initial shift and complete fresh payroll setup.
 The prior employee retains their personal details, access history and clearance tasks.
@@ -160,6 +177,10 @@ If older requests overlap, reject or cancel the duplicate before approving the r
 For previously approved overlaps, follow [historical leave reconciliation](#historical-leave-reconciliation) before correcting any records.
 Pending requests appear separately from used days.
 Approval rechecks the available balance after any competing transaction commits.
+When someone returns before approved leave ends, end the leave early instead of cancelling it.
+Leave days in open payroll months are removed and return to the balance.
+Leave days in a locked month stay on the record until a second person approves the balance credit, and any pay change needs a payslip correction.
+See the [leave API](api.md) for the date, lock and settlement rules.
 
 Policy assignment confirmation binds the reviewer, tenant, target, selected assignment version and proposed changes to the reviewed impact.
 Changing the proposal or editing an assignment after preview requires a fresh review when confirmation is required.
@@ -342,6 +363,18 @@ An exiting employee remains eligible for the final employment month and is exclu
 Payroll and correction preparation filter attendance and approved leave using the existing inclusive employment lifecycle boundary.
 This prevents retained post-exit punches, overtime and paid leave from increasing earned pay after a retroactive exit.
 Source attendance and leave records remain intact, and locked or issued payroll stays immutable.
+Each payroll row records the last employment day it covers, and an older row without one counts as the full month.
+A payslip correction ends pay at the recorded last day even when the original evidence covered the whole month.
+When the last day falls before the paid month, the corrected pay is zero.
+It cannot add days beyond the original evidence, so a later corrected last day or an undone exit needs a payroll adjustment for the extra days.
+
+A returning person's payroll cannot lock while an earlier employment record has pay for the same days (`PREVIOUS_EMPLOYMENT_PAY_OVERLAP`).
+Correct the earlier payslip, then calculate again.
+Applying or settling that correction clears the returning record's unlocked calculation for the month.
+An earlier payslip already marked paid cannot be corrected this way because recovery needs a later payroll month and a leaver has none.
+The returning person's payroll stays blocked for that month until the overlap is resolved.
+An exit and return in the same month add `SAME_MONTH_REHIRE_REVIEW` to both records because PF and professional tax could each apply a monthly limit twice.
+That warning does not block the lock.
 
 ## Policy workflows
 
@@ -350,7 +383,7 @@ Policy workflows resolve effective behavior for employees:
 | Workflow | Main steps | Validation focus |
 |---|---|---|
 | Work calendar policy | Define academic-year calendar and weekly-off behavior | Years 1900 through 2100, at least one working day, holiday sync mode, and default behavior |
-| Attendance policy | Define punch, missing punch, late, early, overtime, and holiday work rules | Evaluation results and holiday behavior |
+| Attendance policy | Define punch, missing punch, late, early, overtime, and holiday work rules | Evaluation results and holiday behavior. The holiday work choice is saved but not applied to pay |
 | Payroll policy | Define day calculation, Saturday units, manual month days, and payroll holiday overrides | Payroll basis days and locked-month safety |
 | Policy assignment | Assign policy to employee or group with effective dates and priority | Overlap detection, specificity, priority, and preview explanation |
 | Policy versioning | Compare, restore, clone, archive, and audit policy versions | Immutable snapshots, semantic holiday changes, readable weekly-off days, and restore-as-draft behavior |

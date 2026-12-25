@@ -107,7 +107,8 @@ public class AttendanceTrackingEmployeeWiseReader(
 				OutTime = attendance?.TimeOut?.ToString("o"),
 				HoursWorked = AttendanceTrackingFormatting.CalculateHoursWorked(attendance?.TimeIn, attendance?.TimeOut),
 				Description = outsideEmployment ? (dateOnly < employmentStart ? "Before joining" : "Outside employment")
-					: calendarDay.Holiday?.Name ?? (approvedUnits == 1m ? "Leave Approved"
+					: calendarDay.Holiday is { } holiday ? attendance?.HolidayWorkReason != null ? $"{holiday.Name} (worked)" : holiday.Name
+					: (approvedUnits == 1m ? "Leave Approved"
 					: approvedUnits > 0 ? "Approved half-day leave" : status == AttendanceTrackingStatus.RejectedLeave ? "Leave Rejected" : attendance?.Remarks),
 				Status = status
 			};

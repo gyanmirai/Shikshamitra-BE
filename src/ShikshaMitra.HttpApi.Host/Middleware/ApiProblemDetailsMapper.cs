@@ -125,10 +125,15 @@ public static class ApiProblemDetailsMapper
 			"PAYROLL_SUBMISSION_NOT_FOUND" => StatusCodes.Status404NotFound,
 			HRErrorCodes.LeaveEmployeeNotFound => StatusCodes.Status403Forbidden,
 			HRErrorCodes.EmployeePolicyAccessRequired => StatusCodes.Status403Forbidden,
-			HRErrorCodes.TakeAttendanceMediumStageOutOfScope or HRErrorCodes.AttendanceSelfActionForbidden => StatusCodes.Status403Forbidden,
+			HRErrorCodes.TakeAttendanceMediumStageOutOfScope or HRErrorCodes.AttendanceSelfActionForbidden or
+				HRErrorCodes.LeaveCreditSecondPersonRequired or HRErrorCodes.ExitCorrectionSecondPersonRequired or
+				HRErrorCodes.ExitCorrectionOwnRecord => StatusCodes.Status403Forbidden,
 			HRErrorCodes.LeaveInsufficientBalance => StatusCodes.Status400BadRequest,
 			HRErrorCodes.LeaveAlreadyCancelled => StatusCodes.Status409Conflict,
-			HRErrorCodes.LeavePayrollLocked or HRErrorCodes.LeaveConflictTerminalState => StatusCodes.Status409Conflict,
+			HRErrorCodes.LeavePayrollLocked or HRErrorCodes.LeaveConflictTerminalState or
+				HRErrorCodes.LeaveCreditAlreadyRecorded or HRErrorCodes.LeaveCreditNotPending or
+				HRErrorCodes.ExitCorrectionAfterRehire or HRErrorCodes.ExitCorrectionPending or
+				HRErrorCodes.ExitCorrectionNotPending or HRErrorCodes.ExitCorrectionOutdated => StatusCodes.Status409Conflict,
 			HRErrorCodes.AttendanceAvailabilityUnavailable => StatusCodes.Status503ServiceUnavailable,
 			HRErrorCodes.AttendanceWritesPaused or HRErrorCodes.AttendanceAvailabilityChanged => StatusCodes.Status409Conflict,
 			HRErrorCodes.AttendanceTimeZoneUnavailable or HRErrorCodes.AttendanceTimeZoneConflict or

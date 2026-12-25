@@ -34,7 +34,14 @@ public partial class PayrollSnapshotRefresher
 		var endDate = DateOnly.FromDateTime(new DateTime(year, month, DateTime.DaysInMonth(year, month)));
 		var attendanceByEmployee = await lookupReader.GetAttendanceRecordsAsync(employeeIds, startDate, endDate);
 		if (correctionEmployeeId.HasValue)
-			attendanceByEmployee[correctionEmployeeId.Value] = correctionAttendance!.ToList();
+		{
+			// A correction changes times and statuses, not why the person was at work on their holiday.
+			var recorded = attendanceByEmployee.GetValueOrDefault(correctionEmployeeId.Value)?
+				.Where(day => day.IsHolidayWork).ToDictionary(day => day.AttendanceDate, day => day.HolidayWorkReason) ?? [];
+			var corrected = correctionAttendance!.ToList();
+			foreach (var day in corrected) day.HolidayWorkReason = recorded.GetValueOrDefault(day.AttendanceDate);
+			attendanceByEmployee[correctionEmployeeId.Value] = corrected;
+		}
 		foreach (var employee in scopedEmployees)
 		{
 			if (frozen is null && attendanceByEmployee.TryGetValue(employee.Id, out var attendance))

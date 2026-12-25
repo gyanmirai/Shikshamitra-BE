@@ -6,6 +6,9 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using QuestPDF.Fluent;
+using QuestPDF.Helpers;
+using QuestPDF.Infrastructure;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Common;
 using ShikshaMitra.Academic.Curriculum;
@@ -20,6 +23,7 @@ using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -172,6 +176,9 @@ public partial class SubstitutionAppService(
             throw new UserFriendlyException("Select a substitute teacher before creating the substitution.");
         }
 
+        await LazyServiceProvider.LazyGetRequiredService<IAdmissionAssessmentResourceLock>()
+            .AcquireAsync(CurrentTenant.Id, []);
+
         var employees = await employeeRepository.GetListAsync();
         var originalTeacher = ResolveEmployeeByTeacherReference(
             employees,
@@ -281,6 +288,8 @@ public partial class SubstitutionAppService(
     public virtual async Task<SubstitutionDto> UpdateAsync(Guid id, UpdateSubstitutionDto input)
     {
         await EnsureAdminAsync("update substitutions");
+        await LazyServiceProvider.LazyGetRequiredService<IAdmissionAssessmentResourceLock>()
+            .AcquireAsync(CurrentTenant.Id, [id]);
         var entity = await substitutionRepository.GetAsync(id);
         await EnsureCanViewSubstitutionAsync(entity);
         if (entity.Status is SubstitutionStatus.Completed or SubstitutionStatus.Cancelled)
@@ -388,8 +397,11 @@ public partial class SubstitutionAppService(
             throw new UserFriendlyException("Select a substitute teacher.");
         }
 
+        await LazyServiceProvider.LazyGetRequiredService<IAdmissionAssessmentResourceLock>()
+            .AcquireAsync(CurrentTenant.Id, [id]);
         var entity = await substitutionRepository.GetAsync(id);
         await EnsureCanViewSubstitutionAsync(entity);
+        entity.EnsureOpen();
         EnsureSubstitutionWindowNotFinished(entity.Date, entity.EndTime, "Cannot assign a substitute after the period has ended.");
         var employees = await employeeRepository.GetListAsync();
         var substituteTeacher = ResolveEmployeeByTeacherReference(
@@ -518,17 +530,13 @@ public partial class SubstitutionAppService(
         await EnsureAdminAsync("cancel substitutions");
         var entity = await substitutionRepository.GetAsync(id);
         await EnsureCanViewSubstitutionAsync(entity);
-        var firstCancellation = entity.Status != SubstitutionStatus.Cancelled;
+        if (entity.Status == SubstitutionStatus.Cancelled)
+            return await GetAsync(id);
+
         entity.Cancel(input.Reason);
-        if (firstCancellation)
-        {
-            SubstitutionNotificationSource.RecordTransition(entity, SubstitutionNotificationSource.Cancelled);
-        }
+        SubstitutionNotificationSource.RecordTransition(entity, SubstitutionNotificationSource.Cancelled);
         await substitutionRepository.UpdateAsync(entity, autoSave: true);
-        if (firstCancellation)
-        {
-            await notificationDelivery.CaptureAsync(entity, CurrentUser.Id, SubstitutionNotificationSource.Cancelled);
-        }
+        await notificationDelivery.CaptureAsync(entity, CurrentUser.Id, SubstitutionNotificationSource.Cancelled);
         await WriteAuditAsync(id, "Cancelled", input.Reason);
         return await GetAsync(id);
     }
@@ -926,9 +934,7 @@ public partial class SubstitutionAppService(
         }
         var employees = await AsyncExecuter.ToListAsync(employeeQuery);
         var sameDayQuery = (await substitutionRepository.GetQueryableAsync()).Where(x => x.Date == date);
-        var workloadRows = await AsyncExecuter.ToListAsync(sameDayQuery.Where(x => x.SubstituteTeacherId.HasValue)
-            .GroupBy(x => x.SubstituteTeacherId!.Value).Select(group => new { TeacherId = group.Key, Count = group.Count() }));
-        var workloadCounts = workloadRows.ToDictionary(item => item.TeacherId, item => item.Count);
+        var workloadCounts = await ReadWorkloadCountsAsync(date, employees.SelectMany(employee => GetTeacherReferenceIds(employee, null)).Distinct().ToArray());
         var substitutionBlockRows = await AsyncExecuter.ToListAsync(sameDayQuery.Where(x =>
             x.SubstituteTeacherId.HasValue && (!currentSubstitutionId.HasValue || x.Id != currentSubstitutionId.Value) &&
             x.Status != SubstitutionStatus.Cancelled && x.Status != SubstitutionStatus.Rejected && x.Status != SubstitutionStatus.Expired &&
@@ -995,8 +1001,8 @@ public partial class SubstitutionAppService(
                         : string.Equals(row.TeacherName, x.EmployeeName, StringComparison.OrdinalIgnoreCase)))
             .Select(employee =>
             {
-                var todayCount = workloadCounts.GetValueOrDefault(employee.Id);
-                var weekCount = todayCount;
+                var workload = CountEmployeeWorkload(workloadCounts, employee);
+                var todayCount = workload.Today;
                 var blockingIntervals = substitutionBlocks[employee.Id]
                     .Select(x => (Start: x.StartTime, End: x.EndTime))
                     .Concat(slotBlocks[employee.Id]
@@ -1043,8 +1049,8 @@ public partial class SubstitutionAppService(
                                 ? null
                                 : "Different department or subject expertise not confirmed.",
                     TodaySubstitutionCount = todayCount,
-                    WeekSubstitutionCount = weekCount,
-                    MonthSubstitutionCount = weekCount,
+                    WeekSubstitutionCount = workload.Week,
+                    MonthSubstitutionCount = workload.Month,
                     TodayTeachingLoad = 0,
                     FreePeriods = hasFullConflict ? 0 : 1,
                     LastDutyDate = null,
@@ -1066,7 +1072,6 @@ public partial class SubstitutionAppService(
             })
             .OrderByDescending(x => x.Score)
             .ThenBy(x => x.TeacherName)
-            .Take(20)
             .ToList();
     }
 
@@ -1140,16 +1145,49 @@ public partial class SubstitutionAppService(
     public async Task<byte[]> GetDailySheetPdfAsync(SubstitutionDailySheetInput input)
     {
         var sheet = await GetDailySheetAsync(input);
-        var text = new StringBuilder();
-        text.AppendLine("%PDF-1.4");
-        text.AppendLine("% Substitution daily sheet export");
-        text.AppendLine($"Daily Substitution Sheet - {sheet.Date:yyyy-MM-dd}");
-        foreach (var row in sheet.Items)
+        QuestPDF.Settings.License = LicenseType.Community;
+        return Document.Create(document => document.Page(page =>
         {
-            text.AppendLine($"{row.Period} {row.Time} | {row.ClassName}-{row.DivisionName} | {row.SubjectName} | {row.OriginalTeacherName} -> {row.SubstituteTeacherName ?? "Unassigned"} | {row.AssignedRoomName ?? row.RoomName}");
-        }
+            page.Size(PageSizes.A4.Landscape());
+            page.Margin(30);
+            page.DefaultTextStyle(style => style.FontSize(10));
+            page.Header().PaddingBottom(12).Text($"Daily Substitution Sheet • {sheet.Date:dd MMM yyyy}")
+                .FontSize(17).SemiBold();
 
-        return Encoding.UTF8.GetBytes(text.ToString());
+            if (sheet.Items.Count == 0)
+            {
+                page.Content().Text("No substitutions for this date.");
+                return;
+            }
+
+            page.Content().Table(table =>
+            {
+                table.ColumnsDefinition(columns =>
+                {
+                    columns.RelativeColumn(2);
+                    columns.RelativeColumn(2);
+                    columns.RelativeColumn(3);
+                    columns.RelativeColumn(3);
+                    columns.RelativeColumn(3);
+                    columns.RelativeColumn(2);
+                });
+                table.Header(header =>
+                {
+                    foreach (var title in new[] { "Period and time", "Class", "Subject", "Teacher", "Substitute", "Room" })
+                        header.Cell().Background(Colors.Grey.Lighten3).Padding(6).Text(title).SemiBold();
+                });
+
+                foreach (var row in sheet.Items)
+                {
+                    table.Cell().Padding(6).Text($"{row.Period} {row.Time}");
+                    table.Cell().Padding(6).Text($"{row.ClassName}-{row.DivisionName}");
+                    table.Cell().Padding(6).Text(row.SubjectName ?? string.Empty);
+                    table.Cell().Padding(6).Text(row.OriginalTeacherName ?? string.Empty);
+                    table.Cell().Padding(6).Text(row.SubstituteTeacherName ?? "Unassigned");
+                    table.Cell().Padding(6).Text(row.AssignedRoomName ?? row.RoomName ?? string.Empty);
+                }
+            });
+        })).GeneratePdf();
     }
 
     public async Task<SubstitutionAnalyticsDto> GetAnalyticsAsync(SubstitutionAnalyticsInput input)
@@ -1615,25 +1653,20 @@ public partial class SubstitutionAppService(
                 .ToList();
         }
 
-        var rows = await FilterByAcademicMediumAsync(await substitutionRepository.GetListAsync(x => x.Date == date), academicMediumId);
-        if (visibleTeacherIds != null)
-        {
-            rows = rows.Where(x =>
-                (x.OriginalTeacherId.HasValue && visibleTeacherIds.Contains(x.OriginalTeacherId.Value)) ||
-                (x.SubstituteTeacherId.HasValue && visibleTeacherIds.Contains(x.SubstituteTeacherId.Value))).ToList();
-        }
+        var workloadCounts = await ReadWorkloadCountsAsync(date, employees.SelectMany(employee => GetTeacherReferenceIds(employee, null)).Distinct().ToArray(), academicMediumId);
         return employees
             .Select(employee =>
             {
-                var count = rows.Count(x => x.SubstituteTeacherId == employee.Id);
+                var workload = CountEmployeeWorkload(workloadCounts, employee);
+                var count = workload.Today;
                 return new SuggestedTeacherDto
                 {
                     TeacherId = employee.Id,
                     TeacherName = employee.EmployeeName,
                     DepartmentName = employee.Department ?? string.Empty,
                     TodaySubstitutionCount = count,
-                    WeekSubstitutionCount = count,
-                    MonthSubstitutionCount = count,
+                    WeekSubstitutionCount = workload.Week,
+                    MonthSubstitutionCount = workload.Month,
                     LoadStatus = count >= 3 ? "High" : count >= 1 ? "Medium" : "Low",
                     Score = Math.Max(0, 100 - count * 15),
                     FreePeriods = Math.Max(0, 6 - count),
@@ -1644,6 +1677,43 @@ public partial class SubstitutionAppService(
             .ThenBy(x => x.TeacherName)
             .Take(10)
             .ToList();
+    }
+
+    private sealed record WorkloadCounts(int Today, int Week, int Month);
+
+    private async Task<Dictionary<Guid, WorkloadCounts>> ReadWorkloadCountsAsync(DateTime date, Guid[] teacherIds, Guid? academicMediumId = null)
+    {
+        var day = date.Date;
+        var weekStart = day.AddDays(-((int)day.DayOfWeek + 6) % 7);
+        var weekEnd = weekStart.AddDays(7);
+        var monthStart = new DateTime(day.Year, day.Month, 1, 0, 0, 0, day.Kind);
+        var monthEnd = monthStart.AddMonths(1);
+        var start = weekStart < monthStart ? weekStart : monthStart;
+        var end = weekEnd > monthEnd ? weekEnd : monthEnd;
+        var query = (await substitutionRepository.GetQueryableAsync()).Where(row => row.SubstituteTeacherId.HasValue &&
+            teacherIds.Contains(row.SubstituteTeacherId.Value) && row.Date >= start && row.Date < end &&
+            row.Status != SubstitutionStatus.Cancelled && row.Status != SubstitutionStatus.Rejected && row.Status != SubstitutionStatus.Expired);
+        if (academicMediumId.HasValue && academicMediumId.Value != Guid.Empty)
+        {
+            var subjects = await GetSubjectIdsForAcademicMediumAsync(academicMediumId);
+            query = query.Where(row => row.SubjectId.HasValue && subjects.Contains(row.SubjectId.Value));
+        }
+        var rows = await AsyncExecuter.ToListAsync(query.GroupBy(row => row.SubstituteTeacherId!.Value).Select(group => new
+        {
+            TeacherId = group.Key,
+            Today = group.Count(row => row.Date == day),
+            Week = group.Count(row => row.Date >= weekStart && row.Date < weekEnd),
+            Month = group.Count(row => row.Date >= monthStart && row.Date < monthEnd)
+        }));
+        return rows.ToDictionary(row => row.TeacherId, row => new WorkloadCounts(row.Today, row.Week, row.Month));
+    }
+
+    private static WorkloadCounts CountEmployeeWorkload(Dictionary<Guid, WorkloadCounts> counts, Employee employee)
+    {
+        var primary = counts.GetValueOrDefault(employee.Id) ?? new WorkloadCounts(0, 0, 0);
+        if (!employee.UserId.HasValue || employee.UserId.Value == employee.Id || !counts.TryGetValue(employee.UserId.Value, out var legacy))
+            return primary;
+        return new WorkloadCounts(primary.Today + legacy.Today, primary.Week + legacy.Week, primary.Month + legacy.Month);
     }
 
     private static List<SubstitutionAnalyticsBreakdownDto> BuildBreakdown(

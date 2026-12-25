@@ -47,23 +47,33 @@ public partial class AcademicReportAppService(
     IRepository<EducationBoard, Guid> educationBoardRepository,
     IRepository<EducationMedium, Guid> educationMediumRepository) : ApplicationService, IAcademicReportAppService
 {
-    [Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Reports.View)]
     public async Task<AcademicReportOptionsDto> GetOptionsAsync()
     {
         var userId = CurrentUser.Id ?? throw new BusinessException("Academic:Reports:050003");
-        return await reportGenerator.GetOptionsAsync(userId, CurrentTenant.Id);
+        var options = await reportGenerator.GetOptionsAsync(userId, CurrentTenant.Id);
+        var permissions = options.ReportTypes.Select(type => StandardReportPermission(type.Id, export: false)).Distinct();
+        var granted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var permission in permissions)
+        {
+            if (await AuthorizationService.IsGrantedAsync(permission))
+                granted.Add(permission);
+        }
+        if (granted.Count == 0)
+            throw new AbpAuthorizationException();
+
+        options.ReportTypes.RemoveAll(type => !granted.Contains(StandardReportPermission(type.Id, export: false)));
+        return options;
     }
 
-    [Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Reports.View)]
     public async Task<AcademicReportPreviewDto> PreviewAsync(AcademicReportRequestDto input)
     {
         var userId = CurrentUser.Id ?? throw new BusinessException("Academic:Reports:050003");
         input = reportGenerator.NormalizeAndValidateRequest(input, exportAllRows: false);
-        await ApplyClassTeacherScopeAsync(input, userId);
+        await AuthorizationService.CheckAsync(StandardReportPermission(input.ReportType, export: false));
+        await ApplyStandardReportScopeAsync(input, userId);
         return await reportGenerator.GenerateAsync(input, userId, CurrentTenant.Id, exportAllRows: false);
     }
 
-    [Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Reports.Add)]
     public async Task<AcademicReportExportCreateResponseDto> CreateExportAsync(AcademicReportRequestDto input)
     {
         var userId = CurrentUser.Id ?? throw new BusinessException("Academic:Reports:050003");
@@ -286,7 +296,8 @@ public partial class AcademicReportAppService(
     {
         var tenantId = CurrentTenant.Id;
         input = reportGenerator.NormalizeAndValidateRequest(input, exportAllRows: true);
-        await ApplyClassTeacherScopeAsync(input, userId);
+        await AuthorizationService.CheckAsync(StandardReportPermission(input.ReportType, export: true));
+        await ApplyStandardReportScopeAsync(input, userId);
         var jobId = guidGenerator.Create();
         var expiresAt = DateTime.UtcNow.AddDays(7);
 
@@ -345,6 +356,7 @@ public partial class AcademicReportAppService(
     public async Task<AcademicReportDownloadDto> DownloadExportAsync(Guid jobId)
     {
         var job = await GetAuthorizedJobAsync(jobId);
+        await EnsureExamExportCanBeDownloadedAsync(job);
 
         if (job.Status != HrReportExportStatus.Completed || string.IsNullOrEmpty(job.BlobName))
         {
@@ -396,11 +408,6 @@ public partial class AcademicReportAppService(
 
     private async Task ApplyClassTeacherScopeAsync(AcademicReportRequestDto input, Guid userId)
     {
-        if (await TryApplyPrimaryTeacherExamScopeAsync(input, userId))
-        {
-            return;
-        }
-
         var hasClassTeacherAssignment = await classTeacherAccessService.HasAssignmentAsync(userId);
         if (!hasClassTeacherAssignment)
         {
@@ -447,47 +454,6 @@ public partial class AcademicReportAppService(
 
         input.Filters.DivisionIds = visibleDivisionIds;
         input.Filters.ClassIds = visibleClassIds;
-    }
-
-    private async Task<bool> TryApplyPrimaryTeacherExamScopeAsync(
-        AcademicReportRequestDto input,
-        Guid userId)
-    {
-        if (!AcademicReportGenerator.IsExamScopedReport(input.ReportType) ||
-            !input.Filters.ExamId.HasValue)
-        {
-            return false;
-        }
-
-        var exam = await examRepository.GetAsync(input.Filters.ExamId.Value, includeDetails: true);
-        if (!await examPrimaryTeacherAccessService.HasAccessAsync(userId, exam))
-        {
-            return false;
-        }
-
-        var requestedClassIds = input.Filters.ClassIds;
-        if (requestedClassIds is { Count: > 0 } &&
-            requestedClassIds.All(classId => classId != exam.StandardId))
-        {
-            throw new BusinessException(UserScopeErrorCodes.AccessDenied);
-        }
-
-        var examDivisionIds = exam.ExamDivisions
-            .Select(division => division.DivisionId)
-            .Distinct()
-            .ToList();
-        var requestedDivisionIds = input.Filters.DivisionIds;
-        var visibleDivisionIds = requestedDivisionIds is { Count: > 0 }
-            ? requestedDivisionIds.Where(examDivisionIds.Contains).Distinct().ToList()
-            : examDivisionIds;
-        if (visibleDivisionIds.Count == 0)
-        {
-            throw new BusinessException(UserScopeErrorCodes.AccessDenied);
-        }
-
-        input.Filters.ClassIds = [exam.StandardId];
-        input.Filters.DivisionIds = visibleDivisionIds;
-        return true;
     }
 
     internal static bool ShouldApplyClassTeacherRestriction(

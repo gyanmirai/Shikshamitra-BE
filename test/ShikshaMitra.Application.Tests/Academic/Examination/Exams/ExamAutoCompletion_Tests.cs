@@ -27,9 +27,10 @@ public class ExamAutoCompletion_Tests : ShikshaMitraApplicationTestBase<ShikshaM
 			return exam;
 		}
 		var before = Make(ExamStatus.Published, today, today.AddHours(15).AddMinutes(29));
-		var exact = Make(ExamStatus.Pending, today, today.AddHours(15).AddMinutes(30));
+		var exact = Make(ExamStatus.Published, today, today.AddHours(15).AddMinutes(30));
 		var after = Make(ExamStatus.Published, today, today.AddHours(15).AddMinutes(31));
-		var dateOnlyPast = Make(ExamStatus.Pending, today.AddDays(-1), null);
+		var dateOnlyPast = Make(ExamStatus.Published, today.AddDays(-1), null);
+		var draft = Make(ExamStatus.Pending, today.AddDays(-1), null);
 		var dateOnlyToday = Make(ExamStatus.Published, today, null);
 		var undated = Make(ExamStatus.Published, null, null);
 		var ongoing = Make(ExamStatus.Ongoing, today.AddDays(-1), today.AddHours(9));
@@ -37,7 +38,7 @@ public class ExamAutoCompletion_Tests : ShikshaMitraApplicationTestBase<ShikshaM
 		var undatedEnd = new ExamSubject(Guid.NewGuid(), mixed.Id, Guid.NewGuid());
 		undatedEnd.UpdateSchedule(today.AddDays(2), null, null, 100, 33, null);
 		mixed.AddSubject(undatedEnd); // Legacy worker uses stored end times when any are present.
-		var exams = new List<Exam> { before, exact, after, dateOnlyPast, dateOnlyToday, undated, ongoing, mixed };
+		var exams = new List<Exam> { before, exact, after, dateOnlyPast, draft, dateOnlyToday, undated, ongoing, mixed };
 		using (GetRequiredService<ICurrentTenant>().Change(tenantId))
 			await WithUnitOfWorkAsync(() => repository.InsertManyAsync(exams));
 
@@ -55,6 +56,7 @@ public class ExamAutoCompletion_Tests : ShikshaMitraApplicationTestBase<ShikshaM
 				saved[dateOnlyToday.Id].Status.ShouldBe(ExamStatus.Published);
 				saved[undated.Id].Status.ShouldBe(ExamStatus.Published);
 				saved[ongoing.Id].Status.ShouldBe(ExamStatus.Ongoing);
+				saved[draft.Id].Status.ShouldBe(ExamStatus.Pending);
 			});
 		}
 	}

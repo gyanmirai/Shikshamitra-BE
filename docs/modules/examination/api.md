@@ -37,13 +37,15 @@ Workspace plans expose saved `allocationRulesJson`, and room options expose the 
 User scope and tenant filters still apply in addition to endpoint permissions.
 Creating or editing a plan fails when any selected subject already belongs to another plan or has an incomplete schedule. Mutations after publication return code `EXAMINATION_SEATING_PUBLISHED`; incomplete global publication returns `EXAMINATION_SEATING_NOT_READY` with blocker details.
 
+Active seat allocation only includes enrolled students. Validation and publication check both sibling plans and other examinations for overlapping room and seat assignments. Existing published assignments are retained. A conflicting seat must be reassigned before publication.
+
 ## Scheduled room assignments
 
 `GET api/academics/exams/{examId}/rooms` requires Schedule Exam View and the existing exam scope check. The response includes the saved subject/division room IDs and capacity plus `roomNames`, keyed by assigned room ID. Only rooms in the exam's tenant are resolved. The `isRoomAssigned` flag indicates whether any room IDs are saved. Student seating completion and publication are reported independently in the seating workspace's `readiness` object under Seating Allocation View.
 
 ## Grade filter options
 
-`GET api/academics/exams/marks/grade-options` requires `Academics.Examination_RecordMarks.View` and the existing exam user-scope check. It returns a string array for grade filters without loading mark feedback or student profiles.
+`GET api/academics/exams/marks/grade-options` requires `Academics.Examination.RecordMarks.View` and the existing exam user-scope check. It returns a string array for grade filters without loading mark feedback or student profiles.
 
 | Query | Rule |
 |---|---|
@@ -53,6 +55,23 @@ Creating or editing a plan fails when any selected subject already belongs to an
 | `StandardId` | Optional consistency filter; a different standard returns an empty array |
 
 Only enrolled, approved students and their applicable locked elective selections contribute marks. Subject grading scales use their configured total and inclusive ranges, matching Grade Entry; an unmatched custom range contributes no label. Nonempty labels are trimmed and ordinal-distinct, with their case preserved. There is no result cap. Missing subjects, divisions, eligible marks, or labels return an empty array.
+
+## Marks entry and approval
+
+Routes are relative to `/api/academics/exams/{examId}`. All grants use the prefix `Academics.Examination.RecordMarks`. Exam, subject, and division scope still apply.
+
+| Operation | Grant | Routes |
+|---|---|---|
+| Enter and submit marks | `Add` | `PATCH /students/{studentId}/marks`, `PATCH /students/{studentId}/attendance`, `POST /marks/bulk-save`, `POST /marks/draft`, `POST /marks/submit` |
+| Review a submission | `Verify` | `POST /marks/verify`, `POST /marks/request-changes` |
+| Publish verified marks | `Publish` | `POST /marks/publish`, `PATCH /publish-marks` |
+| Unlock published marks | `Unlock` | `POST /marks/unlock` |
+
+A second staff member must review a submission. For older submissions, the workflow uses the saved audit actor when available. If the submitter is unknown, a reviewer can request corrections so the marks can be resubmitted.
+
+Marks and attendance writes reject an existing mark owned by a different examination division and preserve its original ownership. Examination administrators must reconcile the record before the marks can be entered in the new division. Published marks require the applicable unlock workflow.
+
+Apply the `TrackExamMarksSubmitter` migration before serving these APIs. Existing configurable role grants are preserved. School administrators assign the new actions to existing reviewer, publisher, and unlock roles through the permission editor.
 
 ## Exam progress
 
@@ -87,3 +106,11 @@ The routes under `/api/academics/report-card-templates/{standardId}` require a t
 The draft accepts up to 12 groups, with 2–8 class-assigned subjects per group and labels up to 80 characters. Duplicate labels, repeated subjects, and names matching standalone subjects return HTTP 400. Activation revalidates class subject assignments. A stale stamp returns HTTP 409. Saving a draft leaves the active revision in place. An empty group list can be saved and activated.
 
 Activation applies to unpublished cards for the selected class, including cards for earlier exams. An empty active revision displays individual papers. Apply `20261211170000_AddReportCardTemplates` after the published snapshot migration to add the two settings tables.
+## Staff examination report publication labels
+
+Staff examination reports can include working marks before publication. When the authorized report source contains unpublished marks, the preview and export contain a `MarksPublication` column and a publication notice in the filter summary. The check is restricted to the requested examination or student history and its authorized class and division filters.
+
+Overall result lists, examination summary reports, and student examination history use saved result outcomes when available. Otherwise, they calculate the total and status from applicable papers using the same examination result rules, including excused attendance and per-paper passing thresholds. Preview and export use the same outcome calculation.
+## Result consistency safeguards
+
+The overall result list and the compact result list use the saved result for the student's exam division where available. Otherwise, they use the result service's paper-level outcome rules, including excused papers and configured passing marks. Marks and attendance edits and unlock requests are rejected once a published or frozen official result exists. The coordinated authorized result-correction workflow is still required before those records can be changed.

@@ -10,6 +10,7 @@ using Volo.Abp.AspNetCore.Mvc;
 namespace ShikshaMitra.Academic.Reports;
 
 [RemoteService(Name = "Default")]
+[Authorize]
 [Area("app")]
 [Route("api/app/academic-report")]
 public class AcademicReportController(

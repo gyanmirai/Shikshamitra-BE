@@ -34,13 +34,14 @@ public class ExamResultHeader : FullAuditedAggregateRoot<Guid>, IMultiTenant
         Guid examId,
         Guid divisionId,
         Guid generatedById,
-        Guid? tenantId = null) : base(id)
+        Guid? tenantId = null,
+        DateTime? generatedOn = null) : base(id)
     {
         ExamId = examId;
         DivisionId = divisionId;
         TenantId = tenantId;
         Status = ExamResultStatus.Generated;
-        GeneratedOn = DateTime.UtcNow;
+        GeneratedOn = generatedOn ?? DateTime.UtcNow;
         GeneratedById = generatedById;
     }
 
@@ -48,10 +49,10 @@ public class ExamResultHeader : FullAuditedAggregateRoot<Guid>, IMultiTenant
     /// Re-generates the result (allowed unless Frozen without ForceRegenerate).
     /// Resets publish/freeze data.
     /// </summary>
-    public void Regenerate(Guid userId)
+    public void Regenerate(Guid userId, DateTime? generatedOn = null)
     {
         Status = ExamResultStatus.Generated;
-        GeneratedOn = DateTime.UtcNow;
+        GeneratedOn = generatedOn ?? DateTime.UtcNow;
         GeneratedById = userId;
         PublishedOn = null;
         PublishedById = null;

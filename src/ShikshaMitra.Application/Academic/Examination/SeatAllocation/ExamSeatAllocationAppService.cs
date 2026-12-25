@@ -12,6 +12,7 @@ using ShikshaMitra.Common.Excel.Elements;
 using ShikshaMitra.Common.PDF;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
@@ -82,25 +83,14 @@ public partial class ExamSeatAllocationAppService(
         }
 
         var scope = await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value);
-        if (CanAccessExam(exam, scope) || await CurrentUserIsPrimaryTeacherForAllExamSubjectsAsync(exam))
+        var divisions = exam.ExamDivisions.Select(division => division.DivisionId).ToArray();
+        if (await LazyServiceProvider.LazyGetRequiredService<ExamDivisionScopeAccess>().CoversAsync(exam.StandardId, divisions, scope)
+            || await CurrentUserIsPrimaryTeacherForAllExamSubjectsAsync(exam))
         {
             return exam;
         }
 
         throw new AbpAuthorizationException("You are not authorized to manage seating for this examination.");
-    }
-
-    private static bool CanAccessExam(Exam exam, UserScopeContext scope)
-    {
-        if (scope.IsAdmin || scope.HasTenantWideScope() ||
-            scope.StandardIds.Contains(exam.StandardId) ||
-            scope.WildcardDivisionStandardIds.Contains(exam.StandardId))
-        {
-            return true;
-        }
-
-        var examDivisionIds = exam.ExamDivisions.Select(row => row.DivisionId).Distinct().ToList();
-        return examDivisionIds.Count > 0 && examDivisionIds.All(scope.DivisionIds.Contains);
     }
 
     private async Task<List<Guid>> GetCurrentPrimaryTeacherSubjectIdsAsync(Guid standardId)
@@ -179,7 +169,7 @@ public partial class ExamSeatAllocationAppService(
         var students = divisionIds.Count == 0
             ? new List<Student>()
             : await studentRepository.GetListAsync(s =>
-                s.StandardId == exam.StandardId && s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value));
+                s.Status == StudentLifeCycleStatusEnum.Enrolled && s.StandardId == exam.StandardId && s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value));
         return await FilterSubjectWiseStudentsAsync(plan, students, planSubjects);
     }
 
@@ -189,7 +179,7 @@ public partial class ExamSeatAllocationAppService(
         return divisionIds.Count == 0
             ? new List<Student>()
             : await studentRepository.GetListAsync(s =>
-                s.StandardId == exam.StandardId && s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value));
+                s.Status == StudentLifeCycleStatusEnum.Enrolled && s.StandardId == exam.StandardId && s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value));
     }
 
     private async Task<List<Student>> FilterSubjectWiseStudentsAsync(
@@ -480,6 +470,7 @@ public partial class ExamSeatAllocationAppService(
         // Keep room replacement and plan metadata in one transaction. The room list is intentionally
         // patch-like: rooms not loaded by the workspace are preserved instead of being cleared.
         using var uow = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true }, requiresNew: true);
+        await LockSeatingWritesAsync(examId);
         var exam = await GetScopedExamAsync(examId);
         await ThrowIfExaminationSeatingPublishedAsync(examId);
         var plan = await ResolvePlanAsync(exam, input.SeatingPlanId);
@@ -1411,6 +1402,7 @@ public partial class ExamSeatAllocationAppService(
             });
         }
 
+        var externalConflicts = await LoadExternalSeatConflictsAsync(exam, context);
         foreach (var plan in plans)
         {
             var ownedSubjectIds = planSubjects
@@ -1430,7 +1422,7 @@ public partial class ExamSeatAllocationAppService(
                 continue;
             }
 
-            var validation = ValidateSeatingPlanFromContext(exam, plan, context);
+            var validation = ValidateSeatingPlanWithExternalConflicts(exam, plan, context, externalConflicts[plan.Id]);
             if (validation.IsValid)
                 readiness.ReadyPlanCount++;
 
@@ -1523,6 +1515,7 @@ public partial class ExamSeatAllocationAppService(
         Guid examId,
         PublishSeatingPlanInputDto input)
     {
+        await LockSeatingWritesAsync(examId);
         await seatingPlanNotifier.LockPublicationAsync(examId);
         return await PublishExaminationSeatingCoreAsync(await GetScopedExamAsync(examId), input);
     }
@@ -1591,8 +1584,36 @@ public partial class ExamSeatAllocationAppService(
     {
         var exam = await GetScopedExamAsync(examId);
         var plan = await ResolvePlanAsync(exam, seatingPlanId);
-        return ValidateSeatingPlanFromContext(exam, plan, await LoadSeatingReadContextAsync(exam));
+        var context = await LoadSeatingReadContextAsync(exam);
+        var externalConflicts = await LoadExternalSeatConflictsAsync(exam, context);
+        return ValidateSeatingPlanWithExternalConflicts(exam, plan, context, externalConflicts[plan.Id]);
     }
+
+    private static SeatingValidationResponseDto ValidateSeatingPlanWithExternalConflicts(
+        Exam exam, ExamSeatingPlan plan, SeatingReadContext context, IEnumerable<ExamSeatAllocation> conflicts)
+    {
+        var validation = ValidateSeatingPlanFromContext(exam, plan, context);
+        foreach (var allocation in conflicts)
+        {
+            validation.Blockers.Add(new SeatingValidationIssueDto
+            {
+                Code = "ROOM_SEAT_TIME_CONFLICT",
+                Message = $"Seat {allocation.SeatNumber} is already allocated to another examination at the same time.",
+                StudentId = allocation.StudentId,
+                RoomId = allocation.RoomId,
+                SeatId = $"{allocation.RoomId}:{allocation.SeatNumber}",
+                SeatNumber = allocation.SeatNumber,
+                SuggestedActionCode = "MOVE_TO_NEXT_AVAILABLE_SEAT",
+                SuggestedActionLabel = "Choose the next available seat"
+            });
+        }
+        validation.IsValid = validation.Blockers.Count == 0;
+        return validation;
+    }
+
+    private Task LockSeatingWritesAsync(Guid examId) =>
+        LazyServiceProvider.LazyGetRequiredService<IAdmissionAssessmentResourceLock>()
+            .AcquireAsync(CurrentTenant.Id, [examId]);
 
     private static SeatingValidationResponseDto ValidateSeatingPlanFromContext(Exam exam, ExamSeatingPlan plan, SeatingReadContext context)
     {
@@ -1804,8 +1825,10 @@ public partial class ExamSeatAllocationAppService(
         return System.Text.Json.JsonSerializer.Serialize(snapshot);
     }
 
-    public async Task<SeatingPlanDraftResponseDto> FinalizeSeatingPlanAsync(Guid examId, Guid? seatingPlanId = null)
+    [UnitOfWork(true)]
+    public virtual async Task<SeatingPlanDraftResponseDto> FinalizeSeatingPlanAsync(Guid examId, Guid? seatingPlanId = null)
     {
+        await LockSeatingWritesAsync(examId);
         var exam = await GetScopedExamAsync(examId);
         var plan = await ResolvePlanAsync(exam, seatingPlanId);
 
@@ -1840,6 +1863,7 @@ public partial class ExamSeatAllocationAppService(
     [UnitOfWork(true)]
     public async Task<SeatingPlanDraftResponseDto> PublishSeatingPlanAsync(Guid examId, PublishSeatingPlanInputDto input, Guid? seatingPlanId = null)
     {
+        await LockSeatingWritesAsync(examId);
         await seatingPlanNotifier.LockPublicationAsync(examId);
         var exam = await GetScopedExamAsync(examId);
         var plan = await ResolvePlanAsync(exam, seatingPlanId);
@@ -2128,11 +2152,12 @@ public partial class ExamSeatAllocationAppService(
         };
     }
 
-    [UnitOfWork]
+    [UnitOfWork(true)]
     public async Task<SeatingPlanDraftResponseDto> ApplyAutoAllocatePreviewAsync(
         Guid examId,
         ApplyAutoAllocatePreviewInputDto input)
     {
+        await LockSeatingWritesAsync(examId);
         var exam = await GetScopedExamAsync(examId);
         await ThrowIfExaminationSeatingPublishedAsync(examId);
         var plan = await ResolvePlanAsync(exam, input.SeatingPlanId);
@@ -2429,7 +2454,7 @@ public partial class ExamSeatAllocationAppService(
         var plan = await ResolvePlanAsync(exam, input.SeatingPlanId);
 
         var studentsQuery = await studentRepository.GetQueryableAsync();
-        var query = studentsQuery.Where(s => s.DivisionId == divisionId && s.StandardId == exam.StandardId);
+        var query = studentsQuery.Where(s => s.Status == StudentLifeCycleStatusEnum.Enrolled && s.DivisionId == divisionId && s.StandardId == exam.StandardId);
 
         if (plan.ScopeType == SeatingPlanScopeType.SingleSubject)
         {
@@ -2507,8 +2532,10 @@ public partial class ExamSeatAllocationAppService(
         };
     }
 
-    public async Task<SaveSeatAllocationResponseDto> SaveSeatAllocationAsync(Guid examId, SaveSeatAllocationRequestDto input)
+    [UnitOfWork(true)]
+    public virtual async Task<SaveSeatAllocationResponseDto> SaveSeatAllocationAsync(Guid examId, SaveSeatAllocationRequestDto input)
     {
+        await LockSeatingWritesAsync(examId);
         var exam = await GetScopedExamAsync(examId);
         await ThrowIfExaminationSeatingPublishedAsync(examId);
         var plan = await ResolvePlanAsync(exam, input.SeatingPlanId);
@@ -2736,7 +2763,7 @@ public partial class ExamSeatAllocationAppService(
 
         var allocCounts = await seatAllocationRepository.GetListAsync(a => examIds.Contains(a.ExamId));
         var studentQuery = (await studentRepository.GetQueryableAsync()).Where(student =>
-            student.StandardId == input.StandardId && student.DivisionId.HasValue &&
+            student.Status == StudentLifeCycleStatusEnum.Enrolled && student.StandardId == input.StandardId && student.DivisionId.HasValue &&
             allDivisionIds.Contains(student.DivisionId.Value));
         var studentCounts = await AsyncExecuter.ToListAsync(studentQuery.GroupBy(student => student.DivisionId!.Value)
             .Select(group => new { DivisionId = group.Key, Count = group.Count() }));

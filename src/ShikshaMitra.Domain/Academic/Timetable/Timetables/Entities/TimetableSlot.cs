@@ -54,6 +54,17 @@ public class TimetableSlot : Entity<Guid>
     #endregion
 
     #region Methods
+    public void UpdateSchedule(TimeOnly startTime, TimeOnly endTime, SlotType slotType,
+        BreakType? breakType, SubjectType? subjectType, Guid? electiveGroupId)
+    {
+        StartTime = startTime;
+        EndTime = endTime;
+        SlotType = slotType;
+        BreakType = breakType;
+        SubjectType = subjectType;
+        ElectiveGroupId = electiveGroupId;
+    }
+
     public void AddSubject(TimetableSlotSubject subject)
     {
         Subjects.Add(subject);

@@ -137,6 +137,8 @@ The subject chapters endpoint additionally returns `data.summary` with `totalCha
 
 `GET /api/mobile/v1/academics/syllabus/subjects/{subjectId}/resources` returns a standard page with `{ id, subjectId, chapterId, chapterName, title, topic, resourceType, fileName, contentType, size, url, publishedAt }` entries. `search` matches titles, chapter names, topics and filenames. Published student/public file resources and legacy documents belonging to published, portal-visible chapters are included. A legacy document retains its ID and upload timestamp, uses resourceType `Document` and reports size 0 when the size was never stored. The page is ordered by chapter number, chapter ID and resource ID. `url` is the existing authenticated chapter-resource download route scoped to the student and academic year. An unavailable subject returns not found. The resource library consists of uploaded files.
 
+Chapter list and detail `progressPercentage` represent submitted diary coverage or recorded division coverage. The additive nullable `plannedProgressPercentage` field represents approved lesson planning in the selected academic year and division. Dashboard completion counts and coverage use actual progress.
+
 ## Syllabus subject teachers
 
 Syllabus responses expose the additive teacherNames string array: each

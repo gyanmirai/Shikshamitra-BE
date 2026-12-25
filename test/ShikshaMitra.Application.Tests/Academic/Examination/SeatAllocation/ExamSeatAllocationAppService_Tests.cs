@@ -553,6 +553,50 @@ public partial class ExamSeatAllocationAppService_Tests : ShikshaMitraApplicatio
 	}
 
 	[Fact]
+	public async Task Overlapping_Examinations_Cannot_Reuse_The_Same_Seat()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (_currentTenant.Change(TestTenantId))
+			{
+				await EnsureAdminUserExistsAsync();
+				var occupied = await CreateSameRoomSingleSubjectPlansAsync(secondSubjectOnDifferentDate: true);
+				var (exam, subjectIds) = await CreateSessionExamAsync(scheduleSecondSubject: true);
+				var divisionId = exam.ExamDivisions.Single().DivisionId;
+				var subject = exam.ExamSubjects.Single(row => row.Id == subjectIds[0]);
+				subject.AddRoomAssignment(new ExamSubjectDivision(Guid.NewGuid(), subject.Id, divisionId,
+					occupied.Room.Capacity, [occupied.Room.Id]));
+				await _examRepository.UpdateAsync(exam, autoSave: true);
+				var standard = await _standardRepository.GetAsync(exam.StandardId);
+				var stage = await _stageRepository.GetAsync(standard.EducationMediumStageId);
+				var medium = await _educationMediumRepository.GetAsync(stage.EducationMediumId);
+				var board = await _educationBoardRepository.GetAsync(medium.EducationBoardId);
+				var student = CreateStudent(board.AcademicYearId, board.Id, medium.Id, stage.Id, standard.Id,
+					divisionId, 1, Guid.NewGuid().ToString("N"));
+				await _studentRepository.InsertAsync(student, autoSave: true);
+				var workspace = await _seatAllocationAppService.PrepareSeatingPlanAsync(exam.Id,
+					new PrepareSeatingPlanInputDto { Name = "Second exam seating", ExamSubjectIds = [subject.Id] });
+				var planId = workspace.SelectedSeatingPlanId!.Value;
+
+				var error = await Should.ThrowAsync<UserFriendlyException>(() => _seatAllocationAppService.SaveSeatAllocationAsync(exam.Id,
+					new SaveSeatAllocationRequestDto
+					{
+						SeatingPlanId = planId, RoomId = occupied.Room.Id,
+						Students = [new SaveSeatStudentDto { StudentId = student.Id, SeatNumber = 1, IsRoomAssign = true }]
+					}));
+				error.Code.ShouldBe("ROOM_SEAT_TIME_CONFLICT");
+
+				// Simulate an overlapping allocation persisted before this protection was available.
+				await _seatAllocationRepository.InsertAsync(new ExamSeatAllocation(Guid.NewGuid(), TestTenantId, planId,
+					exam.Id, student.Id, occupied.Room.Id, 1, null, true), autoSave: true);
+				var validation = await _seatAllocationAppService.ValidateSeatingPlanAsync(exam.Id, planId);
+				validation.IsValid.ShouldBeFalse();
+				validation.Blockers.ShouldContain(issue => issue.Code == "ROOM_SEAT_TIME_CONFLICT");
+			}
+		});
+	}
+
+	[Fact]
 	public async Task SaveSeatAllocationAsync_Should_Reject_A_Seat_From_An_Overlapping_Sibling_Plan()
 	{
 		await WithUnitOfWorkAsync(async () =>
@@ -1235,6 +1279,40 @@ public partial class ExamSeatAllocationAppService_Tests : ShikshaMitraApplicatio
 				var emptyPage = await _seatAllocationAppService.GetStudentsForDivisionAsync(exam.Id, divisionId, input);
 				emptyPage.TotalCount.ShouldBe(1);
 				emptyPage.Items.ShouldBeEmpty();
+			}
+		});
+	}
+
+	[Fact]
+	public async Task Withdrawn_Students_Are_Excluded_From_Seating_Selection_And_Allocation()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (_currentTenant.Change(TestTenantId))
+			{
+				await EnsureAdminUserExistsAsync();
+				var fixture = await CreateSameRoomSingleSubjectPlansAsync(secondSubjectOnDifferentDate: true);
+				var withdrawn = fixture.Students[1];
+				withdrawn.ChangeStatus(StudentLifeCycleStatusEnum.Left);
+				await _studentRepository.UpdateAsync(withdrawn, autoSave: true);
+
+				var selection = await _seatAllocationAppService.GetStudentsForDivisionAsync(fixture.Exam.Id,
+					fixture.DivisionId, new GetSeatStudentsInput { SeatingPlanId = fixture.SecondPlanId, PageSize = 10 });
+				selection.TotalCount.ShouldBe(1);
+				selection.Items.Single().StudentId.ShouldBe(fixture.Students[0].Id);
+
+				var preview = await _seatAllocationAppService.AutoAllocatePreviewAsync(fixture.Exam.Id,
+					new AutoAllocateRequestDto { SeatingPlanId = fixture.SecondPlanId, RoomIds = [fixture.Room.Id] });
+				preview.Assignments.Single().StudentId.ShouldBe(fixture.Students[0].Id);
+
+				var exception = await Should.ThrowAsync<UserFriendlyException>(() =>
+					_seatAllocationAppService.SaveSeatAllocationAsync(fixture.Exam.Id, new SaveSeatAllocationRequestDto
+					{
+						SeatingPlanId = fixture.SecondPlanId,
+						RoomId = fixture.Room.Id,
+						Students = [new SaveSeatStudentDto { StudentId = withdrawn.Id, SeatNumber = 2, IsRoomAssign = true }]
+					}));
+				exception.Message.ShouldContain("not eligible");
 			}
 		});
 	}

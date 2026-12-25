@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Calendar;
+using ShikshaMitra.Academic.ClassTeacher;
 using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.HomeworkAssignment;
 using ShikshaMitra.Academic.Notifications;
@@ -24,6 +25,7 @@ using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.Uow;
 using Volo.Abp.Users;
+using ClassTeacherAssignment = ShikshaMitra.Academic.ClassTeacher.ClassTeacher;
 
 namespace ShikshaMitra.Academic.Curriculum;
 
@@ -42,6 +44,7 @@ public partial class LessonPlanAppService(
     IRepository<AssignedSubjectChapter, Guid> chapterRepository,
     IRepository<TeacherSubjectAllocation, Guid> teacherSubjectAllocationRepository,
     IRepository<Employee, Guid> employeeRepository,
+    IRepository<ClassTeacherAssignment, Guid> classTeacherRepository,
     IRepository<IdentityUser, Guid> identityUserRepository,
     IRepository<AcademicCalendarDay, Guid> calendarDayRepository,
     IRepository<EmployeeLeave, Guid> employeeLeaveRepository,
@@ -68,7 +71,11 @@ public partial class LessonPlanAppService(
         var unscopedQuery = query;
 
         HashSet<Guid> accessibleTeacherIds = [];
-        if (!IsAdminUser() && !await HasClassTeacherAccessAsync())
+        if (!IsAdminUser() && await HasClassTeacherAccessAsync())
+        {
+            query = await FilterClassTeacherPlansAsync(query);
+        }
+        else if (!IsAdminUser())
         {
             accessibleTeacherIds = await GetCurrentAccessibleTeacherIdsAsync();
             if (accessibleTeacherIds.Count == 0)
@@ -140,7 +147,11 @@ public partial class LessonPlanAppService(
         }
 
         var unscopedLessonPlansQuery = lessonPlansQuery;
-        if (!IsAdminUser() && !await HasClassTeacherAccessAsync())
+        if (!IsAdminUser() && await HasClassTeacherAccessAsync())
+        {
+            lessonPlansQuery = await FilterClassTeacherPlansAsync(lessonPlansQuery);
+        }
+        else if (!IsAdminUser())
         {
             var scopedLessonPlansQuery = await userScopeAccessService.ApplyCurrentUserScopeAsync(lessonPlansQuery);
             var subjectOwnedPlanIds = await GetTeacherAndReporteeSubjectOwnedPlanIdsAsync(unscopedLessonPlansQuery, accessibleTeacherIds);
@@ -184,6 +195,13 @@ public partial class LessonPlanAppService(
             // Project only this teacher's periods for the requested weekday. Starting
             // at the timetable root preserves ABP's tenant filter for child slots.
             var timetableQuery = await timetableRepository.GetQueryableAsync();
+            if (!IsAdminUser() && await HasClassTeacherAccessAsync() &&
+                !(await GetCurrentAccessibleTeacherIdsAsync()).Contains(targetTeacherId))
+            {
+                var assignments = await GetCurrentClassTeacherAssignmentsAsync();
+                timetableQuery = timetableQuery.Where(timetable => assignments.Any(assignment =>
+                    assignment.StandardId == timetable.StandardId && assignment.DivisionId == timetable.DivisionId));
+            }
             var teachingSlotsQuery =
                 from timetable in timetableQuery
                 where timetable.Status == TimetableStatus.Published
@@ -365,7 +383,7 @@ public partial class LessonPlanAppService(
         var plan = await lessonPlanRepository.GetAsync(id);
         await EnsureLessonPlanAccessAsync(plan, "lesson-plan-read");
 
-        if (!IsAdminUser() && !await HasClassTeacherAccessAsync())
+        if (!IsAdminUser() && !await IsClassTeacherForPlanAsync(plan))
         {
             var accessibleTeacherIds = await GetCurrentAccessibleTeacherIdsAsync();
             if (accessibleTeacherIds.Count == 0 || !accessibleTeacherIds.Contains(plan.TeacherId))
@@ -409,7 +427,7 @@ public partial class LessonPlanAppService(
     [UnitOfWork(true)]
     public async Task<LessonPlanDto> CreateAsync(CreateLessonPlanDto input)
     {
-        await EnsureOwnTeacherRecordAsync(input.TeacherId, "create");
+        await EnsureOwnTeacherRecordAsync(input.TeacherId, input.StandardId, input.DivisionId, input.AcademicYearId, "create");
         await EnsureChapterMatchesPlanTargetAsync(input.ChapterId, input.StandardId, input.SubjectId);
 
         // PlannedDate is a school-calendar date selected in the browser. Preserve the
@@ -557,7 +575,7 @@ public partial class LessonPlanAppService(
         await EnsureLessonPlanAccessAsync(lessonPlan, "lesson-plan-approve");
         await EnsureReviewerIsNotPlanOwnerAsync(lessonPlan);
 
-        if (!await HasClassTeacherAccessAsync() && !await IsReportingManagerOrAdminAsync(lessonPlan.TeacherId))
+        if (!await IsClassTeacherForPlanAsync(lessonPlan) && !await IsReportingManagerOrAdminAsync(lessonPlan.TeacherId))
         {
             throw new AbpAuthorizationException("You can only review lesson plans of employees in your reporting hierarchy.");
         }
@@ -584,7 +602,7 @@ public partial class LessonPlanAppService(
         await EnsureLessonPlanAccessAsync(lessonPlan, "lesson-plan-reject");
         await EnsureReviewerIsNotPlanOwnerAsync(lessonPlan);
 
-        if (!await HasClassTeacherAccessAsync() && !await IsReportingManagerOrAdminAsync(lessonPlan.TeacherId))
+        if (!await IsClassTeacherForPlanAsync(lessonPlan) && !await IsReportingManagerOrAdminAsync(lessonPlan.TeacherId))
         {
             throw new AbpAuthorizationException("You can only review lesson plans of employees in your reporting hierarchy.");
         }
@@ -611,7 +629,7 @@ public partial class LessonPlanAppService(
         await EnsureLessonPlanAccessAsync(lessonPlan, "lesson-plan-request-changes");
         await EnsureReviewerIsNotPlanOwnerAsync(lessonPlan);
 
-        if (!await HasClassTeacherAccessAsync() && !await IsReportingManagerOrAdminAsync(lessonPlan.TeacherId))
+        if (!await IsClassTeacherForPlanAsync(lessonPlan) && !await IsReportingManagerOrAdminAsync(lessonPlan.TeacherId))
         {
             throw new AbpAuthorizationException("You can only review lesson plans of employees in your reporting hierarchy.");
         }
@@ -645,7 +663,7 @@ public partial class LessonPlanAppService(
     {
         var lessonPlan = await lessonPlanRepository.GetAsync(id);
         await EnsureLessonPlanAccessAsync(lessonPlan, "lesson-plan-create-homework");
-        await EnsureOwnTeacherRecordAsync(lessonPlan.TeacherId, "create homework from");
+        await EnsureOwnTeacherRecordAsync(lessonPlan.TeacherId, lessonPlan, "create homework from");
 
         if (lessonPlan.Status != LessonPlanStatus.Approved)
         {
@@ -692,7 +710,11 @@ public partial class LessonPlanAppService(
         var unscopedPlanQuery = planQuery;
 
         HashSet<Guid> accessibleTeacherIds = [];
-        if (!IsAdminUser() && !await HasClassTeacherAccessAsync())
+        if (!IsAdminUser() && await HasClassTeacherAccessAsync())
+        {
+            planQuery = await FilterClassTeacherPlansAsync(planQuery);
+        }
+        else if (!IsAdminUser())
         {
             accessibleTeacherIds = await GetCurrentAccessibleTeacherIdsAsync();
             if (accessibleTeacherIds.Count == 0)
@@ -770,7 +792,7 @@ public partial class LessonPlanAppService(
     {
         await EnsureLessonPlanAccessAsync(diaryPlan, "teacher-diary-read");
 
-        if (!IsAdminUser() && !await HasClassTeacherAccessAsync())
+        if (!IsAdminUser() && !await IsClassTeacherForPlanAsync(diaryPlan))
         {
             var accessibleTeacherIds = await GetCurrentAccessibleTeacherIdsAsync();
             if (accessibleTeacherIds.Count == 0 || !accessibleTeacherIds.Contains(diary.TeacherId))
@@ -783,7 +805,7 @@ public partial class LessonPlanAppService(
     internal async Task EnsureDiaryWriteAccessAsync(TeacherDiary diary, LessonPlan plan)
     {
         await EnsureLessonPlanAccessAsync(plan, "teacher-diary-evidence");
-        await EnsureOwnTeacherRecordAsync(diary.TeacherId, "update");
+        await EnsureOwnTeacherRecordAsync(diary.TeacherId, plan, "update");
     }
 
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_LessonPlan.Add)]
@@ -791,7 +813,7 @@ public partial class LessonPlanAppService(
     {
         var plan = await lessonPlanRepository.GetAsync(input.LessonPlanId);
         await EnsureLessonPlanAccessAsync(plan, "teacher-diary-create");
-        await EnsureOwnTeacherRecordAsync(plan.TeacherId, "create a diary for");
+        await EnsureOwnTeacherRecordAsync(plan.TeacherId, plan, "create a diary for");
         await EnsureTeacherDiaryAllowedAsync(plan, input);
 
         var existing = await teacherDiaryRepository.FirstOrDefaultAsync(x => x.LessonPlanId == input.LessonPlanId);
@@ -813,7 +835,7 @@ public partial class LessonPlanAppService(
         var diary = await teacherDiaryRepository.GetAsync(id);
         var existingPlan = await lessonPlanRepository.GetAsync(diary.LessonPlanId);
         await EnsureLessonPlanAccessAsync(existingPlan, "teacher-diary-update");
-        await EnsureOwnTeacherRecordAsync(diary.TeacherId, "modify");
+        await EnsureOwnTeacherRecordAsync(diary.TeacherId, existingPlan, "modify");
 
         if (input.LessonPlanId != diary.LessonPlanId)
         {
@@ -834,7 +856,7 @@ public partial class LessonPlanAppService(
         var diary = await teacherDiaryRepository.GetAsync(id);
         var plan = await lessonPlanRepository.GetAsync(diary.LessonPlanId);
         await EnsureLessonPlanAccessAsync(plan, "teacher-diary-submit");
-        await EnsureOwnTeacherRecordAsync(diary.TeacherId, "submit");
+        await EnsureOwnTeacherRecordAsync(diary.TeacherId, plan, "submit");
         diary.Submit();
 
         await teacherDiaryRepository.UpdateAsync(diary);
@@ -1050,7 +1072,7 @@ public partial class LessonPlanAppService(
             return;
         }
 
-        if (IsAdminUser() || await HasClassTeacherAccessAsync())
+        if (IsAdminUser() || await IsClassTeacherForPlanAsync(lessonPlan))
         {
             return;
         }
@@ -1153,9 +1175,13 @@ public partial class LessonPlanAppService(
             .ToHashSet();
     }
 
-    private async Task EnsureOwnTeacherRecordAsync(Guid teacherId, string action)
+    private Task EnsureOwnTeacherRecordAsync(Guid teacherId, LessonPlan plan, string action) =>
+        EnsureOwnTeacherRecordAsync(teacherId, plan.StandardId, plan.DivisionId, plan.AcademicYearId, action);
+
+    private async Task EnsureOwnTeacherRecordAsync(Guid teacherId, Guid standardId, Guid divisionId,
+        Guid? academicYearId, string action)
     {
-        if (IsAdminUser() || await HasClassTeacherAccessAsync())
+        if (IsAdminUser() || await IsClassTeacherForTargetAsync(standardId, divisionId, academicYearId))
         {
             return;
         }
@@ -1211,6 +1237,46 @@ public partial class LessonPlanAppService(
 			? classTeacherAccessService.HasAssignmentAsync(CurrentUser.Id.Value)
 			: Task.FromResult(false);
 
+    private async Task<IQueryable<ClassTeacherAssignment>> GetCurrentClassTeacherAssignmentsAsync()
+    {
+        var tenantId = CurrentTenant.Id;
+        var userId = CurrentUser.Id;
+        var identity = userId.HasValue ? await identityUserRepository.FindAsync(userId.Value) : null;
+        if (identity is not { IsActive: true } || identity.TenantId != tenantId)
+            return (await classTeacherRepository.GetQueryableAsync()).Where(_ => false);
+
+        var employeeIds = (await employeeRepository.GetQueryableAsync())
+            .Where(employee => employee.UserId == userId && employee.TenantId == tenantId)
+            .Select(employee => employee.Id);
+        return (await classTeacherRepository.GetQueryableAsync()).Where(assignment =>
+            tenantId.HasValue && assignment.TenantId == tenantId &&
+            assignment.Status == ClassTeacherAssignmentStatus.Active && employeeIds.Contains(assignment.TeacherId));
+    }
+
+    private Task<bool> IsClassTeacherForPlanAsync(LessonPlan plan) =>
+        IsClassTeacherForTargetAsync(plan.StandardId, plan.DivisionId, plan.AcademicYearId);
+
+    private async Task<bool> IsClassTeacherForTargetAsync(Guid standardId, Guid divisionId, Guid? academicYearId)
+    {
+        if (!await HasClassTeacherAccessAsync())
+            return false;
+
+        var assignments = await GetCurrentClassTeacherAssignmentsAsync();
+        return await AsyncExecuter.AnyAsync(assignments.Where(assignment =>
+            assignment.StandardId == standardId && assignment.DivisionId == divisionId &&
+            (!assignment.AcademicYearId.HasValue || assignment.AcademicYearId == academicYearId)));
+    }
+
+    private async Task<IQueryable<LessonPlan>> FilterClassTeacherPlansAsync(IQueryable<LessonPlan> plans)
+    {
+        var assignments = await GetCurrentClassTeacherAssignmentsAsync();
+        var accessibleTeacherIds = (await GetCurrentAccessibleTeacherIdsAsync()).ToArray();
+        return plans.Where(plan => Enumerable.Contains(accessibleTeacherIds, plan.TeacherId) ||
+            assignments.Any(assignment => assignment.StandardId == plan.StandardId &&
+                assignment.DivisionId == plan.DivisionId &&
+                (!assignment.AcademicYearId.HasValue || assignment.AcademicYearId == plan.AcademicYearId)));
+    }
+
     private async Task<bool> IsReportingManagerOrAdminAsync(Guid planTeacherId)
     {
         if (IsAdminUser())
@@ -1262,7 +1328,7 @@ public partial class LessonPlanAppService(
             await EnsureCanReviewLessonPlansAsync();
             await EnsureLessonPlanAccessAsync(plan, "lesson-plan-review-notification");
             await EnsureReviewerIsNotPlanOwnerAsync(plan);
-            return await HasClassTeacherAccessAsync() || await IsReportingManagerOrAdminAsync(plan.TeacherId);
+            return await IsClassTeacherForPlanAsync(plan) || await IsReportingManagerOrAdminAsync(plan.TeacherId);
         }
         catch (AbpAuthorizationException) { return false; }
         catch (BusinessException error) when (error.Code == UserScopeErrorCodes.AccessDenied) { return false; }

@@ -1,3 +1,4 @@
+using ShikshaMitra.Constants.Permissions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -23,6 +24,7 @@ using Volo.Abp.Uow;
 namespace ShikshaMitra.Academic.Calendar;
 
 [Authorize]
+[RemoteService(false)]
 public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarAppService
 {
     private readonly IRepository<AcademicCalendar, Guid> _calendarRepository;
@@ -86,6 +88,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
 
     // ─── Calendar Setup CRUD ────────────────────────────────────────────────
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.View)]
     public async Task<PagedResultDto<AcademicCalendarDto>> GetCalendarsAsync(Guid? academicMediumId, CalendarStatus? status)
     {
         var query = await _calendarRepository.GetQueryableAsync();
@@ -109,6 +112,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return new PagedResultDto<AcademicCalendarDto>(items.Count, dtos);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.View)]
     public async Task<AcademicCalendarDto> GetCalendarByIdAsync(Guid id)
     {
         var calendar = await _calendarRepository.GetAsync(id);
@@ -144,6 +148,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         }
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.Add)]
     public async Task<AcademicCalendarDto> CreateCalendarAsync(CreateCalendarDto input)
     {
         await _academicMediumRepository.GetAsync(input.AcademicMediumId);
@@ -179,6 +184,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return ObjectMapper.Map<AcademicCalendar, AcademicCalendarDto>(calendar);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.Edit)]
     public async Task<AcademicCalendarDto> UpdateCalendarAsync(Guid id, UpdateCalendarDto input)
     {
         var calendar = await _calendarRepository.GetAsync(id);
@@ -210,6 +216,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return ObjectMapper.Map<AcademicCalendar, AcademicCalendarDto>(calendar);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.Delete)]
     public async Task DeleteCalendarAsync(Guid id)
     {
         var calendar = await _calendarRepository.GetAsync(id);
@@ -232,6 +239,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
     }
 
     [UnitOfWork(true)]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.Edit)]
     public async Task<AcademicCalendarDto> PublishCalendarAsync(Guid id)
     {
         var calendar = await _calendarRepository.GetAsync(id);
@@ -254,6 +262,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return ObjectMapper.Map<AcademicCalendar, AcademicCalendarDto>(calendar);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.Edit)]
     public async Task<AcademicCalendarDto> ArchiveCalendarAsync(Guid id)
     {
         var calendar = await _calendarRepository.GetAsync(id);
@@ -275,6 +284,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
 
     // ─── Calendar Days CRUD ─────────────────────────────────────────────────
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.View)]
     public async Task<List<AcademicCalendarDayDto>> GetCalendarDaysAsync(Guid calendarId, DayType? dayType, int? month, int? year)
     {
         var query = await _calendarDayRepository.GetQueryableAsync();
@@ -417,6 +427,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
 			out examId);
 	}
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.Add)]
     public async Task<AcademicCalendarDayDto> CreateCalendarDayAsync(Guid calendarId, CreateCalendarDayDto input)
     {
         return await CreateCalendarDayAsync(calendarId, input, null);
@@ -426,6 +437,8 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         Guid calendarId, CreateCalendarDayDto input, AcademicCalendarAuditWriter.ActorSnapshot? actor)
     {
         var calendar = await _calendarRepository.GetAsync(calendarId);
+        if (input.DayType == DayType.EmergencyClosure)
+            throw new UserFriendlyException("Declare emergency closures through the emergency closure workflow.");
         var details = NormalizeDayDetails(input);
         var resolved = await ResolveExamScheduleAsync(calendar, details, input.Date.DateTime.Date);
         details = resolved.Details;
@@ -715,6 +728,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         }
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.Add)]
     public async Task<List<AcademicCalendarDayDto>> CreateCalendarDaysBulkAsync(Guid calendarId, CreateCalendarDaysBulkDto input)
     {
         var result = new List<AcademicCalendarDayDto>();
@@ -728,9 +742,12 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
     }
 
     [UnitOfWork(true)]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.Edit)]
     public async Task<AcademicCalendarDayDto> UpdateCalendarDayAsync(Guid id, CreateCalendarDayDto input)
     {
         var day = await _calendarDayRepository.GetAsync(id);
+        if (day.DayType == DayType.EmergencyClosure || input.DayType == DayType.EmergencyClosure)
+            throw new UserFriendlyException("Update emergency closures through the emergency closure workflow.");
         var oldVal = System.Text.Json.JsonSerializer.Serialize(day);
         var calendar = await _calendarRepository.GetAsync(day.AcademicCalendarId);
         var details = NormalizeDayDetails(input);
@@ -1099,6 +1116,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
     }
 
     [UnitOfWork(isTransactional: true)]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.Delete)]
     public async Task DeleteCalendarDayAsync(Guid id)
     {
         var day = await _calendarDayRepository.GetAsync(id);
@@ -1122,12 +1140,14 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
 
     // ─── Working Hours ──────────────────────────────────────────────────────
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_Settings.View)]
     public async Task<List<AcademicCalendarWorkingHourDto>> GetWorkingHoursAsync(Guid calendarId)
     {
         var items = await _workingHourRepository.GetListAsync(w => w.AcademicCalendarId == calendarId);
         return ObjectMapper.Map<List<AcademicCalendarWorkingHour>, List<AcademicCalendarWorkingHourDto>>(items);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_Settings.Edit)]
     public async Task<AcademicCalendarWorkingHourDto> CreateWorkingHourAsync(Guid calendarId, AcademicCalendarWorkingHourDto input)
     {
         var id = GuidGenerator.Create();
@@ -1157,6 +1177,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return ObjectMapper.Map<AcademicCalendarWorkingHour, AcademicCalendarWorkingHourDto>(wh);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_Settings.Edit)]
     public async Task<AcademicCalendarWorkingHourDto> UpdateWorkingHourAsync(Guid id, AcademicCalendarWorkingHourDto input)
     {
         var wh = await _workingHourRepository.GetAsync(id);
@@ -1185,6 +1206,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return ObjectMapper.Map<AcademicCalendarWorkingHour, AcademicCalendarWorkingHourDto>(wh);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_Settings.Edit)]
     public async Task DeleteWorkingHourAsync(Guid id)
     {
         var wh = await _workingHourRepository.GetAsync(id);
@@ -1203,6 +1225,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
 
     // ─── Date Validation ────────────────────────────────────────────────────
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.View)]
     public async Task<CheckDateResponseDto> CheckDateAsync(CheckDateQueryDto input)
     {
         var inputDate = input.Date.DateTime;
@@ -1294,7 +1317,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
 
     // ─── Emergency Closures ─────────────────────────────────────────────────
 
-    [AllowAnonymous]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_EmergencyClosure.View)]
     public async Task<PagedResultDto<EmergencyClosureListItemDto>> GetEmergencyClosuresAsync(
         Guid? academicMediumId,
         CalendarDayStatus? status,
@@ -1362,8 +1385,8 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return new PagedResultDto<EmergencyClosureListItemDto>(totalCount, items);
     }
 
-    [AllowAnonymous]
     [UnitOfWork(isTransactional: true)]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_EmergencyClosure.Add)]
     public async Task<List<AcademicCalendarDayDto>> CreateEmergencyClosureAsync(CreateEmergencyClosureDto input)
     {
         var startDate = (input.StartDate ?? input.Date).DateTime.Date;
@@ -1384,6 +1407,9 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
             throw new UserFriendlyException("Closure end time must be after the start time.");
         }
 
+        var policy = await RequireEmergencyClosureActivationAsync(input.AcademicMediumId);
+        input.AutoScanImpacts &= policy?.AutoScanImpactedActivities ?? true;
+
         var results = new List<AcademicCalendarDayDto>();
         for (var closureDate = startDate; closureDate <= endDate; closureDate = closureDate.AddDays(1))
         {
@@ -1395,6 +1421,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
     }
 
     [UnitOfWork(isTransactional: true)]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_EmergencyClosure.Edit)]
     public async Task<AcademicCalendarDayDto> UpdateEmergencyClosureAsync(Guid dayId, UpdateEmergencyClosureDto input)
     {
         var day = await _calendarDayRepository.GetAsync(dayId);
@@ -1425,6 +1452,8 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         }
 
         var calendar = await _calendarRepository.GetAsync(day.AcademicCalendarId);
+        var policy = await RequireEmergencyClosureActivationAsync(calendar.AcademicMediumId);
+        input.AutoScanImpacts &= policy?.AutoScanImpactedActivities ?? true;
         await _calendarManager.ValidateDayRangeAsync(calendar, targetDate);
 
         var targetStandardIds = input.AppliesToAll
@@ -1504,6 +1533,18 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
             new AcademicEmergencyClosureAudience(input.NotifyTeachers, input.NotifyParents, input.NotifyStudents));
 
         return ObjectMapper.Map<AcademicCalendarDay, AcademicCalendarDayDto>(day);
+    }
+
+    private async Task<AcademicCalendarSetting?> RequireEmergencyClosureActivationAsync(Guid? academicMediumId)
+    {
+        var setting = academicMediumId.HasValue
+            ? await _settingRepository.FirstOrDefaultAsync(row => row.TenantId == CurrentTenant.Id && row.AcademicMediumId == academicMediumId.Value)
+            : null;
+        if (setting?.EnableEmergencyClosure == false)
+            throw new UserFriendlyException("Emergency closures are disabled for this academic medium.");
+        if (setting?.EmergencyClosureRequiresPrincipalApproval == true)
+            await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_EmergencyClosure.Approve);
+        return setting;
     }
 
     private async Task CreateEmergencyClosureForDateAsync(
@@ -1692,8 +1733,8 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return candidate;
     }
 
-    [AllowAnonymous]
     [UnitOfWork(isTransactional: true)]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_EmergencyClosure.Delete)]
     public async Task CancelEmergencyClosureAsync(Guid dayId)
     {
         var day = await _calendarDayRepository.GetAsync(dayId);
@@ -1731,6 +1772,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
 
     // ─── Impact Logs ────────────────────────────────────────────────────────
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_ImpactLogs.View)]
     public async Task<PagedResultDto<CalendarImpactLogDto>> GetImpactLogsAsync(
         Guid? calendarDayId,
         CalendarImpactType? impactType,
@@ -1767,12 +1809,14 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         );
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_ImpactLogs.View)]
     public async Task<List<CalendarImpactLogDto>> GetImpactLogsByDayAsync(Guid calendarDayId)
     {
         var items = await _impactLogRepository.GetListAsync(x => x.AcademicCalendarDayId == calendarDayId);
         return ObjectMapper.Map<List<CalendarImpactLog>, List<CalendarImpactLogDto>>(items);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_ImpactLogs.Edit)]
     public async Task ResolveImpactLogAsync(Guid id, ResolveImpactLogDto input)
     {
         var log = await _impactLogRepository.GetAsync(id);
@@ -1780,6 +1824,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         await _impactLogRepository.UpdateAsync(log);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_ImpactLogs.Edit)]
     public async Task IgnoreImpactLogAsync(Guid id, IgnoreImpactLogDto input)
     {
         var log = await _impactLogRepository.GetAsync(id);
@@ -1787,6 +1832,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         await _impactLogRepository.UpdateAsync(log);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_ImpactLogs.Edit)]
     public async Task RescheduleImpactLogAsync(Guid id, RescheduleImpactLogDto input)
     {
         var log = await _impactLogRepository.GetAsync(id);
@@ -1796,6 +1842,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
 
     // ─── Audit Logs ─────────────────────────────────────────────────────────
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_AuditLogs.View)]
     public async Task<PagedResultDto<AcademicCalendarAuditLogDto>> GetAuditLogsAsync(
         Guid? calendarId,
         CalendarAuditAction? action,
@@ -1826,6 +1873,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         );
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_AuditLogs.View)]
     public async Task<List<AcademicCalendarAuditLogDto>> GetAuditLogsByCalendarAsync(Guid calendarId)
     {
         var items = await _auditLogRepository.GetListAsync(x =>
@@ -1834,6 +1882,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return await MapAuditLogsWithReviewNotesAsync(items.OrderByDescending(x => x.ChangedAt));
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_AuditLogs.View)]
     public async Task<List<AcademicCalendarAuditLogDto>> GetAuditLogsByDayAsync(Guid calendarDayId)
     {
         var items = await _auditLogRepository.GetListAsync(x =>
@@ -1842,6 +1891,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return await MapAuditLogsWithReviewNotesAsync(items.OrderByDescending(x => x.ChangedAt));
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_AuditLogs.Add)]
     public async Task<AuditLogReviewNoteDto> AddAuditLogReviewNoteAsync(Guid auditLogId, AddAuditLogReviewNoteDto input)
     {
         var auditLog = await _auditLogRepository.GetAsync(auditLogId);
@@ -1993,6 +2043,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         CreatedAt = note.CreatedAt
     };
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_AuditLogs.View)]
     public async Task<AcademicCalendarAuditSummaryDto> GetAuditLogsSummaryAsync()
     {
         var query = await _auditLogRepository.GetQueryableAsync();
@@ -2039,6 +2090,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
 
     // ─── Settings ───────────────────────────────────────────────────────────
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_Settings.View)]
     public async Task<AcademicCalendarSettingDto> GetCalendarSettingsAsync(Guid academicMediumId)
     {
         var setting = await _settingRepository.FirstOrDefaultAsync(s => s.AcademicMediumId == academicMediumId);
@@ -2052,6 +2104,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return ObjectMapper.Map<AcademicCalendarSetting, AcademicCalendarSettingDto>(setting);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_Settings.Edit)]
     public async Task<AcademicCalendarSettingDto> CreateCalendarSettingsAsync(AcademicCalendarSettingDto input)
     {
         if (!input.AcademicMediumId.HasValue)
@@ -2108,6 +2161,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
         return ObjectMapper.Map<AcademicCalendarSetting, AcademicCalendarSettingDto>(setting);
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_Settings.Edit)]
     public async Task<AcademicCalendarSettingDto> UpdateCalendarSettingsAsync(Guid id, AcademicCalendarSettingDto input)
     {
         var setting = await _settingRepository.GetAsync(id);
@@ -2159,6 +2213,7 @@ public class AcademicCalendarAppService : ApplicationService, IAcademicCalendarA
 
     // ─── Dashboard statistics ────────────────────────────────────────────────
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_Dashboard.View)]
     public async Task<CalendarDashboardDto> GetCalendarDashboardAsync(Guid academicMediumId)
     {
         var calendar = await _calendarRepository.FirstOrDefaultAsync(c =>

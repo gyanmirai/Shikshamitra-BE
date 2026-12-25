@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Examination.Exams;
+using ShikshaMitra.Academic.Examination.Results;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Academic.Reports;
@@ -99,11 +100,11 @@ public partial class AcademicReportGenerator
             cancellationToken.ThrowIfCancellationRequested();
             var exam = await asyncExecuter.FirstOrDefaultAsync(exams.OrderBy(exam => exam.Id).Skip(examOffset).Take(1), cancellationToken);
             if (exam == null) yield break;
-            var max = exam.ExamSubjects.Sum(subject => subject.TotalMarks ?? 0);
-            var passing = exam.ExamSubjects.Sum(subject => subject.PassingMarks ?? 0);
             var date = exam.ExamSubjects.Where(subject => subject.ExamDate.HasValue).OrderBy(subject => subject.ExamDate)
                 .Select(subject => subject.ExamDate!.Value.ToString("yyyy-MM-dd")).FirstOrDefault() ?? "—";
             var allMarks = (await examMarkRepository.GetQueryableAsync()).Where(mark => mark.ExamId == exam.Id);
+            if (request.Filters.DivisionIds is { Count: > 0 } allowedDivisions)
+                allMarks = allMarks.Where(mark => Enumerable.Contains(allowedDivisions, mark.DivisionId));
             await foreach (var ranked in ReadExamRankBatchesAsync(allMarks, batchSize, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -111,6 +112,7 @@ public partial class AcademicReportGenerator
                 if (selected.Count > 0)
                 {
                     var marks = await asyncExecuter.ToListAsync(targetMarks.Where(mark => mark.ExamId == exam.Id && selected.Contains(mark.StudentId)), cancellationToken);
+                    var outcomes = await LoadStudentHistoryOutcomesAsync(exam, marks, cancellationToken);
                     var students = allBatch
                         ? await asyncExecuter.ToListAsync(studentQuery.Where(student => selected.Contains(student.Id)), cancellationToken)
                         : [];
@@ -119,15 +121,14 @@ public partial class AcademicReportGenerator
                     foreach (var group in marks.GroupBy(mark => mark.StudentId))
                     {
                         if (allBatch && !studentMap.ContainsKey(group.Key)) continue;
-                        var absent = group.All(mark => mark.IsAbsent);
-                        var obtained = group.Where(mark => !mark.IsAbsent).Sum(mark => mark.MarksObtained ?? 0);
-                        var percentage = max > 0 ? Math.Round(obtained / max * 100, 2) : 0;
+                        var outcome = outcomes[group.Key];
+                        var absent = outcome.Status == ExamStudentResultStatus.Absent;
                         var row = new Dictionary<string, string?>
                         {
-                            ["ExamName"] = exam.ExamName, ["TotalMarks"] = max.ToString("F0"),
-                            ["ObtainedMarks"] = absent ? "Absent" : obtained.ToString("F2"), ["Percentage"] = absent ? "—" : $"{percentage}%",
-                            ["Grade"] = absent ? "—" : ComputeGrade(obtained, max), ["Rank"] = absent ? "—" : rankMap[group.Key].ToString(),
-                            ["ResultStatus"] = absent ? "Absent" : obtained >= passing ? "Pass" : "Fail"
+                            ["ExamName"] = exam.ExamName, ["TotalMarks"] = outcome.Total.ToString("F0"),
+                            ["ObtainedMarks"] = absent ? "Absent" : outcome.Obtained.ToString("F2"), ["Percentage"] = absent ? "—" : $"{outcome.Percentage}%",
+                            ["Grade"] = absent ? "—" : outcome.Grade, ["Rank"] = absent ? "—" : rankMap[group.Key].ToString(),
+                            ["ResultStatus"] = outcome.Status.ToString()
                         };
                         if (allBatch)
                         {

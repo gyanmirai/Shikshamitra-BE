@@ -2,13 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Common;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
@@ -33,7 +37,8 @@ public class TeacherAssignmentAppService(
 	IdentityUserManager identityUserManager,
 	IDistributedCache<List<TeacherInfoDto>> teacherCache,
 	IGuidGenerator guidGenerator,
-	ILogger<TeacherAssignmentAppService> logger
+	ILogger<TeacherAssignmentAppService> logger,
+	AcademicHierarchyQueryScope hierarchyScope
 ) : ApplicationService, ITeacherAssignmentAppService
 {
 	public async Task<TeacherAssignmentGridResponseDto> GetTeacherAssignmentsForClassAsync(
@@ -337,6 +342,7 @@ public class TeacherAssignmentAppService(
 		}
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SubjectAssignment.Add)]
 	[UnitOfWork(true)]
 	public async Task<ApiSuccessResponseDto> SaveTeacherAssignmentsForClassAsync(
 		SaveTeacherAssignmentsDto input
@@ -441,6 +447,12 @@ public class TeacherAssignmentAppService(
 
 			// Validate divisions exist
 			var divisionIds = input.Assignments.Select(a => a.DivisionId).Distinct().ToList();
+			var scopedDivisions = await hierarchyScope.DivisionsAsync(await divisionRepository.GetQueryableAsync());
+			var accessibleCount = await AsyncExecuter.CountAsync(scopedDivisions.Where(division =>
+				division.StandardId == input.ClassId && Enumerable.Contains(divisionIds, division.Id)));
+			if (accessibleCount != divisionIds.Count)
+				throw new BusinessException(UserScopeErrorCodes.AccessDenied);
+
 
 			List<Division> divisions;
 			try

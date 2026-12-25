@@ -18,9 +18,10 @@ public class TimetableController(
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.Timetable_TimetableManagement.View)]
     public async Task<TimetableResponseDto> GetByStandardAndDivisionAsync(
         [FromRoute] Guid standardId,
-        [FromRoute] Guid divisionId)
+        [FromRoute] Guid divisionId,
+        [FromQuery] bool includeDraft = false)
     {
-        return await timetableAppService.GetByStandardAndDivisionAsync(standardId, divisionId);
+        return await timetableAppService.GetByStandardAndDivisionAsync(standardId, divisionId, includeDraft);
     }
 
     [HttpGet("by-employee/{employeeId}")]

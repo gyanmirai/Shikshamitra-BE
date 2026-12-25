@@ -28,7 +28,9 @@ public sealed class MarksWorkflowNotification(IRepository<NotificationRule, Guid
 		var token = cancellation.Token;
 		if (!await queries.AnyAsync((await rules.GetQueryableAsync()).Where(x =>
 			x.TenantId == school && x.IsEnabled && !x.IsDeleted && x.EventKey == eventKey), token)) return;
+		var actorId = state.Status == ExamMarksWorkflowStatus.Submitted
+			? state.SubmittedByUserId ?? state.LastModifierId : state.LastModifierId;
 		await writer.WriteAsync(new(eventKey, MarksNotificationSource.Type, state.Id, MarksNotificationSource.Revision(changedAt),
-			LearningTaskNotificationRecordReader.AsUtc(changedAt), [], state.LastModifierId), token);
+			LearningTaskNotificationRecordReader.AsUtc(changedAt), [], actorId), token);
 	}
 }

@@ -20,12 +20,11 @@ public static class MobileSubmissionRules
 		!closed && (submission == null || !BlocksFirstSubmissionCompiled(submission));
 
 	public static bool CanEdit(StudentSubmissionEntity? submission, DateTime dueDate, DateTime now, bool closed) =>
-		now <= dueDate && IsOpen(submission, closed);
-
-	private static bool IsOpen(StudentSubmissionEntity? submission, bool closed) =>
-		!closed && submission?.ReviewedAt == null && (submission == null || submission.Status is SubmissionStatus.Draft or SubmissionStatus.NotSubmitted ||
-			(submission.Status == SubmissionStatus.NeedsReview && submission.SubmissionDate == null && submission.ReviewedAt == null) ||
-			(submission.Status is SubmissionStatus.Submitted or SubmissionStatus.Late && !submission.ReviewedAt.HasValue));
+		!closed && now <= dueDate &&
+		(submission == null ||
+		 (submission.Status == SubmissionStatus.NeedsReview && submission.SubmissionDate.HasValue) ||
+		 (submission.ReviewedAt == null && submission.Status is SubmissionStatus.Draft or
+			 SubmissionStatus.NotSubmitted or SubmissionStatus.NeedsReview or SubmissionStatus.Submitted or SubmissionStatus.Late));
 
 	public static void Validate(StudentSubmissionEntity? submission, DateTime dueDate, DateTime now, bool closed,
 		SubmissionType type, bool draft, bool replace, string? text, int attachments, bool acknowledged = false)

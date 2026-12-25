@@ -60,6 +60,21 @@ public class ExamResultDetail : FullAuditedEntity<Guid>, IMultiTenant
         TenantId = tenantId;
     }
 
+    public void Regenerate(double totalMaxMarks, double totalObtainedMarks, double percentage,
+        string grade, int? classRank, ExamStudentResultStatus resultStatus)
+    {
+        TotalMaxMarks = totalMaxMarks;
+        TotalObtainedMarks = totalObtainedMarks;
+        Percentage = percentage;
+        Grade = grade;
+        ClassRank = classRank;
+        SectionRank = null;
+        ResultStatus = resultStatus;
+        IsDeleted = false;
+        DeletionTime = null;
+        DeleterId = null;
+    }
+
     public void MarkAsWithheld()
     {
         ResultStatus = ExamStudentResultStatus.Withheld;

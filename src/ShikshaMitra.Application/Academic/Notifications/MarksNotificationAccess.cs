@@ -36,7 +36,9 @@ public sealed class MarksNotificationAccess(ExamAppService marks, IConfiguration
 
 	internal async Task<bool> CanReceiveAsync(Guid school, ExamMarksWorkflowState state, Guid user, CancellationToken token)
 	{
-		if (user == Guid.Empty || user == state.LastModifierId ||
+		var submitted = state.Status == ExamMarksWorkflowStatus.Submitted;
+		var actorId = submitted ? state.SubmittedByUserId ?? state.LastModifierId : state.LastModifierId;
+		if (user == Guid.Empty || user == actorId ||
 			!await queries.AnyAsync((await users.GetQueryableAsync()).Where(x =>
 				x.Id == user && x.TenantId == school && !x.IsDeleted && x.IsActive), token)) return false;
 		var roles = await identities.GetRolesAsync(user);
@@ -48,8 +50,11 @@ public sealed class MarksNotificationAccess(ExamAppService marks, IConfiguration
 		};
 		claims.AddRange(roles.Select(role => new Claim(AbpClaimTypes.Role, role)));
 		var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "MarksNotificationPermissions", AbpClaimTypes.UserName, AbpClaimTypes.Role));
+		var action = submitted
+			? ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Verify
+			: ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add;
 		if (!await permissions.IsGrantedAsync(principal, ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.View) ||
-			!await permissions.IsGrantedAsync(principal, ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)) return false;
+			!await permissions.IsGrantedAsync(principal, action)) return false;
 
 		using var current = principals.Change(principal);
 		try { return await CanAccessRecordAsync(state, school); }

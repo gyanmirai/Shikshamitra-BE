@@ -316,21 +316,17 @@ public partial class StudentAcademic360AppService(
                 Remarks = entry.Remarks
             };
 
-        var statusCounts = await AsyncExecuter.ToListAsync(historyQuery.GroupBy(row => row.Status)
-            .Select(group => new { Status = group.Key, Count = group.Count() }));
-        var counts = statusCounts.ToDictionary(group => group.Status, group => group.Count);
-        var present = counts.GetValueOrDefault(AttendanceStatus.Present);
-        var absent = counts.GetValueOrDefault(AttendanceStatus.Absent);
-        var counted = present + absent;
+        var summaries = await LoadAttendanceSummariesAsync([studentId], academicYearId, startDate, endDate);
+        var summary = summaries.GetValueOrDefault(studentId);
         var recent = await AsyncExecuter.ToListAsync(historyQuery.OrderByDescending(row => row.Date).Take(30));
 
         return new StudentAcademic360AttendanceDto
         {
-            TotalDays = counted,
-            PresentDays = present,
-            AbsentDays = absent,
-            PendingDays = counts.GetValueOrDefault(AttendanceStatus.Pending),
-            Percentage = counted == 0 ? 0 : Math.Round(present * 100d / counted, 2),
+            TotalDays = summary?.Total ?? 0,
+            PresentDays = summary?.Present ?? 0,
+            AbsentDays = summary?.Absent ?? 0,
+            PendingDays = summary?.Pending ?? 0,
+            Percentage = summary?.Percentage ?? 0,
             RecentHistory = recent
         };
     }
@@ -426,7 +422,7 @@ public partial class StudentAcademic360AppService(
         tasks.AddRange(homeworks.Select(homework =>
         {
             submissionByHomework.TryGetValue(homework.Id, out var submission);
-            var status = ResolveSubmissionStatus(submission, homework.DueDate);
+            var status = submission?.Status ?? SubmissionStatus.NotSubmitted;
             return new StudentAcademic360LearningTaskDto
             {
                 Id = homework.Id,
@@ -451,7 +447,7 @@ public partial class StudentAcademic360AppService(
         tasks.AddRange(assignments.Select(assignment =>
         {
             submissionByAssignment.TryGetValue(assignment.Id, out var submission);
-            var status = ResolveSubmissionStatus(submission, assignment.DueDate);
+            var status = submission?.Status ?? SubmissionStatus.NotSubmitted;
             return new StudentAcademic360LearningTaskDto
             {
                 Id = assignment.Id,
@@ -753,7 +749,25 @@ public partial class StudentAcademic360AppService(
         IReadOnlyCollection<StudentAcademic360ExamResultDto> exams)
     {
         var scores = RecordedExamScores(exams).ToList();
-        if (attendance.TotalDays == 0 && tasks.TotalAssigned == 0 && scores.Count == 0)
+        return ScoreAcademicHealth(
+            (attendance.TotalDays > 0 ? attendance.Percentage : null, attendance.AbsentDays),
+            (tasks.TotalAssigned, tasks.Submitted, tasks.Late),
+            (scores.Count, scores.Count > 0 ? scores.Average() : 0, scores.Count >= 2 && scores[0] >= scores[^1]));
+    }
+
+    internal static StudentAcademic360HealthDto ScoreAcademicHealth(
+        (double? Percentage, int Absences) attendance,
+        (int Assigned, int Submitted, int Late) homework,
+        (int Count, double Average, bool IsImproving) exams)
+    {
+        var factors = new List<StudentAcademic360HealthFactorDto>();
+        if (attendance.Percentage is double percentage)
+            factors.Add(new() { Label = "Attendance", Earned = (int)Math.Round(percentage / 4), Maximum = 25, Evidence = $"{percentage}% attendance" });
+        if (homework.Assigned > 0)
+            factors.Add(new() { Label = "Homework", Earned = (int)Math.Round(homework.Submitted * 25d / homework.Assigned), Maximum = 25, Evidence = $"{homework.Submitted}/{homework.Assigned} submitted" });
+        if (exams.Count > 0)
+            factors.Add(new() { Label = "Examinations", Earned = (int)Math.Round(exams.Average * 0.3), Maximum = 30, Evidence = $"{Math.Round(exams.Average, 2)}% average" });
+        if (factors.Count == 0)
         {
             return new StudentAcademic360HealthDto
             {
@@ -764,29 +778,30 @@ public partial class StudentAcademic360AppService(
             };
         }
 
-        var attendanceEarned = attendance.TotalDays == 0 ? 0 : (int)Math.Round(attendance.Percentage * 25 / 100);
-        var homeworkRate = tasks.TotalAssigned == 0 ? 0 : tasks.Submitted * 100d / tasks.TotalAssigned;
-        var homeworkEarned = tasks.TotalAssigned == 0 ? 0 : (int)Math.Round(homeworkRate * 25 / 100);
-        var examAverage = scores.Count == 0 ? 0 : scores.Average();
-        var examEarned = scores.Count == 0 ? 0 : (int)Math.Round(examAverage * 30 / 100);
-        var consistencyEarned = tasks.Late == 0 && attendance.AbsentDays <= 2 ? 10 : 5;
-        var improvementEarned = scores.Count >= 2 && scores[0] >= scores[^1] ? 10 : scores.Count > 0 ? 6 : 0;
-        var score = attendanceEarned + homeworkEarned + examEarned + consistencyEarned + improvementEarned;
+        if (attendance.Percentage.HasValue || homework.Assigned > 0)
+        {
+            var evidence = new List<string>();
+            if (homework.Assigned > 0) evidence.Add($"{homework.Late} late tasks");
+            if (attendance.Percentage.HasValue) evidence.Add($"{attendance.Absences} absences");
+            factors.Add(new()
+            {
+                Label = "Consistency", Maximum = 10,
+                Earned = homework.Late == 0 && attendance.Absences <= 2 ? 10 : 5,
+                Evidence = string.Join(", ", evidence)
+            });
+        }
+        if (exams.Count >= 2)
+            factors.Add(new() { Label = "Improvement", Earned = exams.IsImproving ? 10 : 6, Maximum = 10, Evidence = "Compared the latest and earliest scored exams" });
+
+        var score = Math.Clamp((int)Math.Round(100d * factors.Sum(factor => factor.Earned) / factors.Sum(factor => factor.Maximum)), 0, 100);
 
         return new StudentAcademic360HealthDto
         {
             Score = score,
             Status = score >= 80 ? "On Track" : score >= 65 ? "Improving" : score >= 50 ? "Needs Attention" : "Support Recommended",
-            Trend = scores.Count >= 2 && scores[0] >= scores[^1] ? "Improving" : "Monitoring",
-            Explanation = "Weighted from attendance, homework completion, examination average, consistency, and improvement.",
-            Factors =
-            [
-                new() { Label = "Attendance", Earned = attendanceEarned, Maximum = 25, Evidence = attendance.TotalDays == 0 ? "No attendance data" : $"{attendance.Percentage}% attendance" },
-                new() { Label = "Homework", Earned = homeworkEarned, Maximum = 25, Evidence = tasks.TotalAssigned == 0 ? "No learning tasks" : $"{tasks.Submitted}/{tasks.TotalAssigned} submitted" },
-                new() { Label = "Examinations", Earned = examEarned, Maximum = 30, Evidence = scores.Count == 0 ? "No exam data" : $"{Math.Round(examAverage, 2)}% average" },
-                new() { Label = "Consistency", Earned = consistencyEarned, Maximum = 10, Evidence = $"{tasks.Late} late tasks, {attendance.AbsentDays} absences" },
-                new() { Label = "Improvement", Earned = improvementEarned, Maximum = 10, Evidence = scores.Count < 2 ? "Need at least two exams" : "Compared latest and previous exams" }
-            ]
+            Trend = exams.Count >= 2 && exams.IsImproving ? "Improving" : "Monitoring",
+            Explanation = "The score is scaled to 100 using the factors with available records.",
+            Factors = factors
         };
     }
 
@@ -1038,21 +1053,6 @@ public partial class StudentAcademic360AppService(
         var start = (startDate ?? defaultStart).Date;
         var end = (endDate ?? now).Date;
         return start <= end ? (start, end) : (end, start);
-    }
-
-    private static SubmissionStatus ResolveSubmissionStatus(SubmissionRead? submission, DateTime? dueDate)
-    {
-        if (submission != null)
-        {
-            return submission.Status;
-        }
-
-        if (dueDate.HasValue && dueDate.Value.Date < DateTime.UtcNow.Date)
-        {
-            return SubmissionStatus.Late;
-        }
-
-        return SubmissionStatus.NotSubmitted;
     }
 
     private static bool IsSubmitted(SubmissionStatus status) =>

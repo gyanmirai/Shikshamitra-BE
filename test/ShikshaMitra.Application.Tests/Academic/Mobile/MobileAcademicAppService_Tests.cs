@@ -183,7 +183,7 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 	});
 
 	[Fact]
-	public Task Syllabus_progress_uses_planning_for_the_students_year_and_division() => WithUnitOfWorkAsync(async () =>
+	public Task Syllabus_progress_distinguishes_confirmed_and_approved_planning_for_the_students_year_and_division() => WithUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, true); using var identity = SignIn(f.User.Id);
@@ -198,17 +198,24 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 		diary.Update(DateTime.Today, true, null, null, 100, null, null, null, null, false, null, null, null, null, null, null, null, null, null, false, null, null);
 		diary.Submit();
 		await Insert(diary);
-		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today, "Grammar", 45));
+		var approvedPlan = new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today, "Grammar", 45);
+		approvedPlan.Submit();
+		approvedPlan.Approve(Guid.NewGuid(), null);
+		await Insert(approvedPlan);
+		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today.AddDays(3), "Draft grammar", 95));
 		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, Guid.NewGuid(), f.SubjectId, second.Id, DateTime.Today.AddDays(1), "Other division", 90));
 		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, Guid.NewGuid(), teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today.AddDays(2), "Other year", 75));
 		var service = GetRequiredService<IMobileSyllabusAppService>();
 		var input = new MobileListInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
 		var page = await service.GetChaptersAsync(f.SubjectId, input);
-		page.Items.Select(c => c.ProgressPercentage).ShouldBe(new[] { 100, 45 });
-		page.Items.Select(c => c.CoverageStatus).ShouldBe(new[] { "completed", "inProgress" });
-		page.Summary.ShouldBe(new MobileChapterSummaryDto(2, 1, 1, 0, 72));
-		(await service.GetDashboardAsync(input)).Subjects.Single().CoveragePercentage.ShouldBe(72);
-		(await service.GetChapterAsync(second.Id, input)).ProgressPercentage.ShouldBe(45);
+		page.Items.Select(c => c.ProgressPercentage).ShouldBe(new[] { 100, 0 });
+		page.Items.Select(c => c.PlannedProgressPercentage).ShouldBe(new int?[] { null, 45 });
+		page.Items.Select(c => c.CoverageStatus).ShouldBe(new[] { "completed", "notStarted" });
+		page.Summary.ShouldBe(new MobileChapterSummaryDto(2, 1, 0, 1, 50));
+		(await service.GetDashboardAsync(input)).Subjects.Single().CoveragePercentage.ShouldBe(50);
+		var chapter = await service.GetChapterAsync(second.Id, input);
+		chapter.ProgressPercentage.ShouldBe(0);
+		chapter.PlannedProgressPercentage.ShouldBe(45);
 	});
 
 	[Fact]

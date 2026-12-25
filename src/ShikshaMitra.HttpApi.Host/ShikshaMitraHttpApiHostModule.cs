@@ -638,6 +638,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
         if (!context.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>("BackgroundWorkers:IsEnabled", true)) return;
 		await SmtpPasswordStartupInitializer.ConfigureAsync(context.ServiceProvider);
 		await context.AddBackgroundWorkerAsync<AssignmentScheduledPublicationWorker>();
+		await context.AddBackgroundWorkerAsync<HomeworkScheduledPublicationWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationDispatchWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationReminderWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationHealthWorker>();

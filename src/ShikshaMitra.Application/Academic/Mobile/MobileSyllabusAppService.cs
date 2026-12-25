@@ -40,7 +40,7 @@ public partial class MobileSyllabusAppService(MobileAcademicContextAppService co
 		var coverage = await progress.GetListAsync(x => x.DivisionId == p.DivisionId && Enumerable.Contains(chapterIds, x.ChapterId));
 		return list.OrderBy(x => x.ChapterNumber).ThenBy(x => x.Id).Select(c =>
 		{
-			var value = planning.Progress.TryGetValue(c.Id, out var calculated)
+			var value = planning.ActualProgress.TryGetValue(c.Id, out var calculated)
 				? calculated : coverage.SingleOrDefault(x => x.ChapterId == c.Id)?.Progress ?? 0;
 			var assignment = assignments.Single(x => x.Id == c.AssignedSubjectId);
 			return new MobileChapterDto { Id = c.Id, StandardId = p.StandardId, SubjectId = assignment.SubjectId,
@@ -51,7 +51,7 @@ public partial class MobileSyllabusAppService(MobileAcademicContextAppService co
 				BloomLevel = c.BloomLevel, Tags = c.Tags, ClassActivities = c.ClassActivities, CompletionCriteria = c.CompletionCriteria,
 				AssessmentMethod = c.AssessmentMethod, QuestionTypes = c.QuestionTypes, MarksWeightage = c.MarksWeightage,
 				SkillsCovered = c.SkillsCovered, Prerequisites = c.Prerequisites, StudentSummary = c.StudentSummary, ParentSummary = p.IsGuardian ? c.ParentSummary : null,
-				ProgressPercentage = value, CoverageStatus = value == 100 ? "completed" : value > 0 ? "inProgress" : "notStarted" };
+				ProgressPercentage = value, PlannedProgressPercentage = planning.ApprovedPlannedProgress.TryGetValue(c.Id, out var planned) ? planned : null, CoverageStatus = value == 100 ? "completed" : value > 0 ? "inProgress" : "notStarted" };
 		}).ToList();
 	}
 

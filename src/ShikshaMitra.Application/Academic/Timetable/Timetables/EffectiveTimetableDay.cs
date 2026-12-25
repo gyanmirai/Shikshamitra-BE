@@ -9,6 +9,7 @@ namespace ShikshaMitra.Academic.Timetable.Timetables;
 
 internal sealed record EffectiveTimetableDay(string? Type, string? Title, TimeSpan Start, TimeSpan End)
 {
+    private IReadOnlyList<(TimeSpan Start, TimeSpan End)> ClosureWindows { get; init; } = [];
     private static readonly TimeZoneInfo SchoolZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
     private const string DefaultErrorCode = "Academic:EffectiveTimetable:InvalidData";
 
@@ -18,7 +19,8 @@ internal sealed record EffectiveTimetableDay(string? Type, string? Title, TimeSp
         string errorCode = DefaultErrorCode)
     {
         var ordered = exceptions.OrderBy(day => day.Id).ToList();
-        var closure = ordered.FirstOrDefault(day => day.DayType is DayType.Holiday or DayType.Vacation or DayType.EmergencyClosure);
+        var closure = ordered.FirstOrDefault(day => day.DayType is DayType.Holiday or DayType.Vacation ||
+            day.DayType == DayType.EmergencyClosure && !day.StartTime.HasValue && !day.EndTime.HasValue);
         if (closure != null)
             return new("holiday", closure.Title, TimeSpan.Zero, TimeSpan.FromDays(1));
         if (!isWorkingDay)
@@ -37,12 +39,30 @@ internal sealed record EffectiveTimetableDay(string? Type, string? Title, TimeSp
             if (to < end) end = to;
         }
 
-        var schoolEvent = ordered.FirstOrDefault(day => day.DayType == DayType.Event);
+        var partialClosures = ordered.Where(day => day.DayType == DayType.EmergencyClosure).ToList();
+        var closureWindows = new List<(TimeSpan Start, TimeSpan End)>(partialClosures.Count);
+        foreach (var partial in partialClosures)
+        {
+            if (!partial.StartTime.HasValue || !partial.EndTime.HasValue || partial.EndTime <= partial.StartTime)
+                throw Invalid(errorCode, "A published emergency closure has invalid hours.");
+            closureWindows.Add((partial.StartTime.Value, partial.EndTime.Value));
+        }
+
+        var schoolEvent = partialClosures.FirstOrDefault() ?? ordered.FirstOrDefault(day => day.DayType == DayType.Event);
         var type = halfDays.Count > 0 ? "halfDay" : schoolEvent != null ? "event" : null;
-        return new(type, (halfDays.FirstOrDefault() ?? schoolEvent ?? ordered.FirstOrDefault())?.Title, start, end);
+        return new(type, (halfDays.FirstOrDefault() ?? schoolEvent ?? ordered.FirstOrDefault())?.Title, start, end)
+        {
+            ClosureWindows = closureWindows
+        };
     }
 
-    public bool Contains(TimeOnly start, TimeOnly end) => IsWorkingDay && start.ToTimeSpan() >= Start && end.ToTimeSpan() <= End;
+    public bool Contains(TimeOnly start, TimeOnly end)
+    {
+        var periodStart = start.ToTimeSpan();
+        var periodEnd = end.ToTimeSpan();
+        return IsWorkingDay && periodStart >= Start && periodEnd <= End &&
+            !ClosureWindows.Any(window => periodStart < window.End && periodEnd > window.Start);
+    }
 
     public static TimetableDayOfWeek Weekday(DateOnly date) => (TimetableDayOfWeek)(((int)date.DayOfWeek + 6) % 7);
 

@@ -12,6 +12,7 @@ using ShikshaMitra.Communication;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.Uow;
@@ -65,7 +66,12 @@ public partial class ExamAppService_ScheduleStatus_Tests
 		review.Snapshot!.Variables.Keys.Order().ShouldBe(new[] { "exam_name", "school_name", "subject_name" });
 		review.Runtime.SourceScope.DivisionId.ShouldBe(divisionId);
 
-		await _examAppService.RequestChangesAsync(exam.Id, new() { DivisionId = divisionId, SubjectId = subjectId, ReviewerNote = "Private correction note" });
+		var requestChanges = new RequestChangesInputDto
+			{ DivisionId = divisionId, SubjectId = subjectId, ReviewerNote = "Private correction note" };
+		(await Should.ThrowAsync<UserFriendlyException>(() => _examAppService.RequestChangesAsync(exam.Id, requestChanges)))
+			.Message.ShouldBe("A different staff member must review submitted marks.");
+		using (_currentPrincipalAccessor.Change(BuildTeacherPrincipal(reviewerId)))
+			await _examAppService.RequestChangesAsync(exam.Id, requestChanges);
 		(await sourceReader.LoadAsync(first, DateTimeOffset.UtcNow, CancellationToken.None)).CurrentRecipients.ShouldBeEmpty();
 		var correction = (await intents.GetListAsync(x => x.EventKey == changes)).ShouldHaveSingleItem();
 		var returned = await sourceReader.LoadAsync(correction, DateTimeOffset.UtcNow, CancellationToken.None);
@@ -82,7 +88,16 @@ public partial class ExamAppService_ScheduleStatus_Tests
 		var latest = submissions.Single(x => x.Id != first.Id);
 		(await sourceReader.LoadAsync(correction, DateTimeOffset.UtcNow, CancellationToken.None)).CurrentRecipients.ShouldBeEmpty();
 
-		await _examAppService.VerifyMarksAsync(exam.Id, action);
+		(await Should.ThrowAsync<UserFriendlyException>(() => _examAppService.VerifyMarksAsync(exam.Id, action)))
+			.Message.ShouldBe("A different staff member must review submitted marks.");
+		using (_currentPrincipalAccessor.Change(BuildTeacherPrincipal(reviewerId)))
+		{
+			(await _examAppService.VerifyMarksAsync(exam.Id, action)).WorkflowStatus.ShouldBe((int)ExamMarksWorkflowStatus.Verified);
+			(await _examAppService.PublishAndLockAsync(exam.Id, action)).WorkflowStatus.ShouldBe((int)ExamMarksWorkflowStatus.Published);
+			(await _examAppService.UnlockMarksAsync(exam.Id, new()
+				{ DivisionId = divisionId, SubjectId = subjectId, Reason = "Correct entry" }))
+				.WorkflowStatus.ShouldBe((int)ExamMarksWorkflowStatus.Draft);
+		}
 		(await sourceReader.LoadAsync(latest, DateTimeOffset.UtcNow, CancellationToken.None)).CurrentRecipients.ShouldBeEmpty();
 		var catalogue = GetRequiredService<AcademicNotificationCatalogue>();
 		catalogue.GetAvailability(AcademicNotificationEventKeys.MarksEntryOpened).IsAvailable.ShouldBeFalse();

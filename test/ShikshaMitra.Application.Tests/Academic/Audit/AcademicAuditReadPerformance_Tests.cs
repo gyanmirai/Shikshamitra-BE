@@ -59,6 +59,8 @@ public partial class AcademicAuditScope_Tests
                 !sql.Contains("RoomReservations", StringComparison.Ordinal) && !sql.Contains("SubstitutionRequests", StringComparison.Ordinal));
             db.ChangeTracker.Entries<SubjectAuditLog>().Count().ShouldBeLessThanOrEqualTo(10);
             if (!searchOldRecord) rowsRead.ReadsFor("SubjectAuditLogs").ShouldBeLessThanOrEqualTo(32);
+            else capture.ReadCommands.Count(sql => sql.Contains("SubjectAuditLogs", StringComparison.Ordinal) &&
+                sql.Contains("LIMIT", StringComparison.OrdinalIgnoreCase)).ShouldBeGreaterThanOrEqualTo(2);
         });
     }
 }

@@ -1,3 +1,4 @@
+using ShikshaMitra.Constants.Permissions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -16,6 +17,7 @@ namespace ShikshaMitra.Academic.HomeworkAssignment;
 /// Application service for managing homework types
 /// </summary>
 [Authorize]
+[RemoteService(false)]
 public class HomeworkTypeAppService : ApplicationService, IHomeworkTypeAppService
 {
 	private readonly IHomeworkTypeRepository _repository;
@@ -42,6 +44,7 @@ public class HomeworkTypeAppService : ApplicationService, IHomeworkTypeAppServic
 	/// <summary>
 	/// Creates a new homework type
 	/// </summary>
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsHomeworkTypes.Add)]
 	public async Task<HomeworkTypeCreateResponseDto> CreateAsync(
 		Guid academicMediumId,
 		CreateHomeworkTypeDto input
@@ -104,6 +107,7 @@ public class HomeworkTypeAppService : ApplicationService, IHomeworkTypeAppServic
 	/// <summary>
 	/// Gets all homework types for a specific academic medium
 	/// </summary>
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsHomeworkTypes.View)]
 	public async Task<HomeworkTypeListResponseDto> GetAllAsync(Guid academicMediumId, bool includeArchived = false)
 	{
 		try
@@ -171,6 +175,7 @@ public class HomeworkTypeAppService : ApplicationService, IHomeworkTypeAppServic
 	/// <summary>
 	/// Gets a single homework type by ID
 	/// </summary>
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsHomeworkTypes.View)]
 	public async Task<HomeworkTypeGetResponseDto> GetAsync(Guid id, Guid academicMediumId)
 	{
 		try
@@ -211,6 +216,7 @@ public class HomeworkTypeAppService : ApplicationService, IHomeworkTypeAppServic
 	/// <summary>
 	/// Updates an existing homework type
 	/// </summary>
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsHomeworkTypes.Add)]
 	public async Task<MessageResponseDto> UpdateAsync(
 		Guid id,
 		Guid academicMediumId,
@@ -278,6 +284,7 @@ public class HomeworkTypeAppService : ApplicationService, IHomeworkTypeAppServic
 	/// <summary>
 	/// Deletes a homework type (soft delete)
 	/// </summary>
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsHomeworkTypes.Delete)]
 	public async Task<MessageResponseDto> DeleteAsync(Guid id, Guid academicMediumId)
 	{
 		try
@@ -349,6 +356,7 @@ public class HomeworkTypeAppService : ApplicationService, IHomeworkTypeAppServic
 		}
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsHomeworkTypes.Delete)]
 	public async Task<MessageResponseDto> ArchiveAsync(Guid id, Guid academicMediumId)
 	{
 		var homeworkType = await GetHomeworkTypeForMediumAsync(id, academicMediumId);
@@ -370,6 +378,7 @@ public class HomeworkTypeAppService : ApplicationService, IHomeworkTypeAppServic
 		return new MessageResponseDto { Message = "Homework type archived successfully" };
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsHomeworkTypes.Add)]
 	public async Task<MessageResponseDto> RestoreAsync(Guid id, Guid academicMediumId)
 	{
 		var homeworkType = await GetHomeworkTypeForMediumAsync(id, academicMediumId);

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
@@ -16,6 +17,7 @@ using Volo.Abp.Uow;
 namespace ShikshaMitra.Academic.HomeworkAssignment;
 
 [Authorize]
+[RemoteService(false)]
 public class RubricAssessmentAppService(
 	IRepository<AssessmentRubric, Guid> rubricRepository,
 	IRepository<AssessmentRubricCriterion, Guid> criterionRepository,
@@ -25,11 +27,13 @@ public class RubricAssessmentAppService(
 		IRepository<AssignmentEntity, Guid> assignmentRepository,
 		IStudentSubmissionRepository submissionRepository,
 		IUserScopeService userScopeService,
+		HomeworkAppService homeworkAppService,
 		LearningTaskFeedbackEventCapture feedbackEvents,
 		LearningTaskEnrollmentEligibility eligibility
 
 ) : ApplicationService, IRubricAssessmentAppService
 {
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsRubricConfig.Add)]
 	public async Task<AssessmentRubricDto> CreateAsync(CreateUpdateRubricDto input)
 	{
 		await EnsureTaskLinkIsValidAsync(input);
@@ -62,6 +66,7 @@ public class RubricAssessmentAppService(
 		return MapRubric(rubric);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsRubricConfig.View)]
 	public async Task<List<AssessmentRubricDto>> GetListAsync(GetRubricsInput input)
 	{
 		var rubrics = await rubricRepository.GetListAsync(r =>
@@ -90,6 +95,7 @@ public class RubricAssessmentAppService(
 		return rubrics.OrderBy(r => r.Title).Select(MapRubric).ToList();
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsRubricConfig.View)]
 	public async Task<AssessmentRubricDto> GetAsync(Guid id)
 	{
 		var rubric = await rubricRepository.GetAsync(id);
@@ -97,12 +103,19 @@ public class RubricAssessmentAppService(
 		return MapRubric(rubric);
 	}
 
-	public async Task<AssessmentRubricDto> UpdateAsync(Guid id, CreateUpdateRubricDto input)
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsRubricConfig.Add)]
+	[UnitOfWork(true)]
+	public virtual async Task<AssessmentRubricDto> UpdateAsync(Guid id, CreateUpdateRubricDto input)
 	{
 		await EnsureTaskLinkIsValidAsync(input);
 		EnsureCriteriaAreValid(input);
 
 		var rubric = await rubricRepository.GetAsync(id);
+		await LockTaskRubricsAsync(rubric.HomeworkId, rubric.AssignmentId, input.HomeworkId, input.AssignmentId);
+		if (rubric.Status == RubricStatus.Published)
+		{
+			await EnsureNoPublishedTaskRubricAsync(id, input.HomeworkId, input.AssignmentId);
+		}
 		rubric.UpdateDetails(
 			input.StandardId,
 			input.SubjectId,
@@ -134,7 +147,9 @@ public class RubricAssessmentAppService(
 		return MapRubric(rubric);
 	}
 
-	public async Task<AssessmentRubricDto> CreateFromTemplateAsync(Guid templateId, CreateRubricFromTemplateDto input)
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_LearningTasks.Add)]
+	[UnitOfWork(true)]
+	public virtual async Task<AssessmentRubricDto> CreateFromTemplateAsync(Guid templateId, CreateRubricFromTemplateDto input)
 	{
 		var hasHomework = input.HomeworkId.HasValue;
 		var hasAssignment = input.AssignmentId.HasValue;
@@ -163,13 +178,14 @@ public class RubricAssessmentAppService(
 			throw new BusinessException("AssessmentRubric:TemplateWorkTypeMismatch");
 		}
 
+		await LockTaskRubricsAsync(input.HomeworkId, input.AssignmentId);
 		var currentTaskRubrics = await rubricRepository.GetListAsync(rubric =>
 			!rubric.IsTemplate &&
 			rubric.Status != RubricStatus.Archived &&
 			((hasHomework && rubric.HomeworkId == input.HomeworkId) ||
 			 (hasAssignment && rubric.AssignmentId == input.AssignmentId)));
 		var matchingTaskRubric = currentTaskRubrics.FirstOrDefault(rubric =>
-			rubric.SourceTemplateId == template.Id);
+			rubric.SourceTemplateId == template.Id && rubric.Status == RubricStatus.Published);
 		if (matchingTaskRubric != null)
 		{
 			foreach (var obsoleteRubric in currentTaskRubrics.Where(rubric => rubric.Id != matchingTaskRubric.Id))
@@ -240,25 +256,30 @@ public class RubricAssessmentAppService(
 
 		rubric.ReplaceCriteria(BuildCriteria(rubric.Id, cloneInput.Criteria, cloneInput.ScoringModel));
 		rubric.Publish();
-		await rubricRepository.InsertAsync(rubric, autoSave: true);
 		foreach (var obsoleteRubric in currentTaskRubrics)
 		{
 			obsoleteRubric.Archive();
 			await rubricRepository.UpdateAsync(obsoleteRubric, autoSave: true);
 		}
+		await rubricRepository.InsertAsync(rubric, autoSave: true);
 		await LoadCriteriaAsync([rubric]);
 		return MapRubric(rubric);
 	}
 
-	public async Task PublishAsync(Guid id)
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsRubricConfig.Add)]
+	[UnitOfWork(true)]
+	public virtual async Task PublishAsync(Guid id)
 	{
 		var rubric = await rubricRepository.GetAsync(id);
+		await LockTaskRubricsAsync(rubric.HomeworkId, rubric.AssignmentId);
 		await LoadCriteriaAsync([rubric]);
 		EnsureRubricCanBePublished(rubric);
+		await EnsureNoPublishedTaskRubricAsync(id, rubric.HomeworkId, rubric.AssignmentId);
 		rubric.Publish();
 		await rubricRepository.UpdateAsync(rubric, autoSave: true);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_SettingsRubricConfig.Delete)]
 	public async Task ArchiveAsync(Guid id)
 	{
 		var rubric = await rubricRepository.GetAsync(id);
@@ -328,7 +349,26 @@ public class RubricAssessmentAppService(
 	{
 		var rubric = await rubricRepository.GetAsync(rubricId);
 		await EnsureCurrentUserCanAccessRubricAsync(rubric, nameof(GetEvaluationsAsync));
-		var evaluations = await evaluationRepository.GetListAsync(e => e.RubricId == rubricId);
+		var query = (await evaluationRepository.GetQueryableAsync()).Where(e => e.RubricId == rubricId);
+		var submissions = await submissionRepository.GetQueryableAsync();
+		if (rubric.HomeworkId.HasValue)
+		{
+			var homeworks = await homeworkRepository.WithDetailsAsync(homework => homework.DivisionSchedules);
+			var homework = await AsyncExecuter.SingleAsync(homeworks.Where(homework => homework.Id == rubric.HomeworkId.Value));
+			var divisions = await homeworkAppService.GetEvaluatableDivisionIdsAsync(homework);
+			if (divisions.Count == 0) throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+			submissions = submissions.Where(submission => submission.HomeworkAssignmentId == homework.Id && divisions.Contains(submission.DivisionId));
+		}
+		else if (rubric.AssignmentId.HasValue)
+		{
+			submissions = submissions.Where(submission => submission.AssignmentId == rubric.AssignmentId.Value);
+		}
+		else if (!CurrentUser.Id.HasValue || !(await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value)).HasTenantWideScope())
+		{
+			throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+		}
+		var evaluations = await AsyncExecuter.ToListAsync(query.Where(e => submissions.Any(submission =>
+			submission.Id == e.StudentSubmissionId && submission.StudentId == e.StudentId)));
 		await LoadScoresAsync(evaluations);
 		return evaluations.Select(MapEvaluation).ToList();
 	}
@@ -347,6 +387,10 @@ public class RubricAssessmentAppService(
 		{
 			var assignment = await assignmentRepository.GetAsync(submission.AssignmentId.Value, includeDetails: true);
 			await EnsureCurrentUserCanAccessAssignmentDivisionAsync(assignment, submission.DivisionId, nameof(GetSubmissionEvaluationAsync));
+		}
+		else if (submission.HomeworkAssignmentId.HasValue)
+		{
+			await EnsureCurrentUserCanAccessHomeworkDivisionAsync(submission.HomeworkAssignmentId.Value, submission.DivisionId);
 		}
 		var evaluation = await evaluationRepository.FirstOrDefaultAsync(row => row.RubricId == rubricId &&
 			row.StudentSubmissionId == submissionId && row.StudentId == studentId);
@@ -415,6 +459,33 @@ public class RubricAssessmentAppService(
 		await evaluationRepository.UpdateAsync(evaluation, autoSave: false);
 		await submissionRepository.UpdateAsync(submission, autoSave: true);
 		await feedbackEvents.CaptureAsync(submission, previousStatus, CurrentUser.Id);
+	}
+
+	private async Task LockTaskRubricsAsync(params Guid?[] taskIds)
+	{
+		var ids = taskIds.OfType<Guid>().Distinct().ToArray();
+		if (ids.Length > 0)
+		{
+			await LazyServiceProvider.LazyGetRequiredService<IAdmissionAssessmentResourceLock>()
+				.AcquireAsync(CurrentTenant.Id, ids);
+		}
+	}
+
+	private async Task EnsureNoPublishedTaskRubricAsync(Guid rubricId, Guid? homeworkId, Guid? assignmentId)
+	{
+		if (!homeworkId.HasValue && !assignmentId.HasValue)
+		{
+			return;
+		}
+
+		if (await rubricRepository.AnyAsync(rubric => rubric.Id != rubricId &&
+			rubric.Status == RubricStatus.Published &&
+			((homeworkId.HasValue && rubric.HomeworkId == homeworkId) ||
+			 (assignmentId.HasValue && rubric.AssignmentId == assignmentId))))
+		{
+			throw new BusinessException("AssessmentRubric:TaskAlreadyHasPublishedRubric",
+				"This task already has a published rubric. Archive it before publishing another.");
+		}
 	}
 
 	private async Task EnsureTaskLinkIsValidAsync(CreateUpdateRubricDto input)
@@ -606,9 +677,10 @@ public class RubricAssessmentAppService(
 		if (!submission.AssignmentId.HasValue)
 		{
 			if (submission.HomeworkAssignmentId.HasValue)
-			{
+				{
 				var homeworks = await homeworkRepository.WithDetailsAsync(task => task.DivisionSchedules);
 				var homework = await AsyncExecuter.SingleAsync(homeworks.Where(task => task.Id == submission.HomeworkAssignmentId.Value));
+				await homeworkAppService.EnsureCurrentUserCanEvaluateDivisionAsync(homework, submission.DivisionId);
 				await eligibility.EnsureEligibleAsync(homework.AcademicYearId, submission.DivisionId,
 					LearningTaskEnrollmentEligibility.AssignedDate(homework, submission.DivisionId), submission.StudentId);
 			}
@@ -619,6 +691,13 @@ public class RubricAssessmentAppService(
 		await EnsureCurrentUserCanAccessAssignmentDivisionAsync(assignment, submission.DivisionId, operation);
 		await eligibility.EnsureEligibleAsync(assignment.AcademicYearId, submission.DivisionId,
 			LearningTaskEnrollmentEligibility.AssignedDate(assignment, submission.DivisionId), submission.StudentId);
+	}
+
+	private async Task EnsureCurrentUserCanAccessHomeworkDivisionAsync(Guid homeworkId, Guid divisionId)
+	{
+		var homeworks = await homeworkRepository.WithDetailsAsync(homework => homework.DivisionSchedules);
+		var homework = await AsyncExecuter.SingleAsync(homeworks.Where(homework => homework.Id == homeworkId));
+		await homeworkAppService.EnsureCurrentUserCanEvaluateDivisionAsync(homework, divisionId);
 	}
 
 	private async Task EnsureCurrentUserCanAccessAssignmentDivisionAsync(

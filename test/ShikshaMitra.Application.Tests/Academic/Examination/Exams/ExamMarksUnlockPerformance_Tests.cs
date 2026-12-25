@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.Academic.Examination.Results;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Academic.Examination.Exams.Dtos;
 using ShikshaMitra.EntityFrameworkCore;
@@ -13,6 +14,40 @@ namespace ShikshaMitra.Academic.Examination.Exams;
 
 public partial class ExamAppService_ScheduleStatus_Tests
 {
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task UnlockMarks_Should_Preserve_Official_Result_Marks(bool frozen)
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (_currentTenant.Change(TestTenantId))
+			{
+				var (exam, students) = await CreateBulkMarksFixtureAsync(1, ExamStatus.Completed);
+				var subjectId = exam.ExamSubjects.First().SubjectId;
+				var divisionId = exam.ExamDivisions.Single().DivisionId;
+				var mark = new ExamMark(Guid.NewGuid(), exam.Id, students.Single().Id, subjectId, divisionId, 75, false, tenantId: TestTenantId);
+				mark.Publish();
+				var markRepository = GetRequiredService<IRepository<ExamMark, Guid>>();
+				await markRepository.InsertAsync(mark, autoSave: true);
+				var workflow = new ExamMarksWorkflowState(Guid.NewGuid(), exam.Id, subjectId, divisionId, TestTenantId);
+				workflow.TransitionTo(ExamMarksWorkflowStatus.Published);
+				var workflows = GetRequiredService<IRepository<ExamMarksWorkflowState, Guid>>();
+				await workflows.InsertAsync(workflow, autoSave: true);
+				var result = new ExamResultHeader(Guid.NewGuid(), exam.Id, divisionId, FakeAdminUserId, TestTenantId);
+				result.Publish(FakeAdminUserId);
+				if (frozen) result.Freeze(FakeAdminUserId);
+				await GetRequiredService<IRepository<ExamResultHeader, Guid>>().InsertAsync(result, autoSave: true);
+
+				var error = await Should.ThrowAsync<Volo.Abp.UserFriendlyException>(() => _examAppService.UnlockMarksAsync(exam.Id,
+					new UnlockWorkflowInputDto { SubjectId = subjectId, DivisionId = divisionId, Reason = "Correction requested" }));
+				error.Code.ShouldBe("Academic:Exam:OfficialResultLocked");
+				(await markRepository.GetAsync(mark.Id)).IsPublished.ShouldBeTrue();
+				(await workflows.GetAsync(workflow.Id)).Status.ShouldBe(ExamMarksWorkflowStatus.Published);
+			}
+		});
+	}
+
 	[Fact]
 	public async Task UnlockMarks_Should_Flush_All_Marks_And_Workflow_Together()
 	{

@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.Academic.ClassTeacher;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
@@ -116,6 +117,51 @@ public partial class ClassTeacherAssignmentAppService_Tests
 				activeSummary.Conflicts.ShouldBe(0);
 			});
 		}
+	}
+
+	[Fact]
+	public async Task Confirmation_checks_the_entire_proposed_workload_across_organizations_in_the_year()
+	{
+		using var school = _currentTenant.Change(TestTenantId);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var stageId = await EmployeeOrganizationTestHelper.EnsureOrganizationExistsAsync(ServiceProvider);
+			var stage = await _stageRepository.GetAsync(stageId);
+			var otherStage = await _stageRepository.InsertAsync(
+				await GetRequiredService<EducationMediumStageManager>().CreateAsync(stage.EducationMediumId, "Another stage"), autoSave: true);
+			var teacher = await CreateEmployeeAsync("Capacity teacher", EmployeeStatusType.Active, EmployeeGroupType.Teaching);
+			async Task<ClassTeacherAssignmentUpdateDto> CreateAssignmentAsync(Guid organizationId, string name)
+			{
+				var standard = await _standardRepository.InsertAsync(new Standard(Guid.NewGuid(), TestTenantId,
+					name, 8, organizationId, shiftId: null), autoSave: true);
+				var division = await _divisionRepository.InsertAsync(new Division(Guid.NewGuid(), TestTenantId,
+					"A", standard.Id, 30, name), autoSave: true);
+				return new() { ClassId = standard.Id, DivisionId = division.Id, TeacherId = teacher.Id };
+			}
+			var first = await CreateAssignmentAsync(stageId, "First class");
+			var second = await CreateAssignmentAsync(stageId, "Second class");
+			var third = await CreateAssignmentAsync(stageId, "Third class");
+			var outside = await CreateAssignmentAsync(otherStage.Id, "Other class");
+			var input = new SaveClassTeacherAssignmentsDto
+				{ OrganizationId = stageId, Assignments = [first, second, third] };
+			(await _service.ValidateClassTeacherAssignmentsAsync(input)).CanConfirm.ShouldBeFalse();
+			input.Assignments = [first, second];
+			await _service.SaveClassTeacherAssignmentsAsync(input);
+			var live = await _classTeacherRepository.SingleAsync(row => row.DivisionId == first.DivisionId);
+			await _classTeacherRepository.InsertAsync(new ClassTeacher.ClassTeacher(Guid.NewGuid(), TestTenantId,
+				live.StandardId, live.DivisionId, live.TeacherId, live.AcademicMediumId, live.AcademicYearId,
+				live.EducationBoardId, live.EducationMediumId, live.EducationMediumStageId), autoSave: true);
+			var eligible = await _service.GetEligibleTeachersAsync(stageId);
+			eligible.Single(row => row.TeacherId == teacher.Id).CurrentClassTeacherCount.ShouldBe(2);
+			await _service.SaveClassTeacherAssignmentsAsync(input);
+			(await _classTeacherRepository.GetListAsync(row => row.DivisionId == first.DivisionId)).ShouldHaveSingleItem();
+			var elsewhere = new SaveClassTeacherAssignmentsDto
+				{ OrganizationId = otherStage.Id, Assignments = [outside] };
+			var validation = await _service.ValidateClassTeacherAssignmentsAsync(elsewhere);
+			validation.CanConfirm.ShouldBeFalse();
+			validation.Issues.ShouldContain(issue => issue.Code == "WORKLOAD_EXCEEDED");
+			await Should.ThrowAsync<BusinessException>(() => _service.SaveClassTeacherAssignmentsAsync(elsewhere));
+		});
 	}
 
 	[Fact]

@@ -11,13 +11,16 @@ public class AcademicCalendarManager : DomainService, IAcademicCalendarManager
 {
     private readonly IRepository<AcademicCalendar, Guid> _calendarRepository;
     private readonly IRepository<AcademicCalendarDay, Guid> _calendarDayRepository;
+    private readonly CalendarImpactScanner _impactScanner;
 
     public AcademicCalendarManager(
         IRepository<AcademicCalendar, Guid> calendarRepository,
-        IRepository<AcademicCalendarDay, Guid> calendarDayRepository)
+        IRepository<AcademicCalendarDay, Guid> calendarDayRepository,
+        CalendarImpactScanner impactScanner)
     {
         _calendarRepository = calendarRepository;
         _calendarDayRepository = calendarDayRepository;
+        _impactScanner = impactScanner;
     }
 
     public async Task<AcademicCalendar> CreateAsync(
@@ -149,52 +152,6 @@ public class AcademicCalendarManager : DomainService, IAcademicCalendarManager
         await Task.CompletedTask;
     }
 
-    public async Task<List<CalendarImpactLog>> ScanImpactsAsync(AcademicCalendarDay day)
-    {
-        var impacts = new List<CalendarImpactLog>();
-
-        // Under standard execution, this would run Repository scans over exams, homework, and timetables.
-        // We simulate this by returning structured alerts if the day blocks key functions.
-        if (CalendarDayBlockingRules.BlocksTimetable(day.DayType) && day.Status == CalendarDayStatus.Active)
-        {
-            impacts.Add(new CalendarImpactLog(
-                GuidGenerator.Create(),
-                CurrentTenant.Id,
-                day.Id,
-                CalendarImpactType.TimetableSlot,
-                $"Timetable lectures on {day.Date:yyyy-MM-dd}",
-                day.Date,
-                $"timetable schedule blocked due to active day type: {day.DayType}"
-            ));
-        }
-
-        if (CalendarDayBlockingRules.BlocksHomeworkDueDate(day.DayType) && day.Status == CalendarDayStatus.Active)
-        {
-            impacts.Add(new CalendarImpactLog(
-                GuidGenerator.Create(),
-                CurrentTenant.Id,
-                day.Id,
-                CalendarImpactType.HomeworkDueDate,
-                $"Homework assignments due on {day.Date:yyyy-MM-dd}",
-                day.Date,
-                $"Homework due dates blocked due to active day type: {day.DayType}"
-            ));
-        }
-
-        if (CalendarDayBlockingRules.BlocksExamSchedule(day.DayType) && day.Status == CalendarDayStatus.Active)
-        {
-            impacts.Add(new CalendarImpactLog(
-                GuidGenerator.Create(),
-                CurrentTenant.Id,
-                day.Id,
-                CalendarImpactType.ExamSchedule,
-                $"Exam schedule overlapping on {day.Date:yyyy-MM-dd}",
-                day.Date,
-                $"Exams scheduled on this date fall within holiday/vacation window."
-            ));
-        }
-
-        await Task.CompletedTask;
-        return impacts;
-    }
+    public Task<List<CalendarImpactLog>> ScanImpactsAsync(AcademicCalendarDay day) =>
+        _impactScanner.ScanAsync(day);
 }

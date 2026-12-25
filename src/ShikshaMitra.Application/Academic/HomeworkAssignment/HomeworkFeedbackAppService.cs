@@ -131,6 +131,7 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 			throw new BusinessException("ShikshaMitra.Homework:NotAssignedToDivision")
 				.WithData("DivisionId", filter.DivisionId);
 		}
+		await _homeworkAppService.EnsureCurrentUserCanEvaluateDivisionAsync(homework, filter.DivisionId);
 
 		// Current onboarding activates enrollment without setting the legacy admission approval flag.
 		var studentsQuery = await _studentRepository.GetQueryableAsync();
@@ -348,10 +349,13 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 			studentId,
 			homeworkId
 		);
-
 		var divisionId = submission?.DivisionId ?? ResolveStudentDivisionForHomework(studentId, student.DivisionId, homework);
+		await _homeworkAppService.EnsureCurrentUserCanEvaluateDivisionAsync(homework, divisionId);
 		await _eligibility.EnsureEligibleAsync(homework.AcademicYearId, divisionId,
 			LearningTaskEnrollmentEligibility.AssignedDate(homework, divisionId), studentId);
+		if (!homework.IsPublishedForDivision(divisionId, DateTime.UtcNow))
+			throw new BusinessException("ShikshaMitra.Homework:NotPublished");
+
 		if (submission == null)
 		{
 			if (homework.SubmissionType != SubmissionType.InPersonSubmission)
@@ -435,10 +439,6 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 		}
 		EnsureHomeworkOpenForEvaluation(homework);
 
-		// 2. Get student to resolve division for V2 homeworks
-		var student = await _studentRepository.GetAsync(studentId);
-
-		// 3. Get or create submission
 		var submission = await _submissionRepository.GetSubmissionByStudentAndHomeworkAsync(
 			studentId,
 			homeworkId
@@ -451,8 +451,11 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 				.WithData("HomeworkId", homeworkId);
 		}
 
+		await _homeworkAppService.EnsureCurrentUserCanEvaluateDivisionAsync(homework, submission.DivisionId);
 		await _eligibility.EnsureEligibleAsync(homework.AcademicYearId, submission.DivisionId,
 			LearningTaskEnrollmentEligibility.AssignedDate(homework, submission.DivisionId), studentId);
+		if (!homework.IsPublishedForDivision(submission.DivisionId, DateTime.UtcNow))
+			throw new BusinessException("ShikshaMitra.Homework:NotPublished");
 		EnsureStatusTransitionAllowed(submission, input.Status);
 
 		// 3. Update status

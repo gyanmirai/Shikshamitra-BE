@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Examination.Exams;
+using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using Volo.Abp.Domain.Repositories;
 
@@ -22,7 +23,7 @@ public partial class ExamSeatAllocationAppService
             .Concat(exam.ExamSubjects.SelectMany(subject => subject.RoomAssignments).Select(assignment => assignment.DivisionId))
             .Distinct().ToList();
         var students = await AsyncExecuter.ToListAsync((await studentRepository.GetQueryableAsync())
-            .Where(student => student.StandardId == exam.StandardId && student.DivisionId.HasValue && divisionIds.Contains(student.DivisionId.Value))
+            .Where(student => student.Status == StudentLifeCycleStatusEnum.Enrolled && student.StandardId == exam.StandardId && student.DivisionId.HasValue && divisionIds.Contains(student.DivisionId.Value))
             .Select(student => new SeatingStudentKey(student.Id, student.DivisionId)));
         var studentIds = students.Select(student => student.Id).ToList();
         var subjectIds = subjects.Select(subject => subject.SubjectId).Distinct().ToList();
@@ -33,6 +34,48 @@ public partial class ExamSeatAllocationAppService
             .Concat(plans.SelectMany(plan => ParseGuidCsv(plan.RoomIdsCsv))).Distinct().ToList();
         var rooms = roomIds.Count == 0 ? new List<Room>() : await roomRepository.GetListAsync(room => roomIds.Contains(room.Id));
         return new SeatingReadContext(plans, subjects, allocations, students, selections, rooms);
+    }
+
+    private async Task<ILookup<Guid, ExamSeatAllocation>> LoadExternalSeatConflictsAsync(Exam exam, SeatingReadContext context)
+    {
+        var roomIds = context.Allocations.Select(allocation => allocation.RoomId).Distinct().ToList();
+        var currentSubjects = exam.ExamSubjects.Where(subject => subject.ExamDate.HasValue).ToDictionary(subject => subject.Id);
+        if (roomIds.Count == 0 || currentSubjects.Count == 0)
+            return Enumerable.Empty<ExamSeatAllocation>().ToLookup(allocation => allocation.SeatingPlanId);
+
+        var firstDate = currentSubjects.Values.Min(subject => subject.ExamDate!.Value.Date);
+        var endDate = currentSubjects.Values.Max(subject => subject.ExamDate!.Value.Date).AddDays(1);
+        var candidateSubjects = await AsyncExecuter.ToListAsync((await examRepository.GetQueryableAsync())
+            .Where(candidate => candidate.Id != exam.Id).SelectMany(candidate => candidate.ExamSubjects)
+            .Where(subject => subject.ExamDate >= firstDate && subject.ExamDate < endDate)
+            .Select(subject => new { subject.Id, subject.ExamDate, subject.StartTime, subject.EndTime }));
+        var overlappingBySubject = currentSubjects.Values.ToDictionary(subject => subject.Id, subject => candidateSubjects
+            .Where(candidate => SubjectSchedulesOverlap(subject.ExamDate, subject.StartTime, subject.EndTime,
+                candidate.ExamDate, candidate.StartTime, candidate.EndTime)).Select(candidate => candidate.Id).ToHashSet());
+        var overlappingSubjectIds = overlappingBySubject.Values.SelectMany(ids => ids).Distinct().ToList();
+        if (overlappingSubjectIds.Count == 0)
+            return Enumerable.Empty<ExamSeatAllocation>().ToLookup(allocation => allocation.SeatingPlanId);
+
+        var externalPlans = await AsyncExecuter.ToListAsync((await seatingPlanSubjectRepository.GetQueryableAsync())
+            .Where(subject => overlappingSubjectIds.Contains(subject.ExamSubjectId))
+            .Select(subject => new { subject.SeatingPlanId, subject.ExamSubjectId }));
+        var externalPlanIds = externalPlans.Select(subject => subject.SeatingPlanId).Distinct().ToList();
+        var externalAllocations = await seatAllocationRepository.GetListAsync(allocation =>
+            allocation.ExamId != exam.Id && roomIds.Contains(allocation.RoomId) && externalPlanIds.Contains(allocation.SeatingPlanId));
+        var externalAllocationsByPlan = externalAllocations.ToLookup(allocation => allocation.SeatingPlanId);
+        var externalPlansBySubject = externalPlans.ToLookup(subject => subject.ExamSubjectId, subject => subject.SeatingPlanId);
+        var conflicts = new List<ExamSeatAllocation>();
+        foreach (var planSubjects in context.Subjects.GroupBy(subject => subject.SeatingPlanId))
+        {
+            var externalIds = planSubjects.Where(subject => overlappingBySubject.ContainsKey(subject.ExamSubjectId))
+                .SelectMany(subject => overlappingBySubject[subject.ExamSubjectId])
+                .SelectMany(subjectId => externalPlansBySubject[subjectId]).Distinct();
+            var occupied = externalIds.SelectMany(planId => externalAllocationsByPlan[planId])
+                .Select(allocation => (allocation.RoomId, allocation.SeatNumber)).ToHashSet();
+            conflicts.AddRange(context.Allocations.Where(allocation => allocation.SeatingPlanId == planSubjects.Key &&
+                occupied.Contains((allocation.RoomId, allocation.SeatNumber))));
+        }
+        return conflicts.ToLookup(allocation => allocation.SeatingPlanId);
     }
 
     private static HashSet<Guid> GetEligibleStudentIds(Exam exam, ExamSeatingPlan plan, SeatingReadContext context)

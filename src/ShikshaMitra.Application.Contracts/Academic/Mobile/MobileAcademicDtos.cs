@@ -155,6 +155,7 @@ public class MobileChapterDto
 	public string? StudentSummary { get; set; }
 	public string? ParentSummary { get; set; }
 	public int ProgressPercentage { get; set; }
+	public int? PlannedProgressPercentage { get; set; }
 	public string CoverageStatus { get; set; } = "notStarted";
 	public List<MobileAttachmentDto> Resources { get; set; } = [];
 }

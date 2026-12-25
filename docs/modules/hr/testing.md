@@ -468,6 +468,10 @@ The leave, appraisal and payroll suites check that each business action records 
 Run `Export_preserves_school_clocks_and_gives_other_schools_a_turn` with `HR_ATTENDANCE_EXPORT_TEST_POSTGRES` set to a separate empty loopback `payroll_tests_*` database.
 The fixture uses two synthetic schools, overlapping staff codes, different owners, a custom weekend and a 280-day period.
 It checks queue admission, cancellation, the next school's turn, isolation, summary counts, nine detail columns, descending staff codes, ascending dates and school-local punches.
+The grouped detail read must return punch evidence without attaching attendance entities to the change tracker.
+For warm comparisons, prime summary, expanded days, job status and file download separately before measuring each route.
+Compare process CPU, allocated bytes and response percentiles with identical data and concurrency.
+Keep workbook validation outside the timed requests and check the last page for stale rows or cells.
 Set `HR_ATTENDANCE_EXPORT_WIDE=1` for 200 staff, 40,000 marked days and 56,000 eligible staff-dates before the Present filter.
 Use a new database for each run.
 For [cold startup measurements](../../common/testing/api-performance-diagnostics.md#cold-startup), start fresh processes for the first sorted download, the first grouped register read and the first worker job.

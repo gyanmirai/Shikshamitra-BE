@@ -296,8 +296,9 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			.AddSingleton(new WorkCalendarHolidayResolver(null!, calendarHolidays, holidays)).BuildServiceProvider();
 		var staffHolidays = new StaffHolidayReader(holidays, calendarHolidays, employeeRepository)
 			{ LazyServiceProvider = new AbpLazyServiceProvider(holidayServices) };
+		using var calendars = new ServiceCollection().AddSingleton(resolver).BuildServiceProvider();
 		var reader = new AttendanceRegisterLookupReader(null!, holidays, calendarHolidays,
-			resolver, staffHolidays, employeeRepository, executer);
+			new AbpLazyServiceProvider(calendars), staffHolidays, employeeRepository, executer);
 
 		var lookup = await reader.BuildEmployeeCalendarLookupAsync(employees.Select(employee => employee.Id), dates);
 

@@ -67,7 +67,7 @@ public partial class AttendanceRegisterLookupReader
 			.Where(x => Enumerable.Contains(ids, x.Id)));
 		var dates = Enumerable.Range(start.DayNumber, end.DayNumber - start.DayNumber + 1).Select(DateOnly.FromDayNumber).ToList();
 		var holidays = await staffHolidays.ReadAsync(StaffDays(ids, dates));
-		return new(await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end), holidays);
+		return new(await Calendars.BeginReadBatchAsync(staff, start, end), holidays);
 	}
 
 	private static IEnumerable<(Guid EmployeeId, DateOnly Date)> StaffDays(IReadOnlyCollection<Guid> ids, IReadOnlyCollection<DateOnly> dates) =>
@@ -108,11 +108,12 @@ public partial class AttendanceRegisterLookupReader
 			dateList.RemoveAll(date => !possibleHolidays.Contains(date));
 			if (dateList.Count == 0) return result;
 		}
-		// A summary only reads staff to resolve policies. Tracking the entire school
+		// The calendar only reads staff to resolve policies. Tracking the entire school
 		// adds repeated change detection to the remaining register queries.
-		using var tracking = holidaysOnly ? employeeRepository.DisableTracking() : null;
+		using var tracking = employeeRepository.DisableTracking();
+		var calendars = Calendars;
 		using var batch = report == null
-			? await attendanceWorkCalendarResolver.BeginReadBatchAsync(
+			? await calendars.BeginReadBatchAsync(
 				await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id))),
 				start, end)
 			: null;
@@ -127,11 +128,11 @@ public partial class AttendanceRegisterLookupReader
 				(AttendancePolicy Policy, WorkCalendarPolicy Calendar) resolved;
 				try
 				{
-					if (previous is { } prior && attendanceWorkCalendarResolver.CanReuseAttendanceCalendar(employeeId, prior.Date, date))
+					if (previous is { } prior && calendars.CanReuseAttendanceCalendar(employeeId, prior.Date, date))
 						resolved = (prior.Policy, prior.Calendar);
 					else
 					{
-						resolved = await attendanceWorkCalendarResolver.ResolveAttendanceAsync(employeeId, date.ToDateTime(TimeOnly.MinValue));
+						resolved = await calendars.ResolveAttendanceAsync(employeeId, date.ToDateTime(TimeOnly.MinValue));
 						previous = (date, resolved.Policy, resolved.Calendar);
 					}
 				}

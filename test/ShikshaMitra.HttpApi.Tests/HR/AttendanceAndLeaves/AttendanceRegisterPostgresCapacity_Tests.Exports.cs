@@ -39,6 +39,14 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 			const string tables = "/api/hr/table-exports";
 			var start = school.First;
 			var end = start.AddDays(279);
+			using (var commands = new SqlCommandCount(trackPunches: true))
+			{
+				using var details = await east.GetAsync(
+					$"/api/hr/attendance/register/grouped?startDate={start:yyyy-MM-dd}&endDate={start.AddDays(30):yyyy-MM-dd}&maxResultCount=10&includeDays=true");
+				details.EnsureSuccessStatusCode();
+				commands.FullPunchReads.ShouldBeGreaterThan(0);
+				commands.TrackedPunches.ShouldBe(0);
+			}
 			var request = new
 			{
 				templateId = "builtin:in-out", revision = 1,

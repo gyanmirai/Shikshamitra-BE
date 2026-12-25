@@ -16,12 +16,15 @@ public partial class AttendanceRegisterLookupReader(
 	IRepository<EducationMediumStage, Guid> mediumStageRepository,
 	IRepository<Holiday, Guid> holidayRepository,
 	IRepository<WorkCalendarHoliday, Guid> workCalendarHolidayRepository,
-	HrAttendanceWorkCalendarResolver attendanceWorkCalendarResolver,
+	IAbpLazyServiceProvider services,
 	StaffHolidayReader staffHolidays,
 	IRepository<Employee, Guid> employeeRepository,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
+	// Summary reads with no possible holidays never need the policy graph.
+	private HrAttendanceWorkCalendarResolver Calendars => services.LazyGetRequiredService<HrAttendanceWorkCalendarResolver>();
+
 	internal async Task<Dictionary<Guid, string>> BuildStageNameLookupAsync(IEnumerable<Guid> stageIds)
 	{
 		var ids = stageIds.Distinct().ToList();

@@ -10,21 +10,27 @@ using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Identity;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Security.Claims;
 
 namespace ShikshaMitra.HR.Reports;
 
-public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepository users, IRepository<IdentityRole, Guid> roles, ICurrentTenant tenant, IAbpLazyServiceProvider services) : ITransientDependency
+public class HrReportingAccess(IPermissionChecker permissions, IRepository<IdentityUser, Guid> users, IAsyncQueryableExecuter executor, IRepository<IdentityRole, Guid> roles, ICurrentTenant tenant, IAbpLazyServiceProvider services) : ITransientDependency
 {
 	public async Task<ClaimsPrincipal> PrincipalAsync(Guid userId)
 	{
 		if (!tenant.Id.HasValue) throw new AbpAuthorizationException("Reports require a school workspace.");
-		var user = await users.FindAsync(userId, includeDetails: true);
-		if (user == null || !user.IsActive || user.TenantId != tenant.Id) throw new AbpAuthorizationException();
-		var roleIds = user.Roles.Select(x => x.RoleId).ToArray();
-		var currentRoles = await roles.GetListAsync(x => Enumerable.Contains(roleIds, x.Id));
-		return CreatePrincipal(userId, user.UserName, tenant.Id, currentRoles.Select(role => role.Name));
+		// Resolve live membership for each decision without loading claims, tokens or other user details.
+		var school = tenant.Id;
+		var user = await executor.FirstOrDefaultAsync((await users.GetQueryableAsync())
+			.Where(x => x.Id == userId && x.TenantId == school && x.IsActive)
+			.Select(x => new { x.UserName, RoleIds = x.Roles.Select(role => role.RoleId).ToArray() }))
+			?? throw new AbpAuthorizationException();
+		var roleIds = user.RoleIds;
+		var names = roleIds.Length == 0 ? [] : await executor.ToListAsync((await roles.GetQueryableAsync())
+			.Where(role => Enumerable.Contains(roleIds, role.Id)).Select(role => role.Name));
+		return CreatePrincipal(userId, user.UserName, school, names);
 	}
 
 	internal static ClaimsPrincipal CreatePrincipal(Guid userId, string userName, Guid? tenantId, IEnumerable<string> roleNames)

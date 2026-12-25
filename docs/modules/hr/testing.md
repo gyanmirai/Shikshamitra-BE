@@ -388,6 +388,11 @@ Set `HR_ATTENDANCE_DEVICE_OVERLOAD=1` to add five waves of 20 requests 150 ms ap
 Report this overload separately from paced traffic.
 On another empty database set `HR_ATTENDANCE_DEVICE_GATES=100` for a separate gate simulation with 100 schools of 50 employees, ten rounds per gate configuration and five-person replays.
 This mode skips the synchronized and overload scenarios.
+On a separate empty database set `HR_ATTENDANCE_DEVICE_GATES=3` to measure individual checkouts against two hosts with 20 schools of 500 staff.
+After a separate warmup, run ten rounds at one, two and three gates per school, each gate targeting one person every two seconds.
+The test then synchronizes three checkouts per school for five rounds and verifies stable replay IDs across hosts.
+The final single-person cycle counts commands separately for a new arrival, a pending replay, a departure that posts attendance and an applied replay.
+Use `AttendanceDeviceEventApi_Tests` for multiple readers, conflicting references, self-action, clock changes and extra punches after posting.
 Review complete HTTP p50, p95 and p99, the per-school p95 range, maximum dispatch lag, errors, timeouts, successful punches per second, SQL per request, staff locks, process allocations and GC pauses.
 Synchronized rounds wait for all replies.
 Each paced gate waits only for its own previous reply and honors `Retry-After` on 429 or 503 for up to three retries of the original event.

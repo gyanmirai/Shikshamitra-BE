@@ -54,7 +54,13 @@ public partial class AttendanceDeviceEventApi_Tests
 		page.GetProperty("items").EnumerateArray().Any(x => x.GetProperty("id").GetGuid() == foreign).ShouldBeFalse();
 		using var retry = await caller.PostAsync($"{Route}/{foreign}/retry", null);
 		retry.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+		var pending = (await SendAsync(provider, Punch(employee, "in", "08:00"))).Single();
+		var ownEvent = pending.GetProperty("id").GetGuid();
+		using var selfRetry = await caller.PostAsync($"{Route}/{ownEvent}/retry", null);
+		selfRetry.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		var independent = await SendAsync(provider, Punch(employee, "in", "08:00"));
+		independent.Single().GetProperty("id").GetGuid().ShouldBe(ownEvent);
 		independent.Single().GetProperty("status").GetString().ShouldBe("pending");
 	}
 }

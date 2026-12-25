@@ -38,11 +38,13 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 
 		internal async Task MeasureCheckoutAsync(ShikshaMitraApiTestFactory peer)
 		{
-			var wide = Environment.GetEnvironmentVariable("HR_ATTENDANCE_DEVICE_GATES") == "100";
+			var mode = Environment.GetEnvironmentVariable("HR_ATTENDANCE_DEVICE_GATES");
+			var wide = mode == "100";
+			var single = mode == "3";
 			var schools = wide ? 100 : 20;
-			var population = wide ? 50 : 551;
-			var overload = Environment.GetEnvironmentVariable("HR_ATTENDANCE_DEVICE_OVERLOAD") == "1";
-			var active = wide ? 40 : overload ? 285 : 260;
+			var population = single ? 500 : wide ? 50 : 551;
+			var overload = !single && !wide && Environment.GetEnvironmentVariable("HR_ATTENDANCE_DEVICE_OVERLOAD") == "1";
+			var active = single ? 81 : wide ? 40 : overload ? 285 : 260;
 			var gates = new List<Gate>();
 			for (var index = 0; index < schools; index++)
 			{
@@ -65,16 +67,22 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 
 			var offset = 0;
 			await MeasureAsync("warmup", 5, 5, 1);
-			await MeasureAsync("one gate", schools, 1, wide ? 10 : 5, paced: true);
-			await MeasureAsync("two gates", schools, 1, wide ? 10 : 5, paced: true, lanes: 2);
-			if (!wide)
+			var roundsPerGate = wide || single ? 10 : 5;
+			await MeasureAsync("one gate", schools, 1, roundsPerGate, paced: true);
+			await MeasureAsync("two gates", schools, 1, roundsPerGate, paced: true, lanes: 2);
+			if (single)
+			{
+				await MeasureAsync("three gates", schools, 1, roundsPerGate, paced: true, lanes: 3);
+				await MeasureAsync("simultaneous", schools, 1, 5, lanes: 3);
+			}
+			else if (!wide)
 			{
 				await MeasureAsync("synchronized", 5, 5, 4);
 				await MeasureAsync("synchronized", 10, 5, 4);
 				await MeasureAsync("sustained", 20, 5, 30);
 			}
 			var batchStart = offset;
-			var batchSize = wide ? 5 : 50;
+			var batchSize = single ? 1 : wide ? 5 : 50;
 			var batches = await MeasureAsync("batch", 20, batchSize, 1);
 			if (!wide && overload) await MeasureAsync("overload", 20, 5, 1, lanes: 5, spacingMs: 150);
 			offset.ShouldBe(active);
@@ -92,6 +100,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				history!.TotalCount.ShouldBe(2 * active);
 				history.Items.ShouldAllBe(x => gate.School.Staff.Contains(x.EmployeeId!.Value) && x.BatchId != null);
 			}
+			if (single) await VerifySinglePunchAsync(gates[0] with { Staff = gates[0].School.Staff.Take(active + 1).ToArray() });
 
 			async Task<List<Checkout>> MeasureAsync(string label, int schools, int size, int rounds, bool paced = false, int lanes = 1, int spacingMs = 0)
 			{
@@ -137,7 +146,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 					var results = new Checkout[rounds];
 					for (var round = 0; round < rounds; round++)
 					{
-						var due = round * 2000 + gate.Index * (1000 / schools) + lane * 1000;
+						var due = round * 2000 + (lane * schools + gate.Index) * (2000 / Math.Max(2, lanes)) / schools;
 						var lag = await WaitUntilAsync(start, due);
 						var staffIndex = offset + round * lanes + lane;
 						var sent = Stopwatch.GetTimestamp();

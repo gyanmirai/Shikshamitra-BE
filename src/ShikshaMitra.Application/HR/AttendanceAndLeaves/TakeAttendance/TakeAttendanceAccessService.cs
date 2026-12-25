@@ -49,10 +49,16 @@ public class TakeAttendanceAccessService(
 
 	private async Task<bool> IncludesOperatorAsync(IEnumerable<Guid> employeeIds)
 	{
+		var ids = employeeIds.Distinct().ToArray();
+		return await AsyncExecuter.AnyAsync((await OperatorEmployeeIdsAsync()).Where(id => Enumerable.Contains(ids, id)));
+	}
+
+	internal async Task<IQueryable<Guid>> OperatorEmployeeIdsAsync()
+	{
 		if (CurrentTenant.Id is not Guid school || CurrentUser.Id is not Guid actor)
 			throw new BusinessException(HRErrorCodes.AttendanceSelfActionForbidden);
-		var ids = employeeIds.Distinct().ToArray();
-		return await employees.AnyAsync(e => e.TenantId == school && e.UserId == actor && Enumerable.Contains(ids, e.Id));
+		return (await employees.GetQueryableAsync()).Where(e => e.TenantId == school && e.UserId == actor)
+			.Select(e => e.Id);
 	}
 
 	internal async Task<bool> HasSchoolWideAccessAsync()

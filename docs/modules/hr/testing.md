@@ -472,6 +472,26 @@ Use detailed console logging to measure source reads, elapsed time and process a
 Run `HrReportingSortedExport_Tests` and `HrReportingWorkbook_Tests` in the application project to verify on-demand projection, typed ties across sorted batches and large workbook round trips.
 Distinguish total allocations from live heap samples and peak process memory.
 
+### Investigating slow device commits
+
+Run `PayrollSchoolLockPostgres_Tests` with its own empty loopback `PAYROLL_TEST_POSTGRES`.
+It checks initial insertion, competing writers, rollback and whether the school row was replaced for device and payroll callers.
+After the timed gate runs, the single-person cycle compares the school row version and the payroll month revision before and after arrival, posting and replays.
+Only posting should change the month revision.
+
+Keep synchronous commit, full-page writes and fsync enabled.
+On a disposable PostgreSQL 18 cluster, sample [wait events](https://www.postgresql.org/docs/18/monitoring-stats.html) and compare WAL writes and fsync time in `pg_stat_io` with `track_wal_io_timing` enabled.
+Record checkpoint times and disk queue depth on the same timeline.
+Compare server-side COMMIT durations with the client measurements.
+Run a small independent logged insert and commit on another connection, both before and during the HTTP workload.
+Compare with a separate scratch file flush on the same filesystem to identify shared storage delays.
+Keep SQL text, parameters, identities and connection strings out of the results.
+
+Use `pg_stat_statements` deltas scoped to the disposable database to compare calls, affected rows, WAL records, full-page images and WAL bytes for the school lock.
+Separate the lock from real revision changes and separate seeding and warmup from timed requests.
+On an existing school, zero rows updated by the device lock is expected.
+A row lock can still generate WAL, and fewer WAL bytes do not guarantee a faster storage flush.
+
 ### HR event notification checks
 
 Run `HrNotificationDeliveryApi_Tests` with `HR_NOTIFICATION_TEST_POSTGRES` set to its own empty loopback `payroll_tests_*` database.

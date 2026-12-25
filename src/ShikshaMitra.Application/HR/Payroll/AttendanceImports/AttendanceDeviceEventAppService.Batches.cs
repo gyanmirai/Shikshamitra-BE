@@ -35,7 +35,7 @@ public partial class AttendanceDeviceEventAppService
 		var writer = PairWriter;
 		using var transaction = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true);
 		var school = await RequireSchoolAsync();
-		await availability.LockAndEnsureAvailableAsync();
+		await availability.LockAndEnsureAvailableAsync(forDevicePunch: true);
 		var staff = targets.Select(x => x.EmployeeId!.Value).ToArray();
 		await access.EnsureIndependentImportAsync(staff);
 		// Keep common double taps in this transaction. Never infer a pair from a truncated day.

@@ -83,6 +83,10 @@ Each saved block is detached from EF tracking within the transaction.
 The run records `excelBlockLengthV1` and becomes ready only after the final block and ZIP directory succeed.
 Rollback discards all staged blocks.
 Downloads check ownership and access, set the length and read one block at a time in short units of work.
+For database-backed workbook blocks, one query joins the default container to its blob and selects only the content.
+Both records must belong to the current school.
+The query finishes before the response writes that block, so a slow client does not hold a block reader open.
+Report access checks resolve the readers required for that dataset on demand.
 Retention removes every numbered block under the run's `.excel/v1/` prefix.
 Existing single-blob files and PDF keep their original storage path.
 Large sorts and workbooks with many escaped strings require a writable temporary directory with enough free space for the job.

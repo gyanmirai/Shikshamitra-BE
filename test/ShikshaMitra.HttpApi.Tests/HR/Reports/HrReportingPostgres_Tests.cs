@@ -91,11 +91,16 @@ internal sealed class CapturedRunReadCounter : DbCommandInterceptor
 {
 	public Guid RunId { get; set; }
 	private int reads;
+	private int workbookReads;
+	public int WorkbookReads => Volatile.Read(ref workbookReads);
 	public int Count => Volatile.Read(ref reads);
 
 	public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
 		CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
 	{
+		if (command.CommandText.Contains("\"AbpBlobs\"", StringComparison.Ordinal) ||
+			command.CommandText.Contains("\"AbpBlobContainers\"", StringComparison.Ordinal))
+			Interlocked.Increment(ref workbookReads);
 		if (RunId != Guid.Empty && command.CommandText.Contains("\"DefinitionJson\"", StringComparison.Ordinal)
 			&& command.Parameters.Cast<DbParameter>().Any(p => p.Value is Guid id && id == RunId))
 			Interlocked.Increment(ref reads);
@@ -153,6 +158,18 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 		using (var verify = units.Begin(requiresNew: true))
 		{
 			(await blobs.ExistsAsync(prefix + "00000002")).ShouldBeTrue();
+			var reads = factory.SourceReads.WorkbookReads;
+			var file = await files.OpenAsync(run, "excel", "test.xlsx");
+			await using var download = file.Content;
+			(factory.SourceReads.WorkbookReads - reads).ShouldBe(1);
+			await download.CopyToAsync(Stream.Null);
+			download.Position.ShouldBe(file.Length!.Value);
+			(factory.SourceReads.WorkbookReads - reads).ShouldBe((int)Math.Ceiling(download.Length / (double)HrWorkbookBuffer.BlockSize));
+			var blocks = sp.GetRequiredService<IHrWorkbookBlockStore>();
+			await Should.ThrowAsync<InvalidOperationException>(() =>
+				blocks.OpenAsync(Guid.NewGuid(), prefix + "00000000", CancellationToken.None));
+			await Should.ThrowAsync<InvalidDataException>(() =>
+				blocks.OpenAsync(tenantId, prefix + "99999999", CancellationToken.None));
 			await verify.CompleteAsync();
 		}
 		await sp.GetRequiredService<HrReportingRetentionService>().PurgeAsync();

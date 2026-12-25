@@ -33,7 +33,8 @@ public interface ILeavePolicyRepository : IRepository<LeavePolicy, Guid>
 
 	Task<bool> HasActiveDefaultAsync(Guid academicYearId, Guid? excludeId = null, CancellationToken cancellationToken = default);
 
-	Task<List<LeavePolicy>> GetActiveDefaultsAsync(Guid academicYearId, Guid? excludeId = null, CancellationToken cancellationToken = default);
+	Task<List<LeavePolicy>> GetActiveDefaultsAsync(Guid academicYearId, Guid? excludeId = null,
+		bool includeRules = false, CancellationToken cancellationToken = default);
 
 	Task<LeavePolicy?> GetWithRulesAsync(Guid id, CancellationToken cancellationToken = default);
 

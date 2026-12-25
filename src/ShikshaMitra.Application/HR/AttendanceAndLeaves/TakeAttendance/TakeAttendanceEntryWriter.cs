@@ -46,6 +46,46 @@ public partial class TakeAttendanceEntryWriter(
 		using var employeeReads = employeeRepository.DisableTracking();
 		var employees = await employeeRepository.GetListAsync(x => x.TenantId == tenant && staff.Contains(x.Id));
 		var shifts = await shiftResolver.ForDateAsync(staff, date);
+		return CreateLockedDay(staff, date, employees, shifts);
+	}
+
+	// The school and ordered employee locks must be held before reading these facts.
+	internal async Task<(LockedAttendanceDay Day, bool HasLaterPunch)> LoadLockedDeviceDayAsync(List<Guid> staff, DateOnly date)
+	{
+		var tenant = CurrentTenant.Id;
+		var ids = staff.Distinct().ToArray();
+		var end = new DateOnly(date.Year, date.Month, DateTime.DaysInMonth(date.Year, date.Month));
+		using var employeeReads = employeeRepository.DisableTracking();
+		var employees = await employeeRepository.GetQueryableAsync();
+		var assignments = await shiftResolver.QueryForDateAsync(ids, date);
+		var marks = (await employeeAttendanceRepository.GetQueryableAsync()).Where(x => x.TenantId == tenant);
+		var rows = await AsyncExecuter.ToListAsync(
+			from employee in employees
+			where employee.TenantId == tenant && Enumerable.Contains(ids, employee.Id)
+			join assignment in assignments on employee.Id equals assignment.EmployeeId into schedule
+			from shift in schedule.DefaultIfEmpty()
+			select new
+			{
+				Employee = employee, Shift = shift,
+				HasMark = marks.Any(x => x.EmployeeId == employee.Id && x.AttendanceDate == date),
+				HasLaterPunch = marks.Any(x => x.EmployeeId == employee.Id && x.AttendanceDate > date &&
+					x.AttendanceDate <= end && x.SchoolLocalTimeIn.HasValue && x.SchoolLocalTimeOut.HasValue)
+			});
+
+		// An employee removed since receipt may still have a mark that must be preserved.
+		if (rows.Any(row => row.HasMark) || (rows.Count < ids.Length &&
+			await AsyncExecuter.AnyAsync(marks.Where(x => Enumerable.Contains(ids, x.EmployeeId) && x.AttendanceDate == date))))
+			throw new BusinessException(HRErrorCodes.AttendanceDeviceExistingMark);
+
+		var shifts = rows.Where(row => row.Shift != null)
+			.ToDictionary(row => row.Employee.Id, row => EmployeeShiftResolver.Snapshot(row.Shift!));
+		return (CreateLockedDay(staff, date, rows.Select(row => row.Employee).ToList(), shifts), rows.Any(row => row.HasLaterPunch));
+	}
+
+	private LockedAttendanceDay CreateLockedDay(List<Guid> staff, DateOnly date, List<Employee> employees,
+		IReadOnlyDictionary<Guid, EmployeeWorkShift> shifts)
+	{
+		var tenant = CurrentTenant.Id;
 		return new(employees.ToDictionary(x => x.Id), shifts, new(ReadHistoryAsync), new(() => timeZones.ResolveAsync(null, null)),
 			id => policyResolver.ResolveAsync(id, date.ToDateTime(TimeOnly.MinValue), includeSteps: false),
 			policyResolver.BeginReadBatch(employees, restrictAssignmentsToPage: true));

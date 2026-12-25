@@ -5,22 +5,20 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
-using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.WorkShifts;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
 internal sealed record AttendanceDeviceDay(
 	TakeAttendanceEntryWriter.LockedAttendanceDay Day,
-	IReadOnlyDictionary<Guid, HrResolvedPolicies> Policies);
+	IReadOnlyDictionary<Guid, HrResolvedPolicies> Policies,
+	bool HasLaterPunch);
 
 public class AttendanceDevicePairWriter(
-	IEmployeeAttendanceRepository attendance,
 	WorkCalendarHolidayResolver holidays,
 	StaffHolidayReader staffHolidays,
 	TakeAttendanceEntryWriter entries,
@@ -40,11 +38,8 @@ public class AttendanceDevicePairWriter(
 		};
 
 		await shiftFence.LockManyAsync(staff);
-		if (await attendance.AnyAsync(x => x.TenantId == source.TenantId &&
-			staff.Contains(x.EmployeeId) && x.AttendanceDate == date))
-			throw new BusinessException(HRErrorCodes.AttendanceDeviceExistingMark);
-
-		using var day = await entries.LoadLockedDayAsync(staff, date);
+		var loaded = await entries.LoadLockedDeviceDayAsync(staff, date);
+		using var day = loaded.Day;
 		var setting = await day.Zone.Value;
 		var zone = setting.Zone ?? throw new BusinessException(HRErrorCodes.AttendanceTimeZoneUnavailable);
 		var policies = new Dictionary<Guid, HrResolvedPolicies>();
@@ -82,7 +77,7 @@ public class AttendanceDevicePairWriter(
 			});
 		}
 
-		var receipt = await integration.RecordAsync(request, new AttendanceDeviceDay(day, policies));
+		var receipt = await integration.RecordAsync(request, new AttendanceDeviceDay(day, policies, loaded.HasLaterPunch));
 		if (receipt.CreatedCount != pairs.Count || receipt.ReplacedCount != 0)
 			throw new BusinessException(HRErrorCodes.AttendanceDeviceExistingMark);
 		return receipt.BatchId;

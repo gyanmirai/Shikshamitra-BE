@@ -81,7 +81,9 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 		// Assign all new mark IDs before deriving timetable entries and reconciling later punches.
 		if (inserts.Count > 0)
 			await employeeAttendanceRepository.InsertManyAsync(inserts, autoSave: false);
-		await latePenalties.ReconcileAsync(punches);
+		// A device batch only inserts one date. Its locked read already checked the rest of that month.
+		if (device == null || device.HasLaterPunch)
+			await latePenalties.ReconcileAsync(punches);
 		await availability.SyncBatchAsync(saved);
 		return outcome;
 	}

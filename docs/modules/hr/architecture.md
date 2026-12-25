@@ -46,6 +46,11 @@ The peer check uses the stored school date on replay and considers all providers
 After acquiring the school lock again, posting looks up the target event, its peers and the operator's employee link together.
 Three rows are sufficient to rule out a unique pair.
 The employee lock and the later self-action check still guard the actual mark.
+Under that lock, the posting query reads current staff and dated shifts and checks for an existing mark and later complete punches in the same month.
+Only a single-date device insert with no later complete punches can omit the follow-up search for late penalties.
+Attendance pages check assignment candidates with the school year and load unambiguous defaults with their work calendars.
+Missing or duplicate defaults use the normal resolver to preserve validation errors.
+The payroll check reads finalized slips, locked snapshots and day locks together, preserving payroll, future-date and day-lock error order.
 After commit, a one-event submission can return its terminal applied receipt once the caller's school and access have been rechecked.
 Mutable results and multi-event submissions still read back the ledger.
 

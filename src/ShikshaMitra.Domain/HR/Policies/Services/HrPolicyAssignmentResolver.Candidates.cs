@@ -56,8 +56,11 @@ public partial class HrPolicyAssignmentResolver
 	}
 
 	private async Task<IQueryable<HrPolicyAssignment>> GetDatedQueryAsync(Guid year, DateTime date) =>
+		(await GetEffectiveQueryAsync(date)).Where(x => x.AcademicYearId == year);
+
+	private async Task<IQueryable<HrPolicyAssignment>> GetEffectiveQueryAsync(DateTime date) =>
 		(await assignmentRepository.GetQueryableAsync()).Where(x =>
-			x.AcademicYearId == year && x.IsActive && x.EffectiveFrom <= date &&
+			x.IsActive && x.EffectiveFrom <= date &&
 			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= date));
 
 	private async Task<Ranked> GetRankedCandidatesAsync(IEmployeeGroupCandidate employee, Guid academicYearId,

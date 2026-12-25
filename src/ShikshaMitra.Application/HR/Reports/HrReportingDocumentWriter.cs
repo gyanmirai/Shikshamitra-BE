@@ -57,10 +57,12 @@ public static class HrReportingDocumentWriter
 						if (design.DataSource != HrReportDataSources.PayrollRegister || run.DataSource != "table:hr-salary-documents")
 							column.Item().Text("Staff selection: " + (parameters.EmployeeIds.Count > 0 ? parameters.EmployeeIds.Count + " selected staff" : "All authorized staff") + "; departments: " + (parameters.Departments.Count > 0 ? string.Join(", ", parameters.Departments) : "All"));
 						column.Item().Text("Rules: " + Rules(run));
-						if (run.DataSource == "table:hr-salary-documents")
+						if (run.DataSource == "table:hr-salary-documents" || PayrollIssuedReportBoundary.IsStatutory(design.DataSource))
 							foreach (var warning in result.Warnings) column.Item().Text(warning);
-						if (design.DataSource is HrReportDataSources.PayrollRegister or HrReportDataSources.PayrollStatement)
-							column.Item().Text("Issued payroll only. Unavailable months are not counted as zero pay.");
+						if (design.DataSource == HrReportDataSources.PayrollStatement || PayrollIssuedReportBoundary.IsMonthly(design.DataSource))
+							column.Item().Text(PayrollIssuedReportBoundary.IsStatutory(design.DataSource)
+								? "Issued payroll only. Blank amounts are not known and are left out of totals."
+								: "Issued payroll only. Unavailable months are not counted as zero pay.");
 					});
 					page.Content().Table(table =>
 					{

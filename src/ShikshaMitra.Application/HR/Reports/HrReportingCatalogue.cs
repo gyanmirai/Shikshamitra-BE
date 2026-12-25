@@ -66,10 +66,23 @@ public static class HrReportingCatalogue
 				Field("used", "Used days", "number"), Field("pending", "Pending days", "number"),
 				Field("remaining", "Remaining days", "number"), Field("unlimited", "Unlimited", "boolean")]
 		});
+		result.AddRange([
+			Statutory(HrReportDataSources.PayrollProvidentFund, "PF contributions", "One staff member with PF in one payroll month, from the issued payslip.",
+				[Field("uanNumber", "UAN", "string"), Field("pfNumber", "PF number", "string"), Field("grossWages", "Gross wages", "money"),
+				Field("pfWages", "PF wages", "money"), Field("pensionWages", "Pension wages (EPS)", "money"), Field("edliWages", "EDLI wages", "money"),
+				Field("staffPf", "Staff PF", "money"), Field("schoolPf", "School PF", "money"), Field("pensionShare", "School share to pension (EPS)", "money"),
+				Field("schoolPfShare", "School share to PF", "money"), Field("unpaidDays", "Unpaid days (NCP)", "number")]),
+			Statutory(HrReportDataSources.PayrollStateInsurance, "ESI contributions", "One staff member covered by ESI in one payroll month, from the issued payslip.",
+				[Field("insuranceNumber", "Insurance number", "string"), Field("paidDays", "Paid days", "number"), Field("esiWages", "ESI wages", "money"),
+				Field("staffEsi", "Staff ESI", "money"), Field("schoolEsi", "School ESI", "money"), Field("totalEsi", "Total ESI", "money"),
+				Field("governmentEsi", "Government share", "money"), Field("contributionPeriodStart", "Contribution period start", "date"),
+				Field("contributionPeriodEnd", "Contribution period end", "date")]),
+			Statutory(HrReportDataSources.PayrollProfessionalTax, "Professional tax", "One staff member with a professional tax rule in one payroll month, from the issued payslip.",
+				[Field("state", "State", "string"), Field("monthEarnings", "Earnings", "money"), Field("professionalTax", "Professional tax", "money")])]);
 		foreach (var dataset in result)
 			dataset.RequiredParameters = dataset.Id switch
 			{
-				"attendance" or "leave" or "payroll_register" => ["period"],
+				"attendance" or "leave" or "payroll_register" or "payroll_pf" or "payroll_esi" or "payroll_pt" => ["period"],
 				"payroll_statement" => ["period", "employeeIds"],
 				"leave_balances" => ["academicYearId"],
 				_ => []
@@ -89,6 +102,19 @@ public static class HrReportingCatalogue
 		foreach (var source in new[] { "payroll_register", "payroll_statement" }) Options(source, "status", ["Issued", "Draft", "Unavailable"]);
 		return result;
 	}
+
+	private static HrReportDatasetDto Statutory(string id, string label, string rowMeaning, List<HrReportFieldDto> fields) => new()
+	{
+		Id = id,
+		Label = label,
+		Category = "Payroll",
+		RowMeaning = rowMeaning,
+		Fields = [
+			Field("month", "Month", "string"), Field("employeeCode", "Staff code", "string"), Field("employeeName", "Staff name", "string"),
+			Field("department", "Current department", "string"), Field("payrollDepartment", "Department at issue", "string"), .. fields,
+			Field("earlierCorrections", "Earlier month corrections", "money"), Field("needsCheck", "Needs a check", "boolean"),
+			Field("checks", "Check before filing", "string")]
+	};
 
 	public static HrReportFieldDto Field(string id, string label, string type) => new()
 	{
@@ -154,6 +180,9 @@ public static class HrReportingCatalogue
 		Add("salary-components", "Earnings/deductions breakdown", "payroll_register", "One staff member per payroll month, with a column for every saved earning and deduction component.", ["employeeCode", "employeeName", "totalEarnings", "totalDeduction", "netPay", "status"], "salaryComponents");
 		Add("department-payroll", "Department payroll summary", "payroll_register", "Saved earnings, deductions and net pay grouped by current staff department.", ["department"], "summary");
 		templates[^1].Definition.Groups = ["department"]; templates[^1].Definition.Summaries = [new() { Field = "totalEarnings", Function = "sum" }, new() { Field = "totalDeduction", Function = "sum" }, new() { Field = "netPay", Function = "sum" }];
+		Add("pf-contributions", "PF contributions", HrReportDataSources.PayrollProvidentFund, "PF, pension and EDLI amounts for one payroll month, with details to check before filing.", ["employeeCode", "employeeName", "uanNumber", "grossWages", "pfWages", "pensionWages", "edliWages", "staffPf", "schoolPf", "pensionShare", "schoolPfShare", "unpaidDays", "earlierCorrections", "checks"]);
+		Add("esi-contributions", "ESI contributions", HrReportDataSources.PayrollStateInsurance, "ESI wages and contributions for one payroll month, with details to check before filing.", ["employeeCode", "employeeName", "insuranceNumber", "paidDays", "esiWages", "staffEsi", "schoolEsi", "totalEsi", "earlierCorrections", "checks"]);
+		Add("professional-tax", "Professional tax", HrReportDataSources.PayrollProfessionalTax, "Professional tax deducted in one payroll month, with details to check before filing.", ["employeeCode", "employeeName", "state", "monthEarnings", "professionalTax", "earlierCorrections", "checks"]);
 		Add("review-completion", "Review completion", "performance", "Review assignments and completion states by cycle.", ["cycle", "employeeCode", "employeeName", "department", "status"]);
 		Add("review-outcomes", "Finalized outcomes", "performance", "Finalized review scores and ratings only.", ["cycle", "employeeCode", "employeeName", "finalScore", "finalRating", "finalizedAt"]);
 		templates[^1].Definition.Filters.Conditions.Add(new() { Field = "finalizedAt", Operator = "notEmpty" });

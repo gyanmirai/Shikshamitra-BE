@@ -72,9 +72,9 @@ public static partial class HrReportingEngine
 			throw Invalid("Enter a valid reporting range.");
 		if (d.DataSource != "payroll_statement" && p.ToDate.Value.DayNumber - p.FromDate.Value.DayNumber > 365)
 			throw Invalid("Limit the reporting period to 366 days.");
-		if ((d.Layout == "attendanceMatrix" || d.DataSource == "payroll_register") && (p.FromDate.Value.Year != p.ToDate.Value.Year || p.FromDate.Value.Month != p.ToDate.Value.Month))
+		if ((d.Layout == "attendanceMatrix" || PayrollIssuedReportBoundary.IsMonthly(d.DataSource)) && (p.FromDate.Value.Year != p.ToDate.Value.Year || p.FromDate.Value.Month != p.ToDate.Value.Month))
 			throw Invalid("Choose one month for this register.");
-		if ((d.Layout == "attendanceMatrix" || d.DataSource == "payroll_register") && (p.FromDate.Value.Day != 1 || p.ToDate.Value.Day != DateTime.DaysInMonth(p.ToDate.Value.Year, p.ToDate.Value.Month)))
+		if ((d.Layout == "attendanceMatrix" || PayrollIssuedReportBoundary.IsMonthly(d.DataSource)) && (p.FromDate.Value.Day != 1 || p.ToDate.Value.Day != DateTime.DaysInMonth(p.ToDate.Value.Year, p.ToDate.Value.Month)))
 			throw Invalid("Choose a complete month for this register.");
 		if (d.DataSource == "payroll_statement" && p.EmployeeIds.Count != 1) throw Invalid("Choose exactly one staff member for a salary statement.");
 		if (d.DataSource == "payroll_statement")

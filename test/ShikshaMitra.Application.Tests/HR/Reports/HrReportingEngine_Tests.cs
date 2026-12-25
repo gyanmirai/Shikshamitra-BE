@@ -16,7 +16,7 @@ public class HrReportingEngine_Tests
 	[Fact]
 	public void Every_Starter_Should_Be_A_Valid_Design_With_An_Explicit_Row_Meaning()
 	{
-		var templates = HrReportingCatalogue.BuiltIns(); templates.Count.ShouldBe(20);
+		var templates = HrReportingCatalogue.BuiltIns(); templates.Count.ShouldBe(23);
 		foreach (var template in templates)
 		{
 			var dataset = HrReportingEngine.Validate(template.Definition);
@@ -45,6 +45,9 @@ public class HrReportingEngine_Tests
 	[Theory]
 	[InlineData("salary-register")]
 	[InlineData("monthly-attendance")]
+	[InlineData("pf-contributions")]
+	[InlineData("esi-contributions")]
+	[InlineData("professional-tax")]
 	public void Monthly_Registers_Should_Reject_Day_Selections_And_Keep_Complete_Captured_Months(string key)
 	{
 		var d = Design(key); var now = new DateTimeOffset(2026, 10, 19, 8, 0, 0, TimeSpan.Zero);

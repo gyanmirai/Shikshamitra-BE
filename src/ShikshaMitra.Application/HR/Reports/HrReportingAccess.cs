@@ -59,7 +59,7 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 			"employee" => ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View,
 			"attendance" => ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View,
 			"leave" or "leave_balances" => ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View,
-			"payroll_statement" or "payroll_register" or "payroll" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View,
+			"payroll_statement" or "payroll_register" or "payroll_pf" or "payroll_esi" or "payroll_pt" or "payroll" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View,
 			"policies" => ShikshaMitraSubmodulePermissions.HR.Policies.View,
 			_ => ""
 		};

@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.DataProtection;
+using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
@@ -16,7 +17,7 @@ using Volo.Abp.Linq;
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 internal record PayrollVerifiedRow(PayrollPreviewEmployee Preview, RunPayrollItem Item,
-	PayrollRunItemSnapshot Snapshot, string Digest);
+	PayrollRunItemSnapshot Snapshot, string Digest, EmployeeGroupType? EmployeeGroup);
 
 public class PayrollSubmissionEvidence(
 	IRepository<PayrollPreviewRun, Guid> runs,
@@ -92,7 +93,7 @@ public class PayrollSubmissionEvidence(
 			var digest = row.CorrectionBasisVersion.HasValue
 				? Fingerprint(new { projection, row.CorrectionBasisVersion, row.CorrectionBasisDigest })
 				: Fingerprint(projection);
-			result.Add(new(row, item, snapshot, digest));
+			result.Add(new(row, item, snapshot, digest, employee.EmployeeGroup));
 		}
 		return await salaryTds.BlocksLockAsync(result.Select(x => x.Item).ToList(), staff.Values, year, monthNumber) ? null : result;
 	}

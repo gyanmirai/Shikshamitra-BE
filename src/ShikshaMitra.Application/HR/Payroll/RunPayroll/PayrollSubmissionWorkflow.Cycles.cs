@@ -43,7 +43,8 @@ public partial class PayrollSubmissionWorkflow
 			await submissions.UpdateAsync(batch);
 			await notifications.PayrollChangedAsync(batch);
 		}
-		parent.UpdateReviewProgress(outstanding, open.Any(x => x.StageId.HasValue), access.ActorId, section ? null : reason);
+		if (section) parent.UpdateReviewProgress(outstanding, open.Any(x => x.StageId.HasValue));
+		else parent.ReturnForCorrection(outstanding, Clock.Now, access.ActorId, reason!);
 		await submissions.UpdateAsync(parent);
 		if (section && parent.State == PayrollSubmission.Pending)
 		{
@@ -52,6 +53,22 @@ public partial class PayrollSubmissionWorkflow
 		}
 		else if (!section) await notifications.PayrollChangedAsync(parent);
 		return await RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, stale);
+	}
+
+	private async Task RequireIndependentReviewsAsync(PayrollSubmission parent, Guid approver,
+		HashSet<Guid> selected, HashSet<Guid> outstanding)
+	{
+		// A newly assigned principal may have reviewed some staff in an earlier round.
+		var decisions = await AsyncExecuter.ToListAsync((await submissions.GetQueryableAsync()).Where(x =>
+			x.TenantId == access.TenantId && x.Month == parent.Month && x.AcademicYearId == parent.AcademicYearId &&
+			x.StageId.HasValue && x.ResolvedByUserId == approver &&
+			(x.State == PayrollSubmission.Reviewed || x.State == PayrollSubmission.Returned)));
+		var reviewed = decisions.Where(x => x.CycleId == parent.CycleId).Select(x => x.Id).ToArray();
+		if (reviewed.Length == 0) return;
+		var staff = await AsyncExecuter.ToListAsync((await submissionRows.GetQueryableAsync())
+			.Where(x => x.TenantId == access.TenantId && Enumerable.Contains(reviewed, x.SubmissionId))
+			.Select(x => x.EmployeeId).Distinct());
+		selected.UnionWith(staff.Except(outstanding));
 	}
 
 	private async Task ReplaceCycleAsync(PayrollSubmission parent, PayrollApprovalSettings setting,

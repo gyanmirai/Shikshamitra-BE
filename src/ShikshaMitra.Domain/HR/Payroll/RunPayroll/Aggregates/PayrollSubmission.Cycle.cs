@@ -26,25 +26,37 @@ public partial class PayrollSubmission
 		if (!StageId.HasValue) State = Waiting;
 	}
 
-	public void UpdateReviewProgress(Guid[] outstanding, bool waiting, Guid? actor = null, string? reason = null)
+	public void UpdateReviewProgress(Guid[] outstanding, bool waiting)
 	{
 		if (StageId.HasValue || !CycleId.HasValue || State is not (Waiting or Pending))
 			throw new BusinessException("PAYROLL_WORKFLOW_TRANSITION_INVALID");
 		this.SetProperty(nameof(ReturnedEmployeeIds), JsonSerializer.Serialize(outstanding));
 		State = waiting || outstanding.Length != 0 ? Waiting : Pending;
-		if (reason != null)
-		{
-			ReasonCode = "return";
-			ResolutionReason = reason;
-			ResolvedByUserId = actor;
-		}
 		Version++;
+	}
+
+	public void ReturnForCorrection(Guid[] outstanding, DateTime now, Guid actor, string reason)
+	{
+		if (State != Pending || actor != ApproverId || outstanding.Length == 0 || string.IsNullOrWhiteSpace(reason))
+			throw new BusinessException("PAYROLL_WORKFLOW_TRANSITION_INVALID");
+		UpdateReviewProgress(outstanding, false);
+		ReasonCode = "return";
+		ResolutionReason = reason;
+		ResolvedByUserId = actor;
+		ResolvedAt = now;
 	}
 
 	public void CloseWaiting(string state, DateTime now, Guid actor, string reason)
 	{
 		if (State != Waiting || state is not (Returned or Withdrawn))
 			throw new BusinessException("PAYROLL_WORKFLOW_TRANSITION_INVALID");
+		if (state == Returned && ReasonCode == "return")
+		{
+			// The principal made the decision. HR's later resubmission has its own audit entry.
+			State = Returned;
+			Version++;
+			return;
+		}
 		State = Pending;
 		Resolve(Version, state, now, state == Returned ? "resubmitted" : "withdraw", actor, reason);
 	}

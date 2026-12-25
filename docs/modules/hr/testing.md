@@ -434,7 +434,10 @@ Run `ApiRequestTiming_Tests` to check service activation, scope disposal and tim
 Check that the PostgreSQL listener scans on subscription and wakes again on a committed submission.
 The test logs dispatch time separately from workbook assertions.
 Run `Workbook_blocks_rollback_together_and_expire_with_the_run` with the disposable reporting database above to check rollback, detached blocks and retention.
+It forces a PostgreSQL serialization failure at commit after writing the workbook, checks for leftover blocks before retry and verifies the second attempt publishes one complete file.
 It also checks for one database read per block, rejection of another school and failure on a missing block.
+Keep the default ABP PostgreSQL provider in reporting fixtures.
+Set the disposable connection through ABP options and register interceptors with `PreConfigure` so the blob context can reuse the report transaction.
 Measure download response headers and completion separately on both the direct report and table routes.
 Compare repeated requests without forced collections and record allocated bytes separately from process working set.
 When measuring API memory during queue tests, repeat with a separate worker and record each host independently.

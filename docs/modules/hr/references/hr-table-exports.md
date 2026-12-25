@@ -79,6 +79,9 @@ Blocks close after reaching 32 KiB at a row boundary.
 Additional merge passes use additional temporary disk space.
 The renderer reads staged pages in order and writes the compressed ZIP into 256 KiB blocks in the school's database blob container.
 A wide row can queue more than one block before the next drain.
+PostgreSQL workbook writes require the report and blob contexts to share the same database transaction.
+The block store checks that transaction before writing so a failed commit cannot leave a block that collides with the retry.
+Keep both contexts on the same school database and preserve ABP connection sharing when configuring EF.
 Each saved block is detached from EF tracking within the transaction.
 The run records `excelBlockLengthV1` and becomes ready only after the final block and ZIP directory succeed.
 Rollback discards all staged blocks.

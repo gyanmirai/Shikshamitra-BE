@@ -79,7 +79,8 @@ public static class PayrollLockPreconditionGuard
 		IssueCodes.DuplicateTds, IssueCodes.TdsReviewRequired, IssueCodes.ProfessionalTaxRuleRequired, IssueCodes.PfRuleReviewRequired, IssueCodes.PfWageBasisRequired, "PF_MEMBERSHIP_REVIEW_REQUIRED", "PF_ENROLLMENT_REQUIRED", "PF_CONSENT_REQUIRED",
 		"PF_ESTABLISHMENT_NOT_COVERED", "ESI_BASIC_COMPONENT_REQUIRED", "ESI_COMPONENT_REQUIRED",
 		IssueCodes.NoWorkingDays, IssueCodes.EsiEstablishmentInactive, IssueCodes.EsiWageClassificationRequired,
-		IssueCodes.EsiPolicyRequired, IssueCodes.EsiEnrollmentReviewRequired, IssueCodes.CompensationRevisionRequired, IssueCodes.CompensationTargetVariance
+		IssueCodes.EsiPolicyRequired, IssueCodes.EsiEnrollmentReviewRequired, IssueCodes.CompensationRevisionRequired, IssueCodes.CompensationTargetVariance,
+		IssueCodes.PreviousEmploymentPayOverlap
 	});
 
 	public static bool IsBlockingLockIssue(string issue) => BlockingIssueCodes.Contains(issue);

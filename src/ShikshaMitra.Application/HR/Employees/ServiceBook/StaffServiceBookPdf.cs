@@ -83,6 +83,7 @@ public static class StaffServiceBookPdf
 		StaffServiceEventType.PostingChange => "Posting change",
 		StaffServiceEventType.TermsChange => "Terms change",
 		StaffServiceEventType.ExitNotice => "Exit notice",
+		StaffServiceEventType.ExitReversed => "Exit reversed",
 		StaffServiceEventType.DocumentIssued => "Issued document",
 		StaffServiceEventType.EquipmentReviewed => "Equipment handover reviewed",
 		StaffServiceEventType.SettlementReviewed => "Settlement reviewed",

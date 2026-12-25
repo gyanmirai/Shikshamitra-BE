@@ -27,6 +27,7 @@ public partial class LeaveActorAccessService(
 	HrEmployeeScopeQueryService employeeScope,
 	AdminPermissionAccess adminAccess,
 	LeaveReportingChainService reportingChain,
+	EmploymentPersonReader people,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {

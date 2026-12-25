@@ -28,7 +28,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	PayrollSnapshotRefresher calculator, SalarySlipSnapshotWriter writer,
 	EsiContinuityInvalidator continuity, IRepository<PayrollPreviewRun, Guid> previewRuns,
 	IRepository<PayrollPreviewEmployee, Guid> previewEmployees, IRepository<PayrollRunReview, Guid> payrollReviews,
-	PayrollScopedEmployeeResolver employeeScope, PayslipCorrectionApproval approval) : ApplicationService, IPayslipCorrectionAppService
+	PayrollScopedEmployeeResolver employeeScope, PayslipCorrectionApproval approval, RehirePayOverlapService rehirePay) : ApplicationService, IPayslipCorrectionAppService
 {
 	private async Task EnsureReadAsync()
 	{

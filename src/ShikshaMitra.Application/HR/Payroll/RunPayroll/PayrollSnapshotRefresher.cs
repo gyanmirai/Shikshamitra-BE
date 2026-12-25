@@ -47,7 +47,7 @@ public partial class PayrollSnapshotRefresher(
 	EsiPayrollConfigurationResolver esiConfigurationResolver,
 	IProfessionalTaxRepository professionalTaxRepository,
 	IRepository<PayslipCorrection, Guid> payslipCorrections,
-	ILogger<PayrollSnapshotRefresher> logger, PfEligibilityResolver pfEligibilityResolver, EmployeeStatutoryProfileResolver statutoryProfiles, PayrollEsiPolicyCompensationRecalculator esiCompensation, SalaryTdsReviewer salaryTds)
+	RehirePayOverlapService rehirePay, ILogger<PayrollSnapshotRefresher> logger, PfEligibilityResolver pfEligibilityResolver, EmployeeStatutoryProfileResolver statutoryProfiles, PayrollEsiPolicyCompensationRecalculator esiCompensation, SalaryTdsReviewer salaryTds)
 	: ITransientDependency
 {
 	public async Task RefreshForEmployeeIdsAsync(
@@ -126,10 +126,9 @@ public partial class PayrollSnapshotRefresher(
 				x.AttendanceDate.Year != year || x.AttendanceDate.Month != month || !Enum.IsDefined(x.StatusType)) ||
 			attendance.Select(x => x.AttendanceDate).Distinct().Count() != attendance.Count)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		var scoped = frozen is null
-			? await scopedEmployeeResolver.ResolveScopedEmployeesByIdsAsync(year, month, [employeeId], false)
-			: await queries.ToListAsync((await scopedEmployeeResolver.GetScopedEmployeeQueryAsync(includeUnknownStageEmployees: false))
-				.Where(employee => employee.Id == employeeId));
+		// An issued payslip can need correction after an exit is recorded for an earlier month, so month eligibility does not apply.
+		var scoped = await queries.ToListAsync((await scopedEmployeeResolver.GetScopedEmployeeQueryAsync(includeUnknownStageEmployees: false))
+			.Where(employee => employee.Id == employeeId));
 		if (scoped.Count != 1) throw new BusinessException(HRErrorCodes.PayrollPreviewNotFound);
 		if (attendance.Any(x => x.TenantId != scoped[0].TenantId)) throw new BusinessException(HRErrorCodes.PayslipConflict);
 		if (frozen is null)

@@ -69,9 +69,7 @@ public partial class StaffServiceBookAppService(
 	{
 		var tenantId = await RequireAccessAsync(employeeId);
 		var query = await ScopedEntriesAsync(tenantId, employeeId);
-		var reviews = await AsyncExecuter.ToListAsync(query.Where(x => !x.Historical &&
-			(x.Type == StaffServiceEventType.EquipmentReviewed || x.Type == StaffServiceEventType.SettlementReviewed))
-			.Select(x => x.Type).Distinct());
+		var reviews = await AsyncExecuter.ToListAsync(CurrentClearanceReviews(query).Select(x => x.Type).Distinct());
 		var loans = await library.ReadAsync(employeeId);
 		return new StaffServiceBookClearanceDto(loans.Status, loans.OutstandingLoanCount,
 			await library.ReadCustodyCountAsync(employeeId), reviews.Contains(StaffServiceEventType.EquipmentReviewed),

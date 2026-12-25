@@ -17,6 +17,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using ShikshaMitra.Common.Middleware;
+using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Diagnostics;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -32,8 +34,14 @@ public class ApiRequestTiming_Tests
 	{
 		var payroll = Substitute.For<IPayrollPreviewRunAppService, IDisposable>();
 		var register = Substitute.For<IAttendanceRegisterAppService, IDisposable>();
+		var reports = Substitute.For<IHrReportingWorkspaceAppService, IDisposable>();
+		var tables = Substitute.For<IHrTableExportAppService, IDisposable>();
+		var database = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options);
 		var activations = 0;
 		await using var provider = new ServiceCollection()
+			.AddScoped(_ => database)
+			.AddScoped(_ => reports)
+			.AddScoped(_ => tables)
 			.AddScoped<IAttendanceRegisterAppService>(_ => register)
 			.AddScoped<IPayrollPreviewRunAppService>(_ =>
 			{
@@ -41,10 +49,16 @@ public class ApiRequestTiming_Tests
 				return payroll;
 			})
 			.BuildServiceProvider();
-		var warmup = new HrReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
+		using var warmup = new HrReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
 			NullLogger<HrReadActivationWarmup>.Instance);
 
 		await warmup.StartAsync(CancellationToken.None);
+		await warmup.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+		_ = database.Received(1).Model;
+		await database.Received(1).DisposeAsync();
+		reports.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		tables.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 
 		activations.ShouldBe(1);
 		payroll.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));

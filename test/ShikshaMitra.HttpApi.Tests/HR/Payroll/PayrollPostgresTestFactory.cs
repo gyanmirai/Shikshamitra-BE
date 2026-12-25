@@ -15,6 +15,7 @@ using Npgsql;
 using NSubstitute;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using Volo.Abp.Data;
 using Volo.Abp.EntityFrameworkCore;
 using Xunit;
 
@@ -49,8 +50,9 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 	{
 		services.AddSingleton(PreviewLogger);
 		var connection = ResolveDisposableConnection();
-		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(Barrier)));
+		services.Configure<AbpDbConnectionOptions>(options => options.ConnectionStrings.Default = connection.ConnectionString);
+		services.Configure<AbpDbContextOptions>(options => options.PreConfigure(context =>
+			context.DbContextOptions.AddInterceptors(Barrier)));
 		var options = new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 			.UseNpgsql(connection.ConnectionString).Options;
 		using var database = new ShikshaMitraDbContext(options);

@@ -99,6 +99,32 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		recorder.Commands.Count.ShouldBe(7);
 	}
 
+	[Fact]
+	public async Task Ordinary_workday_checks_both_holiday_sources_once_without_loading_staff_or_policies()
+	{
+		await using var connection = new SqliteConnection("Data Source=:memory:");
+		await connection.OpenAsync();
+		var recorder = new ReadRecorder();
+		await using var db = new LookupDb(new DbContextOptionsBuilder<LookupDb>()
+			.UseSqlite(connection).AddInterceptors(recorder).Options);
+		await db.Database.EnsureCreatedAsync();
+		var date = new DateOnly(2026, 6, 10);
+		db.AddRange(Holiday.Create(Guid.NewGuid(), Guid.NewGuid(), "Other school", Guid.NewGuid(), date, date),
+			new WorkCalendarHoliday(Guid.NewGuid(), db.TenantId, Guid.NewGuid(), Guid.NewGuid(), date,
+				null, "Excluded", WorkCalendarHolidaySource.CentralCalendar, Guid.NewGuid(), false, null));
+		await db.SaveChangesAsync();
+		using var services = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(
+			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()])).BuildServiceProvider();
+		var employees = Substitute.For<IRepository<Employee, Guid>>();
+		var reader = new StaffHolidayReader(Repository<Holiday>(db), Repository<WorkCalendarHoliday>(db), employees)
+			{ LazyServiceProvider = new AbpLazyServiceProvider(services) };
+
+		recorder.Commands.Clear();
+		(await reader.ReadAsync([(Guid.NewGuid(), date)])).ShouldBeEmpty();
+		recorder.Commands.Count.ShouldBe(1);
+		await employees.DidNotReceive().GetQueryableAsync();
+	}
+
 	private static IRepository<T, Guid> Repository<T>(LookupDb db) where T : class, Volo.Abp.Domain.Entities.IEntity<Guid>
 	{
 		var repository = Substitute.For<IRepository<T, Guid>>();
@@ -213,9 +239,12 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		{
 			LazyServiceProvider = provider
 		};
-		var staffHolidays = new StaffHolidayReader(holidays, calendarHolidays, employeeRepository, holidayCalendars,
-			new HrPolicyResolver(null!, null!, null!, null!, null!, null!, holidayAssignments) { LazyServiceProvider = provider },
-			new WorkCalendarHolidayResolver(null!, calendarHolidays, holidays)) { LazyServiceProvider = provider };
+		using var holidayServices = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(executer)
+			.AddSingleton(holidayCalendars)
+			.AddSingleton(new HrPolicyResolver(null!, null!, null!, null!, null!, null!, holidayAssignments) { LazyServiceProvider = provider })
+			.AddSingleton(new WorkCalendarHolidayResolver(null!, calendarHolidays, holidays)).BuildServiceProvider();
+		var staffHolidays = new StaffHolidayReader(holidays, calendarHolidays, employeeRepository)
+			{ LazyServiceProvider = new AbpLazyServiceProvider(holidayServices) };
 		var reader = new AttendanceRegisterLookupReader(null!, null!, null!, null!, holidays, calendarHolidays,
 			resolver, staffHolidays, employeeRepository, executer);
 

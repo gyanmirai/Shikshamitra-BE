@@ -61,6 +61,14 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 	// ───────────────────────────────────────────────
 	// OnModelCreating
 	// ───────────────────────────────────────────────
+	protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+	{
+		base.ConfigureConventions(configurationBuilder);
+		// ABP explicitly maps ExtraProperties with an entity-specific converter.
+		// Prevent relationship discovery from building temporary keys for the dictionary first.
+		configurationBuilder.IgnoreAny<ExtraPropertyDictionary>();
+	}
+
 	protected override void OnModelCreating(ModelBuilder builder)
 	{
 		base.OnModelCreating(builder);

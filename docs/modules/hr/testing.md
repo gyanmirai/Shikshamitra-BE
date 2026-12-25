@@ -388,6 +388,11 @@ Set `HR_ATTENDANCE_DEVICE_OVERLOAD=1` to add five waves of 20 requests 150 ms ap
 Report this overload separately from paced traffic.
 On another empty database set `HR_ATTENDANCE_DEVICE_GATES=100` for a separate gate simulation with 100 schools of 50 employees, ten rounds per gate configuration and five-person replays.
 This mode skips the synchronized and overload scenarios.
+On a separate empty database set `HR_ATTENDANCE_DEVICE_GATES=3` to measure individual checkouts against two hosts with 20 schools of 500 staff.
+After five single-person warmup rounds, run ten rounds at one, two and three gates per school, each gate targeting one person every two seconds.
+The test then synchronizes three checkouts per school for ten rounds and verifies stable replay IDs across hosts.
+The final single-person cycle counts commands separately for a new arrival, a pending replay, a departure that posts attendance and an applied replay.
+Use `AttendanceDeviceEventApi_Tests` for multiple readers, conflicting references, self-action, clock changes and extra punches after posting.
 Review complete HTTP p50, p95 and p99, the per-school p95 range, maximum dispatch lag, errors, timeouts, successful punches per second, SQL per request, staff locks, process allocations and GC pauses.
 Synchronized rounds wait for all replies.
 Each paced gate waits only for its own previous reply and honors `Retry-After` on 429 or 503 for up to three retries of the original event.
@@ -421,10 +426,18 @@ The fixture uses two synthetic schools, overlapping staff codes, different owner
 It checks queue admission, cancellation, the next school's turn, isolation, summary counts, nine detail columns, descending staff codes, ascending dates and school-local punches.
 Set `HR_ATTENDANCE_EXPORT_WIDE=1` for 200 staff, 40,000 marked days and 56,000 eligible staff-dates before the Present filter.
 Use a new database for each run.
+For [cold startup measurements](../../common/testing/api-performance-diagnostics.md#cold-startup), start fresh processes for the first sorted download, the first grouped register read and the first worker job.
+Use a previously generated file for the download and a warmed submitting API for the worker test.
+Include model construction in process costs even when the host reports ready earlier.
+Run `StartupModel_Tests` against the concrete context to cover ABP extra property conversion, school filters and key generation.
+Run `ApiRequestTiming_Tests` to check service activation, scope disposal and timing.
 Check that the PostgreSQL listener scans on subscription and wakes again on a committed submission.
 The test logs dispatch time separately from workbook assertions.
 Run `Workbook_blocks_rollback_together_and_expire_with_the_run` with the disposable reporting database above to check rollback, detached blocks and retention.
+It forces a PostgreSQL serialization failure at commit after writing the workbook, checks for leftover blocks before retry and verifies the second attempt publishes one complete file.
 It also checks for one database read per block, rejection of another school and failure on a missing block.
+Keep the default ABP PostgreSQL provider in reporting fixtures.
+Set the disposable connection through ABP options and register interceptors with `PreConfigure` so the blob context can reuse the report transaction.
 Measure download response headers and completion separately on both the direct report and table routes.
 Compare repeated requests without forced collections and record allocated bytes separately from process working set.
 When measuring API memory during queue tests, repeat with a separate worker and record each host independently.
@@ -471,6 +484,28 @@ Multiple dates, calendars, exceptions, late adjustments, configured delivery and
 
 Run `AttendanceRegisterLookupPerformance_Tests`, `Attendance_page_matches_detailed_resolution` and `PermissionConsistencyApi_Tests` for the lock, calendar, policy and grant cases.
 Keep diagnostics separate from timings and avoid recording SQL parameters, school data or operator IDs.
+
+### Single-person checkout
+
+With the same policy and operator, one eligible departure used 41 commands at `294e62314`.
+The single-person test above measures the full HTTP request, including the final permission check.
+
+| Work | Previous | Current |
+| --- | ---: | ---: |
+| Accept the event and commit the raw receipt | 10 | 8 |
+| Recheck the school, match the pair and post the mark with the audit and timetable work | 29 | 27 |
+| Recheck the caller and return the applied receipt | 2 | 1 |
+| Total | 41 | 36 |
+
+The receipt read combines the employee login, prior reference and presence of a peer on the recorded school date.
+Posting reads the requested event, its peers and operator relationship together under the school lock.
+Only a committed applied result can omit the final ledger read.
+An unpaired first punch used eight commands, and a retry of a lone pending or already applied punch used seven.
+The payroll write guard reads published school holidays and included calendar ranges together.
+Only candidate days need staff and policy resolution.
+Run `Ordinary_workday_checks_both_holiday_sources_once_without_loading_staff_or_policies` alongside the calendar fallback and shared holiday tests.
+Keep school and host admission waits separate from SQL execution when comparing simultaneous requests.
+To distinguish school lock contention from load, repeat the same synchronized traffic with each school's readers on one host and then split them across both hosts.
 
 ## Payroll calculations and delivery
 

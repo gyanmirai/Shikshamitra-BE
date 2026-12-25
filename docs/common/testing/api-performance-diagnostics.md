@@ -37,11 +37,24 @@ Run Payroll register and current-preview reads also report `payroll-*` intervals
 These cover routing, authentication and claim resolution, authorization, MVC entry, service entry, academic year, staff scope, and saved preview selection.
 The authorization intervals distinguish policy resolution, the identity and denial check, and the existing permission providers.
 After authorization, the intervals distinguish Swagger middleware, auditing and logging middleware, MVC invoker setup, controller activation, model binding, and the action filters before the body runs.
-The host prepares the Run Payroll service’s dependency graph in a short-lived scope at worker startup.
-The warmup runs no payroll operations and logs its elapsed time.
 Full register reads identify count, page selection, details, and status separately.
 Opening rows omit the full-register phases they skip.
 Action exit and response-header timings show the remaining time after the last recorded read.
+
+## Cold startup
+
+At process startup a background service prepares the main EF model while resolving the Run Payroll, attendance register, report workspace and table export services.
+Each step has its own short-lived scope and logs elapsed time.
+Warmup does not query a school or run a business operation.
+Failures log only the step, elapsed time and exception type.
+Normal requests still resolve their own dependencies and enforce authorization.
+The host can serve requests before warmup completes, so an immediate first request can still wait for model construction.
+
+Measure process entry to host start, first response headers and full body completion separately.
+Compare total time from process entry to a completed first request and repeat with an equal idle interval on both builds.
+Report that interval separately.
+Run a fresh process for each first route and compare subsequent requests in the same process.
+The `db` timing omits model discovery, and a successful health check does not establish that the first school request is warm.
 
 ## Slow-request log
 

@@ -27,6 +27,7 @@ using Volo.Abp.Domain.Repositories;
 using Volo.Abp.BlobStoring;
 using Volo.Abp.BlobStoring.Database;
 using Volo.Abp.BlobStoring.Database.EntityFrameworkCore;
+using Volo.Abp.Data;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -51,8 +52,9 @@ public class HrReportingPostgresFactory : ShikshaMitraApiTestFactory
 	{
 		var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("HR_REPORTING_TEST_POSTGRES"));
 		if (connection.Host is not ("localhost" or "127.0.0.1" or "::1") || connection.Database?.StartsWith("reporting_tests_", StringComparison.Ordinal) != true) throw new InvalidOperationException("Reporting tests require an empty disposable loopback reporting_tests_* database.");
-		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(SourceReads, PageSaves)));
+		services.Configure<AbpDbConnectionOptions>(options => options.ConnectionStrings.Default = connection.ConnectionString);
+		services.Configure<AbpDbContextOptions>(options => options.PreConfigure(context =>
+			context.DbContextOptions.AddInterceptors(SourceReads, PageSaves)));
 		using var database = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(connection.ConnectionString).Options);
 		database.GetService<IRelationalDatabaseCreator>().CreateTables();
 	}
@@ -145,8 +147,27 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 				++calls == 2 ? throw new OperationCanceledException() : Task.CompletedTask);
 		});
 		calls.ShouldBe(2);
-		using (var publish = units.Begin(requiresNew: true, isTransactional: true))
+		// A commit can fail after the last block has been written. An aborted scope alone
+		// does not exercise the order in which distinct EF contexts commit.
+		var attempts = 0;
+		await HrReportingRetry.RunAsync(async () =>
 		{
+			using var publish = units.Begin(requiresNew: true, isTransactional: true);
+			var db = await sp.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			if (++attempts == 1)
+			{
+				await db.Database.ExecuteSqlRawAsync("""
+					CREATE TEMP TABLE workbook_probe (id integer) ON COMMIT DROP;
+					CREATE FUNCTION pg_temp.reject_publish() RETURNS trigger LANGUAGE plpgsql AS $$
+					BEGIN
+						RAISE EXCEPTION 'Simulated commit conflict' USING ERRCODE = '40001';
+					END $$;
+					CREATE CONSTRAINT TRIGGER reject_publish AFTER INSERT ON workbook_probe
+						DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_publish();
+					INSERT INTO workbook_probe VALUES (1);
+					""");
+			}
+			(await db.Set<DatabaseBlob>().AnyAsync(x => x.TenantId == tenantId && x.Name.StartsWith(prefix))).ShouldBeFalse();
 			(await blobs.ExistsAsync(prefix + "00000000")).ShouldBeFalse();
 			var length = await files.SaveAsync(run, report, null);
 			length.ShouldBeGreaterThan(2L * HrWorkbookBuffer.BlockSize);
@@ -154,7 +175,8 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 			store.ChangeTracker.Entries<DatabaseBlob>().ShouldBeEmpty();
 			await sp.GetRequiredService<IRepository<HrReportRun, Guid>>().InsertAsync(run, true);
 			await publish.CompleteAsync();
-		}
+		}, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+		attempts.ShouldBe(2);
 		using (var verify = units.Begin(requiresNew: true))
 		{
 			(await blobs.ExistsAsync(prefix + "00000002")).ShouldBeTrue();

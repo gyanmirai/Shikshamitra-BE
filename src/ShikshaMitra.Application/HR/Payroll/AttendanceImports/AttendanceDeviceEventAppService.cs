@@ -35,21 +35,35 @@ public partial class AttendanceDeviceEventAppService(
 		// Commit the input first. A policy failure for one employee must not lose the other events.
 		List<AttendanceDeviceEventDto> result;
 		AttendanceDeviceEventDto[] targets;
+		Guid school;
 		using (var receive = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true))
 		{
-			var school = await RequireSchoolAsync();
+			school = await RequireSchoolAsync();
 			await availability.LockAndEnsureAvailableAsync();
 			(result, targets) = await ReceiveAsync(input, school);
 			await receive.CompleteAsync();
 		}
 
 		if (targets.Length == 0) return result;
-		// Later punches may depend on prior late arrivals. Preserve input order in the receipts only.
-		foreach (var day in targets.GroupBy(x => x.AttendanceDate!.Value).OrderBy(group => group.Key))
-			await ProcessDayAsync(day.Key, day.ToArray());
+		AttendanceDeviceEventDto? single = null;
+		if (result.Count == 1)
+			single = await ProcessAsync(targets.Single().Id!.Value, retry: false);
+		else
+		{
+			// Later punches may depend on prior late arrivals. Preserve input order in the receipts only.
+			foreach (var day in targets.GroupBy(x => x.AttendanceDate!.Value).OrderBy(group => group.Key))
+				await ProcessDayAsync(day.Key, day.ToArray());
+		}
 
 		using var read = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: false);
 		var tenant = await RequireSchoolAsync();
+		// Applied is terminal. Only reuse the committed result after rechecking the caller's school.
+		if (tenant != school) throw new AbpAuthorizationException();
+		if (single?.Status == AttendanceDeviceEvent.Applied)
+		{
+			await read.CompleteAsync();
+			return [single];
+		}
 		var ids = result.Where(x => x.Id.HasValue).Select(x => x.Id!.Value).Distinct().ToArray();
 		var receipts = await AsyncExecuter.ToListAsync((await ledger.GetQueryableAsync())
 			.Where(x => x.TenantId == tenant && Enumerable.Contains(ids, x.Id)));

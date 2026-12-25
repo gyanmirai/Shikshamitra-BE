@@ -499,6 +499,10 @@ A row lock can still generate WAL, and fewer WAL bytes do not guarantee a faster
 Run `HrNotificationDeliveryApi_Tests` with `HR_NOTIFICATION_TEST_POSTGRES` set to its own empty loopback `payroll_tests_*` database.
 The fixture uses stored permission grants, runs delivery without a signed-in user and captures email on loopback SMTP.
 It covers recipients, another school, missing scope, exited and disabled staff, rollback, retries, disabled events, email opt-in and the leave reminder.
+The settings cases check all-event initialization, overlapping edits, stale-batch rollback, removed rules, invalid channels and one accepted email across two worker passes.
+On a provisioned school, the full catalogue uses one template metadata query and at most 18 intercepted EF commands for an in-app save.
+The command budget excludes direct database locks and first-time provisioning.
+An unavailable template must reject the entire batch.
 The bulk case compares the SQL commands for 100 and 1,000 issued payslips.
 Run `HrNotificationCatalogue_Tests` in the application test project to check the wording and allowed variables for every event.
 The public application case also submits the real form and rolls it back when its notice cannot be stored.

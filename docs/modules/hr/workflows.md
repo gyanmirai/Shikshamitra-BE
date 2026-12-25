@@ -475,7 +475,10 @@ The wording contains names, dates and months only.
 It never contains amounts, bank or identity details, reasons, attachments or appraisal outcomes.
 
 Every event is on in the app by default, and email is off until the school turns it on for that event.
-The background worker adds the default rules and wording the first time it reaches a school.
+The first successful settings change or the background worker adds the default rules and wording.
+A school can review and save several changes together.
+A stale version prevents every change in that request and requires a fresh review.
+See [delivery channel setup](references/notification-channels.md) for email requirements and preparation for WhatsApp and SMS.
 Events that happen before then are not recorded.
 It never restores a rule that the school turned off or removed.
 Issued and corrected payslips have no email choice here because [payslip delivery](#issued-payslip-documents-and-delivery) already sends one.

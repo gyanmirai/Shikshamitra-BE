@@ -16,6 +16,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
+using ShikshaMitra.Students.Portal;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
 using Xunit;
@@ -55,7 +56,7 @@ public class AttendanceDevicePostgres_Tests
 		{
 			// Observe only this host's request scopes. Keep the real ABP registrations and proxies.
 			var root = Factory.Services.GetRequiredService<ILifetimeScope>();
-			int entries = 0, reconcilers = 0, pairs = 0;
+			int entries = 0, reconcilers = 0, pairs = 0, portalActivations = 0;
 			void Count(object? sender, ResolveRequestCompletingEventArgs args)
 			{
 				if (!args.RequestContext.NewInstanceActivated) return;
@@ -64,6 +65,7 @@ public class AttendanceDevicePostgres_Tests
 					case TakeAttendanceEntryWriter: Interlocked.Increment(ref entries); break;
 					case AttendanceLatePenaltyReconciler: Interlocked.Increment(ref reconcilers); break;
 					case AttendanceDevicePairWriter: Interlocked.Increment(ref pairs); break;
+					case StudentAppAccessEnforcement: Interlocked.Increment(ref portalActivations); break;
 				}
 			}
 			void Observe(object? sender, LifetimeScopeBeginningEventArgs args)
@@ -90,11 +92,14 @@ public class AttendanceDevicePostgres_Tests
 				replay.GetProperty("id").GetGuid().ShouldBe(posted.GetProperty("id").GetGuid());
 				replay.GetProperty("batchId").GetGuid().ShouldBe(posted.GetProperty("batchId").GetGuid());
 				(entries, reconcilers, pairs).ShouldBe((1, 0, 1));
+				portalActivations.ShouldBe(0);
 
-				// Verify the observer can detect a real reconciler activation.
+				// Verify the observer can detect both deferred services.
 				using var scope = Factory.Services.CreateScope();
 				scope.ServiceProvider.GetRequiredService<AttendanceLatePenaltyReconciler>();
+				scope.ServiceProvider.GetRequiredService<StudentAppAccessEnforcement>();
 				reconcilers.ShouldBe(1);
+				portalActivations.ShouldBe(1);
 			}
 			finally
 			{

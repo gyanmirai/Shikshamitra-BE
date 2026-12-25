@@ -12,7 +12,6 @@ using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Setup;
-using ShikshaMitra.Library.Shared;
 using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.EntityFrameworkCore;
@@ -31,11 +30,7 @@ public partial class ShikshaMitraDbContext
 
 	public override int SaveChanges(bool acceptAllChangesOnSuccess)
 	{
-		ChangeTracker.DetectChanges();
-		LibraryBorrowerScopeEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.Receiving.LibraryReceivingEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.Receiving.LibraryStockImportEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.InventoryVerification.LibraryStockVerificationEvidenceGuard.Validate(this);
+		DetectChangesAndValidateLibraryEvidence();
 		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
 		var changes = ReadInputChanges();
 		if (changes.Length == 0) return SaveEmployeeChanges(acceptAllChangesOnSuccess);
@@ -57,11 +52,7 @@ public partial class ShikshaMitraDbContext
 
 	public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
 	{
-		ChangeTracker.DetectChanges();
-		LibraryBorrowerScopeEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.Receiving.LibraryReceivingEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.Receiving.LibraryStockImportEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.InventoryVerification.LibraryStockVerificationEvidenceGuard.Validate(this);
+		DetectChangesAndValidateLibraryEvidence();
 		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
 		var changes = ReadInputChanges();
 		if (changes.Length == 0) return await SaveEmployeeChangesAsync(acceptAllChangesOnSuccess, cancellationToken);

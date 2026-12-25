@@ -416,6 +416,9 @@ Run `AttendanceDeviceAdmission_Tests` for queue limits, FIFO admission, cancella
 The two-host PostgreSQL device test injects a database capacity error after event receipt and retries on the other host.
 It also verifies that an ordinary checkout creates one entry writer and one pair writer without activating late-penalty reconciliation.
 The arrival and applied replay require none of these services.
+An ordinary staff session should not construct the student portal enforcement service for any of these requests.
+Run `StudentPortalLoginApi_Tests` for the corresponding portal session restrictions.
+When profiling saves, use `LibraryReceivingEvidenceIntegrity_Tests` to verify detection of implicit edits and restoration of the original EF change tracking setting on both success and rejection.
 
 Run `Completed_insights_count_corrections_and_plans_without_reading_private_evidence` with a freshly migrated loopback `teacher_pilot_tests_*` database in `TEACHER_PILOT_TEST_POSTGRES`.
 The test covers 2,300 completed appraisals including 1,150 corrected ratings and completed plans.

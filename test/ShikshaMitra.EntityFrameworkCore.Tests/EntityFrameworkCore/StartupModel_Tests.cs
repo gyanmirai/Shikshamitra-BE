@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using ShikshaMitra.HR.AttendanceAndLeaves;
@@ -14,6 +16,26 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public class StartupModel_Tests
 {
+	[Fact]
+	public void Entity_sets_are_read_only_and_reuse_the_context_cache()
+	{
+		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
+			.UseNpgsql().Options);
+		var sets = typeof(ShikshaMitraDbContext)
+			.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+			.Where(p => p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(DbSet<>));
+
+		// A setter makes EF initialize the set on every new context, even when it is unused.
+		foreach (var property in sets)
+		{
+			Assert.False(property.CanWrite, property.Name);
+			var set = property.GetValue(db);
+			Assert.NotNull(set);
+			Assert.Same(set, property.GetValue(db));
+		}
+		Assert.Same(db.Set<HrReportRun>(), db.HrReportRuns);
+	}
+
 	[Fact]
 	public void Extra_properties_remain_converted_and_school_filters_survive_model_discovery()
 	{

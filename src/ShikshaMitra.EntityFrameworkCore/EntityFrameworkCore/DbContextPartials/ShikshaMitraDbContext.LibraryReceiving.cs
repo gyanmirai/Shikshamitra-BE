@@ -5,10 +5,10 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<LibraryStockReceipt> LibraryStockReceipts { get; set; } = null!;
-	public DbSet<LibraryStockReceiptLine> LibraryStockReceiptLines { get; set; } = null!;
-	public DbSet<LibraryReceivedCopy> LibraryReceivedCopies { get; set; } = null!;
-	public DbSet<LibraryStockReceiptCommand> LibraryStockReceiptCommands { get; set; } = null!;
-	public DbSet<LibraryStockImportBatch> LibraryStockImportBatches { get; set; } = null!;
-	public DbSet<LibraryStockImportRow> LibraryStockImportRows { get; set; } = null!;
+	public DbSet<LibraryStockReceipt> LibraryStockReceipts => Set<LibraryStockReceipt>();
+	public DbSet<LibraryStockReceiptLine> LibraryStockReceiptLines => Set<LibraryStockReceiptLine>();
+	public DbSet<LibraryReceivedCopy> LibraryReceivedCopies => Set<LibraryReceivedCopy>();
+	public DbSet<LibraryStockReceiptCommand> LibraryStockReceiptCommands => Set<LibraryStockReceiptCommand>();
+	public DbSet<LibraryStockImportBatch> LibraryStockImportBatches => Set<LibraryStockImportBatch>();
+	public DbSet<LibraryStockImportRow> LibraryStockImportRows => Set<LibraryStockImportRow>();
 }

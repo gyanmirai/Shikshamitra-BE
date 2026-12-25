@@ -5,15 +5,15 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<NotificationRule> NotificationRules { get; set; }
-	public DbSet<CommunicationTemplateRevision> CommunicationTemplateRevisions { get; set; }
-	public DbSet<WhatsAppTemplateBinding> WhatsAppTemplateBindings { get; set; }
-	public DbSet<NotificationIntent> NotificationIntents { get; set; }
-	public DbSet<NotificationDispatch> NotificationDispatches { get; set; }
-	public DbSet<NotificationPreference> NotificationPreferences { get; set; }
-	public DbSet<NotificationInboxItem> NotificationInboxItems { get; set; }
-	public DbSet<WebPushSubscription> WebPushSubscriptions { get; set; }
-	public DbSet<NotificationScheduleCursor> NotificationScheduleCursors { get; set; }
-	public DbSet<NotificationProviderEvent> NotificationProviderEvents { get; set; }
-	public DbSet<NotificationSendReview> NotificationSendReviews { get; set; }
+	public DbSet<NotificationRule> NotificationRules => Set<NotificationRule>();
+	public DbSet<CommunicationTemplateRevision> CommunicationTemplateRevisions => Set<CommunicationTemplateRevision>();
+	public DbSet<WhatsAppTemplateBinding> WhatsAppTemplateBindings => Set<WhatsAppTemplateBinding>();
+	public DbSet<NotificationIntent> NotificationIntents => Set<NotificationIntent>();
+	public DbSet<NotificationDispatch> NotificationDispatches => Set<NotificationDispatch>();
+	public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
+	public DbSet<NotificationInboxItem> NotificationInboxItems => Set<NotificationInboxItem>();
+	public DbSet<WebPushSubscription> WebPushSubscriptions => Set<WebPushSubscription>();
+	public DbSet<NotificationScheduleCursor> NotificationScheduleCursors => Set<NotificationScheduleCursor>();
+	public DbSet<NotificationProviderEvent> NotificationProviderEvents => Set<NotificationProviderEvent>();
+	public DbSet<NotificationSendReview> NotificationSendReviews => Set<NotificationSendReview>();
 }

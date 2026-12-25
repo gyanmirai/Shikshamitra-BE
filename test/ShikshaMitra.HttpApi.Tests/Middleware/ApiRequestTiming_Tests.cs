@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -39,6 +40,12 @@ public class ApiRequestTiming_Tests
 		var tables = Substitute.For<IHrTableExportAppService, IDisposable>();
 		var settings = Substitute.For<SettingManagementDbContext>(new DbContextOptionsBuilder<SettingManagementDbContext>().UseNpgsql().Options);
 		var database = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options);
+		// Use an isolated, empty relational model so another test cannot have warmed it already.
+		await using var metadata = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
+			.UseNpgsql().EnableServiceProviderCaching(false).Options);
+		var model = metadata.Model;
+		model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldBeNull();
+		database.Model.Returns(model);
 		var activations = 0;
 		await using var provider = new ServiceCollection()
 			.AddScoped(_ => settings)
@@ -69,6 +76,7 @@ public class ApiRequestTiming_Tests
 		_ = settings.Received(1).Model;
 		await settings.Received(1).DisposeAsync();
 		_ = database.Received(1).Model;
+		model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await database.Received(1).DisposeAsync();
 		reports.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		tables.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));

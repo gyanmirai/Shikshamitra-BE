@@ -39,24 +39,24 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 	// ───────────────────────────────────────────────
 	// ABP Identity
 	// ───────────────────────────────────────────────
-	public DbSet<IdentityUser> Users { get; set; }
-	public DbSet<IdentityRole> Roles { get; set; }
-	public DbSet<IdentityClaimType> ClaimTypes { get; set; }
-	public DbSet<OrganizationUnit> OrganizationUnits { get; set; }
-	public DbSet<IdentitySecurityLog> SecurityLogs { get; set; }
-	public DbSet<IdentityLinkUser> LinkUsers { get; set; }
-	public DbSet<IdentityUserDelegation> UserDelegations { get; set; }
-	public DbSet<IdentitySession> Sessions { get; set; }
+	public DbSet<IdentityUser> Users => Set<IdentityUser>();
+	public DbSet<IdentityRole> Roles => Set<IdentityRole>();
+	public DbSet<IdentityClaimType> ClaimTypes => Set<IdentityClaimType>();
+	public DbSet<OrganizationUnit> OrganizationUnits => Set<OrganizationUnit>();
+	public DbSet<IdentitySecurityLog> SecurityLogs => Set<IdentitySecurityLog>();
+	public DbSet<IdentityLinkUser> LinkUsers => Set<IdentityLinkUser>();
+	public DbSet<IdentityUserDelegation> UserDelegations => Set<IdentityUserDelegation>();
+	public DbSet<IdentitySession> Sessions => Set<IdentitySession>();
 
 	// ───────────────────────────────────────────────
 	// ABP Tenant Management
 	// ───────────────────────────────────────────────
-	public DbSet<Tenant> Tenants { get; set; }
-	public DbSet<TenantConnectionString> TenantConnectionStrings { get; set; }
+	public DbSet<Tenant> Tenants => Set<Tenant>();
+	public DbSet<TenantConnectionString> TenantConnectionStrings => Set<TenantConnectionString>();
 
-	public DbSet<StaffServiceBookEntry> StaffServiceBookEntries { get; set; }
-	public DbSet<EmployeeExitCorrection> EmployeeExitCorrections { get; set; }
-	public DbSet<StaffDocumentVersion> StaffDocumentVersions { get; set; }
+	public DbSet<StaffServiceBookEntry> StaffServiceBookEntries => Set<StaffServiceBookEntry>();
+	public DbSet<EmployeeExitCorrection> EmployeeExitCorrections => Set<EmployeeExitCorrection>();
+	public DbSet<StaffDocumentVersion> StaffDocumentVersions => Set<StaffDocumentVersion>();
 
 	// ───────────────────────────────────────────────
 	// OnModelCreating

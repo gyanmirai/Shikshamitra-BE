@@ -21,32 +21,32 @@ public partial class ShikshaMitraDbContext
     // ───────────────────────────────────────────────
     // Tenant Settings — Academic Setups
     // ───────────────────────────────────────────────
-    public DbSet<AcademicYear> AcademicYears { get; set; }
-    public DbSet<AcademicYearPermission> AcademicYearPermissions { get; set; }
-    public DbSet<EducationBoard> EducationBoards { get; set; }
-    public DbSet<EducationBoardPermission> EducationBoardPermissions { get; set; }
-    public DbSet<EducationMediumStage> EducationBoardStages { get; set; }
-    public DbSet<EducationMediumStagePermission> EducationBoardStagePermissions { get; set; }
-    public DbSet<EducationMedium> EducationMediums { get; set; }
-    public DbSet<EducationMediumPermission> EducationMediumPermissions { get; set; }
-    public DbSet<Standard> Standards { get; set; }
-    public DbSet<StandardPermission> StandardPermissions { get; set; }
-    public DbSet<Division> Divisions { get; set; }
-    public DbSet<DivisionPermission> DivisionPermissions { get; set; }
+    public DbSet<AcademicYear> AcademicYears => Set<AcademicYear>();
+    public DbSet<AcademicYearPermission> AcademicYearPermissions => Set<AcademicYearPermission>();
+    public DbSet<EducationBoard> EducationBoards => Set<EducationBoard>();
+    public DbSet<EducationBoardPermission> EducationBoardPermissions => Set<EducationBoardPermission>();
+    public DbSet<EducationMediumStage> EducationBoardStages => Set<EducationMediumStage>();
+    public DbSet<EducationMediumStagePermission> EducationBoardStagePermissions => Set<EducationMediumStagePermission>();
+    public DbSet<EducationMedium> EducationMediums => Set<EducationMedium>();
+    public DbSet<EducationMediumPermission> EducationMediumPermissions => Set<EducationMediumPermission>();
+    public DbSet<Standard> Standards => Set<Standard>();
+    public DbSet<StandardPermission> StandardPermissions => Set<StandardPermission>();
+    public DbSet<Division> Divisions => Set<Division>();
+    public DbSet<DivisionPermission> DivisionPermissions => Set<DivisionPermission>();
 
     // ───────────────────────────────────────────────
     // Tenant Settings — General
     // ───────────────────────────────────────────────
-    public DbSet<ShiftManagement> ShiftManagements { get; set; }
-    public DbSet<InstituteSetupExtraProperties> InstituteSetupExtraProperties { get; set; }
-    public DbSet<ShikshaMitra.TenantSettings.InitialSetup.InstituteSetupProgress> InstituteSetupProgress { get; set; }
+    public DbSet<ShiftManagement> ShiftManagements => Set<ShiftManagement>();
+    public DbSet<InstituteSetupExtraProperties> InstituteSetupExtraProperties => Set<InstituteSetupExtraProperties>();
+    public DbSet<ShikshaMitra.TenantSettings.InitialSetup.InstituteSetupProgress> InstituteSetupProgress => Set<ShikshaMitra.TenantSettings.InitialSetup.InstituteSetupProgress>();
 
     // ───────────────────────────────────────────────
     // Tenant Settings — Rooms Management
     // ───────────────────────────────────────────────
-    public DbSet<Building> Buildings { get; set; }
-    public DbSet<Floor> Floors { get; set; }
-    public DbSet<RoomType> RoomTypes { get; set; }
-    public DbSet<Room> Rooms { get; set; }
-    public DbSet<RoomFeature> RoomFeatures { get; set; }
+    public DbSet<Building> Buildings => Set<Building>();
+    public DbSet<Floor> Floors => Set<Floor>();
+    public DbSet<RoomType> RoomTypes => Set<RoomType>();
+    public DbSet<Room> Rooms => Set<Room>();
+    public DbSet<RoomFeature> RoomFeatures => Set<RoomFeature>();
 }

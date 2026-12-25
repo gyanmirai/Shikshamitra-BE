@@ -16,8 +16,7 @@ internal sealed record AttendanceLateReadBatch(
 	ILookup<Guid, EmployeeAttendance> Rows,
 	ILookup<Guid, EmployeeShiftAssignment> Shifts);
 
-public class AttendancePolicyLateArrivalEvaluator(
-	IEmployeeAttendanceRepository employeeAttendanceRepository, EmployeeShiftResolver shiftResolver, StaffHolidayReader staffHolidays)
+public class AttendancePolicyLateArrivalEvaluator(IAbpLazyServiceProvider services)
 	: ITransientDependency
 {
 	internal async Task<EmployeeAttendanceStatusType> EvaluateAsync(
@@ -130,14 +129,15 @@ public class AttendancePolicyLateArrivalEvaluator(
 		CancellationToken cancellationToken = default, AttendanceLateReadBatch? batch = null)
 	{
 		var monthStart = new DateOnly(attendanceDate.Year, attendanceDate.Month, 1);
-		var rows = batch?.Rows[employeeId] ?? await employeeAttendanceRepository.GetListAsync(
-			x => x.EmployeeId == employeeId &&
-				 x.AttendanceDate >= monthStart &&
-				 x.AttendanceDate < attendanceDate &&
-				 (x.TimeIn.HasValue || x.SchoolLocalTimeIn.HasValue),
-			cancellationToken: cancellationToken);
+		var rows = batch?.Rows[employeeId] ??
+			await services.LazyGetRequiredService<IEmployeeAttendanceRepository>().GetListAsync(
+				x => x.EmployeeId == employeeId &&
+					x.AttendanceDate >= monthStart &&
+					x.AttendanceDate < attendanceDate &&
+					(x.TimeIn.HasValue || x.SchoolLocalTimeIn.HasValue),
+				cancellationToken: cancellationToken);
 
-		await staffHolidays.MarkEndedHolidayWorkAsync(rows);
+		await services.LazyGetRequiredService<StaffHolidayReader>().MarkEndedHolidayWorkAsync(rows);
 
 		var currentBatchPunches = currentMonthPunchContext?
 			.Where(x => x.AttendanceDate >= monthStart && x.AttendanceDate < attendanceDate)
@@ -145,7 +145,8 @@ public class AttendancePolicyLateArrivalEvaluator(
 		var currentBatchDates = currentBatchPunches
 			.Select(x => x.AttendanceDate)
 			.ToHashSet();
-		var assignments = batch?.Shifts[employeeId] ?? await shiftResolver.LoadAsync([employeeId], monthStart, attendanceDate);
+		var assignments = batch?.Shifts[employeeId] ??
+			await services.LazyGetRequiredService<EmployeeShiftResolver>().LoadAsync([employeeId], monthStart, attendanceDate);
 		AttendancePriorLateEvidence ToEvidence(AttendancePolicyEvaluationPunchContext punch)
 		{
 			if (punch.SchoolLocalArrival is TimeOnly arrival && punch.AcceptedExpectedStart is TimeOnly start)

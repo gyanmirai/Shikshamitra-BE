@@ -46,8 +46,7 @@ public sealed record AttendancePolicyEvaluationPunchContext(
 
 public class AttendancePolicyWorkedTimeEvaluator(
 	IAbpLazyServiceProvider services,
-	EmployeeShiftResolver shiftResolver,
-	AttendancePolicyLateArrivalEvaluator lateArrivalEvaluator, IEmployeeShiftWriteFence shiftFence, IPayrollInputRevisionStore payrollFence)
+	AttendancePolicyLateArrivalEvaluator lateArrivalEvaluator)
 	: ITransientDependency
 {
 	public Task<AttendanceWorkedTimeEvaluation> EvaluateAsync(
@@ -76,8 +75,8 @@ public class AttendancePolicyWorkedTimeEvaluator(
 	{
 		if (locked is null)
 		{
-			await payrollFence.LockAsync();
-			await shiftFence.LockAsync(employee.Id);
+			await services.LazyGetRequiredService<IPayrollInputRevisionStore>().LockAsync();
+			await services.LazyGetRequiredService<IEmployeeShiftWriteFence>().LockAsync(employee.Id);
 		}
 		var hasTimeIn = timeIn.HasValue;
 		var hasTimeOut = timeOut.HasValue;
@@ -128,7 +127,8 @@ public class AttendancePolicyWorkedTimeEvaluator(
 		var shift = locked is { } day
 			? day.Shifts.GetValueOrDefault(employee.Id)
 				?? throw new BusinessException(HRErrorCodes.ShiftAssignmentMissing, "No employee work shift is assigned for this date.")
-			: EmployeeShiftResolver.Snapshot(await shiftResolver.RequireAsync(employee.Id, attendanceDate));
+			: EmployeeShiftResolver.Snapshot(await services.LazyGetRequiredService<EmployeeShiftResolver>()
+				.RequireAsync(employee.Id, attendanceDate));
 
 		var shiftMinutes = (shift.EndTime.ToTimeSpan() - shift.StartTime.ToTimeSpan()).TotalMinutes;
 		if (shiftMinutes <= 0)

@@ -17,8 +17,6 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 [RemoteService(false)]
 public partial class AttendanceIntegrationRunAttendanceWriter(
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
-	IPayrollInputRevisionStore payrollFence,
-	IEmployeeShiftWriteFence shiftFence,
 	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
 	IEmployeeLeaveRepository leaveRepository,
 	AttendanceImportPunchClassifier punchClassifier,
@@ -30,8 +28,9 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 	public async Task<AttendanceIntegrationRunOutcome> UpsertAttendanceAndBuildImportRowsAsync(
 		List<ParsedIntegrationRow> parsedRows, Guid batchId)
 	{
-		await payrollFence.LockAsync();
-		await shiftFence.LockManyAsync(parsedRows.Select(row => row.Row.EmployeeId).Distinct().ToList());
+		await LazyServiceProvider.LazyGetRequiredService<IPayrollInputRevisionStore>().LockAsync();
+		await LazyServiceProvider.LazyGetRequiredService<IEmployeeShiftWriteFence>()
+			.LockManyAsync(parsedRows.Select(row => row.Row.EmployeeId).Distinct().ToList());
 		return await WriteUnderFenceAsync(parsedRows, batchId, null);
 	}
 

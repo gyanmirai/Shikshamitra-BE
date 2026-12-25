@@ -11,9 +11,11 @@ using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-public class AttendanceImportPunchClassifier(HrAttendanceTimeZoneStore zones, IAbpLazyServiceProvider services)
+public class AttendanceImportPunchClassifier(IAbpLazyServiceProvider services)
 	: ITransientDependency
 {
+	private HrAttendanceTimeZoneStore Zones => services.LazyGetRequiredService<HrAttendanceTimeZoneStore>();
+
 	internal async Task<AttendanceImportReviewBasis> ReviewBasisAsync(
 		TakeAttendanceEntryWriter.LockedAttendanceDay day, HrResolvedPolicies resolved, Guid employeeId, DateOnly date,
 		AttendanceImportedPunchFacts facts, AttendanceCaptureMode mode, IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? context)
@@ -48,9 +50,9 @@ public class AttendanceImportPunchClassifier(HrAttendanceTimeZoneStore zones, IA
 
 		var statusOnly = mode == AttendanceCaptureMode.ManualStatus;
 		var zone = protectedAttendance || marked
-			? await zones.ResolveAsync(previous, marked ? approved[0] : null)
+			? await Zones.ResolveAsync(previous, marked ? approved[0] : null)
 			: !statusOnly && (inPunch.IsPresent || outPunch.IsPresent)
-				? await (schoolZone?.Value ?? zones.ResolveAsync(null, null))
+				? await (schoolZone?.Value ?? Zones.ResolveAsync(null, null))
 				: default;
 
 		var arrival = ReadSide(inPunch);

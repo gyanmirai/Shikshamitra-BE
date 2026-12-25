@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-24
+updated_on: 2026-12-25
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -416,6 +416,10 @@ Run `AttendanceDeviceAdmission_Tests` for queue limits, FIFO admission, cancella
 The two-host PostgreSQL device test injects a database capacity error after event receipt and retries on the other host.
 It also verifies that an ordinary checkout creates one entry writer and one pair writer without activating late-penalty reconciliation.
 The arrival and applied replay require none of these services.
+For an on-time working day, the activation check expects one staff holiday reader and no register lookup reader or absence window resolver across arrival, checkout and replay.
+The late arrival also resolves the holiday reader used to check earlier work.
+Run `AttendanceRegisterLookupPerformance_Tests` to verify the shared payroll and day-lock query, lock precedence and register calendar reads.
+Use `AttendanceSchoolClockApi_Tests` for grace periods and backdated penalties and `AttendanceImportApi_Tests` for timetable updates after file imports.
 An ordinary staff session should not construct the student portal enforcement service for any of these requests.
 Run `StudentPortalLoginApi_Tests` for the corresponding portal session restrictions.
 When profiling saves, use `LibraryReceivingEvidenceIntegrity_Tests` to verify detection of implicit edits and restoration of the original EF change tracking setting on both success and rejection.

@@ -14,9 +14,7 @@ using Volo.Abp.Domain.Repositories;
 namespace ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 
 [RemoteService(false)]
-public class TakeAttendanceAccessService(
-	IUserScopeResolutionRepository assignments,
-	IEmployeeRepository employees)
+public class TakeAttendanceAccessService(IUserScopeResolutionRepository assignments)
 	: ApplicationService, ITransientDependency
 {
 	// Reuse services within this instance, never permission results across checks.
@@ -57,6 +55,7 @@ public class TakeAttendanceAccessService(
 	{
 		if (CurrentTenant.Id is not Guid school || CurrentUser.Id is not Guid actor)
 			throw new BusinessException(HRErrorCodes.AttendanceSelfActionForbidden);
+		var employees = LazyServiceProvider.LazyGetRequiredService<IEmployeeRepository>();
 		return (await employees.GetQueryableAsync()).Where(e => e.TenantId == school && e.UserId == actor)
 			.Select(e => e.Id);
 	}

@@ -53,8 +53,8 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			new PayrollRunItemSnapshot(Guid.NewGuid(), db.TenantId, "2026-06", slips[3].EmployeeId),
 			new PayrollRunItemSnapshot(Guid.NewGuid(), Guid.NewGuid(), "2026-06", slips[3].EmployeeId) { IsLocked = true });
 		await db.SaveChangesAsync();
-		var reader = new AttendanceRegisterLookupReader(null!, null!, Repository<SalarySlip>(db),
-			Repository<PayrollRunItemSnapshot>(db), null!, null!, null!, null!, null!,
+		var reader = new AttendanceLockReader(null!, Repository<SalarySlip>(db),
+			Repository<PayrollRunItemSnapshot>(db),
 			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
 
 		recorder.Commands.Clear();
@@ -84,8 +84,8 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		await db.SaveChangesAsync();
 		var days = Substitute.For<IStaffAttendanceDayLockRepository>();
 		days.GetQueryableAsync().Returns(db.Set<StaffAttendanceDayLock>().AsQueryable());
-		var reader = new AttendanceRegisterLookupReader(null!, days, Repository<SalarySlip>(db),
-			Repository<PayrollRunItemSnapshot>(db), null!, null!, null!, null!, null!,
+		var reader = new AttendanceLockReader(days, Repository<SalarySlip>(db),
+			Repository<PayrollRunItemSnapshot>(db),
 			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
 		var clock = Substitute.For<IClock>();
 		clock.Now.Returns(today.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc));
@@ -296,7 +296,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			.AddSingleton(new WorkCalendarHolidayResolver(null!, calendarHolidays, holidays)).BuildServiceProvider();
 		var staffHolidays = new StaffHolidayReader(holidays, calendarHolidays, employeeRepository)
 			{ LazyServiceProvider = new AbpLazyServiceProvider(holidayServices) };
-		var reader = new AttendanceRegisterLookupReader(null!, null!, null!, null!, holidays, calendarHolidays,
+		var reader = new AttendanceRegisterLookupReader(null!, holidays, calendarHolidays,
 			resolver, staffHolidays, employeeRepository, executer);
 
 		var lookup = await reader.BuildEmployeeCalendarLookupAsync(employees.Select(employee => employee.Id), dates);
@@ -344,7 +344,8 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		repository.GetQueryableAsync().Returns(_ => Task.FromResult(db.Set<StaffAttendanceDayLock>().AsNoTracking().AsQueryable()));
 		repository.FindAsync(Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(call =>
 			db.Set<StaffAttendanceDayLock>().AsNoTracking().FirstOrDefaultAsync(x => x.LockDate == call.Arg<DateOnly>()));
-		var reader = CreateReader(repository, Substitute.For<IRepository<Holiday, Guid>>());
+		var reader = new AttendanceLockReader(repository, null!, null!,
+			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
 		var withDuplicates = dates.Concat(dates.Take(2)).ToArray();
 
 		recorder.Commands.Clear();
@@ -391,7 +392,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		await db.SaveChangesAsync();
 		var repository = Substitute.For<IRepository<Holiday, Guid>>();
 		repository.GetQueryableAsync().Returns(_ => Task.FromResult(db.Set<Holiday>().AsNoTracking().AsQueryable()));
-		var reader = CreateReader(Substitute.For<IStaffAttendanceDayLockRepository>(), repository);
+		var reader = CreateReader(repository);
 		recorder.Commands.Clear();
 		var actual = await reader.BuildHolidayLookupAsync([end, start, start]);
 		actual.Keys.OrderBy(x => x).ShouldBe([start, end]);
@@ -426,8 +427,9 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		locks.GetQueryableAsync().Returns(db.Set<StaffAttendanceDayLock>().AsQueryable());
 		var holidays = Substitute.For<IRepository<Holiday, Guid>>();
 		holidays.GetQueryableAsync().Returns(db.Set<Holiday>().AsQueryable());
-		var reader = CreateReader(locks, holidays, executer);
-		await reader.BuildDayLockLookupAsync([new(2026, 6, 1), new(2026, 6, 30)]);
+		var lockReader = new AttendanceLockReader(locks, null!, null!, executer);
+		var reader = CreateReader(holidays, executer);
+		await lockReader.BuildDayLockLookupAsync([new(2026, 6, 1), new(2026, 6, 30)]);
 		await reader.BuildHolidayLookupAsync([new(2026, 6, 1), new(2026, 6, 30)]);
 		sql.Count.ShouldBe(2);
 		sql[0].ShouldContain("ANY");
@@ -440,9 +442,9 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 	}
 
 	private static AttendanceRegisterLookupReader CreateReader(
-		IStaffAttendanceDayLockRepository locks, IRepository<Holiday, Guid> holidays,
+		IRepository<Holiday, Guid> holidays,
 		IAsyncQueryableExecuter? executer = null) =>
-		new(null!, locks, null!, null!, holidays, null!, null!, null!, null!,
+		new(null!, holidays, null!, null!, null!, null!,
 			executer ?? new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
 
 	private static StaffAttendanceDayLock Lock(Guid tenant, DateOnly date) =>

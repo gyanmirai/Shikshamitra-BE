@@ -45,7 +45,7 @@ public sealed record AttendancePolicyEvaluationPunchContext(
 }
 
 public class AttendancePolicyWorkedTimeEvaluator(
-	HrPolicyResolver policyResolver,
+	IAbpLazyServiceProvider services,
 	EmployeeShiftResolver shiftResolver,
 	AttendancePolicyLateArrivalEvaluator lateArrivalEvaluator, IEmployeeShiftWriteFence shiftFence, IPayrollInputRevisionStore payrollFence)
 	: ITransientDependency
@@ -105,7 +105,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 			return new AttendanceWorkedTimeEvaluation(requestedStatus, []);
 		}
 
-		var policies = locked?.Policies ?? await policyResolver.ResolveAsync(
+		var policies = locked?.Policies ?? await services.LazyGetRequiredService<HrPolicyResolver>().ResolveAsync(
 			employee.Id,
 			attendanceDate.ToDateTime(TimeOnly.MinValue),
 			cancellationToken: cancellationToken);

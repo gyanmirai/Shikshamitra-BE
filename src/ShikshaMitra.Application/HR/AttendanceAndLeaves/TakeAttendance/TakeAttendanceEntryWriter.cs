@@ -19,15 +19,16 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 public partial class TakeAttendanceEntryWriter(
 	IRepository<Employee, Guid> employeeRepository,
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
-	TakeAttendanceAccessService accessService,
 	EmployeeShiftResolver shiftResolver,
 	HrPolicyResolver policyResolver,
-	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
-	HrAttendanceTimeZoneStore timeZones,
-	ApprovedHalfDayAttendanceEvaluator approvedHalfDay)
+	HrAttendanceTimeZoneStore timeZones)
 	: ApplicationService, ITransientDependency
 {
 	private const int AttendanceRemarksMaxLength = 512;
+
+	// Device posting only needs the locked day. Resolve editor services when preparing an edit.
+	private AttendancePolicyWorkedTimeEvaluator WorkedTime =>
+		LazyServiceProvider.LazyGetRequiredService<AttendancePolicyWorkedTimeEvaluator>();
 
 	internal sealed record LockedAttendanceDay(
 		IReadOnlyDictionary<Guid, Employee> Employees,

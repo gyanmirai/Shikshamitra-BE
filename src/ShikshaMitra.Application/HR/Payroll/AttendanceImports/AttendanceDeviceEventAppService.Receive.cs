@@ -39,7 +39,8 @@ public partial class AttendanceDeviceEventAppService
 			inserts.Add(item);
 			return ToDto(item);
 		}).ToList();
-		if (inserts.Count > 0) await ledger.InsertManyAsync(inserts, autoSave: true);
+		// Only the batch peer query needs the new rows before the receipt transaction commits.
+		if (inserts.Count > 0) await ledger.InsertManyAsync(inserts, autoSave: !hasPeer.HasValue);
 
 		// A feeder often sends hundreds of single arrivals. Only revisit days with at least two events.
 		var pending = receipts.Where(x => x.Status == AttendanceDeviceEvent.Pending).ToList();

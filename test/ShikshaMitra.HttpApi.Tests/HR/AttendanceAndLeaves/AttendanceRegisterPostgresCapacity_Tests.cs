@@ -308,6 +308,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 		public int ShiftReads => Volatile.Read(ref shiftReads);
 		private int shiftLocks;
 		public int ShiftLocks => Volatile.Read(ref shiftLocks);
+		public System.Collections.Concurrent.ConcurrentQueue<double> SchoolLockStatementMs { get; } = new();
 		private int fullPunchReads;
 		private int groupedPunchReads;
 		private int trackedStaff;
@@ -338,6 +339,8 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 			Interlocked.Increment(ref count);
 			if (value.Value is not CommandExecutedEventData data) return;
 			var sql = data.Command.CommandText;
+			if (sql.Contains("INSERT INTO \"HR_PayrollInputRevisions\"", StringComparison.Ordinal))
+				SchoolLockStatementMs.Enqueue(data.Duration.TotalMilliseconds);
 			if (sql.Contains("FROM \"AppEmployees\"", StringComparison.Ordinal))
 			{
 				if (sql.Contains("FOR UPDATE", StringComparison.Ordinal)) Interlocked.Increment(ref shiftLocks);

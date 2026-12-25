@@ -64,6 +64,16 @@ These limits apply independently on each host.
 Budget database connections across all hosts, workers and non-device traffic before raising the limit.
 The database fences still serialize competing writers across hosts.
 
+For a single valid device punch the school-locked receipt lookup checks for another event on that staff day before insertion.
+The receipt transaction saves its new row at completion.
+Batch receipts flush new rows before querying which days have multiple events.
+Both paths commit raw events before attempting attendance in a separate transaction.
+Device posting passes its locked day to the integration writer.
+The integration writer loads days itself only for file imports.
+It runs late-penalty reconciliation for files and for device days with later punches.
+Resolve editor, stage and leave services when the corresponding checks run.
+Each authorization check still reads current access.
+
 Payroll previews calculate asynchronously and keep versioned results.
 The monthly register, preview start and status resolve current eligibility from the same narrow lifecycle projection.
 The worker loads attendance, reviews and approved compensation as read-only inputs so payroll writes do not revisit a month of unchanged source records.

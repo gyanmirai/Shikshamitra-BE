@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
 
 namespace ShikshaMitra.HR.Payroll.AttendanceImports;
@@ -15,6 +16,9 @@ public partial class AttendanceIntegrationRunAttendanceWriter
 		if (supplied.Count == 0)
 			return;
 
+		var employeeScope = LazyServiceProvider.LazyGetRequiredService<HrEmployeeScopeQueryService>();
+		var stageScope = LazyServiceProvider.LazyGetRequiredService<HrMediumStageScopeReader>();
+		var academicYears = LazyServiceProvider.LazyGetRequiredService<IAcademicYearRepository>();
 		var assignments = await employeeScope.BuildEmployeeStageLookupAsync(supplied.Select(x => x.Row.EmployeeId));
 		var stages = await stageScope.GetByStageIdsAsync(supplied.Select(x => x.Row.EducationMediumStageId!.Value).Distinct().ToList());
 		var yearIds = stages.Values.Select(x => x.AcademicYearId).Distinct().ToList();

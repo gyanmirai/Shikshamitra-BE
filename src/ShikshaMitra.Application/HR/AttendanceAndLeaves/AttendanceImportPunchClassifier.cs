@@ -11,11 +11,8 @@ using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-public class AttendanceImportPunchClassifier(
-	HrAttendanceTimeZoneStore zones,
-	HrPolicyResolver policies,
-	AttendancePolicyLateArrivalEvaluator late,
-	ApprovedHalfDayAttendanceEvaluator evaluator) : ITransientDependency
+public class AttendanceImportPunchClassifier(HrAttendanceTimeZoneStore zones, IAbpLazyServiceProvider services)
+	: ITransientDependency
 {
 	internal async Task<AttendanceImportReviewBasis> ReviewBasisAsync(
 		TakeAttendanceEntryWriter.LockedAttendanceDay day, HrResolvedPolicies resolved, Guid employeeId, DateOnly date,
@@ -28,8 +25,11 @@ public class AttendanceImportPunchClassifier(
 		var start = facts.WorkStart ?? shift?.StartTime;
 		if (mode != AttendanceCaptureMode.ManualStatus && facts.In.IsPresent && facts.Out.IsPresent && start.HasValue &&
 			clock.HasValue && (clock.Value - start.Value.ToTimeSpan()).TotalMinutes > policy.GraceTime)
+		{
+			var late = services.LazyGetRequiredService<AttendancePolicyLateArrivalEvaluator>();
 			history = PayrollSubmissionEvidence.Fingerprint(await late.ReadPriorEvidenceAsync(
 				employeeId, date, context, batch: await day.History.Value));
+		}
 		return new(policy.Id, policy.Version, shift?.StartTime, shift?.EndTime, history);
 	}
 
@@ -61,7 +61,9 @@ public class AttendanceImportPunchClassifier(
 			return new AttendanceImportedPunchFacts(arrival, departure, zone.Key, adopted, null, null, null, null, null, null);
 
 		var leave = approved[0];
+		var evaluator = services.LazyGetRequiredService<ApprovedHalfDayAttendanceEvaluator>();
 		var window = await evaluator.ResolveCurrentWindowAsync(employeeId, date, leave, zone);
+		var policies = services.LazyGetRequiredService<HrPolicyResolver>();
 		var policy = (await policies.ResolveAsync(employeeId, date.ToDateTime(TimeOnly.MinValue))).AttendancePolicy;
 		var (status, outcome) = await evaluator.EvaluateAsync(window, policy, arrival, departure, requested, statusOnly, context);
 		return new AttendanceImportedPunchFacts(arrival, departure, zone.Key, adopted, leave.LeaveId,

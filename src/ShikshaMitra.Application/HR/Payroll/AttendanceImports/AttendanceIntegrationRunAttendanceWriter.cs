@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
@@ -18,16 +17,11 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 [RemoteService(false)]
 public partial class AttendanceIntegrationRunAttendanceWriter(
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
-	TakeAttendanceEntryWriter entries,
-	HrEmployeeScopeQueryService employeeScope,
-	HrMediumStageScopeReader stageScope,
-	IAcademicYearRepository academicYears,
 	IPayrollInputRevisionStore payrollFence,
 	IEmployeeShiftWriteFence shiftFence,
 	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
 	IEmployeeLeaveRepository leaveRepository,
 	AttendanceImportPunchClassifier punchClassifier,
-	AttendanceLatePenaltyReconciler latePenalties,
 	TakeAttendanceTeacherAvailabilitySyncService availability)
 	: ApplicationService, ITransientDependency
 {
@@ -55,13 +49,14 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 		var punches = new List<AttendancePunchChange>();
 		var saved = new List<TakeAttendanceSavedEntry>(parsedRows.Count);
 		var inserts = new List<EmployeeAttendance>(parsedRows.Count);
+		var entries = device == null ? LazyServiceProvider.LazyGetRequiredService<TakeAttendanceEntryWriter>() : null;
 		var dated = parsedRows.Select((row, index) => (row, index))
 			.GroupBy(item => item.row.AttendanceDate).OrderBy(group => group.Key);
 		foreach (var group in dated)
 		{
 			var staff = group.Select(item => item.row.Row.EmployeeId).Distinct().ToList();
 			// The device caller owns its already validated day. Full-day files load each date once.
-			using var loaded = device == null ? await entries.LoadLockedDayAsync(staff, group.Key) : null;
+			using var loaded = entries == null ? null : await entries.LoadLockedDayAsync(staff, group.Key);
 			var day = device?.Day ?? loaded!;
 			var approved = (await leaveRepository.GetApprovedAttendanceLeaveRowsForDateAsync(staff, group.Key))
 				.ToLookup(leave => leave.EmployeeId);
@@ -83,7 +78,7 @@ public partial class AttendanceIntegrationRunAttendanceWriter(
 			await employeeAttendanceRepository.InsertManyAsync(inserts, autoSave: false);
 		// A device batch only inserts one date. Its locked read already checked the rest of that month.
 		if (device == null || device.HasLaterPunch)
-			await latePenalties.ReconcileAsync(punches);
+			await LazyServiceProvider.LazyGetRequiredService<AttendanceLatePenaltyReconciler>().ReconcileAsync(punches);
 		await availability.SyncBatchAsync(saved);
 		return outcome;
 	}

@@ -4,9 +4,15 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
+using Autofac;
+using Autofac.Core.Lifetime;
+using Autofac.Core.Resolving;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.AttendanceAndLeaves.NotificationHistories;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
@@ -32,10 +38,70 @@ public class AttendanceDevicePostgres_Tests
 		var scenario = new Scenario(first);
 		await scenario.RunAsync(employee, a, b);
 		await scenario.VerifyBatchRecoveryAsync(first.Barrier, a, b, await setup.CreateStaffAsync(), await setup.CreateStaffAsync());
+		await scenario.VerifyPostingActivationsAsync(a, await setup.CreateStaffAsync());
 	}
 
 	private sealed class Scenario(ShikshaMitraApiTestFactory factory) : AttendanceApiTestBase(factory)
 	{
+		private static async Task<JsonElement> PostAsync(HttpClient host, object item)
+		{
+			var payload = new { integrationProvider = "test-device", events = new[] { item } };
+			using var response = await host.PostAsJsonAsync(Route, payload, JsonOptions);
+			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+			return (await response.Content.ReadFromJsonAsync<JsonElement[]>(JsonOptions))!.Single();
+		}
+
+		internal async Task VerifyPostingActivationsAsync(HttpClient host, Guid employee)
+		{
+			// Observe only this host's request scopes. Keep the real ABP registrations and proxies.
+			var root = Factory.Services.GetRequiredService<ILifetimeScope>();
+			int entries = 0, reconcilers = 0, pairs = 0;
+			void Count(object? sender, ResolveRequestCompletingEventArgs args)
+			{
+				if (!args.RequestContext.NewInstanceActivated) return;
+				switch (args.RequestContext.Instance)
+				{
+					case TakeAttendanceEntryWriter: Interlocked.Increment(ref entries); break;
+					case AttendanceLatePenaltyReconciler: Interlocked.Increment(ref reconcilers); break;
+					case AttendanceDevicePairWriter: Interlocked.Increment(ref pairs); break;
+				}
+			}
+			void Observe(object? sender, LifetimeScopeBeginningEventArgs args)
+			{
+				args.LifetimeScope.ChildLifetimeScopeBeginning += Observe;
+				args.LifetimeScope.ResolveOperationBeginning += (_, operation) =>
+					operation.ResolveOperation.ResolveRequestBeginning += (_, request) =>
+						request.RequestContext.RequestCompleting += Count;
+			}
+
+			root.ChildLifetimeScopeBeginning += Observe;
+			try
+			{
+				var arrival = Punch(employee, "in", "08:00", "activation-in");
+				var departure = Punch(employee, "out", "17:00", "activation-out");
+				(await PostAsync(host, arrival)).GetProperty("status").GetString().ShouldBe("pending");
+				(entries, reconcilers, pairs).ShouldBe((0, 0, 0));
+
+				var posted = await PostAsync(host, departure);
+				posted.GetProperty("status").GetString().ShouldBe("applied");
+				(entries, reconcilers, pairs).ShouldBe((1, 0, 1));
+
+				var replay = await PostAsync(host, departure);
+				replay.GetProperty("id").GetGuid().ShouldBe(posted.GetProperty("id").GetGuid());
+				replay.GetProperty("batchId").GetGuid().ShouldBe(posted.GetProperty("batchId").GetGuid());
+				(entries, reconcilers, pairs).ShouldBe((1, 0, 1));
+
+				// Verify the observer can detect a real reconciler activation.
+				using var scope = Factory.Services.CreateScope();
+				scope.ServiceProvider.GetRequiredService<AttendanceLatePenaltyReconciler>();
+				reconcilers.ShouldBe(1);
+			}
+			finally
+			{
+				root.ChildLifetimeScopeBeginning -= Observe;
+			}
+		}
+
 		internal async Task RunAsync(Guid employee, HttpClient a, HttpClient b)
 		{
 			using var enabled = await a.PostAsJsonAsync("/api/attendance/automated-notifications",
@@ -45,14 +111,6 @@ public class AttendanceDevicePostgres_Tests
 					NotificationMethods = [NotificationMethodType.Email]
 				}, JsonOptions);
 			enabled.StatusCode.ShouldBe(HttpStatusCode.Created, await enabled.Content.ReadAsStringAsync());
-
-			async Task<JsonElement> PostAsync(HttpClient host, object item)
-			{
-				var payload = new { integrationProvider = "test-device", events = new[] { item } };
-				using var response = await host.PostAsJsonAsync(Route, payload, JsonOptions);
-				response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-				return (await response.Content.ReadFromJsonAsync<JsonElement[]>(JsonOptions))!.Single();
-			}
 
 			var start = Punch(employee, "in", "08:00");
 			var end = Punch(employee, "out", "17:00");

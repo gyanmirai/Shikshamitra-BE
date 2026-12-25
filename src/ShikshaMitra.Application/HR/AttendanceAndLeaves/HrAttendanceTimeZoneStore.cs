@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using Volo.Abp;
@@ -15,8 +14,7 @@ public class HrAttendanceTimeZoneStore(ISettingRepository repository, ICurrentTe
 {
 	public async Task<AttendanceSchoolTimeZoneSetting> ReadAsync()
 	{
-		var stored = await repository.GetListAsync(TenantSettingValueProvider.ProviderName, tenant.GetId().ToString());
-		var row = stored.SingleOrDefault(setting => setting.Name == HrReportingTimeZone);
+		var row = await repository.FindAsync(HrReportingTimeZone, TenantSettingValueProvider.ProviderName, tenant.GetId().ToString());
 		var key = row is null ? DefaultHrReportingTimeZone : row.Value;
 		return new AttendanceSchoolTimeZoneSetting(key, TryResolve(key));
 	}

@@ -15,6 +15,25 @@ public class WorkCalendarHolidayResolver(
 	IRepository<Holiday, Guid> centralHolidayRepository)
 	: DomainService
 {
+	public async Task<bool> IsHolidayAsync(WorkCalendarPolicy calendar, DateOnly date,
+		CancellationToken cancellationToken = default)
+	{
+		var overrides = (await workCalendarHolidayRepository.GetQueryableAsync())
+			.Where(x => x.AcademicYearId == calendar.AcademicYearId && x.WorkCalendarPolicyId == calendar.Id);
+		var included = overrides.Where(x => x.IsIncluded && x.FromDate <= date && x.ToDate >= date)
+			.Select(x => x.Id);
+		if (calendar.HolidaySyncMode == WorkCalendarHolidaySyncMode.LinkedWithOverrides)
+		{
+			// A moved or excluded override still suppresses the original central dates.
+			var linked = (await centralHolidayRepository.GetQueryableAsync())
+				.Where(x => x.AcademicYearId == calendar.AcademicYearId && x.StartDate <= date && x.EndDate >= date &&
+					!overrides.Any(row => row.CalendarHolidayId == x.Id));
+			included = included.Concat(linked.Select(x => x.Id));
+		}
+
+		return await AsyncExecuter.AnyAsync(included, cancellationToken);
+	}
+
 	public async Task<List<Holiday>> GetIncludedAsync(Guid calendarId, int year, int month,
 		CancellationToken cancellationToken = default)
 	{

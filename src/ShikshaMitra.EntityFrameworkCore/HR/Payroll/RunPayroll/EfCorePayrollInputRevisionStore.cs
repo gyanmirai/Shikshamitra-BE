@@ -59,7 +59,7 @@ public class EfCorePayrollInputRevisionStore(IDbContextProvider<ShikshaMitraDbCo
 		return await ReadAsync();
 	}
 
-	private async Task LockSchoolAsync()
+	public async Task LockSchoolAsync()
 	{
 		var db = await provider.GetDbContextAsync();
 		if (db.Database.CurrentTransaction == null) throw new InvalidOperationException("Payroll freshness fencing requires a transaction.");

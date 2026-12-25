@@ -62,30 +62,24 @@ public partial class AttendanceRegisterLookupReader(
 		var slipQuery = await salarySlipRepository.GetQueryableAsync();
 		var snapshotQuery = await payrollRunItemSnapshotRepository.GetQueryableAsync();
 
-		var finalizedSlips = await asyncExecuter.ToListAsync(
-			slipQuery.Where(x =>
+		var finalizedSlips = slipQuery.Where(x =>
 				employeeIds.Contains(x.EmployeeId) &&
 				months.Contains(x.MonthYear) &&
 				(x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid))
-			.Select(x => new { x.EmployeeId, x.MonthYear }));
-		foreach (var slip in finalizedSlips)
-		{
-			var key = (slip.EmployeeId, slip.MonthYear);
-			if (result.ContainsKey(key))
-				result[key] = new PayrollLockInfo(true, $"Payroll finalized for {slip.MonthYear}.");
-		}
-
-		var lockedSnapshots = await asyncExecuter.ToListAsync(
-			snapshotQuery.Where(x =>
+			.Select(x => new { x.EmployeeId, x.MonthYear, Snapshot = false });
+		var lockedSnapshots = snapshotQuery.Where(x =>
 				employeeIds.Contains(x.EmployeeId) &&
 				months.Contains(x.MonthYear) &&
 				x.IsLocked)
-			.Select(x => new { x.EmployeeId, x.MonthYear }));
-		foreach (var snapshot in lockedSnapshots)
+			.Select(x => new { x.EmployeeId, x.MonthYear, Snapshot = true });
+		foreach (var row in await asyncExecuter.ToListAsync(finalizedSlips.Concat(lockedSnapshots)))
 		{
-			var key = (snapshot.EmployeeId, snapshot.MonthYear);
-			if (result.ContainsKey(key))
-				result[key] = new PayrollLockInfo(true, $"Payroll locked for {snapshot.MonthYear}.");
+			var key = (row.EmployeeId, row.MonthYear);
+			// A locked snapshot takes priority even if UNION ALL returns the slip last.
+			if (result.TryGetValue(key, out var current) && (row.Snapshot || !current.IsLocked))
+				result[key] = new PayrollLockInfo(true, row.Snapshot
+					? $"Payroll locked for {row.MonthYear}."
+					: $"Payroll finalized for {row.MonthYear}.");
 		}
 
 		return result;

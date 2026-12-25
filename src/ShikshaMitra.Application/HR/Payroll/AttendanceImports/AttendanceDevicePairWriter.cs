@@ -65,8 +65,7 @@ public class AttendanceDevicePairWriter(
 			var calendar = resolved.AttendanceWorkCalendarPolicy;
 			if (checkedCalendars.Add(calendar.Id) &&
 				(PayrollMonthCalendar.IsWeeklyOff(date.DayOfWeek, calendar.WeeklyOffPattern, calendar.GetCustomWeeklyOffs()) ||
-				 (await holidays.GetAsync(calendar.AcademicYearId, calendar))
-					.Any(x => x.IsIncluded && x.FromDate <= date && x.ToDate >= date)))
+				 await holidays.IsHolidayAsync(calendar, date)))
 				throw new BusinessException(HRErrorCodes.AttendanceDeviceNotScheduled);
 			if (!day.Shifts.ContainsKey(employee))
 				throw new BusinessException(HRErrorCodes.ShiftAssignmentMissing);

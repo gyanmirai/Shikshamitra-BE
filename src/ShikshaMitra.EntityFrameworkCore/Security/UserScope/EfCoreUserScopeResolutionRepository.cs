@@ -81,6 +81,19 @@ public sealed class EfCoreUserScopeResolutionRepository(
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<bool> HasActiveTenantWideAssignmentAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        if (tenant.Id == null) return false;
+        var db = await contexts.GetDbContextAsync();
+        var users = db.Set<IdentityUser>().IgnoreAutoIncludes().AsNoTracking()
+            .Where(user => user.TenantId == tenant.Id && user.Id == userId && user.IsActive);
+        var candidates = await AssignmentsForUsers(db, users)
+            .Where(assignment => assignment.AcademicYearId == null)
+            .ToListAsync(cancellationToken);
+        // A yearless assignment can still be restricted to a board, stage, standard or division.
+        return candidates.Any(assignment => assignment.GrantsAllAcademicYears());
+    }
+
     public async Task<List<UserScopeAssignment>> GetAssignmentsAsync(
         IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken = default)
     {
@@ -88,16 +101,21 @@ public sealed class EfCoreUserScopeResolutionRepository(
         var db = await contexts.GetDbContextAsync();
         var users = db.Set<IdentityUser>().IgnoreAutoIncludes().AsNoTracking()
             .Where(user => user.TenantId == tenant.Id && userIds.Contains(user.Id));
+        return await AssignmentsForUsers(db, users).ToListAsync(cancellationToken);
+    }
+
+    private IQueryable<UserScopeAssignment> AssignmentsForUsers(
+        ShikshaMitraDbContext db, IQueryable<IdentityUser> users)
+    {
         var roles = from user in users
                     from membership in user.Roles
                     join role in db.Set<IdentityRole>() on membership.RoleId equals role.Id
                     where role.TenantId == tenant.Id
                     select role.Name;
         var validUsers = users.Select(user => user.Id);
-        return await db.Set<UserScopeAssignment>().AsNoTracking()
+        return db.Set<UserScopeAssignment>().AsNoTracking()
             .Where(assignment => assignment.TenantId == tenant.Id && assignment.IsActive && !assignment.IsDeleted &&
                 ((assignment.UserId.HasValue && validUsers.Contains(assignment.UserId.Value)) ||
-                 (assignment.RoleName != null && roles.Contains(assignment.RoleName))))
-            .ToListAsync(cancellationToken);
+                 (assignment.RoleName != null && roles.Contains(assignment.RoleName))));
     }
 }

@@ -13,8 +13,23 @@ public partial class HrPolicyAssignmentResolver
 	{
 		public Employee[] Employees { get; } = employees;
 		public HashSet<Guid> Ids { get; } = employees.Select(e => e.Id).ToHashSet();
+		public Dictionary<(Guid, DateTime), bool> HasCandidates { get; } = new();
 		public Dictionary<Guid, HashSet<string>> KeysByYear { get; } = new();
 		public Dictionary<(Guid, DateTime), ILookup<string, HrPolicyAssignment>> ByDate { get; } = new();
+	}
+
+	private async Task<bool> HasPageCandidatesAsync(PageAssignments page, Guid year, DateTime date,
+		CancellationToken cancellationToken)
+	{
+		if (!page.HasCandidates.TryGetValue((year, date), out var any))
+		{
+			var keys = page.Ids.Select(id => id.ToString("D")).ToArray();
+			var query = await GetDatedQueryAsync(year, date);
+			any = await AsyncExecuter.AnyAsync(query.Where(x => x.TargetType == HrPolicyAssignmentTargetType.Group ||
+				Enumerable.Contains(keys, x.TargetKey)), cancellationToken);
+			page.HasCandidates.Add((year, date), any);
+		}
+		return any;
 	}
 
 	private async Task<List<HrPolicyAssignment>> ReadPageCandidatesAsync(

@@ -16,6 +16,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 [RemoteService(false)]
 public class TakeAttendanceAccessService(
 	IUserScopeService userScopeService,
+	IUserScopeResolutionRepository assignments,
 	IEmployeeRepository employees,
 	AdminPermissionAccess adminAccess,
 	HrUserScopeAccessService hrScopeAccessService)
@@ -52,6 +53,19 @@ public class TakeAttendanceAccessService(
 			throw new BusinessException(HRErrorCodes.AttendanceSelfActionForbidden);
 		var ids = employeeIds.Distinct().ToArray();
 		return await employees.AnyAsync(e => e.TenantId == school && e.UserId == actor && Enumerable.Contains(ids, e.Id));
+	}
+
+	internal async Task<bool> HasSchoolWideAccessAsync()
+	{
+		if (CurrentTenant.Id is not Guid school) return false;
+
+		// A current direct or role grant is sufficient. Admins and inherited grants still use full resolution.
+		if (CurrentUser.TenantId == school && CurrentUser.Id is Guid actor &&
+			await assignments.HasActiveTenantWideAssignmentAsync(actor))
+			return true;
+
+		var scope = await EnsureCanOperateAttendanceAsync();
+		return scope.TenantId == school && HrUserScopeAccess.HasHrWideAccess(scope);
 	}
 
 	public async Task<UserScopeContext> EnsureCanOperateAttendanceAsync()

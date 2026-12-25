@@ -41,6 +41,14 @@ The pairing transaction checks for existing marks under the school and employee 
 Marks, import rows, receipts and event outcomes commit together for each successful posting transaction.
 Retry with the same event IDs after a failure between commits.
 
+For a single valid event, the receipt transaction reads the employee login link, existing provider reference and presence of another punch together under the school lock.
+The peer check uses the stored school date on replay and considers all providers so conflicting punches still reach review.
+After acquiring the school lock again, posting looks up the target event, its peers and the operator's employee link together.
+Three rows are sufficient to rule out a unique pair.
+The employee lock and the later self-action check still guard the actual mark.
+After commit, a one-event submission can return its terminal applied receipt once the caller's school and access have been rechecked.
+Mutable results and multi-event submissions still read back the ledger.
+
 The host admits authenticated device writes before tenant resolution and reservation of the request unit of work.
 The authenticated school claim selects a queue only.
 Tenant activity, account checks, permissions and HR scope still apply after admission.

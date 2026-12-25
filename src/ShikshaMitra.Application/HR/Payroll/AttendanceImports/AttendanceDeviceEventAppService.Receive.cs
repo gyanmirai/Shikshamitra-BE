@@ -19,15 +19,9 @@ public partial class AttendanceDeviceEventAppService
 		var actor = CurrentUser.Id!.Value;
 		var parsed = input.Events.Select(row => Parse(row, school, actor, provider, zone)).ToList();
 		var valid = parsed.OfType<AttendanceDeviceEvent>().ToList();
-		var references = valid.Select(x => x.ExternalEventId).Distinct().ToArray();
 		var staffIds = valid.Select(x => x.EmployeeId).Distinct().ToArray();
-		var staff = await AsyncExecuter.ToListAsync((await employees.GetQueryableAsync())
-			.Where(x => x.TenantId == school && Enumerable.Contains(staffIds, x.Id)).Select(x => new { x.Id, x.UserId }));
-		var logins = staff.ToDictionary(x => x.Id, x => x.UserId);
 		var events = (await ledger.GetQueryableAsync()).Where(x => x.TenantId == school);
-		var existing = await AsyncExecuter.ToListAsync(events
-			.Where(x => x.IntegrationProvider == provider && Enumerable.Contains(references, x.ExternalEventId)));
-		var byReference = existing.ToDictionary(x => x.ExternalEventId, StringComparer.Ordinal);
+		var (logins, byReference, hasPeer) = await ReadReceiptInputsAsync(school, provider, valid, staffIds, events);
 		var mismatched = valid.GroupBy(x => x.ExternalEventId).Where(g => g.Any(x => !x.Matches(g.First())))
 			.Select(g => g.Key).ToHashSet();
 		var inserts = new List<AttendanceDeviceEvent>();
@@ -50,6 +44,7 @@ public partial class AttendanceDeviceEventAppService
 		// A feeder often sends hundreds of single arrivals. Only revisit days with at least two events.
 		var pending = receipts.Where(x => x.Status == AttendanceDeviceEvent.Pending).ToList();
 		if (pending.Count == 0) return (receipts, []);
+		if (hasPeer.HasValue) return (receipts, hasPeer.Value ? [pending.Single()] : []);
 		var dates = pending.Select(x => x.AttendanceDate!.Value).Distinct().ToArray();
 		var days = await AsyncExecuter.ToListAsync(events.Where(x =>
 				Enumerable.Contains(staffIds, x.EmployeeId) && Enumerable.Contains(dates, x.AttendanceDate))
@@ -58,6 +53,42 @@ public partial class AttendanceDeviceEventAppService
 		var targets = pending.GroupBy(x => (x.EmployeeId!.Value, x.AttendanceDate!.Value))
 			.Where(g => ready.Contains(g.Key)).Select(g => g.First()).ToArray();
 		return (receipts, targets);
+	}
+
+	private async Task<(Dictionary<Guid, Guid?> Logins, Dictionary<string, AttendanceDeviceEvent> Existing, bool? HasPeer)>
+		ReadReceiptInputsAsync(Guid school, string provider, List<AttendanceDeviceEvent> valid, Guid[] staffIds,
+			IQueryable<AttendanceDeviceEvent> events)
+	{
+		var staff = (await employees.GetQueryableAsync()).Where(x => x.TenantId == school);
+		if (valid is [var punch])
+		{
+			// The school lock covers this read and the insert. A retry keeps its original school date.
+			var reference = punch.ExternalEventId;
+			var matches = events.Where(x => x.IntegrationProvider == provider && x.ExternalEventId == reference);
+			var row = await AsyncExecuter.SingleOrDefaultAsync(
+				from employee in staff
+				where employee.Id == punch.EmployeeId
+				from prior in matches.DefaultIfEmpty()
+				select new
+				{
+					employee.UserId, Prior = prior,
+					HasPeer = events.Any(x => x.EmployeeId == employee.Id &&
+						x.AttendanceDate == (prior == null ? punch.AttendanceDate : prior.AttendanceDate) &&
+						(x.IntegrationProvider != provider || x.ExternalEventId != reference))
+				});
+			if (row == null) return ([], [], false);
+			var existing = new Dictionary<string, AttendanceDeviceEvent>(StringComparer.Ordinal);
+			if (row.Prior != null) existing.Add(reference, row.Prior);
+			return (new() { [punch.EmployeeId] = row.UserId }, existing, row.HasPeer);
+		}
+
+		var links = await AsyncExecuter.ToListAsync(staff.Where(x => Enumerable.Contains(staffIds, x.Id))
+			.Select(x => new { x.Id, x.UserId }));
+		var references = valid.Select(x => x.ExternalEventId).Distinct().ToArray();
+		var previous = await AsyncExecuter.ToListAsync(events
+			.Where(x => x.IntegrationProvider == provider && Enumerable.Contains(references, x.ExternalEventId)));
+		return (links.ToDictionary(x => x.Id, x => x.UserId),
+			previous.ToDictionary(x => x.ExternalEventId, StringComparer.Ordinal), null);
 	}
 
 	private AttendanceDeviceEvent? Parse(JsonElement row, Guid school, Guid actor, string provider, TimeZoneInfo zone)

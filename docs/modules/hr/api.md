@@ -1446,6 +1446,11 @@ The clock or its connector verifies the person and maps the vendor's staff ident
 Keep fingerprint or face templates out of attendance payloads.
 Send an `integrationProvider` of 1 to 100 characters and an `events` array with 1 to 100 items within 128 KiB.
 Each event needs a stable `externalEventId` of 1 to 100 characters, an `employeeId` UUID, a `direction` of `in` or `out` and an ISO 8601 `occurredAt` with Z or an explicit offset and at most microsecond precision.
+One reader can send one event immediately without waiting to fill a batch.
+When several readers share an integration provider, keep event IDs unique across those readers within the school.
+For example, if each reader numbers scans independently, prefix its stable scan number with its permanent reader ID and keep that combined ID on every retry.
+Use the same provider for readers that share a pairing workflow.
+Events from different providers remain separate and cannot form an automatic pair.
 Keep the same school, operator, provider, event IDs and payload when retrying an interrupted submission.
 Check each result in input order.
 Malformed rows, unknown staff, self-actions and conflicting references are rejected without creating a new event.

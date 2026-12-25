@@ -24,6 +24,8 @@ public sealed record AttendancePolicyEvaluationPunchContext(
 {
 	internal static AttendancePolicyEvaluationPunchContext From(EmployeeAttendance row)
 	{
+		// Nobody has an expected start on their holiday, so holiday work never counts as a late arrival.
+		if (row.IsHolidayWork) return new(row.AttendanceDate, null);
 		if (row.AcceptedHalfDayLeaveId is null && row.AcceptedHalfDayCaptureMode is null)
 			return new(row.AttendanceDate, row.TimeIn, row.SchoolLocalTimeIn);
 		return row.AcceptedHalfDayCaptureMode == AcceptedHalfDayCaptureMode.Timed &&

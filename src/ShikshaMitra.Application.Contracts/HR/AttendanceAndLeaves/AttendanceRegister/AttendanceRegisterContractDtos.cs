@@ -137,6 +137,7 @@ public class AttendanceRegisterRowDto
 	public bool IsHoliday { get; set; }
 	public string? HolidayName { get; set; }
 	public string? HolidayReason { get; set; }
+	public bool WorkedOnHoliday { get; set; }
 	public bool CanEdit { get; set; }
 	public string? LockReason { get; set; }
 }

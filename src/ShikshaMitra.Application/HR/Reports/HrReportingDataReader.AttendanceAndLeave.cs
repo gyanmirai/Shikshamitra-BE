@@ -83,7 +83,7 @@ public partial class HrReportingDataReader
 				var dayLeaves = approved[x.EmployeeId].Where(l => l.StartDateOnly <= x.AttendanceDate && l.EndDateOnly >= x.AttendanceDate).ToList();
 				var isLeave = dayLeaves.Any();
 				var leaveClassification = dayLeaves.Any(l => !l.HalfDay) ? "Approved leave" : "Half-day approved leave";
-				var classification = x.IsHoliday ? x.HolidayName == "Weekly off" ? "Non-working day" : "Holiday" : isLeave ? leaveClassification : dayState == "Future" ? "Future" : x.Status == AttendanceRegisterStatus.NotMarked ? dayState == "Open" ? "Open day" : "Not recorded" : x.Status.ToString();
+				var classification = x.IsHoliday ? x.WorkedOnHoliday ? "Worked on holiday" : x.HolidayName == "Weekly off" ? "Non-working day" : "Holiday" : isLeave ? leaveClassification : dayState == "Future" ? "Future" : x.Status == AttendanceRegisterStatus.NotMarked ? dayState == "Open" ? "Open day" : "Not recorded" : x.Status.ToString();
 				var exception = x.IsHoliday || isLeave || dayState != "Closed" ? "" : !x.IsMarked ? "Not recorded" : IsMissingPunch(x) ? "Missing punch" : "";
 				var punchIssue = exception != "Missing punch" ? "" : !x.TimeIn.HasValue && !x.TimeOut.HasValue ? "Missing both punches" : !x.TimeIn.HasValue ? "Missing in-punch" : "Missing out-punch";
 				return new Dictionary<string, object?>

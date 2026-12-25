@@ -31,7 +31,7 @@ public class AttendanceRegisterExistingRowAdjuster(
 		DateTimeOffset? timeIn,
 		DateTimeOffset? timeOut,
 		string? remarks,
-		IReadOnlyDictionary<DateOnly, HolidayInfo> holidayLookup,
+		IReadOnlyDictionary<(Guid EmployeeId, DateOnly Date), string> holidayLookup,
 		List<AttendanceRegisterAdjustmentRowResult> results,
 		List<AttendancePunchChange> punches,
 		Security.UserScope.UserScopeContext scope)
@@ -42,9 +42,9 @@ public class AttendanceRegisterExistingRowAdjuster(
 			return;
 		}
 
-		if (holidayLookup.TryGetValue(row.AttendanceDate, out var holiday))
+		if (holidayLookup.TryGetValue((row.EmployeeId, row.AttendanceDate), out var holiday))
 		{
-			results.Add(ToSkipped(row, $"Holiday: {holiday.Name}"));
+			results.Add(ToSkipped(row, $"Holiday: {holiday}. Record holiday work in Take Attendance."));
 			return;
 		}
 
@@ -92,6 +92,7 @@ public class AttendanceRegisterExistingRowAdjuster(
 			row.TimeIn = ApplyTimeToDate(row.AttendanceDate, timeIn);
 			row.TimeOut = ApplyTimeToDate(row.AttendanceDate, timeOut);
 			row.Remarks = remarks;
+			row.HolidayWorkReason = null;
 			await employeeAttendanceRepository.UpdateAsync(row, autoSave: false);
 		}
 		else

@@ -139,7 +139,7 @@ public static partial class HrReportingEngine
 	{
 		var start = p.FromDate ?? throw Invalid("Choose a month."); var end = p.ToDate!.Value;
 		var fields = HrReportingCatalogue.Datasets().Single(x => x.Id == "attendance").Fields.ToDictionary(x => x.Id);
-		var statuses = new[] { "Present", "HalfDay", "Absent", "Approved leave", "Half-day approved leave", "Not recorded", "Missing punch", "Holiday", "Non-working day", "Open day", "Future" };
+		var statuses = new[] { "Present", "HalfDay", "Absent", "Approved leave", "Half-day approved leave", "Not recorded", "Missing punch", "Holiday", "Worked on holiday", "Non-working day", "Open day", "Future" };
 		result.Columns = d.Columns.Select(x => HrReportingCatalogue.Field(x.Field, string.IsNullOrEmpty(x.Label) ? fields[x.Field].Label : x.Label, "string")).ToList();
 		for (var day = start; day <= end; day = day.AddDays(1)) result.Columns.Add(HrReportingCatalogue.Field(day.ToString("yyyy-MM-dd"), day.ToString("dd"), "string"));
 		foreach (var name in statuses) result.Columns.Add(HrReportingCatalogue.Field(name, name == "HalfDay" ? "Half day" : name, "number"));

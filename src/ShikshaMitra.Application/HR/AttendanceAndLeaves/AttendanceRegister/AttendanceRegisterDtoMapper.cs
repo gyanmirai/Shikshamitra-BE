@@ -79,6 +79,7 @@ internal static class AttendanceRegisterDtoMapper
 			IsHoliday = row.IsHoliday,
 			HolidayName = row.HolidayName,
 			HolidayReason = holidayReason,
+			WorkedOnHoliday = row.IsHoliday && row.WorkedOnHoliday,
 			CanEdit = !lockInfo.IsLocked && !isDayLocked && !row.IsHoliday,
 			LockReason = lockReason
 		};

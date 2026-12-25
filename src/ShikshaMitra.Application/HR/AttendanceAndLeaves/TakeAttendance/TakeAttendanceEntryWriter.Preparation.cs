@@ -38,7 +38,8 @@ public partial class TakeAttendanceEntryWriter
 
 		employeeStageMap.TryGetValue(parsedEntry.EmployeeId, out var assignmentStageId);
 		var resolvedStageId = assignmentStageId ?? existing?.EducationMediumStageId;
-		await accessService.EnsureEmployeeScopeAllowedAsync(scope, resolvedStageId);
+		await LazyServiceProvider.LazyGetRequiredService<TakeAttendanceAccessService>()
+			.EnsureEmployeeScopeAllowedAsync(scope, resolvedStageId);
 
 		if (approvedLeaves.Any(leave => !leave.HalfDay))
 			throw ApprovedLeaveConflict(employee.Id, dateOnly, "approvedFullDayLeave");
@@ -110,7 +111,7 @@ public partial class TakeAttendanceEntryWriter
 				}
 				if (holidayWork is null)
 				{
-					var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
+					var evaluation = await WorkedTime.EvaluateEntryAsync(
 						batch is null ? null : (policies, batch.Shifts, batch.History), employee, dateOnly,
 						desired.TimeIn, desired.TimeOut,
 						status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn,
@@ -144,6 +145,7 @@ public partial class TakeAttendanceEntryWriter
 			desired.AcceptedSchoolTimeZoneId = protectedTarget || punchIn.IsCanonical || punchOut.IsCanonical ? zone.Key : null;
 			if (currentLeave is not null)
 			{
+				var approvedHalfDay = LazyServiceProvider.LazyGetRequiredService<ApprovedHalfDayAttendanceEvaluator>();
 				var window = await approvedHalfDay.ResolveCurrentWindowAsync(employee.Id, dateOnly, currentLeave, zone);
 				var evaluation = await approvedHalfDay.EvaluateAsync(window, policies.AttendancePolicy, punchIn, punchOut,
 					status, statusOnly, parsedEntry.MonthContext);
@@ -156,7 +158,7 @@ public partial class TakeAttendanceEntryWriter
 			}
 			else if (holidayWork is null && !statusOnly && !(punchIn.IsCanonical && punchOut.IsCanonical && punchOut.SchoolClock <= punchIn.SchoolClock))
 			{
-				var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
+				var evaluation = await WorkedTime.EvaluateEntryAsync(
 					batch is null ? null : (policies, batch.Shifts, batch.History), employee, dateOnly,
 					desired.TimeIn, desired.TimeOut,
 					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn,

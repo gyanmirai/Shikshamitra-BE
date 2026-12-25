@@ -34,7 +34,10 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 			public HttpClient Host(int lane) => (Index + lane) % 2 == 0 ? School.Client : Peer;
 		}
 
-		private sealed record Checkout(int School, double Ms, double Lag, string? Error, AttendanceDeviceEventDto[] Rows, TimeSpan? RetryAfter = null);
+		private sealed record Checkout(int School, double Ms, double Lag, string? Error, AttendanceDeviceEventDto[] Rows, TimeSpan? RetryAfter = null)
+		{
+			public double OverlappingPauseMs { get; init; }
+		}
 
 		internal async Task MeasureCheckoutAsync(ShikshaMitraApiTestFactory peer)
 		{
@@ -108,7 +111,9 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 			{
 				var samples = new List<Checkout>();
 				using var commands = new SqlCommandCount();
-				var allocated = GC.GetTotalAllocatedBytes();
+				// Process counters moved backwards in adaptive server GC runs. Use a separate fixed-heap run for allocations.
+				var measureAllocations = !GCSettings.IsServerGC || Environment.GetEnvironmentVariable("DOTNET_GCDynamicAdaptationMode") == "0";
+				var allocated = measureAllocations ? GC.GetTotalAllocatedBytes(precise: true) : 0;
 				var pause = GC.GetTotalPauseDuration();
 				var start = Stopwatch.GetTimestamp();
 				var retries = 0;
@@ -136,7 +141,9 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 							{
 								var wave = await release.Task;
 								var lag = await WaitUntilAsync(wave, lane * spacingMs);
-								return await SendPunchesAsync(gate, gate.Host(lane), offset + lane * size, size, lag: lag);
+								var before = GC.GetTotalPauseDuration();
+								var result = await SendPunchesAsync(gate, gate.Host(lane), offset + lane * size, size, lag: lag);
+								return result with { OverlappingPauseMs = (GC.GetTotalPauseDuration() - before).TotalMilliseconds };
 							}
 						}
 						offset += lanes * size;
@@ -152,6 +159,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 						var lag = await WaitUntilAsync(start, due);
 						var staffIndex = offset + round * lanes + lane;
 						var sent = Stopwatch.GetTimestamp();
+						var before = GC.GetTotalPauseDuration();
 						var result = await SendPunchesAsync(gate, gate.Host(lane), staffIndex, 1, lag: lag);
 						for (var retry = 0; result.RetryAfter is { } delay && retry < 3; retry++)
 						{
@@ -159,7 +167,11 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 							await Task.Delay(delay * (1 << retry) + TimeSpan.FromMilliseconds(gate.Index * 3));
 							result = await SendPunchesAsync(gate, gate.Host(lane + retry + 1), staffIndex, 1, lag: lag);
 						}
-						results[round] = result with { Ms = Stopwatch.GetElapsedTime(sent).TotalMilliseconds };
+						results[round] = result with
+						{
+							Ms = Stopwatch.GetElapsedTime(sent).TotalMilliseconds,
+							OverlappingPauseMs = (GC.GetTotalPauseDuration() - before).TotalMilliseconds
+						};
 					}
 					return results;
 				}
@@ -173,7 +185,10 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 
 				var elapsed = Stopwatch.GetElapsedTime(start);
 				var paused = GC.GetTotalPauseDuration() - pause;
-				var bytes = GC.GetTotalAllocatedBytes() - allocated;
+				var bytes = measureAllocations ? GC.GetTotalAllocatedBytes(precise: true) - allocated : 0;
+				var allocation = bytes > 0 ? $"{bytes / 1e6 / samples.Count:F2}" : "unavailable";
+				var schoolLocks = commands.SchoolLockStatementMs.Order().ToArray();
+				var overlaps = samples.Select(x => x.OverlappingPauseMs).Order().ToArray();
 				var errors = samples.Where(x => x.Error != null).ToArray();
 				var times = samples.Select(x => x.Ms).Order().ToArray();
 				var total = samples.Select(x => x.Ms + x.Lag).Order().ToArray();
@@ -184,7 +199,9 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 					$"p50={Quantile(times, .5):F1} p95={Quantile(times, .95):F1} p99={Quantile(times, .99):F1} ms " +
 					$"school p95 range={schoolP95.Min():F1}-{schoolP95.Max():F1} ms scheduled p95={Quantile(total, .95):F1} ms max dispatch lag={samples.Max(x => x.Lag):F1} ms " +
 					$"SQL/request={(double)commands.Count / times.Length:F1} shift locks={commands.ShiftLocks} " +
-					$"allocated MB/request={bytes / 1e6 / times.Length:F2} GC pause={paused.TotalMilliseconds:F1}/{elapsed.TotalMilliseconds:F1} ms");
+					$"allocated MB/request={allocation} GC pause={paused.TotalMilliseconds:F1}/{elapsed.TotalMilliseconds:F1} ms " +
+					$"GC overlap p95={Quantile(overlaps, .95):F1} ms school lock statements={schoolLocks.Length} " +
+					$"statement p95={(schoolLocks.Length == 0 ? double.NaN : Quantile(schoolLocks, .95)):F1} ms");
 				errors.ShouldBeEmpty(string.Join(", ", errors.Take(5).Select(x => $"school {x.School} {x.Error}")));
 				return samples;
 

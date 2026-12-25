@@ -15,16 +15,16 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 
 [RemoteService(false)]
 public class TakeAttendanceAccessService(
-	IUserScopeService userScopeService,
 	IUserScopeResolutionRepository assignments,
-	IEmployeeRepository employees,
-	AdminPermissionAccess adminAccess,
-	HrUserScopeAccessService hrScopeAccessService)
+	IEmployeeRepository employees)
 	: ApplicationService, ITransientDependency
 {
+	// Reuse services within this instance, never permission results across checks.
+	private HrUserScopeAccessService HrScope => LazyServiceProvider.LazyGetRequiredService<HrUserScopeAccessService>();
+
 	internal Task<bool> CanEditOwnAttendanceAsync() =>
 		CurrentTenant.Id.HasValue && CurrentUser.Id is Guid actor
-			? adminAccess.IsAdminAsync(actor) : Task.FromResult(false);
+			? LazyServiceProvider.LazyGetRequiredService<AdminPermissionAccess>().IsAdminAsync(actor) : Task.FromResult(false);
 
 	internal async Task EnsureIndependentImportAsync(IEnumerable<Guid> employeeIds)
 	{
@@ -82,20 +82,20 @@ public class TakeAttendanceAccessService(
 			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);
 		}
 
-		var scope = await userScopeService.GetUserScopeAsync(uid.Value);
+		var scope = await LazyServiceProvider.LazyGetRequiredService<IUserScopeService>().GetUserScopeAsync(uid.Value);
 		if (HrUserScopeAccess.HasHrWideAccess(scope))
 		{
 			return scope;
 		}
 
-		hrScopeAccessService.EnsureHasConcreteHrAccess(scope, nameof(EnsureCanOperateAttendanceAsync));
+		HrScope.EnsureHasConcreteHrAccess(scope, nameof(EnsureCanOperateAttendanceAsync));
 
 		return scope;
 	}
 
 	public async Task EnsureEmployeeScopeAllowedAsync(UserScopeContext scope, Guid? employeeStageId)
 	{
-		await hrScopeAccessService.EnsureCanAccessEmployeeStageAsync(
+		await HrScope.EnsureCanAccessEmployeeStageAsync(
 			scope,
 			employeeStageId,
 			nameof(EnsureEmployeeScopeAllowedAsync));
@@ -104,7 +104,7 @@ public class TakeAttendanceAccessService(
 	public async Task<HashSet<Guid>> ResolveAccessibleStageIdsAsync(UserScopeContext scope) =>
 		HrUserScopeAccess.HasHrWideAccess(scope)
 			? []
-			: (await hrScopeAccessService.ResolveAccessibleStageIdsAsync(scope)).ToHashSet();
+			: (await HrScope.ResolveAccessibleStageIdsAsync(scope)).ToHashSet();
 
 	public static Guid? ResolveAssignedStageForScope(
 		IReadOnlyCollection<Guid> assignedStages,

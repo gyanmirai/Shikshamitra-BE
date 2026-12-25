@@ -394,6 +394,14 @@ The test then synchronizes three checkouts per school for ten rounds and verifie
 The final single-person cycle counts commands separately for a new arrival, a pending replay, a departure that posts attendance and an applied replay.
 Use `AttendanceDeviceEventApi_Tests` for multiple readers, conflicting references, self-action, clock changes and extra punches after posting.
 Review complete HTTP p50, p95 and p99, the per-school p95 range, maximum dispatch lag, errors, timeouts, successful punches per second, SQL per request, staff locks, process allocations and GC pauses.
+With server GC, run a separate allocation comparison using `DOTNET_GCDynamicAdaptationMode=0` for both builds.
+The process allocation counter moved backwards during an adaptive run, so the fixture omits per-phase allocation estimates by default on server GC.
+Fixed-heap runs include both hosts and the load generator and can have different pause and latency behavior.
+Keep those results separate from ordinary runtime timings.
+GC overlap records the process pause counter change during each checkout, including any paced retry delay.
+Concurrent requests can overlap the same pause, so never sum those samples.
+School lock statement p95 times each payroll revision upsert including database work and any waiting.
+Use PostgreSQL lock logs on the disposable cluster to distinguish waits from execution and record admission delays separately when profiling.
 Synchronized rounds wait for all replies.
 Each paced gate waits only for its own previous reply and honors `Retry-After` on 429 or 503 for up to three retries of the original event.
 Scheduled p95 includes dispatch lag and retry time.
@@ -406,6 +414,8 @@ Compare command counts separately for preview, confirmation and the integration.
 Run `AttendanceImportApi_Tests` to check that a confirmed file absence blocks the teacher and replacing it with Present clears that block.
 Run `AttendanceDeviceAdmission_Tests` for queue limits, FIFO admission, cancellation and permit recovery.
 The two-host PostgreSQL device test injects a database capacity error after event receipt and retries on the other host.
+It also verifies that an ordinary checkout creates one entry writer and one pair writer without activating late-penalty reconciliation.
+The arrival and applied replay require none of these services.
 
 Run `Completed_insights_count_corrections_and_plans_without_reading_private_evidence` with a freshly migrated loopback `teacher_pilot_tests_*` database in `TEACHER_PILOT_TEST_POSTGRES`.
 The test covers 2,300 completed appraisals including 1,150 corrected ratings and completed plans.

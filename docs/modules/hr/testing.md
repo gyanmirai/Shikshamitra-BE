@@ -389,8 +389,8 @@ Report this overload separately from paced traffic.
 On another empty database set `HR_ATTENDANCE_DEVICE_GATES=100` for a separate gate simulation with 100 schools of 50 employees, ten rounds per gate configuration and five-person replays.
 This mode skips the synchronized and overload scenarios.
 On a separate empty database set `HR_ATTENDANCE_DEVICE_GATES=3` to measure individual checkouts against two hosts with 20 schools of 500 staff.
-After a separate warmup, run ten rounds at one, two and three gates per school, each gate targeting one person every two seconds.
-The test then synchronizes three checkouts per school for five rounds and verifies stable replay IDs across hosts.
+After five single-person warmup rounds, run ten rounds at one, two and three gates per school, each gate targeting one person every two seconds.
+The test then synchronizes three checkouts per school for ten rounds and verifies stable replay IDs across hosts.
 The final single-person cycle counts commands separately for a new arrival, a pending replay, a departure that posts attendance and an applied replay.
 Use `AttendanceDeviceEventApi_Tests` for multiple readers, conflicting references, self-action, clock changes and extra punches after posting.
 Review complete HTTP p50, p95 and p99, the per-school p95 range, maximum dispatch lag, errors, timeouts, successful punches per second, SQL per request, staff locks, process allocations and GC pauses.
@@ -472,6 +472,25 @@ Multiple dates, calendars, exceptions, late adjustments, configured delivery and
 
 Run `AttendanceRegisterLookupPerformance_Tests`, `Attendance_page_matches_detailed_resolution` and `PermissionConsistencyApi_Tests` for the lock, calendar, policy and grant cases.
 Keep diagnostics separate from timings and avoid recording SQL parameters, school data or operator IDs.
+
+### Single-person checkout
+
+With the same policy and operator, one eligible departure previously used 41 commands.
+The single-person test above measures the full HTTP request, including the final permission check.
+
+| Work | Previous | Current |
+| --- | ---: | ---: |
+| Accept the event and commit the raw receipt | 10 | 8 |
+| Recheck the school, match the pair and post the mark with the audit and timetable work | 29 | 27 |
+| Recheck the caller and return the applied receipt | 2 | 1 |
+| Total | 41 | 36 |
+
+The receipt read combines the employee login, prior reference and presence of a peer on the recorded school date.
+Posting reads the requested event, its peers and operator relationship together under the school lock.
+Only a committed applied result can omit the final ledger read.
+An unpaired first punch used eight commands, and a retry of a lone pending or already applied punch used seven.
+Keep school and host admission waits separate from SQL execution when comparing simultaneous requests.
+To distinguish school lock contention from load, repeat the same synchronized traffic with each school's readers on one host and then split them across both hosts.
 
 ## Payroll calculations and delivery
 

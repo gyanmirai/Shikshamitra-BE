@@ -44,7 +44,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 			var schools = wide ? 100 : 20;
 			var population = single ? 500 : wide ? 50 : 551;
 			var overload = !single && !wide && Environment.GetEnvironmentVariable("HR_ATTENDANCE_DEVICE_OVERLOAD") == "1";
-			var active = single ? 81 : wide ? 40 : overload ? 285 : 260;
+			var active = single ? 96 : wide ? 40 : overload ? 285 : 260;
 			var gates = new List<Gate>();
 			for (var index = 0; index < schools; index++)
 			{
@@ -66,14 +66,16 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 			}
 
 			var offset = 0;
-			await MeasureAsync("warmup", 5, 5, 1);
+			// Exercise the same query shapes as the timed requests on both hosts.
+			if (single) await MeasureAsync("warmup", 5, 1, 5);
+			else await MeasureAsync("warmup", 5, 5, 1);
 			var roundsPerGate = wide || single ? 10 : 5;
 			await MeasureAsync("one gate", schools, 1, roundsPerGate, paced: true);
 			await MeasureAsync("two gates", schools, 1, roundsPerGate, paced: true, lanes: 2);
 			if (single)
 			{
 				await MeasureAsync("three gates", schools, 1, roundsPerGate, paced: true, lanes: 3);
-				await MeasureAsync("simultaneous", schools, 1, 5, lanes: 3);
+				await MeasureAsync("simultaneous", schools, 1, roundsPerGate, lanes: 3);
 			}
 			else if (!wide)
 			{

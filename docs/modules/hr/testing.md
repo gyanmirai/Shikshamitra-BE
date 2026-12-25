@@ -79,6 +79,10 @@ git diff --check
 
 ## Focused test map
 
+Use `SeededAttendanceCalendar.WorkingDay` for ordinary attendance tracking scenarios.
+Run tests that change school holidays or create overlapping academic years with `IClassFixture<IsolatedHrCalendarTestFactory>` in the API collection.
+Each class then gets a separate seeded school and leaves the shared attendance calendar unchanged.
+
 Run `AttendanceRegisterBulkAdjustRequestValidator_Tests`, `AttendanceRegisterApi_Tests`, `TakeAttendanceApi_Tests` and `AttendanceImportLogsApi_Tests` together for attendance corrections.
 Verify that missing status cannot mark unrecorded staff present and that explicit punch preservation still accepts a remarks-only change.
 For imported punches, verify that edits outside the school date fail without altering either punch.

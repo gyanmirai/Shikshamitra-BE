@@ -134,7 +134,7 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
-		var attendanceDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-1));
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
 			Client,
 			"TrackNoStage",
@@ -161,8 +161,8 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var seeded = await SeedAttendanceAcademicOrganizationsAsync();
-		var startDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-2));
-		var endDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-1));
+		var endDate = SeededAttendanceCalendar.WorkingDay;
+		var startDate = endDate.AddDays(-1);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
 			Client,
 			"TrackYearScope",
@@ -196,7 +196,7 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		var scopedUserId = Guid.NewGuid();
 		await EnsureUserHasStageScopeAsync(scopedUserId, seeded.CurrentYearStageId);
 		var scopedClient = CreateClientAs(scopedUserId);
-		var attendanceDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-1));
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
 			Client,
 			"TrackScopedStale",
@@ -256,7 +256,7 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
-		var attendanceDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-1));
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
 			Client,
 			"TrackNullStage",
@@ -283,7 +283,7 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 	public async Task School_Wide_Employee_History_Includes_Unassigned_Attendance()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var date = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-1));
+		var date = SeededAttendanceCalendar.WorkingDay;
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "TrackUnassignedAttendance",
 			dateOfJoining: date.ToDateTime(TimeOnly.MinValue).AddDays(-10));
 		await SeedAttendanceAsync(employee.Id, date, null);
@@ -300,7 +300,7 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 	public async Task Employee_History_Should_Not_Count_Dates_Before_Joining_As_Absent()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var joiningDate = EmployeeTestHelper.SchoolToday.AddDays(-1);
+		var joiningDate = SeededAttendanceCalendar.WorkingDay;
 		var beforeJoining = joiningDate.AddDays(-2);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "TrackEmploymentStart",
 			dateOfJoining: joiningDate.ToDateTime(TimeOnly.MinValue));

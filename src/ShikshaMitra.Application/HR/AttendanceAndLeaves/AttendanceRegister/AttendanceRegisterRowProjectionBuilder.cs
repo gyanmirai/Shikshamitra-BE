@@ -85,6 +85,7 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 		new()
 		{
 			Attendance = attendance?.Details,
+			WorkedOnHoliday = attendance?.WorkedOnHoliday ?? false,
 			AttendanceId = attendance?.Details?.Id,
 			EmployeeId = employee.EmployeeId,
 			AttendanceDate = date,

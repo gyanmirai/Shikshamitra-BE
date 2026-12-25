@@ -53,7 +53,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			new PayrollRunItemSnapshot(Guid.NewGuid(), Guid.NewGuid(), "2026-06", slips[3].EmployeeId) { IsLocked = true });
 		await db.SaveChangesAsync();
 		var reader = new AttendanceRegisterLookupReader(null!, null!, Repository<SalarySlip>(db),
-			Repository<PayrollRunItemSnapshot>(db), null!, null!, null!, null!,
+			Repository<PayrollRunItemSnapshot>(db), null!, null!, null!, null!, null!,
 			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
 
 		recorder.Commands.Clear();
@@ -206,8 +206,18 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		{
 			LazyServiceProvider = provider
 		};
+		// Each injected resolver keeps its own batch, so the holiday lookup repeats the shared reads once.
+		// It also reads the assignments that decide each person's payroll calendar.
+		var holidayAssignments = new HrPolicyAssignmentResolver(assignments, groups) { LazyServiceProvider = provider };
+		var holidayCalendars = new HrAttendanceWorkCalendarResolver(employeeRepository, years, attendancePolicies, null!, holidayAssignments)
+		{
+			LazyServiceProvider = provider
+		};
+		var staffHolidays = new StaffHolidayReader(holidays, calendarHolidays, employeeRepository, holidayCalendars,
+			new HrPolicyResolver(null!, null!, null!, null!, null!, null!, holidayAssignments) { LazyServiceProvider = provider },
+			new WorkCalendarHolidayResolver(null!, calendarHolidays, holidays)) { LazyServiceProvider = provider };
 		var reader = new AttendanceRegisterLookupReader(null!, null!, null!, null!, holidays, calendarHolidays,
-			resolver, employeeRepository, executer);
+			resolver, staffHolidays, employeeRepository, executer);
 
 		var lookup = await reader.BuildEmployeeCalendarLookupAsync(employees.Select(employee => employee.Id), dates);
 
@@ -217,16 +227,16 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		holidaysOnly.ShouldAllBe(entry => (entry.Key.Date == dates[10] || entry.Key.Date == dates[11]) &&
 			entry.Value.Holiday!.Name == "Central holiday");
 		lookup.Values.ShouldAllBe(day => day.Policy == null && day.Issue == "attendancePolicyUnavailable");
-		await years.Received(1).GetQueryableAsync();
-		await assignments.Received(1).GetQueryableAsync();
-		await attendancePolicies.Received(1).GetQueryableAsync();
+		await years.Received(2).GetQueryableAsync();
+		await assignments.Received(3).GetQueryableAsync();
+		await attendancePolicies.Received(2).GetQueryableAsync();
 		await groups.Received(1).GetListWithDetailsAsync(year.Id);
-		output.WriteLine("65 staff x 31 dates: one year lookup, one assignment lookup, one missing-policy lookup.");
+		output.WriteLine("65 staff x 31 dates: two year lookups, three assignment lookups, two missing-policy lookups.");
 
 		var strict = await Should.ThrowAsync<BusinessException>(() =>
 			reader.BuildEmployeeCalendarLookupAsync([employees[0].Id], dates, includeWeeklyOffs: true));
 		strict.Code.ShouldBe(HRErrorCodes.DefaultAttendancePolicyRequired);
-		await attendancePolicies.Received(2).GetQueryableAsync();
+		await attendancePolicies.Received(4).GetQueryableAsync();
 	}
 
 	[Theory]
@@ -352,7 +362,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 	private static AttendanceRegisterLookupReader CreateReader(
 		IStaffAttendanceDayLockRepository locks, IRepository<Holiday, Guid> holidays,
 		IAsyncQueryableExecuter? executer = null) =>
-		new(null!, locks, null!, null!, holidays, null!, null!, null!,
+		new(null!, locks, null!, null!, holidays, null!, null!, null!, null!,
 			executer ?? new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
 
 	private static StaffAttendanceDayLock Lock(Guid tenant, DateOnly date) =>

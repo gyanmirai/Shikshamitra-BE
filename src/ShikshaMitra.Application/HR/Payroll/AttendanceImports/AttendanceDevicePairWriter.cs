@@ -22,6 +22,7 @@ internal sealed record AttendanceDeviceDay(
 public class AttendanceDevicePairWriter(
 	IEmployeeAttendanceRepository attendance,
 	WorkCalendarHolidayResolver holidays,
+	StaffHolidayReader staffHolidays,
 	TakeAttendanceEntryWriter entries,
 	IEmployeeShiftWriteFence shiftFence,
 	AttendanceIntegrationRunWorkflow integration) : ITransientDependency
@@ -47,7 +48,7 @@ public class AttendanceDevicePairWriter(
 		var setting = await day.Zone.Value;
 		var zone = setting.Zone ?? throw new BusinessException(HRErrorCodes.AttendanceTimeZoneUnavailable);
 		var policies = new Dictionary<Guid, HrResolvedPolicies>();
-		var checkedCalendars = new HashSet<Guid>();
+		var daysOff = new Dictionary<Guid, bool>();
 		foreach (var (first, second) in pairs)
 		{
 			var (arrival, departure) = first.Direction == "in" ? (first, second) : (second, first);
@@ -63,9 +64,11 @@ public class AttendanceDevicePairWriter(
 			if (resolved.AttendancePolicy.CaptureMode != AttendanceCaptureMode.Integrated)
 				throw new BusinessException(HRErrorCodes.AttendanceDevicePolicyRequired);
 			var calendar = resolved.AttendanceWorkCalendarPolicy;
-			if (checkedCalendars.Add(calendar.Id) &&
-				(PayrollMonthCalendar.IsWeeklyOff(date.DayOfWeek, calendar.WeeklyOffPattern, calendar.GetCustomWeeklyOffs()) ||
-				 await holidays.IsHolidayAsync(calendar, date)))
+			if (!daysOff.TryGetValue(calendar.Id, out var dayOff))
+				daysOff.Add(calendar.Id, dayOff =
+					PayrollMonthCalendar.IsWeeklyOff(date.DayOfWeek, calendar.WeeklyOffPattern, calendar.GetCustomWeeklyOffs()) ||
+					await holidays.IsHolidayAsync(calendar, date));
+			if (dayOff && !await staffHolidays.IsPayrollWorkingDayAsync(employee, date))
 				throw new BusinessException(HRErrorCodes.AttendanceDeviceNotScheduled);
 			if (!day.Shifts.ContainsKey(employee))
 				throw new BusinessException(HRErrorCodes.ShiftAssignmentMissing);

@@ -17,11 +17,8 @@ public class TakeAttendanceHolidayReader(
 	public async Task<Holiday?> FindHolidayAsync(DateOnly date)
 	{
 		var query = await holidayRepository.GetQueryableAsync();
-
-		var holidays = await AsyncExecuter.ToListAsync(query);
-		return holidays
+		return await AsyncExecuter.FirstOrDefaultAsync(query
 			.Where(x => x.StartDate <= date && x.EndDate >= date)
-			.OrderBy(x => x.StartDate)
-			.FirstOrDefault();
+			.OrderBy(x => x.StartDate).ThenBy(x => x.Id));
 	}
 }

@@ -75,6 +75,7 @@ public partial class TakeAttendanceEntryWriter(
 		if (entry.MetadataOnly)
 		{
 			existing.Remarks = desired.Remarks;
+			existing.HolidayWorkReason = desired.HolidayWorkReason;
 			return new TakeAttendanceSavedEntry(entry.Employee, existing, AttendanceFactsChanged: false);
 		}
 
@@ -96,6 +97,7 @@ public partial class TakeAttendanceEntryWriter(
 		existing.AcceptedHalfDayCaptureMode = desired.AcceptedHalfDayCaptureMode;
 		existing.EducationMediumStageId = desired.EducationMediumStageId;
 		existing.Remarks = desired.Remarks;
+		existing.HolidayWorkReason = desired.HolidayWorkReason;
 		await employeeAttendanceRepository.UpdateAsync(existing, autoSave: false);
 		return new TakeAttendanceSavedEntry(entry.Employee, existing, HadAcceptedHalfDay: hadAcceptedHalfDay);
 	}
@@ -149,4 +151,4 @@ public partial class TakeAttendanceEntryWriter(
 }
 
 internal sealed record PreparedTakeAttendanceEntry(Employee Employee, EmployeeAttendance? Existing,
-	EmployeeAttendance Desired, bool MetadataOnly, IReadOnlyList<string>? Warnings = null);
+	EmployeeAttendance Desired, bool MetadataOnly, IReadOnlyList<string>? Warnings = null, string? HolidayWorkReason = null);

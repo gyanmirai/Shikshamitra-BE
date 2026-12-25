@@ -54,7 +54,8 @@ public class TakeAttendanceSaveWorkflow(
 			TakeAttendanceDateParser.ParseNonFutureDate(group.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), Clock.Now);
 			await EnsureRequestedEmployeesAreInScopeAsync(group.Select(item => item.Entry.EmployeeId).ToList(), group.Key, scope, stages);
 		}
-		await payrollWriteGuard.EnsureEditableAsync(targets);
+		await payrollWriteGuard.EnsureEditableAsync(targets, entries.Where(item => item.Entry.HolidayWorkReason != null)
+			.Select(item => (item.Entry.EmployeeId, item.Date)).ToHashSet());
 		await shiftFence.LockManyAsync(employees);
 		stages = await employeeStageResolver.ResolveEmployeeStagesAsync(employees, scope);
 		var existingQuery = await employeeAttendanceRepository.GetQueryableAsync();
@@ -97,6 +98,7 @@ public class TakeAttendanceSaveWorkflow(
 		{
 			var before = AttendancePunchChange.Capture(entry.Existing);
 			var previous = IsOwnAttendance(entry) ? AuditValues(entry.Existing) : null;
+			var holidayBefore = AuditValues(entry.Existing);
 			var saved = await entryWriter.ApplyAsync(entry);
 			if (previous != null)
 			{
@@ -105,6 +107,12 @@ public class TakeAttendanceSaveWorkflow(
 					"adjusted", "School administrator recorded their own attendance.", selfEditReason,
 					HrAuditWriter.Diff(previous, AuditValues(row)), new { row.EmployeeId, row.AttendanceDate });
 			}
+			if (entry.HolidayWorkReason != null)
+				await audit.WriteAsync(null, "employee_attendance", saved.Attendance.Id,
+					$"{saved.Attendance.EmployeeId}:{saved.Attendance.AttendanceDate:yyyy-MM-dd}", "adjusted",
+					"Recorded attendance on a holiday.", entry.HolidayWorkReason,
+					HrAuditWriter.Diff(holidayBefore, AuditValues(saved.Attendance)),
+					new { saved.Attendance.EmployeeId, saved.Attendance.AttendanceDate });
 			if (saved.AttendanceFactsChanged)
 			{
 				changed.Add(saved);
@@ -125,7 +133,8 @@ public class TakeAttendanceSaveWorkflow(
 
 	private static object AuditValues(EmployeeAttendance? row) => new
 	{
-		Status = row?.StatusType, Arrival = row?.SchoolLocalTimeIn, Departure = row?.SchoolLocalTimeOut
+		Status = row?.StatusType, Arrival = row?.SchoolLocalTimeIn, Departure = row?.SchoolLocalTimeOut,
+		WorkedOnHoliday = row?.HolidayWorkReason != null
 	};
 
 	private async Task EnsureRequestedEmployeesAreInScopeAsync(

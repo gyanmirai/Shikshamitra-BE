@@ -74,7 +74,8 @@ internal sealed record FrozenPayrollDay(
 	[property: JsonRequired] FrozenAttendancePolicy? DailyPolicy,
 	[property: JsonRequired] FrozenLateRole CurrentDayLate,
 	[property: JsonRequired] FrozenLateRole PriorDayLateHistory,
-	[property: JsonRequired] FrozenLateRole MonthlyLateDeduction);
+	[property: JsonRequired] FrozenLateRole MonthlyLateDeduction,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HolidayWork = false);
 
 internal sealed record FrozenPayrollAttendanceBasis(
 	[property: JsonRequired] int Version,

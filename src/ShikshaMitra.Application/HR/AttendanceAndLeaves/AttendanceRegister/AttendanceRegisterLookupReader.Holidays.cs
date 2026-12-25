@@ -18,6 +18,9 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceRegisterLookupReader
 {
+	internal Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> BuildStaffHolidayLookupAsync(
+		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => staffHolidays.ReadAsync(staffDays);
+
 	internal async Task<Dictionary<DateOnly, HolidayInfo>> BuildHolidayLookupAsync(IEnumerable<DateOnly> dates)
 	{
 		var dateList = dates.Distinct().OrderBy(x => x).ToList();
@@ -50,10 +53,10 @@ public partial class AttendanceRegisterLookupReader
 	}
 
 	// Reuse policy assignments and holiday intervals while building bounded windows of staff-days.
-	internal sealed class ReportCalendar(IDisposable batch) : IDisposable
+	internal sealed class ReportCalendar(IDisposable batch, Dictionary<(Guid EmployeeId, DateOnly Date), string> holidays) : IDisposable
 	{
 		internal Dictionary<Guid, IReadOnlyList<int>> WeeklyOffs { get; } = [];
-		internal Dictionary<Guid, Dictionary<DateOnly, HolidayInfo>> Holidays { get; } = [];
+		internal Dictionary<(Guid EmployeeId, DateOnly Date), string> Holidays { get; } = holidays;
 		public void Dispose() => batch.Dispose();
 	}
 
@@ -62,8 +65,13 @@ public partial class AttendanceRegisterLookupReader
 		using var tracking = employeeRepository.DisableTracking();
 		var staff = await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync())
 			.Where(x => Enumerable.Contains(ids, x.Id)));
-		return new(await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end));
+		var dates = Enumerable.Range(start.DayNumber, end.DayNumber - start.DayNumber + 1).Select(DateOnly.FromDayNumber).ToList();
+		var holidays = await staffHolidays.ReadAsync(StaffDays(ids, dates));
+		return new(await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end), holidays);
 	}
+
+	private static IEnumerable<(Guid EmployeeId, DateOnly Date)> StaffDays(IReadOnlyCollection<Guid> ids, IReadOnlyCollection<DateOnly> dates) =>
+		ids.SelectMany(id => dates.Select(date => (id, date)));
 
 	internal async Task<Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>> BuildEmployeeCalendarLookupAsync(
 		IEnumerable<Guid> employeeIds,
@@ -109,7 +117,7 @@ public partial class AttendanceRegisterLookupReader
 				start, end)
 			: null;
 		var weeklyOffsByCalendar = report?.WeeklyOffs ?? [];
-		var holidaysByCalendar = report?.Holidays ?? [];
+		var holidays = report?.Holidays ?? await staffHolidays.ReadAsync(StaffDays(distinctEmployeeIds, dateList));
 
 		foreach (var employeeId in distinctEmployeeIds)
 		{
@@ -149,25 +157,8 @@ public partial class AttendanceRegisterLookupReader
 				}
 				var weeklyOff = ShikshaMitra.HR.Payroll.Services.PayrollMonthCalendar.IsWeeklyOff(
 					date.DayOfWeek, resolved.Calendar.WeeklyOffPattern, customWeeklyOffs);
-				if (!holidaysByCalendar.TryGetValue(calendarId, out var holidays))
-				{
-					var calendarHolidays = await asyncExecuter.ToListAsync(query.Where(x =>
-						x.WorkCalendarPolicyId == calendarId &&
-						x.IsIncluded &&
-						x.ToDate >= start &&
-						x.FromDate <= end));
-					holidays = new Dictionary<DateOnly, HolidayInfo>();
-					foreach (var holiday in calendarHolidays.OrderBy(x => x.FromDate).ThenBy(x => x.HolidayName))
-					{
-						var first = Math.Max(start.DayNumber, holiday.FromDate.DayNumber);
-						var last = Math.Min(end.DayNumber, holiday.ToDate.DayNumber);
-						var info = new HolidayInfo(holiday.HolidayName);
-						for (var day = first; day <= last; day++)
-							holidays.TryAdd(DateOnly.FromDayNumber(day), info);
-					}
-					holidaysByCalendar[calendarId] = holidays;
-				}
-				var dayHoliday = includeWeeklyOffs && weeklyOff ? new HolidayInfo("Weekly off") : holidays.GetValueOrDefault(date);
+				var dayHoliday = includeWeeklyOffs && weeklyOff ? new HolidayInfo("Weekly off")
+					: holidays.TryGetValue((employeeId, date), out var holidayName) ? new HolidayInfo(holidayName) : null;
 				result.Add((employeeId, date), new(dayHoliday, resolved.Policy, weeklyOff, null));
 			}
 		}

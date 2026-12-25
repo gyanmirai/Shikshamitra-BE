@@ -20,6 +20,7 @@ public partial class PayrollLateArrivalDeductionSnapshotInvalidationReader(
 	IRepository<Employee, Guid> employeeRepository,
 	IRepository<EmployeeAttendance, Guid> attendanceRepository,
 	EmployeeShiftResolver shiftResolver,
+	StaffHolidayReader staffHolidays,
 	IAsyncQueryableExecuter asyncExecuter,
 	ILogger<PayrollLateArrivalDeductionSnapshotInvalidationReader> logger) : ITransientDependency
 {
@@ -41,6 +42,7 @@ public partial class PayrollLateArrivalDeductionSnapshotInvalidationReader(
 		var employeeIds = unlockedSnapshots.Select(x => x.EmployeeId).Distinct().ToList();
 		var employeesById = await GetEmployeesByIdAsync(employeeIds);
 		var attendanceByEmployee = await GetAttendanceByEmployeeAsync(employeeIds, year, month);
+		await staffHolidays.MarkEndedHolidayWorkAsync(attendanceByEmployee.Values.SelectMany(rows => rows));
 		var shiftsById = await GetShiftsByIdAsync(employeesById.Values, year, month);
 
 		foreach (var snapshot in unlockedSnapshots)

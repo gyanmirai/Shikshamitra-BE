@@ -93,6 +93,13 @@ public class PayslipCorrectionEvidenceApi_Tests
 		var late = FrozenPayslipAttendanceReplay.Edit(basis, original, [edit, keep]);
 		late.Results[0].CurrentDayLate.ShouldBeTrue();
 		late.Results[0].MonthlyLate.ShouldBeFalse();
+		// The same late arrival on the person's holiday stays exempt, as it was when the payslip was issued.
+		var holiday = basis with { Days = [attendance with { HolidayWork = true, CurrentDayLate = emptyRole,
+			PriorDayLateHistory = emptyRole, MonthlyLateDeduction = emptyRole }, approvedOnly] };
+		FrozenPayslipAttendanceReplay.Edit(holiday, FrozenPayslipAttendanceReplay.Initial(holiday), [edit, keep])
+			.Results[0].CurrentDayLate.ShouldBeFalse();
+		JsonSerializer.Serialize(attendance).ShouldNotContain(nameof(FrozenPayrollDay.HolidayWork));
+		JsonSerializer.Deserialize<FrozenPayrollDay>(JsonSerializer.Serialize(holiday.Days[0])).ShouldBe(holiday.Days[0]);
 		keep.InPunchEdit = new() { Operation = "clear" };
 		Should.Throw<BusinessException>(() => FrozenPayslipAttendanceReplay.Edit(basis, original, [edit, keep]))
 			.Code.ShouldBe(HRErrorCodes.AttendancePunchEditInvalid);

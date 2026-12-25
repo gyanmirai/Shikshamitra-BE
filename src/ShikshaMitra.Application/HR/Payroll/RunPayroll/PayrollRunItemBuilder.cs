@@ -40,8 +40,7 @@ internal static partial class PayrollRunItemBuilder
 		EmployeeWorkSchedule? shift = null,
 		PayrollStatutoryRuleSet? statutoryRules = null,
 		EmployeeCompensationRevision? compensationRevision = null,
-		FrozenAttendancePolicy? frozenAttendancePolicy = null,
-		IReadOnlyList<Holiday>? schoolHolidays = null)
+		FrozenAttendancePolicy? frozenAttendancePolicy = null)
 	{
 		var resolvedShift = shift;
 		var itemAttendancePolicyWarnings = new List<string>();
@@ -91,12 +90,6 @@ internal static partial class PayrollRunItemBuilder
 		if (preview.AttendanceSummary.MissingDates.Count > 0)
 		{
 			issueCodes.Add(IssueCodes.PayrollDayCoverageRequired);
-			if (schoolHolidays is not null && preview.AttendanceSummary.MissingDates.Any(date =>
-				schoolHolidays.Any(holiday => holiday.StartDate <= date && holiday.EndDate >= date)))
-			{
-				issueCodes.Add(IssueCodes.PayrollPolicyConfiguration);
-				itemAttendancePolicyWarnings.Add("Attendance is closed for a school holiday. Include the holiday in the payroll work calendar or correct the school calendar before recalculating.");
-			}
 			itemAttendancePolicyWarnings.Add("Missing attendance: " + string.Join(", ",
 				preview.AttendanceSummary.MissingDates.Order().Select(date => date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture))));
 		}

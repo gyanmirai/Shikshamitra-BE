@@ -95,6 +95,8 @@ public static partial class HRErrorCodes
 	public const string AttendanceDevicePolicyRequired = "HR:Attendance:020321";
 	public const string AttendanceDeviceAmbiguousPair = "HR:Attendance:020322";
 	public const string AttendanceDeviceNotScheduled = "HR:Attendance:020323";
+	public const string AttendanceHolidayWorkOnWorkingDay = "HR:Attendance:020324";
+	public const string AttendanceHolidayWorkStatusInvalid = "HR:Attendance:020325";
 	public const string LeaveFileTooLarge = "HR:Leave:020101";
 	public const string LeaveFileEmpty = "HR:Leave:020102";
 	public const string LeaveFileInvalidExtension = "HR:Leave:020103";

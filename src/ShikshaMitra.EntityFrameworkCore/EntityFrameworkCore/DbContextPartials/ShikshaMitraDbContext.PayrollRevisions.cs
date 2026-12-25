@@ -170,7 +170,8 @@ public partial class ShikshaMitraDbContext
 	internal static bool IsPayrollInput(object entity, Type? entityType = null)
 	{
 		if (entity is PayrollAdjustment adjustment) return !adjustment.IsSystemGenerated;
-		if (entity is StaffServiceBookEntry) return false;
+		// The leave itself carries the payroll effect of an early return.
+		if (entity is StaffServiceBookEntry or EmployeeLeaveEarlyReturn) return false;
 		if (entity is EmployeeFamilyMember or NotificationInfo or ShikshaMitra.HR.AttendanceAndLeaves.Settings.AutomatedNotificationsSettings or StaffAttendanceDayLock)
 			return false;
 		if (entity is LeaveYearEndSettlementRun) return false;

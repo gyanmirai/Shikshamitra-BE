@@ -69,6 +69,7 @@ public class LeaveApprovedUnitsRepairSeederContributor : BaseSeederContributor
 				leave.HalfDay,
 				academicYearId);
 
+			correctedUnits = Math.Max(0m, correctedUnits - leave.CreditedLeaveUnits);
 			var approvedPaidType = leave.ApprovedPaidType ?? leave.PaidType;
 			if (leave.ApprovedPaidType == approvedPaidType &&
 			    leave.ApprovedLeaveUnits == correctedUnits)

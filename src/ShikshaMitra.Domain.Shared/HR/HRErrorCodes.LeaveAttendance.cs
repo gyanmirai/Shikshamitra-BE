@@ -55,6 +55,11 @@ public static partial class HRErrorCodes
 	public const string LeaveYearEndSettlementScopeRequired = "HR:Leave:020045";
 	public const string LeaveHalfDaySessionInvalid = "HR:Leave:020046";
 	public const string LeaveOutsideEmployment = "HR:Leave:020047";
+	public const string LeaveEarlyReturnDateInvalid = "HR:Leave:020049";
+	public const string LeaveCreditAlreadyRecorded = "HR:Leave:020050";
+	public const string LeaveCreditNotPending = "HR:Leave:020051";
+	public const string LeaveCreditSecondPersonRequired = "HR:Leave:020052";
+	public const string LeaveEarlyReturnNothingToRestore = "HR:Leave:020053";
 	public const string LeaveHalfDayBoundaryInvalid = "HR:Leave:HalfDayBoundaryInvalid";
 	public const string LeaveHalfDayShiftRequired = "HR:Leave:HalfDayShiftRequired";
 	public const string LeaveHalfDayConfirmationRequired = "HR:Leave:HalfDayConfirmationRequired";

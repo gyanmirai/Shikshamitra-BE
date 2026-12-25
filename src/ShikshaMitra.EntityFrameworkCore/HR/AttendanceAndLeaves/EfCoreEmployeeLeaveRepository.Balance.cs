@@ -47,7 +47,8 @@ public partial class EfCoreEmployeeLeaveRepository
 				x.StartDate,
 				x.EndDate,
 				x.HalfDay,
-				academicYearId))
+				academicYearId,
+				x.PendingCreditUnits))
 			.ToListAsync(cancellationToken);
 	}
 

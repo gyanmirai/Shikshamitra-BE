@@ -17,12 +17,11 @@ public class PayrollSnapshotReviewInvalidator(
 	IAsyncQueryableExecuter asyncExecuter,
 	IUnitOfWorkManager unitOfWorkManager, IRepository<ShikshaMitra.HR.Payroll.SalarySlips.SalarySlip, Guid> slips) : ITransientDependency
 {
-	internal Task InvalidateLeaveAsync(EmployeeLeave leave)
-	{
-		var first = leave.StartDateOnly.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-		var last = leave.EndDateOnly.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-		return InvalidateAsync([leave.EmployeeId], first, last);
-	}
+	internal Task InvalidateLeaveAsync(EmployeeLeave leave) =>
+		InvalidateLeaveDaysAsync(leave.EmployeeId, leave.StartDateOnly, leave.EndDateOnly);
+
+	internal Task InvalidateLeaveDaysAsync(Guid employeeId, DateOnly start, DateOnly end) =>
+		InvalidateAsync([employeeId], start.ToString("yyyy-MM", CultureInfo.InvariantCulture), end.ToString("yyyy-MM", CultureInfo.InvariantCulture));
 
 	public Task InvalidateUnlockedForEmployeesAsync(IEnumerable<Guid> employeeIds) =>
 		InvalidateAsync(employeeIds, null, null);

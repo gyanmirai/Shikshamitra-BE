@@ -66,6 +66,12 @@ public class LeaveManagementAppService(
 	public Task<LeaveActionResultDto> RejectAsync(Guid leaveRequestId, LeaveRejectionRequestDto input) =>
 		actionWorkflow.RejectAsync(leaveRequestId, input);
 
+	public Task<LeaveEarlyReturnDto> EndEarlyAsync(Guid leaveRequestId, LeaveEndEarlyRequestDto input) =>
+		actionWorkflow.EndEarlyAsync(leaveRequestId, input);
+
+	public Task<LeaveEarlyReturnDto> DecideCreditAsync(Guid leaveRequestId, bool approve, LeaveCreditDecisionRequestDto? input) =>
+		actionWorkflow.DecideCreditAsync(leaveRequestId, approve, input);
+
 	public Task<LeaveRequestDeleteDto> DeleteAsync(Guid leaveRequestId) =>
 		actionWorkflow.DeleteAsync(leaveRequestId);
 

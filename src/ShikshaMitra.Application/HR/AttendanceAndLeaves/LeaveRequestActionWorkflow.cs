@@ -28,6 +28,7 @@ public partial class LeaveRequestActionWorkflow(
 	LeaveShiftCoverageService shiftCoverage,
 	HrAvailabilityWriteGuard availability,
 	AttendancePayrollWriteGuard payrollWriteGuard,
+	LeaveEarlyReturnService earlyReturns,
 	IHostTenantHrAvailabilityStore availabilityStore)
 	: ApplicationService
 {

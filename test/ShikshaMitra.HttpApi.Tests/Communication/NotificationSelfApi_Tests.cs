@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.BackgroundWorkers;
 using ShikshaMitra.Communication.Notifications;
@@ -169,6 +170,28 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 		using var response = await client.GetAsync($"{Route}/inbox");
 		// EmployeeSessionMiddleware rejects a disabled school login before the inbox checks membership.
 		response.StatusCode.ShouldBe(expected, await response.Content.ReadAsStringAsync());
+	}
+
+	[Fact]
+	public async Task Soft_deleted_login_is_rejected_on_the_next_request()
+	{
+		var id = await CreatePersonalUserAsync();
+		using var client = CreateClientAs(id);
+		using var before = await client.GetAsync($"{Route}/inbox");
+		before.EnsureSuccessStatusCode();
+
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			db.Users.Remove(await db.Users.SingleAsync(x => x.Id == id));
+			await unit.CompleteAsync();
+		}
+
+		using var after = await client.GetAsync($"{Route}/inbox");
+		after.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 	}
 
 	[Fact]

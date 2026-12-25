@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Reports;
@@ -40,6 +41,8 @@ public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<
 		// EF serializes first model construction. Startup reads settings, so give that
 		// small model priority before building the main model in the background.
 		await PrepareAsync<SettingManagementDbContext>("Settings model", token, static context => _ = context.Model);
+		// School and account checks precede the endpoint and can overlap the main model build.
+		await PrepareAsync<AccessReadDbContext>("Access model", token, static context => _ = context.Model.GetRelationalModel());
 		// EF normally builds table mappings during the first query compilation.
 		// Prepare them without translating or executing a tenant query.
 		await PrepareAsync<ShikshaMitraDbContext>("EF model", token, context =>

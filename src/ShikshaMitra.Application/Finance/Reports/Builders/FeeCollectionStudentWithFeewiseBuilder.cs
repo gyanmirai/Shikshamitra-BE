@@ -55,7 +55,8 @@ public class FeeCollectionStudentWithFeewiseBuilder
     {
 
         var fromDate = request.Filters.FromDate;
-        var toDate = request.Filters.ToDate;
+        var toDate = request.Filters.ToDate?.Date;
+        var toDateExclusive = toDate == DateTime.MaxValue.Date ? null : toDate?.AddDays(1);
 
         // Use canonical payer identities; applicant account evidence keeps its original scope.
         var payers = await payerService.GetPayersAsync(request.Filters, executionScope);
@@ -64,7 +65,7 @@ public class FeeCollectionStudentWithFeewiseBuilder
         // 2. Fetch Payments for these payers in date range
         var metadataQuery = FinanceReportPayerQueryService.FilterCollections(await feeRecordRepository.GetQueryableAsync(), payers)
             .WhereIf(fromDate.HasValue, m => m.CreationTime >= fromDate)
-            .WhereIf(toDate.HasValue, m => m.CreationTime <= toDate);
+            .WhereIf(toDateExclusive.HasValue, m => m.CreationTime < toDateExclusive);
 
         var metadataList = await asyncExecuter.ToListAsync(metadataQuery);
         var metadataIds = metadataList.Select(m => m.Id).ToList();

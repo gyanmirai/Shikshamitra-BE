@@ -12,6 +12,7 @@ public class TransactionCategoryConfiguration : IEntityTypeConfiguration<Transac
 		builder.ToTable("Finance_TransactionCategories", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
 		builder.Ignore(x => x.IsSystemCategory);
+		builder.Ignore(x => x.IsPayrollCategory);
 		builder.Ignore(x => x.RevisionReason);
 
 		builder.Property(x => x.Code).HasMaxLength(AccountSettingConsts.MaxCodeLength);

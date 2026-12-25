@@ -17,12 +17,12 @@ public static class HrPolicyGroupMembership
 		var direct = group.Members.Where(x => x.MemberType == GroupMemberType.Employee)
 			.Select(x => x.MemberId).ToHashSet();
 		var roles = group.RuleBasedRoleIds.ToHashSet();
-		var rules = group.GetRuleBasedEmployeeRules().ToList();
+		var clauses = AudienceRuleLogic.SplitOrGroups(group.GetRuleBasedEmployeeRules(), rule => rule.Conjunction);
 		return employee => !excluded.Contains(employee.Id) &&
 			(direct.Contains(employee.Id) ||
-				(roles.Count > 0 || rules.Count > 0) &&
+				(roles.Count > 0 || clauses.Count > 0) &&
 				(roles.Count == 0 || roles.Contains(employee.RoleId)) &&
-				rules.All(rule => MatchesRule(employee, rule)));
+				(clauses.Count == 0 || clauses.Any(clause => clause.All(rule => MatchesRule(employee, rule)))));
 	}
 
 	public static List<Guid> ResolveEmployeeIds(Group group, IReadOnlyList<Employee> employees)

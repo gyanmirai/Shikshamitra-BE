@@ -230,7 +230,7 @@ public class StudentRecordReportRunner(IRepository<StudentRecordReportJob, Guid>
 				return new ExcelCell
 				{
 					Value = type == "Overview" && index >= 3 && int.TryParse(value, CultureInfo.InvariantCulture, out var count)
-						? count : value
+						? count : ReportPlainText.Convert(value)
 				};
 			}).ToList()
 		}));

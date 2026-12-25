@@ -39,13 +39,19 @@ public sealed class FamilyAppointment : FullAuditedAggregateRoot<Guid>, IMultiTe
 		CreatedAt = now.ToUniversalTime();
 	}
 
-	public void Decide(string decision, string? declineReason, DateTimeOffset now)
+	public void Decide(string decision, string? declineReason, DateTimeOffset now) =>
+		DecideCore(decision, declineReason, now, false);
+
+	public void DecideWithNote(string decision, string? note, DateTimeOffset now) =>
+		DecideCore(decision, note, now, true);
+
+	private void DecideCore(string decision, string? declineReason, DateTimeOffset now, bool allowApprovalNote)
 	{
 		if (Status != "Pending") throw new BusinessException(FamilyCommunicationErrorCodes.AppointmentFinal);
 		var status = FamilyCommunicationValues.Choice(decision, "Approved", "Declined");
 		if (status == "Approved" && StartAt <= now)
 			throw new BusinessException(FamilyCommunicationErrorCodes.InvalidAppointment);
-		if (status == "Approved" && !string.IsNullOrWhiteSpace(declineReason))
+		if (!allowApprovalNote && status == "Approved" && !string.IsNullOrWhiteSpace(declineReason))
 			throw new BusinessException(FamilyCommunicationErrorCodes.InvalidAppointment);
 		DeclineReason = string.IsNullOrWhiteSpace(declineReason)
 			? null : FamilyCommunicationValues.Text(declineReason, 1000);

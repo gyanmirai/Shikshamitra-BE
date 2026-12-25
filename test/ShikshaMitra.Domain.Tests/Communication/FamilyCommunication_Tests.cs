@@ -47,6 +47,18 @@ public class FamilyCommunication_Tests
 		Assert.Throws<BusinessException>(() => appointment.Decide("Approved", null, _now));
 	}
 
+	[Theory]
+	[InlineData("Approved")]
+	[InlineData("Declined")]
+	public void Staff_decision_retains_note_and_is_final(string decision)
+	{
+		var appointment = CreateAppointment();
+		appointment.DecideWithNote(decision, "Meeting note", _now);
+		Assert.Equal(decision, appointment.Status);
+		Assert.Equal("Meeting note", appointment.DeclineReason);
+		Assert.Throws<BusinessException>(() => appointment.DecideWithNote("Approved", null, _now));
+	}
+
 	private FamilyAppointment CreateAppointment() =>
 		new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
 			"Teacher", "Discuss progress", _now.AddDays(1), 20, _now);

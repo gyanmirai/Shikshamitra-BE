@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ShikshaMitra.Common;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.Academic.Reports;
@@ -21,7 +22,7 @@ public class AcademicCsvService : ITransientDependency
 		await foreach (var row in rows.WithCancellation(cancellationToken))
 		{
 			await writer.WriteAsync("\r\n".AsMemory(), cancellationToken);
-			await writer.WriteAsync(string.Join(',', report.Columns.Select(column => Escape(row.GetValueOrDefault(column.Id)))).AsMemory(), cancellationToken);
+			await writer.WriteAsync(string.Join(',', report.Columns.Select(column => Escape(PlainCell(row.GetValueOrDefault(column.Id))))).AsMemory(), cancellationToken);
 			count++;
 		}
 		await writer.FlushAsync(cancellationToken);
@@ -35,7 +36,7 @@ public class AcademicCsvService : ITransientDependency
 			string.Join(',', report.Columns.Select(column => Escape(column.Label)))
 		};
 		lines.AddRange(report.Rows.Select(row => string.Join(',', report.Columns.Select(column =>
-			Escape(row.GetValueOrDefault(column.Id))))));
+			Escape(PlainCell(row.GetValueOrDefault(column.Id)))))));
 
 		return new UTF8Encoding(encoderShouldEmitUTF8Identifier: true)
 			.GetBytes(string.Join("\r\n", lines));
@@ -49,5 +50,12 @@ public class AcademicCsvService : ITransientDependency
 			return text;
 		}
 		return $"\"{text.Replace("\"", "\"\"")}\"";
+	}
+
+	private static string PlainCell(string? value)
+	{
+		var text = ReportPlainText.Convert(value);
+		// Formatting must not expose a spreadsheet formula that was previously enclosed in markup.
+		return text != value && text.Length > 0 && "=+-@\t\r\n".Contains(text[0]) ? "'" + text : text;
 	}
 }

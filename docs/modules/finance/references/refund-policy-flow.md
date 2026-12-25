@@ -508,22 +508,28 @@ Unavailable = sum(processed refund allocations)
 
 RemainingEligible = max(0, SettledPaid - Unavailable)
 
-PolicyBase = sum(selected RemainingEligible values allowed by fee head,
+PolicyBase = sum(selected original settled payment allocations allowed by fee head,
                  payment state, receipt-deadline rule, charge, and late-fee rules)
 
 RawRefund =
-  Remaining Paid Amount: PolicyBase
+  Remaining Paid Amount: RemainingEligible
   Manual up to Eligible: RequestedAmount
   Fixed Amount:          Policy.FixedAmount
   Percentage:            PolicyBase * Policy.Percentage / 100
 
 Deduction = configured fixed or percentage deduction, bounded by its maximum
 
-FinalRefund = round(max(0, min(RawRefund - Deduction,
-                               PolicyBase,
+RemainingEntitlement = RawRefund - Deduction
+  Percentage: subtract commitments on selected allocations
+  Fixed Amount: subtract payer's academic-year commitments (including linked accounts)
+
+FinalRefund = round(max(0, min(RemainingEntitlement,
+                               RemainingEligible,
                                RemainingPerRequestCap,
                                RemainingStudentYearCap)))
 ```
+
+Each percentage refund line is additionally bounded by the whole-rupee floor of its original settled allocation multiplied by the policy percentage after its configured deduction, less its net processed refunds and active reservations. This hard ceiling prevents rounding, deductions, or redistribution among selected allocations from increasing the entitlement. The fixed amount after its configured deduction is one cumulative allowance per payer and academic year. Preview and approval enforce these ceilings, and approval rejects stale amounts if other requests have consumed the entitlement since submission.
 
 The preview response must include every component used in this calculation.
 Approval repeats the same calculation from current stored facts and the snapshotted policy version.

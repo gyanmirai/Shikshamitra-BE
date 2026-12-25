@@ -58,6 +58,11 @@ public class RunPayrollController : AbpControllerBase
 		});
 	}
 
+	[HttpGet("funding-options")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock)]
+	public Task<List<PayrollFundingOption>> GetFundingOptionsAsync([FromQuery] Guid academicYearId) =>
+		_runPayrollAppService.GetFundingOptionsAsync(academicYearId);
+
 	[HttpPost]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock)]
 	[ProducesResponseType(typeof(PayrollLockResponse), StatusCodes.Status200OK)]

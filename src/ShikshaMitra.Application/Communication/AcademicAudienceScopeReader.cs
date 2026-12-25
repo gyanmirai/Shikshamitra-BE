@@ -59,6 +59,7 @@ public sealed class AcademicAudienceScopeReader(
 			{
 				Field = rule.Field,
 				Operator = rule.Operator,
+				Conjunction = rule.Conjunction,
 				Value = rule.Value,
 			}).ToList();
 			if (rules.Count > 0 &&

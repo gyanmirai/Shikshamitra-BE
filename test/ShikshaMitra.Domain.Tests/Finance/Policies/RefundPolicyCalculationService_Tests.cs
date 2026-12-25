@@ -9,6 +9,62 @@ public class RefundPolicyCalculationService_Tests
 {
 	private readonly RefundPolicyCalculationService _service = new();
 
+	[Theory]
+	[InlineData(5000, 0, 0)]
+	[InlineData(2000, 1000, 2000)]
+	public void Percentage_Entitlement_Is_Based_On_Original_Payment(int processed, int reserved, int expected)
+	{
+		var result = _service.Calculate(BuildPolicy(RefundAmountMode.Percentage, percentageValue: 50m),
+			new RefundPolicyCalculationInput(10000m, processed, reserved, processed + reserved, null));
+		Assert.Equal(expected, result.FinalRefund);
+	}
+
+	[Theory]
+	[InlineData(1000, 0)]
+	[InlineData(400, 600)]
+	public void Fixed_Entitlement_Is_Shared_Across_Student_Year_Payments(int committed, int expected)
+	{
+		var result = _service.Calculate(BuildPolicy(RefundAmountMode.FixedAmount, fixedAmount: 1000m),
+			new RefundPolicyCalculationInput(10000m, 0m, 0m, committed, null));
+		Assert.Equal(expected, result.FinalRefund);
+	}
+
+	[Theory]
+	[InlineData(10000, 5000, 0)]
+	[InlineData(10000, 3000, 2000)]
+	[InlineData(3, 0, 1)]
+	[InlineData(3, 1, 0)]
+	public void Percentage_Allocation_Has_An_Immutable_Hard_Ceiling(int paid, int committed, int expected)
+	{
+		var policy = BuildPolicy(RefundAmountMode.Percentage, percentageValue: 50m);
+		Assert.Equal(expected, RefundPolicyCalculationService.GetAllocationRemaining(policy, paid, committed));
+	}
+
+	[Fact]
+	public void Historic_Fractional_Commitment_Cannot_Round_A_Refund_Past_The_Entitlement()
+	{
+		var result = _service.Calculate(BuildPolicy(RefundAmountMode.Percentage, percentageValue: 50m),
+			new RefundPolicyCalculationInput(100m, 49.5m, 0m, 49.5m, null));
+		Assert.Equal(0m, result.FinalRefund);
+	}
+
+	[Fact]
+	public void Percentage_Simulation_Respects_The_Unrounded_Hard_Entitlement()
+	{
+		var result = _service.Calculate(BuildPolicy(RefundAmountMode.Percentage, percentageValue: 50m),
+			new RefundPolicyCalculationInput(3m, 0m, 0m, 0m, null));
+		Assert.Equal(1m, result.FinalRefund);
+	}
+
+	[Fact]
+	public void Percentage_Allocation_Deduction_Is_Stable_When_Combined_With_Other_Payments()
+	{
+		var policy = BuildPolicy(RefundAmountMode.Percentage, percentageValue: 50m,
+			deductionType: RefundDeductionType.Percentage, deductionValue: 10m);
+		Assert.Equal(4500m, RefundPolicyCalculationService.GetAllocationRemaining(policy, 10000m, 0m));
+		Assert.Equal(0m, RefundPolicyCalculationService.GetAllocationRemaining(policy, 10000m, 4500m));
+	}
+
 	[Fact]
 	public void Remaining_Paid_Amount_Subtracts_Processed_Refunds_And_Reservations()
 	{

@@ -20,6 +20,13 @@ public class NoneCategoryInitializer(
 		using (CurrentTenant.Change(year.TenantId))
 		{
 			await referenceLock.AcquireAsync();
+			if (!await categories.AnyAsync(x => x.TenantId == year.TenantId && x.AcademicYearId == year.Id &&
+				x.CategoryType == TransactionType.Expense && x.NormalizedName == "PAYROLL" && !x.SupersededAt.HasValue))
+			{
+				var id = GuidGenerator.Create();
+				await categories.InsertAsync(new TransactionCategory(id, year.TenantId, year.Id, TransactionType.Expense,
+					"Payroll", "Automatically recorded net salary payments.", code: id.ToString("N").ToUpperInvariant()), autoSave: true);
+			}
 			foreach (var type in new[] { TransactionType.Income, TransactionType.Expense })
 			{
 				if (await categories.AnyAsync(x => x.TenantId == year.TenantId && x.AcademicYearId == year.Id &&

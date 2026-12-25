@@ -25,7 +25,7 @@ WITH tx AS (
  FROM "Finance_Transactions" t
  WHERE t."TenantId" IS NOT DISTINCT FROM {{tenantId}} AND t."AcademicYearId" = {{academicYearId}}
   AND t."BankAccountId" = {{bankId}} AND NOT t."IsDeleted"
-  AND (t."SourceKey" IS NULL OR t."SourceKey" LIKE 'collection:%' OR t."SourceKey" LIKE 'refund:%')
+  AND (t."SourceKey" IS NULL OR t."SourceKey" LIKE 'collection:%' OR t."SourceKey" LIKE 'refund:%' OR t."SourceKey" LIKE 'payroll:%')
   AND (t."PaymentMethod" <> 0 OR t."SourceKey" LIKE 'refund:%')
   AND NOT (t."SourceKey" LIKE 'collection:%' AND NOT t."IsConfirmed" AND EXISTS (
    SELECT 1 FROM "Finance_FeeRecordMetadatas" m WHERE m."Id"=t."SourceId" AND m."Status"=3))

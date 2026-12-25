@@ -340,11 +340,13 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         if (selection == null)
             return;
 
-        foreach (var rule in selection.StudentFilters)
-            group.AddStudentRule(new GroupStudentRule(GuidGenerator.Create(), group.Id, type, rule.Field, rule.Operator, rule.Value));
+        foreach (var (rule, position) in selection.StudentFilters.Select((rule, position) => (rule, position)))
+            group.AddStudentRule(new GroupStudentRule(GuidGenerator.Create(), group.Id, type, rule.Field, rule.Operator,
+                rule.Value, position == 0 ? RuleConjunction.And : rule.Conjunction, position));
 
-        foreach (var rule in selection.EmployeeFilters)
-            group.AddEmployeeRule(new GroupEmployeeRule(GuidGenerator.Create(), group.Id, type, rule.Field, rule.Operator, rule.Value));
+        foreach (var (rule, position) in selection.EmployeeFilters.Select((rule, position) => (rule, position)))
+            group.AddEmployeeRule(new GroupEmployeeRule(GuidGenerator.Create(), group.Id, type, rule.Field, rule.Operator,
+                rule.Value, position == 0 ? RuleConjunction.And : rule.Conjunction, position));
     }
 
     [UnitOfWork(true)]
@@ -420,11 +422,15 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             {
                 Field = (StudentRuleField) f.Field,
                 Operator = f.Operator,
+                Conjunction = f.Conjunction,
                 Value = f.Value
             }).ToList();
 
             foreach (var rule in studentRules)
+            {
+                ValidateConjunction(rule.Conjunction);
                 ValidateStudentRule(rule.Field, rule.Operator, rule.Value);
+            }
             query = await _studentAudienceRules.ApplyAsync(query, input.AcademicYearId, studentRules);
         }
 
@@ -494,13 +500,16 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             {
                 Field = (EmployeeRuleField) f.Field,
                 Operator = f.Operator,
+                Conjunction = f.Conjunction,
                 Value = f.Value
             }).ToList();
 
             foreach (var rule in employeeRules)
+            {
+                ValidateConjunction(rule.Conjunction);
                 ValidateEmployeeRule(rule.Field, rule.Operator, rule.Value);
-            query = RuleQueryBuilder.ApplyEmployeeRules(query, employeeRules, MapEmployeeRuleField);
-            query = await _employeeAudienceRules.ApplyScopeAndAttendanceAsync(query, employeeRules);
+            }
+            query = await _employeeAudienceRules.ApplyAsync(query, employeeRules, MapEmployeeRuleField);
         }
 
         var totalCount = await AsyncExecuter.CountAsync(query);
@@ -714,6 +723,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             {
                 Field = r.Field,
                 Operator = r.Operator,
+                Conjunction = r.Conjunction,
                 Value = r.Value
             }).ToList();
 
@@ -794,11 +804,11 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             {
                 Field = r.Field,
                 Operator = r.Operator,
+                Conjunction = r.Conjunction,
                 Value = r.Value
             }).ToList();
 
-            ruleQuery = RuleQueryBuilder.ApplyEmployeeRules(ruleQuery, rules, MapEmployeeRuleField);
-            ruleQuery = await _employeeAudienceRules.ApplyScopeAndAttendanceAsync(ruleQuery, rules);
+            ruleQuery = await _employeeAudienceRules.ApplyAsync(ruleQuery, rules, MapEmployeeRuleField);
         }
 
         return ruleQuery;
@@ -863,6 +873,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
                     Id = r.Id,
                     Field = r.Field,
                     Operator = r.Operator,
+                    Conjunction = r.Conjunction,
                     Value = r.Value
                 }).ToList(),
                 EmployeeFilters = nameBasedEmployeeRules.Select(r => new EmployeeRuleDto
@@ -870,6 +881,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
                     Id = r.Id,
                     Field = r.Field,
                     Operator = r.Operator,
+                    Conjunction = r.Conjunction,
                     Value = r.Value
                 }).ToList(),
                 SelectedMembers = group.Members.Select(m => new GroupMemberDto
@@ -909,6 +921,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
                     Id = r.Id,
                     Field = r.Field,
                     Operator = r.Operator,
+                    Conjunction = r.Conjunction,
                     Value = r.Value
                 }).ToList(),
                 EmployeeFilters = ruleBasedEmployeeRules.Select(r => new EmployeeRuleDto
@@ -916,6 +929,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
                     Id = r.Id,
                     Field = r.Field,
                     Operator = r.Operator,
+                    Conjunction = r.Conjunction,
                     Value = r.Value
                 }).ToList()
             } : null,
@@ -1156,11 +1170,13 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
         foreach (var rule in students)
         {
+            ValidateConjunction(rule.Conjunction);
             ValidateStudentRule(rule.Field, rule.Operator, rule.Value);
             rule.Value = rule.Value.Trim();
         }
         foreach (var rule in employees)
         {
+            ValidateConjunction(rule.Conjunction);
             ValidateEmployeeRule(rule.Field, rule.Operator, rule.Value);
             rule.Value = rule.Value.Trim();
         }
@@ -1179,6 +1195,12 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             await AuthorizationService.CheckAsync(RuleFieldsAppService.EmployeeAttendanceView);
         if (employeeFields.Any(EmployeeAudienceRules.IsProfileField))
             await AuthorizationService.CheckAsync(RuleFieldsAppService.StaffRecordsView);
+    }
+
+    private static void ValidateConjunction(RuleConjunction conjunction)
+    {
+        if (!Enum.IsDefined(conjunction))
+            throw new AbpValidationException("Invalid audience rule connector.");
     }
 
     private static void ValidateStudentRule(StudentRuleField field, RuleOperator operation, string value) =>

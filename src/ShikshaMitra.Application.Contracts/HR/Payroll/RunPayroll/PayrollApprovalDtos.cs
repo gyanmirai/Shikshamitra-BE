@@ -42,6 +42,7 @@ public class SubmitPayrollCommand : PayrollPreviewMonthInput
 
 public class ResolvePayrollSubmissionCommand
 {
+	public Guid? BankAccountId { get; set; }
 	public Guid CommandKey { get; set; }
 	[Range(1, int.MaxValue)] public int ExpectedVersion { get; set; }
 	[StringLength(500)] public string? Reason { get; set; }

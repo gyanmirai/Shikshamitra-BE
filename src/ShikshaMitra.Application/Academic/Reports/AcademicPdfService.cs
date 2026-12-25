@@ -1,13 +1,12 @@
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
+using ShikshaMitra.Common;
 using ShikshaMitra.Common.PDF;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Volo.Abp.DependencyInjection;
 
@@ -221,17 +220,7 @@ public class AcademicPdfService : ITransientDependency
 				{
 					var value = row.TryGetValue(col.Id, out var v) ? v ?? string.Empty : string.Empty;
 
-					if (!compact && !string.IsNullOrEmpty(value))
-					{
-						if (value.Contains("<") && value.Contains(">"))
-						{
-							value = Regex.Replace(value, "<[^>]*>", string.Empty);
-						}
-						if (value.Contains("&"))
-						{
-							value = WebUtility.HtmlDecode(value);
-						}
-					}
+					value = ReportPlainText.Convert(value);
 
 					var cell = table.Cell()
 						.Background(bg)

@@ -33,6 +33,7 @@ public partial class PayrollSubmissionWorkflow(
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots,
 	ISalarySlipRepository salarySlips,
 	PayrollLockBatchProcessor processor,
+	PayrollFinanceFunding funding,
 	PayrollLockReceipts receiptDocuments,
 	PayslipIssuanceService issuance,
 	EsiContinuityInvalidator continuity,
@@ -52,7 +53,9 @@ public partial class PayrollSubmissionWorkflow(
 			var permitted = action is "withdraw" or "return-stale" ? roles.Submitter || roles.Manager : roles.Approver;
 			if (!permitted) throw new AbpAuthorizationException();
 			var reason = command.Reason?.Trim();
-			var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason });
+			var fingerprint = command.BankAccountId.HasValue
+				? PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason, command.BankAccountId })
+				: PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason });
 			var replay = await ReplayAsync(action, command.CommandKey, fingerprint);
 			if (replay != null) return replay;
 			if (batch.Version != command.ExpectedVersion || batch.State != PayrollSubmission.Pending)
@@ -75,11 +78,14 @@ public partial class PayrollSubmissionWorkflow(
 			IReadOnlyList<PayrollReceiptOutcome> issued = [];
 			if (action == "finalize" && verified != null)
 			{
+				var payingBank = await funding.RequireFundsAsync(batch.AcademicYearId ?? throw new BusinessException("Finance:PayrollCategoryMissing"),
+					command.BankAccountId, verified.Sum(x => x.Snapshot.NetPay));
 				try { issued = await IssueAsync(batch, verified); }
 				catch (Exception failure) when (failure is not OperationCanceledException)
 				{
 					throw new BusinessException("PAYROLL_BATCH_ISSUANCE_FAILED", innerException: failure);
 				}
+				await funding.RecordAsync(payingBank, batch.Id, batch.Month, batch.NetPay, batch.StaffCount);
 			}
 			if (stale && !sectionReview) await ClearStaleReviewsAsync(batch, ids);
 			var nextState = action == "withdraw" ? PayrollSubmission.Withdrawn

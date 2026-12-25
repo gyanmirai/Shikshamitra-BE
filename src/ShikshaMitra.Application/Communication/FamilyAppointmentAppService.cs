@@ -6,6 +6,9 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Mobile;
 using ShikshaMitra.Common;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Security.Permissions;
+using ShikshaMitra.Students;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Students.Portal;
@@ -29,7 +32,7 @@ public class FamilyAppointmentAppService(
 	StudentPortalAccessService access,
 	MobileAcademicContextAppService academicContext,
 	AppointmentTeacherReader teachers,
-	INotificationPersonalWriteLock writeLock) : ApplicationService, IFamilyAppointmentAppService
+	INotificationPersonalWriteLock writeLock, IRepository<Student, Guid> students, AdminPermissionAccess admins, StudentScopeAccessService studentScope) : ApplicationService, IFamilyAppointmentAppService
 {
 	public virtual async Task<List<AppointmentTeacherDto>> GetTeachersAsync(Guid studentId) =>
 		await teachers.ReadAsync(await RequirePlacementAsync(studentId));
@@ -94,7 +97,12 @@ public class FamilyAppointmentAppService(
 		// Serialize approval checks per teacher. The row concurrency stamp also protects cancellation races.
 		await writeLock.AcquireAsync([$"family-appointment:{employee.Id:N}"], CancellationToken.None);
 		var row = await RequireAssignedAsync(id, employee);
-		if (string.Equals(input.Decision, "Approved", StringComparison.OrdinalIgnoreCase))
+		return await CompleteDecisionAsync(row, input.Decision, input.DeclineReason, false);
+	}
+
+	private async Task<FamilyAppointmentDto> CompleteDecisionAsync(FamilyAppointment row, string decision, string? note, bool staff)
+	{
+		if (string.Equals(decision, "Approved", StringComparison.OrdinalIgnoreCase))
 		{
 			var start = row.StartAt;
 			var end = start.AddMinutes(row.DurationMinutes);
@@ -105,10 +113,73 @@ public class FamilyAppointmentAppService(
 			if (candidates.Any(x => x.StartAt.AddMinutes(x.DurationMinutes) > start))
 				throw new BusinessException(FamilyCommunicationErrorCodes.AppointmentOverlap);
 		}
-		row.Decide(input.Decision, input.DeclineReason, DateTimeOffset.UtcNow);
+		if (staff) row.DecideWithNote(decision, note, DateTimeOffset.UtcNow);
+		else row.Decide(decision, note, DateTimeOffset.UtcNow);
 		await appointments.UpdateAsync(row, autoSave: true);
 		await NotifyDecisionAsync(row);
 		return Map(row);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Communication.Appointments.View)]
+	public virtual async Task<AppointmentWorklist> GetWorklistAsync(AppointmentWorklistInput input)
+	{
+		await RequireStaffAsync();
+		FamilyCommunicationPaging.Validate(input.SkipCount, input.MaxResultCount);
+		var studentQuery = await studentScope.ApplyCurrentUserScopeAsync(await students.GetQueryableAsync());
+		if (input.BoardId.HasValue) studentQuery = studentQuery.Where(x => x.AcademicBoardId == input.BoardId);
+		if (input.MediumId.HasValue) studentQuery = studentQuery.Where(x => x.AcademicMediumId == input.MediumId);
+		if (input.ClassId.HasValue) studentQuery = studentQuery.Where(x => x.StandardId == input.ClassId);
+		if (input.DivisionId.HasValue) studentQuery = studentQuery.Where(x => x.DivisionId == input.DivisionId);
+		var query = from appointment in await appointments.GetQueryableAsync()
+					join student in studentQuery on appointment.StudentId equals student.Id
+					where appointment.TenantId == CurrentTenant.Id
+					select new { Appointment = appointment, StudentName = (student.FirstName ?? "") + " " + (student.LastName ?? "") };
+		if (!string.IsNullOrWhiteSpace(input.Search))
+		{
+			var search = input.Search.Trim().ToLowerInvariant();
+			query = query.Where(x => x.StudentName.ToLower().Contains(search) ||
+				x.Appointment.TeacherName.ToLower().Contains(search) || x.Appointment.Reason.ToLower().Contains(search));
+		}
+		var counts = await AsyncExecuter.ToListAsync(query.GroupBy(x => x.Appointment.Status)
+			.Select(x => new { Status = x.Key, Count = x.LongCount() }));
+		var rows = await AsyncExecuter.ToListAsync(query.Where(x => x.Appointment.Status == input.Status)
+			.OrderByDescending(x => x.Appointment.CreatedAt).ThenByDescending(x => x.Appointment.Id)
+			.Skip(input.SkipCount).Take(input.MaxResultCount));
+		return new(rows.Select(x => new AppointmentWorklistRow(x.Appointment.Id, x.StudentName,
+			x.Appointment.TeacherName, x.Appointment.Reason, x.Appointment.StartAt, x.Appointment.DurationMinutes,
+			x.Appointment.Status, x.Appointment.DeclineReason, x.Appointment.CreatedAt)).ToList(),
+			counts.SingleOrDefault(x => x.Status == input.Status)?.Count ?? 0,
+			counts.ToDictionary(x => x.Status, x => x.Count));
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Communication.Appointments.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Communication.Appointments.Approve)]
+	[UnitOfWork(true)]
+	public virtual async Task<FamilyAppointmentDto> DecideStaffAsync(Guid id, AppointmentStaffDecisionInput input)
+	{
+		await RequireStaffAsync();
+		var row = await RequireStaffAppointmentAsync(id);
+		await writeLock.AcquireAsync([$"family-appointment:{row.TeacherId:N}"], CancellationToken.None);
+		return await CompleteDecisionAsync(await RequireStaffAppointmentAsync(id), input.Decision, input.Note, true);
+	}
+
+	private async Task<FamilyAppointment> RequireStaffAppointmentAsync(Guid id)
+	{
+		var row = await appointments.FindAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id)
+			?? throw new EntityNotFoundException(typeof(FamilyAppointment), id);
+		var scopedStudents = await studentScope.ApplyCurrentUserScopeAsync(await students.GetQueryableAsync());
+		if (!await AsyncExecuter.AnyAsync(scopedStudents.Where(x => x.Id == row.StudentId)))
+			throw new AbpAuthorizationException();
+		return row;
+	}
+
+	private async Task RequireStaffAsync()
+	{
+		if (CurrentTenant.Id == null || CurrentUser.Id == null) throw new AbpAuthorizationException();
+		var user = await users.FindAsync(x => x.TenantId == CurrentTenant.Id && x.Id == CurrentUser.Id && x.IsActive);
+		if (user == null || (!await admins.IsAdminAsync(user.Id) && !await employees.AnyAsync(x =>
+			x.TenantId == CurrentTenant.Id && x.UserId == user.Id && x.EmployeeStatusType == EmployeeStatusType.Active)))
+			throw new AbpAuthorizationException();
 	}
 
 	private async Task NotifyDecisionAsync(FamilyAppointment row)
@@ -171,6 +242,6 @@ public class FamilyAppointmentAppService(
 	}
 
 	private static FamilyAppointmentDto Map(FamilyAppointment row) => new(row.Id, row.StudentId,
-		row.TeacherId, row.TeacherName, row.Reason, row.StartAt, row.DurationMinutes, row.Status, row.DeclineReason, row.CreatedAt);
+		row.TeacherId, row.TeacherName, row.Reason, row.StartAt, row.DurationMinutes, row.Status, row.Status == "Declined" ? row.DeclineReason : null, row.CreatedAt);
 }
 

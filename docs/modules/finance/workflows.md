@@ -189,3 +189,7 @@ Cash-method refunds with bank tags remain unverified evidence with zero recorded
 Detail resolves the stable movement key again under the same scope and owning detail permission.
 Exports run the same query across all matching pages in a repeatable-read snapshot and reject more than 5000 rows explicitly.
 Opening activity or exporting creates no financial mutation, bank confirmation, balance, transfer or production migration.
+
+## Payroll expense and recorded bank balance
+
+Bank account settings accept an explicit academic-year opening balance, including zero. Confirmed bank activity contributes credits and debits; balance calculation excludes pending instruments, deposits awaiting credit and duplicate batch rollups. The backend seeds the protected Payroll expense category and rejects user modifications to it or manual routing into it. Successful HR payroll finalization records a source-owned expense using the selected bank account and the net salary payable.

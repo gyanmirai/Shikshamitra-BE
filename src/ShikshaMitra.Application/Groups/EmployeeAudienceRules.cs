@@ -26,7 +26,36 @@ public class EmployeeAudienceRules(IUserScopeAccessService scopes, HrEmployeeSco
     internal static bool IsAttendanceField(EmployeeRuleField field) => field is
         EmployeeRuleField.EmployeeRecordedLeaveOn or EmployeeRuleField.EmployeeMissingPunchOn;
 
-    internal async Task<IQueryable<Employee>> ApplyScopeAndAttendanceAsync(IQueryable<Employee> employees,
+    internal async Task<IQueryable<Employee>> ApplyAsync(IQueryable<Employee> employees,
+        List<EmployeeRuleDto> rules, Func<EmployeeRuleField, string> fieldMapper)
+    {
+        var groups = AudienceRuleLogic.SplitOrGroups(rules, rule => rule.Conjunction);
+        if (groups.Count <= 1)
+            return await ApplyScopeAndAttendanceAsync(RuleQueryBuilder.ApplyEmployeeRules(employees, rules, fieldMapper), rules);
+
+        if (rules.Any(rule => IsProfileField(rule.Field)))
+        {
+            if (!await AuthorizationService.IsGrantedAsync(RuleFieldsAppService.StaffRecordsView))
+                return employees.Where(_ => false);
+            employees = await employeeVisibility.ApplyVisibilityScopeAsync(employees);
+        }
+
+        if (rules.Any(rule => IsAttendanceField(rule.Field)) &&
+            !await AuthorizationService.IsGrantedAsync(RuleFieldsAppService.EmployeeAttendanceView))
+            return employees.Where(_ => false);
+
+        IQueryable<Guid>? matchingIds = null;
+        foreach (var group in groups)
+        {
+            var candidates = RuleQueryBuilder.ApplyEmployeeRules(employees, group, fieldMapper);
+            var matched = (await ApplyScopeAndAttendanceAsync(candidates, group)).Select(employee => employee.Id);
+            matchingIds = matchingIds == null ? matched : matchingIds.Concat(matched);
+        }
+
+        return employees.Where(employee => matchingIds!.Contains(employee.Id));
+    }
+
+    private async Task<IQueryable<Employee>> ApplyScopeAndAttendanceAsync(IQueryable<Employee> employees,
         List<EmployeeRuleDto> rules)
     {
         if (rules.Any(rule => IsProfileField(rule.Field)))

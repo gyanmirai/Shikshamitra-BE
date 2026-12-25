@@ -8,6 +8,7 @@ using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
 using ShikshaMitra.Common.PDF;
+using ShikshaMitra.Common;
 
 namespace ShikshaMitra.HR.Reports;
 
@@ -112,6 +113,6 @@ public static class HrReportingDocumentWriter
 		if (type == "money" && decimal.TryParse(text, CultureInfo.InvariantCulture, out var money)) return money.ToString("N2", CultureInfo.InvariantCulture);
 		if (type == "date" && DateOnly.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return date.ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
 		if (type == "datetime" && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var timestamp)) return TimeZoneInfo.ConvertTime(timestamp, TimeZoneInfo.FindSystemTimeZoneById(timezone)).ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture);
-		return text;
+		return ReportPlainText.Convert(text);
 	}
 }

@@ -20,14 +20,33 @@ public class PayslipCorrectionState_Tests
 		var actor = Guid.NewGuid();
 		draft.Reason.ShouldBe("Correct recorded attendance");
 		Should.Throw<BusinessException>(() => draft.Review(revision, actor, DateTime.UtcNow));
-		draft.Calculate("[]", "{}", revision);
+		draft.Calculate("[]", "{}", revision, Guid.NewGuid());
 		Should.Throw<BusinessException>(() => draft.Review(Guid.NewGuid(), actor, DateTime.UtcNow));
 		draft.Review(revision, actor, DateTime.UtcNow);
 		draft.ReviewedBy.ShouldBe(actor);
-		draft.Calculate("[]", "{}", revision);
+		draft.Calculate("[]", "{}", revision, Guid.NewGuid());
 		draft.Status.ShouldBe("CALCULATED");
 		draft.ReviewedBy.ShouldBeNull();
 		Should.Throw<BusinessException>(() => draft.Complete(revision, actor, DateTime.UtcNow, Guid.NewGuid(), null));
+	}
+
+	[Fact]
+	public void Preparers_are_whoever_started_last_calculated_or_reviewed()
+	{
+		var (first, second, reviewer, outsider) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+		var draft = Create();
+		var revision = Guid.NewGuid();
+		Should.Throw<BusinessException>(() => draft.Calculate("[]", "{}", revision, Guid.Empty));
+		draft.CreatorId = outsider;
+		draft.Calculate("[]", "{}", revision, first);
+		draft.WasPreparedBy(first).ShouldBeTrue();
+		draft.WasPreparedBy(outsider).ShouldBeTrue();
+		draft.Calculate("[]", "{}", revision, second);
+		draft.Review(revision, reviewer, DateTime.UtcNow);
+		draft.WasPreparedBy(first).ShouldBeFalse();
+		draft.WasPreparedBy(second).ShouldBeTrue();
+		draft.WasPreparedBy(reviewer).ShouldBeTrue();
+		draft.WasPreparedBy(Guid.NewGuid()).ShouldBeFalse();
 	}
 
 	[Theory]
@@ -40,7 +59,7 @@ public class PayslipCorrectionState_Tests
 		var draft = Create();
 		var revision = Guid.NewGuid();
 		var actor = Guid.NewGuid();
-		draft.Calculate("[]", "{}", revision);
+		draft.Calculate("[]", "{}", revision, Guid.NewGuid());
 		draft.Review(revision, actor, DateTime.UtcNow);
 		Should.Throw<BusinessException>(() => draft.Complete(revision, actor, DateTime.UtcNow, null, month));
 	}
@@ -50,13 +69,13 @@ public class PayslipCorrectionState_Tests
 	{
 		var draft = Create();
 		var revision = Guid.NewGuid();
-		draft.Calculate("[]", "{\"net\":100}", revision);
+		draft.Calculate("[]", "{\"net\":100}", revision, Guid.NewGuid());
 		draft.Cancel(Guid.NewGuid(), DateTime.UtcNow);
 		draft.Status.ShouldBe("CANCELLED");
 		draft.IsActive.ShouldBeFalse();
 		draft.CandidateJson.ShouldBe("{\"net\":100}");
 		draft.OriginalSnapshotJson.ShouldBe("{}");
-		Should.Throw<BusinessException>(() => draft.Calculate("[]", "{}", revision));
+		Should.Throw<BusinessException>(() => draft.Calculate("[]", "{}", revision, Guid.NewGuid()));
 		Should.Throw<BusinessException>(() => draft.Review(revision, Guid.NewGuid(), DateTime.UtcNow));
 	}
 
@@ -68,7 +87,7 @@ public class PayslipCorrectionState_Tests
 		var draft = Create();
 		var revision = Guid.NewGuid();
 		var actor = Guid.NewGuid();
-		draft.Calculate("[]", "{}", revision);
+		draft.Calculate("[]", "{}", revision, Guid.NewGuid());
 		draft.Review(revision, actor, DateTime.UtcNow);
 		Should.Throw<BusinessException>(() => draft.Complete(revision, actor, DateTime.UtcNow, Guid.NewGuid(), "2026-09"));
 		draft.Complete(revision, actor, DateTime.UtcNow, paid ? null : Guid.NewGuid(), paid ? "2026-09" : null);

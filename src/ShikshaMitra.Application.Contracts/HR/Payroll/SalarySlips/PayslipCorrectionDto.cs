@@ -20,7 +20,14 @@ public record PayslipCorrectionDto(Guid Id, Guid SourceDocumentId, string Reason
 	public decimal OriginalDeductions { get; init; }
 	public decimal OriginalNetPay { get; init; }
 	public decimal OriginalEmployerCost { get; init; }
+	/// <summary>Describes an active correction for the current user. It is not part of saved command receipts.</summary>
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public PayslipCorrectionApprovalDto? Approval { get; init; }
 }
+
+/// <param name="Required">The school requires payroll approval.</param>
+/// <param name="CanComplete">The current user may reissue or settle this reviewed correction.</param>
+/// <param name="BlockedCode">Error returned if the current user tries to complete it.</param>
+public record PayslipCorrectionApprovalDto(bool Required, string? ApproverName, bool CanComplete, string? BlockedCode);
 
 public class StartPayslipCorrectionDto
 {

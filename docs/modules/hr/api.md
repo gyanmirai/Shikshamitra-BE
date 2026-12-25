@@ -467,6 +467,14 @@ Payroll APIs manage setup, preview, review, lock, and salary slips:
 | Payroll attendance imports | `/api/payroll/attendance-imports*` | `HR.PayrollManagement.RunPayroll.View` | Implemented |
 
 `GET /api/payroll/run/adjustments/earning-options` requires Run Payroll Adjustments permission and returns active tenant earning-component IDs and names. Manual adjustment requests can provide the optional `earningComponentId` to use that configured component's statutory treatment. The server validates the active same-tenant component before storing the adjustment, and preview and issuance use the same ID.
+`POST /api/payroll/run/tds-decisions` requires Run Payroll Adjustments permission and employee payroll scope.
+It accepts `Month`, optional `AcademicYearId`, `EmployeeId` and a `Reason` of up to 512 characters, then returns HTTP 204.
+It records that no TDS is due for the April to March tax year, writes an HR audit event and recalculates the employee's payroll row.
+The decision marks only the requested month as changed, and other months read it when they are next calculated.
+Repeating the same reason is safe.
+`HR:Payroll:030055` means the reason is missing and `HR:Payroll:030056` means the row is not waiting for TDS review.
+The estimate adds pay, TDS and decisions from the same person's earlier employment records in the tax year, and a month without earnings needs no review.
+`TDS_REVIEW_REQUIRED` in `IssueCodes` blocks locking, while `TDS_RULES_UNAVAILABLE` is only a warning.
 The full payroll register returns `readiness.payslipSchoolDetailsReady` and blocks lock readiness when the required payslip settings or institute address are missing. Finalization independently revalidates school details.
 
 PF and professional-tax application services enforce their existing View, Add and Delete actions for direct calls as well as HTTP requests; Add does not require View.
@@ -530,7 +538,7 @@ Finalized employees are excluded before recalculation.
 | `GET /api/payroll/run/register` | Uses Run Payroll View and current staff scope. Accepts month, academic year, zero-based paging, staff name or code search, review state, issue class or code, and one sort. Counts eligible staff plus issued staff before filtering. Flags pending section reviews separately from submissions for finalization. |
 | `GET /api/payroll/run/register?rowsOnly=true` | Uses the same permissions and criteria to return the requested page of saved staff facts in `registerRows`. Use the full read for counts, detailed rows, and review or locking evidence. |
 | `GET /api/payroll/run/approval-settings` | Returns the school's mode, settings version and section routes. Legacy is the default. |
-| `GET /api/payroll/run/approval-settings/approvers` | Requires ManageWorkflow and school-wide HR scope. Searches active users with payroll view and lock permissions. |
+| `GET /api/payroll/run/approval-settings/approvers` | Requires ManageWorkflow and school-wide HR scope. Searches active users with payroll view, payroll lock and payslip view permissions. |
 | `PUT /api/payroll/run/approval-settings` and `POST /api/payroll/run/approval-settings/{activate,pause,resume}` | Require ManageWorkflow, school-wide scope, a reason and the expected settings version. |
 | `GET /api/payroll/run/approval-settings/{section-options,section-reviewers}` | Requires ManageWorkflow and school-wide scope. Lists tenant sections and roles or eligible users for one exact stage and role. |
 | `PUT /api/payroll/run/approval-settings/sections` | Requires ManageWorkflow, school-wide scope, a reason and the expected settings version. Maps each academic section to one tenant role. An empty configuration returns to manual finalization once open section reviews have been resolved. |
@@ -1043,8 +1051,19 @@ Every operation also checks employee scope and tenant ownership.
 | POST /api/payroll/payslip-corrections/{id}/calculate | Same edit permissions | ConcurrencyStamp and source-month Attendance; calculates without changing issued payroll. |
 | POST /api/payroll/payslip-corrections/{id}/review | Edit permissions and RunPayroll.Add | ConcurrencyStamp; revalidates current inputs, statutory evidence and blocking issues. |
 | POST /api/payroll/payslip-corrections/{id}/cancel | Edit permissions | ConcurrencyStamp; retains the cancelled evidence and supports repeated cancellation. |
-| POST /api/payroll/payslip-corrections/{id}/apply | Edit permissions and RunPayroll.Lock | ConcurrencyStamp; rechecks the calculation, replaces unpaid payroll and issues the next revision atomically. |
-| POST /api/payroll/payslip-corrections/{id}/settle | Edit permissions and RunPayroll.Lock | ConcurrencyStamp, TargetMonth (yyyy-MM) and PreviewRunId; commits a reviewed paid-source difference to a calculated later unlocked payroll and invalidates that target for regeneration. |
+| POST /api/payroll/payslip-corrections/{id}/apply | Read permissions and RunPayroll.Lock, plus edit permissions when approval is not required | ConcurrencyStamp; rechecks the calculation, replaces unpaid payroll and issues the next revision atomically. |
+| POST /api/payroll/payslip-corrections/{id}/settle | Read permissions and RunPayroll.Lock, plus edit permissions when approval is not required | ConcurrencyStamp, TargetMonth (yyyy-MM) and PreviewRunId; commits a reviewed paid-source difference to a calculated later unlocked payroll and invalidates that target for regeneration. |
+
+Apply and Settle follow the school's payroll approval setting, checked under the payroll fence.
+With an active approval setting, only the configured approver can complete a correction, and only if they did not start, last calculate or review it.
+When self-finalization is allowed, an operator with edit permissions and RunPayroll.Add, Submit and Lock can also complete it.
+HR:Payroll:030052 returns HTTP 409 while approval is paused.
+HR:Payroll:030053 returns HTTP 403 to anyone who is not the approver.
+HR:Payroll:030054 returns HTTP 403 to an approver who last calculated or reviewed the correction, until another person recalculates and reviews it.
+HR:Payroll:030057 returns HTTP 403 to an approver who started the correction, which must be cancelled and started by another person.
+A correction reviewed before the calculation author was recorded returns HR:Payroll:030047 under an active setting until it is recalculated and reviewed.
+Section review mode keeps the existing permissions because HR already gives the final approval.
+History, Calculate and Review responses include Approval for an active correction, with Required, ApproverName, CanComplete and BlockedCode for the current user.
 
 Correction attendance uses ISO calendar dates, statuses Present (0), HalfDayLeave (1) and FullDayLeave (2), and optional offset-aware TimeIn/TimeOut.
 Duplicate dates, dates outside the source month and undefined statuses are rejected.

@@ -125,7 +125,9 @@ public partial class PayslipIssuanceService(
 			JsonSerializer.Serialize(dto), pdfService.Generate(model), previous.Id, reason, requestId,
 			previous.CorrectionBasisVersion, previous.CorrectionBasisJson);
 		await documents.InsertAsync(document);
-		if (school.AutomaticEmail) await deliveryQueue.QueueAsync(document, document.Id, automatic: true);
+		// Whoever completes a correction holds the lock permission, but an approver may not be able to generate payslips.
+		if (school.AutomaticEmail) await deliveryQueue.QueueAsync(document, document.Id, automatic: true,
+			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
 		return document;
 	}
 

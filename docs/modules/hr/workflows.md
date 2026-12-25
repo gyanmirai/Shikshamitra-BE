@@ -507,6 +507,11 @@ The existing same-day attendance clock contract applies; multi-day and overnight
 Review and reissue recalculate under the tenant transaction fence and reject changed statutory or ordinary input evidence.
 Generated statutory and overtime lines retain stable component, rule, or attendance-policy references across calculation and review.
 Reissue applies the existing component, total and missing-insurance guards, replaces unpaid payroll and stores the next PDF revision atomically.
+Reissue and settlement follow the school's payroll approval setting, so a correction cannot bypass an independent approver.
+The approver must not have started, last calculated or reviewed the correction, and must still have access to the employee.
+Changing the approver or pausing approval takes effect on the next reissue or settlement.
+Each completed correction writes a payslip_correction audit event with the preparers, the approver and the approval setting version.
+There is no separate approval queue or notification for corrections, so the preparer must tell the approver when one is ready.
 The original PDF and correction evidence remain readable.
 Subsequent corrections start from the latest applied correction attendance, including after a non-monetary document replacement, so recalculation cannot silently restore older raw attendance.
 The resulting payroll evidence identifies its attendance source as payslip_correction.
@@ -610,8 +615,20 @@ Include salary and withholding from prior employers in the reviewed figures.
 The calculator deducts INR 75,000 once, applies annual slabs, rebate, marginal relief and cess, then allocates the balance after prior withholding across remaining months including this month.
 Recalculate from updated totals each month and reconcile in March.
 Use manual review for other tax years, projected salary above INR 5,075,000, short payment schedules, excess prior withholding, other income, exemptions or any other exceptions.
-No adjustment is needed when nothing is due.
-A salary or attendance change requires the operator to revisit the projection.
+Payroll checks every unlocked row that has no income tax deduction.
+It estimates the April to March salary from finalized and paid payslips, this month's earnings and a full month's pay for each month left to March.
+No later months are projected for an employee who leaves this month.
+If tax would still be due after earlier TDS, the row shows TDS_REVIEW_REQUIRED and cannot be locked.
+Clear it by adding a TDS deduction, or by recording why no TDS is due.
+For returning staff, the estimate includes pay, TDS and any decision from their earlier employment in the same tax year.
+A month without earnings needs no review.
+Locking repeats this check, so issuing an earlier month can require the later month to be recalculated.
+A recorded reason lasts for the tax year and stops applying if the estimated salary rises.
+A row without TDS always needs review when the estimate is above INR 5,075,000.
+Months outside the supported tax year show TDS_RULES_UNAVAILABLE as a warning that does not block locking.
+The check does not judge the amount of a manually entered deduction.
+It cannot see salary from a previous employer or months paid outside this system, so include those in the manual review.
+Payslip corrections skip the check, so earlier payslips issued without TDS remain correctable.
 
 For regular cash earnings the configured PF components are subject to the half-pay wage floor from the first full month under the new definition.
 The standard INR 15,000 and INR 25,000 capped schedules follow the ceiling in force for the payroll month without editing the stored rule.

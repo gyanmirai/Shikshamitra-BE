@@ -12,7 +12,13 @@ public static partial class HRErrorCodes
 	public const string PayslipConflict = "HR:Payroll:030047";
 	public const string PayslipDeliveryInProgress = "HR:Payroll:030051";
 	public const string PayslipCorrectionPending = "HR:Payroll:030048";
+	public const string PayslipCorrectionApprovalPaused = "HR:Payroll:030052";
+	public const string PayslipCorrectionApproverRequired = "HR:Payroll:030053";
+	public const string PayslipCorrectionIndependentApproverRequired = "HR:Payroll:030054";
+	public const string PayslipCorrectionStartedByApprover = "HR:Payroll:030057";
 	public const string SalaryTdsReviewRequired = "HR:Payroll:030050";
+	public const string SalaryTdsDecisionReasonRequired = "HR:Payroll:030055";
+	public const string SalaryTdsDecisionNotNeeded = "HR:Payroll:030056";
 	public const string PayslipSettlementInvalid = "HR:Payroll:030049";
 	public const string EsiConfigurationInvalidMonth = "HR:Payroll:EsiConfigurationInvalidMonth";
 	public const string EsiConfigurationLocked = "HR:Payroll:EsiConfigurationLocked";

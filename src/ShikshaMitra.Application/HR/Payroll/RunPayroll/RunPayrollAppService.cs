@@ -3,6 +3,7 @@ using ShikshaMitra.Constants.Permissions;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Uow;
@@ -14,7 +15,8 @@ public class RunPayrollAppService(
 	PayrollLockWorkflow lockWorkflow,
 	PayrollPreviewWorkflow previewWorkflow,
 	PayrollReviewWorkflow reviewWorkflow,
-	PayrollAdjustmentAppWorkflow adjustmentWorkflow) : ApplicationService, IRunPayrollAppService
+	PayrollAdjustmentAppWorkflow adjustmentWorkflow,
+	SalaryTdsDecisionWorkflow tdsDecisions) : ApplicationService, IRunPayrollAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View)]
 	public Task<RunPayrollResponse> GetPreviewAsync(GetRunPayrollInput input) =>
@@ -59,4 +61,7 @@ public class RunPayrollAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
 	public Task DeleteAdjustmentAsync(Guid id) =>
 		adjustmentWorkflow.DeleteAdjustmentAsync(id);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
+	public Task RecordNoTdsDueAsync(SalaryTdsDecisionRequest request) => tdsDecisions.RecordAsync(request);
 }

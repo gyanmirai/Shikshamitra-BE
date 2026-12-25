@@ -89,7 +89,7 @@ public class PayrollApprovalSettingsWorkflow(PayrollApprovalAccess access, IPayr
 
 	private async Task EnsureApproverAsync(Guid? id)
 	{
-		if (id == null || !await access.CanApproveAsync(id.Value, false))
+		if (id == null || !await access.CanBeDesignatedApproverAsync(id.Value))
 			throw new BusinessException("PAYROLL_APPROVER_PERMISSION_REQUIRED");
 	}
 

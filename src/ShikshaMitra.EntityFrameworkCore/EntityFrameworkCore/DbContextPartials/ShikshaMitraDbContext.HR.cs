@@ -79,6 +79,7 @@ public partial class ShikshaMitraDbContext
     public DbSet<PfCoverageConfiguration> PfCoverageConfigurations { get; set; }
     public DbSet<EmployeeStatutoryEnrollment> EmployeeStatutoryEnrollments { get; set; }
     public DbSet<EmployeeStatutoryProfileVersion> EmployeeStatutoryProfileVersions { get; set; }
+    public DbSet<SalaryTdsDecision> SalaryTdsDecisions { get; set; }
     public DbSet<PayrollComponentStatutoryTreatment> PayrollComponentStatutoryTreatments { get; set; }
     public DbSet<StatutoryOverride> StatutoryOverrides { get; set; }
 

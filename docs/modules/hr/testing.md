@@ -212,6 +212,10 @@ Eight in-process workers use a shared synthetic tenant identity and alternate di
 Each worker starts its next request after validating the previous response.
 The [load test](../../../test/ShikshaMitra.HttpApi.Tests/HR/AttendanceAndLeaves/AttendanceRegisterPostgresCapacity_Tests.Load.cs) reports the first request separately, then 40 samples per combination across rotating pages and employees.
 Each initial summary request must aggregate attendance in PostgreSQL and must leave the seeded staff outside EF change tracking.
+Run the [calendar fallback test](../../../test/ShikshaMitra.Application.Tests/HR/AttendanceAndLeaves/AttendanceRegisterLookupPerformance_Tests.cs) to check that the register and export each read their staff batch once, including ranges with holidays.
+Disabling tracking on the register repository alone does not affect a separate repository in the holiday reader.
+Keep the register's calendar batch open through both holiday resolution and daily classification.
+The 65-person fallback case requires one year lookup, one assignment lookup and one check for a missing default policy.
 The concurrent phase checks the combined count of grouped attendance reads because EF command diagnostics span the process.
 The test fails on HTTP, payload or timeout errors.
 Check warm p95 below 1,000 ms separately for every combination before accepting latency.
@@ -267,6 +271,7 @@ Check that the fixture ran without skips.
 ### Cross-process payroll and attendance
 
 Set `PAYROLL_MULTIPROCESS_POSTGRES` securely to a fresh empty loopback database named `payroll_tests_*`.
+On Linux use a short private temporary directory for both processes because the named pipe uses a Unix socket path under `TMPDIR`.
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~PayrollMultiProcess_Tests" --logger "console;verbosity=detailed"` from the backend root and verify one test passed without skips.
 The [coordinator](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollMultiProcess_Tests.cs) starts a separate test process with the same PostgreSQL database and temporary employee encryption keys.
 Each process runs its own ASP.NET Core test host with synthetic authentication.
@@ -698,6 +703,13 @@ Point `PAYROLL_PROCESS_TEST_POSTGRES` at the current sequence's database for all
 Run each [browser fixture](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayslipBrowserFixture_Tests.cs) mode in its own process by setting `PAYSLIP_BROWSER_FIXTURE` and filtering `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release` to the corresponding method.
 Keep credentials, PDF captures and JSON reports in a private ignored directory.
 Use trusted localhost HTTPS, payroll preview workers, automatic email off and capture-only transport.
+
+For each document or matrix database, generate two independent, disposable 32-byte random keys and encode each in Base64.
+Set `PAYSLIP_BROWSER_HR_KEY` and `PAYSLIP_BROWSER_LOOKUP_KEY` for the seed test and every subsequent fixture process for that database.
+Set `PAYSLIP_BROWSER_FIXTURE=seed-browser` for the seed test, then switch to the indicated mode for each fixture.
+Run the local API with [employee field protection](./references/employee-field-protection.md) key ID 1 and the same encryption and lookup values respectively.
+Keep the keys out of the frontend and discard them with the disposable database.
+Ordinary test runs generate new keys per process and cannot reopen the protected records from a separate seed process.
 
 1. On the empty migration database, run `verify-runtime-migration-guard` alone.
    Run the strict design-time snapshot check in a separate process using `MigrationHistoryPreservation_Tests.Certificate_design_migration_generates_additive_scripts_and_matches_current_model` in `ShikshaMitra.EntityFrameworkCore.Tests`.

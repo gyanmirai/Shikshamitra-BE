@@ -57,7 +57,7 @@ public class Program
 				.UseAutofac()
 				.UseSerilog();
 			await builder.AddApplicationAsync<ShikshaMitraHttpApiHostModule>();
-			var app = builder.Build();
+			var app = await BuildHostAsync(builder);
 			await app.InitializeApplicationAsync();
 			await app.RunAsync();
 			return 0;
@@ -75,6 +75,23 @@ public class Program
 		finally
 		{
 			Log.CloseAndFlush();
+		}
+	}
+
+	private static async Task<WebApplication> BuildHostAsync(WebApplicationBuilder builder)
+	{
+		if (Environment.ProcessorCount == 1) return builder.Build();
+
+		// Start before Autofac generates class proxies. The real container still owns all
+		// service registrations, constructor selection, property injection and interception.
+		var preparation = ServiceConstructorWarmup.StartAsync(builder.Services);
+		try
+		{
+			return builder.Build();
+		}
+		finally
+		{
+			await preparation;
 		}
 	}
 }

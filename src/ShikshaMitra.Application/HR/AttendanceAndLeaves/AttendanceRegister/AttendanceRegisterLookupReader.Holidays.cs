@@ -66,12 +66,9 @@ public partial class AttendanceRegisterLookupReader
 		var staff = await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync())
 			.Where(x => Enumerable.Contains(ids, x.Id)));
 		var dates = Enumerable.Range(start.DayNumber, end.DayNumber - start.DayNumber + 1).Select(DateOnly.FromDayNumber).ToList();
-		var holidays = await staffHolidays.ReadAsync(StaffDays(ids, dates));
+		var holidays = await staffHolidays.ReadBatchAsync(staff, dates);
 		return new(await Calendars.BeginReadBatchAsync(staff, start, end), holidays);
 	}
-
-	private static IEnumerable<(Guid EmployeeId, DateOnly Date)> StaffDays(IReadOnlyCollection<Guid> ids, IReadOnlyCollection<DateOnly> dates) =>
-		ids.SelectMany(id => dates.Select(date => (id, date)));
 
 	internal async Task<Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>> BuildEmployeeCalendarLookupAsync(
 		IEnumerable<Guid> employeeIds,
@@ -112,13 +109,12 @@ public partial class AttendanceRegisterLookupReader
 		// adds repeated change detection to the remaining register queries.
 		using var tracking = employeeRepository.DisableTracking();
 		var calendars = Calendars;
-		using var batch = report == null
-			? await calendars.BeginReadBatchAsync(
-				await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id))),
-				start, end)
+		var staff = report == null
+			? await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id)))
 			: null;
+		using var batch = staff == null ? null : await calendars.BeginReadBatchAsync(staff, start, end);
 		var weeklyOffsByCalendar = report?.WeeklyOffs ?? [];
-		var holidays = report?.Holidays ?? await staffHolidays.ReadAsync(StaffDays(distinctEmployeeIds, dateList));
+		var holidays = report?.Holidays ?? await staffHolidays.ReadBatchAsync(staff!, dateList, calendars);
 
 		foreach (var employeeId in distinctEmployeeIds)
 		{

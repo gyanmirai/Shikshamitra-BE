@@ -51,6 +51,10 @@ Run `ApplicationServiceProxy_Tests` after changing service inheritance, these ho
 The tests check the compiled application assembly and resolve services through the API host.
 
 When profiling registration, time `builder.Build()` separately from module configuration and application initialization.
+On multicore hosts [constructor warmup](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/ServiceConstructorWarmup.cs) prepares Autofac constructor invokers on one worker while the host builds its container.
+It reads a snapshot of closed implementation types and never creates a service or calls a factory.
+The host waits for that worker before initialization and uses the ordinary build path on a single processor.
+Run `ServiceConstructorWarmup_Tests` and repeat the paired startup measurements after changing Autofac because reuse of compiled invokers depends on its constructor cache.
 Count generated proxy types in a separate diagnostic run so inspecting the dynamic assembly does not distort first use.
 
 During ABP pre-initialization the API starts one [warmup service](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/HrReadActivationWarmup.cs) using the final container.
@@ -68,7 +72,9 @@ A request arriving earlier may still wait for those mappings.
 Keep entity sets on [the main context](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraDbContext.cs) and its partials as getter-only properties backed by `Set<TEntity>()`.
 Adding a setter makes EF initialize that set on every context, including requests that never use it.
 Run `StartupModel_Tests` and `ApiRequestTiming_Tests` after changing set declarations or model preparation.
-In parallel with model preparation, resolve the Run Payroll, attendance register, report workspace and table export services.
+In parallel with model preparation, resolve the Run Payroll, attendance register, report workspace, table export and staff search services in that order.
+The directory endpoints resolve only the service for the current action.
+Run `EmployeeDirectoryActivation_Tests` and the employee HTTP tests after changing that boundary.
 Each step has its own short-lived scope and logs elapsed time.
 Warmup does not query a school or run a business operation.
 Failures log only the step, elapsed time and exception type.

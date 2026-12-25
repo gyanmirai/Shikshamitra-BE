@@ -12,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
@@ -320,6 +321,36 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 		await services.GetRequiredService<ITenantRepository>().InsertAsync(tenant);
 		await setup.CompleteAsync();
 		return tenant.Id;
+	}
+
+	[Fact]
+	public async Task Tenant_lookups_use_a_read_only_context_and_preserve_name_and_id_resolution()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var host = services.GetRequiredService<ICurrentTenant>().Change(null);
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		var name = $"Lookup{Guid.NewGuid():N}";
+		Guid id;
+		using (var setup = units.Begin(requiresNew: true, isTransactional: true))
+		{
+			var school = await services.GetRequiredService<TenantManager>().CreateAsync(name);
+			await services.GetRequiredService<ITenantRepository>().InsertAsync(school);
+			await setup.CompleteAsync();
+			id = school.Id;
+		}
+
+		var store = services.GetRequiredService<ITenantStore>();
+		(await store.FindAsync(name.ToUpperInvariant()))!.Id.ShouldBe(id);
+		(await store.FindAsync(id))!.Name.ShouldBe(name);
+
+		using var read = units.Begin(requiresNew: true, isTransactional: false);
+		var db = await services.GetRequiredService<IDbContextProvider<AccessReadDbContext>>().GetDbContextAsync();
+		var existing = await db.Tenants.SingleAsync(x => x.Id == id);
+		(await db.SaveChangesAsync()).ShouldBe(0);
+		db.Tenants.Remove(existing);
+		Should.Throw<NotSupportedException>(() => db.SaveChanges());
+		await Should.ThrowAsync<NotSupportedException>(() => db.SaveChangesAsync());
 	}
 
 	[Fact]

@@ -4,6 +4,7 @@ using ShikshaMitra.EntityFrameworkCore.HR.AttendanceAndLeaves;
 using ShikshaMitra.EntityFrameworkCore.Security.UserScope;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Calendar.HolidayTypes;
 using ShikshaMitra.HR.Calendar.Holidays;
@@ -74,6 +75,7 @@ public class ShikshaMitraEntityFrameworkCoreModule : AbpModule
     {
         var configuration = context.Services.GetConfiguration();
 
+        context.Services.AddAbpDbContext<AccessReadDbContext>();
         context.Services.AddAbpDbContext<ShikshaMitraDbContext>(options =>
         {
             /* Remove "includeAllEntities: true" to create

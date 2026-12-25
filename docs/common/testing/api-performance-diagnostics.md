@@ -57,6 +57,12 @@ During ABP pre-initialization the API starts one [warmup service](../../../src/S
 The host monitors that same instance without repeating the work.
 EF can serialize model creation across contexts.
 Prepare the settings model first so startup settings reads can proceed while the main model builds.
+Next prepare the [school access model](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) so the tenant and account checks can run while the main model builds.
+This includes relational metadata but does not run a school query.
+Measure entry to the controller and completion of the first response separately.
+A request can still wait for the main model inside the endpoint.
+Check an inactive school and a disabled login separately and repeat after reactivation to cover both rejection paths.
+Run `AccessReadModel_Tests`, `HostTenantApi_Tests` and `NotificationSelfApi_Tests` for model, routing and account changes.
 The main EF warmup includes the relational model so that a request after warmup can compile without building table mappings.
 A request arriving earlier may still wait for those mappings.
 Keep entity sets on [the main context](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraDbContext.cs) and its partials as getter-only properties backed by `Set<TEntity>()`.

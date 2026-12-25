@@ -11,7 +11,7 @@ namespace ShikshaMitra.HostTenants;
 [Dependency(ReplaceServices = true)]
 [ExposeServices(typeof(ITenantStore), typeof(TenantStore), IncludeSelf = true)]
 public class TenantActivityStore(
-	ITenantRepository repository, IObjectMapper<AbpTenantManagementDomainModule> mapper,
+	ITenantLookupRepository repository, IObjectMapper<AbpTenantManagementDomainModule> mapper,
 	ICurrentTenant currentTenant, IDistributedCache<TenantConfigurationCacheItem> cache,
 	TenantActivityChecker checker) : TenantStore(repository, mapper, currentTenant, cache)
 {

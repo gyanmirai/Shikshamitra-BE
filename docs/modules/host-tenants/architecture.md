@@ -41,6 +41,19 @@ Middleware, token grants and worker eligibility checks must continue to read cur
 TenantActivityChecker opens an independent, read-only host unit of work because middleware resolution precedes the request unit of work.
 Query errors are never converted into active status.
 
+### School access before the endpoint
+
+The [access context](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) uses the same default connection selection as the main context.
+[Configuration lookups](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/EfCoreTenantLookupRepository.cs) reuse ABP tenant mapping and connection-string loading.
+The host checks current school status separately on every explicit lookup.
+After resolution the [account check](../../../src/ShikshaMitra.HttpApi.Host/Middleware/EmployeeSessionMiddleware.cs) opens its own read on the selected school connection.
+The account projection includes disabled and soft-deleted rows and matches both school and user.
+Missing accounts still go through the endpoint's existing access checks.
+Do not reuse a context across the host and school reads.
+An empty unit of work can complete, but the access context rejects tracked changes.
+Tenant writes, audit history and migrations stay on `ShikshaMitraDbContext`.
+See [startup verification](../../common/testing/api-performance-diagnostics.md#cold-startup).
+
 ## Migration
 
 `src/ShikshaMitra.EntityFrameworkCore/Migrations/20261008065255_HostTenantManagement.cs` adds active-by-default status, queryable institute name and audit history.

@@ -67,13 +67,18 @@ public class HrNotificationDefaults(ICurrentTenant tenant, IUnitOfWorkManager un
 
 	private async Task<List<NotificationEventDefinition>> FindMissingAsync(CancellationToken cancellationToken)
 	{
+		var known = await FindKnownKeysAsync(removedOnly: false, cancellationToken);
+		return catalogue.GetAll().Where(x => !known.Contains(x.EventKey)).ToList();
+	}
+
+	internal async Task<List<string>> FindKnownKeysAsync(bool removedOnly, CancellationToken cancellationToken)
+	{
 		var tenantId = tenant.Id ?? throw new BusinessException(NotificationErrorCodes.TenantRequired);
 		var keys = catalogue.GetAll().Select(x => x.EventKey).ToArray();
 		var school = NotificationRuleScope.Create().Key;
-		List<string> known;
 		using (filters.Disable<ISoftDelete>())
-			known = await queries.ToListAsync((await rules.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
-				x.ScopeKey == school && Enumerable.Contains(keys, x.EventKey)).Select(x => x.EventKey), cancellationToken);
-		return catalogue.GetAll().Where(x => !known.Contains(x.EventKey)).ToList();
+			return await queries.ToListAsync((await rules.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
+				x.ScopeKey == school && Enumerable.Contains(keys, x.EventKey) && (!removedOnly || x.IsDeleted))
+				.Select(x => x.EventKey).Distinct(), cancellationToken);
 	}
 }

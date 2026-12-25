@@ -25,53 +25,95 @@ public class HrNotificationSettingsAppService(HrNotificationAccess access, HrNot
 {
 	private static readonly NotificationRuleScope School = NotificationRuleScope.Create();
 
-	public virtual async Task<HrNotificationSettingsDto> GetAsync(CancellationToken cancellationToken)
-	{
-		var tenantId = await access.RequireSchoolAsync();
-		var keys = catalogue.GetAll().Select(x => x.EventKey).ToArray();
-		var school = School.Key;
-		var saved = (await AsyncExecuter.ToListAsync((await rules.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
-			!x.IsDeleted && x.ScopeKey == school && Enumerable.Contains(keys, x.EventKey)), cancellationToken)).ToDictionary(x => x.EventKey);
-		return new(catalogue.GetAll().Select(definition => Map(definition, saved.GetValueOrDefault(definition.EventKey))).ToArray(),
-			NotificationQueueWorkerConfiguration.IsEnabled(configuration) &&
-				!NotificationQueueWorkerConfiguration.IsSchoolPaused(configuration, tenantId),
-			await emailRoute.FindAsync(cancellationToken) != null);
-	}
+	public virtual async Task<HrNotificationSettingsDto> GetAsync(CancellationToken cancellationToken) =>
+		await ReadAsync(await access.RequireSchoolAsync(), cancellationToken);
+
+	[UnitOfWork(true)]
+	[Authorize(Permission.Add)]
+	public virtual async Task<HrNotificationSettingsDto> SaveChangesAsync(SaveHrNotificationSettingsDto input,
+		CancellationToken cancellationToken) => await ApplyAsync(input.Changes, cancellationToken);
 
 	[UnitOfWork(true)]
 	[Authorize(Permission.Add)]
 	public virtual async Task<HrNotificationEventSettingDto> SaveAsync(string eventKey, SaveHrNotificationEventSettingDto input,
 		CancellationToken cancellationToken)
 	{
-		var tenantId = await access.RequireSchoolAsync();
-		var definition = catalogue.Get(eventKey);
-		if (input.EmailEnabled && !HrNotificationEventKeys.SupportsEmail(eventKey))
-			throw new BusinessException(NotificationErrorCodes.RuleConfigurationInvalid);
-		var added = await defaults.EnsureAsync(cancellationToken);
-		await writeLock.AcquireAsync([$"hr-notification-rule:{eventKey}"], cancellationToken);
-		var school = School.Key;
-		var rule = await AsyncExecuter.SingleOrDefaultAsync((await rules.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
-			!x.IsDeleted && x.EventKey == eventKey && x.ScopeKey == school), cancellationToken);
-		// The defaults may have been stored by this very save, so the caller could not know their stamp.
-		var expected = rule == null || added.Contains(eventKey) ? null : rule.ConcurrencyStamp;
-		if ((expected ?? string.Empty) != (input.ConcurrencyStamp ?? string.Empty)) throw new AbpDbConcurrencyException();
-
-		CommunicationChannelType[] channels = input.EmailEnabled
-			? [CommunicationChannelType.InApp, CommunicationChannelType.Email] : [CommunicationChannelType.InApp];
-		var settings = HrNotificationDefaults.Configuration(tenantId, definition, channels);
-		await templates.EnsureAsync(tenantId, School, definition, settings, input.Enabled, cancellationToken);
-		var isNew = rule == null;
-		rule ??= new NotificationRule(GuidGenerator.Create(), tenantId, eventKey, School);
-		var previous = rule.Revision;
-		rule.Configure(input.Enabled, codec.Serialize(settings, definition), rule.ConcurrencyStamp);
-		if (isNew) await rules.InsertAsync(rule, autoSave: true, cancellationToken: cancellationToken);
-		else if (rule.Revision != previous) await rules.UpdateAsync(rule, autoSave: true, cancellationToken: cancellationToken);
-		return Map(definition, rule);
+		var result = await ApplyAsync([new(eventKey, input.Enabled, input.EmailEnabled, input.ConcurrencyStamp)], cancellationToken);
+		return result.Events.Single(x => x.EventKey == eventKey);
 	}
 
-	// A school without a stored rule is about to receive the default, which is on and in-app only.
-	private HrNotificationEventSettingDto Map(NotificationEventDefinition definition, NotificationRule? rule) =>
-		new(definition.EventKey, definition.Category, HrNotificationEventKeys.SupportsEmail(definition.EventKey), rule?.IsEnabled ?? true,
-			rule != null && codec.Deserialize(rule.ConfigurationJson, definition, allowNoTemplates: !rule.IsEnabled)
-				.Channels.Contains(CommunicationChannelType.Email), rule?.ConcurrencyStamp);
+	private async Task<HrNotificationSettingsDto> ApplyAsync(HrNotificationChangeDto[] changes, CancellationToken cancellationToken)
+	{
+		var tenantId = await access.RequireSchoolAsync();
+		if (changes == null || changes.Length == 0 || changes.Length > catalogue.GetAll().Count ||
+			changes.Any(x => x == null || string.IsNullOrWhiteSpace(x.EventKey) || x.EventKey.Length > 160 ||
+				x.EmailEnabled && (!x.Enabled || !HrNotificationEventKeys.SupportsEmail(x.EventKey))) ||
+			changes.DistinctBy(x => x.EventKey, StringComparer.Ordinal).Count() != changes.Length)
+			throw new BusinessException(NotificationErrorCodes.RuleConfigurationInvalid);
+
+		var definitions = changes.ToDictionary(x => x.EventKey, x => catalogue.Get(x.EventKey));
+		var added = await defaults.EnsureAsync(cancellationToken);
+		// Overlapping batches and individual updates must take the same locks in the same order.
+		foreach (var keys in definitions.Keys.Order(StringComparer.Ordinal).Select(key => $"hr-notification-rule:{key}").Chunk(4))
+			await writeLock.AcquireAsync(keys, cancellationToken);
+
+		var saved = await LoadRulesAsync(tenantId, cancellationToken);
+		var emailConfigured = await emailRoute.FindAsync(cancellationToken) != null;
+		foreach (var change in changes)
+		{
+			// Missing after provisioning means this school deliberately removed the rule.
+			if (!saved.TryGetValue(change.EventKey, out var rule)) throw new AbpDbConcurrencyException();
+			var expected = added.Contains(change.EventKey) ? null : rule.ConcurrencyStamp;
+			if ((expected ?? string.Empty) != (change.ConcurrencyStamp ?? string.Empty)) throw new AbpDbConcurrencyException();
+			if (change.EmailEnabled && !emailConfigured && !HasEmail(definitions[change.EventKey], rule))
+				throw new BusinessException(NotificationErrorCodes.RuleConfigurationInvalid);
+		}
+
+		foreach (var change in changes)
+		{
+			var definition = definitions[change.EventKey];
+			var rule = saved[change.EventKey];
+			CommunicationChannelType[] channels = change.EmailEnabled
+				? [CommunicationChannelType.InApp, CommunicationChannelType.Email] : [CommunicationChannelType.InApp];
+			var settings = HrNotificationDefaults.Configuration(tenantId, definition, channels);
+			await templates.EnsureAsync(tenantId, School, definition, settings, change.Enabled, cancellationToken);
+			rule.Configure(change.Enabled, codec.Serialize(settings, definition), rule.ConcurrencyStamp);
+		}
+
+		await CurrentUnitOfWork!.SaveChangesAsync(cancellationToken);
+		return await ReadAsync(tenantId, cancellationToken, saved, emailConfigured);
+	}
+
+	private async Task<Dictionary<string, NotificationRule>> LoadRulesAsync(Guid tenantId, CancellationToken cancellationToken)
+	{
+		var keys = catalogue.GetAll().Select(x => x.EventKey).ToArray();
+		var school = School.Key;
+		return (await AsyncExecuter.ToListAsync((await rules.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
+			!x.IsDeleted && x.ScopeKey == school && Enumerable.Contains(keys, x.EventKey)), cancellationToken)).ToDictionary(x => x.EventKey);
+	}
+
+	private async Task<HrNotificationSettingsDto> ReadAsync(Guid tenantId, CancellationToken cancellationToken,
+		Dictionary<string, NotificationRule>? saved = null, bool? emailConfigured = null)
+	{
+		saved ??= await LoadRulesAsync(tenantId, cancellationToken);
+		var definitions = catalogue.GetAll();
+		// A worker may provision missing defaults between reads. Only an explicit deletion means removed.
+		var deletedKeys = saved.Count == definitions.Count ? [] : await defaults.FindKnownKeysAsync(removedOnly: true, cancellationToken);
+		return new(definitions.Select(definition =>
+		{
+			var key = definition.EventKey;
+			var rule = saved.GetValueOrDefault(key);
+			var removed = rule == null && deletedKeys.Contains(key);
+			var sample = HrNotificationContent.Sample(key);
+			return new HrNotificationEventSettingDto(key, definition.Category, HrNotificationEventKeys.SupportsEmail(key),
+				rule?.IsEnabled ?? !removed, rule != null && HasEmail(definition, rule), rule?.ConcurrencyStamp, removed,
+				sample.Subject, sample.Message);
+		}).ToArray(), NotificationQueueWorkerConfiguration.IsEnabled(configuration) &&
+			!NotificationQueueWorkerConfiguration.IsSchoolPaused(configuration, tenantId),
+			emailConfigured ?? await emailRoute.FindAsync(cancellationToken) != null);
+	}
+
+	private bool HasEmail(NotificationEventDefinition definition, NotificationRule rule) =>
+		codec.Deserialize(rule.ConfigurationJson, definition, allowNoTemplates: !rule.IsEnabled)
+			.Channels.Contains(CommunicationChannelType.Email);
 }

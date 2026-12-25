@@ -19,6 +19,11 @@ public class HrNotificationSettingsController(IHrNotificationSettingsAppService 
 	[HttpGet]
 	public Task<HrNotificationSettingsDto> GetAsync(CancellationToken cancellationToken) => settings.GetAsync(cancellationToken);
 
+	[HttpPut]
+	[Authorize(Permission.Add)]
+	public Task<HrNotificationSettingsDto> SaveChangesAsync([FromBody] SaveHrNotificationSettingsDto input,
+		CancellationToken cancellationToken) => settings.SaveChangesAsync(input, cancellationToken);
+
 	[HttpPut("{eventKey}")]
 	[Authorize(Permission.Add)]
 	public Task<HrNotificationEventSettingDto> SaveAsync(string eventKey, [FromBody] SaveHrNotificationEventSettingDto input,

@@ -7,6 +7,17 @@ internal sealed record HrNotificationText(string Subject, string Message);
 /// <summary>Built-in HR wording. Pay amounts, leave reasons and appraisal outcomes never appear here.</summary>
 internal static class HrNotificationContent
 {
+	// Show the built-in copy without looking up a school template, a person or a real source link.
+	internal static HrNotificationText Sample(string eventKey)
+	{
+		var text = Find(eventKey) ?? throw new System.ArgumentOutOfRangeException(nameof(eventKey));
+		return text with { Message = text.Message
+			.Replace("{{staff_name}}", "Alex Patel", System.StringComparison.Ordinal)
+			.Replace("{{leave_dates}}", "12 to 14 July", System.StringComparison.Ordinal)
+			.Replace("{{leave_start}}", "12 July", System.StringComparison.Ordinal)
+			.Replace("{{payroll_month}}", "July 2026", System.StringComparison.Ordinal) };
+	}
+
 	internal static HrNotificationText? Find(string eventKey) => eventKey switch
 	{
 		LeaveSubmitted => new("Leave request to review",

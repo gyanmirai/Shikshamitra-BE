@@ -33,7 +33,7 @@ namespace ShikshaMitra.HR.Notifications;
 
 [Collection(ApiTestCollection.Name)]
 [Trait("Database", "PostgreSQL")]
-public sealed class HrNotificationDeliveryApi_Tests(HrNotificationApiFactory factory, ITestOutputHelper output)
+public sealed partial class HrNotificationDeliveryApi_Tests(HrNotificationApiFactory factory, ITestOutputHelper output)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<HrNotificationApiFactory>
 {
 	private const string Leaves = "/api/leave-management";
@@ -176,6 +176,9 @@ public sealed class HrNotificationDeliveryApi_Tests(HrNotificationApiFactory fac
 		initial.Events.Count.ShouldBe(18);
 		initial.Events.ShouldAllBe(x => x.Enabled && !x.EmailEnabled && x.ConcurrencyStamp == null);
 		initial.IsEmailConfigured.ShouldBeFalse();
+		var emailChange = new HrNotificationChangeDto(LeaveApproved, true, true, null);
+		await ExpectBatchAsync(viewerClient, new { changes = new[] { emailChange } }, HttpStatusCode.Forbidden);
+		await ExpectBatchAsync(admin, new { changes = new[] { emailChange } }, HttpStatusCode.BadRequest);
 		await using var notices = await Factory.UseHrNotificationsAsync();
 		var approved = await SettingAsync(admin, LeaveApproved);
 		var payslip = await SettingAsync(admin, PayslipIssued);
@@ -199,7 +202,8 @@ public sealed class HrNotificationDeliveryApi_Tests(HrNotificationApiFactory fac
 		await Factory.DeliverHrNotificationsAsync();
 		factory.Mailbox.Accepted.ShouldBeEmpty();
 
-		(await SaveAsync(admin, LeaveApproved, new(true, true, approved.ConcurrencyStamp))).EmailEnabled.ShouldBeTrue();
+		await ExpectBatchAsync(admin, new { changes = new[] { emailChange with { ConcurrencyStamp = approved.ConcurrencyStamp } } },
+			HttpStatusCode.OK);
 		(await SettingAsync(admin, LeaveApproved)).EmailEnabled.ShouldBeTrue();
 		var withEmail = await SubmitAsync(memberClient, day.AddDays(7));
 		await PatchAsync(admin, withEmail, "approve");

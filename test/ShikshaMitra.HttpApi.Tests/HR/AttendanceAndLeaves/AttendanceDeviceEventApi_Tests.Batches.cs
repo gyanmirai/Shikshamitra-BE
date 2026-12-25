@@ -46,7 +46,17 @@ public partial class AttendanceDeviceEventApi_Tests
 		];
 		using var reads = new SelectCommandCapture("HR_EmployeeShiftAssignments");
 		var result = await SendAsync(provider, events);
-		reads.Commands.ShouldContain(sql => sql.Contains("AppEmployees") && sql.Contains("AppEmployeeAttendances"));
+		var staffReads = reads.Commands.Where(sql => sql.Contains("AppEmployees") && sql.Contains("AppEmployeeAttendances")).ToArray();
+		staffReads.ShouldNotBeEmpty();
+		foreach (var sql in staffReads)
+		{
+			sql.ShouldContain("AbpRoles");
+			sql.ShouldNotContain("AppEmployeeDocuments");
+			sql.ShouldNotContain("HR_WorkShifts");
+			sql.ShouldNotContain("PanNo");
+			sql.ShouldNotContain("AccountNumber");
+			sql.ShouldNotContain("WorkExperiences");
+		}
 		foreach (var index in new[] { 0, 1, 4 })
 		{
 			result[index].GetProperty("errorCode").GetString().ShouldBe(HRErrorCodes.AttendanceDeviceAmbiguousPair);

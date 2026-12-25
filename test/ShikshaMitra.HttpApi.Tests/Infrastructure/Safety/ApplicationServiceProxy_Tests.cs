@@ -1,0 +1,83 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
+using Castle.DynamicProxy;
+using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.HomeworkAssignment;
+using ShikshaMitra.Application.Communication;
+using ShikshaMitra.Application.HR.Calendar.Holidays;
+using ShikshaMitra.HR.Reports;
+using Shouldly;
+using Volo.Abp;
+using Volo.Abp.Application.Services;
+using Volo.Abp.DependencyInjection;
+using Xunit;
+
+namespace ShikshaMitra.Infrastructure.Safety;
+
+[Collection(ApiTestCollection.Name)]
+public class ApplicationServiceProxy_Tests(ShikshaMitraApiTestFactory factory)
+{
+	[Fact]
+	public void Non_virtual_service_keeps_interface_interceptors_and_property_injection()
+	{
+		using var scope = factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var contract = services.GetRequiredService<IHrTableExportAppService>();
+		var proxy = Assert.IsAssignableFrom<IProxyTargetAccessor>(contract);
+		var interceptors = proxy.GetInterceptors().SelectMany(x => x.GetType().GetGenericArguments())
+			.Select(t => t.Name).ToArray();
+		foreach (var name in new[] { "AuthorizationInterceptor", "AuditingInterceptor", "UnitOfWorkInterceptor", "ValidationInterceptor" })
+			interceptors.ShouldContain(name);
+
+		var concrete = services.GetRequiredService<HrTableExportAppService>();
+		concrete.GetType().ShouldBe(typeof(HrTableExportAppService));
+		concrete.LazyServiceProvider.ShouldNotBeNull();
+		services.GetRequiredService<CommunicationAppService>().ShouldBeAssignableTo<IProxyTargetAccessor>();
+	}
+
+	[Fact]
+	public void Services_using_virtual_hooks_must_keep_their_class_proxies()
+	{
+		var registrations = factory.Services.GetRequiredService<IObjectAccessor<ServiceRegistrationActionList>>().Value!;
+		registrations.IsClassInterceptorsDisabled.ShouldBeFalse();
+		var selector = registrations.DisabledClassInterceptorsSelectors.Single(x => x.Name == "NonVirtualApplicationServices");
+		selector.Predicate(typeof(AssignmentFeedbackAppService)).ShouldBeFalse();
+		selector.Predicate(typeof(HolidayAppService)).ShouldBeFalse();
+		selector.Predicate(typeof(CommunicationAppService)).ShouldBeFalse();
+
+		const BindingFlags declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+		typeof(ApplicationService).GetMethods(declared).Where(m => m.IsVirtual && !m.IsFinal)
+			.Select(m => m.Name).Order().ShouldBe(new[] { "CheckPolicyAsync", "CreateLocalizer" });
+
+		// Check compiled calls, including async state machines and partial classes.
+		// L invokes CreateLocalizer internally. The other hooks can be called directly.
+		var assembly = typeof(ShikshaMitraApplicationModule).Assembly;
+		using var stream = File.OpenRead(assembly.Location);
+		using var image = new PEReader(stream);
+		var metadata = image.GetMetadataReader();
+		var hooks = metadata.MemberReferences
+			.Where(h => metadata.GetString(metadata.GetMemberReference(h).Name) is "get_L" or "CheckPolicyAsync" or "CreateLocalizer")
+			.Select(h => BitConverter.GetBytes(MetadataTokens.GetToken(h))).ToArray();
+		hooks.ShouldNotBeEmpty();
+		foreach (var type in assembly.GetTypes())
+		{
+			var owner = type;
+			while (owner.DeclaringType != null) owner = owner.DeclaringType;
+			if (!selector.Predicate(owner)) continue;
+			owner.BaseType.ShouldBe(typeof(ApplicationService));
+			owner.GetMethods(declared).ShouldNotContain(m => m.IsVirtual && !m.IsFinal);
+			foreach (var method in type.GetMethods(declared | BindingFlags.Static).Cast<MethodBase>()
+				.Concat(type.GetConstructors(declared)))
+			{
+				var il = method.GetMethodBody()?.GetILAsByteArray();
+				if (il != null && hooks.Any(token => il.AsSpan().IndexOf(token) >= 0))
+					Assert.Fail($"Keep the class proxy for {owner.FullName}. Check {type.Name}.{method.Name}.");
+			}
+		}
+	}
+}

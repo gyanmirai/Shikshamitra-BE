@@ -109,6 +109,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		var configuration = context.Services.GetConfiguration();
 		var hostingEnvironment = context.Services.GetHostingEnvironment();
 		var services = context.Services;
+		services.DisableAbpClassInterceptors(new NamedTypeSelector(
+			"NonVirtualApplicationServices", ApplicationServiceProxies.CanSkipClassProxy));
         Configure<AbpBackgroundWorkerOptions>(options => options.IsEnabled = configuration.GetValue<bool>("BackgroundWorkers:IsEnabled", true));
         Configure<Volo.Abp.BackgroundJobs.AbpBackgroundJobOptions>(options => options.IsJobExecutionEnabled = configuration.GetValue<bool>("BackgroundJobs:IsJobExecutionEnabled", true));
 		Configure<Volo.Abp.BackgroundJobs.AbpBackgroundJobWorkerOptions>(options =>

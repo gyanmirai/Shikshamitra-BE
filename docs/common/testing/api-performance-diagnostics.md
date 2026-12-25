@@ -43,6 +43,16 @@ Action exit and response-header timings show the remaining time after the last r
 
 ## Cold startup
 
+During host construction, ABP generates class proxies for concrete registrations separately from interface interception.
+The [host selector](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ApplicationServiceProxies.cs) skips class generation only for direct application service subclasses in this application with no overridable methods of their own and no use of the inherited policy or localization hooks.
+Interface registrations keep their interceptors.
+Keep the class proxy when adding calls to `CheckPolicyAsync`, `CreateLocalizer` or `L`.
+Run `ApplicationServiceProxy_Tests` after changing service inheritance, these hooks or ABP versions.
+The tests check the compiled application assembly and resolve services through the API host.
+
+When profiling registration, time `builder.Build()` separately from module configuration and application initialization.
+Count generated proxy types in a separate diagnostic run so inspecting the dynamic assembly does not distort first use.
+
 At process startup a background service prepares the main EF model while resolving the Run Payroll, attendance register, report workspace and table export services.
 Each step has its own short-lived scope and logs elapsed time.
 Warmup does not query a school or run a business operation.

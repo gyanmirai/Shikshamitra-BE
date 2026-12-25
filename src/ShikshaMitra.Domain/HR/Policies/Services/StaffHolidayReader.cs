@@ -22,11 +22,14 @@ namespace ShikshaMitra.HR.Policies;
 public class StaffHolidayReader(
 	IRepository<Holiday, Guid> schoolHolidays,
 	IRepository<WorkCalendarHoliday, Guid> calendarHolidays,
-	IRepository<Employee, Guid> employees,
-	HrAttendanceWorkCalendarResolver attendanceCalendars,
-	HrPolicyResolver policies,
-	WorkCalendarHolidayResolver calendars) : DomainService
+	IRepository<Employee, Guid> employees) : DomainService
 {
+	// Ordinary days need neither policy graph. Keep each resolver local to this reader and its batch.
+	private HrAttendanceWorkCalendarResolver AttendanceCalendars =>
+		LazyServiceProvider.LazyGetRequiredService<HrAttendanceWorkCalendarResolver>();
+	private HrPolicyResolver Policies => LazyServiceProvider.LazyGetRequiredService<HrPolicyResolver>();
+	private WorkCalendarHolidayResolver Calendars => LazyServiceProvider.LazyGetRequiredService<WorkCalendarHolidayResolver>();
+
 	private sealed record HolidayRange(DateOnly From, DateOnly To, string Name);
 
 	/// <summary>Whether any calendar in the school has a holiday on this date.</summary>
@@ -57,22 +60,27 @@ public class StaffHolidayReader(
 
 		var first = days.Min(day => day.Date);
 		var last = days.Max(day => day.Date);
-		var schoolRanges = await AsyncExecuter.ToListAsync((await schoolHolidays.GetQueryableAsync())
-			.Where(x => x.StartDate <= last && x.EndDate >= first).OrderBy(x => x.StartDate)
-			.Select(x => new HolidayRange(x.StartDate, x.EndDate, x.HolidayName)));
-		var calendarRanges = await AsyncExecuter.ToListAsync((await calendarHolidays.GetQueryableAsync())
+		// A calendar override is only a candidate. Only published school holidays supply fallback names.
+		var published = (await schoolHolidays.GetQueryableAsync())
+			.Where(x => x.StartDate <= last && x.EndDate >= first)
+			.Select(x => new { From = x.StartDate, To = x.EndDate, Name = x.HolidayName, Published = true });
+		var included = (await calendarHolidays.GetQueryableAsync())
 			.Where(x => x.IsIncluded && x.FromDate <= last && x.ToDate >= first)
-			.Select(x => new { x.FromDate, x.ToDate }).Distinct());
-		var schoolNames = NamesByDate(schoolRanges, first, last);
-		var possible = NamesByDate(calendarRanges.Select(x => new HolidayRange(x.FromDate, x.ToDate, string.Empty)), first, last)
+			.Select(x => new { From = x.FromDate, To = x.ToDate, Name = string.Empty, Published = false }).Distinct();
+		var ranges = await AsyncExecuter.ToListAsync(published.Concat(included));
+		if (ranges.Count == 0) return result;
+		var schoolNames = NamesByDate(ranges.Where(x => x.Published).OrderBy(x => x.From)
+			.Select(x => new HolidayRange(x.From, x.To, x.Name)), first, last);
+		var possible = NamesByDate(ranges.Where(x => !x.Published).Select(x => new HolidayRange(x.From, x.To, string.Empty)), first, last)
 			.Keys.Concat(schoolNames.Keys).ToHashSet();
 		days.RemoveWhere(day => !possible.Contains(day.Date));
 		if (days.Count == 0) return result;
 
 		var ids = days.Select(day => day.EmployeeId).Distinct().ToArray();
 		var staff = await AsyncExecuter.ToListAsync((await employees.GetQueryableAsync()).Where(x => Enumerable.Contains(ids, x.Id)));
+		var attendanceCalendars = AttendanceCalendars;
 		using var attendanceReads = await attendanceCalendars.BeginReadBatchAsync(staff, first, last);
-		using var policyReads = policies.BeginReadBatch(staff, restrictAssignmentsToPage: true);
+		using var policyReads = Policies.BeginReadBatch(staff, restrictAssignmentsToPage: true);
 		var attendanceNames = new Dictionary<Guid, Dictionary<DateOnly, string>>();
 		var payrollMonths = new Dictionary<(Guid Calendar, Guid Policy, int Year, int Month), PayrollMonth>();
 		foreach (var person in days.GroupBy(day => day.EmployeeId))
@@ -98,7 +106,7 @@ public class StaffHolidayReader(
 				}
 				previous = (date, calendar);
 				if (!attendanceNames.TryGetValue(calendar.Id, out var names))
-					attendanceNames.Add(calendar.Id, names = NamesByDate((await calendars.GetAsync(calendar.AcademicYearId, calendar))
+					attendanceNames.Add(calendar.Id, names = NamesByDate((await Calendars.GetAsync(calendar.AcademicYearId, calendar))
 						.Where(x => x.IsIncluded).OrderBy(x => x.FromDate).ThenBy(x => x.HolidayName)
 						.Select(x => new HolidayRange(x.FromDate, x.ToDate, x.HolidayName)), first, last));
 				var name = names.GetValueOrDefault(date);
@@ -127,7 +135,7 @@ public class StaffHolidayReader(
 		HrResolvedPolicies resolved;
 		try
 		{
-			resolved = await policies.ResolveAsync(employeeId, PayrollRunRules.GetPayrollPolicyResolutionDate(year, month));
+			resolved = await Policies.ResolveAsync(employeeId, PayrollRunRules.GetPayrollPolicyResolutionDate(year, month));
 		}
 		catch (Exception exception) when (exception is BusinessException or EntityNotFoundException)
 		{
@@ -137,7 +145,7 @@ public class StaffHolidayReader(
 		var calendar = resolved.PayrollWorkCalendarPolicy;
 		var key = (calendar.Id, resolved.PayrollPolicy.Id, year, month);
 		if (cache.TryGetValue(key, out var cached)) return cached;
-		var included = await calendars.GetIncludedAsync(calendar.Id, year, month);
+		var included = await Calendars.GetIncludedAsync(calendar.Id, year, month);
 		var overrides = resolved.PayrollPolicy.GetHolidayOverrides();
 		var units = PayrollMonthCalendar.BuildWorkingUnitsByDate(year, month, included,
 			resolved.PayrollPolicy.SaturdayWorkPolicy, overrides, calendar);

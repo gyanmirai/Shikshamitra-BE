@@ -275,7 +275,10 @@ Command receipts retain the originally committed result for exact authorized ret
    HR corrects, recalculates as needed, reviews and resubmits the returned staff.
    The combined workflow retains completed reviews only for unchanged employees with matching evidence and section assignments.
    Outstanding reviews and changed evidence require fresh review.
+   If the final approver changes, send any staff previously reviewed by that person for independent review again.
+   Closing the old batch on resubmission preserves the principal's original return reason, identity and time.
 6. Principal approval finalizes the submitted employees together.
+   In the combined workflow, only finalization produces the payroll approval notification.
    In the combined workflow HR cannot override an incomplete review, lock directly or self-finalize.
    A pending or returned review in section-only mode can still be overridden by authorized HR with an audited reason.
 

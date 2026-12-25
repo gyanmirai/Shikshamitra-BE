@@ -259,11 +259,13 @@ Use the TRX output from the preview suite to compare p50, p95 and p99 across the
 Run the settings and submission domain tests with `dotnet test test/ShikshaMitra.Domain.Tests --filter 'FullyQualifiedName~PayrollApprovalSettings_Tests|FullyQualifiedName~PayrollSectionReview_Tests'`.
 For each HTTP fixture, set the named connection variable securely to a separate new empty loopback PostgreSQL database named `payroll_tests_*`.
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~PayrollCombinedPostgres_Tests'` with the fixture name from the table.
+The final round submits both section decisions concurrently and retries the same principal command in parallel.
+Verify a single principal request for that round, one final notification and one issued payslip per employee.
 Check that the fixture ran without skips.
 
 | Fixture | Connection variable | Checks |
 |---|---|---|
-| `PayrollCombinedPostgres_Tests` | `PAYROLL_COMBINED_TEST_POSTGRES` | Two sections, salary redaction, blocked direct lock and policy replacement, automatic handoff, targeted return, unchanged review retention and exact finalization retry |
+| `PayrollCombinedPostgres_Tests` | `PAYROLL_COMBINED_TEST_POSTGRES` | Two sections, unassigned staff classification, salary redaction, blocked direct lock and policy replacement, independent alternate approval, targeted returns, reviewer attribution, notification timing and exact finalization retry |
 | `PayrollSectionReviewPostgres_Tests` | `PAYROLL_SECTION_REVIEW_TEST_POSTGRES` | Section-only membership, scope, notices, override reason and issuance |
 | `PayrollApprovalPostgres_Tests` | `PAYROLL_APPROVAL_TEST_POSTGRES` | Principal approval, rollback, replay and review sheet access |
 | `PayslipCorrectionApprovalApi_Tests` | `PAYROLL_CORRECTION_APPROVAL_TEST_POSTGRES` | Alternate assignment and persistence, pause, version conflicts, multi-section choices and correction independence |

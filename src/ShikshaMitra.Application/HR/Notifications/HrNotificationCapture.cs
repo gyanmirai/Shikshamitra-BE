@@ -55,7 +55,8 @@ public class HrNotificationCapture(ICurrentTenant tenant, ICurrentUser current, 
 	{
 		{ SelfFinalization: true } => Task.CompletedTask,
 		{ State: PayrollSubmission.Pending } => CaptureAsync(PayrollApprovalRequested, batch.Id),
-		{ State: PayrollSubmission.Finalized or PayrollSubmission.Reviewed } => CaptureAsync(PayrollApproved, batch.Id),
+		{ State: PayrollSubmission.Finalized } or
+		{ State: PayrollSubmission.Reviewed, CycleId: null } => CaptureAsync(PayrollApproved, batch.Id),
 		{ State: PayrollSubmission.Waiting, ReasonCode: "return" } or
 		{ State: PayrollSubmission.Returned } => CaptureAsync(PayrollReturned, batch.Id),
 		_ => Task.CompletedTask

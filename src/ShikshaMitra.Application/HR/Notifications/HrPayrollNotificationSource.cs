@@ -45,7 +45,8 @@ public sealed class HrPayrollNotificationSource(ICurrentTenant tenant, IReposito
 		if (batch == null || batch.SelfFinalization || !(context.EventKey switch
 		{
 			PayrollApprovalRequested => batch.State == PayrollSubmission.Pending,
-			PayrollApproved => batch.State is PayrollSubmission.Finalized or PayrollSubmission.Reviewed,
+			PayrollApproved => batch.State == PayrollSubmission.Finalized ||
+				(batch.State == PayrollSubmission.Reviewed && !batch.CycleId.HasValue),
 			_ => batch.State == PayrollSubmission.Returned ||
 				(batch.State == PayrollSubmission.Waiting && batch.ReasonCode == "return")
 		})) return Unavailable(context);
@@ -57,8 +58,10 @@ public sealed class HrPayrollNotificationSource(ICurrentTenant tenant, IReposito
 		List<Guid> recipients;
 		if (context.EventKey != PayrollApprovalRequested)
 			recipients = await audience.ResolveAsync(context, () => Task.FromResult<IReadOnlyCollection<Guid>>([batch.SubmitterId]),
-				async id => id == batch.SubmitterId && await access.CanAsync(id, PayrollPermission.View) &&
-					await access.CoversAsync(id, staff), token);
+				async id => id == batch.SubmitterId && staff.Count == batch.StaffCount && await access.CoversAsync(id, staff) &&
+					((await access.CanAsync(id, PayrollPermission.View, PayrollPermission.Submit) &&
+						(batch.StageId is not Guid stage || await access.CoversSectionAsync(id, stage, batch.AcademicYearId, staff))) ||
+						await access.CanManageAsync(id)), token);
 		else if (batch.StageId is Guid stageId && batch.ReviewerRoleId is Guid roleId)
 		{
 			var setting = await access.PeekSettingsAsync();

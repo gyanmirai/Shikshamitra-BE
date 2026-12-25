@@ -22,7 +22,7 @@ internal static class HrNotificationContent
 			"The credit for your leave that started on {{leave_start}} was approved."),
 		LeaveCreditDeclined => new("Leave credit declined",
 			"The credit for your leave that started on {{leave_start}} was declined."),
-		PayrollApprovalRequested => new("Payroll to approve", "The {{payroll_month}} payroll is waiting for your approval."),
+		PayrollApprovalRequested => new("Payroll review requested", "The {{payroll_month}} payroll is ready for your review."),
 		PayrollApproved => new("Payroll approved", "The {{payroll_month}} payroll you submitted was approved."),
 		PayrollReturned => new("Payroll returned", "The {{payroll_month}} payroll you submitted was returned for changes."),
 		PayslipIssued => new("Payslip available", "Your payslip for {{payroll_month}} is available."),

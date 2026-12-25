@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Common;
 using Volo.Abp;
 using Volo.Abp.Authorization;
 using Volo.Abp.Data;
@@ -45,7 +46,8 @@ public partial class PayrollSubmissionWorkflow
 			if (!selected.Contains(id)) throw new BusinessException("PAYROLL_SECTION_ROUTE_INVALID");
 			assignments[id] = stage;
 		}
-		var nonTeaching = combined ? ready.Where(x => !x.Item.IsTeaching).Select(x => x.Item.EmployeeId).ToHashSet() : null;
+		var nonTeaching = combined ? ready.Where(x => x.EmployeeGroup == EmployeeGroupType.NonTeaching && !x.Item.IsTeaching)
+			.Select(x => x.Item.EmployeeId).ToHashSet() : null;
 		var stages = await access.ResolveSectionRoutesAsync(ids, academicYear, routes, assignments, nonTeaching);
 		var roleByStage = routes.ToDictionary(x => x.StageId, x => x.RoleId);
 		var results = new List<PayrollSubmissionDto>();
@@ -63,6 +65,8 @@ public partial class PayrollSubmissionWorkflow
 				outstanding = previous.ReturnedEmployeeIds.Except(selected).ToHashSet();
 				foreach (var id in ids.Except(outstanding))
 					if (!proof.TryGetValue(id, out var digest) || saved.GetValueOrDefault(id) != digest) selected.Add(id);
+				if (approver != previous.ApproverId)
+					await RequireIndependentReviewsAsync(previous, approver, selected, outstanding);
 				await ReplaceCycleAsync(previous, setting, staffClaims, selected);
 			}
 			if (staffClaims.Values.Any(x => x.SubmissionId.HasValue))

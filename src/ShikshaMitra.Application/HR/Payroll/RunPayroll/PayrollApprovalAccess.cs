@@ -122,10 +122,12 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 	private async Task<bool> CanReviewSectionAsync(Guid userId, HrMediumStageScope stage, IReadOnlyCollection<Guid> employeeIds) =>
 		(await CanAsync(userId, Permission.ReviewSection) || await CanAsync(userId, Permission.View, Permission.Add)) && await sections.CoversAsync(userId, stage, employeeIds);
 
-	internal async Task<bool> CanManageAsync()
+	internal Task<bool> CanManageAsync() => CanManageAsync(ActorId);
+
+	internal async Task<bool> CanManageAsync(Guid userId)
 	{
-		if (!await CanAsync(ActorId, Permission.View, Permission.ManageWorkflow)) return false;
-		var scope = await scopes.GetUserScopeAsync(ActorId);
+		if (!await CanAsync(userId, Permission.View, Permission.ManageWorkflow)) return false;
+		var scope = await scopes.GetUserScopeAsync(userId);
 		return scope.TenantId == TenantId && HrUserScopeAccess.HasHrWideAccess(scope);
 	}
 

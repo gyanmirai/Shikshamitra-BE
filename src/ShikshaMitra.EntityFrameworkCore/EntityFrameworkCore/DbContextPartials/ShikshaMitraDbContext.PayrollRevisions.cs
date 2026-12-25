@@ -109,6 +109,9 @@ public partial class ShikshaMitraDbContext
 		PayrollAdjustment adjustment when entry.State != EntityState.Modified ||
 			Equals(entry.Property(nameof(adjustment.MonthYear)).OriginalValue, adjustment.MonthYear)
 			=> PayrollRunRules.ParseMonth(adjustment.MonthYear).InternalFormat,
+		EmployeeFinalSettlement settlement when entry.State != EntityState.Modified ||
+			Equals(entry.Property(nameof(settlement.PayMonth)).OriginalValue, settlement.PayMonth)
+			=> settlement.PayMonth,
 		// Other months keep their results. Their own calculation reads the decision when it next runs.
 		SalaryTdsDecision decision when entry.State != EntityState.Deleted => decision.RecordedMonth,
 		_ => null
@@ -161,6 +164,7 @@ public partial class ShikshaMitraDbContext
 	internal static bool IsPayrollInput(object entity, Type? entityType = null)
 	{
 		if (entity is PayrollAdjustment adjustment) return !adjustment.IsSystemGenerated;
+		if (entity is EmployeeFinalSettlement) return true;
 		// The leave carries the payroll effect of an early return, and the employee that of an exit correction.
 		if (entity is StaffServiceBookEntry or EmployeeLeaveEarlyReturn or EmployeeExitCorrection) return false;
 		if (entity is EmployeeFamilyMember or NotificationInfo or ShikshaMitra.HR.AttendanceAndLeaves.Settings.AutomatedNotificationsSettings or StaffAttendanceDayLock)

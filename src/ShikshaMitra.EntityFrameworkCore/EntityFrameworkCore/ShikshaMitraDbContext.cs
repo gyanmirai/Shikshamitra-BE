@@ -5,6 +5,7 @@ using ShikshaMitra.Finance.Fees.FeeRefund;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.BackgroundJobs.EntityFrameworkCore;
 using Volo.Abp.BlobStoring.Database.EntityFrameworkCore;
@@ -56,6 +57,7 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 
 	public DbSet<StaffServiceBookEntry> StaffServiceBookEntries => Set<StaffServiceBookEntry>();
 	public DbSet<EmployeeExitCorrection> EmployeeExitCorrections => Set<EmployeeExitCorrection>();
+	public DbSet<EmployeeFinalSettlement> EmployeeFinalSettlements => Set<EmployeeFinalSettlement>();
 	public DbSet<StaffDocumentVersion> StaffDocumentVersions => Set<StaffDocumentVersion>();
 
 	// ───────────────────────────────────────────────

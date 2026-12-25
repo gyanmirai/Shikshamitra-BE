@@ -128,13 +128,14 @@ public static class ApiProblemDetailsMapper
 			HRErrorCodes.EmployeePolicyAccessRequired => StatusCodes.Status403Forbidden,
 			HRErrorCodes.TakeAttendanceMediumStageOutOfScope or HRErrorCodes.AttendanceSelfActionForbidden or
 				HRErrorCodes.LeaveCreditSecondPersonRequired or HRErrorCodes.ExitCorrectionSecondPersonRequired or
-				HRErrorCodes.ExitCorrectionOwnRecord => StatusCodes.Status403Forbidden,
+				HRErrorCodes.ExitCorrectionOwnRecord or HRErrorCodes.FinalSettlementOwnRecord => StatusCodes.Status403Forbidden,
 			HRErrorCodes.LeaveInsufficientBalance => StatusCodes.Status400BadRequest,
 			HRErrorCodes.LeaveAlreadyCancelled => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeavePayrollLocked or HRErrorCodes.LeaveConflictTerminalState or
 				HRErrorCodes.LeaveCreditAlreadyRecorded or HRErrorCodes.LeaveCreditNotPending or
 				HRErrorCodes.ExitCorrectionAfterRehire or HRErrorCodes.ExitCorrectionPending or
-				HRErrorCodes.ExitCorrectionNotPending or HRErrorCodes.ExitCorrectionOutdated => StatusCodes.Status409Conflict,
+				HRErrorCodes.ExitCorrectionNotPending or HRErrorCodes.ExitCorrectionOutdated or
+				HRErrorCodes.FinalSettlementChanged or HRErrorCodes.FinalSettlementNoOpenMonth => StatusCodes.Status409Conflict,
 			HRErrorCodes.AttendanceAvailabilityUnavailable => StatusCodes.Status503ServiceUnavailable,
 			HRErrorCodes.AttendanceWritesPaused or HRErrorCodes.AttendanceAvailabilityChanged => StatusCodes.Status409Conflict,
 			HRErrorCodes.AttendanceTimeZoneUnavailable or HRErrorCodes.AttendanceTimeZoneConflict or
@@ -142,7 +143,8 @@ public static class ApiProblemDetailsMapper
 				HRErrorCodes.AttendanceImportEmployeeIdentityUnavailable or
 				HRErrorCodes.TakeAttendanceEditorRefreshRequired or HRErrorCodes.AttendanceImportEditorRefreshRequired => StatusCodes.Status409Conflict,
 			HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed => StatusCodes.Status409Conflict,
-			HRErrorCodes.AttendancePayrollLocked or HRErrorCodes.AttendanceIntegrationConflict => StatusCodes.Status409Conflict,
+			HRErrorCodes.AttendancePayrollLocked or HRErrorCodes.AttendanceIntegrationConflict or
+				HRErrorCodes.AttendanceManualCorrectionNotAllowed => StatusCodes.Status409Conflict,
 			HRErrorCodes.StatutoryPreviewStale => StatusCodes.Status409Conflict,
 			HRErrorCodes.EsiPolicyInUse => StatusCodes.Status409Conflict,
 			HRErrorCodes.CompensationPreviewStale or HRErrorCodes.PfManagementChanged => StatusCodes.Status409Conflict,

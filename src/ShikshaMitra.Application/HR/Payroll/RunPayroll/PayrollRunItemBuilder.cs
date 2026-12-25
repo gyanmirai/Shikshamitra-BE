@@ -67,8 +67,10 @@ internal static partial class PayrollRunItemBuilder
 		var compensation = BuildCompensationProjection(compensationRevision, components, statutoryRules);
 		var target = !isLocked && compensationRevision is { SalaryBasis: SalaryInputBasis.EmployerCost, ProtectionPolicy: CompensationProtectionPolicy.ProtectEmployerCost } &&
 			compensation?.ExpectedApplicationChange != true ? compensationRevision.ProtectedMonthlyAmount : (decimal?) null;
-		if (frozenAttendancePolicy is null && EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month))
-			basis = basis with { EmploymentEndDate = employee.StatusEffectiveDate };
+		if (frozenAttendancePolicy is null && EmployeeLifecycleEligibility.FindLastPaidDay(employee, year, month) is { } lastDay)
+			basis = basis with { EmploymentEndDate = lastDay };
+		if (EmployeeLifecycleEligibility.IsFinalPayMonthAfterExit(employee, year, month))
+			statutoryRules = statutoryRules == null ? null : statutoryRules with { IsAfterEmployment = true, EmployeeStateInsurance = null };
 		var preview = PayrollRunItemPreview.Prepare(
 			attendanceRecords,
 			components,

@@ -16,10 +16,12 @@ public class EmployeeExitImpactReader(
 	LeaveEarlyReturnService leaves,
 	RehirePayOverlapService pay,
 	ISalarySlipRepository slips,
+	FinalSettlementPoster finalSettlements,
 	IAsyncQueryableExecuter queries) : ITransientDependency
 {
 	public async Task<EmployeeExitImpactDto> ReadAsync(Guid employeeId, DateOnly lastDay)
 	{
+		var (open, locked) = await finalSettlements.ReadAsync(employeeId);
 		var later = await queries.FirstOrDefaultAsync((await attendance.GetQueryableAsync())
 			.Where(x => x.EmployeeId == employeeId && x.AttendanceDate > lastDay)
 			.GroupBy(x => x.EmployeeId)
@@ -37,7 +39,9 @@ public class EmployeeExitImpactReader(
 				Status = plan.Leave.Status.ToString().ToUpperInvariant(),
 				Action = ToWire(plan.Action)
 			}).ToList(),
-			PaidMonths = await ReadPaidMonthsAsync(employeeId, lastDay)
+			PaidMonths = await ReadPaidMonthsAsync(employeeId, lastDay),
+			OpenSettlementMonth = open?.PayMonth,
+			LockedSettlementMonths = locked.Select(x => x.PayMonth).ToList()
 		};
 	}
 

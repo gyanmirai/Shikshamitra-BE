@@ -9,6 +9,16 @@ public partial class Employee
 	public Common.EmployeeStatusType? StatusBeforeExit { get; private set; }
 	public DateOnly? StatusDateBeforeExit { get; private set; }
 
+	/// <summary>First day of the one month after the exit whose payroll carries final dues, when the exit month was already locked.</summary>
+	public DateOnly? FinalPayMonth { get; private set; }
+
+	public void SetFinalPayMonth(DateOnly? month)
+	{
+		if (month is { } value && (!IsExit(EmployeeStatusType) || StatusEffectiveDate is not { } lastDay || value.Day != 1 || value <= lastDay))
+			throw new BusinessException(HRErrorCodes.FinalSettlementRequiresExit);
+		FinalPayMonth = month;
+	}
+
 	private static bool IsExit(Common.EmployeeStatusType? status) =>
 		status is Common.EmployeeStatusType.Left or Common.EmployeeStatusType.Retired;
 

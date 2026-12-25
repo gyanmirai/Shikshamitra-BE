@@ -109,6 +109,11 @@ public class AttendanceImportPreviewRowEnricher(
 		}
 
 		var policies = await day.Policies(employee.Id);
+		if (existing is not null && !policies.AttendancePolicy.ManualCorrectionAllowed)
+		{
+			row.Errors.Add("Attendance is already recorded and the attendance policy does not allow manual corrections.");
+			return;
+		}
 		try
 		{
 			row.CaptureMode = policies.AttendancePolicy.CaptureMode;

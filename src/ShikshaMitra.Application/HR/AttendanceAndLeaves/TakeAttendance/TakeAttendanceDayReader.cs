@@ -164,10 +164,10 @@ public class TakeAttendanceDayReader(
 			var leaveByEmployee = approvedLeaves.GroupBy(l => l.EmployeeId)
 				.ToDictionary(g => g.Key, g => g.OrderBy(l => l.HalfDay).ThenBy(l => l.StartDate).ThenBy(l => l.LeaveId).First());
 			var shifts = await shiftResolver.ForDateAsync(ids, dateOnly);
-			var captureModes = await captureModeLookupResolver.ResolveForDateOrDefaultAsync(ids, dateOnly);
+			var captureRules = await captureModeLookupResolver.ResolveForDateOrDefaultAsync(ids, dateOnly);
 
 			response.Items = TakeAttendanceDayProjection.BuildRows(employees, attendanceByEmployee, leaveByEmployee,
-				shifts, captureModes, date, holidayByEmployee);
+				shifts, captureRules, date, holidayByEmployee);
 			if (employees.Any(e => e.IsOwnAttendance) && await accessService.CanEditOwnAttendanceAsync())
 				foreach (var row in response.Items.Where(x => x.IsOwnAttendance))
 					row.CanEditOwnAttendance = true;

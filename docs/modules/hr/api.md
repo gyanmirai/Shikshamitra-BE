@@ -166,6 +166,35 @@ Approval checks the recorded exit again and returns 409 `HR:ExitCorrection:00000
 Both actions return 409 `HR:ExitCorrection:000002` once a later employment record exists.
 Self-approval returns 403 `HR:ExitCorrection:000006`, including through a login from another period of employment.
 An approved change or undo sets the exit's own leave credits to `Reversed`.
+It also withdraws a final settlement whose payroll is not locked.
+The impact response names that month in `openSettlementMonth` and any locked ones in `lockedSettlementMonths`.
+
+### Final settlement
+
+These routes sit under `/api/employees/{employeeId}/final-settlement` and return the same current state.
+
+| Method | Access | Behavior |
+| --- | --- | --- |
+| GET | `RunPayroll.View` | Returns the pay month, daily rate, unused and pending leave days, agreed and short notice, the open settlement and locked ones |
+| PUT | `RunPayroll.Adjustments` | Creates or replaces the open settlement; send its `concurrencyStamp`, or null for a new one |
+| DELETE `?concurrencyStamp=` | `RunPayroll.Adjustments` | Withdraws the open settlement |
+
+Every route also requires scoped access to the employee.
+The body has leave days, a notice choice (0 none, 1 deduct from pay, 2 pay in lieu) with days, and up to 10 named dues or recoveries.
+The server prices leave and notice days, so clients never send those amounts.
+An optional earning component on a due decides how ESIC treats it.
+
+| Error | Status | Meaning |
+| --- | --- | --- |
+| `HR:FinalSettlement:000001` | 400 | The person has not left |
+| `HR:FinalSettlement:000002` | 403 | Operators cannot settle their own record |
+| `HR:FinalSettlement:000003` | 409 | Someone else changed the settlement |
+| `HR:FinalSettlement:000004` | 400 | The settlement is empty |
+| `HR:FinalSettlement:000005` | 400 | More leave days than are unused |
+| `HR:FinalSettlement:000006` | 400 | The daily rate is unavailable |
+| `HR:FinalSettlement:000007` | 409 | No open payroll month is left |
+| `HR:FinalSettlement:000008` | 400 | Income tax must use the TDS review |
+| `HR:FinalSettlement:000009` | 400 | An amount or component is invalid |
 
 For a return after Left or Retired, post a new multipart `data` object to `POST /api/employees/personal-info` with `previousEmploymentId`.
 This requires Add and scoped View and Edit on the previous employee in the current school.
@@ -371,6 +400,11 @@ On a holiday for that person, manual attendance accepts Present or Half Day with
 Imports, device events and register adjustments return `HR:Attendance:020314` for a holiday without a recorded reason.
 Sending `holidayWorkReason` on a working day returns `HR:Attendance:020324`, and another status returns `HR:Attendance:020325`.
 Holiday work is evidence only: it adds no payable day, late penalty or compensatory leave, and the attendance policy's holiday work setting is not applied to pay.
+When the attendance policy does not allow manual corrections, a hand edit to a saved mark returns 409 `HR:Attendance:020326`.
+The same error applies to any hand mark for staff on device capture.
+First marks for staff on manual capture, device punches, remarks and unchanged resends stay allowed.
+An import skips only the rows that would replace a saved mark.
+Day rows return `manualCorrectionBlocked` so clients can disable those controls.
 An authorized attendance or employee leave write returns HTTP 409 with `HR:Attendance:WritesPaused` when the host has paused writes for that school.
 Read-only leave interval previews remain available, and persisted CSV previews require refresh after an availability revision changes.
 New timed records keep the school-local clock and resolved instant, and dated input must resolve to the selected school attendance date.

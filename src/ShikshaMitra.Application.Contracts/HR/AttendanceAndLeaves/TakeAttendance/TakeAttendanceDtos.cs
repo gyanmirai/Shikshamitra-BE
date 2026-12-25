@@ -83,6 +83,8 @@ public class TakeAttendanceEmployeeRowDto
 	public string? ApprovedExpectedWorkEnd { get; set; }
 	public bool HasApprovedShiftRelativeHalfDay { get; set; }
 	public bool HasSavedAttendance { get; set; }
+	/// <summary>The attendance policy does not allow this mark to be entered or changed by hand.</summary>
+	public bool ManualCorrectionBlocked { get; set; }
 	public bool RequiresExplicitPunchEdit { get; set; }
 	public TakeAttendanceStatus Status { get; set; } = TakeAttendanceStatus.NotMarked;
 }

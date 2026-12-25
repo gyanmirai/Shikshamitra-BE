@@ -65,7 +65,7 @@ public static partial class PayrollComputation
 		int? ptRuleVersion = null;
 		var ptSource = components.FirstOrDefault(x =>
 			!x.IsEarning && x.SemanticType == Templates.PayrollComponentSemanticType.ProfessionalTax);
-		if (ptSource != null)
+		if (ptSource != null && statutoryRules?.IsAfterEmployment != true)
 		{
 			var slab = statutoryRules?.ProfessionalTaxSlabs
 				.Where(x => x.IsActive &&

@@ -21,19 +21,26 @@ public class AttendanceCaptureModeReadLookupReader(
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
-	public async Task<Dictionary<Guid, AttendanceCaptureMode>> ResolveForDateAsync(
+	public async Task<Dictionary<Guid, AttendanceCaptureRule>> ResolveForDateAsync(
 		IEnumerable<Guid> employeeIds,
 		DateOnly date,
 		AttendanceCaptureMode fallback = AttendanceCaptureMode.Integrated)
 	{
-		var lookup = await ResolveForDatesAsync(employeeIds, [date], fallback);
+		var lookup = await ResolveRulesAsync(employeeIds, [date], new(fallback, ManualCorrectionAllowed: true));
 		return lookup.ToDictionary(x => x.Key.EmployeeId, x => x.Value);
 	}
 
 	public async Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveForDatesAsync(
 		IEnumerable<Guid> employeeIds,
 		IEnumerable<DateOnly> dates,
-		AttendanceCaptureMode fallback = AttendanceCaptureMode.Integrated)
+		AttendanceCaptureMode fallback = AttendanceCaptureMode.Integrated) =>
+		(await ResolveRulesAsync(employeeIds, dates, new(fallback, ManualCorrectionAllowed: true)))
+			.ToDictionary(x => x.Key, x => x.Value.Mode);
+
+	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureRule>> ResolveRulesAsync(
+		IEnumerable<Guid> employeeIds,
+		IEnumerable<DateOnly> dates,
+		AttendanceCaptureRule fallback)
 	{
 		var ids = employeeIds.Distinct().ToList();
 		var days = dates.Distinct().OrderBy(x => x).ToList();
@@ -66,7 +73,7 @@ public class AttendanceCaptureModeReadLookupReader(
 			? []
 			: await LoadAssignmentsAsync(yearIds, targetKeys, days.First(), days.Last());
 		var index = new AttendanceAssignmentIndex(assignments, groupKeysByEmployeeYear, timelines);
-		var policyLookup = await LoadPolicyModesAsync(yearIds, assignments.Select(x => x.AttendancePolicyId));
+		var policyLookup = await LoadPolicyRulesAsync(yearIds, assignments.Select(x => x.AttendancePolicyId));
 
 		foreach (var employee in employees)
 		{
@@ -78,7 +85,7 @@ public class AttendanceCaptureModeReadLookupReader(
 				}
 
 				var assignment = index.Select(employee.Id, academicYearId.Value, date);
-				lookup[(employee.Id, date)] = AttendanceCaptureModeReadLookup.ResolveCaptureMode(assignment, academicYearId.Value, policyLookup, fallback);
+				lookup[(employee.Id, date)] = AttendanceCaptureModeReadLookup.ResolveRule(assignment, academicYearId.Value, policyLookup, fallback);
 			}
 		}
 
@@ -127,24 +134,26 @@ public class AttendanceCaptureModeReadLookupReader(
 			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= start)));
 	}
 
-	private async Task<AttendanceCaptureModePolicyLookup> LoadPolicyModesAsync(List<Guid> academicYearIds, IEnumerable<Guid> assignedPolicyIds)
+	private async Task<AttendanceCaptureRulePolicyLookup> LoadPolicyRulesAsync(List<Guid> academicYearIds, IEnumerable<Guid> assignedPolicyIds)
 	{
 		var policyIds = assignedPolicyIds.Distinct().ToList();
 		var query = await attendancePolicyRepository.GetQueryableAsync();
 		var policies = await asyncExecuter.ToListAsync(query.Where(x =>
 			policyIds.Contains(x.Id) ||
 			(academicYearIds.Contains(x.AcademicYearId) && x.IsDefault)));
-		var defaultModes = policies
+		var defaultRules = policies
 			.Where(x => x.IsDefault && x.Status == HrPolicyStatus.Active)
 			.GroupBy(x => x.AcademicYearId)
 			.Where(x => x.Count() == 1)
-			.ToDictionary(x => x.Key, x => x.Single().CaptureMode);
-		var assignedModes = policies
+			.ToDictionary(x => x.Key, x => ToRule(x.Single()));
+		var assignedRules = policies
 			.Where(x => x.Status == HrPolicyStatus.Active)
-			.ToDictionary(x => x.Id, x => (x.AcademicYearId, x.CaptureMode));
+			.ToDictionary(x => x.Id, x => (x.AcademicYearId, ToRule(x)));
 
-		return new AttendanceCaptureModePolicyLookup(defaultModes, assignedModes);
+		return new AttendanceCaptureRulePolicyLookup(defaultRules, assignedRules);
 	}
+
+	private static AttendanceCaptureRule ToRule(AttendancePolicy policy) => new(policy.CaptureMode, policy.ManualCorrectionAllowed);
 
 	private static Guid? ResolveAcademicYearId(DateOnly date, List<AcademicYear> years)
 	{

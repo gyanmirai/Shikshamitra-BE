@@ -33,7 +33,7 @@ public partial class LeaveYearEndSettlementWorkflow(
 	HrPolicyResolver hrPolicyResolver,
 	LeaveCarryForwardBalanceReader carryForwardBalanceReader,
 	PayrollCalendarResolver payrollCalendarResolver,
-	PayrollBasisPreviewResolver payrollBasisPreviewResolver,
+	PayrollDayPriceReader payrollDayPriceReader,
 	PayrollAdjustmentWorkflow payrollAdjustmentWorkflow,
 	PayrollSnapshotRefresher payrollSnapshotRefresher,
 	IPayrollInputRevisionStore payrollInputRevisionStore,

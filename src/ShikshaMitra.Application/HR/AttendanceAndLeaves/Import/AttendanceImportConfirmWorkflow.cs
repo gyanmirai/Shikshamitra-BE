@@ -156,6 +156,9 @@ public class AttendanceImportConfirmWorkflow(
 					|| row.AttendanceLastModifiedAt != target.LastModifiedAt
 					|| row.CaptureMode != policies.AttendancePolicy.CaptureMode)
 					throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
+				// A file with new punches is still accepted. Replacing a saved mark is a manual correction.
+				if (target.Attendance is not null && !policies.AttendancePolicy.ManualCorrectionAllowed)
+					AttendanceManualCorrection.EnsureAllowed(policies.AttendancePolicy, true, row.EmployeeId, row.AttendanceDate);
 				var key = (row.EmployeeId, row.AttendanceDate);
 				try
 				{

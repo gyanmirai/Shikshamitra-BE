@@ -26,7 +26,7 @@ public class AttendanceCaptureModeLookupResolver(
 		return lookup;
 	}
 
-	public Task<Dictionary<Guid, AttendanceCaptureMode>> ResolveForDateOrDefaultAsync(
+	public Task<Dictionary<Guid, AttendanceCaptureRule>> ResolveForDateOrDefaultAsync(
 		IEnumerable<Guid> employeeIds,
 		DateOnly date,
 		AttendanceCaptureMode fallback = AttendanceCaptureMode.Integrated) =>

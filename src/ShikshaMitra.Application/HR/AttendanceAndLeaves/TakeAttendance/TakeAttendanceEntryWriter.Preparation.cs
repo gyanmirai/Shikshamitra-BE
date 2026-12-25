@@ -85,9 +85,8 @@ public partial class TakeAttendanceEntryWriter
 					.WithData("employeeId", employee.Id).WithData("attendanceDate", dateOnly);
 			desired.HolidayWorkReason = status == EmployeeAttendanceStatusType.FullDayLeave ? null : holidayWork;
 		}
-		var policies = await policyResolver.ResolveAsync(
-			employee.Id,
-			dateOnly.ToDateTime(TimeOnly.MinValue));
+		var policies = await policyResolver.ResolveAsync(employee.Id, dateOnly.ToDateTime(TimeOnly.MinValue));
+		if (existing is null) AttendanceManualCorrection.EnsureAllowed(policies.AttendancePolicy, false, employee.Id, dateOnly);
 		var captureMode = policies.AttendancePolicy.CaptureMode;
 		IReadOnlyList<string> warnings = [];
 		if (edits is null)
@@ -195,6 +194,7 @@ public partial class TakeAttendanceEntryWriter
 
 		desired.StatusType = status;
 		desired.Source = source ?? ResolveManualSaveSource(captureMode, desired.TimeIn.HasValue || desired.TimeOut.HasValue);
-		return new PreparedTakeAttendanceEntry(employee, existing, desired, MetadataOnly: false, warnings, holidayWork);
+		return AttendanceManualCorrection.Restrict(policies.AttendancePolicy,
+			new PreparedTakeAttendanceEntry(employee, existing, desired, MetadataOnly: false, warnings, holidayWork));
 	}
 }

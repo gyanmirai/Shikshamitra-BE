@@ -23,7 +23,7 @@ internal static class TakeAttendanceDayProjection
 		IReadOnlyDictionary<Guid, AttendanceRow> attendanceByEmployee,
 		IReadOnlyDictionary<Guid, ApprovedAttendanceLeaveRow> approvedLeaveByEmployee,
 		IReadOnlyDictionary<Guid, EmployeeWorkShift> shifts,
-		IReadOnlyDictionary<Guid, AttendanceCaptureMode> captureModeByEmployee,
+		IReadOnlyDictionary<Guid, AttendanceCaptureRule> captureRules,
 		DateTime date,
 		IReadOnlyDictionary<Guid, string> holidayByEmployee)
 	{
@@ -35,7 +35,7 @@ internal static class TakeAttendanceDayProjection
 			approvedLeaveByEmployee.TryGetValue(employee.Id, out var approvedLeave);
 			shifts.TryGetValue(employee.Id, out var shift);
 			var holiday = holidayByEmployee.GetValueOrDefault(employee.Id);
-			var captureMode = captureModeByEmployee.GetValueOrDefault(employee.Id, AttendanceCaptureMode.Integrated);
+			var rule = captureRules.GetValueOrDefault(employee.Id, new(AttendanceCaptureMode.Integrated, ManualCorrectionAllowed: true));
 			var warnings = new List<string>();
 			if (attendance != null && approvedLeave is { HasShiftRelativeEvidence: false })
 			{
@@ -59,7 +59,7 @@ internal static class TakeAttendanceDayProjection
 				ShiftStartTime = shift?.StartTime.ToString("HH:mm:ss"),
 				ShiftEndTime = shift?.EndTime.ToString("HH:mm:ss"),
 				Remarks = attendance?.Remarks,
-				CaptureMode = HrPolicyMapping.MapCaptureMode(captureMode),
+				CaptureMode = HrPolicyMapping.MapCaptureMode(rule.Mode),
 				Source = attendance == null && approvedLeave != null
 					? "approved_leave"
 					: HrPolicyMapping.MapAttendanceSource(attendance?.Source ?? AttendanceRecordSource.Manual),
@@ -81,6 +81,7 @@ internal static class TakeAttendanceDayProjection
 					ApprovedLeaveEnd: not null, ApprovedExpectedWorkStart: not null, ApprovedExpectedWorkEnd: not null
 				},
 				HasSavedAttendance = attendance is not null,
+				ManualCorrectionBlocked = rule.BlocksManualChange(attendance is not null),
 				RequiresExplicitPunchEdit = attendance?.HasAcceptedEvidence == true || approvedLeave?.HasShiftRelativeEvidence == true,
 				Status = attendance == null
 					? approvedLeave == null ? TakeAttendanceStatus.NotMarked : TakeAttendanceStatus.OnLeave

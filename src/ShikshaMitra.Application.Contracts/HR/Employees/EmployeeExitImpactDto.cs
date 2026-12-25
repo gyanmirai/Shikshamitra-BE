@@ -12,6 +12,12 @@ public class EmployeeExitImpactDto
 	public DateOnly? LastAttendanceAfterLastDay { get; set; }
 	public List<EmployeeExitLeaveDto> Leaves { get; set; } = [];
 	public List<EmployeeExitPaidMonthDto> PaidMonths { get; set; } = [];
+
+	/// <summary>The payroll month of a final settlement that a changed exit would withdraw.</summary>
+	public string? OpenSettlementMonth { get; set; }
+
+	/// <summary>Locked payroll months whose final settlement a changed exit leaves in place.</summary>
+	public List<string> LockedSettlementMonths { get; set; } = [];
 }
 
 public class EmployeeExitLeaveDto

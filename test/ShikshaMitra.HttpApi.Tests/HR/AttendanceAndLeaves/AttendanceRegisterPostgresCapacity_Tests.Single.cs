@@ -21,7 +21,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				output.WriteLine($"Single arrival={arrival} replay={replay} SQL={commands.Count} locks={commands.ShiftLocks}");
 				commands.ShiftLocks.ShouldBe(arrival || replay ? 0 : 1);
 				// Allow incidental host reads, but catch a return to separate staff and policy reads.
-				var budget = replay ? 7 : arrival ? 9 : 31;
+				var budget = replay ? 7 : arrival ? 9 : 30;
 				commands.Count.ShouldBeInRange(1, budget);
 				return sent.Rows.Single();
 			}

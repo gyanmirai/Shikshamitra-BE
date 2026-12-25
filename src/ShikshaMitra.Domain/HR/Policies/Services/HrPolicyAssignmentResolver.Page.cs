@@ -9,9 +9,9 @@ namespace ShikshaMitra.HR.Policies;
 
 public partial class HrPolicyAssignmentResolver
 {
-	private sealed class PageAssignments(Employee[] employees)
+	private sealed class PageAssignments(IEmployeeGroupCandidate[] employees)
 	{
-		public Employee[] Employees { get; } = employees;
+		public IEmployeeGroupCandidate[] Employees { get; } = employees;
 		public HashSet<Guid> Ids { get; } = employees.Select(e => e.Id).ToHashSet();
 		public Dictionary<(Guid, DateTime), bool> HasCandidates { get; } = new();
 		public Dictionary<Guid, HashSet<string>> KeysByYear { get; } = new();

@@ -133,12 +133,12 @@ public class AttendanceImportConfirmWorkflow(
 	}
 
 	// Replay in date order so each row sees the same earlier punches as the preview.
-	private async Task<Dictionary<(Guid, DateOnly), (Employee, AttendanceImportedPunchFacts)>> VerifyAllRowsAsync(
+	private async Task<Dictionary<(Guid, DateOnly), (IAttendanceEmployee, AttendanceImportedPunchFacts)>> VerifyAllRowsAsync(
 		List<AttendanceImportPreviewCacheRow> rows, Dictionary<(Guid, DateOnly), AttendanceImportTarget> targets,
 		List<Guid> staffIds)
 	{
 		var context = staffIds.ToDictionary(id => id, _ => new List<AttendancePolicyEvaluationPunchContext>());
-		var verified = new Dictionary<(Guid, DateOnly), (Employee, AttendanceImportedPunchFacts)>();
+		var verified = new Dictionary<(Guid, DateOnly), (IAttendanceEmployee, AttendanceImportedPunchFacts)>();
 		foreach (var group in rows.GroupBy(row => row.AttendanceDate).OrderBy(group => group.Key))
 		{
 			var staff = group.Select(row => row.EmployeeId).Distinct().ToList();

@@ -401,6 +401,10 @@ This mode skips the synchronized and overload scenarios.
 On a separate empty database set `HR_ATTENDANCE_DEVICE_GATES=3` to measure individual checkouts against two hosts with 20 schools of 500 staff.
 After five single-person warmup rounds, run ten rounds at one, two and three gates per school, each gate targeting one person every two seconds.
 The test then synchronizes three checkouts per school for ten rounds and verifies stable replay IDs across hosts.
+Use `HR_ATTENDANCE_DEVICE_GATES=compare` on a separate empty database to run three readers before two, then three readers at the two-reader rate, one reader and the synchronized waves.
+The matched phase uses a three-second interval per reader for 20 punches per second across the same 20 schools.
+This controls the offered rate but keeps each reader on its original host.
+Compare the per-school range, retries and scheduled p95 as well as the HTTP p95.
 The final single-person cycle counts commands separately for a new arrival, a pending replay, a departure that posts attendance and an applied replay.
 Use `AttendanceDeviceEventApi_Tests` for multiple readers, conflicting references, self-action, clock changes and extra punches after posting.
 Review complete HTTP p50, p95 and p99, the per-school p95 range, maximum dispatch lag, errors, timeouts, successful punches per second, SQL per request, staff locks, process allocations and GC pauses.
@@ -411,6 +415,9 @@ Keep those results separate from ordinary runtime timings.
 GC overlap records the process pause counter change during each checkout, including any paced retry delay.
 Concurrent requests can overlap the same pause, so never sum those samples.
 School lock statement p95 times each payroll revision upsert including database work and any waiting.
+EF commit timings measure completed transactions across the test process, including both receipt and posting for an ordinary checkout.
+The lock and commit percentiles describe individual operations and cannot be added to each other or to request percentiles.
+Compare commit spikes with PostgreSQL transaction log waits and host CPU, memory and I/O pressure before drawing conclusions about reader counts.
 Use PostgreSQL lock logs on the disposable cluster to distinguish waits from execution and record admission delays separately when profiling.
 Synchronized rounds wait for all replies.
 Each paced gate waits only for its own previous reply and honors `Retry-After` on 429 or 503 for up to three retries of the original event.
@@ -531,7 +538,7 @@ After [#1151](https://github.com/gyanmirai/Shikshamitra-BE/pull/1151) the Postgr
 The baseline at `9851b2a83` issued four additional commands for two school routing reads, employee documents and leave rules.
 This also took a warm pending replay from seven to eight commands, exceeding its original budget.
 [#1153](https://github.com/gyanmirai/Shikshamitra-BE/pull/1153) aligned the budgets with that baseline.
-The optimized path now allows at most 31 commands for a completed checkout, nine for an unpaired punch and seven for its warmed replay.
+The optimized path now allows at most 30 commands for a completed checkout, nine for an unpaired punch and seven for its warmed replay.
 The sustained five-person departure check again requires fewer than 44 commands per request on average.
 
 | Commands at `37de0a755` | Work in order | At `9851b2a83` | Current |
@@ -541,7 +548,7 @@ The sustained five-person departure check again requires fewer than 44 commands 
 | 7-8 | Check employee, operator link, prior reference and peer, then store the raw punch | 2 | 2 |
 | 9-11 | Recheck access, acquire posting lock and verify school availability and routing again | 4 | 3 |
 | 12-13 | Match event and peers, exclude self and lock employee | 2 | 2 |
-| 14-16, 31 | Check existing mark, load employee and dated shift, check later punches | 5 | 2 |
+| 14-16, 31 | Check existing mark, load employee snapshot and dated shift, check later punches | 5 | 1 |
 | 17 | Verify school time zone again | 1 | 1 |
 | 18-19 | Resolve school year and check for policy assignments | 2 | 1 |
 | 20-23 | Read default payroll, attendance and leave policies, rules and shared work calendar | 5 | 2 |
@@ -551,10 +558,11 @@ The sustained five-person departure check again requires fewer than 44 commands 
 | 32-34 | Read timetable availability, advance payroll revision and check notification settings | 3 | 3 |
 | 35 | Save one mark, both event outcomes, one import batch and one audit row | 1 | 1 |
 | 36 | Verify caller access before returning the applied receipt | 1 | 1 |
-| Total | One paired checkout | 40 | 30 |
+| Total | One paired checkout | 40 | 29 |
 
 Each school check reads the single tenant and its database routes together.
-Employee documents remain a separate collection read to avoid repeating the full employee row per document.
+The locked employee query retains the required school role without reading documents or unrelated personal fields.
+Use `Excess_punches_stay_in_review_while_complete_pairs_apply_once` to check the projection and the ambiguous-pair and replay outcomes.
 Leave rules load only with active defaults for the selected year.
 Missing shifts, existing marks, employee or group policies, later complete punches and enabled notifications can change the count.
 Run the attendance page cases in `HrPolicyAppService_Tests`, `AttendanceRegisterLookupPerformance_Tests`, `AttendanceDeviceEventApi_Tests`, `AttendanceSchoolClockApi_Tests` and the PostgreSQL device and school availability tests.

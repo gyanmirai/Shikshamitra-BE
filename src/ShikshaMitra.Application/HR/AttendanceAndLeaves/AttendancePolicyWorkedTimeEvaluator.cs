@@ -64,7 +64,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 	internal async Task<AttendanceWorkedTimeEvaluation> EvaluateEntryAsync(
 		(HrResolvedPolicies Policies, IReadOnlyDictionary<Guid, EmployeeWorkShift> Shifts,
 			Lazy<Task<AttendanceLateReadBatch>> History)? locked,
-		Employee employee,
+		IAttendanceEmployee employee,
 		DateOnly attendanceDate,
 		DateTimeOffset? timeIn, DateTimeOffset? timeOut,
 		EmployeeAttendanceStatusType requestedStatus,

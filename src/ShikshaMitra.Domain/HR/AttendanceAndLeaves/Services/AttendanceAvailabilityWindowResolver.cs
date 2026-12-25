@@ -37,7 +37,8 @@ public class AttendanceAvailabilityWindowResolver(EmployeeShiftResolver shiftRes
 		return Resolve(shift, isFullDay, fallbackStart, fallbackEnd);
 	}
 
-	public Task<List<EmployeeShiftAssignment>> LoadShiftsAsync(IEnumerable<Employee> employees, DateOnly from, DateOnly to) => shiftResolver.LoadAsync(employees.Select(x => x.Id), from, to);
+	public Task<List<EmployeeShiftAssignment>> LoadShiftsAsync(IEnumerable<IAttendanceEmployee> employees, DateOnly from, DateOnly to) =>
+		shiftResolver.LoadAsync(employees.Select(x => x.Id), from, to);
 
 	public static (TimeOnly Start, TimeOnly End) Resolve(
 		EmployeeWorkShift? shift,

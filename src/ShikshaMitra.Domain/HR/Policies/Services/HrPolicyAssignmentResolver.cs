@@ -44,7 +44,7 @@ public partial class HrPolicyAssignmentResolver(
 		return null;
 	}
 
-	internal IDisposable BeginReadBatch((DateTime Start, DateTime End)? period = null, Employee[]? pageEmployees = null)
+	internal IDisposable BeginReadBatch((DateTime Start, DateTime End)? period = null, IEmployeeGroupCandidate[]? pageEmployees = null)
 	{
 		var previousGroups = batchGroups;
 		var previousAssignments = batchAssignments;
@@ -73,7 +73,7 @@ public partial class HrPolicyAssignmentResolver(
 	}
 
 	internal async Task<HrPolicyAssignmentResolution> ResolveForEmployeeAsync(
-		Employee employee,
+		IEmployeeGroupCandidate employee,
 		Guid academicYearId,
 		DateTime date,
 		CancellationToken cancellationToken,
@@ -96,7 +96,7 @@ public partial class HrPolicyAssignmentResolver(
 	}
 
 	private async Task<HrPolicyAssignmentResolution> ResolveAsync(
-		Employee? employee,
+		IEmployeeGroupCandidate? employee,
 		Guid? groupId,
 		Guid academicYearId,
 		DateTime date,

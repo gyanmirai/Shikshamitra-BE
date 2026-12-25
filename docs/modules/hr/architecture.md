@@ -73,6 +73,9 @@ The receipt transaction saves its new row at completion.
 Batch receipts flush new rows before querying which days have multiple events.
 Both paths commit raw events before attempting attendance in a separate transaction.
 Device posting passes its locked day to the integration writer.
+The locked employee snapshot keeps the school, login, employment dates, status and all inputs used by employee group rules.
+Keep the required role join scoped to the employee's school and resolve the shift from the dated assignment.
+The device read excludes the optional current shift, documents, bank details and identity numbers.
 The integration writer loads days itself only for file imports.
 It runs late-penalty reconciliation for files and for device days with later punches.
 Resolve editor, stage and leave services when the corresponding checks run.

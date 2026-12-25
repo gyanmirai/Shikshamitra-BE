@@ -492,7 +492,10 @@ The single-person test measures the full HTTP request through committed attendan
 For the same on-time checkout, [#1144](https://github.com/gyanmirai/Shikshamitra-BE/pull/1144) reduced the original 41 commands to 36.
 After [#1151](https://github.com/gyanmirai/Shikshamitra-BE/pull/1151) the PostgreSQL test host uses the application's split-query configuration.
 The baseline at `9851b2a83` issued four additional commands for two school routing reads, employee documents and leave rules.
-This also took a warm pending replay from seven to eight commands, exceeding its budget.
+This also took a warm pending replay from seven to eight commands, exceeding its original budget.
+[#1153](https://github.com/gyanmirai/Shikshamitra-BE/pull/1153) aligned the budgets with that baseline.
+The optimized path now allows at most 31 commands for a completed checkout, nine for an unpaired punch and seven for its warmed replay.
+The sustained five-person departure check again requires fewer than 44 commands per request on average.
 
 | Commands at `37de0a755` | Work in order | At `9851b2a83` | Current |
 | --- | --- | ---: | ---: |

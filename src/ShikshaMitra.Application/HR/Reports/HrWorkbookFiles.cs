@@ -6,12 +6,13 @@ using System.Threading.Tasks;
 using Volo.Abp.BlobStoring;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Threading;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Reports;
 
-public class HrWorkbookFiles(IHrWorkbookBlockWriter writer, IBlobContainer blobs, IUnitOfWorkManager units,
-	ICurrentTenant tenant) : ITransientDependency
+public class HrWorkbookFiles(IHrWorkbookBlockStore blocks, IBlobContainer blobs, IUnitOfWorkManager units,
+	ICurrentTenant tenant, ICancellationTokenProvider cancellation) : ITransientDependency
 {
 	private const string LengthKey = "excelBlockLengthV1";
 
@@ -23,7 +24,7 @@ public class HrWorkbookFiles(IHrWorkbookBlockWriter writer, IBlobContainer blobs
 		var length = await HrReportingDocumentWriter.ExcelAsync(run, result, async block =>
 		{
 			if (check != null) await check();
-			await writer.SaveAsync(school, Name(run, index++), block);
+			await blocks.SaveAsync(school, Name(run, index++), block);
 		}, pages);
 		// Only publish after the ZIP central directory and final block are persisted.
 		run.ExtraProperties[LengthKey] = length;
@@ -42,11 +43,11 @@ public class HrWorkbookFiles(IHrWorkbookBlockWriter writer, IBlobContainer blobs
 		{
 			using var change = tenant.Change(school);
 			using var unit = units.Begin(requiresNew: true, isTransactional: false);
-			var block = await blobs.GetAsync(Name(run, index), token);
+			var block = await blocks.OpenAsync(school, Name(run, index), token);
 			await unit.CompleteAsync(token);
 			return block;
 		});
-		await source.OpenFirstAsync();
+		await source.OpenFirstAsync(cancellation.Token);
 		return new(source, content, fileName, length);
 	}
 

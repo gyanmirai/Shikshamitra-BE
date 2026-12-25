@@ -24,7 +24,7 @@ namespace ShikshaMitra.HR.Reports;
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Reports.View)]
 public partial class HrReportingWorkspaceAppService(
 	IRepository<HrReportRun, Guid> runs, IRepository<HrReportRunPage, Guid> pages,
-	HrReportingTemplateService templates, HrReportingAccess access, HrReportingDataReader reader,
+	HrReportingTemplateService templates, HrReportingAccess access,
 	IUserScopeService scopes, HrReportExportScopeAuthorizationService scopeAuthorization, HrReportingCapturedAccess capturedAccess,
 	HrReportingAdmission admission, HrWorkbookFiles files, HrAuditWriter audit,
 	HrReportingTimeZone reportingTimeZone, IRepository<AcademicYear, Guid> years,
@@ -32,6 +32,8 @@ public partial class HrReportingWorkspaceAppService(
 	ProfessionalManagementReadScopeService reviewScope, IRepository<PerformanceReviewAssignment, Guid> assignments)
 	: ApplicationService, IHrReportingWorkspaceAppService
 {
+	private HrReportingDataReader Reader => LazyServiceProvider.LazyGetRequiredService<HrReportingDataReader>();
+
 	public async Task<List<HrReportDatasetDto>> GetCatalogueAsync()
 	{
 		var result = new List<HrReportDatasetDto>();
@@ -42,7 +44,7 @@ public partial class HrReportingWorkspaceAppService(
 	{
 		await access.EnsureAsync(dataset, UserId());
 		var scope = await scopes.GetUserScopeAsync(UserId());
-		var staff = await reader.EmployeesAsync(dataset, new HrReportParametersDto(), scope);
+		var staff = await Reader.EmployeesAsync(dataset, new HrReportParametersDto(), scope);
 		var departments = await AsyncExecuter.ToListAsync(staff.Where(x => x.Department != null && x.Department != "").Select(x => x.Department!).Distinct().OrderBy(x => x));
 		var yearQuery = await years.GetQueryableAsync();
 		if (!scope.IsAdmin && !scope.HasWildcardAcademicYear) { var ids = scope.AcademicYearIds.ToArray(); yearQuery = yearQuery.Where(x => Enumerable.Contains(ids, x.Id)); }
@@ -63,7 +65,7 @@ public partial class HrReportingWorkspaceAppService(
 		if (dataset == "performance")
 		{
 			var reviews = await reviewScope.ApplyAsync(await assignments.GetQueryableAsync());
-			var scopedStaff = await reader.EmployeesAsync(dataset, new HrReportParametersDto(), scope);
+			var scopedStaff = await Reader.EmployeesAsync(dataset, new HrReportParametersDto(), scope);
 			var cycleIds = reviews.Where(x => scopedStaff.Select(e => e.Id).Contains(x.EmployeeId)).Select(x => x.CycleId);
 			result.Cycles = (await AsyncExecuter.ToListAsync((await cycles.GetQueryableAsync()).Where(x => cycleIds.Contains(x.Id)).Select(x => new { x.Id, x.Name }))).Select(x => new HrReportOptionDto { Id = x.Id.ToString(), Label = x.Name }).ToList();
 		}
@@ -78,7 +80,7 @@ public partial class HrReportingWorkspaceAppService(
 		var timezone = await reportingTimeZone.GetAsync();
 		var p = HrReportingEngine.ResolveParameters(input.Definition, input.Parameters, Clock.Now, timezone);
 		var scope = await scopes.GetUserScopeAsync(UserId());
-		var rows = await reader.ReadAsync(input.Definition, p, scope, Clock.Now, timezone);
+		var rows = await Reader.ReadAsync(input.Definition, p, scope, Clock.Now, timezone);
 		var result = HrReportingEngine.Execute(input.Definition, p, rows.Rows);
 		result.Warnings.AddRange(rows.Warnings);
 		return new() { TimeZone = timezone, Columns = result.Columns, Rows = result.Rows.Take(50).ToList(), TotalCount = result.Rows.Count, Totals = result.Totals, Chart = result.Chart, Warnings = ["Preview uses current data. Generate a report to capture a fixed result.", .. result.Warnings] };

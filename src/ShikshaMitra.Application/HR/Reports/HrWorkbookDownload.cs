@@ -12,7 +12,7 @@ internal sealed class HrWorkbookDownload(long length, Func<int, CancellationToke
 	private long _position;
 	private bool _disposed;
 
-	internal Task OpenFirstAsync() => OpenAsync(CancellationToken.None);
+	internal Task OpenFirstAsync(CancellationToken token = default) => OpenAsync(token);
 
 	private async Task OpenAsync(CancellationToken token)
 	{

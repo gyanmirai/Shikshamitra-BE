@@ -36,7 +36,7 @@ public partial class HrReportingDataReader
 			var employee = getStaffIdentity(leave.EmployeeId);
 			var units = leave.ApprovedLeaveUnits;
 			if (leave.Status == EmployeeLeaveStatusType.Approved && (leave.StartDateOnly < from || leave.EndDateOnly > to))
-				units = Math.Min(units, await leaveUnits.CalculateUnitsAsync(leave.EmployeeId, (leave.StartDateOnly < from ? from : leave.StartDateOnly).ToDateTime(TimeOnly.MinValue), (leave.EndDateOnly > to ? to : leave.EndDateOnly).ToDateTime(TimeOnly.MinValue), leave.HalfDay, p.AcademicYearId));
+				units = Math.Min(units, await Service<LeaveWorkCalendarUnitService>().CalculateUnitsAsync(leave.EmployeeId, (leave.StartDateOnly < from ? from : leave.StartDateOnly).ToDateTime(TimeOnly.MinValue), (leave.EndDateOnly > to ? to : leave.EndDateOnly).ToDateTime(TimeOnly.MinValue), leave.HalfDay, p.AcademicYearId));
 			result.Add(new()
 			{
 				["requestNo"] = leave.PublicId,
@@ -72,9 +72,9 @@ public partial class HrReportingDataReader
 		if (await executor.CountAsync(leaves) > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 		var approved = (await executor.ToListAsync(leaves.Where(x => x.Status == EmployeeLeaveStatusType.Approved)
 			.Select(x => new { x.EmployeeId, x.StartDateOnly, x.EndDateOnly, x.HalfDay }))).ToLookup(x => x.EmployeeId);
-		var assignments = (await shiftResolver.LoadAsync(staffIds, from, to)).ToLookup(a => a.EmployeeId);
+		var assignments = (await Service<EmployeeShiftResolver>().LoadAsync(staffIds, from, to)).ToLookup(a => a.EmployeeId);
 		var input = new GetAttendanceRegisterInput { AcademicYearId = p.AcademicYearId, EducationMediumStageId = p.EducationMediumStageId };
-		await foreach (var register in attendanceReader.ReportBatchesAsync(input, from, to, scope, staffIds, ensureActive))
+		await foreach (var register in Service<AttendanceRegisterRowReader>().ReportBatchesAsync(input, from, to, scope, staffIds, ensureActive))
 		{
 			yield return register.Select(x =>
 			{

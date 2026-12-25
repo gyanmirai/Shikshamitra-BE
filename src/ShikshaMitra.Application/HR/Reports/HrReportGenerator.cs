@@ -15,7 +15,7 @@ public partial class HrReportGenerator(
 	IUserScopeService userScopeService,
 	HrUserScopeAccessService hrScopeAccessService,
 	HrReportEmployeeQueryService employeeQueryService,
-	HrReportRowSourceReader rowSourceReader,
+	IAbpLazyServiceProvider services,
 	HrReportRequestValidationService requestValidationService,
 	ICurrentTenant currentTenant,
 	IAsyncQueryableExecuter asyncExecuter,

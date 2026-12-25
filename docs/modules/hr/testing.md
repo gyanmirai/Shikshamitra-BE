@@ -429,6 +429,10 @@ Use a new database for each run.
 Check that the PostgreSQL listener scans on subscription and wakes again on a committed submission.
 The test logs dispatch time separately from workbook assertions.
 Run `Workbook_blocks_rollback_together_and_expire_with_the_run` with the disposable reporting database above to check rollback, detached blocks and retention.
+It also checks for one database read per block, rejection of another school and failure on a missing block.
+Measure download response headers and completion separately on both the direct report and table routes.
+Compare repeated requests without forced collections and record allocated bytes separately from process working set.
+When measuring API memory during queue tests, repeat with a separate worker and record each host independently.
 For a queue comparison, start one and then two worker hosts on the same disposable database.
 Submit four large jobs from one school followed by a small job from another while reading the second school's grouped register.
 Check per-school overlap, waiting time, read latency, active connections and saved file contents separately.

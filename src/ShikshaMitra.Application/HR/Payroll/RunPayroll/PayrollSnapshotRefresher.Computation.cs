@@ -183,7 +183,7 @@ public partial class PayrollSnapshotRefresher
 							PfEligibilityResolver.Declaration(revision).Membership == "NOT_MEMBER"
 					}
 				},
-				revision, frozen?.Basis.MonthlyPolicy, inputs.Calendar.Holidays
+				revision, frozen?.Basis.MonthlyPolicy
 			));
 			if (reportProgress != null && (computedItems.Count % 25 == 0 || computedItems.Count == scopedEmployees.Count))
 				await reportProgress(computedItems.Count + immutableCount);

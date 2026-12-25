@@ -56,20 +56,34 @@ public partial class TakeAttendanceEntryWriter
 			TenantId = CurrentTenant.Id, EmployeeId = employee.Id, AttendanceDate = dateOnly,
 			EducationMediumStageId = resolvedStageId, Remarks = normalizedRemarks
 		};
+		// On a holiday nobody is expected at work, so shift hours and late penalties do not apply.
+		var holidayWork = parsedEntry.HolidayWorkReason;
 		var edits = entry.HasPunchEdit ? AttendancePunchEditProtection.ParsePair(entry.InPunchEdit, entry.OutPunchEdit,
 			entry.HasLegacyPunch, allowDatedClock: parsedEntry.FromImportLog || source == AttendanceRecordSource.Correction)
 			: (AttendancePunchPairEdit?)null;
-		if (edits is { KeepsBoth: true } && existing is not null &&
+		if (edits is { KeepsBoth: true } && existing is not null && existing.HolidayWorkReason is null == holidayWork is null &&
 			(!entry.HasStatusWire || parsedEntry.Status == existing.StatusType))
 		{
 			desired.Remarks = entry.HasRemarks ? normalizedRemarks : existing.Remarks;
-			return new PreparedTakeAttendanceEntry(employee, existing, desired, MetadataOnly: true);
+			desired.HolidayWorkReason = holidayWork;
+			return new PreparedTakeAttendanceEntry(employee, existing, desired, MetadataOnly: true, HolidayWorkReason: holidayWork);
 		}
 
 		if (approvedLeaves.Count > 0 && currentLeave?.HasShiftRelativeEvidence != true)
 			throw ApprovedLeaveConflict(employee.Id, dateOnly, "legacyHalfDayUnresolved");
 
-		var status = parsedEntry.Status ?? throw new BusinessException(HRErrorCodes.AttendancePunchEditInvalid);
+		// A holiday that became a working day needs a fresh evaluation, even when only the remarks were edited.
+		var holidayWorkEnded = holidayWork is null && existing?.HolidayWorkReason is not null;
+		var status = parsedEntry.Status ?? (holidayWorkEnded ? existing!.StatusType
+			: throw new BusinessException(HRErrorCodes.AttendancePunchEditInvalid));
+		if (holidayWork is not null)
+		{
+			// Absent is only a correction: it withdraws holiday work that was recorded by mistake.
+			if (status == EmployeeAttendanceStatusType.FullDayLeave && existing is null)
+				throw new BusinessException(HRErrorCodes.AttendanceHolidayWorkStatusInvalid)
+					.WithData("employeeId", employee.Id).WithData("attendanceDate", dateOnly);
+			desired.HolidayWorkReason = status == EmployeeAttendanceStatusType.FullDayLeave ? null : holidayWork;
+		}
 		var policies = await policyResolver.ResolveAsync(
 			employee.Id,
 			dateOnly.ToDateTime(TimeOnly.MinValue));
@@ -94,20 +108,23 @@ public partial class TakeAttendanceEntryWriter
 					desired.CanonicalPunchAdopted = true;
 					desired.AcceptedSchoolTimeZoneId = zone.Key;
 				}
-				var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
-					batch is null ? null : (policies, batch.Shifts, batch.History), employee, dateOnly,
-					desired.TimeIn, desired.TimeOut,
-					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn,
-					schoolLocalDeparture: desired.SchoolLocalTimeOut,
-					canonicalElapsed: desired.ResolvedPunchOutUtc - desired.ResolvedPunchInUtc);
-				status = evaluation.Status;
-				warnings = evaluation.Warnings;
+				if (holidayWork is null)
+				{
+					var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
+						batch is null ? null : (policies, batch.Shifts, batch.History), employee, dateOnly,
+						desired.TimeIn, desired.TimeOut,
+						status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn,
+						schoolLocalDeparture: desired.SchoolLocalTimeOut,
+						canonicalElapsed: desired.ResolvedPunchOutUtc - desired.ResolvedPunchInUtc);
+					status = evaluation.Status;
+					warnings = evaluation.Warnings;
+				}
 			}
 		}
 		else
 		{
 			var statusOnly = captureMode == AttendanceCaptureMode.ManualStatus;
-			if (statusOnly && !edits.Value.ClearsBoth)
+			if (statusOnly && !edits.Value.ClearsBoth && !(holidayWorkEnded && edits.Value.KeepsBoth))
 				throw new BusinessException(HRErrorCodes.AttendancePunchEditInvalid);
 
 			var hasReplacement = edits.Value.In.Operation == AttendancePunchOperation.Replace ||
@@ -137,7 +154,7 @@ public partial class TakeAttendanceEntryWriter
 				desired.AcceptedHalfDayOutcome = evaluation.Outcome;
 				desired.AcceptedHalfDayCaptureMode = statusOnly ? AcceptedHalfDayCaptureMode.StatusOnly : AcceptedHalfDayCaptureMode.Timed;
 			}
-			else if (!statusOnly && !(punchIn.IsCanonical && punchOut.IsCanonical && punchOut.SchoolClock <= punchIn.SchoolClock))
+			else if (holidayWork is null && !statusOnly && !(punchIn.IsCanonical && punchOut.IsCanonical && punchOut.SchoolClock <= punchIn.SchoolClock))
 			{
 				var evaluation = await workedTimeEvaluator.EvaluateEntryAsync(
 					batch is null ? null : (policies, batch.Shifts, batch.History), employee, dateOnly,
@@ -176,6 +193,6 @@ public partial class TakeAttendanceEntryWriter
 
 		desired.StatusType = status;
 		desired.Source = source ?? ResolveManualSaveSource(captureMode, desired.TimeIn.HasValue || desired.TimeOut.HasValue);
-		return new PreparedTakeAttendanceEntry(employee, existing, desired, MetadataOnly: false, warnings);
+		return new PreparedTakeAttendanceEntry(employee, existing, desired, MetadataOnly: false, warnings, holidayWork);
 	}
 }

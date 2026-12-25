@@ -1,9 +1,8 @@
 using System;
 using System.Linq;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
-using ShikshaMitra.HR.Calendar.Holidays;
+using ShikshaMitra.HR.Policies;
 using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Linq;
 using Volo.Abp.Timing;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -15,16 +14,17 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public class AttendancePayrollWriteGuard(
 	HrAvailabilityWriteGuard availability,
-	IRepository<Holiday, Guid> holidays,
+	StaffHolidayReader staffHolidays,
 	IStaffAttendanceDayLockRepository dayLocks,
-	IAsyncQueryableExecuter asyncExecuter,
 	IClock clock,
 	AttendanceRegisterLookupReader lookupReader) : ITransientDependency
 {
-	public async Task EnsureEditableAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance)
+	/// <param name="holidayWork">People recorded as working on their own holiday, with a reason already supplied.</param>
+	public async Task EnsureEditableAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance,
+		IReadOnlySet<(Guid EmployeeId, DateOnly AttendanceDate)>? holidayWork = null)
 	{
 		await availability.LockAndEnsureAvailableAsync();
-		await EnsureEditableUnderFenceAsync(attendance);
+		await EnsureEditableUnderFenceAsync(attendance, holidayWork);
 	}
 
 	internal async Task EnsureLeaveEditableUnderFenceAsync(Guid employeeId, DateOnly start, DateOnly end)
@@ -38,7 +38,8 @@ public class AttendancePayrollWriteGuard(
 		await EnsurePayrollEditableAsync(months, HRErrorCodes.LeavePayrollLocked);
 	}
 
-	internal async Task EnsureEditableUnderFenceAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance)
+	internal async Task EnsureEditableUnderFenceAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance,
+		IReadOnlySet<(Guid EmployeeId, DateOnly AttendanceDate)>? holidayWork = null)
 	{
 		var rows = attendance.ToList();
 		if (rows.Count == 0) return;
@@ -50,20 +51,17 @@ public class AttendancePayrollWriteGuard(
 		if (await dayLocks.AnyAsync(x => Enumerable.Contains(dates, x.LockDate)))
 			throw new BusinessException(HRErrorCodes.TakeAttendanceDayLocked);
 
-		var first = dates[0];
-		var last = dates[^1];
-		var ranges = await asyncExecuter.ToListAsync((await holidays.GetQueryableAsync())
-			.Where(x => x.StartDate <= last && x.EndDate >= first)
-			.OrderBy(x => x.StartDate)
-			.Select(x => new { x.StartDate, x.EndDate, x.HolidayName }));
-		foreach (var holiday in ranges)
-		{
-			var index = Array.BinarySearch(dates, holiday.StartDate);
-			if (index < 0) index = ~index;
-			if (index < dates.Length && dates[index] <= holiday.EndDate)
+		// Each person follows their own calendar, so one group can work while another has the day off.
+		var holidays = await staffHolidays.ReadAsync(rows);
+		foreach (var (day, holiday) in holidays)
+			if (holidayWork?.Contains(day) != true)
 				throw new BusinessException(HRErrorCodes.TakeAttendanceHolidayNotAllowed)
-					.WithData("attendanceDate", dates[index]).WithData("holidayName", holiday.HolidayName);
-		}
+					.WithData("employeeId", day.EmployeeId)
+					.WithData("attendanceDate", day.Date).WithData("holidayName", holiday);
+		foreach (var day in holidayWork ?? new HashSet<(Guid, DateOnly)>())
+			if (!holidays.ContainsKey(day))
+				throw new BusinessException(HRErrorCodes.AttendanceHolidayWorkOnWorkingDay)
+					.WithData("employeeId", day.EmployeeId).WithData("attendanceDate", day.AttendanceDate);
 	}
 
 	private async Task EnsurePayrollEditableAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance, string errorCode)

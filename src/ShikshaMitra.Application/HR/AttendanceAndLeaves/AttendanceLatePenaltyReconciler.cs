@@ -26,6 +26,7 @@ internal sealed record AttendancePunchChange(EmployeeAttendance Row, AttendanceP
 public sealed class AttendanceLatePenaltyReconciler(
 	IEmployeeAttendanceRepository attendance,
 	IRepository<Employee, Guid> employees,
+	StaffHolidayReader staffHolidays,
 	EmployeeShiftResolver shifts,
 	HrAttendanceWorkCalendarResolver policies,
 	TakeAttendanceAccessService access,
@@ -56,7 +57,8 @@ public sealed class AttendanceLatePenaltyReconciler(
 			foreach (var (key, change) in changesByDay)
 				if (firstChanges.ContainsKey(key.EmployeeId)) rows[key] = change.Row;
 
-			var candidates = rows.Values.Where(row => row.AttendanceDate > firstChanges[row.EmployeeId] &&
+			await staffHolidays.MarkEndedHolidayWorkAsync(rows.Values);
+			var candidates = rows.Values.Where(row => !row.IsHolidayWork && row.AttendanceDate > firstChanges[row.EmployeeId] &&
 				row.SchoolLocalTimeIn.HasValue && row.SchoolLocalTimeOut > row.SchoolLocalTimeIn &&
 				row.ResolvedPunchOutUtc > row.ResolvedPunchInUtc).ToList();
 			if (candidates.Count == 0) continue;

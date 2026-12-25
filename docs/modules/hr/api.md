@@ -342,6 +342,12 @@ Employee-wise attendance uses the confirmed attendance facts, approved leave, ap
 
 Manual attendance reads require `HR.AttendanceAndLeave.MarkAttendance.View`, saves require `.Add`, and day lock or unlock requires `.Delete`.
 Tenant and user-scope checks remain mandatory in addition to these endpoint permissions.
+Attendance is open on a date when either the person's attendance calendar or their payroll calendar counts it as a working day.
+A school holiday therefore closes the day only for staff whose own calendars both have the day off.
+On a holiday for that person, manual attendance accepts Present or Half Day with `holidayWorkReason` and returns the saved reason.
+Imports, device events and register adjustments return `HR:Attendance:020314` for a holiday without a recorded reason.
+Sending `holidayWorkReason` on a working day returns `HR:Attendance:020324`, and another status returns `HR:Attendance:020325`.
+Holiday work is evidence only: it adds no payable day, late penalty or compensatory leave, and the attendance policy's holiday work setting is not applied to pay.
 An authorized attendance or employee leave write returns HTTP 409 with `HR:Attendance:WritesPaused` when the host has paused writes for that school.
 Read-only leave interval previews remain available, and persisted CSV previews require refresh after an availability revision changes.
 New timed records keep the school-local clock and resolved instant, and dated input must resolve to the selected school attendance date.

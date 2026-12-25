@@ -62,10 +62,10 @@ public class AttendanceRegisterMissingRowCreator(
 			return;
 		}
 
-		var holidayLookup = await registerReader.BuildHolidayLookupAsync([attendanceDate]);
-		if (holidayLookup.TryGetValue(attendanceDate, out var holiday))
+		var holidayLookup = await registerReader.BuildHolidayLookupAsync([(employeeId, attendanceDate)]);
+		if (holidayLookup.TryGetValue((employeeId, attendanceDate), out var holiday))
 		{
-			results.Add(ToSkipped(employeeId, attendanceDate, $"Holiday: {holiday.Name}"));
+			results.Add(ToSkipped(employeeId, attendanceDate, $"Holiday: {holiday}. Record holiday work in Take Attendance."));
 			return;
 		}
 

@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
-using ShikshaMitra.HR.Calendar.Holidays;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Policies;
@@ -16,7 +15,7 @@ internal static class TakeAttendanceDayProjection
 		string? FirstName, string? MiddleName, string? LastName, string? EmployeeCode, string? Department, bool IsOwnAttendance);
 
 	internal sealed record AttendanceRow(Guid EmployeeId, EmployeeAttendanceStatusType StatusType,
-		DateTimeOffset? TimeIn, DateTimeOffset? TimeOut, string? Remarks, AttendanceRecordSource Source,
+		DateTimeOffset? TimeIn, DateTimeOffset? TimeOut, string? Remarks, string? HolidayWorkReason, AttendanceRecordSource Source,
 		TimeOnly? SchoolLocalTimeIn, TimeOnly? SchoolLocalTimeOut, bool HasAcceptedEvidence);
 
 	public static List<TakeAttendanceEmployeeRowDto> BuildRows(
@@ -26,8 +25,7 @@ internal static class TakeAttendanceDayProjection
 		IReadOnlyDictionary<Guid, EmployeeWorkShift> shifts,
 		IReadOnlyDictionary<Guid, AttendanceCaptureMode> captureModeByEmployee,
 		DateTime date,
-		Holiday? holiday,
-		string? holidayReason)
+		IReadOnlyDictionary<Guid, string> holidayByEmployee)
 	{
 		var items = new List<TakeAttendanceEmployeeRowDto>(employees.Count);
 		var dateIso = new DateTimeOffset(date.Date, TimeSpan.Zero).ToString("o");
@@ -36,6 +34,7 @@ internal static class TakeAttendanceDayProjection
 			attendanceByEmployee.TryGetValue(employee.Id, out var attendance);
 			approvedLeaveByEmployee.TryGetValue(employee.Id, out var approvedLeave);
 			shifts.TryGetValue(employee.Id, out var shift);
+			var holiday = holidayByEmployee.GetValueOrDefault(employee.Id);
 			var captureMode = captureModeByEmployee.GetValueOrDefault(employee.Id, AttendanceCaptureMode.Integrated);
 			var warnings = new List<string>();
 			if (attendance != null && approvedLeave is { HasShiftRelativeEvidence: false })
@@ -67,8 +66,9 @@ internal static class TakeAttendanceDayProjection
 				Warnings = warnings,
 				Errors = [],
 				IsHoliday = holiday != null,
-				HolidayName = holiday?.HolidayName,
-				HolidayReason = holidayReason,
+				HolidayName = holiday,
+				HolidayReason = holiday == null ? null : $"Holiday: {holiday}",
+				HolidayWorkReason = holiday == null ? null : attendance?.HolidayWorkReason,
 				IsApprovedLeave = approvedLeave != null,
 				ApprovedLeaveId = approvedLeave?.LeaveId,
 				ApprovedLeaveKind = approvedLeave == null ? null : approvedLeave.HalfDay ? "HalfDay" : "FullDay",

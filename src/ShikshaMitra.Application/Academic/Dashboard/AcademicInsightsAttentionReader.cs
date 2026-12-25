@@ -12,7 +12,8 @@ using Volo.Abp.Domain.Repositories;
 namespace ShikshaMitra.Academic.Dashboard;
 
 [RemoteService(false)]
-public class AcademicInsightsAttentionReader(DailyTimetableReader timetable, LessonLogHeatmapAppService lessonLogs,
+public class AcademicInsightsAttentionReader(DailyTimetableReader timetable,
+    DailyTimetableLeaveCoverage leaveCoverage, LessonLogHeatmapAppService lessonLogs,
     AcademicInsightsMarksReviewReader marksReview, AcademicInsightsTeachingReader teaching,
     IRepository<AcademicYear, Guid> years) : ApplicationService
 {
@@ -58,8 +59,9 @@ public class AcademicInsightsAttentionReader(DailyTimetableReader timetable, Les
         var items = new List<AcademicInsightAttentionItemDto>(2);
         if (canReadTimetable)
         {
-            var uncovered = scopedSchedule.SelectMany(row => row.Periods)
-                .Count(period => period.Kind == "period" && period.CoverageStatus == "uncovered" && period.End.UtcDateTime > now);
+            var uncovered = (await leaveCoverage.ApplyAsync(scopedSchedule, date)).SelectMany(row => row.Periods)
+                .Count(period => period.Kind == "period" && period.End.UtcDateTime > now &&
+                    (period.CoverageStatus == "uncovered" || period.CoverNeedsReview));
             items.Add(new("uncoveredPeriods", uncovered));
         }
 

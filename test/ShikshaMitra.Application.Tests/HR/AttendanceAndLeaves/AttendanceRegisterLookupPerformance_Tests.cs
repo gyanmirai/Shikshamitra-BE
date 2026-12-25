@@ -283,8 +283,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		{
 			LazyServiceProvider = provider
 		};
-		// Each injected resolver keeps its own batch, so the holiday lookup repeats the shared reads once.
-		// It also reads the assignments that decide each person's payroll calendar.
+		// Reports prepare holidays before opening their calendar batch. The register already has one open.
 		var holidayAssignments = new HrPolicyAssignmentResolver(assignments, groups) { LazyServiceProvider = provider };
 		var holidayCalendars = new HrAttendanceWorkCalendarResolver(employeeRepository, years, attendancePolicies, null!, holidayAssignments)
 		{
@@ -308,16 +307,16 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			entry.Value.Holiday!.Name == "Central holiday");
 		lookup.Values.ShouldAllBe(day => day.Policy == null && day.Issue == "attendancePolicyUnavailable");
 		await employeeRepository.Received(1).GetQueryableAsync();
-		await years.Received(2).GetQueryableAsync();
-		await assignments.Received(3).GetQueryableAsync();
-		await attendancePolicies.Received(2).GetQueryableAsync();
+		await years.Received(1).GetQueryableAsync();
+		await assignments.Received(1).GetQueryableAsync();
+		await attendancePolicies.Received(1).GetQueryableAsync();
 		await groups.Received(1).GetListWithDetailsAsync(year.Id);
-		output.WriteLine("65 staff x 31 dates: two year lookups, three assignment lookups, two missing-policy lookups.");
+		output.WriteLine("65 staff x 31 dates used one year, assignment and missing-policy lookup each.");
 
 		var strict = await Should.ThrowAsync<BusinessException>(() =>
 			reader.BuildEmployeeCalendarLookupAsync([employees[0].Id], dates, includeWeeklyOffs: true));
 		strict.Code.ShouldBe(HRErrorCodes.DefaultAttendancePolicyRequired);
-		await attendancePolicies.Received(4).GetQueryableAsync();
+		await attendancePolicies.Received(2).GetQueryableAsync();
 
 		employeeRepository.ClearReceivedCalls();
 		using var report = await reader.OpenReportCalendarAsync(employees.Select(person => person.Id).ToArray(), dates[0], dates[^1]);

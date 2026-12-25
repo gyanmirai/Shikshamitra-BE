@@ -214,6 +214,8 @@ The [load test](../../../test/ShikshaMitra.HttpApi.Tests/HR/AttendanceAndLeaves/
 Each initial summary request must aggregate attendance in PostgreSQL and must leave the seeded staff outside EF change tracking.
 Run the [calendar fallback test](../../../test/ShikshaMitra.Application.Tests/HR/AttendanceAndLeaves/AttendanceRegisterLookupPerformance_Tests.cs) to check that the register and export each read their staff batch once, including ranges with holidays.
 Disabling tracking on the register repository alone does not affect a separate repository in the holiday reader.
+Keep the register's calendar batch open through both holiday resolution and daily classification.
+The 65-person fallback case requires one year lookup, one assignment lookup and one check for a missing default policy.
 The concurrent phase checks the combined count of grouped attendance reads because EF command diagnostics span the process.
 The test fails on HTTP, payload or timeout errors.
 Check warm p95 below 1,000 ms separately for every combination before accepting latency.

@@ -113,7 +113,7 @@ public partial class AttendanceRegisterLookupReader
 			: null;
 		using var batch = staff == null ? null : await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end);
 		var weeklyOffsByCalendar = report?.WeeklyOffs ?? [];
-		var holidays = report?.Holidays ?? await staffHolidays.ReadBatchAsync(staff!, dateList);
+		var holidays = report?.Holidays ?? await staffHolidays.ReadBatchAsync(staff!, dateList, attendanceWorkCalendarResolver);
 
 		foreach (var employeeId in distinctEmployeeIds)
 		{

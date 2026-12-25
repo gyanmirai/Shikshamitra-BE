@@ -52,16 +52,18 @@ public class StaffHolidayReader(
 
 	/// <returns>The holiday name for each person and date that is a holiday for that person.</returns>
 	public Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> ReadAsync(
-		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => ReadCoreAsync(staffDays, null);
+		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => ReadCoreAsync(staffDays, null, null);
 
 	// Register summaries and exports have already selected staff in the current school.
 	// Reuse those same rows without loading a second, tracked copy through this repository.
 	public Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> ReadBatchAsync(
-		IReadOnlyCollection<Employee> staff, IReadOnlyCollection<DateOnly> dates) =>
-		ReadCoreAsync(staff.SelectMany(person => dates.Select(day => (person.Id, day))), staff);
+		IReadOnlyCollection<Employee> staff, IReadOnlyCollection<DateOnly> dates,
+		HrAttendanceWorkCalendarResolver? activeCalendars = null) =>
+		ReadCoreAsync(staff.SelectMany(person => dates.Select(day => (person.Id, day))), staff, activeCalendars);
 
 	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> ReadCoreAsync(
-		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays, IReadOnlyCollection<Employee>? staff)
+		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays, IReadOnlyCollection<Employee>? staff,
+		HrAttendanceWorkCalendarResolver? activeCalendars)
 	{
 		var result = new Dictionary<(Guid EmployeeId, DateOnly Date), string>();
 		var days = staffDays.ToHashSet();
@@ -90,8 +92,9 @@ public class StaffHolidayReader(
 			var ids = days.Select(day => day.EmployeeId).Distinct().ToArray();
 			staff = await AsyncExecuter.ToListAsync((await employees.GetQueryableAsync()).Where(x => Enumerable.Contains(ids, x.Id)));
 		}
-		var attendanceCalendars = AttendanceCalendars;
-		using var attendanceReads = await attendanceCalendars.BeginReadBatchAsync(staff, first, last);
+		// The register owns its open batch for the full requested date range. Other callers open their own.
+		var attendanceCalendars = activeCalendars ?? AttendanceCalendars;
+		using var attendanceReads = activeCalendars == null ? await attendanceCalendars.BeginReadBatchAsync(staff, first, last) : null;
 		using var policyReads = Policies.BeginReadBatch(staff, restrictAssignmentsToPage: true);
 		var attendanceNames = new Dictionary<Guid, Dictionary<DateOnly, string>>();
 		var payrollMonths = new Dictionary<(Guid Calendar, Guid Policy, int Year, int Month), PayrollMonth>();
@@ -147,7 +150,7 @@ public class StaffHolidayReader(
 		HrResolvedPolicies resolved;
 		try
 		{
-			resolved = await Policies.ResolveAsync(employeeId, PayrollRunRules.GetPayrollPolicyResolutionDate(year, month));
+			resolved = await Policies.ResolveAsync(employeeId, PayrollRunRules.GetPayrollPolicyResolutionDate(year, month), includeSteps: false);
 		}
 		catch (Exception exception) when (exception is BusinessException or EntityNotFoundException)
 		{

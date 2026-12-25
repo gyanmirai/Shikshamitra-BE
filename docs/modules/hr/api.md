@@ -467,6 +467,14 @@ Payroll APIs manage setup, preview, review, lock, and salary slips:
 | Payroll attendance imports | `/api/payroll/attendance-imports*` | `HR.PayrollManagement.RunPayroll.View` | Implemented |
 
 `GET /api/payroll/run/adjustments/earning-options` requires Run Payroll Adjustments permission and returns active tenant earning-component IDs and names. Manual adjustment requests can provide the optional `earningComponentId` to use that configured component's statutory treatment. The server validates the active same-tenant component before storing the adjustment, and preview and issuance use the same ID.
+`POST /api/payroll/run/tds-decisions` requires Run Payroll Adjustments permission and employee payroll scope.
+It accepts `Month`, optional `AcademicYearId`, `EmployeeId` and a `Reason` of up to 512 characters, then returns HTTP 204.
+It records that no TDS is due for the April to March tax year, writes an HR audit event and recalculates the employee's payroll row.
+The decision marks only the requested month as changed, and other months read it when they are next calculated.
+Repeating the same reason is safe.
+`HR:Payroll:030055` means the reason is missing and `HR:Payroll:030056` means the row is not waiting for TDS review.
+The estimate adds pay, TDS and decisions from the same person's earlier employment records in the tax year, and a month without earnings needs no review.
+`TDS_REVIEW_REQUIRED` in `IssueCodes` blocks locking, while `TDS_RULES_UNAVAILABLE` is only a warning.
 The full payroll register returns `readiness.payslipSchoolDetailsReady` and blocks lock readiness when the required payslip settings or institute address are missing. Finalization independently revalidates school details.
 
 PF and professional-tax application services enforce their existing View, Add and Delete actions for direct calls as well as HTTP requests; Add does not require View.

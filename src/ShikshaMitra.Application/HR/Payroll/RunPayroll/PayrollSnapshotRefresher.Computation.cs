@@ -190,6 +190,7 @@ public partial class PayrollSnapshotRefresher
 		}
 
 		await AddStatutoryAndSettlementEvidenceAsync(computedItems, inputs, internalMonthYear, year, month);
+		if (!correctionEmployeeId.HasValue) await salaryTds.AddIssuesAsync(computedItems, scopedEmployees, year, month);
 		if (beforePersist != null) await beforePersist();
 		if (!correctionEmployeeId.HasValue)
 			await snapshotStore.UpsertWithAttendanceBasisAsync(internalMonthYear, computedItems, preserveReviewedSnapshots,

@@ -11,6 +11,8 @@ public static class IssueCodes
 {
 	public const string AttendanceCoverageReviewRequired = "ATTENDANCE_COVERAGE_REVIEW_REQUIRED";
 	public const string DuplicateTds = "DUPLICATE_TDS";
+	public const string TdsReviewRequired = "TDS_REVIEW_REQUIRED";
+	public const string TdsRulesUnavailable = "TDS_RULES_UNAVAILABLE";
 	public const string PfRuleReviewRequired = "PF_RULE_REVIEW_REQUIRED";
 	public const string PayrollDayCoverageRequired = "PAYROLL_DAY_COVERAGE_REQUIRED";
 	public const string ProfessionalTaxRuleRequired = "PROFESSIONAL_TAX_RULE_REQUIRED";

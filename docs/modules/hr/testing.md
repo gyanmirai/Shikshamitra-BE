@@ -623,6 +623,7 @@ Check the effective capped schedule and reject unavailable rules and nonstandard
 See [Ministry of Labour FAQ 121](https://www.labour.gov.in/static/uploads/2026/11/da640b1558a315e81e22ce5ac12f463f.pdf#page=25).
 Use `PfWagePeriod_Tests` for the first-time, existing capped and existing higher-wage transition examples.
 Run `SalaryTdsCalculator_Tests` and `RunPayrollApi_Tests.Salary_Tds_rejects_incorrect_amounts_and_duplicate_monthly_postings` to check tax boundaries, final-month reconciliation and server verification.
+Run `SalaryTdsReview_Tests` and `RunPayrollApi_Tests.Missing_tds_blocks_locking_until_tds_is_added_or_a_reason_is_recorded` to check the salary estimate, the lock block and both ways to clear it.
 Run `PublicEmployeeApplicationLogProtection_Tests` to check adjustment audit redaction.
 
 Change an account through the payroll contract, details and profile routes.

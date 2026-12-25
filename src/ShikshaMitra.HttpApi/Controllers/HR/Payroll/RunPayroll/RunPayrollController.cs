@@ -145,5 +145,16 @@ public class RunPayrollController : AbpControllerBase
 		await _runPayrollAppService.DeleteAdjustmentAsync(id);
 		return NoContent();
 	}
+
+	[HttpPost("tds-decisions")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
+	[ProducesResponseType(StatusCodes.Status204NoContent)]
+	[ProducesResponseType(StatusCodes.Status400BadRequest)]
+	public virtual async Task<IActionResult> RecordNoTdsDueAsync(
+		[FromBody, Required] SalaryTdsDecisionRequest request)
+	{
+		await _runPayrollAppService.RecordNoTdsDueAsync(request);
+		return NoContent();
+	}
 }
 

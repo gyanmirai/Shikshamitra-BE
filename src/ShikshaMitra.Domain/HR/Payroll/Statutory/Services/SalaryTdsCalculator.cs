@@ -7,14 +7,17 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 // Exclude cases that need special rates, surcharge, declarations or a different tax year.
 public static class SalaryTdsCalculator
 {
+	public const decimal MaximumAnnualSalary = 5_075_000m;
+
+	public static bool Covers(int year, int month) => month is >= 1 and <= 12 && year == (month < 4 ? 2027 : 2026);
+
 	public static bool IsIncomeTax(string name) =>
 		name.Replace(" ", "").Replace(".", "").ToUpperInvariant() is
 			"TDS" or "TAXDEDUCTEDATSOURCE" or "INCOMETAX" or "INCOMETAX(TDS)" or "INCOMETAXTDS";
 
 	public static SalaryTdsResult Calculate(int year, int month, decimal annualSalary, decimal priorWithholding)
 	{
-		if (month is < 1 or > 12 || year != (month < 4 ? 2027 : 2026) ||
-			annualSalary is <= 0m or > 5_075_000m || priorWithholding < 0m ||
+		if (!Covers(year, month) || annualSalary is <= 0m or > MaximumAnnualSalary || priorWithholding < 0m ||
 			decimal.Round(annualSalary, 2) != annualSalary || decimal.Round(priorWithholding, 0) != priorWithholding)
 			throw new BusinessException(HRErrorCodes.SalaryTdsReviewRequired);
 

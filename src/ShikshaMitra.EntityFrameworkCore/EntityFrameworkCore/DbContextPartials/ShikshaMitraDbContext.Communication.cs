@@ -9,19 +9,19 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<CommunicationCampaign> CommunicationCampaigns { get; set; }
-	public DbSet<SchoolSchedule> SchoolSchedules { get; set; }
-	public DbSet<FamilySuggestion> FamilySuggestions { get; set; }
-	public DbSet<FamilyAppointment> FamilyAppointments { get; set; }
-	public DbSet<CommunicationPriority> CommunicationPriorities { get; set; }
-	public DbSet<CommunicationTemplate> CommunicationTemplates { get; set; }
-	public DbSet<ChannelProviderSetting> CommunicationChannelProviderSettings { get; set; }
-	public DbSet<ConsentRecord> CommunicationConsentRecords { get; set; }
-	public DbSet<CommunicationRecipientSnapshot> CommunicationRecipientSnapshots { get; set; }
-	public DbSet<DeliveryAttempt> CommunicationDeliveryAttempts { get; set; }
-	public DbSet<CommunicationReply> CommunicationReplies { get; set; }
-	public DbSet<UsageLedgerEntry> CommunicationUsageLedgerEntries { get; set; }
-	public DbSet<CommunicationApprovalRule> CommunicationApprovalRules { get; set; }
+	public DbSet<CommunicationCampaign> CommunicationCampaigns => Set<CommunicationCampaign>();
+	public DbSet<SchoolSchedule> SchoolSchedules => Set<SchoolSchedule>();
+	public DbSet<FamilySuggestion> FamilySuggestions => Set<FamilySuggestion>();
+	public DbSet<FamilyAppointment> FamilyAppointments => Set<FamilyAppointment>();
+	public DbSet<CommunicationPriority> CommunicationPriorities => Set<CommunicationPriority>();
+	public DbSet<CommunicationTemplate> CommunicationTemplates => Set<CommunicationTemplate>();
+	public DbSet<ChannelProviderSetting> CommunicationChannelProviderSettings => Set<ChannelProviderSetting>();
+	public DbSet<ConsentRecord> CommunicationConsentRecords => Set<ConsentRecord>();
+	public DbSet<CommunicationRecipientSnapshot> CommunicationRecipientSnapshots => Set<CommunicationRecipientSnapshot>();
+	public DbSet<DeliveryAttempt> CommunicationDeliveryAttempts => Set<DeliveryAttempt>();
+	public DbSet<CommunicationReply> CommunicationReplies => Set<CommunicationReply>();
+	public DbSet<UsageLedgerEntry> CommunicationUsageLedgerEntries => Set<UsageLedgerEntry>();
+	public DbSet<CommunicationApprovalRule> CommunicationApprovalRules => Set<CommunicationApprovalRule>();
 
 	protected override void UpdateConcurrencyStamp(EntityEntry entry)
 	{

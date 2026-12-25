@@ -5,5 +5,5 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<CashCollection> CashCollections { get; set; }
+	public DbSet<CashCollection> CashCollections => Set<CashCollection>();
 }

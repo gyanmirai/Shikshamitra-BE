@@ -5,5 +5,5 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<InstituteReportJob> InstituteReportJobs { get; set; }
+	public DbSet<InstituteReportJob> InstituteReportJobs => Set<InstituteReportJob>();
 }

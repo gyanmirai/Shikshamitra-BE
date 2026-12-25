@@ -29,109 +29,109 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-    DbSet<Employee> Employees { get; set; }
-    public DbSet<EmployeeApplication> EmployeeApplications { get; set; }
-    DbSet<EmployeeAdditionalDetails> EmployeeAdditionalDetails { get; set; }
-    DbSet<EmployeeFamilyMember> EmployeeFamilyMembers { get; set; }
-    public DbSet<EmployeeOrganizationAssignment> EmployeeOrganizationAssignments { get; set; }
-    DbSet<DocumentSetting> DocumentSettings { get; set; }
-    public DbSet<EmployeeICardTemplate> EmployeeICardTemplates { get; set; }
+    DbSet<Employee> Employees => Set<Employee>();
+    public DbSet<EmployeeApplication> EmployeeApplications => Set<EmployeeApplication>();
+    DbSet<EmployeeAdditionalDetails> EmployeeAdditionalDetails => Set<EmployeeAdditionalDetails>();
+    DbSet<EmployeeFamilyMember> EmployeeFamilyMembers => Set<EmployeeFamilyMember>();
+    public DbSet<EmployeeOrganizationAssignment> EmployeeOrganizationAssignments => Set<EmployeeOrganizationAssignment>();
+    DbSet<DocumentSetting> DocumentSettings => Set<DocumentSetting>();
+    public DbSet<EmployeeICardTemplate> EmployeeICardTemplates => Set<EmployeeICardTemplate>();
 
-    public DbSet<EmployeePayrollDetails> EmployeePayrollDetails { get; set; }
-    public DbSet<EmployeePayrollComponent> EmployeePayrollComponents { get; set; }
-    public DbSet<EmployeeCompensationRevision> EmployeeCompensationRevisions { get; set; }
-    public DbSet<EmployeeCompensationRevisionLine> EmployeeCompensationRevisionLines { get; set; }
+    public DbSet<EmployeePayrollDetails> EmployeePayrollDetails => Set<EmployeePayrollDetails>();
+    public DbSet<EmployeePayrollComponent> EmployeePayrollComponents => Set<EmployeePayrollComponent>();
+    public DbSet<EmployeeCompensationRevision> EmployeeCompensationRevisions => Set<EmployeeCompensationRevision>();
+    public DbSet<EmployeeCompensationRevisionLine> EmployeeCompensationRevisionLines => Set<EmployeeCompensationRevisionLine>();
 
-    DbSet<EmployeeAttendance> EmployeeAttendances { get; set; }
-    DbSet<StaffAttendanceDayLock> StaffAttendanceDayLocks { get; set; }
-    public DbSet<EmployeeLeave> EmployeeLeaves { get; set; }
-    public DbSet<EmployeeLeaveEarlyReturn> EmployeeLeaveEarlyReturns { get; set; }
-    DbSet<AutomatedNotificationsSettings> AutomatedNotificationsSettings { get; set; }
-    public DbSet<NotificationInfo> NotificationInfos { get; set; }
-    public DbSet<LeavePolicy> EmployeeLeavePolicies { get; set; }
-    public DbSet<LeavePolicyRule> EmployeeLeavePolicyRules { get; set; }
-    public DbSet<LeaveYearEndSettlementRun> LeaveYearEndSettlementRuns { get; set; }
-    public DbSet<LeaveYearEndSettlementItem> LeaveYearEndSettlementItems { get; set; }
+    DbSet<EmployeeAttendance> EmployeeAttendances => Set<EmployeeAttendance>();
+    DbSet<StaffAttendanceDayLock> StaffAttendanceDayLocks => Set<StaffAttendanceDayLock>();
+    public DbSet<EmployeeLeave> EmployeeLeaves => Set<EmployeeLeave>();
+    public DbSet<EmployeeLeaveEarlyReturn> EmployeeLeaveEarlyReturns => Set<EmployeeLeaveEarlyReturn>();
+    DbSet<AutomatedNotificationsSettings> AutomatedNotificationsSettings => Set<AutomatedNotificationsSettings>();
+    public DbSet<NotificationInfo> NotificationInfos => Set<NotificationInfo>();
+    public DbSet<LeavePolicy> EmployeeLeavePolicies => Set<LeavePolicy>();
+    public DbSet<LeavePolicyRule> EmployeeLeavePolicyRules => Set<LeavePolicyRule>();
+    public DbSet<LeaveYearEndSettlementRun> LeaveYearEndSettlementRuns => Set<LeaveYearEndSettlementRun>();
+    public DbSet<LeaveYearEndSettlementItem> LeaveYearEndSettlementItems => Set<LeaveYearEndSettlementItem>();
 
-    DbSet<PayElement> PayElements { get; set; }
-    DbSet<ProvidentFund> ProvidentFunds { get; set; }
-    DbSet<ProfessionalTax> ProfessionalTaxes { get; set; }
-    public DbSet<EarningComponent> EarningComponents { get; set; }
-    public DbSet<DeductionComponent> DeductionComponents { get; set; }
-    public DbSet<PayrollComponentVersion> PayrollComponentVersions { get; set; }
-    public DbSet<SalarySlip> SalarySlips { get; set; }
-    public DbSet<PayslipDocument> PayslipDocuments { get; set; }
-    public DbSet<PayslipSettings> PayslipSettings { get; set; }
-    public DbSet<PayslipDelivery> PayslipDeliveries { get; set; }
-    public DbSet<PayslipCorrection> PayslipCorrections { get; set; }
-    public DbSet<AttendanceImportBatch> AttendanceImportBatches { get; set; }
-    public DbSet<AttendanceImportRow> AttendanceImportRows { get; set; }
-    public DbSet<AttendanceDeviceEvent> AttendanceDeviceEvents { get; set; }
-    public DbSet<PayrollRunReview> PayrollRunReviews { get; set; }
-    public DbSet<PayrollRunItemSnapshot> PayrollRunItemSnapshots { get; set; }
-    public DbSet<PayrollAdjustment> PayrollAdjustments { get; set; }
-    public DbSet<PayrollMonthLock> PayrollMonthLocks { get; set; }
-    public DbSet<SalaryStructureTemplate> SalaryStructureTemplates { get; set; }
-    public DbSet<SalaryStructureTemplateVersion> SalaryStructureTemplateVersions { get; set; }
-    public DbSet<StatutoryRuleVersion> StatutoryRuleVersions { get; set; }
-    public DbSet<StatutoryEstablishment> StatutoryEstablishments { get; set; }
-    public DbSet<EsiPayrollConfiguration> EsiPayrollConfigurations { get; set; }
-    public DbSet<EsiPolicy> EsiPolicies { get; set; }
-    public DbSet<PfCoverageConfiguration> PfCoverageConfigurations { get; set; }
-    public DbSet<EmployeeStatutoryEnrollment> EmployeeStatutoryEnrollments { get; set; }
-    public DbSet<EmployeeStatutoryProfileVersion> EmployeeStatutoryProfileVersions { get; set; }
-    public DbSet<SalaryTdsDecision> SalaryTdsDecisions { get; set; }
-    public DbSet<PayrollComponentStatutoryTreatment> PayrollComponentStatutoryTreatments { get; set; }
-    public DbSet<StatutoryOverride> StatutoryOverrides { get; set; }
+    DbSet<PayElement> PayElements => Set<PayElement>();
+    DbSet<ProvidentFund> ProvidentFunds => Set<ProvidentFund>();
+    DbSet<ProfessionalTax> ProfessionalTaxes => Set<ProfessionalTax>();
+    public DbSet<EarningComponent> EarningComponents => Set<EarningComponent>();
+    public DbSet<DeductionComponent> DeductionComponents => Set<DeductionComponent>();
+    public DbSet<PayrollComponentVersion> PayrollComponentVersions => Set<PayrollComponentVersion>();
+    public DbSet<SalarySlip> SalarySlips => Set<SalarySlip>();
+    public DbSet<PayslipDocument> PayslipDocuments => Set<PayslipDocument>();
+    public DbSet<PayslipSettings> PayslipSettings => Set<PayslipSettings>();
+    public DbSet<PayslipDelivery> PayslipDeliveries => Set<PayslipDelivery>();
+    public DbSet<PayslipCorrection> PayslipCorrections => Set<PayslipCorrection>();
+    public DbSet<AttendanceImportBatch> AttendanceImportBatches => Set<AttendanceImportBatch>();
+    public DbSet<AttendanceImportRow> AttendanceImportRows => Set<AttendanceImportRow>();
+    public DbSet<AttendanceDeviceEvent> AttendanceDeviceEvents => Set<AttendanceDeviceEvent>();
+    public DbSet<PayrollRunReview> PayrollRunReviews => Set<PayrollRunReview>();
+    public DbSet<PayrollRunItemSnapshot> PayrollRunItemSnapshots => Set<PayrollRunItemSnapshot>();
+    public DbSet<PayrollAdjustment> PayrollAdjustments => Set<PayrollAdjustment>();
+    public DbSet<PayrollMonthLock> PayrollMonthLocks => Set<PayrollMonthLock>();
+    public DbSet<SalaryStructureTemplate> SalaryStructureTemplates => Set<SalaryStructureTemplate>();
+    public DbSet<SalaryStructureTemplateVersion> SalaryStructureTemplateVersions => Set<SalaryStructureTemplateVersion>();
+    public DbSet<StatutoryRuleVersion> StatutoryRuleVersions => Set<StatutoryRuleVersion>();
+    public DbSet<StatutoryEstablishment> StatutoryEstablishments => Set<StatutoryEstablishment>();
+    public DbSet<EsiPayrollConfiguration> EsiPayrollConfigurations => Set<EsiPayrollConfiguration>();
+    public DbSet<EsiPolicy> EsiPolicies => Set<EsiPolicy>();
+    public DbSet<PfCoverageConfiguration> PfCoverageConfigurations => Set<PfCoverageConfiguration>();
+    public DbSet<EmployeeStatutoryEnrollment> EmployeeStatutoryEnrollments => Set<EmployeeStatutoryEnrollment>();
+    public DbSet<EmployeeStatutoryProfileVersion> EmployeeStatutoryProfileVersions => Set<EmployeeStatutoryProfileVersion>();
+    public DbSet<SalaryTdsDecision> SalaryTdsDecisions => Set<SalaryTdsDecision>();
+    public DbSet<PayrollComponentStatutoryTreatment> PayrollComponentStatutoryTreatments => Set<PayrollComponentStatutoryTreatment>();
+    public DbSet<StatutoryOverride> StatutoryOverrides => Set<StatutoryOverride>();
 
-    public DbSet<WorkCalendarPolicy> WorkCalendarPolicies { get; set; }
-    public DbSet<WorkCalendarHoliday> WorkCalendarHolidays { get; set; }
-    public DbSet<AttendancePolicy> AttendancePolicies { get; set; }
-    public DbSet<PayrollPolicy> PayrollPolicies { get; set; }
-    public DbSet<HrPolicyAssignment> HrPolicyAssignments { get; set; }
-    public DbSet<HrPolicyVersion> HrPolicyVersions { get; set; }
-    public DbSet<HrAuditEvent> HrAuditEvents { get; set; }
-    public DbSet<HrDashboardPreview> HrDashboardPreviews { get; set; }
-    public DbSet<HrDashboardRefreshRun> HrDashboardRefreshRuns { get; set; }
-    public DbSet<ProfessionalReviewCycle> ProfessionalReviewCycles { get; set; }
-    public DbSet<PerformanceTemplate> PerformanceTemplates { get; set; }
-    public DbSet<PerformanceTemplateSection> PerformanceTemplateSections { get; set; }
-    public DbSet<PerformanceTemplateCriterion> PerformanceTemplateCriteria { get; set; }
-    public DbSet<PerformanceReviewAssignment> PerformanceReviewAssignments { get; set; }
-    public DbSet<PerformanceReviewStage> PerformanceReviewStages { get; set; }
-    public DbSet<PerformanceReviewResponse> PerformanceReviewResponses { get; set; }
-    public DbSet<ClassroomObservation> ClassroomObservations { get; set; }
-    public DbSet<PerformanceEvidence> PerformanceEvidence { get; set; }
-    public DbSet<PerformanceFeedback> PerformanceFeedback { get; set; }
-    public DbSet<PerformanceOutcome> PerformanceOutcomes { get; set; }
-    public DbSet<DevelopmentPlan> DevelopmentPlans { get; set; }
-    public DbSet<PerformanceAuditEvent> PerformanceAuditEvents { get; set; }
-    public DbSet<AppraisalRubric> AppraisalRubrics { get; set; }
-    public DbSet<AppraisalCycle> AppraisalCycles { get; set; }
-    public DbSet<StaffAppraisal> StaffAppraisals { get; set; }
-    public DbSet<TeacherPilotCohort> TeacherPilotCohorts { get; set; }
-    public DbSet<TeacherPilotMember> TeacherPilotMembers { get; set; }
-    public DbSet<TeacherGrowthPlan> TeacherGrowthPlans { get; set; }
-    public DbSet<TeacherCpdClaim> TeacherCpdClaims { get; set; }
-    public DbSet<TeacherCpdVerification> TeacherCpdVerifications { get; set; }
-    public DbSet<TeacherPilotCommandReceipt> TeacherPilotCommandReceipts { get; set; }
-    public DbSet<SchoolCpdPeriod> SchoolCpdPeriods { get; set; }
-    public DbSet<SchoolCpdParticipant> SchoolCpdParticipants { get; set; }
-    public DbSet<SchoolCpdSession> SchoolCpdSessions { get; set; }
-    public DbSet<HrReportExportJob> HrReportExportJobs { get; set; }
-    public DbSet<HrReportTemplate> HrReportTemplates { get; set; }
-    public DbSet<HrReportRun> HrReportRuns { get; set; }
-    public DbSet<HrReportRunPage> HrReportRunPages { get; set; }
+    public DbSet<WorkCalendarPolicy> WorkCalendarPolicies => Set<WorkCalendarPolicy>();
+    public DbSet<WorkCalendarHoliday> WorkCalendarHolidays => Set<WorkCalendarHoliday>();
+    public DbSet<AttendancePolicy> AttendancePolicies => Set<AttendancePolicy>();
+    public DbSet<PayrollPolicy> PayrollPolicies => Set<PayrollPolicy>();
+    public DbSet<HrPolicyAssignment> HrPolicyAssignments => Set<HrPolicyAssignment>();
+    public DbSet<HrPolicyVersion> HrPolicyVersions => Set<HrPolicyVersion>();
+    public DbSet<HrAuditEvent> HrAuditEvents => Set<HrAuditEvent>();
+    public DbSet<HrDashboardPreview> HrDashboardPreviews => Set<HrDashboardPreview>();
+    public DbSet<HrDashboardRefreshRun> HrDashboardRefreshRuns => Set<HrDashboardRefreshRun>();
+    public DbSet<ProfessionalReviewCycle> ProfessionalReviewCycles => Set<ProfessionalReviewCycle>();
+    public DbSet<PerformanceTemplate> PerformanceTemplates => Set<PerformanceTemplate>();
+    public DbSet<PerformanceTemplateSection> PerformanceTemplateSections => Set<PerformanceTemplateSection>();
+    public DbSet<PerformanceTemplateCriterion> PerformanceTemplateCriteria => Set<PerformanceTemplateCriterion>();
+    public DbSet<PerformanceReviewAssignment> PerformanceReviewAssignments => Set<PerformanceReviewAssignment>();
+    public DbSet<PerformanceReviewStage> PerformanceReviewStages => Set<PerformanceReviewStage>();
+    public DbSet<PerformanceReviewResponse> PerformanceReviewResponses => Set<PerformanceReviewResponse>();
+    public DbSet<ClassroomObservation> ClassroomObservations => Set<ClassroomObservation>();
+    public DbSet<PerformanceEvidence> PerformanceEvidence => Set<PerformanceEvidence>();
+    public DbSet<PerformanceFeedback> PerformanceFeedback => Set<PerformanceFeedback>();
+    public DbSet<PerformanceOutcome> PerformanceOutcomes => Set<PerformanceOutcome>();
+    public DbSet<DevelopmentPlan> DevelopmentPlans => Set<DevelopmentPlan>();
+    public DbSet<PerformanceAuditEvent> PerformanceAuditEvents => Set<PerformanceAuditEvent>();
+    public DbSet<AppraisalRubric> AppraisalRubrics => Set<AppraisalRubric>();
+    public DbSet<AppraisalCycle> AppraisalCycles => Set<AppraisalCycle>();
+    public DbSet<StaffAppraisal> StaffAppraisals => Set<StaffAppraisal>();
+    public DbSet<TeacherPilotCohort> TeacherPilotCohorts => Set<TeacherPilotCohort>();
+    public DbSet<TeacherPilotMember> TeacherPilotMembers => Set<TeacherPilotMember>();
+    public DbSet<TeacherGrowthPlan> TeacherGrowthPlans => Set<TeacherGrowthPlan>();
+    public DbSet<TeacherCpdClaim> TeacherCpdClaims => Set<TeacherCpdClaim>();
+    public DbSet<TeacherCpdVerification> TeacherCpdVerifications => Set<TeacherCpdVerification>();
+    public DbSet<TeacherPilotCommandReceipt> TeacherPilotCommandReceipts => Set<TeacherPilotCommandReceipt>();
+    public DbSet<SchoolCpdPeriod> SchoolCpdPeriods => Set<SchoolCpdPeriod>();
+    public DbSet<SchoolCpdParticipant> SchoolCpdParticipants => Set<SchoolCpdParticipant>();
+    public DbSet<SchoolCpdSession> SchoolCpdSessions => Set<SchoolCpdSession>();
+    public DbSet<HrReportExportJob> HrReportExportJobs => Set<HrReportExportJob>();
+    public DbSet<HrReportTemplate> HrReportTemplates => Set<HrReportTemplate>();
+    public DbSet<HrReportRun> HrReportRuns => Set<HrReportRun>();
+    public DbSet<HrReportRunPage> HrReportRunPages => Set<HrReportRunPage>();
 
-    public DbSet<HolidayType> HolidayTypes { get; set; }
-    public DbSet<EventType> EventTypes { get; set; }
-    public DbSet<Holiday> Holidays { get; set; }
-    public DbSet<Event> Events { get; set; }
+    public DbSet<HolidayType> HolidayTypes => Set<HolidayType>();
+    public DbSet<EventType> EventTypes => Set<EventType>();
+    public DbSet<Holiday> Holidays => Set<Holiday>();
+    public DbSet<Event> Events => Set<Event>();
 
-    public DbSet<AnnouncementType> AnnouncementTypes { get; set; }
+    public DbSet<AnnouncementType> AnnouncementTypes => Set<AnnouncementType>();
 
-    public DbSet<ShikshaMitra.Groups.Group> Groups { get; set; }
-    public DbSet<ShikshaMitra.Groups.GroupStudentRule> GroupStudentRules { get; set; }
-    public DbSet<ShikshaMitra.Groups.GroupEmployeeRule> GroupEmployeeRules { get; set; }
-    public DbSet<ShikshaMitra.Groups.GroupMember> GroupMembers { get; set; }
+    public DbSet<ShikshaMitra.Groups.Group> Groups => Set<ShikshaMitra.Groups.Group>();
+    public DbSet<ShikshaMitra.Groups.GroupStudentRule> GroupStudentRules => Set<ShikshaMitra.Groups.GroupStudentRule>();
+    public DbSet<ShikshaMitra.Groups.GroupEmployeeRule> GroupEmployeeRules => Set<ShikshaMitra.Groups.GroupEmployeeRule>();
+    public DbSet<ShikshaMitra.Groups.GroupMember> GroupMembers => Set<ShikshaMitra.Groups.GroupMember>();
 }

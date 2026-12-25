@@ -18,15 +18,15 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<PayrollPreviewRun> PayrollPreviewRuns { get; set; }
-	public DbSet<PayrollPreviewEmployee> PayrollPreviewEmployees { get; set; }
-	public DbSet<PayrollMonthRevision> PayrollMonthRevisions { get; set; }
-	public DbSet<PayrollInputRevision> PayrollInputRevisions { get; set; }
-	public DbSet<PayrollApprovalSettings> PayrollApprovalSettings { get; set; }
-	public DbSet<PayrollSubmission> PayrollSubmissions { get; set; }
-	public DbSet<PayrollSubmissionEmployee> PayrollSubmissionEmployees { get; set; }
-	public DbSet<PayrollEmployeeClaim> PayrollEmployeeClaims { get; set; }
-	public DbSet<PayrollCommandReceipt> PayrollCommandReceipts { get; set; }
+	public DbSet<PayrollPreviewRun> PayrollPreviewRuns => Set<PayrollPreviewRun>();
+	public DbSet<PayrollPreviewEmployee> PayrollPreviewEmployees => Set<PayrollPreviewEmployee>();
+	public DbSet<PayrollMonthRevision> PayrollMonthRevisions => Set<PayrollMonthRevision>();
+	public DbSet<PayrollInputRevision> PayrollInputRevisions => Set<PayrollInputRevision>();
+	public DbSet<PayrollApprovalSettings> PayrollApprovalSettings => Set<PayrollApprovalSettings>();
+	public DbSet<PayrollSubmission> PayrollSubmissions => Set<PayrollSubmission>();
+	public DbSet<PayrollSubmissionEmployee> PayrollSubmissionEmployees => Set<PayrollSubmissionEmployee>();
+	public DbSet<PayrollEmployeeClaim> PayrollEmployeeClaims => Set<PayrollEmployeeClaim>();
+	public DbSet<PayrollCommandReceipt> PayrollCommandReceipts => Set<PayrollCommandReceipt>();
 
 	public override int SaveChanges(bool acceptAllChangesOnSuccess)
 	{

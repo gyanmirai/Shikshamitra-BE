@@ -61,6 +61,28 @@ public sealed partial class HrNotificationDeliveryApi_Tests
 		}
 	}
 
+	[HrNotificationPostgresFact]
+	public async Task Whole_catalogue_checks_templates_together_and_rejects_an_unavailable_revision()
+	{
+		await using var notices = await Factory.UseHrNotificationsAsync();
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
+		var initial = (await admin.GetFromJsonAsync<HrNotificationSettingsDto>(Events, JsonOptions))!;
+		var changes = initial.Events.Select(x => new HrNotificationChangeDto(x.EventKey, true, false, x.ConcurrencyStamp)).ToArray();
+		factory.Commands.Reset();
+		await ExpectBatchAsync(admin, new { changes }, HttpStatusCode.OK);
+		// Includes school access and save. Checking each enabled template separately used 46 commands.
+		factory.Commands.Count.ShouldBeLessThanOrEqualTo(18);
+		var saved = (await admin.GetFromJsonAsync<HrNotificationSettingsDto>(Events, JsonOptions))!;
+		await DatabaseAsync(async db => await db.Set<CommunicationTemplateRevision>().Where(x => x.EventKey == LeaveApproved)
+			.ExecuteUpdateAsync(update => update.SetProperty(x => x.IsRetired, true)));
+		var pair = saved.Events.Where(x => x.EventKey is LeaveSubmitted or LeaveApproved)
+			.Select(x => new HrNotificationChangeDto(x.EventKey, x.EventKey == LeaveApproved, false, x.ConcurrencyStamp)).ToArray();
+		using var rejected = await admin.PutAsJsonAsync(Events, new { changes = pair }, JsonOptions);
+		rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await rejected.Content.ReadAsStringAsync());
+		(await rejected.Content.ReadAsStringAsync()).ShouldContain(NotificationErrorCodes.TemplateInvalid);
+		(await admin.GetFromJsonAsync<HrNotificationSettingsDto>(Events, JsonOptions))!.Events.ShouldBe(saved.Events);
+	}
+
 	private static async Task ExpectBatchAsync(HttpClient client, object body, HttpStatusCode status)
 	{
 		using var response = await client.PutAsJsonAsync(Events, body, JsonOptions);

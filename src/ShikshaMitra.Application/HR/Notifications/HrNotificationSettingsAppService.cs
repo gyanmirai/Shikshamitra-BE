@@ -69,15 +69,19 @@ public class HrNotificationSettingsAppService(HrNotificationAccess access, HrNot
 				throw new BusinessException(NotificationErrorCodes.RuleConfigurationInvalid);
 		}
 
-		foreach (var change in changes)
+		var selections = changes.Select(change =>
 		{
 			var definition = definitions[change.EventKey];
-			var rule = saved[change.EventKey];
 			CommunicationChannelType[] channels = change.EmailEnabled
 				? [CommunicationChannelType.InApp, CommunicationChannelType.Email] : [CommunicationChannelType.InApp];
 			var settings = HrNotificationDefaults.Configuration(tenantId, definition, channels);
-			await templates.EnsureAsync(tenantId, School, definition, settings, change.Enabled, cancellationToken);
-			rule.Configure(change.Enabled, codec.Serialize(settings, definition), rule.ConcurrencyStamp);
+			return (definition, settings, change.Enabled);
+		}).ToArray();
+		await templates.EnsureBatchAsync(tenantId, School, selections, cancellationToken);
+		foreach (var (definition, settings, enabled) in selections)
+		{
+			var rule = saved[definition.EventKey];
+			rule.Configure(enabled, codec.Serialize(settings, definition), rule.ConcurrencyStamp);
 		}
 
 		await CurrentUnitOfWork!.SaveChangesAsync(cancellationToken);

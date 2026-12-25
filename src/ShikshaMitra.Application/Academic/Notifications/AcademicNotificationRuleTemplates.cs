@@ -27,6 +27,31 @@ public sealed class AcademicNotificationRuleTemplates(IRepository<CommunicationT
 		if (enabled) await snapshots.PinAsync(configuration, definition, cancellationToken);
 	}
 
+	// Check each rule against its own template IDs, even when two rules share a channel or recipient kind.
+	internal async Task EnsureBatchAsync(Guid tenant, NotificationRuleScope scope,
+		IReadOnlyList<(NotificationEventDefinition Definition, NotificationRuleRuntimeConfiguration Configuration, bool Enabled)> rules,
+		CancellationToken cancellationToken)
+	{
+		var ids = rules.SelectMany(x => x.Configuration.TemplateIds).Distinct().ToArray();
+		var query = await GetScopedRevisionsAsync(tenant, scope, ids, currentOnly: false);
+		var rows = await queries.ToListAsync(query.Select(x => new
+		{
+			x.TemplateId, x.EventKey, x.SchemaVersion, x.RecipientKind, x.Channel, x.LanguageCode, x.IsPublished
+		}), cancellationToken);
+		var byEvent = rows.ToLookup(x => x.EventKey, StringComparer.Ordinal);
+		foreach (var (definition, configuration, enabled) in rules)
+		{
+			var kinds = NotificationTemplateSnapshotSelector.RecipientKinds(configuration, definition);
+			var matches = byEvent[definition.EventKey].Where(x => x.SchemaVersion == definition.SchemaVersion &&
+				(!enabled || x.IsPublished) && configuration.TemplateIds.Contains(x.TemplateId) &&
+				kinds.Contains(x.RecipientKind) && configuration.Channels.Contains(x.Channel)).ToArray();
+			if (matches.Select(x => x.TemplateId).Distinct().Count() != configuration.TemplateIds.Count)
+				throw new BusinessException(NotificationErrorCodes.TemplateInvalid);
+			if (enabled) NotificationTemplateSnapshotSelector.EnsureCoverage(configuration, kinds,
+				matches.Select(x => (x.RecipientKind, x.Channel, x.LanguageCode)).ToArray());
+		}
+	}
+
 	internal async Task<IReadOnlyList<CommunicationTemplateRevision>> LoadSampleRevisionsAsync(Guid tenant,
 		NotificationRuleScope scope, NotificationEventDefinition definition, NotificationRuleRuntimeConfiguration configuration,
 		CancellationToken cancellationToken)
@@ -43,15 +68,21 @@ public sealed class AcademicNotificationRuleTemplates(IRepository<CommunicationT
 		var ids = configuration.TemplateIds.ToArray();
 		var channels = configuration.Channels.ToArray();
 		var kinds = NotificationTemplateSnapshotSelector.RecipientKinds(configuration, definition);
+		var scoped = await GetScopedRevisionsAsync(tenant, scope, ids, currentOnly);
+		return scoped.Where(revision => (!publishedOnly || revision.IsPublished) &&
+			revision.EventKey == definition.EventKey && revision.SchemaVersion == definition.SchemaVersion &&
+			Enumerable.Contains(kinds, revision.RecipientKind) && Enumerable.Contains(channels, revision.Channel));
+	}
+
+	private async Task<IQueryable<CommunicationTemplateRevision>> GetScopedRevisionsAsync(Guid tenant,
+		NotificationRuleScope scope, Guid[] ids, bool currentOnly)
+	{
 		return from header in await headers.GetQueryableAsync()
 			join revision in await revisions.GetQueryableAsync() on header.Id equals revision.TemplateId
 			where header.TenantId == tenant && revision.TenantId == tenant && !header.IsDeleted &&
-				!revision.IsDeleted && !revision.IsRetired && (!publishedOnly || revision.IsPublished) &&
+				!revision.IsDeleted && !revision.IsRetired && Enumerable.Contains(ids, header.Id) &&
 				(!currentOnly || header.CurrentNotificationRevisionId == revision.Id) &&
-				(header.AcademicMediumId == null || header.AcademicMediumId == scope.MediumId) &&
-				revision.EventKey == definition.EventKey && revision.SchemaVersion == definition.SchemaVersion &&
-				Enumerable.Contains(ids, header.Id) && Enumerable.Contains(kinds, revision.RecipientKind) &&
-				Enumerable.Contains(channels, revision.Channel)
+				(header.AcademicMediumId == null || header.AcademicMediumId == scope.MediumId)
 			select revision;
 	}
 }

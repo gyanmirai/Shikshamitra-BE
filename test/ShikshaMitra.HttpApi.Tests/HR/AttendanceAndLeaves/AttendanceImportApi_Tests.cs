@@ -716,7 +716,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		await ApplyAsync("Present", 0);
 	}
 
-	private static MultipartFormDataContent BuildCsvUpload(string row)
+	internal static MultipartFormDataContent BuildCsvUpload(string row)
 	{
 		var content = new MultipartFormDataContent();
 		var csv = string.Join(Environment.NewLine,

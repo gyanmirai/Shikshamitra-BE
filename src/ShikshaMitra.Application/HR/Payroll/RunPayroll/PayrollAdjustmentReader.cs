@@ -19,10 +19,13 @@ public class PayrollAdjustmentReader(
 	ICurrentTenant currentTenant)
 	: ITransientDependency
 {
-	public async Task ValidateEarningComponentAsync(PayrollAdjustmentRequest request)
+	public Task ValidateEarningComponentAsync(PayrollAdjustmentRequest request) =>
+		ValidateEarningComponentAsync(request.EarningComponentId, request.IsEarning);
+
+	internal async Task ValidateEarningComponentAsync(Guid? earningComponentId, bool isEarning)
 	{
-		if (request.EarningComponentId is not Guid componentId) return;
-		if (!request.IsEarning || !await earningComponents.AnyAsync(component =>
+		if (earningComponentId is not Guid componentId) return;
+		if (!isEarning || !await earningComponents.AnyAsync(component =>
 			component.Id == componentId && component.IsActive && component.TenantId == currentTenant.Id))
 			throw new BusinessException(HRErrorCodes.EmployeePayrollInvalidEarningComponent);
 	}

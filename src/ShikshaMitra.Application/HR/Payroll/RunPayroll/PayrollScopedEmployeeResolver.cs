@@ -62,14 +62,14 @@ public class PayrollScopedEmployeeResolver(
 		var monthEnd = PayrollRunRules.GetPayrollMonthEndDate(year, month);
 		var candidates = await queries.ToListAsync(FilterPayrollCandidates(employeeQuery, monthStart, monthEnd)
 			.Select(x => new { x.Id, x.DateOfJoining, x.CreationTime, x.EmployeeStatusType,
-				x.StatusEffectiveDate, x.StatusLastChangedAt }));
+				x.StatusEffectiveDate, x.StatusLastChangedAt, x.FinalPayMonth }));
 		return candidates.Where(x => EmployeeLifecycleEligibility.IsEligibleForPayrollMonth(
 			x.DateOfJoining, x.CreationTime, x.EmployeeStatusType, x.StatusEffectiveDate,
-			x.StatusLastChangedAt, monthStart, monthEnd))
+			x.StatusLastChangedAt, x.FinalPayMonth, monthStart, monthEnd))
 			.Select(x => x.Id).ToList();
 	}
 
-	private static IQueryable<Employee> FilterPayrollCandidates(IQueryable<Employee> employeeQuery,
+	internal static IQueryable<Employee> FilterPayrollCandidates(IQueryable<Employee> employeeQuery,
 		DateOnly monthStart, DateOnly monthEnd)
 	{
 		// Every representable joining date is within the upper bound of the final month.
@@ -84,6 +84,7 @@ public class PayrollScopedEmployeeResolver(
 		return employeeQuery.Where(employee =>
 			((!employee.EmployeeStatusType.HasValue) ||
 			 employee.EmployeeStatusType == EmployeeStatusType.Active ||
+			 employee.FinalPayMonth == monthStart ||
 			 (employee.EmployeeStatusType != EmployeeStatusType.Active &&
 			  ((employee.StatusEffectiveDate.HasValue &&
 			    employee.StatusEffectiveDate.Value >= monthStart) ||

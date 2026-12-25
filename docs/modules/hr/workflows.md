@@ -103,6 +103,21 @@ A returning person cannot approve through an earlier login what they started wit
 Clearance reviews recorded before an undone exit do not count toward a later one.
 Neither correction is available once a return has been recorded.
 
+### Final settlement
+
+After a permanent exit, a payroll operator can add unused leave, notice and other dues or recoveries to the leaver's last pay.
+The settlement joins the exit month's payroll, or the next open month within 12 months when the exit month is locked.
+A month after the exit pays only the settlement, with no salary, attendance, PF or professional tax for days not worked.
+Leave and notice days use the same daily rate as leave encashment.
+The agreed notice in the service book is a suggestion only, and the operator chooses whether to deduct it, pay it or leave it.
+Decide pending leave first because it changes the unused days.
+The amounts become payroll adjustments and follow the school's usual review, TDS check, approval and lock.
+A recovery larger than the pay leaves a negative net pay, which blocks the lock until the settlement is changed.
+An open settlement can be changed or withdrawn until its payroll locks, and further dues then need a new settlement in a later month.
+Correcting or undoing an exit withdraws an open settlement.
+A locked one stays as paid, so recover or add any difference by hand.
+Gratuity is not calculated and can be entered as a named due.
+
 For a return, start a new employment from the last closed record in the same school.
 Supply an assignable role and initial shift and complete fresh payroll setup.
 The prior employee retains their personal details, access history and clearance tasks.
@@ -142,6 +157,14 @@ Authorized operators can still unlock a previously locked future day.
 
 Manual attendance saves synchronize attendance-owned teacher unavailability inside the authorized, employee-scoped save workflow. The synchronization service uses a unit of work and preserves overlapping records from other sources. An authorized HR operator does not need the administrator role to persist this derived fact. Present cancels only attendance-owned unavailability; it does not cancel substitution duties.
 The HR quick-substitution workflow uses the existing Academic APIs: affected periods require Timetable Management View and are filtered by UserScope; creation requires Timetable Management Add at the application-service boundary and validates the target scope and current substitute/room conflicts. Attendance permission alone does not grant assignment authority. Teacher conflicts recognize both employee IDs and linked user IDs in published timetable slots.
+
+### Manual corrections
+
+The attendance policy's manual correction choice controls edits by hand to saved attendance.
+When it is off, saved statuses and times stay as recorded in manual attendance, the register and file imports.
+Staff on device capture are then marked only by the device.
+Staff on manual capture can still receive their first mark for a day, and remarks stay editable.
+Turn the choice on in the policy that covers the date to correct a mistake.
 
 ### Attendance file confirmation
 
@@ -391,7 +414,7 @@ The employee contribution remains a deduction, while an eligible employer share 
 Users with override approval permission can review immutable exception history and add a dated exception with a mandatory reason and optional evidence reference.
 
 Finalized and Paid salary slips are both immutable payroll facts and both block attendance, policy, component, preview-refresh, and month-lock changes that would invalidate their snapshots.
-An exiting employee remains eligible for the final employment month and is excluded from following months.
+An exiting employee remains eligible for the final employment month and is excluded from following months unless a [final settlement](#final-settlement) is paid there.
 Payroll and correction preparation filter attendance and approved leave using the existing inclusive employment lifecycle boundary.
 This prevents retained post-exit punches, overtime and paid leave from increasing earned pay after a retroactive exit.
 Source attendance and leave records remain intact, and locked or issued payroll stays immutable.
@@ -403,7 +426,7 @@ It cannot add days beyond the original evidence, so a later corrected last day o
 A returning person's payroll cannot lock while an earlier employment record has pay for the same days (`PREVIOUS_EMPLOYMENT_PAY_OVERLAP`).
 Correct the earlier payslip, then calculate again.
 Applying or settling that correction clears the returning record's unlocked calculation for the month.
-An earlier payslip already marked paid cannot be corrected this way because recovery needs a later payroll month and a leaver has none.
+An earlier payslip already marked paid cannot be corrected this way because recovery needs a later payroll month, which a leaver does not normally have.
 The returning person's payroll stays blocked for that month until the overlap is resolved.
 An exit and return in the same month add `SAME_MONTH_REHIRE_REVIEW` to both records because PF and professional tax could each apply a monthly limit twice.
 That warning does not block the lock.

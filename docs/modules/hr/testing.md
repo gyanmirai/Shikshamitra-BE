@@ -334,6 +334,9 @@ Run `PayrollCloseReconciliation_Tests` alone with a fresh disposable loopback `p
 It pauses one HTTP close inside payslip issuance until the competing request has retried the same school and month lease.
 It checks exact retries, competing operation IDs, two months of ESI and professional tax, advance recovery, receipt visibility, frozen PDF hashes and capture-only email delivery.
 
+Run `FinalSettlementPayroll_Tests` alone with a separate empty loopback `payroll_tests_*` database in `PAYROLL_REHIRE_TEST_POSTGRES`.
+It locks a settlement in a month after the exit and checks that only the settlement is paid.
+`AttendanceManualCorrectionApi_Tests` covers the manual correction choice in manual attendance, the register, device punches and imports.
 Run `LeaveEncashmentPayroll_Tests` alone with a separate empty loopback `payroll_tests_*` database in `PAYROLL_WORKFLOW_TEST_POSTGRES`.
 It exercises the year-end preview, repeated finalization, single system adjustment and issued net pay with a future salary revision.
 Run `LeaveYearEndSettlementWorkflow_Tests` for missing approved salary, stale review, carry-forward and blocked payroll cases.

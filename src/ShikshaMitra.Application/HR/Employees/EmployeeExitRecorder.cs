@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.WorkShifts;
 using Volo.Abp.Authorization;
 using Volo.Abp.DependencyInjection;
@@ -18,6 +19,7 @@ public class EmployeeExitRecorder(
 	EmployeeAccountExit accountExit,
 	LeaveEarlyReturnService leaves,
 	IEmployeeShiftWriteFence shiftFence,
+	FinalSettlementPoster finalSettlements,
 	IRepository<StaffServiceBookEntry, Guid> serviceBook,
 	IAsyncQueryableExecuter queries,
 	IGuidGenerator guids,
@@ -40,6 +42,7 @@ public class EmployeeExitRecorder(
 		var original = await FindCurrentExitAsync(employee.Id);
 		await shiftFence.LockAsync(employee.Id);
 		await leaves.ReverseExitCreditsUnderFenceAsync(employee.Id);
+		await finalSettlements.WithdrawAfterExitChangeAsync(employee);
 		if (correction.NewLastDay is not { } lastDay)
 		{
 			await InsertAsync(employee, StaffServiceEventType.ExitReversed, correction.PreviousLastDay,

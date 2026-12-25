@@ -47,7 +47,7 @@ public partial class LeaveYearEndSettlementWorkflow
 			var key = (resolved.PayrollPolicy.Id, resolved.PayrollWorkCalendarPolicy.Id);
 			if (!inputs.BasisDays.TryGetValue(key, out var basisDays))
 			{
-				basisDays = await ResolveEncashmentBasisDaysAsync(resolved, inputs.Year, inputs.Month);
+				basisDays = await payrollDayPriceReader.ReadBasisDaysAsync(resolved, inputs.Year, inputs.Month);
 				inputs.BasisDays.Add(key, basisDays);
 			}
 			if (basisDays <= 0m)
@@ -69,19 +69,6 @@ public partial class LeaveYearEndSettlementWorkflow
 			issues.Add(LeaveYearEndSettlementIssueCodes.PayrollPreviewRequired);
 			return 0m;
 		}
-	}
-
-	private async Task<decimal> ResolveEncashmentBasisDaysAsync(HrResolvedPolicies resolved, int year, int month)
-	{
-		var holidays = await payrollBasisPreviewResolver.GetIncludedWorkCalendarHolidaysAsync(
-			resolved.PayrollWorkCalendarPolicy.Id, year, month);
-		var workingUnitsByDate = PayrollMonthCalendar.BuildWorkingUnitsByDate(
-			year, month, holidays, resolved.PayrollPolicy.SaturdayWorkPolicy,
-			resolved.PayrollPolicy.GetHolidayOverrides(), resolved.PayrollWorkCalendarPolicy);
-		var issues = new List<string>();
-		var basis = payrollBasisPreviewResolver.Resolve(
-			resolved.PayrollPolicy, year, month, workingUnitsByDate, issues);
-		return issues.Count == 0 ? basis.BasisDays : 0m;
 	}
 
 	private async Task ApplyPayrollPostingIssuesAsync(IEnumerable<LeaveYearEndSettlementItem> items)

@@ -10,10 +10,10 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 internal static class AttendanceCaptureModeReadLookup
 {
-	internal static Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode> BuildFallbackLookup(
+	internal static Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureRule> BuildFallbackLookup(
 		List<Guid> employeeIds,
 		List<DateOnly> dates,
-		AttendanceCaptureMode fallback) =>
+		AttendanceCaptureRule fallback) =>
 		employeeIds
 			.SelectMany(employeeId => dates.Select(date => (employeeId, date)))
 			.ToDictionary(x => (x.employeeId, x.date), _ => fallback);
@@ -69,26 +69,26 @@ internal static class AttendanceCaptureModeReadLookup
 			.Distinct(StringComparer.OrdinalIgnoreCase)
 			.ToList();
 
-	internal static AttendanceCaptureMode ResolveCaptureMode(
+	internal static AttendanceCaptureRule ResolveRule(
 		HrPolicyAssignment? assignment,
 		Guid academicYearId,
-		AttendanceCaptureModePolicyLookup policyLookup,
-		AttendanceCaptureMode fallback)
+		AttendanceCaptureRulePolicyLookup policyLookup,
+		AttendanceCaptureRule fallback)
 	{
 		if (assignment is not null)
 		{
-			return policyLookup.AssignedModes.TryGetValue(assignment.AttendancePolicyId, out var policy) &&
+			return policyLookup.AssignedRules.TryGetValue(assignment.AttendancePolicyId, out var policy) &&
 			       policy.AcademicYearId == academicYearId
-				? policy.CaptureMode
+				? policy.Rule
 				: fallback;
 		}
 
-		return policyLookup.DefaultModes.GetValueOrDefault(academicYearId, fallback);
+		return policyLookup.DefaultRules.GetValueOrDefault(academicYearId, fallback);
 	}
 
 	private static string ToTargetKey(Guid id) => id.ToString("D").ToLowerInvariant();
 }
 
-internal sealed record AttendanceCaptureModePolicyLookup(
-	Dictionary<Guid, AttendanceCaptureMode> DefaultModes,
-	Dictionary<Guid, (Guid AcademicYearId, AttendanceCaptureMode CaptureMode)> AssignedModes);
+internal sealed record AttendanceCaptureRulePolicyLookup(
+	Dictionary<Guid, AttendanceCaptureRule> DefaultRules,
+	Dictionary<Guid, (Guid AcademicYearId, AttendanceCaptureRule Rule)> AssignedRules);

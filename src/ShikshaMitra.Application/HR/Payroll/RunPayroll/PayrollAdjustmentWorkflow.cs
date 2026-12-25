@@ -88,8 +88,10 @@ public partial class PayrollAdjustmentWorkflow(
 		string reason,
 		string? description,
 		string sourceType,
-		Guid sourceId)
+		Guid sourceId,
+		Guid? earningComponentId = null)
 	{
+		await adjustmentReader.ValidateEarningComponentAsync(earningComponentId, isEarning);
 		await EnsureSystemPostingMonthUnlockedAsync(internalMonthYear, employeeId);
 
 		var query = await payrollAdjustmentRepository.GetQueryableAsync();
@@ -111,14 +113,15 @@ public partial class PayrollAdjustmentWorkflow(
 				description,
 				sourceType,
 				sourceId,
-				isSystemGenerated: true);
+				isSystemGenerated: true,
+				earningComponentId);
 			await payrollAdjustmentRepository.InsertAsync(existing, autoSave: true);
 			return PayrollRunProjection.ToAdjustmentDto(existing);
 		}
 
 		existing.UpdatePostingScope(internalMonthYear, employeeId);
 		existing.SetSource(sourceType, sourceId, isSystemGenerated: true);
-		existing.Update(name, amount, isEarning, reason, description);
+		existing.Update(name, amount, isEarning, reason, description, earningComponentId);
 		await payrollAdjustmentRepository.UpdateAsync(existing, autoSave: true);
 		return PayrollRunProjection.ToAdjustmentDto(existing);
 	}

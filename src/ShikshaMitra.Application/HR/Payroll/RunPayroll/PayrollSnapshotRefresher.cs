@@ -83,18 +83,8 @@ public partial class PayrollSnapshotRefresher(
 
 		var monthStart = DateOnly.FromDateTime(new DateTime(year, month, 1));
 		var monthEnd = PayrollRunRules.GetPayrollMonthEndDate(year, month);
-		var joinedEndExclusive = monthEnd.ToDateTime(TimeOnly.MinValue).AddDays(1);
-		var candidates = await employeeRepository.GetListAsync(employee =>
-			requestedSet.Contains(employee.Id) &&
-			((employee.DateOfJoining.HasValue && employee.DateOfJoining.Value <= monthEnd) ||
-			 (!employee.DateOfJoining.HasValue && employee.CreationTime < joinedEndExclusive)) &&
-			((!employee.EmployeeStatusType.HasValue) ||
-			 employee.EmployeeStatusType == EmployeeStatusType.Active ||
-			 (employee.EmployeeStatusType != EmployeeStatusType.Active &&
-			  ((employee.StatusEffectiveDate.HasValue &&
-				employee.StatusEffectiveDate.Value >= monthStart) ||
-			   (!employee.StatusEffectiveDate.HasValue &&
-				employee.StatusLastChangedAt.HasValue)))));
+		var candidates = await queries.ToListAsync(PayrollScopedEmployeeResolver.FilterPayrollCandidates(
+			(await employeeRepository.GetQueryableAsync()).Where(employee => requestedSet.Contains(employee.Id)), monthStart, monthEnd));
 
 		return candidates
 			.Where(employee => EmployeeLifecycleEligibility.IsEligibleForPayrollMonth(employee, monthStart, monthEnd))

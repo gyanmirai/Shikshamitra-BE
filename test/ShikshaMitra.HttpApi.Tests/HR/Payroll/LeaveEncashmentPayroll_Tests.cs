@@ -141,7 +141,7 @@ public class LeaveEncashmentPayroll_Tests
 		return years.Single(x => x.StartDate <= today && x.EndDate >= today);
 	}
 
-	private static async Task AssignPoliciesAsync(ShikshaMitraApiTestFactory factory, AcademicYear year, Guid employeeId)
+	internal static async Task AssignPoliciesAsync(ShikshaMitraApiTestFactory factory, AcademicYear year, Guid employeeId)
 	{
 		using var scope = factory.Services.CreateScope();
 		var services = scope.ServiceProvider;

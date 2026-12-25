@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp;
 using Volo.Abp.Authorization;
@@ -24,6 +25,7 @@ public partial class LeaveEarlyReturnService(
 	AttendancePayrollWriteGuard payrollGuard,
 	PayrollSnapshotReviewInvalidator payrollReviews,
 	EmploymentPersonReader people,
+	HrNotificationCapture notifications,
 	ICurrentUser currentUser) : ITransientDependency
 {
 	internal async Task<EmployeeLeaveEarlyReturn> EndUnderFenceAsync(EmployeeLeave leave, DateOnly returnDate, string reason)
@@ -55,6 +57,7 @@ public partial class LeaveEarlyReturnService(
 		await leaves.UpdateAsync(leave);
 		await earlyReturns.InsertAsync(record);
 		await payrollReviews.InvalidateLeaveDaysAsync(leave.EmployeeId, leave.StartDateOnly, previousEnd);
+		await notifications.LeaveCreditChangedAsync(record);
 		return record;
 	}
 
@@ -80,6 +83,7 @@ public partial class LeaveEarlyReturnService(
 		leaveManager.DecideCredit(leave, record, approve, UserId(), remarks);
 		await leaves.UpdateAsync(leave);
 		await earlyReturns.UpdateAsync(record);
+		await notifications.LeaveCreditChangedAsync(record);
 		return record;
 	}
 

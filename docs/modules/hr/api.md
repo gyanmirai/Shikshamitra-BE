@@ -336,6 +336,7 @@ Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 | Attendance register | `/api/hr/attendance/register*` | `HR.AttendanceAndLeave.AttendanceTracking.*` |
 | Attendance notification history | `GET /api/attendance/notifications` and `GET /api/attendance/notifications/{id}` | `HR.Notification.View` with school-wide scope in the current tenant |
 | Onboarding invitation introduction | `GET` and `PUT /api/hr/notifications/invitation-introduction` | School-wide scope plus `HR.Notification.View` and `HR.Employee.EmployeeOnboarding.View`. Writing also requires Notification Add and Onboarding Edit. |
+| HR event notifications | `GET /api/hr/notifications/events` and `PUT /api/hr/notifications/events/{eventKey}` | School-wide scope and `HR.Notification.View`. Saving also requires Add. |
 | Automated attendance notification settings | `/api/attendance/automated-notifications` | School-wide scope and `HR.Notification.View`. Creating and updating require Add. Removal requires Delete. |
 | Attendance import | `/api/attendance-import/*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance runs | `/api/hr/attendance/automated-runs*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
@@ -1536,6 +1537,19 @@ Only explicit transient rejection can retry automatically, after one and then fi
 `FAILED` is a terminal rejection.
 An unknown provider response or a claim outstanding for 15 minutes becomes `UNCERTAIN`.
 Check provider records before considering any separate contact.
+
+### HR event notifications
+
+`GET /api/hr/notifications/events` returns the [HR events](workflows.md#hr-notifications) with their category, in-app state, email state and `concurrencyStamp`.
+`isDeliveryAvailable` is false while the notification worker is disabled or paused for the school.
+`isEmailConfigured` is false until the school has an enabled email provider.
+Send `enabled`, `emailEnabled` and the `concurrencyStamp` that was read to `PUT /api/hr/notifications/events/{eventKey}`.
+Both choices are required, so leaving one out returns HTTP 400.
+The stamp is null until the school has stored rules.
+A stale stamp returns HTTP 409.
+Turning on email for an issued or corrected payslip returns HTTP 400 because payslip delivery sends that email.
+A change applies to new events only.
+Recipients read the notices through the shared personal inbox API.
 
 ## Reviewed payroll adjustments and statutory checks
 

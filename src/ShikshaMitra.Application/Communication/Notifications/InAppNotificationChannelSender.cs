@@ -89,7 +89,7 @@ public sealed class InAppNotificationChannelSender(ICurrentTenant tenant, IUnitO
 			if (exclusion != null) return Reject(exclusion);
 		}
 
-		if (TransportNotificationEventKeys.IsStaffSource(intent.SourceType))
+		if (TransportNotificationEventKeys.IsStaffSource(intent.SourceType) || HrNotificationEventKeys.IsSource(intent.SourceType))
 		{
 			if (transportReadiness == null) return Reject(NotificationErrorCodes.SourceUnavailable);
 			var decision = await transportReadiness.CheckAsync(intent, dispatch, now, cancellationToken);

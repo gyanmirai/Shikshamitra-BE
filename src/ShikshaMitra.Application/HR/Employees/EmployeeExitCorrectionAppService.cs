@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.Notifications;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -29,7 +30,8 @@ public class EmployeeExitCorrectionAppService(
 	EmployeeAccountExit accounts,
 	EmploymentPersonReader people,
 	IEmployeeCacheManager cache,
-	IDistributedEventBus events) : ApplicationService, IEmployeeExitCorrectionAppService
+	IDistributedEventBus events,
+	HrNotificationCapture notifications) : ApplicationService, IEmployeeExitCorrectionAppService
 {
 	private const int MaxListed = 20;
 
@@ -73,6 +75,7 @@ public class EmployeeExitCorrectionAppService(
 
 		var correction = new EmployeeExitCorrection(GuidGenerator.Create(), employee, lastDay, input.Reason, UserId());
 		await corrections.InsertAsync(correction, autoSave: true);
+		await notifications.ExitCorrectionChangedAsync(correction);
 		return ToDto(correction);
 	}
 
@@ -94,6 +97,7 @@ public class EmployeeExitCorrectionAppService(
 		{
 			correction.Decline(UserId(), Clock.Now, input.Remarks);
 			await corrections.UpdateAsync(correction, autoSave: true);
+			await notifications.ExitCorrectionChangedAsync(correction);
 			return ToDto(correction);
 		}
 
@@ -116,6 +120,7 @@ public class EmployeeExitCorrectionAppService(
 			TenantId = CurrentTenant.Id,
 			ChangedAt = Clock.Now
 		});
+		await notifications.ExitCorrectionChangedAsync(correction);
 		return ToDto(correction);
 	}
 

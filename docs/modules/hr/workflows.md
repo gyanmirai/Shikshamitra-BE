@@ -418,6 +418,40 @@ Reports and notifications expose HR data outside operational screens:
 See [HR reporting workspace](./references/reporting-workspace.md) for actors, states, exceptions, interfaces, and the controlled cleanup procedure.
 Generation never changes a template and downloads never reread HR source records.
 
+### HR notifications
+
+HR records its events on the school's shared notification queue, so they appear in the same inbox as other modules.
+Each notice is stored in the transaction that saves the business change, so a rollback leaves no notice.
+An exact retry of the same change does not create a second notice.
+
+| Event | Recipients | Opens |
+|---|---|---|
+| Leave submitted, or still waiting two days before it starts | Reporting managers above the employee and school administrators who can approve it | The request in Leave Center approvals |
+| Leave approved, rejected or cancelled by someone else | The employee | The request in My Leave |
+| Leave credit waiting for review | People who can review the credit | The request in Leave Center approvals |
+| Leave credit approved or declined | The employee | The request in My Leave |
+| Payroll sent for approval | The payroll approver, or the reviewers of each section | The batch in Run Payroll |
+| Payroll approved or returned | The person who submitted it | The batch in Run Payroll |
+| Payslip issued or corrected | The employee | My Payslips |
+| Payslip correction ready for a second person | The payroll approver | The employee's payslip for that month |
+| Exit correction waiting for a decision | People who can decide it | The employee's service book |
+| Exit correction decided | The person who requested it | The employee's service book |
+| Staff application submitted through the public form | School-wide staff who can read onboarding applications | The application |
+| Appraisal published | The employee | The published review |
+
+The server checks the active login, employment, permission and staff scope of each recipient again before delivery.
+It never notifies the person who performed the action, and self-approval rules apply when it selects approvers.
+A notice that is no longer relevant when the queue reaches it, such as a request already decided, is dropped.
+The wording contains names, dates and months only.
+It never contains amounts, bank or identity details, reasons, attachments or appraisal outcomes.
+
+Every event is on in the app by default, and email is off until the school turns it on for that event.
+The background worker adds the default rules and wording the first time it reaches a school.
+Events that happen before then are not recorded.
+It never restores a rule that the school turned off or removed.
+Issued and corrected payslips have no email choice here because [payslip delivery](#issued-payslip-documents-and-delivery) already sends one.
+The leave reminder is sent once at 08:00 school time, two days before the leave starts and at least 24 hours after the request was made.
+
 ## Partial workflow rule
 
 If a workflow depends on a commented menu item or unconfirmed route, mark it partial in docs and tests.
@@ -547,7 +581,7 @@ Reissue and settlement follow the school's payroll approval setting, so a correc
 The approver must not have started, last calculated or reviewed the correction, and must still have access to the employee.
 Changing the approver or pausing approval takes effect on the next reissue or settlement.
 Each completed correction writes a payslip_correction audit event with the preparers, the approver and the approval setting version.
-There is no separate approval queue or notification for corrections, so the preparer must tell the approver when one is ready.
+The assigned approver receives an [HR notification](#hr-notifications) when a reviewed correction is ready for a second person.
 The original PDF and correction evidence remain readable.
 Subsequent corrections start from the latest applied correction attendance, including after a non-monetary document replacement, so recalculation cannot silently restore older raw attendance.
 The resulting payroll evidence identifies its attendance source as payslip_correction.

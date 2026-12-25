@@ -60,7 +60,9 @@ public partial class PayrollSubmissionWorkflow
 			var batch = await CreateBatchAsync(command, period, academicYear, revision, setting.Version,
 				ready, staffClaims, approver.Value);
 			var roles = new SubmissionRoles(true, command.SelfFinalize, false);
-			return await RecordAsync(batch, setting, roles, "submit", command.CommandKey, fingerprint, null, false);
+			var result = await RecordAsync(batch, setting, roles, "submit", command.CommandKey, fingerprint, null, false);
+			await notifications.PayrollChangedAsync(batch);
+			return result;
 		});
 	}
 
@@ -120,6 +122,7 @@ public partial class PayrollSubmissionWorkflow
 					sectionRows, staffClaims, Guid.Empty, section.Key, roleId);
 				results.Add(await DescribeAsync(batch, new(true, false, false), setting, false));
 				await WriteAuditAsync(batch, setting, operation, null);
+				await notifications.PayrollChangedAsync(batch);
 			}
 			await receipts.InsertAsync(new PayrollCommandReceipt(GuidGenerator.Create(), access.TenantId, actor,
 				operation, command.CommandKey, fingerprint, results[0].Id, JsonSerializer.Serialize(results)));

@@ -3,7 +3,7 @@ module: hr
 domain: permissions
 content_type: Reference
 status: canonical
-updated_on: 2026-09-15
+updated_on: 2026-12-25
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -67,6 +67,9 @@ Use [api.md](../api.md) for endpoint-level permission requirements.
 | `HR.ProfessionalManagement` | `HR.ProfessionalManagement.PerformanceReview` | Mapped | No top-level canonical root key exists in BE submodule list. |
 | `HR.Reports` | `HR.Reports` | Canonical | No change. |
 | `HR.Notification` | `HR.Notification` | Canonical | No change. |
+
+School-wide `HR.Notification.View` reads the HR event notification settings and `HR.Notification.Add` changes them in either direction.
+Receiving a notice needs no notification permission, but the recipient must still be allowed to act on or read the record.
 
 HR audit lists and entity history accept only classified policy, attendance evaluation and payroll event types.
 Delegated attendance reads require both the employee and the recorded attendance stage to be in scope.

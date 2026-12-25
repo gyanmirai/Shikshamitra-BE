@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees.PersonalInfo;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -44,7 +45,8 @@ public partial class EmployeeApplicationAppService(
 	EmployeePersonalInfoProjection personalInfoProjection,
 	EmployeeActivationReadinessService activationReadiness,
 	EmployeeWorkAssignmentValidator workAssignmentValidator,
-	HrUserScopeAccessService scopes)
+	HrUserScopeAccessService scopes,
+	HrNotificationCapture notifications)
 	: ApplicationService, IEmployeeApplicationAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]

@@ -32,7 +32,8 @@ public sealed class NotificationTemplatePreviewService(INotificationTemplateRead
 	internal NotificationTemplatePreviewDto RenderExample(CommunicationTemplateRevision revision)
 	{
 		var definition = validator.GetDefinition(revision.EventKey);
-		return new(true, (FinanceNotificationEventKeys.Contains(revision.EventKey) || TransportNotificationEventKeys.Contains(revision.EventKey))
+		return new(true, (FinanceNotificationEventKeys.Contains(revision.EventKey) || TransportNotificationEventKeys.Contains(revision.EventKey) ||
+				HrNotificationEventKeys.Contains(revision.EventKey))
 			? RenderSynthetic(revision, definition, useSyntheticPreviewLink: true)
 			: RenderSynthetic(revision, definition));
 	}

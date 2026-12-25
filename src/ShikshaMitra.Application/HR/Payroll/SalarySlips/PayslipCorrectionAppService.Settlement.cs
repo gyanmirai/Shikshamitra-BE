@@ -72,6 +72,7 @@ public partial class PayslipCorrectionAppService
 		var response = ToDto(correction);
 		if (basis is not null)
 			await commandReceipts.RecordAsync(PayslipCommandReceipts.Apply, id, source, fingerprint, id, response, result, correction);
+		await Notifications.PayslipCorrectedAsync(result);
 		return response;
 	}
 	private async Task<FrozenPayrollAttendanceBasis?> ValidateReplaySourceAsync(PayslipCorrection correction,

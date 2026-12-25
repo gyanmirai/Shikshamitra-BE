@@ -54,7 +54,8 @@ public sealed class NotificationIntentCapturePlanner(ICurrentTenant tenant, IEnu
 		if (tenant.Id is not Guid tenantId || tenantId == Guid.Empty) throw new BusinessException(NotificationErrorCodes.TenantRequired);
 		var occurrence = input.DueOccurrence;
 		var context = new NotificationIntentContext(Guid.Empty, tenantId, input.EventKey, input.SourceType, input.SourceId,
-			input.SourceRevision, input.OccurredAt, input.AffectedRecipients, occurrence?.Scope, occurrence?.OccurrenceAt) { DuePhase = occurrence?.Phase };
+			input.SourceRevision, input.OccurredAt, input.AffectedRecipients, occurrence?.Scope, occurrence?.OccurrenceAt)
+			{ DuePhase = occurrence?.Phase, ActorUserId = input.ActorUserId };
 		var source = await sources.Single(x => x.EventKeys.Contains(input.EventKey)).LoadAsync(context, cancellationToken);
 		var scoped = partitions.Partition(context, definition, source);
 		var effectiveDefinition = NotificationSourceDeliveryPolicy.Restrict(definition, source);

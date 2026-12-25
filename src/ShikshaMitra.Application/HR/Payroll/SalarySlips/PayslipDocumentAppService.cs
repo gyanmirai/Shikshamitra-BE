@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using Volo.Abp;
 using Volo.Abp.Data;
 using Volo.Abp.Application.Dtos;
@@ -21,6 +22,7 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 	ISalarySlipRepository slips, SalarySlipAccessService access, IPayrollInputRevisionStore fence,
 	PayslipIssuanceService issuance, IEmployeeRepository employees,
 	PayslipCommandReceipts commandReceipts,
+	HrNotificationCapture notifications,
 	IRepository<PayslipCorrection, Guid> corrections) : ApplicationService, IPayslipDocumentAppService
 {
 	public async Task<PagedResultDto<IssuedPayslipListItem>> GetIssuedAsync(IssuedPayslipListInput input)
@@ -144,6 +146,7 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 		if (replacement.GetProperty<bool>(PayslipCommandReceipts.RequiredReceiptProperty))
 			await commandReceipts.RecordAsync(PayslipCommandReceipts.Replace, input.IdempotencyKey, document,
 				fingerprint, replacement.Id, result, replacement);
+		if (historical is null) await notifications.PayslipCorrectedAsync(replacement);
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		return result;
 	}

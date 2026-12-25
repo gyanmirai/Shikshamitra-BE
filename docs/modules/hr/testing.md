@@ -446,6 +446,16 @@ Use detailed console logging to measure source reads, elapsed time and process a
 Run `HrReportingSortedExport_Tests` and `HrReportingWorkbook_Tests` in the application project to verify on-demand projection, typed ties across sorted batches and large workbook round trips.
 Distinguish total allocations from live heap samples and peak process memory.
 
+### HR event notification checks
+
+Run `HrNotificationDeliveryApi_Tests` with `HR_NOTIFICATION_TEST_POSTGRES` set to its own empty loopback `payroll_tests_*` database.
+The fixture uses stored permission grants, runs delivery without a signed-in user and captures email on loopback SMTP.
+It covers recipients, another school, missing scope, exited and disabled staff, rollback, retries, disabled events, email opt-in and the leave reminder.
+The bulk case compares the SQL commands for 100 and 1,000 issued payslips.
+Run `HrNotificationCatalogue_Tests` in the application test project to check the wording and allowed variables for every event.
+The public application case also submits the real form and rolls it back when its notice cannot be stored.
+The leave, appraisal and payroll suites check that each business action records its notice once.
+
 ### Attendance export regression
 
 Run `Export_preserves_school_clocks_and_gives_other_schools_a_turn` with `HR_ATTENDANCE_EXPORT_TEST_POSTGRES` set to a separate empty loopback `payroll_tests_*` database.

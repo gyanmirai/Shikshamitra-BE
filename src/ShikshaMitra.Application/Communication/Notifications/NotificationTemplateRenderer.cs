@@ -36,7 +36,8 @@ public sealed class NotificationTemplateRenderer(ICurrentTenant tenant,
 		if (!tenant.Id.HasValue || revision.TenantId != tenant.Id || revision.Id != input.RevisionId || revision.IsDeleted)
 			return Failure(NotificationErrorCodes.TemplateInvalid);
 		return RenderContent(revision, input, useSyntheticPreviewLink && input.Channel == CommunicationChannelType.InApp &&
-			(FinanceNotificationEventKeys.Contains(input.EventKey) || TransportNotificationEventKeys.Contains(input.EventKey)));
+			(FinanceNotificationEventKeys.Contains(input.EventKey) || TransportNotificationEventKeys.Contains(input.EventKey) ||
+				HrNotificationEventKeys.Contains(input.EventKey)));
 	}
 
 	private NotificationRenderResult RenderContent(CommunicationTemplateRevision revision, NotificationRenderInput input,

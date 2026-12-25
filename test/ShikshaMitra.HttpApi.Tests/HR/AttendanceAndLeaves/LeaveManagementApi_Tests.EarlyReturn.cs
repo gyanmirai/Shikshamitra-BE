@@ -7,10 +7,12 @@ using System.Net.Http.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
@@ -94,6 +96,7 @@ public partial class LeaveManagementApi_Tests
 		var leave = await SeedApprovedLeaveAcrossMonthsAsync(admin);
 		await LockPayrollMonthAsync(leave.EmployeeId, leave.Start);
 		await LockPayrollMonthAsync(leave.EmployeeId, leave.End);
+		await using var notices = await Factory.UseHrNotificationsAsync();
 		var recorded = await EndEarlyAsync(admin, leave.Id, leave.Start.AddDays(1));
 		recorded.RestoredUnits.ShouldBe(0m);
 		recorded.CreditStatus.ShouldBe(nameof(LeaveCreditStatus.Pending));
@@ -101,6 +104,10 @@ public partial class LeaveManagementApi_Tests
 		using var declined = await admin.PatchAsJsonAsync($"{BaseUrl}/{leave.Id}/credit/decline",
 			new LeaveCreditDecisionRequestDto { Remarks = "Recorded by mistake" }, JsonOptions);
 		declined.StatusCode.ShouldBe(HttpStatusCode.OK, await declined.Content.ReadAsStringAsync());
+		var captured = await Factory.ReadHrCapturesAsync();
+		captured.Select(x => x.EventKey).ShouldBe(
+			[HrNotificationEventKeys.LeaveCreditReviewRequested, HrNotificationEventKeys.LeaveCreditDeclined], ignoreOrder: true);
+		captured.Select(x => x.SourceId).Distinct().ShouldHaveSingleItem();
 
 		(await ReadUsedDaysAsync(admin, leave)).ShouldBe(leave.Units);
 		var detail = await ReadLeaveAsync(admin, leave.Id);

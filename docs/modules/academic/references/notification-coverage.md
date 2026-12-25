@@ -3,7 +3,7 @@ module: academic
 domain: notification-coverage
 content_type: Reference
 status: active
-updated_on: 2026-11-20
+updated_on: 2026-12-25
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -13,6 +13,8 @@ audience: humans-and-agents
 The table maps each available event to its owning workflow and executable tests for recipient selection and the source transition, scheduled scan, or reviewed confirmation. The [catalogue availability contract](../api.md#catalogue-availability) documents the source dependency for each unavailable event.
 
 The catalogue test checks the typed schema and link owner. The source coverage test matches the table to the live service registrations and records each source adapter and schema version. Automatic delivery requires an enabled rule and applicable published templates. The [rule and template checks](../testing.md#staff-notification-configuration-checks) cover the primary-guardian default, disabled rules and draft initialization for every template variant.
+
+HR events share the queue and are described in the [HR notification workflow](../../hr/workflows.md#hr-notifications).
 
 Run the [catalogue coverage command](../testing.md#notification-catalogue-coverage) to execute the named cases and save their results. Keep event IDs and method names in backticks so the command can match them exactly.
 

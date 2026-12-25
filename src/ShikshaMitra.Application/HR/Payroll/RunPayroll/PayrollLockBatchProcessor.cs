@@ -1,3 +1,4 @@
+using ShikshaMitra.HR.Notifications;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Services;
@@ -18,6 +19,7 @@ public class PayrollLockBatchProcessor(
 	SalarySlipManager salarySlipManager,
 	PayslipIssuanceService issuance,
 	IUnitOfWorkManager unitOfWorkManager,
+	HrNotificationCapture notifications,
 	ILogger<PayrollLockBatchProcessor> logger)
 	: ITransientDependency
 {
@@ -56,6 +58,8 @@ public class PayrollLockBatchProcessor(
 			await SaveBatchAsync(batchNum, totalBatches, month, result);
 		}
 
+		await notifications.PayslipsIssuedAsync(result.Outcomes.Where(x => x.Document != null)
+			.ToDictionary(x => x.EmployeeId, x => x.Document!.Id));
 		return result;
 	}
 

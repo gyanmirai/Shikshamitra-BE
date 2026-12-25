@@ -3,7 +3,7 @@ module: hr
 domain: product
 content_type: Reference
 status: canonical
-updated_on: 2026-12-22
+updated_on: 2026-12-25
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -44,7 +44,7 @@ HR behavior is split by operational area:
 | Staff appraisals | School permissions | Formal cycles for teaching and support staff with school-defined weights, reflection, evidence, publication and independent dispute resolution |
 | Staff development | School permissions | Personal growth goals, optional mentors, shared observations, follow-up, verified CPD claims and an internal worksheet |
 | Reports | Implemented | Reusable private/school templates, guided generation, captured results, and Excel/PDF downloads |
-| Notifications | Email | School-wide operators can enable [attendance emails](api.md#staff-attendance-email) by status and review provider outcomes. Only the marked employee's current active school login can receive the email. |
+| Notifications | In app and email | Approvers and affected staff receive [HR event notices](workflows.md#hr-notifications) in the app, with optional email per event. School-wide operators can enable [attendance emails](api.md#staff-attendance-email) by status and review provider outcomes. Only the marked employee's current active school login can receive the email. |
 | Events and holidays | Partial | Calendar contracts exist, but frontend HR navigation must be verified before treating HR menu access as shipped |
 | TDS | Partial | Reviewed monthly adjustments calculate default-regime salary withholding for eligible residents for tax year 2026-27. Payroll blocks locking when estimated salary suggests TDS is missing. |
 | Training | Unconfirmed | Treat as product-unconfirmed until the frontend menu and backend ownership are verified |

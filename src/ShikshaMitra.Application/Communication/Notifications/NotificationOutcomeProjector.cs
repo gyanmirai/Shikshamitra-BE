@@ -156,7 +156,8 @@ public sealed class NotificationOutcomeProjector(ICurrentTenant tenant, IUnitOfW
 		(await campaigns.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&
 			(x.CampaignType == NotificationCampaignTypes.Academic || x.CampaignType == NotificationCampaignTypes.Student ||
 				(x.CampaignType == NotificationCampaignTypes.Finance && x.SourceModule == CommunicationSourceModule.Finance) ||
-					(x.CampaignType == NotificationCampaignTypes.Transport && x.SourceModule == CommunicationSourceModule.Transport)) &&
+					(x.CampaignType == NotificationCampaignTypes.Transport && x.SourceModule == CommunicationSourceModule.Transport) ||
+				(x.CampaignType == NotificationCampaignTypes.HR && x.SourceModule == CommunicationSourceModule.HR)) &&
 			(Enumerable.Contains(ProjectableOperations, x.Status) ||
 				includeNaturallyCancelled && x.Status == CommunicationCampaignStatus.Cancelled && x.RejectionReason == null));
 

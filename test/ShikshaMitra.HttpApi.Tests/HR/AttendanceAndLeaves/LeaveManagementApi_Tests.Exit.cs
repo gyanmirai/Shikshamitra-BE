@@ -6,11 +6,13 @@ using System.Net.Http.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees.Status;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
@@ -227,6 +229,7 @@ public partial class LeaveManagementApi_Tests
 		var lastDay = leave.End.AddDays(3);
 		await ExitAsync(first, leave.EmployeeId, lastDay);
 
+		await using var notices = await Factory.UseHrNotificationsAsync();
 		var withdrawn = await ReadCorrectionAsync(RequestExitCorrectionAsync(first, leave.EmployeeId, null));
 		(await ReadCorrectionAsync(DecideExitCorrectionAsync(first, leave.EmployeeId, withdrawn.Id, false)))
 			.Status.ShouldBe(EmployeeExitCorrectionStatus.Declined);
@@ -235,6 +238,10 @@ public partial class LeaveManagementApi_Tests
 		var request = await ReadCorrectionAsync(RequestExitCorrectionAsync(first, leave.EmployeeId, null));
 		await ReadCorrectionAsync(DecideExitCorrectionAsync(second, leave.EmployeeId, request.Id, true));
 
+		// Withdrawing their own request tells the requester nothing new.
+		(await Factory.ReadHrCapturesAsync(withdrawn.Id)).ShouldAllBe(x => x.EventKey == HrNotificationEventKeys.ExitCorrectionRequested);
+		(await Factory.ReadHrCapturesAsync(request.Id)).Select(x => x.EventKey).ShouldBe(
+			[HrNotificationEventKeys.ExitCorrectionRequested, HrNotificationEventKeys.ExitCorrectionDecided], ignoreOrder: true);
 		var employee = await ReadEmployeeAsync(leave.EmployeeId);
 		employee.EmployeeStatusType.ShouldBe(EmployeeStatusType.Active);
 		employee.StatusEffectiveDate.ShouldBeNull();

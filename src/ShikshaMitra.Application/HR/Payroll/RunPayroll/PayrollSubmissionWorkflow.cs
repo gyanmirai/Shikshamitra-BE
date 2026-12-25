@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Audit;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
@@ -36,7 +37,8 @@ public partial class PayrollSubmissionWorkflow(
 	PayrollLockReceipts receiptDocuments,
 	PayslipIssuanceService issuance,
 	EsiContinuityInvalidator continuity,
-	HrAuditWriter audit) : ApplicationService
+	HrAuditWriter audit,
+	HrNotificationCapture notifications) : ApplicationService
 {
 	internal async Task<PayrollSubmissionDto> ResolveAsync(Guid id, string action, ResolvePayrollSubmissionCommand command)
 	{
@@ -93,8 +95,10 @@ public partial class PayrollSubmissionWorkflow(
 				claim.Release(batch.Id);
 				await claims.UpdateAsync(claim);
 			}
-			return await RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false,
+			var result = await RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false,
 				ids, issued);
+			await notifications.PayrollChangedAsync(batch);
+			return result;
 		});
 	}
 

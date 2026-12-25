@@ -10,15 +10,18 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicYears;
+using Microsoft.AspNetCore.Hosting;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
@@ -106,6 +109,7 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		{
 			Month = month, AcademicYearId = academicYearId, PreviewRunId = run.Id, EmployeeIds = employees
 		});
+		await using var notices = await Factory.UseHrNotificationsAsync();
 		var batches = await PostAsync<List<PayrollSubmissionDto>>(Client, $"{Root}/section-reviews", new SubmitPayrollCommand
 		{
 			Month = month, AcademicYearId = academicYearId, PreviewRunId = run.Id, EmployeeIds = employees,
@@ -116,6 +120,11 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		var secondBatch = batches.Single(x => x.StageId == secondStageId);
 		firstBatch.ReviewerRoleId.ShouldBe(roleId);
 		secondBatch.ReviewerRoleId.ShouldBe(roleId);
+		await Factory.DeliverHrNotificationsAsync();
+		// Each section's batch reaches only the reviewer who covers that section.
+		(await Factory.ReadHrInboxAsync()).Where(x => x.EventKey == HrNotificationEventKeys.PayrollApprovalRequested)
+			.Select(x => (x.SourceId, x.UserId))
+			.ShouldBe([(firstBatch.Id, reviewerId), (secondBatch.Id, otherSectionReviewerId)], ignoreOrder: true);
 		var register = await GetAndReadAsync<RunPayrollResponse>($"{Root}/register?month={month}&academicYearId={academicYearId}");
 		register.Items.Where(row => employees.Contains(row.EmployeeId)).Count(row => row.HasPendingSectionReview && !row.IsSubmitted)
 			.ShouldBe(employees.Count);
@@ -261,6 +270,12 @@ public sealed class PayrollSectionReviewPostgresTestFactory : PayrollPostgresTes
 {
 	internal const string ConnectionKey = "PAYROLL_SECTION_REVIEW_TEST_POSTGRES";
 	protected override string ConnectionVariable => ConnectionKey;
+
+	protected override void ConfigureWebHost(IWebHostBuilder builder)
+	{
+		base.ConfigureWebHost(builder);
+		builder.UseNotificationLinks();
+	}
 }
 
 public sealed class PayrollSectionReviewPostgresFactAttribute : FactAttribute

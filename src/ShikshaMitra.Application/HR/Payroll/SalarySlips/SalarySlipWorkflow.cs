@@ -1,7 +1,9 @@
 ﻿using Microsoft.Extensions.Logging;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using Volo.Abp;
@@ -26,6 +28,7 @@ public class SalarySlipWorkflow(
 	PayslipIssuanceService issuance,
 	PayslipFinalizationGuard finalizationGuard,
 	PayrollApprovalAccess approvalAccess,
+	HrNotificationCapture notifications,
 	ILogger<SalarySlipAppService> logger)
 	: ApplicationService
 {
@@ -129,11 +132,12 @@ public class SalarySlipWorkflow(
 
 		var snapshot = await finalizationGuard.RequireReviewedSnapshotAsync(salarySlip);
 		salarySlip = await draftFreshnessService.EnsureFreshAsync(salarySlip, snapshot);
-		await issuance.IssueAsync(salarySlip, snapshotEvidence: snapshot);
+		var document = await issuance.IssueAsync(salarySlip, snapshotEvidence: snapshot);
 		salarySlip.FinalizeSlip();
 
 		await salarySlipRepository.UpdateAsync(salarySlip, autoSave: true);
 		await continuityInvalidator.InvalidateAsync(salarySlip.MonthYear, [salarySlip.EmployeeId]);
+		await notifications.PayslipsIssuedAsync(new Dictionary<Guid, Guid> { [salarySlip.EmployeeId] = document.Id });
 
 		var employee = await employeeRepository.GetAsync(salarySlip.EmployeeId, includeDetails: false);
 		var dto = await salarySlipDtoMapper.ToDtoAsync(salarySlip, employee);

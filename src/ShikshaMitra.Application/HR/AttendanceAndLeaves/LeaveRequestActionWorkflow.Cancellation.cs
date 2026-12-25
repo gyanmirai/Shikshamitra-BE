@@ -45,6 +45,7 @@ public partial class LeaveRequestActionWorkflow
 			await payrollWriteGuard.EnsureLeaveEditableUnderFenceAsync(leave.EmployeeId, leave.StartDateOnly, leave.EndDateOnly);
 		await employeeLeaveManager.CancelAsync(leave, allowApproved: isApprovedLeaveCancellation);
 		if (isApprovedLeaveCancellation) await payrollSnapshotReviewInvalidator.InvalidateLeaveAsync(leave);
+		await notifications.LeaveDecidedAsync(leave);
 
 		return new LeaveRequestDeleteDto { Id = leave.Id };
 	}

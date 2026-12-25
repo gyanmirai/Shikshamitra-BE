@@ -27,7 +27,12 @@ public partial class PayrollSubmissionWorkflow
 		var rows = await ReadRowsAsync(batch);
 		var roles = await ReadRolesAsync(batch, await access.ReadSettingsAsync(), rows);
 		if (!roles.CanRead) throw new AbpAuthorizationException();
-		if (command != "finalize") return JsonSerializer.Deserialize<PayrollSubmissionDto>(receipt.ResultJson);
+		if (command != "finalize")
+		{
+			var saved = JsonSerializer.Deserialize<PayrollSubmissionDto>(receipt.ResultJson)!;
+			return batch.StageId.HasValue && !await access.CanAsync(access.ActorId, Permission.View)
+				? saved with { NetPay = 0m, SalaryVisible = false } : saved;
+		}
 		if (!roles.Approver) throw new AbpAuthorizationException();
 		var result = ReadFinalizeEvidence<PayrollSubmissionDto>(receipt.ResultJson);
 		var employeeIds = rows.Select(row => row.EmployeeId).OrderBy(id => id).ToArray();

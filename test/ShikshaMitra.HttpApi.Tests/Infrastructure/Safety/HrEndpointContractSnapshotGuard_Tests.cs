@@ -22,9 +22,9 @@ namespace ShikshaMitra.Infrastructure.Safety;
 public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory factory)
 {
 	// Includes device events, early leave returns, exit corrections, salary TDS decisions
-	// the notification delivery status and pending leave credit filters, and the HR notification settings.
-	private const int ExpectedEndpointCount = 462;
-	private const string ExpectedSnapshotHash = "a4dbf9362ae7e9a811636111e94e8a117a6b25c967e3a13890895edac5d1132e";
+	// the notification delivery status and pending leave credit filters, HR notification settings, payroll workflow and section assignment options.
+	private const int ExpectedEndpointCount = 464;
+	private const string ExpectedSnapshotHash = "b381b0221821327bfbfd5d4a1a2fbe47db1945412c7bcfb29bd7a3dc65899f69";
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]

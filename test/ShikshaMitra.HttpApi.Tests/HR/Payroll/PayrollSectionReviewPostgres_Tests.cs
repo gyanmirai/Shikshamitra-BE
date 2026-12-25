@@ -34,63 +34,14 @@ namespace ShikshaMitra.HR.Payroll;
 
 [Collection(ApiTestCollection.Name)]
 [Trait("Database", "PostgreSQL")]
-public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTestFactory factory)
-	: ShikshaMitraApiTestBase(factory), IClassFixture<PayrollSectionReviewPostgresTestFactory>
+public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTestFactory server)
+	: PayrollSectionsFixture(server), IClassFixture<PayrollSectionReviewPostgresTestFactory>
 {
-	private const string Root = "/api/payroll/run";
-	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-	private static readonly Guid HrUserId = Guid.Parse(TestAuthHandler.TestUserId);
-
 	[PayrollSectionReviewPostgresFact]
 	public async Task Section_review_checks_role_and_scope_and_HR_override_issues_and_audits_atomically()
 	{
-		const string schoolName = "Test school for section review";
-		const string schoolAddress = "Synthetic testing address";
-		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, schoolName, schoolAddress);
-		var academicYearId = Factory.SeededAcademicYearId;
-		var stageId = Factory.SeededMediumStageId;
-		var roleId = Guid.NewGuid();
-		var reviewerId = Guid.NewGuid();
-		var otherSectionReviewerId = Guid.NewGuid();
-		var noRoleUserId = Guid.NewGuid();
-		var secondStageId = Guid.Empty;
-		var month = string.Empty;
-		List<Guid> employees = [];
-		await WithDatabaseAsync(async (services, db) =>
-		{
-			var year = await db.Set<AcademicYear>().SingleAsync(x => x.Id == academicYearId);
-			month = year.EndDate.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-			var lastDay = DateOnly.FromDateTime(year.EndDate);
-			employees = await db.Set<Employee>()
-				.Where(x => x.TenantId == TenantId && x.UserId != HrUserId &&
-					x.DateOfJoining <= lastDay && x.EmployeeStatusType == EmployeeStatusType.Active)
-				.OrderBy(x => x.Id).Select(x => x.Id).Take(2).ToListAsync();
-			employees.Count.ShouldBe(2);
-			var secondStage = await services.GetRequiredService<EducationMediumStageManager>()
-				.CreateAsync(Factory.SeededMediumId, "Synthetic Payroll Review Section");
-			secondStageId = secondStage.Id;
-			db.Add(secondStage);
-			db.Add(new IdentityRole(roleId, "Synthetic Payroll Section Reviewer", TenantId));
-			AddReviewer(reviewerId, stageId, member: true);
-			AddReviewer(otherSectionReviewerId, secondStageId, member: true);
-			AddReviewer(noRoleUserId, stageId, member: false);
-			if (!await db.Set<EmployeeOrganizationAssignment>().AnyAsync(x => x.EmployeeId == employees[0] && x.EducationMediumStageId == stageId))
-				db.Add(new EmployeeOrganizationAssignment(Guid.NewGuid(), TenantId, employees[0], stageId));
-			var oldRoute = await db.Set<EmployeeOrganizationAssignment>()
-				.SingleOrDefaultAsync(x => x.EmployeeId == employees[1] && x.EducationMediumStageId == stageId);
-			if (oldRoute != null) db.Remove(oldRoute);
-			db.Add(new EmployeeOrganizationAssignment(Guid.NewGuid(), TenantId, employees[1], secondStageId));
-			var payslipSettings = await db.Set<PayslipSettings>().SingleAsync(x => x.Id == TenantId);
-			payslipSettings.Configure(schoolName, schoolAddress, true, Guid.NewGuid());
-
-			void AddReviewer(Guid userId, Guid scopedStageId, bool member)
-			{
-				var account = new IdentityUser(userId, $"payroll-section-{userId:N}", $"payroll-section-{userId:N}@example.invalid", TenantId);
-				if (member) account.AddRole(roleId);
-				db.Add(account);
-				db.Add(new UserScopeAssignment(Guid.NewGuid(), TenantId, userId: userId, educationMediumStageId: scopedStageId));
-			}
-		});
+		var (academicYearId, stageId, roleId, reviewerId, otherSectionReviewerId, noRoleUserId, secondStageId, month, employees) =
+			await SeedSectionsAsync();
 
 		using var configure = await Client.PutAsJsonAsync($"{Root}/approval-settings/sections", new ConfigurePayrollSectionsCommand
 		{
@@ -183,10 +134,10 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		lockRequest.PreviewRunId = replacement.Id;
 		const string reason = "HR verified the remaining section evidence";
 		lockRequest.SectionReviewOverrideReason = reason;
-		factory.Barrier.FailNextCommand("UPDATE \"HR_PayrollSubmissions\"");
+		server.Barrier.FailNextCommand("UPDATE \"HR_PayrollSubmissions\"");
 		using (var failed = await Client.PostAsJsonAsync(Root, lockRequest, JsonOptions))
 			failed.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
-		factory.Barrier.InjectedCommandFailed.ShouldBeTrue();
+		server.Barrier.InjectedCommandFailed.ShouldBeTrue();
 		await AssertNothingIssuedAsync();
 
 		var issued = await PostAsync<PayrollLockResponse>(Client, Root, lockRequest);
@@ -218,7 +169,68 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		});
 	}
 
-	private HttpClient ReviewerClient(Guid userId)
+}
+
+public abstract class PayrollSectionsFixture(PayrollPostgresTestFactory factory) : ShikshaMitraApiTestBase(factory)
+{
+	protected const string Root = "/api/payroll/run";
+	protected static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+	protected static readonly Guid HrUserId = Guid.Parse(TestAuthHandler.TestUserId);
+
+	protected async Task<(Guid, Guid, Guid, Guid, Guid, Guid, Guid, string, List<Guid>)> SeedSectionsAsync()
+	{
+		const string schoolName = "Test school for section review";
+		const string schoolAddress = "Synthetic testing address";
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, schoolName, schoolAddress);
+		var academicYearId = Factory.SeededAcademicYearId;
+		var stageId = Factory.SeededMediumStageId;
+		var roleId = Guid.NewGuid();
+		var reviewerId = Guid.NewGuid();
+		var otherSectionReviewerId = Guid.NewGuid();
+		var noRoleUserId = Guid.NewGuid();
+		var secondStageId = Guid.Empty;
+		var month = string.Empty;
+		List<Guid> employees = [];
+		await WithDatabaseAsync(async (services, db) =>
+		{
+			var year = await db.Set<AcademicYear>().SingleAsync(x => x.Id == academicYearId);
+			month = year.EndDate.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+			var lastDay = DateOnly.FromDateTime(year.EndDate);
+			employees = await db.Set<Employee>()
+				.Where(x => x.TenantId == TenantId && x.UserId != HrUserId &&
+					x.DateOfJoining <= lastDay && x.EmployeeStatusType == EmployeeStatusType.Active)
+				.OrderBy(x => x.Id).Select(x => x.Id).Take(2).ToListAsync();
+			employees.Count.ShouldBe(2);
+			var secondStage = await services.GetRequiredService<EducationMediumStageManager>()
+				.CreateAsync(Factory.SeededMediumId, "Synthetic Payroll Review Section");
+			secondStageId = secondStage.Id;
+			db.Add(secondStage);
+			db.Add(new IdentityRole(roleId, "Synthetic Payroll Section Reviewer", TenantId));
+			AddReviewer(reviewerId, stageId, member: true);
+			AddReviewer(otherSectionReviewerId, secondStageId, member: true);
+			AddReviewer(noRoleUserId, stageId, member: false);
+			if (!await db.Set<EmployeeOrganizationAssignment>().AnyAsync(x => x.EmployeeId == employees[0] && x.EducationMediumStageId == stageId))
+				db.Add(new EmployeeOrganizationAssignment(Guid.NewGuid(), TenantId, employees[0], stageId));
+			var oldRoute = await db.Set<EmployeeOrganizationAssignment>()
+				.SingleOrDefaultAsync(x => x.EmployeeId == employees[1] && x.EducationMediumStageId == stageId);
+			if (oldRoute != null) db.Remove(oldRoute);
+			db.Add(new EmployeeOrganizationAssignment(Guid.NewGuid(), TenantId, employees[1], secondStageId));
+			var payslipSettings = await db.Set<PayslipSettings>().SingleAsync(x => x.Id == TenantId);
+			payslipSettings.Configure(schoolName, schoolAddress, true, Guid.NewGuid());
+
+			void AddReviewer(Guid userId, Guid scopedStageId, bool member)
+			{
+				var account = new IdentityUser(userId, $"payroll-section-{userId:N}", $"payroll-section-{userId:N}@example.invalid", TenantId);
+				if (member) account.AddRole(roleId);
+				db.Add(account);
+				db.Add(new UserScopeAssignment(Guid.NewGuid(), TenantId, userId: userId, educationMediumStageId: scopedStageId));
+			}
+		});
+
+		return (academicYearId, stageId, roleId, reviewerId, otherSectionReviewerId, noRoleUserId, secondStageId, month, employees);
+	}
+
+	protected HttpClient ReviewerClient(Guid userId)
 	{
 		var client = Factory.CreateClient();
 		client.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, userId.ToString());
@@ -227,7 +239,7 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		return client;
 	}
 
-	private Task SeedCompletedPreviewAsync(Guid runId, string month, List<Guid> employeeIds) => WithDatabaseAsync(async (_, db) =>
+	protected Task SeedCompletedPreviewAsync(Guid runId, string month, List<Guid> employeeIds) => WithDatabaseAsync(async (_, db) =>
 	{
 		var run = await db.PayrollPreviewRuns.SingleAsync(x => x.Id == runId);
 		var revision = await db.Set<PayrollInputRevision>().Where(x => x.Id == TenantId).Select(x => x.Revision).SingleAsync();
@@ -249,14 +261,14 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		run.Complete(JsonSerializer.Serialize(new RunPayrollReadinessSummary { Month = month }), DateTime.UtcNow);
 	});
 
-	private static async Task<T> PostAsync<T>(HttpClient client, string url, object command)
+	protected static async Task<T> PostAsync<T>(HttpClient client, string url, object command)
 	{
 		using var response = await client.PostAsJsonAsync(url, command, JsonOptions);
 		response.IsSuccessStatusCode.ShouldBeTrue(await response.Content.ReadAsStringAsync());
 		return (await response.Content.ReadFromJsonAsync<T>(JsonOptions))!;
 	}
 
-	private async Task WithDatabaseAsync(Func<IServiceProvider, ShikshaMitraDbContext, Task> action)
+	protected async Task WithDatabaseAsync(Func<IServiceProvider, ShikshaMitraDbContext, Task> action)
 	{
 		using var scope = Factory.Services.CreateScope();
 		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantId);
@@ -266,7 +278,7 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 	}
 }
 
-public sealed class PayrollSectionReviewPostgresTestFactory : PayrollPostgresTestFactory
+public class PayrollSectionReviewPostgresTestFactory : PayrollPostgresTestFactory
 {
 	internal const string ConnectionKey = "PAYROLL_SECTION_REVIEW_TEST_POSTGRES";
 	protected override string ConnectionVariable => ConnectionKey;

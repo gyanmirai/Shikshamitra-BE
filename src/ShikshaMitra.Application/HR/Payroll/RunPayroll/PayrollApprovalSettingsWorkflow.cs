@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -13,10 +14,22 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public class PayrollApprovalSettingsWorkflow(PayrollApprovalAccess access, IPayrollInputRevisionStore revisions,
 	IRepository<PayrollApprovalSettings, Guid> settings, IRepository<PayrollSubmission, Guid> submissions,
-	PayrollSectionScope sectionScope, IUnitOfWorkManager units, HrAuditWriter audit)
+	PayrollSectionScope sectionScope, PayrollAcademicYearScopeResolver academicYears, IUnitOfWorkManager units, HrAuditWriter audit)
 	: ITransientDependency
 {
-	internal async Task<PayrollApprovalSettingsDto> GetAsync() => ToDto(await access.ReadSettingsAsync());
+	internal async Task<PayrollApprovalSettingsDto> GetAsync()
+	{
+		var dto = ToDto(await access.ReadSettingsAsync());
+		return await access.CanManageAsync() ? await ForManagerAsync(dto) : dto;
+	}
+
+	internal Task<PayrollApprovalSettingsDto> ConfigureWorkflowAsync(ConfigurePayrollWorkflowCommand command) =>
+		ChangeAsync("configure-workflow", command, async current =>
+		{
+			var routes = await ValidateRoutesAsync(command.SectionRoutes);
+			current.ConfigureWorkflow(command.Mode, command.ApproverId, command.AlternateApproverId, command.AllowSelfFinalization, routes);
+			if (current.ApproverId.HasValue) await EnsureApproversAsync(current);
+		});
 
 	internal Task<PayrollApprovalSettingsDto> ConfigureAsync(ConfigurePayrollApprovalCommand command) =>
 		ChangeAsync("configure", command, async current =>
@@ -31,40 +44,44 @@ public class PayrollApprovalSettingsWorkflow(PayrollApprovalAccess access, IPayr
 		return await sectionScope.GetOptionsAsync();
 	}
 
+	internal async Task<List<PayrollSectionAssignmentOptionDto>> GetSectionAssignmentsAsync(PayrollSectionAssignmentInput input)
+	{
+		var ids = input.EmployeeIds;
+		if (ids.Count == 0 || ids.Contains(Guid.Empty) || ids.Distinct().Count() != ids.Count)
+			throw new BusinessException("PAYROLL_SUBMISSION_SELECTION_INVALID");
+		if (!await access.CoversAsync(access.ActorId, ids)) throw new AbpAuthorizationException();
+		var setting = await access.ReadSettingsAsync();
+		if (setting?.Mode is not (PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined))
+			throw new BusinessException("PAYROLL_WORKFLOW_NOT_ACTIVE");
+		var (year, month, _) = PayrollRunRules.ParseMonth(input.Month);
+		var academicYear = await academicYears.ResolveAsync(input.AcademicYearId, year, month)
+			?? throw new BusinessException("PAYROLL_SECTION_ACADEMIC_YEAR_REQUIRED");
+		return await sectionScope.GetAssignmentOptionsAsync(access.ActorId, ids, academicYear, access.SectionRoutes(setting));
+	}
+
 	internal Task<PayrollApprovalSettingsDto> ConfigureSectionsAsync(ConfigurePayrollSectionsCommand command) =>
 		ChangeAsync("configure-sections", command, async current =>
-		{
-			var routes = command.SectionRoutes ?? throw new BusinessException("PAYROLL_SECTION_ROUTE_INVALID");
-			if (routes.Count == 0)
-			{
-				if (current.Mode != PayrollApprovalSettings.SectionReview)
-					throw new BusinessException("PAYROLL_WORKFLOW_TRANSITION_INVALID");
-				if (await submissions.AnyAsync(batch => batch.TenantId == access.TenantId &&
-					batch.StageId.HasValue && batch.State == PayrollSubmission.Pending))
-					throw new BusinessException("PAYROLL_SECTION_BATCHES_PENDING");
-				current.ConfigureSections(null);
-				return;
-			}
+			current.ConfigureSections(await ValidateRoutesAsync(command.SectionRoutes)));
 
-			if (current.Mode is PayrollApprovalSettings.Active or PayrollApprovalSettings.Paused &&
-				await submissions.AnyAsync(batch => batch.TenantId == access.TenantId &&
-					!batch.StageId.HasValue && batch.State == PayrollSubmission.Pending))
-				throw new BusinessException("PAYROLL_LEGACY_BATCHES_PENDING");
+	private async Task<string?> ValidateRoutesAsync(List<PayrollSectionRouteDto>? routes)
+	{
+		if (routes == null) throw new BusinessException("PAYROLL_SECTION_ROUTE_INVALID");
+		if (routes.Count == 0) return null;
 
-			var options = await sectionScope.GetOptionsAsync();
-			var stageIds = options.Stages.Select(stage => stage.Id).ToHashSet();
-			var roleIds = options.Roles.Select(role => role.Id).ToHashSet();
-			if (routes.Any(route => route == null || !stageIds.Contains(route.StageId) || !roleIds.Contains(route.RoleId)) ||
-				routes.Count != routes.Select(route => route.StageId).Distinct().Count())
-				throw new BusinessException("PAYROLL_SECTION_ROUTE_INVALID");
+		var options = await sectionScope.GetOptionsAsync();
+		var stageIds = options.Stages.Select(stage => stage.Id).ToHashSet();
+		var roleIds = options.Roles.Select(role => role.Id).ToHashSet();
+		if (routes.Any(route => route == null || !stageIds.Contains(route.StageId) || !roleIds.Contains(route.RoleId)) ||
+			routes.Count != routes.Select(route => route.StageId).Distinct().Count())
+			throw new BusinessException("PAYROLL_SECTION_ROUTE_INVALID");
 
-			current.ConfigureSections(JsonSerializer.Serialize(routes.OrderBy(route => route.StageId)));
-		});
+		return JsonSerializer.Serialize(routes.OrderBy(route => route.StageId));
+	}
 
 	internal Task<PayrollApprovalSettingsDto> ChangeModeAsync(string action, PayrollApprovalSettingsCommand command) =>
 		ChangeAsync(action, command, async current =>
 		{
-			if (action is "activate" or "resume") await EnsureApproverAsync(current.ApproverId);
+			if (action is "activate" or "resume") await EnsureApproversAsync(current);
 			current.Transition(action);
 		});
 
@@ -78,13 +95,38 @@ public class PayrollApprovalSettingsWorkflow(PayrollApprovalAccess access, IPayr
 		var stored = await access.ReadSettingsAsync();
 		var current = stored ?? new PayrollApprovalSettings(access.TenantId);
 		if (current.Version != command.ExpectedVersion) throw new BusinessException("PAYROLL_SETTINGS_VERSION_CONFLICT");
+		// Pausing and resuming preserve active assignments. Other changes require an idle workflow.
+		if (action is not ("pause" or "resume") && await submissions.AnyAsync(batch => batch.TenantId == current.TenantId &&
+			(batch.State == PayrollSubmission.Pending || batch.State == PayrollSubmission.Waiting)))
+			throw new BusinessException("PAYROLL_WORKFLOW_BATCHES_PENDING");
+
 		await change(current);
 		if (stored == null) await settings.InsertAsync(current);
 		else await settings.UpdateAsync(current);
+		var dto = ToDto(current);
 		await audit.WriteAsync(null, "payroll_approval_settings", current.Id, "Payroll approval settings", action,
-			"Updated payroll approval settings.", command.Reason.Trim(), context: ToDto(current));
+			"Updated payroll approval settings.", command.Reason.Trim(), context: new
+			{
+				dto.Mode, dto.Version, dto.ApproverId, dto.AlternateApproverId, dto.SectionRoutes,
+				dto.AllowSelfFinalization, dto.Paused
+			});
+		var response = await ForManagerAsync(dto);
 		await unit.CompleteAsync();
-		return ToDto(current);
+		return response;
+	}
+
+	private async Task<PayrollApprovalSettingsDto> ForManagerAsync(PayrollApprovalSettingsDto dto) =>
+		dto with
+		{
+			CanManage = true,
+			ApproverName = dto.ApproverId is Guid primary ? await sectionScope.GetUserNameAsync(primary) : null,
+			AlternateApproverName = dto.AlternateApproverId is Guid alternate ? await sectionScope.GetUserNameAsync(alternate) : null
+		};
+
+	private async Task EnsureApproversAsync(PayrollApprovalSettings current)
+	{
+		await EnsureApproverAsync(current.ApproverId);
+		if (current.AlternateApproverId.HasValue) await EnsureApproverAsync(current.AlternateApproverId);
 	}
 
 	private async Task EnsureApproverAsync(Guid? id)
@@ -94,6 +136,7 @@ public class PayrollApprovalSettingsWorkflow(PayrollApprovalAccess access, IPayr
 	}
 
 	private PayrollApprovalSettingsDto ToDto(PayrollApprovalSettings? setting) =>
-		new(setting?.Mode ?? PayrollApprovalSettings.Legacy, setting?.Version ?? 0,
-			setting?.ApproverId, setting?.AllowSelfFinalization ?? false, access.SectionRoutes(setting));
+		new(setting?.Mode == PayrollApprovalSettings.CombinedPaused ? PayrollApprovalSettings.Combined : setting?.Mode ?? PayrollApprovalSettings.Legacy,
+			setting?.Version ?? 0, setting?.ApproverId, setting?.AllowSelfFinalization ?? false, access.SectionRoutes(setting),
+			setting?.AlternateApproverId, setting?.IsPaused ?? false);
 }

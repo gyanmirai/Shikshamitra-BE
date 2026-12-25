@@ -24,7 +24,7 @@ public partial class AcademicReportAppService
     {
         var job = await GetOwnedAcademicExportAsync(jobId);
         var status = await GetRecoveryStatusAsync(job);
-        var canRegenerate = CanStartRecovery(job, status) &&
+        var canRegenerate = CanStartRecovery(status) &&
             await AuthorizationService.IsGrantedAsync(RegenerationPermission(job));
         return new(job.Id, job.ReportType, job.Format, status, job.ExpiresAt, canRegenerate);
     }
@@ -36,7 +36,7 @@ public partial class AcademicReportAppService
         if (!await AuthorizationService.IsGrantedAsync(RegenerationPermission(job)))
             throw new AbpAuthorizationException();
         var status = await GetRecoveryStatusAsync(job);
-        if (!CanStartRecovery(job, status))
+        if (!CanStartRecovery(status))
             return new() { JobId = job.Id, Status = status };
 
         var args = await BuildRecoveryArgsAsync(job);
@@ -66,14 +66,13 @@ public partial class AcademicReportAppService
             ? HrReportExportStatus.Completed : MissingExportFile;
     }
 
-    private static bool CanStartRecovery(HrReportExportJob job, string status) =>
-        status is ExpiredExport or MissingExportFile ||
-        (status == HrReportExportStatus.Failed && AcademicReportExportStateService.ReadGenerationId(job).HasValue);
+    private static bool CanStartRecovery(string status) =>
+        status is ExpiredExport or MissingExportFile or HrReportExportStatus.Failed;
 
     private string RegenerationPermission(HrReportExportJob job) =>
         TryReadDynamicRequest(job.RequestJson) is { } dynamicRequest
             ? reportAgentPermissionService.GetAvailableModule(dynamicRequest.Module).ExportPermission
-            : ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Reports.Add;
+            : StandardReportPermission(job.ReportType, export: true);
 
     private async Task<AcademicReportExportJobArgs> BuildRecoveryArgsAsync(HrReportExportJob job)
     {
@@ -102,7 +101,7 @@ public partial class AcademicReportAppService
         if (request == null || !string.Equals(request.ReportType, job.ReportType, StringComparison.OrdinalIgnoreCase))
             throw new BusinessException("Academic:Reports:RequestRequired");
         args.Request = reportGenerator.NormalizeAndValidateRequest(request, exportAllRows: true);
-        await ApplyClassTeacherScopeAsync(args.Request, args.UserId);
+        await ApplyStandardReportScopeAsync(args.Request, args.UserId);
         return args;
     }
 

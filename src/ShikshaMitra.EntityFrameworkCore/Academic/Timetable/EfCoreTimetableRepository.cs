@@ -177,9 +177,17 @@ public class EfCoreTimetableRepository(
         // Child slot entities have no TenantId. Always begin at the ABP-filtered root;
         // conflicts also include other classes outside the caller's display scope.
         var dbSet = await GetDbSetAsync();
+        var db = await GetDbContextAsync();
+        var standards = db.Set<Standard>().AsNoTracking();
+        var targetYears = standards.Where(standard => standard.Id == standardId)
+            .Select(standard => standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId);
+        var sameYearStandards = standards.Where(standard =>
+            targetYears.Contains(standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId))
+            .Select(standard => standard.Id);
         var query = from timetable in dbSet.AsNoTracking()
                     where (timetable.StandardId != standardId || timetable.DivisionId != divisionId) &&
-                          timetable.Status == TimetableStatus.Published
+                          timetable.Status == TimetableStatus.Published &&
+                          (!targetYears.Any() || sameYearStandards.Contains(timetable.StandardId))
                     from slot in timetable.Slots
                     where days.Contains(slot.Day) && slot.StartTime < endTime && slot.EndTime > startTime
                     from subject in slot.Subjects

@@ -17,6 +17,7 @@ public class LearningResourceDto
 	public Guid? DivisionId { get; set; }
 	public string? DivisionName { get; set; }
 	public string Title { get; set; } = string.Empty;
+	public string ResourceTitle => Title;
 	public string? Topic { get; set; }
 	public string ResourceType { get; set; } = string.Empty;
 	public string BlobName { get; set; } = string.Empty;
@@ -25,6 +26,9 @@ public class LearningResourceDto
 	public long Size { get; set; }
 	public LearningResourceStatus Status { get; set; }
 	public LearningResourceVisibility Visibility { get; set; }
+	public Guid? CreatorId { get; set; }
+	public Guid? SubmittedBy { get; set; }
+	public Guid? ReviewedBy { get; set; }
 	public DateTime? SubmittedAt { get; set; }
 	public DateTime? ReviewedAt { get; set; }
 	public DateTime? PublishedAt { get; set; }

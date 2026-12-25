@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
 using Xunit;
@@ -89,11 +90,22 @@ public class RubricTemplateAssignment_Tests : ShikshaMitraApplicationTestBase<Sh
 
 				repeatedCopy.Id.ShouldBe(firstCopy.Id);
 
+				var duplicate = await rubricService.CreateAsync(new CreateUpdateRubricDto
+				{
+					StandardId = standardId, SubjectId = subjectId, HomeworkId = homework.Id,
+					Title = "Another rubric", ScoringModel = RubricScoringModel.PointsBased,
+					Criteria = [new() { Title = "Accuracy", Points = 10, IsRequired = true }]
+				});
+				var conflict = await Should.ThrowAsync<BusinessException>(() => rubricService.PublishAsync(duplicate.Id));
+				conflict.Code.ShouldBe("AssessmentRubric:TaskAlreadyHasPublishedRubric");
+				(await rubricService.GetAsync(duplicate.Id)).Status.ShouldBe(RubricStatus.Draft);
+
 				var replacement = await rubricService.CreateFromTemplateAsync(secondTemplate.Id, input);
 				var taskRubrics = await rubricRepository.GetListAsync(rubric =>
 					rubric.HomeworkId == homework.Id && !rubric.IsTemplate);
 
-				taskRubrics.Count.ShouldBe(2);
+				taskRubrics.Count.ShouldBe(3);
+				taskRubrics.Single(rubric => rubric.Id == duplicate.Id).Status.ShouldBe(RubricStatus.Archived);
 				taskRubrics.Single(rubric => rubric.Id == firstCopy.Id).Status.ShouldBe(RubricStatus.Archived);
 				var activeRubric = taskRubrics.Single(rubric => rubric.Status == RubricStatus.Published);
 				activeRubric.Id.ShouldBe(replacement.Id);

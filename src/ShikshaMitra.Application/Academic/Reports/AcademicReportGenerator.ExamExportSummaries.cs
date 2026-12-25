@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Examination.Exams;
+using ShikshaMitra.Academic.Examination.Results;
 using ShikshaMitra.Students;
 using Volo.Abp.Domain.Repositories;
 
@@ -53,6 +54,8 @@ public partial class AcademicReportGenerator
                 var order = right.Obtained.CompareTo(left.Obtained);
                 return order != 0 ? order : left.Ordinal.CompareTo(right.Ordinal);
             }, cancellationToken: cancellationToken);
+        if (exam != null && RequiresAuthoritativeSummaryOutcome(type))
+            source = EnrichExamSummaryOutcomesAsync(source, exam, metadata, marks, batchSize, cancellationToken);
         await foreach (var student in source.WithCancellation(cancellationToken))
         {
             if (type is AcademicReportTypes.StudentGradeAnalysis or AcademicReportTypes.ResultListOverallGradeAnalysis && !student.Exists) continue;
@@ -67,12 +70,15 @@ public partial class AcademicReportGenerator
             var key = type == AcademicReportTypes.ResultStatisticsReport ? (student.StandardId, student.DivisionId, label) : ((Guid?)null, Guid.Empty, label);
             if (!groups.TryGetValue(key, out var stats)) groups[key] = stats = new ExamExportStatistics();
             var needsPositivePass = type is AcademicReportTypes.GenderWiseGradeAnalysis or AcademicReportTypes.ResultStatisticsReport;
-            stats.Add(student.Obtained, student.IsAbsent, !student.IsAbsent && (!needsPositivePass || metadata.TotalPassMarks > 0) && student.Obtained >= metadata.TotalPassMarks);
+            var passed = student.Outcome != null ? student.Outcome.Status == ExamStudentResultStatus.Pass
+                : !student.IsAbsent && (!needsPositivePass || metadata.TotalPassMarks > 0) && student.Obtained >= metadata.TotalPassMarks;
+            stats.Add(student.Obtained, student.IsAbsent, passed,
+                failed: student.Outcome != null ? student.Outcome.Status == ExamStudentResultStatus.Fail : null);
             stats.MinRank = Math.Min(stats.MinRank, rank);
             stats.MaxRank = rank;
             if (type == AcademicReportTypes.GenderWiseGradeAnalysis)
             {
-                var percentage = metadata.TotalMaxMarks <= 0 ? -1 : student.Obtained / metadata.TotalMaxMarks * 100;
+                var percentage = student.Outcome?.Percentage ?? (metadata.TotalMaxMarks <= 0 ? -1 : student.Obtained / metadata.TotalMaxMarks * 100);
                 var grade = student.IsAbsent ? "F" : percentage < 0 ? "—" : percentage >= 80 ? "A" : percentage >= 60 ? "B" : percentage >= 40 ? "C" : percentage >= 30 ? "D" : "F";
                 stats.Grades[grade] = stats.Grades.GetValueOrDefault(grade) + 1;
             }
@@ -85,7 +91,7 @@ public partial class AcademicReportGenerator
             if (type == AcademicReportTypes.ResultListPassFailOverallAnalysis)
             {
                 row.Remove("HighestMarks"); row.Remove("LowestMarks"); row.Remove("AverageMarks");
-                row["FailPercentage"] = Percent(stats.Present - stats.Passed, stats.Count);
+                row["FailPercentage"] = Percent(stats.Failed, stats.Count);
             }
             yield return row;
             yield break;
@@ -262,19 +268,20 @@ public partial class AcademicReportGenerator
     private static Dictionary<string, string?> OverallExamStatistics(ExamExportStatistics stats) => new()
     {
         ["TotalStudents"] = stats.Count.ToString(), ["Appeared"] = stats.Present.ToString(), ["Passed"] = stats.Passed.ToString(),
-        ["Failed"] = (stats.Present - stats.Passed).ToString(), ["HighestMarks"] = stats.Highest.ToString("F2"),
+        ["Failed"] = (stats.Failed).ToString(), ["HighestMarks"] = stats.Highest.ToString("F2"),
         ["LowestMarks"] = stats.Lowest.ToString("F2"), ["AverageMarks"] = stats.Average.ToString("F2"), ["PassPercentage"] = Percent(stats.Passed, stats.Count)
     };
 
     private static string Percent(int numerator, int denominator) => $"{(denominator > 0 ? Math.Round((double)numerator / denominator * 100, 2) : 0)}%";
 
-    private sealed record ExamExportStudentTotal(Guid StudentId, double Obtained, bool IsAbsent, Guid DivisionId, bool Exists, Guid? StandardId, GenderEnum? Gender, long Ordinal = 0);
+    private sealed record ExamExportStudentTotal(Guid StudentId, double Obtained, bool IsAbsent, Guid DivisionId, bool Exists, Guid? StandardId, GenderEnum? Gender, long Ordinal = 0, ExamReportOutcome? Outcome = null);
 
     private sealed class ExamExportStatistics
     {
         public int Count { get; private set; }
         public int Present { get; private set; }
         public int Passed { get; private set; }
+        public int Failed { get; private set; }
         public double Sum { get; private set; }
         public double Highest { get; private set; }
         public double Lowest { get; private set; }
@@ -283,10 +290,11 @@ public partial class AcademicReportGenerator
         public int MinRank { get; set; } = int.MaxValue;
         public int MaxRank { get; set; }
         public Dictionary<string, int> Grades { get; } = [];
-        public void Add(double marks, bool absent, bool passed, int count = 1)
+        public void Add(double marks, bool absent, bool passed, int count = 1, bool? failed = null)
         {
             Count += count;
             if (passed) Passed += count;
+            if (failed ?? (!absent && !passed)) Failed += count;
             if (absent) return;
             Highest = Present == 0 ? marks : Math.Max(Highest, marks);
             Lowest = Present == 0 ? marks : Math.Min(Lowest, marks);

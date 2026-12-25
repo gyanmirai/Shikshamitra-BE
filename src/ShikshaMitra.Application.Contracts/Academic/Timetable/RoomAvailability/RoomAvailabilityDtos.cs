@@ -38,7 +38,7 @@ public class RoomAvailabilityDto
     public string? ConflictSeverity { get; set; }
     public string? Source { get; set; }
     public string? NextAvailableAt { get; set; }
-    public int UtilizationPercentage { get; set; }
+    public int? UtilizationPercentage { get; set; }
 }
 
 public class RoomAvailabilitySummaryDto
@@ -248,15 +248,15 @@ public class RoomUsageReportDto
     public string BuildingName { get; set; } = string.Empty;
     public string Type { get; set; } = string.Empty;
     public int Capacity { get; set; }
-    public int TotalPeriods { get; set; }
-    public int OccupiedPeriods { get; set; }
-    public int FreePeriods { get; set; }
-    public int UtilizationPercentage { get; set; }
+    public int? TotalPeriods { get; set; }
+    public int? OccupiedPeriods { get; set; }
+    public int? FreePeriods { get; set; }
+    public int? UtilizationPercentage { get; set; }
     public int ReservationCount { get; set; }
     public int MaintenanceCount { get; set; }
-    public int ConflictCount { get; set; }
+    public int? ConflictCount { get; set; }
     public int CancellationCount { get; set; }
-    public string MainUsageType { get; set; } = string.Empty;
+    public string? MainUsageType { get; set; }
 }
 
 public class RoomScheduleDto

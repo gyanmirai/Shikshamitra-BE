@@ -9,6 +9,7 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.MultiTenancy;
@@ -61,6 +62,40 @@ public partial class RoomAvailabilityAppService_Tests
 			(await _roomAvailabilityAppService.GetAvailabilityAsync(filter)).Single(row => row.RoomId == room.Id).ConflictReason.ShouldNotBeNull().ShouldContain("Actual holiday");
 			await days.DeleteAsync(holiday, autoSave: true);
 			(await _roomAvailabilityAppService.GetAvailabilityAsync(filter)).Single(row => row.RoomId == room.Id).Status.ShouldBe("available");
+		});
+	}
+
+	[Fact]
+	public async Task Medium_Closure_Should_Cancel_Only_Overlapping_Bookings_In_Its_Medium()
+	{
+		var (room, _) = await SeedRoomAndReservationAsync(Guid.NewGuid());
+		var affectedId = Guid.NewGuid();
+		var earlierId = Guid.NewGuid();
+		var unrelatedId = Guid.NewGuid();
+		var unknownId = Guid.NewGuid();
+		var medium = Guid.NewGuid();
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var calendar = await SeedRoomCalendarAsync(medium, 1);
+			RoomReservation Booking(Guid id, Guid? selectedMedium, int hour)
+			{
+				var reservation = new RoomReservation(id, null, room.Id, GhostHolidayDate, TimeSpan.FromHours(hour),
+					TimeSpan.FromHours(hour + 1), "Meeting", RoomReservationType.Meeting);
+				if (selectedMedium.HasValue) reservation.SetProperty("CalendarMediumId", selectedMedium.Value);
+				return reservation;
+			}
+			await _reservationRepository.InsertManyAsync([
+				Booking(affectedId, medium, 14), Booking(earlierId, medium, 10),
+				Booking(unrelatedId, Guid.NewGuid(), 14), Booking(unknownId, null, 14)], autoSave: true);
+			await GetRequiredService<IRepository<AcademicCalendarDay, Guid>>().InsertAsync(new AcademicCalendarDay(
+				Guid.NewGuid(), null, calendar.Id, GhostHolidayDate, DayType.EmergencyClosure, "Afternoon closure",
+				startTime: TimeSpan.FromHours(13), endTime: TimeSpan.FromHours(16), autoScanImpacts: true), autoSave: true);
+		});
+		await WithUnitOfWorkAsync(async () =>
+		{
+			(await _reservationRepository.GetAsync(affectedId)).Status.ShouldBe(RoomReservationStatus.Cancelled);
+			foreach (var id in new[] { earlierId, unrelatedId, unknownId })
+				(await _reservationRepository.GetAsync(id)).Status.ShouldBe(RoomReservationStatus.PendingApproval);
 		});
 	}
 

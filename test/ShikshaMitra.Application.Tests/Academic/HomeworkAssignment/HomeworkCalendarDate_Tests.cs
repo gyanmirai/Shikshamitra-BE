@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Calendar;
 using ShikshaMitra.Academic.Curriculum;
+using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationMediums;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
@@ -73,6 +75,24 @@ public class HomeworkCalendarDate_Tests : SubjectTeacherReassignmentTestBase
 				{
 					var created = (await service.CreateAsync(AcademicMediumId, input, null)).Data;
 					created.DivisionSchedules[0].DueAt.ShouldBe(due);
+					var persisted = await GetRequiredService<IRepository<HomeworkAssignmentEntity, Guid>>().GetAsync(created.Id);
+					var medium = await GetRequiredService<IRepository<EducationMedium, Guid>>().GetAsync(AcademicMediumId);
+					var board = await GetRequiredService<IRepository<EducationBoard, Guid>>().GetAsync(medium.EducationBoardId);
+					persisted.AcademicYearId.ShouldBe(board.AcademicYearId);
+					if (scenario == "previous-day")
+					{
+						persisted.AcademicYearId = null;
+						persisted.EducationMediumId = null;
+						await GetRequiredService<IRepository<HomeworkAssignmentEntity, Guid>>().UpdateAsync(persisted, autoSave: true);
+						await service.UpdateAsync(created.Id, new UpdateHomeworkDto
+						{
+							StandardId = input.StandardId, SubjectId = input.SubjectId, HomeworkTypeId = input.HomeworkTypeId,
+							Title = "Updated legacy draft", Description = input.Description, SubmissionType = input.SubmissionType,
+							DivisionSchedules = input.DivisionSchedules
+						}, null);
+						persisted.AcademicYearId.ShouldBe(board.AcademicYearId);
+						persisted.EducationMediumId.ShouldBe(AcademicMediumId);
+					}
 					if (scenario == "calendar-changed")
 					{
 						await days.InsertAsync(new AcademicCalendarDay(Guid.NewGuid(), TenantId, calendar.Id,

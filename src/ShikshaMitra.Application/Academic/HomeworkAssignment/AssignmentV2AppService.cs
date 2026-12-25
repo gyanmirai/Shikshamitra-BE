@@ -480,29 +480,9 @@ public partial class AssignmentV2AppService(
                 .WithData("AssignmentId", assignmentId);
         }
 
-        var targetDivisionIds = targetSchedules.Select(s => s.DivisionId).Distinct().ToList();
-        var submissions = await studentSubmissionRepository.GetListAsync(s =>
-            s.AssignmentId == assignmentId &&
-            targetDivisionIds.Contains(s.DivisionId));
-        var lateStudents = new HashSet<Guid>();
-        foreach (var schedule in targetSchedules)
-            lateStudents.UnionWith(await eligibility.GetLateStudentIdsAsync(assignment.AcademicYearId, schedule.DivisionId,
-                LearningTaskEnrollmentEligibility.AssignedDate(assignment, schedule.DivisionId)));
-        var pendingSubmissionCount = submissions.Count(s => !lateStudents.Contains(s.StudentId) &&
-            s.Status is SubmissionStatus.NotSubmitted or SubmissionStatus.Draft or SubmissionStatus.Submitted or SubmissionStatus.Late or SubmissionStatus.NeedsReview);
-
-        await assignmentRepository.UpdateAsync(assignment, autoSave: true);
-
-        return new LearningTaskReminderResponseDto
+        throw new UserFriendlyException("Open the task submissions and review notification recipients before sending a reminder.")
         {
-            TaskId = assignment.Id,
-            TaskType = "assignment",
-            TargetDivisionCount = targetDivisionIds.Count,
-            PendingSubmissionCount = pendingSubmissionCount,
-            ReminderQueuedAt = DateTime.UtcNow,
-            Message = string.IsNullOrWhiteSpace(input.Message)
-                ? "Assignment reminder queued for published target divisions."
-                : input.Message.Trim()
+            Code = "Academic:Notifications:ManualReviewRequired"
         };
     }
 

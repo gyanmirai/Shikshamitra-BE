@@ -54,6 +54,29 @@ public class MobileSubmissionRules_Tests
 		Should.Throw<BusinessException>(() => MobileSubmissionRules.Validate(null, due, due.AddMinutes(-1), true, SubmissionType.OnlineText, true, false, null, 0));
 	}
 	[Fact]
+	public void Feedback_preserves_rubric_marks_and_requested_changes_allow_replacement()
+	{
+		var now = DateTimeOffset.UtcNow;
+		var due = now.UtcDateTime.AddDays(1);
+		var submission = new StudentSubmissionEntity(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), due);
+		submission.SaveMobileResponse("First answer", "[]", null, null, false, now);
+		var firstSubmission = submission.SubmissionDate;
+		var reviewer = Guid.NewGuid();
+		submission.UpdateFeedback(18, 20, "Rubric score", null, SubmissionStatus.Reviewed, reviewer);
+		submission.UpdateFeedback(null, null, "Please revise", "Expand the last answer", SubmissionStatus.NeedsReview, reviewer);
+		submission.Marks.ShouldBe(18);
+		submission.TotalMarks.ShouldBe(20);
+		MobileSubmissionRules.CanEdit(submission, due, now.UtcDateTime, false).ShouldBeTrue();
+		MobileSubmissionRules.CanEdit(submission, due, now.UtcDateTime, true).ShouldBeFalse();
+		MobileSubmissionRules.Validate(submission, due, now.UtcDateTime, false, SubmissionType.OnlineText,
+			false, true, "Revised answer", 0);
+		submission.SaveMobileResponse("Revised answer", "[]", null, null, false, now.AddMinutes(1));
+		submission.Status.ShouldBe(SubmissionStatus.Submitted);
+		submission.SubmissionDate.ShouldBe(firstSubmission);
+		submission.ReviewedAt.ShouldBeNull();
+	}
+
+	[Fact]
 	public void Reviewing_or_finalizing_a_response_prevents_draft_reversion()
 	{
 		var due = DateTime.UtcNow.AddDays(1);

@@ -115,10 +115,10 @@ public partial class ExamResultAppService_ElectiveSubjects_Tests
         otherMark.UpdateAttendance(ExamAttendanceStatus.MedicalLeave);
         await _markRepository.UpdateAsync(otherMark, autoSave: true);
         var medical = await _resultAppService.PreviewReportCardAsync(input);
-        medical.Card.Rows.Single().Status.ShouldBe("Medical");
+        medical.Card.Rows.Single().Status.ShouldBe("Medical leave");
         medical.CanPublish.ShouldBeFalse();
         otherMark.UpdateAttendance(ExamAttendanceStatus.Exempted);
         await _markRepository.UpdateAsync(otherMark, autoSave: true);
-        (await _resultAppService.PreviewReportCardAsync(input)).Card.Rows.Single().Status.ShouldBe("Exempt");
+        (await _resultAppService.PreviewReportCardAsync(input)).Card.Rows.Single().Status.ShouldBe("Exempted");
     });
 }

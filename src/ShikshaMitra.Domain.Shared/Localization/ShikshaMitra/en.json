@@ -1,6 +1,9 @@
 {
     "Culture": "en",
     "Texts": {
+        "Academic:Exam:DivisionDoesNotBelongToClass": "Select divisions that belong to the examination class.",
+        "ShikshaMitra.QuestionBank:CannotApproveOwnQuestion": "Ask another reviewer to approve this question.",
+        "ShikshaMitra.Substitution:DutyClosed": "Completed or cancelled substitution duties cannot be changed.",
         "Communication:InvalidFamilyRequest": "Check the required information and try again.",
         "Communication:InvalidSuggestion": "Choose a valid school or class suggestion scope.",
         "Communication:InvalidAppointment": "Choose a valid future appointment date and duration.",

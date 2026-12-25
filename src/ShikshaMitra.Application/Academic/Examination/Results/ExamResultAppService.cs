@@ -17,6 +17,7 @@ using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
@@ -39,6 +40,7 @@ public partial class ExamResultAppService(
     IAttendanceEntryRepository attendanceEntryRepository,
     IRepository<Subject, Guid> subjectRepository,
     StudentExamSubjectApplicabilityResolver subjectApplicabilityResolver,
+    ExamEnrollmentEligibility enrollmentEligibility,
     IRepository<Standard, Guid> standardRepository,
     IRepository<Division, Guid> divisionRepository,
     IUserScopeService userScopeService,
@@ -56,8 +58,10 @@ public partial class ExamResultAppService(
         var exam = await GetScopedExamAsync(examId, divisionId);
         var students = await AsyncExecuter.ToListAsync((await studentRepository.GetQueryableAsync())
             .Where(student => student.DivisionId == divisionId && student.Status == StudentLifeCycleStatusEnum.Enrolled && !student.IsDeleted)
-            .Select(student => student.Id));
-        var applicableSubjects = await subjectApplicabilityResolver.ResolveAsync(exam, students, readOnly: true);
+            .Select(student => new { student.Id, student.AcademicYearId }));
+        var applicableSubjects = await subjectApplicabilityResolver.ResolveAsync(exam, students.Select(student => student.Id).ToList(), readOnly: true);
+        await enrollmentEligibility.RemoveLatePapersAsync(exam, divisionId,
+            students.ToDictionary(student => student.Id, student => student.AcademicYearId), applicableSubjects);
         var marksQuery = (await examMarkRepository.GetQueryableAsync()).Where(mark =>
             mark.ExamId == examId && mark.DivisionId == divisionId &&
             (mark.MarksObtained.HasValue || mark.IsAbsent || mark.AttendanceStatus != ExamAttendanceStatus.Present));
@@ -80,6 +84,9 @@ public partial class ExamResultAppService(
             s.Status == StudentLifeCycleStatusEnum.Enrolled &&
             !s.IsDeleted);
         var applicableSubjectIdsByStudent = await subjectApplicabilityResolver.ResolveAsync(exam, enrolledStudents);
+        await enrollmentEligibility.RemoveLatePapersAsync(exam, divisionId,
+            enrolledStudents.ToDictionary(student => student.Id, student => student.AcademicYearId), applicableSubjectIdsByStudent);
+        enrolledStudents.RemoveAll(student => applicableSubjectIdsByStudent[student.Id].Count == 0);
         var marks = await examMarkRepository.GetListAsync(
             mark => mark.ExamId == exam.Id && mark.DivisionId == divisionId);
         return new ResultInputs(enrolledStudents, applicableSubjectIdsByStudent, marks);
@@ -168,12 +175,12 @@ public partial class ExamResultAppService(
         });
 
         // Check 4: Grading scale assigned to at least one subject
-        var hasScale = exam.ExamSubjects.Any(s => s.GradeScalingId.HasValue);
+        var hasScale = exam.GradingScaleId.HasValue || exam.ExamSubjects.Any(s => s.GradeScalingId.HasValue);
         checks.Add(new ReadinessCheckDto
         {
             Label = "Grading scale assigned",
             Passed = hasScale,
-            Hint = !hasScale ? "No grading scale assigned to exam subjects; fallback grading will be used." : null,
+            Hint = !hasScale ? "Assign a grading scale to show grades on the results." : null,
             Severity = hasScale ? "success" : "warning",
             FixTarget = hasScale ? null : "grade-scaling"
         });
@@ -209,6 +216,7 @@ public partial class ExamResultAppService(
     // ─────────────────────────────────────────────────────────────────────────
 
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_ResultCreation.Generate)]
+    [UnitOfWork(true)]
     public async Task<ResultHeaderDto> GenerateAsync(GenerateResultRequestDto input)
     {
         var exam = await GetScopedExamAsync(input.ExamId, input.DivisionId);
@@ -230,6 +238,7 @@ public partial class ExamResultAppService(
             }
         }
 
+        var generationStartedAt = Clock.Now;
         var resultInputs = await LoadResultInputsAsync(exam, input.DivisionId);
         var readiness = await GetReadinessAsync(exam, input.DivisionId, resultInputs);
         if (!readiness.IsReady)
@@ -286,13 +295,10 @@ public partial class ExamResultAppService(
                     .Where(mark => applicableSubjectIds.Contains(mark.SubjectId))
                     .ToList();
 
-                var totalMaxMarks = applicableExamSubjects.Sum(s => s.TotalMarks ?? 0);
-                var isAbsent = DidNotSitExam(applicableExamSubjects, studentMarks);
-                var obtained = isAbsent ? 0.0 : studentMarks.Where(m => !m.IsAbsent).Sum(m => m.MarksObtained ?? 0);
+                var (totalMaxMarks, obtained, status) = CalculateStudentOutcome(applicableExamSubjects, studentMarks);
                 var pct = totalMaxMarks > 0 ? Math.Round(obtained / totalMaxMarks * 100, 2) : 0;
-                var grade = isAbsent ? "—" : ComputeGrade(obtained, totalMaxMarks, gradeRanges, scaleTotal);
-
-                var status = CalculateResultStatus(applicableExamSubjects, studentMarks, obtained, isAbsent);
+                var grade = status == ExamStudentResultStatus.Absent
+                    ? "—" : ComputeGrade(obtained, totalMaxMarks, gradeRanges, scaleTotal);
 
                 return new
                 {
@@ -334,38 +340,54 @@ public partial class ExamResultAppService(
         string auditAction;
         if (existing != null)
         {
-            // Delete previous detail rows
-            await resultDetailRepository.DeleteAsync(d => d.ResultHeaderId == existing.Id, autoSave: false);
-            existing.Regenerate(userId);
+            existing.Regenerate(userId, generationStartedAt);
             header = await resultHeaderRepository.UpdateAsync(existing, autoSave: false);
             auditAction = "Regenerated";
         }
         else
         {
-            header = new ExamResultHeader(GuidGenerator.Create(), input.ExamId, input.DivisionId, userId, tenantId);
+            header = new ExamResultHeader(GuidGenerator.Create(), input.ExamId, input.DivisionId, userId,
+                tenantId, generationStartedAt);
             header = await resultHeaderRepository.InsertAsync(header, autoSave: false);
             auditAction = "Generated";
         }
 
-        // Insert detail rows
-        var details = rankedResults
-            .Select(r => new ExamResultDetail(
-                GuidGenerator.Create(),
-                header.Id,
-                input.ExamId,
-                r.StudentId,
-                input.DivisionId,
-                r.TotalMaxMarks,
-                r.Obtained,
-                r.Pct,
-                r.Grade,
-                r.Rank,
-                null,   // sectionRank
-                r.Status,
-                tenantId))
-            .ToList();
+        var previousDetails = new Dictionary<Guid, ExamResultDetail>();
+        if (existing != null)
+        {
+            using (DataFilter.Disable<ISoftDelete>())
+            {
+                previousDetails = (await resultDetailRepository.GetListAsync(
+                    d => d.ResultHeaderId == header.Id && d.TenantId == tenantId))
+                    .ToDictionary(d => d.StudentId);
+            }
+        }
 
-        await resultDetailRepository.InsertManyAsync(details, autoSave: false);
+        var details = new List<ExamResultDetail>(rankedResults.Count);
+        var newDetails = new List<ExamResultDetail>();
+        var updatedDetails = new List<ExamResultDetail>();
+        foreach (var result in rankedResults)
+        {
+            if (previousDetails.Remove(result.StudentId, out var detail))
+            {
+                detail.Regenerate(result.TotalMaxMarks, result.Obtained, result.Pct, result.Grade,
+                    result.Rank, result.Status);
+                updatedDetails.Add(detail);
+            }
+            else
+            {
+                detail = new ExamResultDetail(GuidGenerator.Create(), header.Id, input.ExamId,
+                    result.StudentId, input.DivisionId, result.TotalMaxMarks, result.Obtained,
+                    result.Pct, result.Grade, result.Rank, null, result.Status, tenantId);
+                newDetails.Add(detail);
+            }
+            details.Add(detail);
+        }
+
+        await resultDetailRepository.UpdateManyAsync(updatedDetails, autoSave: false);
+        await resultDetailRepository.InsertManyAsync(newDetails, autoSave: false);
+        await resultDetailRepository.DeleteManyAsync(
+            previousDetails.Values.Where(detail => !detail.IsDeleted), autoSave: false);
 
         // Audit log
         var log = new ExamResultAuditLog(
@@ -385,10 +407,20 @@ public partial class ExamResultAppService(
     public async Task<ResultHeaderDto> PublishAsync(PublishResultRequestDto input)
     {
         var header = await resultHeaderRepository.GetAsync(input.ResultHeaderId);
-        await GetScopedExamAsync(header.ExamId, header.DivisionId);
+        var exam = await GetScopedExamAsync(header.ExamId, header.DivisionId);
         var userId = CurrentUser.GetId();
         if (header.Status != ExamResultStatus.Generated)
             throw new UserFriendlyException("Only generated results can be published.");
+
+        var marksLock = LazyServiceProvider.LazyGetRequiredService<MarksWorkflowNotification>();
+        foreach (var subjectId in exam.ExamSubjects.Select(subject => subject.SubjectId).Distinct().OrderBy(id => id))
+            await marksLock.LockAsync(exam.Id, subjectId, header.DivisionId);
+
+        var inputs = await LoadResultInputsAsync(exam, header.DivisionId);
+        var readiness = await GetReadinessAsync(exam, header.DivisionId, inputs);
+        if (!readiness.IsReady || !header.GeneratedOn.HasValue ||
+            inputs.Marks.Any(mark => (mark.LastModificationTime ?? mark.CreationTime) > header.GeneratedOn.Value))
+            throw new UserFriendlyException("Marks changed or are no longer locked. Regenerate the draft before publishing.");
 
         var details = await resultDetailRepository.GetListAsync(d => d.ResultHeaderId == header.Id);
         if (details.Count == 0)
@@ -488,18 +520,12 @@ public partial class ExamResultAppService(
         }
 
         var scope = await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value);
-        if (scope.IsAdmin || scope.HasTenantWideScope() ||
-            scope.StandardIds.Contains(exam.StandardId) ||
-            scope.WildcardDivisionStandardIds.Contains(exam.StandardId) ||
-            await examPrimaryTeacherAccessService.HasAccessAsync(CurrentUser.Id.Value, exam))
-        {
-            return exam;
-        }
-
         var targetDivisionIds = divisionId.HasValue
             ? new[] { divisionId.Value }
             : exam.ExamDivisions.Select(row => row.DivisionId).Distinct().ToArray();
-        if (targetDivisionIds.Length > 0 && targetDivisionIds.All(scope.DivisionIds.Contains))
+        if (await LazyServiceProvider.LazyGetRequiredService<ExamDivisionScopeAccess>()
+                .CoversAsync(exam.StandardId, targetDivisionIds, scope) ||
+            await examPrimaryTeacherAccessService.HasAccessAsync(CurrentUser.Id.Value, exam))
         {
             return exam;
         }
@@ -511,36 +537,38 @@ public partial class ExamResultAppService(
 
     internal static string ComputeGrade(double obtained, double total, ICollection<GradeRange>? ranges = null, double scaleTotal = 100.0)
     {
-        if (total <= 0) return "—";
-        if (ranges?.Any() == true)
-        {
-            var scaledMarks = (obtained / total) * scaleTotal;
-            var match = ranges
-                .OrderByDescending(r => r.MinMarks)
-                .FirstOrDefault(r => scaledMarks >= r.MinMarks && scaledMarks <= r.MaxMarks);
-            if (match != null) return match.Grade;
-        }
-        var p = obtained / total * 100;
-        return p >= 90 ? "A+" : p >= 80 ? "A" : p >= 70 ? "B+" : p >= 60 ? "B"
-             : p >= 50 ? "C+" : p >= 40 ? "C" : p >= 33 ? "D" : "F";
+        if (total <= 0 || ranges == null || ranges.Count == 0) return "—";
+        var scaledMarks = (obtained / total) * (scaleTotal > 0 ? scaleTotal : 100);
+        if (scaledMarks > ranges.Max(range => range.MaxMarks)) return "—";
+        return ranges.OrderByDescending(range => range.MinMarks)
+            .FirstOrDefault(range => scaledMarks >= range.MinMarks)?.Grade ?? "—";
     }
 
-    private static bool DidNotSitExam(IReadOnlyCollection<ExamSubject> papers, IReadOnlyCollection<ExamMark> marks) =>
-        papers.Count == 0 || marks.Count == 0 || marks.All(mark => mark.IsAbsent);
-
-    private static ExamStudentResultStatus CalculateResultStatus(IReadOnlyCollection<ExamSubject> papers,
-        IReadOnlyCollection<ExamMark> marks, double obtained, bool isAbsent)
+    internal static (double Total, double Obtained, ExamStudentResultStatus Status) CalculateStudentOutcome(
+        IReadOnlyCollection<ExamSubject> papers, IReadOnlyCollection<ExamMark> marks)
     {
-        if (isAbsent) return ExamStudentResultStatus.Absent;
+        var marksBySubject = marks.ToDictionary(mark => mark.SubjectId);
+        var assessedPapers = papers.Where(paper =>
+            !IsExcused(marksBySubject.GetValueOrDefault(paper.SubjectId))).ToList();
+        var total = assessedPapers.Sum(paper => paper.TotalMarks ?? 0);
+        var presentMarks = assessedPapers.Select(paper => marksBySubject.GetValueOrDefault(paper.SubjectId))
+            .OfType<ExamMark>().Where(mark => !mark.IsAbsent).ToList();
+        if (presentMarks.Count == 0) return (total, 0, ExamStudentResultStatus.Absent);
 
         static double PassingMarks(ExamSubject paper) => paper.PassingMarks ?? (paper.TotalMarks ?? 100.0) * 0.33;
-        var failedAnyPaper = papers.Any(paper =>
+        var obtained = presentMarks.Sum(mark => mark.MarksObtained ?? 0);
+        var failedAnyPaper = assessedPapers.Any(paper =>
         {
-            var mark = marks.FirstOrDefault(candidate => candidate.SubjectId == paper.SubjectId);
+            var mark = marksBySubject.GetValueOrDefault(paper.SubjectId);
             return mark == null || mark.IsAbsent || (mark.MarksObtained ?? 0) < PassingMarks(paper);
         });
-        return obtained >= papers.Sum(PassingMarks) && !failedAnyPaper ? ExamStudentResultStatus.Pass : ExamStudentResultStatus.Fail;
+        var status = obtained >= assessedPapers.Sum(PassingMarks) && !failedAnyPaper
+            ? ExamStudentResultStatus.Pass : ExamStudentResultStatus.Fail;
+        return (total, obtained, status);
     }
+
+    private static bool IsExcused(ExamMark? mark) =>
+        mark?.AttendanceStatus is ExamAttendanceStatus.Exempted or ExamAttendanceStatus.MedicalLeave;
 
     private static ResultHeaderDto MapToHeaderDto(
         ExamResultHeader header,
@@ -671,6 +699,8 @@ public partial class ExamResultAppService(
             mark => mark.ExamId == examId && mark.StudentId == studentId && mark.DivisionId == detail.DivisionId);
 
         var applicableSubjectIdsByStudent = await subjectApplicabilityResolver.ResolveAsync(exam, [student]);
+        await enrollmentEligibility.RemoveLatePapersAsync(exam, detail.DivisionId,
+            new Dictionary<Guid, Guid?> { [student.Id] = student.AcademicYearId }, applicableSubjectIdsByStudent);
         var applicableSubjectIds = applicableSubjectIdsByStudent[student.Id];
         var applicableExamSubjects = exam.ExamSubjects
             .Where(subject => applicableSubjectIds.Contains(subject.SubjectId))
@@ -723,7 +753,11 @@ public partial class ExamResultAppService(
             string subjectRemarks = "—";
             bool? isSubjectPassed = null;
 
-            if (mark?.IsAbsent == true)
+            if (IsExcused(mark))
+            {
+                subjectRemarks = ExcusedPaperLabel(mark!);
+            }
+            else if (mark?.IsAbsent == true)
             {
                 marksObtainedStr = "Ab";
                 subjectRemarks = "Absent";
@@ -790,14 +824,16 @@ public partial class ExamResultAppService(
         var validScaleTotal = scaleTotal > 0 ? scaleTotal : 100;
         if (includeReportCardPapers)
         {
-            var isAbsent = DidNotSitExam(applicableExamSubjects, marks);
-            var obtained = isAbsent ? 0 : marks.Where(mark => !mark.IsAbsent).Sum(mark => mark.MarksObtained ?? 0);
-            var total = applicableExamSubjects.Sum(paper => paper.TotalMarks ?? 0);
-            result.CurrentReportCardStatus = CalculateResultStatus(applicableExamSubjects, marks, obtained, isAbsent);
-            result.CurrentReportCardGrade = isAbsent ? "—" : ComputeGrade(obtained, total, gradeRanges, validScaleTotal);
+            var (total, obtained, status) = CalculateStudentOutcome(applicableExamSubjects, marks);
+            result.CurrentReportCardStatus = status;
+            result.CurrentReportCardGrade = status == ExamStudentResultStatus.Absent
+                ? "—" : ComputeGrade(obtained, total, gradeRanges, validScaleTotal);
         }
         return (result, gradeRanges, validScaleTotal);
     }
+
+    private static string ExcusedPaperLabel(ExamMark mark) =>
+        mark.AttendanceStatus == ExamAttendanceStatus.MedicalLeave ? "Medical leave" : "Exempted";
 
     private sealed record ResultInputs(
         List<Student> EnrolledStudents,

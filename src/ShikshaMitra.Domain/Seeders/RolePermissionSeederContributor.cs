@@ -124,8 +124,13 @@ public class RolePermissionSeederContributor : BaseSeederContributor
 			["Vice Principal"] = applicationPermissions,
 			["Administrative Manager"] = applicationPermissions,
 			["IT Administrator"] = applicationPermissions,
-			["HOD"] = academicStaffPermissions,
-			["Teacher"] = academicStaffPermissions,
+			["HOD"] = academicStaffPermissions.Where(permission =>
+				permission != ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Publish &&
+				permission != ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Unlock).ToArray(),
+			["Teacher"] = academicStaffPermissions.Where(permission =>
+				permission != ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Verify &&
+				permission != ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Publish &&
+				permission != ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Unlock).ToArray(),
 			["Clerk"] = officeStaffPermissions,
 			["Office Assistant"] = officeStaffPermissions,
 			["Finance Officer"] = financeStaffPermissions,

@@ -85,10 +85,23 @@ public partial class LearningTaskNotificationEligibility_Tests(ShikshaMitraApiTe
 		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, $"{StaffActions},{SourceView}");
 		using var authorized = await PreviewAsync(seed.TaskId, seed.Active);
 		authorized.StatusCode.ShouldBe(HttpStatusCode.OK, await authorized.Content.ReadAsStringAsync());
+		using var bulk = await Client.PostAsJsonAsync("/api/academic/notifications/manual/preview",
+			new PreviewAcademicNotificationManualDto(EventKey, SourceType, seed.TaskId,
+				[new("Student", seed.Active), new("Student", seed.Legacy)], [CommunicationChannelType.InApp]), JsonOptions);
+		bulk.StatusCode.ShouldBe(HttpStatusCode.OK, await bulk.Content.ReadAsStringAsync());
+
 		using var outside = await PreviewAsync(seed.TaskId, seed.Unselected);
 		outside.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await outside.Content.ReadAsStringAsync());
 		using var lateJoiner = await PreviewAsync(seed.TaskId, seed.LateJoiner);
 		lateJoiner.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await lateJoiner.Content.ReadAsStringAsync());
+
+		Client.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			$"{StaffActions},{SourceView},{ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_LearningTasks.Add}");
+		using var legacy = await Client.PostAsJsonAsync($"/api/academic/homeworks/{seed.TaskId}/reminder",
+			new LearningTaskReminderRequestDto(), JsonOptions);
+		legacy.IsSuccessStatusCode.ShouldBeFalse();
+		(await legacy.Content.ReadAsStringAsync()).ShouldContain("Academic:Notifications:ManualReviewRequired");
 	}
 
 	[Fact]

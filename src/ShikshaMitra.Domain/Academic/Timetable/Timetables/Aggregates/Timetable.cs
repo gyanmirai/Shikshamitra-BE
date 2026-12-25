@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Security.UserScope;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -10,6 +11,7 @@ namespace ShikshaMitra.Academic.Timetable.Timetables;
 
 public class Timetable : FullAuditedAggregateRoot<Guid>, IMultiTenant, IUserScopedEntity
 {
+    private const string DraftRevisionProperty = "TimetableDraftRevision";
     #region Properties
     public Guid? TenantId { get; private set; }
     public Guid StandardId { get; private set; }
@@ -49,6 +51,14 @@ public class Timetable : FullAuditedAggregateRoot<Guid>, IMultiTenant, IUserScop
     public void Publish()
     {
         Status = TimetableStatus.Published;
+        this.RemoveProperty(DraftRevisionProperty);
+    }
+
+    public string? GetDraftRevision() => this.GetProperty<string>(DraftRevisionProperty);
+
+    public void SaveDraftRevision(string draft)
+    {
+        this.SetProperty(DraftRevisionProperty, draft);
     }
 
     public void SaveAsDraft()

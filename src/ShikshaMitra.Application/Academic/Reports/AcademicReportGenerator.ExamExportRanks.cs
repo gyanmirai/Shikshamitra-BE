@@ -15,8 +15,10 @@ public partial class AcademicReportGenerator
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         long ordinal = 0;
-        await foreach (var mark in ((IAsyncEnumerable<ExamMark>)marks).WithCancellation(cancellationToken))
-            yield return new(mark.StudentId, mark.IsAbsent ? 0 : mark.MarksObtained ?? 0, ordinal++, mark.IsAbsent, mark.DivisionId);
+        var projected = marks.Select(mark => new ExamExportRankMark(
+            mark.StudentId, mark.IsAbsent ? 0 : mark.MarksObtained ?? 0, 0, mark.IsAbsent, mark.DivisionId));
+        await foreach (var mark in ((IAsyncEnumerable<ExamExportRankMark>)projected).WithCancellation(cancellationToken))
+            yield return mark with { Ordinal = ordinal++ };
     }
 
     private async IAsyncEnumerable<ExamExportRankMark> ReadExamRankTotalsAsync(IQueryable<ExamMark> marks,

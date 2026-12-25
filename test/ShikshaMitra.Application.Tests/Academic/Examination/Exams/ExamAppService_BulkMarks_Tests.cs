@@ -6,6 +6,8 @@ using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Examination.Exams.Dtos;
+using ShikshaMitra.Academic.Examination.Results;
+using ShikshaMitra.Academic.Examination.Results.Dtos;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Students;
@@ -72,6 +74,44 @@ public partial class ExamAppService_ScheduleStatus_Tests
 				var laterSubject = await _examAppService.GetMarksSummaryAsync(new()
 					{ ExamId = exam.Id, SubjectId = subjects[1].SubjectId, DivisionId = divisionId });
 				laterSubject.TotalStudents.ShouldBe(3);
+
+				await _examAppService.BulkSaveMarksAsync(exam.Id, new()
+				{
+					SubjectId = subjects[1].SubjectId, DivisionId = divisionId,
+					Rows = students.Select(student => new StudentMarkRowInputDto
+						{ StudentId = student.Id, ObtainedMarks = 75 }).ToList()
+				});
+				var markRepository = GetRequiredService<IRepository<ExamMark, Guid>>();
+				foreach (var mark in await markRepository.GetListAsync(mark => mark.ExamId == exam.Id))
+				{
+					mark.Publish();
+					await markRepository.UpdateAsync(mark);
+				}
+				var workflows = GetRequiredService<IRepository<ExamMarksWorkflowState, Guid>>();
+				foreach (var subject in subjects)
+				{
+					var workflow = await workflows.FindAsync(state =>
+						state.ExamId == exam.Id && state.DivisionId == divisionId && state.SubjectId == subject.SubjectId);
+					if (workflow == null)
+					{
+						workflow = new ExamMarksWorkflowState(Guid.NewGuid(), exam.Id, subject.SubjectId, divisionId, TestTenantId);
+						workflow.TransitionTo(ExamMarksWorkflowStatus.Published);
+						await workflows.InsertAsync(workflow, autoSave: true);
+					}
+					else
+					{
+						workflow.TransitionTo(ExamMarksWorkflowStatus.Published);
+						await workflows.UpdateAsync(workflow, autoSave: true);
+					}
+				}
+
+				var results = GetRequiredService<IExamResultAppService>();
+				(await results.GetReadinessAsync(exam.Id, divisionId)).IsReady.ShouldBeTrue();
+				var result = await results.GenerateAsync(new GenerateResultRequestDto { ExamId = exam.Id, DivisionId = divisionId });
+				var details = GetRequiredService<IRepository<ExamResultDetail, Guid>>();
+				var lateResult = await details.GetAsync(row => row.ResultHeaderId == result.Id && row.StudentId == students[2].Id);
+				lateResult.TotalMaxMarks.ShouldBe(100);
+				lateResult.TotalObtainedMarks.ShouldBe(75);
 			}
 		});
 	}
@@ -204,6 +244,43 @@ public partial class ExamAppService_ScheduleStatus_Tests
 				absent.IsAbsent.ShouldBeTrue();
 				absent.MarksObtained.ShouldBeNull();
 				absent.Feedback.ShouldBeNull();
+			}
+		});
+	}
+
+	[Fact]
+	public async Task Marks_Writes_Should_Preserve_Existing_Row_From_Former_Division()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (_currentTenant.Change(TestTenantId))
+			{
+				var (exam, students) = await CreateBulkMarksFixtureAsync(studentCount: 1, status: ExamStatus.Completed);
+				var student = students.Single();
+				var divisionId = exam.ExamDivisions.Single().DivisionId;
+				var subjectId = exam.ExamSubjects.First().SubjectId;
+				var oldDivisionId = Guid.NewGuid();
+				var marks = GetRequiredService<IRepository<ExamMark, Guid>>();
+				var original = new ExamMark(Guid.NewGuid(), exam.Id, student.Id, subjectId, oldDivisionId, 63, false, "Original", TestTenantId);
+				await marks.InsertAsync(original, autoSave: true);
+
+				var bulkError = await Should.ThrowAsync<UserFriendlyException>(() => _examAppService.BulkSaveMarksAsync(exam.Id, new()
+				{
+					SubjectId = subjectId, DivisionId = divisionId,
+					Rows = [new() { StudentId = student.Id, AttendanceStatus = 0, ObtainedMarks = 80 }]
+				}));
+				var singleError = await Should.ThrowAsync<UserFriendlyException>(() => _examAppService.UpdateStudentMarksAsync(exam.Id,
+					student.Id, subjectId, new() { Marks = 80, TotalMarks = 100 }));
+				var attendanceError = await Should.ThrowAsync<UserFriendlyException>(() => _examAppService.UpdateStudentAttendanceAsync(exam.Id,
+					student.Id, subjectId, new() { AttendanceStatus = (int)ExamAttendanceStatus.Absent }));
+				bulkError.Message.ShouldContain("different exam division");
+				singleError.Message.ShouldBe(bulkError.Message);
+				attendanceError.Message.ShouldBe(bulkError.Message);
+				var saved = (await marks.GetListAsync(mark => mark.ExamId == exam.Id && mark.StudentId == student.Id && mark.SubjectId == subjectId)).Single();
+				saved.Id.ShouldBe(original.Id);
+				saved.DivisionId.ShouldBe(oldDivisionId);
+				saved.MarksObtained.ShouldBe(63);
+				saved.Feedback.ShouldBe("Original");
 			}
 		});
 	}

@@ -18,6 +18,24 @@ public class RolePermissionSeederContributor_Tests
 	private const string UserScopeManage = "ShikshaMitra.UserScope.Manage";
 
 	[Fact]
+	public void New_teacher_and_department_head_roles_have_distinct_marks_approval_grants()
+	{
+		var roles = RolePermissionSeederContributor.BuildRolePermissions();
+		var teacher = roles["Teacher"];
+		var head = roles["HOD"];
+		teacher.ShouldContain(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add);
+		teacher.ShouldNotContain(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Verify);
+		head.ShouldContain(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Verify);
+		foreach (var role in new[] { teacher, head })
+		{
+			role.ShouldNotContain(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Publish);
+			role.ShouldNotContain(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Unlock);
+		}
+		roles["Principal"].ShouldContain(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Publish);
+		roles["Principal"].ShouldContain(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Unlock);
+	}
+
+	[Fact]
 	public void Permission_Grant_Changes_Should_Use_The_Current_Seeder_Marker_Version()
 	{
 		RolePermissionSeederContributor.StepName.ShouldBe("RolePermissionSeeder");

@@ -19,6 +19,43 @@ namespace ShikshaMitra.Academic.Timetable;
 
 public class TimetableGhostConflict_Tests : SubjectTeacherReassignmentTestBase
 {
+	[Fact]
+	public async Task Saving_A_New_Draft_Keeps_The_Published_Timetable_Active()
+	{
+		using (AsAdmin())
+		using (Tenant.Change(TenantId))
+		{
+			await WithUnitOfWorkAsync(async () =>
+			{
+				await SeedAllocationAsync();
+				await AddTimetableAsync(published: true);
+			});
+			var service = GetRequiredService<ITimetableAppService>();
+			var input = new SaveTimetableDto
+			{
+				Status = TimetableStatus.Draft,
+				Timetable = { [TimetableDayOfWeek.Wednesday] = [new TimetableSlotSaveDto
+				{
+					Sequence = 5, StartTime = new TimeOnly(9, 0), EndTime = new TimeOnly(9, 30),
+					Type = SlotType.Period, Subjects = [new() { SubjectId = SubjectId, TeacherId = NewTeacher }]
+				}] }
+			};
+			await WithUnitOfWorkAsync(() => service.SaveAsync(StandardId, DivisionId, input));
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var saved = (await GetRequiredService<ITimetableRepository>().FindByStandardAndDivisionAsync(StandardId, DivisionId))!;
+				saved.Status.ShouldBe(TimetableStatus.Published);
+				saved.Slots.Single().Day.ShouldBe(TimetableDayOfWeek.Tuesday);
+				saved.Slots.Single().Subjects.ShouldContain(subject => subject.SubjectId == SubjectId && subject.TeacherId == OldTeacher);
+				saved.GetDraftRevision().ShouldNotBeNull();
+				var live = await service.GetByStandardAndDivisionAsync(StandardId, DivisionId);
+				live.Days["TUESDAY"].ShouldContain(slot => slot.Subjects.Any(subject => subject.SubjectId == SubjectId && subject.TeacherId == OldTeacher));
+				var draft = await service.GetByStandardAndDivisionAsync(StandardId, DivisionId, includeDraft: true);
+				draft.Days["WEDNESDAY"].ShouldContain(slot => slot.Subjects.Any(subject => subject.SubjectId == SubjectId && subject.TeacherId == NewTeacher));
+			});
+		}
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]

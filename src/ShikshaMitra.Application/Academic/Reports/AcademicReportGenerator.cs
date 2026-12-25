@@ -6,6 +6,7 @@ using ShikshaMitra.Academic.ClassTeacher;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Examination.Exams;
+using ShikshaMitra.Academic.Examination.Results;
 using ShikshaMitra.Academic.Examination.Settings;
 using ShikshaMitra.Academic.HomeworkAssignment;
 using ShikshaMitra.Academic.Syllabus;
@@ -37,6 +38,8 @@ public partial class AcademicReportGenerator(
     IRepository<ChapterProgress, Guid> chapterProgressRepository,
     IRepository<ExamMark, Guid> examMarkRepository,
     IRepository<Exam, Guid> examRepository,
+    IRepository<ExamResultDetail, Guid> resultDetailRepository,
+    IRepository<ExamResultHeader, Guid> resultHeaderRepository,
     IStudentRepository studentRepository,
     StudentExamSubjectApplicabilityResolver subjectApplicabilityResolver,
     IRepository<HomeworkAssignmentEntity, Guid> homeworkRepository,
@@ -61,12 +64,13 @@ public partial class AcademicReportGenerator(
         }
 
         request.ReportType = request.ReportType?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(request.ReportType) || !KnownReportTypes.Contains(request.ReportType))
+        if (!KnownReportTypes.TryGetValue(request.ReportType, out var canonicalReportType))
         {
             throw new BusinessException("Academic:Reports:UnknownReportType")
                 .WithData("ReportType", request.ReportType);
         }
 
+        request.ReportType = canonicalReportType;
         request.Format = string.Equals(request.Format, AcademicReportFormat.Pdf, StringComparison.OrdinalIgnoreCase)
             ? AcademicReportFormat.Pdf
             : AcademicReportFormat.Excel;
@@ -90,6 +94,8 @@ public partial class AcademicReportGenerator(
 
         return request;
     }
+
+    internal static bool IsLearningTaskReport(string type) => LearningTaskExportColumns(type) != null;
 
     public Task<AcademicReportOptionsDto> GetOptionsAsync(Guid userId, Guid? tenantId)
     {
@@ -190,6 +196,18 @@ public partial class AcademicReportGenerator(
 
     public async Task<AcademicReportPreviewDto> GenerateAsync(AcademicReportRequestDto request, Guid userId, Guid? tenantId, bool exportAllRows)
     {
+        var report = await GenerateCoreAsync(request, userId, tenantId, exportAllRows);
+        if (await HasUnpublishedExamSourceMarksAsync(request))
+        {
+            AddUnpublishedMarksNotice(report);
+            foreach (var row in report.Rows)
+                row[MarksPublicationColumn] = UnpublishedMarksNotice;
+        }
+        return report;
+    }
+
+    private async Task<AcademicReportPreviewDto> GenerateCoreAsync(AcademicReportRequestDto request, Guid userId, Guid? tenantId, bool exportAllRows)
+    {
         request = NormalizeAndValidateRequest(request, exportAllRows);
         var payload = new AcademicReportPreviewDto
         {
@@ -198,6 +216,12 @@ public partial class AcademicReportGenerator(
             FilterSummary = BuildFilterSummary(request.Filters),
             NormalizedFilters = request.Filters
         };
+
+        if (exportAllRows && RequiresAuthoritativeSummaryOutcome(request.ReportType))
+        {
+            var summary = await TryBuildExamSummaryPreviewAsync(request, payload, exportAllRows: true);
+            if (summary != null) return summary;
+        }
 
         if (!exportAllRows)
         {
@@ -297,9 +321,8 @@ public partial class AcademicReportGenerator(
 
             // Student-Wise Full Result
             case AcademicReportTypes.StudentAllBatchResult:
-                return await BuildStudentAllBatchResultAsync(request, payload, exportAllRows);
             case AcademicReportTypes.StudentAllExamResult:
-                return await BuildStudentAllExamResultAsync(request, payload, exportAllRows);
+                return await BuildStudentExamHistoryAsync(request, payload, exportAllRows);
 
             // Subject Performance & Analysis
             case AcademicReportTypes.AverageSubjectMarkAnalysis:
@@ -1720,7 +1743,8 @@ public partial class AcademicReportGenerator(
         Dictionary<Guid, Student> StudentMap,
         Dictionary<Guid, string> SubjectNames,
         Dictionary<Guid, HashSet<Guid>> ApplicableSubjectIdsByStudent,
-        IReadOnlyCollection<GradeRange>? DefaultGradeRanges);
+        IReadOnlyCollection<GradeRange>? DefaultGradeRanges,
+        IReadOnlyDictionary<Guid, ExamReportOutcome>? Outcomes = null);
 
     private async Task<ExamReportData?> LoadExamReportDataAsync(Guid examId, AcademicReportFilterDto filters)
     {
@@ -1806,22 +1830,24 @@ public partial class AcademicReportGenerator(
         var data = preloadedData ?? await LoadExamReportDataAsync(request.Filters.ExamId.Value, request.Filters);
         if (data is null || !data.Marks.Any()) { payload.TotalCount = 0; return payload; }
 
+        var outcomes = data.Outcomes ?? await LoadExamOutcomesAsync(request.Filters.ExamId.Value, data);
         var rows = data.Marks
             .GroupBy(m => m.StudentId)
             .Where(g => data.StudentMap.ContainsKey(g.Key))
             .Select(g =>
             {
                 var student = data.StudentMap[g.Key];
-                var isAbsent = g.All(m => m.IsAbsent);
-                var obtained = g.Where(m => !m.IsAbsent).Sum(m => m.MarksObtained ?? 0);
-                var pct = data.TotalMaxMarks > 0 ? Math.Round(obtained / data.TotalMaxMarks * 100, 2) : 0;
-                var grade = isAbsent ? "—" : ComputeGrade(obtained, data.TotalMaxMarks, data.DefaultGradeRanges);
-                var status = isAbsent ? "Absent" : obtained >= data.TotalPassMarks ? "Pass" : "Fail";
+                var outcome = outcomes[g.Key];
+                var isAbsent = outcome.Status == ExamStudentResultStatus.Absent;
+                var obtained = outcome.Obtained;
+                var pct = outcome.Percentage;
+                var grade = isAbsent ? "—" : outcome.Grade;
+                var status = outcome.Status.ToString();
                 return new Dictionary<string, string?>
                 {
                     { "RollNo", student.RollNo?.ToString() ?? "—" },
                     { "StudentName", BuildStudentName(student) },
-                    { "TotalMarks", data.TotalMaxMarks.ToString("F0") },
+                    { "TotalMarks", outcome.Total.ToString("F0") },
                     { "ObtainedMarks", isAbsent ? "Absent" : obtained.ToString("F2") },
                     { "Percentage", isAbsent ? "—" : $"{pct}%" },
                     { "Grade", grade },
@@ -2754,25 +2780,27 @@ public partial class AcademicReportGenerator(
         var data = preloadedData ?? await LoadExamReportDataAsync(request.Filters.ExamId.Value, request.Filters);
         if (data is null || !data.Marks.Any()) { payload.TotalCount = 0; return payload; }
 
+        var outcomes = data.Outcomes ?? await LoadExamOutcomesAsync(request.Filters.ExamId.Value, data);
         var rows = data.Marks
             .GroupBy(m => m.StudentId)
             .Where(g => data.StudentMap.ContainsKey(g.Key))
             .Select(g =>
             {
                 var student = data.StudentMap[g.Key];
-                var isAbsent = g.All(m => m.IsAbsent);
-                var obtained = isAbsent ? 0 : g.Where(m => !m.IsAbsent).Sum(m => m.MarksObtained ?? 0);
-                var pct = data.TotalMaxMarks > 0 ? Math.Round(obtained / data.TotalMaxMarks * 100, 2) : 0;
-                var grade = isAbsent ? "—" : ComputeGrade(obtained, data.TotalMaxMarks, data.DefaultGradeRanges);
-                var result = isAbsent ? "Absent" : obtained >= data.TotalPassMarks ? "Pass" : "Fail";
+                var outcome = outcomes[g.Key];
+                var isAbsent = outcome.Status == ExamStudentResultStatus.Absent;
+                var obtained = outcome.Obtained;
+                var pct = outcome.Percentage;
+                var grade = isAbsent ? "—" : outcome.Grade;
+                var status = outcome.Status.ToString();
                 return new Dictionary<string, string?>
                 {
                     { "StudentName", BuildStudentName(student) },
-                    { "TotalMarks", data.TotalMaxMarks.ToString("F0") },
+                    { "TotalMarks", outcome.Total.ToString("F0") },
                     { "ObtainMarks", isAbsent ? "Absent" : obtained.ToString("F2") },
                     { "Percentage", isAbsent ? "—" : $"{pct}%" },
                     { "Grade", grade },
-                    { "Result", result }
+                    { "Result", status }
                 };
             })
             .OrderBy(r => r["StudentName"])
@@ -2848,239 +2876,6 @@ public partial class AcademicReportGenerator(
     }
 
     // ─── Student-Wise Full Result ─────────────────────────────────────────────
-
-    private async Task<AcademicReportPreviewDto> BuildStudentAllBatchResultAsync(
-        AcademicReportRequestDto request,
-        AcademicReportPreviewDto payload,
-        bool exportAllRows)
-    {
-        // StudentName added as first column since multiple students can be selected
-        payload.Columns = new List<AcademicReportColumnDto>
-        {
-            new() { Id = "StudentName", Label = "Student Name" },
-            new() { Id = "ClassName", Label = "Class" },
-            new() { Id = "Division", Label = "Division" },
-            new() { Id = "ExamName", Label = "Exam Name" },
-            new() { Id = "TotalMarks", Label = "Total Marks" },
-            new() { Id = "ObtainedMarks", Label = "Obtained Marks" },
-            new() { Id = "Percentage", Label = "Percentage" },
-            new() { Id = "Grade", Label = "Grade" },
-            new() { Id = "Rank", Label = "Rank" },
-            new() { Id = "ResultStatus", Label = "Result Status" }
-        };
-
-        var studentIds = request.Filters.StudentIds;
-        if (studentIds is null || !studentIds.Any()) { payload.TotalCount = 0; return payload; }
-
-        // Load marks for target students
-        var marksQuery = await examMarkRepository.GetQueryableAsync();
-        marksQuery = marksQuery.Where(m => studentIds.Contains(m.StudentId));
-        if (request.Filters.DivisionIds?.Any() == true)
-            marksQuery = marksQuery.Where(m => request.Filters.DivisionIds.Contains(m.DivisionId));
-        var targetMarks = await asyncExecuter.ToListAsync(marksQuery);
-        if (!targetMarks.Any()) { payload.TotalCount = 0; return payload; }
-
-        var examIds = targetMarks.Select(m => m.ExamId).Distinct().ToList();
-
-        // Load exams with subjects
-        var examQuery = await examRepository.WithDetailsAsync(e => e.ExamSubjects);
-        var exams = await asyncExecuter.ToListAsync(examQuery.Where(e => examIds.Contains(e.Id)));
-
-        // Apply optional class filter via Exam.StandardId
-        if (request.Filters.ClassIds?.Any() == true)
-        {
-            exams = exams.Where(e => request.Filters.ClassIds.Contains(e.StandardId)).ToList();
-            var validExamIds = exams.Select(e => e.Id).ToHashSet();
-            targetMarks = targetMarks.Where(m => validExamIds.Contains(m.ExamId)).ToList();
-            examIds = exams.Select(e => e.Id).ToList();
-        }
-
-        if (!exams.Any()) { payload.TotalCount = 0; return payload; }
-
-        // Load all marks across those exams for rank computation
-        var allMarksQuery = await examMarkRepository.GetQueryableAsync();
-        var allMarks = await asyncExecuter.ToListAsync(allMarksQuery.Where(m => examIds.Contains(m.ExamId)));
-
-        // Load target students
-        var studentQuery = await studentRepository.GetQueryableAsync();
-        var students = await asyncExecuter.ToListAsync(studentQuery.Where(s => studentIds.Contains(s.Id)));
-        var studentMap = students.ToDictionary(s => s.Id);
-
-        var (standards, divisions, _, _, _, _) = await LoadLookupsAsync(includeStandards: true, includeDivisions: true);
-
-        // Per-exam metadata
-        var examMetaMap = exams.ToDictionary(e => e.Id, e => (
-            ExamName: e.ExamName,
-            ClassName: standards.GetValueOrDefault(e.StandardId, "—"),
-            TotalMax: e.ExamSubjects.Sum(s => s.TotalMarks ?? 0),
-            TotalPass: e.ExamSubjects.Sum(s => s.PassingMarks ?? 0)
-        ));
-
-        // Per-exam: rank all participants by obtained marks desc
-        var examRankMap = examIds.ToDictionary(
-            examId => examId,
-            examId => allMarks
-                .Where(m => m.ExamId == examId)
-                .GroupBy(m => m.StudentId)
-                .Select(g =>
-                {
-                    var obtained = g.All(m => m.IsAbsent) ? 0 : g.Where(m => !m.IsAbsent).Sum(m => m.MarksObtained ?? 0);
-                    return (StudentId: g.Key, Obtained: obtained);
-                })
-                .OrderByDescending(x => x.Obtained)
-                .Select((x, i) => (x.StudentId, Rank: i + 1))
-                .ToDictionary(x => x.StudentId, x => x.Rank));
-
-        var rows = targetMarks
-            .GroupBy(m => (m.StudentId, m.ExamId))
-            .Where(g => studentMap.ContainsKey(g.Key.StudentId) && examMetaMap.ContainsKey(g.Key.ExamId))
-            .Select(g =>
-            {
-                var student = studentMap[g.Key.StudentId];
-                var meta = examMetaMap[g.Key.ExamId];
-                var divisionName = divisions.GetValueOrDefault(g.First().DivisionId, "—");
-                var isAbsent = g.All(m => m.IsAbsent);
-                var obtained = isAbsent ? 0 : g.Where(m => !m.IsAbsent).Sum(m => m.MarksObtained ?? 0);
-                var pct = meta.TotalMax > 0 ? Math.Round(obtained / meta.TotalMax * 100, 2) : 0;
-                var grade = isAbsent ? "—" : ComputeGrade(obtained, meta.TotalMax);
-                var status = isAbsent ? "Absent" : obtained >= meta.TotalPass ? "Pass" : "Fail";
-                var rank = !isAbsent && examRankMap.TryGetValue(g.Key.ExamId, out var rm) && rm.TryGetValue(g.Key.StudentId, out var r)
-                    ? r.ToString() : "—";
-                return new Dictionary<string, string?>
-                {
-                    { "StudentName", BuildStudentName(student) },
-                    { "ClassName", meta.ClassName },
-                    { "Division", divisionName },
-                    { "ExamName", meta.ExamName },
-                    { "TotalMarks", meta.TotalMax.ToString("F0") },
-                    { "ObtainedMarks", isAbsent ? "Absent" : obtained.ToString("F2") },
-                    { "Percentage", isAbsent ? "—" : $"{pct}%" },
-                    { "Grade", grade },
-                    { "Rank", rank },
-                    { "ResultStatus", status }
-                };
-            })
-            .OrderBy(r => r["StudentName"])
-            .ThenBy(r => r["ExamName"])
-            .ToList();
-
-        payload.TotalCount = rows.Count;
-        payload.Page = request.Page;
-        payload.PageSize = request.PageSize;
-        payload.Rows = exportAllRows ? rows : rows.Skip((request.Page - 1) * request.PageSize).Take(request.PageSize).ToList();
-        return payload;
-    }
-
-    private async Task<AcademicReportPreviewDto> BuildStudentAllExamResultAsync(
-        AcademicReportRequestDto request,
-        AcademicReportPreviewDto payload,
-        bool exportAllRows)
-    {
-        payload.Columns = new List<AcademicReportColumnDto>
-        {
-            new() { Id = "ExamName", Label = "Exam Name" },
-            new() { Id = "ExamDate", Label = "Exam Date" },
-            new() { Id = "TotalMarks", Label = "Total Marks" },
-            new() { Id = "ObtainedMarks", Label = "Obtained Marks" },
-            new() { Id = "Percentage", Label = "Percentage" },
-            new() { Id = "Grade", Label = "Grade" },
-            new() { Id = "Rank", Label = "Rank" },
-            new() { Id = "ResultStatus", Label = "Result Status" }
-        };
-
-        var studentIds = request.Filters.StudentIds;
-        if (studentIds is null || !studentIds.Any()) { payload.TotalCount = 0; return payload; }
-
-        // Load marks for target student(s)
-        var marksQuery = await examMarkRepository.GetQueryableAsync();
-        marksQuery = marksQuery.Where(m => studentIds.Contains(m.StudentId));
-        if (request.Filters.DivisionIds?.Any() == true)
-            marksQuery = marksQuery.Where(m => request.Filters.DivisionIds.Contains(m.DivisionId));
-        var targetMarks = await asyncExecuter.ToListAsync(marksQuery);
-        if (!targetMarks.Any()) { payload.TotalCount = 0; return payload; }
-
-        var examIds = targetMarks.Select(m => m.ExamId).Distinct().ToList();
-
-        // Load exams with subjects
-        var examQuery = await examRepository.WithDetailsAsync(e => e.ExamSubjects);
-        var exams = await asyncExecuter.ToListAsync(examQuery.Where(e => examIds.Contains(e.Id)));
-
-        // Apply optional class filter
-        if (request.Filters.ClassIds?.Any() == true)
-        {
-            exams = exams.Where(e => request.Filters.ClassIds.Contains(e.StandardId)).ToList();
-            var validExamIds = exams.Select(e => e.Id).ToHashSet();
-            targetMarks = targetMarks.Where(m => validExamIds.Contains(m.ExamId)).ToList();
-            examIds = exams.Select(e => e.Id).ToList();
-        }
-
-        if (!exams.Any()) { payload.TotalCount = 0; return payload; }
-
-        // Load all marks for rank computation
-        var allMarksQuery = await examMarkRepository.GetQueryableAsync();
-        var allMarks = await asyncExecuter.ToListAsync(allMarksQuery.Where(m => examIds.Contains(m.ExamId)));
-
-        // Per-exam metadata (ExamDate = earliest subject date, empty if none set)
-        var examMetaMap = exams.ToDictionary(e => e.Id, e => (
-            ExamName: e.ExamName,
-            ExamDate: e.ExamSubjects
-                .Where(s => s.ExamDate.HasValue)
-                .OrderBy(s => s.ExamDate)
-                .Select(s => s.ExamDate!.Value.ToString("yyyy-MM-dd"))
-                .FirstOrDefault() ?? "—",
-            TotalMax: e.ExamSubjects.Sum(s => s.TotalMarks ?? 0),
-            TotalPass: e.ExamSubjects.Sum(s => s.PassingMarks ?? 0)
-        ));
-
-        // Per-exam: rank all participants
-        var examRankMap = examIds.ToDictionary(
-            examId => examId,
-            examId => allMarks
-                .Where(m => m.ExamId == examId)
-                .GroupBy(m => m.StudentId)
-                .Select(g =>
-                {
-                    var obtained = g.All(m => m.IsAbsent) ? 0 : g.Where(m => !m.IsAbsent).Sum(m => m.MarksObtained ?? 0);
-                    return (StudentId: g.Key, Obtained: obtained);
-                })
-                .OrderByDescending(x => x.Obtained)
-                .Select((x, i) => (x.StudentId, Rank: i + 1))
-                .ToDictionary(x => x.StudentId, x => x.Rank));
-
-        var rows = targetMarks
-            .GroupBy(m => (m.StudentId, m.ExamId))
-            .Where(g => examMetaMap.ContainsKey(g.Key.ExamId))
-            .Select(g =>
-            {
-                var meta = examMetaMap[g.Key.ExamId];
-                var isAbsent = g.All(m => m.IsAbsent);
-                var obtained = isAbsent ? 0 : g.Where(m => !m.IsAbsent).Sum(m => m.MarksObtained ?? 0);
-                var pct = meta.TotalMax > 0 ? Math.Round(obtained / meta.TotalMax * 100, 2) : 0;
-                var grade = isAbsent ? "—" : ComputeGrade(obtained, meta.TotalMax);
-                var status = isAbsent ? "Absent" : obtained >= meta.TotalPass ? "Pass" : "Fail";
-                var rank = !isAbsent && examRankMap.TryGetValue(g.Key.ExamId, out var rm) && rm.TryGetValue(g.Key.StudentId, out var r)
-                    ? r.ToString() : "—";
-                return new Dictionary<string, string?>
-                {
-                    { "ExamName", meta.ExamName },
-                    { "ExamDate", meta.ExamDate },
-                    { "TotalMarks", meta.TotalMax.ToString("F0") },
-                    { "ObtainedMarks", isAbsent ? "Absent" : obtained.ToString("F2") },
-                    { "Percentage", isAbsent ? "—" : $"{pct}%" },
-                    { "Grade", grade },
-                    { "Rank", rank },
-                    { "ResultStatus", status }
-                };
-            })
-            .OrderBy(r => r["ExamName"])
-            .ToList();
-
-        payload.TotalCount = rows.Count;
-        payload.Page = request.Page;
-        payload.PageSize = request.PageSize;
-        payload.Rows = exportAllRows ? rows : rows.Skip((request.Page - 1) * request.PageSize).Take(request.PageSize).ToList();
-        return payload;
-    }
 
     // ─── Student Ranking / Bright-Weak ───────────────────────────────────────
 

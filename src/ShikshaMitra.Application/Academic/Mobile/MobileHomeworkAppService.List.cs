@@ -146,7 +146,8 @@ public partial class MobileHomeworkAppService
 			let status = response != null && response.Status == SubmissionStatus.Draft ? "draft" :
 				response != null && response.Status == SubmissionStatus.Reviewed ? "checked" :
 				response != null && response.Status == SubmissionStatus.Excused ? "completed" :
-				response != null && response.Status == SubmissionStatus.NeedsReview && response.SubmissionDate.HasValue ? "submitted" :
+				response != null && response.Status == SubmissionStatus.NeedsReview && response.SubmissionDate.HasValue
+					? now <= work.Due && !work.Closed ? "submittedEditable" : "submitted" :
 				response != null && (response.Status == SubmissionStatus.Submitted || response.Status == SubmissionStatus.Late)
 					? now <= work.Due && !work.Closed && !response.ReviewedAt.HasValue ? "submittedEditable" : "submitted"
 					: now > work.Due ? "late" : "pending"

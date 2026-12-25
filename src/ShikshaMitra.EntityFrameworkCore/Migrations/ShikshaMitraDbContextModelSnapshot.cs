@@ -803,6 +803,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<Guid>("DivisionId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("DraftTeacherId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("EducationBoardId")
                         .HasColumnType("uuid");
 
@@ -816,6 +819,10 @@ namespace ShikshaMitra.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("ExtraProperties");
+
+                    b.Property<bool>("HasDraftChange")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<bool>("IsDeleted")
                         .ValueGeneratedOnAdd()
@@ -2471,6 +2478,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<Guid>("SubjectId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("SubmittedByUserId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("TenantId");
@@ -3613,6 +3623,14 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("AssignmentTypeId");
 
                     b.HasIndex("HomeworkId");
+
+                    b.HasIndex(new[] { "HomeworkId" }, "UX_AssessmentRubrics_PublishedHomework")
+                        .IsUnique()
+                        .HasFilter("\"HomeworkId\" IS NOT NULL AND \"Status\" = 1 AND \"IsDeleted\" = FALSE");
+
+                    b.HasIndex(new[] { "AssignmentId" }, "UX_AssessmentRubrics_PublishedAssignment")
+                        .IsUnique()
+                        .HasFilter("\"AssignmentId\" IS NOT NULL AND \"Status\" = 1 AND \"IsDeleted\" = FALSE");
 
                     b.HasIndex("HomeworkTypeId");
 

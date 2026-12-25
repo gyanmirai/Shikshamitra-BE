@@ -40,6 +40,10 @@ public class AssessmentRubricConfiguration : IEntityTypeConfiguration<Assessment
 		builder.HasIndex(x => x.AcademicMediumId);
 		builder.HasIndex(x => x.HomeworkId);
 		builder.HasIndex(x => x.AssignmentId);
+		builder.HasIndex(x => x.HomeworkId, "UX_AssessmentRubrics_PublishedHomework")
+			.IsUnique().HasFilter("\"HomeworkId\" IS NOT NULL AND \"Status\" = 1 AND \"IsDeleted\" = FALSE");
+		builder.HasIndex(x => x.AssignmentId, "UX_AssessmentRubrics_PublishedAssignment")
+			.IsUnique().HasFilter("\"AssignmentId\" IS NOT NULL AND \"Status\" = 1 AND \"IsDeleted\" = FALSE");
 		builder.HasIndex(x => x.HomeworkTypeId);
 		builder.HasIndex(x => x.AssignmentTypeId);
 		builder.HasIndex(x => x.SourceTemplateId);

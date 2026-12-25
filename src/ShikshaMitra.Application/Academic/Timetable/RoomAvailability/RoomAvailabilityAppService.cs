@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Logging;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -13,13 +14,16 @@ using Volo.Abp.Data;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
+using Volo.Abp;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Academic.Timetable.RoomAvailability;
 
-[Authorize]
+[RemoteService(false)]
+[Authorize(ShikshaMitraSubmodulePermissions.Academics.Timetable_TimetableManagement.View)]
 public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvailabilityAppService
 {
+    private const string ManagePermission = ShikshaMitraSubmodulePermissions.Academics.Timetable_TimetableManagement.Add;
     private readonly IRepository<Room, Guid> _roomRepository;
     private readonly IRepository<RoomReservation, Guid> _reservationRepository;
     private readonly IRepository<RoomRecurringConfig, Guid> _recurringConfigRepository;
@@ -141,8 +145,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
                 ConflictReason = reason,
                 ConflictSeverity = conflictCheck.OverallSeverity,
                 Source = ResolveAvailabilitySource(conflictCheck.Conflicts.FirstOrDefault()),
-                NextAvailableAt = ResolveNextAvailableAt(conflictCheck.Conflicts.FirstOrDefault()),
-                UtilizationPercentage = new Random().Next(40, 85)
+                NextAvailableAt = ResolveNextAvailableAt(conflictCheck.Conflicts.FirstOrDefault())
             };
 
             result.Add(dto);
@@ -231,6 +234,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
     }
 
     [UnitOfWork(true)]
+    [Authorize(ManagePermission)]
     public Task<RoomReservationDto> CreateReservationAsync(CreateRoomReservationDto input) =>
         CreateReservationCoreAsync(input);
 
@@ -479,6 +483,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
     }
 
     [UnitOfWork(true)]
+    [Authorize(ManagePermission)]
     public async Task<RoomReservationDto> UpdateReservationAsync(Guid id, CreateRoomReservationDto input)
     {
         await LazyServiceProvider.LazyGetRequiredService<IAdmissionAssessmentResourceLock>().AcquireAsync(CurrentTenant.Id,
@@ -539,6 +544,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
     }
 
     [UnitOfWork(true)]
+    [Authorize(ManagePermission)]
     public async Task CancelReservationAsync(Guid id, string reason)
     {
         await LazyServiceProvider.LazyGetRequiredService<IAdmissionAssessmentResourceLock>().AcquireAsync(CurrentTenant.Id, new[] { id });
@@ -725,6 +731,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
     }
 
     [UnitOfWork(true)]
+    [Authorize(ManagePermission)]
     public async Task ApproveReservationAsync(Guid id)
     {
         await LazyServiceProvider.LazyGetRequiredService<IAdmissionAssessmentResourceLock>().AcquireAsync(CurrentTenant.Id, new[] { id });
@@ -803,9 +810,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
         reservation.Date, reservation.StartTime, reservation.EndTime, reservation.Id, reservation.TeacherId,
         reservation.StandardId, reservation.DivisionId, ReservationCalendarMedium(reservation));
 
-    internal static Guid? ReservationCalendarMedium(RoomReservation reservation) =>
-        reservation.ExtraProperties.TryGetValue("CalendarMediumId", out var value) &&
-        Guid.TryParse(value?.ToString(), out var mediumId) ? mediumId : null;
+    internal static Guid? ReservationCalendarMedium(RoomReservation reservation) => reservation.GetCalendarMediumId();
 
     private static void EnsureNoCriticalConflicts(ConflictCheckResult conflicts, string action)
     {
@@ -828,6 +833,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
         throw new Volo.Abp.UserFriendlyException($"{action}: {detail}");
     }
 
+    [Authorize(ManagePermission)]
     public async Task UpdateReservationStatusAsync(Guid id, UpdateRoomReservationStatusDto input)
     {
         var requestedStatus = (input.ApprovalStatus ?? input.Status)?.Trim();
@@ -854,6 +860,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
         throw new Volo.Abp.UserFriendlyException($"Unsupported reservation status '{requestedStatus}'.");
     }
 
+    [Authorize(ManagePermission)]
     public async Task RejectReservationAsync(Guid id, string reason)
     {
         var normalizedReason = NormalizeRequiredReason(reason, "Rejection reason is required.");
@@ -907,6 +914,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
             : normalizedReason[..500];
     }
 
+    [Authorize(ManagePermission)]
     public async Task<RoomMaintenanceBlockDto> CreateMaintenanceBlockAsync(CreateMaintenanceBlockDto input)
     {
         var block = new RoomMaintenanceBlock(
@@ -951,38 +959,36 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
     public async Task<List<RoomUsageReportDto>> GetUsageReportAsync()
     {
         var rooms = await _roomRepository.GetListAsync();
-        var reservations = await _reservationRepository.GetListAsync();
-        var maintenance = await _maintenanceRepository.GetListAsync();
+        var buildingNames = (await _buildingRepository.GetListAsync()).ToDictionary(building => building.Id, building => building.BuildingName);
+        var typeNames = (await _roomTypeRepository.GetListAsync()).ToDictionary(type => type.Id, type => type.RoomTypeName);
+        var reservations = await AsyncExecuter.ToListAsync((await _reservationRepository.GetQueryableAsync())
+            .GroupBy(reservation => reservation.RoomId).Select(group => new
+            {
+                RoomId = group.Key,
+                Count = group.Count(),
+                Cancelled = group.Count(reservation => reservation.Status == RoomReservationStatus.Cancelled)
+            }));
+        var maintenance = await AsyncExecuter.ToListAsync((await _maintenanceRepository.GetQueryableAsync())
+            .GroupBy(block => block.RoomId).Select(group => new { RoomId = group.Key, Count = group.Count() }));
+        var reservationsByRoom = reservations.ToDictionary(row => row.RoomId);
+        var maintenanceByRoom = maintenance.ToDictionary(row => row.RoomId, row => row.Count);
 
         var reports = new List<RoomUsageReportDto>();
 
         foreach (var room in rooms)
         {
-            var resCount = reservations.Count(r => r.RoomId == room.Id);
-            var maintCount = maintenance.Count(m => m.RoomId == room.Id);
-            var cancelCount = reservations.Count(r => r.RoomId == room.Id && r.Status == RoomReservationStatus.Cancelled);
-
-            var totalPeriods = 40;
-            var occupiedPeriods = resCount * 2 + maintCount * 4;
-            occupiedPeriods = Math.Clamp(occupiedPeriods, 0, totalPeriods);
-            var freePeriods = totalPeriods - occupiedPeriods;
+            var reservationCounts = reservationsByRoom.GetValueOrDefault(room.Id);
 
             reports.Add(new RoomUsageReportDto
             {
                 RoomId = room.Id,
                 RoomName = room.RoomName,
-                BuildingName = "Main Building",
-                Type = "Classroom",
+                BuildingName = buildingNames.GetValueOrDefault(room.BuildingId, string.Empty),
+                Type = typeNames.GetValueOrDefault(room.RoomTypeId, string.Empty),
                 Capacity = room.Capacity,
-                TotalPeriods = totalPeriods,
-                OccupiedPeriods = occupiedPeriods,
-                FreePeriods = freePeriods,
-                UtilizationPercentage = (occupiedPeriods * 100) / totalPeriods,
-                ReservationCount = resCount,
-                MaintenanceCount = maintCount,
-                ConflictCount = new Random().Next(0, 3),
-                CancellationCount = cancelCount,
-                MainUsageType = resCount > maintCount ? "Academic Lectures" : "Maintenance / Repairs"
+                ReservationCount = reservationCounts?.Count ?? 0,
+                MaintenanceCount = maintenanceByRoom.GetValueOrDefault(room.Id),
+                CancellationCount = reservationCounts?.Cancelled ?? 0
             });
         }
 

@@ -62,6 +62,7 @@ public partial class ExamAppService(
 	public async Task<Guid> CreateBasicDetailsAsync(ExamBasicDetailsRequestDto input)
 	{
 		await EnsureCanAccessClassDivisionsAsync(input.StandardId, input.DivisionIds, input.SubjectIds);
+		await EnsureExamClassDivisionsAsync(input.StandardId, input.DivisionIds);
 		await EnsureElectiveAssignmentsReadyAsync(input.StandardId, input.DivisionIds, input.SubjectIds);
 		await EnsureExamSettingsAvailableForFutureUseAsync(input.ExamTypeId, input.GradingScaleId);
 
@@ -81,9 +82,10 @@ public partial class ExamAppService(
 	public async Task UpdateBasicDetailsAsync(Guid examId, ExamBasicDetailsRequestDto input)
 	{
 		var exam = await examRepository.GetAsync(examId, includeDetails: true);
-		await EnsureCanAccessExamAsync(exam);
+		await EnsureCanManageExamAsync(exam);
 		EnsureExamSetupEditable(exam);
 		await EnsureCanAccessClassDivisionsAsync(input.StandardId, input.DivisionIds, input.SubjectIds);
+		await EnsureExamClassDivisionsAsync(input.StandardId, input.DivisionIds);
 		await EnsureElectiveAssignmentsReadyAsync(input.StandardId, input.DivisionIds, input.SubjectIds);
 		await EnsureExamSettingsAvailableForFutureUseAsync(input.ExamTypeId, input.GradingScaleId);
 
@@ -120,7 +122,7 @@ public partial class ExamAppService(
 	public async Task SaveScheduleAsync(Guid examId, ExamScheduleRequestDto input)
 	{
 		var exam = await examRepository.GetAsync(examId, includeDetails: true);
-		await EnsureCanAccessExamAsync(exam);
+		await EnsureCanManageExamAsync(exam);
 		EnsureExamSetupEditable(exam);
 		await AttachMissingElectiveScheduleSubjectsAsync(exam, input);
 		var normalizedSubjects = NormalizeScheduleRows(input.Subjects);
@@ -332,7 +334,7 @@ public partial class ExamAppService(
 	{
 		await LazyServiceProvider.LazyGetRequiredService<SeatingNotificationPublication>().LockPublicationAsync(examId);
 		var exam = await examRepository.GetAsync(examId, includeDetails: true);
-		await EnsureCanAccessExamAsync(exam);
+		await EnsureCanManageExamAsync(exam);
 		EnsureExamSetupEditable(exam);
 
 		if (!input.IsRoomAssigned)
@@ -553,7 +555,7 @@ public partial class ExamAppService(
 	public async Task DeleteAsync(Guid examId)
 	{
 		var exam = await examRepository.GetAsync(examId, includeDetails: true);
-		await EnsureCanAccessExamAsync(exam);
+		await EnsureCanManageExamAsync(exam);
 
 		if (exam.Status != ExamStatus.Pending)
 		{
@@ -590,7 +592,7 @@ public partial class ExamAppService(
 		var seating = status == ExamStatus.Published ? LazyServiceProvider.LazyGetRequiredService<SeatingNotificationPublication>() : null;
 		if (seating != null) await seating.LockPublicationAsync(examId);
 		var exam = await examRepository.GetAsync(examId, includeDetails: true);
-		await EnsureCanAccessExamAsync(exam);
+		await EnsureCanManageExamAsync(exam);
 		await EnsureValidExamStatusTransitionAsync(exam, status);
 		var publish = exam.Status == ExamStatus.Pending && status == ExamStatus.Published;
 		exam.ChangeStatus(status);
@@ -613,7 +615,7 @@ public partial class ExamAppService(
 		var filterEndDate = input.EndDate?.DateTime;
 		if (isDefaultDateRange)
 		{
-			var today = DateTime.Now.Date;
+			var today = (await GetExamSchoolTimeAsync()).Date;
 			var daysFromMonday = ((int)today.DayOfWeek + 6) % 7;
 			filterStartDate = today.AddDays(-daysFromMonday);
 			filterEndDate = filterStartDate.Value.AddDays(7).AddTicks(-1);
@@ -898,6 +900,10 @@ public partial class ExamAppService(
 		throw new BusinessException(UserScopeErrorCodes.AccessDenied);
 	}
 
+	private Task EnsureCanManageExamAsync(Exam exam) =>
+		EnsureCanAccessClassDivisionsAsync(exam.StandardId, exam.ExamDivisions.Select(division => division.DivisionId).ToArray(),
+			exam.ExamSubjects.Select(subject => subject.SubjectId).ToArray());
+
 	private async Task EnsureCanAccessClassDivisionsAsync(
 		Guid standardId,
 		IReadOnlyCollection<Guid> divisionIds,
@@ -909,9 +915,8 @@ public partial class ExamAppService(
 			return;
 		}
 
-		var (stageId, mediumId) = await GetStandardScopeIdsAsync(standardId);
-		var canAccessEveryDivision = divisionIds.All(divisionId =>
-			CanAccessExam(standardId, stageId, mediumId, [divisionId], scope));
+		var canAccessEveryDivision = await LazyServiceProvider.LazyGetRequiredService<ExamDivisionScopeAccess>()
+			.CoversAsync(standardId, divisionIds, scope);
 
 		if (canAccessEveryDivision ||
 			await CurrentUserIsPrimaryTeacherForAllSubjectsAsync(standardId, subjectIds))
@@ -920,6 +925,16 @@ public partial class ExamAppService(
 		}
 
 		throw new BusinessException(UserScopeErrorCodes.AccessDenied);
+	}
+
+	private async Task EnsureExamClassDivisionsAsync(Guid standardId, IReadOnlyCollection<Guid> divisionIds)
+	{
+		var ids = divisionIds.Distinct().ToArray();
+		var tenantId = CurrentTenant.Id;
+		var divisions = await divisionRepository.GetQueryableAsync();
+		if (await AsyncExecuter.CountAsync(divisions.Where(division => division.StandardId == standardId &&
+				division.TenantId == tenantId && Enumerable.Contains(ids, division.Id))) != ids.Length)
+			throw new BusinessException("Academic:Exam:DivisionDoesNotBelongToClass");
 	}
 
 	private async Task<bool> CurrentUserIsPrimaryTeacherForAllSubjectsAsync(
@@ -1127,7 +1142,8 @@ public partial class ExamAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
-	public async Task<UpdateStudentMarksResponseDto> UpdateStudentMarksAsync(Guid examId, Guid studentId, Guid subjectId, UpdateStudentMarksDto input)
+	[UnitOfWork(true)]
+	public virtual async Task<UpdateStudentMarksResponseDto> UpdateStudentMarksAsync(Guid examId, Guid studentId, Guid subjectId, UpdateStudentMarksDto input)
 	{
 		var exam = await examRepository.GetAsync(examId, includeDetails: true);
 		await EnsureCanAccessExamAsync(exam);
@@ -1148,12 +1164,16 @@ public partial class ExamAppService(
 			enrollment.StudentId == studentId && enrollment.AcademicYearId == student.AcademicYearId)))
 			throw new UserFriendlyException(LateExamEnrollmentMessage);
 		await EnsureStudentCanTakeSubjectAsync(exam, subjectId, student);
+		await LazyServiceProvider.LazyGetRequiredService<MarksWorkflowNotification>().LockAsync(examId, subjectId, divisionId);
+		await EnsureOfficialResultAllowsMarkChangesAsync(examId, divisionId);
 		await EnsureMarksEditableAsync(examId, subjectId, divisionId);
 
 		// Check if marks are already published
 		var existing = (await examMarkRepository.GetListAsync(m =>
 			m.ExamId == examId && m.StudentId == studentId && m.SubjectId == subjectId))
 			.FirstOrDefault();
+
+		EnsureMarkMatchesDivision(existing, divisionId);
 
 		if (existing?.IsPublished == true)
 			throw new BusinessException("Academic:Exam:MarksAlreadyPublished", "Cannot update marks as they have already been published");
@@ -1238,12 +1258,17 @@ public partial class ExamAppService(
 		};
 	}
 
-	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
-	public async Task<PublishMarksResponseDto> PublishMarksAsync(Guid examId, Guid divisionId)
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Publish)]
+	[UnitOfWork(true)]
+	public virtual async Task<PublishMarksResponseDto> PublishMarksAsync(Guid examId, Guid divisionId)
 	{
 		var exam = await examRepository.GetAsync(examId, includeDetails: true);
-		await EnsureCanAccessExamAsync(exam);
-		EnsureDivisionBelongsToExam(exam, divisionId);
+		await EnsureMarksDivisionAccessAsync(exam, divisionId);
+
+		var subjectIds = exam.ExamSubjects.Select(s => s.SubjectId).Distinct().OrderBy(id => id).ToList();
+		var workflowLock = LazyServiceProvider.LazyGetRequiredService<MarksWorkflowNotification>();
+		foreach (var subjectId in subjectIds)
+			await workflowLock.LockAsync(examId, subjectId, divisionId);
 
 		var existingMarks = await examMarkRepository.GetListAsync(m =>
 			m.ExamId == examId && m.DivisionId == divisionId);
@@ -1254,7 +1279,6 @@ public partial class ExamAppService(
 		if (existingMarks.All(m => m.IsPublished))
 			throw new BusinessException("Academic:Exam:MarksAlreadyPublished", "Marks have already been published for this exam and division");
 
-		var subjectIds = exam.ExamSubjects.Select(s => s.SubjectId).Distinct().ToList();
 		var workflowStates = await examMarksWorkflowStateRepository.GetListAsync(w =>
 			w.ExamId == examId &&
 			w.DivisionId == divisionId &&
@@ -1506,12 +1530,13 @@ public partial class ExamAppService(
 				.WithData("ExamId", exam.Id);
 		}
 
-		if (DateTime.Now <= finalEndAt.Value)
+		var schoolTime = await GetExamSchoolTimeAsync();
+		if (schoolTime <= finalEndAt.Value)
 		{
 			throw new BusinessException("ShikshaMitra.Exam:CompletionBeforeScheduleEnd")
 				.WithData("ExamId", exam.Id)
 				.WithData("FinalSubjectEndAt", finalEndAt.Value.ToString("yyyy-MM-dd HH:mm"))
-				.WithData("CurrentAt", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
+				.WithData("CurrentAt", schoolTime.ToString("yyyy-MM-dd HH:mm"));
 		}
 
 		var divisionIds = exam.ExamDivisions.Select(x => x.DivisionId).ToList();
@@ -2175,12 +2200,6 @@ public partial class ExamAppService(
 		return assignment?.ElectiveGroupId;
 	}
 
-	private async Task<List<Student>> GetEligibleStudentsForSubjectAsync(Exam exam, Guid subjectId, Guid divisionId)
-	{
-		var subject = exam.ExamSubjects.First(item => item.SubjectId == subjectId);
-		return await AsyncExecuter.ToListAsync(await GetMarkableStudentsQueryAsync(exam, subject, divisionId));
-	}
-
 	private async Task<(IQueryable<Student> Query, Guid? ElectiveGroupId)> GetEligibleStudentsQueryAsync(
 		Exam exam, Guid subjectId, Guid divisionId)
 	{
@@ -2284,6 +2303,25 @@ public partial class ExamAppService(
 		{
 			throw new UserFriendlyException("This student is not assigned to the selected elective subject.");
 		}
+	}
+
+	private async Task EnsureOfficialResultAllowsMarkChangesAsync(Guid examId, Guid divisionId)
+	{
+		var results = await resultHeaderRepository.GetQueryableAsync();
+		if (await AsyncExecuter.AnyAsync(results.Where(result => result.ExamId == examId && result.DivisionId == divisionId &&
+			(result.Status == ExamResultStatus.Published || result.Status == ExamResultStatus.Frozen))))
+		{
+			throw new UserFriendlyException("An official result exists for this division. A result correction must be authorized before changing its marks.")
+			{
+				Code = "Academic:Exam:OfficialResultLocked"
+			};
+		}
+	}
+
+	private static void EnsureMarkMatchesDivision(ExamMark? mark, Guid divisionId)
+	{
+		if (mark != null && mark.DivisionId != divisionId)
+			throw new UserFriendlyException("This student's marks belong to a different exam division. Ask an examination administrator to reconcile the student's exam record.");
 	}
 
 	private static void EnsureMarksEditableState(ExamMarksWorkflowState state)
@@ -2430,9 +2468,11 @@ public partial class ExamAppService(
 	// ─── 1. Save Draft ─────────────────────────────────────────────────────────
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
-	public async Task<MarksWorkflowActionResponseDto> SaveDraftAsync(Guid examId, MarksWorkflowActionInput input)
+	[UnitOfWork(true)]
+	public virtual async Task<MarksWorkflowActionResponseDto> SaveDraftAsync(Guid examId, MarksWorkflowActionInput input)
 	{
 		await EnsureMarksWorkflowTargetAsync(examId, input.SubjectId, input.DivisionId);
+		await LazyServiceProvider.LazyGetRequiredService<MarksWorkflowNotification>().LockAsync(examId, input.SubjectId, input.DivisionId);
 		var state = await GetOrCreateWorkflowStateAsync(examId, input.SubjectId, input.DivisionId);
 
 		EnsureMarksEditableState(state);
@@ -2448,34 +2488,29 @@ public partial class ExamAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
 	[UnitOfWork(true)]
-	public async Task<MarksWorkflowActionResponseDto> SubmitMarksAsync(Guid examId, MarksWorkflowActionInput input)
+	public virtual async Task<MarksWorkflowActionResponseDto> SubmitMarksAsync(Guid examId, MarksWorkflowActionInput input)
 	{
 		var notification = LazyServiceProvider.LazyGetRequiredService<MarksWorkflowNotification>();
 		await notification.LockAsync(examId, input.SubjectId, input.DivisionId);
-		await EnsureMarksWorkflowTargetAsync(examId, input.SubjectId, input.DivisionId);
+		var exam = await EnsureMarksWorkflowTargetAsync(examId, input.SubjectId, input.DivisionId);
 		var state = await GetOrCreateWorkflowStateAsync(examId, input.SubjectId, input.DivisionId);
 
 		if (state.Status is not (ExamMarksWorkflowStatus.Draft or ExamMarksWorkflowStatus.ChangesRequested))
 			throw new UserFriendlyException("Marks can only be submitted from Draft or Changes Requested status.");
 
-		// Validate only students who are required to take this subject.
-		var exam = await examRepository.GetAsync(examId, includeDetails: true);
-		var enrolledStudents = await GetEligibleStudentsForSubjectAsync(exam, input.SubjectId, input.DivisionId);
-
-		var enteredMarks = await examMarkRepository.GetListAsync(m =>
+		var subject = exam.ExamSubjects.First(item => item.SubjectId == input.SubjectId);
+		var enrolledStudents = await GetMarkableStudentsQueryAsync(exam, subject, input.DivisionId);
+		var enteredMarks = (await examMarkRepository.GetQueryableAsync()).Where(m =>
 			m.ExamId == examId && m.SubjectId == input.SubjectId && m.DivisionId == input.DivisionId);
-
-		var enteredStudentIds = new HashSet<Guid>(enteredMarks.Select(m => m.StudentId));
-		var allEntered = enrolledStudents.All(s => enteredStudentIds.Contains(s.Id));
-
-		if (!allEntered)
+		if (await AsyncExecuter.AnyAsync(enrolledStudents.Where(student => !enteredMarks.Any(mark => mark.StudentId == student.Id))))
 			throw new UserFriendlyException("All students must have marks entered before submission.");
 
 		var validation = await ValidateMarksAsync(examId, input);
 		if (!validation.IsValid)
 			throw new UserFriendlyException("Please resolve blocking marks validation issues before submission.");
 
-		state.TransitionTo(ExamMarksWorkflowStatus.Submitted);
+		var submitterId = CurrentUser.Id ?? throw new UserFriendlyException("Sign in to submit marks for review.");
+		state.Submit(submitterId);
 		await examMarksWorkflowStateRepository.UpdateAsync(state, autoSave: true);
 		await notification.CaptureAsync(state);
 
@@ -2484,9 +2519,9 @@ public partial class ExamAppService(
 
 	// ─── 3. Verify Marks ───────────────────────────────────────────────────────
 
-	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Verify)]
 	[UnitOfWork(true)]
-	public async Task<MarksWorkflowActionResponseDto> VerifyMarksAsync(Guid examId, MarksWorkflowActionInput input)
+	public virtual async Task<MarksWorkflowActionResponseDto> VerifyMarksAsync(Guid examId, MarksWorkflowActionInput input)
 	{
 		var notification = LazyServiceProvider.LazyGetRequiredService<MarksWorkflowNotification>();
 		await notification.LockAsync(examId, input.SubjectId, input.DivisionId);
@@ -2495,6 +2530,9 @@ public partial class ExamAppService(
 
 		if (state.Status != ExamMarksWorkflowStatus.Submitted)
 			throw new UserFriendlyException("Marks can only be verified from Submitted status.");
+		var submitterId = state.SubmittedByUserId ?? state.LastModifierId
+			?? throw new UserFriendlyException("The original submitter is unknown. Request corrections so the marks can be resubmitted.");
+		EnsureIndependentMarksReviewer(submitterId);
 
 		var validation = await ValidateMarksAsync(examId, input);
 		if (!validation.IsValid)
@@ -2508,10 +2546,12 @@ public partial class ExamAppService(
 
 	// ─── 4. Publish and Lock Marks ─────────────────────────────────────────────
 
-	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
-	public async Task<MarksWorkflowActionResponseDto> PublishAndLockAsync(Guid examId, MarksWorkflowActionInput input)
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Publish)]
+	[UnitOfWork(true)]
+	public virtual async Task<MarksWorkflowActionResponseDto> PublishAndLockAsync(Guid examId, MarksWorkflowActionInput input)
 	{
 		await EnsureMarksWorkflowTargetAsync(examId, input.SubjectId, input.DivisionId);
+		await LazyServiceProvider.LazyGetRequiredService<MarksWorkflowNotification>().LockAsync(examId, input.SubjectId, input.DivisionId);
 		var state = await GetOrCreateWorkflowStateAsync(examId, input.SubjectId, input.DivisionId);
 
 		if (state.Status != ExamMarksWorkflowStatus.Verified)
@@ -2542,7 +2582,8 @@ public partial class ExamAppService(
 	// ─── 6. Update Student Attendance ──────────────────────────────────────────
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
-	public async Task<UpdateStudentAttendanceResponseDto> UpdateStudentAttendanceAsync(
+	[UnitOfWork(true)]
+	public virtual async Task<UpdateStudentAttendanceResponseDto> UpdateStudentAttendanceAsync(
 		Guid examId, Guid studentId, Guid subjectId, UpdateStudentAttendanceDto input)
 	{
 		var student = await studentRepository.GetAsync(studentId);
@@ -2553,6 +2594,8 @@ public partial class ExamAppService(
 		await EnsureMarksWorkflowTargetAsync(examId, subjectId, divisionId);
 		var exam = await examRepository.GetAsync(examId, includeDetails: true);
 		await EnsureStudentCanTakeSubjectAsync(exam, subjectId, student);
+		await LazyServiceProvider.LazyGetRequiredService<MarksWorkflowNotification>().LockAsync(examId, subjectId, divisionId);
+		await EnsureOfficialResultAllowsMarkChangesAsync(examId, divisionId);
 
 		// Check for locked state
 		var state = (await examMarksWorkflowStateRepository.GetListAsync(
@@ -2572,6 +2615,10 @@ public partial class ExamAppService(
 		var existing = (await examMarkRepository.GetListAsync(m =>
 			m.ExamId == examId && m.StudentId == studentId && m.SubjectId == subjectId))
 			.FirstOrDefault();
+
+		EnsureMarkMatchesDivision(existing, divisionId);
+		if (existing?.IsPublished == true)
+			throw new BusinessException("Academic:Exam:MarksAlreadyPublished", "Cannot update attendance as marks have already been published");
 
 		if (existing != null)
 		{
@@ -2660,9 +2707,12 @@ public partial class ExamAppService(
 	// ─── 8. Bulk Save Marks ────────────────────────────────────────────────────
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
-	public async Task<MarksWorkflowActionResponseDto> BulkSaveMarksAsync(Guid examId, BulkSaveMarksInputDto input)
+	[UnitOfWork(true)]
+	public virtual async Task<MarksWorkflowActionResponseDto> BulkSaveMarksAsync(Guid examId, BulkSaveMarksInputDto input)
 	{
 		var exam = await EnsureMarksWorkflowTargetAsync(examId, input.SubjectId, input.DivisionId);
+		await LazyServiceProvider.LazyGetRequiredService<MarksWorkflowNotification>().LockAsync(examId, input.SubjectId, input.DivisionId);
+		await EnsureOfficialResultAllowsMarkChangesAsync(examId, input.DivisionId);
 		var state = await GetOrCreateWorkflowStateAsync(examId, input.SubjectId, input.DivisionId, autoSave: false);
 
 		EnsureMarksEditableState(state);
@@ -2682,10 +2732,10 @@ public partial class ExamAppService(
 		if (duplicateStudentIds.Count > 0)
 			throw new UserFriendlyException("Duplicate student marks rows are not allowed.");
 
-		var existingMarks = await examMarkRepository.GetListAsync(m =>
-			m.ExamId == examId && m.SubjectId == input.SubjectId && m.DivisionId == input.DivisionId);
-		var marksLookup = existingMarks.ToDictionary(m => m.StudentId);
 		var studentIds = input.Rows.Select(row => row.StudentId).ToList();
+		var existingMarks = await examMarkRepository.GetListAsync(m =>
+			m.ExamId == examId && m.SubjectId == input.SubjectId && studentIds.Contains(m.StudentId));
+		var marksLookup = existingMarks.ToDictionary(m => m.StudentId);
 		var studentQuery = await studentRepository.GetQueryableAsync();
 		var students = await AsyncExecuter.ToListAsync(studentQuery
 			.Where(student => studentIds.Contains(student.Id))
@@ -2727,6 +2777,11 @@ public partial class ExamAppService(
 				if (selection.SelectedSubjectId != input.SubjectId)
 					throw new UserFriendlyException("This student is not assigned to the selected elective subject.");
 			}
+
+			marksLookup.TryGetValue(row.StudentId, out var mark);
+			EnsureMarkMatchesDivision(mark, input.DivisionId);
+			if (mark?.IsPublished == true)
+				throw new BusinessException("Academic:Exam:MarksAlreadyPublished", "Cannot update marks as they have already been published");
 
 			if (row.ObtainedMarks.HasValue && (row.ObtainedMarks.Value < 0 || row.ObtainedMarks.Value > (examSubject.TotalMarks ?? 100)))
 				throw new UserFriendlyException($"Obtained marks must be between 0 and {examSubject.TotalMarks ?? 100}");
@@ -2783,7 +2838,9 @@ public partial class ExamAppService(
 		var examSubject = exam.ExamSubjects.FirstOrDefault(s => s.SubjectId == input.SubjectId)
 			?? throw new UserFriendlyException("Subject not found in this exam");
 
-		var enrolledStudents = await GetEligibleStudentsForSubjectAsync(exam, input.SubjectId, input.DivisionId);
+		var enrolledStudents = await AsyncExecuter.ToListAsync(
+			(await GetMarkableStudentsQueryAsync(exam, examSubject, input.DivisionId))
+				.Select(student => new { student.Id, student.FirstName, student.MiddleName, student.LastName }));
 
 		var existingMarks = await examMarkRepository.GetListAsync(m =>
 			m.ExamId == examId && m.SubjectId == input.SubjectId && m.DivisionId == input.DivisionId);
@@ -2904,9 +2961,9 @@ public partial class ExamAppService(
 
 	// ─── 10. Request Changes ───────────────────────────────────────────────────
 
-	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Verify)]
 	[UnitOfWork(true)]
-	public async Task<MarksWorkflowActionResponseDto> RequestChangesAsync(Guid examId, RequestChangesInputDto input)
+	public virtual async Task<MarksWorkflowActionResponseDto> RequestChangesAsync(Guid examId, RequestChangesInputDto input)
 	{
 		var notification = LazyServiceProvider.LazyGetRequiredService<MarksWorkflowNotification>();
 		await notification.LockAsync(examId, input.SubjectId, input.DivisionId);
@@ -2915,6 +2972,7 @@ public partial class ExamAppService(
 
 		if (state.Status != ExamMarksWorkflowStatus.Submitted)
 			throw new UserFriendlyException("Changes can only be requested from Submitted status.");
+		EnsureIndependentMarksReviewer(state.SubmittedByUserId ?? state.LastModifierId);
 
 		if (string.IsNullOrWhiteSpace(input.ReviewerNote))
 			throw new UserFriendlyException("Reviewer note is required when requesting marks correction.");
@@ -2929,10 +2987,19 @@ public partial class ExamAppService(
 
 	// ─── 11. Unlock Marks ──────────────────────────────────────────────────────
 
-	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
-	public async Task<MarksWorkflowActionResponseDto> UnlockMarksAsync(Guid examId, UnlockWorkflowInputDto input)
+	private void EnsureIndependentMarksReviewer(Guid? submitterId)
+	{
+		if (!CurrentUser.Id.HasValue || CurrentUser.Id == submitterId)
+			throw new UserFriendlyException("A different staff member must review submitted marks.");
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Unlock)]
+	[UnitOfWork(true)]
+	public virtual async Task<MarksWorkflowActionResponseDto> UnlockMarksAsync(Guid examId, UnlockWorkflowInputDto input)
 	{
 		await EnsureMarksWorkflowTargetAsync(examId, input.SubjectId, input.DivisionId);
+		await LazyServiceProvider.LazyGetRequiredService<MarksWorkflowNotification>().LockAsync(examId, input.SubjectId, input.DivisionId);
+		await EnsureOfficialResultAllowsMarkChangesAsync(examId, input.DivisionId);
 		var state = await GetOrCreateWorkflowStateAsync(examId, input.SubjectId, input.DivisionId);
 
 		if (state.Status != ExamMarksWorkflowStatus.Published)
@@ -2957,6 +3024,13 @@ public partial class ExamAppService(
 		await examMarksWorkflowStateRepository.UpdateAsync(state, autoSave: true);
 
 		return BuildWorkflowResponse("Marks unlocked successfully back to Draft.", examId, new MarksWorkflowActionInput { SubjectId = input.SubjectId, DivisionId = input.DivisionId }, ExamMarksWorkflowStatus.Draft);
+	}
+
+	private async Task<DateTime> GetExamSchoolTimeAsync()
+	{
+		var timeZone = await LazyServiceProvider
+			.LazyGetRequiredService<ShikshaMitra.Communication.Notifications.NotificationSchoolTimeZone>().GetAsync();
+		return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, timeZone);
 	}
 
 	// ─── 12. Get Audit Logs ────────────────────────────────────────────────────

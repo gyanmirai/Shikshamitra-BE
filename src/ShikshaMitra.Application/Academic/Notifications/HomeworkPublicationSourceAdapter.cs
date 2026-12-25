@@ -28,7 +28,17 @@ public sealed class HomeworkPublicationSourceAdapter(LearningTaskNotificationRec
 		var now = new DateTimeOffset(clock.Now.ToUniversalTime());
 		var record = await records.FindHomeworkAsync(context.TenantId, context.SourceId, now, cancellationToken);
 		if (record == null) return Unavailable();
-		var schedules = record.Schedules.Where(x => x.DueAt > now).ToArray();
+		var published = record.Schedules;
+		var revision = HomeworkPublicationEventCapture.Revision(published.Select(x => x.DivisionId));
+		if (!string.IsNullOrEmpty(context.SourceRevision) && context.SourceRevision != revision)
+		{
+			published = published.GroupBy(schedule => schedule.PublishedAt)
+				.Select(group => group.ToArray())
+				.FirstOrDefault(group => HomeworkPublicationEventCapture.Revision(group.Select(x => x.DivisionId)) == context.SourceRevision)
+				?? [];
+			revision = HomeworkPublicationEventCapture.Revision(published.Select(x => x.DivisionId));
+		}
+		var schedules = published.Where(x => x.DueAt > now).ToArray();
 		if (schedules.Length == 0) return Unavailable();
 		var schoolName = tenant.Name ?? (await tenants.FindAsync(context.TenantId))?.Name;
 		if (string.IsNullOrWhiteSpace(schoolName)) return Unavailable();
@@ -66,7 +76,6 @@ public sealed class HomeworkPublicationSourceAdapter(LearningTaskNotificationRec
 			content.Add(new(group.Key, WithDeadline(common, deadline), Link));
 		}
 
-		var revision = HomeworkPublicationEventCapture.Revision(record.Schedules.Select(x => x.DivisionId));
 		var all = slices.SelectMany(x => x.Recipients).Distinct().ToArray();
 		return new(true, null, revision, Link, common, all, schedules.Max(x => x.DueAt), slices, content);
 	}

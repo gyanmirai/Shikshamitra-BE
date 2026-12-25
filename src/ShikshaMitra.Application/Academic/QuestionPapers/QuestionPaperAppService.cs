@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Encodings.Web;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -301,6 +302,12 @@ public class QuestionPaperAppService(
             throw new BusinessException("ShikshaMitra.QuestionPapers:BlueprintRequired");
         }
 
+        return await ValidateBlueprintCoreAsync(paper, blueprint, validateSelectedQuestions: true);
+    }
+
+    private async Task<BlueprintValidationResultDto> ValidateBlueprintCoreAsync(
+        QuestionPaper paper, QuestionPaperBlueprint blueprint, bool validateSelectedQuestions)
+    {
         var questionMarks = paper.Questions.Sum(x => x.Marks);
         var result = new BlueprintValidationResultDto
         {
@@ -309,6 +316,10 @@ public class QuestionPaperAppService(
             RemainingMarks = Math.Max(0, paper.TotalMarks - questionMarks),
             QuestionCount = paper.Questions.Count
         };
+        if (blueprint.TotalMarks != paper.TotalMarks)
+        {
+            result.Errors.Add($"Blueprint total {blueprint.TotalMarks} must equal paper total {paper.TotalMarks}.");
+        }
         var chapterTotal = blueprint.ChapterRules.Sum(x => x.Marks);
         if (blueprint.ChapterRules.Count > 0 && chapterTotal != paper.TotalMarks)
         {
@@ -322,7 +333,7 @@ public class QuestionPaperAppService(
         {
             result.Errors.Add("Bloom distribution total must be 100%.");
         }
-        if (paper.Questions.Count > 0 && questionMarks != paper.TotalMarks)
+        if (validateSelectedQuestions && paper.Questions.Count > 0 && questionMarks != paper.TotalMarks)
         {
             result.Errors.Add($"Selected question marks {questionMarks} must equal paper total {paper.TotalMarks}.");
         }
@@ -333,6 +344,51 @@ public class QuestionPaperAppService(
         if (blueprint.ChapterRules.Count == 0)
         {
             result.Warnings.Add("Chapter coverage is not configured.");
+        }
+
+        if (validateSelectedQuestions && paper.Questions.Count > 0 &&
+            (blueprint.ChapterRules.Count > 0 || blueprint.DifficultyRules.Count > 0 || blueprint.BloomRules.Count > 0))
+        {
+            var questionIds = paper.Questions.Select(question => question.QuestionBankItemId).Distinct().ToList();
+            var bankItems = await asyncExecuter.ToListAsync((await questionRepository.GetQueryableAsync())
+                .Where(question => questionIds.Contains(question.Id))
+                .Select(question => new { question.Id, question.ChapterId, question.DifficultyLevel, question.BloomLevel }));
+            var itemsById = bankItems.ToDictionary(question => question.Id);
+            if (questionIds.Any(id => !itemsById.ContainsKey(id)))
+            {
+                result.Errors.Add("Some selected questions are missing from the question bank.");
+            }
+            else
+            {
+                foreach (var rule in blueprint.ChapterRules)
+                {
+                    var questions = paper.Questions.Where(question => itemsById[question.QuestionBankItemId].ChapterId == rule.ChapterId).ToList();
+                    var marks = questions.Sum(question => question.Marks);
+                    if (marks != rule.Marks)
+                        result.Errors.Add($"Chapter {rule.ChapterId} requires {rule.Marks:0.##} marks; selected questions have {marks:0.##}.");
+                    if (rule.NumberOfQuestions.HasValue && questions.Count != rule.NumberOfQuestions.Value)
+                        result.Errors.Add($"Chapter {rule.ChapterId} requires {rule.NumberOfQuestions} question(s); selected {questions.Count}.");
+                }
+                if (paper.TotalMarks > 0)
+                {
+                    var setting = await GetSettingsEntityAsync(paper.AcademicYearId);
+                    var tolerance = Math.Clamp(setting.DistributionTolerancePercentage, 0, 100);
+                    foreach (var rule in blueprint.DifficultyRules)
+                    {
+                        var marks = paper.Questions.Where(question => itemsById[question.QuestionBankItemId].DifficultyLevel == rule.DifficultyLevel).Sum(question => question.Marks);
+                        var actual = marks / paper.TotalMarks * 100;
+                        if (Math.Abs(actual - rule.Percentage) > tolerance)
+                            result.Errors.Add($"Difficulty {rule.DifficultyLevel} requires {rule.Percentage:0.##}%; selected questions have {actual:0.##}%.");
+                    }
+                    foreach (var rule in blueprint.BloomRules)
+                    {
+                        var marks = paper.Questions.Where(question => itemsById[question.QuestionBankItemId].BloomLevel == rule.BloomLevel).Sum(question => question.Marks);
+                        var actual = marks / paper.TotalMarks * 100;
+                        if (Math.Abs(actual - rule.Percentage) > tolerance)
+                            result.Errors.Add($"Bloom level {rule.BloomLevel} requires {rule.Percentage:0.##}%; selected questions have {actual:0.##}%.");
+                    }
+                }
+            }
         }
 
         result.IsValid = result.Errors.Count == 0;
@@ -347,7 +403,7 @@ public class QuestionPaperAppService(
         var paper = await GetPaperEntityAsync(paperId);
         EnsureEditable(paper);
         var blueprint = (await GetBlueprintEntityAsync(paperId, true))!;
-        var validation = await ValidateBlueprintAsync(paperId);
+        var validation = await ValidateBlueprintCoreAsync(paper, blueprint, validateSelectedQuestions: false);
         if (!validation.IsValid)
         {
             throw new BusinessException("ShikshaMitra.QuestionPapers:InvalidBlueprint").WithData("Errors", string.Join("; ", validation.Errors));
@@ -483,17 +539,19 @@ public class QuestionPaperAppService(
         var paper = await GetPaperEntityAsync(paperId);
         var questionMap = await GetQuestionTextMapAsync(paper);
         var html = new StringBuilder();
-        html.Append($"<h1>{paper.PaperTitle}</h1><p>Duration: {paper.DurationMinutes} minutes | Total Marks: {paper.TotalMarks}</p>");
-        if (!string.IsNullOrWhiteSpace(paper.GeneralInstructions)) html.Append($"<p>{paper.GeneralInstructions}</p>");
+        var encoder = HtmlEncoder.Default;
+        html.Append($"<h1>{encoder.Encode(paper.PaperTitle)}</h1><p>Duration: {paper.DurationMinutes} minutes | Total Marks: {paper.TotalMarks}</p>");
+        if (!string.IsNullOrWhiteSpace(paper.GeneralInstructions))
+            html.Append($"<p>{encoder.Encode(paper.GeneralInstructions)}</p>");
         foreach (var section in paper.Sections.OrderBy(x => x.SortOrder))
         {
-            html.Append($"<h2>{section.SectionName}</h2>");
+            html.Append($"<h2>{encoder.Encode(section.SectionName)}</h2>");
             foreach (var q in paper.Questions.Where(x => x.QuestionPaperSectionId == section.Id).OrderBy(x => x.SortOrder))
             {
                 var text = questionMap.TryGetValue(q.QuestionBankItemId, out var questionText)
                     ? questionText
                     : "Question unavailable";
-                html.Append($"<p>{q.QuestionNumber}. {text} <strong>[{q.Marks}]</strong></p>");
+                html.Append($"<p>{q.QuestionNumber}. {encoder.Encode(text)} <strong>[{q.Marks}]</strong></p>");
             }
         }
 

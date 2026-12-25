@@ -140,7 +140,7 @@ public class ExamController(
     }
 
     [HttpPatch("{examId}/publish-marks")]
-    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Publish)]
     public async Task<PublishMarksResponseDto> PublishMarksAsync(Guid examId, [FromQuery] Guid divisionId)
     {
         return await examAppService.PublishMarksAsync(examId, divisionId);
@@ -161,14 +161,14 @@ public class ExamController(
     }
 
     [HttpPost("{examId}/marks/verify")]
-    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Verify)]
     public async Task<MarksWorkflowActionResponseDto> VerifyMarksAsync(Guid examId, [FromQuery] MarksWorkflowActionInput input)
     {
         return await examAppService.VerifyMarksAsync(examId, input);
     }
 
     [HttpPost("{examId}/marks/publish")]
-    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Publish)]
     public async Task<MarksWorkflowActionResponseDto> PublishAndLockAsync(Guid examId, [FromQuery] MarksWorkflowActionInput input)
     {
         return await examAppService.PublishAndLockAsync(examId, input);
@@ -204,14 +204,14 @@ public class ExamController(
     }
 
     [HttpPost("{examId}/marks/request-changes")]
-    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Verify)]
     public async Task<MarksWorkflowActionResponseDto> RequestChangesAsync(Guid examId, [FromBody] RequestChangesInputDto input)
     {
         return await examAppService.RequestChangesAsync(examId, input);
     }
 
     [HttpPost("{examId}/marks/unlock")]
-    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Add)]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_RecordMarks.Unlock)]
     public async Task<MarksWorkflowActionResponseDto> UnlockMarksAsync(Guid examId, [FromBody] UnlockWorkflowInputDto input)
     {
         return await examAppService.UnlockMarksAsync(examId, input);

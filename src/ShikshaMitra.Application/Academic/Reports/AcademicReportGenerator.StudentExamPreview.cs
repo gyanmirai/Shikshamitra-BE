@@ -5,11 +5,28 @@ using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Examination.Exams;
+using ShikshaMitra.Academic.Examination.Results;
+using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Academic.Reports;
 
 public partial class AcademicReportGenerator
 {
+    private async Task<AcademicReportPreviewDto> BuildStudentExamHistoryAsync(
+        AcademicReportRequestDto request, AcademicReportPreviewDto payload, bool exportAllRows)
+    {
+        if (!exportAllRows)
+            return (await TryBuildStudentExamPreviewAsync(request, payload))!;
+
+        var export = CreateStudentExamExport(request, 256, CancellationToken.None);
+        payload.Columns = export.Metadata.Columns;
+        await foreach (var row in export.Rows) payload.Rows.Add(row);
+        payload.TotalCount = payload.Rows.Count;
+        payload.Page = request.Page;
+        payload.PageSize = request.PageSize;
+        return payload;
+    }
+
     private async Task<AcademicReportPreviewDto?> TryBuildStudentExamPreviewAsync(AcademicReportRequestDto request, AcademicReportPreviewDto payload)
     {
         if (request.ReportType is not (AcademicReportTypes.StudentAllBatchResult or AcademicReportTypes.StudentAllExamResult)) return null;
@@ -17,9 +34,12 @@ public partial class AcademicReportGenerator
         var studentIds = request.Filters.StudentIds;
         if (studentIds is not { Count: > 0 }) return payload;
         var allBatch = request.ReportType == AcademicReportTypes.StudentAllBatchResult;
+        using var markTracking = examMarkRepository.DisableTracking();
+        using var examTracking = examRepository.DisableTracking();
         var marks = await examMarkRepository.GetQueryableAsync();
+        if (request.Filters.DivisionIds is { Count: > 0 } divisions)
+            marks = marks.Where(mark => Enumerable.Contains(divisions, mark.DivisionId));
         var target = marks.Where(mark => studentIds.Contains(mark.StudentId));
-        if (request.Filters.DivisionIds is { Count: > 0 }) target = target.Where(mark => request.Filters.DivisionIds.Contains(mark.DivisionId));
         if (!await asyncExecuter.AnyAsync(target)) return payload;
         var exams = (await examRepository.GetQueryableAsync()).Where(exam => target.Any(mark => mark.ExamId == exam.Id));
         if (request.Filters.ClassIds is { Count: > 0 }) exams = exams.Where(exam => request.Filters.ClassIds.Contains(exam.StandardId));
@@ -43,16 +63,21 @@ public partial class AcademicReportGenerator
         var examData = await asyncExecuter.ToListAsync(exams.Where(exam => pageExamIds.Contains(exam.Id)).Select(exam => new
         {
             exam.Id, exam.ExamName, exam.StandardId,
-            Total = exam.ExamSubjects.Sum(subject => subject.TotalMarks ?? 0), Passing = exam.ExamSubjects.Sum(subject => subject.PassingMarks ?? 0),
             Date = exam.ExamSubjects.Where(subject => subject.ExamDate.HasValue).OrderBy(subject => subject.ExamDate)
                 .Select(subject => subject.ExamDate).FirstOrDefault()
         }));
         var examDataMap = examData.ToDictionary(exam => exam.Id);
         var parameter = Expression.Parameter(typeof(ExamMark), "mark");
         var predicate = Expression.Lambda<Func<ExamMark, bool>>(BuildStudentExamPreviewPredicate(selected, parameter, 0, selected.Count), parameter);
-        var totals = await asyncExecuter.ToListAsync(target.Where(predicate).GroupBy(mark => new { mark.ExamId, mark.StudentId })
-            .Select(group => new { group.Key.ExamId, group.Key.StudentId, Obtained = group.Sum(mark => mark.IsAbsent ? 0 : mark.MarksObtained ?? 0), IsAbsent = group.All(mark => mark.IsAbsent) }));
-        var totalMap = totals.ToDictionary(total => (total.ExamId, total.StudentId));
+        var selectedMarks = await asyncExecuter.ToListAsync(target.Where(predicate));
+        var selectedExams = await asyncExecuter.ToListAsync((await examRepository.WithDetailsAsync(exam => exam.ExamSubjects))
+            .Where(exam => pageExamIds.Contains(exam.Id)));
+        var outcomes = new Dictionary<(Guid ExamId, Guid StudentId), ExamReportOutcome>();
+        foreach (var exam in selectedExams)
+        {
+            var examOutcomes = await LoadStudentHistoryOutcomesAsync(exam, selectedMarks.Where(mark => mark.ExamId == exam.Id).ToList());
+            foreach (var (studentId, outcome) in examOutcomes) outcomes[(exam.Id, studentId)] = outcome;
+        }
         var participants = await asyncExecuter.ToListAsync(marks.Where(mark => pageExamIds.Contains(mark.ExamId)).GroupBy(mark => new { mark.ExamId, mark.StudentId })
             .Select(group => new { group.Key.ExamId, group.Key.StudentId, Obtained = group.Sum(mark => mark.IsAbsent ? 0 : mark.MarksObtained ?? 0) }));
         var allExamIds = metadata.Select(exam => exam.Id).ToList();
@@ -80,15 +105,15 @@ public partial class AcademicReportGenerator
         }
         foreach (var key in selected)
         {
-            var total = totalMap[(key.ExamId, key.StudentId)]; var exam = examDataMap[key.ExamId];
-            var percentage = exam.Total > 0 ? Math.Round(total.Obtained / exam.Total * 100, 2) : 0;
+            var outcome = outcomes[(key.ExamId, key.StudentId)]; var exam = examDataMap[key.ExamId];
+            var absent = outcome.Status == ExamStudentResultStatus.Absent;
             var row = new Dictionary<string, string?>
             {
-                ["ExamName"] = exam.ExamName, ["TotalMarks"] = exam.Total.ToString("F0"),
-                ["ObtainedMarks"] = total.IsAbsent ? "Absent" : total.Obtained.ToString("F2"),
-                ["Percentage"] = total.IsAbsent ? "—" : $"{percentage}%", ["Grade"] = total.IsAbsent ? "—" : ComputeGrade(total.Obtained, exam.Total),
-                ["Rank"] = total.IsAbsent ? "—" : ranks[key.ExamId][key.StudentId].ToString(),
-                ["ResultStatus"] = total.IsAbsent ? "Absent" : total.Obtained >= exam.Passing ? "Pass" : "Fail"
+                ["ExamName"] = exam.ExamName, ["TotalMarks"] = outcome.Total.ToString("F0"),
+                ["ObtainedMarks"] = absent ? "Absent" : outcome.Obtained.ToString("F2"),
+                ["Percentage"] = absent ? "—" : $"{outcome.Percentage}%", ["Grade"] = absent ? "—" : outcome.Grade,
+                ["Rank"] = absent ? "—" : ranks[key.ExamId][key.StudentId].ToString(),
+                ["ResultStatus"] = outcome.Status.ToString()
             };
             if (allBatch)
             {

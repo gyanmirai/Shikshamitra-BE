@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using Microsoft.AspNetCore.DataProtection;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Academic.Reports;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
@@ -13,6 +14,24 @@ namespace ShikshaMitra.Academic.Reports;
 
 public class AcademicReportScope_Tests
 {
+    [Fact]
+    public void Every_standard_report_has_a_view_and_export_permission()
+    {
+        var reports = typeof(AcademicReportTypes)
+            .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Where(field => field.IsLiteral && field.FieldType == typeof(string))
+            .Select(field => (string)field.GetRawConstantValue()!);
+
+        foreach (var report in reports)
+        {
+            AcademicReportAppService.StandardReportPermission(report, export: false).ShouldEndWith(".View");
+            AcademicReportAppService.StandardReportPermission(report, export: true).ShouldEndWith(".Add");
+        }
+
+        AcademicReportAppService.StandardReportPermission(AcademicReportTypes.StudentAllExamResult, export: false)
+            .ShouldBe(ShikshaMitraSubmodulePermissions.Academics.Examination_Reports.View);
+    }
+
     [Theory]
     [InlineData("", false)]
     [InlineData("short", false)]

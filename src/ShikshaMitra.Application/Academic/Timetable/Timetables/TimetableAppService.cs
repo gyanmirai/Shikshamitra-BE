@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Curriculum;
@@ -15,6 +16,7 @@ using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -49,10 +51,18 @@ public partial class TimetableAppService(
 ) : ApplicationService, ITimetableAppService
 {
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.Timetable_TimetableManagement.View)]
-    public async Task<TimetableResponseDto> GetByStandardAndDivisionAsync(Guid standardId, Guid divisionId)
+    public async Task<TimetableResponseDto> GetByStandardAndDivisionAsync(Guid standardId, Guid divisionId, bool includeDraft = false)
     {
         await EnsureCurrentUserCanAccessAsync(standardId, divisionId, "timetable-read");
         var timetable = await timetableRepository.FindByStandardAndDivisionAsync(standardId, divisionId);
+        if (includeDraft && timetable?.GetDraftRevision() is { } draftJson)
+        {
+            var draft = JsonSerializer.Deserialize<SaveTimetableDto>(draftJson)
+                ?? throw new BusinessException("Academic:Timetable:InvalidDraftRevision");
+            var draftTimetable = new Timetable(timetable.Id, timetable.TenantId, standardId, divisionId);
+            ReplaceSlotsFromInput(draftTimetable, draft);
+            timetable = draftTimetable;
+        }
         var slotConfig = await lectureSlotConfigRepository.FindByStandardIdAsync(standardId);
 
         var savedSlotsByDay = timetable?.Slots
@@ -546,6 +556,8 @@ public partial class TimetableAppService(
     public virtual async Task SaveAsync(Guid standardId, Guid divisionId, SaveTimetableDto input)
     {
         await EnsureCurrentUserCanAccessAsync(standardId, divisionId, "timetable-save");
+        await LazyServiceProvider.LazyGetRequiredService<IAdmissionAssessmentResourceLock>()
+            .AcquireAsync(CurrentTenant.Id, [standardId, divisionId]);
         var timetable = await timetableRepository.FindByStandardAndDivisionAsync(standardId, divisionId);
         var isNew = timetable == null;
 
@@ -556,6 +568,16 @@ public partial class TimetableAppService(
                 CurrentTenant.Id,
                 standardId,
                 divisionId);
+        }
+
+        if (timetable.Status == TimetableStatus.Published && input.Status != TimetableStatus.Published)
+        {
+            var draftTimetable = new Timetable(timetable.Id, timetable.TenantId, standardId, divisionId);
+            ReplaceSlotsFromInput(draftTimetable, input);
+            await EnsureNoTeacherOrRoomConflictsAsync(draftTimetable);
+            timetable.SaveDraftRevision(JsonSerializer.Serialize(input));
+            await timetableRepository.UpdateAsync(timetable, autoSave: true);
+            return;
         }
 
         var previousStatus = timetable.Status;
@@ -835,6 +857,7 @@ public partial class TimetableAppService(
                 DivisionId = division.Id,
                 DivisionName = division.Name,
                 Status = tt?.Status ?? TimetableStatus.NotCreated,
+                HasDraftRevision = tt?.GetDraftRevision() != null,
                 WeeklySlots = weeklySlots,
                 FilledSlots = filledSlots,
                 SubjectCompletedCount = subjectCompletedCount,
@@ -985,45 +1008,50 @@ public partial class TimetableAppService(
 
     private void ReplaceSlotsFromInput(Timetable timetable, SaveTimetableDto input)
     {
-        var existingSlotIdsByPosition = timetable.Slots
-            .GroupBy(slot => (slot.Day, slot.Sequence))
-            .ToDictionary(group => group.Key, group => group.First().Id);
-
-        timetable.ClearSlots();
+        var existingSlots = timetable.Slots.GroupBy(slot => (slot.Day, slot.Sequence))
+            .ToDictionary(group => group.Key, group => group.First());
+        var updatedSlots = new List<TimetableSlot>();
 
         foreach (var (day, slots) in input.Timetable)
         {
             foreach (var slotDto in slots)
             {
-                var slotId = existingSlotIdsByPosition.TryGetValue((day, slotDto.Sequence), out var existingSlotId)
-                    ? existingSlotId
-                    : GuidGenerator.Create();
-
-                var slot = new TimetableSlot(
-                    slotId,
-                    timetable.Id,
-                    day,
-                    slotDto.Sequence,
-                    slotDto.StartTime,
-                    slotDto.EndTime,
-                    slotDto.Type,
-                    slotDto.BreakType,
-                    slotDto.SubjectType,
-                    slotDto.ElectiveGroupId);
-
-                foreach (var subjectDto in slotDto.Subjects)
+                if (existingSlots.Remove((day, slotDto.Sequence), out var slot))
                 {
-                    slot.AddSubject(new TimetableSlotSubject(
-                        GuidGenerator.Create(),
-                        slot.Id,
-                        subjectDto.SubjectId,
-                        subjectDto.TeacherId,
-                        subjectDto.RoomId));
+                    slot.UpdateSchedule(slotDto.StartTime, slotDto.EndTime, slotDto.Type,
+                        slotDto.BreakType, slotDto.SubjectType, slotDto.ElectiveGroupId);
+                }
+                else
+                {
+                    slot = new TimetableSlot(GuidGenerator.Create(), timetable.Id, day, slotDto.Sequence,
+                        slotDto.StartTime, slotDto.EndTime, slotDto.Type, slotDto.BreakType,
+                        slotDto.SubjectType, slotDto.ElectiveGroupId);
                 }
 
-                timetable.AddSlot(slot);
+                var existingSubjects = slot.Subjects.GroupBy(subject => subject.SubjectId)
+                    .ToDictionary(group => group.Key, group => group.First());
+                var updatedSubjects = new List<TimetableSlotSubject>();
+                foreach (var subjectDto in slotDto.Subjects)
+                {
+                    if (existingSubjects.Remove(subjectDto.SubjectId, out var subject))
+                    {
+                        subject.AssignTeacher(subjectDto.TeacherId);
+                        subject.AssignRoom(subjectDto.RoomId);
+                    }
+                    else
+                    {
+                        subject = new TimetableSlotSubject(GuidGenerator.Create(), slot.Id, subjectDto.SubjectId,
+                            subjectDto.TeacherId, subjectDto.RoomId);
+                    }
+                    updatedSubjects.Add(subject);
+                }
+
+                slot.ReplaceSubjects(updatedSubjects);
+                updatedSlots.Add(slot);
             }
         }
+
+        timetable.ReplaceSlots(updatedSlots);
     }
 
     private async Task EnsureNoTeacherOrRoomConflictsAsync(Timetable timetable)

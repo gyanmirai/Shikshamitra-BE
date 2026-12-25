@@ -144,6 +144,7 @@ public class PortalTimetableAppService(
             foreach (var slot in slots)
             {
                 if (slot.EndTime <= slot.StartTime) throw Invalid("A timetable period has invalid start/end times.");
+                if (!effectiveDay.Contains(slot.StartTime, slot.EndTime)) continue;
                 if (slot.SlotType == SlotType.Break)
                 {
                     day.Periods.Add(Break(slot.Id, slot.StartTime, slot.EndTime, slot.BreakType, day.Date));
@@ -176,12 +177,10 @@ public class PortalTimetableAppService(
             }
             // Breaks belong to the class slot configuration even when saved lesson slots omit them.
             foreach (var slot in config?.GetBreaksForDay(dayIndex) ?? [])
-                if (!day.Periods.Any(x => x.StartDateTime == At(day.Date, slot.StartTime) && x.EndDateTime == At(day.Date, slot.EndTime)))
+                if (effectiveDay.Contains(slot.StartTime, slot.EndTime) &&
+                    !day.Periods.Any(x => x.StartDateTime == At(day.Date, slot.StartTime) && x.EndDateTime == At(day.Date, slot.EndTime)))
                     day.Periods.Add(Break(slot.Id, slot.StartTime, slot.EndTime, slot.BreakType, day.Date));
             day.Periods = day.Periods.OrderBy(x => x.StartDateTime).ThenBy(x => x.PeriodId).ToList();
-            if (effectiveDay.Type == "halfDay")
-                day.Periods.RemoveAll(period => !effectiveDay.Contains(
-                    TimeOnly.FromTimeSpan(period.StartDateTime.TimeOfDay), TimeOnly.FromTimeSpan(period.EndDateTime.TimeOfDay)));
             foreach (var period in day.Periods)
                 if (period.Status != "substituted") period.Status = SchoolNow() >= period.EndDateTime ? "completed" :
                     SchoolNow() >= period.StartDateTime ? "ongoing" : "scheduled";

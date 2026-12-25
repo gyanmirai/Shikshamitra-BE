@@ -57,6 +57,10 @@ The server checks assignment and scope again before saving. It returns `201 Crea
 
 The substitute's cell is evaluated under their own assignment and leave. Partial and unconfirmed cover do not transfer responsibility. Morning leave excuses periods ending at or before noon in school time. Afternoon leave excuses periods starting at or after noon. A period crossing noon needs another reason to be excused. `approvedHalfDayLeave` marks any approved half-day leave on the teacher row. `hasUnspecifiedHalfDayLeave` flags records without a session for manual review. Closures, breaks, and periods outside published half-day hours do not appear. The response contains status and timetable details without lesson notes or leave descriptions.
 
+### Learning resources
+
+The `/api/academic/learning-resources` routes use `Academics.CurriculumManagement.Resources.View` for list, details and health, `Add` for creation, updates, submission, review and restoration, and `Delete` for archival. Reads respect the user's academic hierarchy and division scope. Changing a class-wide resource requires access to every division in its class; moving a resource also requires access to the destination. Publication requires a submitted resource and a reviewer other than its creator or submitter. Editing a submitted resource returns it to draft for a fresh review.
+
 ### Staff notification configuration
 
 Routes use the base path `/api/academic/notifications` and an authenticated, active school account. The action suffixes below refer to `Academics.Notification`.
@@ -109,7 +113,7 @@ For `Academic.Student360.GuardianMessage` and `Academic.Student360.MeetingReques
 
 Homework Due manual review uses the published task and upcoming division deadlines. It requires Learning Tasks View and the same source scope used by Homework Evaluation and Feedback. The roster uses current enrollment and locked elective selections where required, and excludes completed submissions. The reminder opens the personal notification inbox after sign-in.
 
-Homework Published rules run when staff publish the task. The publication and its notification intents commit together. The audience includes eligible learners in published divisions, including tasks with no submission required. Class subject teachers use class scope. Teachers with division assignments use the assigned published division. A class assignment takes precedence when the same teacher is also assigned to a division. The teacher template deadline is the earliest upcoming deadline in that teacher's assigned scope. The worker rechecks assignments before dispatch.
+Homework Published rules run when staff publish an immediately available division and when the scheduled publication worker opens a due division. Each division retains its configured publish date and records its actual publication time. The publication and its notification intents commit together. Each event includes eligible learners in the divisions opened by that publication, including tasks with no submission required. Class subject teachers use class scope. Teachers with division assignments use the assigned published division. A class assignment takes precedence when the same teacher is also assigned to a division. The teacher template deadline is the earliest upcoming deadline in that teacher's assigned scope. The worker rechecks assignments before dispatch. Student access, staff uploads and feedback require publication in the applicable division.
 
 Assignment Published uses the saved division schedule ID as its source ID. Both staff publication paths and the scheduled publisher queue the operation when the division becomes visible. Division recipients come from the published division, and class subject teachers receive the first release in class scope. The notification and publication commit together. The worker rechecks the current roster and teacher assignments before dispatch, and the notice expires at that division's deadline. Staff source access requires Learning Tasks View and access to the assignment.
 
@@ -227,13 +231,15 @@ An eligible learner needs a current enrolled placement, a visible published subj
 
 ### Class teacher assignment notifications
 
-Confirmed saves through `PUT /api/class-management/class-teacher-assignments` can queue `Academic.ClassTeacher.Assigned`, `Academic.ClassTeacher.Replaced` or `Academic.ClassTeacher.Removed`. The source ID is the affected division. The save transaction records the confirmed teacher and its notification revision on that division. Draft saves preserve the last confirmed identity and queue no notices. Reconfirming the same teacher preserves the revision even when the assignment row is recreated.
+Confirmed saves through `PUT /api/class-management/class-teacher-assignments` can queue `Academic.ClassTeacher.Assigned`, `Academic.ClassTeacher.Replaced` or `Academic.ClassTeacher.Removed`. The source ID is the affected division. The save transaction records the confirmed teacher and its notification revision on that division. Draft saves retain the active assignment and its access rights while the workspace shows the proposed teacher or removal. Confirming replaces the live assignments and queues notices. Reconfirming the same teacher preserves the revision even when the assignment row is recreated.
+
+The proposed assignment set may include at most two divisions per teacher across the academic year, including confirmed assignments in other organizations. Confirmation checks that limit under a year-scoped transaction lock. Apply the `PreserveConfirmedClassTeacherDrafts` migration before serving saves with the pending assignment fields.
 
 The save resolves the academic year, board, medium, and stage from the selected organization in the current tenant. Confirming an existing assignment records these values for its exact class and division. Saving a draft preserves the scope of any retained active assignment until confirmation.
 
 The rule can select the current or outgoing teacher where applicable. Each recipient must still have the saved active school account linked to an active teaching employee. The outgoing teacher receives generic content. The configured reviewer under `Notifications:Academic:Tenants:<tenantIdN>:ClassTeacherReviewerUserId` must have Class Teacher Assignment View and Add and scope for the division. A newer confirmed change or a conflicting live assignment suppresses pending work.
 
-History requires Academic Notification View, Class Teacher Assignment View and the division scope. Teachers open the authenticated school inbox. The older assignment endpoint remains outside this notification workflow.
+History requires Academic Notification View, Class Teacher Assignment View and the division scope. Teachers open the authenticated school inbox. Class-teacher writes use the Class Management assignment workspace.
 
 ### Subject allocation notifications
 
@@ -336,7 +342,7 @@ Templates can use the lesson plan title, subject and class and include an authen
 
 ### Marks review notifications
 
-An enabled rule can queue `Academic.Marks.Submitted` after `POST /api/academics/exams/{examId}/marks/submit` moves the saved subject and division workflow to Submitted. The recipient is the school's active reviewer configured through `Notifications:Academic:Tenants:<tenantIdN>:MarksReviewerUserId`. The correction action at `POST /api/academics/exams/{examId}/marks/request-changes` can queue `Academic.Marks.ChangesRequested` for the subject's current class and division teaching assignments. Recipients need Record Marks View and Add and access to the source workflow. The actor's own notice is suppressed.
+An enabled rule can queue `Academic.Marks.Submitted` after `POST /api/academics/exams/{examId}/marks/submit` moves the saved subject and division workflow to Submitted. The recipient is the school's active reviewer configured through `Notifications:Academic:Tenants:<tenantIdN>:MarksReviewerUserId`, with Record Marks View, Verify, and access to the source workflow. The correction action at `POST /api/academics/exams/{examId}/marks/request-changes` can queue `Academic.Marks.ChangesRequested` for the subject's current class and division teaching assignments. Those recipients need Record Marks View, Add, and access to the same workflow. The actor's own notice is suppressed.
 
 The transition and capture commit together. The saved workflow revision and status invalidate earlier pending notices after a correction, resubmission or verification. The queue rechecks the current reviewer, staff assignments, account status and record access. Draft and bulk saves, verification and publication of marks do not queue either review event. Marks entry opening and reminders require a saved entry window.
 
@@ -592,3 +598,17 @@ Both commands require `ShikshaMitraSubmodulePermissions.ClassManagement.StudentE
 The protected token expires after ten minutes and binds the user, tenant, input and reviewed state. Invalid or expired tokens and changed impacts return `ClassManagement:ElectiveCorrectionReviewChanged`; refresh and review again. Invalid context/choices return `ClassManagement:InvalidElectiveCorrection`; unlocked rows return `ClassManagement:CorrectionRequiresLockedSelection`; unchanged choices return `ClassManagement:ElectiveCorrectionNoChanges`. These business errors return 400; authorization failure returns 403. Existing academic records are preserved as described in [product rules](product.md#data-integrity).
 
 An enabled `Academic.Elective.LockedSelectionCorrected` rule can queue notices in the same transaction as a confirmed correction. The saved correction audit identifies the notice. Preview, stale review and replay produce no notice. Family delivery requires an active enrollment in the saved division, an unchanged locked selection and a published target elective. Staff recipients can include teachers assigned to the new and previous elective and the active class teacher for that division. The outgoing teacher receives generic copy. The reason and academic record contents remain in the authorized correction workflow. A newer edit to the selection suppresses the earlier pending notice. History requires Academic Notification View, Student Elective Assignment View and access to the saved division.
+## Question paper blueprint validation
+
+When blueprint validation is enabled, submission and publication validate the paper total and the actual assigned question marks against configured chapter marks, optional chapter question counts, and difficulty and Bloom distributions. Distribution checks use the academic year's configured percentage tolerance. Optional distribution rules may be omitted. Draft generation validates the blueprint configuration before selecting questions; staff can review and adjust the generated draft before submission.
+## Reviewed learning-task reminders
+
+Pending homework and assignment reminders use the academic notification preview and confirmation APIs. The submission workspace can review one student or several pending students. The preview validates current source access, recipient eligibility, configured channels and approval requirements before confirmation. Legacy task `/reminder` actions return `Academic:Notifications:ManualReviewRequired` and do not create notification operations.
+## Emergency closure policy and impact scanning
+
+The emergency closure activation and update endpoints respect the selected academic medium's `enableEmergencyClosure` setting. If `emergencyClosureRequiresPrincipalApproval` is enabled, activation and changes also require `Academics.AcademicCalendar.EmergencyClosure.Approve`. Administrators should grant this action to principal-authorized staff before enabling the setting. The existing cancellation action continues to use its own grant. `autoScanImpactedActivities` can disable scanning even when the request asks for it. Emergency closures use their dedicated routes so calendar-marker writes cannot bypass these controls.
+
+The impact scanner records real published timetable periods, published homework and assignment deadlines, and scheduled noncancelled and noncompleted exam papers in the affected academic medium and class or division. Start and end times constrain timed closures. Unrelated records and non-overlapping times produce no impact entry.
+## Published timetable draft revisions
+
+Saving draft changes to an already published timetable preserves the active timetable and its published slot identities. The timetable setup editor reads the pending draft with `includeDraft=true` on the existing class and division timetable GET route. Other consumers continue to receive the active schedule. A successful publish applies and clears the pending draft; saving a draft does not send a withdrawal notification.

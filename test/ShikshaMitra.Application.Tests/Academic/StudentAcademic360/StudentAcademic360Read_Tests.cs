@@ -17,6 +17,8 @@ using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.Attendance;
+using ShikshaMitra.Students.Records;
+using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
@@ -34,6 +36,23 @@ namespace ShikshaMitra.Academic.StudentAcademic360;
 public class StudentAcademic360Read_Tests : SubjectTeacherReassignmentTestBase
 {
 	private IStudentAcademic360AppService Academic360 => GetRequiredService<IStudentAcademic360AppService>();
+
+	[Fact]
+	public void Academic_health_uses_available_records_and_keeps_recorded_zeroes()
+	{
+		var attendanceOnly = StudentAcademic360AppService.ScoreAcademicHealth((100, 0), (0, 0, 0), (0, 0, false));
+		attendanceOnly.Score.ShouldBe(100);
+		attendanceOnly.Status.ShouldBe("On Track");
+		attendanceOnly.Factors.Select(factor => factor.Label).ShouldBe(["Attendance", "Consistency"]);
+
+		var scoredZero = StudentAcademic360AppService.ScoreAcademicHealth((null, 0), (0, 0, 0), (1, 0, false));
+		scoredZero.Score.ShouldBe(0);
+		scoredZero.Status.ShouldBe("Support Recommended");
+
+		var missing = StudentAcademic360AppService.ScoreAcademicHealth((null, 0), (0, 0, 0), (0, 0, false));
+		missing.Score.ShouldBeNull();
+		missing.Status.ShouldBe("Insufficient Data");
+	}
 
 	[Fact]
 	public async Task List_Should_Return_One_Scoped_Page_With_Server_Summary_Search_And_Smart_Filters()
@@ -67,6 +86,7 @@ public class StudentAcademic360Read_Tests : SubjectTeacherReassignmentTestBase
 				{
 					var day = new AttendanceDay(Guid.NewGuid(), TenantId, contextYearId, StandardId, DivisionId,
 						DateTime.UtcNow.Date.AddDays(-index), ActorId);
+					day.SaveRevision(Guid.NewGuid(), "fixture", true, "fixture", "{}");
 					await GetRequiredService<IRepository<AttendanceDay, Guid>>().InsertAsync(day, autoSave: true);
 					await GetRequiredService<IRepository<AttendanceEntry, Guid>>().InsertAsync(new AttendanceEntry(Guid.NewGuid(),
 						TenantId, day.Id, lowAttendance.Id, index < 2 ? AttendanceStatus.Present : AttendanceStatus.Absent, ActorId), autoSave: true);
@@ -284,13 +304,18 @@ public class StudentAcademic360Read_Tests : SubjectTeacherReassignmentTestBase
 			{
 				var student = await SeedStudentAsync();
 				var start = new DateTime(2026, 7, 1);
+				var enrollment = StudentEnrollment.Create(Guid.NewGuid(), TenantId, student.Id, YearId, StandardId, DivisionId, 1);
+				await GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(enrollment, autoSave: true);
 				for (var index = 0; index < 60; index++)
 				{
 					var day = new AttendanceDay(Guid.NewGuid(), TenantId, YearId, StandardId, DivisionId, start.AddDays(index), ActorId);
+					if (index < 50) day.SaveRevision(Guid.NewGuid(), "fixture", true, "fixture", "{}");
 					await GetRequiredService<IRepository<AttendanceDay, Guid>>().InsertAsync(day, autoSave: true);
 					var status = index < 30 ? AttendanceStatus.Present : index < 50 ? AttendanceStatus.Absent : AttendanceStatus.Pending;
-					await GetRequiredService<IRepository<AttendanceEntry, Guid>>().InsertAsync(new AttendanceEntry(Guid.NewGuid(),
-						TenantId, day.Id, student.Id, status, ActorId, $"Day {index}"), autoSave: true);
+					var entry = new AttendanceEntry(Guid.NewGuid(), TenantId, day.Id, student.Id, status, ActorId, $"Day {index}");
+					if (index == 0) entry.SetDailyDetails(enrollment.Id, day.Date, false, true, 0.5, false, null, "{}");
+					if (index == 30) entry.SetDailyDetails(enrollment.Id, day.Date, false, false, 0, true, Guid.NewGuid(), "{}");
+					await GetRequiredService<IRepository<AttendanceEntry, Guid>>().InsertAsync(entry, autoSave: true);
 				}
 				var db = await GetDbAsync();
 				db.ChangeTracker.Clear();
@@ -298,16 +323,50 @@ public class StudentAcademic360Read_Tests : SubjectTeacherReassignmentTestBase
 				{
 					AttendanceStartDate = start.AddDays(59), AttendanceEndDate = start
 				});
-				response.Attendance.TotalDays.ShouldBe(50);
+				response.Attendance.TotalDays.ShouldBe(49);
 				response.Attendance.PresentDays.ShouldBe(30);
-				response.Attendance.AbsentDays.ShouldBe(20);
+				response.Attendance.AbsentDays.ShouldBe(19);
 				response.Attendance.PendingDays.ShouldBe(10);
-				response.Attendance.Percentage.ShouldBe(60);
+				response.Attendance.Percentage.ShouldBe(60.2);
 				response.Attendance.RecentHistory.Count.ShouldBe(30);
 				response.Attendance.RecentHistory.First().Date.ShouldBe(start.AddDays(59));
 				response.Attendance.RecentHistory.Last().Date.ShouldBe(start.AddDays(30));
 				db.ChangeTracker.Entries<AttendanceEntry>().ShouldBeEmpty();
 				db.ChangeTracker.Entries<AttendanceDay>().ShouldBeEmpty();
+			}
+		});
+	}
+
+	[Fact]
+	public async Task Attendance_Dashboard_And_Student_360_Use_The_Same_Recorded_Credits()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (Tenant.Change(TenantId))
+			using (AsAdmin())
+			{
+				var student = await SeedStudentAsync();
+				var enrollment = await GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(
+					StudentEnrollment.Create(Guid.NewGuid(), TenantId, student.Id, YearId, StandardId, DivisionId, 1), autoSave: true);
+				var today = DateTime.UtcNow.Date;
+				for (var index = 0; index < 3; index++)
+				{
+					var day = new AttendanceDay(Guid.NewGuid(), TenantId, YearId, StandardId, DivisionId, today.AddDays(-index), ActorId);
+					if (index < 2) day.SaveRevision(Guid.NewGuid(), "fixture", true, "fixture", "{}");
+					await GetRequiredService<IRepository<AttendanceDay, Guid>>().InsertAsync(day, autoSave: true);
+					var entry = new AttendanceEntry(Guid.NewGuid(), TenantId, day.Id, student.Id,
+						index == 1 ? AttendanceStatus.Absent : AttendanceStatus.Present, ActorId);
+					if (index == 0) entry.SetDailyDetails(enrollment.Id, day.Date, false, true, 0.5, false, null, "{}");
+					if (index == 1) entry.SetDailyDetails(enrollment.Id, day.Date, false, false, 0, true, Guid.NewGuid(), "{}");
+					await GetRequiredService<IRepository<AttendanceEntry, Guid>>().InsertAsync(entry, autoSave: true);
+				}
+
+				var result = await Academic360.GetTabAsync(student.Id, "attendance", new StudentAcademic360Input());
+				result.Attendance.Percentage.ShouldBe(50);
+				var builder = GetRequiredService<StudentDashboardPayloadBuilder>();
+				var json = await builder.BuildAsync(StudentDashboardKeys.Reporting, new UserScopeContext { IsAdmin = true, TenantId = TenantId });
+				var dashboard = JsonSerializer.Deserialize<StudentReportingDashboardDto>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+				dashboard!.Kpis.Single(kpi => kpi.Id == "attendance-rate").Value.ShouldBe(50m);
 			}
 		});
 	}
@@ -411,7 +470,7 @@ public class StudentAcademic360Read_Tests : SubjectTeacherReassignmentTestBase
 				zeroDetails.Subjects.Single().IsPassed.ShouldBe(false);
 				var passWithoutSubjectMarks = await results.GetStudentResultDetailsAsync(exams[2].Id, student.Id, DivisionId);
 				Assert.Null(passWithoutSubjectMarks.Subjects.Single().IsPassed);
-				passWithoutSubjectMarks.AttendancePercentage.ShouldBeEmpty();
+				passWithoutSubjectMarks.AttendancePercentage.ShouldBe("—");
 				await Should.ThrowAsync<EntityNotFoundException>(() => results.GetStudentResultDetailsAsync(exams[0].Id, student.Id));
 			}
 		});
@@ -457,10 +516,10 @@ public class StudentAcademic360Read_Tests : SubjectTeacherReassignmentTestBase
 				var tasks = response.LearningTasks;
 				tasks.TotalAssigned.ShouldBe(4);
 				tasks.Reviewed.ShouldBe(1);
-				tasks.Pending.ShouldBe(1);
-				tasks.Late.ShouldBe(1);
-				tasks.Submitted.ShouldBe(3);
-				tasks.PendingEvaluation.ShouldBe(2);
+				tasks.Pending.ShouldBe(2);
+				tasks.Late.ShouldBe(0);
+				tasks.Submitted.ShouldBe(2);
+				tasks.PendingEvaluation.ShouldBe(1);
 				tasks.Tasks.Single().Id.ShouldBe(pending.Id);
 				tasks.RecentTasks.Select(task => task.Id).ShouldBe(new[] { reviewed.Id, pending.Id });
 				tasks.RecentTasks.First().SubmissionDate.ShouldBe(submittedAt.DateTime);

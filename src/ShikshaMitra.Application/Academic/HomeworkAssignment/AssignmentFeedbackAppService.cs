@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -344,7 +344,9 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 			// 4. Validate feedback data
 			var evaluation = AssignmentEvaluationResolver.Resolve(assignment, assignment.AssignmentType);
 			EnsureFeedbackMatchesEvaluation(input, evaluation);
-			_submissionManager.ValidateFeedback(input.Marks, input.TotalMarks);
+			var totalMarks = evaluation.Method == EvaluationMethod.Marks && input.Marks.HasValue
+				? (decimal?)assignment.TotalMarks : null;
+			_submissionManager.ValidateFeedback(input.Marks, totalMarks);
 			EnsureFeedbackStatusAllowed(input, evaluation);
 
 
@@ -380,7 +382,7 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 		var startsRevisionRequest = LearningTaskFeedbackEventCapture.StartsRevisionRequest(submission, input.Status);
 		submission.UpdateFeedback(
 			input.Marks,
-			input.TotalMarks,
+			totalMarks,
 			input.Feedback,
 			input.Remarks,
 			input.Status,
@@ -400,8 +402,8 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 				SubmissionId = submission.Id.ToString(),
 				StudentId = studentId.ToString(),
 				HomeworkId = assignmentId.ToString(),
-				Marks = input.Marks,
-				TotalMarks = input.TotalMarks,
+				Marks = submission.Marks,
+				TotalMarks = submission.TotalMarks,
 				Feedback = input.Feedback,
 				Remarks = input.Remarks,
 				Status = input.Status.ToString()
@@ -542,7 +544,7 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 			if (input.Status == SubmissionStatus.Reviewed &&
 				(string.IsNullOrWhiteSpace(input.Feedback) ||
 				 (evaluation.Method == EvaluationMethod.Marks &&
-				  (!input.Marks.HasValue || !input.TotalMarks.HasValue))))
+				  !input.Marks.HasValue)))
 			{
 				throw new BusinessException("ShikshaMitra.Submission:ReviewRequiresMarksAndFeedback");
 			}

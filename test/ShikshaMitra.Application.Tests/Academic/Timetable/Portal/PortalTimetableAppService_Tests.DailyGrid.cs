@@ -48,6 +48,30 @@ public partial class PortalTimetableAppService_Tests
     });
 
     [Fact]
+    public Task Timetables_keep_periods_outside_an_emergency_closure() => WithUnitOfWorkAsync(async () =>
+    {
+        var tenantId = Guid.NewGuid();
+        using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+        var fixture = await Seed(tenantId);
+        await GrantDailyGridScopeAsync(tenantId, fixture);
+        using var actor = SignInForDailyGrid(tenantId, fixture);
+        var calendar = CreateDailyGridCalendar(tenantId, fixture);
+        calendar.Publish(fixture.User.Id);
+        await Insert(calendar);
+
+        var teaching = fixture.Timetable.Slots.Single(slot => slot.SlotType == SlotType.Period);
+        var closure = await Insert(new AcademicCalendarDay(Guid.NewGuid(), tenantId, calendar.Id,
+            fixture.Date.ToDateTime(TimeOnly.MinValue), DayType.EmergencyClosure, "Afternoon closure",
+            startTime: teaching.EndTime.ToTimeSpan(), endTime: TimeSpan.FromHours(23)));
+
+        var row = await ReadDailyGridAsync(fixture);
+        row.DayTitle.ShouldBe("Afternoon closure");
+        row.Periods.Single().SubjectName.ShouldBe("Mathematics");
+        (await Service.GetScheduleAsync(fixture.Request)).Days.Single().Periods.ShouldHaveSingleItem();
+        EffectiveTimetableDay.Resolve([closure], true).Contains(teaching.StartTime, teaching.EndTime.AddMinutes(1)).ShouldBeFalse();
+    });
+
+    [Fact]
     public Task Daily_grid_only_includes_periods_fully_inside_the_half_day() => WithUnitOfWorkAsync(async () =>
     {
         var tenantId = Guid.NewGuid();

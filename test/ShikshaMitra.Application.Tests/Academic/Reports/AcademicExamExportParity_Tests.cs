@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Examination.Exams;
+using ShikshaMitra.Academic.Examination.Results;
 using ShikshaMitra.Academic.Examination.Settings;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Students;
@@ -95,6 +96,130 @@ public partial class AcademicExamExportParity_Tests : SubjectTeacherReassignment
                 // Export batching must not retain every participant graph in the request's unit of work.
                 db.ChangeTracker.Entries<ExamMark>().ShouldBeEmpty();
                 db.ChangeTracker.Entries<Student>().ShouldBeEmpty();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(AcademicReportTypes.ResultList, "ResultStatus")]
+    [InlineData(AcademicReportTypes.ResultListWithSubjectSmall, "Result")]
+    public async Task Overall_Result_Lists_Use_Saved_Status_And_The_Shared_Paper_Rules(string reportType, string statusColumn)
+    {
+        await WithUnitOfWorkAsync(async () =>
+        {
+            using (Tenant.Change(TenantId))
+            using (AsAdmin())
+            {
+                var (examId, students, secondSubject) = await SeedExamAsync(false);
+                var markRepository = GetRequiredService<IRepository<ExamMark, Guid>>();
+                var firstFail = await markRepository.GetAsync(mark => mark.ExamId == examId && mark.StudentId == students[1] && mark.SubjectId == SubjectId);
+                firstFail.Update(30, false, null);
+                await markRepository.UpdateAsync(firstFail, autoSave: true);
+                var secondPass = await markRepository.GetAsync(mark => mark.ExamId == examId && mark.StudentId == students[1] && mark.SubjectId == secondSubject);
+                secondPass.Update(50, false, null);
+                await markRepository.UpdateAsync(secondPass, autoSave: true);
+
+                var medicalStudent = await markRepository.GetAsync(mark => mark.ExamId == examId && mark.StudentId == students[3] && mark.SubjectId == SubjectId);
+                medicalStudent.Update(40, false, null);
+                await markRepository.UpdateAsync(medicalStudent, autoSave: true);
+                var medicalLeave = await markRepository.GetAsync(mark => mark.ExamId == examId && mark.StudentId == students[3] && mark.SubjectId == secondSubject);
+                medicalLeave.UpdateAttendance(ExamAttendanceStatus.MedicalLeave);
+                await markRepository.UpdateAsync(medicalLeave, autoSave: true);
+
+                var header = new ExamResultHeader(Guid.NewGuid(), examId, DivisionId, ActorId, TenantId);
+                header.Publish(ActorId);
+                await GetRequiredService<IRepository<ExamResultHeader, Guid>>().InsertAsync(header, autoSave: true);
+                await GetRequiredService<IRepository<ExamResultDetail, Guid>>().InsertAsync(new ExamResultDetail(Guid.NewGuid(),
+                    header.Id, examId, students[0], DivisionId, 150, 90, 60, "C", null, null, ExamStudentResultStatus.Withheld, TenantId), autoSave: true);
+
+                void AssertStatuses(IEnumerable<Dictionary<string, string?>> rows)
+                {
+                    var byName = rows.ToDictionary(row => row["StudentName"]!);
+                    byName["Zoe Student"][statusColumn].ShouldBe("Withheld");
+                    byName["Ada Student"][statusColumn].ShouldBe("Fail");
+                    byName["Álvaro Student"][statusColumn].ShouldBe("Pass");
+                    byName["Álvaro Student"]["TotalMarks"].ShouldBe("100");
+                }
+
+                var generator = GetRequiredService<AcademicReportGenerator>();
+                var request = new AcademicReportRequestDto { ReportType = reportType, Page = 1, PageSize = 20,
+                    Filters = new AcademicReportFilterDto { ExamId = examId, DivisionIds = [DivisionId] } };
+                AssertStatuses((await generator.GenerateAsync(request, ActorId, TenantId, exportAllRows: false)).Rows);
+                AssertStatuses((await generator.GenerateAsync(request, ActorId, TenantId, exportAllRows: true)).Rows);
+                var export = await generator.GenerateExportAsync(request, ActorId, TenantId, batchSize: 2);
+                var exported = new List<Dictionary<string, string?>>();
+                await foreach (var row in export.Rows) exported.Add(row);
+                AssertStatuses(exported);
+
+                if (reportType == AcademicReportTypes.ResultList)
+                {
+                    request.ReportType = AcademicReportTypes.ResultListPassFailOverallAnalysis;
+                    var summary = (await generator.GenerateAsync(request, ActorId, TenantId, exportAllRows: false)).Rows.Single();
+                    summary["TotalStudents"].ShouldBe("4");
+                    summary["Appeared"].ShouldBe("3");
+                    summary["Passed"].ShouldBe("1");
+                    summary["Failed"].ShouldBe("1");
+                    var summaryExport = await generator.GenerateExportAsync(request, ActorId, TenantId, batchSize: 2);
+                    await foreach (var row in summaryExport.Rows)
+                        row.OrderBy(pair => pair.Key).ShouldBe(summary.OrderBy(pair => pair.Key));
+
+                    request.ReportType = AcademicReportTypes.StudentAllBatchResult;
+                    request.Filters.StudentIds = students;
+                    AssertStatuses((await generator.GenerateAsync(request, ActorId, TenantId, false)).Rows);
+                    AssertStatuses((await generator.GenerateAsync(request, ActorId, TenantId, true)).Rows);
+                    var historyExport = await generator.GenerateExportAsync(request, ActorId, TenantId, batchSize: 2);
+                    var historyRows = new List<Dictionary<string, string?>>();
+                    await foreach (var row in historyExport.Rows) historyRows.Add(row);
+                    AssertStatuses(historyRows);
+
+                    request.ReportType = AcademicReportTypes.StudentAllExamResult;
+                    request.Filters.StudentIds = [students[3]];
+                    var medicalHistory = (await generator.GenerateAsync(request, ActorId, TenantId, false)).Rows.Single();
+                    medicalHistory["ResultStatus"].ShouldBe("Pass");
+                    medicalHistory["TotalMarks"].ShouldBe("100");
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public async Task Reports_Label_Unpublished_Marks_Only_In_The_Requested_Division()
+    {
+        await WithUnitOfWorkAsync(async () =>
+        {
+            using (Tenant.Change(TenantId))
+            using (AsAdmin())
+            {
+                var (examId, _, _) = await SeedExamAsync(false);
+                var generator = GetRequiredService<AcademicReportGenerator>();
+                var request = new AcademicReportRequestDto
+                {
+                    ReportType = AcademicReportTypes.ResultList, Page = 1, PageSize = 20,
+                    Filters = new AcademicReportFilterDto { ExamId = examId, DivisionIds = [DivisionId] }
+                };
+                var preview = await generator.GenerateAsync(request, ActorId, TenantId, exportAllRows: false);
+                preview.FilterSummary.ShouldContain("Includes unpublished source marks");
+                preview.Columns.ShouldContain(column => column.Id == "MarksPublication");
+                preview.Rows.ShouldAllBe(row => row["MarksPublication"] == "Includes unpublished source marks");
+                var export = await generator.GenerateExportAsync(request, ActorId, TenantId, batchSize: 2);
+                export.Metadata.Columns.ShouldContain(column => column.Id == "MarksPublication");
+                var count = 0;
+                await foreach (var row in export.Rows)
+                {
+                    row["MarksPublication"].ShouldBe("Includes unpublished source marks");
+                    count++;
+                }
+                count.ShouldBeGreaterThan(0);
+
+                var repository = GetRequiredService<IRepository<ExamMark, Guid>>();
+                var marks = await repository.GetListAsync(mark => mark.ExamId == examId && mark.DivisionId == DivisionId);
+                foreach (var mark in marks) mark.Publish();
+                await repository.UpdateManyAsync(marks, autoSave: true);
+                var published = await generator.GenerateAsync(request, ActorId, TenantId, exportAllRows: false);
+                published.FilterSummary.ShouldNotContain("Includes unpublished source marks");
+                published.Columns.ShouldNotContain(column => column.Id == "MarksPublication");
+                var publishedExport = await generator.GenerateExportAsync(request, ActorId, TenantId, batchSize: 2);
+                publishedExport.Metadata.Columns.ShouldNotContain(column => column.Id == "MarksPublication");
             }
         });
     }

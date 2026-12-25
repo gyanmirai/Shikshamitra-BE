@@ -10,6 +10,7 @@ using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
@@ -42,6 +43,7 @@ public partial class HomeworkAppService(
     IRepository<AcademicCalendarDay, Guid> calendarDayRepository,
     IRepository<Employee, Guid> employeeRepository,
     IReportingManagerAccessService reportingManagerAccessService,
+    AcademicHierarchyQueryScope hierarchyScope,
     HomeworkPublicationEventCapture publicationEvents,
     LearningTaskEnrollmentEligibility eligibility
 ) : ApplicationService, IHomeworkAppService
@@ -70,6 +72,7 @@ public partial class HomeworkAppService(
 
         await homeworkManager.ValidateHomeworkTypeAsync(input.HomeworkTypeId);
         await ValidateHomeworkScheduleDatesAsync(academicMediumId, input.StandardId, input.DivisionSchedules);
+        var academicScope = await GetHomeworkAcademicScopeAsync(academicMediumId, input.StandardId);
 
         var divisionData = input.DivisionSchedules
             .Select(d => (d.DivisionId, d.PublishAt, d.DueAt))
@@ -84,10 +87,12 @@ public partial class HomeworkAppService(
             input.HomeworkTypeId,
             (SubmissionType) input.SubmissionType,
             CurrentTenant.Id,
-            academicYearId: null,
+            academicYearId: academicScope.AcademicYearId,
             chapterIdsJson: null,
             attachmentsJson: null,
-            educationMediumId: academicMediumId
+            educationBoardId: academicScope.EducationBoardId,
+            educationMediumId: academicMediumId,
+            educationMediumStageId: academicScope.EducationMediumStageId
         );
 
         // Store chapter IDs in JSON and single chapterId for backward compatibility
@@ -325,7 +330,8 @@ public partial class HomeworkAppService(
                 .WithData("HomeworkId", homeworkId);
 
         await homeworkManager.ValidateHomeworkTypeAsync(input.HomeworkTypeId);
-        await ValidateHomeworkScheduleDatesAsync(homework.EducationMediumId ?? Guid.Empty, input.StandardId, input.DivisionSchedules);
+        var academicScope = await GetHomeworkAcademicScopeAsync(homework.EducationMediumId, input.StandardId);
+        await ValidateHomeworkScheduleDatesAsync(academicScope.EducationMediumId, input.StandardId, input.DivisionSchedules);
 
         // Keep existing blob if no new one provided
         var resolvedBlob = attachmentBlobName ?? homework.DocumentUrl;
@@ -351,6 +357,10 @@ public partial class HomeworkAppService(
         homework.ChapterId = firstChapterId;
         homework.SubjectId = input.SubjectId;
         homework.StandardId = input.StandardId;
+        homework.AcademicYearId = academicScope.AcademicYearId;
+        homework.EducationBoardId = academicScope.EducationBoardId;
+        homework.EducationMediumId = academicScope.EducationMediumId;
+        homework.EducationMediumStageId = academicScope.EducationMediumStageId;
         homework.HomeworkTypeId = input.HomeworkTypeId;
         homework.SubmissionType = (SubmissionType) input.SubmissionType;
         homework.DocumentUrl = resolvedBlob;
@@ -545,29 +555,9 @@ public partial class HomeworkAppService(
                 .WithData("HomeworkId", homeworkId);
         }
 
-        var targetDivisionIds = targetSchedules.Select(s => s.DivisionId).Distinct().ToList();
-        var submissions = await studentSubmissionRepository.GetListAsync(s =>
-            s.HomeworkAssignmentId == homeworkId &&
-            targetDivisionIds.Contains(s.DivisionId));
-        var lateStudents = new HashSet<Guid>();
-        foreach (var schedule in targetSchedules)
-            lateStudents.UnionWith(await eligibility.GetLateStudentIdsAsync(homework.AcademicYearId, schedule.DivisionId,
-                LearningTaskEnrollmentEligibility.AssignedDate(homework, schedule.DivisionId)));
-        var pendingSubmissionCount = submissions.Count(s => !lateStudents.Contains(s.StudentId) &&
-            s.Status is SubmissionStatus.NotSubmitted or SubmissionStatus.Draft or SubmissionStatus.Submitted or SubmissionStatus.Late or SubmissionStatus.NeedsReview);
-
-        await homeworkRepository.UpdateAsync(homework, autoSave: true);
-
-        return new LearningTaskReminderResponseDto
+        throw new UserFriendlyException("Open the task submissions and review notification recipients before sending a reminder.")
         {
-            TaskId = homework.Id,
-            TaskType = "homework",
-            TargetDivisionCount = targetDivisionIds.Count,
-            PendingSubmissionCount = pendingSubmissionCount,
-            ReminderQueuedAt = DateTime.UtcNow,
-            Message = string.IsNullOrWhiteSpace(input.Message)
-                ? "Homework reminder queued for published target divisions."
-                : input.Message.Trim()
+            Code = "Academic:Notifications:ManualReviewRequired"
         };
     }
 
@@ -665,6 +655,58 @@ public partial class HomeworkAppService(
         accessibleHomeworkIds = accessibleHomeworkIds.Union(divisionScopedQuery.Select(homework => homework.Id));
 
         return query.Where(homework => accessibleHomeworkIds.Contains(homework.Id));
+    }
+
+    internal async Task EnsureCurrentUserCanEvaluateDivisionAsync(HomeworkAssignmentEntity homework, Guid divisionId)
+    {
+        if (!CurrentUser.Id.HasValue ||
+            (homework.DivisionId != divisionId && !homework.DivisionSchedules.Any(schedule => schedule.DivisionId == divisionId)))
+            throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+
+        var scope = await userScopeAccessService.GetCurrentUserScopeAsync();
+        if (scope.HasTenantWideScope() || scope.DivisionIds.Contains(divisionId) ||
+            scope.WildcardDivisionStandardIds.Contains(homework.StandardId))
+            return;
+
+        var allowedDivisions = await hierarchyScope.DivisionsAsync(await divisionRepository.GetQueryableAsync());
+        if (await asyncExecuter.AnyAsync(allowedDivisions.Where(division =>
+                division.Id == divisionId && division.StandardId == homework.StandardId)) ||
+            await HasTeacherSubjectAccessAsync(homework.StandardId, homework.SubjectId, [divisionId]))
+            return;
+
+        throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+    }
+
+    internal async Task<List<Guid>> GetEvaluatableDivisionIdsAsync(HomeworkAssignmentEntity homework)
+    {
+        if (!CurrentUser.Id.HasValue)
+            throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+
+        var targets = homework.DivisionSchedules.Select(schedule => schedule.DivisionId).ToHashSet();
+        if (homework.DivisionId.HasValue) targets.Add(homework.DivisionId.Value);
+        var scope = await userScopeAccessService.GetCurrentUserScopeAsync();
+        if (scope.HasTenantWideScope() || scope.WildcardDivisionStandardIds.Contains(homework.StandardId))
+            return targets.ToList();
+
+        var allowed = targets.Where(scope.DivisionIds.Contains).ToHashSet();
+        var divisions = await hierarchyScope.DivisionsAsync(await divisionRepository.GetQueryableAsync());
+        allowed.UnionWith(await asyncExecuter.ToListAsync(divisions.Where(division =>
+            targets.Contains(division.Id) && division.StandardId == homework.StandardId).Select(division => division.Id)));
+
+        var teacherIds = await GetCurrentAccessibleTeacherIdsAsync();
+        if (teacherIds.Count == 0 || allowed.Count == targets.Count) return allowed.ToList();
+
+        var subjects = await assignedSubjectRepository.WithDetailsAsync(assignment => assignment.Teachers);
+        if (await asyncExecuter.AnyAsync(subjects.Where(assignment => assignment.StandardId == homework.StandardId &&
+            assignment.SubjectId == homework.SubjectId && assignment.Teachers.Any(teacher => teacherIds.Contains(teacher.TeacherId)))))
+            return targets.ToList();
+
+        var allocations = await teacherSubjectAllocationRepository.GetQueryableAsync();
+        allowed.UnionWith(await asyncExecuter.ToListAsync(allocations.Where(allocation =>
+            allocation.StandardId == homework.StandardId && allocation.SubjectId == homework.SubjectId &&
+            targets.Contains(allocation.DivisionId) && allocation.Teachers.Any(teacher => teacherIds.Contains(teacher.TeacherId)))
+            .Select(allocation => allocation.DivisionId)));
+        return allowed.ToList();
     }
 
     private async Task EnsureCurrentUserCanAccessHomeworkAsync(
@@ -882,6 +924,23 @@ public partial class HomeworkAppService(
             };
         }).ToList();
     }
+
+    private async Task<HomeworkAcademicScope> GetHomeworkAcademicScopeAsync(Guid? academicMediumId, Guid standardId)
+    {
+        var standards = await standardRepository.GetQueryableAsync();
+        if (academicMediumId is Guid mediumId)
+            standards = standards.Where(standard => standard.EducationMediumStage.EducationMediumId == mediumId);
+        return await asyncExecuter.SingleOrDefaultAsync(standards.Where(standard => standard.Id == standardId)
+            .Select(standard => new HomeworkAcademicScope(
+                standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId,
+                standard.EducationMediumStage.EducationMedium.EducationBoardId,
+                standard.EducationMediumStage.EducationMediumId,
+                standard.EducationMediumStageId)))
+            ?? throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+    }
+
+    private sealed record HomeworkAcademicScope(Guid AcademicYearId, Guid EducationBoardId, Guid EducationMediumId,
+        Guid EducationMediumStageId);
 
     private async Task ValidateHomeworkScheduleDatesAsync(
         Guid academicMediumId,

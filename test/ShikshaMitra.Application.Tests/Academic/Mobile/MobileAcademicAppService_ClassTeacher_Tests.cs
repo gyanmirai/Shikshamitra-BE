@@ -32,7 +32,9 @@ public partial class MobileAcademicAppService_Tests
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, parent); using var identity = SignIn(f.User.Id);
 		var employee = await TeacherEmployeeAsync();
-		await Insert(TeacherAssignment(f, employee.Id, yearless ? null : f.Year.Id));
+		var assignment = TeacherAssignment(f, employee.Id, yearless ? null : f.Year.Id);
+		assignment.SaveDraftChange((await TeacherEmployeeAsync()).Id);
+		await Insert(assignment);
 		// Identical mappings must not create an apparent conflict.
 		await Insert(TeacherAssignment(f, employee.Id, yearless ? null : f.Year.Id));
 		var result = await GetRequiredService<IMobileDashboardAppService>().GetAsync(new() { StudentId = f.Student.Id, AcademicYearId = f.Year.Id });

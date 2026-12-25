@@ -14,6 +14,7 @@ using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
+using Volo.Abp.Users;
 
 namespace ShikshaMitra.Academic.QuestionBank;
 
@@ -399,8 +400,9 @@ public class QuestionBankAppService(
     private async Task<QuestionBankItemDto> ReviewAsync(Guid id, QuestionStatus status, string? comment)
     {
         var question = await GetQuestionEntityAsync(id);
-        EnsureCanReview(question);
-        question.SetReview(status, CurrentUser.Id ?? Guid.Empty, comment);
+        var reviewerId = CurrentUser.GetId();
+        EnsureCanReview(question, status, reviewerId);
+        question.SetReview(status, reviewerId, comment);
         await questionRepository.UpdateAsync(question, autoSave: true);
         return Map(question, await GetQuestionUsageCountAsync(id));
     }
@@ -426,11 +428,16 @@ public class QuestionBankAppService(
             throw new BusinessException("ShikshaMitra.QuestionBank:NotFound");
         }
 
+        var reviewerId = CurrentUser.GetId();
         foreach (var row in rows)
         {
             await userScopeAccessService.EnsureCurrentUserCanAccessAsync(row, operation: "question-bank-review");
-            EnsureCanReview(row);
-            row.SetReview(status, CurrentUser.Id ?? Guid.Empty, input.Comment);
+            EnsureCanReview(row, status, reviewerId);
+        }
+
+        foreach (var row in rows)
+        {
+            row.SetReview(status, reviewerId, input.Comment);
         }
 
         await questionRepository.UpdateManyAsync(rows, autoSave: true);
@@ -508,13 +515,18 @@ public class QuestionBankAppService(
         }
     }
 
-    private void EnsureCanReview(QuestionBankItem question)
+    private static void EnsureCanReview(QuestionBankItem question, QuestionStatus status, Guid reviewerId)
     {
         if (question.Status != QuestionStatus.Submitted)
         {
             throw new BusinessException("ShikshaMitra.QuestionBank:OnlySubmittedCanReview");
         }
 
+        if (status == QuestionStatus.Approved &&
+            (question.CreatedByTeacherId == reviewerId || question.CreatorId == reviewerId))
+        {
+            throw new BusinessException("ShikshaMitra.QuestionBank:CannotApproveOwnQuestion");
+        }
     }
 
     private static IQueryable<QuestionBankItem> ApplySearch(IQueryable<QuestionBankItem> query, QuestionSearchInput input)

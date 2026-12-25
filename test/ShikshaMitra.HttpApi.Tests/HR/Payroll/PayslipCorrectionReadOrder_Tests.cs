@@ -1,5 +1,6 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -7,13 +8,20 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.Infrastructure.Data;
 using Shouldly;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace ShikshaMitra.HR.Payroll;
 
@@ -29,10 +37,23 @@ public sealed class PayslipCorrectionReadFactAttribute : FactAttribute
 public sealed class PayslipCorrectionReadTestFactory : PayslipPostgresTestFactory
 {
 	protected override string ConnectionVariable => "PAYROLL_PAYSLIP_CORRECTION_READ_TEST_POSTGRES";
+	private int calculatorActivations;
+	public int CalculatorActivations => Volatile.Read(ref calculatorActivations);
+
+	protected override void ConfigureWebHost(IWebHostBuilder builder)
+	{
+		base.ConfigureWebHost(builder);
+		builder.ConfigureTestServices(services => services.Replace(
+			ServiceDescriptor.Transient<PayrollSnapshotRefresher>(provider =>
+			{
+				Interlocked.Increment(ref calculatorActivations);
+				return ActivatorUtilities.CreateInstance<PayrollSnapshotRefresher>(provider);
+			})));
+	}
 }
 
 [Collection(ApiTestCollection.Name)]
-public class PayslipCorrectionReadOrder_Tests
+public class PayslipCorrectionReadOrder_Tests(ITestOutputHelper output)
 {
 	[PayslipCorrectionReadFact]
 	public async Task Consecutive_calculations_keep_latest_review_authority_when_earlier_history_is_received_late()
@@ -91,6 +112,8 @@ public class PayslipCorrectionReadOrder_Tests
 		earlier.ConcurrencyStamp.ShouldBe(first.ConcurrencyStamp);
 		earlier.Candidate!.NetPay.ShouldBe(first.Candidate.NetPay);
 		PayslipCorrectionDto latest;
+		var activationsBeforeRead = factory.CalculatorActivations;
+		var readTimer = Stopwatch.StartNew();
 		using (var documentCommands = new SelectCommandCapture("HR_PayslipDocuments"))
 		{
 			latest = (await api.GetFromJsonAsync<List<PayslipCorrectionDto>>(historyUrl, json))!.Single();
@@ -98,6 +121,8 @@ public class PayslipCorrectionReadOrder_Tests
 			documentCommands.Commands.ShouldNotContain(sql => sql.Contains("\"Pdf\"", StringComparison.OrdinalIgnoreCase)
 				|| sql.Contains("\"FactsJson\"", StringComparison.OrdinalIgnoreCase));
 		}
+		output.WriteLine($"Correction history GET completed in {readTimer.Elapsed.TotalMilliseconds:F1} ms; calculator activations: {factory.CalculatorActivations - activationsBeforeRead}.");
+		factory.CalculatorActivations.ShouldBe(activationsBeforeRead);
 		latest.ConcurrencyStamp.ShouldBe(second.ConcurrencyStamp);
 		latest.Candidate!.NetPay.ShouldBe(second.Candidate.NetPay);
 		var reviewUrl = $"/api/payroll/payslip-corrections/{draft.Id}/review";

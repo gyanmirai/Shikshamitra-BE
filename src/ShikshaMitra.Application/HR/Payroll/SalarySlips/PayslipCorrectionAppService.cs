@@ -23,13 +23,16 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	IRepository<PayslipDocument, Guid> documents, IRepository<WorkCalendarPolicy, Guid> calendars,
 	IRepository<EmployeeAttendance, Guid> attendanceRecords,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots, ISalarySlipRepository slips,
-	SalarySlipAccessService access, IPayrollInputRevisionStore fence, PayslipIssuanceService issuance,
-	PayslipCommandReceipts commandReceipts,
-	PayrollSnapshotRefresher calculator, SalarySlipSnapshotWriter writer,
-	EsiContinuityInvalidator continuity, IRepository<PayrollPreviewRun, Guid> previewRuns,
-	IRepository<PayrollPreviewEmployee, Guid> previewEmployees, IRepository<PayrollRunReview, Guid> payrollReviews,
-	PayrollScopedEmployeeResolver employeeScope, PayslipCorrectionApproval approval) : ApplicationService, IPayslipCorrectionAppService
+	SalarySlipAccessService access, IPayrollInputRevisionStore fence, PayslipCommandReceipts commandReceipts,
+	IRepository<PayrollPreviewRun, Guid> previewRuns, IRepository<PayrollPreviewEmployee, Guid> previewEmployees,
+	IRepository<PayrollRunReview, Guid> payrollReviews, PayslipCorrectionApproval approval) : ApplicationService, IPayslipCorrectionAppService
 {
+	private PayslipIssuanceService Issuance => LazyServiceProvider.LazyGetRequiredService<PayslipIssuanceService>();
+	private PayrollSnapshotRefresher Calculator => LazyServiceProvider.LazyGetRequiredService<PayrollSnapshotRefresher>();
+	private SalarySlipSnapshotWriter Writer => LazyServiceProvider.LazyGetRequiredService<SalarySlipSnapshotWriter>();
+	private EsiContinuityInvalidator Continuity => LazyServiceProvider.LazyGetRequiredService<EsiContinuityInvalidator>();
+	private PayrollScopedEmployeeResolver EmployeeScope => LazyServiceProvider.LazyGetRequiredService<PayrollScopedEmployeeResolver>();
+
 	private async Task EnsureReadAsync()
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
@@ -105,7 +108,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 		var basis = await ReadDocumentBasisAsync(source);
 		EnsureCorrectionSource(correction, source, basis);
 		if (string.IsNullOrWhiteSpace(stamp) || correction.ConcurrencyStamp != stamp || !correction.IsActive ||
-			(await issuance.GetCurrentAsync(correction.SalarySlipId)).Id != correction.SourceDocumentId)
+			(await Issuance.GetCurrentAsync(correction.SalarySlipId)).Id != correction.SourceDocumentId)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var slip = await slips.GetAsync(correction.SalarySlipId);
 		if (slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))

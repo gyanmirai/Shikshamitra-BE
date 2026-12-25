@@ -46,7 +46,7 @@ public partial class PayslipCorrectionAppService
 		if (slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		if (repeated is not null) return ToDto(repeated);
-		if ((await issuance.GetCurrentAsync(document.SalarySlipId)).Id != document.Id ||
+		if ((await Issuance.GetCurrentAsync(document.SalarySlipId)).Id != document.Id ||
 			await corrections.AnyAsync(x => x.SalarySlipId == document.SalarySlipId &&
 				(x.Status == "DRAFT" || x.Status == "CALCULATED" || x.Status == "REVIEWED")))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
@@ -130,7 +130,7 @@ public partial class PayslipCorrectionAppService
 			TimeIn = x.TimeIn,
 			TimeOut = x.TimeOut
 		}).ToList();
-		var candidate = await calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth,
+		var candidate = await Calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth,
 			correction.AcademicYearId, attendance);
 		correction.Calculate(JsonSerializer.Serialize(input.Attendance), JsonSerializer.Serialize(candidate), revision, CurrentUser.Id ?? Guid.Empty);
 		await corrections.UpdateAsync(correction, autoSave: true);
@@ -145,7 +145,7 @@ public partial class PayslipCorrectionAppService
 			return await CalculateFrozenAsync(correction, basis, FrozenPayslipAttendanceReplay.Read(basis, correction.AttendanceJson));
 		}
 		var attendance = JsonSerializer.Deserialize<List<PayslipCorrectionAttendanceDto>>(correction.AttendanceJson)!;
-		return await calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth,
+		return await Calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth,
 			correction.AcademicYearId, attendance.Select(x => new EmployeeAttendance
 			{
 				EmployeeId = correction.EmployeeId,
@@ -167,7 +167,7 @@ public partial class PayslipCorrectionAppService
 		using var original = JsonDocument.Parse(correction.OriginalSnapshotJson);
 		var holidayImpact = original.RootElement.TryGetProperty("HolidayImpactJson", out var holiday) &&
 			holiday.ValueKind == JsonValueKind.String ? holiday.GetString() : null;
-		return calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth, correction.AcademicYearId,
+		return Calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth, correction.AcademicYearId,
 			rows, new FrozenCorrectionCalculation(basis, attendance, holidayImpact));
 	}
 	internal static void EnsureSameCalculation(RunPayrollItem expected, RunPayrollItem actual)

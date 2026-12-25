@@ -398,6 +398,20 @@ Leave list, detail and calendar responses retain the nullable `halfDaySession` f
 Existing half-day requests without a session or shift evidence require manual review for period-level lesson log coverage.
 A half-day uses 0.5 leave units.
 
+`PATCH /api/leave-management/{id}/end-early` shortens approved leave from a `returnDate` with a required `reason`.
+It uses the leave approval permission and staff scope, and requires a date after the first day and on or before the last day.
+Only payroll months that lose leave days are checked, so an earlier locked month does not block the change.
+Days in open months are removed and return to the balance at once.
+Days in a locked month stay on the leave as a pending balance credit, and pay changes for them go through a payslip correction.
+After the credit is approved, attendance entered in that correction replaces the leave on those days, so unpaid leave can be paid back.
+Locked months must come before open months within the removed days.
+A finalized year-end settlement refuses the change with `HR:Leave:020042`.
+`PATCH /api/leave-management/{id}/credit/approve` returns those days to the balance and rejects the person who ended the leave with `HR:Leave:020052`.
+`PATCH /api/leave-management/{id}/credit/decline` keeps the balance unchanged.
+Leave with a pending or approved credit cannot end early again.
+List items expose `creditPending`, `GET /api/leave-management?creditPending=true` returns only those requests, and details include the latest `earlyReturn`.
+Year-end settlement reports `pending_leave_credit` until the credit is decided.
+
 ### Leave impact and immutable versions
 
 | Endpoint | Existing permission and contract |

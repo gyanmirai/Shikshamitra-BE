@@ -17,6 +17,7 @@ public class LeaveManagementGetListInput
 	public Guid? EmployeeId { get; set; }
 	public Guid? LeavePolicyId { get; set; }
 	public string? PaidType { get; set; }
+	public bool CreditPending { get; set; }
 }
 
 public class LeaveManagementCalendarInput
@@ -97,6 +98,7 @@ public class LeaveManagementDto : LeaveShiftCoverageDto
 	public bool HalfDay { get; set; }
 	public LeaveHalfDaySession? HalfDaySession { get; set; }
 	public decimal ApprovedLeaveUnits { get; set; }
+	public bool CreditPending { get; set; }
 	public string MediumStageName { get; set; } = string.Empty;
 	public string Description { get; set; } = string.Empty;
 	public string? Remarks { get; set; }
@@ -130,6 +132,7 @@ public class LeaveRequestDetailsDto : LeaveShiftCoverageDto
 	public bool HalfDay { get; set; }
 	public LeaveHalfDaySession? HalfDaySession { get; set; }
 	public decimal ApprovedLeaveUnits { get; set; }
+	public LeaveEarlyReturnDto? EarlyReturn { get; set; }
 	public string Description { get; set; } = string.Empty;
 	public string? AttachmentUrl { get; set; }
 	public string? Remarks { get; set; }

@@ -78,6 +78,23 @@ public class EmployeeLeaveManager(IEmployeeLeaveRepository employeeLeaveReposito
 		return await employeeLeaveRepository.UpdateAsync(employeeLeave);
 	}
 
+	/// <summary>Records the early return and shortens the leave to <paramref name="lastDay"/>.</summary>
+	public EmployeeLeaveEarlyReturn EndEarly(
+		EmployeeLeave leave, DateOnly returnDate, DateOnly lastDay, string reason,
+		decimal keptUnits, decimal creditUnits, Guid recordedBy)
+	{
+		var record = new EmployeeLeaveEarlyReturn(guidGenerator.Create(), CurrentTenant.Id, leave, returnDate, reason,
+			leave.ApprovedLeaveUnits - keptUnits, creditUnits, recordedBy);
+		leave.EndEarly(lastDay, keptUnits, creditUnits);
+		return record;
+	}
+
+	public void DecideCredit(EmployeeLeave leave, EmployeeLeaveEarlyReturn record, bool approve, Guid decidedBy, string? remarks)
+	{
+		record.DecideCredit(approve, decidedBy, Clock.Now, remarks);
+		leave.DecideCredit(approve);
+	}
+
 	public async Task<EmployeeLeave> CancelAsync(EmployeeLeave employeeLeave, bool allowApproved = false)
 	{
 		employeeLeave.Cancel(allowApproved);

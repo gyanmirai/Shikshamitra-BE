@@ -160,6 +160,10 @@ If older requests overlap, reject or cancel the duplicate before approving the r
 For previously approved overlaps, follow [historical leave reconciliation](#historical-leave-reconciliation) before correcting any records.
 Pending requests appear separately from used days.
 Approval rechecks the available balance after any competing transaction commits.
+When someone returns before approved leave ends, end the leave early instead of cancelling it.
+Leave days in open payroll months are removed and return to the balance.
+Leave days in a locked month stay on the record until a second person approves the balance credit, and any pay change needs a payslip correction.
+See the [leave API](api.md) for the date, lock and settlement rules.
 
 Policy assignment confirmation binds the reviewer, tenant, target, selected assignment version and proposed changes to the reviewed impact.
 Changing the proposal or editing an assignment after preview requires a fresh review when confirmation is required.

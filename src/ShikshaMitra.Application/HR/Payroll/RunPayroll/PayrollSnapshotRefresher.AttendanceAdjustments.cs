@@ -32,6 +32,21 @@ public partial class PayrollSnapshotRefresher
 		return leaveUnitsByEmployee;
 	}
 
+	private async Task<Dictionary<Guid, IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>>> ResolveCorrectionLeaveAsync(
+		Guid employeeId, List<EmployeeAttendance> attendance, List<Employee> scopedEmployees, int year, int month,
+		Dictionary<Guid, PayrollEmployeeComputationContext> payrollContextByEmployee, FrozenCorrectionCalculation? frozen)
+	{
+		var leave = frozen is null ? await ResolveApprovedLeaveAsync(scopedEmployees, year, month, payrollContextByEmployee) : new()
+		{
+			[employeeId] = frozen.Basis.Days.Where(day => day.EmploymentEligible && day.LeaveUnits is not null)
+				.ToDictionary(day => day.Date, day => day.LeaveUnits!)
+		};
+		if (leave.TryGetValue(employeeId, out var recorded))
+			leave[employeeId] = await payrollApprovedLeaveResolver.ExcludeReturnedDaysAsync(employeeId, recorded,
+				attendance.Select(day => day.AttendanceDate).ToHashSet());
+		return leave;
+	}
+
 	private async Task<Dictionary<Guid, List<PayrollAdjustment>>> ResolveLateArrivalAdjustmentsAsync(
 		string internalMonthYear, int year, int month, List<Employee> scopedEmployees, PayrollComputationInputs inputs,
 		IReadOnlyDictionary<Guid, PayrollEmployeeComputationContext> payrollContextByEmployee, Guid? correctionEmployeeId,

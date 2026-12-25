@@ -86,6 +86,33 @@ public class PayrollApprovedLeaveResolver_Tests : ShikshaMitraApplicationTestBas
 		}
 	}
 
+	[Theory]
+	[InlineData(LeaveCreditStatus.Approved, false)]
+	[InlineData(LeaveCreditStatus.Pending, true)]
+	[InlineData(LeaveCreditStatus.Declined, true)]
+	public async Task Attendance_Replaces_Locked_Leave_Only_After_The_Return_Credit_Is_Approved(LeaveCreditStatus credit, bool keepsLeave)
+	{
+		var scenario = await SeedPayrollLeaveScenarioAsync();
+		using (_currentTenant.Change(scenario.TenantId))
+		{
+			var leave = (await _leaveRepository.GetListAsync(x => x.EmployeeId == scenario.TargetEmployeeId))
+				.Single(x => x.StartDateOnly == new DateOnly(2026, 1, 5));
+			var returned = new DateOnly(2026, 1, 6);
+			var recorded = new EmployeeLeaveEarlyReturn(Guid.NewGuid(), scenario.TenantId, leave, returned, "Back at work", 0m, 1m, Guid.NewGuid());
+			if (credit != LeaveCreditStatus.Pending) recorded.DecideCredit(credit == LeaveCreditStatus.Approved, Guid.NewGuid(), DateTime.UtcNow, null);
+			await GetRequiredService<IRepository<EmployeeLeaveEarlyReturn, Guid>>().InsertAsync(recorded, autoSave: true);
+			IReadOnlyDictionary<DateOnly, PayrollLeaveUnits> units = new Dictionary<DateOnly, PayrollLeaveUnits>
+			{ [returned.AddDays(-1)] = new(0m, 1m), [returned] = new(0m, 1m) };
+
+			var worked = await _resolver.ExcludeReturnedDaysAsync(scenario.TargetEmployeeId, units, new HashSet<DateOnly> { returned.AddDays(-1), returned });
+
+			worked.ContainsKey(returned.AddDays(-1)).ShouldBeTrue();
+			worked.ContainsKey(returned).ShouldBe(keepsLeave);
+			// Without attendance the locked leave still explains the day.
+			(await _resolver.ExcludeReturnedDaysAsync(scenario.TargetEmployeeId, units, new HashSet<DateOnly>())).Count.ShouldBe(2);
+		}
+	}
+
 	[Fact]
 	public async Task Resolver_Should_Use_Working_Units_By_Employee_When_Provided()
 	{

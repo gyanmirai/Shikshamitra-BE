@@ -14,10 +14,10 @@ public class HrAvailabilityWriteGuard(
 	IPayrollInputRevisionStore fence,
 	ICurrentTenant currentTenant) : ITransientDependency
 {
-	public async Task<Guid> LockAndEnsureAvailableAsync()
+	public async Task<Guid> LockAndEnsureAvailableAsync(bool forDevicePunch = false)
 	{
 		await store.EnsureSharedDatabaseAsync();
-		await fence.LockSchoolAsync();
+		await fence.LockSchoolAsync(forDevicePunch);
 		return await EnsureAvailableUnderFenceAsync();
 	}
 

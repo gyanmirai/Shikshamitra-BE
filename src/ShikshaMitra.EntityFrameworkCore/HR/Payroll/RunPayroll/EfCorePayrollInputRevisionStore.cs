@@ -1,8 +1,10 @@
 using System;
+using System.Data;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using ShikshaMitra.EntityFrameworkCore;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.EntityFrameworkCore;
@@ -59,11 +61,21 @@ public class EfCorePayrollInputRevisionStore(IDbContextProvider<ShikshaMitraDbCo
 		return await ReadAsync();
 	}
 
-	public async Task LockSchoolAsync()
+	public async Task LockSchoolAsync(bool forDevicePunch = false)
 	{
 		var db = await provider.GetDbContextAsync();
-		if (db.Database.CurrentTransaction == null) throw new InvalidOperationException("Payroll freshness fencing requires a transaction.");
+		var transaction = db.Database.CurrentTransaction
+			?? throw new InvalidOperationException("Payroll freshness fencing requires a transaction.");
 		var id = tenant.Id ?? Guid.Empty;
-		await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO \"HR_PayrollInputRevisions\" (\"Id\", \"TenantId\", \"Revision\") VALUES ({id}, {tenant.Id}, {Guid.Empty}) ON CONFLICT (\"Id\") DO UPDATE SET \"Revision\" = \"HR_PayrollInputRevisions\".\"Revision\"");
+		// PostgreSQL locks the conflicting row before testing WHERE. Only device punches can
+		// skip the rewrite. Payroll settings writers must invalidate older submission snapshots.
+		var rewrite = !forDevicePunch || !db.Database.IsNpgsql() ||
+			transaction.GetDbTransaction().IsolationLevel != IsolationLevel.ReadCommitted;
+		await db.Database.ExecuteSqlInterpolatedAsync($"""
+			INSERT INTO "HR_PayrollInputRevisions" ("Id", "TenantId", "Revision")
+			VALUES ({id}, {tenant.Id}, {Guid.Empty})
+			ON CONFLICT ("Id") DO UPDATE SET "Revision" = "HR_PayrollInputRevisions"."Revision"
+			WHERE {rewrite}
+			""");
 	}
 }

@@ -5,7 +5,7 @@ set -euo pipefail
 [[ ${PGHOST:?} == 127.0.0.1 ]] || { echo 'Use a disposable loopback PostgreSQL instance.' >&2; exit 1; }
 : "${PGUSER:?}" "${PGPASSWORD:?}"
 suffix=$(date +%s)_$$
-for name in preview workflow close sections slips; do
+for name in preview workflow close sections combined slips; do
     createdb --maintenance-db=postgres "payroll_tests_${name}_$suffix"
 done
 createdb --maintenance-db=postgres "smtp_startup_tests_$suffix"
@@ -14,6 +14,7 @@ export PAYROLL_TEST_POSTGRES="$connection;Database=payroll_tests_preview_$suffix
 export PAYROLL_WORKFLOW_TEST_POSTGRES="$connection;Database=payroll_tests_workflow_$suffix"
 export PAYROLL_REGISTRATION_TEST_POSTGRES="$connection;Database=payroll_tests_close_$suffix"
 
+export PAYROLL_COMBINED_TEST_POSTGRES="$connection;Database=payroll_tests_combined_$suffix"
 export PAYROLL_SECTION_REVIEW_TEST_POSTGRES="$connection;Database=payroll_tests_sections_$suffix"
 export PAYROLL_PAYSLIP_DIRECT_GUARD_TEST_POSTGRES="$connection;Database=payroll_tests_slips_$suffix"
 export SMTP_STARTUP_TEST_POSTGRES="$connection;Database=smtp_startup_tests_$suffix"
@@ -48,7 +49,7 @@ check_suites HttpApi authorization HrMaintainabilityGuard_Tests EmployeeOptionsA
     AppraisalApi_Tests.Grants_are_distinct CompensationRevisionApi_Tests.Compensation_permissions_should \
     PayrollSectionReviewerApi_Tests
 check_suites HttpApi smtp-startup SmtpStartupConcurrency_Tests
-check_suites HttpApi sections PayrollSectionReviewPostgres_Tests
+check_suites HttpApi sections PayrollSectionReviewPostgres_Tests PayrollCombinedPostgres_Tests
 check_suites HttpApi slips PayslipDirectGuard_Tests
 check_suites HttpApi workflow RunPayrollApi_Tests
 check_suites HttpApi close PayrollCloseReconciliation_Tests

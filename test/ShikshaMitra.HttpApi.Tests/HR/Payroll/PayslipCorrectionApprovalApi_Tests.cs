@@ -52,7 +52,7 @@ public sealed class PayslipCorrectionApprovalPostgresTestFactory : PayslipPostgr
 
 [Collection(ApiTestCollection.Name)]
 [Trait("Database", "PostgreSQL")]
-public class PayslipCorrectionApprovalApi_Tests
+public partial class PayslipCorrectionApprovalApi_Tests
 {
 	private const string Corrections = "/api/payroll/payslip-corrections";
 	private const string ApprovalSettings = "/api/payroll/run/approval-settings";
@@ -163,9 +163,15 @@ public class PayslipCorrectionApprovalApi_Tests
 
 		// Recalculating cannot help the approver who started a correction, so they are told to cancel it.
 		await SendAsync<PayslipCorrectionDto>(hr, HttpMethod.Post, $"{Corrections}/{mixed.Id}/cancel", Action(mixed));
+		// Organization assignments advance the school input revision. Complete routing setup before calculation.
+		var roleId = Guid.NewGuid();
+		var sections = await AssignTwoSectionsAsync(factory, roleId, employeeId);
 		var started = await StartAsync(fullApprover, reissued.Id);
 		mixed = await ReviewAsync(hr, await CalculateAsync(hr, started));
 		await approver.PostAsJsonAsync(ApplyUrl(mixed), Action(mixed), Json).ShouldRejectAsync(StartedByApprover, HttpStatusCode.Forbidden);
+
+		version = await AssertCombinedWorkflowAsync(factory, hr, approver, replacement, approverId, replacementId,
+			employeeId, reissued.Id, mixed, version, roleId, sections);
 
 		// Self-finalization is an explicit school choice and still needs the preparation permissions.
 		version = await ConfigureAsync(hr, approverId, true, version);

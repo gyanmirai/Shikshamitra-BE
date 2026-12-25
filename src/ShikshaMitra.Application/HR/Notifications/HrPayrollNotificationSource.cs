@@ -40,16 +40,14 @@ public sealed class HrPayrollNotificationSource(ICurrentTenant tenant, IReposito
 
 	private async Task<NotificationSourceSnapshot> LoadSubmissionAsync(NotificationIntentContext context, CancellationToken token)
 	{
-		var batch = (await queries.ToListAsync((await submissions.GetQueryableAsync()).Where(x => x.Id == context.SourceId &&
-			x.TenantId == context.TenantId).Select(x => new
-			{
-				x.Id, x.Month, x.State, x.StaffCount, x.SubmitterId, x.ApproverId, x.StageId, x.ReviewerRoleId, x.AcademicYearId, x.SelfFinalization
-			}).Take(1), token)).SingleOrDefault();
+		var batch = await queries.FirstOrDefaultAsync((await submissions.GetQueryableAsync()).Where(x =>
+			x.Id == context.SourceId && x.TenantId == context.TenantId), token);
 		if (batch == null || batch.SelfFinalization || !(context.EventKey switch
 		{
 			PayrollApprovalRequested => batch.State == PayrollSubmission.Pending,
 			PayrollApproved => batch.State is PayrollSubmission.Finalized or PayrollSubmission.Reviewed,
-			_ => batch.State == PayrollSubmission.Returned
+			_ => batch.State == PayrollSubmission.Returned ||
+				(batch.State == PayrollSubmission.Waiting && batch.ReasonCode == "return")
 		})) return Unavailable(context);
 
 		// Staff scope is checked only outside the payroll lock.
@@ -64,19 +62,21 @@ public sealed class HrPayrollNotificationSource(ICurrentTenant tenant, IReposito
 		else if (batch.StageId is Guid stageId && batch.ReviewerRoleId is Guid roleId)
 		{
 			var setting = await access.PeekSettingsAsync();
-			if (setting?.Mode != PayrollApprovalSettings.SectionReview ||
+			if (setting?.Mode is not (PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined) ||
 				!access.SectionRoutes(setting).Any(x => x.StageId == stageId && x.RoleId == roleId)) return Unavailable(context);
+			var finalReviewer = batch.FinalReviewerId;
 			recipients = await audience.ResolveAsync(context,
 				async () => await queries.ToListAsync((await sections.GetRoleMembersAsync(roleId))
-					.Where(user => user.Id != batch.SubmitterId).Select(user => user.Id), token),
-				async id => id != batch.SubmitterId && staff.Count == batch.StaffCount &&
+					.Where(user => user.Id != batch.SubmitterId && user.Id != finalReviewer).Select(user => user.Id), token),
+				async id => id != batch.SubmitterId && id != finalReviewer && staff.Count == batch.StaffCount &&
 					await access.CanSectionReviewAsync(id, stageId, roleId, batch.AcademicYearId, staff) &&
 					await access.CoversAsync(id, staff), token);
 		}
 		else
 		{
 			var setting = await access.PeekSettingsAsync();
-			if (setting?.Mode != PayrollApprovalSettings.Active || setting.ApproverId != batch.ApproverId) return Unavailable(context);
+			if (setting?.Mode is not (PayrollApprovalSettings.Active or PayrollApprovalSettings.Combined) ||
+				!PayrollApprovalAccess.MatchesRoute(batch, setting)) return Unavailable(context);
 			recipients = await audience.ResolveAsync(context, () => Task.FromResult<IReadOnlyCollection<Guid>>([batch.ApproverId]),
 				async id => id == batch.ApproverId && id != batch.SubmitterId && staff.Count == batch.StaffCount &&
 					await access.CanApproveAsync(id, selfFinalize: false) && await access.CoversAsync(id, staff), token);
@@ -100,10 +100,16 @@ public sealed class HrPayrollNotificationSource(ICurrentTenant tenant, IReposito
 		if (row is not { Status: "REVIEWED", ReviewedAt: { } reviewedAt } || Revision(reviewedAt) != context.SourceRevision)
 			return Unavailable(context);
 		var setting = await access.PeekSettingsAsync();
-		if (setting is not { Mode: PayrollApprovalSettings.Active, ApproverId: Guid approver } ||
-			approver == row.CreatorId || approver == row.CalculatedBy || approver == row.ReviewedBy) return Unavailable(context);
-		var recipients = await audience.ResolveAsync(context, () => Task.FromResult<IReadOnlyCollection<Guid>>([approver]),
-			async id => id == approver && await access.CanAsync(id, PayslipPermission.View, PayrollPermission.View, PayrollPermission.Lock) &&
+		if (setting?.Mode is not (PayrollApprovalSettings.Active or PayrollApprovalSettings.Combined)) return Unavailable(context);
+		var candidates = new[] { setting.ApproverId, setting.AlternateApproverId }.OfType<Guid>()
+			.Where(id => id != row.CreatorId && id != row.CalculatedBy && id != row.ReviewedBy).ToArray();
+		if (candidates.Length == 0) return Unavailable(context);
+		// Capture candidates inside the save transaction. Recheck the assigned approver and scope at delivery.
+		var selected = HrNotificationAudience.IsCapture(context) ? null :
+			await PayslipCorrectionApproval.SelectApproverAsync(access, setting, row.EmployeeId, row.CreatorId, row.CalculatedBy, row.ReviewedBy);
+		var recipients = await audience.ResolveAsync(context, () => Task.FromResult<IReadOnlyCollection<Guid>>(candidates),
+			async id => id == selected && Enumerable.Contains(candidates, id) &&
+				await access.CanAsync(id, PayslipPermission.View, PayrollPermission.View, PayrollPermission.Lock) &&
 				await access.CoversAsync(id, [row.EmployeeId]), token);
 		return await snapshots.CreateAsync(context, recipients,
 			$"/hr/payroll/payslip-generation?month={row.SourceMonth}&employee={row.EmployeeId:D}", new Dictionary<string, string>

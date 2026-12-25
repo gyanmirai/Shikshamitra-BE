@@ -186,7 +186,17 @@ Shared payroll inputs still require recalculation.
 On successful publication, [review continuity](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollReviewContinuity.cs) checks the source school, academic year, scope and calculation version.
 It compares protected evidence over the employee, register, daily attendance, correction basis and bank details before retaining the reviewer and timestamp.
 Missing or changed evidence requires a fresh review.
-Submissions, approvals and locks never carry forward.
+A new preview alone never submits, approves or locks payroll.
+
+### Combined approval cycles
+
+[Approval settings](../../../src/ShikshaMitra.Domain/HR/Payroll/RunPayroll/Aggregates/PayrollApprovalSettings.cs) store the school mode and section routes, with the optional alternate in the existing aggregate extra properties.
+[Routing](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionWorkflow.Routing.cs) creates a consolidated submission and its section submissions under the payroll lock.
+The cycle identifier, selected sections, review evidence and returned employee identifiers use the existing submission extra properties.
+[Review decisions](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionWorkflow.Cycles.cs) move existing employee claims to the consolidated submission as sections clear.
+Resubmission replaces the waiting submission, preserving the cycle history and checking employee evidence and section assignments before reusing completed reviews.
+The final approver must approve current evidence before issuance.
+Upgrade every API and worker reading approval settings before enabling the combined mode, so all instances enforce the new states.
 
 ### Multiple API and worker instances
 

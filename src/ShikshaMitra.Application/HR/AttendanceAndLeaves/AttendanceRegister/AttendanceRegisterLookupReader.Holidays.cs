@@ -67,7 +67,7 @@ public partial class AttendanceRegisterLookupReader
 			.Where(x => Enumerable.Contains(ids, x.Id)));
 		var dates = Enumerable.Range(start.DayNumber, end.DayNumber - start.DayNumber + 1).Select(DateOnly.FromDayNumber).ToList();
 		var holidays = await staffHolidays.ReadBatchAsync(staff, dates);
-		return new(await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end), holidays);
+		return new(await Calendars.BeginReadBatchAsync(staff, start, end), holidays);
 	}
 
 	internal async Task<Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>> BuildEmployeeCalendarLookupAsync(
@@ -105,15 +105,16 @@ public partial class AttendanceRegisterLookupReader
 			dateList.RemoveAll(date => !possibleHolidays.Contains(date));
 			if (dateList.Count == 0) return result;
 		}
-		// A summary only reads staff to resolve policies. Tracking the entire school
+		// The calendar only reads staff to resolve policies. Tracking the entire school
 		// adds repeated change detection to the remaining register queries.
-		using var tracking = holidaysOnly ? employeeRepository.DisableTracking() : null;
+		using var tracking = employeeRepository.DisableTracking();
+		var calendars = Calendars;
 		var staff = report == null
 			? await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id)))
 			: null;
-		using var batch = staff == null ? null : await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end);
+		using var batch = staff == null ? null : await calendars.BeginReadBatchAsync(staff, start, end);
 		var weeklyOffsByCalendar = report?.WeeklyOffs ?? [];
-		var holidays = report?.Holidays ?? await staffHolidays.ReadBatchAsync(staff!, dateList, attendanceWorkCalendarResolver);
+		var holidays = report?.Holidays ?? await staffHolidays.ReadBatchAsync(staff!, dateList, calendars);
 
 		foreach (var employeeId in distinctEmployeeIds)
 		{
@@ -123,11 +124,11 @@ public partial class AttendanceRegisterLookupReader
 				(AttendancePolicy Policy, WorkCalendarPolicy Calendar) resolved;
 				try
 				{
-					if (previous is { } prior && attendanceWorkCalendarResolver.CanReuseAttendanceCalendar(employeeId, prior.Date, date))
+					if (previous is { } prior && calendars.CanReuseAttendanceCalendar(employeeId, prior.Date, date))
 						resolved = (prior.Policy, prior.Calendar);
 					else
 					{
-						resolved = await attendanceWorkCalendarResolver.ResolveAttendanceAsync(employeeId, date.ToDateTime(TimeOnly.MinValue));
+						resolved = await calendars.ResolveAttendanceAsync(employeeId, date.ToDateTime(TimeOnly.MinValue));
 						previous = (date, resolved.Policy, resolved.Calendar);
 					}
 				}

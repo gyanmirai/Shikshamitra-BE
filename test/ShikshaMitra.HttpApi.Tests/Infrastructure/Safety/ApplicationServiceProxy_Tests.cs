@@ -5,6 +5,8 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using Autofac.Builder;
+using Autofac.Extras.DynamicProxy;
 using Castle.DynamicProxy;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Academic.HomeworkAssignment;
@@ -22,6 +24,22 @@ namespace ShikshaMitra.Infrastructure.Safety;
 [Collection(ApiTestCollection.Name)]
 public class ApplicationServiceProxy_Tests(ShikshaMitraApiTestFactory factory)
 {
+	[Fact]
+	public void Host_reuses_the_prepared_proxy_type_but_creates_independent_service_instances()
+	{
+		var prepared = RegistrationBuilder.ForType(typeof(CommunicationAppService)).EnableClassInterceptors();
+		using var first = factory.Services.CreateScope();
+		using var second = factory.Services.CreateScope();
+		var service = first.ServiceProvider.GetRequiredService<CommunicationAppService>();
+		var other = second.ServiceProvider.GetRequiredService<CommunicationAppService>();
+
+		service.GetType().ShouldBe(prepared.ActivatorData.ImplementationType);
+		other.GetType().ShouldBe(service.GetType());
+		other.ShouldNotBeSameAs(service);
+		other.LazyServiceProvider.ShouldNotBeSameAs(service.LazyServiceProvider);
+		Assert.NotEmpty(Assert.IsAssignableFrom<IProxyTargetAccessor>(service).GetInterceptors());
+	}
+
 	[Fact]
 	public void Non_virtual_service_keeps_interface_interceptors_and_property_injection()
 	{

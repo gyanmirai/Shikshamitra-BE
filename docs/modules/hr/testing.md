@@ -479,7 +479,7 @@ Keep diagnostics separate from timings and avoid recording SQL parameters, schoo
 
 ### Single-person checkout
 
-With the same policy and operator, one eligible departure previously used 41 commands.
+With the same policy and operator, one eligible departure used 41 commands at `294e62314`.
 The single-person test above measures the full HTTP request, including the final permission check.
 
 | Work | Previous | Current |
@@ -493,6 +493,9 @@ The receipt read combines the employee login, prior reference and presence of a 
 Posting reads the requested event, its peers and operator relationship together under the school lock.
 Only a committed applied result can omit the final ledger read.
 An unpaired first punch used eight commands, and a retry of a lone pending or already applied punch used seven.
+The payroll write guard reads published school holidays and included calendar ranges together.
+Only candidate days need staff and policy resolution.
+Run `Ordinary_workday_checks_both_holiday_sources_once_without_loading_staff_or_policies` alongside the calendar fallback and shared holiday tests.
 Keep school and host admission waits separate from SQL execution when comparing simultaneous requests.
 To distinguish school lock contention from load, repeat the same synchronized traffic with each school's readers on one host and then split them across both hosts.
 

@@ -20,11 +20,9 @@ public partial class LeaveActorAccessService
 {
 	internal async Task EnsureIndependentApproverAsync(Guid employeeId)
 	{
-		if (currentUser.Id is not Guid userId || currentTenant.Id is not Guid tenantId)
+		if (currentUser.Id is not Guid userId || currentTenant.Id is null)
 			throw new AbpAuthorizationException();
-		var employees = await employeeRepository.GetQueryableAsync();
-		if (await asyncExecuter.AnyAsync(employees.Where(x =>
-			x.TenantId == tenantId && x.Id == employeeId && x.UserId == userId)))
+		if (await people.IsOwnRecordAsync(employeeId, userId))
 			throw new AbpAuthorizationException();
 	}
 

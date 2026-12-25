@@ -68,6 +68,7 @@ public partial class PayslipCorrectionAppService
 		await approval.RecordAsync(correction);
 		await continuity.InvalidateAsync(correction.SourceMonth, [correction.EmployeeId],
 			hadEsiEvidence ? [correction.EmployeeId] : []);
+		await rehirePay.InvalidateReturningPayrollAsync(correction.EmployeeId, correction.SourceMonth);
 		var response = ToDto(correction);
 		if (basis is not null)
 			await commandReceipts.RecordAsync(PayslipCommandReceipts.Apply, id, source, fingerprint, id, response, result, correction);
@@ -140,6 +141,7 @@ public partial class PayslipCorrectionAppService
 			await payrollReviews.DeleteAsync(review);
 		await snapshots.DeleteAsync(target);
 		await continuity.InvalidateAsync(correction.SourceMonth, [correction.EmployeeId], [correction.EmployeeId]);
+		await rehirePay.InvalidateReturningPayrollAsync(correction.EmployeeId, correction.SourceMonth);
 		var response = ToDto(correction);
 		if (basis is not null)
 			await commandReceipts.RecordAsync(PayslipCommandReceipts.Settle, id, source, fingerprint, id, response, correction: correction, settlementPreviewId: run.Id);

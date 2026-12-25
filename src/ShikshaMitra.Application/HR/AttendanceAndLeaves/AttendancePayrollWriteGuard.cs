@@ -29,13 +29,38 @@ public class AttendancePayrollWriteGuard(
 
 	internal async Task EnsureLeaveEditableUnderFenceAsync(Guid employeeId, DateOnly start, DateOnly end)
 	{
-		var months = new List<(Guid EmployeeId, DateOnly AttendanceDate)>();
-		for (var month = new DateOnly(start.Year, start.Month, 1); month <= end; month = month.AddMonths(1))
-		{
-			months.Add((employeeId, month));
-			if (month.Year == end.Year && month.Month == end.Month) break;
-		}
-		await EnsurePayrollEditableAsync(months, HRErrorCodes.LeavePayrollLocked);
+		await EnsurePayrollEditableAsync(Months(start, end).Select(month => (employeeId, month)), HRErrorCodes.LeavePayrollLocked);
+	}
+
+	/// <summary>
+	/// Returns the last leave day held in a locked payroll month, or null when every month is open.
+	/// A leave has one end date, so an open month before a locked one cannot be released on its own.
+	/// </summary>
+	internal async Task<DateOnly?> FindLastLockedLeaveDayUnderFenceAsync(Guid employeeId, DateOnly start, DateOnly end)
+	{
+		var locked = await FindLockedLeaveDaysAsync(employeeId, start, end);
+		if (locked.OpenBeforeLocked)
+			throw new BusinessException(HRErrorCodes.LeavePayrollLocked)
+				.WithData("employeeId", employeeId)
+				.WithData("month", AttendanceRegisterProjection.ToMonthYear(locked.LastDay!.Value));
+		return locked.LastDay;
+	}
+
+	internal async Task<(DateOnly? LastDay, bool OpenBeforeLocked)> FindLockedLeaveDaysAsync(Guid employeeId, DateOnly start, DateOnly end)
+	{
+		var months = Months(start, end).ToList();
+		var locks = await lookupReader.BuildLockLookupAsync(months.Select(month => (employeeId, month)));
+		var locked = months.Where(month => locks[(employeeId, AttendanceRegisterProjection.ToMonthYear(month))].IsLocked).ToList();
+		if (locked.Count == 0) return (null, false);
+
+		var lastDay = locked[^1].AddMonths(1).AddDays(-1);
+		return (lastDay < end ? lastDay : end, months.IndexOf(locked[^1]) != locked.Count - 1);
+	}
+
+	private static IEnumerable<DateOnly> Months(DateOnly start, DateOnly end)
+	{
+		var count = (end.Year - start.Year) * 12 + end.Month - start.Month + 1;
+		return Enumerable.Range(0, count).Select(new DateOnly(start.Year, start.Month, 1).AddMonths);
 	}
 
 	internal async Task EnsureEditableUnderFenceAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance,

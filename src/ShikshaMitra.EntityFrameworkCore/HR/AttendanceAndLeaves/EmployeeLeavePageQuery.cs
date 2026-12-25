@@ -123,6 +123,11 @@ internal static class EmployeeLeavePageQuery
 			query = query.Where(x => x.PaidType == filters.PaidType.Value);
 		}
 
+		if (filters.CreditPending)
+		{
+			query = query.Where(x => x.PendingCreditUnits > 0m);
+		}
+
 		return query;
 	}
 

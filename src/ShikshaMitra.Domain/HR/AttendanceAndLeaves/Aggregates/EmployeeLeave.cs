@@ -7,7 +7,7 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
+public partial class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; private set; }
 
@@ -35,7 +35,10 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public DateOnly EndDateOnly { get; private set; }
 	public EmployeeLeaveStatusType Status { get; private set; }
 	public LeavePaidType? ApprovedPaidType { get; private set; }
+	/// <summary>Units charged to the balance, after any approved credit.</summary>
 	public decimal ApprovedLeaveUnits { get; private set; }
+	public decimal PendingCreditUnits { get; private set; }
+	public decimal CreditedLeaveUnits { get; private set; }
 	public string? Description { get; private set; }
 	public string? RejectionReason { get; private set; }
 	public string? ApprovalRemarks { get; private set; }

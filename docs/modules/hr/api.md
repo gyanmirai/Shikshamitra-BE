@@ -134,9 +134,9 @@ The deactivation check returns reporting-manager eligibility and advisory `libra
 
 An employee status change to a non-active status requires an effective date from the employee's employment start through the current school date. `HR:Employee:010045` identifies an effective date before joining.
 The staff record retains the reason for a status change.
-Left and Retired are terminal.
+Left and Retired are terminal for this operation.
 Repeating the same exit status and effective date returns the stored response.
-Changing the date or moving to another status, including Inactive, is forbidden.
+Changing the date or moving to another status, including Inactive, is forbidden here and uses an [exit correction](#exit-corrections).
 The same transaction disables the linked tenant account, rotates its security stamp, revokes valid OpenIddict tokens and authorizations and ends active direct academic scope assignments.
 Staff cannot close their own or a school administrator's login through this operation.
 Tenant API requests check the account's current active and deletion flags to reject still-valid bearer tokens on any server.
@@ -144,6 +144,26 @@ Run the account lookup after authentication and tenant resolution, before the re
 The lookup uses its own nontransactional unit of work so that bulk commands can start independent transactions for individual records.
 Run `EmployeeIdentityBoundaryApi_Tests` and `StudentFeeAssignmentApi_Tests` together when changing this middleware to verify account revocation and independent write transactions.
 Operational status-change logs include the employee ID and transition and omit the free-text reason.
+
+### Exit corrections
+
+These routes sit under `/api/employees/{employeeId}/exit-corrections`.
+
+| Method and route | Access | Behavior |
+| --- | --- | --- |
+| GET `/impact?lastDay=` | Staff edit and scoped modify access | Lists attendance and leave after the day and locked or paid months whose pay runs past it, without salary amounts or leave descriptions |
+| GET `/` | Scoped staff view | Returns the latest 20 requests, newest first |
+| POST `/` | Staff edit and scoped modify access | Requests a changed last day with `type` 1 and `lastDay`, or an undone exit with `type` 2; `reason` is required, up to 240 characters |
+| POST `/{id}/decision` | Scoped staff view and `RunPayroll.Lock` | Approves or declines; the requester can only withdraw |
+| POST `/restore-sign-in` | `AbpIdentity.Users.Update` and scoped modify access | Turns the login on after an undone exit |
+
+Nothing changes until a different person approves.
+The requester and approver cannot be the staff member concerned.
+Only one request can wait at a time.
+Approval checks the recorded exit again and returns 409 `HR:ExitCorrection:000008` if it changed.
+Both actions return 409 `HR:ExitCorrection:000002` once a later employment record exists.
+Self-approval returns 403 `HR:ExitCorrection:000006`, including through a login from another period of employment.
+An approved change or undo sets the exit's own leave credits to `Reversed`.
 
 For a return after Left or Retired, post a new multipart `data` object to `POST /api/employees/personal-info` with `previousEmploymentId`.
 This requires Add and scoped View and Edit on the previous employee in the current school.
@@ -397,6 +417,20 @@ Both staff and HR creation return HTTP 409 with `HR:Leave:HalfDayPreviewStale` i
 Leave list, detail and calendar responses retain the nullable `halfDaySession` for historical records.
 Existing half-day requests without a session or shift evidence require manual review for period-level lesson log coverage.
 A half-day uses 0.5 leave units.
+
+`PATCH /api/leave-management/{id}/end-early` shortens approved leave from a `returnDate` with a required `reason`.
+It uses the leave approval permission and staff scope, and requires a date after the first day and on or before the last day.
+Only payroll months that lose leave days are checked, so an earlier locked month does not block the change.
+Days in open months are removed and return to the balance at once.
+Days in a locked month stay on the leave as a pending balance credit, and pay changes for them go through a payslip correction.
+After the credit is approved, attendance entered in that correction replaces the leave on those days, so unpaid leave can be paid back.
+Locked months must come before open months within the removed days.
+A finalized year-end settlement refuses the change with `HR:Leave:020042`.
+`PATCH /api/leave-management/{id}/credit/approve` returns those days to the balance and rejects the person who ended the leave with `HR:Leave:020052`.
+`PATCH /api/leave-management/{id}/credit/decline` keeps the balance unchanged.
+Leave with a pending or approved credit cannot end early again.
+List items expose `creditPending`, `GET /api/leave-management?creditPending=true` returns only those requests, and details include the latest `earlyReturn`.
+Year-end settlement reports `pending_leave_credit` until the credit is decided.
 
 ### Leave impact and immutable versions
 
@@ -1378,7 +1412,9 @@ The routes below are relative to `/api/employees/{employeeId}/service-book`.
 `GET /api/hr/staff-service-book/probation?offset=0` lists 25 scoped staff with a recorded pending probation date, earliest due first.
 Historical records do not start live probation, post payroll or change identity or staff status.
 Staff Status records the operational exit in the same transaction as the permanent status change.
-Only a correction with the same last working day can amend that live entry.
+Only a correction with the same last working day can amend that live entry directly.
+An approved [exit correction](#exit-corrections) adds a linked entry for a new date, or an `ExitReversed` entry (type 13), and keeps the original.
+Type 13 cannot be recorded by hand.
 Use milestone type 11 for equipment review or 12 for settlement review, with a paper reference or approved document evidence.
 Each review requires a permanent exit and a date between the last working day and today's school date inclusive.
 Repeat an identical request ID and payload to recover a receipt, or correct the latest entry with a new request ID and reason.

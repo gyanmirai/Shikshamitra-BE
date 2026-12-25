@@ -13,7 +13,8 @@ public record LeaveManagementListFilters(
 	EmployeeLeaveStatusType? Status,
 	Guid? LeavePolicyId,
 	LeavePaidType? PaidType,
-	Guid? MediumStageId = null);
+	Guid? MediumStageId = null,
+	bool CreditPending = false);
 
 public sealed class LeaveReadTarget
 {
@@ -57,7 +58,8 @@ public record ApprovedAttendanceLeaveRow(
 public record LeavePaidTypeBalanceUnits(
 	LeavePaidType PaidType,
 	decimal ApprovedDays,
-	decimal PendingDays);
+	decimal PendingDays,
+	decimal PendingCreditDays = 0m);
 
 public record LeaveBalanceUnitRow(
 	Guid EmployeeId,
@@ -67,7 +69,8 @@ public record LeaveBalanceUnitRow(
 	DateTimeOffset StartDate,
 	DateTimeOffset EndDate,
 	bool HalfDay,
-	Guid? AcademicYearId);
+	Guid? AcademicYearId,
+	decimal PendingCreditUnits = 0m);
 
 public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 {

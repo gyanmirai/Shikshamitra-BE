@@ -11,6 +11,12 @@ public partial class StaffServiceBookAppService
 	private static bool IsClearanceReview(StaffServiceEventType type) =>
 		type is StaffServiceEventType.EquipmentReviewed or StaffServiceEventType.SettlementReviewed;
 
+	/// <summary>Reviews made for an exit that was later reversed do not clear the next exit.</summary>
+	private static IQueryable<StaffServiceBookEntry> CurrentClearanceReviews(IQueryable<StaffServiceBookEntry> query) =>
+		query.Where(x => !x.Historical &&
+			(x.Type == StaffServiceEventType.EquipmentReviewed || x.Type == StaffServiceEventType.SettlementReviewed) &&
+			!query.Any(other => other.Type == StaffServiceEventType.ExitReversed && other.RecordedAt > x.RecordedAt));
+
 	private async Task ValidateEmploymentAsync(Guid school, Guid employeeId, RecordStaffServiceEventRequest input)
 	{
 		var review = IsClearanceReview(input.Type);

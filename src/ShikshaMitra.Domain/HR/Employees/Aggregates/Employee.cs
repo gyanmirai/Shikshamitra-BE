@@ -157,6 +157,7 @@ public partial class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IE
 		DateOnly? statusEffectiveDate,
 		DateTimeOffset statusChangedAt)
 	{
+		RememberStatusBeforeExit(employeeStatusType);
 		EmployeeStatusType = employeeStatusType;
 		ChangeReason = changeReason;
 		StatusLastChangedAt = statusChangedAt;

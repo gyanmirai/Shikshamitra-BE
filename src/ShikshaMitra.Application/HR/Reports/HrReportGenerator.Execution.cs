@@ -19,6 +19,7 @@ public partial class HrReportGenerator
 		bool exportAllRows)
 	{
 		var source = ResolveSource(input);
+		var rowSourceReader = services.LazyGetRequiredService<HrReportRowSourceReader>();
 		var rowResult = await rowSourceReader.BuildRowsResultAsync(source, input, scope, exportAllRows);
 		var rows = rowResult.IsDatabaseBacked
 			? rowResult.Rows

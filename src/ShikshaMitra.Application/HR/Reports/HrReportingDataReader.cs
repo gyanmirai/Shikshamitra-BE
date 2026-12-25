@@ -23,13 +23,15 @@ namespace ShikshaMitra.HR.Reports;
 public record HrReportingDatasetRows(List<Dictionary<string, object?>> Rows, List<string> Warnings);
 
 public partial class HrReportingDataReader(
-	HrEmployeeScopeQueryService employeeScope, HrReportRowSourceReader sourceReader,
-	AttendanceRegisterRowReader attendanceReader, LeaveActorAccessService leaveAccess,
-	LeaveBalanceReader balances, LeaveWorkCalendarUnitService leaveUnits,
+	HrEmployeeScopeQueryService employeeScope, IAbpLazyServiceProvider services,
 	IRepository<EmployeeLeave, Guid> leaveRepository, ProfessionalManagementReadScopeService reviewScope,
-	IRepository<PerformanceReviewAssignment, Guid> assignments, IRepository<ProfessionalReviewCycle, Guid> cycles, EmployeeShiftResolver shiftResolver, IAsyncQueryableExecuter executor)
+	IRepository<PerformanceReviewAssignment, Guid> assignments, IRepository<ProfessionalReviewCycle, Guid> cycles,
+	IAsyncQueryableExecuter executor)
 	: ITransientDependency
 {
+	// Access checks also use EmployeesAsync. Resolve only the readers for the requested dataset.
+	private T Service<T>() where T : notnull => services.LazyGetRequiredService<T>();
+
 	internal async Task<IQueryable<Employee>> EmployeesAsync(string dataset, HrReportParametersDto p, UserScopeContext scope)
 	{
 		var employees = await employeeScope.BuildScopedEmployeeQueryAsync(scope, new HrEmployeeScopeOptions
@@ -46,6 +48,7 @@ public partial class HrReportingDataReader(
 		if (p.EmployeeGroup.HasValue) { var group = (EmployeeGroupType) p.EmployeeGroup.Value; employees = employees.Where(x => x.EmployeeGroup == group); }
 		if (dataset is "leave" or "leave_balances")
 		{
+			var leaveAccess = Service<LeaveActorAccessService>();
 			var allowed = await leaveAccess.ResolveScopedEmployeeIdsAsync(await leaveAccess.ResolveContextAsync());
 			if (allowed != null) { var ids = allowed.ToArray(); employees = employees.Where(x => Enumerable.Contains(ids, x.Id)); }
 		}
@@ -129,7 +132,7 @@ public partial class HrReportingDataReader(
 		if (d.DataSource == "leave_balances")
 		{
 			var result = new List<Dictionary<string, object?>>();
-			var currentBalances = await balances.GetBalancesForAuthorizedEmployeesAsync(p.AcademicYearId!.Value, await executor.ToListAsync(employees));
+			var currentBalances = await Service<LeaveBalanceReader>().GetBalancesForAuthorizedEmployeesAsync(p.AcademicYearId!.Value, await executor.ToListAsync(employees));
 			foreach (var e in staff)
 			{
 				var balance = currentBalances[e.Id];
@@ -172,7 +175,7 @@ public partial class HrReportingDataReader(
 		{
 			if (ensureActive != null && page % 10 == 1) await ensureActive();
 			request.Page = page;
-			var batch = await sourceReader.BuildRowsResultAsync(d.DataSource, request, scope, false);
+			var batch = await Service<HrReportRowSourceReader>().BuildRowsResultAsync(d.DataSource, request, scope, false);
 			warnings.AddRange(batch.Warnings);
 			if (batch.TotalCount > HrReportingEngine.MaximumPopulation || !batch.IsDatabaseBacked) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 			foreach (var row in batch.Rows)

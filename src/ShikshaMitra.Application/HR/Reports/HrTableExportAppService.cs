@@ -14,7 +14,7 @@ namespace ShikshaMitra.HR.Reports;
 [Authorize, RemoteService(false)]
 public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTableExportSources sources,
 	HrTableExportAccess access, HrReportExportScopeAuthorizationService scope, HrReportingAdmission admission,
-	HrWorkbookFiles files, HrReportingTimeZone timezone, PayrollReviewSheetSource reviewSheets) : ApplicationService, IHrTableExportAppService
+	HrWorkbookFiles files, HrReportingTimeZone timezone) : ApplicationService, IHrTableExportAppService
 {
 	public async Task<HrTableExportStatus> CreateAsync(HrTableExportRequest request)
 	{
@@ -22,7 +22,7 @@ public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTabl
 		HrTableExportSources.ValidateForExport(request);
 		if (request.Table == PayrollReviewSheetSource.Table)
 		{
-			request.Query = await reviewSheets.BindAsync(request.Query);
+			request.Query = await LazyServiceProvider.LazyGetRequiredService<PayrollReviewSheetSource>().BindAsync(request.Query);
 			request.Columns = PayrollReviewSheetSource.DisplayColumns();
 		}
 		await sources.EnsureAccessAsync(request);

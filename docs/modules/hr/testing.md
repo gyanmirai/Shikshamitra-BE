@@ -501,6 +501,10 @@ The receipt read combines the employee login, prior reference and presence of a 
 Posting reads the requested event, its peers and operator relationship together under the school lock.
 Only a committed applied result can omit the final ledger read.
 An unpaired first punch used eight commands, and a retry of a lone pending or already applied punch used seven.
+Those counts came from a test host that loaded related rows in a single query.
+The test hosts now use the app's PostgreSQL setup, which splits those reads.
+Under that setup a first punch uses nine commands, a retry eight and a completing departure 40.
+The four extra departure reads are tenant connection strings in both transactions, staff documents and leave policy rules.
 The payroll write guard reads published school holidays and included calendar ranges together.
 Only candidate days need staff and policy resolution.
 Run `Ordinary_workday_checks_both_holiday_sources_once_without_loading_staff_or_policies` alongside the calendar fallback and shared holiday tests.

@@ -1070,6 +1070,9 @@ There is no public document URL or arbitrary email-recipient override.
 | GET /api/payroll/payslip-documents?employeeId=&monthYear= | GenerateSalarySlip.View | Revision metadata, current marker, checksum, replacement reason/relation, recorded employee email and separate payment state. |
 | GET /api/payroll/payslip-documents/{id}/pdf | GenerateSalarySlip.View | Exact immutable PDF bytes for the requested revision, including a replaced revision. |
 | POST /api/payroll/payslip-documents/payment | GenerateSalarySlip.Add | DocumentId, IdempotencyKey, PaidAt and Reference; current finalized revision only. |
+| GET /api/payroll/salary-payments?monthYear= | GenerateSalarySlip.View | Latest issued payslip per staff member for the month, with net pay, payment state, masked bank account, bank sheet issue and a flag for bank details changed after issuance. |
+| POST /api/payroll/salary-payments/bank-sheet | GenerateSalarySlip.Add, PayrollStructure.Add and EmployeeList.Edit | MonthYear and 1 to 1,000 DocumentIds; returns a no-store XLSX with full account numbers and changes no payment. |
+| POST /api/payroll/salary-payments/record | GenerateSalarySlip.Add | MonthYear, 1 to 1,000 DocumentIds, IdempotencyKey, PaidAt and Reference; returns one outcome per payslip. |
 | POST /api/payroll/payslip-documents/replace-facts | GenerateSalarySlip.Add | DocumentId, IdempotencyKey and Reason; preserves payroll amounts and returns replacement metadata. |
 | GET /api/payroll/payslip-deliveries?salarySlipId= | GenerateSalarySlip.View | Delivery history across all issued revisions, with recipient, actor, times, status and safe error category. |
 | POST /api/payroll/payslip-deliveries | GenerateSalarySlip.Add | DocumentId and IdempotencyKey; queues the current official document for its employee. |
@@ -1077,7 +1080,15 @@ There is no public document URL or arbitrary email-recipient override.
 | POST /api/payroll/payslip-settings/preview | GenerateSalarySlip.View | Accepts validated `SalaryDocumentPresentation` and returns a no-store A4 PDF using the issuance renderer. Reads current tenant school identity/logo; ignores client logo references. Fixed, explicitly synthetic employee/payroll facts only; no employee lookup, settings persistence, document issuance or delivery. |
 | PUT /api/payroll/payslip-settings | GenerateSalarySlip.Add | Presentation, AutomaticEmail, ConcurrencyStamp and IdempotencyKey; optimistic concurrency and idempotent retries under the payroll fence. Incoming school details are ignored. |
 
-These short permission suffixes refer to the existing HR payroll payslip permission catalogue, not new grants.
+These short permission suffixes refer to the existing HR permission catalogue, not new grants.
+
+The salary payment endpoints prepare a file and record payments made elsewhere.
+They never contact a bank or move money.
+The bank sheet is refused with `HR:Payroll:030059` when any selected payslip is no longer payable by bank transfer, so nobody is left out silently.
+Each prepared sheet records one bank detail access event per staff member in the audit trail.
+Recording returns `RECORDED`, `ALREADY_PAID`, `OWN_PAYSLIP`, `CORRECTION_PENDING`, `CHANGED` or `NOT_AVAILABLE` for each payslip and saves the recordable ones together.
+Repeating the same key, date and reference returns `RECORDED` without a second audit event.
+A future payment date is refused with `HR:Payroll:030058`.
 
 School Payroll Register layouts use the existing HR Reports View and GenerateSalarySlip.View permissions under the current school tenant.
 The school write additionally requires GenerateSalarySlip.Add and HR-wide scope.

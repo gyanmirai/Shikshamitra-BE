@@ -31,17 +31,25 @@ public partial class SalarySlip
 		Status = SalarySlipStatus.Draft;
 	}
 
+	/// <summary>True when this exact payment request is already recorded, so a retry is safe.</summary>
+	public bool HasPayment(DateTimeOffset paidAt, string reference, Guid requestId) =>
+		Status == SalarySlipStatus.Paid && PaymentRequestId == requestId &&
+		PaidAt == ToStoredPrecision(paidAt) && PaymentReference == reference.Trim();
+
+	private static DateTimeOffset ToStoredPrecision(DateTimeOffset value)
+	{
+		var utc = value.ToUniversalTime();
+		return new DateTimeOffset(utc.Ticks - utc.Ticks % 10, TimeSpan.Zero);
+	}
+
 	public void RecordPayment(DateTimeOffset paidAt, string reference, Guid actor, Guid requestId)
 	{
 		if (string.IsNullOrWhiteSpace(reference)) throw new Volo.Abp.BusinessException(HRErrorCodes.PayslipConflict);
-		var utc = paidAt.ToUniversalTime();
-		paidAt = new DateTimeOffset(utc.Ticks - utc.Ticks % 10, TimeSpan.Zero);
-		if (Status == SalarySlipStatus.Paid && PaymentRequestId == requestId && PaidAt == paidAt && PaymentReference == reference.Trim())
-			return;
+		if (HasPayment(paidAt, reference, requestId)) return;
 		if (Status != SalarySlipStatus.Finalized || string.IsNullOrWhiteSpace(reference) || reference.Trim().Length > 200 ||
 			actor == Guid.Empty || requestId == Guid.Empty)
 			throw new Volo.Abp.BusinessException(HRErrorCodes.PayslipConflict);
-		PaidAt = paidAt.ToUniversalTime();
+		PaidAt = ToStoredPrecision(paidAt);
 		PaymentReference = reference.Trim();
 		PaymentRecordedBy = actor;
 		PaymentRequestId = requestId;

@@ -35,6 +35,8 @@ Run Minimal twice and verify one intended host account, the configured applicati
 Authenticate the host, provision two schools and verify each administrator can sign in to its own school.
 
 `test/ShikshaMitra.HttpApi.Tests/TenantSettings/HostTenantApi_Tests.cs` exercises genuine/fabricated identity boundaries, exact grants, direct application calls, password validation rollback, native password/refresh grants, audit and warmed-cache revocation.
+Its routing tests switch between schools, open an independent nested unit, resolve without an ambient unit and check a committed route change during an existing unit.
+They verify one routing store activation per unit while independent activity checks still read current status.
 `test/ShikshaMitra.HttpApi.Tests/TenantSettings/TenantAuthorizationApi_Tests.cs` preserves school own-tenant reads and denies cross-tenant operations.
 `test/ShikshaMitra.HttpApi.Tests/TenantSettings/HostAdministratorBootstrapper_Tests.cs` verifies secure missing-account creation, idempotence and preservation of existing passwords, memberships and role grants.
 

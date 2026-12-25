@@ -31,6 +31,10 @@ IsActive and InstituteName are mapped tenant extensions.
 TenantStatusChanges is host-owned, so TargetTenantId deliberately does not implement an IMultiTenant filter key.
 TenantActivityStore preserves ordinary cached tenant configuration and refreshes status for each explicit asynchronous lookup by ID or name.
 TenantConnectionStringResolver reads the same ABP configuration for database routing without opening a host unit of work to check activity on every repository call.
+Each active unit of work owns one routing store and repeats the configuration lookup for the current tenant on every call.
+Nested independent units have separate stores.
+Outside a unit of work the resolver creates and disposes a lookup scope for that call.
+The resolver stores no connection strings, tenant configurations or access decisions on the unit of work.
 ABP still selects named connections and default routes.
 Routing is never an authorization decision.
 Middleware, token grants and worker eligibility checks must continue to read current status.

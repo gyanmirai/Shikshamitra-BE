@@ -7,6 +7,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Autofac;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
@@ -309,27 +310,107 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 		});
 	}
 
-	[Fact]
-	public async Task Routing_separates_schools_without_repeating_activity_checks()
+	private const string SyntheticRoute = "SyntheticRoute";
+
+	private static async Task<Guid> CreateRoutingSchoolAsync(IServiceProvider services, string value)
 	{
-		const string route = "SyntheticRoute";
+		using var setup = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
+		var tenant = await services.GetRequiredService<TenantManager>().CreateAsync($"Route{Guid.NewGuid():N}");
+		tenant.SetConnectionString(SyntheticRoute, value);
+		await services.GetRequiredService<ITenantRepository>().InsertAsync(tenant);
+		await setup.CompleteAsync();
+		return tenant.Id;
+	}
+
+	[Fact]
+	public async Task Cold_routing_reuses_one_store_per_unit_and_restores_the_outer_school()
+	{
 		using var scope = Factory.Services.CreateScope();
 		var services = scope.ServiceProvider;
 		var current = services.GetRequiredService<ICurrentTenant>();
 		using var host = current.Change(null);
 		var units = services.GetRequiredService<IUnitOfWorkManager>();
-		async Task<Guid> CreateSchoolAsync(string value)
+		var first = await CreateRoutingSchoolAsync(services, "first");
+		var second = await CreateRoutingSchoolAsync(services, "second");
+		var resolver = services.GetRequiredService<IConnectionStringResolver>();
+		var activations = 0;
+		void Observe(IUnitOfWork unit)
 		{
-			using var setup = units.Begin(requiresNew: true, isTransactional: true);
-			var tenant = await services.GetRequiredService<TenantManager>().CreateAsync($"Route{Guid.NewGuid():N}");
-			tenant.SetConnectionString(route, value);
-			await services.GetRequiredService<ITenantRepository>().InsertAsync(tenant);
-			await setup.CompleteAsync();
-			return tenant.Id;
+			// Watch only this unit's lifetime scope, leaving the real registrations and proxies intact.
+			var lifetime = unit.ServiceProvider.GetRequiredService<ILifetimeScope>();
+			lifetime.ResolveOperationBeginning += (_, operation) =>
+				operation.ResolveOperation.ResolveRequestBeginning += (_, request) =>
+					request.RequestContext.RequestCompleting += (_, completed) =>
+					{
+						if (completed.RequestContext.NewInstanceActivated && completed.RequestContext.Instance is TenantActivityStore)
+							activations++;
+					};
 		}
 
-		var first = await CreateSchoolAsync("first");
-		var second = await CreateSchoolAsync("second");
+		using var school = current.Change(first);
+		using (var outer = units.Begin(requiresNew: true, isTransactional: false))
+		{
+			Observe(outer);
+			(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+			using (current.Change(second))
+				(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("second");
+			(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+			activations.ShouldBe(1);
+			using (var inner = units.Begin(requiresNew: true, isTransactional: false))
+			{
+				Observe(inner);
+				(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+				(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+				activations.ShouldBe(2);
+				await inner.CompleteAsync();
+			}
+			(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+			activations.ShouldBe(2);
+			await outer.CompleteAsync();
+		}
+
+		units.Current.ShouldBeNull();
+		(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+		units.Current.ShouldBeNull();
+	}
+
+	[Fact]
+	public async Task Routing_sees_a_committed_route_change_in_the_same_unit()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var current = services.GetRequiredService<ICurrentTenant>();
+		using var host = current.Change(null);
+		var id = await CreateRoutingSchoolAsync(services, "original");
+		var resolver = services.GetRequiredService<IConnectionStringResolver>();
+		// Warm ABP's configuration cache outside the reader so it has no tracked tenant entity.
+		await InTenantAsync(id, async _ => (await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("original"));
+		using var school = current.Change(id);
+		using var read = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
+		(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("original");
+		await InTenantAsync(null, async writer =>
+		{
+			var repository = writer.GetRequiredService<ITenantRepository>();
+			var tenant = await repository.GetAsync(id, includeDetails: true);
+			tenant.SetConnectionString(SyntheticRoute, "updated");
+			// Update the aggregate as well as its connection child to trigger normal ABP invalidation.
+			tenant.SetProperty("SyntheticRouteRevision", "updated");
+			await repository.UpdateAsync(tenant);
+		});
+		(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("updated");
+		await read.CompleteAsync();
+	}
+
+	[Fact]
+	public async Task Routing_separates_schools_without_repeating_activity_checks()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var current = services.GetRequiredService<ICurrentTenant>();
+		using var host = current.Change(null);
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		var first = await CreateRoutingSchoolAsync(services, "first");
+		var second = await CreateRoutingSchoolAsync(services, "second");
 		var resolver = services.GetRequiredService<IConnectionStringResolver>();
 		var store = services.GetRequiredService<ITenantStore>();
 		using var read = units.Begin(requiresNew: true, isTransactional: false);
@@ -340,10 +421,10 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 		using var commands = new SelectCommandCapture("AbpTenants", connection: db.Database.GetDbConnection());
 		using (current.Change(first))
 		{
-			(await resolver.ResolveAsync(route)).ShouldBe("first");
+			(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
 			using (current.Change(second))
-				(await resolver.ResolveAsync(route)).ShouldBe("second");
-			(await resolver.ResolveAsync(route)).ShouldBe("first");
+				(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("second");
+			(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
 			commands.Commands.ShouldBeEmpty();
 
 			// Each independent authorization or worker lookup still checks the live host row.

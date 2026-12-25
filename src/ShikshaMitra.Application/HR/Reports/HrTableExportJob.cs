@@ -100,10 +100,13 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 			var id = item.TryGetProperty("employeeId", out var employee) ? employee : request.Table == "employee-table" && item.TryGetProperty("id", out employee) ? employee : default;
 			if (id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var employeeId)) staff.Add(employeeId);
 			if (request.Table == "hr-salary-documents" && item.TryGetProperty("employeeCode", out var code) && !string.IsNullOrWhiteSpace(code.GetString())) codes.Add(code.GetString()!);
-			return request.Columns.ToDictionary(x => x.Id, x => {
+			var cells = new Dictionary<string, object?>(request.Columns.Count);
+			foreach (var x in request.Columns)
+			{
 				var value = HrTableExportProjection.Value(request.Table, x.Id, item, schoolToday);
-				return dateFields.Contains(x.Id) && value is string text && text.Length >= 10 && DateOnly.TryParse(text[..10], out var date) ? date : value;
-			});
+				cells.Add(x.Id, dateFields.Contains(x.Id) && value is string text && text.Length >= 10 && DateOnly.TryParse(text.AsSpan(0, 10), out var date) ? date : value);
+			}
+			return cells;
 		}
 
 		await cancellation.EnsureActiveAsync(current);

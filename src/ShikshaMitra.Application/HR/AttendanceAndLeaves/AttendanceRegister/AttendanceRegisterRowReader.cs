@@ -17,7 +17,7 @@ public partial class AttendanceRegisterRowReader(
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
 	HrEmployeeScopeQueryService hrEmployeeScopeQueryService,
 	AttendanceRegisterLookupReader lookupReader,
-	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
+	AttendanceCaptureModeReadLookupReader captureModes,
 	AttendanceRegisterRowProjectionBuilder rowProjectionBuilder,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
@@ -76,8 +76,8 @@ public partial class AttendanceRegisterRowReader(
 		}
 
 		var summaryOnly = input is GetGroupedAttendanceRegisterInput { IncludeDays: false };
-		// Summary and lock counts only read attendance. Keep those entities out of the unit-of-work change scans.
-		using var tracking = summaryOnly || report != null ? employeeAttendanceRepository.DisableTracking() : null;
+		// These rows supply register views and reports. Corrections load their own writable records.
+		using var tracking = employeeAttendanceRepository.DisableTracking();
 		var employeeIds = employees.Select(x => x.EmployeeId).ToList();
 		var attendanceQuery = (await employeeAttendanceRepository.GetQueryableAsync())
 			.Where(x => x.AttendanceDate >= startDate && x.AttendanceDate <= endDate);
@@ -106,7 +106,7 @@ public partial class AttendanceRegisterRowReader(
 		// Reports only consult capture mode to classify incomplete present marks.
 		var captureModeLookup = summaryOnly || report != null
 			? await ResolveMissingPunchCaptureModesAsync(attendanceByEmployeeDate.Values)
-			: await captureModeLookupResolver.ResolveForDatesOrDefaultAsync(employeeIds, dates);
+			: await captureModes.ResolveForDatesAsync(employeeIds, dates);
 
 		return new(employeeIds, dates, rowProjectionBuilder.BuildBatches(
 			input,
@@ -122,7 +122,7 @@ public partial class AttendanceRegisterRowReader(
 		IQueryable<EmployeeAttendance> query, bool summaryOnly, bool searchRemarks, bool report)
 	{
 		// Compact groups need punch presence and status, not full payroll, audit and shift evidence.
-		// Detail and correction paths keep the original entity for timing and writes.
+		// Detail views still need the punch evidence for timing and editability.
 		var punches = await asyncExecuter.ToListAsync(query.Select(row => new RegisterPunch(
 			row.EmployeeId, row.AttendanceDate, row.LastModificationTime ?? row.CreationTime,
 			row.StatusType, row.EducationMediumStageId,
@@ -144,7 +144,8 @@ public partial class AttendanceRegisterRowReader(
 	{
 		var candidates = attendance.Where(row => row.StatusType == EmployeeAttendanceStatusType.Present &&
 			(!row.TimeIn.HasValue || !row.TimeOut.HasValue)).ToList();
-		return captureModeLookupResolver.ResolveForDatesOrDefaultAsync(
+		if (candidates.Count == 0) return Task.FromResult(new Dictionary<(Guid, DateOnly), AttendanceCaptureMode>());
+		return captureModes.ResolveForDatesAsync(
 			candidates.Select(row => row.EmployeeId), candidates.Select(row => row.AttendanceDate));
 	}
 }

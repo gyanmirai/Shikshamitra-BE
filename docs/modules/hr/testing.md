@@ -79,6 +79,10 @@ git diff --check
 
 ## Focused test map
 
+Use `SeededAttendanceCalendar.WorkingDay` for ordinary attendance tracking scenarios.
+Run tests that change school holidays or create overlapping academic years with `IClassFixture<IsolatedHrCalendarTestFactory>` in the API collection.
+Each class then gets a separate seeded school and leaves the shared attendance calendar unchanged.
+
 Run `AttendanceRegisterBulkAdjustRequestValidator_Tests`, `AttendanceRegisterApi_Tests`, `TakeAttendanceApi_Tests` and `AttendanceImportLogsApi_Tests` together for attendance corrections.
 Verify that missing status cannot mark unrecorded staff present and that explicit punch preservation still accepts a remarks-only change.
 For imported punches, verify that edits outside the school date fail without altering either punch.
@@ -117,6 +121,12 @@ The second school's administrator must receive HTTP 404 for the same employee an
 | Reports | `HrReportApi_Tests`, `PolicyReportRegression_Tests`, `EfCoreHrReportExportJobRepository_Tests` |
 
 ### Dashboard checks
+
+Set `HR_ATTENDANCE_DASHBOARD_TEST_POSTGRES` to an empty disposable loopback `payroll_tests_*` database.
+Run `Dashboard_counts_and_staff_search_should_avoid_full_punch_reads` with the detailed console logger.
+The fixture adds 500 staff with five marked days each and checks seven-day totals and one employee's punches.
+It reports the first request and 80 subsequent requests per route with four concurrent readers.
+It fails if either route fetches the full punch record.
 
 Operational dashboard tests cover daily classification, count reconciliation, stable pagination, exact section grants, restricted UserScope, revoked read access, tenant isolation, request validation, and retirement of the combined Main reads.
 Run `HRDashboardDailyStatusProjection_Tests` and `HRDashboardApi_Tests` for these contracts.

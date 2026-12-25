@@ -63,9 +63,10 @@ public static class EmployeeSearchQuery
 		return queryable.Where(BuildSearchPredicate(searchTerm, tokens));
 	}
 
-	private static Expression<Func<Employee, bool>> BuildSearchPredicate(string searchTerm, string[] tokens)
+	private static Expression<Func<Employee, bool>> BuildSearchPredicate(string search, string[] tokens)
 	{
 		var employee = Expression.Parameter(typeof(Employee), "employee");
+		var searchTerm = SearchParameter(search);
 		var exactSearch = OrAny(
 			ContainsLower(employee, nameof(Employee.FirstName), searchTerm),
 			ContainsLower(employee, nameof(Employee.LastName), searchTerm),
@@ -83,8 +84,9 @@ public static class EmployeeSearchQuery
 		}
 
 		Expression allNameTokensMatch = Expression.Constant(true);
-		foreach (var token in tokens)
+		foreach (var namePart in tokens)
 		{
+			var token = SearchParameter(namePart);
 			var tokenMatchesAnyNamePart = OrAny(
 				ContainsLower(employee, nameof(Employee.FirstName), token),
 				ContainsLower(employee, nameof(Employee.LastName), token),
@@ -106,10 +108,17 @@ public static class EmployeeSearchQuery
 	private static Expression OrAny(params Expression[] expressions) =>
 		expressions.Aggregate(Expression.OrElse);
 
-	private static Expression ContainsLower(ParameterExpression parameter, string propertyName, string searchTerm) =>
+	private static Expression SearchParameter(string term)
+	{
+		// Capture each value so EF reuses a query plan for searches with the same number of tokens.
+		Expression<Func<string>> value = () => term;
+		return value.Body;
+	}
+
+	private static Expression ContainsLower(ParameterExpression parameter, string propertyName, Expression searchTerm) =>
 		ContainsLower(Expression.Property(parameter, propertyName), searchTerm, requireNotNull: true);
 
-	private static Expression ContainsRaw(ParameterExpression parameter, string propertyName, string searchTerm)
+	private static Expression ContainsRaw(ParameterExpression parameter, string propertyName, Expression searchTerm)
 	{
 		var property = Expression.Property(parameter, propertyName);
 		return Expression.AndAlso(
@@ -117,15 +126,15 @@ public static class EmployeeSearchQuery
 			Expression.Call(
 				property,
 				typeof(string).GetMethod(nameof(string.Contains), [typeof(string)])!,
-				Expression.Constant(searchTerm)));
+				searchTerm));
 	}
 
-	private static Expression ContainsLower(Expression value, string searchTerm, bool requireNotNull = false)
+	private static Expression ContainsLower(Expression value, Expression searchTerm, bool requireNotNull = false)
 	{
 		var contains = Expression.Call(
 			Expression.Call(value, typeof(string).GetMethod(nameof(string.ToLower), Type.EmptyTypes)!),
 			typeof(string).GetMethod(nameof(string.Contains), [typeof(string)])!,
-			Expression.Constant(searchTerm));
+			searchTerm);
 
 		return requireNotNull
 			? Expression.AndAlso(Expression.NotEqual(value, Expression.Constant(null, typeof(string))), contains)

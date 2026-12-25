@@ -57,13 +57,13 @@ public partial class LeaveManagementReader(
 			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
 		var details = await MapToDetailsDtoAsync(leave);
 		details.EarlyReturn = await FindEarlyReturnAsync(leaveRequestId);
+		if (selfService && details.AttachmentUrl is not null)
+			details.AttachmentUrl = $"/api/leave-management/my/{leave.Id}/attachment";
 		if (target.IsMarked)
 		{
 			details.CanApprove = !selfService &&
 				leave.Status is EmployeeLeaveStatusType.Pending or EmployeeLeaveStatusType.Reviewed &&
 				await leaveActorAccessService.CanApproveMarkedAsync(leave.EmployeeId);
-			if (selfService && details.AttachmentUrl is not null)
-				details.AttachmentUrl = $"/api/leave-management/my/{leave.Id}/attachment";
 		}
 		var academicYearId = leave.AcademicYearId;
 		if (academicYearId.HasValue)

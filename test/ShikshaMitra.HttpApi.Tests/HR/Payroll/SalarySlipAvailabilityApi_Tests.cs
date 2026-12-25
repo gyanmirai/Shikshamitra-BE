@@ -35,6 +35,20 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 	private const string View = "HR.PayrollManagement.GenerateSalarySlip.View";
 
 	[Fact]
+	public async Task Availability_for_last_supported_month_keeps_active_staff_eligible()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "LastPayrollMonth");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		using var response = await Client.GetAsync($"/api/payroll/salary-slips/availability?employeeId={employee.Id}&monthYear=9999-12");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var availability = await response.Content.ReadFromJsonAsync<SalarySlipAvailabilityDto>(JsonOptions);
+		availability!.Status.ShouldBe("NOT_PREPARED");
+		availability.MonthYear.ShouldBe("9999-12");
+		availability.CanViewPayslip.ShouldBeFalse();
+	}
+
+	[Fact]
 	public async Task Employee_statement_without_issuance_returns_unavailable_months_and_empty_totals()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
@@ -64,8 +78,14 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "IssuedBoundary");
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var query = $"employeeId={employee.Id}&monthYear={Month}";
-		var availability = await Client.GetFromJsonAsync<SalarySlipAvailabilityDto>($"/api/payroll/salary-slips/availability?{query}", JsonOptions);
-		availability!.Status.ShouldBe("NOT_PREPARED");
+		SalarySlipAvailabilityDto? availability;
+		using (var roster = new SelectCommandCapture("AppEmployees"))
+		{
+			availability = await Client.GetFromJsonAsync<SalarySlipAvailabilityDto>($"/api/payroll/salary-slips/availability?{query}", JsonOptions);
+			availability!.Status.ShouldBe("NOT_PREPARED");
+			// The eligibility scan for a scope fingerprint must not fetch every staff profile.
+			roster.Commands.ShouldContain(sql => sql.Contains("StatusLastChangedAt") && !sql.Contains("FirstName"));
+		}
 		availability.MonthYear.ShouldBe("2026-10");
 		availability.CanViewPayslip.ShouldBeFalse();
 		await AssertUnavailableAsync(query);
@@ -130,10 +150,15 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 
 	[Theory]
 	[InlineData("QUEUED", "PREPARING")]
+	[InlineData("RUNNING", "PREPARING")]
 	[InlineData("FAILED", "FAILED")]
 	[InlineData("SUCCEEDED", "REVIEWED")]
 	[InlineData("STALE", "PENDING")]
-	public async Task Availability_tracks_preparation_review_and_staleness_without_starting_a_run(string state, string expected)
+	[InlineData("SUCCEEDED", "PENDING", true)]
+	[InlineData("QUEUED", "NOT_PREPARED", true)]
+	[InlineData("RUNNING", "NOT_PREPARED", true)]
+	[InlineData("FAILED", "NOT_PREPARED", true)]
+	public async Task Availability_tracks_preparation_review_and_staleness_without_starting_a_run(string state, string expected, bool obsolete = false)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "StatusBoundary", dateOfJoining: new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc));
@@ -144,11 +169,12 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 			var scoped = await services.GetRequiredService<PayrollScopedEmployeeResolver>().GetScopedPayrollEmployeesAsync(2026, 10, false);
 			var fingerprint = PayrollPreviewRunAppService.ScopeFingerprint(scoped.Select(x => x.Id));
 			var run = new PayrollPreviewRun(runId, Tenant, Actor, Month, null, fingerprint, scoped.Count, DateTime.UtcNow);
+			if (obsolete) run.ExtraProperties.Remove(PayrollPreviewRun.CalculationVersionProperty);
 			if (state != "QUEUED")
 			{
-				run.Start(state == "STALE" ? Guid.NewGuid() : await services.GetRequiredService<IPayrollInputRevisionStore>().ReadAsync(), DateTime.UtcNow);
+				run.Start(state == "STALE" ? Guid.NewGuid() : await services.GetRequiredService<IPayrollInputRevisionStore>().ReadMonthAsync(Month), DateTime.UtcNow);
 				if (state == "FAILED") run.Fail(HRErrorCodes.PayrollPreviewFailed, DateTime.UtcNow);
-				else run.Complete("{}", DateTime.UtcNow);
+				else if (state != "RUNNING") run.Complete("{}", DateTime.UtcNow);
 			}
 			await services.GetRequiredService<IRepository<PayrollPreviewRun, Guid>>().InsertAsync(run);
 			if (state is "SUCCEEDED" or "STALE")
@@ -160,8 +186,10 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 					employee.Id, Actor, DateTime.UtcNow, runId));
 			}
 		});
+		using var previews = new SelectCommandCapture("HR_PayrollPreviewRuns");
 		var availability = await Client.GetFromJsonAsync<SalarySlipAvailabilityDto>($"/api/payroll/salary-slips/availability?employeeId={employee.Id}&monthYear={Month}", JsonOptions);
 		availability!.Status.ShouldBe(expected);
+		previews.Commands.ShouldContain(sql => sql.Contains("ExtraProperties") && !sql.Contains("SummaryJson"));
 		availability.MonthYear.ShouldBe("2026-10");
 		availability.CanViewPayslip.ShouldBeFalse();
 		await InTenantAsync(async services => (await services.GetRequiredService<IRepository<PayrollPreviewRun, Guid>>().GetAsync(runId)).Status.ShouldBe(state == "STALE" ? "SUCCEEDED" : state));

@@ -25,35 +25,35 @@ public class HRDashboardOperationalStaffReader(
 	IAsyncQueryableExecuter executer) : ITransientDependency
 {
 	internal async Task<DashboardStaffPopulation> LoadPopulationAsync(
-		HRDashboardOverviewInput input, UserScopeContext scope, DateOnly start, DateOnly end)
+		HRDashboardStaffInput input, UserScopeContext scope, DateOnly date)
 	{
-		var all = await LoadEmployeesAsync(scope, start, end, stageId: input.EducationMediumStageId);
-		var stageIdsByEmployee = await scopeQuery.BuildEmployeeStageLookupAsync(all.Select(x => x.Id));
+		var all = await LoadEmployeesAsync(scope, date, date, stageId: input.EducationMediumStageId);
+		var search = input.Search?.Trim();
+		var department = input.Department?.Trim();
+		var candidates = all.Where(x =>
+			(!input.IsTeaching.HasValue || (x.EmployeeGroup == EmployeeGroupType.Teaching) == input.IsTeaching.Value) &&
+			(string.IsNullOrEmpty(department) || string.Equals(x.Department, department, StringComparison.OrdinalIgnoreCase)) &&
+			(string.IsNullOrEmpty(search) || HRDashboardDailyStatusProjection.MatchesSearch(StaffName(x), x.EmployeeCode, search))).ToList();
+		if (candidates.Count == 0) return new([], [], [], []);
+		var effectiveShifts = await shiftResolver.ForDateAsync(candidates.Select(x => x.Id), date);
+		var employees = input.ShiftId.HasValue
+			? candidates.Where(x => effectiveShifts.GetValueOrDefault(x.Id)?.Id == input.ShiftId).ToList()
+			: candidates;
+		var stageIdsByEmployee = await scopeQuery.BuildEmployeeStageLookupAsync(employees.Select(x => x.Id));
 		var allowedStages = HrUserScopeAccess.HasHrWideAccess(scope)
-			? stageIdsByEmployee.Values.SelectMany(x => x).Distinct().ToList()
-			: await scopeQuery.GetAccessibleStageIdsAsync(scope);
-		var displayStageIds = stageIdsByEmployee.Values.SelectMany(x => x).Where(allowedStages.Contains).Distinct().ToList();
+			? null : (await scopeQuery.GetAccessibleStageIdsAsync(scope)).ToHashSet();
+		var displayStageIds = stageIdsByEmployee.Values.SelectMany(x => x)
+			.Where(id => allowedStages == null || allowedStages.Contains(id)).Distinct().ToList();
+		var shiftNames = effectiveShifts.ToDictionary(x => x.Key, x => x.Value.ShiftName);
+		if (displayStageIds.Count == 0) return new(employees, stageIdsByEmployee, [], shiftNames);
 		var stageQuery = await stageRepository.GetQueryableAsync();
-		var selectedDay = end.ToDateTime(TimeOnly.MinValue);
+		var selectedDay = date.ToDateTime(TimeOnly.MinValue);
 		var stageRows = await executer.ToListAsync(stageQuery.Where(x => displayStageIds.Contains(x.Id) &&
 			x.EducationMedium.EducationBoard.AcademicYear.StartDate <= selectedDay &&
 			x.EducationMedium.EducationBoard.AcademicYear.EndDate >= selectedDay)
-			.Select(x => new { x.Id, x.Name, x.SortOrder, Medium = x.EducationMedium.Name, Board = x.EducationMedium.EducationBoard.Type }));
+			.Select(x => new { x.Id, x.Name, Medium = x.EducationMedium.Name, Board = x.EducationMedium.EducationBoard.Type }));
 		var stageNames = stageRows.ToDictionary(x => x.Id, x => $"{x.Board} / {x.Medium} / {x.Name}");
-		var effectiveShifts = await shiftResolver.ForDateAsync(all.Select(x => x.Id), end);
-		var shifts = effectiveShifts.Values.DistinctBy(x => x.Id).ToList();
-		var options = new HRDashboardFilterOptionsDto
-		{
-			Departments = all.Select(x => x.Department).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).Distinct().OrderBy(x => x).ToList(),
-			Stages = stageRows.OrderBy(x => x.Board.ToString()).ThenBy(x => x.Medium).ThenBy(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id)
-				.Select(x => new HRDashboardOptionDto { Id = x.Id, Name = stageNames[x.Id] }).ToList(),
-			Shifts = shifts.Select(x => new HRDashboardOptionDto { Id = x.Id, Name = x.ShiftName }).OrderBy(x => x.Name).ToList()
-		};
-		var employees = all.Where(x =>
-			(!input.IsTeaching.HasValue || (x.EmployeeGroup == EmployeeGroupType.Teaching) == input.IsTeaching.Value) &&
-			(string.IsNullOrWhiteSpace(input.Department) || string.Equals(x.Department, input.Department.Trim(), StringComparison.OrdinalIgnoreCase)) &&
-			(!input.ShiftId.HasValue || effectiveShifts.GetValueOrDefault(x.Id)?.Id == input.ShiftId)).ToList();
-		return new(employees, options, stageIdsByEmployee, stageNames, effectiveShifts.ToDictionary(x => x.Key, x => x.Value.ShiftName));
+		return new(employees, stageIdsByEmployee, stageNames, shiftNames);
 	}
 
 	internal async Task<List<DashboardEmployee>> LoadEmployeesAsync(
@@ -104,11 +104,10 @@ public class HRDashboardOperationalStaffReader(
 		using var tracking = attendanceRepository.DisableTracking();
 		var attendanceQuery = await attendanceRepository.GetQueryableAsync();
 		var attendance = await executer.ToListAsync(attendanceQuery.Where(x => ids.Contains(x.EmployeeId) &&
-			x.AttendanceDate >= start && x.AttendanceDate <= end));
-		var attendanceLookup = attendance.GroupBy(x => (x.EmployeeId, x.AttendanceDate))
-			.ToDictionary(x => x.Key, x => x.OrderByDescending(y => y.LastModificationTime ?? y.CreationTime).ThenBy(y => y.Id).First());
-		var conflictingDays = attendance.GroupBy(x => (x.EmployeeId, x.AttendanceDate))
-			.Where(x => x.Select(row => row.StatusType).Distinct().Take(2).Count() > 1).Select(x => x.Key).ToHashSet();
+			x.AttendanceDate >= start && x.AttendanceDate <= end)
+			.Select(x => new DashboardMark(x.Id, x.EmployeeId, x.AttendanceDate, x.StatusType, x.Source,
+				x.TimeIn, x.TimeOut, x.LastModificationTime ?? x.CreationTime)));
+		var attendanceLookup = DashboardMark.Index(attendance);
 		var leaveQuery = await leaveRepository.GetQueryableAsync();
 		var leaves = await executer.ToListAsync(leaveQuery.Where(x => ids.Contains(x.EmployeeId) &&
 			x.Status == EmployeeLeaveStatusType.Approved && x.StartDateOnly <= end && x.EndDateOnly >= start)
@@ -134,7 +133,7 @@ public class HRDashboardOperationalStaffReader(
 				var incomplete = recorded != null && recorded.Source is AttendanceRecordSource.Integration or AttendanceRecordSource.CsvImport &&
 					(recorded.TimeIn.HasValue != recorded.TimeOut.HasValue);
 				var (status, flags) = HRDashboardDailyStatusProjection.Classify(recorded?.StatusType, fullLeave, halfLeave, calendar.IsWorkingDay, incomplete);
-				if (conflictingDays.Contains((employee.Id, date)))
+				if (recorded?.HasConflict == true)
 					flags.Add(new(HRDashboardReviewFlagCode.ConflictingAttendanceRecords, "Attendance records disagree for this date."));
 				rows.Add(new(employee, recorded, status,
 					fullLeave ? HRDashboardLeaveCoverage.FullDay : halfLeave ? HRDashboardLeaveCoverage.HalfDay : null, flags));
@@ -150,9 +149,32 @@ public class HRDashboardOperationalStaffReader(
 }
 
 internal sealed record DashboardAttendanceDay(
-	DashboardEmployee Employee, EmployeeAttendance? Record, HRDashboardDailyStatus Status,
+	DashboardEmployee Employee, DashboardMark? Record, HRDashboardDailyStatus Status,
 	HRDashboardLeaveCoverage? LeaveCoverage, List<HRDashboardReviewFlagDto> Flags);
 
 internal sealed record DashboardStaffPopulation(
-	List<DashboardEmployee> Employees, HRDashboardFilterOptionsDto Filters,
+	List<DashboardEmployee> Employees,
 	Dictionary<Guid, List<Guid>> StageIds, Dictionary<Guid, string> StageNames, Dictionary<Guid, string> ShiftNamesByEmployee);
+
+internal sealed record DashboardMark(Guid Id, Guid EmployeeId, DateOnly Date, EmployeeAttendanceStatusType StatusType,
+	AttendanceRecordSource Source, DateTimeOffset? TimeIn, DateTimeOffset? TimeOut, DateTime ChangedAt)
+{
+	internal bool HasConflict { get; private init; }
+
+	internal static Dictionary<(Guid, DateOnly), DashboardMark> Index(List<DashboardMark> marks)
+	{
+		var result = new Dictionary<(Guid, DateOnly), DashboardMark>(marks.Count);
+		foreach (var mark in marks)
+		{
+			var key = (mark.EmployeeId, mark.Date);
+			if (result.TryAdd(key, mark)) continue;
+
+			// Preserve historical duplicates' review flag regardless of which record wins.
+			var previous = result[key];
+			var latest = mark.ChangedAt > previous.ChangedAt ||
+				(mark.ChangedAt == previous.ChangedAt && mark.Id.CompareTo(previous.Id) < 0) ? mark : previous;
+			result[key] = latest with { HasConflict = previous.HasConflict || previous.StatusType != mark.StatusType };
+		}
+		return result;
+	}
+}

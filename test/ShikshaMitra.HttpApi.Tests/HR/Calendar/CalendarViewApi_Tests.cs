@@ -29,11 +29,11 @@ namespace ShikshaMitra.HR.Calendar;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
+public class CalendarViewApi_Tests : ShikshaMitraApiTestBase, IClassFixture<IsolatedHrCalendarTestFactory>
 {
 	private const string BaseUrl = "/api/calendar";
 
-	public CalendarViewApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
+	public CalendarViewApi_Tests(IsolatedHrCalendarTestFactory factory) : base(factory) { }
 
 	#region Tier 0 - Critical
 

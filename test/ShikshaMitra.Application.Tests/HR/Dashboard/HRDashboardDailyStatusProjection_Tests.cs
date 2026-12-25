@@ -63,9 +63,46 @@ public class HRDashboardDailyStatusProjection_Tests
 		page.Items.Count.ShouldBe(25);
 		page.Items.First().EmployeeCode.ShouldBe("STAFF-100");
 		page.Items.Last().EmployeeCode.ShouldBe("STAFF-148");
-		input.Search = "staff-10";
-		page = HRDashboardDailyStatusProjection.Page(rows, input, "2026-10-01", DateTimeOffset.UtcNow);
+		var matches = rows.Where(x => HRDashboardDailyStatusProjection.MatchesSearch(x.Name, x.EmployeeCode, "staff-10")).ToList();
+		page = HRDashboardDailyStatusProjection.Page(matches, input, "2026-10-01", DateTimeOffset.UtcNow);
 		page.TotalCount.ShouldBe(5);
 		page.Items.ShouldBeEmpty();
+	}
+
+	[Fact]
+	public void Review_filter_should_select_flagged_staff_without_changing_their_primary_status()
+	{
+		var flagged = new HRDashboardStaffDto
+		{
+			Name = "B", Status = HRDashboardDailyStatus.Present,
+			ReviewFlags = [new(HRDashboardReviewFlagCode.IncompletePunch, "Incomplete punch")]
+		};
+		var input = new HRDashboardStaffInput { Status = "Review", MaxResultCount = 1 };
+		var page = HRDashboardDailyStatusProjection.Page(
+			[new() { Name = "A", Status = HRDashboardDailyStatus.Present }, flagged], input, "2026-10-01", DateTimeOffset.UtcNow);
+		page.TotalCount.ShouldBe(1);
+		page.Items.Single().ShouldBeSameAs(flagged);
+		page.Items.Single().Status.ShouldBe(HRDashboardDailyStatus.Present);
+		input.Status.ShouldBe("Review");
+	}
+
+	[Fact]
+	public void Duplicate_marks_should_keep_latest_status_stable_ties_and_review_evidence()
+	{
+		var date = new DateOnly(2026, 10, 1);
+		var employee = Guid.NewGuid();
+		var early = new DashboardMark(Guid.NewGuid(), employee, date, EmployeeAttendanceStatusType.FullDayLeave,
+			AttendanceRecordSource.Manual, null, null, DateTime.UnixEpoch);
+		var newer = early with { StatusType = EmployeeAttendanceStatusType.Present, ChangedAt = DateTime.UnixEpoch.AddHours(1) };
+		var winner = newer with { Id = Guid.Empty, Source = AttendanceRecordSource.Correction };
+		var next = newer with { Date = date.AddDays(1) };
+		foreach (var marks in new[] { new[] { early, newer, winner, next }, new[] { next, winner, newer, early } })
+		{
+			var days = DashboardMark.Index(marks.ToList());
+			days.Count.ShouldBe(2);
+			days[(employee, date)].Source.ShouldBe(AttendanceRecordSource.Correction);
+			days[(employee, date)].HasConflict.ShouldBeTrue();
+			days[(employee, next.Date)].HasConflict.ShouldBeFalse();
+		}
 	}
 }

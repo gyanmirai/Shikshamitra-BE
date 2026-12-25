@@ -346,6 +346,9 @@ public partial class HRDashboardApi_Tests : ShikshaMitraApiTestBase
 		allStaff.Count.ShouldBe(staff.TotalCount);
 		var summary = overview.Summary;
 		summary.NeedsReview.ShouldBe(allStaff.Count(row => row.ReviewFlags.Count > 0));
+		var review = await Client.GetFromJsonAsync<HRDashboardStaffPageDto>($"{BaseUrl}/staff?status=Review&maxResultCount=1", JsonOptions);
+		review!.TotalCount.ShouldBe(summary.NeedsReview);
+		review.Items.ShouldAllBe(row => row.ReviewFlags.Count > 0);
 		(summary.Present + summary.Absent + summary.OnLeave + summary.HalfDay + summary.NotMarked + summary.NotScheduled + summary.NeedsSetup).ShouldBe(summary.StaffCount);
 		foreach (var status in new[] { "Present", "Absent", "OnLeave", "HalfDay", "NotMarked", "NotScheduled", "NeedsSetup" })
 		{
@@ -413,6 +416,11 @@ public partial class HRDashboardApi_Tests : ShikshaMitraApiTestBase
 		}
 		var staff = await Client.GetFromJsonAsync<HRDashboardStaffPageDto>($"{BaseUrl}/staff?date=2026-05-23&search={employee.EmployeeCode}", JsonOptions);
 		staff!.Items.ShouldHaveSingleItem().Status.ShouldBe(HRDashboardDailyStatus.Present);
+		var search = Uri.EscapeDataString($"  {staff.Items.Single().Name.ToLowerInvariant()}  ");
+		var pastEnd = await Client.GetFromJsonAsync<HRDashboardStaffPageDto>(
+			$"{BaseUrl}/staff?date=2026-05-23&search={search}&status=Present&skipCount=1&maxResultCount=1", JsonOptions);
+		pastEnd!.TotalCount.ShouldBe(1);
+		pastEnd.Items.ShouldBeEmpty();
 		var after = await Client.GetFromJsonAsync<HRDashboardOverviewDto>($"{BaseUrl}/overview?date=2026-05-23", JsonOptions);
 		after!.Summary!.Present.ShouldBe(before!.Summary!.Present + 1);
 		after.Summary.StaffCount.ShouldBe(before.Summary.StaffCount);

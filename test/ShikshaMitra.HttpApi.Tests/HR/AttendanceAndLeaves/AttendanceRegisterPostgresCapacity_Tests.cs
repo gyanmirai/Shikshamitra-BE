@@ -221,7 +221,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 		}
 
 		private async Task<(DateOnly First, Guid[] EmployeeIds)> SeedAsync(int staffCount, SchoolSeed? school = null,
-			DateOnly? start = null, bool seedMarks = true, string? exportSchool = null)
+			DateOnly? start = null, bool seedMarks = true, string? exportSchool = null, int[]? punchOffsets = null)
 		{
 			using var scope = Factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
@@ -263,7 +263,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 				new EmployeeShiftAssignment(Guid.NewGuid(), employee.Id, shift, first)));
 			var zone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
 			var punches = employees.SelectMany(employee =>
-				markedOffsets.Select(offset =>
+				(punchOffsets ?? markedOffsets).Select(offset =>
 				{
 					var date = first.AddDays(offset);
 					var arrival = shift.StartTime.AddMinutes(5);

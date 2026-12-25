@@ -112,11 +112,13 @@ public partial class PayslipCorrectionAppService
 				System.Globalization.DateTimeStyles.None, out var targetMonth) ||
 			string.CompareOrdinal(input.TargetMonth, correction.SourceMonth) <= 0)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		var eligible = await EmployeeScope.ResolveScopedEmployeesByIdsAsync(targetMonth.Year, targetMonth.Month, [correction.EmployeeId], false);
+		var eligible = await EmployeeScope.ResolveScopedTargetIdsAsync(targetMonth.Year, targetMonth.Month, [correction.EmployeeId]);
 		if (eligible.Count != 1) throw new BusinessException(HRErrorCodes.PayrollPreviewNotFound);
+		var targetRevision = await fence.LockMonthAsync(input.TargetMonth);
 		var run = await previewRuns.GetAsync(input.PreviewRunId);
-		var targetRevision = await fence.LockMonthAsync(run.Month);
-		if (run.Month != input.TargetMonth || run.Status != "SUCCEEDED" || run.InputRevision != targetRevision)
+		var previews = LazyServiceProvider.LazyGetRequiredService<PayrollPreviewRunAppService>();
+		if (run.Month != input.TargetMonth || run.Status != "SUCCEEDED" || run.InputRevision != targetRevision ||
+			!run.HasCurrentCalculationVersion || !await previews.IsLatestCompletedRunAsync(run))
 			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		var target = await snapshots.FindAsync(x => x.EmployeeId == correction.EmployeeId && x.MonthYear == input.TargetMonth);
 		if (target == null || target.IsLocked || await slips.AnyAsync(x => x.EmployeeId == correction.EmployeeId &&

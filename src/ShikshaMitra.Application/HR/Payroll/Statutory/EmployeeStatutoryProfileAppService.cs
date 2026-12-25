@@ -37,13 +37,14 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 		var query = (await employeeScope.GetScopedEmployeeQueryAsync(includeUnknownStageEmployees: true)).Where(employee =>
 			!locked.Any(snapshot => snapshot.EmployeeId == employee.Id && snapshot.MonthYear == monthKey && snapshot.IsLocked) &&
 			!issued.Any(slip => slip.EmployeeId == employee.Id && slip.MonthYear == monthKey && (slip.Status == SalarySlipStatus.Finalized || slip.Status == SalarySlipStatus.Paid)));
-		if (!string.IsNullOrWhiteSpace(search))
-		{
-			var term = search.Trim();
-			query = query.Where(x => (x.FirstName ?? "").Contains(term) || (x.LastName ?? "").Contains(term) || (x.EmployeeCode ?? "").Contains(term));
-		}
+		var term = search?.Trim().ToLowerInvariant();
+		if (!string.IsNullOrEmpty(term))
+			query = query.Where(x =>
+				((x.FirstName ?? "") + " " + (x.LastName ?? "")).ToLower().Contains(term) ||
+				(x.EmployeeCode != null && x.EmployeeCode.ToLower().Contains(term)));
 		var total = await AsyncExecuter.CountAsync(query);
 		var size = Math.Clamp(pageSize, 1, 100); var offset = checked((Math.Clamp(page, 1, 100000) - 1) * size);
+		if (offset >= total) return new() { TotalCount = total };
 		var staff = await AsyncExecuter.ToListAsync(query.OrderBy(x => x.EmployeeCode).ThenBy(x => x.Id).Skip(offset).Take(size)
 			.Select(x => new { x.Id, x.FirstName, x.LastName, x.EmployeeCode }));
 		var profiles = await resolver.ResolveAsync(effective, staff.Select(x => x.Id).ToList());

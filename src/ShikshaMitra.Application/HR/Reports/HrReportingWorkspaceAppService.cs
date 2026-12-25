@@ -15,7 +15,6 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
-using Volo.Abp.BlobStoring;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.SettingManagement;
 
@@ -27,7 +26,7 @@ public partial class HrReportingWorkspaceAppService(
 	IRepository<HrReportRun, Guid> runs, IRepository<HrReportRunPage, Guid> pages,
 	HrReportingTemplateService templates, HrReportingAccess access, HrReportingDataReader reader,
 	IUserScopeService scopes, HrReportExportScopeAuthorizationService scopeAuthorization, HrReportingCapturedAccess capturedAccess,
-	HrReportingAdmission admission, IBlobContainer blobs, HrAuditWriter audit,
+	HrReportingAdmission admission, HrWorkbookFiles files, HrAuditWriter audit,
 	HrReportingTimeZone reportingTimeZone, IRepository<AcademicYear, Guid> years,
 	IRepository<ProfessionalReviewCycle, Guid> cycles, IRepository<EducationMediumStage, Guid> sections, HrUserScopeAccessService hrScope,
 	ProfessionalManagementReadScopeService reviewScope, IRepository<PerformanceReviewAssignment, Guid> assignments)
@@ -141,16 +140,12 @@ public partial class HrReportingWorkspaceAppService(
 		await admission.EnqueueAsync(run.TenantId);
 		await runs.UpdateAsync(run, true);
 	}
-	public async Task<HrReportDownloadDto> DownloadAsync(Guid id, string format)
+	public async Task<HrReportFile> DownloadAsync(Guid id, string format)
 	{
 		var run = await AuthorizedAsync(id); EnsureReady(run); EnsureFormat(format);
 		if (!(format == "excel" ? run.ExcelReady : run.PdfReady)) throw new BusinessException(HRErrorCodes.ReportExportNotReady);
-		return new()
-		{
-			Bytes = await blobs.GetAllBytesAsync(BlobName(run, format)),
-			ContentType = format == "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-			FileName = $"HR-report-{run.CapturedAt:yyyyMMdd}-{run.Id.ToString()[..8]}.{(format == "pdf" ? "pdf" : "xlsx")}"
-		};
+		return await files.OpenAsync(run, format,
+			$"HR-report-{run.CapturedAt:yyyyMMdd}-{run.Id.ToString()[..8]}.{(format == "pdf" ? "pdf" : "xlsx")}");
 	}
 	internal async Task<HrReportRun> AuthorizedAsync(Guid id)
 	{

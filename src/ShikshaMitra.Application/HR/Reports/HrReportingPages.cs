@@ -59,6 +59,25 @@ internal static class HrReportingPages
 		}
 	}
 
+	// XLSX consumes one page before advancing. Parse once per page instead of allocating
+	// a separate JsonDocument for every object-typed cell in the general reader.
+	internal static async IAsyncEnumerable<List<Dictionary<string, object?>>> WorkbookPagesAsync(
+		HrReportRun run, IRepository<HrReportRunPage, Guid> pages, IAsyncQueryableExecuter executor)
+	{
+		await foreach (var (_, rows) in JsonPagesAsync(run, pages, executor))
+		{
+			var page = new List<Dictionary<string, object?>>(rows.GetArrayLength());
+			foreach (var row in rows.EnumerateArray())
+			{
+				var cells = new Dictionary<string, object?>(row.GetPropertyCount(), StringComparer.Ordinal);
+				foreach (var property in row.EnumerateObject())
+					cells[property.Name] = property.Value.ValueKind == JsonValueKind.Null ? null : property.Value.ToString();
+				page.Add(cells);
+			}
+			yield return page;
+		}
+	}
+
 	internal static async IAsyncEnumerable<(int Number, JsonElement Rows)> JsonPagesAsync(
 		HrReportRun run, IRepository<HrReportRunPage, Guid> pages, IAsyncQueryableExecuter executor,
 		int[]? selectedPages = null)

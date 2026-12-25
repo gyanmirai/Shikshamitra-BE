@@ -124,6 +124,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		services.AddHostedService<ShikshaMitra.Diagnostics.ApiRequestTimingObserver>();
 		services.AddSingleton<ShikshaMitra.Middleware.AttendanceDeviceAdmission>();
 		services.AddHostedService<ShikshaMitra.Diagnostics.HrReadActivationWarmup>();
+		services.AddHostedService<HrReportingWakeupWorker>();
 		services.AddRateLimiter(options =>
 		{
 			options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;

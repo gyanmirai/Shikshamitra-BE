@@ -35,6 +35,8 @@ public class HrReportingWorkspaceController(IHrReportingWorkspaceAppService work
 	[HttpGet("runs/{id:guid}/download")]
 	public async Task<IActionResult> DownloadAsync(Guid id, string format)
 	{
-		var file = await workspace.DownloadAsync(id, format); return File(file.Bytes, file.ContentType, file.FileName);
+		var file = await workspace.DownloadAsync(id, format);
+		if (file.Length.HasValue) Response.ContentLength = file.Length;
+		return File(file.Content, file.ContentType, file.FileName);
 	}
 }

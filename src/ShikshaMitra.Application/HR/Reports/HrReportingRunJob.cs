@@ -37,7 +37,7 @@ public class HrReportingRunJob(IRepository<HrReportRun, Guid> runs, IRepository<
 	public override async Task ExecuteAsync(HrReportingRunJobArgs args)
 	{
 		using var changeTenant = tenant.Change(args.TenantId);
-		// A failure before the claim commits leaves the request queued. Let ABP redeliver its notification.
+		// A failure before the claim commits leaves the request queued. The next queue scan can claim it.
 		var claimed = false;
 		try
 		{

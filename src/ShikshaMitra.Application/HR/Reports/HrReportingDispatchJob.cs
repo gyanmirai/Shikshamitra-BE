@@ -8,21 +8,22 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Reports;
 
-// One durable notification per accepted request. Pick the school when capacity is available,
-// not when the notification enters an ABP worker's local batch.
+// Existing ABP deliveries can still request a turn while old worker queues drain.
 public sealed class HrReportingDispatchArgs { }
 
 public class HrReportingDispatchJob(IHrReportingQueue queue, IUnitOfWorkManager units, ICurrentTenant tenant,
-	IBackgroundJobManager jobs, IServiceScopeFactory scopes)
+	IServiceScopeFactory scopes)
 	: AsyncBackgroundJob<HrReportingDispatchArgs>, ITransientDependency
 {
-	public override async Task ExecuteAsync(HrReportingDispatchArgs args)
+	public override Task ExecuteAsync(HrReportingDispatchArgs args) => DispatchAsync();
+
+	public async Task<bool> DispatchAsync()
 	{
 		using var host = tenant.Change(null);
 		using var dispatch = units.Begin(requiresNew: true, isTransactional: false);
-		if (!await queue.TryDispatchAsync(ExecuteWorkAsync))
-			await jobs.EnqueueAsync(args, delay: TimeSpan.FromSeconds(2));
+		var dispatched = await queue.TryDispatchAsync(ExecuteWorkAsync);
 		await dispatch.CompleteAsync();
+		return dispatched;
 	}
 
 	private async Task ExecuteWorkAsync(HrReportingWork work)
@@ -41,12 +42,11 @@ public class HrReportingDispatchJob(IHrReportingQueue queue, IUnitOfWorkManager 
 	}
 }
 
-public class HrReportingAdmission(IHrReportingQueue queue, IBackgroundJobManager jobs) : ITransientDependency
+public class HrReportingAdmission(IHrReportingQueue queue) : ITransientDependency
 {
 	public async Task EnqueueAsync(Guid? tenantId)
 	{
-		if (!await queue.HasCapacityAsync(tenantId))
+		if (!await queue.TryAdmitAsync(tenantId))
 			throw HrReportingEngine.Invalid("Four reports are already waiting for this school. Please try again shortly.");
-		await jobs.EnqueueAsync(new HrReportingDispatchArgs());
 	}
 }

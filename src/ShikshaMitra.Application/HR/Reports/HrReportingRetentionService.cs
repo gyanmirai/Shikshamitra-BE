@@ -13,7 +13,7 @@ namespace ShikshaMitra.HR.Reports;
 
 public class HrReportingRetentionService(IRepository<HrReportRun, Guid> runs, IRepository<HrReportRunPage, Guid> pages,
 	IRepository<HrReportExportJob, Guid> exports, IClock clock, IAsyncQueryableExecuter executor,
-	IBlobContainer blobs, IUnitOfWorkManager uows) : ITransientDependency
+	IBlobContainer blobs, HrWorkbookFiles files, IUnitOfWorkManager uows) : ITransientDependency
 {
 	public async Task PurgeAsync()
 	{
@@ -32,7 +32,7 @@ public class HrReportingRetentionService(IRepository<HrReportRun, Guid> runs, IR
 		var expired = await executor.ToListAsync((await runs.GetQueryableAsync()).Where(x => x.ExpiresAt <= clock.Now && x.Status != "Expired").OrderBy(x => x.ExpiresAt).Take(100));
 		foreach (var run in expired)
 		{
-			await blobs.DeleteAsync(HrReportingWorkspaceAppService.BlobName(run, "excel"));
+			await files.DeleteAsync(run);
 			await blobs.DeleteAsync(HrReportingWorkspaceAppService.BlobName(run, "pdf"));
 			await pages.DeleteAsync(x => x.RunId == run.Id);
 			run.Expire(clock.Now); await runs.UpdateAsync(run);

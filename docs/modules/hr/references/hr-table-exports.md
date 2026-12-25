@@ -45,14 +45,19 @@ Action controls are excluded and sensitive values retain the owning reader maski
 ## Scheduling across schools
 
 The report run is the durable record of work.
-Each accepted capture, table export or file preparation enqueues an ABP notification in the same transaction.
+Each accepted capture, table export or file preparation sends a payload-free PostgreSQL `NOTIFY hr_report_ready` in the same transaction.
+Only committed submissions wake listeners.
 PostgreSQL admits up to four waiting items per school.
 A request above the limit returns a validation error and can be resubmitted when the queue clears.
 The dispatcher chooses the oldest waiting run for each school and favors schools with the least recent service.
 It reads routing metadata across schools, then restores the chosen school and rechecks the owner's current access in the job.
 Session advisory locks allow two simultaneous jobs in a shared PostgreSQL database and one per school.
-A busy worker defers its notification by two seconds, subject to the ABP polling interval.
-Use session-based connections for this worker and drain older job types before a rolling upgrade.
+Enable both background jobs and background workers on each processing host.
+Each such host reserves one additional unpooled session for `LISTEN`, scans after subscription, coalesces signals and drains eligible work serially.
+A 30-second scan covers missed signals and a disconnected listener triggers a scan and reconnect every five seconds.
+Keep session-based connections for listeners and advisory locks.
+Drain old workers and upgrade all API readers before allowing new workers to publish block-based files.
+Old readers cannot serve the new format.
 Database serialization failures and deadlocks retry the complete affected transaction up to twice with jitter.
 Ambiguous database commits are excluded from that retry policy.
 This queue covers the report workspace and shared table exports.
@@ -72,8 +77,15 @@ For larger results the worker merges sorted runs, breaking ties by capture order
 Each merge reads at most 16 runs at once, with one block per run.
 Blocks close after reaching 32 KiB at a row boundary.
 Additional merge passes use additional temporary disk space.
-The renderer reads staged pages in order and writes the compressed workbook in 256 KiB blocks before allocating the final byte array.
-Large sorts and workbooks require a writable temporary directory with enough free space for the job.
+The renderer reads staged pages in order and writes the compressed ZIP into 256 KiB blocks in the school's database blob container.
+A wide row can queue more than one block before the next drain.
+Each saved block is detached from EF tracking within the transaction.
+The run records `excelBlockLengthV1` and becomes ready only after the final block and ZIP directory succeed.
+Rollback discards all staged blocks.
+Downloads check ownership and access, set the length and read one block at a time in short units of work.
+Retention removes every numbered block under the run's `.excel/v1/` prefix.
+Existing single-blob files and PDF keep their original storage path.
+Large sorts and workbooks with many escaped strings require a writable temporary directory with enough free space for the job.
 Each scratch file uses exclusive access, delete on close and block protection with an in-memory key unique to that operation.
 Scratch I/O failures fail the attempt without publishing a partial file.
 Cancellation and failed attempts cannot publish an incomplete file.
@@ -106,7 +118,6 @@ A capture processes whole employees in windows of at most 2,000 staff-dates with
 Detail layouts without report-level sorting or charts stage these windows inside one repeatable-read transaction.
 Report-level sorts, charts, summaries and matrices still retain the combined input.
 Staff identities, leave intervals and shift assignments remain scoped to the selection.
-The final workbook and download still use byte arrays.
 
 Staff directory reads use current database UserScope rather than role-name claims.
 The existing own-record exception is preserved.
@@ -141,8 +152,9 @@ Header filters apply after capture, so narrow the period, staff, organization or
 Every new query request recaptures its population.
 The XLSX writer streams worksheet XML into the compressed package, avoiding a second in-memory workbook model.
 Text stays literal, including formula-like values.
-Only strings requiring SpreadsheetML escapes are held for the shared string part.
-Operational captures, exceptional Excel shared strings and the final byte array for blob storage can still grow with export size.
+Only strings requiring SpreadsheetML escapes use the shared string part.
+The writer spills these strings to protected scratch at 64 Ki characters and replays them in insertion order.
+Operational captures, staff sets, sort metadata and PDF buffers can still grow with export size.
 Successful jobs log the allowlisted table, format, row and byte counts and elapsed capture, render and persistence times without query content or staff identifiers.
 
 Synthetic owning-reader measurements on this Windows host: 10,000 rows / 100 pages / 288 ms / about 50.5 MB allocated; 25,000 rows / 250 pages / 544 ms / about 120.4 MB allocated. Both return ten response rows and reuse the same captured population for export within the operation. These measurements exclude production database latency and are allocation totals, not peak resident memory. They do not establish performance at 500,000 rows. Changed-population and over-cap tests explicitly verify failure rather than partial answers. No migration, permission grant, hierarchy expansion or production data mutation is required.

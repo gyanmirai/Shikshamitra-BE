@@ -31,7 +31,7 @@ public class HrTableExportJobArgs
 
 public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<HrReportRunPage, Guid> pages,
 	HrTableExportSources sources, HrTableExportAccess access, HrReportingAccess principals, ICurrentPrincipalAccessor principal,
-	IHrReportingRunLock runLock, HrReportingRunCancellation cancellation, IBlobContainer blobs, ICurrentTenant tenant,
+	IHrReportingRunLock runLock, HrReportingRunCancellation cancellation, IBlobContainer blobs, HrWorkbookFiles files, ICurrentTenant tenant,
 	IUnitOfWorkManager uows, IClock clock, ITenantRepository tenants, IRepository<PayslipSettings, Guid> settings,
 	IAsyncQueryableExecuter executor, ILogger<HrTableExportJob> logger, PayrollDocumentSchoolService school,
 	IHrReportPageWriter pageWriter, IServiceScopeFactory scopes)
@@ -40,7 +40,7 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 	public override async Task ExecuteAsync(HrTableExportJobArgs args)
 	{
 		using var changeTenant = tenant.Change(args.TenantId);
-		// A failure before the claim commits leaves the request queued. Let ABP redeliver its notification.
+		// A failure before the claim commits leaves the request queued. The next queue scan can claim it.
 		var claimed = false;
 		try
 		{
@@ -157,21 +157,28 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 			SchoolName = result.SchoolName, SchoolAddress = result.SchoolAddress, Warnings = result.Warnings
 		}, HrReportingEngine.Json));
 		var renderStarted = Stopwatch.GetTimestamp();
-		var bytes = request.Format == "pdf" ? HrReportingDocumentWriter.Pdf(current, result)
-			: await HrReportingDocumentWriter.ExcelAsync(current, result,
-				stagedCount.HasValue ? HrReportingPages.ReadAsync(current, pages, executor) : null);
+		long length;
+		if (request.Format == "pdf")
+		{
+			var bytes = HrReportingDocumentWriter.Pdf(current, result);
+			await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(current, request.Format), bytes, overrideExisting: false);
+			length = bytes.Length;
+		}
+		else
+			length = await files.SaveAsync(current, result,
+				stagedCount.HasValue ? HrReportingPages.WorkbookPagesAsync(current, pages, executor) : null,
+				() => cancellation.EnsureActiveAsync(current));
 		var rendered = Stopwatch.GetTimestamp();
 		if (!stagedCount.HasValue)
 			foreach (var page in HrReportingEngine.CreatePages(current, result))
 				await pages.InsertAsync(page);
 		result.Rows = [];
 		await cancellation.EnsureActiveAsync(current);
-		await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(current, request.Format), bytes, overrideExisting: false);
 		current.AttachExport(request.Format);
 		await runs.UpdateAsync(current, true); await capture.CompleteAsync();
 		logger.LogInformation(
-			"HR table export completed for {Table} in {Format} with {RowCount} rows, {Bytes} bytes, capture {CaptureMs} ms, render {RenderMs} ms, persist {PersistMs} ms.",
-			request.Table, request.Format, current.RowCount, bytes.Length,
+			"HR table export completed for {Table} in {Format} with {RowCount} rows, {Bytes} bytes, capture {CaptureMs} ms, render and store {RenderMs} ms, finalize {PersistMs} ms.",
+			request.Table, request.Format, current.RowCount, length,
 			(long)Stopwatch.GetElapsedTime(started, renderStarted).TotalMilliseconds,
 			(long)Stopwatch.GetElapsedTime(renderStarted, rendered).TotalMilliseconds,
 			(long)Stopwatch.GetElapsedTime(rendered).TotalMilliseconds);

@@ -21,6 +21,9 @@ public class StudentPortalTokenController : TokenController
 	private StudentPortalLoginService PortalLogin => LazyServiceProvider.LazyGetRequiredService<StudentPortalLoginService>();
 	private TenantActivityChecker TenantActivity => LazyServiceProvider.LazyGetRequiredService<TenantActivityChecker>();
 
+	protected override Task UpdateUserLastSignInTimeAsync(IdentityUser user) =>
+		LazyServiceProvider.LazyGetRequiredService<LastSignInWriter>().RecordAsync(user.Id, DateTimeOffset.UtcNow);
+
 	protected override async Task ReplaceEmailToUsernameOfInputIfNeeds(OpenIddictRequest request)
 	{
 		await base.ReplaceEmailToUsernameOfInputIfNeeds(request);

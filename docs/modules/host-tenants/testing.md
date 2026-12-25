@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-12-23
+updated_on: 2026-12-25
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -39,6 +39,19 @@ Its routing tests switch between schools, open an independent nested unit, resol
 They verify one routing store activation per unit while independent activity checks still read current status.
 `test/ShikshaMitra.HttpApi.Tests/TenantSettings/TenantAuthorizationApi_Tests.cs` preserves school own-tenant reads and denies cross-tenant operations.
 `test/ShikshaMitra.HttpApi.Tests/TenantSettings/HostAdministratorBootstrapper_Tests.cs` verifies secure missing-account creation, idempotence and preservation of existing passwords, memberships and role grants.
+
+## Concurrent sign-ins
+
+Run `LastSignInWriter_Tests` for the host and school paths, including rollback, older callbacks and a change of tenant.
+For [the two-host test](../../../test/ShikshaMitra.HttpApi.Tests/MultiTenancy/ConcurrentSignInPostgres_Tests.cs), set `SIGNIN_TEST_POSTGRES` to its own empty loopback database named `payroll_tests_*` for the shared PostgreSQL fixture.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~ConcurrentSignInPostgres_Tests"` and verify the test ran without skips.
+The test pauses the first account update and overlaps a second successful sign-in on another API host.
+Both grants must succeed, both security logs must persist and the newer time must win.
+
+The [timestamp writer](../../../src/ShikshaMitra.HttpApi.Host/Controllers/LastSignInWriter.cs) runs after the grant commits in the original tenant.
+It locks only the matching PostgreSQL account before reading the current identity record in a new transaction.
+The identity manager still performs the update.
+Check the writer warnings as well as HTTP results when measuring concurrent sign-ins because a failed timestamp update cannot undo a committed grant.
 
 ## Local evidence (2026-10-08)
 

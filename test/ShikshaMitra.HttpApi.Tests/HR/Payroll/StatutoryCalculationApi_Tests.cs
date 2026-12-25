@@ -105,6 +105,28 @@ public class StatutoryCalculationApi_Tests(ShikshaMitraApiTestFactory factory) :
 		finally { http.HttpContext = prior; }
 	}
 	[Fact]
+	public async Task Registration_readiness_matches_displayed_staff_name_and_code_case_insensitively()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var staff = await EmployeeTestHelper.CreateEmployeeAsync(Client, "RegistrationSearch");
+		var name = $"{staff.FirstName} {staff.LastName}";
+		staff.EmployeeCode.ShouldNotBeNullOrWhiteSpace();
+		foreach (var term in new[] { name, staff.EmployeeCode })
+		{
+			var search = Uri.EscapeDataString($"  {term.ToLowerInvariant()}  ");
+			var url = $"/api/payroll/statutory-profile/readiness?search={search}&pageSize=1";
+			var page = await GetAndReadAsync<PayrollRegistrationReadinessDto>(url);
+			page.TotalCount.ShouldBe(1);
+			var row = page.Items.ShouldHaveSingleItem();
+			row.EmployeeId.ShouldBe(staff.Id);
+			row.EmployeeName.ShouldBe(name);
+			var pastEnd = await GetAndReadAsync<PayrollRegistrationReadinessDto>(url + "&page=2");
+			pastEnd.TotalCount.ShouldBe(1);
+			pastEnd.Items.ShouldBeEmpty();
+		}
+	}
+
+	[Fact]
 	public async Task Registration_readiness_and_logo_upload_use_payroll_scope_gateways()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();

@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-24
+updated_on: 2026-12-25
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -63,6 +63,8 @@ Configuration writes continue through their existing authorized endpoints, and o
 
 ## Employee picker lookup
 
+`GET /api/employees` accepts one-based `page` (1 to 1,000,000) and `pageSize` (1 to 500, default 10).
+The directory and picker validate page bounds before calculating the offset.
 `GET /api/employees/options` accepts one-based `page` (1 to 1,000,000), `pageSize` (1 to 50, default 25), optional `search`, and optional `status`.
 The response contains `items` with `id`, `fullName`, and numeric `status`, plus `hasMore`.
 Name, employee-code, email, and phone searches use the directory's existing search semantics.
@@ -399,6 +401,7 @@ The target leave model uses paid and unpaid rule buckets inside leave policies.
 Do not reintroduce removed leave-type behavior without product approval.
 
 Self-service leave access requires exactly one current staff link to an active user account in the same school.
+Full-day and half-day self-service details return `/api/leave-management/my/{id}/attachment` when a file is available.
 A matching email, a seeded login alias or a role claim alone grants no access.
 An administrator acting without a staff profile needs persisted admin membership and school-wide HR scope.
 Managers' leave reads cover their own requests and staff linked through up to 64 reporting levels in the current school.
@@ -1071,6 +1074,9 @@ Payslip reads require an existing Finalized or Paid slip and its issued document
 Existing saved salary-register/statement definitions may declare the retired `includeDrafts` parameter. Validation removes that exact declaration from the working definition so preview, queued generation and saving remain usable with `IncludeDrafts=false`; explicit true run requests remain rejected. Reading or previewing never rewrites the stored published revision, and saving persists the normalized definition as the next ordinary revision. Captured legacy draft-report guards remain in force.
 
 `GET /api/payroll/salary-slips/availability?employeeId=&monthYear=&academicYearId=` requires GenerateSalarySlip.View and the existing employee scope. The optional academic year identifies preview context; issued history remains readable independently of that current context. Its read-only response contains `employeeId`, canonical `monthYear` (`yyyy-MM`), `status`, fixed `message`, and `canViewPayslip`, with no monetary or draft evidence. Status is `NOT_PREPARED`, `PREPARING`, `FAILED`, `PENDING`, `REVIEWED`, `UNAVAILABLE`, `ISSUANCE_REQUIRED`, or `AVAILABLE`; only `AVAILABLE` enables payslip reads. `UNAVAILABLE` identifies an authorized staff member outside the eligible payroll population for that month and asks for employment-date/eligibility review without advising an impossible preparation or lock action.
+Only a preview using the current calculation version can report `PREPARING`, `FAILED` or `REVIEWED`.
+For `REVIEWED`, the latest successful preview must also match the current payroll input revision and the employee's saved review.
+
 Background delivery from payroll locking rechecks the recorded RunPayroll.Lock action, so an approver does not need RunPayroll.Add to distribute an already reviewed payroll.
 Manual Send/Resend and direct payslip issuance retain GenerateSalarySlip.Add; delivery still revalidates the actor, tenant, employee scope, current revision and recipient.
 A retried Send request returns the same attempt; deliberate resend uses a new key.
@@ -1213,7 +1219,7 @@ Missing required salary rules, invalid selected components, unknown coverage, st
 | --- | --- |
 | GET /api/employees/{employeeId}/payroll/statutory-profile | Employee UserScope and the applicable CompensationRevisions.View or StatutorySchemes.View; identifiers are projected only for authorized schemes. |
 | PUT /api/employees/{employeeId}/payroll/statutory-profile | CompensationRevisions.Manage for PF and StatutorySchemes.ManageEnrollment for ESIC, with employee scope, concurrency stamp and a GUID idempotency key. |
-| GET /api/payroll/statutory-profile/readiness | RunPayroll.View and scoped employees; bounded page size of 100, flags and number-presence only. |
+| GET /api/payroll/statutory-profile/readiness | RunPayroll.View and scoped employees. Search matches the displayed first and last name or staff code without case sensitivity before paging. Returns up to 100 rows with flags and number presence only. |
 | POST /api/payroll/payslip-settings/logo | GenerateSalarySlip.Add and HR-wide UserScope; tenant-owned PNG/JPEG, 2 MiB maximum, validated dimensions and decoded pixels. |
 | POST /api/hr/reports/preview | Existing HR Reports View; payroll_statement requires one employee and an inclusive month range, payroll_register requires one month. |
 | POST /api/hr/reports/exports | Existing salary-source View access; queued PDF/Excel exports with ownership, current scope, limits and expiry. |

@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-12-24
+updated_on: 2026-12-25
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -169,6 +169,8 @@ Leave workflows use policy rules and affect payroll:
 | Year-end settlement | Preview unused paid leave, carry eligible days forward, and post eligible encashment to payroll on finalization | Pending leave, target policy, payroll basis and gross, payroll lock, and duplicate posting |
 
 Submission and leave actions take the tenant payroll write lock followed by the employee write lock.
+Automatic and manual approval both clear the employee's unlocked, unissued payroll snapshots and associated reviews for the months covered by the request.
+Pending requests leave those reviews intact.
 New requests require active staff.
 Submission and approval check the entire date range against the joining date and the inclusive last employment day, even for unlimited or negative-balance rules.
 The creation date is the fallback when the joining date is missing.
@@ -294,7 +296,8 @@ Eligible components with zero earned wages produce zero employee and employer PF
 Update the affected salary structure to match its assigned PF rule, then run a fresh preview and review before locking or finalizing.
 The same blocker applies to correction approval.
 
-New preview runs store calculation version `4` in `ExtraProperties`, and an absent version is `0`.
+New previews store [`PayrollPreviewRun.CurrentCalculationVersion`](../../../src/ShikshaMitra.Domain/HR/Payroll/RunPayroll/Aggregates/PayrollPreviewRun.cs) in `ExtraProperties`.
+An absent version is `0`.
 Version `4` selects Professional Tax and usable PF rules on the first day of the payroll month across salary previews and payroll.
 A rule that starts after day one first applies in a later payroll month if it remains effective then.
 Version `3` counts approved unpaid leave as attendance evidence while preserving its zero payable units.
@@ -556,6 +559,8 @@ On 2026-10-07 the user deferred DOC-15 current Gujarat legal-format verification
 This deferral does not change statutory calculations, signature fields, immutable issued records or authorization guards, and does not establish legal certification.
 Paid corrections retain the paid original and stage signed source-component differences in a selected later unlocked payroll.
 Settlement validates source review freshness, target membership, current preview evidence, reconciliation and recovery constraints under the tenant fence.
+After checking for an exact retry, settlement requires the latest successful target preview for its month, academic year, staff scope and input revision.
+Recalculating with unchanged inputs replaces the earlier preview for settlement.
 It supersedes target previews and removes the affected employee's snapshot and reviews, requiring ordinary recalculation, review and locking.
 The ordinary payroll calculation applies each committed correction once after attendance and statutory calculation, so source-period differences are neither prorated nor assessed as new target-period ESIC wages.
 Subsequent corrections start from the previous applied correction's logical source evidence and attendance without changing the paid snapshot.

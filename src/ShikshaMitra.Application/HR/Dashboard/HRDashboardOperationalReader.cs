@@ -108,13 +108,8 @@ public class HRDashboardOperationalReader(
 			!new[] { "name", "name desc", "status", "status desc" }.Contains(input.Sorting) || input.Search?.Length > 150)
 			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);
 		var scope = await scopeService.EnsureCanReadScopedEmployeesAsync();
-		var population = await staffReader.LoadPopulationAsync(input, scope, date, date);
+		var population = await staffReader.LoadPopulationAsync(input, scope, date);
 		var rows = await staffReader.ReadDayAsync(population, date);
-		if (input.Status == "Review")
-		{
-			rows = rows.Where(x => x.ReviewFlags.Count > 0).ToList();
-			input.Status = null;
-		}
 		return HRDashboardDailyStatusProjection.Page(rows, input, date.ToString("yyyy-MM-dd"), now);
 	}
 

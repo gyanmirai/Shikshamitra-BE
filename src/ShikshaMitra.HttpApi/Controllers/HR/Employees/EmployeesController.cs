@@ -21,6 +21,7 @@ namespace ShikshaMitra.Controllers.HR.Employees;
 [Authorize]
 public class EmployeesController : AbpControllerBase
 {
+	private const int MaxEmployeePage = 1_000_000;
 	private const int MaxEmployeePageSize = 500;
 
 	private readonly IEmployeeSearchAppService _searchAppService;
@@ -45,7 +46,7 @@ public class EmployeesController : AbpControllerBase
 	public virtual async Task<EmployeeListResponse> GetAllEmployeesAsync(
 		[FromQuery] Guid? mediumStageId = null,
 		[FromQuery] string? status = null,
-		[FromQuery, Range(1, int.MaxValue)] int page = 1,
+		[FromQuery, Range(1, MaxEmployeePage)] int page = 1,
 		[FromQuery, Range(1, MaxEmployeePageSize)] int pageSize = 10,
 		[FromQuery] bool? isTeaching = null,
 		[FromQuery] Guid? roleId = null,
@@ -74,7 +75,7 @@ public class EmployeesController : AbpControllerBase
 	[HttpGet("options")]
 	[ProducesResponseType(typeof(EmployeeOptionsResponse), StatusCodes.Status200OK)]
 	public Task<EmployeeOptionsResponse> GetEmployeeOptionsAsync(
-		[FromQuery, Range(1, 1000000)] int page = 1,
+		[FromQuery, Range(1, MaxEmployeePage)] int page = 1,
 		[FromQuery, Range(1, 50)] int pageSize = 25,
 		[FromQuery] string? search = null,
 		[FromQuery] string? status = null)

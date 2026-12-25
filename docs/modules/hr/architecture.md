@@ -150,6 +150,9 @@ The dashboard calendar loads group details only for active group assignments tha
 The overview aggregates scoped monthly payroll counts and last-update time in the database.
 The request-local attendance assignment index checks direct assignments before eligible groups and resolves ties by priority, latest effective date and then ascending ID.
 The daily staff page reuses the same shift snapshot for filtering and display.
+Name, staff code, teaching and department filters narrow the scoped staff before shift, stage and attendance reads.
+The two dashboards and daily staff page project only the attendance fields used for classification, duplicate resolution and displayed punches.
+They retain the most recently changed mark per employee and day, break ties by ascending ID and flag conflicting statuses.
 Slow overview section warnings record the section name and elapsed milliseconds without staff details or filters.
 Queries that explicitly require a tenant predicate use the tenant ID captured for that operation.
 

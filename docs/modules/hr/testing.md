@@ -118,6 +118,12 @@ The second school's administrator must receive HTTP 404 for the same employee an
 
 ### Dashboard checks
 
+Set `HR_ATTENDANCE_DASHBOARD_TEST_POSTGRES` to an empty disposable loopback `payroll_tests_*` database.
+Run `Dashboard_counts_and_staff_search_should_avoid_full_punch_reads` with the detailed console logger.
+The fixture adds 500 staff with five marked days each and checks seven-day totals and one employee's punches.
+It reports the first request and 80 subsequent requests per route with four concurrent readers.
+It fails if either route fetches the full punch record.
+
 Operational dashboard tests cover daily classification, count reconciliation, stable pagination, exact section grants, restricted UserScope, revoked read access, tenant isolation, request validation, and retirement of the combined Main reads.
 Run `HRDashboardDailyStatusProjection_Tests` and `HRDashboardApi_Tests` for these contracts.
 Run `HRDashboardPreviewFreshness_Tests` to check that automatic refresh and displayed staleness agree at the 24-hour boundary, including the separate five-minute retry delay after a failed refresh.

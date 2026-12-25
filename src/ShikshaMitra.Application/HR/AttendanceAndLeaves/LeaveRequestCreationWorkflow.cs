@@ -3,6 +3,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HostTenants;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using System;
@@ -22,6 +23,7 @@ public class LeaveRequestCreationWorkflow(
 	IAcademicYearRepository academicYearRepository,
 	HrAvailabilityWriteGuard availability,
 	AttendancePayrollWriteGuard payrollWriteGuard,
+	PayrollSnapshotReviewInvalidator payrollReviews,
 	LeaveActorAccessService leaveActorAccessService,
 	IEmployeeShiftWriteFence shiftFence,
 	LeaveShiftCoverageService shiftCoverage)
@@ -130,6 +132,8 @@ public class LeaveRequestCreationWorkflow(
 		}
 
 		await employeeLeaveRepository.InsertAsync(leave, autoSave: true);
+		if (leave.Status == EmployeeLeaveStatusType.Approved)
+			await payrollReviews.InvalidateLeaveAsync(leave);
 
 		return new LeaveRequestCreatedDto
 		{

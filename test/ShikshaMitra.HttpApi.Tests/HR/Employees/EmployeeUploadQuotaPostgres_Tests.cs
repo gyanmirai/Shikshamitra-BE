@@ -3,12 +3,11 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using ShikshaMitra.HR.Payroll;
 using Shouldly;
-using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.Data;
 using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
@@ -58,7 +57,6 @@ internal sealed class AttachedFactory : PayrollPostgresTestFactory
 		if (connection.Host is not ("127.0.0.1" or "localhost" or "::1") ||
 			connection.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)
 			throw new InvalidOperationException("Use a disposable loopback payroll_tests_* database.");
-		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(connection.ConnectionString)));
+		services.Configure<AbpDbConnectionOptions>(options => options.ConnectionStrings.Default = connection.ConnectionString);
 	}
 }

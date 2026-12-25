@@ -426,10 +426,18 @@ The fixture uses two synthetic schools, overlapping staff codes, different owner
 It checks queue admission, cancellation, the next school's turn, isolation, summary counts, nine detail columns, descending staff codes, ascending dates and school-local punches.
 Set `HR_ATTENDANCE_EXPORT_WIDE=1` for 200 staff, 40,000 marked days and 56,000 eligible staff-dates before the Present filter.
 Use a new database for each run.
+For [cold startup measurements](../../common/testing/api-performance-diagnostics.md#cold-startup), start fresh processes for the first sorted download, the first grouped register read and the first worker job.
+Use a previously generated file for the download and a warmed submitting API for the worker test.
+Include model construction in process costs even when the host reports ready earlier.
+Run `StartupModel_Tests` against the concrete context to cover ABP extra property conversion, school filters and key generation.
+Run `ApiRequestTiming_Tests` to check service activation, scope disposal and timing.
 Check that the PostgreSQL listener scans on subscription and wakes again on a committed submission.
 The test logs dispatch time separately from workbook assertions.
 Run `Workbook_blocks_rollback_together_and_expire_with_the_run` with the disposable reporting database above to check rollback, detached blocks and retention.
+It forces a PostgreSQL serialization failure at commit after writing the workbook, checks for leftover blocks before retry and verifies the second attempt publishes one complete file.
 It also checks for one database read per block, rejection of another school and failure on a missing block.
+Keep the default ABP PostgreSQL provider in reporting fixtures.
+Set the disposable connection through ABP options and register interceptors with `PreConfigure` so the blob context can reuse the report transaction.
 Measure download response headers and completion separately on both the direct report and table routes.
 Compare repeated requests without forced collections and record allocated bytes separately from process working set.
 When measuring API memory during queue tests, repeat with a separate worker and record each host independently.

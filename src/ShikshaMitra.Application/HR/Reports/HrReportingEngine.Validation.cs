@@ -74,7 +74,7 @@ public static partial class HrReportingEngine
 			d.Parameters.Remove("includeDrafts");
 		if (d.Parameters.Distinct().Count() != d.Parameters.Count || d.Parameters.Any(x => !dataset.Parameters.Contains(x)))
 			throw Invalid("A run parameter is not supported by this dataset.");
-		if (d.DataSource is "attendance" or "leave" or "payroll_register" or "payroll_statement" && !d.Parameters.Contains("period"))
+		if ((d.DataSource is "attendance" or "leave" or "payroll_statement" || PayrollIssuedReportBoundary.IsMonthly(d.DataSource)) && !d.Parameters.Contains("period"))
 			throw Invalid("This dataset requires a reporting period parameter.");
 		if (d.DataSource == "payroll_statement" && !d.Parameters.Contains("employeeIds"))
 			throw Invalid("Salary statements require a staff parameter.");
@@ -84,7 +84,7 @@ public static partial class HrReportingEngine
 
 	private static void ValidateLayout(HrReportDesignDto d, Dictionary<string, HrReportFieldDto> fields)
 	{
-		if ((d.Layout == "attendanceMatrix" || d.DataSource is "payroll_register" or "payroll_statement") && d.DefaultPeriod is not ("thisMonth" or "lastMonth"))
+		if ((d.Layout == "attendanceMatrix" || d.DataSource == "payroll_statement" || PayrollIssuedReportBoundary.IsMonthly(d.DataSource)) && d.DefaultPeriod is not ("thisMonth" or "lastMonth"))
 			throw Invalid("Choose This month or Last month as the default for a monthly report.");
 		if (d.Layout == "attendanceMatrix" && d.Columns.Any(x => x.Field is not ("employeeCode" or "employeeName" or "department" or "employeeId")))
 			throw Invalid("Monthly registers support staff identifier columns. Day columns are added automatically.");

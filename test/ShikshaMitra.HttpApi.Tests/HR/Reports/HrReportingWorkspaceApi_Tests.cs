@@ -197,8 +197,11 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 		catalogue.ShouldBeEmpty();
 		var options = await client.GetAsync(Root + "/workspace-options?dataset=payroll_register");
 		options.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		var generation = await client.PostAsJsonAsync(Root + "/runs", new HrReportCreateRunDto { TemplateId = "builtin:salary-register", Revision = 1 }, JsonOptions);
-		generation.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		foreach (var template in new[] { "salary-register", "pf-contributions", "esi-contributions", "professional-tax" })
+		{
+			var generation = await client.PostAsJsonAsync(Root + "/runs", new HrReportCreateRunDto { TemplateId = "builtin:" + template, Revision = 1 }, JsonOptions);
+			generation.StatusCode.ShouldBe(HttpStatusCode.Forbidden, template);
+		}
 	}
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
@@ -247,7 +250,7 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 		await PrepareAsync();
 		var response = await Client.GetAsync(Root + "/library"); response.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var templates = (await response.Content.ReadFromJsonAsync<List<HrReportLibraryTemplateDto>>(JsonOptions)).ShouldNotBeNull();
-		templates.Count(x => x.IsBuiltIn).ShouldBe(18);
+		templates.Count(x => x.IsBuiltIn).ShouldBe(21);
 		templates.ShouldNotContain(x => x.Definition.DataSource == "performance");
 		templates.ShouldContain(x => x.Id == "builtin:in-out" && x.Definition.Parameters.Contains("period"));
 	}

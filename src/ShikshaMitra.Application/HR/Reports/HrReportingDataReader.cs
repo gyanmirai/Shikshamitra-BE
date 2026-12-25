@@ -77,6 +77,8 @@ public partial class HrReportingDataReader(
 		}
 		var employees = await EmployeesAsync(d.DataSource, p, scope);
 		if (await executor.CountAsync(employees) > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
+		if (PayrollIssuedReportBoundary.IsStatutory(d.DataSource))
+			return await ReadStatutoryAsync(d.DataSource, p, employees, scope, warnings, ensureActive);
 		var staff = await executor.ToListAsync(employees.Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, x.Department, x.Designation, x.EmployeeStatusType, x.StatusEffectiveDate, x.DateOfJoining, x.MobileNo, x.Email, x.DateOfBirth, x.GenderType, x.ShiftId }));
 		if (staff.Count == 0) return [];
 		var staffIds = staff.Select(x => x.Id).ToArray();

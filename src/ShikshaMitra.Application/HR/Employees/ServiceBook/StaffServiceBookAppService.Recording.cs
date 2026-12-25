@@ -46,9 +46,10 @@ public partial class StaffServiceBookAppService
 				await AsyncExecuter.AnyAsync(query.Where(x => x.CorrectsEntryId == originalId)))
 				throw new BusinessException(HRErrorCodes.ServiceBookLatestVersionRequired);
 		}
-		else if (!input.Historical && (IsClearanceReview(input.Type) ||
-			input.Type is StaffServiceEventType.Appointment or StaffServiceEventType.Confirmation) &&
-			await AsyncExecuter.AnyAsync(query.Where(x => !x.Historical && x.Type == input.Type)))
+		else if (!input.Historical && (IsClearanceReview(input.Type)
+			? await AsyncExecuter.AnyAsync(CurrentClearanceReviews(query).Where(x => x.Type == input.Type))
+			: input.Type is StaffServiceEventType.Appointment or StaffServiceEventType.Confirmation &&
+				await AsyncExecuter.AnyAsync(query.Where(x => !x.Historical && x.Type == input.Type))))
 		{
 			throw new BusinessException(HRErrorCodes.ServiceBookDecisionRecorded);
 		}
@@ -83,7 +84,8 @@ public partial class StaffServiceBookAppService
 			throw new BusinessException(HRErrorCodes.ServiceBookHistoricalEntryRequired);
 		if (input.Type == StaffServiceEventType.Exit && !input.Historical && input.EffectiveDate > Today)
 			throw new BusinessException(HRErrorCodes.ServiceBookExitTooEarly);
-		if (input.Type == StaffServiceEventType.Exit && !input.Historical && !input.CorrectsEntryId.HasValue)
+		if (input.Type == StaffServiceEventType.ExitReversed ||
+			(input.Type == StaffServiceEventType.Exit && !input.Historical && !input.CorrectsEntryId.HasValue))
 			throw new BusinessException(HRErrorCodes.ServiceBookExitUsesStaffStatus);
 		if (input.ProbationEndDate.HasValue && (input.ProbationEndDate < input.EffectiveDate ||
 			input.Type is not (StaffServiceEventType.Appointment or StaffServiceEventType.ProbationExtension)))

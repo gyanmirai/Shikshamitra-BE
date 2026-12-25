@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Volo.Abp.Uow;
 using System.Threading.Tasks;
+using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
@@ -21,6 +22,28 @@ public class EmployeeAccountExit(IEmployeeRepository employees, IdentityUserMana
 	public async Task ApproveRehireAsync(Employee employee)
 	{
 		if (!employee.AwaitingRehireApproval) return;
+		var user = await FindDisabledUserAsync(employee);
+		employee.ApproveRehire();
+		await employees.UpdateAsync(employee, autoSave: true);
+		await EnableAsync(user);
+		await mailer.ScheduleWelcomeAsync(units.Current, tenant, logger, employee.Id, user.Email, employee.EmployeeName,
+			new EmployeeAccountSetup(user.Id, tenant.Id, user.UserName, await users.GeneratePasswordResetTokenAsync(user)));
+	}
+
+	/// <summary>Turns the login back on after an undone exit. Access scopes removed at the exit are assigned again separately.</summary>
+	public async Task RestoreSignInAsync(Employee employee)
+	{
+		if (employee.EmployeeStatusType != EmployeeStatusType.Active || employee.AwaitingRehireApproval)
+			throw new BusinessException(HRErrorCodes.EmployeeAccountLinkInvalid);
+		await EnableAsync(await FindDisabledUserAsync(employee));
+	}
+
+	public async Task<bool> IsSignInOffAsync(Employee employee) =>
+		employee.EmployeeStatusType == EmployeeStatusType.Active && employee.UserId is { } id &&
+		await users.FindByIdAsync(id.ToString()) is { IsActive: false };
+
+	private async Task<IdentityUser> FindDisabledUserAsync(Employee employee)
+	{
 		if (employee.UserId is not { } id || actor.Id == null || actor.Id == id ||
 			tenant.Id == null || tenant.Id != employee.TenantId)
 			throw new AbpAuthorizationException();
@@ -28,13 +51,14 @@ public class EmployeeAccountExit(IEmployeeRepository employees, IdentityUserMana
 		if (user == null || user.IsActive || user.TenantId != tenant.Id || await scopes.IsAdminUserAsync(id) ||
 			await employees.AnyAsync(x => x.UserId == id && x.Id != employee.Id))
 			throw new BusinessException(HRErrorCodes.EmployeeAccountLinkInvalid);
-		employee.ApproveRehire();
-		await employees.UpdateAsync(employee, autoSave: true);
+		return user;
+	}
+
+	private async Task EnableAsync(IdentityUser user)
+	{
 		user.SetIsActive(true);
 		if (!(await users.UpdateSecurityStampAsync(user)).Succeeded)
 			throw new BusinessException(HRErrorCodes.EmployeeAccountLinkInvalid);
-		await mailer.ScheduleWelcomeAsync(units.Current, tenant, logger, employee.Id, user.Email, employee.EmployeeName,
-			new EmployeeAccountSetup(id, tenant.Id, user.UserName, await users.GeneratePasswordResetTokenAsync(user)));
 	}
 
 	public async Task DisableAsync(Employee employee)

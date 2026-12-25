@@ -38,17 +38,23 @@ public class AttendancePayrollWriteGuard(
 	/// </summary>
 	internal async Task<DateOnly?> FindLastLockedLeaveDayUnderFenceAsync(Guid employeeId, DateOnly start, DateOnly end)
 	{
+		var locked = await FindLockedLeaveDaysAsync(employeeId, start, end);
+		if (locked.OpenBeforeLocked)
+			throw new BusinessException(HRErrorCodes.LeavePayrollLocked)
+				.WithData("employeeId", employeeId)
+				.WithData("month", AttendanceRegisterProjection.ToMonthYear(locked.LastDay!.Value));
+		return locked.LastDay;
+	}
+
+	internal async Task<(DateOnly? LastDay, bool OpenBeforeLocked)> FindLockedLeaveDaysAsync(Guid employeeId, DateOnly start, DateOnly end)
+	{
 		var months = Months(start, end).ToList();
 		var locks = await lookupReader.BuildLockLookupAsync(months.Select(month => (employeeId, month)));
 		var locked = months.Where(month => locks[(employeeId, AttendanceRegisterProjection.ToMonthYear(month))].IsLocked).ToList();
-		if (locked.Count == 0) return null;
-		if (months.IndexOf(locked[^1]) != locked.Count - 1)
-			throw new BusinessException(HRErrorCodes.LeavePayrollLocked)
-				.WithData("employeeId", employeeId)
-				.WithData("month", AttendanceRegisterProjection.ToMonthYear(locked[^1]));
+		if (locked.Count == 0) return (null, false);
 
 		var lastDay = locked[^1].AddMonths(1).AddDays(-1);
-		return lastDay < end ? lastDay : end;
+		return (lastDay < end ? lastDay : end, months.IndexOf(locked[^1]) != locked.Count - 1);
 	}
 
 	private static IEnumerable<DateOnly> Months(DateOnly start, DateOnly end)

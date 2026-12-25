@@ -75,7 +75,9 @@ public partial class PayrollSnapshotRefresher
 					workingUnitsByDate,
 					payrollPolicyIssueCodes);
 				if (frozen is not null)
-					(basis, workingUnitsByDate) = ResolveFrozenBasis(frozen.Basis);
+					(basis, workingUnitsByDate) = ResolveFrozenBasis(frozen.Basis, employee);
+				else if (correctionEmployeeId.HasValue)
+					basis = basis with { EmploymentEndDate = CorrectedLastDay(employee, PayrollRunRules.GetPayrollMonthEndDate(year, month)) };
 				payrollContextByEmployee[employee.Id] = new PayrollEmployeeComputationContext(
 					resolvedPolicies,
 					workCalendarHolidays,

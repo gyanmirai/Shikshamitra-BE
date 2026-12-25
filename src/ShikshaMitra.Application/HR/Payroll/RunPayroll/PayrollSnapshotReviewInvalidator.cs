@@ -23,6 +23,9 @@ public class PayrollSnapshotReviewInvalidator(
 	internal Task InvalidateLeaveDaysAsync(Guid employeeId, DateOnly start, DateOnly end) =>
 		InvalidateAsync([employeeId], start.ToString("yyyy-MM", CultureInfo.InvariantCulture), end.ToString("yyyy-MM", CultureInfo.InvariantCulture));
 
+	internal Task InvalidateMonthAsync(IReadOnlyCollection<Guid> employeeIds, string month) =>
+		InvalidateAsync(employeeIds, month, month);
+
 	public Task InvalidateUnlockedForEmployeesAsync(IEnumerable<Guid> employeeIds) =>
 		InvalidateAsync(employeeIds, null, null);
 

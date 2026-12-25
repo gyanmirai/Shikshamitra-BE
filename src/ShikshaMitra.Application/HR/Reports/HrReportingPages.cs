@@ -64,16 +64,28 @@ internal static class HrReportingPages
 	internal static async IAsyncEnumerable<List<Dictionary<string, object?>>> WorkbookPagesAsync(
 		HrReportRun run, IRepository<HrReportRunPage, Guid> pages, IAsyncQueryableExecuter executor)
 	{
+		// The writer finishes each page before MoveNextAsync. Reuse only within this enumeration.
+		var page = new List<Dictionary<string, object?>>();
+		var names = new List<string>();
 		await foreach (var (_, rows) in JsonPagesAsync(run, pages, executor))
 		{
-			var page = new List<Dictionary<string, object?>>(rows.GetArrayLength());
+			var index = 0;
 			foreach (var row in rows.EnumerateArray())
 			{
-				var cells = new Dictionary<string, object?>(row.GetPropertyCount(), StringComparer.Ordinal);
+				if (index == page.Count) page.Add(new(row.GetPropertyCount(), StringComparer.Ordinal));
+				var cells = page[index++];
+				cells.Clear();
+				var column = 0;
 				foreach (var property in row.EnumerateObject())
-					cells[property.Name] = property.Value.ValueKind == JsonValueKind.Null ? null : property.Value.ToString();
-				page.Add(cells);
+				{
+					// Avoid decoding repeated keys, but allow sparse rows and different column orders.
+					if (column == names.Count) names.Add(property.Name);
+					var name = names[column++];
+					cells[property.NameEquals(name) ? name : property.Name] =
+						property.Value.ValueKind == JsonValueKind.Null ? null : property.Value.ToString();
+				}
 			}
+			if (index < page.Count) page.RemoveRange(index, page.Count - index);
 			yield return page;
 		}
 	}

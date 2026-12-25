@@ -22,6 +22,13 @@ public class EmployeeBankAudit(HrAuditWriter audit) : ITransientDependency
 		audit.WriteAsync(null, "employee_bank", employeeId, "Staff bank account", "revealed",
 			"Staff bank account number viewed.");
 
+	internal async Task RecordBankSheetAsync(IReadOnlyList<Guid> employeeIds, string month, string reference)
+	{
+		foreach (var employeeId in employeeIds)
+			await audit.WriteAsync(null, "employee_bank", employeeId, "Staff bank account", "revealed",
+				$"Staff bank account number included in the {month} salary bank sheet.", correlationId: reference);
+	}
+
 	internal Task RecordAsync(Guid employeeId, Before before, EmployeePayrollDetails after)
 	{
 		var changes = new List<HrAuditChangedFieldDto>();

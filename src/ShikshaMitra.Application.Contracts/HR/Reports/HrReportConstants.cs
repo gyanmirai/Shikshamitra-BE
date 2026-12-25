@@ -37,6 +37,9 @@ public static class HrReportDataSources
 	public const string Payroll = "payroll";
 	public const string PayrollStatement = "payroll_statement";
 	public const string PayrollRegister = "payroll_register";
+	public const string PayrollProvidentFund = "payroll_pf";
+	public const string PayrollStateInsurance = "payroll_esi";
+	public const string PayrollProfessionalTax = "payroll_pt";
 	public const string Attendance = "attendance";
 	public const string Leave = "leave";
 	public const string Policies = "policies";

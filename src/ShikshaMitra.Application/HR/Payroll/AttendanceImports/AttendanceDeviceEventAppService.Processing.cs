@@ -19,7 +19,7 @@ public partial class AttendanceDeviceEventAppService
 		{
 			using var transaction = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true);
 			var school = await RequireSchoolAsync();
-			await availability.LockAndEnsureAvailableAsync();
+			await availability.LockAndEnsureAvailableAsync(forDevicePunch: true);
 			var events = (await ledger.GetQueryableAsync()).Where(x => x.TenantId == school);
 			var operatorIds = await access.OperatorEmployeeIdsAsync();
 			// Anchor on the requested ID even when a noisy day has more than three punches.

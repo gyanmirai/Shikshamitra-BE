@@ -14,37 +14,43 @@ namespace ShikshaMitra.Controllers.HR.Payroll.RunPayroll;
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/payroll/run")]
-[Authorize(Permission.View)]
+[Authorize]
 public class PayrollApprovalController(IPayrollApprovalAppService service) : AbpControllerBase
 {
 	[HttpGet("approval-settings")]
+	[Authorize(Permission.View)]
 	public Task<PayrollApprovalSettingsDto> GetSettingsAsync() => service.GetSettingsAsync();
 
 	[HttpGet("approval-settings/approvers")]
-	[Authorize(Permission.ManageWorkflow)]
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public Task<List<PayrollApproverDto>> GetApproversAsync([FromQuery, MaxLength(100)] string? search) => service.GetApproversAsync(search);
 
+	[HttpPut("approval-settings/workflow")]
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
+	public Task<PayrollApprovalSettingsDto> ConfigureWorkflowAsync([FromBody] ConfigurePayrollWorkflowCommand command) =>
+		service.ConfigureWorkflowAsync(command);
+
 	[HttpPut("approval-settings")]
-	[Authorize(Permission.ManageWorkflow)]
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public Task<PayrollApprovalSettingsDto> ConfigureAsync([FromBody] ConfigurePayrollApprovalCommand command) =>
 		service.ConfigureAsync(command);
 
 	[HttpGet("approval-settings/section-options")]
-	[Authorize(Permission.ManageWorkflow)]
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public Task<PayrollSectionOptionsDto> GetSectionOptionsAsync() => service.GetSectionOptionsAsync();
 
 	[HttpGet("approval-settings/section-reviewers")]
-	[Authorize(Permission.ManageWorkflow)]
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public Task<List<PayrollApproverDto>> GetSectionReviewersAsync([FromQuery] Guid stageId, [FromQuery] Guid roleId) =>
 		service.GetSectionReviewersAsync(stageId, roleId);
 
 	[HttpPut("approval-settings/sections")]
-	[Authorize(Permission.ManageWorkflow)]
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public Task<PayrollApprovalSettingsDto> ConfigureSectionsAsync([FromBody] ConfigurePayrollSectionsCommand command) =>
 		service.ConfigureSectionsAsync(command);
 
 	[HttpPost("approval-settings/{actionName:regex(^(activate|pause|resume)$)}")]
-	[Authorize(Permission.ManageWorkflow)]
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public Task<PayrollApprovalSettingsDto> ChangeModeAsync(string actionName, [FromBody] PayrollApprovalSettingsCommand command) =>
 		service.ChangeModeAsync(actionName, command);
 
@@ -55,11 +61,16 @@ public class PayrollApprovalController(IPayrollApprovalAppService service) : Abp
 	public Task<PayrollSubmissionDetailDto> GetAsync(Guid id) => service.GetAsync(id);
 
 	[HttpPost("submissions")]
-	[Authorize(Permission.Submit)]
+	[Authorize(Permission.View), Authorize(Permission.Submit)]
 	public Task<PayrollSubmissionDto> SubmitAsync([FromBody] SubmitPayrollCommand command) => service.SubmitAsync(command);
 
+	[HttpPost("section-options")]
+	[Authorize(Permission.View), Authorize(Permission.Submit)]
+	public Task<List<PayrollSectionAssignmentOptionDto>> GetSectionAssignmentsAsync([FromBody] PayrollSectionAssignmentInput input) =>
+		service.GetSectionAssignmentsAsync(input);
+
 	[HttpPost("section-reviews")]
-	[Authorize(Permission.Submit)]
+	[Authorize(Permission.View), Authorize(Permission.Submit)]
 	public Task<List<PayrollSubmissionDto>> SubmitSectionsAsync([FromBody] SubmitPayrollCommand command) =>
 		service.SubmitSectionsAsync(command);
 

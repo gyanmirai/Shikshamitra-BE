@@ -80,13 +80,20 @@ public partial class HrReportingDataReader
 			{
 				var shift = assignments[x.EmployeeId].SingleOrDefault(a => a.Covers(x.AttendanceDate));
 				var dayState = HrReportingAttendanceDay.State(x.AttendanceDate, now, timezone, shift?.StartTime, shift?.EndTime);
-				var dayLeaves = approved[x.EmployeeId].Where(l => l.StartDateOnly <= x.AttendanceDate && l.EndDateOnly >= x.AttendanceDate).ToList();
-				var isLeave = dayLeaves.Any();
-				var leaveClassification = dayLeaves.Any(l => !l.HalfDay) ? "Approved leave" : "Half-day approved leave";
+				var isLeave = false;
+				var leaveClassification = "Half-day approved leave";
+				foreach (var leave in approved[x.EmployeeId])
+				{
+					if (leave.StartDateOnly > x.AttendanceDate || leave.EndDateOnly < x.AttendanceDate) continue;
+					isLeave = true;
+					if (leave.HalfDay) continue;
+					leaveClassification = "Approved leave";
+					break;
+				}
 				var classification = x.IsHoliday ? x.WorkedOnHoliday ? "Worked on holiday" : x.HolidayName == "Weekly off" ? "Non-working day" : "Holiday" : isLeave ? leaveClassification : dayState == "Future" ? "Future" : x.Status == AttendanceRegisterStatus.NotMarked ? dayState == "Open" ? "Open day" : "Not recorded" : x.Status.ToString();
 				var exception = x.IsHoliday || isLeave || dayState != "Closed" ? "" : !x.IsMarked ? "Not recorded" : IsMissingPunch(x) ? "Missing punch" : "";
 				var punchIssue = exception != "Missing punch" ? "" : !x.TimeIn.HasValue && !x.TimeOut.HasValue ? "Missing both punches" : !x.TimeIn.HasValue ? "Missing in-punch" : "Missing out-punch";
-				return new Dictionary<string, object?>
+				return new Dictionary<string, object?>(16)
 				{
 					["__employeeId"] = x.EmployeeId,
 					["employeeId"] = x.EmployeeId.ToString(),

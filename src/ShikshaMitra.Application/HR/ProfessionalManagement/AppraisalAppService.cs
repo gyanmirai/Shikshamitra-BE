@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -20,7 +21,7 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 [Authorize, RemoteService(false), DisableAuditing, UnitOfWork(true)]
 public partial class AppraisalAppService(AppraisalAccess access, IRepository<AcademicYear, Guid> years,
 	IRepository<Employee, Guid> employees, IRepository<AppraisalCycle, Guid> cycles,
-	IRepository<StaffAppraisal, Guid> reviews) : ApplicationService, IAppraisalAppService
+	IRepository<StaffAppraisal, Guid> reviews, HrNotificationCapture notifications) : ApplicationService, IAppraisalAppService
 {
 	private DateTimeOffset UtcNow => new(Clock.Now.ToUniversalTime());
 
@@ -130,9 +131,13 @@ public partial class AppraisalAppService(AppraisalAccess access, IRepository<Aca
 		return new(id);
 	}
 
-	public Task<AppraisalResultDto> PublishAsync(Guid id, AppraisalCommand input) =>
-		ApplyAsync(id, Permissions.Manage, row => row.IsManager && !row.HasApproved,
+	public async Task<AppraisalResultDto> PublishAsync(Guid id, AppraisalCommand input)
+	{
+		var result = await ApplyAsync(id, Permissions.Manage, row => row.IsManager && !row.HasApproved,
 			(row, userId) => row.Review.Publish(UtcNow, userId, input.ExpectedRevision));
+		await notifications.AppraisalPublishedAsync(id);
+		return result;
+	}
 
 	public Task<AppraisalResultDto> RespondAsync(Guid id, AppraisalResponseInput input) =>
 		ApplyAsync(id, Permissions.Self, row => row.IsSubject,

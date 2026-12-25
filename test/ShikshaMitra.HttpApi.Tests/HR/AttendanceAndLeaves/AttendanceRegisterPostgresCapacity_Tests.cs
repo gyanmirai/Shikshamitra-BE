@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -308,9 +309,13 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 		public int ShiftReads => Volatile.Read(ref shiftReads);
 		private int shiftLocks;
 		public int ShiftLocks => Volatile.Read(ref shiftLocks);
-		public System.Collections.Concurrent.ConcurrentQueue<double> SchoolLockStatementMs { get; } = new();
+		public ConcurrentQueue<double> SchoolLockStatementMs { get; } = new();
+		private readonly ConcurrentQueue<double>? transactionCommitsMs;
 		private int fullPunchReads;
 		private int groupedPunchReads;
+		private readonly bool trackPunches;
+		private int trackedPunches;
+		public int TrackedPunches => Volatile.Read(ref trackedPunches);
 		private int trackedStaff;
 		private readonly IReadOnlySet<Guid>? staff;
 		public int Count => Volatile.Read(ref count);
@@ -318,20 +323,30 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 		public int GroupedPunchReads => Volatile.Read(ref groupedPunchReads);
 		public int TrackedStaff => Volatile.Read(ref trackedStaff);
 
-		public SqlCommandCount(IReadOnlySet<Guid>? staff = null)
+		public SqlCommandCount(IReadOnlySet<Guid>? staff = null, ConcurrentQueue<double>? transactionCommitsMs = null, bool trackPunches = false)
 		{
 			this.staff = staff;
+			this.trackPunches = trackPunches;
+			this.transactionCommitsMs = transactionCommitsMs;
 			all = DiagnosticListener.AllListeners.Subscribe(this);
 		}
 
 		public void OnNext(DiagnosticListener listener)
 		{
 			if (listener.Name == "Microsoft.EntityFrameworkCore")
-				subscriptions.Add(listener.Subscribe(this));
+				subscriptions.Add(listener.Subscribe(this, name => name == RelationalEventId.CommandExecuted.Name ||
+					((staff != null || trackPunches) && name == CoreEventId.StartedTracking.Name) ||
+					(transactionCommitsMs != null && name == RelationalEventId.TransactionCommitted.Name)));
 		}
 
 		public void OnNext(KeyValuePair<string, object?> value)
 		{
+			if (transactionCommitsMs != null && value.Key == RelationalEventId.TransactionCommitted.Name &&
+				value.Value is TransactionEndEventData commit)
+				transactionCommitsMs.Enqueue(commit.Duration.TotalMilliseconds);
+			if (trackPunches && value.Key == CoreEventId.StartedTracking.Name &&
+				value.Value is EntityEntryEventData { EntityEntry.Entity: EmployeeAttendance })
+				Interlocked.Increment(ref trackedPunches);
 			if (staff != null && value.Key == CoreEventId.StartedTracking.Name &&
 				value.Value is EntityEntryEventData { EntityEntry.Entity: Employee employee } && staff.Contains(employee.Id))
 				Interlocked.Increment(ref trackedStaff);

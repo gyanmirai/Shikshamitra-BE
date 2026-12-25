@@ -2,6 +2,7 @@ using ShikshaMitra.Common;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.WorkShifts;
 using System;
@@ -29,7 +30,8 @@ public partial class LeaveRequestActionWorkflow(
 	HrAvailabilityWriteGuard availability,
 	AttendancePayrollWriteGuard payrollWriteGuard,
 	LeaveEarlyReturnService earlyReturns,
-	IHostTenantHrAvailabilityStore availabilityStore)
+	IHostTenantHrAvailabilityStore availabilityStore,
+	HrNotificationCapture notifications)
 	: ApplicationService
 {
 	public async Task<LeaveActionResultDto> ApproveAsync(Guid leaveRequestId, LeaveApprovalRequestDto? input = null)
@@ -84,6 +86,7 @@ public partial class LeaveRequestActionWorkflow(
 			approvedWindow,
 			input?.Remarks);
 		await payrollSnapshotReviewInvalidator.InvalidateLeaveAsync(leave);
+		await notifications.LeaveDecidedAsync(leave);
 
 		return new LeaveActionResultDto
 		{
@@ -112,6 +115,7 @@ public partial class LeaveRequestActionWorkflow(
 			leave,
 			EmployeeLeaveStatusType.Rejected,
 			rejectionReason: input.Remarks);
+		await notifications.LeaveDecidedAsync(leave);
 
 		return new LeaveActionResultDto
 		{

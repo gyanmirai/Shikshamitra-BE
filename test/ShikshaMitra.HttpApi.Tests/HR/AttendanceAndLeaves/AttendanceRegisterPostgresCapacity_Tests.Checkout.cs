@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -43,11 +44,12 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 		{
 			var mode = Environment.GetEnvironmentVariable("HR_ATTENDANCE_DEVICE_GATES");
 			var wide = mode == "100";
-			var single = mode == "3";
+			var compare = mode == "compare";
+			var single = mode == "3" || compare;
 			var schools = wide ? 100 : 20;
 			var population = single ? 500 : wide ? 50 : 551;
 			var overload = !single && !wide && Environment.GetEnvironmentVariable("HR_ATTENDANCE_DEVICE_OVERLOAD") == "1";
-			var active = single ? 96 : wide ? 40 : overload ? 285 : 260;
+			var active = compare ? 126 : single ? 96 : wide ? 40 : overload ? 285 : 260;
 			var gates = new List<Gate>();
 			for (var index = 0; index < schools; index++)
 			{
@@ -73,13 +75,22 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 			if (single) await MeasureAsync("warmup", 5, 1, 5);
 			else await MeasureAsync("warmup", 5, 5, 1);
 			var roundsPerGate = wide || single ? 10 : 5;
-			await MeasureAsync("one gate", schools, 1, roundsPerGate, paced: true);
-			await MeasureAsync("two gates", schools, 1, roundsPerGate, paced: true, lanes: 2);
-			if (single)
+			if (compare)
 			{
 				await MeasureAsync("three gates", schools, 1, roundsPerGate, paced: true, lanes: 3);
-				await MeasureAsync("simultaneous", schools, 1, roundsPerGate, lanes: 3);
+				await MeasureAsync("two gates", schools, 1, roundsPerGate, paced: true, lanes: 2);
+				// Match two gates at 20 punches/s across the same 20 schools.
+				await MeasureAsync("three gates fixed load", schools, 1, roundsPerGate, paced: true, lanes: 3, periodMs: 3000);
+				await MeasureAsync("one gate", schools, 1, roundsPerGate, paced: true);
 			}
+			else
+			{
+				await MeasureAsync("one gate", schools, 1, roundsPerGate, paced: true);
+				await MeasureAsync("two gates", schools, 1, roundsPerGate, paced: true, lanes: 2);
+				if (single) await MeasureAsync("three gates", schools, 1, roundsPerGate, paced: true, lanes: 3);
+			}
+			if (single)
+				await MeasureAsync("simultaneous", schools, 1, roundsPerGate, lanes: 3);
 			else if (!wide)
 			{
 				await MeasureAsync("synchronized", 5, 5, 4);
@@ -107,10 +118,12 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 			}
 			if (single) await VerifySinglePunchAsync(gates[0] with { Staff = gates[0].School.Staff.Take(active + 1).ToArray() });
 
-			async Task<List<Checkout>> MeasureAsync(string label, int schools, int size, int rounds, bool paced = false, int lanes = 1, int spacingMs = 0)
+			async Task<List<Checkout>> MeasureAsync(string label, int schools, int size, int rounds,
+				bool paced = false, int lanes = 1, int spacingMs = 0, int periodMs = 2000)
 			{
 				var samples = new List<Checkout>();
-				using var commands = new SqlCommandCount();
+				var commits = new ConcurrentQueue<double>();
+				using var commands = new SqlCommandCount(transactionCommitsMs: commits);
 				// Process counters moved backwards in adaptive server GC runs. Use a separate fixed-heap run for allocations.
 				var measureAllocations = !GCSettings.IsServerGC || Environment.GetEnvironmentVariable("DOTNET_GCDynamicAdaptationMode") == "0";
 				var allocated = measureAllocations ? GC.GetTotalAllocatedBytes(precise: true) : 0;
@@ -155,7 +168,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 					var results = new Checkout[rounds];
 					for (var round = 0; round < rounds; round++)
 					{
-						var due = round * 2000 + (lane * schools + gate.Index) * (2000 / Math.Max(2, lanes)) / schools;
+						var due = round * periodMs + (lane * schools + gate.Index) * (periodMs / Math.Max(2, lanes)) / schools;
 						var lag = await WaitUntilAsync(start, due);
 						var staffIndex = offset + round * lanes + lane;
 						var sent = Stopwatch.GetTimestamp();
@@ -188,6 +201,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				var bytes = measureAllocations ? GC.GetTotalAllocatedBytes(precise: true) - allocated : 0;
 				var allocation = bytes > 0 ? $"{bytes / 1e6 / samples.Count:F2}" : "unavailable";
 				var schoolLocks = commands.SchoolLockStatementMs.Order().ToArray();
+				var commitTimes = commits.Order().ToArray();
 				var overlaps = samples.Select(x => x.OverlappingPauseMs).Order().ToArray();
 				var errors = samples.Where(x => x.Error != null).ToArray();
 				var times = samples.Select(x => x.Ms).Order().ToArray();
@@ -201,11 +215,13 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 					$"SQL/request={(double)commands.Count / times.Length:F1} shift locks={commands.ShiftLocks} " +
 					$"allocated MB/request={allocation} GC pause={paused.TotalMilliseconds:F1}/{elapsed.TotalMilliseconds:F1} ms " +
 					$"GC overlap p95={Quantile(overlaps, .95):F1} ms school lock statements={schoolLocks.Length} " +
-					$"statement p95={(schoolLocks.Length == 0 ? double.NaN : Quantile(schoolLocks, .95)):F1} ms");
+					$"statement p95={Quantile(schoolLocks, .95):F1} ms max={Quantile(schoolLocks, 1):F1} ms " +
+					$"commits={commitTimes.Length} commit p95={Quantile(commitTimes, .95):F1} ms max={Quantile(commitTimes, 1):F1} ms");
 				errors.ShouldBeEmpty(string.Join(", ", errors.Take(5).Select(x => $"school {x.School} {x.Error}")));
 				return samples;
 
-				static double Quantile(double[] values, double q) => values[(int)Math.Ceiling(values.Length * q) - 1];
+				static double Quantile(double[] values, double q) =>
+					values.Length == 0 ? double.NaN : values[(int)Math.Ceiling(values.Length * q) - 1];
 			}
 		}
 

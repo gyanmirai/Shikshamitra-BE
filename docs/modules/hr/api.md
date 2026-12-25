@@ -336,6 +336,7 @@ Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 | Attendance register | `/api/hr/attendance/register*` | `HR.AttendanceAndLeave.AttendanceTracking.*` |
 | Attendance notification history | `GET /api/attendance/notifications` and `GET /api/attendance/notifications/{id}` | `HR.Notification.View` with school-wide scope in the current tenant |
 | Onboarding invitation introduction | `GET` and `PUT /api/hr/notifications/invitation-introduction` | School-wide scope plus `HR.Notification.View` and `HR.Employee.EmployeeOnboarding.View`. Writing also requires Notification Add and Onboarding Edit. |
+| HR event notifications | `GET` and `PUT /api/hr/notifications/events`, `PUT /api/hr/notifications/events/{eventKey}` | School-wide scope and `HR.Notification.View`. Saving also requires Add. |
 | Automated attendance notification settings | `/api/attendance/automated-notifications` | School-wide scope and `HR.Notification.View`. Creating and updating require Add. Removal requires Delete. |
 | Attendance import | `/api/attendance-import/*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance runs | `/api/hr/attendance/automated-runs*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
@@ -580,25 +581,45 @@ Finalized employees are excluded before recalculation.
 |---|---|
 | `GET /api/payroll/run/register` | Uses Run Payroll View and current staff scope. Accepts month, academic year, zero-based paging, staff name or code search, review state, issue class or code, and one sort. Counts eligible staff plus issued staff before filtering. Flags pending section reviews separately from submissions for finalization. |
 | `GET /api/payroll/run/register?rowsOnly=true` | Uses the same permissions and criteria to return the requested page of saved staff facts in `registerRows`. Use the full read for counts, detailed rows, and review or locking evidence. |
-| `GET /api/payroll/run/approval-settings` | Returns the school's mode, settings version and section routes. Legacy is the default. |
+| `GET /api/payroll/run/approval-settings` | Requires View and returns the school policy, version and caller’s `canManage` flag, including approver names for school-wide managers. |
+| `PUT /api/payroll/run/approval-settings/workflow` | Saves the entire school workflow in one version with View, ManageWorkflow and school-wide HR scope. |
 | `GET /api/payroll/run/approval-settings/approvers` | Requires ManageWorkflow and school-wide HR scope. Searches active users with payroll view, payroll lock and payslip view permissions. |
 | `PUT /api/payroll/run/approval-settings` and `POST /api/payroll/run/approval-settings/{activate,pause,resume}` | Require ManageWorkflow, school-wide scope, a reason and the expected settings version. |
 | `GET /api/payroll/run/approval-settings/{section-options,section-reviewers}` | Requires ManageWorkflow and school-wide scope. Lists tenant sections and roles or eligible users for one exact stage and role. |
 | `PUT /api/payroll/run/approval-settings/sections` | Requires ManageWorkflow, school-wide scope, a reason and the expected settings version. Maps each academic section to one tenant role. An empty configuration returns to manual finalization once open section reviews have been resolved. |
 | `GET /api/payroll/run/submissions` and `GET /api/payroll/run/submissions/{id}` | Show batches to currently authorized participants who cover every employee in the batch. The read may mark evidence stale in the response while preserving the saved state. |
-| `POST /api/payroll/run/submissions` | Requires Submit, exact reviewed staff IDs, current preview evidence and a command key. The server checks that the designated approver covers every selected employee. |
-| `POST /api/payroll/run/section-reviews` | Requires View and Submit, reviewed staff from the selected academic year, current preview evidence, a command key and settings version. Creates one batch per configured section in the selection. |
-| `POST /api/payroll/run/submissions/{id}/review` | Requires current membership in the configured role, View, Add, and scope for the exact section and staff. An eligible reviewer other than the submitter records review without issuing payroll. |
+| `POST /api/payroll/run/submissions` | Requires View, Submit, exact reviewed staff IDs, current preview evidence, settings version and a command key for principal-only approval. |
+| `POST /api/payroll/run/section-options` | Requires View and Submit for `month`, `academicYearId` and `employeeIds`, returning scoped stage choices for employees with multiple configured matches. |
+| `POST /api/payroll/run/section-reviews` | Requires View and Submit, reviewed staff from the selected academic year, current preview evidence, a command key, settings version and explicit `sectionAssignments` for ambiguous employees. |
+| `POST /api/payroll/run/submissions/{id}/review` | Requires ReviewSection or both View and Add, current membership of the assigned role and scope over the section and staff. |
 | `POST /api/payroll/run/submissions/{id}/{finalize,return,withdraw,return-stale}` | Requires the expected batch version, command key and the relevant current permission and scope. All financial writes for one batch share a transaction. |
 | `POST /api/payroll/run` | In SectionReview mode, authorized HR still locks current, reviewed payroll. A nonblank `sectionReviewOverrideReason` is required for selected staff awaiting review or whose latest section review for the payroll month was returned. Recalculation does not clear a return. |
 | `GET /api/payroll/run/locks/{operationId}` | Requires RunPayroll.Lock and current access to the receipt’s payroll scope. Returns the committed result for the current tenant and actor, or HTTP 404 when no matching receipt exists. |
 | `POST /api/hr/table-exports` with `table=payroll-review-sheet` | Requires Run Payroll ExportReview and View. Exports an exact reviewed preview selection or the exact pending submission version in Excel or PDF. |
 
-Active and Paused schools use the approval boundary for payroll issuance.
-SectionReview schools retain HR finalization and use section reviews as optional evidence.
-Section routing reads only the stage, medium, board, and academic-year identifiers needed for authorization.
-Sending a selection rejects a staff member with no configured section or more than one matching section.
-Switching from the single-approver workflow requires resolving its open batches first.
+The [approval workflow](workflows.md#payroll-approval-and-section-review) defaults to direct finalization (`Legacy`).
+Send `mode`, `sectionRoutes`, `approverId`, `alternateApproverId`, `allowSelfFinalization`, `expectedVersion` and a nonblank `reason` to the workflow endpoint.
+Supply unique stage and role pairs with one role per stage for `SectionReview` and `Combined`, or an empty array otherwise.
+Supply a primary and optionally a distinct alternate for `Active` and `Combined`, or nulls otherwise.
+Only `Active` allows self-finalization.
+Pausing returns `mode=Paused` for principal-only schools and `mode=Combined` with `paused=true` for combined schools.
+Pausing stops new submissions, review completion and issuance while allowing return and withdrawal.
+Resolve open batches before changing settings and resume before switching paused workflows.
+HTTP 409 reports stale settings (`PAYROLL_SETTINGS_VERSION_CONFLICT`), open batches (`PAYROLL_WORKFLOW_BATCHES_PENDING`) or paused mode changes (`PAYROLL_WORKFLOW_PAUSED`).
+
+For section submissions map each ambiguous employee ID to one of the returned stage IDs in `sectionAssignments`.
+The server rechecks assignment and scope on submission.
+Missing or ambiguous routing fails unless a non-teaching employee has no section in the selected year and the workflow is combined.
+A combined submission returns section batches and a consolidated batch linked by `cycleId`.
+The consolidated batch stays `Waiting` until all required reviews clear, then becomes `Pending` for principal approval.
+A combined return accepts a reason and optional `employeeIds` subset, with `returnedEmployeeIds` identifying staff needing correction.
+Resubmit those employees through `section-reviews` using current reviewed evidence and a fresh command key.
+For a retry of the same command keep the original key and payload.
+ReviewSection alone permits scoped section reads and decisions with `salaryVisible=false`.
+Treat the redacted amount fields as unavailable even when a numeric field defaults to zero.
+See [payroll actions](references/permissions.md#exact-payroll-and-esi-actions) for salary, issuance and export access.
+
+Only `SectionReview` allows an HR override for pending or returned section checks.
 The override audit records the affected batches and HR's reason.
 An open section batch from an older calculation does not prevent HR from marking the current calculation reviewed.
 Locking staff from a pending section batch closes that batch and releases its outstanding claims in the issuance transaction.
@@ -1049,6 +1070,9 @@ There is no public document URL or arbitrary email-recipient override.
 | GET /api/payroll/payslip-documents?employeeId=&monthYear= | GenerateSalarySlip.View | Revision metadata, current marker, checksum, replacement reason/relation, recorded employee email and separate payment state. |
 | GET /api/payroll/payslip-documents/{id}/pdf | GenerateSalarySlip.View | Exact immutable PDF bytes for the requested revision, including a replaced revision. |
 | POST /api/payroll/payslip-documents/payment | GenerateSalarySlip.Add | DocumentId, IdempotencyKey, PaidAt and Reference; current finalized revision only. |
+| GET /api/payroll/salary-payments?monthYear= | GenerateSalarySlip.View | Latest issued payslip per staff member for the month, with net pay, payment state, masked bank account, bank sheet issue and a flag for bank details changed after issuance. |
+| POST /api/payroll/salary-payments/bank-sheet | GenerateSalarySlip.Add, PayrollStructure.Add and EmployeeList.Edit | MonthYear and 1 to 1,000 DocumentIds; returns a no-store XLSX with full account numbers and changes no payment. |
+| POST /api/payroll/salary-payments/record | GenerateSalarySlip.Add | MonthYear, 1 to 1,000 DocumentIds, IdempotencyKey, PaidAt and Reference; returns one outcome per payslip. |
 | POST /api/payroll/payslip-documents/replace-facts | GenerateSalarySlip.Add | DocumentId, IdempotencyKey and Reason; preserves payroll amounts and returns replacement metadata. |
 | GET /api/payroll/payslip-deliveries?salarySlipId= | GenerateSalarySlip.View | Delivery history across all issued revisions, with recipient, actor, times, status and safe error category. |
 | POST /api/payroll/payslip-deliveries | GenerateSalarySlip.Add | DocumentId and IdempotencyKey; queues the current official document for its employee. |
@@ -1056,7 +1080,15 @@ There is no public document URL or arbitrary email-recipient override.
 | POST /api/payroll/payslip-settings/preview | GenerateSalarySlip.View | Accepts validated `SalaryDocumentPresentation` and returns a no-store A4 PDF using the issuance renderer. Reads current tenant school identity/logo; ignores client logo references. Fixed, explicitly synthetic employee/payroll facts only; no employee lookup, settings persistence, document issuance or delivery. |
 | PUT /api/payroll/payslip-settings | GenerateSalarySlip.Add | Presentation, AutomaticEmail, ConcurrencyStamp and IdempotencyKey; optimistic concurrency and idempotent retries under the payroll fence. Incoming school details are ignored. |
 
-These short permission suffixes refer to the existing HR payroll payslip permission catalogue, not new grants.
+These short permission suffixes refer to the existing HR permission catalogue, not new grants.
+
+The salary payment endpoints prepare a file and record payments made elsewhere.
+They never contact a bank or move money.
+The bank sheet is refused with `HR:Payroll:030059` when any selected payslip is no longer payable by bank transfer, so nobody is left out silently.
+Each prepared sheet records one bank detail access event per staff member in the audit trail.
+Recording returns `RECORDED`, `ALREADY_PAID`, `OWN_PAYSLIP`, `CORRECTION_PENDING`, `CHANGED` or `NOT_AVAILABLE` for each payslip and saves the recordable ones together.
+Repeating the same key, date and reference returns `RECORDED` without a second audit event.
+A future payment date is refused with `HR:Payroll:030058`.
 
 School Payroll Register layouts use the existing HR Reports View and GenerateSalarySlip.View permissions under the current school tenant.
 The school write additionally requires GenerateSalarySlip.Add and HR-wide scope.
@@ -1101,8 +1133,9 @@ Every operation also checks employee scope and tenant ownership.
 | POST /api/payroll/payslip-corrections/{id}/settle | Read permissions and RunPayroll.Lock, plus edit permissions when approval is not required | ConcurrencyStamp, TargetMonth (yyyy-MM) and PreviewRunId; commits a reviewed paid-source difference to a calculated later unlocked payroll and invalidates that target for regeneration. |
 
 Apply and Settle follow the school's payroll approval setting, checked under the payroll fence.
-With an active approval setting, only the configured approver can complete a correction, and only if they did not start, last calculate or review it.
-When self-finalization is allowed, an operator with edit permissions and RunPayroll.Add, Submit and Lock can also complete it.
+Both principal workflows require an independent eligible approver for corrections.
+The alternate can act if the primary started, last calculated or reviewed the correction or cannot approve this employee.
+Only in principal-only mode with self-finalization enabled can an operator with edit permissions and RunPayroll.Add, Submit and Lock also complete it.
 HR:Payroll:030052 returns HTTP 409 while approval is paused.
 HR:Payroll:030053 returns HTTP 403 to anyone who is not the approver.
 HR:Payroll:030054 returns HTTP 403 to an approver who last calculated or reviewed the correction, until another person recalculates and reviews it.
@@ -1536,6 +1569,39 @@ Only explicit transient rejection can retry automatically, after one and then fi
 `FAILED` is a terminal rejection.
 An unknown provider response or a claim outstanding for 15 minutes becomes `UNCERTAIN`.
 Check provider records before considering any separate contact.
+
+### HR event notifications
+
+`GET /api/hr/notifications/events` returns the [HR events](workflows.md#hr-notifications) with their category, in-app state, email state and `concurrencyStamp`.
+The built-in `sampleSubject` and `sampleMessage` use fictional values and do not read custom templates or staff records.
+A null version with `isRemoved: false` means the default is pending setup.
+A removed rule has `isRemoved: true`, stays off and rejects updates.
+`isDeliveryAvailable` is false while the notification worker is disabled or paused for the school.
+`isEmailConfigured` is false until the school has an enabled email provider.
+Send changed rules together to `PUT /api/hr/notifications/events`.
+
+```json
+{
+  "changes": [
+    { "eventKey": "HR.Leave.Approved", "enabled": true, "emailEnabled": true, "concurrencyStamp": null }
+  ]
+}
+```
+
+Send each event key at most once and include at least one change, up to the catalogue size.
+Use the version from the last read for each rule.
+The first successful write may create missing defaults.
+The batch returns the entire updated catalogue with fresh versions.
+An invalid or stale change rolls back the whole transaction, including any defaults.
+The single-event `PUT /api/hr/notifications/events/{eventKey}` accepts the same fields except `eventKey` and returns that rule.
+Email requires in-app delivery and a configured email route for new opt-ins.
+A missing provider does not prevent switching email off.
+See [delivery channel setup](references/notification-channels.md) for the provider checklist.
+Both choices are required, so leaving one out returns HTTP 400.
+A stale stamp returns HTTP 409.
+Turning on email for an issued or corrected payslip returns HTTP 400 because payslip delivery sends that email.
+A change applies to new events only.
+Recipients read the notices through the shared personal inbox API.
 
 ## Reviewed payroll adjustments and statutory checks
 

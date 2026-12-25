@@ -7,7 +7,6 @@ using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.WorkShifts;
-using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
@@ -31,7 +30,7 @@ public partial class TakeAttendanceEntryWriter(
 		LazyServiceProvider.LazyGetRequiredService<AttendancePolicyWorkedTimeEvaluator>();
 
 	internal sealed record LockedAttendanceDay(
-		IReadOnlyDictionary<Guid, Employee> Employees,
+		IReadOnlyDictionary<Guid, IAttendanceEmployee> Employees,
 		IReadOnlyDictionary<Guid, EmployeeWorkShift> Shifts,
 		Lazy<Task<AttendanceLateReadBatch>> History,
 		Lazy<Task<AttendanceSchoolTimeZoneSetting>> Zone,
@@ -62,12 +61,17 @@ public partial class TakeAttendanceEntryWriter(
 		var marks = (await employeeAttendanceRepository.GetQueryableAsync()).Where(x => x.TenantId == tenant);
 		var rows = await AsyncExecuter.ToListAsync(
 			from employee in employees
-			where employee.TenantId == tenant && Enumerable.Contains(ids, employee.Id)
+			// Keep the required role's school filter when projecting instead of loading the employee aggregate.
+			where employee.TenantId == tenant && employee.Role!.TenantId == tenant && Enumerable.Contains(ids, employee.Id)
 			join assignment in assignments on employee.Id equals assignment.EmployeeId into schedule
 			from shift in schedule.DefaultIfEmpty()
 			select new
 			{
-				Employee = employee, Shift = shift,
+				Employee = new AttendanceEmployeeSnapshot(employee.Id, employee.TenantId, employee.UserId,
+					employee.EmployeeCode, employee.FirstName, employee.LastName, employee.RoleId, employee.Department,
+					employee.EmployeeGroup, employee.GenderType, employee.DateOfJoining, employee.CreationTime,
+					employee.EmployeeStatusType, employee.StatusEffectiveDate),
+				Shift = shift,
 				HasMark = marks.Any(x => x.EmployeeId == employee.Id && x.AttendanceDate == date),
 				HasLaterPunch = marks.Any(x => x.EmployeeId == employee.Id && x.AttendanceDate > date &&
 					x.AttendanceDate <= end && x.SchoolLocalTimeIn.HasValue && x.SchoolLocalTimeOut.HasValue)
@@ -80,16 +84,17 @@ public partial class TakeAttendanceEntryWriter(
 
 		var shifts = rows.Where(row => row.Shift != null)
 			.ToDictionary(row => row.Employee.Id, row => EmployeeShiftResolver.Snapshot(row.Shift!));
-		return (CreateLockedDay(staff, date, rows.Select(row => row.Employee).ToList(), shifts), rows.Any(row => row.HasLaterPunch));
+		return (CreateLockedDay(staff, date, rows.Select(row => row.Employee), shifts), rows.Any(row => row.HasLaterPunch));
 	}
 
-	private LockedAttendanceDay CreateLockedDay(List<Guid> staff, DateOnly date, List<Employee> employees,
+	private LockedAttendanceDay CreateLockedDay(List<Guid> staff, DateOnly date, IEnumerable<IAttendanceEmployee> employees,
 		IReadOnlyDictionary<Guid, EmployeeWorkShift> shifts)
 	{
 		var tenant = CurrentTenant.Id;
-		return new(employees.ToDictionary(x => x.Id), shifts, new(ReadHistoryAsync), new(() => timeZones.ResolveAsync(null, null)),
+		var byId = employees.ToDictionary(x => x.Id);
+		return new(byId, shifts, new(ReadHistoryAsync), new(() => timeZones.ResolveAsync(null, null)),
 			id => policyResolver.ResolveAsync(id, date.ToDateTime(TimeOnly.MinValue), includeSteps: false),
-			policyResolver.BeginReadBatch(employees, restrictAssignmentsToPage: true));
+			policyResolver.BeginReadBatch(byId.Values, restrictAssignmentsToPage: true));
 
 		// Most days need no late history. When they do, read only this day's staff and earlier punches this month.
 		async Task<AttendanceLateReadBatch> ReadHistoryAsync()
@@ -148,7 +153,7 @@ public partial class TakeAttendanceEntryWriter(
 			.WithData("employeeId", employeeId).WithData("attendanceDate", date).WithData("reason", reason);
 
 	internal static void EnsureEmployeeCanTakeAttendanceOnDate(
-		Employee employee,
+		IAttendanceEmployee employee,
 		DateOnly attendanceDate)
 	{
 		var effectiveStartDate = employee.DateOfJoining
@@ -165,7 +170,7 @@ public partial class TakeAttendanceEntryWriter(
 			.WithData("effectiveStartDate", effectiveStartDate);
 	}
 
-	private static bool IsEmployeeAttendanceEligibleOnDate(Employee employee, DateOnly attendanceDate)
+	private static bool IsEmployeeAttendanceEligibleOnDate(IAttendanceEmployee employee, DateOnly attendanceDate)
 	{
 		return EmployeeLifecycleEligibility.IsAttendanceEligibleOnDate(
 			employee.EmployeeStatusType,
@@ -191,5 +196,5 @@ public partial class TakeAttendanceEntryWriter(
 	}
 }
 
-internal sealed record PreparedTakeAttendanceEntry(Employee Employee, EmployeeAttendance? Existing,
+internal sealed record PreparedTakeAttendanceEntry(IAttendanceEmployee Employee, EmployeeAttendance? Existing,
 	EmployeeAttendance Desired, bool MetadataOnly, IReadOnlyList<string>? Warnings = null, string? HolidayWorkReason = null);

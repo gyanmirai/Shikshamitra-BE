@@ -67,12 +67,20 @@ Waiting consumes no attendance transaction or employee lock.
 These limits apply independently on each host.
 Budget database connections across all hosts, workers and non-device traffic before raising the limit.
 The database fences still serialize competing writers across hosts.
+For device receipts and posting at PostgreSQL Read Committed, the school revision upsert creates a missing row or locks the existing row without replacing it.
+PostgreSQL evaluates the [conflict update condition](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) after locking the row.
+Keep the conflict update for other callers and isolation levels.
+For example, changing payroll approval settings must replace the row so a waiting Repeatable Read submission detects its stale snapshot.
+Posting a mark still advances the corresponding payroll month revision in the same transaction.
 
 For a single valid device punch the school-locked receipt lookup checks for another event on that staff day before insertion.
 The receipt transaction saves its new row at completion.
 Batch receipts flush new rows before querying which days have multiple events.
 Both paths commit raw events before attempting attendance in a separate transaction.
 Device posting passes its locked day to the integration writer.
+The locked employee snapshot keeps the school, login, employment dates, status and all inputs used by employee group rules.
+Keep the required role join scoped to the employee's school and resolve the shift from the dated assignment.
+The device read excludes the optional current shift, documents, bank details and identity numbers.
 The integration writer loads days itself only for file imports.
 It runs late-penalty reconciliation for files and for device days with later punches.
 Resolve editor, stage and leave services when the corresponding checks run.
@@ -183,7 +191,17 @@ Shared payroll inputs still require recalculation.
 On successful publication, [review continuity](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollReviewContinuity.cs) checks the source school, academic year, scope and calculation version.
 It compares protected evidence over the employee, register, daily attendance, correction basis and bank details before retaining the reviewer and timestamp.
 Missing or changed evidence requires a fresh review.
-Submissions, approvals and locks never carry forward.
+A new preview alone never submits, approves or locks payroll.
+
+### Combined approval cycles
+
+[Approval settings](../../../src/ShikshaMitra.Domain/HR/Payroll/RunPayroll/Aggregates/PayrollApprovalSettings.cs) store the school mode and section routes, with the optional alternate in the existing aggregate extra properties.
+[Routing](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionWorkflow.Routing.cs) creates a consolidated submission and its section submissions under the payroll lock.
+The cycle identifier, selected sections, review evidence and returned employee identifiers use the existing submission extra properties.
+[Review decisions](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionWorkflow.Cycles.cs) move existing employee claims to the consolidated submission as sections clear.
+Resubmission replaces the waiting submission, preserving the cycle history and checking employee evidence and section assignments before reusing completed reviews.
+The final approver must approve current evidence before issuance.
+Upgrade every API and worker reading approval settings before enabling the combined mode, so all instances enforce the new states.
 
 ### Multiple API and worker instances
 

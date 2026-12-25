@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Payroll.Statutory;
@@ -32,6 +33,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	private SalarySlipSnapshotWriter Writer => LazyServiceProvider.LazyGetRequiredService<SalarySlipSnapshotWriter>();
 	private EsiContinuityInvalidator Continuity => LazyServiceProvider.LazyGetRequiredService<EsiContinuityInvalidator>();
 	private PayrollScopedEmployeeResolver EmployeeScope => LazyServiceProvider.LazyGetRequiredService<PayrollScopedEmployeeResolver>();
+	private HrNotificationCapture Notifications => LazyServiceProvider.LazyGetRequiredService<HrNotificationCapture>();
 	private RehirePayOverlapService RehirePay => LazyServiceProvider.LazyGetRequiredService<RehirePayOverlapService>();
 
 	private async Task EnsureReadAsync()
@@ -86,6 +88,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			new Dictionary<Guid, PayrollRunItemSnapshot> { [correction.EmployeeId] = snapshot }, correction.SourceMonth);
 		correction.Review(revision, CurrentUser.Id ?? Guid.Empty, Clock.Now);
 		await corrections.UpdateAsync(correction, autoSave: true);
+		await Notifications.PayslipCorrectionReviewedAsync(correction);
 		return await WithApprovalAsync(correction);
 	}
 	[UnitOfWork(true)]

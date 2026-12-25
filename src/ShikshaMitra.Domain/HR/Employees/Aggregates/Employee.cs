@@ -11,7 +11,7 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Employees;
 
-public partial class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeGroupCandidate
+public partial class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IAttendanceEmployee
 {
 	public Guid? TenantId { get; private set; }
 	public Guid? UserId { get; private set; }
@@ -184,7 +184,7 @@ public partial class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IE
 		ReportingManagerUserId = null;
 	}
 
-	private static string JoinNameParts(params string?[] parts) =>
+	internal static string JoinNameParts(params string?[] parts) =>
 		string.Join(" ", parts.Where(x => !string.IsNullOrWhiteSpace(x)));
 
 	private static State? Clone(State? state) =>

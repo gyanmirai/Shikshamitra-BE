@@ -39,7 +39,7 @@ public partial class AttendanceDeviceEventAppService(
 		using (var receive = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true))
 		{
 			school = await RequireSchoolAsync();
-			await availability.LockAndEnsureAvailableAsync();
+			await availability.LockAndEnsureAvailableAsync(forDevicePunch: true);
 			(result, targets) = await ReceiveAsync(input, school);
 			await receive.CompleteAsync();
 		}

@@ -212,6 +212,10 @@ Eight in-process workers use a shared synthetic tenant identity and alternate di
 Each worker starts its next request after validating the previous response.
 The [load test](../../../test/ShikshaMitra.HttpApi.Tests/HR/AttendanceAndLeaves/AttendanceRegisterPostgresCapacity_Tests.Load.cs) reports the first request separately, then 40 samples per combination across rotating pages and employees.
 Each initial summary request must aggregate attendance in PostgreSQL and must leave the seeded staff outside EF change tracking.
+Run the [calendar fallback test](../../../test/ShikshaMitra.Application.Tests/HR/AttendanceAndLeaves/AttendanceRegisterLookupPerformance_Tests.cs) to check that the register and export each read their staff batch once, including ranges with holidays.
+Disabling tracking on the register repository alone does not affect a separate repository in the holiday reader.
+Keep the register's calendar batch open through both holiday resolution and daily classification.
+The 65-person fallback case requires one year lookup, one assignment lookup and one check for a missing default policy.
 The concurrent phase checks the combined count of grouped attendance reads because EF command diagnostics span the process.
 The test fails on HTTP, payload or timeout errors.
 Check warm p95 below 1,000 ms separately for every combination before accepting latency.
@@ -245,14 +249,31 @@ The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks em
 The script reports a failed check for missing results, skipped tests or failures.
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
 Run `bash scripts/deployment/check-hr-release.sh` from the repository root with the PostgreSQL client, Python 3 and pinned SDK available.
-Every run creates five new databases and leaves disposal to the owner of the instance.
+Every run creates separate fresh databases and leaves disposal to the owner of the instance.
 The concurrent payroll test sends five matching preview requests per school for the same month.
 It checks schools with 1,000 and 275 employees, including every preview and register page, foreign run denials and an out-of-range register page.
 Use the TRX output from the preview suite to compare p50, p95 and p99 across the five endpoints and both staff counts.
 
+### Payroll approval regression
+
+Run the settings and submission domain tests with `dotnet test test/ShikshaMitra.Domain.Tests --filter 'FullyQualifiedName~PayrollApprovalSettings_Tests|FullyQualifiedName~PayrollSectionReview_Tests'`.
+For each HTTP fixture, set the named connection variable securely to a separate new empty loopback PostgreSQL database named `payroll_tests_*`.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~PayrollCombinedPostgres_Tests'` with the fixture name from the table.
+The final round submits both section decisions concurrently and retries the same principal command in parallel.
+Verify a single principal request for that round, one final notification and one issued payslip per employee.
+Check that the fixture ran without skips.
+
+| Fixture | Connection variable | Checks |
+|---|---|---|
+| `PayrollCombinedPostgres_Tests` | `PAYROLL_COMBINED_TEST_POSTGRES` | Two sections, unassigned staff classification, salary redaction, blocked direct lock and policy replacement, independent alternate approval, targeted returns, reviewer attribution, notification timing and exact finalization retry |
+| `PayrollSectionReviewPostgres_Tests` | `PAYROLL_SECTION_REVIEW_TEST_POSTGRES` | Section-only membership, scope, notices, override reason and issuance |
+| `PayrollApprovalPostgres_Tests` | `PAYROLL_APPROVAL_TEST_POSTGRES` | Principal approval, rollback, replay and review sheet access |
+| `PayslipCorrectionApprovalApi_Tests` | `PAYROLL_CORRECTION_APPROVAL_TEST_POSTGRES` | Alternate assignment and persistence, pause, version conflicts, multi-section choices and correction independence |
+
 ### Cross-process payroll and attendance
 
 Set `PAYROLL_MULTIPROCESS_POSTGRES` securely to a fresh empty loopback database named `payroll_tests_*`.
+On Linux use a short private temporary directory for both processes because the named pipe uses a Unix socket path under `TMPDIR`.
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~PayrollMultiProcess_Tests" --logger "console;verbosity=detailed"` from the backend root and verify one test passed without skips.
 The [coordinator](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollMultiProcess_Tests.cs) starts a separate test process with the same PostgreSQL database and temporary employee encryption keys.
 Each process runs its own ASP.NET Core test host with synthetic authentication.
@@ -401,6 +422,10 @@ This mode skips the synchronized and overload scenarios.
 On a separate empty database set `HR_ATTENDANCE_DEVICE_GATES=3` to measure individual checkouts against two hosts with 20 schools of 500 staff.
 After five single-person warmup rounds, run ten rounds at one, two and three gates per school, each gate targeting one person every two seconds.
 The test then synchronizes three checkouts per school for ten rounds and verifies stable replay IDs across hosts.
+Use `HR_ATTENDANCE_DEVICE_GATES=compare` on a separate empty database to run three readers before two, then three readers at the two-reader rate, one reader and the synchronized waves.
+The matched phase uses a three-second interval per reader for 20 punches per second across the same 20 schools.
+This controls the offered rate but keeps each reader on its original host.
+Compare the per-school range, retries and scheduled p95 as well as the HTTP p95.
 The final single-person cycle counts commands separately for a new arrival, a pending replay, a departure that posts attendance and an applied replay.
 Use `AttendanceDeviceEventApi_Tests` for multiple readers, conflicting references, self-action, clock changes and extra punches after posting.
 Review complete HTTP p50, p95 and p99, the per-school p95 range, maximum dispatch lag, errors, timeouts, successful punches per second, SQL per request, staff locks, process allocations and GC pauses.
@@ -411,6 +436,9 @@ Keep those results separate from ordinary runtime timings.
 GC overlap records the process pause counter change during each checkout, including any paced retry delay.
 Concurrent requests can overlap the same pause, so never sum those samples.
 School lock statement p95 times each payroll revision upsert including database work and any waiting.
+EF commit timings measure completed transactions across the test process, including both receipt and posting for an ordinary checkout.
+The lock and commit percentiles describe individual operations and cannot be added to each other or to request percentiles.
+Compare commit spikes with PostgreSQL transaction log waits and host CPU, memory and I/O pressure before drawing conclusions about reader counts.
 Use PostgreSQL lock logs on the disposable cluster to distinguish waits from execution and record admission delays separately when profiling.
 Synchronized rounds wait for all replies.
 Each paced gate waits only for its own previous reply and honors `Retry-After` on 429 or 503 for up to three retries of the original event.
@@ -446,11 +474,56 @@ Use detailed console logging to measure source reads, elapsed time and process a
 Run `HrReportingSortedExport_Tests` and `HrReportingWorkbook_Tests` in the application project to verify on-demand projection, typed ties across sorted batches and large workbook round trips.
 Distinguish total allocations from live heap samples and peak process memory.
 
+### Investigating slow device commits
+
+Run `PayrollSchoolLockPostgres_Tests` with its own empty loopback `PAYROLL_TEST_POSTGRES`.
+It checks initial insertion, competing writers, rollback and whether the school row was replaced for device and payroll callers.
+After the timed gate runs, the single-person cycle compares the school row version and the payroll month revision before and after arrival, posting and replays.
+Only posting should change the month revision.
+
+Keep synchronous commit, full-page writes and fsync enabled.
+On a disposable PostgreSQL 18 cluster, sample [wait events](https://www.postgresql.org/docs/18/monitoring-stats.html) and compare WAL writes and fsync time in `pg_stat_io` with `track_wal_io_timing` enabled.
+Record checkpoint times and disk queue depth on the same timeline.
+Compare server-side COMMIT durations with the client measurements.
+Run a small independent logged insert and commit on another connection, both before and during the HTTP workload.
+Compare with a separate scratch file flush on the same filesystem to identify shared storage delays.
+Keep SQL text, parameters, identities and connection strings out of the results.
+
+Use `pg_stat_statements` deltas scoped to the disposable database to compare calls, affected rows, WAL records, full-page images and WAL bytes for the school lock.
+Separate the lock from real revision changes and separate seeding and warmup from timed requests.
+On an existing school, zero rows updated by the device lock is expected.
+A row lock can still generate WAL, and fewer WAL bytes do not guarantee a faster storage flush.
+
+### HR event notification checks
+
+Run `HrNotificationDeliveryApi_Tests` with `HR_NOTIFICATION_TEST_POSTGRES` set to its own empty loopback `payroll_tests_*` database.
+The fixture uses stored permission grants, runs delivery without a signed-in user and captures email on loopback SMTP.
+It covers recipients, another school, missing scope, exited and disabled staff, rollback, retries, disabled events, email opt-in and the leave reminder.
+The settings cases check all-event initialization, overlapping edits, stale-batch rollback, removed rules, invalid channels and one accepted email across two worker passes.
+On a provisioned school, the full catalogue uses one template metadata query and at most 18 intercepted EF commands for an in-app save.
+The command budget excludes direct database locks and first-time provisioning.
+An unavailable template must reject the entire batch.
+The bulk case compares the SQL commands for 100 and 1,000 issued payslips.
+Run `HrNotificationCatalogue_Tests` in the application test project to check the wording and allowed variables for every event.
+The public application case also submits the real form and rolls it back when its notice cannot be stored.
+The leave, appraisal and payroll suites check that each business action records its notice once.
+
+### Salary payment checks
+
+Run `SalaryPaymentPostgres_Tests` with `PAYROLL_SALARY_PAYMENT_TEST_POSTGRES` set to its own empty loopback `payroll_tests_*` database.
+It covers permissions, another school, sheet contents, audit events, retries, competing requests and a month with 1,000 copied payslips.
+Set `SALARY_PAYMENT_ARTIFACTS` to a private folder to keep the synthetic workbook for a visual check.
+Run `SalaryPaymentRules_Tests` in the application test project for the bank detail rules.
+
 ### Attendance export regression
 
 Run `Export_preserves_school_clocks_and_gives_other_schools_a_turn` with `HR_ATTENDANCE_EXPORT_TEST_POSTGRES` set to a separate empty loopback `payroll_tests_*` database.
 The fixture uses two synthetic schools, overlapping staff codes, different owners, a custom weekend and a 280-day period.
 It checks queue admission, cancellation, the next school's turn, isolation, summary counts, nine detail columns, descending staff codes, ascending dates and school-local punches.
+The grouped detail read must return punch evidence without attaching attendance entities to the change tracker.
+For warm comparisons, prime summary, expanded days, job status and file download separately before measuring each route.
+Compare process CPU, allocated bytes and response percentiles with identical data and concurrency.
+Keep workbook validation outside the timed requests and check the last page for stale rows or cells.
 Set `HR_ATTENDANCE_EXPORT_WIDE=1` for 200 staff, 40,000 marked days and 56,000 eligible staff-dates before the Present filter.
 Use a new database for each run.
 For [cold startup measurements](../../common/testing/api-performance-diagnostics.md#cold-startup), start fresh processes for the first sorted download, the first grouped register read and the first worker job.
@@ -521,7 +594,7 @@ After [#1151](https://github.com/gyanmirai/Shikshamitra-BE/pull/1151) the Postgr
 The baseline at `9851b2a83` issued four additional commands for two school routing reads, employee documents and leave rules.
 This also took a warm pending replay from seven to eight commands, exceeding its original budget.
 [#1153](https://github.com/gyanmirai/Shikshamitra-BE/pull/1153) aligned the budgets with that baseline.
-The optimized path now allows at most 31 commands for a completed checkout, nine for an unpaired punch and seven for its warmed replay.
+The optimized path now allows at most 30 commands for a completed checkout, nine for an unpaired punch and seven for its warmed replay.
 The sustained five-person departure check again requires fewer than 44 commands per request on average.
 
 | Commands at `37de0a755` | Work in order | At `9851b2a83` | Current |
@@ -531,7 +604,7 @@ The sustained five-person departure check again requires fewer than 44 commands 
 | 7-8 | Check employee, operator link, prior reference and peer, then store the raw punch | 2 | 2 |
 | 9-11 | Recheck access, acquire posting lock and verify school availability and routing again | 4 | 3 |
 | 12-13 | Match event and peers, exclude self and lock employee | 2 | 2 |
-| 14-16, 31 | Check existing mark, load employee and dated shift, check later punches | 5 | 2 |
+| 14-16, 31 | Check existing mark, load employee snapshot and dated shift, check later punches | 5 | 1 |
 | 17 | Verify school time zone again | 1 | 1 |
 | 18-19 | Resolve school year and check for policy assignments | 2 | 1 |
 | 20-23 | Read default payroll, attendance and leave policies, rules and shared work calendar | 5 | 2 |
@@ -541,10 +614,11 @@ The sustained five-person departure check again requires fewer than 44 commands 
 | 32-34 | Read timetable availability, advance payroll revision and check notification settings | 3 | 3 |
 | 35 | Save one mark, both event outcomes, one import batch and one audit row | 1 | 1 |
 | 36 | Verify caller access before returning the applied receipt | 1 | 1 |
-| Total | One paired checkout | 40 | 30 |
+| Total | One paired checkout | 40 | 29 |
 
 Each school check reads the single tenant and its database routes together.
-Employee documents remain a separate collection read to avoid repeating the full employee row per document.
+The locked employee query retains the required school role without reading documents or unrelated personal fields.
+Use `Excess_punches_stay_in_review_while_complete_pairs_apply_once` to check the projection and the ambiguous-pair and replay outcomes.
 Leave rules load only with active defaults for the selected year.
 Missing shifts, existing marks, employee or group policies, later complete punches and enabled notifications can change the count.
 Run the attendance page cases in `HrPolicyAppService_Tests`, `AttendanceRegisterLookupPerformance_Tests`, `AttendanceDeviceEventApi_Tests`, `AttendanceSchoolClockApi_Tests` and the PostgreSQL device and school availability tests.
@@ -642,6 +716,13 @@ Point `PAYROLL_PROCESS_TEST_POSTGRES` at the current sequence's database for all
 Run each [browser fixture](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayslipBrowserFixture_Tests.cs) mode in its own process by setting `PAYSLIP_BROWSER_FIXTURE` and filtering `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release` to the corresponding method.
 Keep credentials, PDF captures and JSON reports in a private ignored directory.
 Use trusted localhost HTTPS, payroll preview workers, automatic email off and capture-only transport.
+
+For each document or matrix database, generate two independent, disposable 32-byte random keys and encode each in Base64.
+Set `PAYSLIP_BROWSER_HR_KEY` and `PAYSLIP_BROWSER_LOOKUP_KEY` for the seed test and every subsequent fixture process for that database.
+Set `PAYSLIP_BROWSER_FIXTURE=seed-browser` for the seed test, then switch to the indicated mode for each fixture.
+Run the local API with [employee field protection](./references/employee-field-protection.md) key ID 1 and the same encryption and lookup values respectively.
+Keep the keys out of the frontend and discard them with the disposable database.
+Ordinary test runs generate new keys per process and cannot reopen the protected records from a separate seed process.
 
 1. On the empty migration database, run `verify-runtime-migration-guard` alone.
    Run the strict design-time snapshot check in a separate process using `MigrationHistoryPreservation_Tests.Certificate_design_migration_generates_additive_scripts_and_matches_current_model` in `ShikshaMitra.EntityFrameworkCore.Tests`.

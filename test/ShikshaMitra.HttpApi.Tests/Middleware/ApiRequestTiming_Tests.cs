@@ -23,6 +23,7 @@ using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Diagnostics;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
+using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Shouldly;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
@@ -39,6 +40,7 @@ public class ApiRequestTiming_Tests
 		var register = Substitute.For<IAttendanceRegisterAppService, IDisposable>();
 		var reports = Substitute.For<IHrReportingWorkspaceAppService, IDisposable>();
 		var tables = Substitute.For<IHrTableExportAppService, IDisposable>();
+		var search = Substitute.For<IEmployeeSearchAppService, IDisposable>();
 		var settings = Substitute.For<SettingManagementDbContext>(new DbContextOptionsBuilder<SettingManagementDbContext>().UseNpgsql().Options);
 		var access = Substitute.For<AccessReadDbContext>(new DbContextOptionsBuilder<AccessReadDbContext>().UseNpgsql().Options);
 		var database = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options);
@@ -58,6 +60,7 @@ public class ApiRequestTiming_Tests
 			.AddScoped(_ => database)
 			.AddScoped(_ => reports)
 			.AddScoped(_ => tables)
+			.AddScoped(_ => search)
 			.AddScoped<IAttendanceRegisterAppService>(_ => register)
 			.AddScoped<IPayrollPreviewRunAppService>(_ =>
 			{
@@ -90,6 +93,7 @@ public class ApiRequestTiming_Tests
 		await database.Received(1).DisposeAsync();
 		reports.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		tables.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		search.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 
 		activations.ShouldBe(1);
 		payroll.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));

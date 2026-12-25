@@ -49,18 +49,21 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 
 	internal async Task EnsureLegacyIssuanceAsync()
 	{
-		if ((await ReadSettingsAsync())?.Mode is PayrollApprovalSettings.Active or PayrollApprovalSettings.Paused or PayrollApprovalSettings.SectionReview)
+		if ((await ReadSettingsAsync())?.Mode is not (null or PayrollApprovalSettings.Legacy))
 			throw new BusinessException("PAYROLL_SUBMISSION_REQUIRED");
 	}
 
 	internal IReadOnlyList<PayrollSectionRouteDto> SectionRoutes(PayrollApprovalSettings? setting) =>
 		setting?.SectionRoutesJson is { } json ? JsonSerializer.Deserialize<PayrollSectionRouteDto[]>(json) ?? [] : [];
 
+	internal Task<PayrollSectionOptionDto[]> GetReviewSectionsAsync(Guid[] ids) => sections.GetReviewSectionsAsync(ids);
+
 	internal Task<Guid[]> GetCurrentRoleIdsAsync(Guid userId) => sections.GetRoleIdsAsync(userId);
 
 	internal Task<Dictionary<Guid, Guid>> ResolveSectionRoutesAsync(IReadOnlyCollection<Guid> employeeIds,
-		Guid? academicYearId, IReadOnlyList<PayrollSectionRouteDto> routes) =>
-		sections.ResolveRoutesAsync(employeeIds, academicYearId, routes);
+		Guid? academicYearId, IReadOnlyList<PayrollSectionRouteDto> routes,
+		IReadOnlyDictionary<Guid, Guid>? assignments = null, IReadOnlySet<Guid>? nonTeaching = null) =>
+		sections.ResolveRoutesAsync(employeeIds, academicYearId, routes, assignments, nonTeaching);
 
 	internal Task<(string? StageName, string? RoleName)> GetSectionRouteNamesAsync(Guid stageId, Guid roleId) =>
 		sections.GetRouteNamesAsync(stageId, roleId);
@@ -86,7 +89,7 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 	}
 
 	internal async Task<bool> HasSectionReviewerAsync(Guid stageId, Guid roleId, Guid? academicYearId,
-		IReadOnlyCollection<Guid> employeeIds)
+		IReadOnlyCollection<Guid> employeeIds, Guid? finalApprover = null)
 	{
 		if (!academicYearId.HasValue || employeeIds.Count == 0) return false;
 		var stage = await sections.FindStageAsync(stageId);
@@ -95,7 +98,7 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 		var ids = await queries.ToListAsync((await sections.GetRoleMembersAsync(roleId))
 			.Where(user => user.Id != submitter).Select(user => user.Id));
 		foreach (var id in ids)
-			if (await CanReviewSectionAsync(id, stage, employeeIds)) return true;
+			if (id != finalApprover && await CanReviewSectionAsync(id, stage, employeeIds)) return true;
 		return false;
 	}
 
@@ -117,12 +120,14 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 	}
 
 	private async Task<bool> CanReviewSectionAsync(Guid userId, HrMediumStageScope stage, IReadOnlyCollection<Guid> employeeIds) =>
-		await CanAsync(userId, Permission.View, Permission.Add) && await sections.CoversAsync(userId, stage, employeeIds);
+		(await CanAsync(userId, Permission.ReviewSection) || await CanAsync(userId, Permission.View, Permission.Add)) && await sections.CoversAsync(userId, stage, employeeIds);
 
-	internal async Task<bool> CanManageAsync()
+	internal Task<bool> CanManageAsync() => CanManageAsync(ActorId);
+
+	internal async Task<bool> CanManageAsync(Guid userId)
 	{
-		if (!await CanAsync(ActorId, Permission.ManageWorkflow)) return false;
-		var scope = await scopes.GetUserScopeAsync(ActorId);
+		if (!await CanAsync(userId, Permission.View, Permission.ManageWorkflow)) return false;
+		var scope = await scopes.GetUserScopeAsync(userId);
 		return scope.TenantId == TenantId && HrUserScopeAccess.HasHrWideAccess(scope);
 	}
 
@@ -166,5 +171,5 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 	internal static bool MatchesRoute(PayrollSubmission batch, PayrollApprovalSettings? setting) =>
 		setting != null && (batch.SelfFinalization
 			? setting.AllowSelfFinalization && batch.ApproverId == batch.SubmitterId
-			: setting.ApproverId == batch.ApproverId && batch.ApproverId != batch.SubmitterId);
+			: (setting.ApproverId == batch.ApproverId || setting.AlternateApproverId == batch.ApproverId) && batch.ApproverId != batch.SubmitterId);
 }

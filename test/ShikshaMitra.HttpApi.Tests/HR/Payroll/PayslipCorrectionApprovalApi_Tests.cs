@@ -8,14 +8,17 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
+using Microsoft.AspNetCore.Hosting;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
@@ -39,11 +42,17 @@ public sealed class PayslipCorrectionApprovalPostgresFactAttribute : FactAttribu
 public sealed class PayslipCorrectionApprovalPostgresTestFactory : PayslipPostgresTestFactory
 {
 	protected override string ConnectionVariable => "PAYROLL_CORRECTION_APPROVAL_TEST_POSTGRES";
+
+	protected override void ConfigureWebHost(IWebHostBuilder builder)
+	{
+		base.ConfigureWebHost(builder);
+		builder.UseNotificationLinks();
+	}
 }
 
 [Collection(ApiTestCollection.Name)]
 [Trait("Database", "PostgreSQL")]
-public class PayslipCorrectionApprovalApi_Tests
+public partial class PayslipCorrectionApprovalApi_Tests
 {
 	private const string Corrections = "/api/payroll/payslip-corrections";
 	private const string ApprovalSettings = "/api/payroll/run/approval-settings";
@@ -87,7 +96,13 @@ public class PayslipCorrectionApprovalApi_Tests
 		version = await ChangeModeAsync(hr, "activate", version);
 
 		// The preparer holds every payroll permission but is not the school's approver.
+		await using var notices = await factory.UseHrNotificationsAsync();
 		var reviewed = await PrepareAsync(hr, issued.Id);
+		await factory.DeliverHrNotificationsAsync();
+		var request = (await factory.ReadHrInboxAsync(reviewed.Id)).ShouldHaveSingleItem();
+		request.EventKey.ShouldBe(HrNotificationEventKeys.PayslipCorrectionApprovalRequested);
+		request.UserId.ShouldBe(approverId);
+		request.Link.ShouldEndWith($"/hr/payroll/payslip-generation?month={month:yyyy-MM}&employee={employeeId:D}");
 		await hr.PostAsJsonAsync(ApplyUrl(reviewed), Action(reviewed), Json).ShouldRejectAsync(ApproverRequired, HttpStatusCode.Forbidden);
 		(await CurrentDocumentAsync(hr, employeeId, month)).Id.ShouldBe(issued.Id);
 		var preparerView = await ApprovalAsync(hr, issued.Id, reviewed.Id);
@@ -121,6 +136,9 @@ public class PayslipCorrectionApprovalApi_Tests
 		(await SendAsync<PayslipCorrectionDto>(approver, HttpMethod.Post, ApplyUrl(reviewed), Action(reviewed)))
 			.ResultDocumentId.ShouldBe(applied.ResultDocumentId);
 		var reissued = await CurrentDocumentAsync(hr, employeeId, month);
+		var correctedNotice = (await factory.ReadHrCapturesAsync(reissued.Id)).ShouldHaveSingleItem();
+		correctedNotice.EventKey.ShouldBe(HrNotificationEventKeys.PayslipCorrected);
+		correctedNotice.ActorId.ShouldBe(approverId);
 		reissued.Id.ShouldBe(applied.ResultDocumentId!.Value);
 		await WithDatabaseAsync(factory, async db =>
 		{
@@ -141,12 +159,19 @@ public class PayslipCorrectionApprovalApi_Tests
 		calculated.Approval.CanComplete.ShouldBeFalse();
 		var mixed = await ReviewAsync(hr, calculated);
 		await approver.PostAsJsonAsync(ApplyUrl(mixed), Action(mixed), Json).ShouldRejectAsync(IndependentApproverRequired, HttpStatusCode.Forbidden);
+		(await factory.ReadHrCapturesAsync(mixed.Id)).ShouldBeEmpty();
 
 		// Recalculating cannot help the approver who started a correction, so they are told to cancel it.
 		await SendAsync<PayslipCorrectionDto>(hr, HttpMethod.Post, $"{Corrections}/{mixed.Id}/cancel", Action(mixed));
+		// Organization assignments advance the school input revision. Complete routing setup before calculation.
+		var roleId = Guid.NewGuid();
+		var sections = await AssignTwoSectionsAsync(factory, roleId, employeeId);
 		var started = await StartAsync(fullApprover, reissued.Id);
 		mixed = await ReviewAsync(hr, await CalculateAsync(hr, started));
 		await approver.PostAsJsonAsync(ApplyUrl(mixed), Action(mixed), Json).ShouldRejectAsync(StartedByApprover, HttpStatusCode.Forbidden);
+
+		version = await AssertCombinedWorkflowAsync(factory, hr, approver, replacement, approverId, replacementId,
+			employeeId, reissued.Id, mixed, version, roleId, sections);
 
 		// Self-finalization is an explicit school choice and still needs the preparation permissions.
 		version = await ConfigureAsync(hr, approverId, true, version);

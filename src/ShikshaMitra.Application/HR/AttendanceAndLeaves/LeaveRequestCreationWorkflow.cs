@@ -2,6 +2,7 @@ using ShikshaMitra.Common;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.WorkShifts;
@@ -26,7 +27,8 @@ public class LeaveRequestCreationWorkflow(
 	PayrollSnapshotReviewInvalidator payrollReviews,
 	LeaveActorAccessService leaveActorAccessService,
 	IEmployeeShiftWriteFence shiftFence,
-	LeaveShiftCoverageService shiftCoverage)
+	LeaveShiftCoverageService shiftCoverage,
+	HrNotificationCapture notifications)
 	: ApplicationService
 {
 	public async Task<LeaveRequestCreatedDto> CreateAsync(
@@ -134,6 +136,7 @@ public class LeaveRequestCreationWorkflow(
 		await employeeLeaveRepository.InsertAsync(leave, autoSave: true);
 		if (leave.Status == EmployeeLeaveStatusType.Approved)
 			await payrollReviews.InvalidateLeaveAsync(leave);
+		await notifications.LeaveSubmittedAsync(leave);
 
 		return new LeaveRequestCreatedDto
 		{

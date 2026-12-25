@@ -48,7 +48,7 @@ public partial class HrPolicyResolver(
 	: DomainService
 {
 	private Dictionary<string, object?>? readBatch;
-	public IDisposable BeginReadBatch(IEnumerable<Employee> employees, bool restrictAssignmentsToPage = false)
+	public IDisposable BeginReadBatch(IEnumerable<IEmployeeGroupCandidate> employees, bool restrictAssignmentsToPage = false)
 	{
 		var previous = readBatch;
 		var page = restrictAssignmentsToPage ? employees.ToArray() : null;
@@ -77,7 +77,8 @@ public partial class HrPolicyResolver(
 			assignmentResolver.IsPageEmployee(employeeId);
 		var resolvedAcademicYearId = academicYearId ?? await ReadAsync($"date:{targetDate.Ticks}",
 			() => ResolveAcademicYearIdAsync(targetDate, attendancePage, cancellationToken));
-		var employee = await ReadAsync($"employee:{employeeId}", () => employeeRepository.GetAsync(employeeId, cancellationToken: cancellationToken));
+		var employee = await ReadAsync<IEmployeeGroupCandidate>($"employee:{employeeId}",
+			async () => await employeeRepository.GetAsync(employeeId, cancellationToken: cancellationToken));
 		var resolution = await assignmentResolver.ResolveForEmployeeAsync(
 			employee,
 			resolvedAcademicYearId,

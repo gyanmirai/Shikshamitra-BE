@@ -3,7 +3,7 @@ module: hr
 domain: permissions
 content_type: Reference
 status: canonical
-updated_on: 2026-09-15
+updated_on: 2026-12-25
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -68,6 +68,9 @@ Use [api.md](../api.md) for endpoint-level permission requirements.
 | `HR.Reports` | `HR.Reports` | Canonical | No change. |
 | `HR.Notification` | `HR.Notification` | Canonical | No change. |
 
+School-wide `HR.Notification.View` reads the HR event notification settings and `HR.Notification.Add` changes them in either direction.
+Receiving a notice needs no notification permission, but the recipient must still be allowed to act on or read the record.
+
 HR audit lists and entity history accept only classified policy, attendance evaluation and payroll event types.
 Delegated attendance reads require both the employee and the recorded attendance stage to be in scope.
 Policy assignments use current employee and group visibility.
@@ -92,8 +95,16 @@ Action checks use exact catalogue names.
 | --- | --- | --- |
 | `HR.Employee.EmployeeList` | `View`, `Add`, `Edit`, `Delete` | Employee profile operations and employee scope |
 | `HR.PayrollManagement.Settings.SalaryTemplates` | `View`, `Add`, `Edit`, `Publish`, `SetDefault`, `Archive` | Published template history remains immutable |
-| `HR.PayrollManagement.RunPayroll` | `View`, `Add`, `Lock`, `ViewAudit` | Payroll scope plus the exact action |
+| `HR.PayrollManagement.RunPayroll` | `View`, `Add`, `Delete`, `Lock`, `ViewAudit`, `Adjustments`, `Submit`, `ManageWorkflow`, `ReviewSection`, `ExportReview` | Payroll scope plus the exact action |
 | `HR.PayrollManagement.Settings.StatutorySchemes` | `View`, `Edit`, `ManageEnrollment`, `ApproveOverride`, `Activate` | Setup/activation retains HR-wide checks; employee operations also enforce employee scope |
+
+For [payroll approvals](../api.md#payroll-register-and-approval), grant `ReviewSection` to section reviewers who should see attendance, leave and payable days only.
+The reviewer also needs current membership of the assigned role and scope over the section and every employee in the batch.
+Adding `View` exposes salary data and the register within the user’s scope.
+Existing `View` plus `Add` users can continue reviewing assigned sections.
+`ReviewSection` alone never grants register, settings, export or payroll issuance access.
+Workflow changes require `View` plus `ManageWorkflow` and school-wide HR scope.
+The primary and alternate need `View`, `Lock` and `HR.PayrollManagement.GenerateSalarySlip.View` for designation.
 
 Enrollment changes require `ManageEnrollment` without requiring unrelated `HR.Employee.EmployeeList.Edit`.
 Overrides require `ApproveOverride` and the existing reason/audit rules.

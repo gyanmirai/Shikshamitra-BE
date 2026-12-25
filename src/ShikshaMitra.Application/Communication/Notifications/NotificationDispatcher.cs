@@ -140,7 +140,8 @@ public sealed class NotificationDispatcher(ICurrentTenant tenant, IUnitOfWorkMan
 			((x.CampaignType == NotificationCampaignTypes.Academic && x.SourceModule == CommunicationSourceModule.Academic) ||
 				(x.CampaignType == NotificationCampaignTypes.Student && x.SourceModule == CommunicationSourceModule.Student) ||
 				(x.CampaignType == NotificationCampaignTypes.Finance && x.SourceModule == CommunicationSourceModule.Finance) ||
-					(x.CampaignType == NotificationCampaignTypes.Transport && x.SourceModule == CommunicationSourceModule.Transport)) &&
+					(x.CampaignType == NotificationCampaignTypes.Transport && x.SourceModule == CommunicationSourceModule.Transport) ||
+				(x.CampaignType == NotificationCampaignTypes.HR && x.SourceModule == CommunicationSourceModule.HR)) &&
 			x.SourceEntityId == intent.SourceId && x.SourceEntityType == intent.SourceType && x.Status != CommunicationCampaignStatus.Cancelled),
 			cancellationToken);
 		return operationIsCurrent ? intent : null;

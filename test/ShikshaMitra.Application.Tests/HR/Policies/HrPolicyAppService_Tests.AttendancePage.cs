@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.Settings;
 using Shouldly;
@@ -107,6 +108,7 @@ public partial class HrPolicyAppService_Tests
 		var resolver = GetRequiredService<HrPolicyResolver>();
 		using var page = resolver.BeginReadBatch([staff], restrictAssignmentsToPage: true);
 		var expected = new[] { "default", "group", "employee", "employee", "default" };
+		var writer = GetRequiredService<TakeAttendanceEntryWriter>();
 		for (var index = 0; index < expected.Length; index++)
 		{
 			var date = new DateTime(2026, 4 + index, 1);
@@ -117,6 +119,18 @@ public partial class HrPolicyAppService_Tests
 			(attendance.Assignment?.Id).ShouldBe(detailed.Assignment?.Id);
 			attendance.ResolutionSteps.ShouldBeEmpty();
 			detailed.ResolutionSteps.ShouldNotBeEmpty();
+
+			// Device posting infers the year and resolves group rules from a projected employee.
+			if (!inferYear) continue;
+			var loaded = await writer.LoadLockedDeviceDayAsync([staff.Id], DateOnly.FromDateTime(date));
+			using var day = loaded.Day;
+			var snapshot = day.Employees[staff.Id];
+			snapshot.ShouldBeOfType<AttendanceEmployeeSnapshot>();
+			snapshot.EmployeeName.ShouldBe(staff.EmployeeName);
+			snapshot.UserId.ShouldBe(staff.UserId);
+			var posted = await day.Policies(staff.Id);
+			posted.PolicySource.ShouldBe(expected[index]);
+			(posted.Assignment?.Id).ShouldBe(detailed.Assignment?.Id);
 		}
 		await unit.CompleteAsync();
 	}

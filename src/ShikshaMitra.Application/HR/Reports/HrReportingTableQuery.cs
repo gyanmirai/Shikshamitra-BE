@@ -44,11 +44,34 @@ public sealed partial class HrReportingTableQuery
 		}
 		return sorted ?? matching;
 	}
-	internal bool Matches(Dictionary<string, object?> row) =>
-		(string.IsNullOrWhiteSpace(_query.Search) || _fields.Values.Any(field =>
-			Text(row.GetValueOrDefault(field.Id), field.Type).Contains(_query.Search.Trim(), StringComparison.OrdinalIgnoreCase) ||
-			(Convert.ToString(DisplayValue(row.GetValueOrDefault(field.Id)), CultureInfo.InvariantCulture) ?? "").Contains(_query.Search.Trim(), StringComparison.OrdinalIgnoreCase)))
-		&& _filters.All(group => group.Any(match => match(row)));
+	internal bool Matches(Dictionary<string, object?> row)
+	{
+		if (!string.IsNullOrWhiteSpace(_query.Search) && !ContainsSearch(row, _query.Search.Trim())) return false;
+		foreach (var group in _filters)
+		{
+			var matched = false;
+			foreach (var match in group)
+			{
+				if (!match(row)) continue;
+				matched = true;
+				break;
+			}
+			if (!matched) return false;
+		}
+		return true;
+	}
+
+	private bool ContainsSearch(Dictionary<string, object?> row, string search)
+	{
+		foreach (var field in _fields.Values)
+		{
+			var value = row.GetValueOrDefault(field.Id);
+			if (Text(value, field.Type).Contains(search, StringComparison.OrdinalIgnoreCase) ||
+				(Convert.ToString(DisplayValue(value), CultureInfo.InvariantCulture) ?? "").Contains(search, StringComparison.OrdinalIgnoreCase))
+				return true;
+		}
+		return false;
+	}
 	private Func<Dictionary<string, object?>, bool> Compile(HrReportTableFilterDto filter)
 	{
 		var type = _fields[filter.Column].Type;
@@ -90,6 +113,7 @@ public sealed partial class HrReportingTableQuery
 			throw HrReportingEngine.Invalid("Enter a valid filter value.");
 		return Typed(value, type) ?? throw HrReportingEngine.Invalid("Enter a valid number, date, or boolean for this column.");
 	}
+	private static readonly string[] DateFormats = ["yyyy-MM-dd", "dd-MM-yyyy"];
 	private object? Typed(object? value, string type)
 	{
 		value = DisplayValue(value);
@@ -100,7 +124,7 @@ public sealed partial class HrReportingTableQuery
 		if (type == "enum") return new string(text.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
 		if (type == "clock" && (text.Contains(':') || text.Contains("AM", StringComparison.OrdinalIgnoreCase) || text.Contains("PM", StringComparison.OrdinalIgnoreCase)) &&
 			TimeOnly.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)) return time.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
-		if (type == "date") return DateOnly.TryParseExact(text.Length >= 10 ? text[..10] : text, new[] { "yyyy-MM-dd", "dd-MM-yyyy" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null;
+		if (type == "date") return DateOnly.TryParseExact(text.Length >= 10 ? text[..10] : text, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null;
 		if (type == "datetime") {
 			DateTime local;
 			if (DateTime.TryParseExact(text, "dd-MM-yyyy HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out local)) return local;
@@ -113,6 +137,7 @@ public sealed partial class HrReportingTableQuery
 	private object? SortValue(object? value, string type)
 	{
 		if (value is HrOperationalTextValue textValue) value = textValue.Order;
+		if (type is not ("money" or "number" or "datetime")) return Typed(value, type);
 		var text = Convert.ToString(value, CultureInfo.InvariantCulture);
 		if (type is "money" or "number" && text is "No ceiling" or "No upper limit" or "Unlimited") return decimal.MaxValue;
 		return type == "datetime" && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var timestamp)

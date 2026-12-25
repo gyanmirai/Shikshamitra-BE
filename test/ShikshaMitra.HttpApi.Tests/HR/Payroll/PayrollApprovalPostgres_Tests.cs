@@ -11,14 +11,17 @@ using System.Threading.Tasks;
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Finance.Accounts.Reconciliation;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
+using Microsoft.AspNetCore.Hosting;
 using Shouldly;
 using Volo.Abp.BackgroundJobs;
 using Volo.Abp.Data;
@@ -134,6 +137,7 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 			xlsx.Worksheet("Report").Cell(6, 6).GetValue<decimal>().ShouldBe(9900m);
 		}
 
+		await using var notices = await Factory.UseHrNotificationsAsync();
 		var first = await SubmitAsync(ids[0]);
 		using (var denied = await Client.PostAsJsonAsync($"{submissionsUrl}/{first.Id}/finalize", FinalizeCommand(first)))
 			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await denied.Content.ReadAsStringAsync());
@@ -162,6 +166,11 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 			correction.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 
 		var second = await SubmitAsync(ids[1], ids[2]);
+		await Factory.DeliverHrNotificationsAsync();
+		var request = (await Factory.ReadHrInboxAsync(second.Id)).ShouldHaveSingleItem();
+		request.UserId.ShouldBe(approverId);
+		request.Link.ShouldEndWith($"/hr/payroll/run-payroll?month={month}&submission={second.Id:D}");
+		request.Body.ShouldContain("January 2027");
 		var beforeFailure = await CountsAsync();
 		factory.Barrier.FailNextCommand("INSERT INTO \"HR_PayslipDocuments\"");
 		var secondCommand = FinalizeCommand(second);
@@ -197,6 +206,24 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		register.IsGenerated.ShouldBeFalse();
 		register.Items.Single(x => x.EmployeeId == ids[3]).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
 		register.Items.Single(x => x.EmployeeId == ids[4]).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
+
+		// Replays, the failed issue and the withdrawal add nothing.
+		var recorded = await Factory.ReadHrCapturesAsync();
+		recorded.Where(x => x.EventKey == HrNotificationEventKeys.PayrollApprovalRequested).Select(x => x.SourceId)
+			.ShouldBe([first.Id, second.Id, withdrawn.Id, changed.Id], ignoreOrder: true);
+		recorded.Where(x => x.EventKey == HrNotificationEventKeys.PayrollApproved).Select(x => x.SourceId)
+			.ShouldBe([first.Id, second.Id], ignoreOrder: true);
+		recorded.Where(x => x.EventKey == HrNotificationEventKeys.PayrollReturned).Select(x => x.SourceId).ShouldBe([changed.Id]);
+		recorded.Count(x => x.EventKey == HrNotificationEventKeys.PayslipIssued).ShouldBe(2);
+		await Factory.DeliverHrNotificationsAsync();
+		var inbox = await Factory.ReadHrInboxAsync();
+		// Batches decided or withdrawn before delivery no longer ask the approver for anything.
+		inbox.Where(x => x.EventKey == HrNotificationEventKeys.PayrollApprovalRequested).Select(x => x.SourceId).ShouldBe([second.Id]);
+		inbox.Where(x => x.EventKey == HrNotificationEventKeys.PayrollApproved).Select(x => (x.SourceId, x.UserId))
+			.ShouldBe([(first.Id, hrId), (second.Id, hrId)], ignoreOrder: true);
+		inbox.Single(x => x.EventKey == HrNotificationEventKeys.PayrollReturned).UserId.ShouldBe(hrId);
+		inbox.Single(x => x.EventKey == HrNotificationEventKeys.PayslipIssued && x.UserId == operatorId).Link.ShouldEndWith("/dashboard/my-payslips");
+		inbox.ShouldAllBe(x => !(x.Title + x.Body).Contains("9900") && !(x.Title + x.Body).Contains("9,900"));
 
 		static IQueryable<Employee> EligibleStaff(ShikshaMitraDbContext db) =>
 			db.Set<Employee>().Where(x => x.DateOfJoining < new DateOnly(2027, 1, 1)
@@ -268,6 +295,12 @@ public sealed class PayrollApprovalPostgresTestFactory : PayrollPostgresTestFact
 {
 	internal const string ConnectionKey = "PAYROLL_APPROVAL_TEST_POSTGRES";
 	protected override string ConnectionVariable => ConnectionKey;
+
+	protected override void ConfigureWebHost(IWebHostBuilder builder)
+	{
+		base.ConfigureWebHost(builder);
+		builder.UseNotificationLinks();
+	}
 }
 
 public sealed class PayrollApprovalPostgresFactAttribute : FactAttribute

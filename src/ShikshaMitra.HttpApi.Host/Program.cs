@@ -5,6 +5,7 @@ using Serilog;
 using Serilog.Events;
 using ShikshaMitra.Controllers.Communication.Notifications;
 using ShikshaMitra.Diagnostics;
+using ShikshaMitra.Extensions;
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -52,12 +53,7 @@ public class Program
 		try
 		{
 			Log.Information("Starting ShikshaMitra.HttpApi.Host.");
-			var builder = WebApplication.CreateBuilder(args);
-			builder.Host.AddAppSettingsSecretsJson()
-				.UseAutofac()
-				.UseSerilog();
-			await builder.AddApplicationAsync<ShikshaMitraHttpApiHostModule>();
-			var app = builder.Build();
+			var app = await BuildHostAsync(args);
 			await app.InitializeApplicationAsync();
 			await app.RunAsync();
 			return 0;
@@ -75,6 +71,27 @@ public class Program
 		finally
 		{
 			Log.CloseAndFlush();
+		}
+	}
+
+	private static async Task<WebApplication> BuildHostAsync(string[] args)
+	{
+		var parallel = Environment.ProcessorCount > 1;
+		var proxies = parallel ? ApplicationServiceProxies.PrepareAsync() : Task.CompletedTask;
+		var constructors = Task.CompletedTask;
+		try
+		{
+			var builder = WebApplication.CreateBuilder(args);
+			builder.Host.AddAppSettingsSecretsJson()
+				.UseAutofac()
+				.UseSerilog();
+			await builder.AddApplicationAsync<ShikshaMitraHttpApiHostModule>();
+			if (parallel) constructors = ServiceConstructorWarmup.StartAsync(builder.Services);
+			return builder.Build();
+		}
+		finally
+		{
+			await Task.WhenAll(proxies, constructors);
 		}
 	}
 }

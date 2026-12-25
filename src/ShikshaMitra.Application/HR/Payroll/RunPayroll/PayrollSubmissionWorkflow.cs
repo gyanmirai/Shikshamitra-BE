@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Audit;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
@@ -20,6 +21,7 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 public partial class PayrollSubmissionWorkflow(
 	PayrollApprovalAccess access,
 	PayrollSubmissionEvidence evidence,
+	PayrollReviewContinuity reviewEvidence,
 	PayrollPreviewReviewGuard previews,
 	PayrollAcademicYearScopeResolver academicYears,
 	PayrollSnapshotLockProvider monthLocks,
@@ -37,7 +39,8 @@ public partial class PayrollSubmissionWorkflow(
 	PayrollLockReceipts receiptDocuments,
 	PayslipIssuanceService issuance,
 	EsiContinuityInvalidator continuity,
-	HrAuditWriter audit) : ApplicationService
+	HrAuditWriter audit,
+	HrNotificationCapture notifications) : ApplicationService
 {
 	internal async Task<PayrollSubmissionDto> ResolveAsync(Guid id, string action, ResolvePayrollSubmissionCommand command)
 	{
@@ -53,25 +56,39 @@ public partial class PayrollSubmissionWorkflow(
 			var permitted = action is "withdraw" or "return-stale" ? roles.Submitter || roles.Manager : roles.Approver;
 			if (!permitted) throw new AbpAuthorizationException();
 			var reason = command.Reason?.Trim();
-			var fingerprint = command.BankAccountId.HasValue
-				? PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason, command.BankAccountId })
-				: PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason });
+			var fingerprint = command switch
+			{
+				{ BankAccountId: not null, EmployeeIds: not null } => PayrollSubmissionEvidence.Fingerprint(new
+					{ id, command.ExpectedVersion, reason, command.BankAccountId, selected = command.EmployeeIds.Order() }),
+				{ BankAccountId: not null } => PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason, command.BankAccountId }),
+				{ EmployeeIds: not null } => PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason, selected = command.EmployeeIds.Order() }),
+				_ => PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason })
+			};
 			var replay = await ReplayAsync(action, command.CommandKey, fingerprint);
 			if (replay != null) return replay;
-			if (batch.Version != command.ExpectedVersion || batch.State != PayrollSubmission.Pending)
+			if (batch.Version != command.ExpectedVersion || (batch.State != PayrollSubmission.Pending &&
+				!(batch.State == PayrollSubmission.Waiting && action == "withdraw")))
 				throw new BusinessException("PAYROLL_SUBMISSION_VERSION_CONFLICT");
 			if ((action is "withdraw" or "return") && string.IsNullOrEmpty(reason))
 				throw new BusinessException("PAYROLL_CHANGE_REASON_REQUIRED");
 			var sectionReview = batch.StageId.HasValue;
-			if ((action == "finalize" && (sectionReview || setting?.Mode != PayrollApprovalSettings.Active)) ||
-				(action == "review" && (!sectionReview || setting?.Mode != PayrollApprovalSettings.SectionReview)))
+			if (command.EmployeeIds != null && (action != "return" || !batch.CycleId.HasValue))
+				throw new BusinessException("PAYROLL_SUBMISSION_SELECTION_INVALID");
+			if (batch.CycleId.HasValue && sectionReview && action == "withdraw") throw new AbpAuthorizationException();
+			if (batch.State == PayrollSubmission.Waiting)
+			{
+				await WithdrawCycleAsync(batch, rows, setting!, reason!);
+				return await RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false);
+			}
+			if ((action == "finalize" && (sectionReview || setting?.Mode is not (PayrollApprovalSettings.Active or PayrollApprovalSettings.Combined))) ||
+				(action == "review" && (!sectionReview || setting?.Mode is not (PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined))))
 				throw new BusinessException("PAYROLL_WORKFLOW_NOT_ACTIVE");
 			var ids = rows.Select(x => x.EmployeeId).ToList();
 			var activeClaims = await ReadClaimsAsync(month, ids);
 			if (activeClaims.Count != rows.Count || activeClaims.Any(x => x.SubmissionId != batch.Id))
 				throw new BusinessException("PAYROLL_SUBMISSION_CLAIM_MISMATCH");
 
-			var verified = action is "finalize" or "review" or "return-stale" ? await ReadCurrentAsync(batch, rows, revision) : null;
+			var verified = action is "finalize" or "review" or "return-stale" || command.EmployeeIds != null ? await ReadCurrentAsync(batch, rows, revision) : null;
 			if (action == "return-stale" && verified != null)
 				throw new BusinessException("PAYROLL_SUBMISSION_IS_CURRENT");
 			var stale = verified == null && (action is "finalize" or "review" or "return-stale");
@@ -87,6 +104,9 @@ public partial class PayrollSubmissionWorkflow(
 				}
 				await funding.RecordAsync(payingBank, batch.Id, batch.Month, batch.NetPay, batch.StaffCount);
 			}
+			if (batch.CycleId.HasValue && (sectionReview || action == "return"))
+				return await ResolveCycleAsync(batch, setting!, roles, command, action, fingerprint, reason, ids, activeClaims,
+					stale || (command.EmployeeIds != null && verified == null));
 			if (stale && !sectionReview) await ClearStaleReviewsAsync(batch, ids);
 			var nextState = action == "withdraw" ? PayrollSubmission.Withdrawn
 				: action == "finalize" && !stale ? PayrollSubmission.Finalized
@@ -99,8 +119,10 @@ public partial class PayrollSubmissionWorkflow(
 				claim.Release(batch.Id);
 				await claims.UpdateAsync(claim);
 			}
-			return await RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false,
+			var result = await RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false,
 				ids, issued);
+			await notifications.PayrollChangedAsync(batch);
+			return result;
 		});
 	}
 
@@ -154,5 +176,5 @@ public partial class PayrollSubmissionWorkflow(
 		await audit.WriteAsync(batch.AcademicYearId, "payroll_submission", batch.Id, batch.Month, command,
 			$"Payroll batch {batch.State.ToLowerInvariant()}.", reason,
 			context: new { batch.Version, batch.StaffCount, batch.ApproverId, batch.StageId, batch.ReviewerRoleId,
-				SettingsVersion = setting?.Version, batch.ReasonCode });
+				SettingsVersion = setting?.Version, batch.ReasonCode, batch.CycleId, batch.ReturnedEmployeeIds });
 }

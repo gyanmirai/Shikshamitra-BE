@@ -3,7 +3,7 @@ module: hr
 domain: references
 content_type: Reference
 status: canonical
-updated_on: 2026-12-24
+updated_on: 2026-12-25
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -43,9 +43,12 @@ No grants are broadened or reseeded by this feature.
 | Leave balances | One current staff leave-policy rule, calculated at capture time | Detail, summary |
 | Salary register | One staff member in one payroll month from saved evidence | Detail, summary, component register |
 | Salary statement | One selected staff member in one payroll month, including unavailable months | Detail, summary |
+| PF contributions | One staff member with PF in one payroll month, from the issued payslip | Detail, summary |
+| ESI contributions | One staff member covered by ESI in one payroll month, from the issued payslip | Detail, summary |
+| Professional tax | One staff member with a professional tax rule in one payroll month, from the issued payslip | Detail, summary |
 | Policies and audit | One policy assignment or scoped HR audit event | Detail, summary |
 
-Eighteen built-in templates cover staff, attendance, leave, payroll, policy, and audit use cases when the caller has all applicable source grants.
+Twenty-one built-in templates cover staff, attendance, leave, payroll, policy, and audit use cases when the caller has all applicable source grants.
 The legacy performance source and its review completion and finalized outcomes templates are unavailable following the teacher performance pilot release.
 
 | Starter template | Meaning of one output row |
@@ -66,6 +69,9 @@ The legacy performance source and its review completion and finalized outcomes t
 | Staff salary statement | One month for the selected staff member, including unavailable evidence |
 | Earnings/deductions breakdown | One staff payroll month with saved component columns |
 | Department payroll summary | One current department with totals from saved payroll evidence |
+| PF contributions | One staff member's PF, pension and EDLI amounts for one payroll month |
+| ESI contributions | One staff member's ESI wages and contributions for one payroll month |
+| Professional tax | One staff member's professional tax for one payroll month, including nil amounts |
 | Policy assignments | One scoped policy assignment |
 | HR audit activity | One scoped HR audit event |
 
@@ -84,7 +90,7 @@ Client-supplied definitions cannot override a generation request.
 Relative dates resolve when queued in the tenant setting `ShikshaMitra.HR.Reporting.TimeZone`, default `Asia/Kolkata`.
 The resolved dates, timezone, definition, scope, school identity, totals, and rows are captured together.
 Date-only boundaries remain separate from UTC timestamp instants.
-Monthly attendance and school salary registers require a complete month.
+Monthly attendance, school salary registers and the statutory contribution reports require a complete month.
 Salary statements resolve their selected range to complete payroll months so the captured period matches the saved evidence.
 
 Runs move through Queued, Running, Completed, Failed, Cancelled, and Expired.
@@ -119,6 +125,24 @@ Bank accounts are masked and decimal values remain typed through export.
 Component registers preserve saved component IDs and labels.
 Older evidence without component IDs remains explicitly unidentified and uses its exact saved labels.
 Existing salary-document routes retain their narrow preview/export adapter and source permissions.
+
+## Statutory contribution reports
+
+PF contributions, ESI contributions and Professional tax read issued payslips from locked payroll only and never include drafts.
+They use the latest issued revision of each payslip and require the same payslip view permission as the salary register.
+Contributions, contribution wages and scheme membership come from the payslip as issued.
+Later changes to a staff profile or payroll rule do not change an issued month.
+
+The pension split is worked out from the issued wages because the payslip stores one school PF amount.
+The pension share is 8.33% of wages up to the limit for that month, rounded to the nearest rupee, and the rest of the saved school PF goes to PF.
+Staff outside the pension scheme keep the whole school amount in PF.
+The pension fields stay null when pension membership is unanswered, the two wage limits of September 2026 cannot be settled from the payslip, or the school PF is lower than the pension share.
+Null amounts are left out of totals and the run warns that the pension totals are incomplete.
+
+Corrections for an earlier month appear in Earlier month corrections and stay out of the current month's contribution.
+Check before filing lists missing UAN, insurance number or state, unusual school PF, staff aged 58 or over, joining and leaving months, months without paid days and earlier corrections.
+Each run states how many staff need a check.
+The reports do not calculate EDLI contributions or administration charges, and they are not portal upload files.
 
 ## Interfaces
 
@@ -175,8 +199,10 @@ Repeat the validated procedure for release only after the backend and frontend P
 ## Validation
 
 Run `HrReportingEngine_Tests` for full-population filtering/aggregation, relative dates, matrices, component identity, state transitions, and typed Excel output.
+Run `PayrollStatutoryReportRows_Tests` for contribution amounts, the pension split and the checks before filing.
 Run `HrReportingWorkspaceApi_Tests` for stored definitions, source permissions, revocation, concurrency, and retired endpoints.
 Run `HrReportingPostgres_Tests` with `HR_REPORTING_TEST_POSTGRES` pointing to an empty loopback `reporting_tests_*` database.
+Run `PayrollStatutoryReportPostgres_Tests` on its own empty database with the same variable to compare all three reports with issued payslips and open both file formats.
 The PostgreSQL fixture refuses an existing schema and never resets a database.
 Complete authenticated Playwright checks, final Codex in-app browser smoke testing, and representative Excel/PDF inspection before release.
 

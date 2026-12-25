@@ -31,6 +31,13 @@ The response contains `totalCount` and `items`. Each division row contains its t
 
 Published closures take precedence. A published calendar for the selected medium applies within its date range when its year matches or it has no explicit year. A half-day retains periods and breaks wholly inside the published working hours. Teaching cells identify the subject assignment and its times, room, and original and effective teacher. Coverage statuses are `scheduled`, `uncovered`, `awaitingAcknowledgement`, `partialCover`, and `substituted`. A full-period assignment applies when acknowledged, completed, or assigned without an acknowledgement requirement. Hard-blocked and cancelled assignments cannot replace the teacher. The staff response includes coverage windows without HR reasons or staffing notes.
 
+Approved staff leave applies as soon as it is approved, cancelled or changed.
+A period whose teacher is on leave is `uncovered` until cover is confirmed, and `coverNeedsReview` is `true` when the confirmed substitute is on leave for that period.
+Half-day leave applies only to its recorded hours, and an older half day without recorded hours leaves the timetable unchanged.
+Substitute suggestions and assignment exclude teachers on approved leave and treat an older half day without recorded hours as the whole day.
+An active duty reports a `Hard Block` conflict while its substitute is on approved leave.
+These responses never include the leave type, reason or remarks.
+
 ### My lesson periods
 
 `GET /api/academic/curriculum/lesson-logs/my-periods` accepts the school-local `date` (`YYYY-MM-DD`), `academicYearId`, and `academicMediumId`. It requires `Academics.CurriculumManagement.LessonPlan.View` and an active school account with one unambiguous, active employee link. The server uses that employee and the caller's division scope.

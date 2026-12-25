@@ -328,6 +328,11 @@ public class PayslipDeliveryLifecycleApi_Tests
 			new SendPayslipDto { DocumentId = replacement.Id, IdempotencyKey = Guid.NewGuid() }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(revokedResponse);
 		var revokedAttempt = (await revokedResponse.Content.ReadFromJsonAsync<PayslipDeliveryDto>(json))!;
+		using var restricted = factory.CreateClient();
+		restricted.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
+		using var forbiddenHistory = await restricted.GetAsync(historyUrl);
+		forbiddenHistory.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		await forbiddenHistory.ShouldDenyWithoutDataAsync("documentId");
 		using (var scope = factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
 		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true))
@@ -340,7 +345,10 @@ public class PayslipDeliveryLifecycleApi_Tests
 		}
 		await ExecuteAsync(factory, revokedAttempt.Id);
 		using var deniedHistory = await client.GetAsync(historyUrl);
-		deniedHistory.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		deniedHistory.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		var deniedBody = await deniedHistory.Content.ReadAsStringAsync();
+		deniedBody.ShouldNotContain("documentId", Case.Insensitive);
+		deniedBody.ShouldNotContain(repairedEmail, Case.Insensitive);
 		using (var scope = factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
 		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false))

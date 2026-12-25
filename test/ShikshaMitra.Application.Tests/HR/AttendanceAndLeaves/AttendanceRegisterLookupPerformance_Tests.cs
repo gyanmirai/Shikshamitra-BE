@@ -307,6 +307,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		holidaysOnly.ShouldAllBe(entry => (entry.Key.Date == dates[10] || entry.Key.Date == dates[11]) &&
 			entry.Value.Holiday!.Name == "Central holiday");
 		lookup.Values.ShouldAllBe(day => day.Policy == null && day.Issue == "attendancePolicyUnavailable");
+		await employeeRepository.Received(1).GetQueryableAsync();
 		await years.Received(2).GetQueryableAsync();
 		await assignments.Received(3).GetQueryableAsync();
 		await attendancePolicies.Received(2).GetQueryableAsync();
@@ -317,6 +318,11 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			reader.BuildEmployeeCalendarLookupAsync([employees[0].Id], dates, includeWeeklyOffs: true));
 		strict.Code.ShouldBe(HRErrorCodes.DefaultAttendancePolicyRequired);
 		await attendancePolicies.Received(4).GetQueryableAsync();
+
+		employeeRepository.ClearReceivedCalls();
+		using var report = await reader.OpenReportCalendarAsync(employees.Select(person => person.Id).ToArray(), dates[0], dates[^1]);
+		report.Holidays.Count.ShouldBe(130);
+		await employeeRepository.Received(1).GetQueryableAsync();
 	}
 
 	[Theory]

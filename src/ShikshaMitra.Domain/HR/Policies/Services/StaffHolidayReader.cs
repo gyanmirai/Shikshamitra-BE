@@ -51,8 +51,17 @@ public class StaffHolidayReader(
 	}
 
 	/// <returns>The holiday name for each person and date that is a holiday for that person.</returns>
-	public async Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> ReadAsync(
-		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays)
+	public Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> ReadAsync(
+		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => ReadCoreAsync(staffDays, null);
+
+	// Register summaries and exports have already selected staff in the current school.
+	// Reuse those same rows without loading a second, tracked copy through this repository.
+	public Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> ReadBatchAsync(
+		IReadOnlyCollection<Employee> staff, IReadOnlyCollection<DateOnly> dates) =>
+		ReadCoreAsync(staff.SelectMany(person => dates.Select(day => (person.Id, day))), staff);
+
+	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> ReadCoreAsync(
+		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays, IReadOnlyCollection<Employee>? staff)
 	{
 		var result = new Dictionary<(Guid EmployeeId, DateOnly Date), string>();
 		var days = staffDays.ToHashSet();
@@ -76,8 +85,11 @@ public class StaffHolidayReader(
 		days.RemoveWhere(day => !possible.Contains(day.Date));
 		if (days.Count == 0) return result;
 
-		var ids = days.Select(day => day.EmployeeId).Distinct().ToArray();
-		var staff = await AsyncExecuter.ToListAsync((await employees.GetQueryableAsync()).Where(x => Enumerable.Contains(ids, x.Id)));
+		if (staff == null)
+		{
+			var ids = days.Select(day => day.EmployeeId).Distinct().ToArray();
+			staff = await AsyncExecuter.ToListAsync((await employees.GetQueryableAsync()).Where(x => Enumerable.Contains(ids, x.Id)));
+		}
 		var attendanceCalendars = AttendanceCalendars;
 		using var attendanceReads = await attendanceCalendars.BeginReadBatchAsync(staff, first, last);
 		using var policyReads = Policies.BeginReadBatch(staff, restrictAssignmentsToPage: true);

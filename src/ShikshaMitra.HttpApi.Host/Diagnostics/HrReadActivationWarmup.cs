@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
+using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Reports;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
@@ -59,6 +60,7 @@ public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<
 		await PrepareAsync<IAttendanceRegisterAppService>("Attendance register", token);
 		await PrepareAsync<IHrReportingWorkspaceAppService>("Report workspace", token);
 		await PrepareAsync<IHrTableExportAppService>("Table export", token);
+		await PrepareAsync<IEmployeeSearchAppService>("Staff directory", token);
 	}
 
 	private async Task PrepareAsync<T>(string name, CancellationToken cancellationToken, Action<T>? prepare = null)

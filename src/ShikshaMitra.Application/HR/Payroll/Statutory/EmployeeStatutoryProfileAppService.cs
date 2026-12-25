@@ -54,7 +54,7 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 			return new PayrollRegistrationReadinessRowDto(x.Id, $"{x.FirstName} {x.LastName}".Trim(), x.EmployeeCode, !pfHandledExternally && profile.ApplyPf,
 				PayrollSchemeApplication.HasNumber(profile.PfNumber), profile.ApplyEsic, PayrollSchemeApplication.HasNumber(profile.EsicInsuranceNumber),
 				profile.VersionId.HasValue ? profile.EffectiveMonth.ToString("yyyy-MM") : monthKey)
-			{ PfHandledExternally = pfHandledExternally };
+			{ PfHandledExternally = pfHandledExternally, PensionMember = profile.PensionMember };
 		}).ToList() };
 	}
 	public async Task<EmployeeStatutoryProfileDto> GetAsync(Guid employeeId, string? month = null)
@@ -93,6 +93,8 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 			PfNumber = input.UpdatePf ? input.Profile.PfNumber : previous.PfNumber,
 			UanNumber = input.UpdatePf ? input.Profile.UanNumber : previous.UanNumber,
 			PfDisabledReason = input.UpdatePf ? input.Profile.PfDisabledReason : previous.PfDisabledReason,
+			// Leaving the answer out keeps the recorded one, so an unrelated PF edit cannot clear it.
+			PensionMember = input.UpdatePf ? input.Profile.PensionMember ?? previous.PensionMember : previous.PensionMember,
 			ApplyEsic = input.UpdateEsic ? input.Profile.ApplyEsic : previous.ApplyEsic,
 			EsicInsuranceNumber = input.UpdateEsic ? input.Profile.EsicInsuranceNumber : previous.EsicInsuranceNumber,
 			EsicDisabledReason = input.UpdateEsic ? input.Profile.EsicDisabledReason : previous.EsicDisabledReason
@@ -124,12 +126,14 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 		{
 			ApplyPf = updatePf ? draft.ApplyPf : current.ApplyPf, PfNumber = updatePf ? draft.PfNumber : current.PfNumber,
 			UanNumber = updatePf ? draft.UanNumber : current.UanNumber, PfDisabledReason = updatePf ? draft.PfDisabledReason : current.PfDisabledReason,
+			PensionMember = updatePf ? draft.PensionMember ?? current.PensionMember : current.PensionMember,
 			ApplyEsic = updateEsic ? draft.ApplyEsic : current.ApplyEsic,
 			EsicInsuranceNumber = updateEsic ? draft.EsicInsuranceNumber : current.EsicInsuranceNumber,
 			EsicDisabledReason = updateEsic ? draft.EsicDisabledReason : current.EsicDisabledReason
 		};
 		EmployeeStatutoryProfileVersion.Validate(merged);
-		if (updatePf && (merged.ApplyPf != current.ApplyPf || merged.PfNumber != current.PfNumber || merged.UanNumber != current.UanNumber || merged.PfDisabledReason != current.PfDisabledReason))
+		if (updatePf && (merged.ApplyPf != current.ApplyPf || merged.PfNumber != current.PfNumber || merged.UanNumber != current.UanNumber || merged.PfDisabledReason != current.PfDisabledReason ||
+			merged.PensionMember != current.PensionMember))
 			await access.CheckEmployeeScopedPermissionAsync(employeeId, PfPermissions.Manage);
 		if (updateEsic && (merged.ApplyEsic != current.ApplyEsic || merged.EsicInsuranceNumber != current.EsicInsuranceNumber || merged.EsicDisabledReason != current.EsicDisabledReason))
 			await access.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.ManageEnrollment);
@@ -157,7 +161,8 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 			EmployeeId = employeeId, EffectiveMonth = month.ToString("yyyy-MM"), ConcurrencyStamp = version?.ConcurrencyStamp,
 			CanViewPf = pfView, CanViewEsic = esiView, CanManagePf = pfManage, CanManageEsic = esiManage,
 			Profile = profile with { PfNumber = pfView ? profile.PfNumber : null, UanNumber = pfView ? profile.UanNumber : null,
-				PfDisabledReason = pfView ? profile.PfDisabledReason : null, EsicInsuranceNumber = esiView ? profile.EsicInsuranceNumber : null, EsicDisabledReason = esiView ? profile.EsicDisabledReason : null }
+				PfDisabledReason = pfView ? profile.PfDisabledReason : null, PensionMember = pfView ? profile.PensionMember : null,
+				EsicInsuranceNumber = esiView ? profile.EsicInsuranceNumber : null, EsicDisabledReason = esiView ? profile.EsicDisabledReason : null }
 		};
 		if (pfView) dto.Warnings.AddRange(profile.ApplyPf ? PayrollSchemeApplication.HasNumber(profile.PfNumber) ? [] : new[] { "PF_NUMBER_MISSING" } : new[] { "PF_APPLY_DISABLED" });
 		if (esiView) dto.Warnings.AddRange(profile.ApplyEsic ? PayrollSchemeApplication.HasNumber(profile.EsicInsuranceNumber) ? [] : new[] { "ESI_NUMBER_MISSING" } : new[] { "ESI_APPLY_DISABLED" });
@@ -165,7 +170,8 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 			dto.History = (await versions.GetListAsync(x => x.EmployeeId == employeeId)).OrderByDescending(x => x.CreationTime)
 				.Select(x => new EmployeeStatutoryProfileHistoryDto(x.Id, x.EffectiveMonth.ToString("yyyy-MM"), x.ApplyPf, x.ApplyEsic,
 					PayrollSchemeApplication.HasNumber(x.PfNumber), PayrollSchemeApplication.HasNumber(x.EsicInsuranceNumber),
-					pfView ? x.PfDisabledReason : null, esiView ? x.EsicDisabledReason : null, x.CreationTime)).ToList();
+					pfView ? x.PfDisabledReason : null, esiView ? x.EsicDisabledReason : null, x.CreationTime)
+				{ PensionMember = pfView ? x.PensionMember : null }).ToList();
 		return dto;
 	}
 	private async Task<DateTime> EditableMonthAsync(Guid employeeId, DateTime requested)

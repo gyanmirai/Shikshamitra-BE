@@ -127,6 +127,42 @@ public class StatutoryCalculationApi_Tests(ShikshaMitraApiTestFactory factory) :
 		(await noScope.PostAsync("/api/payroll/payslip-settings/logo", upload)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 	[Fact]
+	public async Task Pension_membership_stays_unanswered_until_someone_records_it()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var staff = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "PensionAnswerReview");
+		var url = $"/api/employees/{staff}/payroll/statutory-profile";
+		async Task<EmployeeStatutoryProfileDto> SaveAsync(Func<PayrollStatutoryProfile, PayrollStatutoryProfile> change, bool pf = true)
+		{
+			var current = await GetAndReadAsync<EmployeeStatutoryProfileDto>(url);
+			var response = await Client.PutAsJsonAsync(url, new SaveEmployeeStatutoryProfileDto
+			{
+				Profile = change(current.Profile), ConcurrencyStamp = current.ConcurrencyStamp, EffectiveMonth = current.EffectiveMonth,
+				UpdatePf = pf, UpdateEsic = !pf, IdempotencyKey = Guid.NewGuid()
+			});
+			await EsiPayrollWorkflowScenario.RequireSuccess(response);
+			return (await response.Content.ReadFromJsonAsync<EmployeeStatutoryProfileDto>(JsonOptions))!;
+		}
+		async Task<bool?> ReviewAsync() => (await GetAndReadAsync<PayrollRegistrationReadinessDto>(
+			"/api/payroll/statutory-profile/readiness?search=PensionAnswerReview")).Items.Single(x => x.EmployeeId == staff).PensionMember;
+
+		(await ReviewAsync()).ShouldBeNull();
+		(await SaveAsync(x => x with { PfNumber = "164" })).Profile.PensionMember.ShouldBeNull();
+		(await SaveAsync(x => x with { PensionMember = false })).Profile.PensionMember.ShouldBe(false);
+		(await ReviewAsync()).ShouldBe(false);
+		(await SaveAsync(x => x with { PfNumber = "165", PensionMember = null })).Profile.PensionMember.ShouldBe(false);
+		(await SaveAsync(x => x with { PensionMember = true }, pf: false)).Profile.PensionMember.ShouldBe(false);
+		var answered = await SaveAsync(x => x with { PensionMember = true });
+		answered.Profile.PensionMember.ShouldBe(true);
+		answered.History.Select(x => x.PensionMember).ShouldBe([true, false, false, false, null]);
+
+		using var esiOnly = Factory.CreateClient();
+		esiOnly.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "HR.PayrollManagement.Settings.StatutorySchemes.View");
+		using var hidden = await esiOnly.GetAsync(url);
+		hidden.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await hidden.Content.ReadFromJsonAsync<EmployeeStatutoryProfileDto>(JsonOptions))!.Profile.PensionMember.ShouldBeNull();
+	}
+	[Fact]
 	public async Task Compensation_allows_audited_PF_override_but_requires_real_salary_rules()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();

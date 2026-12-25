@@ -1218,11 +1218,16 @@ Missing required salary rules, invalid selected components, unknown coverage, st
 | POST /api/hr/reports/preview | Existing HR Reports View; payroll_statement requires one employee and an inclusive month range, payroll_register requires one month. |
 | POST /api/hr/reports/exports | Existing salary-source View access; queued PDF/Excel exports with ownership, current scope, limits and expiry. |
 
-The profile payload contains Apply PF, PF number, 12-digit UAN, PF disabled reason, Apply ESIC, insurance number and ESIC disabled reason.
+The profile payload contains Apply PF, PF number, 12-digit UAN, PF disabled reason, pension scheme membership, Apply ESIC, insurance number and ESIC disabled reason.
 The two schemes are independent; blank, whitespace and the exact placeholder 0 count as a missing number.
 PF, UAN and ESIC identifiers may be supplied later and do not block salary calculation, saving, activation, payroll locking or payslip issuance.
 School PF references such as 7 and 244 are accepted.
 An intentional disabled scheme requires a reason; incomplete registration can be saved.
+`pensionMember` is true, false or absent.
+Absent means nobody has answered; the server never derives it from age, wages, a UAN or joining date.
+A PF save that leaves it out keeps the recorded answer.
+The readiness endpoint returns the answer so staff with PF applied and no answer can be reviewed.
+The answer is saved with each payroll snapshot and payslip and does not change contribution amounts or block payroll.
 Existing onboarding finalization persists supplied statutory details within its transaction.
 Legacy bank/profile and enrollment APIs delegate or project these identifiers instead of maintaining another writable owner.
 The effective month defaults to the current Indian month and moves past locked or issued months.

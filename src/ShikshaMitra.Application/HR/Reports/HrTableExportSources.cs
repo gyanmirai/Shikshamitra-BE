@@ -79,7 +79,7 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 		["hr-manual-attendance"] = ["employeeCode", "employeeName", "fullName", "attendanceDate", "attendanceStatus", "status", "inTime", "outTime", "timeIn", "timeOut", "remarks", "errors", "warnings"],
 		["payroll-monthly-workbench-table"] = ["employeeName", "payableDays", "fullGrossSalary", "grossSalary", "additionalEarnings", "totalEarnings", "totalDeduction", "netSalary", "previousMonthNetPay", "netPayDelta", "issueFilter", "status"],
 		[PayrollReviewSheetSource.Table] = PayrollReviewSheetSource.Fields,
-		["hr-payroll-registration-readiness"] = ["employeeCode", "employeeName", "applyPf", "applyEsic", "effectiveMonth"],
+		["hr-payroll-registration-readiness"] = ["employeeCode", "employeeName", "applyPf", "pensionMember", "applyEsic", "effectiveMonth"],
 		["esi-employee-impact"] = ["employeeName", "coverageDecisionLabel", "enrollmentStatus", "statutoryWages", "employeeContribution", "employerContribution", "readiness"],
 		["hr-policy-calendar"] = ["name", "effective", "weeklyRule", "holidayCount", "version", "updatedAt", "status"],
 		["hr-policy-payroll"] = ["name", "calendar", "modeOrThresholds", "integration", "version", "updatedAt", "status"],

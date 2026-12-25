@@ -22677,6 +22677,9 @@ namespace ShikshaMitra.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("LastModifierId");
 
+                    b.Property<bool?>("PensionMember")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("PfDisabledReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");

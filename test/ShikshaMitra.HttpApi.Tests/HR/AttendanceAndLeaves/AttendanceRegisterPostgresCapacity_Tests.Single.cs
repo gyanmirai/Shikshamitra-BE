@@ -21,7 +21,8 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				output.WriteLine($"Single arrival={arrival} replay={replay} SQL={commands.Count} locks={commands.ShiftLocks}");
 				commands.ShiftLocks.ShouldBe(arrival || replay ? 0 : 1);
 				// Include incidental host reads, but catch a return to the separate ledger queries.
-				var budget = replay ? 7 : arrival ? 9 : 38;
+				// Split queries read tenant connections, staff documents and leave rules separately, as in the app.
+				var budget = replay ? 8 : arrival ? 10 : 42;
 				commands.Count.ShouldBeInRange(1, budget);
 				return sent.Rows.Single();
 			}

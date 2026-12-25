@@ -5,6 +5,6 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<SchoolDocument> SchoolDocuments { get; set; }
-	public DbSet<SchoolDocumentFile> SchoolDocumentFiles { get; set; }
+	public DbSet<SchoolDocument> SchoolDocuments => Set<SchoolDocument>();
+	public DbSet<SchoolDocumentFile> SchoolDocumentFiles => Set<SchoolDocumentFile>();
 }

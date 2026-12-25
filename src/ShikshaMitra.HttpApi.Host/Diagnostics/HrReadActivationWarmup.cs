@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -39,7 +40,14 @@ public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<
 		// EF serializes first model construction. Startup reads settings, so give that
 		// small model priority before building the main model in the background.
 		await PrepareAsync<SettingManagementDbContext>("Settings model", token, static context => _ = context.Model);
-		await PrepareAsync<ShikshaMitraDbContext>("EF model", token, static context => _ = context.Model);
+		// EF normally builds table mappings during the first query compilation.
+		// Prepare them without translating or executing a tenant query.
+		await PrepareAsync<ShikshaMitraDbContext>("EF model", token, context =>
+		{
+			var model = context.Model;
+			token.ThrowIfCancellationRequested();
+			_ = model.GetRelationalModel();
+		});
 	}
 
 	private async Task ActivateServicesAsync(CancellationToken token)

@@ -5,7 +5,7 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<StudentAttendanceConfiguration> StudentAttendanceConfigurations { get; set; }
-	public DbSet<StudentAttendancePolicyVersion> StudentAttendancePolicyVersions { get; set; }
-	public DbSet<StudentAttendanceSchedule> StudentAttendanceSchedules { get; set; }
+	public DbSet<StudentAttendanceConfiguration> StudentAttendanceConfigurations => Set<StudentAttendanceConfiguration>();
+	public DbSet<StudentAttendancePolicyVersion> StudentAttendancePolicyVersions => Set<StudentAttendancePolicyVersion>();
+	public DbSet<StudentAttendanceSchedule> StudentAttendanceSchedules => Set<StudentAttendanceSchedule>();
 }

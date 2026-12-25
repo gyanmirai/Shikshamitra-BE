@@ -245,10 +245,24 @@ The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks em
 The script reports a failed check for missing results, skipped tests or failures.
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
 Run `bash scripts/deployment/check-hr-release.sh` from the repository root with the PostgreSQL client, Python 3 and pinned SDK available.
-Every run creates five new databases and leaves disposal to the owner of the instance.
+Every run creates separate fresh databases and leaves disposal to the owner of the instance.
 The concurrent payroll test sends five matching preview requests per school for the same month.
 It checks schools with 1,000 and 275 employees, including every preview and register page, foreign run denials and an out-of-range register page.
 Use the TRX output from the preview suite to compare p50, p95 and p99 across the five endpoints and both staff counts.
+
+### Payroll approval regression
+
+Run the settings and submission domain tests with `dotnet test test/ShikshaMitra.Domain.Tests --filter 'FullyQualifiedName~PayrollApprovalSettings_Tests|FullyQualifiedName~PayrollSectionReview_Tests'`.
+For each HTTP fixture, set the named connection variable securely to a separate new empty loopback PostgreSQL database named `payroll_tests_*`.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~PayrollCombinedPostgres_Tests'` with the fixture name from the table.
+Check that the fixture ran without skips.
+
+| Fixture | Connection variable | Checks |
+|---|---|---|
+| `PayrollCombinedPostgres_Tests` | `PAYROLL_COMBINED_TEST_POSTGRES` | Two sections, salary redaction, blocked direct lock and policy replacement, automatic handoff, targeted return, unchanged review retention and exact finalization retry |
+| `PayrollSectionReviewPostgres_Tests` | `PAYROLL_SECTION_REVIEW_TEST_POSTGRES` | Section-only membership, scope, notices, override reason and issuance |
+| `PayrollApprovalPostgres_Tests` | `PAYROLL_APPROVAL_TEST_POSTGRES` | Principal approval, rollback, replay and review sheet access |
+| `PayslipCorrectionApprovalApi_Tests` | `PAYROLL_CORRECTION_APPROVAL_TEST_POSTGRES` | Alternate assignment and persistence, pause, version conflicts, multi-section choices and correction independence |
 
 ### Cross-process payroll and attendance
 

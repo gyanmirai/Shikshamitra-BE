@@ -421,7 +421,12 @@ The fixture uses two synthetic schools, overlapping staff codes, different owner
 It checks queue admission, cancellation, the next school's turn, isolation, summary counts, nine detail columns, descending staff codes, ascending dates and school-local punches.
 Set `HR_ATTENDANCE_EXPORT_WIDE=1` for 200 staff, 40,000 marked days and 56,000 eligible staff-dates before the Present filter.
 Use a new database for each run.
+Check that the PostgreSQL listener scans on subscription and wakes again on a committed submission.
 The test logs dispatch time separately from workbook assertions.
+Run `Workbook_blocks_rollback_together_and_expire_with_the_run` with the disposable reporting database above to check rollback, detached blocks and retention.
+For a queue comparison, start one and then two worker hosts on the same disposable database.
+Submit four large jobs from one school followed by a small job from another while reading the second school's grouped register.
+Check per-school overlap, waiting time, read latency, active connections and saved file contents separately.
 Measure process memory in a separate worker when comparing resource use, since the test host also seeds data and opens the workbook.
 
 ### Device checkout SQL breakdown

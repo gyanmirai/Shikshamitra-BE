@@ -25,7 +25,7 @@ public interface IHrReportingWorkspaceAppService : IApplicationService
 	Task CancelAsync(Guid id);
 	Task<HrReportRunDto> RetryAsync(Guid id);
 	Task CreateExportAsync(Guid id, string format);
-	Task<HrReportDownloadDto> DownloadAsync(Guid id, string format);
+	Task<HrReportFile> DownloadAsync(Guid id, string format);
 }
 
 public class HrReportingPreviewDto

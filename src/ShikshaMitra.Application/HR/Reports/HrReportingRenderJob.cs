@@ -23,7 +23,7 @@ public class HrReportingRenderJobArgs
 
 public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IRepository<HrReportRunPage, Guid> pages,
 	HrReportingAccess access, HrReportingCapturedAccess capturedAccess, IHrReportingRunLock runLock,
-	IBlobContainer blobs, ICurrentTenant tenant, ICurrentPrincipalAccessor principal,
+	IBlobContainer blobs, HrWorkbookFiles files, ICurrentTenant tenant, ICurrentPrincipalAccessor principal,
 	IUnitOfWorkManager uows, IAsyncQueryableExecuter executor, IClock clock, ILogger<HrReportingRenderJob> logger)
 	: AsyncBackgroundJob<HrReportingRenderJobArgs>, ITransientDependency
 {
@@ -48,7 +48,11 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 				var message = exception is Volo.Abp.BusinessException business && business.Code == HRErrorCodes.ReportDesignInvalid
 					? business.Data["errors"]?.ToString() : "The report file could not be prepared. Retry the download.";
 				run.FailExport(args.Format, message);
-				if (run.ExpiresAt <= clock.Now) await blobs.DeleteAsync(HrReportingWorkspaceAppService.BlobName(run, args.Format));
+				if (run.ExpiresAt <= clock.Now)
+				{
+					if (args.Format == "excel") await files.DeleteAsync(run);
+					else await blobs.DeleteAsync(HrReportingWorkspaceAppService.BlobName(run, args.Format));
+				}
 				await runs.UpdateAsync(run, true);
 			}
 			await failed.CompleteAsync();
@@ -67,17 +71,16 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 		await access.EnsureDesignAsync(JsonSerializer.Deserialize<HrReportDesignDto>(run.DefinitionJson, HrReportingEngine.Json)!, run.OwnerUserId);
 		await capturedAccess.EnsureAsync(run);
 		var result = JsonSerializer.Deserialize<HrReportingResult>(run.ResultJson, HrReportingEngine.Json)!;
-		byte[] bytes;
 		if (args.Format == "excel")
-			bytes = await HrReportingDocumentWriter.ExcelAsync(run, result, HrReportingPages.ReadAsync(run, pages, executor));
+			await files.SaveAsync(run, result, HrReportingPages.WorkbookPagesAsync(run, pages, executor));
 		else
 		{
 			HrReportingDocumentWriter.EnsurePdfSize(run.RowCount, result.Columns.Count);
 			await foreach (var page in HrReportingPages.ReadAsync(run, pages, executor)) result.Rows.AddRange(page);
-			bytes = HrReportingDocumentWriter.Pdf(run, result);
+			var bytes = HrReportingDocumentWriter.Pdf(run, result);
+			await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(run, args.Format), bytes, overrideExisting: true);
 		}
 		if (run.ExpiresAt <= clock.Now) throw HrReportingEngine.Invalid("This result expired during file preparation. Generate a new report.");
-		await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(run, args.Format), bytes, overrideExisting: true);
 		run.AttachExport(args.Format); await runs.UpdateAsync(run, true); await uow.CompleteAsync();
 	}
 }

@@ -13,14 +13,14 @@ namespace ShikshaMitra.HR.Reports;
 
 public static class HrReportingDocumentWriter
 {
-	public static Task<byte[]> ExcelAsync(HrReportRun run, HrReportingResult result,
+	public static Task<long> ExcelAsync(HrReportRun run, HrReportingResult result, Func<ReadOnlyMemory<byte>, Task> write,
 		IAsyncEnumerable<List<Dictionary<string, object?>>>? pages = null)
 	{
 		var parameters = JsonSerializer.Deserialize<HrReportParametersDto>(run.ParametersJson, HrReportingEngine.Json)!;
 		var context = Context(run);
 		string[] details = [result.SchoolName, result.SchoolAddress, run.Name, context, "Template: " + run.TemplateId + " revision " + run.Revision,
 			"Rules: " + Rules(run), "Parameters: " + run.ParametersJson, "Rows: " + run.RowCount];
-		return HrReportingWorkbook.WriteAsync(result, run.Name, context, parameters.TimeZone,
+		return HrReportingWorkbook.WriteAsync(write, result, run.Name, context, parameters.TimeZone,
 			run.DataSource == "table:payroll-review-sheet", details.Concat(result.Warnings), pages);
 	}
 

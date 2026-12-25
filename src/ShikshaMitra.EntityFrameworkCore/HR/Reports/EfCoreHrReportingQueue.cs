@@ -1,6 +1,9 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Npgsql;
+using Volo.Abp.Data;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore;
 using Volo.Abp.DependencyInjection;
@@ -10,7 +13,8 @@ using Volo.Abp.Timing;
 
 namespace ShikshaMitra.HR.Reports;
 
-public class EfCoreHrReportingQueue(IDbContextProvider<ShikshaMitraDbContext> contexts, ICurrentTenant tenant, IClock clock)
+public class EfCoreHrReportingQueue(IDbContextProvider<ShikshaMitraDbContext> contexts, ICurrentTenant tenant, IClock clock,
+	IConnectionStringResolver connections)
 	: IHrReportingQueue, ITransientDependency
 {
 	private const int Slots = 2;
@@ -19,25 +23,46 @@ public class EfCoreHrReportingQueue(IDbContextProvider<ShikshaMitraDbContext> co
 	private const int Fleet = 0x4852464C;
 	private const int School = 0x48525343;
 
-	public async Task<bool> HasCapacityAsync(Guid? tenantId)
+	public async Task ListenAsync(Action wake, CancellationToken token)
+	{
+		if (tenant.Id.HasValue) throw new InvalidOperationException("Only the host may listen for reports.");
+		var connection = await connections.ResolveAsync(ConnectionStrings.DefaultConnectionStringName);
+		var settings = new NpgsqlConnectionStringBuilder(connection) { Pooling = false, Multiplexing = false };
+		await using var listener = new NpgsqlConnection(settings.ConnectionString);
+		await listener.OpenAsync(token);
+		await using var listen = new NpgsqlCommand("LISTEN hr_report_ready", listener);
+		await listen.ExecuteNonQueryAsync(token);
+		// Subscribe before scanning. A restart, missed notification or lost slot cannot strand queued jobs.
+		wake();
+		while (!token.IsCancellationRequested)
+		{
+			await listener.WaitAsync(TimeSpan.FromSeconds(30), token);
+			wake();
+		}
+	}
+
+	public async Task<bool> TryAdmitAsync(Guid? tenantId)
 	{
 		if (tenantId != tenant.Id) throw new InvalidOperationException("Report submission requires the current school.");
 		var db = await contexts.GetDbContextAsync();
 		if (!db.Database.IsNpgsql()) return true;
-		// The request transaction also publishes the run and its ABP notification.
+		// The same transaction persists the run and emits a payload-free wake-up on commit.
 		await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({Admission}, {tenantId.GetHashCode()})");
 		DateTimeOffset now = clock.Now;
 		var waiting = await db.HrReportRuns.Where(x => x.TenantId == tenantId && x.ExpiresAt > now &&
 				(x.Status == "Queued" || x.ExcelStatus == "Queued" || x.PdfStatus == "Queued"))
 			.Select(x => (x.Status == "Queued" ? 1 : 0) + (x.ExcelStatus == "Queued" ? 1 : 0) + (x.PdfStatus == "Queued" ? 1 : 0))
 			.Take(WaitingPerSchool).ToListAsync();
-		return waiting.Sum() < WaitingPerSchool;
+		if (waiting.Sum() >= WaitingPerSchool) return false;
+		await db.Database.ExecuteSqlRawAsync("NOTIFY hr_report_ready");
+		return true;
 	}
 
 	public async Task<bool> TryDispatchAsync(Func<HrReportingWork, Task> execute)
 	{
 		if (tenant.Id.HasValue) throw new InvalidOperationException("Only the host may dispatch report work.");
 		var db = await contexts.GetDbContextAsync();
+		if (!db.Database.IsNpgsql()) return false;
 		// Hold session locks on this connection only. Job transactions use their own scopes.
 		// A disconnect releases both locks. Hash collisions only serialize unrelated schools.
 		await db.Database.OpenConnectionAsync();
@@ -89,19 +114,18 @@ public class EfCoreHrReportingQueue(IDbContextProvider<ShikshaMitraDbContext> co
 				if (!await TryLockAsync(School, key)) continue;
 				try
 				{
-					// A competing worker may have completed this head between selection and lock acquisition.
-					// Keep our notification in that case so the next queued run still gets a turn.
+					// A competing worker can complete a head between selection and lock acquisition.
 					var pending = await db.HrReportRuns.IgnoreQueryFilters().AnyAsync(x => !x.IsDeleted &&
 						x.Id == work.RunId && x.TenantId == work.TenantId && x.AttemptId == work.AttemptId &&
 						(work.Format == null ? x.Status == "Queued" :
 							work.Format == "excel" ? x.ExcelStatus == "Queued" : x.PdfStatus == "Queued"));
-					if (!pending) return false;
+					if (!pending) continue;
 					await execute(work);
 				}
 				finally { await UnlockAsync(School, key); }
 				return true;
 			}
-			return heads.Count == 0;
+			return false;
 		}
 	}
 }

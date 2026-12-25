@@ -25,6 +25,8 @@ using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.BlobStoring;
+using Volo.Abp.BlobStoring.Database;
+using Volo.Abp.BlobStoring.Database.EntityFrameworkCore;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -107,6 +109,59 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit
 	: ShikshaMitraApiTestBase(factory), IClassFixture<HrReportingPostgresFactory>
 {
 	private const string Root = "/api/hr/reports/runs";
+
+	[HrReportingPostgresFact]
+	public async Task Workbook_blocks_rollback_together_and_expire_with_the_run()
+	{
+		await PrepareIdentityAsync();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var scope = Factory.Services.CreateScope();
+		var sp = scope.ServiceProvider;
+		using var tenant = sp.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var units = sp.GetRequiredService<IUnitOfWorkManager>();
+		var files = sp.GetRequiredService<HrWorkbookFiles>();
+		var blobs = sp.GetRequiredService<IBlobContainer>();
+		var run = new HrReportRun(Guid.NewGuid(), tenantId, Guid.NewGuid(), "Workbook", "table-export", 1,
+			"table:employee-table", "{}", "{}", "{}", DateTimeOffset.UtcNow.AddDays(-8));
+		var report = new HrReportingResult { Columns = [HrReportingCatalogue.Field("name", "Name", "string")] };
+		var random = new Random(1140);
+		for (var n = 0; n < 100; n++)
+		{
+			var bytes = new byte[8192];
+			random.NextBytes(bytes);
+			report.Rows.Add(new() { ["name"] = Convert.ToBase64String(bytes) });
+		}
+		var prefix = HrReportingWorkspaceAppService.BlobName(run, "excel") + "/v1/";
+		var calls = 0;
+		await Should.ThrowAsync<OperationCanceledException>(async () =>
+		{
+			using var failed = units.Begin(requiresNew: true, isTransactional: true);
+			await files.SaveAsync(run, report, null, () =>
+				++calls == 2 ? throw new OperationCanceledException() : Task.CompletedTask);
+		});
+		calls.ShouldBe(2);
+		using (var publish = units.Begin(requiresNew: true, isTransactional: true))
+		{
+			(await blobs.ExistsAsync(prefix + "00000000")).ShouldBeFalse();
+			var length = await files.SaveAsync(run, report, null);
+			length.ShouldBeGreaterThan(2L * HrWorkbookBuffer.BlockSize);
+			var store = await sp.GetRequiredService<IDbContextProvider<IBlobStoringDbContext>>().GetDbContextAsync();
+			store.ChangeTracker.Entries<DatabaseBlob>().ShouldBeEmpty();
+			await sp.GetRequiredService<IRepository<HrReportRun, Guid>>().InsertAsync(run, true);
+			await publish.CompleteAsync();
+		}
+		using (var verify = units.Begin(requiresNew: true))
+		{
+			(await blobs.ExistsAsync(prefix + "00000002")).ShouldBeTrue();
+			await verify.CompleteAsync();
+		}
+		await sp.GetRequiredService<HrReportingRetentionService>().PurgeAsync();
+		using var check = units.Begin(requiresNew: true);
+		for (var i = 0; i < 3; i++)
+			(await blobs.ExistsAsync(prefix + i.ToString("D8"))).ShouldBeFalse();
+		await check.CompleteAsync();
+	}
+
 	[HrReportingPostgresFact]
 	public async Task Policy_Source_Excludes_Unclassified_Events_And_Private_Payroll_Reviews()
 	{

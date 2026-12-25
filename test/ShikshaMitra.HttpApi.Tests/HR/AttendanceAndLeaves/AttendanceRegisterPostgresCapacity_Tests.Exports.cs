@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using ClosedXML.Excel;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,7 +44,27 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				templateId = "builtin:in-out", revision = 1,
 				parameters = new { period = "custom", fromDate = start, toDate = end, departments = new[] { "Arts", "Science" } }
 			};
-			var capture = await CreateAsync(east, runs, request);
+			Guid capture;
+			using (var scope = Factory.Services.CreateScope())
+			using (var stop = new CancellationTokenSource())
+			using (var wake = new SemaphoreSlim(0))
+			{
+				var queue = scope.ServiceProvider.GetRequiredService<IHrReportingQueue>();
+				var listener = queue.ListenAsync(() => wake.Release(), stop.Token);
+				try
+				{
+					// A scan on subscription recovers a backlog. A committed request must wake it again.
+					(await wake.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeTrue();
+					capture = await CreateAsync(east, runs, request);
+					(await wake.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeTrue();
+				}
+				finally
+				{
+					await stop.CancelAsync();
+					try { await listener; }
+					catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+				}
+			}
 			var register = new
 			{
 				table = "hr-attendance-register", query = new { startDate = start, endDate = end, includeDays = true },

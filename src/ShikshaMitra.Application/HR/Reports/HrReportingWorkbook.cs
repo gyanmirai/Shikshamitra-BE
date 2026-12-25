@@ -10,27 +10,28 @@ using ClosedXML.Excel;
 
 namespace ShikshaMitra.HR.Reports;
 
-internal sealed partial class HrReportingWorkbook(XmlWriter sheet, List<string> escapedStrings)
+internal sealed partial class HrReportingWorkbook(XmlWriter sheet, HrWorkbookStrings escapedStrings, HrWorkbookBuffer output)
 {
 	private const string Ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 	private const int Header = 5;
 	private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
-	internal static async Task<byte[]> WriteAsync(HrReportingResult report, string name, string context, string timezone,
+	internal static async Task<long> WriteAsync(Func<ReadOnlyMemory<byte>, Task> write, HrReportingResult report, string name, string context, string timezone,
 		bool reviewSheet, IEnumerable<string> details, IAsyncEnumerable<List<Dictionary<string, object?>>>? pages)
 	{
-		using var data = new HrWorkbookBuffer();
+		using var data = new HrWorkbookBuffer(write);
 		using (var archive = new ZipArchive(data, ZipArchiveMode.Create, leaveOpen: true))
 		{
 			WritePackage(archive);
-			var escaped = new List<string>();
+			using var escaped = new HrWorkbookStrings();
 			using (var writer = Worksheet(archive, 1))
-				await new HrReportingWorkbook(writer, escaped).WriteReportAsync(report, name, context, timezone, reviewSheet, pages);
+				await new HrReportingWorkbook(writer, escaped, data).WriteReportAsync(report, name, context, timezone, reviewSheet, pages);
 			using (var writer = Worksheet(archive, 2))
-				new HrReportingWorkbook(writer, escaped).WriteDetails(details);
-			WriteEscapedStrings(archive, escaped);
+				new HrReportingWorkbook(writer, escaped, data).WriteDetails(details);
+			await WriteEscapedStringsAsync(archive, escaped, data);
 		}
-		return data.ToArray();
+		await data.CompleteAsync();
+		return data.Length;
 	}
 
 	private static XmlWriter Worksheet(ZipArchive archive, int index) =>
@@ -86,6 +87,7 @@ internal sealed partial class HrReportingWorkbook(XmlWriter sheet, List<string> 
 					WriteCell(field.Type, HrReportingDocumentWriter.Scalar(row.GetValueOrDefault(field.Id)), zone, wrap);
 				}
 				sheet.WriteEndElement();
+				if (output.HasBlock) await output.DrainAsync();
 			}
 			written += rows.Count;
 			if (iterator == null || !await iterator.MoveNextAsync()) break;

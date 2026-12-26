@@ -27,6 +27,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Shouldly;
+using Volo.Abp.OpenIddict.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
 using Xunit;
 
@@ -58,10 +59,15 @@ public class ApiRequestTiming_Tests
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
 		var readOnly = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options);
 		readOnly.Model.Returns(directory.Model);
+		await using var grant = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
+			.UseNpgsql().EnableServiceProviderCaching(false).Options);
+		var clients = Substitute.For<OpenIddictDbContext>(new DbContextOptionsBuilder<OpenIddictDbContext>().UseNpgsql().Options);
+		clients.Model.Returns(grant.Model);
 		var activations = 0;
 		await using var provider = new ServiceCollection()
 			.AddScoped(_ => settings)
 			.AddScoped(_ => access)
+			.AddScoped(_ => clients)
 			.AddScoped(_ => EmployeeDirectoryRead.IsActive ? readOnly : database)
 			.AddScoped(_ => reports)
 			.AddScoped(_ => tables)
@@ -87,6 +93,7 @@ public class ApiRequestTiming_Tests
 			_ = settings.Model;
 			_ = access.Model;
 			_ = readOnly.Model;
+			_ = clients.Model;
 			_ = database.Model;
 		});
 		_ = settings.Received(1).Model;
@@ -97,6 +104,9 @@ public class ApiRequestTiming_Tests
 		_ = readOnly.Received(1).Model;
 		directory.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await readOnly.Received(1).DisposeAsync();
+		_ = clients.Received(1).Model;
+		grant.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
+		await clients.Received(1).DisposeAsync();
 		_ = database.Received(1).Model;
 		model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await database.Received(1).DisposeAsync();

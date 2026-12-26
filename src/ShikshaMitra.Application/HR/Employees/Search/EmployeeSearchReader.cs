@@ -13,7 +13,6 @@ namespace ShikshaMitra.HR.Employees.Search;
 
 [RemoteService(false)]
 public class EmployeeSearchReader(
-	IEmployeeRepository employeeRepository,
 	EmployeeOrganizationScopeResolver organizationScopeResolver,
 	EmployeeSearchVisibilityService visibilityService,
 	IUserScopeAssignmentRepository scopeAssignmentRepository, EmployeeShiftResolver shiftResolver)
@@ -21,11 +20,7 @@ public class EmployeeSearchReader(
 {
 	public async Task<EmployeeOptionsResponse> GetOptionsAsync(GetEmployeeListInput input)
 	{
-		var queryable = await employeeRepository.GetQueryableAsync();
-		queryable = await visibilityService.ApplyVisibilityScopeAsync(queryable);
-		queryable = await EmployeeSearchQuery.ApplyFiltersAsync(queryable, input, organizationScopeResolver,
-			DateOnly.FromDateTime(Clock.Now.ToUniversalTime()));
-		queryable = await ApplyStandardFilterAsync(queryable, input.StandardId);
+		var queryable = await GetFilteredQueryAsync(input);
 		var pageSize = Math.Clamp(input.MaxResultCount, 1, 50);
 
 		var rows = await AsyncExecuter.ToListAsync(queryable
@@ -51,11 +46,7 @@ public class EmployeeSearchReader(
 
 	public async Task<EmployeeListResponse> GetFilteredListAsync(GetEmployeeListInput input)
 	{
-		var queryable = await employeeRepository.GetQueryableAsync();
-		queryable = await visibilityService.ApplyVisibilityScopeAsync(queryable);
-		queryable = await EmployeeSearchQuery.ApplyFiltersAsync(queryable, input, organizationScopeResolver,
-			DateOnly.FromDateTime(Clock.Now.ToUniversalTime()));
-		queryable = await ApplyStandardFilterAsync(queryable, input.StandardId);
+		var queryable = await GetFilteredQueryAsync(input);
 
 		var employees = await AsyncExecuter.ToListAsync(queryable
 			.OrderBy(e => e.FirstName)
@@ -93,10 +84,13 @@ public class EmployeeSearchReader(
 		};
 	}
 
-	private async Task<IQueryable<Employee>> ApplyStandardFilterAsync(IQueryable<Employee> query, Guid? standardId)
+	private async Task<IQueryable<Employee>> GetFilteredQueryAsync(GetEmployeeListInput input)
 	{
-		if (!standardId.HasValue) return query;
-		var userIds = await scopeAssignmentRepository.GetUserIdsByStandardAsync(standardId.Value);
+		var visible = await visibilityService.GetDirectoryQueryAsync();
+		var query = await EmployeeSearchQuery.ApplyFiltersAsync(visible, input, organizationScopeResolver,
+			DateOnly.FromDateTime(Clock.Now.ToUniversalTime()));
+		if (!input.StandardId.HasValue) return query;
+		var userIds = await scopeAssignmentRepository.GetUserIdsByStandardAsync(input.StandardId.Value);
 		return query.Where(employee => employee.UserId.HasValue && Enumerable.Contains(userIds, employee.UserId.Value));
 	}
 }

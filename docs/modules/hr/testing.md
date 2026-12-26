@@ -79,6 +79,11 @@ git diff --check
 
 ## Focused test map
 
+Run `EmployeeDirectoryScopeApi_Tests`, `EmployeeListApi_Tests` and `EmployeeOptionsApi_Tests` together for [directory visibility](architecture.md#locate-hr-backend-code).
+For a school-wide assignment, check one employee page query and one count on each full page, with no employee self-join.
+Revoke the assignment and check both list and picker results on the next request.
+For [cold startup](../../common/testing/api-performance-diagnostics.md#cold-startup), measure the immediate authenticated page separately from a fresh password grant.
+
 Use `SeededAttendanceCalendar.WorkingDay` for ordinary attendance tracking scenarios.
 Run tests that change school holidays or create overlapping academic years with `IClassFixture<IsolatedHrCalendarTestFactory>` in the API collection.
 Each class then gets a separate seeded school and leaves the shared attendance calendar unchanged.

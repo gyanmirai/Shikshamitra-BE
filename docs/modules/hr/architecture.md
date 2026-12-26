@@ -16,6 +16,9 @@ Start with `EmployeeBasicInfoInput` and `EmployeeBasicInfoValidator` for shared 
 Contracts define data transfer objects, application services orchestrate workflows, domain objects enforce business rules, and EF Core owns persistence.
 
 Employee directory reads apply visibility and filters, page in the database, then project display scalars through `EmployeeSearchProjection.Summary` before materialization.
+The directory and picker use [EmployeeSearchVisibilityService](../../../src/ShikshaMitra.Application/HR/Employees/Search/EmployeeSearchVisibilityService.cs) after the Staff View check.
+When the signed-in school matches the current school, an active account with a current school-wide user or role assignment can read that school's non-deleted staff without loading the reporting tree.
+All other cases use the existing scope resolver for administrator, inherited, stage and self visibility.
 A short first page or a nonempty short final page determines the exact total without a separate count.
 Full pages and empty pages past the first still query the total.
 The reader resolves effective shifts for the returned staff on the school date without joining the static shift reference.

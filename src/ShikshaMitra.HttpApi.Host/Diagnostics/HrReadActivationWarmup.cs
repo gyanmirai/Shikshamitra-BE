@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
+using ShikshaMitra.EntityFrameworkCore.HR.Employees;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -44,15 +45,19 @@ public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<
 		await PrepareAsync<SettingManagementDbContext>("Settings model", token, static context => _ = context.Model);
 		// School and account checks precede the endpoint and can overlap the main model build.
 		await PrepareAsync<AccessReadDbContext>("Access model", token, static context => _ = context.Model.GetRelationalModel());
-		// EF normally builds table mappings during the first query compilation.
-		// Prepare them without translating or executing a tenant query.
-		await PrepareAsync<ShikshaMitraDbContext>("EF model", token, context =>
+		// Prepare the directory's smaller mappings before the full model occupies
+		// this worker. Leave read mode before resolving the next context.
+		await EmployeeDirectoryRead.RunAsync(() => PrepareMappingsAsync("Directory model", token));
+		await PrepareMappingsAsync("EF model", token);
+	}
+
+	private Task PrepareMappingsAsync(string name, CancellationToken token) =>
+		PrepareAsync<ShikshaMitraDbContext>(name, token, context =>
 		{
 			var model = context.Model;
 			token.ThrowIfCancellationRequested();
 			_ = model.GetRelationalModel();
 		});
-	}
 
 	private async Task ActivateServicesAsync(CancellationToken token)
 	{

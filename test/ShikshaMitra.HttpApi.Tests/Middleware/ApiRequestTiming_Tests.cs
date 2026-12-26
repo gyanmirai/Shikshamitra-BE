@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Threading;
@@ -20,6 +20,7 @@ using NSubstitute;
 using ShikshaMitra.Common.Middleware;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
+using ShikshaMitra.EntityFrameworkCore.HR.Employees;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Diagnostics;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
@@ -50,14 +51,18 @@ public class ApiRequestTiming_Tests
 		var model = metadata.Model;
 		model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldBeNull();
 		database.Model.Returns(model);
+		await using var account = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
+			.UseNpgsql().EnableServiceProviderCaching(false).Options);
+		access.Model.Returns(account.Model);
 		await using var directory = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
-		access.Model.Returns(directory.Model);
+		var readOnly = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options);
+		readOnly.Model.Returns(directory.Model);
 		var activations = 0;
 		await using var provider = new ServiceCollection()
 			.AddScoped(_ => settings)
 			.AddScoped(_ => access)
-			.AddScoped(_ => database)
+			.AddScoped(_ => EmployeeDirectoryRead.IsActive ? readOnly : database)
 			.AddScoped(_ => reports)
 			.AddScoped(_ => tables)
 			.AddScoped(_ => search)
@@ -81,13 +86,17 @@ public class ApiRequestTiming_Tests
 		{
 			_ = settings.Model;
 			_ = access.Model;
+			_ = readOnly.Model;
 			_ = database.Model;
 		});
 		_ = settings.Received(1).Model;
 		await settings.Received(1).DisposeAsync();
 		_ = access.Received(1).Model;
-		directory.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
+		account.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await access.Received(1).DisposeAsync();
+		_ = readOnly.Received(1).Model;
+		directory.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
+		await readOnly.Received(1).DisposeAsync();
 		_ = database.Received(1).Model;
 		model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await database.Received(1).DisposeAsync();

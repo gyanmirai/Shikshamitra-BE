@@ -16,7 +16,8 @@ public enum AttendanceTrackingStatus
 	Holiday = 5,
 	ApprovedLeave = 6,
 	ApprovedHalfDayLeave = 7,
-	OutsideEmployment = 8
+	OutsideEmployment = 8,
+	WeeklyOff = 9
 }
 
 #endregion

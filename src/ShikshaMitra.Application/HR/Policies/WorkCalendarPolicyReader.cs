@@ -45,7 +45,7 @@ public class WorkCalendarPolicyReader(
 			.Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount));
 
 		var dtos = rows.Select(HrPolicyMapping.ToDto).ToList();
-		var holidaySummaries = await holidaySnapshotService.GetHolidaySummariesAsync(rows.Select(x => x.Id).ToList());
+		var holidaySummaries = await holidaySnapshotService.GetHolidaySummariesAsync(rows);
 		foreach (var dto in dtos)
 		{
 			dto.HolidaySummary = holidaySummaries.GetValueOrDefault(dto.Id) ?? new WorkCalendarHolidaySummaryDto();
@@ -56,9 +56,11 @@ public class WorkCalendarPolicyReader(
 
 	public async Task<WorkCalendarPolicyDto> GetAsync(Guid id)
 	{
-		var dto = HrPolicyMapping.ToDto(await repository.GetAsync(id));
+		var calendar = await repository.GetAsync(id);
+		var dto = HrPolicyMapping.ToDto(calendar);
 		dto.Holidays = await GetHolidaysAsync(id);
-		dto.HolidaySummary = HrPolicyMapping.BuildHolidaySummary(dto.Holidays);
+		dto.HolidaySummary = (await holidaySnapshotService.GetHolidaySummariesAsync([calendar])).GetValueOrDefault(id) ??
+			new WorkCalendarHolidaySummaryDto();
 		return dto;
 	}
 

@@ -58,10 +58,10 @@ internal static class AttendanceTrackingFormatting
 			return AttendanceTrackingStatus.RejectedLeave;
 		}
 
+		// A working day nobody has marked is not an absence. Payroll asks for the missing mark instead.
 		if (attendance == null)
 		{
-			summary.Absent++;
-			return AttendanceTrackingStatus.Absent;
+			return AttendanceTrackingStatus.NotMarked;
 		}
 
 		var status = MapToTrackingStatus(attendance.StatusType, false);

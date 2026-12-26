@@ -28,6 +28,7 @@ public class LeaveRequestCreationWorkflow(
 	LeaveActorAccessService leaveActorAccessService,
 	IEmployeeShiftWriteFence shiftFence,
 	LeaveShiftCoverageService shiftCoverage,
+	LeaveWorkedDayGuard workedDays,
 	HrNotificationCapture notifications)
 	: ApplicationService
 {
@@ -111,7 +112,12 @@ public class LeaveRequestCreationWorkflow(
 			hasAttachment: attachmentBytes is { Length: > 0 });
 
 		if (!resolved.Rule.RequiresApproval)
-			await payrollWriteGuard.EnsureLeaveEditableUnderFenceAsync(targetEmployee.Id, DateOnly.FromDateTime(start), DateOnly.FromDateTime(end));
+		{
+			var (firstDay, lastDay) = (DateOnly.FromDateTime(start), DateOnly.FromDateTime(end));
+			await payrollWriteGuard.EnsureLeaveEditableUnderFenceAsync(targetEmployee.Id, firstDay, lastDay);
+			await workedDays.EnsureConfirmedAsync(targetEmployee.Id, firstDay, lastDay, input.HalfDay,
+				resolved.Rule.PaidType, academicYearId, input.ConfirmedWorkedDates);
+		}
 
 		var leave = await employeeLeaveManager.CreateAsync(
 			targetEmployee.Id,

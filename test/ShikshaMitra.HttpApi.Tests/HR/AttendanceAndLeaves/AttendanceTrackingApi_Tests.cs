@@ -183,9 +183,9 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 			?? throw new InvalidOperationException("Failed to deserialize employee-wise attendance response.");
 		payload.TotalCount.ShouldBe(2);
 		payload.AttendanceSummary.Present.ShouldBe(1);
-		payload.AttendanceSummary.Absent.ShouldBe(1);
+		payload.AttendanceSummary.Absent.ShouldBe(0);
 		payload.Items.Count(x => x.Status == AttendanceTrackingStatus.Present).ShouldBe(1);
-		payload.Items.Count(x => x.Status == AttendanceTrackingStatus.Absent).ShouldBe(1);
+		payload.Items.Count(x => x.Status == AttendanceTrackingStatus.NotMarked).ShouldBe(1);
 	}
 
 	[Fact]
@@ -215,8 +215,8 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 			?? throw new InvalidOperationException("Failed to deserialize employee-wise attendance response.");
 		payload.TotalCount.ShouldBe(1);
 		payload.AttendanceSummary.Present.ShouldBe(0);
-		payload.AttendanceSummary.Absent.ShouldBe(1);
-		payload.Items.Single().Status.ShouldBe(AttendanceTrackingStatus.Absent);
+		payload.AttendanceSummary.Absent.ShouldBe(0);
+		payload.Items.Single().Status.ShouldBe(AttendanceTrackingStatus.NotMarked);
 	}
 
 	[Fact]
@@ -274,8 +274,8 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 			?? throw new InvalidOperationException("Failed to deserialize employee-wise attendance response.");
 		payload.TotalCount.ShouldBe(1);
 		payload.AttendanceSummary.Present.ShouldBe(0);
-		payload.AttendanceSummary.Absent.ShouldBe(1);
-		payload.Items.Single().Status.ShouldBe(AttendanceTrackingStatus.Absent);
+		payload.AttendanceSummary.Absent.ShouldBe(0);
+		payload.Items.Single().Status.ShouldBe(AttendanceTrackingStatus.NotMarked);
 	}
 
 	[Fact]
@@ -293,6 +293,32 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		result.ShouldNotBeNull();
 		result.Items.Single().Status.ShouldBe(AttendanceTrackingStatus.Present);
 		result.AttendanceSummary.Present.ShouldBe(1);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Employee_History_Counts_Only_Marked_Absences_And_Names_Weekly_Offs()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var wednesday = SeededAttendanceCalendar.WorkingDay;
+		var sunday = wednesday.AddDays(4);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "TrackWeeklyOff",
+			dateOfJoining: wednesday.ToDateTime(TimeOnly.MinValue).AddDays(-10));
+		await SeedAttendanceAsync(employee.Id, wednesday, null, EmployeeAttendanceStatusType.FullDayLeave);
+		await SeedAttendanceAsync(employee.Id, sunday.AddDays(7), null);
+
+		var result = (await Client.GetFromJsonAsync<AttendanceEmployeeWiseResponse>(
+			$"{BaseUrl}/employee-wise?employeeId={employee.Id:D}&startDate={wednesday:dd-MM-yyyy}&endDate={sunday.AddDays(7):dd-MM-yyyy}&page=1&pageSize=20"))!;
+
+		var days = result.Items.ToDictionary(x => DateOnly.FromDateTime(DateTimeOffset.Parse(x.Date).Date));
+		days[wednesday].Status.ShouldBe(AttendanceTrackingStatus.Absent);
+		days[wednesday.AddDays(1)].Status.ShouldBe(AttendanceTrackingStatus.NotMarked);
+		((int)days[sunday].Status).ShouldBe(9);
+		days[sunday].Description.ShouldBe("Weekly off");
+		((int)days[sunday.AddDays(7)].Status).ShouldBe(9);
+		days[sunday.AddDays(7)].Description.ShouldBe("Weekly off (worked)");
+		result.AttendanceSummary.Absent.ShouldBe(1);
+		result.AttendanceSummary.Present.ShouldBe(0);
 	}
 
 	[Fact]
@@ -488,7 +514,8 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 
 	#endregion
 
-	private async Task SeedAttendanceAsync(Guid employeeId, DateOnly attendanceDate, Guid? educationMediumStageId)
+	private async Task SeedAttendanceAsync(Guid employeeId, DateOnly attendanceDate, Guid? educationMediumStageId,
+		EmployeeAttendanceStatusType status = EmployeeAttendanceStatusType.Present)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -505,7 +532,7 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 				EmployeeId = employeeId,
 				AttendanceDate = attendanceDate,
 				EducationMediumStageId = educationMediumStageId,
-				StatusType = EmployeeAttendanceStatusType.Present,
+				StatusType = status,
 				Source = AttendanceRecordSource.Manual,
 				TimeIn = new DateTimeOffset(attendanceDate.ToDateTime(new TimeOnly(9, 0)), TimeSpan.Zero),
 				TimeOut = new DateTimeOffset(attendanceDate.ToDateTime(new TimeOnly(17, 0)), TimeSpan.Zero),

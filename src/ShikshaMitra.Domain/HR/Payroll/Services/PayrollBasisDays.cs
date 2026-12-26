@@ -14,7 +14,12 @@ public static class PayrollBasisDays
 		decimal workingWeekdaysMinusHolidayWeekdays,
 		IReadOnlyDictionary<DateOnly, decimal>? workingUnitsByDate = null)
 	{
-		return policy.DayCalculationType switch
+		// A month with no working day at all, such as a full summer vacation, still pays the monthly
+		// salary. Calendar days keep that payable and prorate staff who join or leave during it.
+		var mode = policy.DayCalculationType == DayCalculationType.WorkingDays && workingWeekdaysMinusHolidayWeekdays <= 0m
+			? DayCalculationType.TotalMonthDays
+			: policy.DayCalculationType;
+		return mode switch
 		{
 			DayCalculationType.WorkingDays => new PayrollBasisDaysResult(
 				workingWeekdaysMinusHolidayWeekdays,

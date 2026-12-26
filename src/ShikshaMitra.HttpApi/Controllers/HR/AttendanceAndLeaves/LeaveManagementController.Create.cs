@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using System;
+using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
 
@@ -24,6 +25,7 @@ public partial class LeaveManagementController
 		[FromForm] bool halfDay,
 		[FromForm] LeaveHalfDaySession? halfDaySession,
 		[FromForm] LeaveHalfDayConfirmationDto confirmation,
+		[FromForm] List<DateOnly>? confirmedWorkedDates,
 		[FromForm, Required, MinLength(5), MaxLength(500)] string reason,
 		IFormFile? file,
 		[ModelBinder(Name = "attachment.File")] IFormFile? attachmentFile)
@@ -43,7 +45,8 @@ public partial class LeaveManagementController
 			ConfirmedLeaveEnd = confirmation.ConfirmedLeaveEnd,
 			ConfirmedExpectedWorkStart = confirmation.ConfirmedExpectedWorkStart,
 			ConfirmedExpectedWorkEnd = confirmation.ConfirmedExpectedWorkEnd,
-			ConfirmedSchoolTimeZoneId = confirmation.ConfirmedSchoolTimeZoneId
+			ConfirmedSchoolTimeZoneId = confirmation.ConfirmedSchoolTimeZoneId,
+			ConfirmedWorkedDates = confirmedWorkedDates
 		};
 		var uploadedFile = file ?? attachmentFile;
 		var created = uploadedFile is null
@@ -63,6 +66,7 @@ public partial class LeaveManagementController
 		[FromForm] bool halfDay,
 		[FromForm] LeaveHalfDaySession? halfDaySession,
 		[FromForm] LeaveHalfDayConfirmationDto confirmation,
+		[FromForm] List<DateOnly>? confirmedWorkedDates,
 		[FromForm, Required, MinLength(5), MaxLength(500)] string reason,
 		IFormFile? file,
 		[ModelBinder(Name = "attachment.File")] IFormFile? attachmentFile)
@@ -81,7 +85,8 @@ public partial class LeaveManagementController
 			ConfirmedLeaveEnd = confirmation.ConfirmedLeaveEnd,
 			ConfirmedExpectedWorkStart = confirmation.ConfirmedExpectedWorkStart,
 			ConfirmedExpectedWorkEnd = confirmation.ConfirmedExpectedWorkEnd,
-			ConfirmedSchoolTimeZoneId = confirmation.ConfirmedSchoolTimeZoneId
+			ConfirmedSchoolTimeZoneId = confirmation.ConfirmedSchoolTimeZoneId,
+			ConfirmedWorkedDates = confirmedWorkedDates
 		};
 
 		var uploadedFile = file ?? attachmentFile;

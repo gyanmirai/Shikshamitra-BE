@@ -64,6 +64,7 @@ public static partial class HRErrorCodes
 	public const string LeaveHalfDayShiftRequired = "HR:Leave:HalfDayShiftRequired";
 	public const string LeaveHalfDayConfirmationRequired = "HR:Leave:HalfDayConfirmationRequired";
 	public const string LeaveHalfDayPreviewStale = "HR:Leave:HalfDayPreviewStale";
+	public const string LeaveWorkedDaysConfirmationRequired = "HR:Leave:WorkedDaysConfirmationRequired";
 	public const string LeaveHalfDayClientRefreshRequired = "HR:Leave:HalfDayClientRefreshRequired";
 	public const string AttendanceTimeZoneUnavailable = "HR:Attendance:AttendanceTimeZoneUnavailable";
 	public const string AttendanceTimeZoneConflict = "HR:Attendance:AttendanceTimeZoneConflict";

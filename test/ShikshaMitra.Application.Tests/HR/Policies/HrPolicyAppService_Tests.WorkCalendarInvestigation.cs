@@ -33,7 +33,7 @@ public partial class HrPolicyAppService_Tests
 	}
 
 	[Fact]
-	public async Task WorkCalendarInvestigation_LinkedHolidayMissingFromManagementCounts()
+	public async Task WorkCalendarInvestigation_LinkedHolidayAppearsInManagementCounts()
 	{
 		var year = await CreateAcademicYearAsync();
 		var calendar = await CreateWorkCalendarAsync(year, "Linked count");
@@ -51,8 +51,9 @@ public partial class HrPolicyAppService_Tests
 			AcademicYearId = year,
 			Search = calendar.Name
 		});
-		detail.HolidaySummary.IncludedCount.ShouldBe(0);
-		list.Items.Single().HolidaySummary.IncludedCount.ShouldBe(0);
+		detail.HolidaySummary.IncludedCount.ShouldBe(1);
+		list.Items.Single().HolidaySummary.IncludedCount.ShouldBe(1);
+		// The holiday route returns only the rows saved on this calendar.
 		(await _workCalendars.GetHolidaysAsync(calendar.Id)).Count.ShouldBe(0);
 	}
 

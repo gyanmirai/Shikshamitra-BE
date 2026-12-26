@@ -397,6 +397,9 @@ An explicit null or blank status is invalid.
 `GET /api/leave-management/my/effective-policy?academicYearId={id}&date={date}` resolves the authenticated staff member's effective leave policy using the self-service employee identity. The response contains only the applicable leave policy and its active rules. It does not grant policy administration access or accept another employee ID.
 Leave list and detail responses include `appliedDate` and the organization resolved for the employee. Approval remarks and rejection reasons are persisted independently.
 Employee-wise attendance uses the confirmed attendance facts, approved leave, applicable holidays and unmarked dates. Dates outside the recorded employment period are classified as `OutsideEmployment` (8) and excluded from attendance totals. Approved half-day leave without recorded punches is classified as `ApprovedHalfDayLeave` (7), including future approved leave; the approved-leave total counts half-day units as 0.5. A school-wide reader may read an authorized tenant employee's attendance without requiring an academic-stage assignment. Explicit stage filters and restricted-reader scope checks still apply.
+Weekly offs are classified as `WeeklyOff` (9), and past working days nobody marked as `NotMarked` (4).
+Neither counts in the attendance totals, so Absent counts only days recorded as absent.
+Attendance on a weekly off keeps the `WeeklyOff` status with the description "Weekly off (worked)".
 
 Manual attendance reads require `HR.AttendanceAndLeave.MarkAttendance.View`, saves require `.Add`, and day lock or unlock requires `.Delete`.
 Tenant and user-scope checks remain mandatory in addition to these endpoint permissions.
@@ -455,6 +458,13 @@ The optional `mediumStageId` narrows the authorized staff set before counting an
 An unknown stage or one outside the caller's academic scope returns an empty page.
 The effective direct staff assignment takes precedence over role assignments, which must agree on a single stage to qualify.
 Leave list, detail and calendar responses return the stored school dates at midnight, including for historical requests that carried a time.
+
+Unpaid leave removes the pay for a day already marked Present or Half Day.
+`PATCH /api/leave-management/{id}/approve`, and creation when the unpaid rule needs no approval, therefore return HTTP 409 with `HR:Leave:WorkedDaysConfirmationRequired` and nothing is saved.
+The response `data.workedDates` lists the days that would lose pay.
+Send the same request again with those days in `confirmedWorkedDates` to continue.
+The server checks the days again, so a day marked since the first response is asked about too.
+Paid leave, days that are not working days, and half-day leave beside a half-day mark need no confirmation.
 
 For new half-day requests, send a single date, `halfDay=true`, `shiftHalf` and the preview confirmation fields.
 Both staff and HR creation return HTTP 409 with `HR:Leave:HalfDayPreviewStale` if the supplied `confirmedDate` differs from the requested school date.
@@ -806,6 +816,11 @@ Policy APIs resolve work calendars, payroll policies, attendance policies, assig
 | Policy versions | `/api/hr/{policyType}/policies/{policyId}/versions*` |
 
 Work-calendar effective dates accept years from 1900 through 2100, and a custom weekly-off pattern must leave at least one working day.
+`holidaySyncMode` is `linked_with_overrides` by default: the calendar follows the school's holidays, and its saved rows hold only its own holidays and its changes to school holidays.
+A saved row with `calendarHolidayId` and `isIncluded: false` removes that school holiday from the calendar.
+`snapshot` and `independent` calendars use only their saved rows.
+The list and detail `holidaySummary` count the school holidays a linked calendar follows, while the detail `holidays` and `GET /api/hr/work-calendar-policies/{id}/holidays` return the saved rows.
+The HR and staff dashboards use the same holidays as attendance and payroll.
 Attendance and payroll policy creation and updates require the respective `HR.Policies.Add` or `HR.Policies.Edit` action.
 Creating a default or changing a policy's default designation also requires `HR.Policies.SetDefault`.
 The dedicated `set-default` actions use `HR.Policies.SetDefault` and the existing impact review.
@@ -1320,7 +1335,7 @@ Eligibility and name or code search apply before pagination.
 
 `GET /api/payroll/pf-rules/coverage` requires `HR.PayrollManagement.Settings.PfRule.View` and returns immutable configuration history and `hasSchoolWideScope`.
 `PUT` requires `HR.PayrollManagement.Settings.PfRule.Add` and school-wide UserScope.
-Its payload contains `effectiveMonth` (first day of the current or a future month), `isCovered`, `evidenceReference`, `expectedConfigurationId`, and `idempotencyKey`.
+Its payload contains `effectiveMonth` (first day of a month), `isCovered`, `evidenceReference`, `expectedConfigurationId`, and `idempotencyKey`.
 `evidenceReference` carries the PF establishment number for a covered school as nonblank text of up to 1000 characters.
 For `isCovered: false`, callers may omit the reference and history returns an empty string when none was provided.
 Set `isHandledExternally: true` together with `isCovered: false` to manage PF outside ShikshaMitra starting in the effective month.
@@ -1328,6 +1343,9 @@ This option needs no establishment number and completes the PF setup check.
 An effective external setting returns `HANDLED_EXTERNALLY` for PF eligibility, suppresses PF rules, registration warnings and both contribution shares, and leaves staff registration records and finalized payroll intact.
 Apply the additive `AddExternalSchoolPfManagement` migration before deploying the API.
 Existing coverage versions start with external management disabled.
+The effective month can be in the past.
+A setting applies until the month of the next saved one, and a past month is refused with HTTP 409 and `HR:Payroll:PfCoverageMonthLocked` when payroll is locked, finalized or paid in any month it would cover.
+Saving clears unlocked payroll previews and reviews for the covered months.
 Identical retries reuse the saved outcome; stale version IDs and changed retry payloads return 409.
 
 `GET /api/payroll/pf-rules/coverage/management?effectiveMonth=yyyy-MM-01` requires Compensation Revisions Manage and returns the tenant's effective external-management flag and `isCovered` (null when no effective coverage decision exists).

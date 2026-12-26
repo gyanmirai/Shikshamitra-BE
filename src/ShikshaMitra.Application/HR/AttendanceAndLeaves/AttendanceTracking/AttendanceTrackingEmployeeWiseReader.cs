@@ -71,7 +71,7 @@ public class AttendanceTrackingEmployeeWiseReader(
 		var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(Clock.Now.ToUniversalTime(),
 			TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
 		var dates = Enumerable.Range(0, (endDate - startDate).Days + 1).Select(i => startDateOnly.AddDays(i));
-		var calendar = await calendarReader.BuildEmployeeCalendarLookupAsync([input.EmployeeId], dates, holidaysOnly: true);
+		var calendar = await calendarReader.BuildEmployeeCalendarLookupAsync([input.EmployeeId], dates);
 
 		for (var date = startDate; date <= endDate; date = date.AddDays(1))
 		{
@@ -85,14 +85,16 @@ public class AttendanceTrackingEmployeeWiseReader(
 			var calendarDay = calendar.GetValueOrDefault((input.EmployeeId, dateOnly));
 			var outsideEmployment = dateOnly < employmentStart ||
 				(employee.StatusEffectiveDate.HasValue && dateOnly > employee.StatusEffectiveDate.Value);
+			var dayOff = calendarDay.Holiday != null || calendarDay.IsWeeklyOff;
 			var status = outsideEmployment ? AttendanceTrackingStatus.OutsideEmployment
 				: calendarDay.Holiday != null ? AttendanceTrackingStatus.Holiday
+				: calendarDay.IsWeeklyOff ? AttendanceTrackingStatus.WeeklyOff
 				: approvedUnits == 1m ? AttendanceTrackingStatus.ApprovedLeave
 				: approvedUnits > 0 && (attendance == null || dateOnly > today) ? AttendanceTrackingStatus.ApprovedHalfDayLeave
 				: dateOnly > today ? AttendanceTrackingStatus.NotMarked
 				: attendance != null ? AttendanceTrackingFormatting.ResolveEmployeeWiseStatus(attendance, false, summary)
 				: AttendanceTrackingFormatting.ResolveEmployeeWiseStatus(null, hasRejectedLeave, summary);
-			if (!outsideEmployment && calendarDay.Holiday == null) summary.ApprovedLeave += approvedUnits;
+			if (!outsideEmployment && !dayOff) summary.ApprovedLeave += approvedUnits;
 			var isoDate = AttendanceTrackingFormatting.BuildDateIsoString(date, attendance?.TimeIn?.Offset);
 			if (input.Status.HasValue && status != input.Status.Value)
 			{
@@ -108,6 +110,7 @@ public class AttendanceTrackingEmployeeWiseReader(
 				HoursWorked = AttendanceTrackingFormatting.CalculateHoursWorked(attendance?.TimeIn, attendance?.TimeOut),
 				Description = outsideEmployment ? (dateOnly < employmentStart ? "Before joining" : "Outside employment")
 					: calendarDay.Holiday is { } holiday ? attendance?.HolidayWorkReason != null ? $"{holiday.Name} (worked)" : holiday.Name
+					: calendarDay.IsWeeklyOff ? WorkedOn(attendance) ? "Weekly off (worked)" : "Weekly off"
 					: (approvedUnits == 1m ? "Leave Approved"
 					: approvedUnits > 0 ? "Approved half-day leave" : status == AttendanceTrackingStatus.RejectedLeave ? "Leave Rejected" : attendance?.Remarks),
 				Status = status
@@ -135,4 +138,7 @@ public class AttendanceTrackingEmployeeWiseReader(
 			Items = pagedItems
 		};
 	}
+
+	private static bool WorkedOn(EmployeeAttendance? attendance) =>
+		attendance?.StatusType is EmployeeAttendanceStatusType.Present or EmployeeAttendanceStatusType.HalfDayLeave;
 }

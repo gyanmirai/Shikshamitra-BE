@@ -2,6 +2,7 @@ namespace ShikshaMitra.HR;
 
 public static partial class HRErrorCodes
 {
+	public const string PfCoverageMonthLocked = "HR:Payroll:PfCoverageMonthLocked";
 	public const string PfManagementChanged = "HR:Payroll:PfManagementChanged";
 	public const string PayslipNotAvailable = "HR:Payroll:PayslipNotAvailable";
 	public const string PayslipReportRequiresIssued = "HR:Payroll:PayslipReportRequiresIssued";

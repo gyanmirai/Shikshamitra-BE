@@ -42,9 +42,6 @@ public class PfCoverageAppService(IRepository<PfCoverageConfiguration, Guid> con
 		ArgumentNullException.ThrowIfNull(input);
 		if (!new SavePfCoverageDtoValidator().Validate(input).IsValid)
 			throw new BusinessException("HR:Payroll:PfCoverageConfigurationInvalid");
-		var localNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(Clock.Now, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
-		if (input.EffectiveMonth.Date < new DateTime(localNow.Year, localNow.Month, 1))
-			throw new BusinessException("HR:Payroll:PfCoveragePastMonth");
 		await inputRevisions.LockAsync();
 		var key = input.IdempotencyKey.ToString("N");
 		var evidenceReference = input.EvidenceReference?.Trim() ?? string.Empty;
@@ -60,6 +57,13 @@ public class PfCoverageAppService(IRepository<PfCoverageConfiguration, Guid> con
 		var current = (await configurations.GetListAsync(x => !x.IsCancelled && x.EffectiveMonth <= input.EffectiveMonth))
 			.OrderByDescending(x => x.EffectiveMonth).FirstOrDefault();
 		if (current?.Id != input.ExpectedConfigurationId) throw new BusinessException("HR:Payroll:PfCoverageSaveConflict");
+		// This setting applies only until the next saved one, so later locked months stay as they were.
+		var next = (await configurations.GetListAsync(x => !x.IsCancelled && x.EffectiveMonth > input.EffectiveMonth))
+			.OrderBy(x => x.EffectiveMonth).FirstOrDefault();
+		var localNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(Clock.Now, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+		if (input.EffectiveMonth.Date < new DateTime(localNow.Year, localNow.Month, 1) &&
+			await periods.HasLockedPayrollAsync(input.EffectiveMonth, next?.EffectiveMonth))
+			throw new BusinessException(HRErrorCodes.PfCoverageMonthLocked);
 		if (current?.EffectiveMonth == input.EffectiveMonth.Date)
 		{
 			current.Cancel();
@@ -67,7 +71,7 @@ public class PfCoverageAppService(IRepository<PfCoverageConfiguration, Guid> con
 		}
 		await configurations.InsertAsync(new PfCoverageConfiguration(GuidGenerator.Create(), CurrentTenant.Id,
 			input.EffectiveMonth, input.IsCovered, evidenceReference, key, input.IsHandledExternally));
-		await periods.InvalidateAsync(input.EffectiveMonth, null);
+		await periods.InvalidateAsync(input.EffectiveMonth, next?.EffectiveMonth);
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		return await ReadAsync();
 	}

@@ -18,7 +18,7 @@ public class HRDashboardCalendarReader(
 	IRepository<HrPolicyAssignment, Guid> assignmentRepository,
 	IRepository<AttendancePolicy, Guid> policyRepository,
 	IRepository<WorkCalendarPolicy, Guid> calendarRepository,
-	IRepository<WorkCalendarHoliday, Guid> holidayRepository,
+	WorkCalendarHolidayResolver holidayResolver,
 	IGroupRepository groupRepository,
 	IAsyncQueryableExecuter executer) : ITransientDependency
 {
@@ -62,11 +62,9 @@ public class HRDashboardCalendarReader(
 		var calendars = rows.Select(x => x.Calendar).OfType<WorkCalendarPolicy>()
 			.Where(x => yearIds.Contains(x.AcademicYearId)).DistinctBy(x => x.Id).ToDictionary(x => x.Id);
 		if (calendars.Count == 0) return DashboardCalendar.Empty;
-		var calendarIds = calendars.Keys.ToList();
-		var holidayQuery = await holidayRepository.GetQueryableAsync();
-		var holidays = await executer.ToListAsync(holidayQuery.Where(x =>
-			calendarIds.Contains(x.WorkCalendarPolicyId) && x.IsIncluded && x.FromDate <= dates.Last() && x.ToDate >= dates.First()));
-		var holidaysByCalendar = holidays.ToLookup(x => x.WorkCalendarPolicyId);
+		var holidaysByCalendar = (await holidayResolver.GetRowsAsync(calendars.Values))
+			.Where(x => x.IsIncluded && x.FromDate <= dates.Last() && x.ToDate >= dates.First())
+			.ToLookup(x => x.WorkCalendarPolicyId);
 		var policyById = policies.ToDictionary(x => x.Id, x => new DashboardPolicy(x.AcademicYearId, x.WorkCalendarPolicyId, x.CaptureMode));
 		var defaults = policies.Where(x => x.IsDefault).GroupBy(x => x.AcademicYearId)
 			.Where(x => x.Count() == 1).ToDictionary(x => x.Key, x => policyById[x.Single().Id]);

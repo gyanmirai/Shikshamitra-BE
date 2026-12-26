@@ -1,16 +1,21 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.ActionConstraints;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Controllers.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Xunit;
@@ -21,9 +26,22 @@ namespace ShikshaMitra.Infrastructure.Safety;
 [TestModule(TestTraits.Modules.HR)]
 public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory factory)
 {
-	// Includes payroll workflow, section assignments, salary payments, batch HR notification settings, final settlements, undecided leave checks, and payroll funding options.
+	// Includes undecided leave checks and the academic-year funding options for payroll locking.
 	private const int ExpectedEndpointCount = 474;
 	private const string ExpectedSnapshotHash = "c250ea50467a2c0603640b0681658f12876fe77f0895a125fe403fec9a8d0ebc";
+
+	[Theory]
+	[InlineData(typeof(RunPayrollController))]
+	[InlineData(typeof(RunPayrollAppService))]
+	[TestTier(TestTraits.Tiers.Important)]
+	public void Funding_options_require_payroll_lock_permission(Type boundary)
+	{
+		var method = boundary.GetMethod(nameof(IRunPayrollAppService.GetFundingOptionsAsync), [typeof(Guid)])!;
+		boundary.IsDefined(typeof(AllowAnonymousAttribute)).ShouldBeFalse();
+		method.IsDefined(typeof(AllowAnonymousAttribute)).ShouldBeFalse();
+		method.GetCustomAttributes<AuthorizeAttribute>().Select(attribute => attribute.Policy)
+			.ShouldContain(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
+	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
@@ -187,11 +205,11 @@ public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory fa
 			"ShikshaMitraDbContextModelSnapshot.cs");
 
 		foreach (var text in new[]
-		         {
-			         File.ReadAllText(configurationPath),
-			         File.ReadAllText(baselinePath),
-			         File.ReadAllText(snapshotPath)
-		         })
+				 {
+					 File.ReadAllText(configurationPath),
+					 File.ReadAllText(baselinePath),
+					 File.ReadAllText(snapshotPath)
+				 })
 		{
 			text.ShouldContain("OriginalFileBlobName");
 			text.ShouldContain("OriginalFileContentType");

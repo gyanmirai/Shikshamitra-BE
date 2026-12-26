@@ -164,6 +164,35 @@ They retain the most recently changed mark per employee and day, break ties by a
 Slow overview section warnings record the section name and elapsed milliseconds without staff details or filters.
 Queries that explicitly require a tenant predicate use the tenant ID captured for that operation.
 
+## Staff attendance email queue
+
+The attendance transaction writes eligible messages to `NotificationInfo` through `ShikshaMitraDbContext.AttendanceMail.cs`.
+The caller waits for the database commit only.
+With background workers enabled, `AttendanceMailWorker` rotates through schools and offers bounded batches to `IAttendanceMailQueue`.
+The built-in adapter runs the consumer on the background worker and awaits completion, keeping PostgreSQL as the only durable queue.
+
+| Per worker setting | Default | Range | Controls |
+| --- | ---: | ---: | --- |
+| `AttendanceMail__MaxMessagesPerPass` | 100 | 1 to 100 | Total requested claims across all schools per pass |
+| `AttendanceMail__MaxConcurrency` | 4 | 1 to 4 | Concurrent queue calls and, with the built-in adapter, concurrent deliveries |
+
+Invalid limits fail startup.
+Each batch requests up to ten rows for one school due by a UTC cutoff.
+`AttendanceMailBatchHandler` opens a fresh scope, applies the school and caps the cutoff at the consumer's current time.
+`AttendanceMailDispatcher` owns eligibility, claim and [delivery outcomes](api.md#staff-attendance-email).
+Database claims remain authoritative when two consumers receive the same batch.
+
+### Connecting a broker later
+
+Register a thread-safe `IAttendanceMailQueue` implementation in place of the local adapter and route received batches to `AttendanceMailBatchHandler.HandleAsync`.
+Use a trusted, access-controlled queue and serialize only `SchoolId`, `CutoffUtc` and `Limit`.
+Keep the database poller for recovery and bound or coalesce outstanding requests per school because polling can request the same pending work again.
+Return false when the queue is full so the scheduler stops offering new batches and waits 15 seconds before polling again.
+Already running batches may finish.
+Queue acceptance leaves the delivery status unchanged until a consumer claims the work.
+Limit consumer concurrency separately and acknowledge after the handler completes.
+An expired send with unknown provider acceptance requires manual review.
+
 ## Implementation rules
 
 Follow these rules when changing HR:

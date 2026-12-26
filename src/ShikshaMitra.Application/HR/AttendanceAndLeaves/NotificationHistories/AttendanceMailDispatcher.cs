@@ -27,7 +27,7 @@ public sealed class AttendanceMailDispatcher(
 	IRepository<IdentityUser, Guid> users, IAsyncQueryableExecuter queries,
 	SmtpNotificationChannelSender sender) : ITransientDependency
 {
-	public async Task DispatchNextAsync(DateTime cutoff, int capacity, CancellationToken token)
+	internal async Task DispatchNextAsync(DateTime cutoff, int capacity, CancellationToken token)
 	{
 		if (tenant.Id is not Guid school) return;
 		while (capacity > 0)

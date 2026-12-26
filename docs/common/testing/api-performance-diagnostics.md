@@ -59,6 +59,7 @@ After ABP upgrades run `HostStartup_Tests` to compare interceptor order with the
 If any registrar starts depending on more than the implementation type, remove it from the cache.
 On multicore hosts [class proxy preparation](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ApplicationServiceProxies.cs) runs alongside module registration.
 Autofac generates the proxy type for concrete application services that still need class interception.
+The same worker prepares the class proxies for ABP's `IdentityUserManager` and `OrganizationUnitManager` because their large virtual APIs otherwise delay container construction.
 The temporary descriptors never enter the container or resolve a service.
 ABP selects the actual interceptors and lifetimes when building the host.
 After Autofac or Castle changes, use `ApplicationServiceProxy_Tests` to check cached type reuse across scopes and independent service instances.

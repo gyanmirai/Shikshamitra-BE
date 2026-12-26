@@ -35,6 +35,6 @@ public class AdmissionPaymentApiContract_Tests
 		typeof(ReviewAdmissionPaymentDto).GetProperty("IdempotencyKey").ShouldNotBeNull();
 		var metadata = AdmissionWorkflowStageTypeRegistry.Find(AdmissionWorkflowStageType.Payment)!;
 		metadata.IsRuntimeReady.ShouldBeTrue();
-		metadata.SupportedConfiguration.ShouldContain("payment");
+		metadata.IsSelectable.ShouldBeTrue(); metadata.SupportedConfiguration.ShouldBeEmpty();
 	}
 }

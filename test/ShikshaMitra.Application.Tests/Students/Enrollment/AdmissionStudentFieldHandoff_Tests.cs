@@ -109,7 +109,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			await _scopeRepository.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TestTenantId,
 				userId: TestUserId, description: "Additional student field form test"), autoSave: true);
 			var paletteFields = await _formAppService.GetSystemFieldsAsync();
-			paletteFields.Count.ShouldBe(107);
+			paletteFields.Count.ShouldBe(113);
+			paletteFields.Select(field => field.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count().ShouldBe(113);
 			paletteFields.ShouldContain(field => field.Key == "Medical.BloodGroup" &&
 				field.FieldType == AdmissionFormFieldType.Select);
 			paletteFields.ShouldAllBe(field => !field.Key.StartsWith("FinancialAssistance.",

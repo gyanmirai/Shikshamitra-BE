@@ -404,12 +404,18 @@ public partial class ConcessionRequestAppService
 			.Skip(skip)
 			.Take(pageSize));
 
-		var students = await studentRepository.WithDetailsAsync(
-			x => x.AcademicBoard!, x => x.AcademicMedium!, x => x.Standard!, x => x.Division!);
-		var student = await AsyncExecuter.FirstOrDefaultAsync(students.Where(x => x.Id == studentId))
+		// The detail header needs only identity and academic labels. Avoid loading the
+		// student's automatically included profile and historical collections.
+		var students = await studentRepository.GetQueryableWithoutAutoIncludesAsync();
+		var student = await AsyncExecuter.FirstOrDefaultAsync(students.Where(x => x.Id == studentId).Select(x => new
+		{
+			x.Id, x.FirstName, x.MiddleName, x.LastName, x.RollNo, x.GrNumber, x.GrNo,
+			StandardName = x.Standard == null ? null : x.Standard.Name,
+			DivisionName = x.Division == null ? null : x.Division.Name,
+			BoardName = x.AcademicBoard == null ? null : x.AcademicBoard.Name,
+			MediumName = x.AcademicMedium == null ? null : x.AcademicMedium.Name
+		}))
 			?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(Student), studentId);
-		var standard = student.Standard?.Name;
-		var division = student.Division?.Name;
 
 		var typeIds  = page.Select(r => r.ConcessionTypeId).Distinct().ToList();
 		var types    = typeIds.Count > 0
@@ -463,13 +469,15 @@ public partial class ConcessionRequestAppService
 			StudentDetails = new StudentBasicDetailDto
 			{
 				StudentId    = student.Id,
-				Name         = FormatStudentName(student),
+				Name         = string.Join(" ", new[] { student.FirstName, student.MiddleName, student.LastName }
+					.Where(part => !string.IsNullOrWhiteSpace(part))),
 				RollNo       = student.RollNo?.ToString() ?? string.Empty,
-				GrNumber     = FormatStudentGrNumber(student),
-				StandardName = standard ?? string.Empty,
-				DivisionName = division ?? string.Empty,
-				BoardName = student.AcademicBoard?.Name ?? string.Empty,
-				EducationMediumName = student.AcademicMedium?.Name ?? string.Empty,
+				GrNumber     = !string.IsNullOrWhiteSpace(student.GrNumber) ? student.GrNumber :
+					student.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
+				StandardName = student.StandardName ?? string.Empty,
+				DivisionName = student.DivisionName ?? string.Empty,
+				BoardName = student.BoardName ?? string.Empty,
+				EducationMediumName = student.MediumName ?? string.Empty,
 			},
 			ConcessionBasicDetail = new ConcessionBasicDetailDto
 			{

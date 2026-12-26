@@ -548,6 +548,13 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			};
 
 			var first = await inquiryService.CreateAsync(Input("Asha", "9876543210"));
+			foreach (var (filterType, name) in new[] { ("equals", "ASHA"), ("startsWith", "as"), ("endsWith", "HA"), ("contains", "sH") })
+				(await inquiryService.GetListAsync(new AdmissionInquiryListInput { AdmissionCycleId = offering.AdmissionCycleId,
+					ApplicantName = name, ApplicantNameFilterType = filterType })).Items.ShouldContain(item => item.Id == first.Id);
+			(await inquiryService.GetListAsync(new AdmissionInquiryListInput { AdmissionCycleId = offering.AdmissionCycleId,
+				Search = "asha" })).Items.ShouldContain(item => item.Id == first.Id);
+			(await inquiryService.GetListAsync(new AdmissionInquiryListInput { AdmissionCycleId = offering.AdmissionCycleId,
+				InquiryNumber = first.InquiryNumber.ToLowerInvariant(), InquiryNumberFilterType = "equals" })).Items.ShouldContain(item => item.Id == first.Id);
 			var matches = await inquiryService.DuplicateCheckAsync(new AdmissionInquiryDuplicateCheckInput
 			{
 				AdmissionCycleId = offering.AdmissionCycleId,
@@ -656,12 +663,12 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			{
 				RequestId = Guid.NewGuid(), AdmissionOfferingId = offering.Id, CounsellorId = TestUserId,
 				ApplicantFirstName = "Asha", ApplicantLastName = "Patel",
-				ApplicantDateOfBirth = new DateTime(2018, 5, 15), ApplicantGender = "Female",
+				ApplicantDateOfBirth = new DateTime(2016, 3, 15), ApplicantGender = "Female",
 				GuardianFirstName = "Ravi", GuardianLastName = "Patel",
 				GuardianMobile = "9876543210", GuardianEmail = "parent@example.com", GuardianRelationship = AdmissionGuardianRelationship.Parent
 			};
 			var first = await _applicationAppService.StartDirectRegistrationAsync(input);
-			first.AssignedCounsellorId.ShouldBe(TestUserId);
+			first.AssignedCounsellorId.ShouldBeNull();
 			(await _applicationRepository.GetAsync(first.Id)).InquiryId.ShouldBeNull();
 			var reservedStudentId = (await _applicantRepository.GetAsync(first.ApplicantId)).ReservedStudentId;
 			reservedStudentId.ShouldNotBe(Guid.Empty);
@@ -741,7 +748,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			finalized.Application.Status.ShouldBe(AdmissionApplicationStatus.AdmissionFinalized);
 			var onboarding = await _onboardingCaseRepository.GetAsync(finalized.OnboardingCaseId);
 			onboarding.ApplicationId.ShouldBe(first.Id);
-			onboarding.AssignedToUserId.ShouldBe(TestUserId);
+			onboarding.AssignedToUserId.ShouldBeNull();
 			var generalWorkflow = await CreateAndPublishWorkflowAsync();
 			var generalOffering = await WithUnitOfWorkAsync(async () =>
 			{
@@ -1067,7 +1074,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 
 	private Task<AdmissionOffering> CreateAvailableOfferingAsync(
 		Guid workflowId, bool assertValid = true, bool campusScoped = false, Guid? registrationFormId = null, Guid? academicStageId = null) =>
-		WithUnitOfWorkAsync(async () =>
+		WithUnitOfWorkAsync(new Volo.Abp.Uow.AbpUnitOfWorkOptions { IsTransactional = FamilyFinancePostgresHarness.IsEnabled }, async () =>
 	{
 		var userRepository = GetRequiredService<IRepository<IdentityUser, Guid>>();
 		if (!await userRepository.AnyAsync(user => user.Id == TestUserId))
@@ -1208,7 +1215,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var family = new AdmissionFamily(Guid.NewGuid(), TestTenantId, $"FAM-{Guid.NewGuid():N}");
 		await _familyRepository.InsertAsync(family, autoSave: true);
 		var applicant = new AdmissionApplicant(
-			Guid.NewGuid(), TestTenantId, family.Id, firstName, null, lastName, dateOfBirth ?? new DateTime(2016, 5, 14), "Male", null,
+			Guid.NewGuid(), TestTenantId, family.Id, firstName, null, lastName, dateOfBirth ?? new DateTime(2016, 3, 14), "Male", null,
 			Guid.NewGuid());
 		await _applicantRepository.InsertAsync(applicant, autoSave: true);
 		return applicant;

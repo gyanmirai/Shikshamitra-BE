@@ -96,6 +96,7 @@ public class AdmissionApplicationWorkflowService(
 			throw new BusinessException(AdmissionApplicationErrorCodes.InvalidCurrentStage);
 		var definition = await stageDefinitionRepository.FindAsync(current.DefinitionStageId) ??
 			throw new EntityNotFoundException(typeof(AdmissionWorkflowStageDefinition), current.DefinitionStageId);
+		var isTerminalApproval = current.StageType == AdmissionWorkflowStageType.Approval && definition.IsTerminalStage;
 		var isAdmissionsReview = false;
 		if (current.StageType == AdmissionWorkflowStageType.Approval)
 		{
@@ -168,7 +169,8 @@ public class AdmissionApplicationWorkflowService(
 			throw new BusinessException(AdmissionApplicationErrorCodes.ManualSkipNotAllowed);
 		var context = new AdmissionWorkflowStageRuntimeContext(
 			application.Id, workflow.Id, current.Id, application.Status);
-		if (!input.SkipCurrentStage && !input.AdminOverride && !isAdmissionsReview && !managedReview && !managedInquiry && !managedPayment && !managedOffer && !managedSeat)
+		// A final admission decision is mandatory even when a privileged actor overrides routing.
+		if (isTerminalApproval || (!input.SkipCurrentStage && !input.AdminOverride && !isAdmissionsReview && !managedReview && !managedInquiry && !managedPayment && !managedOffer && !managedSeat))
 			await stageHandlerRegistry.EnsureCanCompleteAsync(current.StageType, context);
 		AdmissionAssessmentAttempt? assessment = null;
 		if (!input.SkipCurrentStage && !input.AdminOverride && managedAssessment)
@@ -178,7 +180,7 @@ public class AdmissionApplicationWorkflowService(
 
 		// Approval has no assessed evidence or outgoing route when terminal. Preserve
 		// the completion guards, hooks and audit above/below without loading unused facts.
-		if (current.StageType == AdmissionWorkflowStageType.Approval && definition.IsTerminalStage)
+		if (isTerminalApproval)
 		{
 			await CompleteCurrentAsync(application, workflow, current, input, context);
 			await EnterNextAsync(application, workflow, current, null, null);

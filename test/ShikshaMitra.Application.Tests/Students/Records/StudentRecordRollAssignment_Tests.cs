@@ -58,7 +58,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Placement"].Mode = "Direct"; policy.Transitions.AnnualRenewalMode = "DirectEnrollment";
 		var fixture = await TransitionFixtureAsync(policy); var target = await NextRecordYearAsync(fixture.Input.AcademicYearId);
 		await SetRecordsRollOwnerAsync(target.Year, "automatic");
-		var offering = await CreateAvailableOfferingAsync((await CreateAndPublishWorkflowAsync()).Id);
+		var offering = await WithUnitOfWorkAsync(async () =>
+			(await _offeringRepository.GetListAsync(item => item.StandardId == fixture.Student.StandardId)).Single());
 		var second = await CreateExistingStudentAsync(offering, "Aaron", "Record"); await GrantCompletedRecordAsync(second);
 		second.AcademicYearId.ShouldBe(fixture.Input.AcademicYearId);
 		fixture.Input.Items = [RollCommand(fixture.Student.Id, target.Year, target.Standard, target.Division, "automatic", null), RollCommand(second.Id, target.Year, target.Standard, target.Division, "automatic", null)];
@@ -77,7 +78,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var fixture = await TransitionFixtureAsync(policy); var target = await NextRecordYearAsync(fixture.Input.AcademicYearId); await SetRecordsRollOwnerAsync(target.Year, "both");
 		fixture.Input.Items = [RollCommand(fixture.Student.Id, target.Year, target.Standard, target.Division, "automatic", null)];
 		AcceptRollPreview(fixture.Input, await fixture.Service.PreviewAsync(fixture.Input)); fixture.Input.Items.Single().RollNumber.ShouldBe(1);
-		var offering = await CreateAvailableOfferingAsync((await CreateAndPublishWorkflowAsync()).Id);
+		var offering = await WithUnitOfWorkAsync(async () =>
+			(await _offeringRepository.GetListAsync(item => item.StandardId == fixture.Student.StandardId)).Single());
 		var other = await CreateExistingStudentAsync(offering, "Other", "Student"); await GrantCompletedRecordAsync(other);
 		var competing = new StudentRecordTransitionBatchInput { AcademicYearId = fixture.Input.AcademicYearId, IdempotencyKey = "other-roll", Items = [RollCommand(other.Id, target.Year, target.Standard, target.Division, "manual", 1)] };
 		AcceptRollPreview(competing, await fixture.Service.PreviewAsync(competing)); (await fixture.Service.SubmitBatchAsync(competing)).Items.Single().Status.ShouldBe("Applied");
@@ -107,7 +109,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Placement"].Mode = "Direct"; policy.Transitions.AnnualRenewalMode = "DirectEnrollment";
 		var fixture = await TransitionFixtureAsync(policy); var target = await NextRecordYearAsync(fixture.Input.AcademicYearId);
 		var otherDivision = await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<Division, Guid>>().InsertAsync(new(Guid.NewGuid(), TestTenantId, "B", target.Standard, 30, "Target B"), true));
-		var offering = await CreateAvailableOfferingAsync((await CreateAndPublishWorkflowAsync()).Id);
+		var offering = await WithUnitOfWorkAsync(async () =>
+			(await _offeringRepository.GetListAsync(item => item.StandardId == fixture.Student.StandardId)).Single());
 		var amy = await CreateExistingStudentAsync(offering, "Amy", "Record"); await GrantCompletedRecordAsync(amy);
 		var ben = await CreateExistingStudentAsync(offering, "Ben", "Record"); await GrantCompletedRecordAsync(ben);
 		var zoe = await CreateExistingStudentAsync(offering, "Zoe", "Record"); await GrantCompletedRecordAsync(zoe);

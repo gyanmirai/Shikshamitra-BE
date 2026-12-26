@@ -98,13 +98,8 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 		var historicalCandidates = new List<StudentEnrollment>();
 		if (authorizedDivisionIds.Length > 0)
 		{
-			var candidates = yearEnrollments.Where(e => e.AttendancePlacementHistoryJson != "[]" && !currentMembers.Any(member => member.Id == e.Id));
-			if (authorizedDivisionIds.Length == 1)
-			{
-				var division = authorizedDivisionIds[0].ToString();
-				candidates = candidates.Where(e => e.AttendancePlacementHistoryJson.Contains(division));
-			}
-			else candidates = candidates.Where(e => authorizedDivisions.Any(d => e.AttendancePlacementHistoryJson.Contains(d.Id.ToString().ToLower())));
+			var candidates = yearEnrollments.Where(e => e.AttendancePlacementDivisionIds.Any(id => Enumerable.Contains(authorizedDivisionIds, id)) &&
+				!currentMembers.Any(member => member.Id == e.Id));
 			historicalCandidates = await AsyncExecuter.ToListAsync(candidates, cancellationToken);
 		}
 		// Filter dated paths before counting/paging; an old division outside this range must not create an empty page.
@@ -229,7 +224,7 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 	}
 
 	internal static bool QualifiesBelowTarget(AttendanceSummaryDto row) =>
-		!row.IsProvisional && row.MissingDays == 0 && row.Percentage.HasValue && row.IsBelowThreshold;
+		row.Percentage.HasValue && row.IsBelowThreshold;
 
 	public async Task<List<AttendanceSummaryDto>> BuildRowsAsync(Guid yearId, DateTime start, DateTime end, IReadOnlyCollection<StudentEnrollment> members,
 		Guid? standardId = null, Guid? divisionId = null, bool includeDaily = false, IReadOnlySet<(Guid Standard, Guid Division)>? allowedPaths = null,

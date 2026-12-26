@@ -19,6 +19,12 @@ public sealed record AdmissionSeatContext(
 {
 	public bool IsActive => Workflow.Status == AdmissionWorkflowInstanceStatus.Active &&
 		Application.CurrentStageInstanceId == Stage.Id && Stage.Status == AdmissionRuntimeStageStatus.Active;
+	public bool CanRecoverReservation => Stage.Status == AdmissionRuntimeStageStatus.Completed &&
+		Workflow.Status is AdmissionWorkflowInstanceStatus.Active or AdmissionWorkflowInstanceStatus.Completed &&
+		Application.Status is AdmissionApplicationStatus.Draft or AdmissionApplicationStatus.Submitted or AdmissionApplicationStatus.InReview or
+			AdmissionApplicationStatus.Approved or AdmissionApplicationStatus.Waitlisted or
+			AdmissionApplicationStatus.Offered or AdmissionApplicationStatus.OfferAccepted;
+	public bool CanManageReservation => IsActive || CanRecoverReservation;
 }
 
 [RemoteService(false)]

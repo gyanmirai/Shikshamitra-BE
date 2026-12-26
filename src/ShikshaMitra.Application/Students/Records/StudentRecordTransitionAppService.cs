@@ -112,12 +112,25 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 		var canStage = await IsStageApproverAsync(item, context);
 		var handoff = item.ReturnHandoffId.HasValue ? await admissionReturns.Value.GetHandoffAsync(item) : null;
 		StudentRecordTransitionPreviewRowDto? exitReadiness = null;
-		if (StudentSchoolExitOutstanding.IsExit(item.Outcome) && item.Status is "Submitted" or "Approved" or "Scheduled" or "Exception")
-			exitReadiness = await readiness.Value.PreviewAsync(item.AcademicYearId, input, StudentRecordsPolicy.FromJson(item.PolicyJson), false, validateDate: false);
+		if (StudentSchoolExitOutstanding.IsExit(item.Outcome) && item.Status is "Submitted" or "Approved" or "Scheduled" or "Held" or "Exception")
+		{
+			// Read access was already scoped to this Student and the saved source enrollment.
+			// A stale or otherwise unavailable operational preflight must stay on this row.
+			exitReadiness = new() { StudentId = item.StudentId, Outcome = item.Outcome };
+			if (record.Student.AcademicYearId != item.AcademicYearId)
+				StudentRecordTransitionReadinessService.Add(exitReadiness, "InvalidTransitionYear", "This School Exit belongs to a previous academic year. Cancel the outdated request before creating a new exit.");
+			else
+			{
+				try { exitReadiness = await readiness.Value.PreviewAsync(item.AcademicYearId, input, StudentRecordsPolicy.FromJson(item.PolicyJson), false, validateDate: false); }
+				catch (BusinessException error) { StudentRecordTransitionReadinessService.Add(exitReadiness, error.Code ?? "ExitReadinessUnavailable", "The saved School Exit cannot be revalidated. Review its source enrollment and dependent records."); }
+				catch (AbpAuthorizationException) { StudentRecordTransitionReadinessService.Add(exitReadiness, "ExitReadinessUnavailable", "School Exit readiness cannot be checked with the current access."); }
+			}
+		}
 		return new()
 		{
 			OutstandingOverrideRequired = exitReadiness?.OutstandingItems.Count > 0,
 			OutstandingItems = exitReadiness?.OutstandingItems ?? [],
+			ReadinessIssues = exitReadiness?.Issues ?? [],
 			AdmissionApplicationId = (context?.CanViewAdmissionApplication ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)) ? handoff?.AdmissionApplicationId : null,
 			AdmissionInquiryId = (context?.CanViewAdmissionInquiry ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.View)) ? handoff?.AdmissionInquiryId : null,
 			Id = item.Id, BatchId = item.BatchId, StudentId = item.StudentId, AcademicYearId = item.AcademicYearId,
@@ -125,10 +138,10 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 			Outcome = item.Outcome, Status = item.Status, Reason = privateText ? "" : item.Reason, EffectiveDate = item.EffectiveDate,
 			TargetAcademicYearId = input.TargetAcademicYearId, TargetStandardId = input.TargetStandardId, TargetDivisionId = input.TargetDivisionId, RollNumber = input.RollNumber,
 			CurrentApprovalStage = item.CurrentApprovalStage, ApprovalStageCount = item.ApprovalStageCount, ConcurrencyStamp = item.ConcurrencyStamp,
-			RenewalCaseId = item.RenewalCaseId, CorrectionOfId = item.CorrectionOfId, LastError = item.LastError,
+			RenewalCaseId = item.RenewalCaseId, CorrectionOfId = item.CorrectionOfId, LastError = exitReadiness?.Issues.FirstOrDefault()?.Code ?? item.LastError,
 			CanApprove = canStage,
-			CanCancel = ((item.Status is "Submitted" or "Approved" or "Scheduled" or "Exception") || await renewals.Value.CanCancelAsync(item)) && CurrentUser.Id == item.RequestedBy && (context?.CanAdd ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Add)),
-			CanApply = (item.Status is "Approved" or "Scheduled" or "Exception") && (context?.CanApply ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Apply)),
+			CanCancel = ((item.Status is "Submitted" or "Approved" or "Scheduled" or "Held" or "Exception") || await renewals.Value.CanCancelAsync(item)) && CurrentUser.Id == item.RequestedBy && (context?.CanAdd ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Add)),
+			CanApply = exitReadiness?.Ready != false && (item.Status is "Approved" or "Scheduled" or "Held" or "Exception") && (context?.CanApply ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Apply)),
 			CanCorrect = item.Status == "Applied" && !item.ReturnHandoffId.HasValue && !item.CorrectionOfId.HasValue && record.Access == "Full" && record.PlacementEditable && (context?.CanCreate ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)) && (await corrections.Value.PreviewAsync(item)).Ready,
 			History = history.OrderBy(x => x.CreationTime).Select(x => new StudentRecordTransitionEventDto { Action = x.Action, ActorId = x.ActorId, Stage = x.Stage, Remarks = privateText ? "" : x.Remarks, OccurredAt = x.CreationTime }).ToList()
 		};

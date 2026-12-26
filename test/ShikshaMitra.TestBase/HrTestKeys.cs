@@ -12,5 +12,5 @@ public static class HrTestKeys
 		Environment.SetEnvironmentVariable("SHIKSHAMITRA_HR_LOOKUP_KEY", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
 	}
 
-	public static void Initialize() { }
+	public static void Initialize() { StudentTestKeys.Initialize(); }
 }

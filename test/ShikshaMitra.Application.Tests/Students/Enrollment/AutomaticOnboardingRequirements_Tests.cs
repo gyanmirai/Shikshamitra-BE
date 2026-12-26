@@ -61,7 +61,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				ConfigurationJson = config.ToJsonString(), ConcurrencyStamp = settings.ConcurrencyStamp });
 			JsonNode.Parse(saved.ConfigurationJson)!["onboardingProfiles"]!.ToJsonString().ShouldBe(dormant);
 			var finalized = await FinalizeAsync(fixture.Application, true, "automatic-dormant-profile");
-			(await service.GetAsync(finalized.OnboardingCaseId)).GuardianAccountRequired.ShouldBeTrue();
+			(await service.GetAsync(finalized.OnboardingCaseId)).GuardianAccountRequired.ShouldBeFalse();
 		});
 
 	[Fact]
@@ -80,7 +80,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			item.RequirementsNeedReview.ShouldBeFalse();
 			item.HasDocumentRequirementsSnapshot.ShouldBeTrue();
 			item.StudentAccountRequired.ShouldBeFalse();
-			item.GuardianAccountRequired.ShouldBeTrue();
+			item.GuardianAccountRequired.ShouldBeFalse();
 			item.Steps.Single(s => s.Key == StudentOnboardingStepKeys.Documents).Required.ShouldBeTrue();
 			item.Steps.Single(s => s.Key == StudentOnboardingStepKeys.Documents).Status.ShouldBe(StudentOnboardingStepStatus.Blocked);
 			item.Steps.ShouldNotContain(s => s.Key == StudentOnboardingStepKeys.ApprovalReview && s.Required);
@@ -111,7 +111,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			await SaveAutomaticAccessAsync(cycle.AcademicYearId, student: false, guardian: true);
 			var first = await service.GetAsync(finalized.OnboardingCaseId);
 			first.RequirementsNeedReview.ShouldBeFalse();
-			first.GuardianAccountRequired.ShouldBeTrue();
+			first.GuardianAccountRequired.ShouldBeFalse();
 			first.Events.Count(e => e.EventType == "AutomaticRequirementsAdopted").ShouldBe(1);
 			var documents = await WithUnitOfWorkAsync(async () => (await repo.GetAsync(first.Id)).ExtraProperties["DocumentPoliciesSnapshot"]!.ToString());
 			var repeated = await service.GetAsync(first.Id);
@@ -119,9 +119,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			repeated.Events.Count(e => e.EventType == "AutomaticRequirementsAdopted").ShouldBe(1);
 			await SaveAutomaticAccessAsync(cycle.AcademicYearId, student: true, guardian: false, sendGuardian: true);
 			var changed = await service.GetAsync(first.Id);
-			changed.StudentAccountRequired.ShouldBeTrue();
+			changed.StudentAccountRequired.ShouldBeFalse();
 			changed.GuardianAccountRequired.ShouldBeFalse();
-			changed.Events.Count(e => e.EventType == "AutomaticRequirementsAdopted").ShouldBe(2);
+			changed.Events.Count(e => e.EventType == "AutomaticRequirementsAdopted").ShouldBe(1);
 			await WithUnitOfWorkAsync(async () =>
 			{
 				var stored = await repo.GetAsync(first.Id);

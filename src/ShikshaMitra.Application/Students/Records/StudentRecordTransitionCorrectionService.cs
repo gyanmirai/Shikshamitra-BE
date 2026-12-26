@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Students.Attendance;
 using ShikshaMitra.Students.StudentEnrollments;
+using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.Students.StudentRecords;
 using ShikshaMitra.TenantSettings.Divisions;
 using Volo.Abp;
@@ -89,8 +90,13 @@ public class StudentRecordTransitionCorrectionService(IRepository<StudentRecordT
 		else
 			await housePlacement.DeactivateAsync(source, correction.EffectiveDate);
 		await enrollments.UpdateAsync(source);
-		student.UpdateAcademicPlacement(before.AcademicYearId, before.BoardId, before.MediumId, before.StageId, before.StandardId, before.DivisionId);
-		student.AssignRollNo(before.RollNumber);
+		bool? targetRollLocked = null;
+		if (before.DivisionId.HasValue && (student.AcademicYearId != before.AcademicYearId || student.DivisionId != before.DivisionId))
+		{
+			var targetDivision = await divisions.GetAsync(x => x.Id == before.DivisionId && x.TenantId == CurrentTenant.Id);
+			targetRollLocked = StudentOnboardingAppService.IsIdentifierGroupLocked(targetDivision.ExtraProperties, before.AcademicYearId, "roll");
+		}
+		student.UpdateAcademicPlacementAndRoll(before.AcademicYearId, before.BoardId, before.MediumId, before.StageId, before.StandardId, before.DivisionId, before.RollNumber, targetRollLocked);
 		student.ChangeOperationalStatus(before.StudentStatus == StudentLifeCycleStatusEnum.Left ? StudentStatus.Left : before.StudentStatus == StudentLifeCycleStatusEnum.InActive ? StudentStatus.Inactive : StudentStatus.Active, correction.Reason);
 		await students.UpdateAsync(student);
 		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Portal.StudentPortalLifecycleService>().RestoreCorrectionAsync(original, student);

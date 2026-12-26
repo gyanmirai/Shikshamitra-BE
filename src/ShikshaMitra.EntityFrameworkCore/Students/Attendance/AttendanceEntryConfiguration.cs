@@ -36,6 +36,8 @@ public class AttendanceEntryConfiguration : IEntityTypeConfiguration<AttendanceE
 
 		// Indexes
 		builder.HasIndex(ae => ae.AttendanceDayId);
+		builder.HasIndex(ae => new { ae.TenantId, ae.SchoolDate })
+			.HasDatabaseName("IX_AttendanceEntry_Tenant_SchoolDate");
 		builder.HasIndex(ae => ae.StudentId)
 			.HasDatabaseName("IX_AttendanceEntry_Student");
 

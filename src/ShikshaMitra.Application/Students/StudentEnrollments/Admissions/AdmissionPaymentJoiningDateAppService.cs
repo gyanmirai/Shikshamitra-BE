@@ -98,6 +98,7 @@ public class AdmissionPaymentJoiningDateAppService(
 		if (!state.CanEdit) throw new BusinessException(AdmissionFeeSelectionErrorCodes.InvalidState, state.LockReason);
 		var previous = await reader.ReadAsync(application);
 		await capture.SynchronizeAsync(application, date);
+		application.RecordRelatedChange();
 		await applications.UpdateAsync(application, false);
 		await activities.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity(
 			"AdmissionJoiningDateConfirmed", "Actual joining date confirmed for fee preparation.", application.ApplicantId, application.Id,

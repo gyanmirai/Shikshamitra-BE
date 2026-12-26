@@ -217,7 +217,7 @@ public class StudentOnboardingRollRuleReader(OnboardingConfigurationManager conf
 		numbers.AddRange((await cases.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.Status != StudentOnboardingStatus.Completed && x.Status != StudentOnboardingStatus.Cancelled && (classScope ? x.IntendedStandardId == standardId : x.DivisionId == divisionId))).Select(x => x.RollNumber));
 		numbers.AddRange((await renewals.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && (x.Status == "PendingChecklist" || x.Status == "Provisioning") && (classScope ? x.StandardId == standardId : x.DivisionId == divisionId))).Select(x => x.RollNumber));
 		foreach (var pending in await transitions.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.TargetAcademicYearId == yearId &&
-			(x.Status == "Submitted" || x.Status == "Approved" || x.Status == "Scheduled" || x.Status == "AwaitingRenewal" || x.Status == "Exception") && (classScope ? x.TargetStandardId == standardId : x.TargetDivisionId == divisionId)))
+			(x.Status == "Submitted" || x.Status == "Approved" || x.Status == "Scheduled" || x.Status == "Held" || x.Status == "AwaitingRenewal" || x.Status == "Exception") && (classScope ? x.TargetStandardId == standardId : x.TargetDivisionId == divisionId)))
 		{
 			using var document = JsonDocument.Parse(pending.InputJson);
 			if (document.RootElement.TryGetProperty("RollNumber", out var number) && number.ValueKind == JsonValueKind.Number && number.TryGetInt32(out var value)) numbers.Add(value);

@@ -63,7 +63,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		var decision = new StudentRecordTransitionDecisionDto { ConcurrencyStamp = transition.ConcurrencyStamp, Remarks = "Verified review stage" };
 		using var self = await Client.PostAsJsonAsync(Transitions + $"/{transition.Id}/approve", decision, JsonOptions);
 		self.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		factory.Barrier.Arm("UPDATE \"AppStudentRecordTransitions\"", IsolationLevel.ReadCommitted);
+		factory.Barrier.Arm("UPDATE \"AppStudentRecordTransitions\"", IsolationLevel.Serializable);
 		var requests = new[] { first.PostAsJsonAsync(Transitions + $"/{transition.Id}/approve", decision, JsonOptions), second.PostAsJsonAsync(Transitions + $"/{transition.Id}/approve", decision, JsonOptions) };
 		try { await factory.Barrier.Reached.WaitAsync(TimeSpan.FromSeconds(30)); }
 		finally { factory.Barrier.Release(); }

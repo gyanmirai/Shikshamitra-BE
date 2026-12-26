@@ -549,6 +549,9 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 				throw new BusinessException(AdmissionInquiryManagementErrorCodes.SourceNotAllowed);
 		}
 		var phone = guardianPhone;
+		if (isPublic)
+			await LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquirySubmissionLock>()
+				.AcquireIdentityAsync(CurrentTenant.Id, cycle.Id, input.ApplicantName, phone, input.GuardianEmail, input.ExistingFamilyId);
 		if (input.ParentRelationship != null && !AdmissionSiblingParentSelection.IsRelationship(input.ParentRelationship) ||
 			input.ExistingParentApplicantId.HasValue && (!input.ExistingFamilyId.HasValue || !input.FamilyLinkOnly && input.ParentRelationship == null) ||
 			input.ExistingFamilyId.HasValue && input.ParentRelationship != null && !input.ExistingParentApplicantId.HasValue ||
@@ -849,7 +852,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var edited = await formEditService.ApplyAsync(inquiry, input, offering);
 		var normalizedPhone = AdmissionInquiryPhoneValidator.NormalizeAndValidateIndianMobile(input.Phone);
 		await LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryStudentDuplicateGuard>()
-			.EnsureDistinctAsync(inquiry, input.ApplicantName, normalizedPhone, edited.Applicant?.DateOfBirth);
+			.EnsureDistinctUpdateAsync(inquiry, input.ApplicantName, normalizedPhone, edited.OriginalApplicantDateOfBirth, edited.Applicant?.DateOfBirth);
 		var before = new
 		{
 			inquiry.ApplicantName,
@@ -922,11 +925,18 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var phone = string.Concat((input.GuardianPhone ?? string.Empty).Where(char.IsDigit));
 		var parentMatches = await familyMatchService.FindAccessibleMatchesAsync(phone, input.GuardianEmail, input.ParentContacts);
 		var guardians = await guardianRepository.GetListAsync(x => x.Mobile == phone || (!string.IsNullOrWhiteSpace(input.GuardianEmail) && x.Email == input.GuardianEmail!.Trim().ToLowerInvariant()));
-		var applicants = await applicantRepository.GetListAsync(x => (!string.IsNullOrWhiteSpace(input.ApplicantName) && (x.FirstName + " " + (x.LastName ?? string.Empty)).Trim().Contains(input.ApplicantName)) && (!input.ApplicantDateOfBirth.HasValue || x.DateOfBirth == input.ApplicantDateOfBirth.Value.Date));
 		var scopedInquiryQuery = await scopeAccess.GetScopedQueryAsync();
 		var applicantQuery = await applicantRepository.GetQueryableAsync();
 		var normalizedName = NormalizeDuplicateName(input.ApplicantName);
 		var birthDate = input.ApplicantDateOfBirth?.Date;
+		// Name suggestions are bounded within the visible cycle. Exact phone and date-of-birth identity matches below remain independent.
+		var nameSuggestions = normalizedName.Length == 0 ? [] : await AsyncExecuter.ToListAsync(applicantQuery
+			.Where(applicant => (!birthDate.HasValue || applicant.DateOfBirth == birthDate) &&
+				scopedInquiryQuery.Any(inquiry => inquiry.AdmissionCycleId == input.AdmissionCycleId && inquiry.ApplicantId == applicant.Id) &&
+				((applicant.FirstName + " " + (applicant.LastName ?? string.Empty)).Trim().ToUpper() == normalizedName ||
+				(normalizedName.Length >= 3 && (applicant.FirstName + " " + (applicant.LastName ?? string.Empty)).Trim().ToUpper().Contains(normalizedName))))
+			.OrderByDescending(applicant => (applicant.FirstName + " " + (applicant.LastName ?? string.Empty)).Trim().ToUpper() == normalizedName)
+			.ThenBy(applicant => applicant.Id).Take(50).Select(applicant => applicant.FamilyId));
 		var identityMatches = normalizedName.Length == 0 ? [] : (await AsyncExecuter.ToListAsync(
 			scopedInquiryQuery.Where(inquiry => inquiry.AdmissionCycleId == input.AdmissionCycleId &&
 				inquiry.ApplicantId.HasValue && inquiry.FamilyId.HasValue &&
@@ -936,7 +946,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			.Select(inquiry => new { inquiry.Id, inquiry.FamilyId, inquiry.ApplicantName })))
 			.Where(inquiry => NormalizeDuplicateName(inquiry.ApplicantName) == normalizedName).ToList();
 		var identityInquiryIds = identityMatches.Select(inquiry => inquiry.Id).ToHashSet();
-		var familyIds = guardians.Select(x => x.FamilyId).Concat(applicants.Select(x => x.FamilyId))
+		var familyIds = guardians.Select(x => x.FamilyId).Concat(nameSuggestions)
 			.Concat(parentMatches.Select(match => match.FamilyId))
 			.Concat(identityMatches.Select(inquiry => inquiry.FamilyId!.Value)).Distinct().ToList();
 		if (familyIds.Count == 0) return [];
@@ -1186,7 +1196,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var managementQuery = await managementRepository.GetQueryableAsync();
 		var followUpQuery = await followUpRepository.GetQueryableAsync();
 		var now = Clock.Now.ToUniversalTime();
-		var normalizedSearch = input.Search?.Trim();
+		var normalizedSearch = input.Search?.Trim().ToUpperInvariant();
 		var pipelineGroup = NormalizePipelineGroup(input.PipelineGroup);
 		var applications = await applicationRepository.GetQueryableAsync();
 		if (input.DashboardOpenOnly || input.IsTransferred.HasValue || input.ExcludePostApplication || pipelineGroup != null)
@@ -1214,29 +1224,29 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			(!input.ExcludePostApplication ||
 				(x.Status != AdmissionInquiryStatus.ApplicationStarted && x.Status != AdmissionInquiryStatus.Converted)) &&
 			(!input.Source.HasValue || x.Source == input.Source) &&
-			(string.IsNullOrWhiteSpace(normalizedSearch) || x.ApplicantName.Contains(normalizedSearch) ||
-				x.NormalizedPhone.Contains(normalizedSearch) || x.InquiryNumber.Contains(normalizedSearch) ||
-				(x.Email != null && x.Email.Contains(normalizedSearch))));
-		var inquiryNumber = input.InquiryNumber?.Trim();
+			(string.IsNullOrWhiteSpace(normalizedSearch) || x.ApplicantName.ToUpper().Contains(normalizedSearch) ||
+				x.NormalizedPhone.Contains(normalizedSearch) || x.InquiryNumber.ToUpper().Contains(normalizedSearch) ||
+				(x.Email != null && x.Email.ToUpper().Contains(normalizedSearch))));
+		var inquiryNumber = input.InquiryNumber?.Trim().ToUpperInvariant();
 		if (!string.IsNullOrWhiteSpace(inquiryNumber))
 		{
 			query = NormalizeTextFilterType(input.InquiryNumberFilterType) switch
 			{
-				"equals" => query.Where(x => x.InquiryNumber == inquiryNumber),
-				"startsWith" => query.Where(x => x.InquiryNumber.StartsWith(inquiryNumber)),
-				"endsWith" => query.Where(x => x.InquiryNumber.EndsWith(inquiryNumber)),
-				_ => query.Where(x => x.InquiryNumber.Contains(inquiryNumber))
+				"equals" => query.Where(x => x.InquiryNumber.ToUpper() == inquiryNumber),
+				"startsWith" => query.Where(x => x.InquiryNumber.ToUpper().StartsWith(inquiryNumber)),
+				"endsWith" => query.Where(x => x.InquiryNumber.ToUpper().EndsWith(inquiryNumber)),
+				_ => query.Where(x => x.InquiryNumber.ToUpper().Contains(inquiryNumber))
 			};
 		}
-		var applicantName = input.ApplicantName?.Trim();
+		var applicantName = input.ApplicantName?.Trim().ToUpperInvariant();
 		if (!string.IsNullOrWhiteSpace(applicantName))
 		{
 			query = NormalizeTextFilterType(input.ApplicantNameFilterType) switch
 			{
-				"equals" => query.Where(x => x.ApplicantName == applicantName),
-				"startsWith" => query.Where(x => x.ApplicantName.StartsWith(applicantName)),
-				"endsWith" => query.Where(x => x.ApplicantName.EndsWith(applicantName)),
-				_ => query.Where(x => x.ApplicantName.Contains(applicantName))
+				"equals" => query.Where(x => x.ApplicantName.ToUpper() == applicantName),
+				"startsWith" => query.Where(x => x.ApplicantName.ToUpper().StartsWith(applicantName)),
+				"endsWith" => query.Where(x => x.ApplicantName.ToUpper().EndsWith(applicantName)),
+				_ => query.Where(x => x.ApplicantName.ToUpper().Contains(applicantName))
 			};
 		}
 		var phone = string.Concat((input.Phone ?? string.Empty).Where(char.IsDigit));
@@ -1250,15 +1260,15 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 				_ => query.Where(x => x.NormalizedPhone.Contains(phone))
 			};
 		}
-		var email = input.Email?.Trim();
+		var email = input.Email?.Trim().ToUpperInvariant();
 		if (!string.IsNullOrWhiteSpace(email))
 		{
 			query = NormalizeTextFilterType(input.EmailFilterType) switch
 			{
-				"equals" => query.Where(x => x.Email == email),
-				"startsWith" => query.Where(x => x.Email != null && x.Email.StartsWith(email)),
-				"endsWith" => query.Where(x => x.Email != null && x.Email.EndsWith(email)),
-				_ => query.Where(x => x.Email != null && x.Email.Contains(email))
+				"equals" => query.Where(x => x.Email != null && x.Email.ToUpper() == email),
+				"startsWith" => query.Where(x => x.Email != null && x.Email.ToUpper().StartsWith(email)),
+				"endsWith" => query.Where(x => x.Email != null && x.Email.ToUpper().EndsWith(email)),
+				_ => query.Where(x => x.Email != null && x.Email.ToUpper().Contains(email))
 			};
 		}
 		if (input.DashboardFollowUpsDue) query = query.Where(inquiry => followUpQuery.Any(f => f.InquiryId == inquiry.Id && f.Status == AdmissionInquiryFollowUpStatus.Scheduled && f.ScheduledAt <= now));

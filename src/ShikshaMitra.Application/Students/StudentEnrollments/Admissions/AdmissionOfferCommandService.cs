@@ -166,6 +166,7 @@ public class AdmissionOfferCommandService : ApplicationService, ITransientDepend
 		{
 			RequestFingerprint = fingerprint, Offer = context.Policy, Details = metadata
 		});
+		context.Application.RecordRelatedChange();
 		await applications.UpdateAsync(context.Application, false);
 		await history.InsertAsync(new AdmissionApplicationDecisionHistory(GuidGenerator.Create(), CurrentTenant.Id,
 			context.Application.Id, context.Application.Status, reason, CurrentUser.Id, action, context.Stage.Id, key, metadataJson), false);

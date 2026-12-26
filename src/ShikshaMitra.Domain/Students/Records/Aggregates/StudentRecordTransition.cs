@@ -97,7 +97,7 @@ public sealed class StudentRecordTransition : FullAuditedAggregateRoot<Guid>, IM
 	{
 		EnsureApplicable();
 		if (!ReturnHandoffId.HasValue || Outcome != "Return") throw new BusinessException("Students:Records:InvalidReturnApplication");
-		Status = "AwaitingAdmission";
+		Status = "AwaitingAdmission"; LastError = null;
 	}
 	public void CancelAdmissionReturn(bool activationHasStarted)
 	{
@@ -114,9 +114,10 @@ public sealed class StudentRecordTransition : FullAuditedAggregateRoot<Guid>, IM
 	}
 	public string? GetOnboardingRollRule() => ExtraProperties.TryGetValue("OnboardingRollRule", out var value) ? value?.ToString() : null;
 	public void Reject() { EnsureState("Submitted"); Status = "Rejected"; }
-	public void Cancel(bool pendingRenewalCancelled = false) { if (!(pendingRenewalCancelled && Status == "AwaitingRenewal") && Status is not ("Submitted" or "Approved" or "Scheduled" or "Exception")) throw new BusinessException("Students:Records:InvalidChangeState"); Status = "Cancelled"; }
-	public void Schedule() { EnsureState("Approved"); Status = "Scheduled"; }
-	public void WaitForRenewal(Guid renewalId) { EnsureApplicable(); RenewalCaseId = renewalId; Status = "AwaitingRenewal"; }
+	public void Cancel(bool pendingRenewalCancelled = false) { if (!(pendingRenewalCancelled && Status == "AwaitingRenewal") && Status is not ("Submitted" or "Approved" or "Scheduled" or "Held" or "Exception")) throw new BusinessException("Students:Records:InvalidChangeState"); Status = "Cancelled"; }
+	public void Schedule() { if (Status is not ("Approved" or "Held")) throw new BusinessException("Students:Records:InvalidChangeState"); Status = "Scheduled"; LastError = null; }
+	public void Hold() { EnsureApplicable(); Status = "Held"; LastError = "Students:Records:BatchHeld"; }
+	public void WaitForRenewal(Guid renewalId) { EnsureApplicable(); RenewalCaseId = renewalId; Status = "AwaitingRenewal"; LastError = null; }
 	public void Apply(Guid? targetEnrollmentId, string afterJson, DateTime now)
 	{
 		if (Status != "AwaitingRenewal" && !(Status == "AwaitingAdmission" && ReturnHandoffId.HasValue)) EnsureApplicable();
@@ -124,7 +125,7 @@ public sealed class StudentRecordTransition : FullAuditedAggregateRoot<Guid>, IM
 	}
 	public void MarkException(string code) { EnsureApplicable(); LastError = code; Status = "Exception"; }
 	public void Retry() { EnsureState("Exception"); Status = "Approved"; LastError = null; }
-	private void EnsureApplicable() { if (Status is not ("Approved" or "Scheduled")) throw new BusinessException("Students:Records:InvalidChangeState"); }
+	private void EnsureApplicable() { if (Status is not ("Approved" or "Scheduled" or "Held")) throw new BusinessException("Students:Records:InvalidChangeState"); }
 	private void EnsureState(string status) { if (Status != status) throw new BusinessException("Students:Records:InvalidChangeState"); }
 	private static Guid? Target(JsonElement input, string name)
 	{

@@ -31,7 +31,7 @@ public sealed class StudentDiaryRemarkCategoryConfiguration : IEntityTypeConfigu
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "StudentDiaryRemarkCategories", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
 		builder.Property(x => x.Name).HasMaxLength(80).IsRequired();
-		builder.HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.Name }).IsUnique().HasFilter("\"IsDeleted\" = false");
 	}
 }
 

@@ -37,7 +37,8 @@ public class StudentRecordReturnCoordinator(StudentRecordsAccessService access, 
 	public async Task<StudentRecordReturnDto> ReturnAsync(StudentRecordReturnInput input, Func<StudentRecordTransitionBatchInput, Task<StudentRecordTransitionBatchResultDto>> submit)
 	{
 		try { return await ReturnCoreAsync(input, submit); }
-		catch (Exception exception) when (StudentOnboardingRollConflictMapper.IsSerializationConflict(exception))
+		catch (Exception exception) when (StudentOnboardingRollConflictMapper.IsSerializationConflict(exception) ||
+			StudentRecordChangeApplication.IsUniqueConflict(exception))
 		{
 			throw new BusinessException("Students:Records:ConcurrencyConflict");
 		}

@@ -89,17 +89,16 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		{
 			var transitions = GetRequiredService<IRepository<StudentRecordTransition, Guid>>();
 			(await transitions.GetAsync(fixture.First)).Status.ShouldBe("Applied");
-			(await transitions.GetAsync(fixture.Second)).Status.ShouldBe("Approved");
+			(await transitions.GetAsync(fixture.Second)).Status.ShouldBe("Applied");
 			(await _studentRepository.GetAsync(fixture.FirstStudent)).Status.ShouldBe(StudentLifeCycleStatusEnum.Left);
-			(await _studentRepository.GetAsync(fixture.SecondStudent)).Status.ShouldBe(StudentLifeCycleStatusEnum.Enrolled);
+			(await _studentRepository.GetAsync(fixture.SecondStudent)).Status.ShouldBe(StudentLifeCycleStatusEnum.Left);
 			(await _studentEnrollmentRepository.GetAsync(x => x.StudentId == fixture.FirstStudent)).IsActive.ShouldBeFalse();
-			(await _studentEnrollmentRepository.GetAsync(x => x.StudentId == fixture.SecondStudent)).IsActive.ShouldBeTrue();
+			(await _studentEnrollmentRepository.GetAsync(x => x.StudentId == fixture.SecondStudent)).IsActive.ShouldBeFalse();
 			(await GetRequiredService<IRepository<StudentRecordTransitionEvent, Guid>>().CountAsync(x => x.TransitionId == fixture.First && x.Action == "Applied")).ShouldBe(1);
 		});
 		Console.WriteLine($"HoldAll two-row exit: source enrollment materialization reads={reads}.");
-		// One current-row preflight, one independent sibling preflight, and one fresh
-		// current source at the mutation boundary. The current preflight must not run twice.
-		reads.ShouldBe(3);
+		// Each of the two rows is preflighted once and reloaded at the mutation boundary.
+		reads.ShouldBe(4);
 	});
 
 	[Fact]
@@ -116,7 +115,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await WithUnitOfWorkAsync(async () =>
 		{
 			var stored = await GetRequiredService<IRepository<StudentRecordTransition, Guid>>().GetAsync(fixture.First);
-			stored.Status.ShouldBe("Exception"); stored.LastError.ShouldBe("Students:Records:BatchHeld");
+			stored.Status.ShouldBe("Held"); stored.LastError.ShouldBe("Students:Records:BatchHeld");
+			(await GetRequiredService<IRepository<StudentRecordTransition, Guid>>().GetAsync(fixture.Second)).Status.ShouldBe("Exception");
 			(await _studentRepository.GetAsync(fixture.FirstStudent)).Status.ShouldBe(StudentLifeCycleStatusEnum.Enrolled);
 			(await _studentEnrollmentRepository.GetAsync(x => x.StudentId == fixture.FirstStudent)).IsActive.ShouldBeTrue();
 			(await GetRequiredService<IRepository<StudentRecordTransitionEvent, Guid>>().CountAsync(x => x.TransitionId == fixture.First && x.Action == "Applied")).ShouldBe(0);

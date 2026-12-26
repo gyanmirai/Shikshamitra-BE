@@ -47,9 +47,9 @@ public class TransportBillingController(ITransportBillingAppService billingAppSe
 
 	[HttpDelete("zones-areas/{zoneAreaId}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_ZoneAreaConfiguration.Delete)]
-	public async Task<IActionResult> DeleteZoneArea(Guid zoneAreaId, [FromQuery] Guid? academicYearId, [FromQuery] Guid academicMediumId = default)
+	public async Task<IActionResult> DeleteZoneArea(Guid zoneAreaId, [FromQuery] Guid? academicYearId, [FromQuery] Guid academicMediumId = default, [FromQuery] string? concurrencyStamp = null)
 	{
-		await billingAppService.DeleteZoneAreaAsync(zoneAreaId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
+		await billingAppService.DeleteZoneAreaAsync(zoneAreaId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), concurrencyStamp);
 		return NoContent();
 	}
 

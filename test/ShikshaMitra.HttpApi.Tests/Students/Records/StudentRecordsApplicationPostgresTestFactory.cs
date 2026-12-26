@@ -9,8 +9,6 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -62,9 +60,10 @@ public class StudentRecordsApplicationPostgresTestFactory : ShikshaMitraApiTestF
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
 			context.DbContextOptions.UseNpgsql(ConnectionString, provider => provider.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery))
 				.AddInterceptors(Barrier, new StudentRecordsTransactionFailureObserver(Barrier))));
+		ShikshaMitraEfCoreEntityExtensionMappings.Configure();
 		using var database = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(ConnectionString).Options);
-		// Model creation is intentional: this gate proves application behavior, not migration history.
-		database.GetService<IRelationalDatabaseCreator>().CreateTables();
+		// Records commands depend on PostgreSQL functions and triggers installed by migrations.
+		database.Database.MigrateAsync().GetAwaiter().GetResult();
 	}
 }
 

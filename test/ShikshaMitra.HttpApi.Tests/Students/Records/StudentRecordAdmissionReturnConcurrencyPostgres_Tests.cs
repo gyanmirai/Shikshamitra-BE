@@ -66,7 +66,8 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		foreach (var mode in new[] { AdmissionEntryMode.Inquiry, AdmissionEntryMode.DirectRegistration })
 		{
 			var studentId = fixture.Students[mode == AdmissionEntryMode.Inquiry ? 0 : 1];
-			var offering = await SeedAdmissionReturnConcurrencyOfferingAsync(fixture, mode);
+			var offering = await SeedAdmissionReturnConcurrencyOfferingAsync(fixture, mode,
+				includeFinalDecision: mode == AdmissionEntryMode.DirectRegistration);
 			using var availabilityResponse = await Client.GetAsync($"/api/student/enrollment/admissions/offerings/{offering.Id}/availability");
 			availabilityResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await availabilityResponse.Content.ReadAsStringAsync());
 			var availability = (await availabilityResponse.Content.ReadFromJsonAsync<Result<AdmissionOfferingAvailabilityDto>>(JsonOptions))!.Data!;
@@ -98,7 +99,8 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 					factory.Barrier.Connections.Count.ShouldBe(2, "Both requests must reach real serializable writes; inspect the recorded HTTP responses.");
 				}
 				factory.Barrier.Connections.Count.ShouldBe(2);
-				factory.Barrier.ProviderFailures.Keys.ShouldContain("40001", "The conflict must arise naturally from PostgreSQL.");
+				factory.Barrier.ProviderFailures.Keys.ShouldContain(code => code == "40001" || code == "23505",
+					"The competing serializable writes must be rejected naturally by PostgreSQL serialization or a unique constraint.");
 				responses.Count(x => x.StatusCode == HttpStatusCode.OK).ShouldBe(1);
 				var winningIndex = Array.FindIndex(responses, x => x.StatusCode == HttpStatusCode.OK);
 				var rejected = responses[1 - winningIndex];
@@ -142,7 +144,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 					(await ReadAdmissionReturnSourceRowsAsync(studentId)).ShouldBe(saved);
 					await AssertAdmissionReturnRejectionRetryAsync(accepted, winningIndex == 0 ? request : otherRequest, saved, studentId);
 				}
-				output.WriteLine($"{mode}: natural PostgreSQL 40001 on distinct connections; one return/handoff/applicant/owner journey, preserved source business columns, expected ABP relationship revisions, and unchanged full rows on replay.");
+				output.WriteLine($"{mode}: natural PostgreSQL write conflict on distinct connections; one return/handoff/applicant/owner journey, preserved source rows and unchanged full rows on replay.");
 			}
 			finally { foreach (var response in responses) response.Dispose(); }
 		}
@@ -154,8 +156,11 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		var owner = $"/api/student/enrollment/admissions/applications/{accepted.AdmissionApplicationId!.Value}";
 		var submitted = await PostResultAsync<AdmissionApplicationSubmitResultDto>(Client, owner + "/submit", new { });
 		submitted.ValidationErrors.ShouldBeEmpty();
+		var workflow = await GetAdmissionReturnRaceResultAsync<AdmissionApplicationWorkflowDto>(owner + "/workflow");
+		workflow.Stages.Single(stage => stage.Id == workflow.CurrentStageInstanceId).StageType.ShouldBe(AdmissionWorkflowStageType.Approval);
+		var current = await GetAdmissionReturnRaceResultAsync<AdmissionApplicationDto>(owner);
 		var rejected = await PostResultAsync<AdmissionApplicationDto>(Client, owner + "/decision/reject",
-			new AdmissionApplicationDecisionDto { ConcurrencyStamp = submitted.Application.ConcurrencyStamp, Reason = "Provider return rejected before onboarding" });
+			new AdmissionApplicationDecisionDto { ConcurrencyStamp = current.ConcurrencyStamp, Reason = "Provider return rejected before onboarding" });
 		rejected.Status.ShouldBe(AdmissionApplicationStatus.Rejected);
 		var closed = await PostResultAsync<StudentRecordReturnDto>(Client, Transitions + "/returns", requests);
 		closed.Status.ShouldBe("Cancelled"); closed.TransitionId.ShouldBe(accepted.TransitionId);
@@ -187,15 +192,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		var saved = JsonNode.Parse(after)!.AsObject();
 		// ABP 9 audits tracked FK principals when a dependent transition is added.
 		// Check those revisions explicitly; every other column, including actor/history, stays unchanged.
-		saved["ConcurrencyStamp"]!.GetValue<string>().ShouldNotBe(original["ConcurrencyStamp"]!.GetValue<string>());
-		DateTimeOffset.Parse(saved["LastModificationTime"]!.GetValue<string>())
-			.ShouldBeGreaterThan(DateTimeOffset.Parse(original["LastModificationTime"]!.GetValue<string>()));
-		foreach (var field in new[] { "ConcurrencyStamp", "LastModificationTime" })
-		{
-			original.Remove(field);
-			saved.Remove(field);
-		}
-		JsonNode.DeepEquals(saved, original).ShouldBeTrue("Admission return must preserve every source column except the verified ABP relationship audit revisions.");
+		JsonNode.DeepEquals(saved, original).ShouldBeTrue("Opening an Admission return must preserve the permanent profile, enrollment and their audit stamps.");
 	}
 
 	private async Task<(string Student, string Enrollment, string Detail)> ReadAdmissionReturnSourceRowsAsync(Guid studentId)
@@ -218,12 +215,15 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		return result;
 	}
 
-	private async Task<AdmissionOffering> SeedAdmissionReturnConcurrencyOfferingAsync(Fixture fixture, AdmissionEntryMode mode) => await InTenantAsync(async services =>
+	private Task<AdmissionOffering> SeedAdmissionReturnConcurrencyOfferingAsync(Fixture fixture, AdmissionEntryMode mode, bool includeFinalDecision = false) =>
+		SeedAdmissionReturnConcurrencyOfferingAsync(fixture.SourceYear, mode, includeFinalDecision);
+
+	private async Task<AdmissionOffering> SeedAdmissionReturnConcurrencyOfferingAsync(Guid academicYearId, AdmissionEntryMode mode, bool includeFinalDecision = false) => await InTenantAsync(async services =>
 	{
 		var today = AdmissionCycleWindowEvaluator.GetInstitutionDate(DateTime.UtcNow);
 		var fixtureKey = Guid.NewGuid().ToString("N")[..12];
 		var returnCode = "PG_RETURN_" + fixtureKey;
-		var cycle = new AdmissionCycle(Guid.NewGuid(), TenantId, "Provider return " + mode, returnCode, fixture.SourceYear, today.AddDays(-5), today.AddDays(30));
+		var cycle = new AdmissionCycle(Guid.NewGuid(), TenantId, "Provider return " + mode, returnCode, academicYearId, today.AddDays(-5), today.AddDays(30));
 		cycle.Publish(Guid.Parse(ShikshaMitra.Infrastructure.Auth.TestAuthHandler.TestUserId), DateTime.UtcNow);
 		await services.GetRequiredService<IRepository<AdmissionCycle, Guid>>().InsertAsync(cycle, true);
 		var forms = services.GetRequiredService<IRepository<AdmissionFormDefinition, Guid>>();
@@ -243,7 +243,8 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		await services.GetRequiredService<IRepository<AdmissionWorkflowDefinition, Guid>>().InsertAsync(workflow, true);
 		var formStage = new AdmissionWorkflowStageDefinition(Guid.NewGuid(), workflow.Id, "FORM", "Registration", AdmissionWorkflowStageType.Form, 0, true, false, null,
 			JsonSerializer.Serialize(new { formDefinitionId = registrationForm.Id }), isEntryStage: true);
-		var done = new AdmissionWorkflowStageDefinition(Guid.NewGuid(), workflow.Id, "DONE", "Ready for review", AdmissionWorkflowStageType.Custom, 1, true, false, null, null, isTerminalStage: true);
+		var done = new AdmissionWorkflowStageDefinition(Guid.NewGuid(), workflow.Id, "DONE", "Ready for review",
+			includeFinalDecision ? AdmissionWorkflowStageType.Approval : AdmissionWorkflowStageType.Custom, 1, true, false, null, null, isTerminalStage: true);
 		var stages = services.GetRequiredService<IRepository<AdmissionWorkflowStageDefinition, Guid>>();
 		await stages.InsertAsync(formStage, true); await stages.InsertAsync(done, true);
 		await services.GetRequiredService<IRepository<AdmissionWorkflowTransitionDefinition, Guid>>().InsertAsync(new(Guid.NewGuid(), workflow.Id, formStage.Id, done.Id, 1, isDefault: true), true);

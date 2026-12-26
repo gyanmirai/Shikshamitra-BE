@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.EntityFrameworkCore.HR.AttendanceAndLeaves;
 using ShikshaMitra.EntityFrameworkCore.Security.UserScope;
@@ -16,6 +16,7 @@ using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.Compliance;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
@@ -73,6 +74,7 @@ public class ShikshaMitraEntityFrameworkCoreModule : AbpModule
 
     public override void ConfigureServices(ServiceConfigurationContext context)
     {
+        context.Services.AddTransient<IStudentIdentityProtection, StudentFieldProtection>();
         var configuration = context.Services.GetConfiguration();
 
         context.Services.AddAbpDbContext<AccessReadDbContext>();

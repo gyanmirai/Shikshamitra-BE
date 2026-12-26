@@ -19,7 +19,11 @@ public partial class StudentRecordTransitionAppService
 	{
 		if (!StudentSchoolExitOutstanding.IsExit(outcome)) throw new BusinessException("Students:Records:InvalidTransition");
 		var record = await access.EnsureReadableAsync(studentId);
-		var source = await readiness.Value.GetSourceAsync(studentId, academicYearId, writable: false);
+		// The historical enrollment remains readable after promotion, even though it
+		// is no longer a valid source for a new School Exit or an approval.
+		var enrollment = await enrollments.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.AcademicYearId == academicYearId)
+			?? throw new BusinessException("Students:Records:EnrollmentMissing");
+		var source = (Student: record.Student, Enrollment: enrollment);
 		if (!await AsyncExecuter.AnyAsync((await enrollmentScope.GetQueryableAsync()).Where(x => x.Id == source.Enrollment.Id))) throw new Volo.Abp.Authorization.AbpAuthorizationException();
 		var policy = (await policies.ResolveAsync(academicYearId)).Policy;
 		var roles = await access.GetDatabaseRoleNamesAsync();
@@ -29,8 +33,19 @@ public partial class StudentRecordTransitionAppService
 			StudentId = studentId, AcademicYearId = academicYearId,
 			StudentName = masked ? null : string.Join(" ", new[] { source.Student.FirstName, source.Student.MiddleName, source.Student.LastName }.Where(x => !string.IsNullOrWhiteSpace(x))),
 			StudentConcurrencyStamp = source.Student.ConcurrencyStamp, EnrollmentConcurrencyStamp = source.Enrollment.ConcurrencyStamp,
-			CanSubmit = record.Access == "Full" && record.PlacementEditable && source.Enrollment.IsActive && source.Student.Status != StudentLifeCycleStatusEnum.Left && await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)
+			CanSubmit = source.Student.AcademicYearId == academicYearId && record.Access == "Full" && record.PlacementEditable && source.Enrollment.IsActive && source.Student.Status != StudentLifeCycleStatusEnum.Left && await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)
 		};
+		var pending = await transitions.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.AcademicYearId == academicYearId &&
+			(x.Outcome == "Withdraw" || x.Outcome == "Transfer" || x.Outcome == "Graduate") && (x.Status == "Submitted" || x.Status == "Approved" || x.Status == "Scheduled" || x.Status == "Held" || x.Status == "Exception"));
+		foreach (var item in pending.OrderByDescending(x => x.CreationTime)) result.PendingTransitions.Add(await MapAsync(await GetScopedAsync(item.Id)));
+		if (source.Student.AcademicYearId != academicYearId)
+		{
+			const string detail = "This School Exit belongs to a previous academic year. Review or cancel the outdated request.";
+			result.Fees = new() { Status = "Unavailable", Detail = detail };
+			result.Library = new() { Status = "Unavailable", Detail = detail };
+			result.Documents = new() { Status = "Unavailable", Detail = detail };
+			return result;
+		}
 		if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View))
 		{
 			try
@@ -52,9 +67,6 @@ public partial class StudentRecordTransitionAppService
 				Items = documents.Select(x => new StudentSchoolExitDocumentDto { Name = x.DocumentTypeName, Status = x.IsUploaded ? x.StorageStatus.ToString() : "NotUploaded" }).ToList() };
 		}
 		else result.Documents = new() { Status = "Restricted", Detail = "Student document access is restricted." };
-		var pending = await transitions.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.AcademicYearId == academicYearId &&
-			(x.Outcome == "Withdraw" || x.Outcome == "Transfer" || x.Outcome == "Graduate") && (x.Status == "Submitted" || x.Status == "Approved" || x.Status == "Scheduled" || x.Status == "Exception"));
-		foreach (var item in pending.OrderByDescending(x => x.CreationTime)) result.PendingTransitions.Add(await MapAsync(await GetScopedAsync(item.Id)));
 		return result;
 	}
 }

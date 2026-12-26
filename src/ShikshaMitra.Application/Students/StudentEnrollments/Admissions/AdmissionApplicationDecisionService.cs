@@ -18,6 +18,8 @@ using Volo.Abp.Domain.Repositories;
 using Volo.Abp.BlobStoring;
 using ShikshaMitra.Students.Compliance;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Students.Records;
+using ShikshaMitra.Students.StudentRecords;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
@@ -181,7 +183,7 @@ public class AdmissionApplicationDecisionService(
 				student.Id == context.Applicant.ExistingStudentId && CanApplyDirectly(student)),
 			CanReviewProfileFields = canRequestReview || matches.Any(student => student.Id == context.Applicant.ExistingStudentId && CanApplyDirectly(student)),
 			ProfileReviewDescription = "New students receive supported profile details. Existing pending students require confirmation. Active or former students use Student Records change requests; Aadhaar, APAAR, PEN and UDISE require separate Identity Compliance review.",
-			PossibleMatches = matches.Select(student => ToMatchDto(student, canRequestReview)).ToList()
+			PossibleMatches = matches.Where(student => !student.Restricted).Select(student => ToMatchDto(student, canRequestReview)).ToList()
 		};
 	}
 
@@ -496,6 +498,12 @@ public class AdmissionApplicationDecisionService(
 		{
 			var linked = await studentRepository.FindAsync(applicant.ExistingStudentId.Value);
 			if (linked != null) await LazyServiceProvider.LazyGetRequiredService<StudentScopeAccessService>().EnsureCanAccessStudentAsync(linked, nameof(FindPossibleMatchesAsync));
+			if (linked != null)
+			{
+				var policy = (await LazyServiceProvider.LazyGetRequiredService<StudentRecordsPolicyResolver>().ResolveAsync(linked.AcademicYearId)).Policy;
+				var roles = await LazyServiceProvider.LazyGetRequiredService<StudentRecordsAccessService>().GetDatabaseRoleNamesAsync();
+				if (StudentRecordVisibility.IsMasked(policy, "general", roles)) return [new StudentMatchRow { Restricted = true }];
+			}
 			return linked == null ? [] : [new StudentMatchRow
 			{
 				Id = linked.Id, FirstName = linked.FirstName, MiddleName = linked.MiddleName, LastName = linked.LastName,
@@ -508,10 +516,9 @@ public class AdmissionApplicationDecisionService(
 		var normalizedLastName = applicant.LastName?.Trim().ToLower();
 		var normalizedFullName = string.Join(" ", new[] { applicant.FirstName, applicant.MiddleName, applicant.LastName }
 			.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value!.Trim())).ToLowerInvariant();
-		var query = await LazyServiceProvider.LazyGetRequiredService<StudentScopeAccessService>()
-			.ApplyCurrentUserScopeAsync(await studentRepository.GetQueryableWithoutAutoIncludesAsync());
+		var query = (await studentRepository.GetQueryableWithoutAutoIncludesAsync()).Where(student => student.TenantId == CurrentTenant.Id);
 		var matchBirthDate = applicant.DateOfBirth.HasValue;
-		var candidates = await AsyncExecuter.ToListAsync(query.Where(student =>
+		query = query.Where(student =>
 			student.FirstName != null && student.FirstName.ToLower() == normalizedFirstName &&
 			(normalizedLastName == null || student.LastName != null && student.LastName.ToLower() == normalizedLastName) ||
 			// Compare complete names as well: a full-name answer must match an existing
@@ -519,21 +526,33 @@ public class AdmissionApplicationDecisionService(
 			((student.FirstName ?? "").Trim() +
 				(student.MiddleName == null || student.MiddleName.Trim() == "" ? "" : " " + student.MiddleName.Trim()) +
 				(student.LastName == null || student.LastName.Trim() == "" ? "" : " " + student.LastName.Trim()))
-				.Trim().ToLower() == normalizedFullName)
-			// Preserve the existing first-25-before-DOB and first-10-without-DOB boundary.
-			.Take(matchBirthDate ? 25 : 10)
+				.Trim().ToLower() == normalizedFullName);
+		if (matchBirthDate) query = await studentRepository.FilterAdmissionMatchBirthDateAsync(query, applicant.DateOfBirth!.Value.Date);
+		var scoped = await LazyServiceProvider.LazyGetRequiredService<StudentScopeAccessService>().ApplyCurrentUserScopeAsync(query);
+		var visibility = await LazyServiceProvider.LazyGetRequiredService<StudentDivisionListMasking>().ResolveAsync(scoped);
+		var visibleIds = visibility.RestrictIdentitySearch(scoped, includeContactMask: true).Select(student => student.Id);
+		var results = new List<StudentMatchRow>();
+		var hasRestricted = false;
+		const int pageSize = 200;
+		for (var skip = 0; ; skip += pageSize)
+		{
+			var candidates = await AsyncExecuter.ToListAsync(query.OrderBy(student => student.Id).Skip(skip).Take(pageSize)
 			.Select(student => new StudentMatchRow
 			{
 				Id = student.Id, FirstName = student.FirstName, MiddleName = student.MiddleName, LastName = student.LastName,
-				// The old no-DOB path returned the bare Student query with AutoIncludes disabled.
 				DateOfBirth = matchBirthDate && student.AdditionalDetail != null ? student.AdditionalDetail.DateOfBirth : null,
-				Status = student.Status, GrNumber = student.GrNumber, GrNo = student.GrNo, AcademicYearId = student.AcademicYearId
+				Status = student.Status, GrNumber = student.GrNumber, GrNo = student.GrNo, AcademicYearId = student.AcademicYearId,
+				Restricted = !visibleIds.Contains(student.Id)
 			}));
-
-		if (!applicant.DateOfBirth.HasValue)
-			return candidates;
-		var applicantBirthDate = applicant.DateOfBirth.Value.Date;
-		return candidates.Where(candidate => candidate.DateOfBirth?.Date == applicantBirthDate).Take(10).ToList();
+			foreach (var candidate in candidates.Where(candidate => !matchBirthDate || candidate.DateOfBirth?.Date == applicant.DateOfBirth!.Value.Date))
+			{
+				if (candidate.Restricted) hasRestricted = true;
+				else if (results.Count < 10) results.Add(candidate);
+			}
+			if (candidates.Count < pageSize || hasRestricted && results.Count == 10) break;
+		}
+		if (hasRestricted) results.Add(new StudentMatchRow { Restricted = true });
+		return results;
 	}
 
 	private static AdmissionStudentMatchDto ToMatchDto(StudentMatchRow student, bool canRequestReview) => new()
@@ -601,7 +620,7 @@ public class AdmissionApplicationDecisionService(
 			Item("identity", "Core identity complete", identityReady, identityReady ? "Ready" : AdmissionSubmissionIdentityValidator.MissingDetails(applicant)),
 			Item("guardian", "Primary guardian contact valid", guardianReady, guardianReady ? forApproval ? "Saved primary contact is valid. Contact ownership is not verified by this action." : "Verification confirmation is required when finalizing." : "Enter a valid 10-digit Indian mobile number or email for the primary guardian."),
 			Item("duplicate_resolution", "Student identity resolved", applicant.ExistingStudentId.HasValue || matches.Count == 0,
-				applicant.ExistingStudentId.HasValue ? "Existing Student is already linked." : matches.Count == 0 ? "No exact identity matches found." : $"{matches.Count} possible match(es) require a staff decision.")
+				applicant.ExistingStudentId.HasValue ? "Existing Student is already linked." : matches.Any(match => match.Restricted) ? "A possible existing Student requires review by authorized staff before creating a new record." : matches.Count == 0 ? "No exact identity matches found." : $"{matches.Count} possible match(es) require a staff decision.")
 		];
 		try { AdmissionPrimaryContactSelection.EnsureReady(applicant); }
 		catch (BusinessException exception) when (exception.Code == AdmissionInquiryManagementErrorCodes.InvalidInput)
@@ -637,9 +656,11 @@ public class AdmissionApplicationDecisionService(
 		var selected = applicant.ExistingStudentId ?? input.ExistingStudentId;
 		if (selected.HasValue && input.ConfirmCreateNew)
 			throw new BusinessException(StudentOnboardingErrorCodes.DuplicateResolutionRequired);
+		if (!selected.HasValue && matches.Any(match => match.Restricted))
+			throw new BusinessException(StudentOnboardingErrorCodes.DuplicateResolutionRequired);
 		if (!selected.HasValue && matches.Count > 0 && !input.ConfirmCreateNew)
 			throw new BusinessException(StudentOnboardingErrorCodes.DuplicateResolutionRequired).WithData("CandidateCount", matches.Count);
-		if (input.ExistingStudentId.HasValue && !matches.Any(match => match.Id == input.ExistingStudentId.Value))
+		if (input.ExistingStudentId.HasValue && !matches.Any(match => !match.Restricted && match.Id == input.ExistingStudentId.Value))
 			throw new BusinessException(StudentOnboardingErrorCodes.ExistingStudentInvalid);
 	}
 
@@ -815,6 +836,7 @@ public class AdmissionApplicationDecisionService(
 
 	private sealed class StudentMatchRow
 	{
+		public bool Restricted { get; init; }
 		public Guid Id { get; init; }
 		public string? FirstName { get; init; }
 		public string? MiddleName { get; init; }

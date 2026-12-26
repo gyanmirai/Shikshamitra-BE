@@ -36,7 +36,8 @@ public class StudentAttendanceCorrection : FullAuditedAggregateRoot<Guid>, IMult
 	public void Apply(Guid actor, string reason, bool reviewed, int? attendanceRevision = null)
 	{
 		RequirePending();
-		if (reviewed && actor == RequestedBy) throw new BusinessException(AttendanceOperationErrorCodes.SelfApproval);
+		if (!reviewed) throw new BusinessException(AttendanceOperationErrorCodes.CorrectionApprovalRequired);
+		if (actor == RequestedBy) throw new BusinessException(AttendanceOperationErrorCodes.SelfApproval);
 		ReviewedBy = actor; ReviewReason = Check.NotNullOrWhiteSpace(reason, nameof(reason), 2000); Status = "Applied";
 		if (attendanceRevision.HasValue) this.SetProperty(AppliedRevisionProperty, attendanceRevision.Value);
 	}

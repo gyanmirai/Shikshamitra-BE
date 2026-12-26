@@ -1,3 +1,5 @@
+using ShikshaMitra.Students;
+using Volo.Abp.Security.Encryption;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -90,6 +92,12 @@ public class EntityFrameworkCoreShikshaMitraDbSchemaMigrator(IServiceProvider se
 			availableMigrations.Contains(HrProtectionStorageMigration.MigrationId, StringComparer.Ordinal) &&
 			!appliedMigrations.Contains(HrProtectionStorageMigration.MigrationId, StringComparer.Ordinal),
 			configuration.GetValue<bool>(HrProtectionStorageMigration.MaintenanceSetting));
+
+		await StudentProtectionStorageMigration.PrepareAsync(dbContext,
+			availableMigrations.Contains(StudentProtectionStorageMigration.MigrationId, StringComparer.Ordinal) &&
+			!appliedMigrations.Contains(StudentProtectionStorageMigration.MigrationId, StringComparer.Ordinal),
+			configuration.GetValue<bool>(StudentProtectionStorageMigration.MaintenanceSetting),
+			serviceProvider.GetRequiredService<IStringEncryptionService>());
 
 		// Only create the schema after all read-only compatibility checks have passed.
 		await dbContext.Database.ExecuteSqlRawAsync("CREATE SCHEMA IF NOT EXISTS public;");

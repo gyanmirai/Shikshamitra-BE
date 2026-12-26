@@ -16,6 +16,7 @@ using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
+using ShikshaMitra.Students.StudentDiary;
 using Shouldly;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
@@ -40,6 +41,62 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 	private const string Password = "New-School-Secret-29!";
 	private static readonly string[] LegacyIdentityAssets = ["Logo", "Banner", "PrincipleSign"];
 	private static readonly byte[] HistoricalAsset = [1, 2, 3];
+
+	[Fact]
+	public async Task Student_diary_category_list_survives_deleted_default_and_preserves_used_history()
+	{
+		using var host = await HostAsync();
+		var tenant = await CreateAsync(host);
+		Guid adminId = default;
+		await InTenantAsync(tenant.Id, async services =>
+		{
+			adminId = (await services.GetRequiredService<IdentityUserManager>().FindByNameAsync("admin"))!.Id;
+			var seeded = await services.GetRequiredService<IRepository<StudentDiaryRemarkCategory, Guid>>().GetListAsync();
+			seeded.OrderBy(item => item.SortOrder).Select(item => item.Name).ToArray()
+				.ShouldBe(new[] { "ID card", "Uniform", "Classroom conduct", "School rules", "Other" });
+		});
+		using var school = Factory.CreateClient();
+		school.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, tenant.Id.ToString());
+		school.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, adminId.ToString());
+		const string categoriesUrl = "/api/app/student-diary/categories";
+		var initial = (await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl))!;
+		initial.Count.ShouldBe(5);
+		var uniform = initial.Single(item => item.Name == "Uniform");
+		(await school.DeleteAsync($"{categoriesUrl}/{uniform.Id}")).IsSuccessStatusCode.ShouldBeTrue();
+		var response = await school.GetAsync(categoriesUrl);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var remaining = (await response.Content.ReadFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>())!;
+		remaining.Count.ShouldBe(4);
+		remaining.ShouldNotContain(item => item.Name == "Uniform");
+		(await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl + "?includeArchived=true"))!.Count.ShouldBe(4);
+
+		var recreated = await school.PostAsJsonAsync(categoriesUrl, new SaveStudentDiaryRemarkCategoryDto { Name = "Uniform", SortOrder = 1 });
+		recreated.StatusCode.ShouldBe(HttpStatusCode.OK, await recreated.Content.ReadAsStringAsync());
+		(await recreated.Content.ReadFromJsonAsync<StudentDiaryRemarkCategoryDto>())!.Id.ShouldNotBe(uniform.Id);
+
+		var active = (await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl))!;
+		foreach (var category in active)
+			(await school.DeleteAsync($"{categoriesUrl}/{category.Id}")).IsSuccessStatusCode.ShouldBeTrue();
+		(await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl))!.ShouldBeEmpty();
+		await InTenantAsync(tenant.Id, services => services.GetRequiredService<StudentDiaryCategoryDataSeedContributor>()
+			.SeedAsync(new DataSeedContext(tenant.Id)));
+		(await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl + "?includeArchived=true"))!.ShouldBeEmpty();
+
+		var newCategory = await school.PostAsJsonAsync(categoriesUrl, new SaveStudentDiaryRemarkCategoryDto { Name = "ID card" });
+		newCategory.EnsureSuccessStatusCode();
+		var used = (await newCategory.Content.ReadFromJsonAsync<StudentDiaryRemarkCategoryDto>())!;
+		var remarkId = Guid.NewGuid();
+		await InTenantAsync(tenant.Id, async services =>
+			await services.GetRequiredService<IRepository<StudentDiaryRemark, Guid>>().InsertAsync(new StudentDiaryRemark(
+				remarkId, tenant.Id, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, null,
+				new DateOnly(2026, 12, 1), used.Id, used.Name, "Test draft", "Local category reference", null, false, null), true));
+		(await school.DeleteAsync($"{categoriesUrl}/{used.Id}")).IsSuccessStatusCode.ShouldBeTrue();
+		(await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl))!.ShouldNotContain(item => item.Id == used.Id);
+		var all = (await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl + "?includeArchived=true"))!;
+		all.Single(item => item.Id == used.Id).IsArchived.ShouldBeTrue();
+		await InTenantAsync(tenant.Id, async services =>
+			(await services.GetRequiredService<IRepository<StudentDiaryRemark, Guid>>().GetAsync(remarkId)).CategoryLabel.ShouldBe(used.Name));
+	}
 
 	[Fact]
 	public async Task Generic_tenant_reads_omit_legacy_identity_assets()

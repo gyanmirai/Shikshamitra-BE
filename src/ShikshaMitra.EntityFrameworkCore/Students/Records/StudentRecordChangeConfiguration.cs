@@ -17,8 +17,8 @@ public class StudentRecordChangeConfiguration : IEntityTypeConfiguration<Student
 		builder.Property(x => x.ClientKey).HasMaxLength(80).IsRequired();
 		builder.Property(x => x.Reason).HasMaxLength(2000).IsRequired();
 		builder.Property(x => x.ExceptionCode).HasMaxLength(120);
-		builder.Property(x => x.BeforeJson).HasColumnType("jsonb").IsRequired();
-		builder.Property(x => x.PayloadJson).HasColumnType("jsonb").IsRequired();
+		builder.Property(x => x.BeforeJson).HasColumnType("jsonb").HasConversion(StudentFieldProtection.Json("Records.Change.BeforeJson")).IsRequired();
+		builder.Property(x => x.PayloadJson).HasColumnType("jsonb").HasConversion(StudentFieldProtection.Json("Records.Change.PayloadJson")).IsRequired();
 		builder.Property(x => x.PolicyJson).HasColumnType("jsonb").IsRequired();
 		builder.Property(x => x.ApprovalStagesJson).HasColumnType("jsonb").IsRequired();
 		builder.HasIndex(x => new { x.TenantId, x.StudentId, x.ClientKey }).IsUnique();

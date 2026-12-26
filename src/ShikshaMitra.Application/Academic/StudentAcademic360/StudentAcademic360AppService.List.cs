@@ -241,46 +241,19 @@ public partial class StudentAcademic360AppService
 		var days = await studentScopeAccessService.ApplyCurrentUserAttendanceDayScopeAsync(
 			await attendanceDayRepository.GetQueryableAsync());
 		var entries = await attendanceEntryRepository.GetQueryableAsync();
-		var history =
-			from entry in entries
-			join day in days on entry.AttendanceDayId equals day.Id
-			where studentIds.Contains(entry.StudentId) && (!academicYearId.HasValue || day.AcademicYearId == academicYearId.Value) &&
-				day.Date >= startDate && day.Date <= endDate
-			select new AttendanceStatusRead
-			{
-				StudentId = entry.StudentId,
-				Status = entry.Status,
-				Counted = day.IsSubmitted && !entry.ExcludedFromPercentage && entry.Status != AttendanceStatus.Pending && entry.DenominatorCredit > 0,
-				PresentCredit = entry.PresentCredit ?? (entry.Status == AttendanceStatus.Present ? (entry.HalfDay ? 0.5 : 1) : 0),
-				DenominatorCredit = entry.DenominatorCredit,
-				HasApprovedLeave = entry.ApprovedLeaveId.HasValue,
-				UpdatedAt = entry.LastModificationTime ?? entry.CreationTime
-			};
-		var rows = await AsyncExecuter.ToListAsync(history.GroupBy(row => row.StudentId).Select(group => new
-		{
-			StudentId = group.Key,
-			Present = group.Count(row => row.Counted && row.Status == AttendanceStatus.Present),
-			Absent = group.Count(row => row.Counted && row.Status == AttendanceStatus.Absent && !row.HasApprovedLeave),
-			Total = group.Count(row => row.Counted),
-			PresentCredit = group.Sum(row => row.Counted ? row.PresentCredit : 0),
-			DenominatorCredit = group.Sum(row => row.Counted ? row.DenominatorCredit : 0),
-			Pending = group.Count(row => row.Status == AttendanceStatus.Pending),
-			UpdatedAt = group.Max(row => row.UpdatedAt)
-		}));
+		var dailyCredits = AttendanceCreditRead.Query(
+			entries.Where(entry => Enumerable.Contains(studentIds, entry.StudentId)),
+			days.Where(day => (!academicYearId.HasValue || day.AcademicYearId == academicYearId.Value) && day.Date >= startDate && day.Date <= endDate));
+		var rows = await AsyncExecuter.ToListAsync(AttendanceCreditRead.QueryStudentSummaries(dailyCredits));
 
-		return rows.ToDictionary(row => row.StudentId, row =>
+		return rows.ToDictionary(row => row.StudentId, row => new AttendanceSummaryRead
 		{
-			var present = row.Present;
-			var absent = row.Absent;
-			return new AttendanceSummaryRead
-			{
-				Present = present,
-				Absent = absent,
-				Pending = row.Pending,
-				Total = row.Total,
-				Percentage = row.DenominatorCredit == 0 ? null : Math.Round(row.PresentCredit * 100d / row.DenominatorCredit, 2),
-				LastUpdatedAt = row.UpdatedAt
-			};
+			Present = row.PresentDays,
+			Absent = row.RecordedDays - row.PresentDays,
+			Pending = row.MissingDays,
+			Total = row.RecordedDays,
+			Percentage = AttendanceCalculation.CalculatePercentage(row.PresentCredit, row.DenominatorCredit),
+			LastUpdatedAt = row.UpdatedAt
 		});
 	}
 
@@ -523,7 +496,7 @@ public partial class StudentAcademic360AppService
 		ExamSummaryRead? exams)
 	{
 		return ScoreAcademicHealth(
-			(attendance?.Total is > 0 ? attendance.Percentage : null, attendance?.Absent ?? 0),
+			(attendance?.Percentage, attendance?.Absent ?? 0),
 			(learning?.Total ?? 0, learning?.Submitted ?? 0, learning?.Late ?? 0),
 			(exams?.Count ?? 0, exams?.Average ?? 0, exams?.Trend == "Improving")).Status;
 	}
@@ -608,17 +581,6 @@ public partial class StudentAcademic360AppService
 		public Guid DivisionId { get; init; }
 		public string DivisionName { get; init; } = string.Empty;
 		public DateTime LastUpdatedAt { get; init; }
-	}
-
-	private sealed class AttendanceStatusRead
-	{
-		public Guid StudentId { get; init; }
-		public AttendanceStatus Status { get; init; }
-		public bool Counted { get; init; }
-		public double PresentCredit { get; init; }
-		public double DenominatorCredit { get; init; }
-		public bool HasApprovedLeave { get; init; }
-		public DateTime UpdatedAt { get; init; }
 	}
 
 	private sealed class AttendanceSummaryRead

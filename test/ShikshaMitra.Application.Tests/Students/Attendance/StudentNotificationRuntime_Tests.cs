@@ -119,10 +119,10 @@ public class StudentNotificationRuntime_Tests
 	[Theory]
 	[InlineData(74.99, true, false, 0, true)]
 	[InlineData(75d, false, false, 0, false)]
-	[InlineData(50d, true, true, 0, false)]
-	[InlineData(50d, true, false, 1, false)]
+	[InlineData(50d, true, true, 0, true)]
+	[InlineData(50d, true, false, 1, true)]
 	[InlineData(null, false, false, 0, false)]
-	public void Below_target_report_and_digest_require_complete_rows_below_the_threshold(double? percentage, bool below,
+	public void Below_target_report_includes_incomplete_rows_with_recorded_percentage(double? percentage, bool below,
 		bool provisional, int missing, bool counted)
 	{
 		AttendanceRegisterQueryService.QualifiesBelowTarget(new AttendanceSummaryDto

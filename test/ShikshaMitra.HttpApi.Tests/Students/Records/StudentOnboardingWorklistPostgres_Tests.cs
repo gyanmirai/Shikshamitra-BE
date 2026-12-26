@@ -60,7 +60,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 	}
 
 	// Only seed read models: the gate exercises real PostgreSQL query translation and HTTP scope, not activation writes.
-	private Task<OnboardingWorklistPostgresFixture> SeedOnboardingWorklistReadModelsAsync() => InTenantAsync(async services =>
+	private Task<OnboardingWorklistPostgresFixture> SeedOnboardingWorklistReadModelsAsync(bool includeCompletedHistory = true) => InTenantAsync(async services =>
 	{
 		var cycle = new AdmissionCycle(Guid.NewGuid(), TenantId, "Worklist provider test", "WORKLIST-PG", factory.SeededAcademicYearId,
 			DateTime.UtcNow.Date, DateTime.UtcNow.Date.AddDays(30));
@@ -109,7 +109,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 			item.RecordIdentifier(null, index == 0 ? 1 : index == 1 ? 3 : 5, DateTime.UtcNow);
 			if (index != 2) item.AssignOwner(owner.Id);
 			await SeedOnboardingWorklistPostgresRequirementsAsync(services, item, application, student);
-			if (index == 0)
+			if (index == 0 && includeCompletedHistory)
 			{
 				student.ChangeStatus(StudentLifeCycleStatusEnum.Enrolled);
 				student.UpdateAcademicPlacement(factory.SeededAcademicYearId, factory.SeededBoardId, factory.SeededMediumId,

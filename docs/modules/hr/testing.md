@@ -250,6 +250,10 @@ The script reports a failed check for missing results, skipped tests or failures
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
 Run `bash scripts/deployment/check-hr-release.sh` from the repository root with the PostgreSQL client, Python 3 and pinned SDK available.
 Every run creates separate fresh databases and leaves disposal to the owner of the instance.
+For tests that issue payslips, use `PayrollTestHelper.CreatePayrollBankForMonthAsync` to fund the school account for the payroll month.
+Keep the same account on overlapping close requests and receipt retries.
+The funding regression checks rejection of missing and insufficient accounts, then verifies one debit and one additional expense after a successful lock and replay.
+If the first close fails before the payslip insert, inspect its HTTP response before investigating lock contention.
 The concurrent payroll test sends five matching preview requests per school for the same month.
 It checks schools with 1,000 and 275 employees, including every preview and register page, foreign run denials and an out-of-range register page.
 Use the TRX output from the preview suite to compare p50, p95 and p99 across the five endpoints and both staff counts.

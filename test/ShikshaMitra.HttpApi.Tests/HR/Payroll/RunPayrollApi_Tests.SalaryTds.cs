@@ -288,12 +288,6 @@ public partial class RunPayrollApi_Tests
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 	}
 
-	private Task<HttpResponseMessage> LockAsync(Guid employeeId, string month) =>
-		Client.PostAsJsonAsync(BaseUrl, new RunPayrollRequest
-		{
-			OperationId = Guid.NewGuid(), Month = month, PreviewRunId = LastPreviewId(month), EmployeeIds = [employeeId]
-		}, JsonOptions);
-
 	private static async Task<HttpStatusCode> DecideAsync(HttpClient client, Guid employeeId, string month, string reason)
 	{
 		using var response = await client.PostAsJsonAsync($"{BaseUrl}/tds-decisions", new { Month = month, EmployeeId = employeeId, Reason = reason }, JsonOptions);

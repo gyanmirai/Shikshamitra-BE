@@ -2,8 +2,8 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
-using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Finance.Accounts.Transactions.Dtos;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Shouldly;
 
@@ -19,20 +19,10 @@ public partial class RunPayrollApi_Tests
         netPay.ShouldBeGreaterThan(0m);
         var year = Factory.SeededAcademicYearId;
 
-        async Task<Guid> CreateBankAsync(decimal balance)
-        {
-            using var response = await Client.PostAsJsonAsync($"/api/bank-accounts?academicYearId={year}", new
-            {
-                bankName = "Payroll Test Bank", branchName = "Main Branch", accountHolderName = "School",
-                accountType = 0, accountNumber = DateTime.UtcNow.Ticks.ToString()[^14..],
-                ifscCode = "TEST0000123", openingBalance = balance
-            }, JsonOptions);
-            response.IsSuccessStatusCode.ShouldBeTrue(await response.Content.ReadAsStringAsync());
-            return (await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
-        }
-
-        var insufficient = await CreateBankAsync(0m);
-        var funded = await CreateBankAsync(netPay + 100m);
+        var insufficient = await PayrollTestHelper.CreatePayrollBankAsync(Client, year, 0m);
+        var funded = await PayrollTestHelper.CreatePayrollBankAsync(Client, year, netPay + 100m);
+        var expensesUrl = $"/api/expenses?academicYearId={year}&search=Payroll";
+        var previous = await Client.GetFromJsonAsync<TransactionListResponse>(expensesUrl, JsonOptions);
         var optionsUrl = $"{BaseUrl}/funding-options?academicYearId={year}";
         var before = await Client.GetFromJsonAsync<PayrollFundingOption[]>(optionsUrl, JsonOptions);
         before!.Single(x => x.Id == funded).AvailableBalance.ShouldBe(netPay + 100m);
@@ -41,9 +31,14 @@ public partial class RunPayrollApi_Tests
         var request = new RunPayrollRequest
         {
             OperationId = Guid.NewGuid(), Month = PayrollMonth, PreviewRunId = preview.PreviewRunId!.Value,
-            EmployeeIds = [employeeId], BankAccountId = insufficient
+            EmployeeIds = [employeeId]
         };
-        var refused = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+        using var missing = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+        missing.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await missing.Content.ReadAsStringAsync()).ShouldContain("Finance:Routing:BankRequired");
+
+        request.BankAccountId = insufficient;
+        using var refused = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
         refused.IsSuccessStatusCode.ShouldBeFalse(await refused.Content.ReadAsStringAsync());
         (await refused.Content.ReadAsStringAsync()).ShouldContain("Finance:PayrollInsufficientBalance");
         (await ReadPreviewItemAsync(preview, employeeId)).IsLocked.ShouldBeFalse();
@@ -60,7 +55,8 @@ public partial class RunPayrollApi_Tests
         after.Single(x => x.Id == funded).Debits.ShouldBe(netPay);
         (await ReadPreviewItemAsync(preview, employeeId)).IsLocked.ShouldBeTrue();
 
-        var expenses = await Client.GetFromJsonAsync<JsonElement>($"/api/expenses?academicYearId={year}&search=Payroll", JsonOptions);
-        expenses.GetProperty("totalCount").GetInt32().ShouldBe(1);
+        // Other payroll tests share this school. Only this lock should add an expense.
+        var expenses = await Client.GetFromJsonAsync<TransactionListResponse>(expensesUrl, JsonOptions);
+        expenses!.TotalCount.ShouldBe(previous!.TotalCount + 1);
     }
 }

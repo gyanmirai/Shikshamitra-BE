@@ -201,6 +201,9 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 		using var host = await HostAsync();
 		var context = (await host.GetFromJsonAsync<HostSessionContextDto>("/api/host/session-context"))!;
 		context.AccountMode.ShouldBe("host"); context.TenantId.ShouldBeNull(); context.CanManageTenantStatus.ShouldBeTrue();
+		var requested = (await host.GetFromJsonAsync<HostSessionContextDto>("/api/host/session-context?includePermissions=true"))!;
+		requested.AccountMode.ShouldBe("host");
+		requested.Permissions.ShouldBeNull();
 		var prefix = "search" + Guid.NewGuid().ToString("N");
 		var first = await CreateAsync(host, prefix + "a"); await CreateAsync(host, prefix + "b");
 		var page = (await host.GetFromJsonAsync<Volo.Abp.Application.Dtos.PagedResultDto<HostTenantDto>>(

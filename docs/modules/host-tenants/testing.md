@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-12-25
+updated_on: 2026-12-26
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -25,6 +25,10 @@ git diff --check
 ```
 
 ## Coverage
+
+Run the `Session_permissions_` cases in `PermissionConsistencyApi_Tests` to compare the signed-in school’s compact permission list with the full self catalogue.
+Check that a stale admin claim cannot hide revocation, that prior denials take effect, and that inactive and cross-school identities fail closed.
+The host context test verifies that requesting school permissions as a host does not disclose a school catalogue.
 
 `MigrationSeedOptions_Tests` exercises profile defaults, invalid input, Development restrictions and confidential client overrides.
 `HostInstallation_Tests` starts with an empty SQLite schema and checks disabled seeding, rollback, configured redirect URLs, grant preservation and repeated [host bootstrap](workflows.md#bootstrap).

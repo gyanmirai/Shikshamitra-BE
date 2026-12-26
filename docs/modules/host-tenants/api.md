@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-12-13
+updated_on: 2026-12-26
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -26,6 +26,12 @@ TL;DR: these endpoints accept typed details and enforce host identity in the app
 | PUT /api/host/tenants/{id}/hr-availability | AbpTenantManagement.Tenants and AbpTenantManagement.Tenants.Update |
 
 ## Contracts
+
+For a signed-in school user, `GET /api/host/session-context?includePermissions=true` includes a `permissions` array for the current identity only.
+Each entry contains `name`, `isGranted` and `grantedByBuiltInAdmin` for an enabled definition on the tenant side.
+The server checks current membership in the authenticated school and applies the same effective grants, denials and built-in administrator exception as the [permission catalogue](../../common/security/permission-consistency.md).
+The default response and host sessions omit the array.
+The array guides navigation and does not replace endpoint authorization or record scope checks.
 
 `src/ShikshaMitra.Application.Contracts/HostTenants/HostTenantDtos.cs` owns names and field limits.
 All detail inputs use instituteName, email, contactNumber, address1, optional address2/address3, city, state, country and postalCode.

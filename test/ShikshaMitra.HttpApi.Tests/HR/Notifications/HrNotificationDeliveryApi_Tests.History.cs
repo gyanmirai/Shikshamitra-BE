@@ -109,6 +109,13 @@ public sealed partial class HrNotificationDeliveryApi_Tests
 				new HrDeliveryRetry("attendance", uncertain.ConcurrencyStamp), JsonOptions))
 				blocked.IsSuccessStatusCode.ShouldBeFalse();
 
+			foreach (var invalid in new[] { null, " ", new string('x', 65) })
+			{
+				using var malformed = await admin.PostAsJsonAsync($"{url}/{failed.Id}/retry",
+					new { source = "attendance", retryToken = invalid }, JsonOptions);
+				malformed.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await malformed.Content.ReadAsStringAsync());
+			}
+
 			using var queued = await admin.PostAsJsonAsync($"{url}/{failed.Id}/retry", token, JsonOptions);
 			queued.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 			using var replay = await admin.PostAsJsonAsync($"{url}/{failed.Id}/retry", token, JsonOptions);

@@ -429,7 +429,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 			PositionAppliedFor = "Teacher",
 			DepartmentAppliedFor = "Primary"
 		});
-		var submitted = await _applications.SubmitPublicAsync(
+		var submitted = await WithTransactionalUnitOfWorkAsync(() => _applications.SubmitPublicAsync(
 			invite.Token,
 			BuildSubmitDto($"onboarding.submitted.{Guid.NewGuid():N}@test.com"),
 			new EmployeeApplicationFileInput
@@ -445,7 +445,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 				ContentType = "image/png",
 				Content = BuildMinimalPng(),
 				Size = BuildMinimalPng().Length
-			});
+			}));
 
 		var personalInfo = await BuildPersonalInfoAsync();
 		personalInfo.EmployeeGroup = EmployeeGroupType.NonTeaching;
@@ -1141,7 +1141,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 				input,
 				PublicEmployeeApplicationSubmitValidation.GetInstitutionDate(DateTime.UtcNow))
 			.ShouldBeEmpty();
-		return await _applications.SubmitPublicAsync(
+		return await WithTransactionalUnitOfWorkAsync(() => _applications.SubmitPublicAsync(
 			invite.Token,
 			input,
 			new EmployeeApplicationFileInput
@@ -1157,7 +1157,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 				ContentType = "image/png",
 				Content = BuildMinimalPng(),
 				Size = BuildMinimalPng().Length
-			});
+			}));
 	}
 
 	private static string HashTokenForTest(string token)

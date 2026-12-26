@@ -33,6 +33,11 @@ public sealed partial class HrNotificationDeliveryApi_Tests
 			forbidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		using (var invalid = await admin.PostAsJsonAsync(url, new { requestId, recipient = "other@example.invalid" }, JsonOptions))
 			invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		foreach (var body in new object[] { new { }, new { requestId = Guid.Empty } })
+		{
+			using var missing = await admin.PostAsJsonAsync(url, body, JsonOptions);
+			missing.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await missing.Content.ReadAsStringAsync());
+		}
 
 		var config = Factory.Services.GetRequiredService<IConfiguration>();
 		var originalSwitch = config[enabled];

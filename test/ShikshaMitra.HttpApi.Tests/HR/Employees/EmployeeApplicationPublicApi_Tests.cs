@@ -18,8 +18,7 @@ namespace ShikshaMitra.HR.Employees;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
-	IClassFixture<EmployeeApplicationInvitationApiTestFactory>
+public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase
 {
 	private const string BaseUrl = "/api/employee-applications";
 	private const string PublicBaseUrl = "/api/public/employee-applications";
@@ -103,7 +102,7 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 		regenerate.StatusCode.ShouldBe(canManage ? HttpStatusCode.OK : HttpStatusCode.Forbidden);
 	}
 
-	public EmployeeApplicationPublicApi_Tests(EmployeeApplicationInvitationApiTestFactory factory)
+	public EmployeeApplicationPublicApi_Tests(ShikshaMitraApiTestFactory factory)
 		: base(factory)
 	{
 	}

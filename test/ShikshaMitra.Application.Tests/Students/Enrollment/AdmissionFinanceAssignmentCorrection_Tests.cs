@@ -25,23 +25,23 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await ActivateCollectibleOnboardingAsync(fixture, finalized);
 		var service = GetRequiredService<IStudentFeeStructureAppService>();
 		var input = new AssignStudentFeeStructureDto { StudentId = finalized.StudentId, AcademicYearId = fixture.YearId, StandardFeeStructureId = fixture.StructureId };
-		input.PreviewToken = (await service.PreviewAsync(input)).PreviewToken;
-		var assigned = await service.AssignAsync(input);
-		var assignment = await ReadAsync<StudentFeeStructure>(assigned.AssignmentId);
+		var assigned = await service.GetByStudentIdAsync(finalized.StudentId, fixture.YearId);
+		var assignmentId = assigned.StudentFeeStructureId;
+		var assignment = await ReadAsync<StudentFeeStructure>(assignmentId);
 		// This admission fixture seeds legacy published structures directly. Use its
 		// established revision fixture too; HTTP correction cases exercise actual publication.
 		var revision = await CreateCollectibleRevisionAsync(fixture, 1000m);
 		input.StandardFeeStructureId = revision.Id;
-		input.EditAssignmentId = assigned.AssignmentId;
-		input.AssignmentConcurrencyStamp = (await service.GetByStudentIdAsync(finalized.StudentId, fixture.YearId)).ConcurrencyStamp;
+		input.EditAssignmentId = assignmentId;
+		input.AssignmentConcurrencyStamp = assigned.ConcurrencyStamp;
 		input.EditReason = "Correct the selected published revision";
 		var preview = await service.PreviewAsync(input);
 		input.PreviewToken = preview.PreviewToken;
-		(await service.AssignAsync(input)).AssignmentId.ShouldBe(assigned.AssignmentId);
+		(await service.AssignAsync(input)).AssignmentId.ShouldBe(assignmentId);
 		var account = await ReadAsync<FinanceFeeAccount>(assignment.FinanceFeeAccountId!.Value);
 		account.StructureId.ShouldBe(revision.Id);
 		account.StructureRevision.ShouldBe(preview.RevisionNumber);
-		account.StudentFeeStructureId.ShouldBe(assigned.AssignmentId);
+		account.StudentFeeStructureId.ShouldBe(assignmentId);
 		account.ExtraProperties.ShouldContainKey("AssignmentCorrectionHistory");
 		(await ReadAsync<AdmissionApplication>(fixture.Application.Id)).GetFeeSelection()!.StructureId.ShouldBe(revision.Id);
 		(await AccountDuesAsync(account.Id)).Sum(d => d.OriginalAmount).ShouldBe(preview.ProratedTotal);
@@ -59,10 +59,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await ActivateCollectibleOnboardingAsync(fixture, finalized);
 		var service = GetRequiredService<IStudentFeeStructureAppService>();
 		var input = new AssignStudentFeeStructureDto { StudentId = finalized.StudentId, AcademicYearId = fixture.YearId, StandardFeeStructureId = fixture.StructureId };
-		input.PreviewToken = (await service.PreviewAsync(input)).PreviewToken;
-		var assigned = await service.AssignAsync(input);
-		input.EditAssignmentId = assigned.AssignmentId;
-		input.AssignmentConcurrencyStamp = (await service.GetByStudentIdAsync(finalized.StudentId, fixture.YearId)).ConcurrencyStamp;
+		var assigned = await service.GetByStudentIdAsync(finalized.StudentId, fixture.YearId);
+		input.EditAssignmentId = assigned.StudentFeeStructureId;
+		input.AssignmentConcurrencyStamp = assigned.ConcurrencyStamp;
 		input.EditReason = "Attempt to correct fees";
 		input.PreviewToken = (await service.PreviewAsync(input)).PreviewToken;
 		var application = await ReadAsync<AdmissionApplication>(fixture.Application.Id);

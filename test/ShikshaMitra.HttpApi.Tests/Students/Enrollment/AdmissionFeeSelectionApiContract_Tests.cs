@@ -39,11 +39,13 @@ public class AdmissionFeeSelectionApiContract_Tests
 	public void Commands_cannot_supply_saved_prices_revision_or_confirmation_actor()
 	{
 		typeof(SaveAdmissionFeeSelectionDto).GetProperties().Select(property => property.Name)
-			.OrderBy(name => name).ShouldBe(new[] { "ConcurrencyStamp", "OptionalHeadIds", "StructureId" });
+			.OrderBy(name => name).ShouldBe(new[] { "AssignmentDraft", "ConcurrencyStamp", "OptionalHeadIds", "StructureId" });
+		typeof(SaveAdmissionFeeSelectionDto).GetProperty(nameof(SaveAdmissionFeeSelectionDto.AssignmentDraft))!
+			.PropertyType.ShouldBe(typeof(PreviewAdmissionPaymentJoiningDateDto));
 		typeof(ConfirmAdmissionFeeSelectionDto).GetProperties().Select(property => property.Name)
 			.ShouldBe(new[] { "ConcurrencyStamp" });
 		typeof(AdmissionFeeSelectionHeadDto).GetProperty(nameof(AdmissionFeeSelectionHeadDto.ConfiguredAmount))!
-			.PropertyType.ShouldBe(typeof(decimal));
+			.PropertyType.ShouldBe(typeof(decimal?));
 		typeof(AdmissionFeeSelectionSnapshotDto).GetProperty(nameof(AdmissionFeeSelectionSnapshotDto.SavedAt))!
 			.PropertyType.ShouldBe(typeof(DateTimeOffset));
 	}

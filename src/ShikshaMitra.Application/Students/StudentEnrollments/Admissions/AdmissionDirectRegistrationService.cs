@@ -163,8 +163,10 @@ public class AdmissionDirectRegistrationService
 		var phone = AdmissionInquiryPhoneValidator.NormalizeAndValidateIndianMobile(input.GuardianMobile);
 		if (returningStudent == null)
 		{
-			// Share the existing cycle intake fence so competing special registrations recheck before writing.
-			await LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquirySubmissionLock>().AcquireCycleAsync(CurrentTenant.Id, offering.AdmissionCycleId);
+			var intakeLock = LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquirySubmissionLock>();
+			await intakeLock.AcquireDirectRegistrationAsync(CurrentTenant.Id, offering.AdmissionCycleId, input.RequestId);
+			await intakeLock.AcquireIdentityAsync(CurrentTenant.Id, offering.AdmissionCycleId,
+				FullName(input.ApplicantFirstName, input.ApplicantMiddleName, input.ApplicantLastName), phone, input.GuardianEmail, input.ExistingFamilyId);
 			existingApplicant = await applicantRepository.FindAsync(input.RequestId);
 			if (existingApplicant != null)
 			{

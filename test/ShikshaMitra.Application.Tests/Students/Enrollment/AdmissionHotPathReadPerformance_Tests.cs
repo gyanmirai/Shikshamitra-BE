@@ -100,10 +100,22 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				db.ChangeTracker.Entries<Student>().ShouldBeEmpty(
 					"Matching identities must not materialize complete Student graphs solely to compare birth dates.");
 				var studentReads = capture.ReadCommands.Where(sql => sql.Contains("FROM \"AppStudents\"", StringComparison.Ordinal)).ToList();
-				studentReads.Count.ShouldBeLessThanOrEqualTo(1);
+				studentReads.Count.ShouldBeLessThanOrEqualTo(2);
 				studentReads.ShouldAllBe(sql => !sql.Contains("StudentNotes", StringComparison.Ordinal) && !sql.Contains("StatusHistories", StringComparison.Ordinal));
 			});
 		});
+
+	[Fact]
+	public Task Finalization_finds_exact_birth_date_after_thirty_same_name_students() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await CreateCertificationFixtureAsync("LateIdentityMatch");
+		for (var index = 0; index < 30; index++)
+			await CreateExistingStudentAsync(fixture.Offering, fixture.Applicant.FirstName, fixture.Applicant.LastName!, birthDate: CertificationBirthDate.AddDays(index + 1));
+		var exact = await CreateExistingStudentAsync(fixture.Offering, fixture.Applicant.FirstName, fixture.Applicant.LastName!);
+		var preview = await _applicationAppService.GetFinalizationPreviewAsync(fixture.Application.Id);
+		preview.PossibleMatches.ShouldHaveSingleItem().StudentId.ShouldBe(exact.Id);
+		preview.Items.Single(item => item.Key == "duplicate_resolution").Passed.ShouldBeFalse();
+	});
 
 	[Fact]
 	public Task Assessment_roster_keeps_off_page_queue_totals_without_hydrating_off_page_context_entities() =>

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Shouldly;
 using Volo.Abp;
@@ -86,7 +87,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var published = await CreateAndPublishCurrentWorkflowAsync();
 		var draft = await _workflowAppService.CreateNewVersionAsync(published.Id);
 		draft.Name.ShouldBe(published.Name);
-		draft = await _workflowAppService.UpdateAsync(draft.Id, ToUpdateInput(draft));
+		var update = ToUpdateInput(draft);
+		update.Stages.Single(stage => stage.IsTerminalStage).Name = "Admission decision v2";
+		draft = await _workflowAppService.UpdateAsync(draft.Id, update);
 		(await _workflowAppService.PublishAsync(draft.Id, draft.ConcurrencyStamp)).Name.ShouldBe(published.Name);
 		var rollback = await _workflowAppService.CreateRollbackDraftAsync(published.Id,
 			new RollbackAdmissionWorkflowDto { ChangeReason = "Restore the original journey" });

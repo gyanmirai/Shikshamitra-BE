@@ -78,6 +78,22 @@ public class AttendanceCalculation_Tests
 		enrollment.AttendancePlacementOn(Start.AddDays(25))!.IsActive.ShouldBeTrue();
 	}
 	[Fact]
+	public void Backdated_exit_overrides_later_active_placements_until_explicit_reactivation()
+	{
+		var initialDivision = Guid.NewGuid(); var laterDivision = Guid.NewGuid();
+		var enrollment = StudentEnrollment.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), initialDivision);
+		enrollment.ConfirmAttendanceStart(Start);
+		enrollment.ChangePlacement(Guid.NewGuid(), laterDivision, 4, Start.AddDays(10));
+		enrollment.Deactivate(Start.AddDays(5));
+		enrollment.AttendancePlacementOn(Start.AddDays(4))!.IsActive.ShouldBeTrue();
+		enrollment.AttendancePlacementOn(Start.AddDays(5))!.IsActive.ShouldBeFalse();
+		enrollment.AttendancePlacementOn(Start.AddDays(11))!.IsActive.ShouldBeFalse();
+		enrollment.AttendancePlacementOn(Start.AddDays(11))!.DivisionId.ShouldBe(laterDivision);
+		enrollment.Activate(Start.AddDays(20));
+		enrollment.AttendancePlacementOn(Start.AddDays(19))!.IsActive.ShouldBeFalse();
+		enrollment.AttendancePlacementOn(Start.AddDays(20))!.IsActive.ShouldBeTrue();
+	}
+	[Fact]
 	public void Report_range_uses_the_placement_at_start_and_only_moves_inside_the_range()
 	{
 		var oldDivision = Guid.NewGuid(); var newDivision = Guid.NewGuid();

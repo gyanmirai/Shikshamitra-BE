@@ -668,21 +668,13 @@ public partial class ExamResultAppService(
         var standards = await standardRepository.GetQueryableAsync();
         var days = await attendanceDayRepository.GetQueryableAsync();
         var entries = await attendanceEntryRepository.GetQueryableAsync();
-        var records = await AsyncExecuter.ToListAsync(
-            from entry in entries
-            join day in days on entry.AttendanceDayId equals day.Id
-            join standard in standards on day.StandardId equals standard.Id
-            where entry.StudentId == detail.StudentId && entry.TenantId == CurrentTenant.Id &&
-                day.TenantId == CurrentTenant.Id && standard.TenantId == CurrentTenant.Id &&
-                day.StandardId == exam.StandardId && day.DivisionId == detail.DivisionId &&
-                day.AcademicYearId == standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId &&
-                !entry.ExcludedFromPercentage && entry.ExpectedAtSubmission != false &&
-                (entry.Status == AttendanceStatus.Present || entry.Status == AttendanceStatus.Absent)
-            select new AttendanceCalculationDay(day.Date, true, true,
-                entry.PresentCredit ?? (entry.Status == AttendanceStatus.Present ? 1 : 0),
-                entry.DenominatorCredit, false, entry.Status));
+        var examYears = standards.Where(standard => standard.Id == exam.StandardId && standard.TenantId == CurrentTenant.Id)
+            .Select(standard => standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId);
+        var records = await AsyncExecuter.ToListAsync(AttendanceCreditRead.Query(
+            entries.Where(entry => entry.StudentId == detail.StudentId && entry.TenantId == CurrentTenant.Id),
+            days.Where(day => day.TenantId == CurrentTenant.Id && examYears.Contains(day.AcademicYearId))));
 
-        var percentage = AttendanceCalculation.Calculate(records).Percentage;
+        var percentage = AttendanceCreditRead.Calculate(records).Percentage;
         return percentage.HasValue ? $"{percentage.Value.ToString("0.##", CultureInfo.InvariantCulture)}%" : "—";
     }
 

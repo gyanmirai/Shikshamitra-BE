@@ -62,7 +62,7 @@ public class StudentDashboardPayloadBuilder(
 		var enrolledIds = enrolledRows.Select(x => x.Id).ToList();
 
 		var attendanceRows = await GetAttendanceRowsAsync(studentQuery, rangeStart, rangeEnd);
-		var attendancePercentage = CalculateAttendancePercentage(attendanceRows);
+		var attendancePercentage = AttendanceCreditRead.CalculateCohort(attendanceRows);
 		var missingGr = enrolledRows.Count(x => !x.GrNo.HasValue);
 		var missingPhotos = enrolledRows.Count(x => string.IsNullOrWhiteSpace(x.PhotoBlobName));
 		var missingDocuments = await CountStudentsMissingRequiredDocumentsAsync(enrolledIds);
@@ -77,7 +77,7 @@ public class StudentDashboardPayloadBuilder(
 			[
 				Kpi("total-students", "Total students", totalStudents, "default", "All students visible in your scope.", "/student/profile"),
 				Kpi("enrolled-students", "Enrolled", enrolledStudents, "success", "Active enrolled student records.", "/student/profile"),
-				Kpi("attendance-rate", "30 day attendance", attendancePercentage, attendancePercentage >= 75 ? "success" : "warning", "Present percentage from marked attendance.", "/student/attendance/dashboard", $"{attendancePercentage}%")
+				Kpi("attendance-rate", "30 day attendance", (decimal)(attendancePercentage ?? 0), attendancePercentage >= 75 ? "success" : attendancePercentage.HasValue ? "warning" : "default", "Submitted attendance credits from eligible days.", "/student/attendance/dashboard", attendancePercentage.HasValue ? $"{attendancePercentage:0.##}%" : "—")
 			],
 			Categories = BuildCategories(),
 			EnrollmentTrend = await BuildEnrollmentTrendAsync(studentQuery, now),
@@ -88,7 +88,7 @@ public class StudentDashboardPayloadBuilder(
 		};
 	}
 
-	private async Task<List<StudentDashboardAttendanceRow>> GetAttendanceRowsAsync(
+	private async Task<List<AttendanceCreditRead.DailyCredit>> GetAttendanceRowsAsync(
 		IQueryable<Student> studentQuery,
 		DateTime rangeStart,
 		DateTime rangeEnd)
@@ -96,15 +96,11 @@ public class StudentDashboardPayloadBuilder(
 		var entries = await attendanceEntryRepository.GetQueryableAsync();
 		var days = await attendanceDayRepository.GetQueryableAsync();
 
-		return await AsyncExecuter.ToListAsync(
-			from entry in entries
-			join day in days on entry.AttendanceDayId equals day.Id
-			join student in studentQuery on entry.StudentId equals student.Id
-			where day.Date >= rangeStart && day.Date <= rangeEnd && day.IsSubmitted &&
-			      !entry.ExcludedFromPercentage && entry.Status != AttendanceStatus.Pending && entry.DenominatorCredit > 0
-			select new StudentDashboardAttendanceRow(day.Date, entry.Status,
-				entry.PresentCredit ?? (entry.Status == AttendanceStatus.Present ? (entry.HalfDay ? 0.5 : 1) : 0),
-				entry.DenominatorCredit, entry.ApprovedLeaveId.HasValue));
+		var scopedEntries = from entry in entries
+		                    join student in studentQuery on entry.StudentId equals student.Id
+		                    select entry;
+		return await AsyncExecuter.ToListAsync(AttendanceCreditRead.Query(
+			scopedEntries, days.Where(day => day.Date >= rangeStart && day.Date <= rangeEnd)));
 	}
 
 	private async Task<int> CountStudentsMissingRequiredDocumentsAsync(List<Guid> enrolledIds)
@@ -187,7 +183,7 @@ public class StudentDashboardPayloadBuilder(
 	}
 
 	private static List<StudentReportingAttendanceTrendPointDto> BuildAttendanceTrend(
-		IReadOnlyCollection<StudentDashboardAttendanceRow> rows,
+		IReadOnlyCollection<AttendanceCreditRead.DailyCredit> rows,
 		DateTime rangeEnd)
 	{
 		return Enumerable.Range(0, 7)
@@ -195,14 +191,14 @@ public class StudentDashboardPayloadBuilder(
 			.Select(day =>
 			{
 				var dayRows = rows.Where(x => x.Date == day.Date).ToList();
-				var present = dayRows.Count(x => x.Status == AttendanceStatus.Present);
-				var absent = dayRows.Count(x => x.Status == AttendanceStatus.Absent && !x.HasApprovedLeave);
+				var present = dayRows.Count(x => x.RecordedCount == 1 && x.PresentCount == 1);
+				var absent = dayRows.Count(x => x.RecordedCount == 1 && x.PresentCount == 0);
 				return new StudentReportingAttendanceTrendPointDto
 				{
 					Date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
 					Present = present,
 					Absent = absent,
-					Percentage = CalculateAttendancePercentage(dayRows)
+					Percentage = (decimal?)AttendanceCreditRead.CalculateCohort(dayRows)
 				};
 			})
 			.ToList();
@@ -318,13 +314,6 @@ public class StudentDashboardPayloadBuilder(
 			Icon = icon
 		};
 
-	private static decimal CalculateAttendancePercentage(IEnumerable<StudentDashboardAttendanceRow> rows)
-	{
-		var facts = rows.ToList();
-		var denominator = facts.Sum(row => row.DenominatorCredit);
-		return denominator == 0 ? 0 : (decimal)Math.Round(facts.Sum(row => row.PresentCredit) * 100d / denominator, 2);
-	}
-
 	private static IQueryable<Student> ApplyScope(IQueryable<Student> query, UserScopeContext scope)
 	{
 		if (scope.IsAdmin)
@@ -373,8 +362,6 @@ public class StudentDashboardPayloadBuilder(
 		int? GrNo,
 		string? PhotoBlobName);
 
-	private sealed record StudentDashboardAttendanceRow(DateTime Date, AttendanceStatus Status,
-		double PresentCredit, double DenominatorCredit, bool HasApprovedLeave);
 
 	private sealed record AttendanceGroupKey(Guid AcademicYearId, Guid StandardId, Guid DivisionId);
 }

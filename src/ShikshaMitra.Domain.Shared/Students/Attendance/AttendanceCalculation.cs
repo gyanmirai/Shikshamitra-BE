@@ -12,6 +12,9 @@ public sealed record AttendanceCalculationResult(int ExpectedDays, int RecordedD
 /// <summary>One date is one attendance outcome, even when dated placements span multiple divisions.</summary>
 public static class AttendanceCalculation
 {
+	public static double? CalculatePercentage(double presentCredit, double denominator) =>
+		denominator == 0 ? null : Math.Round(presentCredit * 100d / denominator, 2);
+
 	public static AttendanceCalculationResult Calculate(IEnumerable<AttendanceCalculationDay> source)
 	{
 		var rows = source.GroupBy(d => d.Date.Date).Select(g => g.Count(d => d.Recorded) > 1
@@ -22,7 +25,7 @@ public static class AttendanceCalculation
 		var presentCredit = recorded.Sum(d => d.PresentCredit);
 		var denominator = recorded.Sum(d => d.DenominatorCredit);
 		return new(expected.Count, recorded.Count, expected.Count - recorded.Count, recorded.Count(d => d.Status == AttendanceStatus.Present),
-			presentCredit, denominator, denominator == 0 ? null : Math.Round(presentCredit * 100d / denominator, 2),
+			presentCredit, denominator, CalculatePercentage(presentCredit, denominator),
 			rows.Any(d => d.IsProvisional) || expected.Count > recorded.Count);
 	}
 }

@@ -89,7 +89,7 @@ public partial class StudentEnrollment : FullAuditedAggregateRoot<Guid>, IMultiT
 	}
 
     /// <summary>Marks this enrollment as inactive (e.g. student transferred out).</summary>
-    public void Deactivate(DateTime? effectiveDate = null) { CaptureAttendancePlacement(effectiveDate); IsActive = false; RecordAttendancePlacement(effectiveDate); }
+    public void Deactivate(DateTime? effectiveDate = null) { CaptureAttendancePlacement(effectiveDate); IsActive = false; RecordAttendancePlacement(effectiveDate, deactivate: true); }
 
     /// <summary>Re-activates a previously deactivated enrollment.</summary>
     public void Activate(DateTime? effectiveDate = null) { CaptureAttendancePlacement(effectiveDate); IsActive = true; RecordAttendancePlacement(effectiveDate); }

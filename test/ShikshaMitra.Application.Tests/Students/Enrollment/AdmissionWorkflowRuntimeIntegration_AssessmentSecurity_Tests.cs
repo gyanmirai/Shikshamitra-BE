@@ -39,6 +39,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		});
 		var summary = await service.GetAsync(application.Id, stageId);
 		var booked = await service.BookAsync(application.Id, stageId, new() { SessionId = session.Id, ConcurrencyStamp = summary.ConcurrencyStamp });
+		booked.ConcurrencyStamp.ShouldNotBe(summary.ConcurrencyStamp);
+		(await _applicationAppService.GetAsync(application.Id)).ConcurrencyStamp.ShouldBe(booked.ConcurrencyStamp);
 		booked.CanRecordAttendance.ShouldBeFalse();
 		booked.CanRecordResult.ShouldBeFalse();
 		var stale = await Should.ThrowAsync<BusinessException>(() => service.BookAsync(application.Id, stageId,
@@ -56,6 +58,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		full.Code.ShouldBe(AdmissionAssessmentErrorCodes.CapacityExceeded);
 		var attempt = booked.Attempts.Single();
 		await service.CancelAttemptAsync(attempt.Id, new() { ConcurrencyStamp = attempt.ConcurrencyStamp, Notes = "Reschedule" });
+		(await service.GetAsync(application.Id, stageId)).ConcurrencyStamp.ShouldNotBe(booked.ConcurrencyStamp);
 		(await service.GetSessionsAsync(offering.Id, definitionId)).Single().BookedCount.ShouldBe(0);
 		var otherBooking = await service.BookAsync(otherApplication.Id, otherSummary.StageInstanceId,
 			new() { SessionId = session.Id, ConcurrencyStamp = otherSummary.ConcurrencyStamp });

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -123,7 +123,7 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 				var record = ambiguous ? null : dateRecords?.SingleOrDefault(); var entry = record?.Entry;
 				var recordedApplicability = record?.Submitted == true && entry?.ExpectedAtSubmission.HasValue == true;
 				var eligible = recordedApplicability ? entry!.ExpectedAtSubmission!.Value : memberExpected && applicable.IsExpected && date <= currentSchoolDate;
-				var expected = eligible && !(entry?.ExcludedFromPercentage ?? false);
+				var expected = eligible && !(record?.Submitted == true && entry?.ExcludedFromPercentage == true);
 				if (strengthFacts != null)
 				{
 					if (!eligible) continue;
@@ -138,11 +138,11 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 				}
 				daily!.Add(new() { Date = date, Status = entry?.Status ?? AttendanceStatus.Pending, Late = entry?.Late ?? false,
 					HalfDay = entry?.HalfDay ?? false, HasApprovedLeave = entry?.HasApprovedLeave ?? false, Remarks = entry?.Remarks, Expected = expected,
-					Recorded = !ambiguous && expected && entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent,
+					Recorded = !ambiguous && record?.Submitted == true && expected && entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent,
 					PresentCredit = entry?.PresentCredit ?? (entry?.Status == AttendanceStatus.Present ? 1 : 0), DenominatorCredit = entry?.DenominatorCredit ?? 1,
 					IsProvisional = ambiguous || expected && (record?.Submitted != true || entry?.HasPolicySnapshot != true) || !member.AttendanceStartDate.HasValue ||
 						!recordedApplicability && memberExpected && date <= currentSchoolDate && applicable.IsProvisional,
-					ExclusionReason = ambiguous ? "Conflicting historical attendance records require review" : expected ? null : entry?.ExcludedFromPercentage == true ? "Approved leave excluded by recorded policy" : !memberExpected ? "No confirmed attendance membership" : date > currentSchoolDate ? "Future date" : applicable.Reason });
+					ExclusionReason = ambiguous ? "Conflicting historical attendance records require review" : expected ? null : record?.Submitted == true && entry?.ExcludedFromPercentage == true ? "Approved leave excluded by recorded policy" : !memberExpected ? "No confirmed attendance membership" : date > currentSchoolDate ? "Future date" : applicable.Reason });
 			}
 			if (daily == null) continue;
 			var row = new AttendanceSummaryDto { StudentId = student.Id, EnrollmentId = member.Id, AcademicYearId = yearId, ReportDivisionIds = [divisionId],

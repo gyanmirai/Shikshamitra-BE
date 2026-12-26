@@ -35,11 +35,8 @@ public class AcademicInsightsStudentReader(IStudentRepository students, StudentS
 		var today = Mobile.MobileAcademicContextAppService.SchoolToday; var start = today.AddDays(-30);
 		var days = (await studentScope.ApplyCurrentUserAttendanceDayScopeAsync(await attendanceDays.GetQueryableAsync())).Where(x =>
 			x.TenantId == c.TenantId && x.AcademicYearId == c.Input.AcademicYearId && Enumerable.Contains(divisions, x.DivisionId) && x.IsSubmitted && x.Date >= start && x.Date <= today);
-		var attendance = from entry in await attendanceEntries.GetQueryableAsync()
-			join day in days on entry.AttendanceDayId equals day.Id
-			where entry.TenantId == c.TenantId && pupilIds.Contains(entry.StudentId) && !entry.ExcludedFromPercentage && entry.Status != AttendanceStatus.Pending
-			group entry by entry.StudentId into g
-			select new { StudentId = g.Key, Denominator = g.Sum(x => x.DenominatorCredit), Present = g.Sum(x => x.PresentCredit ?? (x.Status == AttendanceStatus.Present ? 1d : 0d)) };
+		var entries = (await attendanceEntries.GetQueryableAsync()).Where(entry => entry.TenantId == c.TenantId && pupilIds.Contains(entry.StudentId));
+		var attendance = AttendanceCreditRead.QueryStudentSummaries(AttendanceCreditRead.Query(entries, days));
 		var published = (await headers.GetQueryableAsync()).Where(x => x.TenantId == c.TenantId && (x.Status == ExamResultStatus.Published || x.Status == ExamResultStatus.Frozen));
 		var scores = from result in await results.GetQueryableAsync()
 			join header in published on result.ResultHeaderId equals header.Id
@@ -49,10 +46,10 @@ public class AcademicInsightsStudentReader(IStudentRepository students, StudentS
 			group result by result.StudentId into g
 			select new { StudentId = g.Key, Score = g.Average(x => x.Percentage) };
 		var scatter = from pupil in pupils
-			join a in attendance.Where(x => x.Denominator > 0) on pupil.Id equals a.StudentId
+			join a in attendance.Where(x => x.DenominatorCredit > 0) on pupil.Id equals a.StudentId
 			join score in scores on pupil.Id equals score.StudentId
 			orderby pupil.FirstName, pupil.LastName, pupil.Id
-			select new { pupil.Id, Name = (pupil.FirstName ?? "") + " " + (pupil.LastName ?? ""), Attendance = a.Present * 100 / a.Denominator, score.Score };
+			select new { pupil.Id, Name = (pupil.FirstName ?? "") + " " + (pupil.LastName ?? ""), Attendance = a.PresentCredit * 100 / a.DenominatorCredit, score.Score };
 		var matched = await AsyncExecuter.CountAsync(scatter);
 		var points = matched == 0 ? [] : await AsyncExecuter.ToListAsync(scatter.Take(60));
 		return new() { Key = "student360", Status = total == 0 ? "empty" : "ready",

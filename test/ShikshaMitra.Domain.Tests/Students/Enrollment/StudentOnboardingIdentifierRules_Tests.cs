@@ -89,6 +89,55 @@ public class StudentOnboardingIdentifierRules_Tests
 		student.RollNo.ShouldBe(2);
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Roll_lock_is_scoped_to_year_and_division_and_legacy_values_are_preserved(bool legacy)
+	{
+		var student = CreateStudent();
+		var sourceYear = student.AcademicYearId!.Value;
+		var sourceDivision = student.DivisionId;
+		var newYear = Guid.NewGuid();
+		var newDivision = Guid.NewGuid();
+		student.AssignRollNo(7);
+		student.AssignGrNumber("GR-1001", 1001);
+		student.SetIdentifierLocked("gr", true);
+		if (legacy) student.ExtraProperties["IdentifierLocked:roll"] = true;
+		else student.SetIdentifierLocked("roll", true);
+
+		Should.Throw<BusinessException>(() => student.AssignRollNo(8)).Code.ShouldBe(IdentifierLocked);
+		student.UpdateAcademicPlacementAndRoll(newYear, student.AcademicBoardId!.Value, student.AcademicMediumId,
+			student.AcademicMediumStageId!.Value, student.StandardId, newDivision, 1);
+
+		student.RollNo.ShouldBe(1);
+		student.IsIdentifierLocked("roll").ShouldBeFalse();
+		student.IsRollNumberLocked(sourceYear, sourceDivision).ShouldBeTrue();
+		student.IsIdentifierLocked("gr").ShouldBeTrue();
+		student.AssignRollNo(2);
+		student.SetIdentifierLocked("roll", true);
+		Should.Throw<BusinessException>(() => student.AssignRollNo(3)).Code.ShouldBe(IdentifierLocked);
+	}
+
+	[Fact]
+	public void Entering_a_locked_target_division_assigns_its_initial_roll_and_honors_its_lock()
+	{
+		var student = CreateStudent();
+		var target = Guid.NewGuid();
+		student.AssignRollNo(7);
+		student.SetRollNumberLocked(student.AcademicYearId, target, true);
+		student.IsIdentifierLocked("roll").ShouldBeFalse();
+
+		student.UpdateAcademicPlacementAndRoll(student.AcademicYearId!.Value, student.AcademicBoardId!.Value,
+			student.AcademicMediumId, student.AcademicMediumStageId!.Value, student.StandardId, target, 1);
+
+		student.RollNo.ShouldBe(1);
+		student.IsIdentifierLocked("roll").ShouldBeTrue();
+		Should.Throw<BusinessException>(() => student.AssignRollNo(2)).Code.ShouldBe(IdentifierLocked);
+		Should.Throw<BusinessException>(() => student.UpdateAcademicPlacementAndRoll(student.AcademicYearId!.Value,
+			student.AcademicBoardId!.Value, student.AcademicMediumId, student.AcademicMediumStageId!.Value,
+			student.StandardId, target, 2)).Code.ShouldBe(IdentifierLocked);
+	}
+
 	[Fact]
 	public void New_students_can_receive_their_first_numbers_when_identifier_locks_are_already_set()
 	{

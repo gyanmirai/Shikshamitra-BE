@@ -21,6 +21,7 @@ public static class AttendanceOperationErrorCodes
 	public const string InvalidDateRange = "StudentAttendance:InvalidDateRange";
 	public const string InvalidStatus = "StudentAttendance:InvalidStatus";
 	public const string LeaveObservationConflictRequiresReason = "StudentAttendance:LeaveObservationConflictRequiresReason";
+	public const string LeaveSelfApproval = "StudentAttendance:LeaveSelfApproval";
 	public const string NoRecordedAttendanceToCorrect = "StudentAttendance:NoRecordedAttendanceToCorrect";
 	public const string OverlappingApprovedLeave = "StudentAttendance:OverlappingApprovedLeave";
 	public const string PlacementRequired = "StudentAttendance:PlacementRequired";

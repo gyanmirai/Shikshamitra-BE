@@ -78,7 +78,7 @@ public class StudentIdentifierSeries : FullAuditedAggregateRoot<Guid>, IMultiTen
 		return sequence;
 	}
 
-	private string FormatSequence(long sequence) =>
+	public string FormatSequence(long sequence) =>
 		$"{Prefix}{sequence.ToString(CultureInfo.InvariantCulture).PadLeft(Padding, '0')}{Suffix}";
 
 	public void EnsureAvailable(DateTime at)

@@ -139,8 +139,12 @@ public partial class StudentOnboardingAppService
 		var query = await GetScopedCasesAsync();
 		if (input.EnteredToday == true)
 		{
-			var from = AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now).Date.AddHours(-5.5);
-			var until = from.AddDays(1);
+			var fromUtc = DateTime.SpecifyKind(
+				AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now).Date.AddHours(-5.5), DateTimeKind.Utc);
+			// Creation auditing follows the ABP clock's storage convention.
+			var from = Clock.Kind == DateTimeKind.Utc ? fromUtc : fromUtc.ToLocalTime();
+			var untilUtc = fromUtc.AddDays(1);
+			var until = Clock.Kind == DateTimeKind.Utc ? untilUtc : untilUtc.ToLocalTime();
 			query = query.Where(item => item.CreationTime >= from && item.CreationTime < until);
 		}
 		if (input.Status.HasValue) query = query.Where(item => item.Status == input.Status.Value);
@@ -909,10 +913,10 @@ public partial class StudentOnboardingAppService
 			student.AssignGrNumber(allocation.Value, legacyGrNo);
 			await allocationRepository.UpdateAsync(allocation, false);
 		}
-		student.UpdateAcademicPlacement(onboardingCase.AcademicYearId, onboardingCase.IntendedBoardId,
+		student.UpdateAcademicPlacementAndRoll(onboardingCase.AcademicYearId, onboardingCase.IntendedBoardId,
 			onboardingCase.IntendedMediumId, onboardingCase.IntendedStageId, onboardingCase.IntendedStandardId,
-			onboardingCase.DivisionId);
-		student.AssignRollNo(onboardingCase.RollNumber);
+			onboardingCase.DivisionId, onboardingCase.RollNumber,
+			onboardingCase.IsIdentifierLocked("roll") || await IsDivisionIdentifierGroupLockedAsync(onboardingCase.DivisionId, onboardingCase.AcademicYearId, "roll"));
 		if (reviewedReturn) student.ChangeOperationalStatus(StudentStatus.Active, "Reviewed Records return activated through Student Onboarding.");
 		else student.ChangeStatus(StudentLifeCycleStatusEnum.Enrolled);
 		await studentRepository.UpdateAsync(student, false);
@@ -978,6 +982,8 @@ public partial class StudentOnboardingAppService
 			}
 		}
 		onboardingCase.Cancel(input.Reason, now);
+		await LazyServiceProvider.LazyGetRequiredService<AdmissionSeatReleaseService>()
+			.ReleaseAsync(onboardingCase.ApplicationId, CurrentUser.Id ?? throw new Volo.Abp.Authorization.AbpAuthorizationException(), "Onboarding cancelled", now);
 		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnClosureService>()
 			.CloseCancelledOnboardingAsync(onboardingCase);
 		await caseRepository.UpdateAsync(onboardingCase, false);
@@ -1604,7 +1610,7 @@ public partial class StudentOnboardingAppService
 			FeeStructureConfirmed = feeConfirmed,
 			GrNumberLocked = onboardingCase.IsIdentifierLocked("gr") || (listStudent?.IsIdentifierLocked("gr") ?? student?.IsIdentifierLocked("gr")) == true ||
 				(listReadContext != null || detailReadContext != null ? readDivision?.IsIdentifierLocked(onboardingCase.AcademicYearId, "gr") == true : await IsDivisionIdentifierGroupLockedAsync(onboardingCase.DivisionId, onboardingCase.AcademicYearId, "gr")),
-			RollNumberLocked = onboardingCase.IsIdentifierLocked("roll") || (listStudent?.IsIdentifierLocked("roll") ?? student?.IsIdentifierLocked("roll")) == true ||
+			RollNumberLocked = onboardingCase.IsIdentifierLocked("roll") || (listStudent?.IsRollNumberLocked(onboardingCase.AcademicYearId, onboardingCase.DivisionId) ?? student?.IsRollNumberLocked(onboardingCase.AcademicYearId, onboardingCase.DivisionId)) == true ||
 				(listReadContext != null || detailReadContext != null ? readDivision?.IsIdentifierLocked(onboardingCase.AcademicYearId, "roll") == true : await IsDivisionIdentifierGroupLockedAsync(onboardingCase.DivisionId, onboardingCase.AcademicYearId, "roll")),
 			RollChangeReasonRequired = accountConfiguration?.ResolveRule("rollNumber", onboardingCase, Clock.Now) is { } rollSettings && OnboardingRuleConfiguration.Boolean(rollSettings, "requireChangeReason"),
 			RollNumberRuleName = includeEvents && onboardingCase.DivisionId.HasValue && !onboardingCase.RollNumber.HasValue &&

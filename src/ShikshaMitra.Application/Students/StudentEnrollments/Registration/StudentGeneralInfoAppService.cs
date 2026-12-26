@@ -10,6 +10,7 @@ using ShikshaMitra.TenantSettings.AcademicSetups.Standards;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Registration;
 
@@ -53,11 +54,12 @@ public class StudentGeneralInfoAppService : StudentRegistrationBaseAppService,
 
 		scope?.RequireContext(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
 		var result = ObjectMapper.Map<Student, StudentGeneralDetailsDto>(student);
-		await ApplyComplianceMaskAsync(studentId, result);
+		await ApplyComplianceMaskAsync(student, result);
 
 		return new(result, student.DivisionId, student.AdditionalDetail?.ProfilePictureUrl);
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<StudentGeneralDetailsDto> UpdateGeneralInfoAsync(Guid studentId, UpdateGeneralInfoDto input)
 	{
 		var student = await GetScopedRegistrationStudentAsync(
@@ -66,7 +68,8 @@ public class StudentGeneralInfoAppService : StudentRegistrationBaseAppService,
 			StudentRegistrationErrorCodes.InvalidStudentStatusForGeneralInfo,
 			forProfileWrite: true);
 
-		if (student.Status is StudentLifeCycleStatusEnum.Enrolled or StudentLifeCycleStatusEnum.InActive or StudentLifeCycleStatusEnum.Left)
+		var operational = IsOperational(student);
+		if (operational)
 		{
 			if ((input.AcademicMediumId.HasValue && input.AcademicMediumId != student.AcademicMediumId) ||
 				(input.StandardId.HasValue && input.StandardId != student.StandardId) ||
@@ -82,6 +85,14 @@ public class StudentGeneralInfoAppService : StudentRegistrationBaseAppService,
 			nameof(UpdateGeneralInfoAsync),
 			student.AdditionalDetail?.InquiryPreferenceId);
 
+		var panNo = StudentSensitiveValue.PreserveMasked(input.PanNo, student.AdditionalDetail?.PanNo);
+		if (!operational)
+		{
+			panNo = await ResolveRegistrationPanAsync(student, input.PanNo);
+			await identityComplianceAppService.CaptureRegistrationIdentityAsync(student, input.AadharNo, input.ApparId,
+				input.PennNo, BuildStudentName(input.FirstName, input.MiddleName, input.LastName));
+		}
+
 		student.UpdateGeneralInformation(input.FirstName, input.MiddleName, input.LastName);
 
 		student.AdditionalDetail?.UpdateGeneralInformation(
@@ -90,7 +101,7 @@ public class StudentGeneralInfoAppService : StudentRegistrationBaseAppService,
 			input.ProfilePictureUrl,
 			null,
 			null,
-			input.PanNo,
+			panNo,
 			null,
 			input.Religion,
 			input.FamilyCast,
@@ -122,18 +133,13 @@ public class StudentGeneralInfoAppService : StudentRegistrationBaseAppService,
 		}
 
 		await studentRepository.UpdateAsync(student, autoSave: true);
-		// The profile form receives masked identity numbers. Keep the verified
-		// compliance record intact when an enrolled student's details are edited.
-		var compliance = student.Status is StudentLifeCycleStatusEnum.Enrolled or StudentLifeCycleStatusEnum.InActive or StudentLifeCycleStatusEnum.Left
-			? await identityComplianceAppService.GetAsync(student.Id)
-			: await UpsertComplianceAsync(student.Id, input);
-
 		var result = ObjectMapper.Map<Student, StudentGeneralDetailsDto>(student);
-		ApplyComplianceMask(result, compliance);
+		await ApplyComplianceMaskAsync(student, result);
 
 		return result;
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<StudentGeneralDetailsDto> CreateDirectRegistrationAsync(CreateDirectRegistrationDto createRegistrationDto)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Add);
@@ -203,13 +209,14 @@ public class StudentGeneralInfoAppService : StudentRegistrationBaseAppService,
 			country: createRegistrationDto.Country,
 			pincode: createRegistrationDto.Pincode);
 
+		var panNo = await ResolveRegistrationPanAsync(student, createRegistrationDto.PanNo);
 		student.AdditionalDetail?.UpdateGeneralInformation(
 			createRegistrationDto.DateOfBirth,
 			createRegistrationDto.Gender,
 			createRegistrationDto.ProfilePictureUrl,
 			null,
 			null,
-			createRegistrationDto.PanNo,
+			panNo,
 			null,
 			createRegistrationDto.Religion,
 			createRegistrationDto.FamilyCast,
@@ -226,19 +233,45 @@ public class StudentGeneralInfoAppService : StudentRegistrationBaseAppService,
 		student.ChangeStatus(StudentLifeCycleStatusEnum.Registration);
 
 		await studentRepository.InsertAsync(student, autoSave: true);
-		var compliance = await UpsertComplianceAsync(student.Id, createRegistrationDto);
+		await identityComplianceAppService.CaptureRegistrationIdentityAsync(student, createRegistrationDto.AadharNo,
+			createRegistrationDto.ApparId, createRegistrationDto.PennNo,
+			BuildStudentName(createRegistrationDto.FirstName, createRegistrationDto.MiddleName, createRegistrationDto.LastName));
+		await CurrentUnitOfWork!.SaveChangesAsync();
 
 		var result = ObjectMapper.Map<Student, StudentGeneralDetailsDto>(student);
-		ApplyComplianceMask(result, compliance);
+		await ApplyComplianceMaskAsync(student, result);
 
 		return result;
 	}
 
-	private async Task ApplyComplianceMaskAsync(Guid studentId, StudentGeneralDetailsDto result)
+	private async Task ApplyComplianceMaskAsync(Student student, StudentGeneralDetailsDto result)
 	{
-		var compliance = await identityComplianceAppService.GetAsync(studentId);
+		if (!IsOperational(student) && !await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View))
+		{
+			// General registration access does not grant the separate identity-compliance read.
+			result.AdharNo = null;
+			result.ApparId = null;
+			result.PanNo = null;
+			return;
+		}
+		var compliance = await identityComplianceAppService.GetAsync(student.Id);
 		ApplyComplianceMask(result, compliance);
 	}
+
+	private async Task<string?> ResolveRegistrationPanAsync(Student student, string? input)
+	{
+		var current = student.AdditionalDetail?.PanNo;
+		if (string.IsNullOrWhiteSpace(input)) return current;
+		if (StudentSensitiveValue.IsMasked(input)) return StudentSensitiveValue.PreserveMasked(input, current);
+		if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.ManageSensitive)) return input;
+		if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View) &&
+			string.Equals(input.Trim(), current, StringComparison.OrdinalIgnoreCase)) return current;
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.ManageSensitive);
+		return input;
+	}
+
+	private static bool IsOperational(Student student) =>
+		student.Status is StudentLifeCycleStatusEnum.Enrolled or StudentLifeCycleStatusEnum.InActive or StudentLifeCycleStatusEnum.Left;
 
 	private async Task UpdateAcademicPlacementAsync(Student student, UpdateGeneralInfoDto input)
 	{
@@ -304,6 +337,7 @@ public class StudentGeneralInfoAppService : StudentRegistrationBaseAppService,
 
 	private static void ApplyComplianceMask(StudentGeneralDetailsDto result, StudentIdentityComplianceDto compliance)
 	{
+		result.PanNo = StudentSensitiveValue.Mask(result.PanNo);
 		result.AdharNo = compliance.AadhaarMasked;
 		result.AadhaarMasked = compliance.AadhaarMasked;
 		result.AadhaarVerificationStatus = compliance.AadhaarVerificationStatus;
@@ -316,18 +350,6 @@ public class StudentGeneralInfoAppService : StudentRegistrationBaseAppService,
 		result.RteStatus = compliance.RteStatus;
 		result.ScholarshipStatus = compliance.ScholarshipStatus;
 	}
-
-	private Task<StudentIdentityComplianceDto> UpsertComplianceAsync(Guid studentId, RegistrationGeneralInfoBaseDto input) =>
-		identityComplianceAppService.UpsertFromRegistrationAsync(studentId, new UpdateStudentIdentityComplianceDto
-		{
-			AadhaarNo = input.AadharNo,
-			AadhaarName = BuildStudentName(input.FirstName, input.MiddleName, input.LastName),
-			AadhaarVerificationStatus = string.IsNullOrWhiteSpace(input.AadharNo) ? IdentityVerificationStatus.NotProvided : IdentityVerificationStatus.Pending,
-			ApaarId = input.ApparId,
-			ApaarVerificationStatus = string.IsNullOrWhiteSpace(input.ApparId) ? IdentityVerificationStatus.NotProvided : IdentityVerificationStatus.Pending,
-			PenNumber = input.PennNo,
-			UdiseSyncStatus = UdiseSyncStatus.NotReady
-		});
 
 	private static string BuildStudentName(string firstName, string? middleName, string lastName) =>
 		$"{firstName} {middleName} {lastName}".Replace("  ", " ").Trim();

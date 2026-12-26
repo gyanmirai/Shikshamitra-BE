@@ -1,7 +1,5 @@
 using System;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
@@ -9,7 +7,6 @@ using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
-using Volo.Abp.Security.Encryption;
 
 namespace ShikshaMitra.Students.Compliance;
 
@@ -18,7 +15,7 @@ namespace ShikshaMitra.Students.Compliance;
 public class StudentIdentityComplianceAppService(
 	IRepository<StudentIdentityCompliance, Guid> complianceRepository,
 	StudentScopeAccessService studentScopeAccessService,
-	IStringEncryptionService stringEncryptionService,
+	IStudentIdentityProtection identityProtection,
 	IGuidGenerator guidGenerator) : ApplicationService, IStudentIdentityComplianceAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View)]
@@ -35,10 +32,10 @@ public class StudentIdentityComplianceAppService(
 	public async Task<StudentIdentityComplianceDto> UpdateAsync(Guid studentId, UpdateStudentIdentityComplianceDto input)
 	{
 		await studentScopeAccessService.GetStudentAsync(studentId, nameof(UpdateAsync));
-		return await UpsertFromRegistrationAsync(studentId, input);
+		return await UpdateComplianceAsync(studentId, input);
 	}
 
-	internal async Task<StudentIdentityComplianceDto> UpsertFromRegistrationAsync(Guid studentId, UpdateStudentIdentityComplianceDto input)
+	private async Task<StudentIdentityComplianceDto> UpdateComplianceAsync(Guid studentId, UpdateStudentIdentityComplianceDto input)
 	{
 		var compliance = await GetOrCreateAsync(studentId);
 
@@ -60,8 +57,8 @@ public class StudentIdentityComplianceAppService(
 		if (!shouldPreserveExistingAadhaar)
 		{
 			compliance.SetAadhaar(
-				string.IsNullOrWhiteSpace(aadhaar) ? null : stringEncryptionService.Encrypt(aadhaar),
-				string.IsNullOrWhiteSpace(aadhaar) ? null : Sha256(aadhaar),
+				string.IsNullOrWhiteSpace(aadhaar) ? null : identityProtection.ProtectAadhaar(CurrentTenant.Id, aadhaar),
+				string.IsNullOrWhiteSpace(aadhaar) ? null : identityProtection.AadhaarLookup(CurrentTenant.Id, aadhaar),
 				string.IsNullOrWhiteSpace(aadhaar) ? null : aadhaar[^4..],
 				input.AadhaarName,
 				input.AadhaarVerificationStatus);
@@ -90,6 +87,32 @@ public class StudentIdentityComplianceAppService(
 		return MapToDto(compliance);
 	}
 
+	/// <summary>Registration captures supplied identifiers without replacing the separate compliance record.</summary>
+	internal async Task CaptureRegistrationIdentityAsync(Student student, string? aadhaar, string? apaar,
+		string? pen, string? documentName)
+	{
+		if (IsMaskedAadhaar(aadhaar)) aadhaar = null;
+		apaar = NormalizeIdentifier(apaar);
+		pen = NormalizeIdentifier(pen);
+		if (string.IsNullOrWhiteSpace(aadhaar) && apaar == null && pen == null) return;
+
+		const string manageSensitive = ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.ManageSensitive;
+		if (!await AuthorizationService.IsGrantedAsync(manageSensitive))
+		{
+			// A read-authorized form may echo the displayed APAAR/PEN unchanged.
+			// Raw Aadhaar writes and new identifiers still require the owning action grant.
+			if (string.IsNullOrWhiteSpace(aadhaar) &&
+				await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View))
+			{
+				var current = await complianceRepository.FirstOrDefaultAsync(x => x.StudentId == student.Id);
+				if ((apaar == null || apaar == current?.ApaarId) && (pen == null || pen == current?.PenNumber)) return;
+			}
+			await AuthorizationService.CheckAsync(manageSensitive);
+		}
+
+		await CaptureAdmissionIdentityAsync(student, aadhaar, apaar, pen, null, documentName);
+	}
+
 	/// <summary>Admission creates unverified identity data without resetting existing consent or benefit facts.</summary>
 	internal async Task CaptureAdmissionIdentityAsync(Student student, string? aadhaar, string? apaar,
 		string? pen, string? udise, string? documentName)
@@ -100,10 +123,11 @@ public class StudentIdentityComplianceAppService(
 		var compliance = await GetOrCreateAsync(student.Id);
 		if (!string.IsNullOrWhiteSpace(aadhaar))
 		{
-			var digits = NormalizeDigits(aadhaar)!;
-			if (digits.Length != 12) throw new BusinessException("StudentCompliance:AadhaarInvalid");
-			if (Sha256(digits) != compliance.AadhaarHash)
-				compliance.SetAadhaar(stringEncryptionService.Encrypt(digits), Sha256(digits), digits[^4..], documentName, IdentityVerificationStatus.Pending);
+			var digits = NormalizeDigits(aadhaar);
+			if (digits?.Length != 12) throw new BusinessException("StudentCompliance:AadhaarInvalid");
+			var fingerprint = identityProtection.AadhaarLookup(CurrentTenant.Id, digits);
+			if (fingerprint != compliance.AadhaarHash)
+				compliance.SetAadhaar(identityProtection.ProtectAadhaar(CurrentTenant.Id, digits), fingerprint, digits[^4..], documentName, IdentityVerificationStatus.Pending);
 		}
 		if (!string.IsNullOrWhiteSpace(apaar) && NormalizeIdentifier(apaar) != compliance.ApaarId)
 			compliance.SetApaar(NormalizeIdentifier(apaar), compliance.ApaarConsentStatus, compliance.ApaarConsentDate, IdentityVerificationStatus.Pending);
@@ -201,9 +225,4 @@ public class StudentIdentityComplianceAppService(
 		value.Trim().StartsWith("XXXX", StringComparison.OrdinalIgnoreCase) &&
 		NormalizeDigits(value)?.Length == 4;
 
-	private static string Sha256(string value)
-	{
-		var hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
-		return Convert.ToHexString(hash);
-	}
 }

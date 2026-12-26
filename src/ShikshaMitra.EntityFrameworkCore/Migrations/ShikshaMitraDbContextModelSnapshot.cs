@@ -10121,14 +10121,6 @@ namespace ShikshaMitra.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
-                    b.Property<decimal?>("OpeningBalance")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("numeric(18,2)");
-
-                    b.Property<Guid?>("PayrollFundingVersion")
-                        .IsConcurrencyToken()
-                        .HasColumnType("uuid");
-
                     b.Property<bool>("IsDefault")
                         .HasColumnType("boolean");
 
@@ -10149,6 +10141,14 @@ namespace ShikshaMitra.Migrations
                     b.Property<string>("NormalizedCode")
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
+
+                    b.Property<decimal?>("OpeningBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid?>("PayrollFundingVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Purpose")
                         .HasColumnType("text");
@@ -30526,6 +30526,9 @@ namespace ShikshaMitra.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_AttendanceDay_Unique");
 
+                    b.HasIndex("TenantId", "AcademicYearId", "Date", "DivisionId")
+                        .HasDatabaseName("IX_AttendanceDay_Tenant_Year_Date_Division");
+
                     b.ToTable("AppAttendanceDays", (string)null);
                 });
 
@@ -30640,6 +30643,9 @@ namespace ShikshaMitra.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_AttendanceEntry_EnrollmentDate")
                         .HasFilter("\"EnrollmentId\" IS NOT NULL AND \"IsDeleted\" = false");
+
+                    b.HasIndex("TenantId", "SchoolDate")
+                        .HasDatabaseName("IX_AttendanceEntry_Tenant_SchoolDate");
 
                     b.ToTable("AppAttendanceEntries", (string)null);
                 });
@@ -34128,8 +34134,7 @@ namespace ShikshaMitra.Migrations
                         .HasColumnType("character varying(200)");
 
                     b.Property<string>("AccountNo")
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)");
+                        .HasColumnType("text");
 
                     b.Property<string>("AccountType")
                         .HasMaxLength(50)
@@ -34194,8 +34199,6 @@ namespace ShikshaMitra.Migrations
                         .HasColumnName("TenantId");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("AccountNo");
 
                     b.HasIndex("IFSCCode");
 
@@ -34537,7 +34540,8 @@ namespace ShikshaMitra.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("TenantId", "Name")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.ToTable("AppStudentDiaryRemarkCategories", (string)null);
                 });
@@ -34849,6 +34853,10 @@ namespace ShikshaMitra.Migrations
                     b.Property<string>("MiddleName")
                         .HasColumnType("text");
 
+                    b.PrimitiveCollection<string[]>("ParentContactLookupKeys")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
                     b.Property<string>("PostalCode")
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
@@ -34868,6 +34876,11 @@ namespace ShikshaMitra.Migrations
                         .HasColumnName("TenantId");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ParentContactLookupKeys")
+                        .HasDatabaseName("IX_AdmissionApplicant_ParentContactLookupKeys");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("ParentContactLookupKeys"), "gin");
 
                     b.HasIndex("ReservedStudentId")
                         .IsUnique()
@@ -37315,6 +37328,9 @@ namespace ShikshaMitra.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("LastModifierId");
 
+                    b.Property<DateTime?>("NextEmailDueAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("NormalizedPhone")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -37337,6 +37353,10 @@ namespace ShikshaMitra.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AdmissionOfferingId");
+
+                    b.HasIndex("NextEmailDueAt", "Id")
+                        .HasDatabaseName("IX_AdmissionInquiries_NextEmailDueAt")
+                        .HasFilter("\"IsDeleted\" = false AND \"TenantId\" IS NOT NULL AND \"NextEmailDueAt\" IS NOT NULL");
 
                     b.HasIndex("TenantId", "ApplicantId");
 
@@ -40656,6 +40676,10 @@ namespace ShikshaMitra.Migrations
                     b.Property<DateTime?>("AdmissionEffectiveDate")
                         .HasColumnType("date");
 
+                    b.PrimitiveCollection<Guid[]>("AttendancePlacementDivisionIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
                     b.Property<string>("AttendancePlacementHistoryJson")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -40735,6 +40759,11 @@ namespace ShikshaMitra.Migrations
                         .HasColumnName("TenantId");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AttendancePlacementDivisionIds")
+                        .HasDatabaseName("IX_StudentEnrollment_AttendancePlacementDivisions");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("AttendancePlacementDivisionIds"), "gin");
 
                     b.HasIndex("HouseId");
 
@@ -53079,8 +53108,7 @@ namespace ShikshaMitra.Migrations
                                 .HasColumnType("uuid");
 
                             b1.Property<string>("AadharNo")
-                                .HasMaxLength(20)
-                                .HasColumnType("character varying(20)");
+                                .HasColumnType("text");
 
                             b1.Property<string>("ContactNo")
                                 .HasMaxLength(20)
@@ -53328,8 +53356,7 @@ namespace ShikshaMitra.Migrations
                                 .HasColumnType("uuid");
 
                             b1.Property<string>("AadharNo")
-                                .HasMaxLength(20)
-                                .HasColumnType("character varying(20)");
+                                .HasColumnType("text");
 
                             b1.Property<string>("ContactNo")
                                 .HasMaxLength(20)
@@ -53577,8 +53604,7 @@ namespace ShikshaMitra.Migrations
                                 .HasColumnType("uuid");
 
                             b1.Property<string>("AadharNo")
-                                .HasMaxLength(20)
-                                .HasColumnType("character varying(20)");
+                                .HasColumnType("text");
 
                             b1.Property<string>("ContactNo")
                                 .HasMaxLength(20)

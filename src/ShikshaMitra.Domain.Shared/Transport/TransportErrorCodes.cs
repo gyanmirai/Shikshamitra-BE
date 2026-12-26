@@ -25,6 +25,9 @@ public static class TransportErrorCodes
 	public const string SeatLayoutInvalid = "TR:Setting:030011";
 	public const string SeatLayoutAlreadyExists = "TR:Setting:030012";
 	public const string SeatLayoutUnavailable = "TR:Setting:030013";
+	public const string ZoneAreaInUse = "TR:Setting:030014";
+	public const string ZoneAreaUnavailable = "TR:Setting:030015";
+	public const string SettingDeletionReviewChanged = "TR:Setting:030016";
 	public const string SeatLayoutCapacityMismatch = "TR:Vehicle:040007";
 	public const string SeatAllocationInvalid = "TR:Seating:120001";
 	public const string SeatAllocationConflict = "TR:Seating:120002";

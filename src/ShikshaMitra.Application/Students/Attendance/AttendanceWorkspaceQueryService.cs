@@ -106,13 +106,14 @@ public class AttendanceWorkspaceQueryService(StudentDirectoryQueryService direct
 			where day.TenantId == CurrentTenant.Id && entry.TenantId == CurrentTenant.Id && day.AcademicYearId == yearId &&
 				day.Date == date.Date && entry.Status != AttendanceStatus.Pending && Enumerable.Contains(studentIds, entry.StudentId)
 			orderby day.IsSubmitted descending, day.Id, entry.Id
-			select new { entry.StudentId, entry.Status, entry.Remarks, entry.Late, entry.HalfDay, entry.ApprovedLeaveId };
+			select new { entry.StudentId, entry.Status, entry.Remarks, entry.GuardianAbsenceReason, entry.Late, entry.HalfDay, entry.ApprovedLeaveId };
 		var observations = (await AsyncExecuter.ToListAsync(query)).ToLookup(entry => entry.StudentId);
 		foreach (var row in students)
 		{
 			var recorded = observations[row.StudentId].FirstOrDefault();
 			if (recorded == null) continue;
 			row.Status = recorded.Status; row.Remarks = recorded.Remarks; row.Late = recorded.Late; row.HalfDay = recorded.HalfDay;
+			row.GuardianAbsenceReason = recorded.GuardianAbsenceReason;
 			row.ApprovedLeaveId = recorded.ApprovedLeaveId;
 		}
 	}
@@ -128,13 +129,12 @@ public class AttendanceWorkspaceQueryService(StudentDirectoryQueryService direct
 	{
 		row.EnrollmentId = member.Enrollment.Id; row.RollNo = member.RollNumber;
 		row.Status = member.Entry?.Status ?? AttendanceStatus.Pending; row.Remarks = member.Entry?.Remarks;
+		row.GuardianAbsenceReason = member.Entry?.GuardianAbsenceReason;
 		row.Late = member.Entry?.Late ?? false; row.HalfDay = member.Entry?.HalfDay ?? false;
 		row.IsExpected = member.Expected; row.NotExpectedReason = member.Reason;
 		row.ApprovedLeaveId = member.Leave?.Id; row.ScheduleLabel = member.ScheduleLabel;
 		row.NeedsCreditCorrection = roster.Day?.IsSubmitted == true && member.Entry != null &&
 			AttendanceEntryRules.NeedsCreditCorrection(member.Entry, member.Leave, roster.Options);
-		row.RequiresCorrectionApproval = member.Entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent &&
-			(roster.Day?.IsLocked == true && roster.Options.LockedCorrectionRequiresApproval ||
-			 date < AttendanceSchoolDate.Today(roster.Options, Clock.Now) && roster.Options.PriorDayCorrectionRequiresApproval);
+		row.RequiresCorrectionApproval = AttendanceEntryRules.RequiresCorrectionApproval(member, roster.Day, date < AttendanceSchoolDate.Today(roster.Options, Clock.Now) && roster.Options.PriorDayCorrectionRequiresApproval);
 	}
 }

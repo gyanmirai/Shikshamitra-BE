@@ -246,7 +246,9 @@ public partial class AcademicReportGenerator
             var query = await GetExamExportMarksAsync(request.Filters.ExamId!.Value, request.Filters);
             // TotalMarks is the maximum of the first encountered subject in each grade, not the
             // largest maximum. Keep the legacy source order while retaining only grade accumulators.
-            await foreach (var mark in ((IAsyncEnumerable<ExamMark>)query).WithCancellation(cancellationToken))
+            var projected = query.Select(mark => new ExamExportMarkRecord(mark.Id, mark.StudentId, mark.SubjectId,
+                mark.DivisionId, mark.MarksObtained, mark.IsAbsent, mark.Feedback, mark.TenantId, 0, mark.AttendanceStatus));
+            await foreach (var mark in ((IAsyncEnumerable<ExamExportMarkRecord>)projected).WithCancellation(cancellationToken))
             {
                 if (mark.IsAbsent || (request.Filters.SubjectIds is { Count: > 0 } && !request.Filters.SubjectIds.Contains(mark.SubjectId))) continue;
                 var obtained = mark.MarksObtained ?? 0;

@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using Shouldly;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
@@ -16,6 +17,25 @@ namespace ShikshaMitra.EntityFrameworkCore.Tests.Students.Enrollment;
 
 public class AdmissionApplicantIdentityModelMapping_Tests : ShikshaMitraEntityFrameworkCoreTestBase
 {
+	[Fact]
+	public void Applicant_extra_properties_snapshot_treats_a_persisted_joining_date_as_unchanged()
+	{
+		var context = GetRequiredService<ShikshaMitraDbContext>();
+		var comparer = context.Model.FindEntityType(typeof(AdmissionApplicant))!
+			.FindProperty(nameof(AdmissionApplicant.ExtraProperties))!.GetValueComparer()!;
+		const string joiningDate = "AdmissionStudentField.Academic.JoiningDate";
+		var extras = new ExtraPropertyDictionary { [joiningDate] = "2026-06-15", ["Other"] = "Synthetic" };
+		var snapshot = (ExtraPropertyDictionary)comparer.Snapshot(extras)!;
+
+		comparer.Equals(extras, snapshot).ShouldBeTrue();
+		comparer.GetHashCode(extras).ShouldBe(comparer.GetHashCode(snapshot));
+		extras[joiningDate] = "2026-07-15";
+		comparer.Equals(extras, snapshot).ShouldBeFalse();
+		extras[joiningDate] = "2026-06-15";
+		extras["Other"] = "Edited";
+		comparer.Equals(extras, snapshot).ShouldBeFalse();
+	}
+
 	[Fact]
 	public void Reservation_is_required_immutable_globally_unique_and_has_no_Student_foreign_key()
 	{

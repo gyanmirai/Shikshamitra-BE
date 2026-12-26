@@ -124,6 +124,15 @@ public partial class AdmissionApplication : FullAuditedAggregateRoot<Guid>, IMul
 	public Guid? CurrentStageInstanceId { get; private set; }
 	public DateTime? LastSavedAt { get; private set; }
 	public DateTime? SubmittedAt { get; private set; }
+
+	/// <summary>Records a successful change to related evidence or workflow data under this application's concurrency token.</summary>
+	public void RecordRelatedChange()
+	{
+		// ABP renews the concurrency stamp when a tracked application is actually modified.
+		// Persist a revision marker so child-only writes participate in the same optimistic update.
+		this.SetProperty("RelatedChangeRevision", Guid.NewGuid().ToString("N"));
+	}
+
 	protected AdmissionApplication()
 	{
 		// EF materializes these required columns after this ORM constructor.

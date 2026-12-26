@@ -32,10 +32,23 @@ public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid>
 	internal async Task<(long Sequence, string Value)> NextAvailableAsync(StudentIdentifierSeries series,
 		Guid studentId, Guid? allocationId, GrCollisionReadContext read, DateTime now)
 	{
-		(long Sequence, string Value) candidate;
-		do candidate = series.Allocate(now);
-		while (await IsInUseAsync(candidate.Value, studentId, allocationId, read));
-		return candidate;
+		var candidate = series.Allocate(now);
+		if (!await IsInUseAsync(candidate.Value, studentId, allocationId, read)) return candidate;
+		// Dense ranges are checked in bounded groups. Consume only through the first free value.
+		const int batchSize = 64;
+		while (true)
+		{
+			series.EnsureAvailable(now);
+			var start = series.NextSequence;
+			var count = (int)Math.Min(batchSize, (series.MaximumSequence ?? long.MaxValue) - start + 1);
+			var values = Enumerable.Range(0, count).Select(offset => series.FormatSequence(start + offset)).ToArray();
+			var occupied = await ReadOccupiedCandidatesAsync(values, studentId, allocationId, read);
+			foreach (var value in values)
+			{
+				candidate = series.Allocate(now);
+				if (!occupied.Contains(value)) return candidate;
+			}
+		}
 	}
 
 	internal async Task<StudentIdentifierSeries?> GetSeriesAsync(OnboardingRuleConfiguration configuration,
@@ -119,6 +132,42 @@ public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid>
 		// Keep historical assignments and reservations in their uniqueness scope.
 		using var includeHistorical = softDelete.Disable();
 		var numeric = int.TryParse(value, out var number) ? (int?)number : null;
+		var (assigned, reserved) = await CollisionQueriesAsync(studentId, allocationId, read);
+		if (await AsyncExecuter.AnyAsync(reserved.Where(a => a.Value == value)) ||
+			await AsyncExecuter.AnyAsync(assigned.Where(s => s.GrNumber == value || numeric.HasValue && s.GrNo == numeric))) return true;
+		if (!numeric.HasValue) return false;
+		// Keep indexed exact checks. Parse numeric-equivalence metadata only once per allocation operation.
+		read.ReservedNumbers ??= NumericValues(await AsyncExecuter.ToListAsync(reserved.Select(a => a.Value)));
+		if (read.ReservedNumbers.Contains(numeric.Value)) return true;
+		read.AssignedNumbers ??= NumericValues(await AsyncExecuter.ToListAsync(assigned.Where(s => s.GrNumber != null).Select(s => s.GrNumber)));
+		return read.AssignedNumbers.Contains(numeric.Value);
+	}
+
+	private async Task<HashSet<string>> ReadOccupiedCandidatesAsync(string[] values, Guid studentId, Guid? allocationId, GrCollisionReadContext read)
+	{
+		using var includeHistorical = softDelete.Disable();
+		var (assigned, reserved) = await CollisionQueriesAsync(studentId, allocationId, read);
+		var numeric = NumericValues(values).ToArray();
+		var occupied = (await AsyncExecuter.ToListAsync(reserved.Where(a => Enumerable.Contains(values, a.Value)).Select(a => a.Value)))
+			.ToHashSet(StringComparer.Ordinal);
+		var assignedMatches = await AsyncExecuter.ToListAsync(assigned.Where(s =>
+			(s.GrNumber != null && Enumerable.Contains(values, s.GrNumber)) ||
+			(s.GrNo.HasValue && Enumerable.Contains(numeric, s.GrNo.Value)))
+			.Select(s => new { s.GrNumber, s.GrNo }));
+		occupied.UnionWith(assignedMatches.Where(s => s.GrNumber != null).Select(s => s.GrNumber!));
+		if (numeric.Length == 0) return occupied;
+		read.ReservedNumbers ??= NumericValues(await AsyncExecuter.ToListAsync(reserved.Select(a => a.Value)));
+		read.AssignedNumbers ??= NumericValues(await AsyncExecuter.ToListAsync(assigned.Where(s => s.GrNumber != null).Select(s => s.GrNumber)));
+		var legacy = assignedMatches.Where(s => s.GrNo.HasValue).Select(s => s.GrNo!.Value).ToHashSet();
+		foreach (var value in values)
+			if (int.TryParse(value, out var number) && (legacy.Contains(number) || read.ReservedNumbers.Contains(number) || read.AssignedNumbers.Contains(number)))
+				occupied.Add(value);
+		return occupied;
+	}
+
+	private async Task<(IQueryable<Student> Assigned, IQueryable<StudentIdentifierAllocation> Reserved)> CollisionQueriesAsync(
+		Guid studentId, Guid? allocationId, GrCollisionReadContext read)
+	{
 		var roster = (await students.GetQueryableWithoutAutoIncludesAsync()).Where(s => s.TenantId == CurrentTenant.Id);
 		var inScope = roster;
 		if (read.BoardIds is { } boardIds)
@@ -133,14 +182,8 @@ public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid>
 			reserved = reserved.Where(a => a.IdentifierType == StudentIdentifierType.AdmissionNumber ||
 				inScope.Any(s => s.Id == a.StudentId) || !roster.Any(s => s.Id == a.StudentId));
 		var assigned = inScope.Where(s => s.Id != studentId);
-		if (await AsyncExecuter.AnyAsync(reserved.Where(a => a.Value == value)) ||
-			await AsyncExecuter.AnyAsync(assigned.Where(s => s.GrNumber == value || numeric.HasValue && s.GrNo == numeric))) return true;
-		if (!numeric.HasValue) return false;
-		// Keep indexed exact checks. Parse numeric-equivalence metadata only once per allocation operation.
-		read.ReservedNumbers ??= NumericValues(await AsyncExecuter.ToListAsync(reserved.Select(a => a.Value)));
-		if (read.ReservedNumbers.Contains(numeric.Value)) return true;
-		read.AssignedNumbers ??= NumericValues(await AsyncExecuter.ToListAsync(assigned.Where(s => s.GrNumber != null).Select(s => s.GrNumber)));
-		return read.AssignedNumbers.Contains(numeric.Value);
+
+		return (assigned, reserved);
 	}
 
 	private static HashSet<int> NumericValues(IEnumerable<string?> values)

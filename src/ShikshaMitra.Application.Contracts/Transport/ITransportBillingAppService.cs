@@ -10,7 +10,8 @@ public interface ITransportBillingAppService
 	Task<List<TransportZoneAreaDto>> GetZoneAreasAsync(Guid academicMediumId);
 	Task<TransportZoneAreaDto> CreateZoneAreaAsync(Guid academicMediumId, CreateUpdateTransportZoneAreaDto input);
 	Task<TransportZoneAreaDto> UpdateZoneAreaAsync(Guid zoneAreaId, Guid academicMediumId, CreateUpdateTransportZoneAreaDto input);
-	Task DeleteZoneAreaAsync(Guid zoneAreaId, Guid academicMediumId);
+	Task<TransportSettingsDeletionReviewDto> ReviewZoneAreaDeletionAsync(Guid zoneAreaId, Guid academicYearId);
+	Task DeleteZoneAreaAsync(Guid zoneAreaId, Guid academicYearId, string? concurrencyStamp = null);
 
 	Task<PagedResultDto<TransportFeeRunDto>> GetRunsAsync(TransportFeeRunListRequestDto input);
 	Task<TransportFeeRunDto> GetRunAsync(Guid runId, Guid academicMediumId);

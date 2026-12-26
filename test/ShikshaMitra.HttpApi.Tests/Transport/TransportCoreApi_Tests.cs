@@ -739,7 +739,7 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 
 		var requiredDocuments = await GetAndReadAsync<Result<List<TransportRequiredVehicleDocumentDto>>>(
 			$"/api/transport/required-vehicle-documents?academicMediumId={mediumId}");
-		var requiredDocument = requiredDocuments.Data!.First();
+		var requiredDocument = requiredDocuments.Data!.First(document => document.IsActive);
 
 		var pending = await GetAndReadAsync<Result<List<TransportVehicleDocumentDto>>>(
 			$"/api/transport/vehicles/{vehicle.Id}/documents?academicMediumId={mediumId}");
@@ -754,6 +754,7 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var uploaded = await uploadResponse.Content.ReadFromJsonAsync<Result<TransportVehicleDocumentDto>>(JsonOptions);
 		uploaded!.Data.ShouldNotBeNull();
 		uploaded.Data!.Status.ShouldBe("Uploaded");
+		await AssertSettingsDeletionBlockedAsync("vehicle-document", requiredDocument.Id, mediumId);
 		using var deleteDocumentSetting = await Client.DeleteAsync(
 			$"/api/transport/required-vehicle-documents/{requiredDocument.Id}?academicMediumId={mediumId}");
 		deleteDocumentSetting.StatusCode.ShouldBe(HttpStatusCode.Conflict);
@@ -791,10 +792,11 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var vehicle = (await CreateVehicleAsync(mediumId, setup.VehicleTypeId, setup.FuelTypeId, UniqueRegistrationNo())).Data!;
 		foreach (var linked in new[]
 		{
-			(Path: "vehicle-types", Id: setup.VehicleTypeId, Code: TransportErrorCodes.VehicleTypeInUse),
-			(Path: "fuel-types", Id: setup.FuelTypeId, Code: TransportErrorCodes.FuelTypeInUse)
+			(Path: "vehicle-types", Kind: "vehicle-type", Id: setup.VehicleTypeId, Code: TransportErrorCodes.VehicleTypeInUse),
+			(Path: "fuel-types", Kind: "fuel-type", Id: setup.FuelTypeId, Code: TransportErrorCodes.FuelTypeInUse)
 		})
 		{
+			await AssertSettingsDeletionBlockedAsync(linked.Kind, linked.Id, mediumId);
 			using var delete = await Client.DeleteAsync($"/api/transport/{linked.Path}/{linked.Id}?academicMediumId={mediumId}");
 			delete.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 			(await delete.Content.ReadAsStringAsync()).ShouldContain(linked.Code);
@@ -832,6 +834,7 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var deactivate = await Client.PutAsJsonAsync($"/api/transport/servicing-types/{service.Id}?academicMediumId={mediumId}",
 			new { name = $"{serviceName} Renamed", isActive = false }, JsonOptions);
 		deactivate.StatusCode.ShouldBe(HttpStatusCode.OK);
+		await AssertSettingsDeletionBlockedAsync("servicing-type", service.Id, mediumId);
 		using var deleteService = await Client.DeleteAsync($"/api/transport/servicing-types/{service.Id}?academicMediumId={mediumId}");
 		deleteService.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 		(await deleteService.Content.ReadAsStringAsync()).ShouldContain(TransportErrorCodes.ServiceTypeInUse);

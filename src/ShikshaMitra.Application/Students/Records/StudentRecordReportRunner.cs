@@ -43,7 +43,8 @@ public class StudentRecordReportRunner(IRepository<StudentRecordReportJob, Guid>
 			var job = await jobs.GetAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id);
 			var now = new DateTimeOffset(Clock.Now.ToUniversalTime());
 			if (job.ExpiresAt <= now || (job.Status != "Queued" && !(job.Status == "Generating" && job.LeaseUntil <= now))) return;
-			job.Start(generation, now); await jobs.UpdateAsync(job);
+			var started = job.TryStart(generation, now); await jobs.UpdateAsync(job);
+			if (!started) { await lease.CompleteAsync(); return; }
 			actor = job.RequestedBy; type = job.ReportType; request = job.RequestJson; expectedAuthority = job.AuthorityHash;
 			await lease.CompleteAsync();
 		}

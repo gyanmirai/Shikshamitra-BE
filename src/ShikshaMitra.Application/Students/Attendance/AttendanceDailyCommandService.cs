@@ -20,7 +20,7 @@ namespace ShikshaMitra.Students.Attendance;
 [RemoteService(false)]
 public class AttendanceDailyCommandService(AttendanceRosterService rosters, AttendanceManager manager,
 	IAttendanceDayRepository days, IRepository<StudentAttendanceOperation, Guid> operations,
-	IRepository<StudentAttendanceCorrection, Guid> corrections, IPermissionChecker permissions, IRepository<StudentEnrollment, Guid> enrollmentRecords,
+	IPermissionChecker permissions, IRepository<StudentEnrollment, Guid> enrollmentRecords,
 	AttendanceWorkspaceAccessService workspaceAccess, StudentNotificationCapture notifications)
 	: ApplicationService, ITransientDependency
 {
@@ -63,13 +63,8 @@ public class AttendanceDailyCommandService(AttendanceRosterService rosters, Atte
 				throw new BusinessException(AttendanceOperationErrorCodes.CreditCorrectionRequired);
 			if (member.Leave != null && item.Status == AttendanceStatus.Present && string.IsNullOrWhiteSpace(input.CorrectionReason))
 				throw new BusinessException(AttendanceOperationErrorCodes.LeaveObservationConflictRequiresReason);
-			if (changed.Contains(item) && member.Entry != null && member.Entry.Status != AttendanceStatus.Pending)
-			{
-				if (input.Date.Date < AttendanceSchoolDate.Today(roster.Options, Clock.Now) && roster.Options.PriorDayCorrectionRequiresApproval)
-					throw new BusinessException(AttendanceOperationErrorCodes.CorrectionApprovalRequired);
-				if (roster.Day?.IsSubmitted == true && roster.Options.SameDayCorrectionRequiresReason && string.IsNullOrWhiteSpace(input.CorrectionReason))
-					throw new BusinessException(AttendanceOperationErrorCodes.CorrectionReasonRequired);
-			}
+			if (changed.Contains(item) && AttendanceEntryRules.RequiresCorrectionApproval(member, roster.Day, roster.Date < AttendanceSchoolDate.Today(roster.Options, Clock.Now) && roster.Options.PriorDayCorrectionRequiresApproval))
+				throw new BusinessException(AttendanceOperationErrorCodes.CorrectionApprovalRequired);
 		}
 		if (input.Submit)
 		{
@@ -97,14 +92,6 @@ public class AttendanceDailyCommandService(AttendanceRosterService rosters, Atte
 		// Placement, start-date and individual schedule writers update these same aggregate stamps.
 		var affectedIds = input.Entries.Select(e => e.StudentId).ToHashSet();
 		await enrollmentRecords.UpdateManyAsync(roster.DailyMembers.Where(r => affectedIds.Contains(r.Student.Id) || input.Submit && r.Expected).Select(r => r.Enrollment));
-		foreach (var item in changed.Where(_ => roster.Day?.IsSubmitted == true))
-		{
-			var before = roster.Members.Single(r => r.Student.Id == item.StudentId);
-			var audit = new StudentAttendanceCorrection(GuidGenerator.Create(), CurrentTenant.Id, day.Id, item.StudentId, actor,
-				GuidGenerator.Create(), AttendanceEntryRules.CorrectionSnapshot(before),
-				JsonSerializer.Serialize(item), policyJson, input.CorrectionReason ?? "Submitted attendance correction");
-			audit.Apply(actor, audit.Reason, reviewed: false, attendanceRevision: day.Revision + 1); await corrections.InsertAsync(audit);
-		}
 		await manager.MarkAttendanceAsync(day.Id, entriesToSave.Select(e => AttendanceEntryRules.ToDomain(e,
 			roster.Members.Single(r => r.Student.Id == e.StudentId), input.Date, roster.Options)).ToList());
 		day.SaveRevision(input.OperationId, hash, input.Submit, roster.Revision, policyJson);
@@ -131,6 +118,10 @@ public class AttendanceDailyCommandService(AttendanceRosterService rosters, Atte
 
 internal static class AttendanceEntryRules
 {
+	public static bool RequiresCorrectionApproval(AttendanceRosterMember member, AttendanceDay? day, bool priorDayRequiresApproval) =>
+		member.Entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent &&
+		(day?.IsSubmitted == true || day?.IsLocked == true || priorDayRequiresApproval);
+
 	public static bool NeedsCreditCorrection(AttendanceRosterMember member, AttendanceRoster roster)
 	{
 		var entry = member.Entry;

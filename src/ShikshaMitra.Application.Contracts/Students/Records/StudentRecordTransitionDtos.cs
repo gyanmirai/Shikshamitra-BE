@@ -79,6 +79,7 @@ public sealed class StudentRecordTransitionDto
 {
 	public bool OutstandingOverrideRequired { get; set; }
 	public List<StudentRecordTransitionIssueDto> OutstandingItems { get; set; } = [];
+	public List<StudentRecordTransitionIssueDto> ReadinessIssues { get; set; } = [];
 	public Guid? AdmissionApplicationId { get; set; }
 	public Guid? AdmissionInquiryId { get; set; }
 	public bool CanApprove { get; set; }

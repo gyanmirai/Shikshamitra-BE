@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Students.StudentEnrollments;
+using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.Students.StudentRecords;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -118,38 +119,22 @@ public class StudentRecordRenewalCoordinator(IRepository<StudentRecordRenewalCas
 			if (StudentRecordsPolicy.FromJson(item.PolicyJson).Transitions.BatchExceptionMode == "HoldAll")
 			{
 				var siblings = await transitions.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.BatchId == approved.BatchId && x.Id != approved.Id);
-				if (siblings.Any(x => x.Status is "Submitted" or "Rejected" or "Cancelled" or "Exception")) throw new BusinessException("Students:Records:BatchHeld");
+				if (siblings.Any(x => x.Status is "Submitted" or "Approved" or "Scheduled" or "Held" or "Rejected" or "Cancelled" or "Exception"))
+					throw new BusinessException("Students:Records:BatchHeld");
+				var pending = new List<(StudentRecordTransition Transition, StudentRecordRenewalCase Renewal)> { (approved, item) };
 				foreach (var sibling in siblings.Where(x => x.Status == "AwaitingRenewal" && x.RenewalCaseId.HasValue))
 				{
-					var other = await renewals.GetAsync(x => x.Id == sibling.RenewalCaseId && x.TenantId == CurrentTenant.Id);
-					if (other.Status == "PendingChecklist" && (await readiness.GetIssuesAsync(other, provisioning: false)).Count > 0) throw new BusinessException("Students:Records:BatchHeld");
+					var other = await GetScopedAsync(sibling.RenewalCaseId!.Value);
+					if (other.Status == "PendingChecklist") pending.Add((sibling, other));
+				}
+				foreach (var row in pending.OrderBy(x => x.Transition.Id))
+				{
+					if (row.Transition.Id != approved.Id) await authority.ValidateAsync(row.Transition);
+					await ActivatePlacementAsync(row.Renewal, row.Transition, input.Remarks,
+						row.Transition.Id != approved.Id);
 				}
 			}
-			var issues = await readiness.GetIssuesAsync(item, provisioning: false);
-			if (issues.Count > 0) throw new BusinessException("Students:Records:RenewalChecklistRequired").WithData("Issues", string.Join(" ", issues.Select(x => x.Message)));
-			var before = JsonSerializer.Deserialize<StudentRecordTransitionSnapshot>(item.SourceSnapshotJson)!;
-			// Access reads may be detached. Mutate the canonical tracked aggregate that
-			// the owner readiness checks loaded in this same transaction.
-			var student = await students.GetRegistrationAggregateAsync(item.StudentId)
-				?? throw new BusinessException("Students:Records:EnrollmentMissing");
-			var source = await enrollments.GetAsync(before.EnrollmentId);
-			if (StudentRecordTransitionReadinessService.Capture(student, source) != item.SourceSnapshotJson) throw new BusinessException("Students:Records:StaleSnapshot");
-			var sameYearReturn = approved.Outcome == "Return" && before.AcademicYearId == item.AcademicYearId;
-			var standard = await placement.ValidateTargetAsync(item.StudentId, before.AcademicYearId, item.AcademicYearId, item.StandardId, item.DivisionId, item.RollNumber, approved.Outcome == "Return");
-			await placement.ValidateRollRuleAsync(item, approved.GetOnboardingRollRule() ?? "null", input.Remarks);
-			var attendanceActivationDate = ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now);
-			var enrollment = await placement.ActivateTargetEnrollmentAsync(item.StudentId, item.AcademicYearId, item.StandardId, item.DivisionId, item.RollNumber, sameYearReturn, attendanceActivationDate);
-			if (source.Id != enrollment.Id)
-			{
-				await LazyServiceProvider.LazyGetRequiredService<HouseManagement.HouseManagementPlacementService>()
-					.DeactivateAsync(source, attendanceActivationDate);
-				await enrollments.UpdateAsync(source);
-			}
-			var stage = standard.EducationMediumStage; var medium = stage.EducationMedium;
-			student.UpdateAcademicPlacement(item.AcademicYearId, medium.EducationBoardId, medium.Id, stage.Id, item.StandardId, item.DivisionId);
-			student.AssignRollNo(item.RollNumber); student.ChangeOperationalStatus(StudentStatus.Active, "Approved year-specific renewal activation");
-			await students.UpdateAsync(student); item.Activate(enrollment.Id); await renewals.UpdateAsync(item, autoSave: true);
-			await AddEventAsync(item, "RenewalActivated", input.Remarks);
+			else await ActivatePlacementAsync(item, approved, input.Remarks);
 			return;
 		}
 		if (item.Status != "Provisioning") throw new BusinessException("Students:Records:InvalidRenewalState");
@@ -164,6 +149,38 @@ public class StudentRecordRenewalCoordinator(IRepository<StudentRecordRenewalCas
 			transition.Apply(enrollment.Id, StudentRecordTransitionReadinessService.Capture(student, enrollment), Clock.Now);
 			await transitions.UpdateAsync(transition, autoSave: true);
 		}
+	}
+
+	private async Task ActivatePlacementAsync(StudentRecordRenewalCase item, StudentRecordTransition approved, string remarks, bool sibling = false)
+	{
+		if (approved.Outcome is "Promote" or "Repeat" && await placement.HasPendingSchoolExitAsync(item.StudentId, approved.AcademicYearId))
+			throw new BusinessException("Students:Records:ExitAlreadyPending");
+		var issues = await readiness.GetIssuesAsync(item, provisioning: false);
+		if (issues.Count > 0) throw new BusinessException(sibling ? "Students:Records:BatchHeld" : "Students:Records:RenewalChecklistRequired").WithData("Issues", string.Join(" ", issues.Select(x => x.Message)));
+		var before = JsonSerializer.Deserialize<StudentRecordTransitionSnapshot>(item.SourceSnapshotJson)!;
+		// Access reads may be detached. Mutate the canonical tracked aggregate that
+		// the owner readiness checks loaded in this same transaction.
+		var student = await students.GetRegistrationAggregateAsync(item.StudentId)
+			?? throw new BusinessException("Students:Records:EnrollmentMissing");
+		var source = await enrollments.GetAsync(before.EnrollmentId);
+		if (StudentRecordTransitionReadinessService.Capture(student, source) != item.SourceSnapshotJson) throw new BusinessException("Students:Records:StaleSnapshot");
+		var sameYearReturn = approved.Outcome == "Return" && before.AcademicYearId == item.AcademicYearId;
+		var (standard, division) = await placement.ValidateTargetAsync(item.StudentId, before.AcademicYearId, item.AcademicYearId, item.StandardId, item.DivisionId, item.RollNumber, approved.Outcome == "Return");
+		await placement.ValidateRollRuleAsync(item, approved.GetOnboardingRollRule() ?? "null", remarks);
+		var attendanceActivationDate = ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now);
+		var enrollment = await placement.ActivateTargetEnrollmentAsync(item.StudentId, item.AcademicYearId, item.StandardId, item.DivisionId, item.RollNumber, sameYearReturn, attendanceActivationDate);
+		if (source.Id != enrollment.Id)
+		{
+			await LazyServiceProvider.LazyGetRequiredService<HouseManagement.HouseManagementPlacementService>()
+				.DeactivateAsync(source, attendanceActivationDate);
+			await enrollments.UpdateAsync(source);
+		}
+		var stage = standard.EducationMediumStage; var medium = stage.EducationMedium;
+		student.UpdateAcademicPlacementAndRoll(item.AcademicYearId, medium.EducationBoardId, medium.Id, stage.Id, item.StandardId, item.DivisionId, item.RollNumber,
+			StudentOnboardingAppService.IsIdentifierGroupLocked(division.ExtraProperties, item.AcademicYearId, "roll"));
+		student.ChangeOperationalStatus(StudentStatus.Active, "Approved year-specific renewal activation");
+		await students.UpdateAsync(student); item.Activate(enrollment.Id); await renewals.UpdateAsync(item, autoSave: true);
+		await AddEventAsync(item, "RenewalActivated", remarks);
 	}
 	private async Task AddEventAsync(StudentRecordRenewalCase item, string action, string remarks)
 	{

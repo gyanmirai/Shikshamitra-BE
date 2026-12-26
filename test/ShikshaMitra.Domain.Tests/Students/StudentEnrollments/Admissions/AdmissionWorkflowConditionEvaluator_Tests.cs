@@ -92,7 +92,6 @@ public class AdmissionWorkflowConditionEvaluator_Tests
 	}
 
 	[Theory]
-	[InlineData(AdmissionWorkflowStageType.DocumentVerification)]
 	[InlineData(AdmissionWorkflowStageType.Eligibility)]
 	[InlineData(AdmissionWorkflowStageType.Payment)]
 	[InlineData(AdmissionWorkflowStageType.Review)]

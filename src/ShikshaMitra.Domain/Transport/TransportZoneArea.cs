@@ -1,5 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -7,6 +11,7 @@ namespace ShikshaMitra.Transport;
 
 public class TransportZoneArea : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+	private const string PreviousNamesProperty = "PreviousZoneNames";
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
 	public Guid? AcademicYearId { get; private set; }
@@ -40,10 +45,16 @@ public class TransportZoneArea : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public void UpdateDetails(string name, string? description, bool isActive)
 	{
-		Name = Check.NotNullOrWhiteSpace(name, nameof(name)).Trim();
+		var next = Check.NotNullOrWhiteSpace(name, nameof(name)).Trim();
+		if (Name.Length > 0 && !string.Equals(Name, next, StringComparison.OrdinalIgnoreCase))
+			this.SetProperty(PreviousNamesProperty, JsonSerializer.Serialize(AssignedNames().Distinct(StringComparer.OrdinalIgnoreCase)));
+		Name = next;
 		Description = NormalizeNullable(description);
 		IsActive = isActive;
 	}
+
+	public IEnumerable<string> AssignedNames() =>
+		(JsonSerializer.Deserialize<string[]>(this.GetProperty<string>(PreviousNamesProperty) ?? "[]") ?? []).Append(Name);
 
 	private static string? NormalizeNullable(string? value) =>
 		string.IsNullOrWhiteSpace(value) ? null : value.Trim();

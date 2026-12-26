@@ -39,14 +39,22 @@ public class MobileAttendanceAppService(MobileAcademicContextAppService context,
 	public async Task<MobileAttendanceOverviewDto> GetOverviewAsync(MobileAcademicInput input)
 	{
 		var p = await context.ResolveAsync(input);
-		var records = (await ReadEntriesAsync(p, p.Year.StartDate, p.Year.EndDate)).Select(x => x.Entry).ToList();
-		var counted = records.Where(x => !x.ExcludedFromPercentage && x.Status != AttendanceStatus.Pending).ToList();
-		var denominator = counted.Sum(x => x.DenominatorCredit);
-		var credit = counted.Sum(x => x.PresentCredit ?? (x.Status == AttendanceStatus.Present ? (x.HalfDay ? .5 : 1) : 0));
+		var records = await ReadEntriesAsync(p, p.Year.StartDate, p.Year.EndDate);
+		var entriesByDate = records.Select(record =>
+		{
+			var entry = record.Entry;
+			var expected = !entry.ExcludedFromPercentage && entry.ExpectedAtSubmission != false;
+			return new AttendanceCalculationDay(record.Date, expected,
+				expected && entry.Status is AttendanceStatus.Present or AttendanceStatus.Absent,
+				entry.PresentCredit ?? (entry.Status == AttendanceStatus.Present ? 1 : 0),
+				entry.DenominatorCredit, Status: entry.Status);
+		});
+		var calculation = AttendanceCalculation.Calculate(entriesByDate);
+		var marks = records.Select(record => record.Entry).ToList();
 		var options = (await policy.ResolveAsync(p.Year.Id, MobileAcademicContextAppService.SchoolToday)).Options;
-		return new(p.Student.Id, p.Year.Id, records.Count(x => x.Status == AttendanceStatus.Present && !x.HalfDay),
-			records.Count(x => x.Status == AttendanceStatus.Absent && !x.ApprovedLeaveId.HasValue), records.Count(x => x.HalfDay), records.Count(x => x.Late),
-			denominator == 0 ? null : Math.Round(credit / denominator * 100, 2), (double)options.LowAttendanceThreshold);
+		return new(p.Student.Id, p.Year.Id, marks.Count(x => x.Status == AttendanceStatus.Present && !x.HalfDay),
+			marks.Count(x => x.Status == AttendanceStatus.Absent && !x.ApprovedLeaveId.HasValue), marks.Count(x => x.HalfDay), marks.Count(x => x.Late),
+			calculation.Percentage, (double)options.LowAttendanceThreshold);
 	}
 
 	public async Task<List<MobileAttendanceDayDto>> GetCalendarAsync(MobileCalendarInput input)

@@ -1,13 +1,11 @@
 using System;
-using System.Linq;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using Volo.Abp.BackgroundWorkers;
 using Volo.Abp.Data;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Threading;
 using Volo.Abp.Uow;
@@ -23,19 +21,24 @@ public class AdmissionInquiryQualificationEmailWorker : AsyncPeriodicBackgroundW
 	{
 		var provider = context.ServiceProvider;
 		var units = provider.GetRequiredService<IUnitOfWorkManager>();
-		var repository = provider.GetRequiredService<IRepository<AdmissionInquiry, Guid>>();
-		// Page over durable inquiry intents, including handoffs, so older pending emails cannot be starved.
-		for (var skip = 0; ; skip += 200)
+		var repository = provider.GetRequiredService<IAdmissionInquiryRepository>();
+		const int batchSize = 200;
+		var cutoff = DateTime.UtcNow;
+		DateTime? afterDueAt = null;
+		var afterId = Guid.Empty;
+		// Use a fixed cutoff and keyset cursor. Processing can remove candidates from the due set.
+		while (true)
 		{
-			AdmissionInquiry[] rows;
+			List<AdmissionInquiry> rows;
 			using (var read = units.Begin(requiresNew: true, isTransactional: false))
 			using (provider.GetRequiredService<IDataFilter>().Disable<IMultiTenant>())
 			{
-				var query = await repository.GetQueryableAsync();
-				rows = (await provider.GetRequiredService<IAsyncQueryableExecuter>().ToListAsync(
-					query.OrderBy(item => item.Id).Skip(skip).Take(200))).ToArray();
+				rows = await repository.GetDueEmailBatchAsync(cutoff, afterDueAt, afterId, batchSize);
 				await read.CompleteAsync();
 			}
+			if (rows.Count == 0) break;
+			afterDueAt = rows[^1].NextEmailDueAt;
+			afterId = rows[^1].Id;
 			foreach (var row in rows)
 			{
 				if (!row.TenantId.HasValue) continue;
@@ -69,7 +72,7 @@ public class AdmissionInquiryQualificationEmailWorker : AsyncPeriodicBackgroundW
 					}
 				}
 			}
-			if (rows.Length < 200) break;
+			if (rows.Count < batchSize) break;
 		}
 	}
 }

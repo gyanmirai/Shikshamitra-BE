@@ -127,16 +127,33 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		{
 			var fixture = await CreateOneClickCredentialsCaseAsync("activation");
 			var service = GetRequiredService<IStudentOnboardingAppService>();
+			var before = await service.GetAsync(fixture.Case.Id);
+			before.StudentAccountRequired.ShouldBeFalse();
+			before.GuardianAccountRequired.ShouldBeFalse();
+			before.CredentialsPending.ShouldBeFalse();
+			var workspace = await service.GetCredentialsAsync(fixture.Case.Id);
+			workspace = await service.SendCredentialsAsync(workspace.CaseId, new()
+			{
+				AccountType = "student", Relationship = "self", ExpectedEmail = fixture.StudentEmail,
+				ConcurrencyStamp = workspace.ConcurrencyStamp
+			});
+			await service.SendCredentialsAsync(workspace.CaseId, new()
+			{
+				AccountType = "guardian", Relationship = "father", ExpectedEmail = fixture.FatherEmail,
+				ConfirmRecipientAccess = true, ConcurrencyStamp = workspace.ConcurrencyStamp
+			});
 			var row = (await service.GetListAsync(new() { StandardId = fixture.Offering.StandardId }))
 				.Items.Single(item => item.Id == fixture.Case.Id);
 			row.StudentEnrollmentId.ShouldNotBeNull();
-			row.StudentAccountRequired.ShouldBeTrue();
-			row.GuardianAccountRequired.ShouldBeTrue();
+			row.StudentAccountRequired.ShouldBeFalse();
+			row.GuardianAccountRequired.ShouldBeFalse();
 			row.CredentialsPending.ShouldBeTrue();
-			row.RequiredCredentialDeliveryConfirmed.ShouldBe(false);
-			row.RequiredServiceHandoffs.Select(item => item.ServiceKey).ShouldContain("student-account");
-			row.RequiredServiceHandoffs.Select(item => item.ServiceKey).ShouldContain("guardian-account");
-			row.RequiredServiceHandoffs.ShouldNotContain(item => item.ServiceKey == "finance-first-payment" || item.ServiceKey == "service-consent");
+			row.RequiredCredentialDeliveryConfirmed.ShouldBeNull();
+			row.RequiredServiceHandoffs.ShouldBeEmpty();
+			var handoffs = await service.GetServiceHandoffsAsync(row.Id);
+			handoffs.Select(item => item.ServiceKey).ShouldContain("student-account");
+			handoffs.Select(item => item.ServiceKey).ShouldContain("guardian-account");
+			handoffs.ShouldAllBe(item => !item.Required && item.Status == StudentOnboardingServiceHandoffStatus.Acknowledged);
 			var detail = await service.GetAsync(row.Id);
 			detail.Events = [];
 			detail.CapturedStudentFields = [];

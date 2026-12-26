@@ -21,7 +21,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	[InlineData(null)]
 	public Task Record_division_change_applies_idempotently_with_only_the_division_changed(int? rollNumber) => RunCertificationScenarioAsync(async () =>
 	{
-		var fixture = await DivisionChangeFixtureAsync(rollNumber);
+		var fixture = await DivisionChangeFixtureAsync(rollNumber, lockedSourceRoll: true);
 		var policy = StudentRecordsPolicy.Starter();
 		policy.Changes["Placement"].Mode = "Direct";
 		await PublishDirectoryPolicyAsync(policy);
@@ -53,6 +53,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			enrollment.StandardId.ShouldBe(fixture.Student.StandardId);
 			saved.RollNo.ShouldBe(rollNumber);
 			enrollment.RollNumber.ShouldBe(rollNumber);
+			saved.IsIdentifierLocked("roll").ShouldBeFalse();
+			saved.IsRollNumberLocked(fixture.Student.AcademicYearId, fixture.Student.DivisionId).ShouldBeTrue();
 		});
 	});
 
@@ -120,7 +122,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	});
 
 	private async Task<(Student Student, AdmissionOffering Offering, IStudentRecordChangeAppService Service, CreateStudentDivisionChangeDto Input)>
-		DivisionChangeFixtureAsync(int? rollNumber)
+		DivisionChangeFixtureAsync(int? rollNumber, bool lockedSourceRoll = false)
 	{
 		var offering = await CreateAvailableOfferingAsync((await CreateAndPublishWorkflowAsync()).Id);
 		var student = await CreateExistingStudentAsync(offering, "DivisionMove", "Student");
@@ -135,6 +137,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var current = await _studentRepository.GetAsync(student.Id);
 			current.UpdateAcademicPlacement(student.AcademicYearId!.Value, offering.BoardId, offering.MediumId, offering.StageId, offering.StandardId, source.Id);
 			current.AssignRollNo(rollNumber);
+			if (lockedSourceRoll) current.SetIdentifierLocked("roll", true);
 			await _studentRepository.UpdateAsync(current, true);
 			return (Current: current, Target: target.Id);
 		});

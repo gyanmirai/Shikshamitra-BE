@@ -25,7 +25,8 @@ public class StudentRecordPayloadService(
 	StudentRecordApplyContext context, StudentRecordPlacementService placement,
 	IRepository<StudentRecordPhotoDraft, Guid> photoDrafts,
 	IRepository<StudentRecordChange, Guid> changes, StudentRecordCustomDetailsService customDetails,
-	StudentRecordSectionReader sectionReader, StudentRecordGrNumberService grNumbers) : ITransientDependency
+	StudentRecordSectionReader sectionReader, StudentRecordGrNumberService grNumbers,
+	IRepository<StudentBankDetail, Guid> bankDetails) : ITransientDependency
 {
 	public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
 	{
@@ -89,6 +90,24 @@ public class StudentRecordPayloadService(
 				node["profilePictureUrl"] = JsonSerializer.SerializeToNode(student.AdditionalDetail?.ProfilePictureUrl);
 			}
 		}
+		// Change concurrency snapshots retain canonical identifiers internally. API projections mask them.
+		if (scope == null && (section is "general" or "family" or "bank"))
+		{
+			if (section == "bank")
+				node["accountNo"] = (await bankDetails.FindAsync(studentId))?.AccountNo;
+			else
+			{
+				var aggregate = await students.GetRegistrationAggregateAsync(studentId);
+				if (section == "general" && node["panNo"] != null) node["panNo"] = aggregate?.AdditionalDetail?.PanNo;
+				if (section == "family")
+				{
+					var details = aggregate?.FamilyDetail;
+					if (node["fatherDetails"] is JsonObject father) father["aadharNo"] = details?.FatherDetails?.AadharNo;
+					if (node["motherDetails"] is JsonObject mother) mother["aadharNo"] = details?.MotherDetails?.AadharNo;
+					if (node["guardianDetails"] is JsonObject guardian) guardian["aadharNo"] = details?.GuardianDetails?.AadharNo;
+				}
+			}
+		}
 		var output = new JsonObject();
 		foreach (var prop in PayloadType(section).GetProperties().OrderBy(x => x.Name, StringComparer.Ordinal))
 		{
@@ -105,7 +124,14 @@ public class StudentRecordPayloadService(
 			throw new BusinessException("Students:Records:InvalidCustomSource"), payload);
 		try
 		{
-			var input = JsonSerializer.Deserialize(payload.GetRawText(), PayloadType(section), JsonOptions)
+			var json = payload.GetRawText();
+			if (studentId.HasValue && (section is "general" or "family" or "bank") && StudentRecordSensitiveJson.HasMasked(JsonNode.Parse(json)))
+			{
+				var node = JsonNode.Parse(json)!;
+				StudentRecordSensitiveJson.RestoreMasked(node, JsonNode.Parse(await CaptureAsync(studentId.Value, section)));
+				json = node.ToJsonString();
+			}
+			var input = JsonSerializer.Deserialize(json, PayloadType(section), JsonOptions)
 				?? throw new BusinessException("Students:Records:InvalidPayload");
 			if (input is StudentRecordGrNumberPayload grNumber)
 				input = StudentRecordGrNumberService.Normalize(grNumber);

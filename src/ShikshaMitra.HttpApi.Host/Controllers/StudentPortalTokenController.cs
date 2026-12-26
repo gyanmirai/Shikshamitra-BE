@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using OpenIddict.Abstractions;
@@ -81,7 +82,11 @@ public class StudentPortalTokenController : TokenController
 		if (!await TenantActivity.IsActiveAsync(user.TenantId)) return false;
 		if (!await base.PreSignInCheckAsync(user)) return false;
 		if (!await PortalLogin.IsPortalUserAsync(user)) return true;
-		if (!user.EmailConfirmed || user.ShouldChangePasswordOnNextLogin || !await PortalLogin.CanAccessAsync(user)) return false;
+		if (!user.EmailConfirmed || !await PortalLogin.CanAccessAsync(user)) return false;
+		// Password grants have no previous session. ABP validates the password and
+		// runs the protected temporary-password change before issuing a new token.
+		if (HttpContext.GetOpenIddictServerRequest()?.IsPasswordGrantType() == true) return true;
+		if (user.ShouldChangePasswordOnNextLogin) return false;
 
 		var result = await HttpContext.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
 		return result.Principal?.FindFirst(StudentAppAccessEnforcement.SessionClaim)?.Value ==

@@ -85,7 +85,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				await _offeringRepository.UpdateAsync(stored, true);
 			});
 
-			var application = await StartFixtureApplicationAsync((await CreateApplicantAsync("Mira")).Id, offering.Id);
+			var application = await StartFixtureApplicationAsync((await CreateApplicantAsync("Mira", dateOfBirth: new DateTime(2015, 5, 14))).Id, offering.Id);
 			var workflow = await _applicationAppService.GetWorkflowAsync(application.Id);
 			var stage = workflow.Stages.Single(item => item.StageType == AdmissionWorkflowStageType.Form);
 			stage.FormStageEnabled.ShouldBeTrue();
@@ -98,6 +98,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			workflow = await _applicationAppService.GetWorkflowAsync(application.Id);
 			workflow.CurrentStageInstanceId.ShouldBe(stage.Id);
 			var submitted = await service.GetAsync(application.Id, stage.Id);
+			submitted.ConcurrencyStamp.ShouldNotBe(initial.ConcurrencyStamp);
 			submitted.SubmissionAttempts.ShouldBe(1);
 			submitted.CanComplete.ShouldBeTrue();
 			submitted.CanVerify.ShouldBeFalse();
@@ -123,9 +124,11 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 					Reason = "Confirm the guardian contact before final review."
 				});
 			corrected.FormStatus.ShouldBe(AdmissionFormInstanceStatus.Reopened);
+			corrected.ConcurrencyStamp.ShouldNotBe(submitted.ConcurrencyStamp);
 			corrected.Sections.ShouldAllBe(item => !item.Required);
 			(await _applicationAppService.SubmitAsync(application.Id)).ValidationErrors.ShouldBeEmpty();
 			var resubmitted = await service.GetAsync(application.Id, stage.Id);
+			resubmitted.ConcurrencyStamp.ShouldNotBe(corrected.ConcurrencyStamp);
 			resubmitted.SubmissionAttempts.ShouldBe(2);
 			resubmitted.CanComplete.ShouldBeTrue();
 			resubmitted.CanVerify.ShouldBeFalse();

@@ -40,6 +40,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var inquiries = GetRequiredService<IRepository<AdmissionInquiry, Guid>>();
 			var inquiry = (await inquiries.GetListAsync(row => row.AdmissionOfferingId == offering.Id)).ShouldHaveSingleItem();
 			inquiry.GetProperty<DateTime?>("AcknowledgementEmailRequestedAt").ShouldNotBeNull();
+			inquiry.NextEmailDueAt.ShouldBe(inquiry.GetProperty<DateTime?>("AcknowledgementEmailRequestedAt"));
 			await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<ChannelProviderSetting, Guid>>().InsertAsync(new(Guid.NewGuid(), TestTenantId)
 			{
 				Channel = CommunicationChannelType.Email, ProviderName = "SMTP", IsDefault = true, IsEnabled = true,
@@ -66,7 +67,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				{
 					var current = await inquiries.GetAsync(inquiry.Id);
 					current.GetProperty<string>("AcknowledgementEmailStatus").ShouldBe("Pending");
-					current.SetProperty("AcknowledgementEmailNextAttemptAt", DateTime.UtcNow.AddMinutes(-1));
+					current.NextEmailDueAt.ShouldNotBeNull().ShouldBeGreaterThan(DateTime.UtcNow);
+					current.SetAcknowledgementEmailState("Pending", DateTime.UtcNow.AddMinutes(-1));
 					await inquiries.UpdateAsync(current, true);
 				});
 				await dispatcher.DispatchAsync(inquiry.Id);
@@ -82,6 +84,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			campaign.Status.ShouldBe(outcome == "Unknown" ? CommunicationCampaignStatus.Failed : CommunicationCampaignStatus.Sent);
 			(await inquiries.GetAsync(inquiry.Id)).Status.ShouldBe(AdmissionInquiryStatus.New);
 			(await inquiries.GetAsync(inquiry.Id)).GetProperty<string>("AcknowledgementEmailStatus").ShouldBe(outcome == "Unknown" ? "Failed" : "Sent");
+			(await inquiries.GetAsync(inquiry.Id)).NextEmailDueAt.ShouldBeNull();
 			await sender.Received(outcome == "Rejected" ? 2 : 1).SendAsync("amit@example.com",
 				Arg.Is<string>(value => value.Contains(inquiry.InquiryNumber)),
 				Arg.Is<string>(value => value.Contains(inquiry.InquiryNumber) && value.Contains("Receipt child")), false);

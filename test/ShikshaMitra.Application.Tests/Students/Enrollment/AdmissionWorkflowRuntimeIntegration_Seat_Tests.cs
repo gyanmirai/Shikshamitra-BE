@@ -37,8 +37,20 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				IdempotencyKey = "seat-reserve-first", ConcurrencyStamp = initial.ConcurrencyStamp };
 			var reserved = await service.ReserveAsync(first.Application.Id, first.Stage.Id, reserveInput);
 			reserved.Status.ShouldBe("reserved");
+			reserved.ConcurrencyStamp.ShouldNotBe(initial.ConcurrencyStamp);
 			reserved.RemainingCapacity.ShouldBe(0);
-			(await service.ReserveAsync(first.Application.Id, first.Stage.Id, reserveInput)).Events.Count.ShouldBe(1);
+			var replay = await service.ReserveAsync(first.Application.Id, first.Stage.Id, reserveInput);
+			replay.Events.Count.ShouldBe(1);
+			replay.ConcurrencyStamp.ShouldBe(reserved.ConcurrencyStamp);
+			var duplicate = await Should.ThrowAsync<BusinessException>(() => service.ReserveAsync(first.Application.Id,
+				first.Stage.Id, new ReserveAdmissionSeatDto { IdempotencyKey = "second-reserve-key", OverrideCapacity = true,
+					Reason = "Attempt to reserve an existing hold", ConcurrencyStamp = replay.ConcurrencyStamp,
+					ReservationConcurrencyStamp = replay.ReservationConcurrencyStamp }));
+			duplicate.Code.ShouldBe(AdmissionSeatStageErrorCodes.InvalidState);
+			var current = await service.GetAsync(first.Application.Id, first.Stage.Id);
+			current.RemainingCapacity.ShouldBe(0);
+			current.Events.Count.ShouldBe(1);
+			current.Status.ShouldBe("reserved");
 			var conflict = await Should.ThrowAsync<BusinessException>(() => service.ReserveAsync(first.Application.Id,
 				first.Stage.Id, new ReserveAdmissionSeatDto { JoinWaitlistWhenFull = false,
 					IdempotencyKey = reserveInput.IdempotencyKey, ConcurrencyStamp = reserved.ConcurrencyStamp }));
@@ -77,6 +89,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				ConcurrencyStamp = waitlisted.ConcurrencyStamp, PoolConcurrencyStamp = waitlisted.PoolConcurrencyStamp
 			});
 			expanded.RemainingCapacity.ShouldBe(1);
+			await _applicationAppService.AdvanceWorkflowAsync(second.Application.Id, new()
+			{
+				ExpectedCurrentStageInstanceId = second.Stage.Id, IdempotencyKey = "complete-waitlisted-seat",
+				ConcurrencyStamp = expanded.ConcurrencyStamp
+			});
+			expanded = await service.GetAsync(second.Application.Id, second.Stage.Id);
+			expanded.IsActive.ShouldBeFalse();
+			expanded.CanReserve.ShouldBeTrue();
 			var promoted = await service.ReserveAsync(second.Application.Id, second.Stage.Id, new()
 			{
 				JoinWaitlistWhenFull = true, IdempotencyKey = "seat-promote-second",
@@ -85,6 +105,17 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			});
 			promoted.Status.ShouldBe("reserved");
 			promoted.WaitlistPosition.ShouldBeNull();
+			promoted.CanConfirm.ShouldBeTrue();
+			(await _applicationAppService.GetFinalizationPreviewAsync(second.Application.Id)).Items
+				.Single(item => item.Key == "admission_seat").Passed.ShouldBeFalse();
+			var recovered = await service.ConfirmAsync(second.Application.Id, second.Stage.Id, new()
+			{
+				IdempotencyKey = "confirm-recovered-waitlist", ConcurrencyStamp = promoted.ConcurrencyStamp,
+				ReservationConcurrencyStamp = promoted.ReservationConcurrencyStamp
+			});
+			recovered.Status.ShouldBe("confirmed");
+			(await _applicationAppService.GetFinalizationPreviewAsync(second.Application.Id)).Items
+				.ShouldNotContain(item => item.Key == "admission_seat" && !item.Passed);
 		}
 	}
 
@@ -133,6 +164,20 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			released.RemainingCapacity.ShouldBe(1);
 			var preview = await _applicationAppService.GetFinalizationPreviewAsync(entered.Application.Id);
 			preview.Items.Single(item => item.Key == "admission_seat").Passed.ShouldBeFalse();
+			released.CanReserve.ShouldBeTrue();
+			var recovered = await service.ReserveAsync(entered.Application.Id, entered.Stage.Id, new()
+			{
+				IdempotencyKey = "reserve-released-seat", ConcurrencyStamp = released.ConcurrencyStamp,
+				ReservationConcurrencyStamp = released.ReservationConcurrencyStamp
+			});
+			var reconfirmed = await service.ConfirmAsync(entered.Application.Id, entered.Stage.Id, new()
+			{
+				IdempotencyKey = "confirm-released-seat", ConcurrencyStamp = recovered.ConcurrencyStamp,
+				ReservationConcurrencyStamp = recovered.ReservationConcurrencyStamp
+			});
+			reconfirmed.Status.ShouldBe("confirmed");
+			(await _applicationAppService.GetFinalizationPreviewAsync(entered.Application.Id)).Items
+				.ShouldNotContain(item => item.Key == "admission_seat" && !item.Passed);
 		}
 	}
 
@@ -152,7 +197,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 
 	private async Task<AdmissionWorkflowDto> CreateManagedSeatWorkflowAsync(string reservationMode = "manual")
 	{
-		var startId = Guid.NewGuid(); var seatId = Guid.NewGuid(); var doneId = Guid.NewGuid();
+		var startId = Guid.NewGuid(); var seatId = Guid.NewGuid(); var doneId = Guid.NewGuid(); var waitlistDoneId = Guid.NewGuid();
 		var policy = new AdmissionSeatStagePolicy { Version = 1, Enabled = true, DefaultCapacity = 1,
 			ReservationMode = reservationMode, ReservationDurationHours = 72, AllowDurationOverride = false,
 			MinimumDurationHours = 72, MaximumDurationHours = 72, AllowRenewal = true,
@@ -168,12 +213,16 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				new() { Id = seatId, Code = "SEAT", Name = "Seat allocation", StageType = AdmissionWorkflowStageType.Seat,
 					DisplayOrder = 1, IsRequired = true, ConfigurationJson = JsonSerializer.Serialize(new { seat = policy }) },
 				new() { Id = doneId, Code = "DONE", Name = "Seat complete", StageType = AdmissionWorkflowStageType.Custom,
-					DisplayOrder = 2, IsTerminalStage = true, IsRequired = true }
+					DisplayOrder = 2, IsTerminalStage = true, IsRequired = true },
+				new() { Id = waitlistDoneId, Code = "WAITLIST_DONE", Name = "Seat waitlisted", StageType = AdmissionWorkflowStageType.Custom,
+					DisplayOrder = 3, IsTerminalStage = true, IsRequired = true }
 			],
 			Transitions =
 			[
 				new() { FromStageId = startId, ToStageId = seatId, Priority = 1, IsDefault = true },
-				new() { FromStageId = seatId, ToStageId = doneId, Priority = 1, IsDefault = true }
+				new() { FromStageId = seatId, ToStageId = waitlistDoneId, Priority = 1,
+					ConditionRuleJson = JsonSerializer.Serialize(new { field = "seat.status", @operator = "Equals", value = "waitlisted" }) },
+				new() { FromStageId = seatId, ToStageId = doneId, Priority = 2, IsDefault = true }
 			]
 		});
 		return workflow;

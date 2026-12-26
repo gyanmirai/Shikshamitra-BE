@@ -76,6 +76,15 @@ Employee workflows create and maintain staff records:
 | Employee status change | Submit target status and remarks, then persist transition and audit metadata | Required remarks, blocked transitions, idempotent same-status behavior, and payroll or attendance eligibility impact |
 | Employee documents | Upload, list, download, replace, and delete configured document types | File size, file type, magic bytes, blob storage, and tenant scope |
 
+### Temporary inactivity
+
+Use Staff Status to mark a suspended or long-absent person Inactive.
+Reassign active direct reports first.
+The change turns off sign-in and ends open sessions immediately, and it keeps the person's access scopes.
+Marking the person Active again turns sign-in back on with the same password and access.
+Someone marked Inactive before this rule applied keeps a working login until HR saves Inactive again with a different effective date.
+New hires stay able to set up and use their login while they wait for activation.
+
 ### Permanent exit and return
 
 Reassign active direct reports before closing employment.

@@ -140,7 +140,11 @@ Left and Retired are terminal for this operation.
 Repeating the same exit status and effective date returns the stored response.
 Changing the date or moving to another status, including Inactive, is forbidden here and uses an [exit correction](#exit-corrections).
 The same transaction disables the linked tenant account, rotates its security stamp, revokes valid OpenIddict tokens and authorizations and ends active direct academic scope assignments.
-Staff cannot close their own or a school administrator's login through this operation.
+Changing a person to Inactive disables the login, rotates the stamp and revokes tokens in the same way, but keeps direct academic scope assignments.
+Changing them back to Active turns that login on again and requires a new sign-in.
+A login closed for another reason, including one still off after an undone exit, stays off on activation.
+New employees are created Inactive with a working setup login, which closes only when this operation marks them Inactive.
+Staff cannot close their own or a school administrator's login through this operation, including by choosing Inactive.
 Tenant API requests check the account's current active and deletion flags to reject still-valid bearer tokens on any server.
 Run the account lookup after authentication and tenant resolution, before the request middleware reserves the endpoint unit of work.
 The lookup uses its own nontransactional unit of work so that bulk commands can start independent transactions for individual records.

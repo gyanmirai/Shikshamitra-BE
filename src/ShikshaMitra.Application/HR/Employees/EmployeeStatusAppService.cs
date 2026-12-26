@@ -124,6 +124,11 @@ public class EmployeeStatusAppService(
 		else if (input.EmployeeStatusType == EmployeeStatusType.Active)
 		{
 			await accountExit.ApproveRehireAsync(employee);
+			await accountExit.ResumeSignInAsync(employee);
+		}
+		else
+		{
+			await accountExit.PauseSignInAsync(employee);
 		}
 
 		await employeeCacheManager.InvalidateEmployeeAsync(employeeId);

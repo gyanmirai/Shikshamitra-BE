@@ -1589,7 +1589,7 @@ Saving a rule does not send historical notifications.
 A new or changed attendance mark can queue one message per school, employee, attendance date and status in the same transaction.
 The worker rechecks the rule, current mark, school, employee and confirmed active school login before sending.
 It never uses a directory fallback address.
-Each worker rotates through schools with due messages and schedules up to 100 attempts per pass.
+Each worker rotates through schools with due messages and [schedules up to 100 attempts per pass](architecture.md#staff-attendance-email-queue) by default.
 The worker checks eligibility for a small group of messages together and claims at most one live email per transaction.
 The next claim checks the current login again.
 PostgreSQL workers skip locked rows and commit each live claim before handing it to the email provider.

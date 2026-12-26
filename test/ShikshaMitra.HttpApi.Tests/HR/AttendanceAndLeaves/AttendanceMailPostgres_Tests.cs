@@ -103,6 +103,7 @@ public partial class AttendanceMailPostgres_Tests(ITestOutputHelper output)
 			waiting.DeliveryStatus.ShouldBe("PENDING");
 			await MakeRetryDueAsync(waiting.Id);
 			mailbox.RecipientRejections.Clear();
+			await CheckQueueHandoffAsync(temporary, mailbox, second);
 			await RunAsync(second);
 			(await FindAsync(temporary)).DeliveryStatus.ShouldBe("ACCEPTED");
 			mailbox.Accepted.Count.ShouldBe(2);

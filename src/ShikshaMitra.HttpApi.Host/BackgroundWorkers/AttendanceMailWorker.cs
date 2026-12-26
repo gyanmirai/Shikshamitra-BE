@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.NotificationHistories;
 using Volo.Abp.BackgroundWorkers;
@@ -21,7 +22,6 @@ namespace ShikshaMitra.BackgroundWorkers;
 
 public class AttendanceMailWorker : AsyncPeriodicBackgroundWorkerBase
 {
-	private const int Capacity = 100;
 	private const int IdleInterval = 15_000;
 	private Guid? _afterSchool;
 	private sealed record Backlog(Guid School, long Count, DateTime Oldest);
@@ -38,6 +38,8 @@ public class AttendanceMailWorker : AsyncPeriodicBackgroundWorkerBase
 	public static async Task<(Guid? AfterSchool, bool Busy)> RunOnceAsync(
 		IServiceProvider services, CancellationToken token, Guid? afterSchool = null)
 	{
+		var limits = services.GetRequiredService<IOptions<AttendanceMailQueueOptions>>().Value;
+		var capacity = limits.MaxMessagesPerPass;
 		var cutoff = services.GetRequiredService<IClock>().Now.ToUniversalTime();
 		var repository = services.GetRequiredService<IRepository<NotificationInfo, Guid>>();
 		List<Backlog> schools;
@@ -48,48 +50,52 @@ public class AttendanceMailWorker : AsyncPeriodicBackgroundWorkerBase
 			var queue = (await repository.GetQueryableAsync()).Where(x => x.TenantId.HasValue && x.DueAt <= cutoff);
 			if (afterSchool is Guid cursor) queue = queue.Where(x => x.TenantId!.Value.CompareTo(cursor) > 0);
 			var query = queue.GroupBy(x => x.TenantId!.Value).OrderBy(g => g.Key)
-				.Select(g => new Backlog(g.Key, g.LongCount(), g.Min(x => x.DueAt!.Value))).Take(Capacity + 1);
+				.Select(g => new Backlog(g.Key, g.LongCount(), g.Min(x => x.DueAt!.Value))).Take(capacity + 1);
 			schools = await services.GetRequiredService<IAsyncQueryableExecuter>().ToListAsync(query, token);
 			await read.CompleteAsync(token);
 		}
 
-		Guid? next = schools.Count > Capacity ? schools[Capacity - 1].School : null;
-		if (next.HasValue) schools.RemoveAt(Capacity);
-		var slots = Schedule(schools);
+		Guid? next = schools.Count > capacity ? schools[capacity - 1].School : null;
+		if (next.HasValue) schools.RemoveAt(capacity);
+		if (schools.Count == 0) return (null, afterSchool.HasValue);
+		var slots = Schedule(schools, capacity);
+		var transport = services.GetRequiredService<IAttendanceMailQueue>();
 		var logger = services.GetRequiredService<ILogger<AttendanceMailWorker>>();
-		if (slots.Count > 0)
-			logger.LogInformation("Attendance email scheduled {Slots} claims across {Schools} schools. Oldest due age in this window {AgeSeconds}s.",
-				slots.Count, schools.Count, (long)(cutoff - schools.Min(x => x.Oldest)).TotalSeconds);
+		logger.LogInformation("Attendance email planned {Slots} claims across {Schools} schools. Oldest due age in this window {AgeSeconds}s.",
+			slots.Count, schools.Count, (long)(cutoff - schools.Min(x => x.Oldest)).TotalSeconds);
 		var failed = new ConcurrentDictionary<Guid, byte>();
-		var options = new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 4 };
-		await Parallel.ForEachAsync(Batches(slots), options, async (batch, cancellation) =>
+		var full = 0;
+		var options = new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = limits.MaxConcurrency };
+		await Parallel.ForEachAsync(Batches(slots, cutoff), options, async (batch, cancellation) =>
 		{
-			var (schoolId, count) = batch;
-			if (failed.ContainsKey(schoolId)) return;
+			if (Volatile.Read(ref full) != 0 || failed.ContainsKey(batch.SchoolId)) return;
 			try
 			{
-				await using var scope = services.CreateAsyncScope();
-				var provider = scope.ServiceProvider;
-				using var school = provider.GetRequiredService<ICurrentTenant>().Change(schoolId);
-				await provider.GetRequiredService<AttendanceMailDispatcher>().DispatchNextAsync(cutoff, count, cancellation);
+				if (!await transport.TryEnqueueAsync(batch, cancellation))
+					Interlocked.Exchange(ref full, 1);
 			}
 			catch (Exception error) when (!cancellation.IsCancellationRequested)
 			{
 				// Do not hammer a failed claim with the remaining slots for this school.
-				if (failed.TryAdd(schoolId, 0)) logger.LogWarning(
+				if (failed.TryAdd(batch.SchoolId, 0)) logger.LogWarning(
 					"Attendance email for school {SchoolId} could not complete ({FailureType}). The next run will check its saved state.",
-					schoolId, error.GetType().Name);
+					batch.SchoolId, error.GetType().Name);
 			}
 		});
-		return (next, next.HasValue || afterSchool.HasValue || slots.Count == Capacity && failed.Count < schools.Count);
+		if (full != 0)
+		{
+			logger.LogWarning("Attendance email queue is full. Pending work will be checked after the idle interval.");
+			return (next, false);
+		}
+		return (next, next.HasValue || afterSchool.HasValue || slots.Count == capacity && failed.Count < schools.Count);
 	}
 
-	private static List<Guid> Schedule(List<Backlog> schools)
+	private static List<Guid> Schedule(List<Backlog> schools, int capacity)
 	{
 		// Give every school one turn before offering another, then redistribute unused capacity.
 		var active = new Queue<Backlog>(schools.OrderBy(x => x.Oldest));
-		var slots = new List<Guid>(Capacity);
-		while (slots.Count < Capacity && active.TryDequeue(out var item))
+		var slots = new List<Guid>(capacity);
+		while (slots.Count < capacity && active.TryDequeue(out var item))
 		{
 			slots.Add(item.School);
 			if (item.Count > 1) active.Enqueue(item with { Count = item.Count - 1 });
@@ -97,13 +103,13 @@ public class AttendanceMailWorker : AsyncPeriodicBackgroundWorkerBase
 		return slots;
 	}
 
-	private static IEnumerable<(Guid School, int Count)> Batches(List<Guid> slots)
+	private static IEnumerable<AttendanceMailBatch> Batches(List<Guid> slots, DateTime cutoff)
 	{
 		var plans = slots.GroupBy(x => x).Select(group => (School: group.Key, Count: group.Count())).ToArray();
-		const int batchSize = 10;
-		for (var offset = 0; offset < Capacity; offset += batchSize)
+		const int batchSize = AttendanceMailBatch.MaxSize;
+		for (var offset = 0; offset < slots.Count; offset += batchSize)
 			foreach (var plan in plans)
 				if (plan.Count > offset)
-					yield return (plan.School, Math.Min(batchSize, plan.Count - offset));
+					yield return new AttendanceMailBatch(plan.School, cutoff, Math.Min(batchSize, plan.Count - offset));
 	}
 }

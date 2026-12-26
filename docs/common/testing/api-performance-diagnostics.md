@@ -75,7 +75,9 @@ EF can serialize model creation across contexts.
 Prepare the settings model first so startup settings reads can proceed while the main model builds.
 Next prepare the [school access model](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) so the tenant and account checks can run while the main model builds.
 On the same worker, prepare the directory model and its table mappings in a fresh scope before building the full model.
-Exit directory read mode before resolving the full context.
+Exit directory read mode and prepare the OpenIddict model and its table mappings before resolving the full context.
+This lets a real grant validate its client while EF builds the full model for the account.
+Do not request a token or resolve a school during preparation.
 Use `ApiRequestTiming_Tests` to check model order, scope disposal and single execution.
 Compare the end of directory preparation with readiness and the first parsed staff page.
 Check a fresh password grant and its following GET separately because preparing directory metadata first can delay the full model.

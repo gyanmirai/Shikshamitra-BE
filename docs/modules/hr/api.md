@@ -1176,7 +1176,7 @@ Every operation also checks employee scope and tenant ownership.
 | --- | --- | --- |
 | GET /api/payroll/payslip-corrections?documentId= | GenerateSalarySlip.View and RunPayroll.View | Correction history with source, reason, status, attendance, original totals, candidate and concurrency stamp. |
 | POST /api/payroll/payslip-corrections | Read permissions, GenerateSalarySlip.Add and RunPayroll.Adjustments | DocumentId, IdempotencyKey and Reason; one active correction per salary slip. |
-| POST /api/payroll/payslip-corrections/{id}/calculate | Same edit permissions | ConcurrencyStamp and source-month Attendance; calculates without changing issued payroll. |
+| POST /api/payroll/payslip-corrections/{id}/calculate | Same edit permissions | ConcurrencyStamp, source-month Attendance and optional Adjustments; calculates without changing issued payroll. |
 | POST /api/payroll/payslip-corrections/{id}/review | Edit permissions and RunPayroll.Add | ConcurrencyStamp; revalidates current inputs, statutory evidence and blocking issues. |
 | POST /api/payroll/payslip-corrections/{id}/cancel | Edit permissions | ConcurrencyStamp; retains the cancelled evidence and supports repeated cancellation. |
 | POST /api/payroll/payslip-corrections/{id}/apply | Read permissions and RunPayroll.Lock, plus edit permissions when approval is not required | ConcurrencyStamp; rechecks the calculation, replaces unpaid payroll and issues the next revision atomically. |
@@ -1199,6 +1199,16 @@ Duplicate dates, dates outside the source month and undefined statuses are rejec
 Supplied punches use attendance's offset-zero clock contract and must fall on the attendance date when read as UTC.
 TimeOut must be after TimeIn when both are supplied, except the supported FullDayLeave midnight pair.
 Status-only records and individual missing punches remain supported; invalid supplied timestamps return HR:Attendance:020313 with the attendanceDate and field.
+Adjustments is the complete list of editable one-off lines after the correction, with at most 50 entries.
+Omit it to keep the current lines, and leave a line out of the list to remove it.
+Each entry has an optional Id, Name, Amount, IsEarning, Reason, optional EarningComponentId and Description, and optional SalaryTds inputs for calculated TDS.
+Send Id for an existing line and omit it for a new one.
+An unknown or repeated Id returns HR:Payroll:030047, and a line posted by another HR feature returns HR:Payroll:030034.
+Changing calculated TDS requires SalaryTds again, and a second income tax line returns HR:Payroll:030050.
+Responses return the proposed Adjustments, OriginalAdjustments, OriginalEarningComponents and OriginalDeductionComponents for comparison.
+Annual TDS inputs are stored with the correction and never returned.
+HR:Payroll:030060 rejects a new or higher deduction on a paid payslip, and HR:Payroll:030061 rejects a TDS change on one.
+HR:Payroll:030062 rejects a reissue when the bank account that paid the payroll cannot cover the increase.
 Calculation, review, reissue and paid settlement share this invariant through the correction calculation pipeline.
 Apply accepts unpaid finalized payroll only.
 Settle accepts paid source payroll only and retains its issued artifact and monetary snapshot.

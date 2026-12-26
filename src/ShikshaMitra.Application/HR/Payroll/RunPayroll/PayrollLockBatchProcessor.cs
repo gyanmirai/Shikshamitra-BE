@@ -30,6 +30,7 @@ public class PayrollLockBatchProcessor(
 		IReadOnlyList<PayrollTargetEmployee> employees,
 		IReadOnlyDictionary<Guid, PayrollRunItemSnapshot> snapshotByEmployee,
 		string month,
+		PayrollExpenseLink expense,
 		bool requireAll = false)
 	{
 		logger.LogInformation(
@@ -52,7 +53,7 @@ public class PayrollLockBatchProcessor(
 
 			foreach (var employee in batch)
 			{
-				await ProcessEmployeeAsync(employee, snapshotByEmployee[employee.Id], result, requireAll);
+				await ProcessEmployeeAsync(employee, snapshotByEmployee[employee.Id], expense, result, requireAll);
 			}
 
 			await SaveBatchAsync(batchNum, totalBatches, month, result);
@@ -66,6 +67,7 @@ public class PayrollLockBatchProcessor(
 	private async Task ProcessEmployeeAsync(
 		PayrollTargetEmployee employee,
 		PayrollRunItemSnapshot snapshot,
+		PayrollExpenseLink expense,
 		PayrollLockBatchResult result,
 		bool requireAll)
 	{
@@ -96,6 +98,7 @@ public class PayrollLockBatchProcessor(
 			}
 
 			var document = await issuance.IssueAsync(salarySlip, fromPayrollLock: true, snapshotEvidence: snapshot);
+			salarySlip.LinkPayrollExpense(expense.ExpenseId, expense.BankAccountId);
 			salarySlip.FinalizeSlip();
 			await salarySlipRepository.UpdateAsync(salarySlip, autoSave: false);
 			result.RecordGenerated(employee.Id, PayrollReceiptDocument.From(document));
@@ -143,3 +146,5 @@ public class PayrollLockBatchProcessor(
 		}
 	}
 }
+
+internal sealed record PayrollExpenseLink(Guid ExpenseId, Guid BankAccountId);

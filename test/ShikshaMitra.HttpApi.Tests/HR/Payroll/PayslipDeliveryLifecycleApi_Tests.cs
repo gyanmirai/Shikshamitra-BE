@@ -110,7 +110,7 @@ public class PayslipDeliveryLifecycleApi_Tests
 			var calculator = scope.ServiceProvider.GetRequiredService<PayrollSnapshotRefresher>();
 			await Should.ThrowAsync<Volo.Abp.BusinessException>(() => calculator.CalculateCorrectionAsync(
 				employee.Id, month.ToString("yyyy-MM"), run.AcademicYearId,
-				[candidateAttendance[0], candidateAttendance[0]]));
+				[candidateAttendance[0], candidateAttendance[0]], []));
 			var invalidStatus = new EmployeeAttendance
 			{
 				EmployeeId = employee.Id,
@@ -119,9 +119,9 @@ public class PayslipDeliveryLifecycleApi_Tests
 				StatusType = (EmployeeAttendanceStatusType) 999
 			};
 			await Should.ThrowAsync<Volo.Abp.BusinessException>(() => calculator.CalculateCorrectionAsync(
-				employee.Id, month.ToString("yyyy-MM"), run.AcademicYearId, [invalidStatus]));
+				employee.Id, month.ToString("yyyy-MM"), run.AcademicYearId, [invalidStatus], []));
 			var candidate = await calculator.CalculateCorrectionAsync(
-				employee.Id, month.ToString("yyyy-MM"), run.AcademicYearId, candidateAttendance);
+				employee.Id, month.ToString("yyyy-MM"), run.AcademicYearId, candidateAttendance, []);
 			candidate.IsLocked.ShouldBeFalse();
 			candidate.NetPay.ShouldBeLessThan(originalNet);
 			candidate.EmployeeStateInsuranceNumber.ShouldBe("1234567890");

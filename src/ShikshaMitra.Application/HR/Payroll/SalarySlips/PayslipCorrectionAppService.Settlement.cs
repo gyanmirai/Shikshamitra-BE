@@ -58,6 +58,7 @@ public partial class PayslipCorrectionAppService
 		PayrollSnapshotTotalGuard.EnsureMatchesLineItems(snapshot, earnings, deductions);
 		snapshot.IsLocked = true;
 		snapshot.MarkReviewed(correction.ReviewedBy!.Value, correction.ReviewedAt!.Value);
+		await Funding.RecordCorrectionAsync(slip, correction.Id, earnings.Sum(x => x.Amount) - deductions.Sum(x => x.Amount) - slip.NetSalary);
 		await Writer.ApplyUnpaidCorrectionAsync(slip, snapshot, earnings, deductions,
 			PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshot.EmployerContributionsJson),
 			SalarySlipSnapshotMatcher.ParseDayCalculationMode(snapshot.DayCalculationMode));

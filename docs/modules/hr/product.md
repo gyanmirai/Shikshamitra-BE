@@ -72,6 +72,7 @@ Treat these rules as critical because HR feeds payroll and staff records:
 |---|---|
 | Employee data is tenant-scoped | Queries and reports must not cross school boundaries |
 | Employee status changes require valid transitions | Left or retired employees cannot silently become active through unrelated updates |
+| Marking a person Inactive turns off their sign-in | Suspended staff cannot sign in or keep an open session, and only a login paused this way returns on activation |
 | Attendance locks protect payroll basis | Locked days or batches must block or control edits |
 | Leave policies separate paid and unpaid rules | Payroll impact depends on paid type and policy resolution |
 | Effective compensation revisions are the recurring salary source of truth | Superseded and legacy non-effective records cannot silently drive payroll |

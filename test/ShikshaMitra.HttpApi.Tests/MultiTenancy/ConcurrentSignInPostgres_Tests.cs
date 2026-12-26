@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
@@ -10,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using OpenIddict.Abstractions;
@@ -17,6 +19,7 @@ using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HR.Employees;
 using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using Shouldly;
 using Volo.Abp.Data;
 using Volo.Abp.EntityFrameworkCore;
@@ -67,6 +70,10 @@ public sealed class ConcurrentSignInPostgres_Tests
 			});
 		});
 
+		var models = new ConcurrentQueue<IModel>();
+		var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(SignInPostgresFactAttribute.Variable));
+		using var reads = new SelectCommandCapture("AbpUsers", connection.Database) { OnModel = models.Enqueue };
+
 		// Pause host A just before its UPDATE. Let host B reach its own write or row lock,
 		// then commit A first. Without serialization B now writes with a stale concurrency stamp.
 		first.Barrier.Arm("UPDATE \"AbpUsers\"");
@@ -89,6 +96,13 @@ public sealed class ConcurrentSignInPostgres_Tests
 		}
 		await later;
 
+		// Neither the password checks nor the post-commit timestamp writer may need the full model.
+		models.ShouldNotBeEmpty();
+		foreach (var model in models.Distinct())
+		{
+			model.FindEntityType(typeof(IdentityUser)).ShouldNotBeNull();
+			model.FindEntityType(typeof(ShikshaMitra.HR.Reports.HrReportRun)).ShouldBeNull();
+		}
 		await VerifyDirectoryModelAsync(first);
 		await VerifyDirectoryModelAsync(second);
 		await InSchoolAsync(first, async services =>
@@ -102,13 +116,13 @@ public sealed class ConcurrentSignInPostgres_Tests
 			saved.LastSignInTime.ShouldNotBeNull().ShouldBeGreaterThanOrEqualTo(laterStart);
 		});
 
-		static async Task VerifyDirectoryModelAsync(ShikshaMitraApiTestFactory host)
+		async Task VerifyDirectoryModelAsync(ShikshaMitraApiTestFactory host)
 		{
 			var directory = host.Services.GetRequiredService<EmployeeDirectoryRead>();
 			await directory.RunRequestAsync(() => InSchoolAsync(host, async services =>
 			{
 				var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-				db.Model.FindEntityType(typeof(ShikshaMitra.HR.Reports.HrReportRun)).ShouldNotBeNull();
+				models.ShouldContain(db.Model);
 			}));
 		}
 

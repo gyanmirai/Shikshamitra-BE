@@ -2,11 +2,14 @@
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using ShikshaMitra.EntityFrameworkCore.HR.Employees;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Students;
+using ShikshaMitra.Students.Portal;
 using Volo.Abp.Identity;
 using Xunit;
 
@@ -28,8 +31,12 @@ public class EmployeeDirectoryModel_Tests
 			var directory = db.Model;
 			Assert.NotSame(full, directory);
 			Assert.Null(directory.FindEntityType(typeof(HrReportRun)));
+			Assert.Null(directory.FindEntityType(typeof(StudentContactDetail)));
+			Assert.Null(directory.FindEntityType(typeof(StudentFamilyDetail)));
 			Assert.NotNull(directory.GetRelationalModel());
 			Type[] required = [typeof(IdentityUser), typeof(IdentityRole), typeof(IdentityUserRole),
+				typeof(IdentitySecurityLog), typeof(IdentitySession), typeof(IdentityUserToken), typeof(IdentityUserPasswordHistory),
+				typeof(Student), typeof(StudentPortalAccountLink), typeof(StudentAppAccessRestriction),
 				typeof(UserPermissionDeny), typeof(UserScopeAssignment), typeof(Employee)];
 			foreach (var type in required)
 				Assert.NotNull(directory.FindEntityType(type));
@@ -61,6 +68,38 @@ public class EmployeeDirectoryModel_Tests
 		});
 		using var after = new ShikshaMitraDbContext(options);
 		Assert.Same(full, after.Model);
+	}
+
+	[Fact]
+	public async Task Password_grant_shares_mappings_with_the_next_read_but_neither_can_change_roles()
+	{
+		var options = new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options;
+		var host = new EmployeeDirectoryRead();
+		using var ordinary = new ShikshaMitraDbContext(options);
+		IModel? prepared = null;
+		await EmployeeDirectoryRead.RunPasswordGrantAsync(async () =>
+		{
+			using var grant = new ShikshaMitraDbContext(options);
+			prepared = grant.Model;
+			Assert.NotSame(ordinary.Model, prepared);
+			grant.ChangeTracker.AutoDetectChangesEnabled = false;
+			var role = new IdentityRole(Guid.NewGuid(), "reader", Guid.NewGuid());
+			grant.Roles.Attach(role);
+			grant.Entry(role).Property(x => x.Name).CurrentValue = "changed";
+			Assert.Throws<NotSupportedException>(() => grant.SaveChanges());
+			await Assert.ThrowsAsync<NotSupportedException>(() => grant.SaveChangesAsync());
+			host.SignInCompleted();
+		});
+		await host.RunRequestAsync(async () =>
+		{
+			using var read = new ShikshaMitraDbContext(options);
+			Assert.Same(prepared, read.Model);
+			await Assert.ThrowsAsync<InvalidOperationException>(() => EmployeeDirectoryRead.RunPasswordGrantAsync(() => Task.CompletedTask));
+			read.Roles.Add(new IdentityRole(Guid.NewGuid(), "reader", Guid.NewGuid()));
+			await Assert.ThrowsAsync<NotSupportedException>(() => read.SaveChangesAsync());
+		});
+		using var after = new ShikshaMitraDbContext(options);
+		Assert.Same(ordinary.Model, after.Model);
 	}
 
 	[Theory]

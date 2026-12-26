@@ -1,13 +1,20 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using ShikshaMitra.Students.StudentEnrollments;
 using Volo.Abp.Identity;
 using Volo.Abp.EntityFrameworkCore.Modeling;
 
 namespace ShikshaMitra.Students;
+
 public class StudentConfiguration : IEntityTypeConfiguration<Student>
 {
 	public void Configure(EntityTypeBuilder<Student> builder)
+	{
+		ConfigureRecord(builder);
+		ConfigureNavigations(builder);
+	}
+
+	internal static void ConfigureRecord(EntityTypeBuilder<Student> builder)
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "Students", ShikshaMitraConsts.DbSchema);
 
@@ -39,7 +46,10 @@ public class StudentConfiguration : IEntityTypeConfiguration<Student>
 		builder.HasIndex(x => new { x.AcademicYearId, x.Status });
 		builder.HasIndex(x => new { x.TenantId, x.GrNumber })
 			.HasFilter("\"GrNumber\" IS NOT NULL");
+	}
 
+	private static void ConfigureNavigations(EntityTypeBuilder<Student> builder)
+	{
 		// Configure navigation properties to load aggregate parts together
 		// This ensures the aggregate is loaded as a complete unit
 		builder.HasOne(x => x.AdditionalDetail)

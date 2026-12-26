@@ -1,13 +1,16 @@
 ﻿using System;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Controllers;
+using OpenIddict.Abstractions;
 using ShikshaMitra.Controllers.HR.Employees;
 using ShikshaMitra.EntityFrameworkCore.HR.Employees;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.OpenIddict.Controllers;
 using Volo.Abp.Uow;
 using Volo.Abp.Users;
 
@@ -35,7 +38,24 @@ public sealed class EmployeeSessionMiddleware(IDbContextProvider<AccessReadDbCon
 			}
 		}
 
+		// OpenIddict has parsed the grant and the school is resolved. Keep the token
+		// action, its transaction and the post-commit identity update in the same scope.
+		if (IsPasswordGrant(context))
+		{
+			await EmployeeDirectoryRead.RunPasswordGrantAsync(() => next(context));
+			return;
+		}
+
 		await next(context);
+	}
+
+	private static bool IsPasswordGrant(HttpContext context)
+	{
+		if (!HttpMethods.IsPost(context.Request.Method)) return false;
+		var action = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+		return action?.MethodInfo.DeclaringType == typeof(TokenController) &&
+			action.MethodInfo.Name == nameof(TokenController.HandleAsync) &&
+			context.GetOpenIddictServerRequest()?.IsPasswordGrantType() == true;
 	}
 
 	private static bool IsDirectoryRead(HttpContext context)

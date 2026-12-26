@@ -22,6 +22,7 @@ public sealed partial class HrNotificationDeliveryApi_Tests
 			x.SampleSubject.Length > 0 && x.SampleMessage.Length > 0 && !x.SampleMessage.Contains("{{"));
 		first.Events.Single(x => x.EventKey == LeaveSubmitted).SampleMessage.ShouldContain("Alex Patel");
 		var changes = first.Events.Select(x => new HrNotificationChangeDto(x.EventKey, false, false, null)).ToArray();
+		await ExpectBatchAsync(admin, new { changes = (object?)null }, HttpStatusCode.BadRequest);
 		await ExpectBatchAsync(admin, new { changes = Array.Empty<object>() }, HttpStatusCode.BadRequest);
 		await ExpectBatchAsync(admin, new { changes = new[] { changes[0], changes[0] } }, HttpStatusCode.BadRequest);
 		await ExpectBatchAsync(admin, new { changes = changes.Append(changes[0]) }, HttpStatusCode.BadRequest);

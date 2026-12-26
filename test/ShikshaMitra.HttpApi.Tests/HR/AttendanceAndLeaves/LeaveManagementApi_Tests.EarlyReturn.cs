@@ -104,10 +104,12 @@ public partial class LeaveManagementApi_Tests
 		using var declined = await admin.PatchAsJsonAsync($"{BaseUrl}/{leave.Id}/credit/decline",
 			new LeaveCreditDecisionRequestDto { Remarks = "Recorded by mistake" }, JsonOptions);
 		declined.StatusCode.ShouldBe(HttpStatusCode.OK, await declined.Content.ReadAsStringAsync());
-		var captured = await Factory.ReadHrCapturesAsync();
-		captured.Select(x => x.EventKey).ShouldBe(
+		// Other tests share this school and record their own events, so read only this credit's.
+		var creditId = Guid.Empty;
+		await WithTenantAsync(async services => creditId =
+			(await services.GetRequiredService<IRepository<EmployeeLeaveEarlyReturn, Guid>>().GetAsync(x => x.EmployeeLeaveId == leave.Id)).Id);
+		(await Factory.ReadHrCapturesAsync(creditId)).Select(x => x.EventKey).ShouldBe(
 			[HrNotificationEventKeys.LeaveCreditReviewRequested, HrNotificationEventKeys.LeaveCreditDeclined], ignoreOrder: true);
-		captured.Select(x => x.SourceId).Distinct().ShouldHaveSingleItem();
 
 		(await ReadUsedDaysAsync(admin, leave)).ShouldBe(leave.Units);
 		var detail = await ReadLeaveAsync(admin, leave.Id);

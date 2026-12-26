@@ -550,6 +550,8 @@ The bulk case compares the SQL commands for 100 and 1,000 issued payslips.
 Run `HrNotificationCatalogue_Tests` in the application test project to check the wording and allowed variables for every event.
 The public application case also submits the real form and rolls it back when its notice cannot be stored.
 The leave, appraisal and payroll suites check that each business action records its notice once.
+The application test host does not open transactions, so wrap an action that records a notice in `WithTransactionalUnitOfWorkAsync`.
+Filter captured notices by source ID when a test shares its school with others.
 
 ### Salary payment checks
 

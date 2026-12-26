@@ -1,12 +1,15 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Linq;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Employees.Search;
+using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
@@ -50,7 +53,8 @@ public class EmployeeDirectoryScopeApi_Tests(ShikshaMitraApiTestFactory factory)
 		reader.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, userId.ToString());
 		reader.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "HR Manager");
 		var url = $"/api/employees?search={marker}&pageSize=1";
-		using (var reads = new SelectCommandCapture("AppEmployees", connection: connection))
+		var models = new ConcurrentQueue<IModel>();
+		using (var reads = new SelectCommandCapture("AppEmployees", connection: connection) { OnModel = models.Enqueue })
 		{
 			var page = await reader.GetFromJsonAsync<EmployeeListResponse>(url, JsonOptions);
 			page!.TotalCount.ShouldBe(2);
@@ -60,6 +64,8 @@ public class EmployeeDirectoryScopeApi_Tests(ShikshaMitraApiTestFactory factory)
 			reads.Commands.Count.ShouldBe(4);
 			foreach (var sql in reads.Commands)
 				sql.Split("AppEmployees", StringSplitOptions.None).Length.ShouldBe(2);
+			models.Count.ShouldBe(4);
+			models.Distinct().Single().FindEntityType(typeof(HrReportRun)).ShouldBeNull();
 		}
 
 		using (var scope = Factory.Services.CreateScope())

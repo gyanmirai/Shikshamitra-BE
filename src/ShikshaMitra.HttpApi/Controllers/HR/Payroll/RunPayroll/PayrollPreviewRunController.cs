@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -49,4 +50,6 @@ public class PayrollPreviewRunController : AbpControllerBase
 	public Task<PayrollPreviewStatusDto> GetAsync(Guid id) => _service.GetAsync(id);
 	[HttpGet("{id:guid}/employees")]
 	public Task<RunPayrollResponse> GetEmployeesAsync(Guid id, [FromQuery] PayrollPreviewPageInput input) => _service.GetEmployeesAsync(id, input);
+	[HttpGet("{id:guid}/undecided-leave")]
+	public Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id) => _service.GetUndecidedLeaveAsync(id);
 }

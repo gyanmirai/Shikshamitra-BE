@@ -669,7 +669,18 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 
 	public override async Task OnApplicationInitializationAsync(ApplicationInitializationContext context)
 	{
-		OnApplicationInitialization(context);
+		var access = Environment.ProcessorCount > 1
+			? AccessServiceWarmup.StartAsync(context.ServiceProvider)
+			: Task.CompletedTask;
+		try
+		{
+			OnApplicationInitialization(context);
+		}
+		finally
+		{
+			await access;
+		}
+
         if (!context.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>("BackgroundWorkers:IsEnabled", true)) return;
 		await SmtpPasswordStartupInitializer.ConfigureAsync(context.ServiceProvider);
 		await context.AddBackgroundWorkerAsync<AssignmentScheduledPublicationWorker>();

@@ -74,7 +74,11 @@ The host monitors that same instance without repeating the work.
 EF can serialize model creation across contexts.
 Prepare the settings model first so startup settings reads can proceed while the main model builds.
 Next prepare the [school access model](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) so the tenant and account checks can run while the main model builds.
-This includes relational metadata but does not run a school query.
+On the same worker, prepare the directory model and its table mappings in a fresh scope before building the full model.
+Exit directory read mode before resolving the full context.
+Use `ApiRequestTiming_Tests` to check model order, scope disposal and single execution.
+Compare the end of directory preparation with readiness and the first parsed staff page.
+Check a fresh password grant and its following GET separately because preparing directory metadata first can delay the full model.
 Measure entry to the controller and completion of the first response separately.
 A request can still wait for the main model inside the endpoint.
 Check an inactive school and a disabled login separately and repeat after reactivation to cover both rejection paths.

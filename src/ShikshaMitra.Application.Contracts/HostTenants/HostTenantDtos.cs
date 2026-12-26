@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Text.Json.Serialization;
 using System.ComponentModel.DataAnnotations;
 using Volo.Abp.Application.Dtos;
 
@@ -96,6 +98,8 @@ public class HostTenantDto : EntityDto<Guid>
 	public DateTime CreationTime { get; set; }
 }
 
+public sealed record SessionPermissionDto(string Name, bool IsGranted, bool GrantedByBuiltInAdmin);
+
 public class HostSessionContextDto
 {
 	public bool SetupCompleted { get; set; } = true;
@@ -106,4 +110,6 @@ public class HostSessionContextDto
 	public bool CanCreateTenants { get; set; }
 	public bool CanUpdateTenants { get; set; }
 	public bool CanManageTenantStatus { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<SessionPermissionDto>? Permissions { get; set; }
 }

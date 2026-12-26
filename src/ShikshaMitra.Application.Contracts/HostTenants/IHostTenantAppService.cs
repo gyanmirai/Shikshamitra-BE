@@ -19,5 +19,5 @@ public interface IHostTenantAppService : IApplicationService
 
 public interface IHostSessionAppService : IApplicationService
 {
-	Task<HostSessionContextDto> GetAsync();
+	Task<HostSessionContextDto> GetAsync(bool includePermissions = false);
 }

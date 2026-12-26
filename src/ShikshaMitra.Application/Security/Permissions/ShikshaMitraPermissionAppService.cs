@@ -78,50 +78,15 @@ public partial class ShikshaMitraPermissionAppService : PermissionAppService, IS
 			Groups = new List<PermissionGroupDto>()
 		};
 
-		var multiTenancySide = CurrentTenant.GetMultiTenancySide();
 		var enabledGroups = new List<(PermissionGroupDto Group, List<PermissionGrantInfoDto> Permissions)>();
 		long localizationTicks = 0;
-		var groups = await PermissionDefinitionManager.GetGroupsAsync();
-		var stateDefinitions = new HashSet<PermissionDefinition>();
-		foreach (var permission in groups.SelectMany(group => group.GetPermissionsWithChildren()))
-		{
-			if (!permission.MultiTenancySide.HasFlag(multiTenancySide)) continue;
-			for (var current = permission; current != null; current = current.Parent)
-			{
-				if (!current.IsEnabled) break;
-				stateDefinitions.Add(current);
-			}
-		}
-		var stateResults = await SimpleStateCheckerManager.IsEnabledAsync(stateDefinitions.ToArray());
-
-		foreach (var group in groups)
+		var groups = await EnabledPermissionCatalogue.ReadAsync(
+			PermissionDefinitionManager, SimpleStateCheckerManager, CurrentTenant.GetMultiTenancySide());
+		foreach (var (group, permissions) in groups)
 		{
 			var localizationStarted = Stopwatch.GetTimestamp();
 			var groupDto = CreatePermissionGroupDto(group);
-			localizationTicks += Stopwatch.GetTimestamp() - localizationStarted;
-
-			var neededCheckPermissions = new List<PermissionDefinition>();
-
-			var permissions = group.GetPermissionsWithChildren();
-
-			foreach (var permission in permissions)
-			{
-				var enabled = permission.MultiTenancySide.HasFlag(multiTenancySide);
-				for (var current = permission; current != null && enabled; current = current.Parent)
-					enabled = current.IsEnabled && stateResults[current];
-				if (enabled)
-				{
-					neededCheckPermissions.Add(permission);
-				}
-			}
-
-			if (!neededCheckPermissions.Any())
-			{
-				continue;
-			}
-
-			localizationStarted = Stopwatch.GetTimestamp();
-			var grantInfoDtos = neededCheckPermissions
+			var grantInfoDtos = permissions
 				.Select(CreatePermissionGrantInfoDto)
 				.ToList();
 			localizationTicks += Stopwatch.GetTimestamp() - localizationStarted;
@@ -147,7 +112,7 @@ public partial class ShikshaMitraPermissionAppService : PermissionAppService, IS
 			foreach (var grantInfoDto in grantInfoDtos)
 			{
 				var grantInfo = grantInfoLookup[grantInfoDto.Name];
-				var adminGrant = protectedAdmin && (!grantInfoDto.AllowedProviders.Any() || grantInfoDto.AllowedProviders.Contains("R"));
+				var adminGrant = EnabledPermissionCatalogue.GrantedByAdmin(protectedAdmin, grantInfoDto.AllowedProviders);
 				grantInfoDto.IsGranted = adminGrant || (!denied.Contains(grantInfoDto.Name) && (effectiveGrantLookup != null
 					? effectiveGrantLookup[grantInfoDto.Name] == PermissionGrantResult.Granted
 					: grantInfo.IsGranted));

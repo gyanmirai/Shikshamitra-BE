@@ -523,6 +523,10 @@ A row lock can still generate WAL, and fewer WAL bytes do not guarantee a faster
 
 ### HR event notification checks
 
+Exercise concurrent first actions and rollback before initializing rules.
+Check school isolation, filtered history totals, a rejected attendance retry and refusal of uncertain or stale requests.
+Verify that concurrent test email requests with one request ID produce one loopback message and observe the operator cooldown.
+
 Run `HrNotificationDeliveryApi_Tests` with `HR_NOTIFICATION_TEST_POSTGRES` set to its own empty loopback `payroll_tests_*` database.
 The fixture uses stored permission grants, runs delivery without a signed-in user and captures email on loopback SMTP.
 It covers recipients, another school, missing scope, exited and disabled staff, rollback, retries, disabled events, email opt-in and the leave reminder.

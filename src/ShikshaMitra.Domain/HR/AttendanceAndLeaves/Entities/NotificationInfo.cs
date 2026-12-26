@@ -67,6 +67,18 @@ public class NotificationInfo : AggregateRoot<Guid>, IMultiTenant
 		Finish(accepted switch { true => "ACCEPTED", false => "FAILED", null => "UNCERTAIN" });
 	}
 
+	// Only a definite rejection may be retried. Keep the original row so the
+	// worker rechecks the attendance mark, rule and current login on every claim.
+	public bool TryRequestRetry(string token, DateTime utcNow)
+	{
+		if (DeliveryStatus != "FAILED" || IsDelivered || DueAt != null || Attempts is < 1 or > 3 ||
+			RuleId == null || EmployeeId == null || AttendanceDate == null || token != ConcurrencyStamp)
+			return false;
+		DeliveryStatus = "PENDING";
+		DueAt = utcNow;
+		return true;
+	}
+
 	private void Finish(string status)
 	{
 		DeliveryStatus = status;

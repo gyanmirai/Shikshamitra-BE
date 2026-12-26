@@ -510,12 +510,12 @@ The wording contains names, dates and months only.
 It never contains amounts, bank or identity details, reasons, attachments or appraisal outcomes.
 
 Every event is on in the app by default, and email is off until the school turns it on for that event.
-The first successful settings change or the background worker adds the default rules and wording.
+The first eligible HR action, the first settings change or the background worker adds the default rules and wording.
+An action that creates its own defaults records the notice in the same transaction.
 A school can review and save several changes together.
 A stale version prevents every change in that request and requires a fresh review.
 See [delivery channel setup](references/notification-channels.md) for email requirements and preparation for WhatsApp and SMS.
-Events that happen before then are not recorded.
-It never restores a rule that the school turned off or removed.
+Setup does not backfill earlier events or restore a disabled or removed rule.
 Issued and corrected payslips have no email choice here because [payslip delivery](#issued-payslip-documents-and-delivery) already sends one.
 The leave reminder is sent once at 08:00 school time, two days before the leave starts and at least 24 hours after the request was made.
 

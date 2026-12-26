@@ -4,6 +4,15 @@ on:
     push:
         branches: ['main']
     workflow_dispatch:
+        inputs:
+            student_protection_maintenance:
+                description: 'Student data conversion: backup verified, matching keys provisioned, external workers stopped'
+                type: boolean
+                default: false
+            student_protection_backup_reference:
+                description: 'Verified staging backup or point-in-time restore reference (required for student data conversion)'
+                type: string
+                required: false
 
 concurrency:
     group: deploy-backend-${{ github.ref }}
@@ -116,11 +125,51 @@ jobs:
             - name: Publish
               run: dotnet publish src/ShikshaMitra.HttpApi.Host -c Release -o ./publish
 
+            - name: Validate student protection deployment configuration
+              if: github.event_name == 'workflow_dispatch'
+              shell: pwsh
+              env:
+                  STUDENT_PROTECTION_MAINTENANCE: ${{ inputs.student_protection_maintenance }}
+                  STUDENT_PROTECTION_BACKUP_REFERENCE: ${{ inputs.student_protection_backup_reference }}
+                  SHIKSHAMITRA_STUDENT_KEY_1: ${{ secrets.SHIKSHAMITRA_STUDENT_KEY_1 }}
+                  SHIKSHAMITRA_STUDENT_LOOKUP_KEY: ${{ secrets.SHIKSHAMITRA_STUDENT_LOOKUP_KEY }}
+              run: |
+                  if ($env:STUDENT_PROTECTION_MAINTENANCE -eq 'true' -and
+                      [string]::IsNullOrWhiteSpace($env:STUDENT_PROTECTION_BACKUP_REFERENCE)) {
+                    throw 'Provide the verified staging backup reference before converting existing student data.'
+                  }
+                  function Read-ProtectionKey([string]$name) {
+                    $encoded = [Environment]::GetEnvironmentVariable($name)
+                    try { $key = [Convert]::FromBase64String($encoded) }
+                    catch { throw "Configure $name as a base64-encoded 32-byte key in the repository secrets." }
+                    if ($key.Length -ne 32 -or !($key | Where-Object { $_ -ne 0 })) {
+                      throw "Configure $name as a nonzero 32-byte key in the repository secrets."
+                    }
+                    return [Convert]::ToBase64String($key)
+                  }
+                  $encryptionKey = Read-ProtectionKey 'SHIKSHAMITRA_STUDENT_KEY_1'
+                  $lookupKey = Read-ProtectionKey 'SHIKSHAMITRA_STUDENT_LOOKUP_KEY'
+                  if ($encryptionKey -ceq $lookupKey) {
+                    throw 'Student encryption and lookup keys must be independent.'
+                  }
+                  Write-Output 'Student protection secrets are present and valid.'
+
+            - name: Pause staging for student data conversion
+              if: github.event_name == 'workflow_dispatch' && inputs.student_protection_maintenance
+              shell: pwsh
+              env:
+                  AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+              run: ./scripts/deployment/Set-StagingAppOffline.ps1 -Mode Enter
+
             - name: Run DbMigrator
               if: github.event_name == 'workflow_dispatch'
               env:
                   ConnectionStrings__Default: ${{ secrets.DB_CONNECTION_STRING }}
                   ShikshaMitra__Seeders__Enabled: 'false'
+                  ShikshaMitra__Deployment__StudentProtectionMaintenanceConfirmed: ${{ inputs.student_protection_maintenance }}
+                  SHIKSHAMITRA_STUDENT_ACTIVE_KEY: '1'
+                  SHIKSHAMITRA_STUDENT_KEY_1: ${{ secrets.SHIKSHAMITRA_STUDENT_KEY_1 }}
+                  SHIKSHAMITRA_STUDENT_LOOKUP_KEY: ${{ secrets.SHIKSHAMITRA_STUDENT_LOOKUP_KEY }}
               run: |
                   cd src/ShikshaMitra.DbMigrator
                   dotnet run --configuration Release --no-launch-profile
@@ -134,6 +183,13 @@ jobs:
                   app-name: ${{ env.AZURE_WEBAPP_NAME }}
                   publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
                   package: ./publish
+
+            - name: Resume staging after successful maintenance deployment
+              if: github.event_name == 'workflow_dispatch' && inputs.student_protection_maintenance
+              shell: pwsh
+              env:
+                  AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+              run: ./scripts/deployment/Set-StagingAppOffline.ps1 -Mode Exit
 
             - name: Verify deployed API startup
               if: github.event_name == 'workflow_dispatch'

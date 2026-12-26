@@ -12,10 +12,13 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.Dashboard;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Policies;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
@@ -29,6 +32,8 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public partial class AttendanceRegisterPostgresCapacity_Tests
 {
 	private const string OverviewsVariable = "HR_DASHBOARD_OVERVIEWS_TEST_POSTGRES";
+	/// <summary>The register's payroll rule for one policy and month, read only when payroll works a day that attendance has off.</summary>
+	private const int PayrollCalendarCommands = 16;
 	private static readonly int OverviewStaff =
 		int.TryParse(Environment.GetEnvironmentVariable("HR_DASHBOARD_OVERVIEWS_STAFF"), out var count) ? count : 500;
 
@@ -58,7 +63,25 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				("Leave team overview", "/api/leave-management/team-overview", 10),
 			];
 			using var commands = new SqlCommandCount();
-			foreach (var (name, url, mostCommands) in routes)
+			foreach (var (name, url, mostCommands) in routes) await MeasureAsync(name, url, mostCommands);
+			commands.FullPunchReads.ShouldBe(0);
+			var register = await client.GetFromJsonAsync<RunPayrollResponse>($"/api/payroll/run/register?month={month}&pageSize=1", JsonOptions);
+			register!.IsCurrent.ShouldBeTrue("The payroll reads must include a current calculation.");
+			await CheckTimesAsync(client, month);
+
+			// Everyone's marked Saturday is off in the attendance calendar. It stops needing a review once payroll schedules it.
+			var saturday = date.AddDays(-4);
+			(await ReadSaturdayAsync()).NeedsReview.ShouldBeGreaterThanOrEqualTo(OverviewStaff);
+			await ScheduleSaturdaysInPayrollAsync(date);
+			(await ReadSaturdayAsync()).NeedsReview.ShouldBeLessThan(OverviewStaff);
+			await MeasureAsync("HR overview, other payroll calendar", $"/api/hr/dashboard/overview?date={date:yyyy-MM-dd}", 24 + PayrollCalendarCommands);
+			await MeasureAsync("Attendance, other payroll calendar", $"/api/hr/dashboard/attendance?date={date:yyyy-MM-dd}", 13 + PayrollCalendarCommands);
+
+			async Task<HRDashboardDailyCountsDto> ReadSaturdayAsync() =>
+				(await client.GetFromJsonAsync<HRAttendanceDashboardDto>($"/api/hr/dashboard/attendance?date={date:yyyy-MM-dd}", JsonOptions))!
+					.Trend.Single(day => day.Date == $"{saturday:yyyy-MM-dd}");
+
+			async Task MeasureAsync(string name, string url, int mostCommands)
 			{
 				var before = commands.Count;
 				var (first, bytes) = await SampleAsync(url);
@@ -76,10 +99,6 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 					$"{bytes} bytes, 4 readers, warm n={times.Length}, p50 {Quantile(.50):F0} ms, p95 {Quantile(.95):F0} ms, p99 {Quantile(.99):F0} ms, errors 0.");
 				warmCommands.ShouldBeLessThanOrEqualTo(mostCommands, name);
 			}
-			commands.FullPunchReads.ShouldBe(0);
-			var register = await client.GetFromJsonAsync<RunPayrollResponse>($"/api/payroll/run/register?month={month}&pageSize=1", JsonOptions);
-			register!.IsCurrent.ShouldBeTrue("The payroll reads must include a current calculation.");
-			await CheckTimesAsync(client, month);
 
 			async Task<(double Elapsed, int Bytes)> SampleAsync(string url)
 			{
@@ -91,6 +110,19 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 				return (elapsed, body.Length);
 			}
 		}
+
+		/// <summary>Moves the school's default payroll policy to a calendar that has only Sunday off.</summary>
+		private Task ScheduleSaturdaysInPayrollAsync(DateOnly date) => WriteAsync(async (_, db) =>
+		{
+			var day = date.ToDateTime(TimeOnly.MinValue);
+			var year = await db.Set<AcademicYear>().SingleAsync(x => x.StartDate <= day && x.EndDate >= day);
+			var calendar = new WorkCalendarPolicy(Guid.NewGuid(), Guid.Parse(TestAuthHandler.TestTenantId), year.Id, "Payroll with Saturdays",
+				HrPolicyStatus.Active, year.StartDate, year.EndDate, AttendanceWeeklyOffPattern.Sunday, [], WorkCalendarHolidaySyncMode.LinkedWithOverrides);
+			db.Add(calendar);
+			await db.SaveChangesAsync();
+			(await db.Set<PayrollPolicy>().Where(x => x.AcademicYearId == year.Id && x.IsDefault)
+				.ExecuteUpdateAsync(row => row.SetProperty(x => x.WorkCalendarPolicyId, calendar.Id))).ShouldBe(1);
+		});
 
 		/// <summary>Stored instants must read the same whatever time zone the server runs in.</summary>
 		private static async Task CheckTimesAsync(HttpClient client, string month)

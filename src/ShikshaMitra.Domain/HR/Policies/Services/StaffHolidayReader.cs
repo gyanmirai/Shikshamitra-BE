@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Calendar.Holidays;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Services;
 using Volo.Abp;
 using Volo.Abp.Domain.Entities;
@@ -19,7 +18,7 @@ namespace ShikshaMitra.HR.Policies;
 /// when either their attendance calendar or their payroll calendar schedules it, because payroll
 /// cannot be locked while a scheduled day has no mark.
 /// </summary>
-public class StaffHolidayReader(
+public partial class StaffHolidayReader(
 	IRepository<Holiday, Guid> schoolHolidays,
 	IRepository<WorkCalendarHoliday, Guid> calendarHolidays,
 	IRepository<Employee, Guid> employees) : DomainService
@@ -36,10 +35,6 @@ public class StaffHolidayReader(
 	public async Task<bool> AnyOnAsync(DateOnly date) =>
 		await schoolHolidays.AnyAsync(x => x.StartDate <= date && x.EndDate >= date) ||
 		await calendarHolidays.AnyAsync(x => x.IsIncluded && x.FromDate <= date && x.ToDate >= date);
-
-	/// <summary>Whether payroll expects this person at work, even if their attendance calendar has the day off.</summary>
-	public async Task<bool> IsPayrollWorkingDayAsync(Guid employeeId, DateOnly date) =>
-		(await ReadPayrollMonthAsync(employeeId, date.Year, date.Month, []))?.WorkingUnits.GetValueOrDefault(date) > 0m;
 
 	/// <summary>Finds holiday work on days that a later calendar change turned into working days. Reads nothing when no row has holiday work.</summary>
 	public async Task MarkEndedHolidayWorkAsync(IEnumerable<EmployeeAttendance> attendance)
@@ -133,40 +128,13 @@ public class StaffHolidayReader(
 					payrollMonth = (date.Year, date.Month);
 					payroll = await ReadPayrollMonthAsync(person.Key, date.Year, date.Month, payrollMonths);
 				}
-				if (payroll?.WorkingUnits.GetValueOrDefault(date) > 0m) continue;
+				if (payroll?.IsWorkingDay(date) == true) continue;
 				name ??= payroll?.HolidayNames.GetValueOrDefault(date);
 				if (name is not null) result.Add((person.Key, date), name);
 			}
 		}
 
 		return result;
-	}
-
-	private sealed record PayrollMonth(Dictionary<DateOnly, decimal> WorkingUnits, Dictionary<DateOnly, string> HolidayNames);
-
-	private async Task<PayrollMonth?> ReadPayrollMonthAsync(Guid employeeId, int year, int month,
-		Dictionary<(Guid Calendar, Guid Policy, int Year, int Month), PayrollMonth> cache)
-	{
-		HrResolvedPolicies resolved;
-		try
-		{
-			resolved = await Policies.ResolveAsync(employeeId, PayrollRunRules.GetPayrollPolicyResolutionDate(year, month), includeSteps: false);
-		}
-		catch (Exception exception) when (exception is BusinessException or EntityNotFoundException)
-		{
-			return null;
-		}
-
-		var calendar = resolved.PayrollWorkCalendarPolicy;
-		var key = (calendar.Id, resolved.PayrollPolicy.Id, year, month);
-		if (cache.TryGetValue(key, out var cached)) return cached;
-		var included = await Calendars.GetIncludedAsync(calendar.Id, year, month);
-		var overrides = resolved.PayrollPolicy.GetHolidayOverrides();
-		var units = PayrollMonthCalendar.BuildWorkingUnitsByDate(year, month, included,
-			resolved.PayrollPolicy.SaturdayWorkPolicy, overrides, calendar);
-		var names = PayrollMonthCalendar.GetResolvedHolidayDaysInMonth(year, month, included, overrides)
-			.GroupBy(day => day.Date).ToDictionary(group => group.Key, group => group.First().HolidayName);
-		return cache[key] = new(units, names);
 	}
 
 	private static Dictionary<DateOnly, string> NamesByDate(IEnumerable<HolidayRange> ranges, DateOnly first, DateOnly last)

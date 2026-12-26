@@ -143,6 +143,8 @@ Set `HR_DASHBOARD_OVERVIEWS_TEST_POSTGRES` to another empty disposable loopback 
 It measures the HR, attendance, payroll and leave team overviews with 500 staff, six months of payslips, a completed calculation and 80 leave requests.
 The marked week line repeats the HR overview for a week that holds an attendance mark for every member of staff.
 Each line reports the first request, SQL commands, response bytes and 80 later requests with four concurrent readers, and the test fails when a route exceeds its command budget.
+The last two lines repeat the HR and attendance overviews after the default payroll policy moves to a calendar that works Saturdays.
+They allow 16 more commands, because the register's payroll rule then has to run for one policy and month.
 Repeat it on a new database with `HR_DASHBOARD_OVERVIEWS_STAFF=100` to check that command counts do not depend on the number of staff.
 
 Operational dashboard tests cover daily classification, count reconciliation, stable pagination, exact section grants, restricted UserScope, revoked read access, tenant isolation, request validation, and retirement of the combined Main reads.
@@ -150,6 +152,9 @@ Run `HRDashboardDailyStatusProjection_Tests` and `HRDashboardApi_Tests` for thes
 `HRDashboardApi_Tests.PayrollOverview.cs` checks that the payroll steps add up, match the payroll register and hide amounts by permission.
 `LeaveManagementApi_Tests.TeamOverview.cs` checks a manager's team, the exclusion of their own requests, reviewed requests that still wait for a decision and agreement with the HR overview.
 `HRDashboardApi_Tests.GroupCalendar.cs` checks that the attendance dashboard and the register agree on a policy group whose two rules are joined by OR.
+`HRDashboardHolidayApi_Tests` checks that the register, staff list, attendance dashboard, week and HR overview agree on the days that need a mark.
+It covers different attendance and payroll calendars, weekly offs, payroll Saturday rules and holidays, linked school holidays and a payroll policy that cannot be used.
+`HRDashboardCalendarReader_Tests` checks that payroll policies are read only when a person's own payroll calendar works their day off, and that a missing policy is looked up once for all staff.
 `HRAttendanceDashboardBreakdown_Tests` covers department ordering and the five-name lists.
 Run `HRDashboardPreviewFreshness_Tests` to check that automatic refresh and displayed staleness agree at the 24-hour boundary, including the separate five-minute retry delay after a failed refresh.
 Module API fixtures cover current module dates independent of historical attendance, restricted onboarding and the unavailability of retired appraisal data.

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Calendar.Holidays;
+using ShikshaMitra.HR.Payroll.Services;
 using System.Threading;
 using Volo.Abp.Domain.Services;
 using Volo.Abp.Domain.Repositories;
@@ -58,6 +59,37 @@ public class WorkCalendarHolidayResolver(
 		return rows;
 	}
 
+	/// <summary>
+	/// Reads the selected calendars with the holidays that fall in the period, in one query.
+	/// A calendar without a holiday in the period is still returned.
+	/// </summary>
+	public async Task<Dictionary<Guid, WorkCalendarPeriod>> GetPeriodsAsync(IQueryable<WorkCalendarPolicy> selected,
+		DateOnly first, DateOnly last, CancellationToken cancellationToken = default)
+	{
+		var overrides = await workCalendarHolidayRepository.GetQueryableAsync();
+		var centralHolidays = await centralHolidayRepository.GetQueryableAsync();
+		var included =
+			from calendar in selected
+			join row in overrides on new { calendar.Id, calendar.AcademicYearId } equals new { Id = row.WorkCalendarPolicyId, row.AcademicYearId }
+			where row.IsIncluded && row.FromDate <= last && row.ToDate >= first
+			select new { calendar.Id, From = (DateOnly?) row.FromDate, To = (DateOnly?) row.ToDate };
+		// A moved or excluded override still suppresses the original central dates.
+		var linked =
+			from calendar in selected.Where(x => x.HolidaySyncMode == WorkCalendarHolidaySyncMode.LinkedWithOverrides)
+			join holiday in centralHolidays on calendar.AcademicYearId equals holiday.AcademicYearId
+			where holiday.StartDate <= last && holiday.EndDate >= first && !overrides.Any(row =>
+				row.AcademicYearId == calendar.AcademicYearId && row.WorkCalendarPolicyId == calendar.Id && row.CalendarHolidayId == holiday.Id)
+			select new { calendar.Id, From = (DateOnly?) holiday.StartDate, To = (DateOnly?) holiday.EndDate };
+		// One row without dates per calendar keeps those that have no holiday in the period.
+		var calendarsOnly = selected.Select(x => new { x.Id, From = (DateOnly?) null, To = (DateOnly?) null });
+		var rows = await AsyncExecuter.ToListAsync(
+			from calendar in selected
+			join holiday in included.Concat(linked).Concat(calendarsOnly) on calendar.Id equals holiday.Id
+			select new { Calendar = calendar, holiday.From, holiday.To }, cancellationToken);
+		return rows.GroupBy(x => x.Calendar.Id).ToDictionary(x => x.Key, x => new WorkCalendarPeriod(x.First().Calendar,
+			x.Where(row => row.From.HasValue).Select(row => (row.From!.Value, row.To!.Value)).ToList()));
+	}
+
 	public async Task<List<Holiday>> GetIncludedAsync(Guid calendarId, int year, int month,
 		CancellationToken cancellationToken = default)
 	{
@@ -111,4 +143,17 @@ public class WorkCalendarHolidayResolver(
 		holiday.Id,
 		isIncluded: true,
 		holiday.Description);
+}
+
+/// <summary>A work calendar with the holidays that fall in one period.</summary>
+public sealed class WorkCalendarPeriod(WorkCalendarPolicy calendar, IReadOnlyCollection<(DateOnly From, DateOnly To)> holidays)
+{
+	private readonly IReadOnlyList<int> weeklyOffs = calendar.GetCustomWeeklyOffs();
+
+	public WorkCalendarPolicy Calendar => calendar;
+
+	/// <summary>Only meaningful for a date inside the period.</summary>
+	public bool IsWorkingDay(DateOnly date) =>
+		!PayrollMonthCalendar.IsWeeklyOff(date.DayOfWeek, calendar.WeeklyOffPattern, weeklyOffs) &&
+		!holidays.Any(holiday => holiday.From <= date && holiday.To >= date);
 }

@@ -160,8 +160,11 @@ It also takes the month's payroll staff from that population, because both start
 Without staff access it reads the payroll staff separately.
 The overview's permission and administrator checks share one live role read that ends with the request.
 Attendance-only requests still obtain their own scoped population.
-The dashboard calendar reads years, active policies and their calendars together.
-It loads groups only for active group assignments that overlap the requested dates, with just the staff rules and staff members that decide membership.
+The dashboard calendar reads years with their active attendance and payroll policies in one query, and the calendars of those policies with their holidays in another.
+It loads groups only for active group assignments that apply between the first requested date and the end of the last payroll month, with just the staff rules and staff members that decide membership.
+`StaffHolidayReader` holds the rule that payroll can keep a day off open, and the attendance register and the dashboard calendar both use it.
+The dashboard calendar asks it only about people whose own payroll calendar works a day that their attendance calendar has off, so other requests load no payroll rules.
+Those reads depend on the number of payroll policies and months involved, not on the number of staff.
 `PayrollCycleReader` supplies the staff counts of the HR overview and the payroll overview, so both pages place each person in the same step.
 It counts the calculated rows in SQL by issue codes, review and submission, and never loads saved calculation JSON.
 Only `PayrollOverviewAppService` reads amounts, after checking the permission for each one.

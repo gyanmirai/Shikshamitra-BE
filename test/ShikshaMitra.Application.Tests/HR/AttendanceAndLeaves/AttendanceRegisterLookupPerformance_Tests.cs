@@ -133,7 +133,9 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			date.AddDays(offset), date.AddDays(offset + 1));
 		var moved = Central(0);
 		var excluded = Central(2);
-		db.AddRange(moved, excluded, Central(4),
+		var plain = new WorkCalendarPolicy(Guid.NewGuid(), db.TenantId, calendar.AcademicYearId, "Snapshot", HrPolicyStatus.Active,
+			date.ToDateTime(TimeOnly.MinValue), null, Settings.AttendanceWeeklyOffPattern.SaturdaySunday, [], WorkCalendarHolidaySyncMode.Snapshot);
+		db.AddRange(calendar, plain, moved, excluded, Central(4),
 			new WorkCalendarHoliday(Guid.NewGuid(), db.TenantId, calendar.AcademicYearId, calendar.Id, date.AddDays(8),
 				null, "Moved", WorkCalendarHolidaySource.CentralCalendar, moved.Id, true, null),
 			new WorkCalendarHoliday(Guid.NewGuid(), db.TenantId, calendar.AcademicYearId, calendar.Id, date.AddDays(2),
@@ -148,6 +150,14 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		foreach (var offset in new[] { 0, 1, 2, 3, 4, 5, 8 })
 			(await resolver.IsHolidayAsync(calendar, date.AddDays(offset))).ShouldBe(offset is 4 or 5 or 8);
 		recorder.Commands.Count.ShouldBe(7);
+
+		// The batch read for a whole period follows the same rule. Offsets 3 and 4 are the weekend.
+		recorder.Commands.Clear();
+		var periods = await resolver.GetPeriodsAsync(db.Set<WorkCalendarPolicy>(), date, date.AddDays(8));
+		recorder.Commands.Count.ShouldBe(1);
+		periods.Keys.ShouldBe([calendar.Id, plain.Id], ignoreOrder: true);
+		Enumerable.Range(0, 9).Where(offset => !periods[calendar.Id].IsWorkingDay(date.AddDays(offset))).ShouldBe([3, 4, 5, 8]);
+		Enumerable.Range(0, 9).Where(offset => !periods[plain.Id].IsWorkingDay(date.AddDays(offset))).ShouldBe([3, 4]);
 	}
 
 	[Fact]
@@ -470,6 +480,11 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 				row.HasQueryFilter(x => x.TenantId == TenantId && !x.IsDeleted);
 			});
 			model.Entity<PayrollRunItemSnapshot>(row =>
+			{
+				row.Ignore(x => x.ExtraProperties);
+				row.HasQueryFilter(x => x.TenantId == TenantId && !x.IsDeleted);
+			});
+			model.Entity<WorkCalendarPolicy>(row =>
 			{
 				row.Ignore(x => x.ExtraProperties);
 				row.HasQueryFilter(x => x.TenantId == TenantId && !x.IsDeleted);

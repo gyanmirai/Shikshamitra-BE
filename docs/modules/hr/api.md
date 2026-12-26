@@ -1066,7 +1066,7 @@ Legacy Attendance preview read and refresh responses redact stored named excepti
 | OnLeave | Approved full-day leave without contradictory present or half-day attendance |
 | HalfDay | Recorded half-day attendance, with approved half-day leave shown separately |
 | NotMarked | Required working attendance remains unrecorded or unresolved |
-| NotScheduled | Configured holiday or weekly off without a recorded working exception |
+| NotScheduled | Holiday or weekly off in both the attendance and payroll calendars, without a recorded working exception |
 | NeedsSetup | Missing or ambiguous calendar or policy prevents classification of an unrecorded day |
 
 Counts, staff rows, filters, and trends share one classification and eligible employee population.
@@ -1074,6 +1074,8 @@ Approved full-day leave converts a recorded absence to OnLeave, while recorded p
 Incomplete imported or integrated punches never establish absence, and unmarked attendance never becomes confirmed absence.
 Joining and effective employment-status dates constrain each daily population.
 Effective attendance assignment precedence, group membership, work-calendar holidays, and configured weekly offs determine scheduling through batch reads.
+The dashboards expect a mark on the same days as the attendance register, so a day off in the attendance calendar stays NotMarked while the person's payroll calendar schedules it.
+Payroll Saturday rules and payroll holidays apply, and a linked calendar includes school holidays that it has not moved or excluded.
 Unavailable and failed sections use explicit states and nullable payloads rather than zero counts.
 The read model excludes leave reasons, salary, banking information, and documents.
 Reads do not create payroll previews or alter attendance, leave, or audit records.

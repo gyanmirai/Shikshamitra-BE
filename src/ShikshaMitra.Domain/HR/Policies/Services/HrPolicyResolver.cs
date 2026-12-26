@@ -1,12 +1,14 @@
 ﻿using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Services;
 namespace ShikshaMitra.HR.Policies;
@@ -58,10 +60,23 @@ public partial class HrPolicyResolver(
 	}
 	private async Task<T> ReadAsync<T>(string key, Func<Task<T>> load)
 	{
-		if (readBatch?.TryGetValue(key, out var cached) == true) return (T) cached!;
-		var result = await load();
-		if (readBatch != null) readBatch[key] = result;
-		return result;
+		if (readBatch?.TryGetValue(key, out var cached) == true)
+		{
+			if (cached is ExceptionDispatchInfo missing) missing.Throw();
+			return (T) cached!;
+		}
+		try
+		{
+			var result = await load();
+			if (readBatch != null) readBatch[key] = result;
+			return result;
+		}
+		catch (Exception exception) when (readBatch != null && exception is BusinessException or EntityNotFoundException)
+		{
+			// Everyone in the batch shares a missing policy, so look for it once and not once per person.
+			readBatch[key] = ExceptionDispatchInfo.Capture(exception);
+			throw;
+		}
 	}
 	public async Task<HrResolvedPolicies> ResolveAsync(
 		Guid employeeId,

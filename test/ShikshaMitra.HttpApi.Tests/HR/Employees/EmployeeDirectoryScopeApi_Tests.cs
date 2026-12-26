@@ -23,9 +23,15 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
 
+// Keep this host free of earlier sign-ins in the shared API collection.
+public sealed class DirectoryReadTestFactory : ShikshaMitraApiTestFactory
+{
+}
+
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class EmployeeDirectoryScopeApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
+public class EmployeeDirectoryScopeApi_Tests(DirectoryReadTestFactory factory)
+	: ShikshaMitraApiTestBase(factory), IClassFixture<DirectoryReadTestFactory>
 {
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task School_wide_reader_pages_without_a_reporting_scan_and_loses_access_after_revocation()

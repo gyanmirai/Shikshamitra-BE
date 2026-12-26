@@ -29,11 +29,11 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	private readonly bool _directoryRead = EmployeeDirectoryRead.IsActive;
+	private readonly EmployeeDirectoryRead.ReadModel _directoryRead = EmployeeDirectoryRead.ActiveModel;
 
 	private void ConfigureDirectoryRead(DbContextOptionsBuilder options)
 	{
-		if (!_directoryRead) return;
+		if (_directoryRead != EmployeeDirectoryRead.ReadModel.Directory) return;
 
 		// This EF service provider has its own model cache and build lock. The host can keep
 		// preparing the full model while the ordinary ABP repositories use the smaller one.
@@ -44,7 +44,7 @@ public partial class ShikshaMitraDbContext
 	// ABP completes read units with an empty save. Reject writes before revision SQL or entity events.
 	private void EnsureDirectoryUnchanged()
 	{
-		if (!_directoryRead) return;
+		if (_directoryRead == EmployeeDirectoryRead.ReadModel.None) return;
 		if (!ChangeTracker.AutoDetectChangesEnabled) ChangeTracker.DetectChanges();
 		if (ChangeTracker.HasChanges())
 			throw new NotSupportedException("The employee directory model is read-only.");

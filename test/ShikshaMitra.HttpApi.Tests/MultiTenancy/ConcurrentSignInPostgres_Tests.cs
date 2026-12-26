@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using OpenIddict.Abstractions;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.EntityFrameworkCore.HR.Employees;
 using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
@@ -60,7 +61,8 @@ public sealed class ConcurrentSignInPostgres_Tests
 			(await identity.CreateAsync(user, password)).Succeeded.ShouldBeTrue();
 			await services.GetRequiredService<IOpenIddictApplicationManager>().CreateAsync(new OpenIddictApplicationDescriptor
 			{
-				ClientId = clientId, ClientType = OpenIddictConstants.ClientTypes.Public,
+				ClientId = clientId,
+				ClientType = OpenIddictConstants.ClientTypes.Public,
 				Permissions = { OpenIddictConstants.Permissions.Endpoints.Token, OpenIddictConstants.Permissions.GrantTypes.Password }
 			});
 		});
@@ -87,6 +89,8 @@ public sealed class ConcurrentSignInPostgres_Tests
 		}
 		await later;
 
+		await VerifyDirectoryModelAsync(first);
+		await VerifyDirectoryModelAsync(second);
 		await InSchoolAsync(first, async services =>
 		{
 			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
@@ -98,11 +102,24 @@ public sealed class ConcurrentSignInPostgres_Tests
 			saved.LastSignInTime.ShouldNotBeNull().ShouldBeGreaterThanOrEqualTo(laterStart);
 		});
 
+		static async Task VerifyDirectoryModelAsync(ShikshaMitraApiTestFactory host)
+		{
+			var directory = host.Services.GetRequiredService<EmployeeDirectoryRead>();
+			await directory.RunRequestAsync(() => InSchoolAsync(host, async services =>
+			{
+				var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+				db.Model.FindEntityType(typeof(ShikshaMitra.HR.Reports.HrReportRun)).ShouldNotBeNull();
+			}));
+		}
+
 		async Task SignInAsync(HttpClient client)
 		{
 			using var form = new FormUrlEncodedContent(new Dictionary<string, string>
 			{
-				["grant_type"] = "password", ["client_id"] = clientId, ["username"] = user.UserName, ["password"] = password
+				["grant_type"] = "password",
+				["client_id"] = clientId,
+				["username"] = user.UserName,
+				["password"] = password
 			});
 			using var response = await client.PostAsync("/connect/token", form);
 			response.StatusCode.ShouldBe(HttpStatusCode.OK);

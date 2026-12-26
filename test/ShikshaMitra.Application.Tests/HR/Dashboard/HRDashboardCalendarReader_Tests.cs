@@ -36,19 +36,21 @@ public class HRDashboardCalendarReader_Tests
 		var other = employee with { Id = Guid.NewGuid(), RoleId = Guid.NewGuid() };
 		var group = Group.Create(Guid.NewGuid(), tenant, year.Id, "Teaching", null, [], [employee.RoleId], [], []);
 		var groups = Substitute.For<IGroupRepository>();
-		groups.GetListWithDetailsAsync(year.Id, audienceGroupIds: Arg.Is<Guid[]>(ids => ids.Length == 1 && ids[0] == group.Id))
+		groups.GetListForStaffMatchingAsync(year.Id, Arg.Is<Guid[]>(ids => ids.Length == 1 && ids[0] == group.Id))
 			.Returns(new List<Group> { group });
 		var assignments = new List<HrPolicyAssignment> { Assignment(Guid.NewGuid(), start.AddDays(1)) };
 		var reader = new HRDashboardCalendarReader(Repository(year), Repository(assignments), Repository(policy),
 			Repository(calendar), Repository<WorkCalendarHoliday>(), groups, new AsyncQueryableExecuter([]));
 
-		(await reader.ReadAsync([employee, other], [day])).ShouldBeEmpty();
-		await groups.DidNotReceiveWithAnyArgs().GetListWithDetailsAsync(default);
+		var before = await reader.ReadAsync([employee, other], [day]);
+		before.Find(employee.Id, day).ShouldBe(default);
+		before.Find(other.Id, day).ShouldBe(default);
+		await groups.DidNotReceiveWithAnyArgs().GetListForStaffMatchingAsync(default, default!);
 
 		assignments.Add(Assignment(group.Id, start));
 		var result = await reader.ReadAsync([employee, other], [day]);
-		result.Count.ShouldBe(1);
-		result[(employee.Id, day)].CaptureMode.ShouldBe(AttendanceCaptureMode.ManualStatus);
+		result.Find(employee.Id, day).ShouldBe(new(true, AttendanceCaptureMode.ManualStatus));
+		result.Find(other.Id, day).ShouldBe(default);
 
 		HrPolicyAssignment Assignment(Guid target, DateTime from) =>
 			new(Guid.NewGuid(), tenant, year.Id, HrPolicyAssignmentTargetType.Group,

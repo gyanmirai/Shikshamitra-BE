@@ -35,7 +35,7 @@ HR behavior is split by operational area:
 
 | Area | Status | Behavior owned by backend HR |
 |---|---|---|
-| Dashboard | Implemented | English module overview for workforce, leave approvals, onboarding, appraisals, seven-day attendance, and saved payroll progress |
+| Dashboard | Implemented | English module overview for workforce, leave approvals, onboarding, appraisals, seven-day attendance, and this month's payroll steps |
 | Employees | Implemented | Employee lifecycle, profile data, documents, I-card data, status transitions, payroll details, reporting manager, and academic scope |
 | Attendance | Implemented | Manual attendance, attendance tracking, grouped register, imports, automated runs, locks, and payroll tags |
 | Leave | Implemented | Paid and unpaid leave policies, leave requests, approvals, balances, leave center, and payroll impact |

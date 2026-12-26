@@ -156,9 +156,21 @@ Related partial files keep the same service registration and authorization bound
 Dashboard requests take one timestamp from the application clock for the selected school date and generated timestamp.
 Operational dashboards project only the employee fields needed for workforce counts, group rules, eligibility and staff display.
 The overview can reuse that authorized population for its seven-day window, applying joining and exit dates separately from today's workforce count.
+It also takes the month's payroll staff from that population, because both start from the same scoped staff query and apply the same payroll month rule.
+Without staff access it reads the payroll staff separately.
+The overview's permission and administrator checks share one live role read that ends with the request.
 Attendance-only requests still obtain their own scoped population.
-The dashboard calendar loads group details only for active group assignments that overlap the requested dates, then applies employee membership rules.
-The overview aggregates scoped monthly payroll counts and last-update time in the database.
+The dashboard calendar reads years, active policies and their calendars together.
+It loads groups only for active group assignments that overlap the requested dates, with just the staff rules and staff members that decide membership.
+`PayrollCycleReader` supplies the staff counts of the HR overview and the payroll overview, so both pages place each person in the same step.
+It counts the calculated rows in SQL by issue codes, review and submission, and never loads saved calculation JSON.
+Only `PayrollOverviewAppService` reads amounts, after checking the permission for each one.
+`LeaveTeamOverviewReader` supplies the leave figures of both overviews from the leave list's staff scopes.
+It counts pending and reviewed requests as waiting for a decision, like the undecided leave check before payroll locks.
+Only the team page also reads the waiting list and the staff count.
+Attendance and leave read approved leave separately, because attendance follows the staff scope and leave follows the leave list's scopes.
+The team overview endpoint has its own small service, because building the leave request workflows took longer than the read itself.
+Attendance departments and staff lists come from the rows already classified for the selected date and add no query.
 The request-local attendance assignment index checks direct assignments before eligible groups and resolves ties by priority, latest effective date and then ascending ID.
 The daily staff page reuses the same shift snapshot for filtering and display.
 Name, staff code, teaching and department filters narrow the scoped staff before shift, stage and attendance reads.

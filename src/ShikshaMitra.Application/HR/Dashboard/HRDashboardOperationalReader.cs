@@ -7,9 +7,12 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Setup;
 using ShikshaMitra.HR.ProfessionalManagement;
+using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -21,7 +24,8 @@ namespace ShikshaMitra.HR.Dashboard;
 public class HRDashboardOperationalReader(
 	HRDashboardScopeService scopeService,
 	HRDashboardOperationalStaffReader staffReader,
-	HRDashboardSecondaryReader secondaryReader,
+	LeaveTeamOverviewReader leaveReader,
+	PayrollCycleReader payrollReader,
 	HRDashboardModuleReader moduleReader) : ApplicationService
 {
 	public async Task<HRDashboardOverviewDto> GetOverviewAsync(HRDashboardOverviewInput input)
@@ -39,18 +43,16 @@ public class HRDashboardOperationalReader(
 			Capabilities = capabilities
 		};
 		List<DashboardEmployee>? employees = null;
-		if (capabilities.CanViewEmployees || capabilities.CanViewLeave || capabilities.CanViewPayroll)
+		if (capabilities.CanViewEmployees)
 		{
-			try { employees = await moduleReader.ReadEmployeesAsync(scope); }
+			try { employees = await staffReader.ReadStaffAsync(scope); }
 			catch (Exception exception) when (exception is not OperationCanceledException)
 			{
 				Logger.LogError(exception, "Could not read scoped HR employees.");
-				if (capabilities.CanViewEmployees) result.WorkforceState = HRDashboardSectionState.Failed;
-				if (capabilities.CanViewLeave) result.LeaveState = HRDashboardSectionState.Failed;
-				if (capabilities.CanViewPayroll) result.PayrollState = HRDashboardSectionState.Failed;
+				result.WorkforceState = HRDashboardSectionState.Failed;
 			}
 		}
-		if (capabilities.CanViewEmployees && employees != null)
+		if (employees != null)
 		{
 			result.Workforce = HRDashboardModuleReader.CountWorkforce(employees, today);
 			result.WorkforceState = HRDashboardSectionState.Available;
@@ -72,13 +74,11 @@ public class HRDashboardOperationalReader(
 			});
 			result.AttendanceState = state;
 		}
-		var ids = employees?.Select(x => x.Id).ToList();
-		if (capabilities.CanViewLeave && ids != null)
-			result.LeaveState = await ReadSectionAsync("leave", async () =>
-				result.Leave = new(await secondaryReader.CountPendingLeavesAsync(ids, scope)));
-		if (capabilities.CanViewPayroll && ids != null)
+		if (capabilities.CanViewLeave)
+			result.LeaveState = await ReadSectionAsync("leave", async () => result.Leave = await ReadLeaveAsync());
+		if (capabilities.CanViewPayroll)
 			result.PayrollState = await ReadSectionAsync("payroll", async () =>
-				result.Payroll = await secondaryReader.ReadPayrollAsync(today.ToString("yyyy-MM"), ids));
+				result.Payroll = await ReadPayrollAsync(scope, employees, today));
 		if (capabilities.CanViewAppraisals)
 			result.AppraisalState = await ReadSectionAsync("appraisals", async () =>
 				result.Appraisal = await LazyServiceProvider.LazyGetRequiredService<IAppraisalAppService>().GetDashboardAsync());
@@ -113,11 +113,32 @@ public class HRDashboardOperationalReader(
 		return HRDashboardDailyStatusProjection.Page(rows, input, date.ToString("yyyy-MM-dd"), now);
 	}
 
+	private async Task<HRDashboardOperationalLeaveDto> ReadLeaveAsync()
+	{
+		var leave = await leaveReader.ReadSummaryAsync(windowDays: 7, upcomingLimit: 5);
+		return new(leave.PendingCount, leave.OldestPendingDays, leave.PendingStartingSoon, leave.AwayToday,
+			leave.UpcomingCount, leave.Upcoming);
+	}
+
+	/// <summary>
+	/// The overview has no selected academic year, so it uses the month's latest calculation in any year.
+	/// A restricted scope only ever contains staff with an assigned stage, so payroll's rule about unknown stages removes nobody.
+	/// </summary>
+	private async Task<HRDashboardPayrollCycleDto> ReadPayrollAsync(UserScopeContext scope, List<DashboardEmployee>? employees, DateOnly today)
+	{
+		var month = today.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+		var first = new DateOnly(today.Year, today.Month, 1);
+		var last = PayrollRunRules.GetPayrollMonthEndDate(today.Year, today.Month);
+		var staff = await staffReader.BuildStaffQueryAsync(scope);
+		return new(month, (await payrollReader.ReadAsync(staff, month, academicYearId: null, anyAcademicYear: true,
+			employees?.Where(x => x.IsPaidIn(first, last)).Select(x => x.Id).ToList())).Counts);
+	}
+
 	private async Task<HRDashboardSectionState> ReadSectionAsync(string section, Func<Task> read)
 	{
 		var start = Stopwatch.GetTimestamp();
 		try { await read(); return HRDashboardSectionState.Available; }
-		catch (BusinessException exception)
+		catch (Exception exception) when (exception is BusinessException or AbpAuthorizationException)
 		{
 			Logger.LogWarning(exception, "Could not resolve HR dashboard {Section}.", section);
 			return HRDashboardSectionState.Unavailable;

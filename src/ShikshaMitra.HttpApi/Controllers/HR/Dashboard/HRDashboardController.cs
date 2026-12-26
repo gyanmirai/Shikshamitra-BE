@@ -13,26 +13,29 @@ namespace ShikshaMitra.Controllers.HR.Dashboard;
 [RemoteService(Name = "Default")]
 [Route("api/hr/dashboard")]
 [Authorize]
-public class HRDashboardController(
-	IHRDashboardAppService dashboardAppService,
-	IHRAttendanceDashboardAppService attendanceDashboard) : AbpControllerBase
+public class HRDashboardController : AbpControllerBase
 {
+	// Each service brings its own readers, so a request builds only the one it uses.
+	private IHRDashboardAppService DashboardAppService => LazyServiceProvider.LazyGetRequiredService<IHRDashboardAppService>();
+	private IHRAttendanceDashboardAppService AttendanceDashboard => LazyServiceProvider.LazyGetRequiredService<IHRAttendanceDashboardAppService>();
+
 	[HttpGet("attendance")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_Dashboard.View)]
 	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	public virtual Task<HRAttendanceDashboardDto> GetAttendanceAsync([FromQuery] string? date) =>
-		attendanceDashboard.GetAsync(date);
+		AttendanceDashboard.GetAsync(date);
 
 	[HttpGet("overview")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Dashboard.View)]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	public virtual Task<HRDashboardOverviewDto> GetOverviewAsync([FromQuery] HRDashboardOverviewInput input) =>
-		dashboardAppService.GetOverviewAsync(input);
+		DashboardAppService.GetOverviewAsync(input);
 
 	[HttpGet("staff")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Dashboard.View)]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View)]
 	public virtual Task<HRDashboardStaffPageDto> GetStaffAsync([FromQuery] HRDashboardStaffInput input) =>
-		dashboardAppService.GetStaffAsync(input);
+		DashboardAppService.GetStaffAsync(input);
 
 	[HttpGet("previews/{dashboardKey}")]
 	[ProducesResponseType(typeof(HRDashboardPreviewDto), StatusCodes.Status200OK)]
@@ -40,7 +43,7 @@ public class HRDashboardController(
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
 	public virtual async Task<HRDashboardPreviewDto> GetPreviewAsync([FromRoute] string dashboardKey)
 	{
-		return await dashboardAppService.GetPreviewAsync(dashboardKey);
+		return await DashboardAppService.GetPreviewAsync(dashboardKey);
 	}
 
 	[HttpPost("previews/{dashboardKey}/refresh")]
@@ -49,6 +52,6 @@ public class HRDashboardController(
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
 	public virtual async Task<HRDashboardPreviewDto> RefreshPreviewAsync([FromRoute] string dashboardKey)
 	{
-		return await dashboardAppService.RefreshPreviewAsync(dashboardKey);
+		return await DashboardAppService.RefreshPreviewAsync(dashboardKey);
 	}
 }

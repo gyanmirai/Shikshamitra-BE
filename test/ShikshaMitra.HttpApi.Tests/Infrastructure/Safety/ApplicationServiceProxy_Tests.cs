@@ -1,7 +1,9 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
@@ -98,22 +100,52 @@ public class ApplicationServiceProxy_Tests(ShikshaMitraApiTestFactory factory)
 		var metadata = image.GetMetadataReader();
 		var hooks = metadata.MemberReferences
 			.Where(h => metadata.GetString(metadata.GetMemberReference(h).Name) is "get_L" or "CheckPolicyAsync" or "CreateLocalizer")
-			.Select(h => BitConverter.GetBytes(MetadataTokens.GetToken(h))).ToArray();
+			.Select(h => MetadataTokens.GetToken(h)).ToHashSet();
 		hooks.ShouldNotBeEmpty();
+		var hookCallers = 0;
 		foreach (var type in assembly.GetTypes())
 		{
 			var owner = type;
 			while (owner.DeclaringType != null) owner = owner.DeclaringType;
-			if (!selector.Predicate(owner)) continue;
-			owner.BaseType.ShouldBe(typeof(ApplicationService));
-			owner.GetMethods(declared).ShouldNotContain(m => m.IsVirtual && !m.IsFinal);
+			var disabled = selector.Predicate(owner);
+			if (disabled)
+			{
+				owner.BaseType.ShouldBe(typeof(ApplicationService));
+				owner.GetMethods(declared).ShouldNotContain(m => m.IsVirtual && !m.IsFinal);
+			}
 			foreach (var method in type.GetMethods(declared | BindingFlags.Static).Cast<MethodBase>()
 				.Concat(type.GetConstructors(declared)))
 			{
 				var il = method.GetMethodBody()?.GetILAsByteArray();
-				if (il != null && hooks.Any(token => il.AsSpan().IndexOf(token) >= 0))
+				if (il == null || !MethodTokens(il).Any(hooks.Contains)) continue;
+				hookCallers++;
+				if (disabled)
 					Assert.Fail($"Keep the class proxy for {owner.FullName}. Check {type.Name}.{method.Name}.");
 			}
+		}
+		hookCallers.ShouldBeGreaterThan(0, "The scan must still recognize real hook calls.");
+	}
+
+	private static readonly Dictionary<short, OpCode> OpCodesByValue = typeof(OpCodes).GetFields()
+		.Select(f => (OpCode)f.GetValue(null)!).ToDictionary(o => o.Value);
+
+	// Read whole instructions. Token bytes can also appear by chance across two neighboring instructions.
+	private static IEnumerable<int> MethodTokens(byte[] il)
+	{
+		for (var i = 0; i < il.Length;)
+		{
+			var code = OpCodesByValue[il[i] == 0xFE ? (short)(0xFE00 | il[i + 1]) : il[i]];
+			i += code.Size;
+			if (code.OperandType is OperandType.InlineMethod or OperandType.InlineTok) yield return BitConverter.ToInt32(il, i);
+			i += code.OperandType switch
+			{
+				OperandType.InlineNone => 0,
+				OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
+				OperandType.InlineVar => 2,
+				OperandType.InlineI8 or OperandType.InlineR => 8,
+				OperandType.InlineSwitch => 4 + 4 * BitConverter.ToInt32(il, i),
+				_ => 4
+			};
 		}
 	}
 }

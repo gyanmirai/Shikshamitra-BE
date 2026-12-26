@@ -32,6 +32,14 @@ public interface IGroupRepository : IRepository<Group, Guid>
         Guid[]? audienceGroupIds = null);
 
     /// <summary>
+    /// Gets the given groups with only their staff rules and staff members, which is all that staff matching uses
+    /// </summary>
+    Task<List<Group>> GetListForStaffMatchingAsync(
+        Guid academicYearId,
+        Guid[] groupIds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Gets the total count of groups matching the filter
     /// </summary>
     Task<long> GetCountAsync(

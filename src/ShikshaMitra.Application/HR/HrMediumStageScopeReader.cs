@@ -10,18 +10,22 @@ using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR;
 
-public class HrMediumStageScopeReader(
-	IRepository<EducationMediumStage, Guid> stageRepository,
-	IRepository<EducationMedium, Guid> mediumRepository,
-	IRepository<EducationBoard, Guid> boardRepository,
-	IAsyncQueryableExecuter asyncExecuter)
+/// <remarks>
+/// Every staff scope service holds this reader, but only restricted scopes and academic year filters use it,
+/// so the repositories are resolved when they are first needed.
+/// </remarks>
+public class HrMediumStageScopeReader(IAbpLazyServiceProvider services, IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
+	private IRepository<EducationMediumStage, Guid> StageRepository => services.LazyGetRequiredService<IRepository<EducationMediumStage, Guid>>();
+	private IRepository<EducationMedium, Guid> MediumRepository => services.LazyGetRequiredService<IRepository<EducationMedium, Guid>>();
+	private IRepository<EducationBoard, Guid> BoardRepository => services.LazyGetRequiredService<IRepository<EducationBoard, Guid>>();
+
 	public async Task<List<HrMediumStageScope>> GetAllAsync()
 	{
-		var stageQuery = await stageRepository.GetQueryableAsync();
-		var mediumQuery = await mediumRepository.GetQueryableAsync();
-		var boardQuery = await boardRepository.GetQueryableAsync();
+		var stageQuery = await StageRepository.GetQueryableAsync();
+		var mediumQuery = await MediumRepository.GetQueryableAsync();
+		var boardQuery = await BoardRepository.GetQueryableAsync();
 
 		return await asyncExecuter.ToListAsync(
 			from stage in stageQuery
@@ -42,16 +46,16 @@ public class HrMediumStageScopeReader(
 		}
 
 		var stages = await asyncExecuter.ToListAsync(
-			(await stageRepository.GetQueryableAsync()).Where(x => stageIds.Contains(x.Id))
+			(await StageRepository.GetQueryableAsync()).Where(x => stageIds.Contains(x.Id))
 				.Select(x => new { x.Id, x.EducationMediumId }));
 		var mediumIds = stages.Select(x => x.EducationMediumId).Distinct().ToList();
 		var mediums = await asyncExecuter.ToListAsync(
-			(await mediumRepository.GetQueryableAsync()).Where(x => mediumIds.Contains(x.Id))
+			(await MediumRepository.GetQueryableAsync()).Where(x => mediumIds.Contains(x.Id))
 				.Select(x => new { x.Id, x.EducationBoardId }));
 		var mediumById = mediums.ToDictionary(x => x.Id);
 		var boardIds = mediums.Select(x => x.EducationBoardId).Distinct().ToList();
 		var boards = await asyncExecuter.ToListAsync(
-			(await boardRepository.GetQueryableAsync()).Where(x => boardIds.Contains(x.Id))
+			(await BoardRepository.GetQueryableAsync()).Where(x => boardIds.Contains(x.Id))
 				.Select(x => new { x.Id, x.AcademicYearId }));
 		var boardById = boards.ToDictionary(x => x.Id);
 

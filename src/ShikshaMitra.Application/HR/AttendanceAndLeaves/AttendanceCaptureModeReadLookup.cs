@@ -29,9 +29,13 @@ internal static class AttendanceCaptureModeReadLookup
 			var matches = groups.ToDictionary(group => ToTargetKey(group.Id), HrPolicyGroupMembership.BuildMatcher);
 			foreach (var employee in employees)
 			{
-				var keys = matches.Where(group => group.Value(employee)).Select(group => group.Key)
-					.ToHashSet(StringComparer.OrdinalIgnoreCase);
-				if (keys.Count > 0)
+				HashSet<string>? keys = null;
+				foreach (var (key, belongsTo) in matches)
+				{
+					if (belongsTo(employee)) (keys ??= new(StringComparer.OrdinalIgnoreCase)).Add(key);
+				}
+
+				if (keys != null)
 				{
 					lookup[(employee.Id, academicYearId)] = keys;
 				}

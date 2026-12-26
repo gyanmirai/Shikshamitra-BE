@@ -439,8 +439,8 @@ public partial class HRDashboardApi_Tests : ShikshaMitraApiTestBase
 		overview.GeneratedAt.ShouldBeLessThanOrEqualTo(after);
 		staff!.GeneratedAt.ShouldBeGreaterThanOrEqualTo(before);
 		staff.GeneratedAt.ShouldBeLessThanOrEqualTo(after);
-		if (overview.Payroll?.LastUpdatedAt is { } savedPayrollTime)
-			savedPayrollTime.ShouldBeLessThanOrEqualTo(after);
+		if (overview.Payroll?.LastCalculatedAt is { } calculatedAt)
+			calculatedAt.ShouldBeLessThanOrEqualTo(after);
 		overview.Date.ShouldBe(overview.GeneratedAt.ToOffset(TimeSpan.FromHours(5.5)).ToString("yyyy-MM-dd"));
 		staff.Date.ShouldBe(staff.GeneratedAt.ToOffset(TimeSpan.FromHours(5.5)).ToString("yyyy-MM-dd"));
 	}

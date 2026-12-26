@@ -24,6 +24,12 @@ public class HRDashboardOperationalStaffReader(
 	HRDashboardCalendarReader calendarReader,
 	IAsyncQueryableExecuter executer) : ITransientDependency
 {
+	/// <summary>Everyone in the caller's scope, whatever their status or dates.</summary>
+	internal Task<IQueryable<Employee>> BuildStaffQueryAsync(UserScopeContext scope) => scopeQuery.BuildScopedEmployeeQueryAsync(scope);
+
+	internal async Task<List<DashboardEmployee>> ReadStaffAsync(UserScopeContext scope) =>
+		await executer.ToListAsync((await BuildStaffQueryAsync(scope)).Select(DashboardEmployee.Projection));
+
 	internal async Task<DashboardStaffPopulation> LoadPopulationAsync(
 		HRDashboardStaffInput input, UserScopeContext scope, DateOnly date)
 	{
@@ -121,7 +127,7 @@ public class HRDashboardOperationalStaffReader(
 			foreach (var employee in employeesByDate[date].Where(x => x.IsEligible(date, date)))
 			{
 				attendanceLookup.TryGetValue((employee.Id, date), out var recorded);
-				var calendar = calendars.GetValueOrDefault((employee.Id, date));
+				var calendar = calendars.Find(employee.Id, date);
 				var fullLeave = false;
 				var halfLeave = false;
 				foreach (var leave in leaveLookup[employee.Id])

@@ -88,11 +88,17 @@ public partial class LeaveActorAccessService
 
 	internal async Task<(IReadOnlyCollection<Guid>? Legacy, IReadOnlyCollection<Guid>? Marked)> ResolveStaffReadScopesAsync(Guid? targetId = null)
 	{
-		var actor = await ResolveContextAsync();
-		return (await ResolveScopedEmployeeIdsAsync(actor), await ResolveMarkedStaffReadScopeAsync(targetId));
+		// A school-wide administrator reads every request, so their own staff record decides nothing here.
+		if (currentUser.Id is Guid userId && currentTenant.Id.HasValue && await hrScope.IsSchoolWideAdminAsync(userId))
+			return (null, await ResolveMarkedStaffReadScopeAsync(targetId));
+
+		var team = await ResolveScopedEmployeeIdsAsync(await ResolveContextAsync());
+		return (team, await ResolveMarkedStaffReadScopeAsync(targetId, team));
 	}
 
-	private async Task<IReadOnlyCollection<Guid>?> ResolveMarkedStaffReadScopeAsync(Guid? targetId = null)
+	/// <param name="team">The caller and everyone who reports to them, when already resolved in this request.</param>
+	private async Task<IReadOnlyCollection<Guid>?> ResolveMarkedStaffReadScopeAsync(
+		Guid? targetId = null, IReadOnlyCollection<Guid>? team = null)
 	{
 		if (currentTenant.Id is not Guid tenantId || currentUser.Id is not Guid userId ||
 			!await permissionChecker.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View))
@@ -105,20 +111,20 @@ public partial class LeaveActorAccessService
 		if (HrUserScopeAccess.HasHrWideAccess(scope) && await adminAccess.IsAdminAsync(userId))
 			return null;
 
-		var actor = await FindSelfEmployeeIdAsync();
-		if (actor is not Guid actorId)
-			return [];
-
-		var hierarchy = await reportingHierarchy.GetDescendantIdsAsync(actorId);
-		hierarchy.Add(actorId);
-		if (targetId is Guid target && !hierarchy.Contains(target))
+		if (team is null)
+		{
+			if (await FindSelfEmployeeIdAsync() is not Guid actorId)
+				return [];
+			team = await ResolveScopedEmployeeIdsAsync(new LeaveActorContext(false, actorId));
+		}
+		if (targetId is Guid target && !team!.Contains(target))
 			return [];
 
 		var employees = await employeeScope.BuildScopedEmployeeQueryAsync(scope);
 		if (targetId is Guid requested)
 			return await asyncExecuter.ToListAsync(employees.Where(employee => employee.Id == requested).Select(employee => employee.Id));
 
-		var allowed = hierarchy.ToArray();
+		var allowed = team!.ToArray();
 		return await asyncExecuter.ToListAsync(
 			employees.Where(employee => Enumerable.Contains(allowed, employee.Id)).Select(employee => employee.Id));
 	}

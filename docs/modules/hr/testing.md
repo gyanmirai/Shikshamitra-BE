@@ -137,8 +137,18 @@ The fixture adds 500 staff with five marked days each and checks seven-day total
 It reports the first request and 80 subsequent requests per route with four concurrent readers.
 It fails if either route fetches the full punch record.
 
+Set `HR_DASHBOARD_OVERVIEWS_TEST_POSTGRES` to another empty disposable loopback `payroll_tests_*` database and run `Dashboard_overviews_should_use_a_fixed_number_of_commands`.
+It measures the HR, attendance, payroll and leave team overviews with 500 staff, six months of payslips, a completed calculation and 80 leave requests.
+The marked week line repeats the HR overview for a week that holds an attendance mark for every member of staff.
+Each line reports the first request, SQL commands, response bytes and 80 later requests with four concurrent readers, and the test fails when a route exceeds its command budget.
+Repeat it on a new database with `HR_DASHBOARD_OVERVIEWS_STAFF=100` to check that command counts do not depend on the number of staff.
+
 Operational dashboard tests cover daily classification, count reconciliation, stable pagination, exact section grants, restricted UserScope, revoked read access, tenant isolation, request validation, and retirement of the combined Main reads.
 Run `HRDashboardDailyStatusProjection_Tests` and `HRDashboardApi_Tests` for these contracts.
+`HRDashboardApi_Tests.PayrollOverview.cs` checks that the payroll steps add up, match the payroll register and hide amounts by permission.
+`LeaveManagementApi_Tests.TeamOverview.cs` checks a manager's team, the exclusion of their own requests, reviewed requests that still wait for a decision and agreement with the HR overview.
+`HRDashboardApi_Tests.GroupCalendar.cs` checks that the attendance dashboard and the register agree on a policy group whose two rules are joined by OR.
+`HRAttendanceDashboardBreakdown_Tests` covers department ordering and the five-name lists.
 Run `HRDashboardPreviewFreshness_Tests` to check that automatic refresh and displayed staleness agree at the 24-hour boundary, including the separate five-minute retry delay after a failed refresh.
 Module API fixtures cover current module dates independent of historical attendance, restricted onboarding and the unavailability of retired appraisal data.
 `HRDashboardRefreshWorker_Tests` injects a queue failure for the first of two synthetic schools and verifies that the worker queues both dashboard previews for the healthy school while recording a failed daily run.

@@ -1,6 +1,9 @@
-using System;
+﻿using System;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using ShikshaMitra.Controllers.HR.Employees;
+using ShikshaMitra.EntityFrameworkCore.HR.Employees;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.EntityFrameworkCore;
@@ -16,14 +19,30 @@ public sealed class EmployeeSessionMiddleware(IDbContextProvider<AccessReadDbCon
 {
 	public async Task InvokeAsync(HttpContext context, RequestDelegate next)
 	{
-		if (actor.Id is { } id && tenant.Id is { } school && context.Request.Path.StartsWithSegments("/api") &&
-			await IsDisabledAsync(id, school, context))
+		if (actor.Id is { } id && tenant.Id is { } school && context.Request.Path.StartsWithSegments("/api"))
 		{
-			context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-			return;
+			if (await IsDisabledAsync(id, school, context))
+			{
+				context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+				return;
+			}
+
+			if (actor.IsAuthenticated && actor.TenantId == school && IsDirectoryRead(context))
+			{
+				await EmployeeDirectoryRead.RunAsync(() => next(context));
+				return;
+			}
 		}
 
 		await next(context);
+	}
+
+	private static bool IsDirectoryRead(HttpContext context)
+	{
+		if (!HttpMethods.IsGet(context.Request.Method)) return false;
+		var action = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+		return action?.ControllerTypeInfo.AsType() == typeof(EmployeesController) &&
+			action.MethodInfo.Name is nameof(EmployeesController.GetAllEmployeesAsync) or nameof(EmployeesController.GetEmployeeOptionsAsync);
 	}
 
 	private async Task<bool> IsDisabledAsync(Guid id, Guid school, HttpContext context)

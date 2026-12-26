@@ -176,6 +176,7 @@ public class AdmissionAssessmentCommandService(
 
 	private async Task PersistAsync(AdmissionAssessmentContext context, AdmissionAssessmentAttempt attempt, string action)
 	{
+		context.Application.RecordRelatedChange();
 		await applications.UpdateAsync(context.Application, false);
 		await activities.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity(action,
 			$"{context.Stage.Name}: attempt {attempt.AttemptNumber}, {attempt.Outcome}.", context.Application.ApplicantId,

@@ -111,6 +111,7 @@ public class AttendanceCorrectionDto
 	public string? Remarks { get; set; }
 	public string Reason { get; set; } = "";
 	public string Status { get; set; } = "Pending";
+	public bool CanReview { get; set; }
 	public string Revision { get; set; } = "";
 }
 public interface IAttendanceManagementAppService : IApplicationService

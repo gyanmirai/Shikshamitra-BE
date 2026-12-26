@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -78,6 +78,7 @@ public class StudentRecordDetailsAppService(StudentRecordsAccessService access, 
 					data["isLibraryMember"] = JsonSerializer.SerializeToNode(knownFlags.IsLibraryMember);
 					data["isTransportMember"] = JsonSerializer.SerializeToNode(knownFlags.IsTransportMember);
 				}
+				StudentRecordSensitiveJson.Redact(data);
 				row.Data = JsonSerializer.SerializeToElement(data);
 				row.HasData = HasMeaningfulValue(row.Data.Value) || section == "additional" && knownFlags.Additional || section == "medical" && knownFlags.Medical;
 			}
@@ -151,13 +152,20 @@ public class StudentRecordDetailsAppService(StudentRecordsAccessService access, 
 			{
 				source.OriginalValues.Remove(field.Code); source.CurrentValues.Remove(field.Code);
 			}
-			if (field.BindingKey == "Identity.AadhaarNumber")
+			if (StudentRecordSensitiveJson.IsIdentifier(field.BindingKey ?? field.Code))
+			{
+				field.DefaultValue = null;
+				var restricted = !canReadCompliance && (field.BindingKey is "Identity.AadhaarNumber" or "Identity.PanNumber");
+				JsonElement Mask(JsonElement element) => restricted ? JsonSerializer.SerializeToElement("Restricted") :
+					StudentRecordSensitiveJson.MaskIdentifier(element);
 				foreach (var values in new[] { source.OriginalValues, source.CurrentValues })
-					if (values.TryGetValue(field.Code, out var original))
-					{
-						var raw = StudentRecordCustomDetailsService.Unwrap(original);
-						values[field.Code] = JsonSerializer.SerializeToElement(canReadCompliance && raw.Length >= 4 ? "********" + raw[^4..] : "Restricted");
-					}
+					if (values.TryGetValue(field.Code, out var original)) values[field.Code] = Mask(original);
+				foreach (var difference in source.Differences.Where(item => item.FieldCode == field.Code))
+				{
+					if (difference.CurrentValue.HasValue) difference.CurrentValue = Mask(difference.CurrentValue.Value);
+					if (difference.SubmittedValue.HasValue) difference.SubmittedValue = Mask(difference.SubmittedValue.Value);
+				}
+			}
 			if (!canReadCompliance && field.BindingKey is "Identity.ApaarId" or "Identity.PenNumber" or "Identity.UdiseStudentCode")
 				foreach (var values in new[] { source.OriginalValues, source.CurrentValues })
 					if (values.ContainsKey(field.Code)) values[field.Code] = JsonSerializer.SerializeToElement("Restricted");

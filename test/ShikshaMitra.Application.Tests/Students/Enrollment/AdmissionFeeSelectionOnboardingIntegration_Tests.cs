@@ -2,13 +2,16 @@ using System;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
+using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
 using Xunit;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
@@ -49,14 +52,26 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public Task Offering_fee_reference_confirmation_is_nonblocking_and_creates_no_finance_payment_or_assignment(bool prepareAccess, bool failAutomaticAccounts) =>
+    public Task Offering_fee_reference_confirmation_is_nonblocking_and_creates_no_finance_payment_or_assignment(bool requestAccess, bool failCredentialRequest) =>
         RunCertificationScenarioAsync(async () =>
         {
-            var fixture = await CreateOnboardingFlowFixtureAsync("FeeConfirm", null, prepareAccess, failAutomaticAccounts);
+            // Retain the legacy login settings in the fixture to prove they no longer initiate provisioning.
+            var fixture = await CreateOnboardingFlowFixtureAsync("FeeConfirm", null, requestAccess, failCredentialRequest);
             var cycle = await WithUnitOfWorkAsync(() => _cycleRepository.GetAsync(fixture.Offering.AdmissionCycleId));
             var structure = await CreateFeeSelectionReferenceAsync(fixture.Offering, cycle.AcademicYearId);
-            await ConfigureOfferingReadinessAsync(fixture.Offering, cycle.AcademicYearId, prepareAccess, failAutomaticAccounts);
+            await ConfigureOfferingReadinessAsync(fixture.Offering, cycle.AcademicYearId, requestAccess, failCredentialRequest);
             var service = GetRequiredService<IStudentOnboardingAppService>();
+            var studentEmail = $"student-{Guid.NewGuid():N}@example.test";
+            if (requestAccess)
+                await WithUnitOfWorkAsync(async () =>
+                {
+                    var applicant = await _applicantRepository.GetAsync(fixture.Applicant.Id);
+                    applicant.ExtraProperties["AdmissionStudentField.Applicant.Email"] = studentEmail;
+                    await _applicantRepository.UpdateAsync(applicant, true);
+                    var roles = GetRequiredService<IdentityRoleManager>();
+                    if (!await roles.RoleExistsAsync("Student"))
+                        (await roles.CreateAsync(new IdentityRole(Guid.NewGuid(), "Student", TestTenantId))).Succeeded.ShouldBeTrue();
+                });
             await service.CreatePolicyAsync(new() { AcademicYearId = cycle.AcademicYearId, Name = "Offering readiness", RequireDocuments = false,
                 RequireFamilyDetails = true, RequireCommunicationDetails = true, RequireMedicalDetails = true, RequireServiceConsent = true, RequireStudentAccount = false, RequireGuardianAccount = false });
             var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "fee-reference-finalize");
@@ -84,14 +99,55 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             var selection = await service.SaveFeeStructureAsync(item.Id, new() { StructureId = structure.Id, ConcurrencyStamp = item.ConcurrencyStamp });
             selection.OnboardingConfirmed.ShouldBeTrue();
             item = await service.GetAsync(item.Id);
-            var failure = GetRequiredService<OnboardingAccountFailureProbe>();
-            if (failAutomaticAccounts) failure.CaseId = item.Id;
             item = await service.ActivateAsync(item.Id, new() { IdempotencyKey = "fee-reference-active", ConcurrencyStamp = item.ConcurrencyStamp });
-            failure.CaseId = null;
-            if (failAutomaticAccounts) { failure.Attempts.ShouldBeGreaterThan(0); item.Events.ShouldContain(e => e.EventType == "AccessPending"); }
             item.StudentEnrollmentId.ShouldNotBeNull();
-            item.Status.ShouldBe(prepareAccess ? StudentOnboardingStatus.NeedsAttention : StudentOnboardingStatus.Completed, item.LastError);
-            item.CredentialsPending.ShouldBe(prepareAccess);
+            var enrollmentId = item.StudentEnrollmentId.Value;
+            item.Status.ShouldBe(StudentOnboardingStatus.Completed, item.LastError);
+            item.StudentAccountRequired.ShouldBeFalse();
+            item.CredentialsPending.ShouldBeFalse();
+            (await service.GetPortalAccountsAsync(item.Id)).ShouldBeEmpty();
+            var requests = GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>();
+            (await WithUnitOfWorkAsync(() => requests.CountAsync(row => row.CaseId == item.Id))).ShouldBe(0);
+            if (requestAccess)
+            {
+                var workspace = await service.GetCredentialsAsync(item.Id);
+                var recipient = workspace.Recipients.Single(owner => owner.AccountType == "student");
+                recipient.Email.ShouldBe(studentEmail);
+                recipient.CanSend.ShouldBeTrue(recipient.BlockedReason);
+                var input = new SendStudentCredentialsDto { AccountType = "student", Relationship = "self",
+                    ExpectedEmail = studentEmail, ConcurrencyStamp = workspace.ConcurrencyStamp };
+                if (failCredentialRequest)
+                {
+                    var failure = GetRequiredService<OnboardingAccountFailureProbe>();
+                    failure.Attempts = 0;
+                    failure.CaseId = item.Id;
+                    try
+                    {
+                        await Should.ThrowAsync<DbUpdateException>(() => service.SendCredentialsAsync(item.Id, input));
+                    }
+                    finally
+                    {
+                        failure.CaseId = null;
+                    }
+                    failure.Attempts.ShouldBe(1);
+                    item = await service.GetAsync(item.Id);
+                    item.Status.ShouldBe(StudentOnboardingStatus.Completed);
+                    item.StudentEnrollmentId.ShouldBe(enrollmentId);
+                    item.CredentialsPending.ShouldBeFalse();
+                    (await WithUnitOfWorkAsync(() => requests.CountAsync(row => row.CaseId == item.Id))).ShouldBe(0);
+                    input.ConcurrencyStamp = (await service.GetCredentialsAsync(item.Id)).ConcurrencyStamp;
+                }
+                workspace = await service.SendCredentialsAsync(item.Id, input);
+                workspace.Recipients.Single(owner => owner.AccountType == "student").Delivery!.Status.ShouldBe("Pending");
+                (await service.GetPortalAccountsAsync(item.Id)).ShouldHaveSingleItem().Email.ShouldBe(studentEmail);
+                var request = (await WithUnitOfWorkAsync(() => requests.GetListAsync(row => row.CaseId == item.Id))).ShouldHaveSingleItem();
+                request.RequiresSavedOwnerValidation().ShouldBeTrue();
+                request.Status.ShouldBe("Pending");
+                item = await service.GetAsync(item.Id);
+                item.Status.ShouldBe(StudentOnboardingStatus.Completed);
+                item.StudentEnrollmentId.ShouldBe(enrollmentId);
+                item.CredentialsPending.ShouldBeTrue();
+            }
             (await service.GetServiceHandoffsAsync(item.Id)).ShouldNotContain(h => h.ServiceKey == "service-consent");
             item.Steps.Single(s => s.Key == StudentOnboardingStepKeys.Identity).Required.ShouldBeTrue();
             item.Steps.Where(s => s.Key is StudentOnboardingStepKeys.Family or StudentOnboardingStepKeys.Communication or StudentOnboardingStepKeys.MedicalAndPreviousSchool)

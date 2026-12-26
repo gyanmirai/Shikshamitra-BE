@@ -73,7 +73,7 @@ public class AdmissionSeatCommandService(
 
 	public async Task<AdmissionSeatStageDto> ReserveAsync(Guid applicationId, Guid stageId, ReserveAdmissionSeatDto input)
 	{
-		var context = await ManagedAsync(applicationId, stageId);
+		var context = await ManagedAsync(applicationId, stageId, allowRecovery: true);
 		var reason = input.OverrideCapacity
 			? Required(input.Reason, "Enter a reason for overriding seat capacity.") : Optional(input.Reason);
 		var key = Key(input.IdempotencyKey);
@@ -86,6 +86,8 @@ public class AdmissionSeatCommandService(
 		if (reservation != null) EnsureReservationConcurrency(reservation, input.ReservationConcurrencyStamp);
 		if (reservation?.Status == AdmissionSeatReservationStatus.Confirmed)
 			throw Invalid("A confirmed seat cannot be reserved again.");
+		if (reservation?.Status == AdmissionSeatReservationStatus.Reserved)
+			throw Invalid("This seat is already reserved. Renew the current reservation when permitted.");
 
 		if (pool.OccupiedCount >= pool.Capacity && !input.OverrideCapacity)
 		{
@@ -113,7 +115,7 @@ public class AdmissionSeatCommandService(
 
 	public async Task<AdmissionSeatStageDto> ConfirmAsync(Guid applicationId, Guid stageId, ConfirmAdmissionSeatDto input)
 	{
-		var context = await ManagedAsync(applicationId, stageId);
+		var context = await ManagedAsync(applicationId, stageId, allowRecovery: true);
 		var reason = Optional(input.Reason);
 		var key = Key(input.IdempotencyKey);
 		var fingerprint = Fingerprint("confirm", new { Reason = reason });
@@ -131,7 +133,7 @@ public class AdmissionSeatCommandService(
 
 	public async Task<AdmissionSeatStageDto> RenewAsync(Guid applicationId, Guid stageId, RenewAdmissionSeatDto input)
 	{
-		var context = await ManagedAsync(applicationId, stageId);
+		var context = await ManagedAsync(applicationId, stageId, allowRecovery: true);
 		var reason = Optional(input.Reason);
 		var key = Key(input.IdempotencyKey);
 		var fingerprint = Fingerprint("renew", new { input.ExpiresAt, Reason = reason });
@@ -162,9 +164,10 @@ public class AdmissionSeatCommandService(
 		await ReconcileExpiredAsync(pool);
 		var reservation = await RequiredReservationAsync(context);
 		EnsureReservationConcurrency(reservation, input.ReservationConcurrencyStamp);
-		if (!context.IsActive && (reservation.Status != AdmissionSeatReservationStatus.Confirmed ||
+		if (!context.IsActive && (reservation.Status != AdmissionSeatReservationStatus.Confirmed &&
+			!(context.CanRecoverReservation && reservation.Status == AdmissionSeatReservationStatus.Reserved) ||
 			context.Application.Status == AdmissionApplicationStatus.AdmissionFinalized))
-			throw Invalid("Only a confirmed seat can be released after leaving the Seat stage and before finalization.");
+			throw Invalid("Only a confirmed or recovered reserved seat can be released after leaving the Seat stage and before finalization.");
 		pool.Release(reservation.Status);
 		reservation.Release(Clock.Now, CurrentUser.Id, reason);
 		await reservations.UpdateAsync(reservation, false);
@@ -260,6 +263,7 @@ public class AdmissionSeatCommandService(
 		{
 			RequestFingerprint = fingerprint, Seat = context.Policy, Details = details
 		});
+		context.Application.RecordRelatedChange();
 		await applications.UpdateAsync(context.Application, false);
 		await history.InsertAsync(new AdmissionApplicationDecisionHistory(GuidGenerator.Create(), CurrentTenant.Id,
 			context.Application.Id, context.Application.Status, reason, CurrentUser.Id, action,
@@ -275,10 +279,11 @@ public class AdmissionSeatCommandService(
 		return await reader.GetAsync(context.Application.Id, context.Stage.Id);
 	}
 
-	private async Task<AdmissionSeatContext> ManagedAsync(Guid applicationId, Guid stageId, bool requireActive = true)
+	private async Task<AdmissionSeatContext> ManagedAsync(Guid applicationId, Guid stageId, bool requireActive = true, bool allowRecovery = false)
 	{
 		var context = await access.GetContextAsync(applicationId, stageId);
-		if (context.Policy == null || (requireActive && !context.IsActive)) throw Invalid("The managed Seat stage must be active.");
+		if (context.Policy == null || (requireActive && !context.IsActive && !(allowRecovery && context.CanRecoverReservation)))
+			throw Invalid("The managed Seat stage must be active or eligible for reservation recovery.");
 		return context;
 	}
 

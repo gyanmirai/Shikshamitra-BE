@@ -60,14 +60,18 @@ public partial class StudentOnboardingAppService
 			if (item.StudentEnrollmentId.HasValue && (student.AcademicYearId != input.AcademicYearId || student.DivisionId != input.DivisionId)) continue;
 			await EnsureCaseAccessAsync(item.Id);
 			item.SetIdentifierLocked(input.IdentifierType, input.IsLocked); await caseRepository.UpdateAsync(item, false);
-			student.SetIdentifierLocked(input.IdentifierType, input.IsLocked); await studentRepository.UpdateAsync(student, false);
+			if (input.IdentifierType == "roll") student.SetRollNumberLocked(input.AcademicYearId, input.DivisionId, input.IsLocked);
+			else student.SetIdentifierLocked(input.IdentifierType, input.IsLocked);
+			await studentRepository.UpdateAsync(student, false);
 			await AddEventAsync(item.Id, input.IsLocked ? "IdentifierLocked" : "IdentifierUnlocked", $"{input.IdentifierType} number {(input.IsLocked ? "locked" : "unlocked")} for division group. {input.Reason}");
 		}
 		// Include active Records students in the selected group. Identifiers are locked, never placement.
 		foreach (var student in await studentRepository.GetListAsync(s => s.AcademicYearId == input.AcademicYearId && s.DivisionId == input.DivisionId))
 		{
 			await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.StudentScopeAccessService>().EnsureCanAccessStudentAsync(student, nameof(SetIdentifierLockAsync));
-			student.SetIdentifierLocked(input.IdentifierType, input.IsLocked); await studentRepository.UpdateAsync(student, false);
+			if (input.IdentifierType == "roll") student.SetRollNumberLocked(input.AcademicYearId, input.DivisionId, input.IsLocked);
+			else student.SetIdentifierLocked(input.IdentifierType, input.IsLocked);
+			await studentRepository.UpdateAsync(student, false);
 		}
 		await CurrentUnitOfWork!.SaveChangesAsync(); await work.CompleteAsync();
 	}

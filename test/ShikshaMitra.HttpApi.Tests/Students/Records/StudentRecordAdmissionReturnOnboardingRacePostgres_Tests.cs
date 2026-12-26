@@ -42,7 +42,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
 		var draft = (await save.Content.ReadFromJsonAsync<Result<StudentRecordsSettingsDto>>(JsonOptions))!.Data!;
 		await PostResultAsync<StudentRecordsSettingsDto>(Client, "/api/students/records/settings/publish", new PublishStudentRecordsSettingsDto { ConcurrencyStamp = draft.ConcurrencyStamp! });
-		var offering = await SeedAdmissionReturnConcurrencyOfferingAsync(fixture, AdmissionEntryMode.DirectRegistration);
+		var offering = await SeedAdmissionReturnConcurrencyOfferingAsync(fixture, AdmissionEntryMode.DirectRegistration, includeFinalDecision: true);
 		await PostResultAsync<StudentOnboardingPolicyDto>(Client, "/api/student/onboarding/settings/policies", new UpsertStudentOnboardingPolicyDto
 		{ AcademicYearId = fixture.SourceYear, Name = "Owner race", RequireDocuments = false, RequireFamilyDetails = false,
 			RequireCommunicationDetails = false, RequireStudentAccount = false, RequireGuardianAccount = false });
@@ -106,6 +106,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		{
 			var runtime = await GetAdmissionReturnRaceResultAsync<AdmissionApplicationWorkflowDto>(root + "/workflow");
 			if (runtime.Status == AdmissionWorkflowInstanceStatus.Completed) break;
+			if (runtime.Stages.Any(stage => stage.Id == runtime.CurrentStageInstanceId && stage.StageType == AdmissionWorkflowStageType.Approval)) break;
 			var application = await GetAdmissionReturnRaceResultAsync<AdmissionApplicationDto>(root);
 			var stageId = runtime.CurrentStageInstanceId.ShouldNotBeNull();
 			await PostResultAsync<AdmissionApplicationWorkflowDto>(Client, root + "/workflow/advance", new AdvanceAdmissionWorkflowDto
@@ -113,8 +114,16 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		}
 		var ready = await GetAdmissionReturnRaceResultAsync<AdmissionApplicationDto>(root);
 		ready = await PostResultAsync<AdmissionApplicationDto>(Client, root + "/decision/approve", new AdmissionApplicationDecisionDto { ConcurrencyStamp = ready.ConcurrencyStamp, Reason = "Owner race admission reviewed" });
-		ready = await PostResultAsync<AdmissionApplicationDto>(Client, root + "/offer", new AdmissionApplicationDecisionDto { ConcurrencyStamp = ready.ConcurrencyStamp, OfferExpiresAt = DateTime.UtcNow.AddDays(30) });
-		ready = await PostResultAsync<AdmissionApplicationDto>(Client, root + "/offer/accept", new AdmissionApplicationDecisionDto { ConcurrencyStamp = ready.ConcurrencyStamp });
+		var approvedWorkflow = await GetAdmissionReturnRaceResultAsync<AdmissionApplicationWorkflowDto>(root + "/workflow");
+		var approvedStageId = approvedWorkflow.CurrentStageInstanceId.ShouldNotBeNull();
+		approvedWorkflow = await PostResultAsync<AdmissionApplicationWorkflowDto>(Client, root + "/workflow/advance",
+			new AdvanceAdmissionWorkflowDto
+			{
+				ExpectedCurrentStageInstanceId = approvedStageId, ConcurrencyStamp = ready.ConcurrencyStamp,
+				IdempotencyKey = "owner-approved-stage-" + approvedStageId
+			});
+		approvedWorkflow.Status.ShouldBe(AdmissionWorkflowInstanceStatus.Completed);
+		ready = await GetAdmissionReturnRaceResultAsync<AdmissionApplicationDto>(root);
 		var finalized = await PostResultAsync<AdmissionFinalizationResultDto>(Client, root + "/finalize", new FinalizeAdmissionApplicationDto
 		{ ConcurrencyStamp = ready.ConcurrencyStamp, IdempotencyKey = "owner-finalize-" + applicationId.ToString("N"), ConfirmGuardianContactVerified = true });
 		finalized.StudentId.ShouldBe(studentId);

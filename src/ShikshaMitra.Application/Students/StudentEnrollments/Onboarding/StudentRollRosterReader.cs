@@ -69,7 +69,7 @@ public class StudentRollRosterReader(IStudentRepository students, IRepository<St
 		var reserved = (await rollRules.GetReservedNumbersAsync(Guid.Empty, input.AcademicYearId, input.StandardId, input.DivisionId, json)).OrderBy(x => x).ToArray();
 		var last = await rollRules.LastIssuedAsync(input.AcademicYearId, input.StandardId, input.DivisionId);
 		var renewalsPending = await renewals.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == input.AcademicYearId && x.DivisionId == input.DivisionId && (x.Status == "PendingChecklist" || x.Status == "Provisioning"));
-		var transitionsPending = await transitions.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.TargetAcademicYearId == input.AcademicYearId && x.TargetDivisionId == input.DivisionId && (x.Status == "Submitted" || x.Status == "Approved" || x.Status == "Scheduled" || x.Status == "AwaitingRenewal" || x.Status == "Exception"));
+		var transitionsPending = await transitions.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.TargetAcademicYearId == input.AcademicYearId && x.TargetDivisionId == input.DivisionId && (x.Status == "Submitted" || x.Status == "Approved" || x.Status == "Scheduled" || x.Status == "Held" || x.Status == "AwaitingRenewal" || x.Status == "Exception"));
 		string? global = !rule.HasValue ? "Publish a roll-number rule for this class before automatic batch assignment." :
 			OnboardingRuleConfiguration.Text(ParseElement(json), "assignmentMode") == "manual" ? "The school requires manual roll assignment." : null;
 		Guid?[] academicPath = [path.BoardId, path.MediumId, path.StageId, input.StandardId, input.DivisionId];
@@ -95,7 +95,7 @@ public class StudentRollRosterReader(IStudentRepository students, IRepository<St
 			if (enrollment != null && linkedCases.Any(x => x.StudentEnrollmentId != enrollment.Id || x.RollNumber != current)) issue ??= "Review the linked onboarding placement before numbering this student.";
 			if (enrollment != null && (person.AcademicYearId != input.AcademicYearId || person.DivisionId != input.DivisionId || person.RollNo != enrollment.RollNumber)) issue ??= "Review the student's current placement and roll projection before numbering.";
 			if (enrollment == null && caseRows.Count != 1) issue ??= "Resolve duplicate pending onboarding cases before numbering this student.";
-			if (input.Operation == "renumber" && current.HasValue && (Locked(person.ExtraProperties, "IdentifierLocked:roll") || item != null && Locked(item.ExtraProperties, "IdentifierLocked:roll") || linkedCases.Any(x => Locked(x.ExtraProperties, "IdentifierLocked:roll")))) issue ??= "Unlock this student's roll number before renumbering.";
+			if (input.Operation == "renumber" && current.HasValue && (StudentRollNumberLock.IsLocked(person.ExtraProperties, person.AcademicYearId, person.DivisionId, input.AcademicYearId, input.DivisionId) || item != null && Locked(item.ExtraProperties, "IdentifierLocked:roll") || linkedCases.Any(x => Locked(x.ExtraProperties, "IdentifierLocked:roll")))) issue ??= "Unlock this student's roll number before renumbering.";
 			rows.Add(new(id, enrollment == null ? item?.Id : null, enrollment?.Id,
 				string.Join(" ", new[] { source.FirstName, source.MiddleName, source.LastName }.Where(x => !string.IsNullOrWhiteSpace(x))), person.ConcurrencyStamp,
 				enrollment?.ConcurrencyStamp ?? item!.ConcurrencyStamp, current, null, issue));

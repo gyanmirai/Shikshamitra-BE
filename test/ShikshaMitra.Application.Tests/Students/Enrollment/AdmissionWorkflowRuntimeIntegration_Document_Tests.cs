@@ -101,17 +101,26 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		}))).Code.ShouldBe(AdmissionApplicationErrorCodes.ManualSkipNotAllowed);
 		var originalStamp = state.ConcurrencyStamp;
 		state = await UploadDocumentAsync(service, fixture.Application.Id, fixture.StageId, state);
+		state.ConcurrencyStamp.ShouldNotBe(originalStamp);
+		var uploadStamp = state.ConcurrencyStamp;
 		state.Requirements.Single().Status.ShouldBe("pendingReview");
 		state.Requirements.Single().Evidence.Last().SubmittedAt.Kind.ShouldBe(DateTimeKind.Utc);
 		(Math.Abs((DateTime.UtcNow - state.Requirements.Single().Evidence.Last().SubmittedAt).TotalMinutes) < 1).ShouldBeTrue();
 		state.Requirements.Single().CanReview.ShouldBeTrue();
 		state.Requirements.Single().CanAccept.ShouldBeTrue();
 		state = await service.ReviewAsync(state.Requirements.Single().Evidence.Last().Id, new() { ConcurrencyStamp = state.ConcurrencyStamp, Decision = "rejected", Reason = "Uploaded copy is unreadable" });
+		state.ConcurrencyStamp.ShouldNotBe(uploadStamp);
+		var rejectionStamp = state.ConcurrencyStamp;
 		state.Requirements.Single().Status.ShouldBe("rejected");
 		state = await UploadDocumentAsync(service, fixture.Application.Id, fixture.StageId, state);
+		state.ConcurrencyStamp.ShouldNotBe(rejectionStamp);
+		(await _applicationAppService.GetAsync(fixture.Application.Id)).ConcurrencyStamp.ShouldBe(state.ConcurrencyStamp);
 		var stale = await Should.ThrowAsync<BusinessException>(() => service.ReviewAsync(state.Requirements.Single().Evidence.Last().Id,
 			new() { ConcurrencyStamp = originalStamp, Decision = "accepted" }));
 		stale.Code.ShouldBe(AdmissionDocumentErrorCodes.ConcurrencyConflict);
+		var unchanged = await service.GetAsync(fixture.Application.Id, fixture.StageId);
+		unchanged.ConcurrencyStamp.ShouldBe(state.ConcurrencyStamp);
+		unchanged.Requirements.Single().Status.ShouldBe("pendingReview");
 		state.Requirements.Single().Evidence.Count.ShouldBe(2);
 		state = await service.ReviewAsync(state.Requirements.Single().Evidence.Last().Id, new() { ConcurrencyStamp = state.ConcurrencyStamp, Decision = "accepted" });
 		state.CanComplete.ShouldBeTrue();

@@ -295,6 +295,47 @@ public class StudentAcademic360Read_Tests : SubjectTeacherReassignmentTestBase
 	}
 
 	[Fact]
+	public async Task Attendance_Percentage_Uses_Submitted_Credits_And_Excludes_Approved_Leave()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (Tenant.Change(TenantId))
+			using (AsAdmin())
+			{
+				var student = await SeedStudentAsync();
+				var start = new DateTime(2026, 7, 1);
+				var enrollment = StudentEnrollment.Create(Guid.NewGuid(), TenantId, student.Id, YearId, StandardId, DivisionId);
+				enrollment.ConfirmAttendanceStart(start);
+				await GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(enrollment, autoSave: true);
+				for (var index = 0; index < 22; index++)
+				{
+					var date = start.AddDays(index);
+					var day = new AttendanceDay(Guid.NewGuid(), TenantId, YearId, StandardId, DivisionId, date, ActorId);
+					day.SaveRevision(Guid.NewGuid(), "fixture", index < 21, "fixture", "{}");
+					await GetRequiredService<IRepository<AttendanceDay, Guid>>().InsertAsync(day, autoSave: true);
+					var status = index < 18 || index == 20 ? AttendanceStatus.Present : AttendanceStatus.Absent;
+					var entry = new AttendanceEntry(Guid.NewGuid(), TenantId, day.Id, student.Id, status, ActorId);
+					var excluded = index is 18 or 19;
+					entry.SetDailyDetails(enrollment.Id, date, false, index == 20,
+						index < 18 ? 1 : index == 20 ? .5 : 0,
+						excluded, excluded ? Guid.NewGuid() : null, "{}",
+						denominatorCredit: index == 20 ? .5 : 1);
+					await GetRequiredService<IRepository<AttendanceEntry, Guid>>().InsertAsync(entry, autoSave: true);
+				}
+				var response = await Academic360.GetTabAsync(student.Id, "attendance", new StudentAcademic360Input
+				{
+					AttendanceStartDate = start,
+					AttendanceEndDate = start.AddDays(21)
+				});
+				response.Attendance.TotalDays.ShouldBe(19);
+				response.Attendance.AbsentDays.ShouldBe(0);
+				response.Attendance.Percentage.ShouldBe(100);
+				response.Attendance.RecentHistory.Count.ShouldBe(21);
+			}
+		});
+	}
+
+	[Fact]
 	public async Task Attendance_Should_Count_Full_Range_And_Return_Only_Thirty_Recent_Rows()
 	{
 		await WithUnitOfWorkAsync(async () =>
@@ -309,7 +350,7 @@ public class StudentAcademic360Read_Tests : SubjectTeacherReassignmentTestBase
 				for (var index = 0; index < 60; index++)
 				{
 					var day = new AttendanceDay(Guid.NewGuid(), TenantId, YearId, StandardId, DivisionId, start.AddDays(index), ActorId);
-					if (index < 50) day.SaveRevision(Guid.NewGuid(), "fixture", true, "fixture", "{}");
+					day.SaveRevision(Guid.NewGuid(), "fixture", true, "fixture", "{}");
 					await GetRequiredService<IRepository<AttendanceDay, Guid>>().InsertAsync(day, autoSave: true);
 					var status = index < 30 ? AttendanceStatus.Present : index < 50 ? AttendanceStatus.Absent : AttendanceStatus.Pending;
 					var entry = new AttendanceEntry(Guid.NewGuid(), TenantId, day.Id, student.Id, status, ActorId, $"Day {index}");

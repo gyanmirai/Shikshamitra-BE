@@ -96,6 +96,7 @@ public class AdmissionDocumentCommandService(IRepository<AdmissionDocumentEviden
 	private async Task<AdmissionDocumentVerificationDto> SaveAsync(AdmissionDocumentContext context, AdmissionDocumentEvidence row, string action,
 		AdmissionDocumentReview? review = null)
 	{
+		context.Application.RecordRelatedChange();
 		await applications.UpdateAsync(context.Application, false);
 		await activities.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity(action,
 			$"{row.RequirementLabel}: evidence revision {row.VersionNumber}.", context.Application.ApplicantId, context.Application.Id,

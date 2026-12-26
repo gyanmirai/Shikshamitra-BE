@@ -328,6 +328,7 @@ public class Student : FullAuditedAggregateRoot<Guid>, IMultiTenant, IUserScoped
 		FirstName = firstName;
 		MiddleName = middleName;
 		LastName = lastName;
+		if (AcademicYearId != educationYearId) StudentRollNumberLock.AnchorLegacy(ExtraProperties, AcademicYearId, DivisionId);
 		AcademicYearId = educationYearId;
 		AcademicBoardId = educationBoardId;
 		AcademicMediumId = academicMediumId;
@@ -355,12 +356,33 @@ public class Student : FullAuditedAggregateRoot<Guid>, IMultiTenant, IUserScoped
 		Guid? standardId,
 		Guid? divisionId)
 	{
+		if (AcademicYearId != educationYearId || DivisionId != divisionId)
+			StudentRollNumberLock.AnchorLegacy(ExtraProperties, AcademicYearId, DivisionId);
 		AcademicYearId = educationYearId;
 		AcademicBoardId = educationBoardId;
 		AcademicMediumId = academicMediumId;
 		AcademicMediumStageId = educationMediumStageId;
 		StandardId = standardId;
 		DivisionId = divisionId;
+	}
+
+	public void UpdateAcademicPlacementAndRoll(Guid educationYearId, Guid educationBoardId, Guid academicMediumId,
+		Guid educationMediumStageId, Guid? standardId, Guid? divisionId, int? rollNo, bool? targetRollLocked = null)
+	{
+		// A new placement receives its own roll number. In-place edits still honor its lock.
+		var placementChanged = AcademicYearId != educationYearId || DivisionId != divisionId;
+		if (placementChanged)
+			RollNo = rollNo;
+		else
+		{
+			if (targetRollLocked == true && RollNo.HasValue && RollNo != rollNo)
+				throw new BusinessException("Students:Onboarding:IdentifierLocked");
+			AssignRollNo(rollNo);
+		}
+
+		UpdateAcademicPlacement(educationYearId, educationBoardId, academicMediumId, educationMediumStageId, standardId, divisionId);
+		if (targetRollLocked is bool locked && (placementChanged || locked))
+			SetRollNumberLocked(educationYearId, divisionId, locked);
 	}
 
 	public void ChangeStatus(StudentLifeCycleStatusEnum status)
@@ -498,6 +520,7 @@ public class Student : FullAuditedAggregateRoot<Guid>, IMultiTenant, IUserScoped
 	/// </summary>
 	public void AssignDivision(Guid divisionId)
 	{
+		if (DivisionId != divisionId) StudentRollNumberLock.AnchorLegacy(ExtraProperties, AcademicYearId, DivisionId);
 		DivisionId = divisionId;
 	}
 
@@ -630,8 +653,21 @@ public class Student : FullAuditedAggregateRoot<Guid>, IMultiTenant, IUserScoped
 		GrNo = legacyGrNo;
 	}
 
-	public bool IsIdentifierLocked(string type) => ExtraProperties.TryGetValue($"IdentifierLocked:{type}", out var value) && bool.TryParse(value?.ToString(), out var locked) && locked;
-	public void SetIdentifierLocked(string type, bool locked) => ExtraProperties[$"IdentifierLocked:{type}"] = locked;
+	public bool IsIdentifierLocked(string type) => type == "roll"
+		? IsRollNumberLocked(AcademicYearId, DivisionId)
+		: ExtraProperties.TryGetValue($"IdentifierLocked:{type}", out var value) && bool.TryParse(value?.ToString(), out var locked) && locked;
+
+	public bool IsRollNumberLocked(Guid? yearId, Guid? divisionId) =>
+		StudentRollNumberLock.IsLocked(ExtraProperties, AcademicYearId, DivisionId, yearId, divisionId);
+
+	public void SetIdentifierLocked(string type, bool locked)
+	{
+		if (type == "roll") SetRollNumberLocked(AcademicYearId, DivisionId, locked);
+		else ExtraProperties[$"IdentifierLocked:{type}"] = locked;
+	}
+
+	public void SetRollNumberLocked(Guid? yearId, Guid? divisionId, bool locked) =>
+		StudentRollNumberLock.Set(ExtraProperties, AcademicYearId, DivisionId, yearId, divisionId, locked);
 
 	public void UpdateFamilyInfo(
 		ParentGuardianDetails? fatherDetails,

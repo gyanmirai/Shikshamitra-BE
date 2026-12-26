@@ -1,3 +1,4 @@
+using ShikshaMitra.Students;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
@@ -10,6 +11,7 @@ public class AdmissionParentRegistrationConfiguration : IEntityTypeConfiguration
 	public void Configure(EntityTypeBuilder<AdmissionParentRegistration> builder)
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "AdmissionParentRegistrations", ShikshaMitraConsts.DbSchema);
+		builder.Property(x => x.ProposedValuesJson).HasConversion(StudentFieldProtection.Text("Admission.ParentProposal"));
 		builder.ConfigureByConvention();
 		builder.ConfigureUtcInstants(nameof(AdmissionParentRegistration.ExpiresAt), nameof(AdmissionParentRegistration.LastSavedAt),
 			nameof(AdmissionParentRegistration.HandedInAt), nameof(AdmissionParentRegistration.DeliveryStartedAt));

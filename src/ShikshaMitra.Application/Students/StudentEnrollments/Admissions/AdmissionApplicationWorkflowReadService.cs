@@ -25,6 +25,7 @@ public class AdmissionApplicationWorkflowReadService(
 		var definitions = await stageDefinitionRepository.GetListAsync(stage => stage.WorkflowDefinitionId == workflow.WorkflowDefinitionId);
 		var current = stages.SingleOrDefault(stage => stage.Id == application.CurrentStageInstanceId);
 		var requiresPrincipal = AdmissionPrincipalDecisionPolicy.RequiresPrincipal(definitions);
+		var hasFinalDecision = application.Status is AdmissionApplicationStatus.Approved or AdmissionApplicationStatus.Rejected;
 		var reviewDefinitions = definitions.Where(definition => requiresPrincipal &&
 			definition.StageType == AdmissionWorkflowStageType.Approval && !definition.IsTerminalStage)
 			.Select(definition => definition.Id).ToHashSet();
@@ -69,7 +70,8 @@ public class AdmissionApplicationWorkflowReadService(
 					RecordedByName = StudentJourneyActorReader.Name(actorNames, recommendation.RecordedBy),
 					RecordedAt = recommendation.RecordedAt
 				} : null,
-				AllowManualSkip = !(requiresPrincipal && stage.StageType == AdmissionWorkflowStageType.Approval) &&
+				AllowManualSkip = !(stage.StageType == AdmissionWorkflowStageType.Approval &&
+					(requiresPrincipal || (!hasFinalDecision && definitions.First(definition => definition.Id == stage.DefinitionStageId).IsTerminalStage))) &&
 					definitions.First(definition => definition.Id == stage.DefinitionStageId).AllowManualSkip,
 				FormStageEnabled = stage.StageType == AdmissionWorkflowStageType.Form &&
 					AdmissionFormStageAccessService.ReadPolicy(definitions.First(definition => definition.Id == stage.DefinitionStageId)) != null,

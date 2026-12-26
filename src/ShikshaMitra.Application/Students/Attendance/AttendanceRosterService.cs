@@ -195,7 +195,7 @@ public class AttendanceRosterService(IRepository<StudentEnrollment, Guid> enroll
 			where day.TenantId == CurrentTenant.Id && day.AcademicYearId == yearId && day.DivisionId == divisionId
 			select entry.EnrollmentId;
 		return await AsyncExecuter.ToListAsync((await enrollments.GetQueryableAsync()).Where(e => e.TenantId == CurrentTenant.Id && e.AcademicYearId == yearId &&
-			(e.DivisionId == divisionId || e.AttendancePlacementHistoryJson.Contains(divisionId.ToString()) || recordedIds.Any(id => id == e.Id))));
+			(e.DivisionId == divisionId || Enumerable.Contains(e.AttendancePlacementDivisionIds, divisionId) || recordedIds.Any(id => id == e.Id))));
 	}
 
 	internal static bool IsRosterCandidate(StudentEnrollment enrollment, Guid standardId, Guid divisionId, DateTime date, bool submittedMember)

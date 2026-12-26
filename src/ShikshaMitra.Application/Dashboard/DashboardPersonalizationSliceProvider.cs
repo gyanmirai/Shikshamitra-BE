@@ -373,30 +373,21 @@ public class DashboardPersonalizationSliceProvider(
 		var endDate = ParseNormalizedDate(dateRange.To);
 		var attendanceDays = await attendanceDayRepository.GetQueryableAsync();
 		var attendanceEntries = await attendanceEntryRepository.GetQueryableAsync();
-		var statuses = await asyncExecuter.ToListAsync(
-			from entry in attendanceEntries
-			join day in attendanceDays on entry.AttendanceDayId equals day.Id
-			where entry.StudentId == studentId &&
-			      day.Date >= startDate &&
-			      day.Date <= endDate &&
-			      (entry.Status == AttendanceStatus.Present || entry.Status == AttendanceStatus.Absent)
-			select entry.Status);
-
-		var markedDays = statuses.Count;
-		var presentDays = statuses.Count(status => status == AttendanceStatus.Present);
-		var percentage = markedDays == 0
-			? 0d
-			: Math.Round(presentDays * 100d / markedDays, 2);
+		var rows = await asyncExecuter.ToListAsync(AttendanceCreditRead.Query(
+			attendanceEntries.Where(entry => entry.StudentId == studentId),
+			attendanceDays.Where(day => day.Date >= startDate && day.Date <= endDate)));
+		var calculation = AttendanceCreditRead.Calculate(rows);
+		var percentage = calculation.Percentage;
 
 		UpdateWidget(
 			summary.KpiCards,
 			"student-attendance",
 			null,
-			$"{percentage:0.##}%",
-			markedDays == 0
-				? "No personal attendance marked in selected range"
-				: $"{presentDays}/{markedDays} marked attendance days present",
-			percentage >= 90d ? "success" : percentage >= 75d ? "warning" : "error",
+			percentage.HasValue ? $"{percentage:0.##}%" : "—",
+			percentage.HasValue
+				? $"{calculation.PresentCredit:0.##}/{calculation.DenominatorDays:0.##} eligible attendance day credits"
+				: "No submitted attendance credits in selected range",
+			percentage >= 90d ? "success" : percentage >= 75d ? "warning" : percentage.HasValue ? "error" : "info",
 			title: "Attendance");
 	}
 

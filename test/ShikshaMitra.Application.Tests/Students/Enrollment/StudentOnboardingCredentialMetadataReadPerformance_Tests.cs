@@ -31,9 +31,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			foreach (var row in page.Items)
 			{
 				row.StudentEnrollmentId.ShouldNotBeNull();
-				row.CredentialsPending.ShouldBe(row.Id == fixture.Cases[1].Id,
-					"The still-pending required account handoff remains pending even after delivery was sent.");
-				row.RequiredCredentialDeliveryConfirmed.ShouldBe(true);
+				row.CredentialsPending.ShouldBeFalse(
+					"A completed or pending account handoff alone is not a saved email delivery request.");
+				row.RequiredCredentialDeliveryConfirmed.ShouldBeNull();
 				await AssertNormalCredentialCommandParityAsync(row);
 			}
 
@@ -55,14 +55,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	[Theory]
 	[InlineData("manual-parent", false, null)]
 	[InlineData("confirmed-reuse", false, null)]
-	[InlineData("unconfirmed-reuse", true, false)]
+	[InlineData("unconfirmed-reuse", true, null)]
 	[InlineData("manual-reused", false, null)]
-	[InlineData("manual-owner-validation", true, false)]
+	[InlineData("manual-owner-validation", true, null)]
 	[InlineData("required-unmarked", false, null)]
-	[InlineData("optional-unmarked", true, null)]
-	[InlineData("historical-any-sent", false, true)]
-	[InlineData("historical-explicit-pending", true, false)]
-	[InlineData("unused-invalid-confirmation", true, false)]
+	[InlineData("optional-unmarked", false, null)]
+	[InlineData("historical-any-sent", false, null)]
+	[InlineData("historical-explicit-pending", true, null)]
+	[InlineData("unused-invalid-confirmation", true, null)]
 	public Task Onboarding_normal_list_preserves_credential_owner_markers_and_parent_reuse(
 		string scenario, bool expectedPending, bool? expectedDelivery) =>
 		RunCertificationScenarioAsync(async () =>
@@ -110,7 +110,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				var measured = await MeasureNormalCredentialMetadataAsync(fixture.Offering.StandardId, 4);
 				measured.Cases.ShouldBe(2, "Completed/cancelled rows are stable and must exercise the batched reuse path.");
 				measured.Handoffs.ShouldBe(1, "Readiness must reuse the raw required-handoff page set.");
-				measured.Applicants.ShouldBe(1);
+				measured.Applicants.ShouldBe(0, "Confirmed reuse does not require a parent-flow lookup.");
 				measured.Requests.ShouldBe(1);
 			}
 		});
@@ -118,7 +118,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	[Theory]
 	[InlineData("cancelled", false)]
 	[InlineData("no-rules", false)]
-	[InlineData("pre-enrollment", true)]
+	[InlineData("pre-enrollment", false)]
 	public Task Onboarding_normal_list_keeps_credential_short_circuits_before_unused_bad_parent_markers(string scenario, bool expectedPending) =>
 		RunCertificationScenarioAsync(async () =>
 		{
@@ -151,10 +151,12 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var target = warmed.Items.Single(row => row.Id == fixture.Cases[0].Id);
 			target.CredentialsPending.ShouldBe(expectedPending, scenario);
 			target.RequiredCredentialDeliveryConfirmed.ShouldBeNull(scenario);
+			var pending = await service.GetListAsync(new() { StandardId = fixture.Offering.StandardId, PendingTask = "credentials" });
+			pending.Items.ShouldNotContain(row => row.Id == target.Id);
 			foreach (var row in warmed.Items) await AssertNormalCredentialCommandParityAsync(row);
 			var measured = await MeasureNormalCredentialMetadataAsync(fixture.Offering.StandardId, 4);
 			measured.Applicants.ShouldBe(0, "No row needs parent-flow metadata after the original early-return guards.");
-			measured.Requests.ShouldBe(0, "Unused email metadata must remain lazy for all-skipped pages.");
+			measured.Requests.ShouldBeLessThanOrEqualTo(1, "Saved email intent reads remain bounded for this page.");
 			measured.Cases.ShouldBe(2, "Only the scoped count and page need a case query when readiness returns early.");
 		});
 
@@ -225,7 +227,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				observedLater = page.Items.Single(row => row.Id == later.Id);
 				observedLater.CredentialsPending.ShouldBeTrue(
 					"The later stable case must observe the request flushed by the earlier adoption, as the canonical per-case read did.");
-				observedLater.RequiredCredentialDeliveryConfirmed.ShouldBe(false);
+				observedLater.RequiredCredentialDeliveryConfirmed.ShouldBeNull();
 			});
 			observedLater.ShouldNotBeNull();
 			await AssertNormalCredentialCommandParityAsync(observedLater);

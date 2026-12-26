@@ -149,6 +149,33 @@ public partial class StudentAttendanceApi_Tests
 	}
 
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Guardian_absence_reason_is_visible_in_roster_and_workspace_alongside_staff_remarks()
+	{
+		var context = await ResolveSeededDivisionContextAsync();
+		var division = await CreateDivisionAsync(context.StandardId, "GuardianAbsenceReason");
+		var student = await CreateEnrolledStudentAsync(context, $"GuardianReason{Guid.NewGuid():N}", division);
+		await MarkAttendanceAsync(student.StudentId, AttendanceStatus.Absent, context.ReferenceDate, "Staff note", division);
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+		using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
+		{
+			var entries = scope.ServiceProvider.GetRequiredService<IRepository<AttendanceEntry, Guid>>();
+			var entry = await entries.GetAsync(e => e.StudentId == student.StudentId);
+			entry.SetGuardianAbsenceReason("Medical appointment");
+			await entries.UpdateAsync(entry);
+			await uow.CompleteAsync();
+		}
+		var roster = await ReadRosterAsync(context, division, context.ReferenceDate);
+		var row = roster.Students.Single(s => s.StudentId == student.StudentId);
+		row.Remarks.ShouldBe("Staff note");
+		row.GuardianAbsenceReason.ShouldBe("Medical appointment");
+		var response = await Client.GetAsync($"{AttendanceBaseUrl}/workspace?academicYearId={context.AcademicYearId}&date={context.ReferenceDate:yyyy-MM-dd}&divisionId={division}");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var page = (await response.Content.ReadFromJsonAsync<PagedResultDto<StudentAttendanceDto>>(JsonOptions))!;
+		page.Items.Single(s => s.StudentId == student.StudentId).GuardianAbsenceReason.ShouldBe("Medical appointment");
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task Directory_options_accept_compatible_readers_and_active_certificate_selection_keeps_its_exact_permission()
 	{
 		var context = await ResolveSeededDivisionContextAsync(currentYear: true);
@@ -232,6 +259,112 @@ public partial class StudentAttendanceApi_Tests
 		var revokedHistory = await teacherClient.GetAsync($"{AttendanceBaseUrl}/history?studentId={first.StudentId}&startDate={context.ReferenceDate:yyyy-MM-dd}&endDate={context.ReferenceDate:yyyy-MM-dd}");
 		revokedHistory.StatusCode.ShouldBe(HttpStatusCode.OK);
 		(await revokedHistory.Content.ReadFromJsonAsync<PagedResultDto<StudentAttendanceHistoryDto>>(JsonOptions))!.TotalCount.ShouldBe(0);
+	}
+
+	[Theory, TestTier(TestTraits.Tiers.Critical)]
+	[InlineData(false, true)]
+	[InlineData(false, false)]
+	[InlineData(true, true)]
+	[InlineData(true, false)]
+	public async Task Correction_request_requires_current_class_assignment_and_preserves_independent_office_review(bool priorDay, bool approve)
+	{
+		var context = await ResolveSeededDivisionContextAsync(currentYear: true);
+		var date = context.ReferenceDate.AddDays(priorDay ? -2 : 0);
+		var assigned = await CreateDivisionAsync(context.StandardId, "CorrectionAssigned");
+		var other = await CreateDivisionAsync(context.StandardId, "CorrectionOther");
+		var first = await CreateEnrolledStudentAsync(context, "CorrectionAssigned", assigned, attendanceStartDate: date);
+		var second = await CreateEnrolledStudentAsync(context, "CorrectionOther", other, attendanceStartDate: date);
+		var assignedRoster = await SubmitAbsentAsync(context, assigned, date, first.StudentId);
+		var otherRoster = await SubmitAbsentAsync(context, other, date, second.StudentId);
+
+		var teacherId = Guid.NewGuid();
+		await SeedDivisionScopeAsync(teacherId, assigned, context.AcademicYearId);
+		await SeedDivisionScopeAsync(teacherId, other, context.AcademicYearId);
+		var assignmentId = await AddTeacherAssignmentAsync(context, teacherId, assigned);
+		using var teacher = CreateClientAs(teacherId);
+		teacher.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.Add);
+
+		AttendanceCorrectionInput Correction(Guid divisionId, Guid studentId, StudentAttendanceListDto roster) => new()
+		{
+			AcademicYearId = context.AcademicYearId, StandardId = context.StandardId, DivisionId = divisionId,
+			Date = DateTime.SpecifyKind(date.Date, DateTimeKind.Local), StudentId = studentId,
+			Status = AttendanceStatus.Present, Revision = roster.Revision, OperationId = Guid.NewGuid(),
+			Reason = "Verify assigned-class attendance correction"
+		};
+
+		var denied = await teacher.PostAsJsonAsync($"{AttendanceBaseUrl}/corrections",
+			Correction(other, second.StudentId, otherRoster), JsonOptions);
+		denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var unchanged = await ReadRosterAsync(context, other, date);
+		unchanged.Revision.ShouldBe(otherRoster.Revision);
+		unchanged.Students.Single(student => student.StudentId == second.StudentId).Status.ShouldBe(AttendanceStatus.Absent);
+
+		assignedRoster.Students.Single().RequiresCorrectionApproval.ShouldBeTrue();
+		var direct = Input(context, assigned, date, assignedRoster, first.StudentId, AttendanceStatus.Present);
+		direct.CorrectionReason = "Attempt to change submitted attendance";
+		direct.Submit = true;
+		var directResponse = await Client.PostAsJsonAsync($"{AttendanceBaseUrl}/mark", direct, JsonOptions);
+		directResponse.IsSuccessStatusCode.ShouldBeFalse();
+		(await directResponse.Content.ReadAsStringAsync()).ShouldContain(AttendanceOperationErrorCodes.CorrectionApprovalRequired);
+
+		var request = Correction(assigned, first.StudentId, assignedRoster);
+		var response = await teacher.PostAsJsonAsync($"{AttendanceBaseUrl}/corrections", request, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var correction = (await response.Content.ReadFromJsonAsync<AttendanceCorrectionDto>(JsonOptions))!;
+		correction.Status.ShouldBe("Pending");
+		var pendingRoster = await ReadRosterAsync(context, assigned, date);
+		pendingRoster.Revision.ShouldBe(assignedRoster.Revision);
+		pendingRoster.Students.Single().Status.ShouldBe(AttendanceStatus.Absent);
+
+		{
+			var decision = new AttendanceCorrectionDecisionInput { Revision = correction.Revision, Reason = "Independent office review" };
+			var reviewAction = approve ? "approve" : "reject";
+			var selfReview = await teacher.PostAsJsonAsync($"{AttendanceBaseUrl}/corrections/{correction.Id}/{reviewAction}", decision, JsonOptions);
+			selfReview.IsSuccessStatusCode.ShouldBeFalse();
+			var anotherTeacherId = Guid.NewGuid();
+			await SeedDivisionScopeAsync(anotherTeacherId, assigned, context.AcademicYearId);
+			await SeedDivisionScopeAsync(anotherTeacherId, other, context.AcademicYearId);
+			await AddTeacherAssignmentAsync(context, anotherTeacherId, other);
+			using var anotherTeacher = CreateClientAs(anotherTeacherId);
+			anotherTeacher.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+				ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.Add);
+			(await anotherTeacher.PostAsJsonAsync($"{AttendanceBaseUrl}/corrections/{correction.Id}/{reviewAction}", decision, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+			var outsideReviewerId = Guid.NewGuid();
+			await SeedDivisionScopeAsync(outsideReviewerId, other, context.AcademicYearId);
+			using var outsideReviewer = CreateClientAs(outsideReviewerId);
+			outsideReviewer.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+				ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.Add);
+			var deniedReview = await outsideReviewer.PostAsJsonAsync($"{AttendanceBaseUrl}/corrections/{correction.Id}/{reviewAction}", decision, JsonOptions);
+			deniedReview.IsSuccessStatusCode.ShouldBeFalse();
+
+			var reviewerId = Guid.NewGuid();
+			await SeedDivisionScopeAsync(reviewerId, assigned, context.AcademicYearId);
+			using var reviewer = CreateClientAs(reviewerId);
+			reviewer.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+				ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.Add);
+			var reviewed = await reviewer.PostAsJsonAsync($"{AttendanceBaseUrl}/corrections/{correction.Id}/{reviewAction}", decision, JsonOptions);
+			reviewed.StatusCode.ShouldBe(HttpStatusCode.OK, await reviewed.Content.ReadAsStringAsync());
+			(await reviewed.Content.ReadFromJsonAsync<AttendanceCorrectionDto>(JsonOptions))!.Status.ShouldBe(approve ? "Applied" : "Rejected");
+		}
+		var corrected = await ReadRosterAsync(context, assigned, date);
+		corrected.Students.Single(student => student.StudentId == first.StudentId).Status.ShouldBe(approve ? AttendanceStatus.Present : AttendanceStatus.Absent);
+
+		using var serviceScope = Factory.Services.CreateScope();
+		var services = serviceScope.ServiceProvider;
+		using (services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+		using (var work = services.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
+		{
+			var assignments = services.GetRequiredService<IRepository<ClassTeacher, Guid>>();
+			var assignment = await assignments.GetAsync(assignmentId);
+			assignment.MarkAsDraft();
+			await assignments.UpdateAsync(assignment);
+			await work.CompleteAsync();
+		}
+		var revoked = await teacher.PostAsJsonAsync($"{AttendanceBaseUrl}/corrections", request, JsonOptions);
+		revoked.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await ReadRosterAsync(context, assigned, date)).Revision.ShouldBe(corrected.Revision);
 	}
 
 	[Fact, TestTier(TestTraits.Tiers.Critical)]

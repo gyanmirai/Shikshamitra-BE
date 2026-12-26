@@ -157,7 +157,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		input.Stages.Add(new()
 		{
 			Id = terminalId, Code = "ADMISSION", Name = "Admission decision",
-			StageType = AdmissionWorkflowStageType.Approval, DisplayOrder = 1, IsRequired = true, IsTerminalStage = true
+			StageType = AdmissionWorkflowStageType.Approval, DisplayOrder = failureRoute ? 2 : 1, IsRequired = true, IsTerminalStage = true
 		});
 		input.Transitions =
 		[
@@ -166,10 +166,11 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		if (failureRoute)
 		{
 			var failureStageId = Guid.NewGuid();
+			input.Transitions.Add(new() { FromStageId = failureStageId, ToStageId = terminalId, IsDefault = true });
 			input.Stages.Add(new()
 			{
 				Id = failureStageId, Code = "NOT_SELECTED", Name = "Not selected",
-				StageType = AdmissionWorkflowStageType.Approval, DisplayOrder = 2, IsTerminalStage = true
+				StageType = AdmissionWorkflowStageType.Approval, DisplayOrder = 1, IsRequired = true
 			});
 			input.Transitions.Add(new()
 			{

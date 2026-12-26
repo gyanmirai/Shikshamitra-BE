@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Policies;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Finance.Fees;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
@@ -18,6 +19,7 @@ using ShikshaMitra.Students.ValueObjects;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
 using Xunit;
 
@@ -25,11 +27,11 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
-	private async Task<(IStudentRecordTransitionAppService Service, StudentRecordRenewalDto Renewal, Guid StudentId, Guid SourceYear, Guid SourceEnrollment)> RecordRenewalFixtureAsync(bool requirePortals, bool directStatus = false)
+	private async Task<(IStudentRecordTransitionAppService Service, StudentRecordRenewalDto Renewal, Guid StudentId, Guid SourceYear, Guid SourceEnrollment)> RecordRenewalFixtureAsync(bool requirePortals, bool directStatus = false, bool lockedSourceRoll = false)
 	{
 		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Placement"].Mode = "Direct";
 		if (directStatus) policy.Changes["Status"].Mode = "Direct";
-		var fixture = await TransitionFixtureAsync(policy);
+		var fixture = await TransitionFixtureAsync(policy, lockedSourceRoll);
 		var target = await NextRecordYearAsync(fixture.Input.AcademicYearId);
 		await GetRequiredService<IStudentOnboardingAppService>().CreatePolicyAsync(new()
 		{
@@ -57,6 +59,24 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var row = (await fixture.Service.PreviewAsync(fixture.Input)).Items.Single(); row.Ready.ShouldBeTrue();
 		command.StudentConcurrencyStamp = row.StudentConcurrencyStamp; command.EnrollmentConcurrencyStamp = row.EnrollmentConcurrencyStamp;
 		var transition = (await fixture.Service.SubmitBatchAsync(fixture.Input)).Items.Single(); transition.Status.ShouldBe("AwaitingRenewal");
+		if (requirePortals)
+		{
+			// Existing historical renewals retain their frozen required-login policy.
+			// Newly captured renewal snapshots intentionally keep these gates disabled.
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var repository = GetRequiredService<IRepository<StudentRecordRenewalCase, Guid>>();
+				var saved = await repository.GetAsync(transition.RenewalCaseId!.Value);
+				var requirements = JsonSerializer.Deserialize<StudentRecordRenewalRequirements>(saved.OnboardingRulesJson)!;
+				requirements.StudentAccount.ShouldBeFalse();
+				requirements.GuardianAccount.ShouldBeFalse();
+				requirements.StudentAccount = true;
+				requirements.GuardianAccount = true;
+				var database = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+				database.Entry(saved).Property(value => value.OnboardingRulesJson).CurrentValue = JsonSerializer.Serialize(requirements);
+				await repository.UpdateAsync(saved, true);
+			});
+		}
 		var renewal = await fixture.Service.GetRenewalAsync(transition.RenewalCaseId!.Value);
 		renewal.Status.ShouldBe("PendingChecklist"); renewal.Issues.ShouldBeEmpty();
 		return (fixture.Service, renewal, fixture.Student.Id, fixture.Input.AcademicYearId, sourceEnrollment);
@@ -102,9 +122,12 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	[Fact]
 	public Task Record_renewal_completes_only_after_real_finance_collection_and_preserves_both_enrollments() => RunCertificationScenarioAsync(async () =>
 	{
-		var fixture = await RecordRenewalFixtureAsync(requirePortals: false);
+		var fixture = await RecordRenewalFixtureAsync(requirePortals: false, lockedSourceRoll: true);
 		var renewal = await fixture.Service.ActivateRenewalAsync(fixture.Renewal.Id, new() { ConcurrencyStamp = fixture.Renewal.ConcurrencyStamp, Remarks = "Verified annual owner checks" });
 		renewal.Status.ShouldBe("Provisioning"); renewal.StudentId.ShouldBe(fixture.StudentId);
+		var current = await WithUnitOfWorkAsync(() => _studentRepository.GetAsync(fixture.StudentId));
+		current.RollNo.ShouldBe(9);
+		current.IsIdentifierLocked("roll").ShouldBeFalse();
 		(await WithUnitOfWorkAsync(() => _studentEnrollmentRepository.GetAsync(fixture.SourceEnrollment))).IsActive.ShouldBeFalse();
 		(await WithUnitOfWorkAsync(() => _studentEnrollmentRepository.CountAsync(x => x.StudentId == fixture.StudentId))).ShouldBe(2);
 		(await Should.ThrowAsync<BusinessException>(() => fixture.Service.ActivateRenewalAsync(renewal.Id,
@@ -133,7 +156,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	public Task Record_renewal_required_portals_allow_enrollment_but_block_completion_after_finance_payment() => RunCertificationScenarioAsync(async () =>
 	{
 		var fixture = await RecordRenewalFixtureAsync(requirePortals: true);
-		var renewal = await fixture.Service.ActivateRenewalAsync(fixture.Renewal.Id, new() { ConcurrencyStamp = fixture.Renewal.ConcurrencyStamp, Remarks = "Owner portal provisioning follows enrollment" });
+		fixture.Renewal.PortalReviewRequired.ShouldBeTrue();
+		var saved = await fixture.Service.GetRenewalAsync(fixture.Renewal.Id);
+		var renewal = await fixture.Service.ActivateRenewalAsync(saved.Id, new() { ConcurrencyStamp = saved.ConcurrencyStamp, Remarks = "Owner portal provisioning follows enrollment" });
 		renewal.Status.ShouldBe("Provisioning");
 		var finance = await SeedRecordRenewalFinanceAsync(fixture.StudentId, renewal.AcademicYearId);
 		await CollectRecordRenewalCashAsync(fixture.StudentId, renewal.AcademicYearId, finance.FeeHeadId, finance.DueId, 6000);

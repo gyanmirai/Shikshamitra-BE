@@ -20,10 +20,12 @@ using ShikshaMitra.Diagnostics;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Extensions;
 using ShikshaMitra.HealthChecks;
+using ShikshaMitra.HttpApi.Controllers.Student.Enrollment.Admissions;
 using ShikshaMitra.MultiTenancy;
 using ShikshaMitra.BackgroundWorkers;
 using ShikshaMitra.Security;
 using ShikshaMitra.Settings;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using System;
 using Volo.Abp.BackgroundWorkers;
 using System.Collections.Generic;
@@ -121,6 +123,9 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		Configure<Volo.Abp.OpenIddict.AbpOpenIddictClaimsPrincipalOptions>(options =>
 			options.ClaimsPrincipalHandlers.Add<ShikshaMitra.Controllers.StudentPortalSessionClaimsHandler>());
 		services.AddHttpClient();
+		services.AddHttpClient(PublicInquiryTurnstile.ClientName, client => client.Timeout = TimeSpan.FromSeconds(8))
+			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+			.RemoveAllLoggers();
 		services.AddHttpClient(WhatsAppProviderClient.HttpClientName)
 			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
 			.RemoveAllLoggers();
@@ -145,6 +150,15 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 						Window = TimeSpan.FromMinutes(1),
 						QueueLimit = 0
 					}));
+			options.AddPolicy("public-admission-inquiry-read", context =>
+				RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+					_ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+			// Keep the link-wide submission budget and independently limit each visitor across links.
+			options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+				context.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName == "public-admission-inquiry"
+					? RateLimitPartition.GetFixedWindowLimiter($"visitor:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}",
+						_ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })
+					: RateLimitPartition.GetNoLimiter("other-endpoints"));
 		});
 		services.AddHostedService<StagingDatabaseMigrationHostedService>();
 
@@ -315,7 +329,15 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 	{
 		Configure<AbpAspNetCoreMvcOptions>(options =>
 		{
-			options.ConventionalControllers.Create(typeof(ShikshaMitraApplicationModule).Assembly);
+			var campusService = typeof(AdmissionCampusAppService);
+			var admissionsNamespace = campusService.Namespace!;
+			options.ConventionalControllers.Create(typeof(ShikshaMitraApplicationModule).Assembly, settings =>
+			{
+				// Admissions uses explicit controllers. The current UI also calls the protected campus service.
+				settings.TypePredicate = type => type == campusService ||
+					(type.Namespace != admissionsNamespace &&
+					 type.Namespace?.StartsWith(admissionsNamespace + ".", StringComparison.Ordinal) != true);
+			});
 		});
 	}
 
@@ -658,6 +680,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		await context.AddBackgroundWorkerAsync<AdmissionCycleScheduleWorker>();
 		await context.AddBackgroundWorkerAsync<StudentRecordScheduleWorker>();
 		await context.AddBackgroundWorkerAsync<StudentRecordReportWorker>();
+		await context.AddBackgroundWorkerAsync<StudentRecordReportRetentionWorker>();
 		await context.AddBackgroundWorkerAsync<StudentRecordTransitionWorker>();
 		await context.AddBackgroundWorkerAsync<StudentCredentialEmailWorker>();
 		await context.AddBackgroundWorkerAsync<AttendanceMailWorker>();

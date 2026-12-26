@@ -172,6 +172,7 @@ public partial class AdmissionParentRegistrationAppService(AdmissionParentRegist
 			await data.Repo<AdmissionParentRegistration>().InsertAsync(grant, false);
 			if (copyOnly) grant.SetDelivery("NotSent");
 			else await jobs.EnqueueAsync(new AdmissionParentRegistrationDeliveryArgs { TenantId = CurrentTenant.Id, RegistrationId = id });
+			application.RecordRelatedChange();
 			await data.Repo<AdmissionApplication>().UpdateAsync(application, false);
 		});
 	}

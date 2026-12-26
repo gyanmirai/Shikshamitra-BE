@@ -76,9 +76,27 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var finalized = await FinalizeAsync(await ReadyAdmissionReturnApplicationAsync(returned.AdmissionApplicationId!.Value), false, "return-cancel-finalize");
 		var item = await onboarding.GetAsync(finalized.OnboardingCaseId);
 		var preserved = await AdmissionReturnHistoryAsync(fixture.Student.Id);
+		var seatId = Guid.NewGuid(); var poolId = Guid.NewGuid();
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var pool = new AdmissionSeatPool(poolId, TestTenantId, fixture.Offering.Id, 1);
+			pool.Reserve(false); pool.Confirm();
+			await GetRequiredService<IRepository<AdmissionSeatPool, Guid>>().InsertAsync(pool, true);
+			var applicationId = returned.AdmissionApplicationId!.Value;
+			var workflow = await GetRequiredService<IRepository<AdmissionApplicationWorkflowInstance, Guid>>().GetAsync(x => x.ApplicationId == applicationId);
+			var stages = await GetRequiredService<IRepository<AdmissionApplicationStageInstance, Guid>>().GetListAsync(x => x.WorkflowInstanceId == workflow.Id);
+			var now = DateTime.UtcNow;
+			var seat = new AdmissionSeatReservation(seatId, TestTenantId, poolId, applicationId, stages[0].Id,
+				AdmissionSeatReservationStatus.Reserved, now, now.AddHours(1), TestUserId, "Legacy seat");
+			seat.Confirm(now, TestUserId, "Legacy confirmed seat");
+			await GetRequiredService<IRepository<AdmissionSeatReservation, Guid>>().InsertAsync(seat, true);
+		});
 		const string reason = "Family cancelled before activation";
 		var cancelled = await onboarding.CancelAsync(item.Id, new() { ConcurrencyStamp = item.ConcurrencyStamp, Reason = reason });
 		cancelled.Status.ShouldBe(StudentOnboardingStatus.Cancelled); cancelled.StudentEnrollmentId.ShouldBeNull();
+		var released = await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<AdmissionSeatReservation, Guid>>().GetAsync(seatId));
+		released.Status.ShouldBe(AdmissionSeatReservationStatus.Released);
+		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<AdmissionSeatPool, Guid>>().GetAsync(poolId))).RemainingCapacity.ShouldBe(1);
 		(await fixture.Service.GetAsync(returned.TransitionId!.Value)).Status.ShouldBe("Cancelled");
 		await WithUnitOfWorkAsync(async () => await GetRequiredService<StudentRecordAdmissionReturnClosureService>()
 			.CloseCancelledOnboardingAsync(await _onboardingCaseRepository.GetAsync(item.Id)));

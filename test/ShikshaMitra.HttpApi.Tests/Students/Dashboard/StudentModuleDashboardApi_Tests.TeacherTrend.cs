@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
@@ -45,6 +46,8 @@ public partial class StudentModuleDashboardApi_Tests
 			await services.GetRequiredService<IRepository<AcademicCalendar, Guid>>().InsertAsync(calendar, true);
 			await services.GetRequiredService<IRepository<AcademicCalendarDay, Guid>>().InsertAsync(
 				new AcademicCalendarDay(Guid.NewGuid(), tenant, calendar.Id, date, DayType.WorkingDay, "Working day"), true);
+			await services.GetRequiredService<IRepository<AcademicCalendarDay, Guid>>().InsertAsync(
+				new AcademicCalendarDay(Guid.NewGuid(), tenant, calendar.Id, date.AddDays(1), DayType.WorkingDay, "Unsubmitted working day"), true);
 
 			var first = (await CreateDashboardDivisionAsync(services, path.StandardId, "First assigned")).Id;
 			var second = (await CreateDashboardDivisionAsync(services, path.StandardId, "Second assigned")).Id;
@@ -90,6 +93,11 @@ public partial class StudentModuleDashboardApi_Tests
 		scopedReport!.TotalCount.ShouldBe(trend.BelowTargetCount);
 		var broadReport = await teacher.GetFromJsonAsync<AttendanceRegisterDto>(owningUrl, JsonOptions);
 		broadReport!.TotalCount.ShouldBe(2);
+		var nextDay = date.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+		var incompleteReport = await teacher.GetFromJsonAsync<AttendanceRegisterDto>(owningUrl.Replace($"endDate={schoolDate}", $"endDate={nextDay}") + "&assignedClassesOnly=true", JsonOptions);
+		incompleteReport!.TotalCount.ShouldBe(1);
+		incompleteReport.Rows.Single().IsProvisional.ShouldBeTrue();
+		incompleteReport.Rows.Single().MissingDays.ShouldBe(1);
 		(await teacher.GetAsync(trendUrl + $"&divisionId={unassignedDivision:D}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 }

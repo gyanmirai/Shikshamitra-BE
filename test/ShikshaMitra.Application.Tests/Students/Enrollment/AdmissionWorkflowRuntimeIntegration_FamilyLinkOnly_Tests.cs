@@ -125,7 +125,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await MarkInheritedInquiryInterestedAsync(target.Id);
 		var application = await _applicationAppService.StartAsync(target.ApplicantId!.Value, offering.Id, target.Id);
 		var form = await _applicationAppService.GetFormAsync(application.Id);
-		form.FamilyPrefill.ShouldBeNull();
+		form.FamilyPrefill.ShouldNotBeNull().SourceApplicantId.ShouldBe(source.ApplicantId!.Value);
+		form.FamilyPrefill.Relationship.ShouldBeEmpty();
+		form.AutoFilledFieldCodes.ShouldBeEmpty();
 		JsonSerializer.Serialize(await WithUnitOfWorkAsync(() => _applicantRepository.GetAsync(source.ApplicantId!.Value))).ShouldBe(sourceBefore);
 		JsonSerializer.Serialize(await WithUnitOfWorkAsync(() => _guardianRepository.GetAsync(sourceFamily.PrimaryGuardianId!.Value))).ShouldBe(sourceGuardianBefore);
 		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<AdmissionActivity, Guid>>().CountAsync(activity => activity.InquiryId == target.Id && activity.ActivityType == "SiblingFamilyConfirmed"))).ShouldBe(1);
@@ -213,7 +215,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await MarkInheritedInquiryInterestedAsync(created.Id);
 		var application = await _applicationAppService.StartAsync(created.ApplicantId!.Value, offering.Id, created.Id);
 		var form = await _applicationAppService.GetFormAsync(application.Id);
-		form.FamilyPrefill.ShouldBeNull();
+		form.FamilyPrefill.ShouldNotBeNull().SourceApplicantId.ShouldBe(source.ApplicantId!.Value);
+		form.FamilyPrefill.Relationship.ShouldBeEmpty();
+		form.AutoFilledFieldCodes.ShouldBeEmpty();
 		var savedForm = await _applicationAppService.UpdateFormValuesAsync(application.Id, new UpdateAdmissionApplicationFormValuesDto
 		{
 			ConcurrencyStamp = form.ConcurrencyStamp,

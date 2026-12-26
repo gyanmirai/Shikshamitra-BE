@@ -23,6 +23,7 @@ using Volo.Abp.Authorization;
 using Volo.Abp.BlobStoring;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Uow;
 using DocumentTypeEntity = ShikshaMitra.Students.StudentEnrollments.Settings.DocumentType;
 
 namespace ShikshaMitra.Students.Records;
@@ -44,6 +45,7 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 	private readonly IRepository<global::ShikshaMitra.TenantSettings.Divisions.Division, Guid> divisionRepository;
 	private readonly IBlobContainer blobContainer;
 	private readonly StudentScopeAccessService studentScopeAccessService;
+	private readonly StudentDivisionListMasking divisionListMasking;
 
 	public StudentListAppService(
 		IStudentRepository studentRepository,
@@ -60,7 +62,8 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 		IRepository<global::ShikshaMitra.TenantSettings.Divisions.Division, Guid> divisionRepository,
 		IBlobContainer blobContainer,
 		IUserScopeAccessService userScopeAccessService,
-		StudentScopeAccessService studentScopeAccessService
+		StudentScopeAccessService studentScopeAccessService,
+		StudentDivisionListMasking divisionListMasking
 	)
 	{
 		this.studentRepository = studentRepository;
@@ -78,6 +81,7 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 		this.blobContainer = blobContainer;
 		_ = userScopeAccessService;
 		this.studentScopeAccessService = studentScopeAccessService;
+		this.divisionListMasking = divisionListMasking;
 	}
 
 	public async Task<PagedResultDto<StudentDto>> GetStudentsByDivisionAsync(
@@ -96,20 +100,23 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 					|| s.Status == StudentLifeCycleStatusEnum.Left));
 
 		studentsQuery = await studentScopeAccessService.ApplyCurrentUserScopeAsync(studentsQuery);
+		var visibility = await divisionListMasking.ResolveAsync(studentsQuery);
 
 		if (!string.IsNullOrWhiteSpace(searchTerm))
 		{
-			studentsQuery = studentsQuery.Where(s =>
-				(s.FirstName != null && s.FirstName.Contains(searchTerm)) ||
-				(s.MiddleName != null && s.MiddleName.Contains(searchTerm)) ||
-				(s.LastName != null && s.LastName.Contains(searchTerm)) ||
-				(s.GrNo.HasValue && s.GrNo.Value.ToString().Contains(searchTerm)));
+			var search = searchTerm.Trim().ToLowerInvariant();
+			studentsQuery = visibility.RestrictIdentitySearch(studentsQuery).Where(s =>
+				((s.FirstName ?? string.Empty) + " " + (s.LastName ?? string.Empty)).ToLower().Contains(search) ||
+				((s.FirstName ?? string.Empty) + " " + (string.IsNullOrEmpty(s.MiddleName) ? string.Empty : s.MiddleName + " ") +
+					(s.LastName ?? string.Empty)).ToLower().Contains(search) ||
+				(s.GrNo.HasValue && s.GrNo.Value.ToString().Contains(search)));
 		}
 
 		var totalCount = await AsyncExecuter.CountAsync(studentsQuery);
 		var students = await AsyncExecuter.ToListAsync(
 			studentsQuery
 				.OrderByDescending(s => s.CreationTime)
+				.ThenBy(s => s.Id)
 				.Select(s => new StudentDto
 				{
 					StudentId = s.Id,
@@ -178,12 +185,14 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 				student.State?.Name,
 				student.Country?.Name
 			}.Where(x => !string.IsNullOrWhiteSpace(x)));
+			visibility.Apply(student);
 		}
 
 		await AttachDocumentStatusAsync(students);
 		return new PagedResultDto<StudentDto>(totalCount, students);
 	}
 
+	[UnitOfWork(true)]
 	public async Task<StudentPhotoUploadResultDto> UploadPhotoAsync(Guid studentId, UploadStudentPhotoDto input)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.Add);
@@ -193,15 +202,12 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 
 		FileValidationService.ValidateProfilePictureUpload(input.FileName, input.Content);
 
-		if (!string.IsNullOrWhiteSpace(student.PhotoBlobName))
-		{
-			await blobContainer.DeleteAsync(student.PhotoBlobName);
-		}
-
+		// Photo history and issued ID snapshots may still reference the previous blob.
+		// Save an immutable replacement before switching the current Student reference.
 		var blobName = BuildPhotoBlobName(studentId, input.FileName);
-		await blobContainer.SaveAsync(blobName, input.Content, overrideExisting: true);
+		await blobContainer.SaveAsync(blobName, input.Content, overrideExisting: false);
 		student.SetPhotoBlobName(blobName);
-		await studentRepository.UpdateAsync(student);
+		await studentRepository.UpdateAsync(student, autoSave: true);
 
 		return new StudentPhotoUploadResultDto
 		{
@@ -213,8 +219,8 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 
 	public async Task<StudentPhotoDownloadDto?> GetPhotoAsync(Guid studentId)
 	{
-		using var profileRead = StudentProfileReadContext.Begin(CurrentUnitOfWork, studentId, CurrentTenant.Id, CurrentUser.Id);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View);
+		using var profileRead = StudentProfileReadContext.Begin(CurrentUnitOfWork, studentId, CurrentTenant.Id, CurrentUser.Id);
 		var student = await studentScopeAccessService.GetStudentAsync(studentId, nameof(GetPhotoAsync));
 		if (student.Status is StudentLifeCycleStatusEnum.Enrolled or StudentLifeCycleStatusEnum.InActive or StudentLifeCycleStatusEnum.Left)
 			await LazyServiceProvider.LazyGetRequiredService<StudentRecordReadGuard>().EnsurePhotoAsync(student);

@@ -54,12 +54,12 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var blocked = await Should.ThrowAsync<BusinessException>(() => service.UpdateAsync(form.Id, edit));
 		blocked.Code.ShouldBe(AdmissionFormErrorCodes.InvalidDefinition);
 		email.Required = true; email.Label = "School contact email";
-		(await Should.ThrowAsync<BusinessException>(() => service.UpdateAsync(form.Id, edit))).Code.ShouldBe(AdmissionFormErrorCodes.InvalidDefinition);
-		email.Label = "Parent email";
 		edit.Description = "Admission contact form";
 		var saved = await service.UpdateAsync(form.Id, edit);
 		saved.CoreFieldPolicyVersion.ShouldBe(1);
-		saved.Sections.SelectMany(section => section.Fields).Single(field => field.BindingKey == "Guardian.Email").Label.ShouldBe("Parent email");
+		var savedEmail = saved.Sections.SelectMany(section => section.Fields).Single(field => field.BindingKey == "Guardian.Email");
+		savedEmail.Label.ShouldBe("School contact email");
+		savedEmail.Required.ShouldBeTrue();
 		var stale = await Should.ThrowAsync<BusinessException>(() => service.UpdateAsync(form.Id, edit));
 		stale.Code.ShouldBe("Admissions.FormConcurrencyConflict");
 		var published = await service.PublishAsync(saved.Id, saved.ConcurrencyStamp);

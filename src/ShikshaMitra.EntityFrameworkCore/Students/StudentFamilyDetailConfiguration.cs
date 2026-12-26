@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -27,7 +27,7 @@ public class StudentFamilyDetailConfiguration : IEntityTypeConfiguration<Student
 			fd.Property(p => p.YearOfPassing).HasMaxLength(10);
 			fd.Property(p => p.Designation).HasMaxLength(100);
 			fd.Property(p => p.Organization).HasMaxLength(200);
-			fd.Property(p => p.AadharNo).HasMaxLength(20);
+			fd.Property(p => p.AadharNo).HasColumnType("text").HasConversion(StudentFieldProtection.Text("Family.Father.Aadhaar"));
 
 			// Configure Office Address
 			fd.OwnsOne(p => p.OfficeAddress, oa =>
@@ -95,7 +95,7 @@ public class StudentFamilyDetailConfiguration : IEntityTypeConfiguration<Student
 			md.Property(p => p.YearOfPassing).HasMaxLength(10);
 			md.Property(p => p.Designation).HasMaxLength(100);
 			md.Property(p => p.Organization).HasMaxLength(200);
-			md.Property(p => p.AadharNo).HasMaxLength(20);
+			md.Property(p => p.AadharNo).HasColumnType("text").HasConversion(StudentFieldProtection.Text("Family.Mother.Aadhaar"));
 
 			// Configure Office Address
 			md.OwnsOne(p => p.OfficeAddress, oa =>
@@ -163,7 +163,7 @@ public class StudentFamilyDetailConfiguration : IEntityTypeConfiguration<Student
 			gd.Property(p => p.YearOfPassing).HasMaxLength(10);
 			gd.Property(p => p.Designation).HasMaxLength(100);
 			gd.Property(p => p.Organization).HasMaxLength(200);
-			gd.Property(p => p.AadharNo).HasMaxLength(20);
+			gd.Property(p => p.AadharNo).HasColumnType("text").HasConversion(StudentFieldProtection.Text("Family.Guardian.Aadhaar"));
 
 			// Configure Office Address
 			gd.OwnsOne(p => p.OfficeAddress, oa =>

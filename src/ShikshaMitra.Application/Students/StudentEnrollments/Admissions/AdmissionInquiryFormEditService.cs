@@ -24,7 +24,7 @@ public class AdmissionInquiryFormEditService(
 	// One operation's validated entities, never a cache or authority shared across requests.
 	public sealed record Context(AdmissionOffering Offering, Guid? FormId, AdmissionApplicant? Applicant,
 		AdmissionFamily? Family, AdmissionGuardian? Guardian, AdmissionFormDefinition? Form,
-		List<AdmissionFormFieldDefinition> Fields, List<AdmissionFormSectionDefinition>? Sections);
+		List<AdmissionFormFieldDefinition> Fields, List<AdmissionFormSectionDefinition>? Sections, DateTime? OriginalApplicantDateOfBirth);
 
 	public async Task<Context> ApplyAsync(AdmissionInquiry inquiry, UpdateAdmissionInquiryDto input, AdmissionOffering offering)
 	{
@@ -37,6 +37,7 @@ public class AdmissionInquiryFormEditService(
 		AdmissionFormDefinition? form = null;
 		List<AdmissionFormSectionDefinition>? formSections = null;
 		var applicant = inquiry.ApplicantId.HasValue ? await applicants.FindAsync(inquiry.ApplicantId.Value) : null;
+		var originalApplicantDateOfBirth = applicant?.DateOfBirth;
 		var family = inquiry.FamilyId.HasValue ? await families.FindAsync(inquiry.FamilyId.Value) : null;
 		var guardian = family?.PrimaryGuardianId.HasValue == true ? await guardians.FindAsync(family.PrimaryGuardianId.Value) : null;
 		var ownContact = applicant != null && AdmissionSiblingFamilyLink.HasOwnContact(applicant);
@@ -208,6 +209,6 @@ public class AdmissionInquiryFormEditService(
 			else await guardians.UpdateAsync(guardian, false);
 		}
 		if (applicant != null) AdmissionFamilyContactCapture.CopyToInquiry(applicant, inquiry);
-		return new(offering, formId, applicant, family, guardian, policyForm, definitions, formSections);
+		return new(offering, formId, applicant, family, guardian, policyForm, definitions, formSections, originalApplicantDateOfBirth);
 	}
 }

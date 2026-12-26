@@ -104,10 +104,13 @@ public partial class ExamResultAppService_ElectiveSubjects_Tests
                 var dayRepository = GetRequiredService<IAttendanceDayRepository>();
                 var entryRepository = GetRequiredService<IAttendanceEntryRepository>();
                 var date = DateTime.Today.AddDays(-3);
+                var previousDivision = await _divisionManager.CreateAsync(fixture.Exam.StandardId, "Previous Division", 40);
+                await _divisionRepository.InsertAsync(previousDivision, autoSave: true);
                 foreach (var status in new[] { AttendanceStatus.Present, AttendanceStatus.Absent, AttendanceStatus.Pending })
                 {
                     var day = new AttendanceDay(Guid.NewGuid(), TestTenantId, student.AcademicYearId!.Value,
-                        fixture.Exam.StandardId, fixture.Division.Id, date, FakeAdminUserId);
+                        fixture.Exam.StandardId, status == AttendanceStatus.Present ? previousDivision.Id : fixture.Division.Id, date, FakeAdminUserId);
+                    day.SaveRevision(Guid.NewGuid(), "fixture", true, "fixture", "{}");
                     await dayRepository.InsertAsync(day, autoSave: true);
                     await entryRepository.InsertAsync(new AttendanceEntry(Guid.NewGuid(), TestTenantId, day.Id,
                         student.Id, status, FakeAdminUserId), autoSave: true);

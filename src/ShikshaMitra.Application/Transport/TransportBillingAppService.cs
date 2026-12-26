@@ -3,11 +3,16 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Localization;
+using ShikshaMitra.Localization;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
@@ -18,6 +23,8 @@ namespace ShikshaMitra.Transport;
 [RemoteService(false)]
 public class TransportBillingAppService(
 	IRepository<TransportZoneArea, Guid> zoneAreaRepository,
+	IReadOnlyRepository<TransportStop, Guid> stops,
+	IDataFilter<ISoftDelete> softDeleteFilter,
 	IRepository<TransportFeeConfiguration, Guid> feeConfigurationRepository,
 	IRepository<TransportFeeRun, Guid> feeRunRepository,
 	IRepository<TransportFeeDue, Guid> feeDueRepository,
@@ -25,7 +32,8 @@ public class TransportBillingAppService(
 	IRepository<EducationMedium, Guid> academicMediumRepository,
 	StudentScopeAccessService studentScopeAccessService,
 	TransportAcademicScope academicScope,
-	ITransportSettingsDependencyLock dependencyLock
+	ITransportSettingsDependencyLock dependencyLock,
+	IStringLocalizer<ShikshaMitraResource> messages
 ) : ApplicationService, ITransportBillingAppService
 {
 	public async Task<List<TransportZoneAreaDto>> GetZoneAreasAsync(Guid academicYearId)
@@ -71,11 +79,38 @@ public class TransportBillingAppService(
 	}
 
 	[UnitOfWork(isTransactional: true)]
-	public virtual async Task DeleteZoneAreaAsync(Guid zoneAreaId, Guid academicYearId)
+	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_ZoneAreaConfiguration.Delete)]
+	public virtual async Task DeleteZoneAreaAsync(Guid zoneAreaId, Guid academicYearId, string? concurrencyStamp = null)
 	{
 		await academicScope.EnsureAsync(academicYearId, nameof(DeleteZoneAreaAsync), writing: true);
 		await dependencyLock.AcquireAsync();
-		await zoneAreaRepository.DeleteAsync(await GetZoneAreaForYearAsync(zoneAreaId, academicYearId), autoSave: true);
+		var row = await GetZoneAreaForYearAsync(zoneAreaId, academicYearId);
+		TransportVehicleSettingsAppService.EnsureDeletionConcurrencyStamp(row.ConcurrencyStamp, concurrencyStamp);
+		TransportVehicleSettingsAppService.EnsureCanDelete(await ZoneAreaDeleteBlockerAsync(row, academicYearId));
+		await zoneAreaRepository.DeleteAsync(row, autoSave: true);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_ZoneAreaConfiguration.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_ZoneAreaConfiguration.Delete)]
+	public async Task<TransportSettingsDeletionReviewDto> ReviewZoneAreaDeletionAsync(Guid zoneAreaId, Guid academicYearId)
+	{
+		await academicScope.EnsureAsync(academicYearId, nameof(ReviewZoneAreaDeletionAsync), writing: true);
+		var row = await GetZoneAreaForYearAsync(zoneAreaId, academicYearId);
+		var blocker = await ZoneAreaDeleteBlockerAsync(row, academicYearId);
+		return new(new(row.Id, "zone-area", row.Name, "Zone/Area", row.ConcurrencyStamp),
+			blocker == null, blocker == null ? null : messages[blocker].Value, [], []);
+	}
+
+	private async Task<string?> ZoneAreaDeleteBlockerAsync(TransportZoneArea row, Guid academicYearId)
+	{
+		var mediumIds = await academicScope.GetMediumIdsAsync(academicYearId);
+		using var history = softDeleteFilter.Disable();
+		var query = (await stops.GetQueryableAsync()).Where(stop => stop.ZoneId != null &&
+			(stop.AcademicYearId == academicYearId || !stop.AcademicYearId.HasValue && Enumerable.Contains(mediumIds, stop.AcademicMediumId)));
+		var names = row.AssignedNames().Select(NormalizeName).ToHashSet(StringComparer.Ordinal);
+		var recorded = await AsyncExecuter.ToListAsync(query.Select(stop => stop.ZoneId!).Distinct());
+		return recorded.Any(value => names.Contains(NormalizeName(value)) || Guid.TryParse(value, out var id) && id == row.Id)
+			? TransportErrorCodes.ZoneAreaInUse : null;
 	}
 
 	public async Task<PagedResultDto<TransportFeeRunDto>> GetRunsAsync(TransportFeeRunListRequestDto input)

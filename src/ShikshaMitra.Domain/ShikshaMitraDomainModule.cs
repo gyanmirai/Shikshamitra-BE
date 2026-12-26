@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.Identity;
 using ShikshaMitra.HR.Employees;
@@ -64,6 +64,7 @@ public class ShikshaMitraDomainModule : AbpModule
 
 		Configure<AbpAuditingOptions>(options =>
 		{
+			options.Contributors.Add(new ShikshaMitra.Students.StudentSensitiveAuditProtection());
 			options.EntityHistorySelectors.Add(new NamedTypeSelector("SchoolDocuments", type =>
 				type == typeof(TenantSettings.SchoolDocuments.SchoolDocument) ||
 				type == typeof(TenantSettings.SchoolDocuments.SchoolDocumentFile)));

@@ -37,17 +37,16 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			await service.SendCredentialsAsync(item.Id, new() { AccountType = "student", Relationship = "self",
 				ExpectedEmail = fixture.StudentEmail, ConcurrencyStamp = workspace.ConcurrencyStamp });
 			var resolver = GetRequiredService<IStudentCredentialEmailEligibilityResolver>();
-			var waiting = await WithUnitOfWorkAsync(() => resolver.ResolveExplicitAsync(item.Id, "student"));
-			waiting.EmailEnabled.ShouldBeTrue(); waiting.WaitingForCompletion.ShouldBeTrue(); waiting.IsReady.ShouldBeFalse();
-			waiting.BlockedReason.ShouldNotBeNull().ShouldContain("full onboarding completion");
+			var ready = await WithUnitOfWorkAsync(() => resolver.ResolveExplicitAsync(item.Id, "student"));
+			ready.EmailEnabled.ShouldBeTrue(); ready.WaitingForCompletion.ShouldBeFalse(); ready.IsReady.ShouldBeTrue();
 			var settings = (await service.GetSettingsAsync(item.AcademicYearId)).Single(value => value.AcademicYearId == item.AcademicYearId);
 			var config = JsonNode.Parse(settings.ConfigurationJson)!.AsObject();
 			config["readinessAccess"]!["credentialSendingTime"] = "activation";
 			config["readinessAccess"]!["credentialProvisioningMode"] = "automatic";
 			await service.SaveSettingsAsync(new() { AcademicYearId = item.AcademicYearId,
 				ConfigurationJson = config.ToJsonString(), ConcurrencyStamp = settings.ConcurrencyStamp });
-			// An enrolled case retains its reviewed timing instead of adopting later school defaults.
-			(await WithUnitOfWorkAsync(() => resolver.ResolveExplicitAsync(item.Id, "student"))).WaitingForCompletion.ShouldBeTrue();
+			// Explicit delivery remains available after activation when obsolete school-wide defaults change.
+			(await WithUnitOfWorkAsync(() => resolver.ResolveExplicitAsync(item.Id, "student"))).IsReady.ShouldBeTrue();
 			var original = await WithUnitOfWorkAsync(async () =>
 			{
 				var student = await _studentRepository.GetRegistrationAggregateAsync(item.StudentId);

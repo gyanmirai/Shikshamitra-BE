@@ -22,7 +22,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
-	private async Task<(IStudentRecordTransitionAppService Service, Student Student, StudentRecordTransitionBatchInput Input)> TransitionFixtureAsync(StudentRecordsPolicy? policy = null)
+	private async Task<(IStudentRecordTransitionAppService Service, Student Student, StudentRecordTransitionBatchInput Input)> TransitionFixtureAsync(StudentRecordsPolicy? policy = null, bool lockedSourceRoll = false)
 	{
 		await WithUnitOfWorkAsync(async () =>
 		{
@@ -34,7 +34,24 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			if (!await users.IsInRoleAsync(user, "admin")) (await users.AddToRoleAsync(user, "admin")).Succeeded.ShouldBeTrue();
 		});
 		var offering = await CreateAvailableOfferingAsync((await CreateAndPublishWorkflowAsync()).Id);
-		var student = await CreateExistingStudentAsync(offering, "Transition", "Student"); await GrantCompletedRecordAsync(student);
+		var student = await CreateExistingStudentAsync(offering, "Transition", "Student");
+		if (lockedSourceRoll)
+		{
+			student = await WithUnitOfWorkAsync(async () =>
+			{
+				var division = new Division(Guid.NewGuid(), TestTenantId, "Locked source", offering.StandardId, 30, "Locked source");
+				await GetRequiredService<IRepository<Division, Guid>>().InsertAsync(division, true);
+				division.ExtraProperties[$"IdentifierGroupLocked:{student.AcademicYearId:N}:roll"] = true;
+				await GetRequiredService<IRepository<Division, Guid>>().UpdateAsync(division, true);
+				var current = await _studentRepository.GetAsync(student.Id);
+				current.AssignDivision(division.Id);
+				current.AssignRollNo(7);
+				current.ExtraProperties["IdentifierLocked:roll"] = true;
+				await _studentRepository.UpdateAsync(current, true);
+				return current;
+			});
+		}
+		await GrantCompletedRecordAsync(student, student.RollNo);
 		policy ??= StudentRecordsPolicy.Starter();
 		await PublishDirectoryPolicyAsync(policy);
 		var service = GetRequiredService<IStudentRecordTransitionAppService>();
@@ -219,6 +236,50 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			return (year.Id, standard.Id, division.Id);
 		});
 	}
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public Task Record_transition_promotes_student_with_locked_source_roll(bool lockTarget) => RunCertificationScenarioAsync(async () =>
+	{
+		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Placement"].Mode = "Direct"; policy.Transitions.AnnualRenewalMode = "DirectEnrollment";
+		var fixture = await TransitionFixtureAsync(policy, lockedSourceRoll: true);
+		var target = await NextRecordYearAsync(fixture.Input.AcademicYearId);
+		if (lockTarget)
+		{
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var repository = GetRequiredService<IRepository<Division, Guid>>();
+				var division = await repository.GetAsync(target.Division);
+				division.ExtraProperties[$"IdentifierGroupLocked:{target.Year:N}:roll"] = true;
+				await repository.UpdateAsync(division, true);
+			});
+		}
+		var command = fixture.Input.Items.Single();
+		command.Outcome = "Promote"; command.TargetAcademicYearId = target.Year; command.TargetStandardId = target.Standard;
+		command.TargetDivisionId = target.Division; command.RollNumber = 4;
+		var preview = (await fixture.Service.PreviewAsync(fixture.Input)).Items.Single();
+		preview.Ready.ShouldBeTrue();
+		command.StudentConcurrencyStamp = preview.StudentConcurrencyStamp;
+		command.EnrollmentConcurrencyStamp = preview.EnrollmentConcurrencyStamp;
+		var applied = (await fixture.Service.SubmitBatchAsync(fixture.Input)).Items.Single();
+		applied.Status.ShouldBe("Applied");
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var current = await _studentRepository.GetAsync(fixture.Student.Id);
+			current.AcademicYearId.ShouldBe(target.Year);
+			current.DivisionId.ShouldBe(target.Division);
+			current.RollNo.ShouldBe(4);
+			current.IsIdentifierLocked("roll").ShouldBe(lockTarget);
+			current.IsRollNumberLocked(fixture.Input.AcademicYearId, fixture.Student.DivisionId).ShouldBeTrue();
+			var oldEnrollment = await _studentEnrollmentRepository.GetAsync(e => e.StudentId == current.Id && e.AcademicYearId == fixture.Input.AcademicYearId);
+			oldEnrollment.RollNumber.ShouldBe(7);
+			oldEnrollment.IsActive.ShouldBeFalse();
+			var nextEnrollment = await _studentEnrollmentRepository.GetAsync(e => e.StudentId == current.Id && e.AcademicYearId == target.Year);
+			nextEnrollment.RollNumber.ShouldBe(4);
+			nextEnrollment.IsActive.ShouldBeTrue();
+		});
+	});
+
 	[Theory][InlineData("DirectEnrollment")][InlineData("ShortChecklist")]
 	public Task Record_transition_annual_modes_reuse_identity_and_renewal_keeps_profile_visible(string mode) => RunCertificationScenarioAsync(async () =>
 	{

@@ -301,11 +301,13 @@ public partial class StudentAcademic360AppService(
         var (startDate, endDate) = ResolveAttendanceDateRange(input.AttendanceStartDate, input.AttendanceEndDate);
         var scopedDays = await studentScopeAccessService.ApplyCurrentUserAttendanceDayScopeAsync(
             await attendanceDayRepository.GetQueryableAsync());
-        var entries = await attendanceEntryRepository.GetQueryableAsync();
+        var entries = (await attendanceEntryRepository.GetQueryableAsync()).Where(entry => entry.StudentId == studentId);
+        scopedDays = scopedDays.Where(day => day.Date >= startDate && day.Date <= endDate
+            && (!academicYearId.HasValue || day.AcademicYearId == academicYearId.Value));
 
         var historyQuery =
             from entry in entries
-            join day in scopedDays on entry.AttendanceDayId equals day.Id
+            join day in scopedDays.Where(day => day.IsSubmitted) on entry.AttendanceDayId equals day.Id
             where entry.StudentId == studentId && day.Date >= startDate && day.Date <= endDate
                 && (!academicYearId.HasValue || day.AcademicYearId == academicYearId.Value)
             select new StudentAttendanceHistoryDto
@@ -326,7 +328,7 @@ public partial class StudentAcademic360AppService(
             PresentDays = summary?.Present ?? 0,
             AbsentDays = summary?.Absent ?? 0,
             PendingDays = summary?.Pending ?? 0,
-            Percentage = summary?.Percentage ?? 0,
+            Percentage = summary?.Percentage,
             RecentHistory = recent
         };
     }
@@ -750,7 +752,7 @@ public partial class StudentAcademic360AppService(
     {
         var scores = RecordedExamScores(exams).ToList();
         return ScoreAcademicHealth(
-            (attendance.TotalDays > 0 ? attendance.Percentage : null, attendance.AbsentDays),
+            (attendance.Percentage, attendance.AbsentDays),
             (tasks.TotalAssigned, tasks.Submitted, tasks.Late),
             (scores.Count, scores.Count > 0 ? scores.Average() : 0, scores.Count >= 2 && scores[0] >= scores[^1]));
     }
@@ -817,7 +819,7 @@ public partial class StudentAcademic360AppService(
 
         return
         [
-            new() { Key = "attendance", Label = "Attendance", DisplayValue = attendance.TotalDays == 0 ? "No data" : $"{attendance.Percentage}%", Status = attendance.TotalDays == 0 ? "no-data" : attendance.Percentage >= 75 ? "good" : "attention", Trend = "Last 30 days", DataSource = "Student attendance", Tooltip = "Present days divided by marked attendance days." },
+            new() { Key = "attendance", Label = "Attendance", DisplayValue = attendance.Percentage is null ? "No data" : $"{attendance.Percentage}%", Status = attendance.Percentage is null ? "no-data" : attendance.Percentage >= 75 ? "good" : "attention", Trend = "Last 30 days", DataSource = "Student attendance", Tooltip = "Submitted attendance credits divided by eligible day credits. Excluded leave is omitted." },
             new() { Key = "homework", Label = "Homework Completion", DisplayValue = homeworkRate.HasValue ? $"{homeworkRate}%" : "No data", Status = homeworkRate.HasValue ? homeworkRate >= 80 ? "good" : "attention" : "no-data", Trend = $"{tasks.Pending} pending", DataSource = "Homework and assignment submissions", Tooltip = "Submitted tasks divided by assigned tasks." },
             new() { Key = "examAverage", Label = "Exam Average", DisplayValue = examAverage.HasValue ? $"{examAverage}%" : "No data", Status = examAverage.HasValue ? examAverage >= 60 ? "good" : "attention" : "no-data", Trend = $"{scores.Count} exams", DataSource = "Exam marks and results", Tooltip = "Average percentage across recent exams." },
             new() { Key = "health", Label = "Academic Health", DisplayValue = health?.Score.HasValue == true ? $"{health.Score}/100" : "Insufficient data", Status = health?.Status ?? "no-data", Trend = health?.Trend ?? "Not enough data", DataSource = "Academic 360 summary", Tooltip = health?.Explanation ?? "Requires attendance, homework, or exam data." }

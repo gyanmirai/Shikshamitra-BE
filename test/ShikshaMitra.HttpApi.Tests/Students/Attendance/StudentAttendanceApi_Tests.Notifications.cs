@@ -123,8 +123,19 @@ public partial class StudentAttendanceApi_Tests
 			(await ReadPersonalInboxAsync(guardian)).Items.ShouldBeEmpty();
 		}
 		finally { configuration[pauseKey] = "false"; }
-		(await RequestRetroactiveCorrectionAsync(context, division, date, corrected.StudentId, roster, AttendanceStatus.Present))
-			.Status.ShouldBe("Applied");
+		var correctionReviewerId = Guid.NewGuid();
+		await SeedDivisionScopeAsync(correctionReviewerId, division, context.AcademicYearId);
+		using var correctionReviewer = CreateClientAs(correctionReviewerId);
+		async Task ApproveCorrectionAsync(Guid studentId)
+		{
+			var request = await RequestRetroactiveCorrectionAsync(context, division, date, studentId, roster, AttendanceStatus.Present);
+			request.Status.ShouldBe("Pending");
+			using var approved = await correctionReviewer.PostAsJsonAsync($"{AttendanceBaseUrl}/corrections/{request.Id}/approve",
+				new AttendanceCorrectionDecisionInput { Revision = request.Revision, Reason = "Office review of the recorded attendance" }, JsonOptions);
+			approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
+			(await approved.Content.ReadFromJsonAsync<AttendanceCorrectionDto>(JsonOptions))!.Status.ShouldBe("Applied");
+		}
+		await ApproveCorrectionAsync(corrected.StudentId);
 		await RunStudentNotificationQueueAsync();
 		var absence = (await ReadPersonalInboxAsync(guardian)).Items.ShouldHaveSingleItem();
 		absence.Title.ShouldBe("Attendance update");
@@ -163,9 +174,8 @@ public partial class StudentAttendanceApi_Tests
 		history!.Items.Count.ShouldBe(2);
 
 		roster = await ReadRosterAsync(context, division, date);
-		(await RequestRetroactiveCorrectionAsync(context, division, date, submitted.StudentId, roster, AttendanceStatus.Present))
-			.Status.ShouldBe("Applied");
-		var leaveId = await CreateAndApproveRetroactiveLeaveAsync(corrected.StudentId, date);
+		await ApproveCorrectionAsync(submitted.StudentId);
+		var leaveId = await CreateAndApproveRetroactiveLeaveAsync(corrected.StudentId, date, division, context.AcademicYearId);
 		var approvedLeave = await GetAndReadAsync<StudentLeaveDto>($"{AttendanceBaseUrl}/leaves/{leaveId}");
 		var schoolDate = new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Unspecified), TimeSpan.FromHours(5.5));
 		var pendingLeave = await PostAndReadAsync<StudentLeaveDto>($"{AttendanceBaseUrl}/leaves", new CreateStudentLeaveDto

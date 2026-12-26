@@ -18,6 +18,8 @@ audience: humans-and-agents
 
 TL;DR: Admissions remains inside the Student modular-monolith boundary and separates aggregate invariants, authoritative validation, reads, commands, and runtime availability.
 
+`AdmissionApplication.RecordRelatedChange` records a revision marker in the existing aggregate extra properties when an application-scoped command changes related evidence or registration state. ABP then detects the aggregate write and renews its concurrency stamp as part of the same unit of work, so the saved application version covers its related command evidence. The marker requires no schema migration and is separate from the form's last-saved timestamp.
+
 Saved-definition preview delegates through `AdmissionFormAppService.GetSavedInheritancePreviewAsync` to the inheritance service. A reviewed Inquiry successor can reuse its ancestor's source approval when the caller has access to a connected offering. Draft preview requires Manage permission. The domain composer preserves the source order and returns editable sections and Inquiry context separately.
 
 ## Admission form and stage versions
@@ -45,7 +47,7 @@ Saved-definition preview delegates through `AdmissionFormAppService.GetSavedInhe
 `AdmissionJourneyIdentityConfiguration.cs` validates combined reachable identity sources only for new/changed configuration and explicit activation. Direct entry's mandatory first name/DOB/gender capture is a trusted source; surname is not inferred. `AdmissionStructuredNamePrefill.cs` keeps a captured full Inquiry name from silently becoming an entire structured Registration first name. `ValidateStoredAsync` retains existing runtime semantics; activation uses `ValidateForActivationAsync`.
 
 Admissions parent matching is owned by `Application/Students/StudentEnrollments/Admissions/AdmissionDirectFamilyMatchService.cs`.
-It combines existing admission scope with exact saved contacts, current Student parent projections and a provider-backed pending JSON-parent contact predicate; it does not create accounts or send credentials.
+It combines existing admission scope with exact saved contacts, current Student parent projections and bounded, tenant- and scope-filtered reads of protected pending-parent contact projections. Matching occurs after the configured decryption converter and returns matching family identifiers.
 `Domain/Students/StudentEnrollments/Admissions/Repositories/IAdmissionApplicantRepository.cs` and `EntityFrameworkCore/Students/StudentEnrollments/Admissions/EfCoreAdmissionApplicantRepository.cs` own this composable PostgreSQL/SQLite query, with parameterized contact values and tenant/soft-delete boundaries retained.
 `AdmissionSiblingParentSelection.cs` records parent-only flow version, selected relationship and server-resolved source/family/email/actor/time confirmation in existing applicant extra properties.
 `AdmissionInquiryFamilyConfirmationService.cs` confirms only an already-saved pending target and delegates named target-only family mutation to the Inquiry/Applicant aggregates. Downstream-evidence checks refuse a merge after handoff. `IAdmissionApplicantRepository.LockForSiblingParentSelectionAsync` supplies ordered mutation-only Applicant locks and identity refresh; `FindForApplicationStartAsync` follows Applicant-before-Inquiry order so Start cannot use a pre-confirmation tracked identity. Central `ResolveParentAsync` shares the source lock for existing sibling-entry commands. Duplicate matching stays read-only; current Student role absence never revives an older applicant parent. Target audit/proof supports the confirmed detail/list state without per-row source profile reads.
@@ -59,7 +61,7 @@ Legacy records and mobile-only callers remain readable and do not gain trusted c
 `AdmissionSiblingRegistrationPrefillService.cs` owns the Registration parent allowlist, source permission/scope and identity checks, compatible configured-field projection and target-only audit. Application lifecycle initialization and existing Form GET/Save reuse this service. Optional response metadata describes display projections; PATCH origin hints do not grant authority. Authored clears and equivalent parent aliases are resolved before profile mapping. Existing submitted/frozen records are not rewritten.
 Projection and Save share the selected-person alias policy: distinct generic/independent Guardian identity blocks parent aliasing, while canonical parent fields remain eligible. Independent Guardian edits retain the original profile binding; origin hints cannot change ownership or produce a parent-copy audit for that field. Legacy Guardian-only source occupation without safe parent identity association is not recovered through inference.
 
-`AdmissionPublicInquirySchema.cs` projects a clone of the public Inquiry schema and folds only omitted sibling-control rules. New public captures retain their exposed source snapshot for fresh Registration inheritance; original published definitions and previously frozen applications stay intact. `AdmissionPublicInquirySubmissionStore.cs` owns retry fingerprints and unconfirmed capture metadata, while provider-specific submission locking and replay queries belong to Domain repository contracts and EntityFrameworkCore implementations. No new schema migration is required.
+`AdmissionPublicInquirySchema.cs` projects a clone of the public Inquiry schema and folds only omitted sibling-control rules. New public captures retain their exposed source snapshot for fresh Registration inheritance; original published definitions and previously frozen applications stay intact. `AdmissionPublicInquirySubmissionStore.cs` owns retry fingerprints and unconfirmed capture metadata, while provider-specific submission locking and replay queries belong to Domain repository contracts and EntityFrameworkCore implementations. Shared lifecycle fences and exclusive request and canonical identity/contact fences preserve parallel independent captures and duplicate controls. Apply the replay expression-index migration for existing PostgreSQL databases.
 
 ## Onboarding email and access ownership
 
@@ -88,6 +90,8 @@ Offering activation commits the enrollment in a serializable transaction before 
 | Shared rules | `src/ShikshaMitra.Domain.Shared/Students/Attendance/`: typed policy, centralized operation errors and pure credit/completeness calculation. |
 | Domain | `src/ShikshaMitra.Domain/Students/Attendance/`: day/entry, correction and durable operation journal. New applicability consumes existing Academic Calendar and fixed attendance defaults. Legacy policy and schedule entities remain mapped only to preserve stored data. |
 | Enrollment | `src/ShikshaMitra.Domain/Students/StudentEnrollments/Aggregates/StudentEnrollment.Attendance.cs`: confirmed start and dated membership snapshots. Existing Records placement/transition/renewal commands supply their effective dates. |
+
+The enrollment's indexed `AttendancePlacementDivisionIds` collection identifies historical division candidates for daily registers and reports. Dated placement history remains authoritative for the selected date and standard; the migration backfills the candidate collection from existing history.
 | Application | `src/ShikshaMitra.Application/Students/Attendance/`: focused roster/register/report reads, daily and correction commands, enrollment setup and leave-type management. Thin entry services retain action permissions and academic-scope checks. |
 | Persistence | `src/ShikshaMitra.EntityFrameworkCore/Students/Attendance/`: policy/version/schedule, correction and operation mappings plus enrollment/date uniqueness. Migration `20261001043143_AddUniversalStudentAttendance` preserves legacy identity and leaves unknown membership dates unknown. |
 | Integration | `StudentListAppService` and `DashboardStudentAttendanceSliceProvider` use canonical credit and provisional metrics. Student Leave approval remains explicit and never writes fabricated daily presence. |
@@ -113,6 +117,8 @@ The feature reuses the House Settings catalogue and scoped enrollment projection
 
 ## Student Records ownership
 
+Pre-enrollment general writes delegate supplied Aadhaar, APAAR and PEN to `StudentIdentityComplianceAppService.CaptureRegistrationIdentityAsync`, which checks sensitive-write authority and reuses the partial Admission capture logic. Separate compliance commands remain responsible for explicit consent, benefit and verification updates. Ordinary Registration responses require Identity Compliance View to include saved identity evidence.
+
 | Layer | Source and responsibility |
 |---|---|
 | Shared policy | `Domain.Shared/Students/StudentRecords/StudentRecordsPolicy.cs`: typed action/stage/condition, provisioning, masks, guardian access, document, and transition choices. Central permission partials remain the only permission catalogue. |
@@ -131,7 +137,7 @@ The feature reuses the House Settings catalogue and scoped enrollment projection
 
 Transition application uses a serializable unit of work for each student and revalidates live approvals. The background scheduler invokes `StudentRecordTransitionApplication.ApplyAsRecordedActorAsync(id)` within the tenant; it processes Approved/Scheduled cases, while Exceptions require manual retry. A school may choose immediate roster removal on approved exits, even when the historical effective date is later.
 
-Scheduled change selection and change application share ABP `IClock`; the transition worker also uses that clock and the institution calendar. Workers poll every minute. Report generation checks the current Add permission, captured source authority and expiry again after workbook generation, before blob publication. Download requires current Reports.View and source View, so removing Add alone does not invalidate an already completed report.
+Scheduled change selection and change application share ABP `IClock`; the transition worker also uses that clock and the institution calendar. Workers poll every minute. `IStudentRecordTransitionDueReader` ranks due transitions per tenant before the 100-row global limit and excludes Held rows with blocking siblings or a later scheduled effective date in their own tenant/batch. HoldAll applies the batch in one Serializable transaction with a per-row recorded actor, flushing each successful row inside that transaction so subsequent capacity and roll checks see its pending writes. Failed application status is recorded after rollback in a separate unit of work. Report generation checks the current Add permission, captured source authority and expiry again after workbook generation, before blob publication. Download requires current Reports.View and source View, so removing Add alone does not invalidate an already completed report.
 
 Both change and transition application classify raw or wrapped database SQLSTATE `40001` through the existing provider-neutral Onboarding conflict mapper. After rollback they persist `Students:Records:ConcurrencyConflict` in Change Conflict or Transition Exception. These states leave the automatic worker queue; transition recovery is an explicit staff retry, while a change uses a reviewed replacement request. Unrelated exceptions still propagate.
 
@@ -193,6 +199,7 @@ The domain aggregate owns normalized code, date inheritance, identity locking, a
 The application validator owns repository-backed hierarchy, UserScope, published reference, cycle-window, and duplicate checks.
 The read service applies tenant filters, academic UserScope, display projections, readiness, availability, semantic filters, and paging.
 Inquiry and application services call the shared runtime service instead of duplicating availability logic.
+`EfCoreAdmissionReferenceSequenceRepository` allocates Inquiry and Family references atomically using the existing unique school/year/kind counter within the intake transaction. The allocation preserves the tracked Offering and other pending intake changes, so simultaneous captures can finish with distinct numbers while the Offering configuration check remains authoritative.
 The frontend owns interaction state only and cannot replace backend authorization or hierarchy validation.
 
 ## Workflow implementation map
@@ -292,6 +299,7 @@ Workflow advancement overlays backend-owned assessment facts over form values an
 | Application-start and workflow gates | Application admissions `AdmissionApplicationLifecycleService` and `AdmissionApplicationWorkflowService` |
 | Explicit HTTP boundary | `src/ShikshaMitra.HttpApi/Controllers/Student/Enrollment/Admissions/AdmissionInquiryManagementController.cs` and `AdmissionInquirySettingsController.cs` |
 | Persistence | EF admissions `AdmissionInquiryManagementConfiguration.cs` and the Student DbContext partial |
+| Durable inquiry emails | `AdmissionInquiry` keeps the earliest outstanding acknowledgement or qualification retry in `NextEmailDueAt`; both dispatchers update it with their saved state. `AdmissionInquiryQualificationEmailWorker` uses `IAdmissionInquiryRepository.GetDueEmailBatchAsync` with a fixed cutoff and a due-time/ID cursor. Migration `20261224140000_IndexAdmissionInquiryEmailDueTime` backfills existing intents and adds the filtered due-time index. |
 
 Management is tenant scoped and linked restrictively to its Inquiry and pinned stage definition.
 The unique Inquiry index prevents two active management records for one Inquiry.
@@ -458,4 +466,11 @@ There is no migration or configuration mutation through this API.
 
 ## Student Diary
 
+`StudentDiaryCategoryDataSeedContributor` initializes the five standard categories through school provisioning and the tenant seed pipeline. Migration `20261224150000_InitializeStudentDiaryCategories` initializes existing schools with no category history and filters the unique name index to non-deleted categories. Both paths respect existing soft-deleted history. The category GET reads persisted rows without creating defaults.
+
 Persistence uses tenant-filtered `AppStudentDiaryRemarks`, `AppStudentDiaryRemarkCategories`, and `AppStudentDiaryRemarkEvents`. Remarks snapshot student/year/standard/division/subject, incident date, category label, title/description/next step, sender/recipient, shared family action, withdrawal linkage, and lifecycle event history. Staff capabilities derive from roles; class and subject assignments are re-evaluated for each request, with principals and school administrators receiving school-wide scope. The `20261216100000_RemoveStudentDiaryEmployeeAccess` migration drops the obsolete employee override table. Portal links and app-access restrictions govern guardian eligibility and family access. Family paging is optional at the API boundary so old mobile clients keep their previous all-items response while the current app requests pages.
+
+
+Student identifier and bank storage, keyed Aadhaar matching, masked reads and the coordinated legacy conversion are documented in [Student sensitive-data protection](references/student-sensitive-data-protection.md).
+
+`ParentContactLookupKeys` is a tenant-keyed, purpose-separated HMAC collection for pending applicant mother/father email and mobile matching. The application migrator backfills it from existing encrypted applicant properties using the configured Student protection keys. No plaintext contact values are added to the index.

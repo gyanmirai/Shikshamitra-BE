@@ -13,6 +13,7 @@ using Volo.Abp;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Linq;
 using Volo.Abp.Timing;
 using Xunit;
 
@@ -126,6 +127,8 @@ public class AdmissionFeeStructureReader_Tests
 	private static IRepository<T, Guid> Repository<T>(IEnumerable<T> rows) where T : class, Volo.Abp.Domain.Entities.IEntity<Guid>
 	{
 		var repository = Substitute.For<IRepository<T, Guid>>();
+		repository.GetQueryableAsync().Returns(_ => rows.AsQueryable());
+		repository.AsyncExecuter.Returns(new AsyncQueryableExecuter([]));
 		repository.GetListAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
 			.Returns(call => rows.Where(call.Arg<Expression<Func<T, bool>>>().Compile()).ToList());
 		repository.FindAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())

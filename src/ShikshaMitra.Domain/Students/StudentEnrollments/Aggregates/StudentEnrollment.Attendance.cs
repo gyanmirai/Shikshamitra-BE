@@ -15,6 +15,7 @@ public partial class StudentEnrollment
 
 	public DateTime? AttendanceStartDate { get; private set; }
 	public string AttendancePlacementHistoryJson { get; private set; } = "[]";
+	public Guid[] AttendancePlacementDivisionIds { get; private set; } = [];
 
 	public void ConfirmAttendanceStart(DateTime date)
 	{
@@ -51,19 +52,26 @@ public partial class StudentEnrollment
 		// An imported enrollment has no verified dated placement until explicitly confirmed.
 		if (!AttendanceStartDate.HasValue && !effectiveDate.HasValue) return;
 		var firstDate = AttendanceStartDate ?? effectiveDate!.Value.Date;
-		AttendancePlacementHistoryJson = JsonSerializer.Serialize(new[] {
-			new AttendanceEnrollmentPlacement(firstDate, StandardId, DivisionId, RollNumber, IsActive) });
+		WriteAttendancePlacements([new AttendanceEnrollmentPlacement(firstDate, StandardId, DivisionId, RollNumber, IsActive)]);
 	}
 
-	private void RecordAttendancePlacement(DateTime? effectiveDate)
+	private void RecordAttendancePlacement(DateTime? effectiveDate, bool deactivate = false)
 	{
 		var history = ReadAttendancePlacements().ToList();
 		if (history.Count == 0) return;
 		var date = (effectiveDate ?? AdmissionCycleWindowEvaluator.GetInstitutionDate(DateTime.UtcNow)).Date;
 		// Same-date placement changes replace the date's roster, never create two daily memberships.
 		history.RemoveAll(x => x.Date == date);
+		if (deactivate)
+			history = history.Select(x => x.Date > date ? x with { IsActive = false } : x).ToList();
 		history.Add(new(date, StandardId, DivisionId, RollNumber, IsActive));
-		AttendancePlacementHistoryJson = JsonSerializer.Serialize(history.OrderBy(x => x.Date));
+		WriteAttendancePlacements(history.OrderBy(x => x.Date).ToArray());
+	}
+
+	private void WriteAttendancePlacements(IReadOnlyCollection<AttendanceEnrollmentPlacement> history)
+	{
+		AttendancePlacementHistoryJson = JsonSerializer.Serialize(history);
+		AttendancePlacementDivisionIds = history.Where(x => x.DivisionId.HasValue).Select(x => x.DivisionId!.Value).Distinct().ToArray();
 	}
 	private IReadOnlyCollection<AttendanceEnrollmentPlacement> ReadAttendancePlacements()
 	{

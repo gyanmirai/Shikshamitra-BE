@@ -39,6 +39,18 @@ public class EfCoreStudentRepository(
         return dbSet.IgnoreAutoIncludes().AsNoTracking();
     }
 
+    public async Task<IQueryable<Student>> FilterAdmissionMatchBirthDateAsync(IQueryable<Student> query, DateTime birthDate)
+    {
+        var db = await GetDbContextAsync();
+        // PostgreSQL stores timestamps with offsets as UTC instants. SQLite does not
+        // support ordering DateTimeOffset in SQL; the caller checks each bounded page.
+        if (db.Database.ProviderName != "Npgsql.EntityFrameworkCore.PostgreSQL") return query;
+        var start = new DateTimeOffset(DateTime.SpecifyKind(birthDate.Date, DateTimeKind.Utc));
+        var end = start.AddDays(1);
+        return query.Where(student => student.AdditionalDetail != null &&
+            student.AdditionalDetail.DateOfBirth >= start && student.AdditionalDetail.DateOfBirth < end);
+    }
+
     /// <inheritdoc/>
     public async Task<IQueryable<Student>> GetAcademicReportQueryableAsync()
     {

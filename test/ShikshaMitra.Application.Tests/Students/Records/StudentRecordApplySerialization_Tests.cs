@@ -60,7 +60,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
-	public Task Record_change_apply_serialization_rolls_back_and_stops_automatic_apply(bool wrapped) => RunCertificationScenarioAsync(async () =>
+	public Task Record_change_apply_serialization_rolls_back_and_retries(bool wrapped) => RunCertificationScenarioAsync(async () =>
 	{
 		var fixture = await RecordContactFixtureAsync();
 		var id = await SeedApprovedSerializationChangeAsync(fixture.Student.Id, fixture.Input);
@@ -70,16 +70,11 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var application = FaultedChangeApplication(fault);
 		await application.ApplyOrScheduleAsync(id);
 		var stored = await WithUnitOfWorkAsync(() => repository.GetAsync(id));
-		stored.Status.ShouldBe("Conflict"); stored.ExceptionCode.ShouldBe("Students:Records:ConcurrencyConflict"); stored.AppliedAt.ShouldBeNull();
-		(await fixture.Service.GetSnapshotAsync(fixture.Student.Id, "communication")).Snapshot.ShouldBe(fixture.Input.ExpectedSnapshot);
-		(await WithUnitOfWorkAsync(() => repository.CountAsync(x => x.Id == id && (x.Status == "Approved" || x.Status == "Scheduled")))).ShouldBe(0);
+		stored.Status.ShouldBe("Applied"); stored.AppliedAt.ShouldNotBeNull();
+		(await fixture.Service.GetSnapshotAsync(fixture.Student.Id, "communication")).Snapshot.ShouldNotBe(fixture.Input.ExpectedSnapshot);
 		await application.ApplyOrScheduleAsync(id);
-		RecordApplyFaultRepository<StudentRecordChange>.State(fault).AppliedWrites.ShouldBe(1);
-		(await WithUnitOfWorkAsync(() => repository.GetAsync(id))).Status.ShouldBe("Conflict");
-		// A reviewed replacement request retains the failed command and uses the unchanged snapshot.
-		fixture.Input.ClientKey = Guid.NewGuid().ToString("N");
-		(await fixture.Service.CreateAsync(fixture.Input)).Status.ShouldBe("Applied");
-		(await WithUnitOfWorkAsync(() => repository.GetAsync(id))).Status.ShouldBe("Conflict");
+		RecordApplyFaultRepository<StudentRecordChange>.State(fault).AppliedWrites.ShouldBe(2);
+		(await WithUnitOfWorkAsync(() => repository.GetAsync(id))).Status.ShouldBe("Applied");
 	});
 
 	[Theory]

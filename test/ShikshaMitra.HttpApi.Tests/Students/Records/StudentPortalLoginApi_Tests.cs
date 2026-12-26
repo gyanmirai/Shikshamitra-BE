@@ -96,6 +96,18 @@ public sealed class StudentPortalLoginApi_Tests(ShikshaMitraApiTestFactory facto
 			var users = services.GetRequiredService<IdentityUserManager>();
 			(await users.SetLockoutEndDateAsync(await users.GetByIdAsync(userId), null)).Succeeded.ShouldBeTrue();
 		});
+		var unconfirmed = await TokenAsync(client, clientId, email, "Initial-Test-Secret-29!");
+		unconfirmed.Status.ShouldBe(HttpStatusCode.BadRequest);
+		unconfirmed.Body.GetProperty("error_description").GetString().ShouldBe("RequiresConfirmUser");
+		unconfirmed.Body.TryGetProperty("changePasswordToken", out _).ShouldBeFalse();
+		// Exercise the legacy temporary-password journey for a previously verified mailbox.
+		await InTenantAsync(async services =>
+		{
+			var users = services.GetRequiredService<IdentityUserManager>();
+			var user = await users.GetByIdAsync(userId);
+			user.SetEmailConfirmed(true);
+			(await users.UpdateAsync(user)).Succeeded.ShouldBeTrue();
+		});
 		var initial = await TokenAsync(client, clientId, email, "Initial-Test-Secret-29!");
 		initial.Status.ShouldBe(HttpStatusCode.BadRequest);
 		initial.Body.GetProperty("error_description").GetString().ShouldBe("ShouldChangePasswordOnNextLogin");

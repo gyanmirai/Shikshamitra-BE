@@ -40,11 +40,11 @@ public partial class StudentOnboardingAppService
 				item.StudentId, item.AcademicYearId, item.IntendedStandardId, item.DivisionId!.Value, null, "automatic", rule.ToJsonString(), "");
 			item.RecordIdentifier(item.IdentifierAllocationId, proposal.RollNumber, Clock.Now);
 			await reader.RecordIssuedAsync(item.AcademicYearId, item.IntendedStandardId, item.DivisionId.Value, proposal.RollNumber);
-			item.SetIdentifierLocked("roll", true); student.SetIdentifierLocked("roll", true);
+			item.SetIdentifierLocked("roll", true); student.SetRollNumberLocked(item.AcademicYearId, item.DivisionId, true);
 			await AddEventAsync(item.Id, "RollNumberPrepared", $"New student received next division roll {proposal.RollNumber} in the locked identifier group.");
 		}
         if (grLocked) { item.SetIdentifierLocked("gr", true); student.SetIdentifierLocked("gr", true); }
-        if (rollLocked) { item.SetIdentifierLocked("roll", true); student.SetIdentifierLocked("roll", true); }
+        if (rollLocked) { item.SetIdentifierLocked("roll", true); student.SetRollNumberLocked(item.AcademicYearId, item.DivisionId, true); }
 		await studentRepository.UpdateAsync(student, false);
 	}
 

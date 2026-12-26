@@ -23,7 +23,7 @@ public class AdmissionJourneyClosureService(
 	IRepository<AdmissionAssessmentSession, Guid> sessions,
 	IRepository<AdmissionInquiryFollowUp, Guid> followUps,
 	IRepository<AdmissionSeatReservation, Guid> reservations,
-	IRepository<AdmissionSeatPool, Guid> pools,
+	AdmissionSeatReleaseService seatRelease,
 	IRepository<AdmissionApplicationDecisionHistory, Guid> history,
 	IRepository<AdmissionActivity, Guid> activities,
 	StudentRecordAdmissionReturnClosureService returnClosure)
@@ -62,7 +62,7 @@ public class AdmissionJourneyClosureService(
 			}
 		}
 		await ReleaseBookingsAsync(application, reason);
-		await ReleaseSeatsAsync(application, actor, reason);
+		await seatRelease.ReleaseAsync(application.Id, actor, reason, Clock.Now);
 		if (application.InquiryId.HasValue)
 			foreach (var followUp in await followUps.GetListAsync(item => item.InquiryId == application.InquiryId &&
 				item.Status == AdmissionInquiryFollowUpStatus.Scheduled))
@@ -86,6 +86,7 @@ public class AdmissionJourneyClosureService(
 		// Completed or started assessment evidence remains intact. Only unused reservations are released.
 		var pending = await attempts.GetListAsync(item => item.ApplicationId == application.Id &&
 			item.Status == "pending" && item.Attendance == "pending");
+		pending = pending.Where(item => !item.HasEnteredSubjectMarks()).ToList();
 		var sessionIds = pending.Where(item => item.SessionId.HasValue).Select(item => item.SessionId!.Value).Distinct().ToArray();
 		var bookedSessions = (await sessions.GetListAsync(item => Enumerable.Contains(sessionIds, item.Id))).ToDictionary(item => item.Id);
 		foreach (var attempt in pending)
@@ -97,19 +98,4 @@ public class AdmissionJourneyClosureService(
 		foreach (var session in bookedSessions.Values) await sessions.UpdateAsync(session, false);
 	}
 
-	private async Task ReleaseSeatsAsync(AdmissionApplication application, Guid actor, string reason)
-	{
-		var held = await reservations.GetListAsync(item => item.ApplicationId == application.Id &&
-			(item.Status == AdmissionSeatReservationStatus.Reserved || item.Status == AdmissionSeatReservationStatus.Confirmed ||
-			 item.Status == AdmissionSeatReservationStatus.Waitlisted));
-		var poolIds = held.Select(item => item.PoolId).Distinct().ToArray();
-		var seatPools = (await pools.GetListAsync(item => Enumerable.Contains(poolIds, item.Id))).ToDictionary(item => item.Id);
-		foreach (var reservation in held)
-		{
-			seatPools[reservation.PoolId].Release(reservation.Status);
-			reservation.Release(Clock.Now, actor, reason);
-			await reservations.UpdateAsync(reservation, false);
-		}
-		foreach (var pool in seatPools.Values) await pools.UpdateAsync(pool, false);
-	}
 }

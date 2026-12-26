@@ -67,9 +67,10 @@ public class RevokeAdmissionPublicInquiryLinkDto
 }
 
 [ApiController, AllowAnonymous, Route("api/public/admission-inquiries")]
-public class PublicAdmissionInquiriesController(IAdmissionPublicInquiryAppService service) : AbpController
+public class PublicAdmissionInquiriesController(IAdmissionPublicInquiryAppService service, IPublicInquiryCaptcha captcha) : AbpController
 {
 	[HttpGet("{token}/branding/{kind:int}")]
+	[EnableRateLimiting("public-admission-inquiry-read")]
 	public async Task<IActionResult> BrandingAsync(string token, ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityAssetKind kind,
 		[FromQuery] Guid? offeringId = null)
 	{
@@ -79,9 +80,15 @@ public class PublicAdmissionInquiriesController(IAdmissionPublicInquiryAppServic
 		return File(file.Content, file.ContentType);
 	}
 	[HttpGet("{token}")]
+	[EnableRateLimiting("public-admission-inquiry-read")]
 	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-	public Task<PublicAdmissionInquiryContextDto> GetAsync(string token, [FromQuery] Guid? offeringId = null) =>
-		service.GetPublicAsync(token, offeringId);
+	public async Task<PublicAdmissionInquiryContextDto> GetAsync(string token, [FromQuery] Guid? offeringId = null)
+	{
+		var context = await service.GetPublicAsync(token, offeringId);
+		context.CaptchaRequired = true;
+		context.CaptchaSiteKey = captcha.GetSiteKey(HttpContext);
+		return context;
+	}
 
 	[HttpPost("{token}")]
 	[EnableRateLimiting("public-admission-inquiry")]
@@ -89,6 +96,7 @@ public class PublicAdmissionInquiriesController(IAdmissionPublicInquiryAppServic
 	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	public async Task<IActionResult> SubmitAsync(string token, [FromBody] SubmitPublicAdmissionInquiryDto input)
 	{
+		await captcha.VerifyAsync(HttpContext);
 		return Accepted(await service.SubmitPublicAsync(token, input));
 	}
 }

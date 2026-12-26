@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Examination.Exams;
 using ShikshaMitra.Academic.Examination.Results;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Library.Clearance;
 using ShikshaMitra.Students.StudentEnrollments;
@@ -146,6 +148,11 @@ public class StudentRecordTransitionReadinessService
 		if (student.AcademicYearId != yearId) throw new BusinessException("Students:Records:InvalidTransitionYear");
 		return (student, enrollment);
 	}
+	internal Task<bool> HasPendingSchoolExitAsync(Guid studentId, Guid yearId) => transitions.AnyAsync(x =>
+		x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.AcademicYearId == yearId &&
+		(x.Outcome == "Withdraw" || x.Outcome == "Transfer" || x.Outcome == "Graduate") &&
+		(x.Status == "Submitted" || x.Status == "Approved" || x.Status == "Scheduled" || x.Status == "Held" || x.Status == "Exception"));
+
 	public async Task<StudentRecordTransitionPreviewRowDto> PreviewAsync(Guid yearId, StudentRecordTransitionInput input, StudentRecordsPolicy policy, bool checkStamps, bool validateDate = true, string? frozenRollRule = null, IEnumerable<int>? cohortReservations = null)
 	{
 		var source = await GetSourceAsync(input.StudentId, yearId);
@@ -163,6 +170,11 @@ public class StudentRecordTransitionReadinessService
 		else if (!source.Enrollment.IsActive || source.Student.Status == StudentLifeCycleStatusEnum.Left) Add(row, "InvalidTransition", "Use a return route for a former student.");
 		if (checkStamps && (input.StudentConcurrencyStamp != source.Student.ConcurrencyStamp || input.EnrollmentConcurrencyStamp != source.Enrollment.ConcurrencyStamp))
 			Add(row, "StaleSnapshot", "The student or source enrollment changed after preview. Refresh the preview.");
+		if (input.Outcome is "Promote" or "Repeat" && await HasPendingSchoolExitAsync(input.StudentId, yearId))
+		{
+			Add(row, "ExitAlreadyPending", "Resolve or cancel the pending School Exit before changing the student's academic year.");
+			return row;
+		}
 		if (input.Outcome is "Promote" or "Repeat" or "Return")
 		{
 			if (!input.TargetAcademicYearId.HasValue || !input.TargetStandardId.HasValue || !input.TargetDivisionId.HasValue)
@@ -182,7 +194,11 @@ public class StudentRecordTransitionReadinessService
 						row.RollAssignmentMode = StudentOnboardingRollNumberAllocator.ResolveMode(rollJson, input.RollAssignmentMode); row.ProposedRollNumber = input.RollNumber;
 						await rollRules.ValidateAsync(input.StudentId, input.TargetAcademicYearId.Value, input.TargetStandardId.Value, input.TargetDivisionId.Value, input.RollNumber, input.Reason, rollJson);
 					}
-					await ValidateTargetAsync(input.StudentId, yearId, input.TargetAcademicYearId.Value, input.TargetStandardId.Value, input.TargetDivisionId.Value, row.ProposedRollNumber, input.Outcome == "Return");
+					var (_, targetDivision) = await ValidateTargetAsync(input.StudentId, yearId, input.TargetAcademicYearId.Value, input.TargetStandardId.Value, input.TargetDivisionId.Value, row.ProposedRollNumber, input.Outcome == "Return");
+					if (source.Student.AcademicYearId == input.TargetAcademicYearId && source.Student.DivisionId == input.TargetDivisionId &&
+						source.Student.RollNo.HasValue && source.Student.RollNo != row.ProposedRollNumber &&
+						(source.Student.IsIdentifierLocked("roll") || StudentOnboardingAppService.IsIdentifierGroupLocked(targetDivision.ExtraProperties, yearId, "roll")))
+						throw new BusinessException("Students:Onboarding:IdentifierLocked");
 					var rollRule = StudentOnboardingRollRuleReader.Parse(rollJson);
 					if (rollRule.HasValue) row.RollNumberScope = OnboardingRuleConfiguration.Text(rollRule.Value, "numberingScope", "class-division");
 					// Annual and return approvals are governed exclusively by the frozen Records rule.
@@ -191,7 +207,8 @@ public class StudentRecordTransitionReadinessService
 				catch (BusinessException e)
 				{
 					Add(row, e.Code ?? "InvalidPlacement", e.Code == "Students:Records:FinancialPlacementImpactRequired" ? "Finance has assigned fees for the existing class. Returning into another class requires an owner fee-impact review, which is not yet supported." : e.Data.Contains("MinimumRoll") ? $"Enter a target roll number of {e.Data["MinimumRoll"]} or higher under the school's numbering rule." :
-						e.Code == StudentOnboardingErrorCodes.RollNumberDuplicate ? "The roll number is already assigned or reserved within the school's numbering scope." : "The target year, placement, seat capacity, or roll number is unavailable.");
+						e.Code == StudentOnboardingErrorCodes.RollNumberDuplicate ? "The roll number is already assigned or reserved within the school's numbering scope." :
+						e.Code == "Students:Onboarding:IdentifierLocked" ? "The current division roll number is locked. Keep the existing roll number or request an authorized unlock." : "The target year, placement, seat capacity, or roll number is unavailable.");
 				}
 			}
 		}
@@ -204,7 +221,7 @@ public class StudentRecordTransitionReadinessService
 	}
 	public Task<string> CaptureRollRuleAsync(StudentRecordTransitionInput input) => rollRules.CaptureAsync(input.StudentId, input.TargetAcademicYearId!.Value, input.TargetStandardId!.Value, input.TargetDivisionId!.Value);
 	public Task ValidateRollRuleAsync(StudentRecordRenewalCase item, string frozenJson, string reason) => rollRules.ValidateAsync(item.StudentId, item.AcademicYearId, item.StandardId, item.DivisionId, item.RollNumber, reason, frozenJson);
-	public async Task<Standard> ValidateTargetAsync(Guid studentId, Guid sourceYearId, Guid yearId, Guid standardId, Guid divisionId, int? roll, bool reviewedReturn = false, bool allowHistoricalFirstEnrollment = false)
+	public async Task<(Standard Standard, Division Division)> ValidateTargetAsync(Guid studentId, Guid sourceYearId, Guid yearId, Guid standardId, Guid divisionId, int? roll, bool reviewedReturn = false, bool allowHistoricalFirstEnrollment = false)
 	{
 		await scope.EnsureCanAccessStandardAsync(standardId, "target transition class");
 		await scope.EnsureCanAccessDivisionAsync(divisionId, "target transition division");
@@ -222,7 +239,7 @@ public class StudentRecordTransitionReadinessService
 		if (sameYearReturn && (existing?.StandardId ?? (await access.GetScopedStudentAsync(studentId)).StandardId) != standardId && await feeReadiness.HasAssignmentAsync(studentId, yearId)) throw new BusinessException("Students:Records:FinancialPlacementImpactRequired");
 		if (existing != null && !sameYearReturn && !await CanReuseCorrectedTargetAsync(existing)) throw new BusinessException("Students:Records:TargetEnrollmentExists");
 		await ValidateCapacityAsync(studentId, yearId, divisionId, roll, division.Strength);
-		return standard;
+		return (standard, division);
 	}
 	private async Task<bool> CanReuseCorrectedTargetAsync(StudentEnrollment enrollment)
 	{
@@ -297,7 +314,9 @@ public class StudentRecordTransitionReadinessService
 		if (checks.RequireFinanceClearance || withdrawalDate.HasValue || isExit)
 		{
 			var clearance = await finance.GetAsync(studentId, academicYearId, withdrawalDate, checks.RequireFinanceClearance, isExit);
-			row.Proration = clearance.Proration;
+			if (clearance.Proration != null && await AuthorizationService.IsGrantedAsync(
+				ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View))
+				row.Proration = clearance.Proration;
 			if (!clearance.Cleared) Add(row, isExit && clearance.OutstandingOnly ? "OutstandingFees" : "FinanceClearanceRequired", clearance.Detail);
 			if (clearance.OutstandingOnly) evidence["Finance"] = clearance.Evidence;
 		}

@@ -8,10 +8,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Npgsql;
 using NSubstitute;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.Students.StudentEnrollments.Admissions;
+using ShikshaMitra.Migrations;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
 
@@ -80,6 +82,22 @@ public class AdmissionPublicInquirySubmissionLockPostgres_Tests
 				await cycleWait.WaitAsync(TimeSpan.FromSeconds(5));
 				await waitingTransaction.CommitAsync(); await otherTransaction.CommitAsync();
 			}
+			await using (var captureOne = await first.Database.BeginTransactionAsync())
+			await using (var captureTwo = await second.Database.BeginTransactionAsync())
+			await using (var isolated = await otherTenant.Database.BeginTransactionAsync())
+			{
+				var request = Guid.NewGuid();
+				await Lock(first).AcquireSubmissionAsync(tenant, cycle, link, request, "synthetic-replay-one");
+				await Lock(first).AcquireIdentityAsync(tenant, cycle, "Test Child One", "9000000001", null, null);
+				await Lock(second).AcquireSubmissionAsync(tenant, cycle, link, Guid.NewGuid(), "synthetic-replay-two").WaitAsync(TimeSpan.FromSeconds(5));
+				await Lock(second).AcquireIdentityAsync(tenant, cycle, "Test Child Two", "9000000002", null, null).WaitAsync(TimeSpan.FromSeconds(5));
+				await Lock(otherTenant).AcquireDirectRegistrationAsync(tenant, cycle, Guid.NewGuid());
+				var sameIdentity = Lock(otherTenant).AcquireIdentityAsync(tenant, cycle, "test child one", "9000000001", null, null);
+				(await Task.WhenAny(sameIdentity, Task.Delay(150))).ShouldNotBe(sameIdentity);
+				await captureOne.CommitAsync();
+				await sameIdentity.WaitAsync(TimeSpan.FromSeconds(5));
+				await captureTwo.CommitAsync(); await isolated.CommitAsync();
+			}
 			await VerifyBoundedReplayLookupAsync(options, first);
 		}
 		finally
@@ -97,6 +115,8 @@ public class AdmissionPublicInquirySubmissionLockPostgres_Tests
 			"AdmissionCycleId" uuid NOT NULL, "IsDeleted" boolean NOT NULL, "ExtraProperties" jsonb NOT NULL,
 			"InquiryNumber" text NOT NULL)
 			""");
+		foreach (var operation in new IndexPublicInquiryReplay().UpOperations.OfType<SqlOperation>())
+			await setup.Database.ExecuteSqlRawAsync(operation.Sql);
 		var tenant = Guid.NewGuid(); var cycle = Guid.NewGuid(); var link = Guid.NewGuid(); var key = Guid.NewGuid();
 		static string Metadata(Guid linkId, Guid requestId, string hash) => JsonSerializer.Serialize(new Dictionary<string, string>
 		{

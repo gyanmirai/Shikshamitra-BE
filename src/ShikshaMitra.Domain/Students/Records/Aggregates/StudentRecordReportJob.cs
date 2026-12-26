@@ -1,5 +1,6 @@
 using System;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -7,6 +8,8 @@ namespace ShikshaMitra.Students.Records;
 
 public class StudentRecordReportJob : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+	public const int MaxGenerationAttempts = 3;
+	private const string GenerationAttemptsKey = "GenerationAttempts";
 	public Guid? TenantId { get; private set; }
 	public Guid RequestedBy { get; private set; }
 	public string ClientKey { get; private set; } = string.Empty;
@@ -32,6 +35,24 @@ public class StudentRecordReportJob : FullAuditedAggregateRoot<Guid>, IMultiTena
 	{
 		if (Status != "Queued" && !(Status == "Generating" && LeaseUntil <= now)) throw new BusinessException("Students:Records:ReportState");
 		Status = "Generating"; GenerationId = generation; LeaseUntil = now.AddMinutes(20);
+	}
+	public bool TryStart(Guid generation, DateTimeOffset now)
+	{
+		var attempts = this.GetProperty<int>(GenerationAttemptsKey);
+		if (Status != "Queued" && !(Status == "Generating" && LeaseUntil <= now)) throw new BusinessException("Students:Records:ReportState");
+		if (attempts >= MaxGenerationAttempts)
+		{
+			Status = "Failed"; ErrorCode = "Students:Records:ReportAttemptsExhausted"; LeaseUntil = null;
+			return false;
+		}
+		Start(generation, now);
+		this.SetProperty(GenerationAttemptsKey, attempts + 1);
+		return true;
+	}
+	public void ReleaseExpiredFile(DateTimeOffset now)
+	{
+		if (ExpiresAt > now || Status != "Completed") throw new BusinessException("Students:Records:ReportState");
+		BlobName = null;
 	}
 	public void Complete(Guid generation, string blob, int rows)
 	{

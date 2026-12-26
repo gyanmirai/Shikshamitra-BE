@@ -1,3 +1,4 @@
+using ShikshaMitra.Students.Compliance;
 using ShikshaMitra.Students.Enrollments.Registrations;
 using System;
 using ShikshaMitra.Students.Records;
@@ -33,7 +34,7 @@ public class StudentBankDetailsAppService(
             StudentId = student.Id,
             Status = student.Status,
             BankName = bankDetail?.BankName,
-            AccountNo = bankDetail?.AccountNo,
+            AccountNo = StudentSensitiveValue.Mask(bankDetail?.AccountNo),
             IFSCCode = bankDetail?.IFSCCode,
             BranchName = bankDetail?.BranchName,
             AccountHolderName = bankDetail?.AccountHolderName,
@@ -62,7 +63,7 @@ public class StudentBankDetailsAppService(
 
         bankDetail.UpdateBankDetails(
             input.BankName,
-            input.AccountNo,
+            StudentSensitiveValue.PreserveMasked(input.AccountNo, bankDetail.AccountNo),
             input.IFSCCode,
             input.BranchName,
             input.AccountHolderName,

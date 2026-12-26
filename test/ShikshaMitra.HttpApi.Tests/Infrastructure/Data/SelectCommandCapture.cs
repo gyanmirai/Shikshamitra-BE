@@ -1,8 +1,9 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata;
 using System.Diagnostics;
 
 namespace ShikshaMitra.Infrastructure.Data;
@@ -25,6 +26,7 @@ internal sealed class SelectCommandCapture : IObserver<DiagnosticListener>,
 	}
 
 	public ConcurrentQueue<string> Commands { get; } = new();
+	public Action<IModel>? OnModel { get; init; }
 
 	public void OnNext(DiagnosticListener listener)
 	{
@@ -40,7 +42,10 @@ internal sealed class SelectCommandCapture : IObserver<DiagnosticListener>,
 		var sql = data.Command.CommandText;
 		if (sql.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
 			&& sql.Contains(_table, StringComparison.Ordinal))
+		{
+			if (data.Context != null) OnModel?.Invoke(data.Context.Model);
 			Commands.Enqueue(sql);
+		}
 	}
 
 	public void OnCompleted() { }

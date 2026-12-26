@@ -1,4 +1,4 @@
-using System.Threading;
+﻿using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -22,6 +22,7 @@ public partial class ShikshaMitraDbContext
 	protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
 	{
 		base.OnConfiguring(optionsBuilder);
+		ConfigureDirectoryRead(optionsBuilder);
 		optionsBuilder.AddInterceptors(HrProtectionStorageMigration.Instance, StudentProtectionStorageMigration.Instance,
 			AdmissionApplicantContactLookupMigration.Instance);
 		SavingChanges += (_, _) =>

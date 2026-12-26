@@ -349,12 +349,14 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 	public async Task Vehicle_Settings_Should_Support_Crud_And_Duplicate_Validation()
 	{
 		var mediumId = Factory.SeededMediumId;
-		// Initialize the shared fixture as the settings screens do before creating a custom row.
-		await GetVehicleSetupAsync(mediumId);
-		await GetAndReadAsync<Result<List<TransportServiceTypeDto>>>(
-			$"/api/transport/servicing-types?academicMediumId={mediumId}");
+		// Defaults are added on the first read of a year without settings, so check them in a year no other test uses.
+		var newYearId = await CreateOtherTransportYearAsync();
+		var defaultVehicleTypes = await GetAndReadAsync<Result<List<TransportVehicleTypeDto>>>(
+			$"/api/transport/vehicle-types?academicYearId={newYearId}");
+		defaultVehicleTypes.Data.ShouldNotBeNull();
+		defaultVehicleTypes.Data!.ShouldContain(row => row.Name == "Bus");
 		var defaultDocuments = await GetAndReadAsync<Result<List<TransportRequiredVehicleDocumentDto>>>(
-			$"/api/transport/required-vehicle-documents?academicMediumId={mediumId}");
+			$"/api/transport/required-vehicle-documents?academicYearId={newYearId}");
 		defaultDocuments.Data.ShouldNotBeNull();
 		defaultDocuments.Data.ShouldNotBeEmpty();
 		defaultDocuments.Data.All(row => !row.IsRequired && !row.Required).ShouldBeTrue();
@@ -362,11 +364,6 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var documentName = UniqueName("Permit");
 		var serviceName = UniqueName("Alignment");
 		var fuelName = UniqueName("Hybrid");
-
-		var vehicleTypes = await GetAndReadAsync<Result<List<TransportVehicleTypeDto>>>(
-			$"/api/transport/vehicle-types?academicMediumId={mediumId}");
-		vehicleTypes.Data.ShouldNotBeNull();
-		vehicleTypes.Data!.ShouldContain(row => row.Name == "Bus");
 
 		var createdVehicleType = await PostAndReadAsync<Result<TransportVehicleTypeDto>>(
 			$"/api/transport/vehicle-types?academicMediumId={mediumId}",
@@ -737,9 +734,14 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var setup = await GetVehicleSetupAsync(mediumId);
 		var vehicle = (await CreateVehicleAsync(mediumId, setup.VehicleTypeId, setup.FuelTypeId, UniqueRegistrationNo())).Data!;
 
-		var requiredDocuments = await GetAndReadAsync<Result<List<TransportRequiredVehicleDocumentDto>>>(
-			$"/api/transport/required-vehicle-documents?academicMediumId={mediumId}");
-		var requiredDocument = requiredDocuments.Data!.First(document => document.IsActive);
+		var requiredDocument = (await PostAndReadAsync<Result<TransportRequiredVehicleDocumentDto>>(
+			$"/api/transport/required-vehicle-documents?academicMediumId={mediumId}",
+			new CreateUpdateTransportRequiredVehicleDocumentDto
+			{
+				Name = UniqueName("Vehicle document"),
+				MaxSizeMb = 5,
+				AcceptedFormats = new List<int> { 0, 1 }
+			})).Data!;
 
 		var pending = await GetAndReadAsync<Result<List<TransportVehicleDocumentDto>>>(
 			$"/api/transport/vehicles/{vehicle.Id}/documents?academicMediumId={mediumId}");
@@ -1679,16 +1681,19 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		return body;
 	}
 
+	// Creates its own types because the shared year may hold none after the settings deletion tests.
 	private async Task<(Guid VehicleTypeId, Guid FuelTypeId)> GetVehicleSetupAsync(Guid mediumId)
 	{
-		var vehicleTypes = await GetAndReadAsync<Result<List<TransportOptionDto>>>(
-			$"/api/transport/vehicle-types/options?academicMediumId={mediumId}");
-		var fuelTypes = await GetAndReadAsync<Result<List<TransportOptionDto>>>(
-			$"/api/transport/fuel-types/options?academicMediumId={mediumId}");
+		var vehicleType = await PostAndReadAsync<Result<TransportVehicleTypeDto>>(
+			$"/api/transport/vehicle-types?academicMediumId={mediumId}",
+			new CreateUpdateTransportVehicleTypeDto { Name = UniqueName("Vehicle type") });
+		var fuelType = await PostAndReadAsync<Result<TransportFuelTypeDto>>(
+			$"/api/transport/fuel-types?academicMediumId={mediumId}",
+			new CreateUpdateTransportFuelTypeDto { Name = UniqueName("Fuel type") });
 
-		vehicleTypes.Data.ShouldNotBeNull();
-		fuelTypes.Data.ShouldNotBeNull();
-		return (vehicleTypes.Data!.First().Id, fuelTypes.Data!.First().Id);
+		vehicleType.Data.ShouldNotBeNull();
+		fuelType.Data.ShouldNotBeNull();
+		return (vehicleType.Data!.Id, fuelType.Data!.Id);
 	}
 
 	private async Task<Result<TransportVehicleDto>> CreateVehicleAsync(Guid mediumId, Guid vehicleTypeId, Guid fuelTypeId, string registrationNo)

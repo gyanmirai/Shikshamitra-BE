@@ -79,6 +79,7 @@ public class Program
 	{
 		var parallel = Environment.ProcessorCount > 1;
 		var proxies = parallel ? ApplicationServiceProxies.PrepareAsync() : Task.CompletedTask;
+		var discovery = parallel ? new ApplicationServiceDiscovery() : null;
 		var constructors = Task.CompletedTask;
 		try
 		{
@@ -87,6 +88,7 @@ public class Program
 				.UseAutofac()
 				.UseSerilog();
 			if (parallel) builder.Host.ConfigureContainer<ContainerBuilder>(ControllerModelDiscovery.Register);
+			discovery?.Install(builder.Services);
 			await builder.AddApplicationAsync<ShikshaMitraHttpApiHostModule>();
 			if (parallel) constructors = ServiceConstructorWarmup.StartAsync(builder.Services);
 			using var interceptors = new ServiceInterceptorCache(builder.Services.GetRegistrationActionList());
@@ -94,7 +96,7 @@ public class Program
 		}
 		finally
 		{
-			await Task.WhenAll(proxies, constructors);
+			await Task.WhenAll(proxies, constructors, discovery?.Completion ?? Task.CompletedTask);
 		}
 	}
 }

@@ -49,7 +49,11 @@ public class HRAttendanceDashboardAppService(
 				days[day].Select(row => (row.Status, row.Flags.Count > 0)))).ToList();
 
 		return new(FormatDate(today), now, wide ? "All authorized staff" : "Staff in your assigned scope",
-			counts[^1], counts, unavailable, canViewReview ? ReadReview(days[selected]) : null);
+			counts[^1], counts, unavailable,
+			canViewReview ? ReadReview(days[selected]) : null,
+			canViewReview ? HRAttendanceDashboardBreakdown.GroupByDepartment(days[selected]) : null,
+			canViewReview ? HRAttendanceDashboardBreakdown.ListStaff(days[selected], HRDashboardDailyStatus.Absent) : null,
+			canViewReview ? HRAttendanceDashboardBreakdown.ListStaff(days[selected], HRDashboardDailyStatus.NotMarked) : null);
 	}
 
 	private async Task<Dictionary<DateOnly, List<DashboardEmployee>>> ReadPopulationsAsync(

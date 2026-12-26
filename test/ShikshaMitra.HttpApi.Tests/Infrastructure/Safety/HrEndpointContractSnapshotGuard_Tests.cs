@@ -26,9 +26,9 @@ namespace ShikshaMitra.Infrastructure.Safety;
 [TestModule(TestTraits.Modules.HR)]
 public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory factory)
 {
-	// Includes school delivery history, guarded retry and the current operator's test email.
-	private const int ExpectedEndpointCount = 477;
-	private const string ExpectedSnapshotHash = "3ef507d64d99866c0784b906e394bb9cbe756057e0f9af181a9def87545fa361";
+	// Includes the payroll and leave overviews, HR delivery history, retry and test email.
+	private const int ExpectedEndpointCount = 479;
+	private const string ExpectedSnapshotHash = "195f9951e9b52bcc2daf2b08c63e149c660ac017be9f649b5bbe511f9e8f64b9";
 
 	[Theory]
 	[InlineData(typeof(RunPayrollController))]

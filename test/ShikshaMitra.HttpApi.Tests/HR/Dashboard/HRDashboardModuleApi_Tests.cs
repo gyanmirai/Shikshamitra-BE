@@ -31,11 +31,10 @@ public partial class HRDashboardApi_Tests
 		await SeedDashboardModulesAsync(employee.Id, today);
 		var current = (await Client.GetFromJsonAsync<HRDashboardOverviewDto>($"{BaseUrl}/overview", JsonOptions))!;
 		var historical = (await Client.GetFromJsonAsync<HRDashboardOverviewDto>($"{BaseUrl}/overview?date=2026-01-01", JsonOptions))!;
-		current.Payroll!.SavedStaffCount.ShouldBe(before.Payroll!.SavedStaffCount + 1);
-		current.Payroll.ReviewedCount.ShouldBe(before.Payroll.ReviewedCount + 1);
-		current.Payroll.LockedCount.ShouldBe(before.Payroll.LockedCount);
-		current.Payroll.PendingCount.ShouldBe(before.Payroll.PendingCount);
-		current.Payroll.LastUpdatedAt.ShouldNotBeNull();
+		// A saved payroll item alone is not a calculated, reviewed or issued month.
+		current.Payroll!.StaffCount.ShouldBe(before.Payroll!.StaffCount);
+		current.Payroll.Reviewed.ShouldBe(before.Payroll.Reviewed);
+		current.Payroll.Issued.ShouldBe(before.Payroll.Issued);
 		current.Workforce!.ActiveStaff.ShouldBe(current.Workforce.Teaching + current.Workforce.NonTeaching);
 		current.Workforce.JoinedThisMonth.ShouldBeGreaterThanOrEqualTo(1);
 		current.Onboarding!.ReadyCount.ShouldBe(before.Onboarding!.ReadyCount + 120);

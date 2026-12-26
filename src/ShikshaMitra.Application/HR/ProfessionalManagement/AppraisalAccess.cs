@@ -30,7 +30,7 @@ public record AppraisalActor(Guid TenantId, Guid UserId, Guid? EmployeeId, HashS
 	}
 }
 
-public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTenant, HrReportingAccess identities,
+public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTenant,
 	IPermissionChecker permissions, HrUserScopeAccessService scopes, HrEmployeeScopeQueryService employeeScope,
 	HrMediumStageScopeReader stageScopes,
 	IRepository<Employee, Guid> employees, IAsyncQueryableExecuter queryer,
@@ -41,7 +41,9 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 		if (currentTenant.Id is not Guid tenantId || currentUser.Id is not Guid userId)
 			throw new AbpAuthorizationException();
 
-		var principal = await identities.PrincipalAsync(userId);
+		// Live roles of an active account in this school, shared with the other checks of the same request.
+		var roles = await permissionRoles.GetRolesAsync(userId) ?? throw new AbpAuthorizationException();
+		var principal = HrReportingAccess.CreatePrincipal(userId, currentUser.UserName ?? "", tenantId, roles);
 		var result = await permissions.IsGrantedAsync(principal, Permissions.All);
 		var grants = Permissions.All.Where(action => result.Result.TryGetValue(action, out var grant) &&
 			grant == PermissionGrantResult.Granted).ToHashSet(StringComparer.Ordinal);

@@ -81,7 +81,7 @@ internal static class EmployeeLeavePageQuery
 		return ApplySearchFilter(dbContext, query, search);
 	}
 
-	private static IQueryable<EmployeeLeave> ApplyReadScope(
+	internal static IQueryable<EmployeeLeave> ApplyReadScope(
 		IQueryable<EmployeeLeave> query,
 		Guid? employeeId,
 		IReadOnlyCollection<Guid>? legacyEmployeeIds,

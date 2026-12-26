@@ -891,7 +891,8 @@ Schedules, delivery, AI planning, and result sharing are removed.
 
 ## Operational HR dashboard
 
-`GET /api/hr/dashboard/overview` requires `HR.Dashboard.View` and returns generation time, current IST `asOfDate`, capabilities, explicit section states, typed workforce, leave, onboarding and appraisal summaries, seven-day attendance counts, and saved payroll progress.
+`GET /api/hr/dashboard/overview` requires `HR.Dashboard.View` and returns generation time, current IST `asOfDate`, capabilities, explicit section states, typed workforce, leave, onboarding and appraisal summaries, seven-day attendance counts, and this month's payroll progress.
+It answers with `Cache-Control: no-store`.
 `GET /api/hr/dashboard/staff` additionally requires `HR.AttendanceAndLeave.AttendanceTracking.View` and returns matching staff with bounded server pagination.
 Both reads enforce the current tenant and persisted UserScope before serialization.
 Attendance aggregates require `HR.AttendanceAndLeave.Dashboard.View`, employee counts and profile actions require `HR.Employee.EmployeeList.View`, leave counts require `HR.LeaveManagement.LeaveCenter.View` with the existing own/reporting hierarchy boundary, and payroll counts require `HR.PayrollManagement.Dashboard.View`.
@@ -909,15 +910,17 @@ It counts the shared attendance classifications directly and leaves stage, shift
 `Review` filters secondary review flags without inventing another primary attendance status.
 
 Workforce counts eligible current staff with teaching/non-teaching totals and joins from the current IST month.
-Leave counts current pending requests visible through the existing Leave Center read scope.
-The count can include the viewer's own requests and does not determine which requests the viewer can approve.
+Leave uses the same reader as the [leave team overview](#leave-team-overview) and returns `pendingRequests`, `oldestPendingDays`, `pendingStartingSoon`, `awayToday`, `upcomingCount` and up to five approved requests in `upcoming`.
+The pending figures count requests with status `Pending` or `Reviewed`.
+Both upcoming fields cover seven days including today.
 Onboarding requires `HR.Employee.EmployeeOnboarding.View` and HR-wide scope because pending applications have no reliable school/stage ownership.
 Restricted users receive Unavailable, a safe explanation, and `canOpenOnboarding=false` rather than an unscoped count or shortcut.
 Onboarding counts ReadyForOnboarding separately from Applied, Screening, Interviewing, and Offered applications; invitations and completed/rejected applications are excluded.
 The appraisal section counts formal reviews visible to an independent appraisal manager across academic years.
 Pending includes every review awaiting action, including staff responses and disputes.
 Overdue means the cycle has ended in India and the review has not been acknowledged or resolved.
-Payroll uses saved snapshots for the current IST month, regardless of the attendance date.
+Payroll returns `month` and the staff counts of the [payroll overview](#payroll-overview) for the current IST month, regardless of the attendance date.
+It uses the latest calculation of that month in any academic year and never returns an amount.
 Each module failure produces a Failed state with a null payload without blocking independent sections.
 
 ### Staff appraisals
@@ -1034,6 +1037,10 @@ The response includes the scope label, generation time, daily classified counts,
 Primary status counts sum to the eligible staff count.
 The review count measures distinct staff with review flags and may overlap any primary status.
 `review` is included only with `HR.AttendanceAndLeave.AttendanceTracking.View` and returns at most five flagged staff with status and review reasons.
+The same grant adds `groups`, `absent` and `notMarked`, which are left out of the response without it.
+`groups` splits the selected date by department with the staff count and every primary status, and puts the departments with the most unmarked and absent staff first.
+Staff without a department share one group whose `name` is null.
+`absent` and `notMarked` each name at most five staff with their department.
 The read has no preview writes, scheduled refresh, or shared response caching.
 Legacy Attendance preview read and refresh responses redact stored named exceptions during rollout.
 
@@ -1071,6 +1078,46 @@ Missing, incomplete or stale payroll data produces `Failed` with `isStale=true` 
 Failure retains the prior payload and last successful timestamp when available.
 Automatic retries wait five minutes per tenant, dashboard and staff scope.
 An explicit refresh can retry sooner.
+
+### Payroll overview
+
+`GET /api/payroll/run/overview?month=YYYY-MM&academicYearId={id}` returns one month's staff counts, amounts and six-month trend within the caller's payroll staff scope.
+The academic year is optional and selects saved calculations the same way as `GET /api/payroll/run/register`.
+Any one of `HR.PayrollManagement.RunPayroll.View`, `HR.PayrollManagement.GenerateSalarySlip.View` and `HR.PayrollManagement.Dashboard.View` opens it, and other callers receive 403.
+It answers with `Cache-Control: no-store`.
+
+| Section | Permission | Without it |
+|---|---|---|
+| `cycle` | Run Payroll View or Payroll Dashboard View | `null` |
+| `amounts` and `trend` | Run Payroll View or Salary Slip View | `null` |
+| `amounts.workingNetPay` | Run Payroll View | `null` |
+
+`capabilities` repeats these checks as `canViewCycle`, `canViewIssuedAmounts` and `canViewWorkingAmounts`.
+Each member of staff is in exactly one of `notCalculated`, `toReview`, `reviewed`, `submitted`, `issued` and `paid`, so the six counts add up to `staffCount`.
+`issued` counts finalized payslips that are not paid yet.
+A request waiting for a section reviewer stays in `toReview` or `reviewed` until it is submitted for approval.
+`blockedCount`, `missingAttendanceCount`, `missingSalaryStructureCount`, `policyConfigurationIssueCount` and `blockingIssues` cover calculated staff who are not issued.
+`runState` is `NotStarted`, `Calculating`, `Current`, `OutOfDate` or `Failed`.
+`workingNetPay` totals the latest completed calculation for everyone in it and is null when there is none.
+`issuedNetPay` totals every issued payslip of the month including paid ones, and `paidNetPay` is the paid part of it.
+`trend` lists six months ending on the selected month, and a month without issued payslips has zero staff and zero net pay.
+
+### Leave team overview
+
+`GET /api/leave-management/team-overview` uses the access rules and staff scopes of the leave list and answers with `Cache-Control: no-store`.
+Pending figures and the `pending` list cover every request still waiting for a decision, which is any request with status `Pending` or `Reviewed`.
+A reviewed request counts because it can still be approved or rejected.
+The caller's own requests are left out, including those on their earlier or later employment records, because nobody decides their own leave.
+`pendingStartingSoon` counts waiting requests whose first day is at most two days ahead, including leave that has already started.
+`oldestPendingDays` is null when nothing is waiting.
+`pending` lists up to five requests by first day, and `upcoming` lists up to eight approved requests overlapping 14 days including today.
+`upcomingCount` counts every approved request in those days, so a client can tell when the list is shortened.
+`days` has one entry for each of the 14 dates.
+`away` counts distinct staff with approved leave on the date, and `halfDay` is the part of them away for half the day.
+`awayToday` equals `away` for today.
+The counts are calendar days, so a weekend inside a leave request is included.
+The read covers every academic year, while the leave list shows the selected year.
+Reasons, remarks and attachments are never returned.
 
 ## Error and contract rules
 

@@ -100,6 +100,8 @@ Action checks use exact catalogue names.
 | `HR.PayrollManagement.RunPayroll` | `View`, `Add`, `Delete`, `Lock`, `ViewAudit`, `Adjustments`, `Submit`, `ManageWorkflow`, `ReviewSection`, `ExportReview` | Payroll scope plus the exact action |
 | `HR.PayrollManagement.Settings.StatutorySchemes` | `View`, `Edit`, `ManageEnrollment`, `ApproveOverride`, `Activate` | Setup/activation retains HR-wide checks; employee operations also enforce employee scope |
 
+The [payroll overview](../api.md#payroll-overview) opens with any one of Run Payroll `View`, Salary Slip `View` and Payroll Dashboard `View`, and returns only the sections that grant covers.
+Payroll Dashboard `View` alone shows staff counts and never an amount.
 For [payroll approvals](../api.md#payroll-register-and-approval), grant `ReviewSection` to section reviewers who should see attendance, leave and payable days only.
 The reviewer also needs current membership of the assigned role and scope over the section and every employee in the batch.
 Adding `View` exposes salary data and the register within the user’s scope.

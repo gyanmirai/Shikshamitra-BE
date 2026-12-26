@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -76,6 +77,11 @@ public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 {
 	Task<EmployeeLeave?> FindWithoutDetailsAsync(Guid id, CancellationToken cancellationToken = default);
 	Task<LeaveReadTarget?> FindReadTargetAsync(Guid id, CancellationToken cancellationToken = default);
+
+	/// <summary>Untracked leave of the given staff. A null scope allows everyone and an empty scope allows nobody.</summary>
+	Task<IQueryable<EmployeeLeave>> GetStaffReadQueryAsync(
+		IReadOnlyCollection<Guid>? employeeIds,
+		IReadOnlyCollection<Guid>? markedEmployeeIds);
 
     Task<bool> HasOverlappingLeaveAsync(
         Guid employeeId,

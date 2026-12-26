@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
@@ -34,6 +35,26 @@ public class EmploymentPersonReader(IEmployeeRepository employees, IAsyncQueryab
 		}
 
 		return false;
+	}
+
+	/// <summary>Every staff record of the person who signs in with this login, across linked employment periods.</summary>
+	internal async Task<List<Guid>> ReadOwnRecordIdsAsync(Guid userId)
+	{
+		var own = await queries.ToListAsync((await employees.GetQueryableAsync()).Where(x => x.UserId == userId)
+			.Select(x => new Period(x.Id, x.UserId, x.PreviousEmploymentId, x.HasSubsequentEmployment)));
+		var ids = own.Select(x => x.Id).ToHashSet();
+		foreach (var record in own)
+		{
+			for (var earlier = record; earlier?.PreviousId is Guid previous && ids.Add(previous);)
+				earlier = await FindAsync(x => x.Id == previous);
+			for (var later = record; later is { HasLater: true };)
+			{
+				var id = later.Id;
+				later = await FindAsync(x => x.PreviousEmploymentId == id);
+				if (later is null || !ids.Add(later.Id)) break;
+			}
+		}
+		return [.. ids];
 	}
 
 	public async Task<bool> IsSamePersonAsync(Guid firstUserId, Guid secondUserId)

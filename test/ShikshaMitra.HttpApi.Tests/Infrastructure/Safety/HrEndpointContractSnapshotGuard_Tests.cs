@@ -21,9 +21,9 @@ namespace ShikshaMitra.Infrastructure.Safety;
 [TestModule(TestTraits.Modules.HR)]
 public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory factory)
 {
-	// Includes payroll workflow, section assignments, salary payments, batch HR notification settings, and final settlements.
-	private const int ExpectedEndpointCount = 471;
-	private const string ExpectedSnapshotHash = "50225302a7cc9e314066f2fa636c115ff27b09f55fa53cd2c46ffa4360efa246";
+	// Includes payroll workflow, section assignments, salary payments, batch HR notification settings, final settlements, and undecided leave checks.
+	private const int ExpectedEndpointCount = 473;
+	private const string ExpectedSnapshotHash = "d8895b7346ed2cea608c04586c04fc3dacfc0049e7eef17afbc7ad7fff554657";
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]

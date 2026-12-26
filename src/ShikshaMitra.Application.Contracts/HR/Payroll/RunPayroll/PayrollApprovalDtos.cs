@@ -86,6 +86,7 @@ public interface IPayrollApprovalAppService : IApplicationService
 	Task<PayrollApprovalSettingsDto> ChangeModeAsync(string action, PayrollApprovalSettingsCommand command);
 	Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input);
 	Task<PayrollSubmissionDetailDto> GetAsync(Guid id);
+	Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id);
 	Task<List<PayrollSectionAssignmentOptionDto>> GetSectionAssignmentsAsync(PayrollSectionAssignmentInput input);
 	Task<PayrollSubmissionDto> SubmitAsync(SubmitPayrollCommand command);
 	Task<List<PayrollSubmissionDto>> SubmitSectionsAsync(SubmitPayrollCommand command);

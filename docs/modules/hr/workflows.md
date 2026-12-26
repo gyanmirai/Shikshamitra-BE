@@ -274,6 +274,9 @@ Route that employee separately to another authorized operator and choose an inde
 When a school allows self-finalization, a submitter can still finalize other employees' pay.
 
 Payroll lock blocks affected selected employees when the register reports an approved leave coverage conflict.
+The lock, submission and approval dialogs also name selected staff whose leave for the month is still pending or reviewed.
+This warning is a live read, so a staff request never makes payroll stale and does not stop the lock.
+Leave for a locked month can no longer be approved, so decide it first.
 Issuance uses the reviewed snapshot and preserves required version 2 attendance evidence with the original document.
 Version 2 correction can restore either original punch independently and recalculates from the frozen source-month attendance inputs.
 Command receipts retain the originally committed result for exact authorized retries.

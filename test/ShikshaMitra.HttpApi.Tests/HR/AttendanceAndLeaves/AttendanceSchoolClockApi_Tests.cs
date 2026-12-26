@@ -103,7 +103,7 @@ public class AttendanceSchoolClockApi_Tests(ShikshaMitraApiTestFactory factory) 
 		await WithShiftAsync(async (id, date) =>
 		{
 			var later = date.AddDays(1);
-			await SaveAsync(id, later, "09:07", "13:00");
+			await SaveAsync(id, later, "09:07", "13:30");
 			(await GetAttendanceAsync(id, later)).StatusType.ShouldBe(EmployeeAttendanceStatusType.HalfDayLeave);
 			await SaveAsync(id, date, "09:07", "17:00");
 			(await GetAttendanceAsync(id, later)).StatusType.ShouldBe(EmployeeAttendanceStatusType.FullDayLeave);

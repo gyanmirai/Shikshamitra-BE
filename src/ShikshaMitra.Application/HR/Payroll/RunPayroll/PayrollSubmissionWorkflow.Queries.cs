@@ -72,6 +72,17 @@ public partial class PayrollSubmissionWorkflow
 		return new(description, items);
 	}
 
+	internal async Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id)
+	{
+		var batch = await GetBatchAsync(id);
+		var rows = await ReadRowsAsync(batch);
+		var roles = await ReadRolesAsync(batch, await access.ReadSettingsAsync(), rows);
+		if (!roles.CanRead) throw new AbpAuthorizationException();
+		var previewIds = rows.Select(x => x.PreviewEmployeeId).ToList();
+		return await LazyServiceProvider.LazyGetRequiredService<PayrollUndecidedLeaveReader>()
+			.ReadAsync(batch.Month, (await previewRows.GetQueryableAsync()).Where(x => previewIds.Contains(x.Id)));
+	}
+
 	internal async Task<(string Month, List<PayrollVerifiedRow> Rows)> ReadPendingForExportAsync(Guid id, int version)
 	{
 		var batch = await GetBatchAsync(id);

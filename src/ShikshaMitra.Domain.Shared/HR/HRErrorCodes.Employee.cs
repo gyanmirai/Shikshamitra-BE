@@ -51,6 +51,7 @@ public static partial class HRErrorCodes
 	public const string WorkExperienceEndDateBeforeStartDate = "HR:Employee:010046";
 	public const string FamilyContactInvalid = "HR:Employee:010047";
 	public const string FamilyPincodeInvalid = "HR:Employee:010048";
+	public const string EmployeeDocumentSettingInUse = "HR:Employee:010049";
 	public const string ReportingManagerMustBeActive = "ShikshaMitra:ReportingManagerMustBeActive";
 	public const string EmployeeDocumentNotFound = "HR:Employee:010101";
 	public const string EmployeeDocumentConfigurationNotFound = "HR:Employee:010102";

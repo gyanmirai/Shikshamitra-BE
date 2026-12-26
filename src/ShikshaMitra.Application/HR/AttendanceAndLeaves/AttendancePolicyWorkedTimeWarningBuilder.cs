@@ -39,8 +39,9 @@ public static class AttendancePolicyWorkedTimeWarningBuilder
 		double workedMinutes,
 		double shiftMinutes,
 		double workedPercentage,
-		double fullDayThresholdPercentage)
+		AttendancePolicy policy)
 	{
+		var absent = evaluatedStatus == EmployeeAttendanceStatusType.FullDayLeave;
 		var label = evaluatedStatus switch
 		{
 			EmployeeAttendanceStatusType.HalfDayLeave => "Half Day",
@@ -50,12 +51,13 @@ public static class AttendancePolicyWorkedTimeWarningBuilder
 
 		return string.Format(
 			CultureInfo.InvariantCulture,
-			"Auto-marked {0}: worked {1:0.##}h of {2:0.##}h shift ({3:0.##}%), below full-day threshold {4:0.##}%.",
+			"Auto-marked {0}: worked {1:0.##}h of {2:0.##}h shift ({3:0.##}%), below {4} threshold {5:0.##}%.",
 			label,
 			workedMinutes / 60d,
 			shiftMinutes / 60d,
 			workedPercentage,
-			fullDayThresholdPercentage);
+			absent ? "half-day" : "full-day",
+			absent ? policy.HalfDayThresholdPercentage : policy.FullDayThresholdPercentage);
 	}
 
 	public static string BuildLateArrivalPenaltyWarning(

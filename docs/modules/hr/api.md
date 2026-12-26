@@ -104,7 +104,7 @@ Employee APIs manage staff identity, profile data, documents, status, reporting,
 | Reporting manager | `/api/employees/reporting-manager` | `HR.Employee.EmployeeList.*` |
 | Employee status | `/api/employees/{id}/status` | `HR.Employee.EmployeeList.*` |
 | Employee deactivation check | `GET /api/employees/{id}/status-deactivation-check` | `HR.Employee.EmployeeList.Edit` and employee scope |
-| Document settings | `/api/employees/document-config` | `HR.Employee.Setting.DocumentTypes.*` |
+| Document settings | `/api/employees/documents`; a type with uploaded staff files cannot be deleted (`HR:Employee:010049`) | `HR.Employee.EmployeeList.*` |
 | Employee documents | `/api/employees/{id}/documents` | `HR.Employee.EmployeeList.*` |
 | Employee onboarding | `/api/employee-applications*` | `HR.Employee.EmployeeOnboarding.*` |
 | Public employee application | `GET /api/public/employee-applications`, `POST /api/public/employee-applications/submit` | Anonymous with `X-Employee-Application-Token` |
@@ -520,6 +520,9 @@ An approved compensation revision records the employee’s profile for the effec
 Changing the profile requires a new preview and a distinct compensation request key.
 Only that school's effective rules for the selected jurisdiction apply.
 Configure each required salary band explicitly, including a zero deduction where appropriate.
+Bands entered in whole rupees cover the paise up to the next band, so 0 to 14,999 also applies to 14,999.50 when the next band starts at 15,000.
+When tax starts just above a limit, start the next band one paisa higher, such as 12,000.01.
+A gap wider than one rupee has no band.
 A missing band for an included tax blocks the preview or raises `PROFESSIONAL_TAX_RULE_REQUIRED` before payroll lock.
 The supported formula is a fixed monthly deduction by salary band with an optional cessation-month exemption.
 No other state-specific exemptions, periodic adjustments or statutory rates are inferred.
@@ -591,6 +594,7 @@ Do not deploy this contract until the additive migration, PostgreSQL concurrency
 | `GET /api/payroll/run/previews/current` | Accepts `month` and optional `academicYearId`. Returns `currentRun` with the latest status for the exact authorized preview scope, or `null` when no matching run exists. An active or failed run may include `lastCompletedRunId`. The lookup does not change runs, calculation inputs, or jobs. |
 | `GET /api/payroll/run/previews/{id}` | Returns status, completed employee count, timestamps, freshness, and safe failure information |
 | `GET /api/payroll/run/previews/{id}/employees` | Accepts zero-based `page`, `pageSize` from 1 to 100, and trimmed `search`; returns one page plus unfiltered authorized-population readiness |
+| `GET /api/payroll/run/previews/{id}/undecided-leave` | Lists leave touching the payroll month that is still pending or reviewed, for staff in the preview. It is a live read and never changes the payroll revision |
 | Review and lock | Require `previewRunId` and explicit selected `employeeIds`; stale inputs return HTTP 409 with `PAYROLL_PREVIEW_STALE` |
 
 Run reuse requires matching tenant, month, academic year, and server-resolved employee scope.
@@ -622,6 +626,7 @@ Finalized employees are excluded before recalculation.
 | `GET /api/payroll/run/approval-settings/{section-options,section-reviewers}` | Requires ManageWorkflow and school-wide scope. Lists tenant sections and roles or eligible users for one exact stage and role. |
 | `PUT /api/payroll/run/approval-settings/sections` | Requires ManageWorkflow, school-wide scope, a reason and the expected settings version. Maps each academic section to one tenant role. An empty configuration returns to manual finalization once open section reviews have been resolved. |
 | `GET /api/payroll/run/submissions` and `GET /api/payroll/run/submissions/{id}` | Show batches to currently authorized participants who cover every employee in the batch. The read may mark evidence stale in the response while preserving the saved state. |
+| `GET /api/payroll/run/submissions/{id}/undecided-leave` | Uses the same access as reading the batch. Lists undecided leave for the batch’s staff and month without changing the batch. |
 | `POST /api/payroll/run/submissions` | Requires View, Submit, exact reviewed staff IDs, current preview evidence, settings version and a command key for principal-only approval. |
 | `POST /api/payroll/run/section-options` | Requires View and Submit for `month`, `academicYearId` and `employeeIds`, returning scoped stage choices for employees with multiple configured matches. |
 | `POST /api/payroll/run/section-reviews` | Requires View and Submit, reviewed staff from the selected academic year, current preview evidence, a command key, settings version and explicit `sectionAssignments` for ambiguous employees. |

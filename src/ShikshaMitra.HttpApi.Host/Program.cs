@@ -87,6 +87,7 @@ public class Program
 				.UseSerilog();
 			await builder.AddApplicationAsync<ShikshaMitraHttpApiHostModule>();
 			if (parallel) constructors = ServiceConstructorWarmup.StartAsync(builder.Services);
+			using var interceptors = new ServiceInterceptorCache(builder.Services.GetRegistrationActionList());
 			return builder.Build();
 		}
 		finally

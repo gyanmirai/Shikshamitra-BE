@@ -51,6 +51,12 @@ Run `ApplicationServiceProxy_Tests` after changing service inheritance, these ho
 The tests check the compiled application assembly and resolve services through the API host.
 
 When profiling registration, time `builder.Build()` separately from module configuration and application initialization.
+During this build the [interceptor cache](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ServiceInterceptorCache.cs) shares ABP's type checks when one implementation backs multiple service registrations.
+Only the built-in authorization, auditing, unit of work, feature and change tracking registrars share results.
+Keyed registrations and custom callbacks keep their original behavior.
+The host restores the callbacks after the build and retains no cache of permissions or service instances.
+After ABP upgrades run `HostStartup_Tests` to compare interceptor order with the original callbacks on every repeated implementation.
+If any registrar starts depending on more than the implementation type, remove it from the cache.
 On multicore hosts [class proxy preparation](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ApplicationServiceProxies.cs) runs alongside module registration.
 Autofac generates the proxy type for concrete application services that still need class interception.
 The temporary descriptors never enter the container or resolve a service.

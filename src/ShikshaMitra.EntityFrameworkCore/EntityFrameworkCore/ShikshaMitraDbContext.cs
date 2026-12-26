@@ -1,4 +1,5 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Finance.Accounts.CashManagement;
 using ShikshaMitra.Finance.Fees.FeeRefund;
@@ -69,6 +70,17 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 		// ABP explicitly maps ExtraProperties with an entity-specific converter.
 		// Prevent relationship discovery from building temporary keys for the dictionary first.
 		configurationBuilder.IgnoreAny<ExtraPropertyDictionary>();
+
+		// These facets are mapped fluently. Avoid scanning every property for each
+		// unused attribute. StartupModel_Tests checks the application and ABP types.
+		var conventions = configurationBuilder.Conventions;
+		conventions.Remove<BackingFieldAttributeConvention>();
+		conventions.Remove<MaxLengthAttributeConvention>();
+		conventions.Remove<PrecisionAttributeConvention>();
+		conventions.Remove<StringLengthAttributeConvention>();
+		conventions.Remove<UnicodeAttributeConvention>();
+		conventions.Remove<RelationalColumnAttributeConvention>();
+		conventions.Remove<RelationalColumnCommentAttributeConvention>();
 	}
 
 	protected override void OnModelCreating(ModelBuilder builder)
@@ -101,7 +113,13 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 		builder.Ignore<CashExpenseRecord>();
 		builder.Ignore<CashCommandRecord>();
 
-		builder.ApplyConfigurationsFromAssembly(typeof(ShikshaMitraDbContext).Assembly);
+		// Apply conventions after all explicit mappings are in place so EF doesn't
+		// rediscover relationships while owned types are still being configured.
+		using (builder.Model.DelayConventions())
+		{
+			builder.ApplyConfigurationsFromAssembly(typeof(ShikshaMitraDbContext).Assembly);
+		}
+
 		// SQLite cannot order DateTimeOffset directly. Keep server-side pagination in chronological order.
 		if (Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")
 			builder.Entity<NotificationInfo>().Property(x => x.NotificationTime)

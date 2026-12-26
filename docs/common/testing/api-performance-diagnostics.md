@@ -83,6 +83,14 @@ A request arriving earlier may still wait for those mappings.
 Keep entity sets on [the main context](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraDbContext.cs) and its partials as getter-only properties backed by `Set<TEntity>()`.
 Adding a setter makes EF initialize that set on every context, including requests that never use it.
 Run `StartupModel_Tests` and `ApiRequestTiming_Tests` after changing set declarations or model preparation.
+The main context batches assembly mappings so EF runs delayed conventions before the remaining provider-specific configuration and query filters.
+Check complex properties, owned JSON and global filters after adding a mapping that depends on discovery order.
+The main context skips unused property attribute conventions for backing fields, length, precision, Unicode, column names and comments.
+Use fluent mappings for those facets or restore the corresponding convention before introducing an attribute on a mapped type.
+After an EF or ABP upgrade, check inherited members and compare runtime and design metadata, filters, converters and schema SQL for PostgreSQL and SQLite.
+Run the [strict snapshot check](../../modules/hr/testing.md#local-payslip-browser-verification) in a separate process from runtime projection tests.
+The [design factory](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraDbContextFactory.cs) and [runtime module](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraEntityFrameworkCoreModule.cs) select different process-wide Npgsql timestamp modes.
+
 In parallel with model preparation, resolve the Run Payroll, attendance register, report workspace, table export and staff search services in that order.
 The directory endpoints resolve only the service for the current action.
 Run `EmployeeDirectoryActivation_Tests` and the employee HTTP tests after changing that boundary.

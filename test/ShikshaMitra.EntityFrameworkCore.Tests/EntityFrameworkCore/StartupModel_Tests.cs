@@ -1,4 +1,6 @@
-using System;
+﻿using System;
+using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Linq;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
@@ -6,6 +8,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.HR.Employees.Settings;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Reports;
@@ -16,6 +19,46 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public class StartupModel_Tests
 {
+	[Fact]
+	public void Mapped_types_do_not_depend_on_removed_property_attribute_conventions()
+	{
+		ShikshaMitraEfCoreEntityExtensionMappings.Configure();
+		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
+			.UseNpgsql().Options);
+		Type[] attributes = [typeof(BackingFieldAttribute), typeof(MaxLengthAttribute), typeof(PrecisionAttribute),
+			typeof(StringLengthAttribute), typeof(UnicodeAttribute), typeof(ColumnAttribute), typeof(CommentAttribute)];
+		const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+		var members = db.Model.GetEntityTypes()
+			.SelectMany(entity => entity.GetFlattenedProperties())
+			.Select(property => property.DeclaringType.ClrType).Distinct()
+			.SelectMany(type => type.GetMembers(flags))
+			.Where(member => member is PropertyInfo or FieldInfo);
+		foreach (var member in members)
+		{
+			foreach (var attribute in attributes)
+			{
+				Assert.False(Attribute.IsDefined(member, attribute, inherit: true),
+					$"Restore the convention for {attribute.Name} on {member.DeclaringType}.{member.Name}.");
+			}
+		}
+	}
+
+	[Fact]
+	public void Explicit_mappings_preserve_complex_properties_and_owned_json()
+	{
+		ShikshaMitraEfCoreEntityExtensionMappings.Configure();
+		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
+			.UseNpgsql().Options);
+		var employee = db.Model.FindEntityType(typeof(Employee))!;
+		Assert.NotNull(employee.FindComplexProperty(nameof(Employee.BankDetails)));
+
+		var application = db.Model.FindEntityType(typeof(EmployeeApplication))!;
+		var personalInfo = application.FindNavigation(nameof(EmployeeApplication.PersonalInfo))!.TargetEntityType;
+		Assert.True(personalInfo.IsOwned());
+		Assert.Equal(nameof(EmployeeApplication.PersonalInfo), personalInfo.GetContainerColumnName());
+		Assert.NotEmpty(application.GetDeclaredQueryFilters());
+	}
+
 	[Fact]
 	public void Entity_sets_are_read_only_and_reuse_the_context_cache()
 	{

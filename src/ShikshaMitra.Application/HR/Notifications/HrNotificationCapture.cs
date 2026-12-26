@@ -30,6 +30,7 @@ public class HrNotificationCapture(ICurrentTenant tenant, ICurrentUser current, 
 	IRepository<NotificationRule, Guid> rules, IAsyncQueryableExecuter queries, IAbpLazyServiceProvider services) : ITransientDependency
 {
 	private const string Once = "once";
+	private static readonly string SchoolScope = NotificationRuleScope.Create().Key;
 	private static readonly TimeSpan Lifetime = TimeSpan.FromDays(7);
 
 	internal Task LeaveSubmittedAsync(EmployeeLeave leave) => leave.Status == EmployeeLeaveStatusType.Pending
@@ -95,10 +96,19 @@ public class HrNotificationCapture(ICurrentTenant tenant, ICurrentUser current, 
 		if (await IsEnabledAsync(eventKey)) await WriteAsync(eventKey, sourceId, revision, []);
 	}
 
-	// A school that turned the event off pays one small query and nothing else is resolved.
-	private async Task<bool> IsEnabledAsync(string eventKey) => tenant.Id is Guid tenantId &&
-		await queries.AnyAsync((await rules.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&
-			x.EventKey == eventKey && x.IsEnabled));
+	private async Task<bool> IsEnabledAsync(string eventKey)
+	{
+		if (tenant.Id is not Guid tenantId) return false;
+		var choice = (await rules.GetQueryableAsync())
+			.Where(x => x.TenantId == tenantId && x.EventKey == eventKey && x.ScopeKey == SchoolScope && !x.IsDeleted)
+			.Select(x => (bool?)x.IsEnabled);
+		if (await queries.FirstOrDefaultAsync(choice) is bool enabled) return enabled;
+
+		// The first action can precede the worker. Use the action's transaction and the same
+		// school lock as settings, then respect any concurrent choice or earlier removal.
+		await services.LazyGetRequiredService<HrNotificationDefaults>().EnsureAsync(CancellationToken.None);
+		return await queries.FirstOrDefaultAsync(choice) == true;
+	}
 
 	private async Task WriteAsync(string eventKey, Guid sourceId, string revision, IReadOnlyList<NotificationRecipientRefDto> recipients)
 	{

@@ -69,6 +69,8 @@ Use [api.md](../api.md) for endpoint-level permission requirements.
 | `HR.Notification` | `HR.Notification` | Canonical | No change. |
 
 School-wide `HR.Notification.View` reads the HR event notification settings and `HR.Notification.Add` changes them in either direction.
+School-wide View also reads consolidated delivery history.
+Retrying a failed delivery or sending a test email to yourself requires both View and Add.
 Receiving a notice needs no notification permission, but the recipient must still be allowed to act on or read the record.
 
 HR audit lists and entity history accept only classified policy, attendance evaluation and payroll event types.

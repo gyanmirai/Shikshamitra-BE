@@ -370,6 +370,8 @@ Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 | Attendance notification history | `GET /api/attendance/notifications` and `GET /api/attendance/notifications/{id}` | `HR.Notification.View` with school-wide scope in the current tenant |
 | Onboarding invitation introduction | `GET` and `PUT /api/hr/notifications/invitation-introduction` | School-wide scope plus `HR.Notification.View` and `HR.Employee.EmployeeOnboarding.View`. Writing also requires Notification Add and Onboarding Edit. |
 | HR event notifications | `GET` and `PUT /api/hr/notifications/events`, `PUT /api/hr/notifications/events/{eventKey}` | School-wide scope and `HR.Notification.View`. Saving also requires Add. |
+| HR delivery history | `GET /api/hr/notifications/deliveries` | School-wide scope and `HR.Notification.View` |
+| Retry and test email | `POST /api/hr/notifications/deliveries/{id}/retry` and `POST /api/hr/notifications/test-email` | School-wide scope and both Notification View and Add |
 | Automated attendance notification settings | `/api/attendance/automated-notifications` | School-wide scope and `HR.Notification.View`. Creating and updating require Add. Removal requires Delete. |
 | Attendance import | `/api/attendance-import/*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance runs | `/api/hr/attendance/automated-runs*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
@@ -1676,6 +1678,32 @@ Only explicit transient rejection can retry automatically, after one and then fi
 `FAILED` is a terminal rejection.
 An unknown provider response or a claim outstanding for 15 minutes becomes `UNCERTAIN`.
 Check provider records before considering any separate contact.
+
+### HR delivery history and test email
+
+Request `GET /api/hr/notifications/deliveries` with `skipCount` and `maxResultCount` (1 to 100).
+Filters default to `all`.
+Use `source=events|attendance`, `channel=inApp|email` and a lowercase `status` from the [delivery contract](../../../src/ShikshaMitra.Application/HR/Notifications/HrDeliveryAppService.cs).
+The `attention` filter selects failed and uncertain rows.
+Pending sorts oldest first and all other views sort newest first.
+The filtered count and page cover HR event deliveries and attendance mail only.
+An event without deliveries appears once, with no channel, until dispatch rows replace it.
+School totals cover retained history across all filters.
+Worker indicators describe configuration, without promising a running process.
+HR event rows exclude recipient identities, message contents and source records.
+Official payslip documents and invitation links retain their own workflows.
+
+Send the displayed `source` and `retryToken` to `POST /api/hr/notifications/deliveries/{id}/retry`.
+HTTP 204 confirms requeue only.
+Refresh on any conflict or uncertain response.
+Attendance allows up to four total attempts, including automatic retries.
+The shared event queue permits a final retry only for a matching temporary provider rejection after checking the operation, attempt, recipient and current policy.
+Never retry uncertain handoffs.
+
+Send a fresh UUID as `requestId` to `POST /api/hr/notifications/test-email` and reuse it if the response is lost.
+This synchronous diagnostic only sends fixed content to the signed-in operator's verified school account.
+The endpoint reserves a receipt before sending and limits attempts to one per operator per minute and five per school in 15 minutes.
+Provider acceptance does not prove mailbox receipt.
 
 ### HR event notifications
 

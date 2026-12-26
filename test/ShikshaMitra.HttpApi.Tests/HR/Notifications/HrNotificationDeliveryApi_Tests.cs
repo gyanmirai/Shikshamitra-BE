@@ -214,6 +214,7 @@ public sealed partial class HrNotificationDeliveryApi_Tests(HrNotificationApiFac
 		(mail.Message.TextBody ?? mail.Message.HtmlBody).ShouldContain("/dashboard/my-leave");
 		(mail.Message.Subject + mail.Message.TextBody + mail.Message.HtmlBody).ShouldNotContain("medical", Case.Insensitive);
 		(await Factory.ReadHrInboxAsync(withEmail)).Single(x => x.EventKey == LeaveApproved).UserId.ShouldBe(member.User);
+		await VerifyRejectedEmailRetryAsync(admin, memberClient, member, day.AddDays(14));
 	}
 
 	[HrNotificationPostgresFact]

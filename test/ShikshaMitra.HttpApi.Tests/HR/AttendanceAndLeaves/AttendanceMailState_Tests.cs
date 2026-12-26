@@ -34,6 +34,7 @@ public class AttendanceMailState_Tests
 		row.DeliveryStatus.ShouldBe("UNCERTAIN");
 		row.DueAt.ShouldBeNull();
 		row.TryClaim(Now.AddDays(1), true).ShouldBeFalse();
+		row.TryRequestRetry(row.ConcurrencyStamp, Now.AddDays(1)).ShouldBeFalse();
 	}
 
 	[Fact]
@@ -53,5 +54,12 @@ public class AttendanceMailState_Tests
 		row.DeliveryStatus.ShouldBe("FAILED");
 		row.DueAt.ShouldBeNull();
 		row.TryClaim(Now.AddDays(1), true).ShouldBeFalse();
+		row.TryRequestRetry("stale", Now.AddDays(1)).ShouldBeFalse();
+		row.TryRequestRetry(row.ConcurrencyStamp, Now.AddDays(1)).ShouldBeTrue();
+		row.TryRequestRetry(row.ConcurrencyStamp, Now.AddDays(1)).ShouldBeFalse();
+		row.TryClaim(Now.AddDays(1), true).ShouldBeTrue();
+		row.RecordOutcome(4, Now.AddDays(1), false, true);
+		row.DeliveryStatus.ShouldBe("FAILED");
+		row.TryRequestRetry(row.ConcurrencyStamp, Now.AddDays(2)).ShouldBeFalse();
 	}
 }

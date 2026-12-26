@@ -148,6 +148,10 @@ public class CreateUpdateCollectionPolicyDtoValidator : AbstractValidator<Create
 		RuleFor(x => x.MaximumLateFeeAmount).Must(IsOptionalAmount).WithMessage("Enter an amount between 0.01 and 999999 with up to 2 decimals, or leave empty for no limit.");
 		RuleFor(x => x.Percentage).Must(value => !value.HasValue || CollectionPolicyNumericLimits.IsPercentage(value.Value))
 			.WithMessage("Enter a percentage between 0.01 and 100 with up to 2 decimals.");
+		RuleFor(x => x.EscalationRules)
+			.Must(rules => rules == null || rules.Count <= CollectionPolicyNumericLimits.MaximumSlabs)
+			.When(x => x.EnableLateFee && string.Equals(x.LateFeeType, "Slab", StringComparison.OrdinalIgnoreCase))
+			.WithMessage($"You can add up to {CollectionPolicyNumericLimits.MaximumSlabs} escalation slabs.");
 		RuleForEach(x => x.EscalationRules).SetValidator(new CollectionPolicyEscalationRuleDtoValidator());
 		RuleFor(x => x).Must(x => !x.IsDefault ||
 			string.Equals(x.Status, "Active", StringComparison.OrdinalIgnoreCase))

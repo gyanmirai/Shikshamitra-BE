@@ -124,9 +124,9 @@ public partial class CommunicationAppService
 
     private async Task<CommunicationCampaignDto> MapCampaignWithSettingsAsync(CommunicationCampaign campaign, bool canManageAnnouncement = true)
     {
-        var sentAnnouncementIds = await FindPartiallySentAnnouncementIdsAsync([campaign]);
-        var dto = MapCampaign(campaign, sentAnnouncementIds.Contains(campaign.Id), canManageAnnouncement);
+        var dto = MapCampaign(campaign, canManageAnnouncement);
         await EnrichCampaignSettingsAsync([dto]);
+        if (IsAnnouncementCampaign(campaign.CampaignType)) await PopulateAnnouncementDeliveryCountsAsync([dto]);
         return dto;
     }
 

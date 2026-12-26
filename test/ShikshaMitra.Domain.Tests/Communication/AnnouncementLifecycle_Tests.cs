@@ -34,7 +34,7 @@ public class AnnouncementLifecycle_Tests
 	}
 
 	[Fact]
-	public void Undelivered_Announcement_Expires_As_Failed_Rather_Than_Scheduled()
+	public void Undelivered_Announcement_Completes_At_Due_Time()
 	{
 		var now = DateTimeOffset.UtcNow;
 		var announcement = new CommunicationCampaign(Guid.NewGuid(), Guid.NewGuid())
@@ -42,11 +42,13 @@ public class AnnouncementLifecycle_Tests
 			CampaignType = "Announcement", Status = CommunicationCampaignStatus.Scheduled,
 			ScheduledAt = now.AddMinutes(-5), DueAt = now
 		};
-		announcement.GetAnnouncementStatus(now).ShouldBe("Failed");
+		announcement.GetAnnouncementStatus(now.AddMinutes(-6)).ShouldBe("Scheduled");
+		announcement.GetAnnouncementStatus(now.AddMinutes(-5)).ShouldBe("Delivered");
+		announcement.GetAnnouncementStatus(now).ShouldBe("Completed");
 	}
 
 	[Fact]
-	public void Queued_Email_After_Publication_Is_Sending_Until_The_Outcome_Is_Known()
+	public void Queued_Email_After_Publication_Is_Delivered_Even_Before_The_Outcome_Is_Known()
 	{
 		var now = DateTimeOffset.UtcNow;
 		var announcement = new CommunicationCampaign(Guid.NewGuid(), Guid.NewGuid())
@@ -54,7 +56,8 @@ public class AnnouncementLifecycle_Tests
 			CampaignType = "Announcement", Status = CommunicationCampaignStatus.Queued,
 			PublishedAt = now, DueAt = now.AddMinutes(5), QueuedCount = 1
 		};
-		announcement.GetAnnouncementStatus(now).ShouldBe("Sending");
+		announcement.GetAnnouncementStatus(now).ShouldBe("Delivered");
+		announcement.GetAnnouncementStatus(now.AddMinutes(5)).ShouldBe("Completed");
 		announcement.GetAnnouncementStatus(now, hasSentAttempt: true).ShouldBe("Delivered");
 	}
 

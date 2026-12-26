@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
 using ClosedXML.Excel;
+using ShikshaMitra.Common;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.Finance.Reports;
@@ -51,7 +52,11 @@ public class FinanceExcelService : ITransientDependency
                     decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount))
                     cell.Value = (double)amount;
                 else
-                    cell.Value = value;
+                {
+                    var text = ReportPlainText.Convert(value);
+                    cell.Value = text;
+                    if (text.Contains('\n')) cell.Style.Alignment.WrapText = true;
+                }
             }
             worksheetRow++;
         }

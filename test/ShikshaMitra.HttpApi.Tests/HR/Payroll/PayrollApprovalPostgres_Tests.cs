@@ -57,9 +57,13 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		var operatorId = Guid.NewGuid();
 		var leavePolicyId = Guid.NewGuid();
 		var leaveRuleId = Guid.NewGuid();
+		var academicYearId = Guid.Empty;
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		await WithDatabaseAsync(async db =>
 		{
+			var january = new DateTime(2027, 1, 1);
+			academicYearId = await db.Set<AcademicYear>().Where(x => x.StartDate <= january && x.EndDate >= january)
+				.Select(x => x.Id).SingleAsync();
 			if (!await db.Set<IdentityUser>().AnyAsync(x => x.Id == hrId))
 				db.Add(new IdentityUser(hrId, "payroll-hr-fixture", "payroll-hr-fixture@example.invalid", TenantId));
 			db.Add(new IdentityUser(approverId, "payroll-approver-fixture", "payroll-approver-fixture@example.invalid", TenantId));
@@ -80,7 +84,7 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 				db.Add(payslip);
 			}
 			payslip.Configure("Test school for payroll approval", "Synthetic testing address", true, Guid.NewGuid());
-			var year = await db.Set<AcademicYear>().FirstAsync();
+			var year = await db.Set<AcademicYear>().SingleAsync(x => x.Id == academicYearId);
 			var policy = new LeavePolicy(leavePolicyId, TenantId, year.Id, "Undecided leave", year.StartDate, year.EndDate, HrPolicyStatus.Active);
 			var rule = new LeavePolicyRule(leaveRuleId, TenantId, policy.Id, LeavePaidType.Unpaid,
 				LeaveEntitlementMode.Unlimited, LeaveAccrualPolicyType.Yearly, null, false, null, false, null, true, 0, 30, true, null, true);
@@ -96,8 +100,9 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		var settings = await PostAsync<PayrollApprovalSettingsDto>(Client, $"{settingsUrl}/activate",
 			new PayrollApprovalSettingsCommand { ExpectedVersion = 1, Reason = "Synthetic approved rollout" });
 		settings.Mode.ShouldBe(PayrollApprovalSettings.Active);
+		var bankAccountId = await PayrollTestHelper.CreatePayrollBankAsync(Client, academicYearId);
 		var run = await PostAsync<PayrollPreviewStatusDto>(Client, "/api/payroll/run/previews", new StartPayrollPreviewRequest
-		{ Month = month, CommandKey = Guid.NewGuid() });
+		{ Month = month, AcademicYearId = academicYearId, CommandKey = Guid.NewGuid() });
 		var ids = new List<Guid>();
 		await WithDatabaseAsync(async db =>
 		{
@@ -124,26 +129,26 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		});
 		using var employee = CreateClientAs(operatorId);
 		using (var mixed = await employee.PostAsJsonAsync("/api/payroll/run/reviews",
-			new PayrollRunReviewRequest { Month = month, PreviewRunId = run.Id, EmployeeIds = [ids[1], ids[0]] }))
+			new PayrollRunReviewRequest { Month = month, AcademicYearId = academicYearId, PreviewRunId = run.Id, EmployeeIds = [ids[1], ids[0]] }))
 			mixed.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		await WithDatabaseAsync(async db =>
 			(await db.Set<PayrollRunReview>().AnyAsync(review => review.PreviewRunId == run.Id)).ShouldBeFalse());
 		await PostAsync<PayrollLockResponse>(Client, "/api/payroll/run/reviews",
-			new PayrollRunReviewRequest { Month = month, PreviewRunId = run.Id, EmployeeIds = ids });
+			new PayrollRunReviewRequest { Month = month, AcademicYearId = academicYearId, PreviewRunId = run.Id, EmployeeIds = ids });
 		using (var adjustment = await employee.PostAsJsonAsync("/api/payroll/run/adjustments",
 			new PayrollAdjustmentRequest { Month = month, EmployeeId = ids[0], Amount = 10m, Name = "Fee", Reason = "Own deduction" }))
 			adjustment.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		using (var conflict = await Client.PostAsJsonAsync(submissionsUrl, new SubmitPayrollCommand
 		{
-			Month = month, PreviewRunId = run.Id, EmployeeIds = [ids[1], ids[5]],
+			Month = month, AcademicYearId = academicYearId, PreviewRunId = run.Id, EmployeeIds = [ids[1], ids[5]],
 			CommandKey = Guid.NewGuid(), ExpectedSettingsVersion = settings.Version
 		}))
 			await conflict.ShouldRejectAsync("PAYROLL_APPROVER_UNAVAILABLE");
 		using var legacy = await Client.PostAsJsonAsync("/api/payroll/run", new RunPayrollRequest
-		{ Month = month, PreviewRunId = run.Id, EmployeeIds = [ids[0]] });
+		{ Month = month, AcademicYearId = academicYearId, PreviewRunId = run.Id, EmployeeIds = [ids[0]] });
 		await legacy.ShouldRejectAsync("PAYROLL_SUBMISSION_REQUIRED", HttpStatusCode.Conflict);
 
-		var beforeSubmit = await ExportAsync(Client, "excel", new { month, previewRunId = run.Id, employeeIds = new[] { ids[0] } });
+		var beforeSubmit = await ExportAsync(Client, "excel", new { month, academicYearId, previewRunId = run.Id, employeeIds = new[] { ids[0] } });
 		using (var xlsx = new XLWorkbook(new MemoryStream(beforeSubmit.Bytes)))
 		{
 			xlsx.Worksheet("Report").Cell(2, 1).GetString().ShouldContain("Pending finalization");
@@ -201,7 +206,7 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		secondFinal.NetPay.ShouldBe(19800m);
 		(await CountsAsync()).Documents.ShouldBe(3);
 
-		var abandonedSheet = await ExportAsync(Client, "excel", new { month, previewRunId = run.Id, employeeIds = new[] { ids[3] } });
+		var abandonedSheet = await ExportAsync(Client, "excel", new { month, academicYearId, previewRunId = run.Id, employeeIds = new[] { ids[3] } });
 		var withdrawn = await SubmitAsync(ids[3]);
 		await PostAsync<PayrollSubmissionDto>(Client, $"{submissionsUrl}/{withdrawn.Id}/withdraw",
 			new ResolvePayrollSubmissionCommand { CommandKey = Guid.NewGuid(), ExpectedVersion = withdrawn.Version, Reason = "Synthetic replacement" });
@@ -217,7 +222,7 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		var returned = await PostAsync<PayrollSubmissionDto>(approver, $"{submissionsUrl}/{changed.Id}/finalize", FinalizeCommand(changed));
 		returned.State.ShouldBe(PayrollSubmission.Returned);
 		returned.ReasonCode.ShouldBe("EvidenceChanged");
-		var register = await GetAndReadAsync<RunPayrollResponse>($"/api/payroll/run/register?month={month}");
+		var register = await GetAndReadAsync<RunPayrollResponse>($"/api/payroll/run/register?month={month}&academicYearId={academicYearId}");
 		register.Readiness.LockedCount.ShouldBe(3);
 		register.IsGenerated.ShouldBeFalse();
 		register.Items.Single(x => x.EmployeeId == ids[3]).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
@@ -277,11 +282,11 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		Task<PayrollSubmissionDto> SubmitAsync(params Guid[] employees) => PostAsync<PayrollSubmissionDto>(Client,
 			submissionsUrl, new SubmitPayrollCommand
 			{
-				Month = month, PreviewRunId = run.Id, EmployeeIds = employees.ToList(), CommandKey = Guid.NewGuid(),
+				Month = month, AcademicYearId = academicYearId, PreviewRunId = run.Id, EmployeeIds = employees.ToList(), CommandKey = Guid.NewGuid(),
 				ExpectedSettingsVersion = settings.Version
 			});
-		static ResolvePayrollSubmissionCommand FinalizeCommand(PayrollSubmissionDto batch) =>
-			new() { ExpectedVersion = batch.Version, CommandKey = Guid.NewGuid() };
+		ResolvePayrollSubmissionCommand FinalizeCommand(PayrollSubmissionDto batch) =>
+			new() { ExpectedVersion = batch.Version, CommandKey = Guid.NewGuid(), BankAccountId = bankAccountId };
 
 		async Task<(Guid Id, byte[] Bytes)> ExportAsync(HttpClient actor, string format, object selection)
 		{

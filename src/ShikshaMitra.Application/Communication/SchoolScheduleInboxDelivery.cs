@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -19,12 +20,22 @@ public sealed class SchoolScheduleInboxDelivery(SchoolScheduleAccounts accounts,
 {
 	internal async Task DeliverAsync(SchoolSchedule entry, SchoolScheduleState state, SchoolScheduleNotice notice, string revision)
 	{
+		var attempts = notice.DirectDeliveries?.Where(row => row.Channel == CommunicationChannelType.InApp && row.Status == "Sending").ToList();
+		void Finish(HashSet<Guid> delivered)
+		{
+			foreach (var attempt in attempts ?? [])
+			{
+				if (attempt.Person.UserId is Guid userId && delivered.Contains(userId))
+					attempt.Complete("Sent", null, DateTimeOffset.UtcNow);
+				else attempt.Complete("Failed", "No eligible In-App account or channel is unavailable.");
+			}
+		}
 		if (tenant.Id is not Guid tenantId || entry.TenantId != tenantId ||
-			!(await channels.ReadAsync()).Contains(CommunicationChannelType.InApp)) return;
+			!(await channels.ReadAsync()).Contains(CommunicationChannelType.InApp)) { Finish([]); return; }
 
 		var people = notice.People ?? state.AudienceFor(notice.Key);
 		var active = await accounts.GetActiveInboxAccountsAsync(people);
-		if (active.Count == 0) return;
+		if (active.Count == 0) { Finish([]); return; }
 
 		var logicalKey = $"school-schedule:{revision}";
 		await writeLock.AcquireAsync([logicalKey], CancellationToken.None);
@@ -55,6 +66,7 @@ public sealed class SchoolScheduleInboxDelivery(SchoolScheduleAccounts accounts,
 				revision, title, body, Link(entry, notice), person.PortalStudentId, person.PortalAccountType));
 			delivered.Add(userId);
 		}
+		Finish(delivered);
 	}
 
 	internal static string Link(SchoolSchedule entry, SchoolScheduleNotice notice) =>
@@ -77,7 +89,7 @@ public sealed class SchoolScheduleInboxDelivery(SchoolScheduleAccounts accounts,
 				channel == CommunicationChannelType.InApp ? "/school-schedule" : null,
 				slot?.Start, slot?.End.AddDays(form.AllDay ? -1 : 0),
 				name, SchoolScheduleRecurrence.GetZone(form.TimeZone),
-				Personalization: AnnouncementFormatRenderer.ValidationFields), preview: !requireContent, requireContent);
+				Personalization: AnnouncementFormatRenderer.ValidationFields, HasDocuments: form.Attachments.Count > 0), preview: !requireContent, requireContent);
 
 	internal static AnnouncementFormatValues FormatValues(SchoolScheduleNotice notice, SchoolScheduleInvitee person)
 	{
@@ -89,7 +101,7 @@ public sealed class SchoolScheduleInboxDelivery(SchoolScheduleAccounts accounts,
 		};
 		return new(notice.Title, notice.Message ?? string.Empty, notice.ActionLink, notice.Start, notice.End,
 			person.Name, SchoolScheduleRecurrence.GetZone(notice.TimeZone ?? "Asia/Kolkata"), recipientType,
-			person.PortalStudentId ?? person.Id, person.Personalization);
+			person.PortalStudentId ?? person.Id, person.Personalization, DocumentLinks: notice.DocumentLinks);
 	}
 
 	internal static (string Title, string Body) Render(SchoolScheduleNotice notice, SchoolScheduleInvitee person,

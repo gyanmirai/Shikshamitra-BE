@@ -33,6 +33,7 @@ public partial class PayrollLockWorkflow(
 	PayrollAcademicYearScopeResolver academicYearScopeResolver,
 	PayrollLockReceipts lockReceipts,
 	PayrollSubmissionEvidence submissionEvidence,
+	PayrollFinanceFunding funding,
 	IPayrollInputRevisionStore revisions,
 	IGuidGenerator guidGenerator,
 	ILogger<PayrollLockWorkflow> logger)

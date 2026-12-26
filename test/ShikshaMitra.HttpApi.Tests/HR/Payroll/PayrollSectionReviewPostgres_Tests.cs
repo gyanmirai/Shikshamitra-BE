@@ -43,6 +43,15 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		var (academicYearId, stageId, roleId, reviewerId, otherSectionReviewerId, noRoleUserId, secondStageId, month, employees) =
 			await SeedSectionsAsync();
 
+		var beforeSettings = server.Barrier.ReadCounts.Selects;
+		var current = await Client.GetFromJsonAsync<PayrollApprovalSettingsDto>($"{Root}/approval-settings", JsonOptions);
+		current!.CanManage.ShouldBeTrue();
+		var beforeOptions = server.Barrier.ReadCounts.Selects;
+		var choices = await Client.GetFromJsonAsync<PayrollSectionOptionsDto>($"{Root}/approval-settings/section-options", JsonOptions);
+		choices!.Stages.Single(x => x.Id == stageId).AcademicYearId.ShouldBe(academicYearId);
+		// The picker needs only the stage projection and role list, without loading standards or divisions.
+		(server.Barrier.ReadCounts.Selects - beforeOptions).ShouldBeLessThanOrEqualTo(beforeOptions - beforeSettings + 2);
+
 		using var configure = await Client.PutAsJsonAsync($"{Root}/approval-settings/sections", new ConfigurePayrollSectionsCommand
 		{
 			Reason = "Enable synthetic section workflow",
@@ -134,6 +143,7 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		lockRequest.PreviewRunId = replacement.Id;
 		const string reason = "HR verified the remaining section evidence";
 		lockRequest.SectionReviewOverrideReason = reason;
+		lockRequest.BankAccountId = await PayrollTestHelper.CreatePayrollBankAsync(Client, academicYearId);
 		server.Barrier.FailNextCommand("UPDATE \"HR_PayrollSubmissions\"");
 		using (var failed = await Client.PostAsJsonAsync(Root, lockRequest, JsonOptions))
 			failed.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
@@ -158,6 +168,8 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 			audit.Reason.ShouldBe(reason);
 		});
 
+		await CheckReviewerReadsAsync(stageId, roleId, reviewerId, secondStageId);
+
 		Task AssertNothingIssuedAsync() => WithDatabaseAsync(async (_, db) =>
 		{
 			(await db.Set<SalarySlip>().CountAsync(x => x.MonthYear == month)).ShouldBe(0);
@@ -169,6 +181,35 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 		});
 	}
 
+	private async Task CheckReviewerReadsAsync(Guid stageId, Guid roleId, Guid reviewerId, Guid otherStage)
+	{
+		var url = $"{Root}/approval-settings/section-reviewers?stageId={stageId}&roleId={roleId}";
+		var initial = await Client.GetFromJsonAsync<PayrollApproverDto[]>(url, JsonOptions);
+		initial!.ShouldHaveSingleItem().Id.ShouldBe(reviewerId);
+		var before = server.Barrier.ReadCounts.Selects;
+		await Client.GetFromJsonAsync<PayrollApproverDto[]>(url, JsonOptions);
+		var smallRoleReads = server.Barrier.ReadCounts.Selects - before;
+		smallRoleReads.ShouldBeGreaterThan(0);
+		var expected = new List<Guid> { reviewerId };
+		await WithDatabaseAsync((_, db) =>
+		{
+			for (var i = 0; i < 18; i++)
+			{
+				var id = Guid.NewGuid();
+				var account = new IdentityUser(id, $"extra-{id:N}", $"extra-{id:N}@example.invalid", TenantId);
+				account.AddRole(roleId);
+				db.Add(account);
+				var stage = i % 2 == 0 ? stageId : otherStage;
+				if (stage == stageId) expected.Add(id);
+				db.Add(new UserScopeAssignment(Guid.NewGuid(), TenantId, userId: id, educationMediumStageId: stage));
+			}
+			return Task.CompletedTask;
+		});
+		before = server.Barrier.ReadCounts.Selects;
+		var reviewers = await Client.GetFromJsonAsync<PayrollApproverDto[]>(url, JsonOptions);
+		reviewers!.Select(reviewer => reviewer.Id).ShouldBe(expected, ignoreOrder: true);
+		(server.Barrier.ReadCounts.Selects - before).ShouldBeLessThanOrEqualTo(smallRoleReads + 1);
+	}
 }
 
 public abstract class PayrollSectionsFixture(PayrollPostgresTestFactory factory) : ShikshaMitraApiTestBase(factory)

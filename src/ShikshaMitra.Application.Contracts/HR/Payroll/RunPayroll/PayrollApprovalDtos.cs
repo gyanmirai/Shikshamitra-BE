@@ -11,7 +11,10 @@ public record PayrollApprovalSettingsDto(string Mode, int Version, Guid? Approve
 	string? ApproverName = null, string? AlternateApproverName = null, bool CanManage = false);
 public record PayrollApproverDto(Guid Id, string Name);
 public record PayrollSectionRouteDto(Guid StageId, Guid RoleId);
-public record PayrollSectionOptionDto(Guid Id, string Name);
+public record PayrollSectionOptionDto(Guid Id, string Name)
+{
+	public Guid? AcademicYearId { get; init; }
+}
 public record PayrollSectionOptionsDto(IReadOnlyList<PayrollSectionOptionDto> Stages, IReadOnlyList<PayrollSectionOptionDto> Roles);
 
 public class PayrollApprovalSettingsCommand
@@ -59,6 +62,7 @@ public class SubmitPayrollCommand : PayrollSectionAssignmentInput
 
 public class ResolvePayrollSubmissionCommand
 {
+	public Guid? BankAccountId { get; set; }
 	public Guid CommandKey { get; set; }
 	[Range(1, int.MaxValue)] public int ExpectedVersion { get; set; }
 	[StringLength(500)] public string? Reason { get; set; }

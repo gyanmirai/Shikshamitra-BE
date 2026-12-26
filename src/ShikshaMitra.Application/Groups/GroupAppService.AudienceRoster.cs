@@ -200,6 +200,7 @@ public partial class GroupAppService
                 StandardName = student.Standard == null ? null : student.Standard.Name,
                 DivisionName = student.Division == null ? null : student.Division.Name,
                 Designation = null,
+                RoleName = null,
                 IsDirect = directIds.Length != 0 && Enumerable.Contains(directIds, student.Id)
             });
 
@@ -228,6 +229,7 @@ public partial class GroupAppService
                 StandardName = null,
                 DivisionName = null,
                 Designation = employee.Designation,
+                RoleName = employee.Role == null ? null : employee.Role.Name,
                 IsDirect = directIds.Length != 0 && Enumerable.Contains(directIds, employee.Id)
             });
 

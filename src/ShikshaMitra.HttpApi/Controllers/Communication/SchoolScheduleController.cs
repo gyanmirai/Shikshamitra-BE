@@ -53,6 +53,15 @@ public class SchoolScheduleController(ISchoolScheduleAppService service) : AbpCo
 	[HttpGet("{id:guid}/delivery-summary")]
 	public Task<SchoolScheduleDeliverySummary> GetDeliverySummaryAsync(Guid id) => service.GetDeliverySummaryAsync(id);
 
+	[HttpGet("{id:guid}/deliveries")]
+	public Task<SchoolScheduleDeliveryList> GetDeliveriesAsync(Guid id, Guid academicYearId, string? occurrenceKey, string status,
+		string? search = null, int skipCount = 0, int maxResultCount = 10) =>
+		service.GetDeliveriesAsync(id, academicYearId, occurrenceKey, status, search, skipCount, maxResultCount);
+
+	[HttpPost("{id:guid}/deliveries/retry")]
+	[UnitOfWork(true)]
+	public Task<int> RetryDeliveriesAsync(Guid id, [FromBody] SchoolScheduleDeliveryRetry input) => service.RetryDeliveriesAsync(id, input);
+
 	[HttpPost("preview")]
 	public Task<SchoolSchedulePreview> PreviewAsync([FromBody] SchoolScheduleInput input) => service.PreviewAsync(input);
 

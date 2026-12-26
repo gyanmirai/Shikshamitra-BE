@@ -101,6 +101,63 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, next.Id)).Single().Amount.ShouldBe(60m);
     }
 
+    [Theory]
+    [InlineData(RefundAmountMode.Percentage, 2500, 2500)]
+    [InlineData(RefundAmountMode.FixedAmount, 1000, 0)]
+    [TestTier(TestTraits.Tiers.Critical)]
+    public async Task Overlapping_Refund_Requests_Cannot_Consume_The_Same_Policy_Entitlement(
+        RefundAmountMode mode, int firstAmount, int remainingAmount)
+    {
+        var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services, 10000d,
+            splitAcrossReceipts: true, amountMode: mode,
+            percentage: mode == RefundAmountMode.Percentage ? 50m : null,
+            fixedAmount: mode == RefundAmountMode.FixedAmount ? 1000m : null);
+        var url = $"{BaseUrl}/eligibility?studentId={source.StudentId}&academicYearId={FeeRefundTestHelper.DefaultAcademicYearId}";
+        var eligibility = (await Client.GetFromJsonAsync<RefundEligibilityDto>(url, JsonOptions))!;
+        var lines = eligibility.FeeHeads.SelectMany(x => x.Months).ToArray();
+        lines.Length.ShouldBe(2);
+        async Task<FeeRefundRequestDto> PendingAsync(params RefundEligibilityMonthDto[] selected)
+        {
+            var response = await Client.PostAsJsonAsync(BaseUrl, new CreateFeeRefundRequestDto
+            {
+                StudentId = source.StudentId, AcademicYearId = FeeRefundTestHelper.DefaultAcademicYearId,
+                OriginalReceiptId = selected[0].SourceReceiptId, IdempotencyKey = Guid.NewGuid().ToString("N"),
+                RefundMethod = "Cash", PaymentDetails = new() { ["receivedBy"] = "QA Parent" },
+                Lines = selected.Select(line => new CreateFeeRefundLineDto
+                {
+                    DueFeeId = line.DueFeeId, SourceAllocationId = line.SourceAllocationId,
+                    SourceReceiptId = line.SourceReceiptId, Amount = line.Refundable
+                }).ToList()
+            }, JsonOptions);
+            response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+            return (await response.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
+        }
+        var first = await PendingAsync(lines[0]);
+        var overlapping = await PendingAsync(lines);
+        var checkerId = Guid.NewGuid();
+        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, checkerId, true);
+        try
+        {
+            using var checker = CreateClientAs(checkerId);
+            var routing = new FeeRefundActionDto
+            {
+                ExpenseCategoryId = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services),
+                BankAccountId = await FeeRefundTestHelper.SeedSchoolBankAccountAsync(Factory.Services)
+            };
+            var approved = await checker.PostAsJsonAsync($"{BaseUrl}/{first.Id}/approve", routing, JsonOptions);
+            approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
+            (await approved.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!.ProcessedAmount.ShouldBe((decimal)firstAmount);
+            var denied = await checker.PostAsJsonAsync($"{BaseUrl}/{overlapping.Id}/approve", routing, JsonOptions);
+            denied.IsSuccessStatusCode.ShouldBeFalse();
+            (await denied.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.RefundExceedsPolicyAmount);
+            var current = (await Client.GetFromJsonAsync<RefundEligibilityDto>(url, JsonOptions))!;
+            current.TotalRefundable.ShouldBe((decimal)remainingAmount);
+            (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, overlapping.Id)).ShouldBeEmpty();
+        }
+        finally { await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, checkerId, false); }
+    }
+
     [Fact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Pending_Requests_From_Separate_Sources_Cannot_Exceed_The_Pinned_Annual_Cap_At_Approval()

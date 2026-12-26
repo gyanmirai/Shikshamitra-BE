@@ -18,6 +18,7 @@ using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Microsoft.AspNetCore.Hosting;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
@@ -220,7 +221,15 @@ public partial class PayslipCorrectionApprovalApi_Tests
 		await workflow.SeedAttendanceAsync(employee.Id, month);
 		var run = await workflow.CalculateAsync(month);
 		await workflow.ReviewAsync(run.Id, employee.Id, month);
-		await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(run.Id, employee.Id, month));
+		var academicYearId = Guid.Empty;
+		await WithDatabaseAsync(factory, async db => academicYearId = await db.Set<AcademicYear>()
+			.Where(x => x.StartDate <= month && x.EndDate >= month).Select(x => x.Id).SingleAsync());
+		using var locked = await workflow.Api.PostAsJsonAsync("/api/payroll/run", new
+		{
+			month = month.ToString("yyyy-MM"), previewRunId = run.Id, employeeIds = new[] { employee.Id },
+			bankAccountId = await PayrollTestHelper.CreatePayrollBankAsync(workflow.Api, academicYearId)
+		});
+		await EsiPayrollWorkflowScenario.RequireSuccess(locked);
 		return employee.Id;
 	}
 

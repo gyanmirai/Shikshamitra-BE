@@ -27,6 +27,8 @@ All paths below start with `/api/communication`.
 | GET /appointments/me | Paged parent-owned requests for currently linked children. |
 | GET /appointments/me/{id} | Parent-owned appointment detail. |
 | POST /appointments/{id}/cancel | Cancel an owned pending request. |
+| GET /appointments/worklist | Authorized staff with Appointment View permission and student scope; boardId, mediumId, classId, divisionId, status, search and paging; returns status counts. |
+| POST /appointments/worklist/{id}/decision | Appointment View and Approve permissions plus student scope; Approved or Declined with optional note (up to 1000 characters). |
 | GET /appointments/assigned | Teacher's assigned requests. |
 | GET /appointments/assigned/{id} | Assigned teacher detail. |
 | POST /appointments/{id}/decision | Approved or Declined with optional declineReason. |
@@ -49,8 +51,33 @@ Existing schedule and registration routes keep their existing contracts.
 Managed schedule details include `responseOpportunityCount` for RSVP opportunities alongside the unique invitee count.
 Existing guardian callers with multiple invited children must provide a student ID when the response target is ambiguous.
 
+## Managed meetings and events delivery tracking
+
+The schedule worklist derives Draft, Scheduled, Ongoing, Completed and Cancelled from the lifecycle and dates. Delivery counts are independent of that status. Managed rows return `deliveryOccurrenceKey`, `sendingCount`, `sentCount` and `failedCount` for the displayed occurrence. Completed results also expose `hasSendingDeliveries` across the matching worklist. Counts include due invitation, reminder and update deliveries per recipient and channel. Cancelled rows show cancellation deliveries.
+
+| Method and path | Behaviour |
+| --- | --- |
+| GET /schedules/{id}/deliveries | Requires the selected `academicYearId`, `status` (Sending, Sent or Failed), optional `occurrenceKey`, `search`, `skipCount`, `maxResultCount`. Returns `items`, `totalCount` and `retryableCount`. |
+| POST /schedules/{id}/deliveries/retry | Requires `academicYearId`, optional `occurrenceKey` and optional `attemptId`. Returns the number of eligible failed deliveries requeued. Omitting `attemptId` retries all eligible failures for the occurrence. |
+
+Delivery details and retries require schedule management access and organizer/co-organizer membership. Confirmed sends and uncertain provider acceptance are protected against duplicate delivery. Expired reminders and superseded notices cannot be retried. Direct delivery outcomes are persisted in the existing schedule detail JSON. Legacy queued email records with no confirmed outcome are displayed as unconfirmed and cannot safely be retried.
+
 For announcement history, set `category=Communication.Announcement`. For pending announcements, additionally set `excludeAcknowledgedAnnouncements=true`. Both filters apply before totals and pagination. The exclude option also works in the mixed inbox and retains other notification categories. The self service returns the recipient inbox item ID, rendered title and body, priority, receipt timestamps, acknowledgement requirement and attachment flag. Direct announcement source and student IDs may be null. Cancelled or deleted campaigns are excluded from eligible history. All attachment and receipt actions use the personal inbox item ID and current tenant/account authorization.
 
 Source contracts live in `src/ShikshaMitra.Application.Contracts/Communication/FamilyCommunicationDtos.cs` and `src/ShikshaMitra.Application.Contracts/Communication/FamilySchoolScheduleDtos.cs`.
 The personal inbox contract is in `src/ShikshaMitra.Application.Contracts/Communication/Notifications/NotificationSelfDtos.cs`.
 
+
+## Staff announcement delivery
+
+| Method and path | Contract |
+|---|---|
+| GET /api/announcements/worklist | Lifecycle counts and per-row sendingCount, sentCount and announcementFailedCount. hasCompletedSending indicates pending delivery in Completed across the current criteria. |
+| GET /api/announcements/{id}/deliveries | academicYearId, status (Sending, Sent or Failed), search, skipCount and maxResultCount. Returns recipient-channel rows and retryableCount before search. Requires Announcement View and full audience scope. |
+| POST /api/announcements/{id}/deliveries/retry | academicYearId and optional attemptId in the body; omitted attemptId retries all eligible failed deliveries. Requires Announcement View and Send and full audience scope. Returns the number processed. |
+
+Delivery counts are per persisted channel delivery record. Unknown provider acceptance counts as failed but is ineligible for retry. The server revalidates recipient and channel eligibility and serializes retries with publication.
+
+## Audience group conditions
+
+The shared group endpoints under `/api/groups` accept ordered `studentFilters` and `employeeFilters` in the rule-based and name-based selections. Each clause has its existing field, operator and value plus an optional numeric `conjunction` (0 And, 1 Or). Omit the connector for And. The first clause has no connector. The service preserves clause order when saving and returning groups. And groups are combined before Or, so A Or B And C matches A or both B and C. Existing groups retain their And behavior. Academic divisions, employee roles, tenant and academic-year constraints, permission checks, exclusions and direct-member behavior still apply around the condition expression. The same rules drive preview counts, member lists and communication audience resolution.

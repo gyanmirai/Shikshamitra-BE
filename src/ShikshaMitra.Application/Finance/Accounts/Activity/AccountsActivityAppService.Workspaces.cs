@@ -46,7 +46,7 @@ public partial class AccountsActivityAppService
         if (paymentMethod is { } method && !Enum.IsDefined(method))
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
         var source = input.Source?.Trim().ToLowerInvariant();
-        if (source != null && (income ? source is not ("income" or "collection" or "cash deposit") : source is not ("expense" or "refund")))
+        if (source != null && (income ? source is not ("income" or "collection" or "cash deposit") : source is not ("expense" or "refund" or "payroll")))
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
         if (input.AcademicYearId == Guid.Empty || input.Page < 1 || input.Page > 1000 || input.PageSize is < 1 or > 100 || input.Search?.Length > 100)
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
@@ -54,7 +54,7 @@ public partial class AccountsActivityAppService
         var tableQuery = FinanceTableQuery.Parse(input.Filters, null, sortBy,
             input.SortDescending ? "desc" : "asc", AccountsRegisterTable.Columns);
         if (tableQuery.Filters.Any(f => f.Column == "source" && (f.Type != "equals" ||
-                !(income ? new[] { "Income", "Collection", "Cash deposit" } : new[] { "Expense", "Refund" }).Contains(f.Value.GetString()))) ||
+                !(income ? new[] { "Income", "Collection", "Cash deposit" } : new[] { "Expense", "Refund", "Payroll" }).Contains(f.Value.GetString()))) ||
             tableQuery.Filters.Any(f => f.Column == "sourceStatus" && (f.Type != "equals" ||
                 !(income ? new[] { "Received", "Reversed" } : new[] { "Paid", "Returned", "Awaiting payout" }).Contains(f.Value.GetString()))))
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
@@ -120,7 +120,7 @@ public partial class AccountsActivityAppService
                             .Select(receipt => receipt.ReceiptNumber).FirstOrDefault() ?? t.Name : t.Name,
                         Amount = t.Amount, Date = t.PaymentDate,
                         Counterparty = !income || t.SourceKey == null ? party.Counterparty : "",
-                        Source = t.SourceKey == null ? (income ? "Income" : "Expense") : (income ? "Collection" : "Refund"),
+                        Source = t.SourceKey != null && t.SourceKey.StartsWith("payroll:") ? "Payroll" : t.SourceKey == null ? (income ? "Income" : "Expense") : (income ? "Collection" : "Refund"),
                         Status = t.Amount < 0 ? (income ? "Reversed" : "Returned") : (income ? "Received" : "Paid")
                     });
         if (income)
@@ -255,7 +255,7 @@ public partial class AccountsActivityAppService
         combined = WithWorkspaceStudents(combined, profiles);
         var allMonths = !input.Month.HasValue;
         combined = combined.Where(x => x.Date >= period.StartUtc &&
-            (x.Date < period.EndUtc || (allMonths && x.Source == "Cash deposit")));
+            (x.Date < period.EndUtc || (allMonths && (x.Source == "Cash deposit" || x.Source == "Payroll"))));
         Guid[]? categoryFilter = null;
         if (input.CategoryId is { } categoryId)
         {
@@ -273,7 +273,7 @@ public partial class AccountsActivityAppService
             }
         }
         if (tableQuery.Filters.Any(f => f.Column == "counterparty"))
-            combined = combined.Where(x => x.Source == "Income" || x.Source == "Expense" || x.Source == "Cash deposit");
+            combined = combined.Where(x => x.Source == "Income" || x.Source == "Expense" || x.Source == "Cash deposit" || x.Source == "Payroll");
         combined = rowFilters.Apply(combined, WorkspaceFields);
         var search = input.Search?.Trim().ToLowerInvariant();
         if (!string.IsNullOrEmpty(search)) combined = combined.Where(x => x.Reference.ToLower().Contains(search) ||

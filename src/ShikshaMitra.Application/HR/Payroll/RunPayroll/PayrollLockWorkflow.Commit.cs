@@ -83,6 +83,8 @@ public partial class PayrollLockWorkflow
 			"Generating salary slips from reviewed payroll snapshots for {ProcessCount} staff",
 			employees.Count);
 
+		var payingBank = await funding.RequireFundsAsync(lockCalendar.AcademicYearId ?? throw new BusinessException("Finance:PayrollCategoryMissing"),
+			request.BankAccountId, snapshotByEmployee.Values.Sum(x => x.NetPay));
 		await issuance.EnsureSchoolConfiguredAsync();
 		var result = await batchProcessor.ProcessAsync(employees, snapshotByEmployee, request.Month, requireAll: sectionReview);
 		if (sectionReviewPlan != null)
@@ -96,6 +98,11 @@ public partial class PayrollLockWorkflow
 				throw new BusinessException("PAYROLL_SUBMISSION_ISSUANCE_MISMATCH");
 			await sectionReviewLock.RecordOverridesAsync(sectionReviewPlan);
 		}
+		var issuedIds = result.Outcomes.Where(x => x.Kind == PayrollReceiptOutcomeKind.Issued).Select(x => x.EmployeeId).ToArray();
+		var payrollBatchId = guidGenerator.Create();
+		if (issuedIds.Length > 0)
+			await funding.RecordAsync(payingBank, payrollBatchId, request.Month,
+				issuedIds.Sum(id => snapshotByEmployee[id].NetPay), issuedIds.Length);
 		await continuityInvalidator.InvalidateAsync(internalMonthYear, targetEmployeeIds);
 
 		if (result.GeneratedCount == 0 && result.FailedCount == employees.Count)
@@ -123,7 +130,7 @@ public partial class PayrollLockWorkflow
 		await auditWriter.WriteAsync(
 			lockCalendar.AcademicYearId,
 			"payroll_run",
-			guidGenerator.Create(),
+			payrollBatchId,
 			internalMonthYear,
 			result.FailedCount > 0 ? HrAuditTrailQuery.PayrollPartiallyLockedAction : HrAuditTrailQuery.PayrollLockedAction,
 			result.FailedCount > 0
@@ -136,6 +143,8 @@ public partial class PayrollLockWorkflow
 				Year = year,
 				MonthNumber = month,
 				previewRunId = request.PreviewRunId,
+				bankAccountId = payingBank.Id,
+				payrollExpenseAmount = issuedIds.Sum(id => snapshotByEmployee[id].NetPay),
 				employeeCount = employees.Count,
 				generatedCount = result.GeneratedCount,
 				skippedCount = result.SkippedCount,

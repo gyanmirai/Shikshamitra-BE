@@ -273,14 +273,15 @@ public static class FeeRefundTestHelper
         IReadOnlyCollection<RefundPayoutMethod>? allowedPayoutMethods = null, bool includePaidCharges = false, bool allowPartialRefund = true, bool includePaidLateFee = false,
         double lateFeeAmount = 0, decimal? maximumPerRequest = null, Guid? expenseCategoryId = null, Guid? payingBankAccountId = null,
         bool splitAcrossReceipts = false, decimal? maximumPerStudentYear = null, bool attachCollectionPolicy = false,
-        string? grNumber = null, bool pendingVerification = false)
+        string? grNumber = null, bool pendingVerification = false,
+        RefundAmountMode? amountMode = null, decimal? percentage = null, decimal? fixedAmount = null)
     {
         var studentId = await SeedStudentOnlyAsync(services, grNumber);
         var feeHeadId = await SeedFeeHeadAsync(services);
 
         // Seed DueFee record first
         var dueFeeId = await FeeCollectionTestHelper.SeedDueFeeAsync(services, studentId, feeHeadId, feeAmount);
-        await AttachRefundPolicyAsync(services, studentId, dueFeeId, allowedPayoutMethods, includePaidCharges, allowPartialRefund, includePaidLateFee, maximumPerRequest, expenseCategoryId, payingBankAccountId, maximumPerStudentYear, attachCollectionPolicy);
+        await AttachRefundPolicyAsync(services, studentId, dueFeeId, allowedPayoutMethods, includePaidCharges, allowPartialRefund, includePaidLateFee, maximumPerRequest, expenseCategoryId, payingBankAccountId, maximumPerStudentYear, attachCollectionPolicy, amountMode, percentage, fixedAmount);
 
         await SeedPrincipalCollectionAsync(services, studentId, dueFeeId,
             splitAcrossReceipts ? feeAmount / 2 : feeAmount, lateFeeAmount, pendingVerification);
@@ -427,7 +428,8 @@ public static class FeeRefundTestHelper
 
     private static async Task AttachRefundPolicyAsync(IServiceProvider services, Guid studentId, Guid dueFeeId,
         IReadOnlyCollection<RefundPayoutMethod>? allowedPayoutMethods, bool includePaidCharges = false, bool allowPartialRefund = true, bool includePaidLateFee = false, decimal? maximumPerRequest = null,
-        Guid? expenseCategoryId = null, Guid? payingBankAccountId = null, decimal? maximumPerStudentYear = null, bool attachCollectionPolicy = false)
+        Guid? expenseCategoryId = null, Guid? payingBankAccountId = null, decimal? maximumPerStudentYear = null, bool attachCollectionPolicy = false,
+        RefundAmountMode? amountMode = null, decimal? percentage = null, decimal? fixedAmount = null)
     {
         var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
         using var scope = services.CreateScope();
@@ -448,7 +450,7 @@ public static class FeeRefundTestHelper
                 $"Refund policy {policyId:N}", ($"RP-{policyId:N}")[..20], "API test policy",
                 RefundPolicyStatus.Active, false, RefundFeeHeadScope.AllFeeHeads,
                 [], includePaidCharges, includePaidLateFee, allowPartialRefund,
-                allowPartialRefund ? RefundAmountMode.ManualUpToEligible : RefundAmountMode.RemainingPaidAmount, null, null, maximumPerRequest, maximumPerStudentYear,
+                amountMode ?? (allowPartialRefund ? RefundAmountMode.ManualUpToEligible : RefundAmountMode.RemainingPaidAmount), percentage, fixedAmount, maximumPerRequest, maximumPerStudentYear,
                 RoundingMethodType.None, RefundDeductionType.None, null, null, null,
                 allowedPayoutMethods ?? [RefundPayoutMethod.Cash, RefundPayoutMethod.BankTransfer], 2, expenseCategoryId, payingBankAccountId));
         var snapshot = JsonSerializer.Serialize(policy.ToSnapshot());

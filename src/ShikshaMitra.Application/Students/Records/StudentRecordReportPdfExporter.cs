@@ -7,6 +7,7 @@ using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
 using ShikshaMitra.Academic.Reports;
+using ShikshaMitra.Common;
 using ShikshaMitra.Common.PDF;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
@@ -112,7 +113,7 @@ public class StudentRecordReportPdfExporter(AcademicReportIdentityService identi
 						foreach (var row in section)
 						{
 							table.Cell().PaddingVertical(4).PaddingHorizontal(6).Text(row["Field"] ?? string.Empty).SemiBold();
-							table.Cell().PaddingVertical(4).PaddingHorizontal(6).Text(row["Value"] ?? "—");
+							table.Cell().PaddingVertical(4).PaddingHorizontal(6).Text(ReportPlainText.Convert(row["Value"] ?? "—"));
 						}
 					});
 			});

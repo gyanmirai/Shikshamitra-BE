@@ -25,9 +25,9 @@ namespace ShikshaMitra.Finance.Accounts.BankActivity;
 public partial class BankAccountActivityAppService(IBankActivityQuerySource source,
  IRepository<BankAccount, Guid> banks, IRepository<AcademicYear, Guid> years,
  IRepository<TransactionCategory, Guid> categories, FinanceScopeAccessService scope, IUserScopeService userScopes,
- IUnitOfWorkManager units) : ApplicationService, IBankAccountActivityAppService
+ IUnitOfWorkManager units, BankBalanceReader balances) : ApplicationService, IBankAccountActivityAppService
 {
-	private sealed record Context(BankAccount Bank, AcademicYear Year, IQueryable<BankActivityFact> Facts, IQueryable<BankActivityFact> Shares, BankActivityCoverage Coverage, BankActivityCapabilities Capabilities, bool CanOpenCollections, bool CanOpenRefunds);
+	private sealed record Context(BankAccount Bank, AcademicYear Year, IQueryable<BankActivityFact> Facts, IQueryable<BankActivityFact> Shares, BankActivityCoverage Coverage, BankActivityCapabilities Capabilities, bool CanOpenCollections, bool CanOpenRefunds, bool CanReadBalance);
 	[UnitOfWork(IsDisabled = true)]
 	public async Task<BankActivityPage> GetAsync(Guid id, BankActivityQuery query)
 	{
@@ -100,7 +100,7 @@ public partial class BankAccountActivityAppService(IBankActivityQuerySource sour
 			CanAddIncome = enabled && income && await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Accounts_IncomeTracking.Add),
 			CanAddExpense = enabled && expense && await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Accounts_ExpenseTracking.Add),
 			CanDepositCash = enabled && cash && await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Accounts_CashManagement.Deposit)
-		}, canOpenCollections, canOpenRefunds);
+		}, canOpenCollections, canOpenRefunds, manual && income && expense && cash);
 	}
 	private IQueryable<BankActivityFact> FilteredQuery(Context context, BankActivityQuery input, out ShikshaMitra.Finance.Common.FinanceTableQuery table)
 	{
@@ -117,6 +117,8 @@ public partial class BankAccountActivityAppService(IBankActivityQuerySource sour
 		var query = FilteredQuery(context, input, out var table);
 		var totals = await AsyncExecuter.ToListAsync(BankActivityQueryRules.MethodTotals(query));
 		var page = CreatePage(context, input, totals);
+		if (context.CanReadBalance)
+			page.BankBalance = await balances.ReadAsync(context.Bank, new DateTimeOffset(Clock.Now.ToUniversalTime()));
 		var rows = await AsyncExecuter.ToListAsync(BankActivityQueryRules.Order(query, table).Skip((input.Page - 1) * input.PageSize).Take(input.PageSize));
 		foreach (var row in rows) page.Items.Add(Map(row, context));
 		var categoryQuery = (await categories.GetQueryableAsync()).Where(c => c.TenantId == CurrentTenant.Id && c.AcademicYearId == input.AcademicYearId && query.Any(f => f.CategoryIds.Contains(c.Id.ToString())));
@@ -180,6 +182,7 @@ public partial class BankAccountActivityAppService(IBankActivityQuerySource sour
 		AcademicYearId = bank.AcademicYearId,
 		Code = bank.Code,
 		BankName = bank.BankName,
+		OpeningBalance = bank.OpeningBalance,
 		BranchName = bank.BranchName,
 		BranchAddress = bank.BranchAddress,
 		AccountHolderName = bank.AccountHolderName,

@@ -190,6 +190,9 @@ public class CommunicationCampaignDto : EntityDto<Guid>
 	public int QueuedCount { get; set; }
 	public int DeliveredCount { get; set; }
 	public int FailedCount { get; set; }
+	public int SendingCount { get; set; }
+	public int SentCount { get; set; }
+	public int AnnouncementFailedCount { get; set; }
 	public AnnouncementReceiptSummaryDto? AnnouncementReceiptSummary { get; set; }
 	public DateTime CreationTime { get; set; }
 }
@@ -249,7 +252,8 @@ public class AcademicAudienceFilter
 public record AnnouncementWorklistResult(
 	List<CommunicationCampaignDto> Items,
 	int TotalCount,
-	Dictionary<string, int> Counts);
+	Dictionary<string, int> Counts,
+	bool HasCompletedSending = false);
 
 public class CalendarCommunicationRequestDto
 {

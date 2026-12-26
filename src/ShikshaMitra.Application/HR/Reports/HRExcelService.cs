@@ -48,7 +48,7 @@ public class HRExcelService(IExcelService excelService) : ITransientDependency
 				new ExcelCell { Value = r.EndDate.ToString("dd-MM-yyyy") },
 				new ExcelCell { Value = r.TotalDays.ToString() },
 				new ExcelCell { Value = r.MediumStageName },
-				new ExcelCell { Value = r.Description },
+				new ExcelCell { Value = ReportPlainText.Convert(r.Description) },
 				new ExcelCell { Value = r.Status }
 			]
 		}));
@@ -79,7 +79,7 @@ public class HRExcelService(IExcelService excelService) : ITransientDependency
 			Cells = report.Columns
 				.Select(column => new ExcelCell
 				{
-					Value = row.TryGetValue(column.Id, out var value) ? value ?? (report.DataSource is HrReportDataSources.PayrollStatement or HrReportDataSources.PayrollRegister ? "Unavailable" : string.Empty) : (report.DataSource is HrReportDataSources.PayrollStatement or HrReportDataSources.PayrollRegister ? "Unavailable" : string.Empty)
+					Value = ReportPlainText.Convert(row.GetValueOrDefault(column.Id) ?? (report.DataSource is HrReportDataSources.PayrollStatement or HrReportDataSources.PayrollRegister ? "Unavailable" : string.Empty))
 				})
 				.ToList()
 		}));

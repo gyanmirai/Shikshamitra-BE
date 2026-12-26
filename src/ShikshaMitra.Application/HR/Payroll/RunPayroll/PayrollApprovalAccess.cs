@@ -106,23 +106,26 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 	{
 		if (!await CanManageAsync()) throw new AbpAuthorizationException();
 		var stage = await sections.FindStageAsync(stageId) ?? throw new BusinessException("PAYROLL_SECTION_ROUTE_INVALID");
-		var members = await queries.ToListAsync((await sections.GetRoleMembersAsync(roleId))
-			.OrderBy(user => user.UserName).ThenBy(user => user.Id)
-			.Select(user => new { user.Id, user.Name, user.Surname, user.UserName }));
-		var result = new List<PayrollApproverDto>();
-		foreach (var member in members)
-		{
-			if (!await CanReviewSectionAsync(member.Id, stage, [])) continue;
-			var name = $"{member.Name} {member.Surname}".Trim();
-			result.Add(new(member.Id, name.Length > 0 ? $"{name} ({member.UserName})" : member.UserName));
-		}
-		return result;
+		var members = await sections.GetRoleMembersAsync(roleId);
+		return await EligibleCandidatesAsync(members.OrderBy(user => user.UserName).ThenBy(user => user.Id), stage);
 	}
 
 	private async Task<bool> CanReviewSectionAsync(Guid userId, HrMediumStageScope stage, IReadOnlyCollection<Guid> employeeIds) =>
 		(await CanAsync(userId, Permission.ReviewSection) || await CanAsync(userId, Permission.View, Permission.Add)) && await sections.CoversAsync(userId, stage, employeeIds);
 
-	internal Task<bool> CanManageAsync() => CanManageAsync(ActorId);
+	internal Task<bool> CanManageAsync()
+	{
+		var actor = ActorId;
+		var school = TenantId;
+		return permissionRoles.WithActiveRoleSnapshotAsync([actor], async roles =>
+		{
+			if (!roles.TryGetValue(actor, out var names)) return false;
+			var principal = HrReportingAccess.CreatePrincipal(actor, currentUser.UserName ?? string.Empty, school, names);
+			if (!await HasGrantsAsync(principal, [Permission.View, Permission.ManageWorkflow])) return false;
+			var scope = await scopes.GetUserScopeAsync(actor);
+			return scope.TenantId == school && HrUserScopeAccess.HasHrWideAccess(scope);
+		});
+	}
 
 	internal async Task<bool> CanManageAsync(Guid userId)
 	{

@@ -787,3 +787,7 @@ Payroll, attendance and linked work calendar previews count distinct employed st
 Changing a default may reach earlier unlocked months of that academic year.
 Review locked snapshot warnings and recalculate after any change to staff membership, assignment dates or the proposal.
 School-wide totals can exceed the scoped detail sample of up to 100 people.
+
+## Payroll funding and expense recording
+
+Direct payroll locking and approval finalization require an active school bank account for the academic year. The server checks the verified selection’s net salary payable against the opening balance plus confirmed recorded bank credits less confirmed debits. Insufficient funds or an unconfigured opening balance block finalization. One automatic Payroll expense records the net salary of the successfully finalized staff in the same transactional unit of work as payroll issuance. Retrying a command receipt returns its previous result without creating another expense.

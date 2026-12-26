@@ -27,6 +27,10 @@ public class GroupEmployeeRuleConfiguration : IEntityTypeConfiguration<GroupEmpl
         builder.Property(x => x.Operator)
             .IsRequired();
 
+        builder.Property(x => x.Conjunction).IsRequired();
+
+        builder.Property(x => x.Position).IsRequired();
+
         builder.Property(x => x.Value)
             .IsRequired()
             .HasMaxLength(500);

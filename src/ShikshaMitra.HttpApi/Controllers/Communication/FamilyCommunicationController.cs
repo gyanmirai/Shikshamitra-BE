@@ -50,6 +50,13 @@ public class FamilyAppointmentController(IFamilyAppointmentAppService service) :
 	[HttpPost("{id:guid}/cancel")]
 	public Task<FamilyAppointmentDto> CancelAsync(Guid id) => service.CancelAsync(id);
 
+	[HttpGet("worklist")]
+	public Task<AppointmentWorklist> GetWorklistAsync([FromQuery] AppointmentWorklistInput input) => service.GetWorklistAsync(input);
+
+	[HttpPost("worklist/{id:guid}/decision")]
+	public Task<FamilyAppointmentDto> DecideStaffAsync(Guid id, [FromBody] AppointmentStaffDecisionInput input) =>
+		service.DecideStaffAsync(id, input);
+
 	[HttpGet("assigned")]
 	public Task<PagedResultDto<FamilyAppointmentDto>> GetAssignedAsync(int skipCount = 0, int maxResultCount = 100) =>
 		service.GetAssignedAsync(skipCount, maxResultCount);

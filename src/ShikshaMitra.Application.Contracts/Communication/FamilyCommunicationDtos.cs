@@ -36,6 +36,27 @@ public sealed class FamilyAppointmentDecisionInput
 	[MaxLength(1000)] public string? DeclineReason { get; set; }
 }
 
+public sealed class AppointmentWorklistInput
+{
+	public Guid? BoardId { get; set; }
+	public Guid? MediumId { get; set; }
+	public Guid? ClassId { get; set; }
+	public Guid? DivisionId { get; set; }
+	public string Status { get; set; } = "Pending";
+	public string? Search { get; set; }
+	public int SkipCount { get; set; }
+	public int MaxResultCount { get; set; } = 10;
+}
+
+public sealed record AppointmentWorklistRow(Guid Id, string StudentName, string TeacherName, string Reason,
+	DateTimeOffset StartAt, int DurationMinutes, string Status, string? Note, DateTimeOffset CreatedAt);
+public sealed record AppointmentWorklist(List<AppointmentWorklistRow> Items, long TotalCount, Dictionary<string, long> Counts);
+public sealed class AppointmentStaffDecisionInput
+{
+	[Required, MaxLength(10)] public string Decision { get; set; } = string.Empty;
+	[MaxLength(1000)] public string? Note { get; set; }
+}
+
 public sealed record AppointmentTeacherDto(Guid Id, string Name, string Role, List<string> SubjectNames);
 public sealed record FamilyAppointmentDto(Guid Id, Guid StudentId, Guid TeacherId, string TeacherName,
 	string Reason, DateTimeOffset StartAt, int DurationMinutes, string Status, string? DeclineReason,
@@ -60,4 +81,6 @@ public interface IFamilyAppointmentAppService : IApplicationService
 	Task<PagedResultDto<FamilyAppointmentDto>> GetAssignedAsync(int skipCount, int maxResultCount);
 	Task<FamilyAppointmentDto> GetAssignedAsync(Guid id);
 	Task<FamilyAppointmentDto> DecideAsync(Guid id, FamilyAppointmentDecisionInput input);
+	Task<AppointmentWorklist> GetWorklistAsync(AppointmentWorklistInput input);
+	Task<FamilyAppointmentDto> DecideStaffAsync(Guid id, AppointmentStaffDecisionInput input);
 }

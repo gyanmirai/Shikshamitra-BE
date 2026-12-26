@@ -1,12 +1,11 @@
 ﻿using System;
 using System.Linq;
-using System.Net;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
 using ShikshaMitra.Common.PDF;
+using ShikshaMitra.Common;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.HR.Reports;
@@ -128,7 +127,7 @@ public class HRPdfService : ITransientDependency
 						.Background("#1E3A5F")
 						.PaddingHorizontal(2)
 						.PaddingVertical(3)
-						.Text(Sanitize(column.Label))
+						.Text(ReportPlainText.Convert(column.Label))
 						.FontSize(fontSize)
 						.SemiBold()
 						.FontColor(Colors.White);
@@ -148,7 +147,7 @@ public class HRPdfService : ITransientDependency
 						.BorderColor("#CBD5E1")
 						.PaddingHorizontal(2)
 						.PaddingVertical(2)
-						.Text(Sanitize(value ?? (report.DataSource is HrReportDataSources.PayrollStatement or HrReportDataSources.PayrollRegister ? "Unavailable" : string.Empty)))
+						.Text(ReportPlainText.Convert(value ?? (report.DataSource is HrReportDataSources.PayrollStatement or HrReportDataSources.PayrollRegister ? "Unavailable" : string.Empty)))
 						.FontSize(fontSize);
 				}
 
@@ -164,18 +163,4 @@ public class HRPdfService : ITransientDependency
 		});
 	}
 
-	private static string Sanitize(string value)
-	{
-		if (string.IsNullOrEmpty(value))
-		{
-			return string.Empty;
-		}
-
-		var withoutMarkup = value.Contains('<') && value.Contains('>')
-			? Regex.Replace(value, "<[^>]*>", string.Empty)
-			: value;
-		return withoutMarkup.Contains('&')
-			? WebUtility.HtmlDecode(withoutMarkup)
-			: withoutMarkup;
-	}
 }

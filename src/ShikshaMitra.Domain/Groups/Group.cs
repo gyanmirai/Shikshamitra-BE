@@ -182,12 +182,14 @@ public class Group : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
     public IEnumerable<GroupStudentRule> GetRuleBasedStudentRules()
     {
-        return StudentRules.Where(r => r.SelectionType == GroupSelectionType.RuleBased);
+        return StudentRules.Where(r => r.SelectionType == GroupSelectionType.RuleBased)
+            .OrderBy(r => r.Position).ThenBy(r => r.Id);
     }
 
     public IEnumerable<GroupEmployeeRule> GetRuleBasedEmployeeRules()
     {
-        return EmployeeRules.Where(r => r.SelectionType == GroupSelectionType.RuleBased);
+        return EmployeeRules.Where(r => r.SelectionType == GroupSelectionType.RuleBased)
+            .OrderBy(r => r.Position).ThenBy(r => r.Id);
     }
 
     #endregion
@@ -206,12 +208,14 @@ public class Group : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
     public IEnumerable<GroupStudentRule> GetNameBasedStudentRules()
     {
-        return StudentRules.Where(r => r.SelectionType == GroupSelectionType.NameBased);
+        return StudentRules.Where(r => r.SelectionType == GroupSelectionType.NameBased)
+            .OrderBy(r => r.Position).ThenBy(r => r.Id);
     }
 
     public IEnumerable<GroupEmployeeRule> GetNameBasedEmployeeRules()
     {
-        return EmployeeRules.Where(r => r.SelectionType == GroupSelectionType.NameBased);
+        return EmployeeRules.Where(r => r.SelectionType == GroupSelectionType.NameBased)
+            .OrderBy(r => r.Position).ThenBy(r => r.Id);
     }
 
     #endregion

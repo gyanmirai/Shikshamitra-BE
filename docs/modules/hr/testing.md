@@ -250,6 +250,10 @@ The script reports a failed check for missing results, skipped tests or failures
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
 Run `bash scripts/deployment/check-hr-release.sh` from the repository root with the PostgreSQL client, Python 3 and pinned SDK available.
 Every run creates separate fresh databases and leaves disposal to the owner of the instance.
+For tests that issue payslips, use `PayrollTestHelper.CreatePayrollBankForMonthAsync` to fund the school account for the payroll month.
+Keep the same account on overlapping close requests and receipt retries.
+The funding regression checks rejection of missing and insufficient accounts, then verifies one debit and one additional expense after a successful lock and replay.
+If the first close fails before the payslip insert, inspect its HTTP response before investigating lock contention.
 The concurrent payroll test sends five matching preview requests per school for the same month.
 It checks schools with 1,000 and 275 employees, including every preview and register page, foreign run denials and an out-of-range register page.
 Use the TRX output from the preview suite to compare p50, p95 and p99 across the five endpoints and both staff counts.
@@ -262,6 +266,11 @@ Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Pa
 The final round submits both section decisions concurrently and retries the same principal command in parallel.
 Verify a single principal request for that round, one final notification and one issued payslip per employee.
 Check that the fixture ran without skips.
+Each issuance fixture uses a funded synthetic school bank account for its payroll year.
+
+`PayrollSectionReviewerApi_Tests` checks the stage academic year, exact scope and membership removal.
+On a fresh loopback PostgreSQL database, `PayrollSectionReviewPostgres_Tests` compares intercepted reads for two and twenty role members split evenly across two sections.
+Only matching reviewers should appear and the larger role should add at most one SELECT under the test permission checker.
 
 | Fixture | Connection variable | Checks |
 |---|---|---|
@@ -395,6 +404,11 @@ View permission without employee scope must fail through HTTP before any review 
 Run `AttendanceDeviceEventApi_Tests` and `AutomatedNotificationsApi_Tests` through the HTTP test host.
 Run `AttendanceDevicePostgres_Tests`, `AttendanceMailPostgres_Tests`, `AttendanceHistoryPostgres_Tests` and `Concurrent_school_device_bursts` separately with a different empty loopback `payroll_tests_*` database in `PAYROLL_TEST_POSTGRES` for each selection.
 Use only the synthetic loopback SMTP capture in the mail fixture.
+Run `AttendanceMailQueue_Tests` and `AttendanceMailState_Tests` for payload validation, startup limits, cancellation and retry rules.
+The mail fixture replaces the [queue adapter](architecture.md#staff-attendance-email-queue) on a publisher host with a recording queue.
+Verify that a full queue pauses scheduling, a later pass respects the configured budget and publication alone leaves the retry pending.
+Simulate a school-specific timeout and drop another school's accepted batch to check that polling recovers pending work.
+Replay the same batch on two consumers and check that the mailbox receives one copy.
 Check provider acceptance, transient and permanent rejection, cancellation and duplicate claims independently of the history screen.
 Verify that two workers serve the smaller school while older messages remain in the larger school and that the next window reaches school 101.
 The history fixture checks pending items oldest first and failed items newest first at four concurrent readers over 10,000 school messages and 1,000 messages in another school.

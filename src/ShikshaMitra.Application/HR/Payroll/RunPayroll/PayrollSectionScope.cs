@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using Volo.Abp;
 using Volo.Abp.Authorization;
@@ -51,24 +52,39 @@ public class PayrollSectionScope(
 				stage.Id,
 				stage.Name,
 				Medium = stage.EducationMedium.Name,
-				Board = stage.EducationMedium.EducationBoard,
+				// The board's display properties are unmapped. Selecting them loads its entire academic hierarchy.
+				stage.EducationMedium.EducationBoard.Type,
+				stage.EducationMedium.EducationBoard.ExtraProperties,
+				stage.EducationMedium.EducationBoard.AcademicYearId,
 				Year = stage.EducationMedium.EducationBoard.AcademicYear.Name
 			}));
-		return stageRows.Select(row => new PayrollSectionOptionDto(
-			row.Id, $"{row.Name} ({row.Medium}, {row.Board.CustomName ?? row.Board.Name}, {row.Year})"))
-			.OrderBy(x => x.Name).ThenBy(x => x.Id).ToArray();
+		return stageRows.Select(row =>
+		{
+			row.ExtraProperties.TryGetValue("CustomName", out var custom);
+			var board = custom?.ToString() ?? EducationBoardNames.DisplayName(row.Type);
+			return new PayrollSectionOptionDto(row.Id, $"{row.Name} ({row.Medium}, {board}, {row.Year})")
+				{ AcademicYearId = row.AcademicYearId };
+		}).OrderBy(x => x.Name).ThenBy(x => x.Id).ToArray();
 	}
 
 	public async Task<(string? StageName, string? RoleName)> GetRouteNamesAsync(Guid stageId, Guid roleId) =>
 		((await stages.FindAsync(stage => stage.Id == stageId && stage.TenantId == tenant.Id))?.Name,
 			(await roles.FindAsync(role => role.Id == roleId && role.TenantId == tenant.Id))?.Name);
 
-	public async Task<string?> GetUserNameAsync(Guid userId)
+	public async Task<string?> GetUserNameAsync(Guid userId) =>
+		(await GetUserNamesAsync([userId])).GetValueOrDefault(userId);
+
+	internal async Task<Dictionary<Guid, string>> GetUserNamesAsync(Guid[] userIds)
 	{
-		var user = await users.FindAsync(user => user.Id == userId && user.TenantId == tenant.Id);
-		if (user == null) return null;
-		var fullName = $"{user.Name} {user.Surname}".Trim();
-		return fullName.Length > 0 ? fullName : user.UserName;
+		if (userIds.Length == 0) return [];
+		var accounts = await queries.ToListAsync((await users.GetQueryableAsync())
+			.Where(user => user.TenantId == tenant.Id && Enumerable.Contains(userIds, user.Id))
+			.Select(user => new { user.Id, user.Name, user.Surname, user.UserName }));
+		return accounts.ToDictionary(user => user.Id, user =>
+		{
+			var fullName = $"{user.Name} {user.Surname}".Trim();
+			return fullName.Length > 0 ? fullName : user.UserName;
+		});
 	}
 
 	public async Task<Guid[]> GetRoleIdsAsync(Guid userId)

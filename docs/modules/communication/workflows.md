@@ -23,8 +23,8 @@ TL;DR: use the shared application services and let the server determine eligible
 
 1. Parent selects an active linked child and an eligible assigned teacher.
 2. Parent requests the date/time, duration, and reason; the service saves Pending.
-3. A pending request may be cancelled by the requesting parent, or approved/declined only by its designated teacher.
-4. The teacher decision and optional decline reason appear in parent history; the inbox reports the decision.
+3. A pending request may be cancelled by the requesting parent, or approved/declined by its designated teacher or authorized web staff with access to the student.
+4. The decision and optional decline reason appear in parent history; the inbox reports the decision. Web staff can review approval and rejection notes in the appointment worklist.
 
 ## School schedule
 
@@ -32,4 +32,14 @@ TL;DR: use the shared application services and let the server determine eligible
 2. Family list/calendar and details query occurrences for the selected authorized child.
 3. A parent accepts or declines a future RSVP-enabled occurrence for that child; other invited children's answers are independent.
 4. Existing reminders and cancellations appear in the family inbox. Students can view occurrences but do not respond via the family API.
+5. Email invitations and reminders include named document download links. Opening a link requires a signed-in recipient with access to the schedule.
 
+
+## Staff announcement delivery
+
+1. An announcement is Draft until scheduled, Scheduled until publish time, Delivered from publish time and Completed from due time. A removed announcement is Deleted.
+2. Delivered shows Sending, Sent and Failed delivery counts. Completed shows Sent and Failed, with Sending while deliveries are pending.
+3. Staff with full audience scope can inspect delivery rows with GR number and class/division for student recipients. Staff with Announcement Send may retry individual or all eligible failed deliveries even after the due time.
+4. Retries preserve the lifecycle status, update channel outcomes, and record previous attempt outcomes. Deliveries with unconfirmed provider acceptance are excluded from retry to avoid duplicates.
+
+5. Announcement email includes named links to the attached documents. Document links use the existing authenticated file service.

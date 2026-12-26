@@ -97,6 +97,9 @@ public class UserSelectionFilterDto
     /// </summary>
     public RuleOperator Operator { get; set; }
 
+    [EnumDataType(typeof(RuleConjunction))]
+    public RuleConjunction Conjunction { get; set; } = RuleConjunction.And;
+
     /// <summary>
     /// Value to compare against
     /// </summary>

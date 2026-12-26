@@ -25,9 +25,7 @@ public class PayrollLockReceipts(
 	private const string LockCommand = "DIRECT_LOCK";
 
 	internal async Task<PayrollLockResponse?> TryReplayAsync(
-		Guid operationId,
-		RunPayrollRequest request,
-		string internalMonthYear)
+		Guid operationId, RunPayrollRequest request, string internalMonthYear)
 	{
 		await revisions.LockAsync();
 		var receipt = await FindReceiptAsync(operationId);
@@ -162,9 +160,7 @@ public class PayrollLockReceipts(
 			Reason = request.SectionReviewOverrideReason?.Trim(), request.BankAccountId
 		}) : PayrollSubmissionEvidence.Fingerprint(new
 		{
-			Month = month,
-			AcademicYearId = academicYearId,
-			request.PreviewRunId,
+			Month = month, AcademicYearId = academicYearId, request.PreviewRunId,
 			EmployeeIds = request.EmployeeIds?.Distinct().OrderBy(id => id).ToArray(),
 			Reason = request.SectionReviewOverrideReason?.Trim()
 		});

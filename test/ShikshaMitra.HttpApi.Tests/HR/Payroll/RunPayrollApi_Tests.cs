@@ -417,15 +417,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		var reviewBody = await reviewResponse.Content.ReadAsStringAsync();
 		reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
 
-		var lockResponse = await Client.PostAsJsonAsync(
-			BaseUrl,
-			new RunPayrollRequest
-			{
-				Month = "2026-03",
-				PreviewRunId = LastPreviewId("2026-03"),
-				EmployeeIds = new List<Guid> { employee.Id }
-			},
-			JsonOptions);
+		using var lockResponse = await LockAsync(employee.Id, "2026-03");
 		var lockBody = await lockResponse.Content.ReadAsStringAsync();
 		lockResponse.StatusCode.ShouldBe(HttpStatusCode.OK, lockBody);
 
@@ -758,15 +750,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			var reviewBody = await reviewResponse.Content.ReadAsStringAsync();
 			reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
 
-			var lockResponse = await Client.PostAsJsonAsync(
-				BaseUrl,
-				new RunPayrollRequest
-				{
-					Month = month,
-				PreviewRunId = LastPreviewId(month),
-					EmployeeIds = new List<Guid> { employee.Id }
-				},
-				JsonOptions);
+			using var lockResponse = await LockAsync(employee.Id, month);
 			var lockBody = await lockResponse.Content.ReadAsStringAsync();
 			lockResponse.StatusCode.ShouldBe(HttpStatusCode.OK, lockBody);
 
@@ -1926,6 +1910,22 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		return salarySlip;
 	}
 
+	private async Task<RunPayrollRequest> CreateFundedLockAsync(Guid employeeId, string month)
+	{
+		var (year, monthNumber, _) = PayrollRunRules.ParseMonth(month);
+		return new RunPayrollRequest
+		{
+			OperationId = Guid.NewGuid(),
+			Month = month,
+			PreviewRunId = LastPreviewId(month),
+			EmployeeIds = [employeeId],
+			BankAccountId = await PayrollTestHelper.CreatePayrollBankForMonthAsync(Factory, Client, new DateTime(year, monthNumber, 1))
+		};
+	}
+
+	private async Task<HttpResponseMessage> LockAsync(Guid employeeId, string month) =>
+		await Client.PostAsJsonAsync(BaseUrl, await CreateFundedLockAsync(employeeId, month), JsonOptions);
+
 	private async Task ReviewAndLockPayrollAsync(Guid employeeId, string month)
 	{
 		var reviewResponse = await Client.PostAsJsonAsync(
@@ -1941,13 +1941,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
 		await AssertSnapshotAdjustmentsMatchAsync(employeeId, month);
 
-		var request = new RunPayrollRequest
-		{
-			OperationId = Guid.NewGuid(),
-			Month = month,
-			PreviewRunId = LastPreviewId(month),
-			EmployeeIds = new List<Guid> { employeeId }
-		};
+		var request = await CreateFundedLockAsync(employeeId, month);
 		var receiptUrl = $"{BaseUrl}/locks/{request.OperationId}";
 		(await Client.GetAsync(receiptUrl)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
 		var lockResponse = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);

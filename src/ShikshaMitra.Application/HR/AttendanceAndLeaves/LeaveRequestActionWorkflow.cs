@@ -27,6 +27,7 @@ public partial class LeaveRequestActionWorkflow(
 	IEmployeeShiftWriteFence shiftFence,
 	PayrollSnapshotReviewInvalidator payrollSnapshotReviewInvalidator,
 	LeaveShiftCoverageService shiftCoverage,
+	LeaveWorkedDayGuard workedDays,
 	HrAvailabilityWriteGuard availability,
 	AttendancePayrollWriteGuard payrollWriteGuard,
 	LeaveEarlyReturnService earlyReturns,
@@ -78,6 +79,9 @@ public partial class LeaveRequestActionWorkflow(
 			leaveRule,
 			approvedLeaveUnits,
 			start);
+
+		await workedDays.EnsureConfirmedAsync(leave.EmployeeId, leave.StartDateOnly, leave.EndDateOnly, leave.HalfDay,
+			leaveRule.PaidType, leavePolicy.AcademicYearId, input?.ConfirmedWorkedDates);
 
 		await employeeLeaveManager.ApproveAsync(
 			leave,

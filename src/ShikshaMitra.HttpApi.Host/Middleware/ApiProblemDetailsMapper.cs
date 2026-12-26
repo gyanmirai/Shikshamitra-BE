@@ -144,6 +144,7 @@ public static class ApiProblemDetailsMapper
 			HRErrorCodes.AttendanceWritesPaused or HRErrorCodes.AttendanceAvailabilityChanged => StatusCodes.Status409Conflict,
 			HRErrorCodes.AttendanceTimeZoneUnavailable or HRErrorCodes.AttendanceTimeZoneConflict or
 				HRErrorCodes.AttendanceTimeZoneSettingChanged or HRErrorCodes.LeaveHalfDayPreviewStale or
+				HRErrorCodes.LeaveWorkedDaysConfirmationRequired or
 				HRErrorCodes.AttendanceImportEmployeeIdentityUnavailable or
 				HRErrorCodes.TakeAttendanceEditorRefreshRequired or HRErrorCodes.AttendanceImportEditorRefreshRequired => StatusCodes.Status409Conflict,
 			HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed => StatusCodes.Status409Conflict,
@@ -154,7 +155,7 @@ public static class ApiProblemDetailsMapper
 			HRErrorCodes.CompensationPreviewStale or HRErrorCodes.PfManagementChanged => StatusCodes.Status409Conflict,
 			"HR:Payroll:StatutoryProfileConflict" or "HR:Payroll:PfCoverageSaveConflict" or "HR:Payroll:CompensationSaveConflict" or
 			"HR:Payroll:SalaryTemplateSaveConflict" => StatusCodes.Status409Conflict,
-			HRErrorCodes.EsiConfigurationLocked or HRErrorCodes.EsiConfigurationCancellationInvalid => StatusCodes.Status409Conflict,
+			HRErrorCodes.EsiConfigurationLocked or HRErrorCodes.EsiConfigurationCancellationInvalid or HRErrorCodes.PfCoverageMonthLocked => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeaveAttachmentNotFound => StatusCodes.Status404NotFound,
 			HRErrorCodes.LeaveFileTooLarge => StatusCodes.Status413PayloadTooLarge,
 			ValidationErrorCode => StatusCodes.Status400BadRequest,

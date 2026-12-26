@@ -15,6 +15,7 @@ namespace ShikshaMitra.HR.Policies;
 public class WorkCalendarHolidaySnapshotService(
 	IRepository<WorkCalendarHoliday, Guid> holidaySnapshotRepository,
 	IRepository<Holiday, Guid> centralHolidayRepository,
+	WorkCalendarHolidayResolver holidayResolver,
 	IRepository<AcademicYear, Guid> academicYearRepository)
 	: ApplicationService, ITransientDependency
 {
@@ -28,16 +29,9 @@ public class WorkCalendarHolidaySnapshotService(
 		return rows.Select(HrPolicyMapping.ToDto).ToList();
 	}
 
-	public async Task<Dictionary<Guid, WorkCalendarHolidaySummaryDto>> GetHolidaySummariesAsync(List<Guid> policyIds)
+	public async Task<Dictionary<Guid, WorkCalendarHolidaySummaryDto>> GetHolidaySummariesAsync(List<WorkCalendarPolicy> calendars)
 	{
-		if (policyIds.Count == 0)
-		{
-			return new Dictionary<Guid, WorkCalendarHolidaySummaryDto>();
-		}
-
-		var query = await holidaySnapshotRepository.GetQueryableAsync();
-		var holidays = await AsyncExecuter.ToListAsync(query.Where(x => policyIds.Contains(x.WorkCalendarPolicyId)));
-		return holidays
+		return (await holidayResolver.GetRowsAsync(calendars))
 			.Select(HrPolicyMapping.ToDto)
 			.GroupBy(x => x.WorkCalendarPolicyId!.Value)
 			.ToDictionary(x => x.Key, x => HrPolicyMapping.BuildHolidaySummary(x));

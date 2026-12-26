@@ -219,18 +219,40 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			$"{BaseUrl}?month=2026-05&academicYearId={Factory.SeededAcademicYearId}&page=0&pageSize=100&forceRefresh=true");
 		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
 
-		item.BasisDays.ShouldBe(0);
-		item.PayableDays.ShouldBe(0);
-		item.IssueCodes.ShouldContain("NO_WORKING_DAYS");
+		item.BasisDays.ShouldBe(31);
+		item.PayableDays.ShouldBe(31);
+		item.IssueCodes.ShouldNotContain("NO_WORKING_DAYS");
 		item.IssueCodes.ShouldNotContain("NO_ATTENDANCE");
 		item.IssueCodes.ShouldNotContain("PAYROLL_POLICY_CONFIGURATION");
 		item.IssueCodes.ShouldNotContain("MISSING_SALARY_STRUCTURE");
 		item.FullGrossSalary.ShouldBeGreaterThan(0);
-		item.GrossSalary.ShouldBe(0);
-		item.NetPay.ShouldBe(0);
+		item.GrossSalary.ShouldBe(item.FullGrossSalary);
+		item.NetPay.ShouldBeGreaterThan(0);
 
-		preview.Readiness.CanLock.ShouldBeFalse();
-		preview.Readiness.BlockingIssues.ShouldContain("NO_WORKING_DAYS");
+		preview.Readiness.BlockingIssues.ShouldNotContain("NO_WORKING_DAYS");
+	}
+
+	[PayrollWorkflowPostgresFact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Staff_who_join_during_a_month_of_holidays_are_paid_from_joining_without_attendance()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
+			Client,
+			"PayrollVacationJoin",
+			dateOfJoining: new DateTime(2026, 5, 17, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await AssignSalaryStructureAsync(employee.Id, "PayrollVacationJoin");
+
+		var preview = await GetPreviewFromQueryAsync(
+			$"{BaseUrl}?month=2026-05&academicYearId={Factory.SeededAcademicYearId}&page=0&pageSize=100&forceRefresh=true");
+		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
+
+		item.BasisDays.ShouldBe(31);
+		item.PayableDays.ShouldBe(15);
+		item.IssueCodes.ShouldNotContain("NO_ATTENDANCE");
+		item.IssueCodes.ShouldNotContain("PAYROLL_DAY_COVERAGE_REQUIRED");
+		item.GrossSalary.ShouldBe(item.FullGrossSalary * 15m / 31m, 1m);
 	}
 
 	[PayrollWorkflowPostgresFact]
@@ -264,7 +286,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 		var firstPreview = await GetPreviewFromQueryAsync(
 			$"{BaseUrl}?month=2026-05&academicYearId={Factory.SeededAcademicYearId}&page=0&pageSize=100&forceRefresh=true");
-		firstPreview.Items.Single(x => x.EmployeeId == employee.Id).BasisDays.ShouldBe(0);
+		firstPreview.Items.Single(x => x.EmployeeId == employee.Id).BasisDays.ShouldBe(31);
 
 		await CorruptPayrollSnapshotBasisAsync(employee.Id, "2026-05");
 
@@ -272,9 +294,9 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			$"{BaseUrl}?month=2026-05&academicYearId={Factory.SeededAcademicYearId}&page=0&pageSize=100&forceRefresh=false");
 		var refreshedItem = refreshedPreview.Items.Single(x => x.EmployeeId == employee.Id);
 
-		refreshedItem.BasisDays.ShouldBe(0);
-		refreshedItem.PayableDays.ShouldBe(0);
-		refreshedItem.IssueCodes.ShouldContain("NO_WORKING_DAYS");
+		refreshedItem.BasisDays.ShouldBe(31);
+		refreshedItem.PayableDays.ShouldBe(31);
+		refreshedItem.IssueCodes.ShouldNotContain("NO_WORKING_DAYS");
 		refreshedItem.IssueCodes.ShouldNotContain("NO_ATTENDANCE");
 	}
 
@@ -342,7 +364,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 	[PayrollWorkflowPostgresFact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Payroll_Register_Should_Report_No_Working_Days_For_Final_Month_Inactive_Employee_During_Holiday()
+	public async Task Payroll_Register_Should_Pay_Final_Month_Inactive_Employee_During_Holiday()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
@@ -356,9 +378,9 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		var mayPreview = await GetPreviewFromQueryAsync(
 			$"{BaseUrl}?month=2026-05&page=0&pageSize=100&forceRefresh=true");
 		var item = mayPreview.Items.Single(x => x.EmployeeId == employee.Id);
-		item.BasisDays.ShouldBe(0);
-		item.PayableDays.ShouldBe(0);
-		item.IssueCodes.ShouldContain("NO_WORKING_DAYS");
+		item.BasisDays.ShouldBe(31);
+		item.PayableDays.ShouldBe(31);
+		item.IssueCodes.ShouldNotContain("NO_WORKING_DAYS");
 		item.IssueCodes.ShouldNotContain("NO_ATTENDANCE");
 		item.IssueCodes.ShouldContain("MISSING_SALARY_STRUCTURE");
 	}

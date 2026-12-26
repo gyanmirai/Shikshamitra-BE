@@ -122,7 +122,8 @@ public partial class LeaveManagementApi_Tests
 		admin.PatchAsJsonAsync($"{BaseUrl}/{id}/approve", new LeaveApprovalRequestDto { Remarks = "Approved by admin" }, JsonOptions);
 
 	private async Task<HttpResponseMessage> SubmitLeaveAsync(
-		HttpClient admin, Guid employeeId, DateTime start, DateTime end, string clock = "", string paidType = "Unpaid")
+		HttpClient admin, Guid employeeId, DateTime start, DateTime end, string clock = "", string paidType = "Unpaid",
+		DateOnly? confirmedWorkedDate = null)
 	{
 		using var form = new MultipartFormDataContent();
 		form.Add(new StringContent(employeeId.ToString()), "forEmployeeId");
@@ -130,6 +131,7 @@ public partial class LeaveManagementApi_Tests
 		form.Add(new StringContent(start.ToString("yyyy-MM-dd") + clock), "startDate");
 		form.Add(new StringContent(end.ToString("yyyy-MM-dd") + clock), "endDate");
 		form.Add(new StringContent("Synthetic school leave"), "reason");
+		if (confirmedWorkedDate is { } worked) form.Add(new StringContent(worked.ToString("yyyy-MM-dd")), "confirmedWorkedDates");
 		return await admin.PostAsync($"{BaseUrl}?academicYearId={AcademicYearId}", form);
 	}
 

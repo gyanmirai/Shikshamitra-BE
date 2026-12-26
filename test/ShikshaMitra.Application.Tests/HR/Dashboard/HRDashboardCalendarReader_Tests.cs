@@ -2,16 +2,20 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using ShikshaMitra.Groups;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.Calendar.Holidays;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
+using Volo.Abp.MultiTenancy;
 using Xunit;
 
 namespace ShikshaMitra.HR.Dashboard;
@@ -39,8 +43,9 @@ public class HRDashboardCalendarReader_Tests
 		groups.GetListForStaffMatchingAsync(year.Id, Arg.Is<Guid[]>(ids => ids.Length == 1 && ids[0] == group.Id))
 			.Returns(new List<Group> { group });
 		var assignments = new List<HrPolicyAssignment> { Assignment(Guid.NewGuid(), start.AddDays(1)) };
+		var resolver = HolidayResolver(calendar);
 		var reader = new HRDashboardCalendarReader(Repository(year), Repository(assignments), Repository(policy),
-			Repository(calendar), Repository<WorkCalendarHoliday>(), groups, new AsyncQueryableExecuter([]));
+			Repository(calendar), resolver, groups, new AsyncQueryableExecuter([]));
 
 		var before = await reader.ReadAsync([employee, other], [day]);
 		before.Find(employee.Id, day).ShouldBe(default);
@@ -55,6 +60,47 @@ public class HRDashboardCalendarReader_Tests
 		HrPolicyAssignment Assignment(Guid target, DateTime from) =>
 			new(Guid.NewGuid(), tenant, year.Id, HrPolicyAssignmentTargetType.Group,
 				target.ToString("D"), null, policy.Id, Guid.NewGuid(), null, from, null, true, 1);
+	}
+
+	[Theory]
+	[InlineData(WorkCalendarHolidaySyncMode.LinkedWithOverrides, false, false)]
+	[InlineData(WorkCalendarHolidaySyncMode.LinkedWithOverrides, true, true)]
+	[InlineData(WorkCalendarHolidaySyncMode.Snapshot, false, true)]
+	public async Task A_school_holiday_is_a_day_off_only_for_linked_calendars_that_keep_it(
+		WorkCalendarHolidaySyncMode mode, bool removed, bool working)
+	{
+		var tenant = Guid.NewGuid();
+		var day = new DateOnly(2026, 10, 13);
+		var start = day.ToDateTime(TimeOnly.MinValue);
+		var year = new AcademicYear(Guid.NewGuid(), tenant, "2026", start.AddDays(-30), start.AddDays(30));
+		var calendar = new WorkCalendarPolicy(Guid.NewGuid(), tenant, year.Id, "Staff calendar", HrPolicyStatus.Active,
+			year.StartDate, year.EndDate, AttendanceWeeklyOffPattern.SaturdaySunday, [], mode);
+		var policy = new AttendancePolicy(Guid.NewGuid(), tenant, year.Id, calendar.Id, "Attendance",
+			HrPolicyStatus.Active, true, AttendanceCaptureMode.ManualStatus, 80, 50, 0,
+			AttendanceMissingPunchBehavior.RequiresReview, true, 0, 0, AttendancePenaltyType.None, 0,
+			false, 0, false, null, null, AttendanceHolidayWorkBehavior.CompOff, true);
+		var employee = new DashboardEmployee(Guid.NewGuid(), "TEST", "First", null, "Last", Guid.NewGuid(),
+			null, null, null, null, start, null, null);
+		var school = Holiday.Create(tenant, year.Id, "Founders Day", Guid.NewGuid(), day, day);
+		WorkCalendarHoliday[] overrides = removed
+			? [new(Guid.NewGuid(), tenant, year.Id, calendar.Id, day, null, "Founders Day",
+				WorkCalendarHolidaySource.CentralCalendar, school.Id, false, null)]
+			: [];
+		var reader = new HRDashboardCalendarReader(Repository(year), Repository<HrPolicyAssignment>(), Repository(policy),
+			Repository(calendar), HolidayResolver(calendar, overrides, school), Substitute.For<IGroupRepository>(),
+			new AsyncQueryableExecuter([]));
+
+		(await reader.ReadAsync([employee], [day])).Find(employee.Id, day).IsWorkingDay.ShouldBe(working);
+	}
+
+	private static WorkCalendarHolidayResolver HolidayResolver(
+		WorkCalendarPolicy calendar, WorkCalendarHoliday[]? overrides = null, params Holiday[] school)
+	{
+		var services = new ServiceCollection()
+			.AddSingleton<IAsyncQueryableExecuter>(new AsyncQueryableExecuter([]))
+			.AddSingleton(Substitute.For<ICurrentTenant>()).BuildServiceProvider();
+		return new(Repository(calendar), Repository(overrides ?? []), Repository(school))
+			{ LazyServiceProvider = new AbpLazyServiceProvider(services) };
 	}
 
 	private static IRepository<T, Guid> Repository<T>(params T[] rows) where T : class, IEntity<Guid> =>

@@ -148,6 +148,8 @@ public class LeaveRequestCreateDto : LeaveHalfDayConfirmationDto
 	public bool HalfDay { get; set; }
 	public LeaveHalfDaySession? HalfDaySession { get; set; }
 	public string Reason { get; set; } = string.Empty;
+	/// <summary>Days already marked as worked that the person accepts losing pay for.</summary>
+	public List<DateOnly>? ConfirmedWorkedDates { get; set; }
 }
 
 public class LeaveRequestCreatedDto
@@ -166,6 +168,8 @@ public class LeaveRequestDeleteDto
 public class LeaveApprovalRequestDto : LeaveHalfDayConfirmationDto
 {
 	public string? Remarks { get; set; }
+	/// <summary>Days already marked as worked that the approver accepts removing pay for.</summary>
+	public List<DateOnly>? ConfirmedWorkedDates { get; set; }
 }
 
 public class LeaveRejectionRequestDto

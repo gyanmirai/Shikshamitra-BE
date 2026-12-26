@@ -105,8 +105,14 @@ internal static partial class PayrollRunItemBuilder
 			issueCodes.Add(compensation?.ExpectedApplicationChange == true ? "STATUTORY_APPLICATION_COST_VARIANCE" : IssueCodes.CompensationTargetVariance);
 		}
 
-		// Nobody has attendance in a month that began after their last working day.
-		var needsNoAttendance = basis.EmploymentEndDate < new DateOnly(year, month, 1);
+		var monthStart = new DateOnly(year, month, 1);
+		var firstDay = employmentStartDate > monthStart ? employmentStartDate.Value : monthStart;
+		var lastPaidDay = basis.EmploymentEndDate ?? monthStart.AddMonths(1).AddDays(-1);
+		// Nobody has attendance in a month that began after their last working day. Calendar and manual
+		// days also pay staff whose days that month were all holidays, so there is nothing to mark.
+		var needsNoAttendance = basis.EmploymentEndDate < monthStart ||
+			(basis.EffectiveMode != DayCalculationType.WorkingDays && basis.WorkingUnitsByDate is { } scheduled &&
+			 !scheduled.Any(day => day.Value > 0m && day.Key >= firstDay && day.Key <= lastPaidDay));
 		return new RunPayrollItem
 		{
 			EmployeeId = employee.Id,

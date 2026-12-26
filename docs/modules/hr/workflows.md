@@ -528,6 +528,9 @@ Do not present partial routes as shipped navigation until frontend `hr-menus.ts`
 
 Full-month gross is resolved from the employee compensation basis and saved with the immutable revision.
 The attendance-adjusted Gross Salary equals full-month gross multiplied by payable days divided by salary basis days, using the existing school policies.
+When the working-days rule finds no working day in the month, such as a full summer vacation, payroll uses the calendar days of the month instead.
+Staff employed for the whole month receive the full monthly salary, and staff who join or leave are paid for the calendar days they were employed.
+No attendance is required for a month paid on calendar or manual days when every day the person was employed was a holiday or weekly off.
 Regular earnings must allocate this value completely, with an optional explicit remainder earning.
 Gross-based earning and deduction formulas run against this value and receive no second attendance reduction.
 One-time bonuses and incentives are additional earnings, excluded from this base and included in total earnings and net pay.

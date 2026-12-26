@@ -3,6 +3,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Payroll.Compensation;
@@ -12,6 +13,9 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Security.Claims;
 using Volo.Abp.Authorization;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Uow;
 using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
 using Xunit;
@@ -297,5 +301,69 @@ public class StatutoryCalculationApi_Tests(ShikshaMitraApiTestFactory factory) :
 		(await Client.PutAsJsonAsync(PfUrl, input)).StatusCode.ShouldBe(HttpStatusCode.OK);
 		input.IdempotencyKey = Guid.NewGuid();
 		(await Client.PutAsJsonAsync(PfUrl, input)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+	}
+	[Fact]
+	public async Task Pf_coverage_can_start_in_a_past_month_until_payroll_is_locked_for_it()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		// The 2020 setting keeps this test apart from payroll that other tests lock in later months.
+		var first = new DateTime(2019, 4, 1);
+		var second = new DateTime(2019, 8, 1);
+		var before = (await GetAndReadAsync<PfCoverageSettingsDto>(PfUrl)).History.Select(x => x.Id).ToList();
+		await UseRepositoryAsync<PfCoverageConfiguration>(x => x.InsertAsync(new PfCoverageConfiguration(Guid.NewGuid(),
+			Guid.Parse(TestAuthHandler.TestTenantId), new DateTime(2020, 1, 1), true, "PF-123/ABC", Guid.NewGuid().ToString("N")), true));
+		try
+		{
+			var later = await SaveAsync(second, true);
+			var saved = later.History.Single(x => !x.IsCancelled && x.EffectiveMonth == second);
+			await LockAsync("2019-09");
+
+			// The locked month belongs to the August setting, so an earlier setting leaves it alone.
+			(await SaveAsync(first, false)).History.Single(x => !x.IsCancelled && x.EffectiveMonth == first).IsCovered.ShouldBeFalse();
+
+			using var refused = await SendAsync(second.AddMonths(1), false, saved.Id);
+			refused.StatusCode.ShouldBe(HttpStatusCode.Conflict, await refused.Content.ReadAsStringAsync());
+			(await refused.Content.ReadAsStringAsync()).ShouldContain("HR:Payroll:PfCoverageMonthLocked");
+			using var replaced = await SendAsync(second, false, saved.Id);
+			replaced.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+			(await GetAndReadAsync<PfCoverageSettingsDto>(PfUrl)).History.Single(x => x.Id == saved.Id).IsCancelled.ShouldBeFalse();
+			// After the locked month the school can change it again.
+			(await SaveAsync(second.AddMonths(2), true)).History.ShouldContain(x => x.EffectiveMonth == second.AddMonths(2));
+		}
+		finally
+		{
+			await UseRepositoryAsync<PfCoverageConfiguration>(x => x.DeleteAsync(row => !before.Contains(row.Id), true));
+			await UseRepositoryAsync<PayrollRunItemSnapshot>(x => x.DeleteAsync(row => row.MonthYear == "2019-09", true));
+		}
+
+		Task<System.Net.Http.HttpResponseMessage> SendAsync(DateTime month, bool covered, Guid? expected) =>
+			Client.PutAsJsonAsync(PfUrl, new SavePfCoverageDto
+			{
+				EffectiveMonth = month, IsCovered = covered, EvidenceReference = "PF-123/ABC",
+				ExpectedConfigurationId = expected, IdempotencyKey = Guid.NewGuid()
+			});
+		async Task<PfCoverageSettingsDto> SaveAsync(DateTime month, bool covered)
+		{
+			var expected = (await GetAndReadAsync<PfCoverageSettingsDto>(PfUrl)).History
+				.Where(x => !x.IsCancelled && x.EffectiveMonth <= month).OrderByDescending(x => x.EffectiveMonth).FirstOrDefault()?.Id;
+			using var response = await SendAsync(month, covered, expected);
+			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+			return (await response.Content.ReadFromJsonAsync<PfCoverageSettingsDto>(JsonOptions))!;
+		}
+		Task LockAsync(string month)
+		{
+			var snapshot = new PayrollRunItemSnapshot(Guid.NewGuid(), Guid.Parse(TestAuthHandler.TestTenantId), month, Guid.NewGuid());
+			snapshot.MarkLocked();
+			return UseRepositoryAsync<PayrollRunItemSnapshot>(x => x.InsertAsync(snapshot, true));
+		}
+		async Task UseRepositoryAsync<TEntity>(Func<IRepository<TEntity, Guid>, Task> action)
+			where TEntity : class, Volo.Abp.Domain.Entities.IEntity<Guid>
+		{
+			using var scope = Factory.Services.CreateScope();
+			using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			await action(scope.ServiceProvider.GetRequiredService<IRepository<TEntity, Guid>>());
+			await uow.CompleteAsync();
+		}
 	}
 }

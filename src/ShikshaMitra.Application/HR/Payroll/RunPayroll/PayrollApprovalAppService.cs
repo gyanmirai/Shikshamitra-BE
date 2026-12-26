@@ -11,25 +11,29 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 [RemoteService(false)]
 [Authorize]
-public class PayrollApprovalAppService(PayrollApprovalSettingsWorkflow settings, PayrollSubmissionWorkflow submissions, PayrollApprovalAccess access)
+public class PayrollApprovalAppService(PayrollApprovalAccess access)
 	: ApplicationService, IPayrollApprovalAppService
 {
+	// Settings reads do not need the submission, issuance or notification services.
+	private PayrollApprovalSettingsWorkflow Settings => LazyServiceProvider.LazyGetRequiredService<PayrollApprovalSettingsWorkflow>();
+	private PayrollSubmissionWorkflow Submissions => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionWorkflow>();
+
 	[Authorize(Permission.View)]
-	public virtual Task<PayrollApprovalSettingsDto> GetSettingsAsync() => settings.GetAsync();
+	public virtual Task<PayrollApprovalSettingsDto> GetSettingsAsync() => Settings.GetAsync();
 
 	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public virtual Task<List<PayrollApproverDto>> GetApproversAsync(string? search) => access.GetApproversAsync(search);
 
 	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public virtual Task<PayrollApprovalSettingsDto> ConfigureWorkflowAsync(ConfigurePayrollWorkflowCommand command) =>
-		settings.ConfigureWorkflowAsync(command);
+		Settings.ConfigureWorkflowAsync(command);
 
 	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public virtual Task<PayrollApprovalSettingsDto> ConfigureAsync(ConfigurePayrollApprovalCommand command) =>
-		settings.ConfigureAsync(command);
+		Settings.ConfigureAsync(command);
 
 	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
-	public virtual Task<PayrollSectionOptionsDto> GetSectionOptionsAsync() => settings.GetSectionOptionsAsync();
+	public virtual Task<PayrollSectionOptionsDto> GetSectionOptionsAsync() => Settings.GetSectionOptionsAsync();
 
 	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public virtual Task<List<PayrollApproverDto>> GetSectionReviewersAsync(Guid stageId, Guid roleId) =>
@@ -37,39 +41,39 @@ public class PayrollApprovalAppService(PayrollApprovalSettingsWorkflow settings,
 
 	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public virtual Task<PayrollApprovalSettingsDto> ConfigureSectionsAsync(ConfigurePayrollSectionsCommand command) =>
-		settings.ConfigureSectionsAsync(command);
+		Settings.ConfigureSectionsAsync(command);
 
 	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public virtual Task<PayrollApprovalSettingsDto> ChangeModeAsync(string action, PayrollApprovalSettingsCommand command) =>
-		settings.ChangeModeAsync(action, command);
+		Settings.ChangeModeAsync(action, command);
 
 	public virtual async Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input)
 	{
 		await EnsureSubmissionAccessAsync();
-		return await submissions.GetListAsync(input);
+		return await Submissions.GetListAsync(input);
 	}
 
 	public virtual async Task<PayrollSubmissionDetailDto> GetAsync(Guid id)
 	{
 		await EnsureSubmissionAccessAsync();
-		return await submissions.GetAsync(id);
+		return await Submissions.GetAsync(id);
 	}
 
 	[Authorize(Permission.View), Authorize(Permission.Submit)]
-	public virtual Task<PayrollSubmissionDto> SubmitAsync(SubmitPayrollCommand command) => submissions.SubmitAsync(command);
+	public virtual Task<PayrollSubmissionDto> SubmitAsync(SubmitPayrollCommand command) => Submissions.SubmitAsync(command);
 
 	[Authorize(Permission.View), Authorize(Permission.Submit)]
 	public virtual Task<List<PayrollSectionAssignmentOptionDto>> GetSectionAssignmentsAsync(PayrollSectionAssignmentInput input) =>
-		settings.GetSectionAssignmentsAsync(input);
+		Settings.GetSectionAssignmentsAsync(input);
 
 	[Authorize(Permission.View), Authorize(Permission.Submit)]
 	public virtual Task<List<PayrollSubmissionDto>> SubmitSectionsAsync(SubmitPayrollCommand command) =>
-		submissions.SubmitSectionsAsync(command);
+		Submissions.SubmitSectionsAsync(command);
 
 	public virtual async Task<PayrollSubmissionDto> ResolveAsync(Guid id, string action, ResolvePayrollSubmissionCommand command)
 	{
 		await EnsureSubmissionAccessAsync();
-		return await submissions.ResolveAsync(id, action, command);
+		return await Submissions.ResolveAsync(id, action, command);
 	}
 
 	private async Task EnsureSubmissionAccessAsync()

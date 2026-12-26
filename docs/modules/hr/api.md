@@ -632,6 +632,13 @@ Finalized employees are excluded before recalculation.
 | `POST /api/hr/table-exports` with `table=payroll-review-sheet` | Requires Run Payroll ExportReview and View. Exports an exact reviewed preview selection or the exact pending submission version in Excel or PDF. |
 
 The [approval workflow](workflows.md#payroll-approval-and-section-review) defaults to direct finalization (`Legacy`).
+Each stage in the section options includes its `academicYearId` so clients can prioritize the selected year while retaining routes for other years.
+Roles are school-wide and have no academic year.
+Reviewer discovery checks active membership, effective permissions and stage scope in the current request.
+Submission and review still check the actual staff in each batch.
+For principal approval, use the same `academicYearId` for the preview, reviews and submission.
+At finalization, send the `bankAccountId` of an active school account for that year with an opening balance and enough available funds for the net payroll.
+The operator with Run Payroll Lock can check balances at `GET /api/payroll/run/funding-options?academicYearId={id}`.
 Send `mode`, `sectionRoutes`, `approverId`, `alternateApproverId`, `allowSelfFinalization`, `expectedVersion` and a nonblank `reason` to the workflow endpoint.
 Supply unique stage and role pairs with one role per stage for `SectionReview` and `Combined`, or an empty array otherwise.
 Supply a primary and optionally a distinct alternate for `Active` and `Combined`, or nulls otherwise.

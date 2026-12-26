@@ -180,6 +180,7 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 		(await Factory.ReadHrCapturesAsync()).Count(x => x.EventKey == HrNotificationEventKeys.PayrollApprovalRequested &&
 			x.SourceId == ready.Id).ShouldBe(1);
 		var final = Command(ready);
+		final.BankAccountId = await PayrollTestHelper.CreatePayrollBankAsync(Client, year);
 		var decisions = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ =>
 			PostAsync<PayrollSubmissionDto>(deputyClient, $"{url}/{parent.Id}/finalize", final)));
 		decisions.ShouldAllBe(decision => decision.State == PayrollSubmission.Finalized);

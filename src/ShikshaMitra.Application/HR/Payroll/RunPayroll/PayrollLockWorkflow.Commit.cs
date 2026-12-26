@@ -86,7 +86,9 @@ public partial class PayrollLockWorkflow
 		var payingBank = await funding.RequireFundsAsync(lockCalendar.AcademicYearId ?? throw new BusinessException("Finance:PayrollCategoryMissing"),
 			request.BankAccountId, snapshotByEmployee.Values.Sum(x => x.NetPay));
 		await issuance.EnsureSchoolConfiguredAsync();
-		var result = await batchProcessor.ProcessAsync(employees, snapshotByEmployee, request.Month, requireAll: sectionReview);
+		var payrollBatchId = guidGenerator.Create();
+		var result = await batchProcessor.ProcessAsync(employees, snapshotByEmployee, request.Month,
+			new PayrollExpenseLink(payrollBatchId, payingBank.Id), requireAll: sectionReview);
 		if (sectionReviewPlan != null)
 		{
 			var issued = await salarySlipRepository.GetListAsync(x =>
@@ -99,7 +101,6 @@ public partial class PayrollLockWorkflow
 			await sectionReviewLock.RecordOverridesAsync(sectionReviewPlan);
 		}
 		var issuedIds = result.Outcomes.Where(x => x.Kind == PayrollReceiptOutcomeKind.Issued).Select(x => x.EmployeeId).ToArray();
-		var payrollBatchId = guidGenerator.Create();
 		if (issuedIds.Length > 0)
 			await funding.RecordAsync(payingBank, payrollBatchId, request.Month,
 				issuedIds.Sum(id => snapshotByEmployee[id].NetPay), issuedIds.Length);

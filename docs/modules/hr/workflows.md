@@ -642,6 +642,24 @@ Retrying a previously failed delivery requires an explicit new delivery attempt 
 The account workflow sends no address-verification message and does not relax the host's existing bearer-token validation policy.
 
 Unpaid monetary correction starts a reasoned draft with recorded attendance and an immutable copy of the source calculation evidence.
+It also starts with the issued one-off earnings, deductions and TDS, which HR can change, remove or add in the same draft.
+The month's original payroll adjustments are never edited.
+Lines posted by year-end leave, final settlement or late arrivals stay read-only, and the late-arrival deduction still follows the corrected attendance.
+PF, ESI and Professional Tax are always recalculated and cannot be typed.
+
+| Change | Payslip not yet paid | Payslip already paid |
+| --- | --- | --- |
+| Add or increase a one-off earning | Reissue | Pay the difference in a later payroll |
+| Reduce or remove a one-off earning | Reissue | Recover it in a later payroll within the existing deduction limit |
+| Reduce or remove a one-off deduction | Reissue | Refund it in a later payroll |
+| Add or increase a one-off deduction | Reissue | Rejected, add it to the next open payroll |
+| Change TDS | Reissue | Rejected, adjust it in the next open payroll |
+
+A renamed deduction counts as a new one because settlement matches lines by name.
+Choose a configured earning component when ESI applies, because an unclassified custom earning blocks review.
+Removing TDS repeats the yearly TDS check, so it needs another TDS line or a recorded reason when tax is still due.
+Record that reason from a month in the same tax year that is not locked.
+Reissuing changes the month's PF, ESI, Professional Tax and TDS reports, so check whether returns already filed need revising.
 Draft calculation reuses PayrollSnapshotRefresher without overwriting the issued snapshot or derived system adjustments.
 HR can correct clock-in and clock-out alongside attendance status to recalculate overtime and lateness through the same payroll services.
 The correction calculation rejects supplied punches from another attendance date and reversed or equal time ranges, while preserving status-only records, missing punches and the explicit absent-day midnight pair.
@@ -657,7 +675,7 @@ Changing the approver or pausing approval takes effect on the next reissue or se
 Each completed correction writes a payslip_correction audit event with the preparers, the approver and the approval setting version.
 The assigned approver receives an [HR notification](#hr-notifications) when a reviewed correction is ready for a second person.
 The original PDF and correction evidence remain readable.
-Subsequent corrections start from the latest applied correction attendance, including after a non-monetary document replacement, so recalculation cannot silently restore older raw attendance.
+Subsequent corrections start from the latest applied correction amounts and attendance, including after a non-monetary document replacement, so recalculation cannot silently restore an older amount or raw attendance.
 The resulting payroll evidence identifies its attendance source as payslip_correction.
 Cancellation retains the draft and allows payment to proceed; repeated cancellation returns the same cancelled record.
 Pending corrections block payment and non-monetary replacement with an actionable error.
@@ -774,7 +792,8 @@ A row without TDS always needs review when the estimate is above INR 5,075,000.
 Months outside the supported tax year show TDS_RULES_UNAVAILABLE as a warning that does not block locking.
 The check does not judge the amount of a manually entered deduction.
 It cannot see salary from a previous employer or months paid outside this system, so include those in the manual review.
-Payslip corrections skip the check, so earlier payslips issued without TDS remain correctable.
+Payslip corrections skip the check unless they remove an income tax line, so earlier payslips issued without TDS remain correctable.
+TDS withheld through a settled correction counts towards the same tax year.
 
 For regular cash earnings the configured PF components are subject to the half-pay wage floor from the first full month under the new definition.
 The standard INR 15,000 and INR 25,000 capped schedules follow the ceiling in force for the payroll month without editing the stored rule.
@@ -800,3 +819,9 @@ School-wide totals can exceed the scoped detail sample of up to 100 people.
 ## Payroll funding and expense recording
 
 Direct payroll locking and approval finalization require an active school bank account for the academic year. The server checks the verified selection’s net salary payable against the opening balance plus confirmed recorded bank credits less confirmed debits. Insufficient funds or an unconfigured opening balance block finalization. One automatic Payroll expense records the net salary of the successfully finalized staff in the same transactional unit of work as payroll issuance. Retrying a command receipt returns its previous result without creating another expense.
+
+Reissuing an unpaid payslip records the change in net salary as a second Payroll expense on the same bank account.
+An increase needs enough balance in that account, and a decrease is recorded as money returned to it.
+The payslip, its expense and the correction are saved together, so a failure or retry never records the difference twice.
+Payslips issued before this link existed keep their original expense, so adjust Accounts separately when reissuing one of those.
+A paid settlement records no separate expense because the later payroll includes the difference.

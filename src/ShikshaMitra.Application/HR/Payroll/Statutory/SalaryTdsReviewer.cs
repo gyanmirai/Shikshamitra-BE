@@ -70,7 +70,7 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 		var withheld = (await slips.GetIssuedDeductionsAsync(EarlierMonths(year, month), owners.Keys.ToArray()))
 			.Concat(await slips.GetIssuedDeductionsAsync([MonthKey(year, month)], EarlierRecords(owners)))
 			.ToLookup(x => owners[x.Key], x => x.SelectMany(lines => lines)
-				.Where(line => SalaryTdsCalculator.IsIncomeTax(line.Name)).Sum(line => line.Amount));
+				.Where(line => SalaryTdsCalculator.IsWithheldIncomeTax(line.Name)).Sum(line => line.Amount));
 		foreach (var id in taxable)
 			if (SalaryTdsReview.FindIssue(year, month, estimates[id], withheld[id].Sum()) == null) issues.Remove(id);
 		return issues;

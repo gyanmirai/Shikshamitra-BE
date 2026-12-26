@@ -287,6 +287,7 @@ Only matching reviewers should appear and the larger role should add at most one
 | `PayrollSectionReviewPostgres_Tests` | `PAYROLL_SECTION_REVIEW_TEST_POSTGRES` | Section-only membership, scope, notices, override reason and issuance |
 | `PayrollApprovalPostgres_Tests` | `PAYROLL_APPROVAL_TEST_POSTGRES` | Principal approval, rollback, replay and review sheet access |
 | `PayslipCorrectionApprovalApi_Tests` | `PAYROLL_CORRECTION_APPROVAL_TEST_POSTGRES` | Alternate assignment and persistence, pause, version conflicts, multi-section choices and correction independence |
+| `PayslipCorrectionAmounts_Tests` | `PAYROLL_CORRECTION_AMOUNTS_TEST_POSTGRES` | One-off amounts and TDS before and after payment, ESI recalculation, payroll expense and balance, access, retry and simultaneous payment |
 
 ### Cross-process payroll and attendance
 

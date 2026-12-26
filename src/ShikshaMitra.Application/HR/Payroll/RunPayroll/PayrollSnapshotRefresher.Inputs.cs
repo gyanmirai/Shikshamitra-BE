@@ -17,7 +17,8 @@ public partial class PayrollSnapshotRefresher
 {
 	private async Task<PayrollComputationInputs> LoadComputationInputsAsync(
 		string internalMonthYear, int year, int month, Guid? academicYearId, List<Employee> scopedEmployees,
-		Guid? correctionEmployeeId, IReadOnlyCollection<EmployeeAttendance>? correctionAttendance, FrozenCorrectionCalculation? frozen)
+		Guid? correctionEmployeeId, IReadOnlyCollection<EmployeeAttendance>? correctionAttendance,
+		List<PayrollAdjustment>? correctionAdjustments, FrozenCorrectionCalculation? frozen)
 	{
 		var calendar = await payrollCalendarResolver.ResolveAsync(year, month, academicYearId);
 		var payrollMonth = new DateTime(year, month, 1);
@@ -72,7 +73,10 @@ public partial class PayrollSnapshotRefresher
 		var compensationComponentsByEmployee = compensationByEmployee.Values
 			.SelectMany(x => x.Components)
 			.ToLookup(x => x.EmployeeId);
-		var adjustmentsByEmployee = await adjustmentReader.GetByEmployeeAsync(internalMonthYear, employeeIds);
+		// A correction calculates its own proposed lines. The month's original adjustments stay as they were issued.
+		var adjustmentsByEmployee = correctionEmployeeId is Guid correctedId && correctionAdjustments != null
+			? new Dictionary<Guid, List<PayrollAdjustment>> { [correctedId] = correctionAdjustments }
+			: await adjustmentReader.GetByEmployeeAsync(internalMonthYear, employeeIds);
 		var professionalTaxSlabs = await professionalTaxRepository.GetByJurisdictionAsync(payrollMonth);
 		var esiConfiguration = await esiConfigurationResolver.ResolveAsync(new DateTime(year, month, 1));
 		var missingEsiPolicy = new HashSet<Guid>();

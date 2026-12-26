@@ -18,7 +18,7 @@ public partial class PayrollSnapshotRefresher
 		string internalMonthYear, int year, int month, Guid? academicYearId, List<Employee> scopedEmployees,
 		bool preserveReviewedSnapshots, Func<int, Task>? reportProgress = null, Func<Task>? beforePersist = null,
 		Guid? correctionEmployeeId = null, IReadOnlyCollection<EmployeeAttendance>? correctionAttendance = null,
-		FrozenCorrectionCalculation? frozen = null, PayrollPreviewRun? publishingRun = null)
+		List<PayrollAdjustment>? correctionAdjustments = null, FrozenCorrectionCalculation? frozen = null, PayrollPreviewRun? publishingRun = null)
 	{
 		if (scopedEmployees.Count == 0)
 		{
@@ -37,7 +37,7 @@ public partial class PayrollSnapshotRefresher
 		var immutableCount = originalCount - scopedEmployees.Count;
 		if (scopedEmployees.Count == 0) return [];
 		var inputs = await LoadComputationInputsAsync(
-			internalMonthYear, year, month, academicYearId, scopedEmployees, correctionEmployeeId, correctionAttendance, frozen);
+			internalMonthYear, year, month, academicYearId, scopedEmployees, correctionEmployeeId, correctionAttendance, correctionAdjustments, frozen);
 
 		var computedItems = new List<RunPayrollItem>();
 		using var policyReadBatch = hrPolicyResolver.BeginReadBatch(scopedEmployees);

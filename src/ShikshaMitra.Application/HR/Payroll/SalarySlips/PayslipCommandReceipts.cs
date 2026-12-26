@@ -87,7 +87,9 @@ public class PayslipCommandReceipts(
 		{
 			var basis = FrozenPayrollAttendanceBasis.Read(correction.CorrectionBasisVersion, correction.OriginalAttendanceEvidenceJson)
 				?? throw Conflict();
-			return PayrollSubmissionEvidence.Fingerprint(FrozenPayslipAttendanceReplay.Read(basis, correction.AttendanceJson));
+			var attendance = FrozenPayslipAttendanceReplay.Read(basis, correction.AttendanceJson);
+			return correction.AdjustmentsJson is null ? PayrollSubmissionEvidence.Fingerprint(attendance)
+				: PayrollSubmissionEvidence.Fingerprint(new { attendance, lines = PayslipCorrectionLines.Read(correction) });
 		}
 		catch (BusinessException) { throw Conflict(); }
 	}

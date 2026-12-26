@@ -18,6 +18,9 @@ public static partial class HRErrorCodes
 	public const string PayslipCorrectionStartedByApprover = "HR:Payroll:030057";
 	public const string SalaryPaymentDateInvalid = "HR:Payroll:030058";
 	public const string SalaryBankSheetChanged = "HR:Payroll:030059";
+	public const string PayslipCorrectionPaidDeduction = "HR:Payroll:030060";
+	public const string PayslipCorrectionPaidTds = "HR:Payroll:030061";
+	public const string PayslipCorrectionInsufficientBalance = "HR:Payroll:030062";
 	public const string SalaryTdsReviewRequired = "HR:Payroll:030050";
 	public const string SalaryTdsDecisionReasonRequired = "HR:Payroll:030055";
 	public const string SalaryTdsDecisionNotNeeded = "HR:Payroll:030056";

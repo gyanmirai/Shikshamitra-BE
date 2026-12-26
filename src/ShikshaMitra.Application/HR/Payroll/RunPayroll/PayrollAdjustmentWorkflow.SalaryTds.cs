@@ -28,15 +28,9 @@ public partial class PayrollAdjustmentWorkflow
 			throw new BusinessException(HRErrorCodes.SalaryTdsReviewRequired);
 
 		if (request.SalaryTds is not { } input) return; // Manually verified exception.
-		if (!input.ConfirmedResidentSalaryOnly || adjustment.Name != "TDS" || request.EarningComponentId.HasValue)
-			throw new BusinessException(HRErrorCodes.SalaryTdsReviewRequired);
 		var (year, monthNumber, _) = PayrollRunRules.ParseMonth(request.Month);
-		var result = SalaryTdsCalculator.Calculate(year, monthNumber, input.AnnualSalary, input.PriorWithholding);
-		if (result.MonthlyTax <= 0m || result.MonthlyTax != adjustment.Amount)
-			throw new BusinessException(HRErrorCodes.SalaryTdsReviewRequired);
-
-		// Keep annual inputs off the payslip, exports and public response.
-		adjustment.SetProperty(SalaryTdsEvidence, JsonSerializer.Serialize(new { input, result }));
-		adjustment.SetSource("SALARY_TDS", null, false);
+		adjustment.SetProperty(SalaryTdsEvidence, ReviewedSalaryTds.Verify(input, adjustment.Name, adjustment.Amount,
+			request.EarningComponentId, year, monthNumber));
+		adjustment.SetSource(ReviewedSalaryTds.SourceType, null, false);
 	}
 }

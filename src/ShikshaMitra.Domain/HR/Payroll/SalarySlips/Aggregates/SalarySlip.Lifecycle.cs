@@ -16,6 +16,14 @@ public partial class SalarySlip
 		Status = SalarySlipStatus.Finalized;
 	}
 
+	public void LinkPayrollExpense(Guid expenseId, Guid bankAccountId)
+	{
+		if (IsImmutable() || expenseId == Guid.Empty || bankAccountId == Guid.Empty)
+			throw new Volo.Abp.BusinessException(HRErrorCodes.PayslipConflict);
+		PayrollExpenseId = expenseId;
+		PayrollBankAccountId = bankAccountId;
+	}
+
 	public void UpdateRemarks(string? remarks)
 	{
 		if (IsImmutable())

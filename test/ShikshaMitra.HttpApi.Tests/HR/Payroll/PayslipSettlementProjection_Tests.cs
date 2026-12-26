@@ -74,7 +74,7 @@ public class PayslipSettlementProjection_Tests
 		candidate.NetPay = (earnings - deductions);
 		candidate.TotalDeduction = deductions;
 		candidate.EmployerCost = (earnings + employer);
-		correction.Calculate("[]", JsonSerializer.Serialize(candidate), Guid.NewGuid(), Guid.NewGuid());
+		correction.Calculate("[]", "[]", JsonSerializer.Serialize(candidate), Guid.NewGuid(), Guid.NewGuid());
 		return correction;
 	}
 }

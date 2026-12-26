@@ -51,6 +51,11 @@ Run `ApplicationServiceProxy_Tests` after changing service inheritance, these ho
 The tests check the compiled application assembly and resolve services through the API host.
 
 When profiling registration, time `builder.Build()` separately from module configuration and application initialization.
+On multicore hosts ABP prepares [default EF repositories](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/DefaultRepositoryRegistration.cs) on a private service collection during module configuration.
+The main thread applies custom repositories first, then adds missing default aliases with their original read-only tracking callbacks.
+Single-processor hosts use ABP's ordinary registration path.
+After ABP upgrades run `RepositoryRegistration_Tests` to compare descriptor order, overrides, lifetimes and callbacks and check both tracking modes on the real host.
+
 During this build the [interceptor cache](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ServiceInterceptorCache.cs) shares ABP's type checks when one implementation backs multiple service registrations.
 Only the built-in authorization, auditing, unit of work, feature and change tracking registrars share results.
 Keyed registrations and custom callbacks keep their original behavior.

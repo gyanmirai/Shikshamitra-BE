@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -8,6 +8,7 @@ using Serilog;
 using ShikshaMitra.Academic.HomeworkAssignment;
 using ShikshaMitra.Application.Communication;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Identity;
 
 namespace ShikshaMitra.Extensions;
 
@@ -19,6 +20,10 @@ internal static class ApplicationServiceProxies
 		{
 			// Autofac caches class proxy types. These standalone descriptors are never
 			// registered or resolved. ABP still selects the interceptors for every service.
+			// These managers have large virtual APIs outside the application assembly.
+			RegistrationBuilder.ForType(typeof(IdentityUserManager)).EnableClassInterceptors();
+			RegistrationBuilder.ForType(typeof(OrganizationUnitManager)).EnableClassInterceptors();
+
 			foreach (var type in typeof(ShikshaMitraApplicationModule).Assembly.GetExportedTypes())
 			{
 				if (!type.IsClass || type.IsAbstract || type.IsSealed || type.ContainsGenericParameters ||

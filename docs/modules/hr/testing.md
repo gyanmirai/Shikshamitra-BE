@@ -404,6 +404,11 @@ View permission without employee scope must fail through HTTP before any review 
 Run `AttendanceDeviceEventApi_Tests` and `AutomatedNotificationsApi_Tests` through the HTTP test host.
 Run `AttendanceDevicePostgres_Tests`, `AttendanceMailPostgres_Tests`, `AttendanceHistoryPostgres_Tests` and `Concurrent_school_device_bursts` separately with a different empty loopback `payroll_tests_*` database in `PAYROLL_TEST_POSTGRES` for each selection.
 Use only the synthetic loopback SMTP capture in the mail fixture.
+Run `AttendanceMailQueue_Tests` and `AttendanceMailState_Tests` for payload validation, startup limits, cancellation and retry rules.
+The mail fixture replaces the [queue adapter](architecture.md#staff-attendance-email-queue) on a publisher host with a recording queue.
+Verify that a full queue pauses scheduling, a later pass respects the configured budget and publication alone leaves the retry pending.
+Simulate a school-specific timeout and drop another school's accepted batch to check that polling recovers pending work.
+Replay the same batch on two consumers and check that the mailbox receives one copy.
 Check provider acceptance, transient and permanent rejection, cancellation and duplicate claims independently of the history screen.
 Verify that two workers serve the smaller school while older messages remain in the larger school and that the next window reaches school 101.
 The history fixture checks pending items oldest first and failed items newest first at four concurrent readers over 10,000 school messages and 1,000 messages in another school.

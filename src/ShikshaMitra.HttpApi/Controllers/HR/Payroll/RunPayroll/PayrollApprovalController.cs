@@ -60,6 +60,9 @@ public class PayrollApprovalController(IPayrollApprovalAppService service) : Abp
 	[HttpGet("submissions/{id:guid}")]
 	public Task<PayrollSubmissionDetailDto> GetAsync(Guid id) => service.GetAsync(id);
 
+	[HttpGet("submissions/{id:guid}/undecided-leave")]
+	public Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id) => service.GetUndecidedLeaveAsync(id);
+
 	[HttpPost("submissions")]
 	[Authorize(Permission.View), Authorize(Permission.Submit)]
 	public Task<PayrollSubmissionDto> SubmitAsync([FromBody] SubmitPayrollCommand command) => service.SubmitAsync(command);

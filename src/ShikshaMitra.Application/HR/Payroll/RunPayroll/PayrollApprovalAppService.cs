@@ -59,6 +59,12 @@ public class PayrollApprovalAppService(PayrollApprovalAccess access)
 		return await Submissions.GetAsync(id);
 	}
 
+	public virtual async Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await Submissions.GetUndecidedLeaveAsync(id);
+	}
+
 	[Authorize(Permission.View), Authorize(Permission.Submit)]
 	public virtual Task<PayrollSubmissionDto> SubmitAsync(SubmitPayrollCommand command) => Submissions.SubmitAsync(command);
 

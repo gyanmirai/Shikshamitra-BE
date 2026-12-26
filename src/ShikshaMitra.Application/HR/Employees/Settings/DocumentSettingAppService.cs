@@ -22,16 +22,19 @@ public class DocumentSettingAppService
 		IDocumentSettingAppService
 {
 	private readonly IDocumentSettingRepository _repository;
+	private readonly IEmployeeRepository _employees;
 	private readonly IGuidGenerator _guidGenerator;
 	private readonly ILogger<DocumentSettingAppService> _logger;
 
 	public DocumentSettingAppService(
 		IDocumentSettingRepository repository,
+		IEmployeeRepository employees,
 		IGuidGenerator guidGenerator,
 		ILogger<DocumentSettingAppService> logger)
 		: base(repository)
 	{
 		_repository = repository;
+		_employees = employees;
 		_guidGenerator = guidGenerator;
 		_logger = logger;
 
@@ -134,6 +137,14 @@ public class DocumentSettingAppService
 	public async Task DeleteDocumentAsync(Guid documentId)
 	{
 		var doc = await Repository.GetAsync(documentId);
+		var files = (await _employees.GetQueryableAsync()).SelectMany(employee => employee.Documents);
+		if (await AsyncExecuter.AnyAsync(files.Where(file => file.DocumentNameId == documentId)))
+			throw new BusinessException(HRErrorCodes.EmployeeDocumentSettingInUse)
+				.WithData("documentName", doc.DocumentName);
+
 		await Repository.DeleteAsync(doc, autoSave: true);
 	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Delete)]
+	public override Task DeleteAsync(Guid id) => DeleteDocumentAsync(id);
 }

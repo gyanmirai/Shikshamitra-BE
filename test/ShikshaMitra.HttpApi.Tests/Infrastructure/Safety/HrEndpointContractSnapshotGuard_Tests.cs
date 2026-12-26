@@ -26,9 +26,9 @@ namespace ShikshaMitra.Infrastructure.Safety;
 [TestModule(TestTraits.Modules.HR)]
 public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory factory)
 {
-	// Includes the academic-year funding options for payroll locking.
-	private const int ExpectedEndpointCount = 472;
-	private const string ExpectedSnapshotHash = "f2cee72e90a382ba2d6447bb46dcead0d92b2bc7eb560e00f9a04bd2471fa14c";
+	// Includes undecided leave checks and the academic-year funding options for payroll locking.
+	private const int ExpectedEndpointCount = 474;
+	private const string ExpectedSnapshotHash = "c250ea50467a2c0603640b0681658f12876fe77f0895a125fe403fec9a8d0ebc";
 
 	[Theory]
 	[InlineData(typeof(RunPayrollController))]

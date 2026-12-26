@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Builder;
+﻿using Autofac;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Serilog;
@@ -85,6 +86,7 @@ public class Program
 			builder.Host.AddAppSettingsSecretsJson()
 				.UseAutofac()
 				.UseSerilog();
+			if (parallel) builder.Host.ConfigureContainer<ContainerBuilder>(ControllerModelDiscovery.Register);
 			await builder.AddApplicationAsync<ShikshaMitraHttpApiHostModule>();
 			if (parallel) constructors = ServiceConstructorWarmup.StartAsync(builder.Services);
 			using var interceptors = new ServiceInterceptorCache(builder.Services.GetRegistrationActionList());

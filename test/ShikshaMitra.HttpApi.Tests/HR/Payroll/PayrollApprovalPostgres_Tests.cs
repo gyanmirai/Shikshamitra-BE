@@ -14,10 +14,13 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Finance.Accounts.Reconciliation;
+using ShikshaMitra.HR.AttendanceAndLeaves;
+using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
@@ -52,6 +55,8 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		var hrId = Guid.Parse(TestAuthHandler.TestUserId);
 		var approverId = Guid.NewGuid();
 		var operatorId = Guid.NewGuid();
+		var leavePolicyId = Guid.NewGuid();
+		var leaveRuleId = Guid.NewGuid();
 		var academicYearId = Guid.Empty;
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		await WithDatabaseAsync(async db =>
@@ -79,6 +84,13 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 				db.Add(payslip);
 			}
 			payslip.Configure("Test school for payroll approval", "Synthetic testing address", true, Guid.NewGuid());
+			var year = await db.Set<AcademicYear>().SingleAsync(x => x.Id == academicYearId);
+			var policy = new LeavePolicy(leavePolicyId, TenantId, year.Id, "Undecided leave", year.StartDate, year.EndDate, HrPolicyStatus.Active);
+			var rule = new LeavePolicyRule(leaveRuleId, TenantId, policy.Id, LeavePaidType.Unpaid,
+				LeaveEntitlementMode.Unlimited, LeaveAccrualPolicyType.Yearly, null, false, null, false, null, true, 0, 30, true, null, true);
+			policy.ReplaceRules([rule, new LeavePolicyRule(Guid.NewGuid(), TenantId, policy.Id, LeavePaidType.Paid,
+				LeaveEntitlementMode.Limited, LeaveAccrualPolicyType.Yearly, 12, false, null, false, null, true, 0, 12, true, null, false)]);
+			db.Add(policy);
 		});
 		using var approver = Factory.CreateClient();
 		approver.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, approverId.ToString());
@@ -145,6 +157,7 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 
 		await using var notices = await Factory.UseHrNotificationsAsync();
 		var first = await SubmitAsync(ids[0]);
+		await UndecidedLeaveStaysVisibleWithoutChangingPayrollAsync();
 		using (var denied = await Client.PostAsJsonAsync($"{submissionsUrl}/{first.Id}/finalize", FinalizeCommand(first)))
 			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await denied.Content.ReadAsStringAsync());
 		await Client.GetAsync($"{exportsUrl}/{beforeSubmit.Id}/download").ShouldRejectAsync("PAYROLL_REVIEW_SHEET_EXPIRED", HttpStatusCode.Conflict);
@@ -186,6 +199,8 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		(await CountsAsync()).ShouldBe(beforeFailure);
 		var pending = await approver.GetFromJsonAsync<PayrollSubmissionDetailDto>($"{submissionsUrl}/{second.Id}", JsonOptions);
 		pending!.Submission.State.ShouldBe(PayrollSubmission.Pending);
+		using (var outsider = CreateClientAs(Guid.NewGuid()))
+			(await outsider.GetAsync($"{submissionsUrl}/{second.Id}/undecided-leave")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		var secondFinal = await PostAsync<PayrollSubmissionDto>(approver, $"{submissionsUrl}/{second.Id}/finalize", secondCommand);
 		secondFinal.State.ShouldBe(PayrollSubmission.Finalized);
 		secondFinal.NetPay.ShouldBe(19800m);
@@ -235,6 +250,34 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 			db.Set<Employee>().Where(x => x.DateOfJoining < new DateOnly(2027, 1, 1)
 				&& x.EmployeeStatusType == ShikshaMitra.Common.EmployeeStatusType.Active)
 				.OrderBy(x => x.Id).Take(6);
+
+		async Task UndecidedLeaveStaysVisibleWithoutChangingPayrollAsync()
+		{
+			await WithDatabaseAsync(db =>
+			{
+				void Leave(int person, string start, string end, EmployeeLeaveStatusType status)
+				{
+					var leave = EmployeeLeave.Create(Guid.NewGuid(), TenantId, ids[person], leavePolicyId, leaveRuleId, LeavePaidType.Unpaid,
+						DateTimeOffset.Parse(start + "T00:00:00Z"), DateTimeOffset.Parse(end + "T00:00:00Z"), "Synthetic leave");
+					db.Add(leave).Property(x => x.Status).CurrentValue = status;
+				}
+				Leave(0, "2026-12-30", "2027-01-01", EmployeeLeaveStatusType.Pending);
+				Leave(0, "2027-02-01", "2027-02-02", EmployeeLeaveStatusType.Pending);
+				Leave(1, "2027-01-31", "2027-02-01", EmployeeLeaveStatusType.Reviewed);
+				Leave(2, "2027-01-12", "2027-01-12", EmployeeLeaveStatusType.Rejected);
+				return Task.CompletedTask;
+			});
+			var previewLeave = await GetAndReadAsync<List<PayrollUndecidedLeaveDto>>($"/api/payroll/run/previews/{run.Id}/undecided-leave");
+			previewLeave.Select(x => (x.EmployeeId, x.StartDate, x.EndDate)).ShouldBe([
+				(ids[0], new DateOnly(2026, 12, 30), new DateOnly(2027, 1, 1)),
+				(ids[1], new DateOnly(2027, 1, 31), new DateOnly(2027, 2, 1))], ignoreOrder: true);
+			previewLeave.ShouldAllBe(x => x.EmployeeName.Length > 0);
+			var batchLeave = await approver.GetFromJsonAsync<List<PayrollUndecidedLeaveDto>>($"{submissionsUrl}/{first.Id}/undecided-leave", JsonOptions);
+			batchLeave!.ShouldHaveSingleItem().EmployeeId.ShouldBe(ids[0]);
+			var unchanged = await approver.GetFromJsonAsync<PayrollSubmissionDetailDto>($"{submissionsUrl}/{first.Id}", JsonOptions);
+			unchanged!.Submission.IsStale.ShouldBeFalse();
+			unchanged.Submission.State.ShouldBe(PayrollSubmission.Pending);
+		}
 
 		Task<PayrollSubmissionDto> SubmitAsync(params Guid[] employees) => PostAsync<PayrollSubmissionDto>(Client,
 			submissionsUrl, new SubmitPayrollCommand

@@ -20,7 +20,7 @@ public partial class SalaryTemplateCalculationService
 		DateTime effectiveMonth, SalaryInputBasis basis, CompensationProtectionPolicy protectionPolicy,
 		SalaryTemplateEvaluation evaluation, decimal protectedAmount, decimal achievedTarget, bool applicationVariance,
 		ProvidentFund? pfRule, PfEligibilityDecision pfEligibility, EsiPolicyResolution? esiPolicy, SalaryTemplateEsiResolution esiResolution,
-		IReadOnlyList<SalaryTemplateRule> rules, IReadOnlyList<ProfessionalTax> applicableTaxSlabs,
+		IReadOnlyList<SalaryTemplateRule> rules,
 		IReadOnlyList<ProfessionalTax> professionalTaxSlabs, bool cessationMonth)
 	{
 		var esiResult = evaluation.EmployeeStateInsurance;
@@ -88,9 +88,9 @@ public partial class SalaryTemplateCalculationService
 			GeneratedAt = clock.Now
 		};
 		var ptIncluded = rules.Any(x => x.FormulaType == SalaryTemplateFormulaType.ProfessionalTax);
-		var ptSlab = applicableTaxSlabs.Where(x => evaluation.Gross >= x.FromSalary && (!x.ToSalary.HasValue || evaluation.Gross <= x.ToSalary)).OrderByDescending(x => x.EffectiveFrom).ThenByDescending(x => x.Version).FirstOrDefault();
-		var cessationExemption = cessationMonth && ptSlab == null && professionalTaxSlabs.Any(x =>
-			!x.DeductInCessationMonth && evaluation.Gross >= x.FromSalary && (!x.ToSalary.HasValue || evaluation.Gross <= x.ToSalary));
+		var ptSlab = ProfessionalTaxRanges.Find(professionalTaxSlabs, evaluation.Gross);
+		var cessationExemption = cessationMonth && ptSlab is { DeductInCessationMonth: false };
+		if (cessationExemption) ptSlab = null;
 		if (ptIncluded && ptSlab == null && !cessationExemption)
 			throw new Volo.Abp.BusinessException("HR:Payroll:ProfessionalTaxRuleNotEffective")
 				.WithData("jurisdictionCode", input.StatutoryProfile);

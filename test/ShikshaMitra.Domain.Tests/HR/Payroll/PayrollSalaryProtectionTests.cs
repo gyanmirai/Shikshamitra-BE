@@ -20,6 +20,44 @@ public class PayrollSalaryProtectionTests
 	}
 
 	[Theory]
+	[InlineData(14_999, 15_000, "14999.50", 0)]
+	[InlineData(14_999, 15_000, "15000", 200)]
+	[InlineData(12_000, 12_000.01, "12000", 0)]
+	[InlineData(12_000, 12_000.01, "12000.01", 200)]
+	[InlineData(14_999, 15_001, "14999", 0)]
+	[InlineData(14_999, 15_001, "15000", null)]
+	public void Professional_tax_ranges_in_whole_rupees_cover_the_paise_between_them(
+		double to, double from, string earnings, int? expected)
+	{
+		var start = new DateTime(2022, 4, 1);
+		ProfessionalTax[] ranges =
+		[
+			new(Guid.NewGuid(), null, "IN-GJ", start, null, 0m, (decimal)to, 0m),
+			new(Guid.NewGuid(), null, "IN-GJ", start, null, (decimal)from, null, 200m)
+		];
+
+		var range = ProfessionalTaxRanges.Find(ranges, decimal.Parse(earnings, System.Globalization.CultureInfo.InvariantCulture));
+
+		(range?.TaxAmount).ShouldBe(expected);
+	}
+
+	[Fact]
+	public void A_salary_between_whole_rupee_tax_ranges_does_not_block_payroll()
+	{
+		var start = new DateTime(2022, 4, 1);
+		ProfessionalTax[] ranges =
+		[
+			new(Guid.NewGuid(), null, "IN-GJ", start, null, 0m, 14_999m, 80m),
+			new(Guid.NewGuid(), null, "IN-GJ", start, null, 15_000m, null, 200m)
+		];
+
+		var result = PayrollSalaryProtection.Calculate(26, 0, 26, 26, Components(), new(null, ranges), 14_999.50m);
+
+		result.StatutoryIssueCodes.ShouldNotContain("PROFESSIONAL_TAX_RULE_REQUIRED");
+		result.Deductions.Sum(x => x.Amount).ShouldBe(80m);
+	}
+
+	[Theory]
 	[InlineData(26, 20000, 17857, 2143)]
 	[InlineData(13, 10000, 8929, 1071)]
 	public void CTC_is_prorated_once_with_whole_rupee_PF(int payableDays, decimal target, decimal gross, decimal pf)

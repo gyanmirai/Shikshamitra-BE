@@ -158,7 +158,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 				workedMinutes,
 				shiftMinutes,
 				workedPercentage,
-				policy.FullDayThresholdPercentage));
+				policy));
 		}
 
 		evaluatedStatus = await lateArrivalEvaluator.EvaluateAsync(
@@ -179,7 +179,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 
 	internal static EmployeeAttendanceStatusType StatusForPercentage(AttendancePolicy policy, double percentage) =>
 		percentage >= policy.FullDayThresholdPercentage ? EmployeeAttendanceStatusType.Present
-			: percentage >= policy.AbsentThresholdPercentage ? EmployeeAttendanceStatusType.HalfDayLeave
+			: percentage >= policy.HalfDayThresholdPercentage ? EmployeeAttendanceStatusType.HalfDayLeave
 			: EmployeeAttendanceStatusType.FullDayLeave;
 
 	internal static AttendanceWorkedTimeEvaluation EvaluateMissingPunch(AttendancePolicy policy)

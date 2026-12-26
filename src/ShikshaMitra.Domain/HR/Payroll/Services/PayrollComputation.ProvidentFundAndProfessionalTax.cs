@@ -67,13 +67,7 @@ public static partial class PayrollComputation
 			!x.IsEarning && x.SemanticType == Templates.PayrollComponentSemanticType.ProfessionalTax);
 		if (ptSource != null && statutoryRules?.IsAfterEmployment != true)
 		{
-			var slab = statutoryRules?.ProfessionalTaxSlabs
-				.Where(x => x.IsActive &&
-					totalEarnings >= x.FromSalary &&
-					(!x.ToSalary.HasValue || totalEarnings <= x.ToSalary.Value))
-				.OrderByDescending(x => x.EffectiveFrom)
-				.ThenByDescending(x => x.Version)
-				.FirstOrDefault();
+			var slab = statutoryRules == null ? null : ProfessionalTaxRanges.Find(statutoryRules.ProfessionalTaxSlabs, totalEarnings);
 			if (slab == null)
 			{
 				statutoryIssueCodes.Add(RunPayroll.IssueCodes.ProfessionalTaxRuleRequired);

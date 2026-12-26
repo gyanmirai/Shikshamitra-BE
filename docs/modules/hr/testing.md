@@ -262,6 +262,11 @@ Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Pa
 The final round submits both section decisions concurrently and retries the same principal command in parallel.
 Verify a single principal request for that round, one final notification and one issued payslip per employee.
 Check that the fixture ran without skips.
+Each issuance fixture uses a funded synthetic school bank account for its payroll year.
+
+`PayrollSectionReviewerApi_Tests` checks the stage academic year, exact scope and membership removal.
+On a fresh loopback PostgreSQL database, `PayrollSectionReviewPostgres_Tests` compares intercepted reads for two and twenty role members split evenly across two sections.
+Only matching reviewers should appear and the larger role should add at most one SELECT under the test permission checker.
 
 | Fixture | Connection variable | Checks |
 |---|---|---|

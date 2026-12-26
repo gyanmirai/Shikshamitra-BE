@@ -11,7 +11,10 @@ public record PayrollApprovalSettingsDto(string Mode, int Version, Guid? Approve
 	string? ApproverName = null, string? AlternateApproverName = null, bool CanManage = false);
 public record PayrollApproverDto(Guid Id, string Name);
 public record PayrollSectionRouteDto(Guid StageId, Guid RoleId);
-public record PayrollSectionOptionDto(Guid Id, string Name);
+public record PayrollSectionOptionDto(Guid Id, string Name)
+{
+	public Guid? AcademicYearId { get; init; }
+}
 public record PayrollSectionOptionsDto(IReadOnlyList<PayrollSectionOptionDto> Stages, IReadOnlyList<PayrollSectionOptionDto> Roles);
 
 public class PayrollApprovalSettingsCommand

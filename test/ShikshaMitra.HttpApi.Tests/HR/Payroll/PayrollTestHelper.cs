@@ -19,6 +19,18 @@ namespace ShikshaMitra.HR.Payroll;
 
 public static class PayrollTestHelper
 {
+	internal static async Task<Guid> CreatePayrollBankAsync(HttpClient client, Guid academicYearId)
+	{
+		using var response = await client.PostAsJsonAsync($"/api/bank-accounts?academicYearId={academicYearId}", new
+		{
+			bankName = "Payroll Test Bank", branchName = "Main Branch", accountHolderName = "School",
+			accountType = 0, accountNumber = DateTime.UtcNow.Ticks.ToString()[^14..],
+			ifscCode = "TEST0000123", openingBalance = 1000000m
+		}, JsonOptions);
+		response.EnsureSuccessStatusCode();
+		return (await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
+	}
+
 	public static async Task SetSchoolProfileForTestAsync(
 		ShikshaMitraApiTestFactory factory, string name, string address)
 	{

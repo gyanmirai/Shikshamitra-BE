@@ -62,8 +62,8 @@ public class PayrollSectionReviewerApi_Tests(ShikshaMitraApiTestFactory factory)
 		});
 
 		var choices = await GetAndReadAsync<PayrollSectionOptionsDto>($"{Root}/section-options");
-		choices.Stages.ShouldContain(option => option.Id == stageId);
-		choices.Roles.ShouldContain(option => option.Id == roleId);
+		choices.Stages.Single(option => option.Id == stageId).AcademicYearId.ShouldBe(Factory.SeededAcademicYearId);
+		choices.Roles.Single(option => option.Id == roleId).AcademicYearId.ShouldBeNull();
 		var reviewerUrl = $"{Root}/section-reviewers?stageId={stageId}&roleId={roleId}";
 		var initial = await GetAndReadAsync<List<PayrollApproverDto>>(reviewerUrl);
 		initial.Select(item => item.Id).ShouldBe([eligibleId]);

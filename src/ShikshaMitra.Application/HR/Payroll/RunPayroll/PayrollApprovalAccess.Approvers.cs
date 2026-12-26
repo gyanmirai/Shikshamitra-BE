@@ -8,6 +8,8 @@ using ShikshaMitra.Security.Permissions;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
+using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -22,11 +24,20 @@ public partial class PayrollApprovalAccess
 		if (!string.IsNullOrEmpty(term))
 			query = query.Where(x => x.UserName.ToLower().Contains(term) ||
 				(x.Name != null && x.Name.ToLower().Contains(term)) || (x.Surname != null && x.Surname.ToLower().Contains(term)));
-		var candidates = await queries.ToListAsync(query.OrderBy(x => x.UserName).ThenBy(x => x.Id).Take(100)
+		return await EligibleCandidatesAsync(query.OrderBy(x => x.UserName).ThenBy(x => x.Id).Take(100), null);
+	}
+
+	private async Task<List<PayrollApproverDto>> EligibleCandidatesAsync(IQueryable<IdentityUser> query, HrMediumStageScope? stage)
+	{
+		var tenantId = TenantId;
+		var candidates = await queries.ToListAsync(query
 			.Select(user => new { user.Id, user.UserName, user.Name, user.Surname }));
 		if (candidates.Count == 0) return [];
-		return await permissionRoles.WithActiveRoleSnapshotAsync(candidates.Select(user => user.Id).ToArray(), async rolesByUser =>
+		var ids = candidates.Select(user => user.Id).ToArray();
+		return await permissionRoles.WithActiveRoleSnapshotAsync(ids, async rolesByUser =>
 		{
+			// One stage is shared by every member. Resolve the reporting tree once for the candidate set.
+			var coverage = stage == null ? null : await scopes.GetUserScopesAsync(ids);
 			await permissionDenies.LoadForCurrentUnitOfWorkAsync(rolesByUser
 				.Where(pair => !pair.Value.Contains(AdminPermissionAccess.RoleName, StringComparer.OrdinalIgnoreCase))
 				.Select(pair => pair.Key).ToArray());
@@ -35,21 +46,42 @@ public partial class PayrollApprovalAccess
 			{
 				if (!rolesByUser.TryGetValue(user.Id, out var roleNames)) continue;
 				var principal = HrReportingAccess.CreatePrincipal(user.Id, user.UserName, tenantId, roleNames);
-				if (!await HasApproverGrantsAsync(principal)) continue;
+				if (stage != null)
+				{
+					if (!coverage!.TryGetValue(user.Id, out var scope) || scope.TenantId != tenantId ||
+						!HrUserScopeAccess.CanAccessStage(scope, stage) || !await HasReviewerGrantsAsync(principal)) continue;
+				}
+				else if (!await HasGrantsAsync(principal, DesignatedApproverPermissions)) continue;
 				var name = $"{user.Name} {user.Surname}".Trim();
 				matches.Add(new(user.Id, name.Length > 0 ? $"{name} ({user.UserName})" : user.UserName));
-				if (matches.Count == 25) break;
+				if (stage == null && matches.Count == 25) break;
 			}
 			return matches;
 		});
 	}
 
-	private async Task<bool> HasApproverGrantsAsync(ClaimsPrincipal principal)
+	private static readonly string[] ReviewerPermissions = [Permission.ReviewSection, Permission.View, Permission.Add];
+
+	private async Task<bool> HasReviewerGrantsAsync(ClaimsPrincipal principal)
 	{
 		try
 		{
-			var grants = await permissions.IsGrantedAsync(principal, DesignatedApproverPermissions);
-			return DesignatedApproverPermissions.All(permission =>
+			var grants = await permissions.IsGrantedAsync(principal, ReviewerPermissions);
+			bool Granted(string permission) => grants.Result.TryGetValue(permission, out var result) && result == PermissionGrantResult.Granted;
+			return Granted(Permission.ReviewSection) || (Granted(Permission.View) && Granted(Permission.Add));
+		}
+		catch (AbpAuthorizationException)
+		{
+			return false;
+		}
+	}
+
+	private async Task<bool> HasGrantsAsync(ClaimsPrincipal principal, string[] required)
+	{
+		try
+		{
+			var grants = await permissions.IsGrantedAsync(principal, required);
+			return required.All(permission =>
 				grants.Result.TryGetValue(permission, out var result) && result == PermissionGrantResult.Granted);
 		}
 		catch (AbpAuthorizationException)

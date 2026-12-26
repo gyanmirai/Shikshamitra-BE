@@ -19,7 +19,7 @@ public class PayrollApprovalSettingsWorkflow(PayrollApprovalAccess access, IPayr
 {
 	internal async Task<PayrollApprovalSettingsDto> GetAsync()
 	{
-		var dto = ToDto(await access.ReadSettingsAsync());
+		var dto = ToDto(await access.PeekSettingsAsync());
 		return await access.CanManageAsync() ? await ForManagerAsync(dto) : dto;
 	}
 
@@ -115,13 +115,16 @@ public class PayrollApprovalSettingsWorkflow(PayrollApprovalAccess access, IPayr
 		return response;
 	}
 
-	private async Task<PayrollApprovalSettingsDto> ForManagerAsync(PayrollApprovalSettingsDto dto) =>
-		dto with
+	private async Task<PayrollApprovalSettingsDto> ForManagerAsync(PayrollApprovalSettingsDto dto)
+	{
+		var names = await sectionScope.GetUserNamesAsync(new[] { dto.ApproverId, dto.AlternateApproverId }.OfType<Guid>().ToArray());
+		return dto with
 		{
 			CanManage = true,
-			ApproverName = dto.ApproverId is Guid primary ? await sectionScope.GetUserNameAsync(primary) : null,
-			AlternateApproverName = dto.AlternateApproverId is Guid alternate ? await sectionScope.GetUserNameAsync(alternate) : null
+			ApproverName = dto.ApproverId is Guid primary ? names.GetValueOrDefault(primary) : null,
+			AlternateApproverName = dto.AlternateApproverId is Guid alternate ? names.GetValueOrDefault(alternate) : null
 		};
+	}
 
 	private async Task EnsureApproversAsync(PayrollApprovalSettings current)
 	{

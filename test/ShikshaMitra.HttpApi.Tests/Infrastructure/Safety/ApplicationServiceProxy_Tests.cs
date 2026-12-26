@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -17,6 +17,7 @@ using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Identity;
 using Xunit;
 
 namespace ShikshaMitra.Infrastructure.Safety;
@@ -24,6 +25,23 @@ namespace ShikshaMitra.Infrastructure.Safety;
 [Collection(ApiTestCollection.Name)]
 public class ApplicationServiceProxy_Tests(ShikshaMitraApiTestFactory factory)
 {
+	[Theory]
+	[InlineData(typeof(IdentityUserManager))]
+	[InlineData(typeof(OrganizationUnitManager))]
+	public void Identity_managers_reuse_only_the_proxy_type_and_keep_their_interceptors(Type manager)
+	{
+		var prepared = RegistrationBuilder.ForType(manager).EnableClassInterceptors();
+		using var first = factory.Services.CreateScope();
+		using var second = factory.Services.CreateScope();
+		var service = first.ServiceProvider.GetRequiredService(manager);
+		var other = second.ServiceProvider.GetRequiredService(manager);
+
+		service.GetType().ShouldBe(prepared.ActivatorData.ImplementationType);
+		other.GetType().ShouldBe(service.GetType());
+		other.ShouldNotBeSameAs(service);
+		Assert.NotEmpty(Assert.IsAssignableFrom<IProxyTargetAccessor>(service).GetInterceptors());
+	}
+
 	[Fact]
 	public void Host_reuses_the_prepared_proxy_type_but_creates_independent_service_instances()
 	{

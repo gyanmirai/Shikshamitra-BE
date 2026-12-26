@@ -35,6 +35,7 @@ public partial class PayrollSubmissionWorkflow(
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots,
 	ISalarySlipRepository salarySlips,
 	PayrollLockBatchProcessor processor,
+	PayrollFinanceFunding funding,
 	PayrollLockReceipts receiptDocuments,
 	PayslipIssuanceService issuance,
 	EsiContinuityInvalidator continuity,
@@ -55,9 +56,14 @@ public partial class PayrollSubmissionWorkflow(
 			var permitted = action is "withdraw" or "return-stale" ? roles.Submitter || roles.Manager : roles.Approver;
 			if (!permitted) throw new AbpAuthorizationException();
 			var reason = command.Reason?.Trim();
-			var fingerprint = command.EmployeeIds == null
-				? PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason })
-				: PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason, selected = command.EmployeeIds.Order() });
+			var fingerprint = command switch
+			{
+				{ BankAccountId: not null, EmployeeIds: not null } => PayrollSubmissionEvidence.Fingerprint(new
+					{ id, command.ExpectedVersion, reason, command.BankAccountId, selected = command.EmployeeIds.Order() }),
+				{ BankAccountId: not null } => PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason, command.BankAccountId }),
+				{ EmployeeIds: not null } => PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason, selected = command.EmployeeIds.Order() }),
+				_ => PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason })
+			};
 			var replay = await ReplayAsync(action, command.CommandKey, fingerprint);
 			if (replay != null) return replay;
 			if (batch.Version != command.ExpectedVersion || (batch.State != PayrollSubmission.Pending &&
@@ -89,11 +95,14 @@ public partial class PayrollSubmissionWorkflow(
 			IReadOnlyList<PayrollReceiptOutcome> issued = [];
 			if (action == "finalize" && verified != null)
 			{
+				var payingBank = await funding.RequireFundsAsync(batch.AcademicYearId ?? throw new BusinessException("Finance:PayrollCategoryMissing"),
+					command.BankAccountId, verified.Sum(x => x.Snapshot.NetPay));
 				try { issued = await IssueAsync(batch, verified); }
 				catch (Exception failure) when (failure is not OperationCanceledException)
 				{
 					throw new BusinessException("PAYROLL_BATCH_ISSUANCE_FAILED", innerException: failure);
 				}
+				await funding.RecordAsync(payingBank, batch.Id, batch.Month, batch.NetPay, batch.StaffCount);
 			}
 			if (batch.CycleId.HasValue && (sectionReview || action == "return"))
 				return await ResolveCycleAsync(batch, setting!, roles, command, action, fingerprint, reason, ids, activeClaims,

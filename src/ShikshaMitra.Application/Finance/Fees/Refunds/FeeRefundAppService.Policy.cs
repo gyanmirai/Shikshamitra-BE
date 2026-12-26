@@ -198,6 +198,7 @@ public partial class FeeRefundAppService
         var dueRemaining = dues.ToDictionary(x => x.Id,
             x => Math.Max(0m, x.RefundableBalance - dueReserved.GetValueOrDefault(x.Id)));
         var specs = new List<RefundLineSpec>();
+        var originalPayments = new Dictionary<Guid, (decimal Paid, decimal Committed)>();
         foreach (var item in input.Lines.Where(x => x.DueFeeId.HasValue))
         {
             var allocation = allocationMap[item.SourceAllocationId];
@@ -211,6 +212,7 @@ public partial class FeeRefundAppService
                 throw new BusinessException(FeeRefundErrorCodes.InsufficientRefundBalance)
                     .WithData("DueFeeId", due.Id).WithData("Requested", item.Amount).WithData("Available", available);
             var requestedAmount = item.Amount;
+            originalPayments.Add(allocation.Id, (Convert.ToDecimal(allocation.Amount), allocationCommitted.GetValueOrDefault(allocation.Id)));
             dueRemaining[due.Id] -= requestedAmount;
             specs.Add(new RefundLineSpec(due.Id, allocation.Id, sourceReceipt.Id, due.FeeHeadId,
                 heads.GetValueOrDefault(due.FeeHeadId, allocation.FeeHeadName ?? "Fee head"),
@@ -230,6 +232,7 @@ public partial class FeeRefundAppService
                 if (source == null) throw new BusinessException(FeeRefundErrorCodes.SourceReceiptInvalid);
                 if (item.Amount > source.Available) throw new BusinessException(FeeRefundErrorCodes.InsufficientRefundBalance);
                 var amount = item.Amount;
+                originalPayments.Add(source.AllocationId, (source.Paid, source.Committed));
                 specs.Add(new RefundLineSpec(null, source.AllocationId, source.ReceiptId, null, "Paid charges",
                     source.ChargeName, source.Available, amount, 0m, source.ChargeId));
             }
@@ -247,20 +250,29 @@ public partial class FeeRefundAppService
                 if (source == null) throw new BusinessException(FeeRefundErrorCodes.SourceReceiptInvalid);
                 if (item.Amount > source.Available) throw new BusinessException(FeeRefundErrorCodes.InsufficientRefundBalance);
                 var amount = item.Amount;
+                originalPayments.Add(source.AllocationId, (source.Paid, source.Committed));
                 specs.Add(new RefundLineSpec(null, source.AllocationId, source.ReceiptId, null, "Paid late fees",
                     source.Name, source.Available, amount, 0m, LateFeeDueFeeId: source.DueFeeId));
             }
         }
         var requested = specs.Sum(x => x.Amount);
-        var policyBase = specs.Sum(x => x.SettledPaidAmount);
+        var policyBase = originalPayments.Values.Sum(x => x.Paid);
+        var committed = originalPayments.Values.Sum(x => x.Committed);
+        var lineCaps = specs.ToDictionary(x => x.SourceAllocationId!.Value, x =>
+        {
+            var source = originalPayments[x.SourceAllocationId!.Value];
+            return Math.Min(x.Amount, RefundPolicyCalculationService.GetAllocationRemaining(policy, source.Paid, source.Committed));
+        });
         var studentYearCommitted = await GetPayerYearCommittedAsync(payer, input.AcademicYearId, excludingRequestId);
         var calculation = refundPolicyCalculationService.Calculate(policy, new RefundPolicyCalculationInput(
-            policyBase, 0m, 0m, studentYearCommitted,
+            policyBase, committed, 0m, studentYearCommitted,
             requested));
+        var cappedAmount = Math.Min(calculation.FinalRefund, decimal.Floor(lineCaps.Values.Sum()));
+        calculation = calculation with { FinalRefund = cappedAmount, CapAdjustment = calculation.CapAdjustment + calculation.FinalRefund - cappedAmount };
         if (calculation.FinalRefund <= 0 || calculation.FinalRefund > requested)
             throw new BusinessException(FeeRefundErrorCodes.RefundExceedsPolicyAmount)
                 .WithData("Requested", requested).WithData("Allowed", calculation.FinalRefund);
-        specs = AllocateCalculatedAmounts(specs, calculation.FinalRefund);
+        specs = AllocateCalculatedAmounts(specs, calculation.FinalRefund, lineCaps);
         var calculationJson = JsonSerializer.Serialize(new
         {
             SourceReceiptId = receipt.Id,
@@ -277,21 +289,22 @@ public partial class FeeRefundAppService
     }
 
     internal static List<RefundLineSpec> AllocateCalculatedAmounts(
-        IReadOnlyCollection<RefundLineSpec> source, decimal finalAmount)
+        IReadOnlyCollection<RefundLineSpec> source, decimal finalAmount, IReadOnlyDictionary<Guid, decimal>? lineCaps = null)
     {
         // Preserve source precision for historic fractional receipt allocations.
         // New whole-rupee sources allocate whole rupees, with no lost remainder.
-        var factor = source.Any(x => x.Amount != decimal.Truncate(x.Amount)) ? 100m : 1m;
+        decimal Cap(RefundLineSpec line) => lineCaps == null ? line.Amount : lineCaps[line.SourceAllocationId!.Value];
+        var factor = source.Any(x => x.Amount != decimal.Truncate(x.Amount) || Cap(x) != decimal.Truncate(Cap(x))) ? 100m : 1m;
         var targetUnits = decimal.ToInt64(decimal.Round(finalAmount * factor, 0, MidpointRounding.AwayFromZero));
-        var totalWeight = source.Sum(x => x.Amount);
+        var totalWeight = source.Sum(Cap);
         if (targetUnits <= 0 || totalWeight <= 0)
             throw new BusinessException(FeeRefundErrorCodes.RefundExceedsPolicyAmount);
 
         var rows = source.Select(x =>
         {
-            var exactUnits = targetUnits * x.Amount / totalWeight;
+            var exactUnits = targetUnits * Cap(x) / totalWeight;
             var floorUnits = decimal.ToInt64(decimal.Floor(exactUnits));
-            var capUnits = decimal.ToInt64(decimal.Floor(x.Amount * factor));
+            var capUnits = decimal.ToInt64(decimal.Floor(Cap(x) * factor));
             return new { Line = x, Units = Math.Min(floorUnits, capUnits), Cap = capUnits, Remainder = exactUnits - floorUnits };
         }).OrderByDescending(x => x.Remainder)
           .ThenBy(x => x.Line.SourceAllocationId)

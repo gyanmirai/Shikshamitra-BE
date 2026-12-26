@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 using System.Xml;
+using ShikshaMitra.Common;
 
 namespace ShikshaMitra.HR.Reports;
 
@@ -26,7 +27,7 @@ internal sealed partial class HrReportingWorkbook
 				Value(flag ? "1" : "0", "0", "b");
 				break;
 			default:
-				Text(value ?? "Unavailable", wrap ? "6" : "0");
+				Text(ReportPlainText.Convert(value ?? "Unavailable"), wrap ? "6" : "0");
 				break;
 		}
 	}

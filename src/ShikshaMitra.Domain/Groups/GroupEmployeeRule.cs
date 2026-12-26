@@ -28,6 +28,10 @@ public class GroupEmployeeRule : Entity<Guid>
     /// </summary>
     public RuleOperator Operator { get; private set; }
 
+    public RuleConjunction Conjunction { get; private set; }
+
+    public int Position { get; private set; }
+
     /// <summary>
     /// The value to compare against
     /// </summary>
@@ -45,13 +49,17 @@ public class GroupEmployeeRule : Entity<Guid>
         GroupSelectionType selectionType,
         EmployeeRuleField field,
         RuleOperator ruleOperator,
-        string value)
+        string value,
+        RuleConjunction conjunction = RuleConjunction.And,
+        int position = 0)
         : base(id)
     {
         GroupId = groupId;
         SelectionType = selectionType;
         Field = field;
         Operator = ruleOperator;
+        Conjunction = conjunction;
+        Position = position;
         Value = value ?? string.Empty;
     }
 

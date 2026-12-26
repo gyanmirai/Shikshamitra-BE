@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Shouldly;
 using Volo.Abp;
 using Xunit;
@@ -80,6 +81,23 @@ public class CollectionPolicyNumericValidation_Tests
 		foreach (var model in new[] { baseline with { GracePeriodDays = 366 }, baseline with { MaximumChargingDays = int.MaxValue },
 			baseline with { MaximumChargingDays = 0 }, baseline with { MaximumLateFeeAmount = 1000000m }, baseline with { MaximumLateFeeAmount = 0m } })
 			Should.Throw<BusinessException>(() => Create(model));
+	}
+
+	[Fact]
+	public void Slab_Count_Limit_Applies_To_Writes_And_Preserves_Historical_Snapshots()
+	{
+		var rules = Enumerable.Range(1, 11)
+			.Select(day => new CollectionPolicyEscalationRule(day, day, EscalationCalculationType.Flat, 10m, null))
+			.ToArray();
+		var model = new CollectionPolicyUpdateModelBuilder { LateFeeType = LateFeeCalculationType.Slab }.Build();
+		var policy = Create(model with { EscalationRules = rules[..10], MaximumChargingDays = 10 });
+		var snapshot = policy.ToSnapshot();
+		snapshot.EscalationRules = rules.ToList();
+		snapshot.MaximumChargingDays = 11;
+		var restored = CollectionPolicy.FromSnapshot(Guid.NewGuid(), null, Guid.NewGuid(), 7, snapshot);
+		restored.GetEscalationRules().Count.ShouldBe(11);
+		Should.Throw<BusinessException>(() => restored.Update(snapshot.ToUpdateModel()))
+			.Code.ShouldBe(CollectionPolicyErrorCodes.InvalidEscalationSlabs);
 	}
 
 	[Fact]

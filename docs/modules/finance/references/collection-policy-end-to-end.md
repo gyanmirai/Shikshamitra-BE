@@ -197,7 +197,7 @@ The backend derives and stores the academic-year start and end dates for version
 | Percentage base | Percentage/Compound | `OutstandingAmount`, `OriginalFee`, or approved meaning of `RemainingBalance` |
 | Amount per day/week/month | Matching type | 0.01-999999, at most two decimal places |
 | Compound frequency | Compound | `Daily`, `Weekly`, `Monthly` |
-| Slabs | Slab | At least one; start at day 1 after grace; finite endpoints 1-365; ordered; no gap/overlap; last slab may be open-ended; when a charging cutoff is supplied, cover through it without finite endpoints beyond it; values use the corresponding amount/percentage limits |
+| Slabs | Slab | 1–10 slabs; start at day 1 after grace; finite endpoints 1-365; ordered; no gap/overlap; last slab may be open-ended; when a charging cutoff is supplied, cover through it without finite endpoints beyond it; values use the corresponding amount/percentage limits |
 | Rounding | Late fee enabled | `None`, `RoundUp`, `RoundDown`, `NearestRupee` |
 | Maximum late-fee amount | No | Empty means no limit; otherwise 0.01-999999 with at most two decimal places; final fee cannot exceed it |
 | Maximum charging days | No | Integer 1-365; accrual freezes after this many effective late days |

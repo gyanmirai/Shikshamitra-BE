@@ -4,8 +4,7 @@ using QuestPDF.Infrastructure;
 using ShikshaMitra.Common.PDF;
 using System;
 using System.IO;
-using System.Net;
-using System.Text.RegularExpressions;
+using ShikshaMitra.Common;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.Academic.Reports;
@@ -119,7 +118,6 @@ public class AcademicDynamicReportPdfService : ITransientDependency
 	private static string Clean(string? value)
 	{
 		if (string.IsNullOrWhiteSpace(value)) return "—";
-		var text = Regex.Replace(value, "<[^>]*>", string.Empty);
-		return WebUtility.HtmlDecode(text).Trim();
+		return ReportPlainText.Convert(value).Trim();
 	}
 }

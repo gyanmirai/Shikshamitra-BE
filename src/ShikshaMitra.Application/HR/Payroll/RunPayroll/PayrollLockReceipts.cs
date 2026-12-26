@@ -155,7 +155,12 @@ public class PayrollLockReceipts(
 	}
 
 	private static string Fingerprint(RunPayrollRequest request, string month, Guid? academicYearId) =>
-		PayrollSubmissionEvidence.Fingerprint(new
+		request.BankAccountId.HasValue ? PayrollSubmissionEvidence.Fingerprint(new
+		{
+			Month = month, AcademicYearId = academicYearId, request.PreviewRunId,
+			EmployeeIds = request.EmployeeIds?.Distinct().OrderBy(id => id).ToArray(),
+			Reason = request.SectionReviewOverrideReason?.Trim(), request.BankAccountId
+		}) : PayrollSubmissionEvidence.Fingerprint(new
 		{
 			Month = month,
 			AcademicYearId = academicYearId,

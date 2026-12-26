@@ -13,7 +13,7 @@ namespace ShikshaMitra.Application.Communication;
 internal sealed record AnnouncementFormatValues(string Title, string Message, string? Link,
 	DateTimeOffset? PublishAt, DateTimeOffset? DueAt, string? RecipientName, TimeZoneInfo TimeZone,
 	string RecipientType = "Student", Guid? RecipientId = null,
-	IReadOnlyDictionary<string, string>? Personalization = null, bool HasDocuments = false);
+	IReadOnlyDictionary<string, string>? Personalization = null, bool HasDocuments = false, string? DocumentLinks = null);
 
 internal static partial class AnnouncementFormatRenderer
 {
@@ -55,7 +55,8 @@ internal static partial class AnnouncementFormatRenderer
 	{
 		var defaults = channel switch
 		{
-			CommunicationChannelType.Email => "Hello {{recipient_name}},\n\n{{message}}\n\n{{action_link}}",
+			CommunicationChannelType.Email => "Hello {{recipient_name}},\n\n{{message}}\n\n{{document_link}}",
+			CommunicationChannelType.InApp => "{{message}}\n{{document_link}}",
 			CommunicationChannelType.Sms => "{{title}}\n{{message}}\n{{action_link}}",
 			_ => "{{message}}\n{{action_link}}"
 		};
@@ -85,7 +86,8 @@ internal static partial class AnnouncementFormatRenderer
 		if (channel == CommunicationChannelType.InApp)
 			fields["document_link"] = string.Empty;
 		if (channel == CommunicationChannelType.Email)
-			fields["document_link"] = values.HasDocuments ? "See attached documents." : string.Empty;
+			fields["document_link"] = !string.IsNullOrWhiteSpace(values.DocumentLinks)
+				? values.DocumentLinks : values.HasDocuments ? "See attached documents." : string.Empty;
 		var errors = new List<string>();
 		if (channel == CommunicationChannelType.WhatsApp && format != null)
 			errors.Add("WhatsApp uses its approved provider layout.");
@@ -102,6 +104,8 @@ internal static partial class AnnouncementFormatRenderer
 			errors.Add("This channel uses a message body only.");
 		var subject = subjectPattern == null ? null : Substitute(subjectPattern, fields, errors).Trim();
 		var body = BlankLines().Replace(Substitute(bodyPattern, fields, errors), "\n\n").Trim();
+		if (channel == CommunicationChannelType.Email && !UsesDocumentField(bodyPattern))
+			body = AppendDocumentLinks(body, values.DocumentLinks);
 		if (requireContent && (string.IsNullOrWhiteSpace(body) || string.IsNullOrWhiteSpace(values.Message)))
 			errors.Add("Enter an announcement message and a format that produces a body.");
 		if (subject != null && (subject.Length > 256 || HasHeaderControl(subject)))
@@ -127,6 +131,18 @@ internal static partial class AnnouncementFormatRenderer
 			errors.Add($"The rendered body exceeds {maximum:N0} characters.");
 		return new(channel, subject, body, errors.Distinct().ToList());
 	}
+
+	internal static string? AbsoluteDocumentLink(string? origin, string relativeLink)
+	{
+		if (!relativeLink.StartsWith('/') || relativeLink.StartsWith("//", StringComparison.Ordinal) ||
+			relativeLink.Contains('\\') || relativeLink.Any(char.IsControl) ||
+			!Uri.TryCreate(origin, UriKind.Absolute, out var root) || root.Scheme is not ("http" or "https") ||
+			!string.IsNullOrEmpty(root.UserInfo) || !Uri.TryCreate(root, relativeLink, out var link)) return null;
+		return link.AbsoluteUri;
+	}
+
+	internal static string AppendDocumentLinks(string body, string? links) => string.IsNullOrWhiteSpace(links)
+		? body : $"{body.TrimEnd()}\n\n{links}";
 
 	internal static string PlainMessage(string message)
 	{

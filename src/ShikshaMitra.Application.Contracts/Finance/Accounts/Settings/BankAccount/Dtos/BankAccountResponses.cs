@@ -5,6 +5,7 @@ namespace ShikshaMitra.Finance.Accounts.Settings.Dtos;
 
 public class BankAccountResponse
 {
+	public decimal? OpeningBalance { get; set; }
 	public Guid Id { get; set; }
 	public Guid AcademicYearId { get; set; }
 	public string? Code { get; set; }

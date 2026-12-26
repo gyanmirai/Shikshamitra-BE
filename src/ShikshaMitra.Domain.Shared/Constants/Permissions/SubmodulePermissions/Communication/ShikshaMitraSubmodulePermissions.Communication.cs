@@ -31,6 +31,18 @@ public static partial class ShikshaMitraSubmodulePermissions
 
 		public const string Default = ModuleName;
 
+		public static class Appointments
+		{
+			public const string View = "Communication.Appointments.View";
+			public const string Approve = "Communication.Appointments.Approve";
+			public static readonly string[] All = { View, Approve };
+			public static readonly Dictionary<string, string> DisplayNames = new()
+			{
+				{ View, "Permission:Communication.Appointments.View" },
+				{ Approve, "Permission:Communication.Appointments.Approve" }
+			};
+		}
+
 		// School-wide inbox for specifically authorized suggestion reviewers.
 		public static class FamilySuggestions
 		{
@@ -54,6 +66,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 			{ "Communication.Campaigns", new SubmoduleInfo(Campaigns.All, Campaigns.DisplayNames) },
 			{ "Communication.Announcements", new SubmoduleInfo(Announcements.All, Announcements.DisplayNames) },
 			{ "Communication.Inbox", new SubmoduleInfo(Inbox.All, Inbox.DisplayNames) },
+			{ "Communication.Appointments", new SubmoduleInfo(Appointments.All, Appointments.DisplayNames) },
 			{ "Communication.FamilySuggestions", new SubmoduleInfo(FamilySuggestions.All, FamilySuggestions.DisplayNames) },
 			{ "Communication.History", new SubmoduleInfo(History.All, History.DisplayNames) },
 			{ "Communication.Consent", new SubmoduleInfo(Consent.All, Consent.DisplayNames) },

@@ -63,16 +63,39 @@ public class EmployeeDirectoryModel_Tests
 		Assert.Same(full, after.Model);
 	}
 
-	[Fact]
-	public async Task Directory_rejects_a_changed_identity_before_persistence()
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task Only_a_prior_sign_in_reuses_the_identity_model_and_both_read_paths_reject_writes(bool signInFirst)
 	{
-		await EmployeeDirectoryRead.RunAsync(async () =>
+		var options = new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options;
+		using var ordinary = new ShikshaMitraDbContext(options);
+		var full = ordinary.Model;
+		var host = new EmployeeDirectoryRead();
+		if (signInFirst) host.SignInCompleted();
+
+		await host.RunRequestAsync(async () =>
 		{
-			using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options);
+			using var db = new ShikshaMitraDbContext(options);
+			if (signInFirst) Assert.Same(full, db.Model);
+			else Assert.NotSame(full, db.Model);
 			db.Users.Add(new IdentityUser(Guid.NewGuid(), "reader", "reader@example.invalid", Guid.NewGuid()));
 			Assert.Throws<NotSupportedException>(() => db.SaveChanges());
 			await Assert.ThrowsAsync<NotSupportedException>(() => db.SaveChangesAsync());
+
+			// A grant that finishes while a read is running must not switch its nested units or later reads.
+			host.SignInCompleted();
+			await Task.Yield();
+			using var nested = new ShikshaMitraDbContext(options);
+			Assert.Same(db.Model, nested.Model);
 		});
+		await host.RunRequestAsync(() =>
+		{
+			using var next = new ShikshaMitraDbContext(options);
+			Assert.Equal(signInFirst, ReferenceEquals(full, next.Model));
+			return Task.CompletedTask;
+		});
+		Assert.False(EmployeeDirectoryRead.IsActive);
 	}
 
 	[Fact]

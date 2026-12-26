@@ -14,7 +14,8 @@ using Volo.Abp.Users;
 namespace ShikshaMitra.Middleware;
 
 // A signed access token can outlive its stored grant. Read the indexed account state on each server.
-public sealed class EmployeeSessionMiddleware(IDbContextProvider<AccessReadDbContext> access, ICurrentUser actor, ICurrentTenant tenant, IUnitOfWorkManager units)
+public sealed class EmployeeSessionMiddleware(IDbContextProvider<AccessReadDbContext> access, ICurrentUser actor,
+	ICurrentTenant tenant, IUnitOfWorkManager units, EmployeeDirectoryRead directory)
 	: IMiddleware, ITransientDependency
 {
 	public async Task InvokeAsync(HttpContext context, RequestDelegate next)
@@ -29,7 +30,7 @@ public sealed class EmployeeSessionMiddleware(IDbContextProvider<AccessReadDbCon
 
 			if (actor.IsAuthenticated && actor.TenantId == school && IsDirectoryRead(context))
 			{
-				await EmployeeDirectoryRead.RunAsync(() => next(context));
+				await directory.RunRequestAsync(() => next(context));
 				return;
 			}
 		}

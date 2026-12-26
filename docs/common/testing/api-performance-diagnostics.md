@@ -101,10 +101,14 @@ The directory endpoints resolve only the service for the current action.
 Run `EmployeeDirectoryActivation_Tests` and the employee HTTP tests after changing that boundary.
 Each step has its own short-lived scope and logs elapsed time.
 
-For the first staff list or picker GET, [employee session middleware](../../../src/ShikshaMitra.HttpApi.Host/Middleware/EmployeeSessionMiddleware.cs) selects the [directory model](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/DbContextPartials/ShikshaMitraDbContext.EmployeeDirectory.cs) after the school and login checks.
+For a staff list or picker GET, [employee session middleware](../../../src/ShikshaMitra.HttpApi.Host/Middleware/EmployeeSessionMiddleware.cs) enters a [read-only scope](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/DbContextPartials/ShikshaMitraDbContext.EmployeeDirectory.cs) after the school and login checks.
 The routed action and authenticated school must match.
 The usual repositories and policy checks share this model choice across nested units of work, each with its own context.
-EF builds the directory metadata under a separate lock from the full application model.
+If a directory request arrives first, EF builds the directory metadata under a separate lock from the full application model.
+If a sign-in timestamp update has already committed on this host, the directory can reuse the ordinary model and compiled identity queries.
+The [choice](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Employees/EmployeeDirectoryRead.cs) stays fixed for that host so subsequent sign-ins cannot switch a warm directory to another query cache.
+Only the model choice is shared across requests.
+Measure both orders on separate launches and report the password grant and the following page separately.
 In a separate diagnostic run, compare EF context initialization and the first account and directory commands against the end of main model preparation.
 Both models use the same context type, so distinguish them by their entity sets.
 Run `EmployeeDirectoryModel_Tests` after mapping or provider changes and repeat the [live access checks](../../modules/hr/testing.md#focused-test-map).

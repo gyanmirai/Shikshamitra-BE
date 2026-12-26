@@ -1,8 +1,9 @@
-using System;
+﻿using System;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.EntityFrameworkCore.HR.Employees;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
@@ -16,6 +17,7 @@ public sealed class LastSignInWriter(
 	ICurrentTenant tenant,
 	IDbContextProvider<ShikshaMitraDbContext> contexts,
 	IdentityUserManager users,
+	EmployeeDirectoryRead directory,
 	ILogger<LastSignInWriter> logger) : ITransientDependency
 {
 	public Task RecordAsync(Guid userId, DateTimeOffset signedInAt)
@@ -56,6 +58,7 @@ public sealed class LastSignInWriter(
 				return;
 			}
 			await unit.CompleteAsync();
+			directory.SignInCompleted();
 		}
 		catch (Exception exception)
 		{

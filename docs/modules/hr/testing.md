@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-25
+updated_on: 2026-12-26
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -82,7 +82,9 @@ git diff --check
 Run `EmployeeDirectoryScopeApi_Tests`, `EmployeeListApi_Tests` and `EmployeeOptionsApi_Tests` together for [directory visibility](architecture.md#locate-hr-backend-code).
 For a school-wide assignment, check one employee page query and one count on each full page, with no employee self-join.
 Revoke the assignment and check both list and picker results on the next request.
-Run `EmployeeDirectoryModel_Tests` to compare every directory entity's filters and column mappings with the full model and verify that tracked writes fail.
+Run `EmployeeDirectoryModel_Tests` to compare every directory entity's filters and column mappings with the full model and verify that tracked writes fail for both model choices.
+Check the [two-host sign-in regression](../host-tenants/testing.md#concurrent-sign-ins) to verify that both hosts reuse their prepared identity model after successful grants.
+Repeat the following checks on separate fresh hosts, once with an existing bearer token and once immediately after a real password grant.
 On a disposable PostgreSQL school, use a real bearer token to check both endpoints after adding an explicit Employee List View denial and again after soft-deleting it.
 Expect HTTP 403 while denied and the original authorized rows after removal.
 Use the same token to verify account deactivation, school suspension, an unrelated school header, and a second school's employee excluded from both the count and the page.

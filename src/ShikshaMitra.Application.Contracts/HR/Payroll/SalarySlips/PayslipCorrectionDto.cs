@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Auditing;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
@@ -16,6 +17,11 @@ public record PayslipCorrectionDto(Guid Id, Guid SourceDocumentId, string Reason
 	public string SourceMonth { get; init; } = string.Empty;
 	public int? AttendanceEvidenceVersion { get; init; }
 	public List<PayslipCorrectionAttendanceDto> Attendance { get; init; } = [];
+	/// <summary>One-off lines this correction proposes, and the issued lines it is compared with.</summary>
+	public List<PayrollAdjustmentDto> Adjustments { get; init; } = [];
+	public List<PayrollAdjustmentDto> OriginalAdjustments { get; init; } = [];
+	public List<PayslipCorrectionAmountDto> OriginalEarningComponents { get; init; } = [];
+	public List<PayslipCorrectionAmountDto> OriginalDeductionComponents { get; init; } = [];
 	public decimal OriginalEarnings { get; init; }
 	public decimal OriginalDeductions { get; init; }
 	public decimal OriginalNetPay { get; init; }
@@ -23,6 +29,8 @@ public record PayslipCorrectionDto(Guid Id, Guid SourceDocumentId, string Reason
 	/// <summary>Describes an active correction for the current user. It is not part of saved command receipts.</summary>
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public PayslipCorrectionApprovalDto? Approval { get; init; }
 }
+
+public record PayslipCorrectionAmountDto(string Name, decimal Amount);
 
 /// <param name="Required">The school requires payroll approval.</param>
 /// <param name="CanComplete">The current user may reissue or settle this reviewed correction.</param>
@@ -83,6 +91,21 @@ public class CalculatePayslipCorrectionDto : PayslipCorrectionActionDto
 {
 	[Required] public List<PayslipCorrectionAttendanceDto> Attendance { get; set; } = [];
 	public List<PayslipCorrectionAttendanceEditDto>? AttendanceEdits { get; set; }
+	/// <summary>All editable one-off lines after the correction. Omit to keep the current lines.</summary>
+	public List<PayslipCorrectionLineDto>? Adjustments { get; set; }
+}
+
+public class PayslipCorrectionLineDto
+{
+	/// <summary>Empty for a new line.</summary>
+	public Guid? Id { get; set; }
+	public Guid? EarningComponentId { get; set; }
+	[Required, StringLength(100)] public string Name { get; set; } = string.Empty;
+	public decimal Amount { get; set; }
+	public bool IsEarning { get; set; }
+	[Required, StringLength(500)] public string Reason { get; set; } = string.Empty;
+	[StringLength(1000)] public string? Description { get; set; }
+	[DisableAuditing] public SalaryTdsInput? SalaryTds { get; set; }
 }
 
 public class SettlePayslipCorrectionDto : PayslipCorrectionActionDto

@@ -1,6 +1,7 @@
 using System;
 using System.Text.Json.Serialization;
 using Volo.Abp;
+using Volo.Abp.Auditing;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -19,6 +20,8 @@ public class PayslipCorrection : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public Guid AcademicYearId { get; private set; }
 	public string OriginalSnapshotJson { get; private set; } = string.Empty;
 	public string AttendanceJson { get; private set; } = "[]";
+	/// <summary>Proposed one-off lines, including annual TDS inputs. Empty for corrections started before amounts were editable.</summary>
+	[JsonIgnore, DisableAuditing] public string? AdjustmentsJson { get; private set; }
 	public string? CandidateJson { get; private set; }
 	[JsonIgnore] public int? CorrectionBasisVersion { get; private set; }
 	[JsonIgnore] public Guid? RootSourceDocumentId { get; private set; }
@@ -58,12 +61,13 @@ public class PayslipCorrection : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		OriginalAttendanceEvidenceJson = source.CorrectionBasisJson;
 	}
 
-	public void Calculate(string attendanceJson, string candidateJson, Guid inputRevision, Guid actor)
+	public void Calculate(string attendanceJson, string adjustmentsJson, string candidateJson, Guid inputRevision, Guid actor)
 	{
 		EnsureActive();
-		if (string.IsNullOrWhiteSpace(attendanceJson) || string.IsNullOrWhiteSpace(candidateJson) || actor == Guid.Empty)
+		if (string.IsNullOrWhiteSpace(attendanceJson) || string.IsNullOrWhiteSpace(adjustmentsJson) || string.IsNullOrWhiteSpace(candidateJson) || actor == Guid.Empty)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		AttendanceJson = attendanceJson;
+		AdjustmentsJson = adjustmentsJson;
 		CandidateJson = candidateJson;
 		InputRevision = inputRevision;
 		CalculatedBy = actor;
@@ -77,6 +81,13 @@ public class PayslipCorrection : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		if (Status != "DRAFT" || string.IsNullOrWhiteSpace(attendanceJson))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		AttendanceJson = attendanceJson;
+	}
+
+	public void InitializeAdjustments(string adjustmentsJson)
+	{
+		if (Status != "DRAFT" || string.IsNullOrWhiteSpace(adjustmentsJson))
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		AdjustmentsJson = adjustmentsJson;
 	}
 
 	public void Review(Guid inputRevision, Guid actor, DateTime now)

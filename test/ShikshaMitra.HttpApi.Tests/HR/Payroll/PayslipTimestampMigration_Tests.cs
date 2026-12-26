@@ -60,7 +60,8 @@ public sealed class PayslipTimestampMigrationFactory : PayslipPostgresTestFactor
 			"20261003093802_AddPayslipCorrectionDrafts",
 			"20261220193137_AddFrozenPayslipCorrectionBasis",
 			"20261220210859_AddOriginalPayslipAttendanceEvidence",
-			"20261225032040_PayslipCorrectionCalculatedBy"
+			"20261225032040_PayslipCorrectionCalculatedBy",
+			"20261226061441_AddPayslipAmountCorrections"
 		});
 		var operations = migrations.Migrations.Values
 			.SelectMany(type => migrations.CreateMigration(type, db.Database.ProviderName!).UpOperations).ToArray();

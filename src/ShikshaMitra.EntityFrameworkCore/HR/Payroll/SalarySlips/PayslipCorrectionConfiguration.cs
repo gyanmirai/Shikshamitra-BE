@@ -23,6 +23,7 @@ public class PayslipCorrectionConfiguration : IEntityTypeConfiguration<PayslipCo
 		builder.Property(x => x.OriginalSnapshotJson).IsRequired().HasColumnType("jsonb");
 		builder.Property(x => x.OriginalAttendanceEvidenceJson).HasColumnType("jsonb");
 		builder.Property(x => x.AttendanceJson).IsRequired().HasColumnType("jsonb");
+		builder.Property(x => x.AdjustmentsJson).HasColumnType("jsonb");
 		builder.Property(x => x.CandidateJson).HasColumnType("jsonb");
 		builder.HasOne<PayslipDocument>().WithMany().HasForeignKey(x => x.SourceDocumentId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasIndex(x => new { x.SalarySlipId, x.RequestId }).IsUnique();

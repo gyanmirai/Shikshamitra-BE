@@ -1,4 +1,5 @@
 using System;
+using System.Text.RegularExpressions;
 using Volo.Abp;
 
 namespace ShikshaMitra.HR.Payroll.Statutory;
@@ -14,6 +15,11 @@ public static class SalaryTdsCalculator
 	public static bool IsIncomeTax(string name) =>
 		name.Replace(" ", "").Replace(".", "").ToUpperInvariant() is
 			"TDS" or "TAXDEDUCTEDATSOURCE" or "INCOMETAX" or "INCOMETAX(TDS)" or "INCOMETAXTDS";
+
+	/// <summary>Also finds TDS that a later payroll withheld for an earlier month, shown as "TDS (yyyy-MM correction)".</summary>
+	public static bool IsWithheldIncomeTax(string name) => IsIncomeTax(SettledLine.Replace(name, string.Empty));
+
+	private static readonly Regex SettledLine = new(@" \(\d{4}-\d{2} correction\)$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
 	public static SalaryTdsResult Calculate(int year, int month, decimal annualSalary, decimal priorWithholding)
 	{

@@ -21431,6 +21431,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<Guid>("AcademicYearId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AdjustmentsJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("AttendanceJson")
                         .IsRequired()
                         .HasColumnType("jsonb");
@@ -22000,12 +22003,18 @@ namespace ShikshaMitra.Migrations
                     b.Property<Guid?>("PaymentRequestId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("PayrollBankAccountId")
+                        .HasColumnType("uuid");
+
                     b.Property<decimal?>("PayrollBasisDays")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
                     b.Property<int?>("PayrollDayCalculationMode")
                         .HasColumnType("integer");
+
+                    b.Property<Guid?>("PayrollExpenseId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid?>("PayrollPolicyId")
                         .HasColumnType("uuid");

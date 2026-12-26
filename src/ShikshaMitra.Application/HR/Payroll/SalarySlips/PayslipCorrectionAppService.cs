@@ -34,6 +34,8 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	private EsiContinuityInvalidator Continuity => LazyServiceProvider.LazyGetRequiredService<EsiContinuityInvalidator>();
 	private PayrollScopedEmployeeResolver EmployeeScope => LazyServiceProvider.LazyGetRequiredService<PayrollScopedEmployeeResolver>();
 	private HrNotificationCapture Notifications => LazyServiceProvider.LazyGetRequiredService<HrNotificationCapture>();
+	private PayrollAdjustmentReader AdjustmentRules => LazyServiceProvider.LazyGetRequiredService<PayrollAdjustmentReader>();
+	private PayrollFinanceFunding Funding => LazyServiceProvider.LazyGetRequiredService<PayrollFinanceFunding>();
 	private RehirePayOverlapService RehirePay => LazyServiceProvider.LazyGetRequiredService<RehirePayOverlapService>();
 
 	private async Task EnsureReadAsync()
@@ -134,12 +136,20 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			SourceMonth = value.SourceMonth,
 			AttendanceEvidenceVersion = value.CorrectionBasisVersion,
 			Attendance = ReadAttendance(value),
+			Adjustments = PayslipCorrectionLines.ToDtos(PayslipCorrectionLines.Read(value), value),
+			OriginalAdjustments = PayslipCorrectionLines.ToDtos(PayslipCorrectionLines.ReadOriginal(value), value),
+			OriginalEarningComponents = ReadAmounts(facts, nameof(PayrollRunItemSnapshot.EarningComponentsJson)),
+			OriginalDeductionComponents = ReadAmounts(facts, nameof(PayrollRunItemSnapshot.DeductionComponentsJson)),
 			OriginalNetPay = facts.GetProperty("NetPay").GetDecimal(),
 			OriginalDeductions = facts.GetProperty("TotalDeduction").GetDecimal(),
 			OriginalEarnings = facts.GetProperty("NetPay").GetDecimal() + facts.GetProperty("TotalDeduction").GetDecimal(),
 			OriginalEmployerCost = facts.GetProperty("EmployerCost").GetDecimal()
 		};
 	}
+
+	private static List<PayslipCorrectionAmountDto> ReadAmounts(JsonElement facts, string field) =>
+		(JsonSerializer.Deserialize<List<RunPayrollComponentItem>>(facts.GetProperty(field).GetString() ?? "[]") ?? [])
+			.Select(x => new PayslipCorrectionAmountDto(x.Name, x.Amount)).ToList();
 
 	private static List<PayslipCorrectionAttendanceDto> ReadAttendance(PayslipCorrection value)
 	{

@@ -4,10 +4,12 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts;
+using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.BankActivity;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.Accounts.Incomes;
 using ShikshaMitra.Finance.Audit;
+using ShikshaMitra.HR.Payroll.SalarySlips;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
@@ -49,7 +51,8 @@ public class PayrollFinanceFunding(
         return options;
     }
 
-    internal async Task<BankAccount> RequireFundsAsync(Guid academicYearId, Guid? bankId, decimal amount)
+    internal async Task<BankAccount> RequireFundsAsync(Guid academicYearId, Guid? bankId, decimal amount,
+        string insufficientBalanceCode = "Finance:PayrollInsufficientBalance")
     {
         await referenceLock.AcquireAsync();
         var bank = await routing.RequireBankAsync(academicYearId, bankId);
@@ -61,7 +64,7 @@ public class PayrollFinanceFunding(
         await banks.UpdateAsync(bank, autoSave: true);
         var balance = await balances.ReadAsync(bank, new DateTimeOffset(clock.Now.ToUniversalTime()));
         if (amount < 0 || (amount > 0 && balance.AvailableBalance < amount))
-            throw new BusinessException("Finance:PayrollInsufficientBalance")
+            throw new BusinessException(insufficientBalanceCode)
                 .WithData("requiredAmount", amount)
                 .WithData("availableBalance", balance.AvailableBalance);
         return bank;
@@ -70,21 +73,39 @@ public class PayrollFinanceFunding(
     internal async Task RecordAsync(BankAccount bank, Guid operationId, string month, decimal amount, int count)
     {
         if (amount == 0) return;
+        await PostAsync(bank, operationId, $"payroll:{operationId:N}", $"Payroll {month} ({count} staff)", amount,
+            "Automatic payroll expense recorded.");
+    }
+
+    /// <summary>Keeps the recorded payroll expense equal to the reissued payslip. Payslips issued without an expense are left alone.</summary>
+    internal async Task RecordCorrectionAsync(SalarySlip slip, Guid correctionId, decimal difference)
+    {
+        if (difference == 0 || slip.PayrollExpenseId is not { } expenseId || slip.PayrollBankAccountId is not { } bankId) return;
+        var bank = await banks.FindAsync(bankId) ?? throw new BusinessException(FinanceRoutingErrorCodes.InvalidBank);
+        // A return must stay possible after the school stops using the account.
+        if (difference > 0)
+            await RequireFundsAsync(bank.AcademicYearId, bankId, difference, HRErrorCodes.PayslipCorrectionInsufficientBalance);
+        else await referenceLock.AcquireAsync();
+        await PostAsync(bank, expenseId, $"payroll:{expenseId:N}:correction:{correctionId:N}",
+            $"Payroll {slip.MonthYear} payslip correction", difference, "Automatic payroll expense adjusted for a reissued payslip.");
+    }
+
+    private async Task PostAsync(BankAccount bank, Guid operationId, string sourceKey, string name, decimal amount, string auditSummary)
+    {
         await systemCategories.InitializeAsync(await years.GetAsync(bank.AcademicYearId));
         var category = await categories.FirstOrDefaultAsync(x =>
             x.TenantId == tenant.Id && x.AcademicYearId == bank.AcademicYearId &&
             x.CategoryType == TransactionType.Expense && x.NormalizedName == "PAYROLL" &&
             x.IsActive && !x.SupersededAt.HasValue)
             ?? throw new BusinessException("Finance:PayrollCategoryMissing");
-        var sourceKey = $"payroll:{operationId:N}";
         if (await entries.AnyAsync(x => x.SourceKey == sourceKey))
             throw new BusinessException("Finance:AutomaticEntryImmutable");
         await transactions.RecordAsync(bank.AcademicYearId, category.Id, category.Name,
-            bank.Id, Label(bank), $"Payroll {month} ({count} staff)", amount, 3, TransactionType.Expense,
-            sourceKey, operationId, null, counterparty: "School payroll");
+            bank.Id, Label(bank), name, Math.Abs(amount), 3, TransactionType.Expense,
+            sourceKey, operationId, null, counterparty: "School payroll", returned: amount < 0);
         var entry = await entries.GetAsync(x => x.SourceKey == sourceKey);
         await audit.WriteAsync(bank.AcademicYearId, FinanceAuditEntityTypes.ExpenseEntry, entry.Id,
-            entry.Name, FinanceAuditActions.Create, "Automatic payroll expense recorded.");
+            entry.Name, FinanceAuditActions.Create, auditSummary);
     }
 
     private static string Label(BankAccount bank) =>

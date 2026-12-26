@@ -30,6 +30,7 @@ public partial class ShikshaMitraDbContext
 
 	public override int SaveChanges(bool acceptAllChangesOnSuccess)
 	{
+		EnsureDirectoryUnchanged();
 		DetectChangesAndValidateLibraryEvidence();
 		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
 		var changes = ReadInputChanges();
@@ -52,6 +53,7 @@ public partial class ShikshaMitraDbContext
 
 	public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
 	{
+		EnsureDirectoryUnchanged();
 		DetectChangesAndValidateLibraryEvidence();
 		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
 		var changes = ReadInputChanges();

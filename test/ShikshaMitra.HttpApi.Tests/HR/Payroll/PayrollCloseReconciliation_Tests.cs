@@ -99,9 +99,10 @@ public class PayrollCloseReconciliation_Tests
 		const string url = "/api/payroll/run";
 		var key = Guid.NewGuid();
 		var competitor = isRetry ? key : Guid.NewGuid();
+		var bankAccountId = await PayrollTestHelper.CreatePayrollBankForMonthAsync(factory, api, month);
 		Task<HttpResponseMessage> Close(Guid operationId) => api.PostAsJsonAsync(url, new
 		{
-			month = month.ToString("yyyy-MM"), operationId, previewRunId, employeeIds = new[] { employeeId }
+			month = month.ToString("yyyy-MM"), operationId, previewRunId, employeeIds = new[] { employeeId }, bankAccountId
 		});
 
 		factory.Barrier.Arm("INSERT INTO \"HR_PayslipDocuments\"");
@@ -110,7 +111,13 @@ public class PayrollCloseReconciliation_Tests
 		Task<HttpResponseMessage> receiptDuringClose;
 		try
 		{
-			await factory.Barrier.Reached.WaitAsync(TimeSpan.FromSeconds(20));
+			var reached = factory.Barrier.Reached;
+			if (await Task.WhenAny(reached, first).WaitAsync(TimeSpan.FromSeconds(20)) == first)
+			{
+				await RequireSuccess(await first);
+				throw new InvalidOperationException("Payroll closed without reaching the payslip insert.");
+			}
+			await reached;
 			factory.Barrier.Observe("HR_PayrollMonthLocks", 2);
 			overlapping = Close(competitor);
 			await factory.Barrier.Observed.WaitAsync(TimeSpan.FromSeconds(10));

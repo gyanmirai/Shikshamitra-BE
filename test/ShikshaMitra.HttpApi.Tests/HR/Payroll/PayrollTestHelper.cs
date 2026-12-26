@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.Infrastructure.Auth;
@@ -19,13 +20,30 @@ namespace ShikshaMitra.HR.Payroll;
 
 public static class PayrollTestHelper
 {
-	internal static async Task<Guid> CreatePayrollBankAsync(HttpClient client, Guid academicYearId)
+	internal static async Task<Guid> CreatePayrollBankForMonthAsync(
+		ShikshaMitraApiTestFactory factory, HttpClient client, DateTime month)
+	{
+		Guid academicYearId;
+		using (var scope = factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false))
+		{
+			var calendar = await scope.ServiceProvider.GetRequiredService<PayrollCalendarResolver>()
+				.ResolveAsync(month.Year, month.Month);
+			academicYearId = calendar.AcademicYearId
+				?? throw new InvalidOperationException($"Missing payroll test year for {month:yyyy-MM}.");
+			await unit.CompleteAsync();
+		}
+		return await CreatePayrollBankAsync(client, academicYearId);
+	}
+
+	internal static async Task<Guid> CreatePayrollBankAsync(HttpClient client, Guid academicYearId, decimal openingBalance = 1_000_000m)
 	{
 		using var response = await client.PostAsJsonAsync($"/api/bank-accounts?academicYearId={academicYearId}", new
 		{
 			bankName = "Payroll Test Bank", branchName = "Main Branch", accountHolderName = "School",
 			accountType = 0, accountNumber = DateTime.UtcNow.Ticks.ToString()[^14..],
-			ifscCode = "TEST0000123", openingBalance = 1000000m
+			ifscCode = "TEST0000123", openingBalance
 		}, JsonOptions);
 		response.EnsureSuccessStatusCode();
 		return (await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();

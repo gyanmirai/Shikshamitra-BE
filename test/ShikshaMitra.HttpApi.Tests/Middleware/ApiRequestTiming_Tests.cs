@@ -19,6 +19,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using ShikshaMitra.Common.Middleware;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HR.Reports;
@@ -26,6 +27,8 @@ using ShikshaMitra.Diagnostics;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.ProfessionalManagement;
+using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
@@ -44,6 +47,9 @@ public class ApiRequestTiming_Tests
 		var reports = Substitute.For<IHrReportingWorkspaceAppService, IDisposable>();
 		var tables = Substitute.For<IHrTableExportAppService, IDisposable>();
 		var search = Substitute.For<IEmployeeSearchAppService, IDisposable>();
+		var branding = Substitute.For<ISchoolIdentityAppService, IDisposable>();
+		var deadlines = Substitute.For<IAppraisalAppService, IDisposable>();
+		var inbox = Substitute.For<INotificationInboxAppService, IDisposable>();
 		var settings = Substitute.For<SettingManagementDbContext>(new DbContextOptionsBuilder<SettingManagementDbContext>().UseNpgsql().Options);
 		var access = Substitute.For<AccessReadDbContext>(new DbContextOptionsBuilder<AccessReadDbContext>().UseNpgsql().Options);
 		var database = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options);
@@ -84,6 +90,9 @@ public class ApiRequestTiming_Tests
 			.AddScoped(_ => reports)
 			.AddScoped(_ => tables)
 			.AddScoped(_ => search)
+			.AddScoped(_ => branding)
+			.AddScoped(_ => deadlines)
+			.AddScoped(_ => inbox)
 			.AddScoped<IAttendanceRegisterAppService>(_ => register)
 			.AddScoped<IPayrollPreviewRunAppService>(_ =>
 			{
@@ -133,6 +142,9 @@ public class ApiRequestTiming_Tests
 		reports.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		tables.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		search.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		branding.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		deadlines.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		inbox.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 
 		activations.ShouldBe(1);
 		payroll.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));

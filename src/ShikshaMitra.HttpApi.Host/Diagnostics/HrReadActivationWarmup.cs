@@ -6,12 +6,15 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Reports;
+using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
@@ -67,6 +70,12 @@ public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<
 		await PrepareAsync<IHrReportingWorkspaceAppService>("Report workspace", token);
 		await PrepareAsync<IHrTableExportAppService>("Table export", token);
 		await PrepareAsync<IEmployeeSearchAppService>("Staff directory", token);
+
+		// The signed-in header requests these together. Generate their proxies sequentially
+		// in disposable scopes before those requests compete for first-use activation.
+		await PrepareAsync<ISchoolIdentityAppService>("School branding", token);
+		await PrepareAsync<IAppraisalAppService>("Appraisal deadlines", token);
+		await PrepareAsync<INotificationInboxAppService>("Inbox", token);
 	}
 
 	private async Task PrepareAsync<T>(string name, CancellationToken cancellationToken, Action<T>? prepare = null)

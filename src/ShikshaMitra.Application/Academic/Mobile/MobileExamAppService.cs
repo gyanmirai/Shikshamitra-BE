@@ -36,7 +36,7 @@ public class MobileExamAppService(MobileAcademicContextAppService context, Publi
 				.Where(x => !subjectId.HasValue || MatchesSubject(x, subjectId.Value, p))
 				.Select(x => new MobileExamSubjectDto { Id = x.Id, SubjectId = x.SubjectId, SubjectName = names.GetValueOrDefault(x.SubjectId, ""), ExamDate = x.ExamDate,
 					StartTime = x.StartTime, EndTime = x.EndTime, TotalMarks = x.TotalMarks, PassingMarks = x.PassingMarks, Notes = x.Notes }).ToList();
-			var window = ExamScheduleStatusResolver.GetWindow(row.Papers.Select(x => (x.ExamDate, x.StartTime, x.EndTime)));
+			var window = ExamScheduleStatusResolver.GetWindow(row.Exam.ExamSubjects.Select(x => (x.ExamDate, x.StartTime, x.EndTime)));
 			var paperWindow = ExamScheduleStatusResolver.GetWindow(schedule.Select(x => (x.ExamDate, x.StartTime, x.EndTime)));
 			var status = PublishedStudentExamReader.ScheduleStatus(row.Exam, useSubjectScheduleStatus ? paperWindow : window, utcNow);
 			var result = results.GetValueOrDefault(row.Exam.Id);

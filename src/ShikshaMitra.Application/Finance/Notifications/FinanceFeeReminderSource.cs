@@ -19,16 +19,18 @@ using static ShikshaMitra.Communication.Notifications.FinanceNotificationEventKe
 
 namespace ShikshaMitra.Finance.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationDueSource), typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(INotificationDueSource), typeof(FinanceFeeReminderSource))]
 public sealed class FinanceFeeReminderSource(ICurrentTenant tenant, ITenantStore tenants, NotificationSchoolTimeZone schoolZone,
 	IDueFeeRepository dues, IRepository<FeeHead, Guid> heads, IRepository<Student, Guid> students,
 	IRepository<StudentEnrollment, Guid> enrollments, IRepository<FinanceFeeAccount, Guid> accounts,
 	IRepository<NotificationRule, Guid> rules, IAsyncQueryableExecuter queries)
-	: INotificationDueSource, INotificationSourceAdapter, ITransientDependency
+	: INotificationDueSource, INotificationSourceDefinition, ITransientDependency
 {
 	public string SourceType => FeeSource;
 	public IReadOnlyCollection<string> ScheduledEventKeys => EventKeys;
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { DueSoon, Overdue });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { DueSoon, Overdue });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationDueSourcePage> ReadPageAsync(NotificationDueScanRequest request, CancellationToken token)
 	{

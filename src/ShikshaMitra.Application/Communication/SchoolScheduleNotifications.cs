@@ -179,10 +179,10 @@ public sealed class SchoolScheduleDeliveryJob(IRepository<SchoolSchedule, Guid> 
 	}
 }
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(SchoolScheduleNotificationSource))]
+[RemoteService(false), ExposeServices(typeof(SchoolScheduleNotificationSource))]
 public sealed class SchoolScheduleNotificationSource(IRepository<SchoolSchedule, Guid> entries, ICurrentTenant tenant, SchoolScheduleAccounts accounts,
 	ITenantStore tenants)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
 	internal const string Event = "Academic.SchoolSchedule.Notice";
 	internal const string Source = NotificationInboxItem.SchoolScheduleSource;
@@ -196,7 +196,9 @@ public sealed class SchoolScheduleNotificationSource(IRepository<SchoolSchedule,
 		 new("schedule_action", NotificationVariableType.Text, true, NotificationVariableSensitivity.Public),
 		 new("schedule_start", NotificationVariableType.DateTime, true, NotificationVariableSensitivity.Personal)], ["schedule"]);
 
-	public IReadOnlyCollection<string> EventKeys { get; } = [Event];
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { Event });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 	internal static NotificationRecipientRefDto Recipient(Guid userId) => new(Selector, UserId: userId);
 	internal async Task<List<NotificationRecipientRefDto>> RecipientsAsync(SchoolScheduleState state, SchoolScheduleNotice notice)
 	{

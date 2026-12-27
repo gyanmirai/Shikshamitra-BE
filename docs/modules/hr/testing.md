@@ -565,6 +565,12 @@ The first payroll close can create missing school notification defaults inside i
 Resolving the payslip template schema must not construct delivery adapters or schedulers for other modules.
 Run the [HR catalogue checks](../../../test/ShikshaMitra.Application.Tests/HR/Notifications/HrNotificationCatalogue_Tests.cs) and the [academic source checks](../../../test/ShikshaMitra.Application.Tests/Academic/Notifications/AcademicNotificationSourceCoverage_Tests.cs) when changing this path.
 Keep the live source and recipient checks when recording a notification.
+When adding a source, declare its immutable event keys once and register the source in [NotificationSourceRegistration](../../../src/ShikshaMitra.Application/Communication/Notifications/NotificationSourceRegistration.cs).
+The [registration tests](../../../test/ShikshaMitra.Application.Tests/Communication/Notifications/NotificationSourceRegistration_Tests.cs) check that discovery needs no business services and that each selected source loads in the current scope.
+Run `PayrollCloseReconciliation_Tests` on a fresh host and compare the first and second `payroll.payslip.notification.capture.duration` samples.
+This histogram on the `ShikshaMitra.HR.Payroll` meter measures seconds spent writing an issuance or correction notification after recipient selection, including failed attempts.
+An exact retry must return its existing receipt without another capture.
+Keep the full request duration separate because it also includes review, issuance and reconciliation.
 
 Exercise concurrent first actions and rollback before initializing rules.
 Check school isolation, filtered history totals, a rejected attendance retry and refusal of uncertain or stale requests.

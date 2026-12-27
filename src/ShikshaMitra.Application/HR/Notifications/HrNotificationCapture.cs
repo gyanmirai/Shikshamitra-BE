@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -30,6 +32,9 @@ public class HrNotificationCapture(ICurrentTenant tenant, ICurrentUser current, 
 	IRepository<NotificationRule, Guid> rules, IAsyncQueryableExecuter queries, IAbpLazyServiceProvider services) : ITransientDependency
 {
 	private const string Once = "once";
+	private static readonly Meter PayrollMeter = new("ShikshaMitra.HR.Payroll");
+	private static readonly Histogram<double> PayslipCaptureDuration = PayrollMeter.CreateHistogram<double>(
+		"payroll.payslip.notification.capture.duration", "s", "Time to capture a payslip notification after selecting recipients.");
 	private static readonly string SchoolScope = NotificationRuleScope.Create().Key;
 	private static readonly TimeSpan Lifetime = TimeSpan.FromDays(7);
 
@@ -88,7 +93,16 @@ public class HrNotificationCapture(ICurrentTenant tenant, ICurrentUser current, 
 			.FindStaffUsersAsync(documentByEmployee.Keys.ToArray(), CancellationToken.None);
 		var recipients = users.Where(id => id != current.Id)
 			.Select(id => new NotificationRecipientRefDto(HrNotificationEventKeys.Employee, UserId: id)).ToArray();
-		if (recipients.Length > 0) await WriteAsync(eventKey, documentByEmployee.Values.Min(), Once, recipients);
+		if (recipients.Length == 0) return;
+		var started = Stopwatch.GetTimestamp();
+		try
+		{
+			await WriteAsync(eventKey, documentByEmployee.Values.Min(), Once, recipients);
+		}
+		finally
+		{
+			PayslipCaptureDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds);
+		}
 	}
 
 	private async Task CaptureAsync(string eventKey, Guid sourceId, string revision = Once)

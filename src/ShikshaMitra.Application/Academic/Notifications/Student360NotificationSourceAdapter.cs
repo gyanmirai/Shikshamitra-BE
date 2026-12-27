@@ -21,17 +21,19 @@ using ClassTeacherRecord = ShikshaMitra.Academic.ClassTeacher.ClassTeacher;
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(IAcademicNotificationSourceAuthorizer))]
+[RemoteService(false), ExposeServices(typeof(Student360NotificationSourceAdapter), typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class Student360NotificationSourceAdapter(IStudentRepository students, StudentScopeAccessService studentAccess,
 	AcademicNotificationDivisionReader divisions, AcademicNotificationEnrollmentRoster roster,
 	IRepository<ClassTeacherRecord, Guid> classTeachers, TimetableNotificationAudience staff, IAsyncQueryableExecuter queries,
 	ICurrentTenant tenant, ITenantStore tenants, IPermissionChecker permissions)
-	: INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	: INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	internal const string Type = "Academic.Student360";
 	internal const string GuardianMessage = AcademicNotificationEventKeys.Student360GuardianMessage;
 	internal const string MeetingRequested = AcademicNotificationEventKeys.Student360MeetingRequested;
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { GuardianMessage, MeetingRequested });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { GuardianMessage, MeetingRequested });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken token)
 	{

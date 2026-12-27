@@ -3,7 +3,7 @@ module: academic
 domain: product
 content_type: Reference
 status: canonical
-updated_on: 2026-11-04
+updated_on: 2026-12-26
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -70,6 +70,8 @@ Only active, applicable blocking markers from that calendar can restrict the dat
 Reservation creation retains the medium in `ExtraProperties.CalendarMediumId` for updates and approval, including recurring children, without a schema migration.
 Admission assessment bookings retain their server-owned medium and year checks and require a published calendar.
 Older callers without medium or class context retain tenant-wide calendar selection with the same deterministic ordering.
+An active holiday or emergency closure automatically cancels overlapping bookings made for its calendar's medium and notifies the requester.
+Bookings saved without a medium or class stay in place when one medium closes.
 
 ## Data integrity
 

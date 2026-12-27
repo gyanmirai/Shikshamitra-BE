@@ -331,7 +331,7 @@ public partial class LearningTaskNotificationEligibility_Tests(ShikshaMitraApiTe
 		using var scope = Factory.Services.CreateScope();
 		var services = scope.ServiceProvider;
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(TenantId, "Synthetic school");
-		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
 		await action(services);
 		await uow.CompleteAsync();
 	}

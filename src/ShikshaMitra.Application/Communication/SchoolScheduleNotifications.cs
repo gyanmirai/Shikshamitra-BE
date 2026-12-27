@@ -180,7 +180,8 @@ public sealed class SchoolScheduleDeliveryJob(IRepository<SchoolSchedule, Guid> 
 }
 
 [RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(SchoolScheduleNotificationSource))]
-public sealed class SchoolScheduleNotificationSource(IRepository<SchoolSchedule, Guid> entries, ICurrentTenant tenant, SchoolScheduleAccounts accounts)
+public sealed class SchoolScheduleNotificationSource(IRepository<SchoolSchedule, Guid> entries, ICurrentTenant tenant, SchoolScheduleAccounts accounts,
+	ITenantStore tenants)
 	: INotificationSourceAdapter, ITransientDependency
 {
 	internal const string Event = "Academic.SchoolSchedule.Notice";
@@ -189,7 +190,9 @@ public sealed class SchoolScheduleNotificationSource(IRepository<SchoolSchedule,
 	internal static readonly NotificationEventDefinition Definition = new(Event, "Calendar", Source, Source, 1,
 		NotificationTriggerType.Change, NotificationDeliveryProfile.Routine, [Selector],
 		[CommunicationChannelType.InApp, CommunicationChannelType.Email, CommunicationChannelType.Sms, CommunicationChannelType.WhatsApp],
-		[new("schedule_title", NotificationVariableType.Text, true, NotificationVariableSensitivity.Personal),
+		[new("school_name", NotificationVariableType.Text, true, NotificationVariableSensitivity.Public),
+		 new("source_link", NotificationVariableType.Link, true, NotificationVariableSensitivity.AuthenticatedLink),
+		 new("schedule_title", NotificationVariableType.Text, true, NotificationVariableSensitivity.Personal),
 		 new("schedule_action", NotificationVariableType.Text, true, NotificationVariableSensitivity.Public),
 		 new("schedule_start", NotificationVariableType.DateTime, true, NotificationVariableSensitivity.Personal)], ["schedule"]);
 
@@ -217,10 +220,13 @@ public sealed class SchoolScheduleNotificationSource(IRepository<SchoolSchedule,
 		var notice = state.Notices.GetValueOrDefault(context.SourceRevision);
 		if (notice is null || !notice.IsCurrent(context.CheckedAt ?? DateTimeOffset.UtcNow) || notice.Action == "Reminder" && (notice.Key is null || state.Occurrence(notice.Key)?.Start != notice.Start))
 			return Missing(context.SourceRevision);
+		var schoolName = tenant.Name ?? (await tenants.FindAsync(context.TenantId))?.Name;
+		if (string.IsNullOrWhiteSpace(schoolName)) return Missing(context.SourceRevision);
 		var recipients = await RecipientsAsync(state, notice);
 		var link = SchoolScheduleInboxDelivery.Link(entry, notice);
 		var variables = new Dictionary<string, NotificationVariableValueDto>
 		{
+			["school_name"] = new(NotificationVariableType.Text, schoolName),
 			["schedule_title"] = new(NotificationVariableType.Text, notice.Title),
 			["schedule_action"] = new(NotificationVariableType.Text, notice.Action),
 			["schedule_start"] = new(NotificationVariableType.DateTime, notice.Start.ToString("O", CultureInfo.InvariantCulture))

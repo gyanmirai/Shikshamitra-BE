@@ -74,36 +74,38 @@ internal static class IdentityCardSvgRenderer
 		var size = style.FontSize ?? 9;
 		var bold = IsBold(style);
 		var italic = style.FontStyle == "italic";
-		using var typeface = GetTypeface(style);
-		var family = IdentityCardPdfFonts.Register(typeface);
-		using var font = new SKFont(typeface, size);
+		var text = DisplayText(element, value);
+		using var font = CreateFont(style, text);
 		var lines = new List<string>();
-		if (!TryWrapText(element, DisplayText(element, value), font, strict, lines)) throw Overflow(element);
+		if (!TryWrapText(element, text, font, strict, lines)) throw Overflow(element);
 		var anchor = style.TextAlign == "center" ? "middle" : style.TextAlign == "right" ? "end" : "start";
 		var x = element.X + (anchor == "middle" ? element.W / 2 : anchor == "end" ? element.W : 0);
 		var builder = new StringBuilder();
 		if (style.BackgroundColor != null || (style.BorderWidth ?? 0) > 0)
 			builder.Append(FormattableString.Invariant($"<rect x=\"{element.X}\" y=\"{element.Y}\" width=\"{element.W}\" height=\"{element.H}\" rx=\"{style.BorderRadius ?? 0}\" fill=\"{style.BackgroundColor ?? "none"}\" stroke=\"{style.BorderColor ?? "none"}\" stroke-width=\"{style.BorderWidth ?? 0}\"/>"));
-		builder.Append(FormattableString.Invariant($"<text font-family=\"{IdentityCardSvgFormatting.Escape(family)}\" font-size=\"{size}\" font-weight=\"{(bold ? 700 : 400)}\" font-style=\"{(italic ? "italic" : "normal")}\" fill=\"{style.Color ?? "#111827"}\" text-anchor=\"{anchor}\">"));
+		builder.Append(FormattableString.Invariant($"<text font-family=\"{IdentityCardSvgFormatting.Escape(font.Family)}\" font-size=\"{size}\" font-weight=\"{(bold ? 700 : 400)}\" font-style=\"{(italic ? "italic" : "normal")}\" fill=\"{style.Color ?? "#111827"}\" text-anchor=\"{anchor}\">"));
 		for (var index = 0; index < lines.Count; index++)
-			builder.Append(FormattableString.Invariant($"<tspan x=\"{x}\" y=\"{element.Y + size + index * size * 1.2f}\">{IdentityCardSvgFormatting.Escape(lines[index])}</tspan>"));
+			builder.Append(FormattableString.Invariant($"<tspan x=\"{x}\" y=\"{element.Y + size + index * size * 1.2f}\">{RenderRuns(font, lines[index])}</tspan>"));
 		builder.Append("</text>");
 		AppendTextDecoration(builder, element, font, lines, x, anchor);
 		return builder.ToString();
 	}
 
+	private static string RenderRuns(IdentityCardTextFont font, string line) => string.Concat(font.Split(line).Select(run =>
+		run.Family == font.Family ? IdentityCardSvgFormatting.Escape(run.Text)
+			: $"<tspan font-family=\"{IdentityCardSvgFormatting.Escape(run.Family)}\">{IdentityCardSvgFormatting.Escape(run.Text)}</tspan>"));
+
 	internal static bool TextFits(IdentityCardLayoutElement element, string? value)
 	{
-		using var typeface = GetTypeface(element.Style);
-		using var font = new SKFont(typeface, element.Style.FontSize ?? 9);
-		return TryWrapText(element, DisplayText(element, value), font, strict: true, []);
+		var text = DisplayText(element, value);
+		using var font = CreateFont(element.Style, text);
+		return TryWrapText(element, text, font, strict: true, []);
 	}
 
 	internal static (bool Fits, float? SmallerFontSize) MeasureTextFit(IdentityCardLayoutElement element, string? value)
 	{
-		using var typeface = GetTypeface(element.Style);
-		using var font = new SKFont(typeface, element.Style.FontSize ?? 9);
 		var text = DisplayText(element, value);
+		using var font = CreateFont(element.Style, text);
 		var lines = new List<string>();
 		bool Fits(float size)
 		{
@@ -129,14 +131,14 @@ internal static class IdentityCardSvgRenderer
 	private static bool IsBold(IdentityCardElementStyle style) =>
 		style.FontWeight?.ToString() is "600" or "700" or "800" or "900" or "bold";
 
-	private static SKTypeface GetTypeface(IdentityCardElementStyle style)
+	private static IdentityCardTextFont CreateFont(IdentityCardElementStyle style, string text)
 	{
 		var bold = IsBold(style);
 		var italic = style.FontStyle == "italic";
 		var fontStyle = italic
 			? bold ? SKFontStyle.BoldItalic : SKFontStyle.Italic
 			: bold ? SKFontStyle.Bold : SKFontStyle.Normal;
-		return IdentityCardPdfFonts.Resolve(style.FontFamily ?? "Arial", fontStyle, bold);
+		return new(style.FontFamily ?? "Arial", fontStyle, bold, style.FontSize ?? 9, text);
 	}
 
 	private static string DisplayText(IdentityCardLayoutElement element, string? value)
@@ -148,7 +150,7 @@ internal static class IdentityCardSvgRenderer
 			: text;
 	}
 
-	private static bool TryWrapText(IdentityCardLayoutElement element, string text, SKFont font, bool strict, List<string> lines)
+	private static bool TryWrapText(IdentityCardLayoutElement element, string text, IdentityCardTextFont font, bool strict, List<string> lines)
 	{
 		foreach (var paragraph in text.Replace("\r", "").Split('\n'))
 		{
@@ -165,7 +167,7 @@ internal static class IdentityCardSvgRenderer
 		return !strict || lines.Count * font.Size * 1.2f <= element.H + 0.5f;
 	}
 
-	private static void AppendTextDecoration(StringBuilder builder, IdentityCardLayoutElement element, SKFont font, IReadOnlyList<string> lines, float anchorX, string anchor)
+	private static void AppendTextDecoration(StringBuilder builder, IdentityCardLayoutElement element, IdentityCardTextFont font, IReadOnlyList<string> lines, float anchorX, string anchor)
 	{
 		var decoration = element.Style.TextDecoration;
 		if (decoration is not ("underline" or "line-through")) return;

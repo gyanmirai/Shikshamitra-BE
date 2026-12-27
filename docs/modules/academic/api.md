@@ -3,7 +3,7 @@ module: academic
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-18
+updated_on: 2026-12-26
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -186,6 +186,7 @@ Email setup requires an enabled SMTP provider for the school and usable host, po
 The catalogue, manual preview and confirmation also report `isSchoolQueuePaused` and `pausedChannels` for the current school. These fields report live configuration separately from channel setup and recipient eligibility. A confirmation replay reads the current configuration and returns the existing operation. Updating a pause leaves a saved review valid.
 
 Available events have a registered source and a policy for viewing delivery history. Scheduled events also require a registered scanner. Unavailable entries cannot be enabled or sent manually. The catalogue returns `availabilityDetail` with the known source dependency or the existing workflow that covers the notice. Available entries return null for this field.
+School schedule notices are sent only when a saved schedule changes or its reminder is due, so manual preview and sending are unavailable.
 
 | Unavailable events | Source needed for delivery |
 |---|---|

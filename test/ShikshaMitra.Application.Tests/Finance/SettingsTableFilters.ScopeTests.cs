@@ -23,9 +23,8 @@ public partial class SettingsTableFilters_Tests
 	[Fact]
 	public async Task Configured_fraction_uses_distinct_configured_classes_within_user_scope()
 	{
-		using var identityScope = BeginPrincipal();
-		var tenantId = Guid.NewGuid();
-		using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var school = BeginSchool();
+		var tenantId = TenantId!.Value;
 		var year = await YearAsync();
 		var metadataId = await SeedAsync("structure", year, "Scoped structure", 1);
 		var service = GetRequiredService<IFeeStructureMetadataAppService>();
@@ -77,9 +76,10 @@ public partial class SettingsTableFilters_Tests
 	[InlineData("structure")]
 	public async Task Filters_do_not_reveal_matching_rows_from_another_tenant(string screen)
 	{
-		using var identityScope = BeginPrincipal();
+		using var school = BeginSchool();
+		await SaveUserAsync();
 		Guid foreignYear;
-		using (GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid()))
+		using (BeginSchool())
 		{
 			foreignYear = await YearAsync();
 			await SeedAsync(screen, foreignYear, "Foreign", 1);

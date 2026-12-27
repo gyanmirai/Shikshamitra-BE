@@ -26,8 +26,8 @@ public class EsiHistoricalPostgresFactory : PayrollPostgresTestFactory
 	protected override void ConfigureTestDatabase(IServiceCollection services)
 	{
 		base.ConfigureTestDatabase(services);
-		services.Configure<AbpDbContextOptions>(options => options.Configure(context => context.DbContextOptions
-			.UseNpgsql(Environment.GetEnvironmentVariable(ConnectionVariable)).AddInterceptors(Barrier, CommitFailure)));
+		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
+			UseTestPostgres(context, Environment.GetEnvironmentVariable(ConnectionVariable)).AddInterceptors(Barrier, CommitFailure)));
 		services.Replace(ServiceDescriptor.Singleton<IClock>(TestClock));
 	}
 }

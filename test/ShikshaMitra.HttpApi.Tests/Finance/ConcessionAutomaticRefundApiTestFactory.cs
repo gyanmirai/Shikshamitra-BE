@@ -58,7 +58,7 @@ public class ConcessionAutomaticRefundApiTestFactory : ShikshaMitraApiTestFactor
 			connection.Database?.StartsWith("refund_workflow_test_", StringComparison.OrdinalIgnoreCase) != true)
 			throw new InvalidOperationException("Concession refund API tests require a disposable loopback refund_workflow_test_ PostgreSQL database.");
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(ConnectionString)));
+			UseTestPostgres(context, ConnectionString)));
 	}
 
 	private class ExceptionLoggerProvider(ConcurrentQueue<string> errors) : ILoggerProvider

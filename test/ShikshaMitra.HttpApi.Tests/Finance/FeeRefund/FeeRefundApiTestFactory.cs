@@ -59,7 +59,7 @@ public sealed class FeeRefundApiTestFactory : ShikshaMitraApiTestFactory
             !connection.Database.StartsWith("refund_workflow_test_", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Refund API tests require a disposable loopback refund_workflow_test_ PostgreSQL database.");
         services.Configure<AbpDbContextOptions>(options =>
-            options.Configure(context => context.DbContextOptions.UseNpgsql(ConnectionString)
+			options.Configure(context => UseTestPostgres(context, ConnectionString)
                 .AddInterceptors(Barrier, new StudentRecordsTransactionFailureObserver(Barrier))));
     }
 

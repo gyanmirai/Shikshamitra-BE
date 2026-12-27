@@ -106,7 +106,7 @@ public sealed class SecurityPostgresTestFactory(string connectionVariable = "SEC
             connection.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)
             throw new InvalidOperationException("Security tests require an empty disposable loopback payroll_tests_* database.");
         services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-            context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(Queries)));
+			UseTestPostgres(context, connection.ConnectionString).AddInterceptors(Queries)));
         services.AddSingleton<ILogger<UserScopeAppService>>(provider => new ScopeFailureLogger(
             provider.GetRequiredService<ILoggerFactory>().CreateLogger<UserScopeAppService>(), FailureDiagnostics));
         using var database = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()

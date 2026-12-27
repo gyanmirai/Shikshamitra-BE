@@ -60,7 +60,8 @@ public class SchoolIdentityPostgresFactory : ShikshaMitraApiTestFactory
 			using var create = new NpgsqlCommand($"CREATE DATABASE \"{connection.Database}\"", administrator);
 			create.ExecuteNonQuery(); _created = true;
 		}
-		services.Configure<AbpDbContextOptions>(options => options.Configure(context => context.DbContextOptions.UseNpgsql(ConnectionString)));
+		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
+			UseTestPostgres(context, ConnectionString)));
 		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(ConnectionString).Options);
 		db.GetService<IRelationalDatabaseCreator>().CreateTables();
 		db.Database.ExecuteSqlRaw("DROP TABLE \"AppSchoolIdentityRevisions\", \"AppSchoolIdentityProfiles\", \"AppSchoolIdentityAssets\";");

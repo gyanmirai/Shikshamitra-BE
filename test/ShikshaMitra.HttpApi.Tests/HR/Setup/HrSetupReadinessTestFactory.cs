@@ -29,7 +29,7 @@ public class HrSetupReadinessTestFactory : ShikshaMitraApiTestFactory
 			throw new InvalidOperationException("HR setup tests require an empty loopback hr_setup_tests_* database.");
 
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(connectionString)));
+			UseTestPostgres(context, connectionString)));
 		using var db = new ShikshaMitraDbContext(
 			new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(connectionString).Options);
 		db.GetService<IRelationalDatabaseCreator>().CreateTables();

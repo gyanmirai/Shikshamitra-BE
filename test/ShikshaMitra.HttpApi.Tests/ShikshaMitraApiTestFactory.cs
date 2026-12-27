@@ -17,6 +17,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
 using OpenIddict.Server.AspNetCore;
 using OpenIddict.Validation.AspNetCore;
 using ShikshaMitra.EntityFrameworkCore;
@@ -44,6 +45,7 @@ using Volo.Abp.BackgroundWorkers;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.EntityFrameworkCore.DependencyInjection;
 using Volo.Abp.FeatureManagement;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -327,6 +329,16 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 			services.PostConfigure<AbpMvcLibsOptions>(opts => opts.CheckLibs = false);
 		});
 	}
+
+	// As in ABP's PostgreSQL provider, later contexts must join the existing unit-of-work
+	// connection. Opening a second connection can block on the first context's own writes.
+	protected static DbContextOptionsBuilder UseTestPostgres(
+		AbpDbContextConfigurationContext context,
+		string? connectionString,
+		Action<NpgsqlDbContextOptionsBuilder>? configure = null) =>
+		context.ExistingConnection == null
+			? context.DbContextOptions.UseNpgsql(connectionString, configure)
+			: context.DbContextOptions.UseNpgsql(context.ExistingConnection, configure);
 
 	protected virtual void ConfigureTestDatabase(IServiceCollection services)
 	{

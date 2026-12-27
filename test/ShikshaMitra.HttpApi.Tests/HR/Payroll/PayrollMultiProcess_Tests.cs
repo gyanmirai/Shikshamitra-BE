@@ -103,7 +103,7 @@ public class PayrollMultiProcess_Tests(ITestOutputHelper output)
 			// ConfigureWebHost in PayrollPostgresTestFactory validates the disposable connection on both hosts.
 			var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(Database));
 			services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-				context.DbContextOptions.UseNpgsql(connection.ConnectionString)));
+				UseTestPostgres(context, connection.ConnectionString)));
 		}
 	}
 }

@@ -55,7 +55,8 @@ public class SchoolDocumentsPostgresFactory : SchoolDocumentsTestFactory
 			create.ExecuteNonQuery();
 			_created = true;
 		}
-		services.Configure<AbpDbContextOptions>(options => options.Configure(context => context.DbContextOptions.UseNpgsql(_connection)));
+		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
+			UseTestPostgres(context, _connection)));
 		using var db = Context();
 		db.GetService<IRelationalDatabaseCreator>().CreateTables();
 		db.Database.ExecuteSqlRaw("DROP TABLE \"AppSchoolDocumentFiles\", \"AppSchoolDocuments\";");

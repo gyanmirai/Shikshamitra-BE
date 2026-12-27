@@ -58,7 +58,7 @@ public class StudentRecordsApplicationPostgresTestFactory : ShikshaMitraApiTestF
 			using var create = new NpgsqlCommand($"CREATE DATABASE \"{connection.Database}\"", sql); create.ExecuteNonQuery();
 		}
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(ConnectionString, provider => provider.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery))
+			UseTestPostgres(context, ConnectionString, provider => provider.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery))
 				.AddInterceptors(Barrier, new StudentRecordsTransactionFailureObserver(Barrier))));
 		ShikshaMitraEfCoreEntityExtensionMappings.Configure();
 		using var database = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(ConnectionString).Options);

@@ -48,7 +48,7 @@ public sealed class PayslipTimestampMigrationFactory : PayslipPostgresTestFactor
 			throw new InvalidOperationException("Migration tests require a disposable loopback payroll_tests_* database.");
 		connection.Timezone = TimeZoneInfo.Local.GetUtcOffset(DateTime.Now) == TimeSpan.Zero ? "America/New_York" : "UTC";
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(Barrier)));
+			UseTestPostgres(context, connection.ConnectionString).AddInterceptors(Barrier)));
 		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 			.UseNpgsql(connection.ConnectionString).Options);
 		if (db.GetService<IRelationalDatabaseCreator>().HasTables())

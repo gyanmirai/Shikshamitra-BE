@@ -128,7 +128,7 @@ public class CommunicationDeliveryPerformancePostgres_Tests(ITestOutputHelper ou
 				settings.Database?.StartsWith("communication_tests_", StringComparison.Ordinal) != true)
 				throw new InvalidOperationException("Use a disposable loopback communication_tests_* database.");
 			services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-				context.DbContextOptions.UseNpgsql(settings.ConnectionString)));
+				UseTestPostgres(context, settings.ConnectionString)));
 			using var database = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 				.UseNpgsql(settings.ConnectionString).Options);
 			database.GetService<IRelationalDatabaseCreator>().CreateTables();

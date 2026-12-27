@@ -31,7 +31,7 @@ public partial class TeacherPerformancePilotApiFactory
 			throw new InvalidOperationException("The pilot fixture requires a migrated disposable loopback teacher_pilot_tests_* database.");
 
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(WriteProbe)));
+			UseTestPostgres(context, connection.ConnectionString).AddInterceptors(WriteProbe)));
 	}
 }
 

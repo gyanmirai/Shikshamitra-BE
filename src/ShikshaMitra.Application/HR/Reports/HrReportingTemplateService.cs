@@ -24,13 +24,12 @@ public class HrReportingTemplateService(IRepository<HrReportTemplate, Guid> repo
 		var user = CurrentUser.Id ?? throw new AbpAuthorizationException();
 		var canManage = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Reports.ManageTemplates);
 		var canBuild = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Reports.Build);
-		var allowed = new HashSet<string>();
-		foreach (var dataset in HrReportingCatalogue.Datasets()) if (await access.CanReadAsync(dataset.Id, user)) allowed.Add(dataset.Id);
+		var (allowed, confidential) = await access.ReadCatalogueAccessAsync(user, HrReportingCatalogue.Datasets());
 		var result = HrReportingCatalogue.BuiltIns().Where(x => allowed.Contains(x.Definition.DataSource)).ToList();
 		var rows = await AsyncExecuter.ToListAsync((await repository.GetQueryableAsync()).Where(x => x.DefinitionVersion == 2 && x.Status != "Archived" &&
 			(x.OwnerUserId == user || (x.Visibility == "organization" && (x.PublishedRevision > 0 || canManage)))));
 		result.AddRange(rows.Where(x => allowed.Contains(x.DataSource)).Select(x => Map(x, x.Visibility == "organization" ? canManage : x.OwnerUserId == user && canBuild, edit)));
-		if (!await access.CanReadConfidentialAsync(user)) result.RemoveAll(x => x.Definition.DataSource == "performance" && HrReportingAccess.UsesConfidentialOutcome(x.Definition));
+		if (!confidential) result.RemoveAll(x => x.Definition.DataSource == "performance" && HrReportingAccess.UsesConfidentialOutcome(x.Definition));
 		return result.OrderBy(x => x.Name).ToList();
 	}
 	public async Task<HrReportLibraryTemplateDto> SaveAsync(Guid? id, HrReportSaveDesignDto input)

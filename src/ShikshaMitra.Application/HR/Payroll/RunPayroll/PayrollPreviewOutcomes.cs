@@ -3,18 +3,31 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Volo.Abp;
 using Volo.Abp.BackgroundJobs;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Timing;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public partial class PayrollPreviewBackgroundJob
+/// <summary>Persist progress or recovery independently and report outcomes only after a successful commit.</summary>
+public sealed class PayrollPreviewOutcomes(
+	IRepository<PayrollPreviewRun, Guid> runs,
+	IUnitOfWorkManager uows,
+	IPayrollInputRevisionStore revisions,
+	IBackgroundJobManager jobs,
+	ICurrentTenant tenant,
+	IClock clock,
+	ILogger<PayrollPreviewBackgroundJob> logger) : ITransientDependency
 {
 	private static readonly Meter PreviewMeter = new("ShikshaMitra.HR.Payroll");
 	private static readonly Histogram<double> WorkerDuration = PreviewMeter.CreateHistogram<double>(
 		"payroll.preview.worker.duration", "s", "Worker time per committed payroll preview outcome, including requeues.");
 
-	private async Task ReportProgressAsync(Guid id, int attempt, int completed)
+	internal async Task ReportProgressAsync(Guid id, int attempt, int completed)
 	{
 		using var progress = uows.Begin(requiresNew: true, isTransactional: true);
 		await revisions.LockAsync();
@@ -24,7 +37,19 @@ public partial class PayrollPreviewBackgroundJob
 		await progress.CompleteAsync();
 	}
 
-	private async Task FinishFailedAttemptAsync(Guid id, int? attempt, string code, long started, bool retry)
+	internal Task RequesterUnavailableAsync(Guid runId, long started) =>
+		FinishFailedAttemptAsync(runId, null, HRErrorCodes.PayrollPreviewNotFound, started);
+
+	internal Task RecoverAsync(Guid runId, int? ownedAttempt, Exception ex, Activity activity, long started)
+	{
+		if (ex is not BusinessException)
+			TryLog(() => logger.LogError("Payroll preview raised {ExceptionType}, trace {TraceId}.",
+				ex.GetType().Name, activity.TraceId.ToString()));
+		var code = (ex as BusinessException)?.Code ?? HRErrorCodes.PayrollPreviewFailed;
+		return FinishFailedAttemptAsync(runId, ownedAttempt, code, started);
+	}
+
+	private async Task FinishFailedAttemptAsync(Guid id, int? attempt, string code, long started)
 	{
 		using var failure = uows.Begin(requiresNew: true, isTransactional: true);
 		await revisions.LockAsync();
@@ -32,9 +57,9 @@ public partial class PayrollPreviewBackgroundJob
 		// A late failure from an expired worker must never overwrite its replacement.
 		if (run.IsTerminal || (attempt.HasValue ? run.Attempts != attempt.Value || run.Status != "RUNNING" : run.Status != "QUEUED"))
 			return;
-		if (retry && run.Attempts < 3)
+		if (attempt is { } owner && code != HRErrorCodes.PayrollPreviewNotFound && run.Attempts < PayrollPreviewAttempt.MaxAttempts)
 		{
-			run.Retry(attempt!.Value, code);
+			run.Retry(owner, code);
 			await runs.UpdateAsync(run, autoSave: true);
 			await jobs.EnqueueAsync(new PayrollPreviewJobArgs { TenantId = tenant.Id, RunId = id }, delay: TimeSpan.FromSeconds(5));
 		}
@@ -46,7 +71,7 @@ public partial class PayrollPreviewBackgroundJob
 		await CommitOutcomeAsync(failure, run, started);
 	}
 
-	private async Task CommitOutcomeAsync(IUnitOfWork unit, PayrollPreviewRun run, long started)
+	internal async Task CommitOutcomeAsync(IUnitOfWork unit, PayrollPreviewRun run, long started)
 	{
 		await unit.CompleteAsync();
 

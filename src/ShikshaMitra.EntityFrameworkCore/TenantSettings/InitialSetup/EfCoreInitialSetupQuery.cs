@@ -21,10 +21,14 @@ public sealed class EfCoreInitialSetupQuery(IDbContextProvider<EmployeeDirectory
 	{
 		var db = await directory.GetDbContextAsync();
 		var progress = db.Set<InstituteSetupProgress>().Where(x => x.TenantId == tenantId);
+		// Keep the indexed, common path free of the six-table fallback's query planning cost.
+		var completed = await progress.Select(x => (bool?)x.CompletedAt.HasValue).SingleOrDefaultAsync(cancellationToken);
+		if (completed.HasValue) return completed.Value;
+
 		var legacy = db.Set<InstituteSetupExtraProperties>().Where(x => x.TenantId == tenantId);
 		var divisions = ReadyDivisions(db, tenantId, null, null);
 
-		// One scalar for session initialization. An incomplete saved workflow overrides all legacy evidence.
+		// Recheck in the same statement as the fallback so a concurrently saved workflow still wins.
 		return await progress.DefaultIfEmpty()
 			.Select(saved => saved != null ? saved.CompletedAt.HasValue :
 				legacy.Any() ? legacy.Any(x => x.State == InstituteSetupState.SetupCompleted) : divisions.Any())

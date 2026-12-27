@@ -114,8 +114,9 @@ Each step has its own short-lived scope and logs elapsed time.
 The [request write guard](../../../src/ShikshaMitra.HttpApi.Host/Middleware/RequestWriteGuard.cs) limits password grants to sign-in state, including failed attempts and security logs.
 It rejects identity and business changes during staff list and picker requests.
 [EmployeeDirectoryDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/EmployeeDirectoryDbContext.cs) serves staff, assignment, visibility and shift snapshot queries and rejects tracked changes in every scope.
-The [school session query](../../../src/ShikshaMitra.EntityFrameworkCore/TenantSettings/InitialSetup/EfCoreInitialSetupQuery.cs) uses that same read-only model to return a single setup completion flag without loading the draft.
-Saved progress takes precedence, followed by explicit legacy state and then a valid academic structure when neither record exists.
+The [school session query](../../../src/ShikshaMitra.EntityFrameworkCore/TenantSettings/InitialSetup/EfCoreInitialSetupQuery.cs) uses that same read-only model to read the saved completion flag through the school index without loading the draft.
+Only schools without saved progress need a second statement to check explicit legacy state and then a valid academic structure.
+That statement rechecks progress so a workflow saved between the two reads still takes precedence.
 Check that permission snapshots still reflect deactivation, role removal and explicit denial on the next request.
 Both contexts use the current connection and ABP unit of work.
 Keep migrations and business writes on `ShikshaMitraDbContext`.

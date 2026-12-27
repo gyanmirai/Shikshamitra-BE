@@ -59,7 +59,7 @@ public class PayrollSnapshotAttendanceAdjustments(
 		return leave;
 	}
 
-	internal async Task<Dictionary<Guid, List<PayrollAdjustment>>> ResolveLateArrivalAdjustmentsAsync(
+	internal async Task<IReadOnlyDictionary<Guid, List<PayrollAdjustment>>> ResolveLateArrivalAdjustmentsAsync(
 		string internalMonthYear, int year, int month, List<Employee> scopedEmployees, PayrollComputationInputs inputs,
 		IReadOnlyDictionary<Guid, PayrollEmployeeComputationContext> payrollContextByEmployee, PayrollCorrectionInputs? correction)
 	{
@@ -73,13 +73,12 @@ public class PayrollSnapshotAttendanceAdjustments(
 				inputs.AttendanceByEmployee,
 				inputs.ShiftsById,
 				payrollContextByEmployee.ToDictionary(x => x.Key, x => x.Value.ResolvedPolicies));
-			if (changed.Count > 0)
-			{
-				var refreshed = await adjustmentReader.GetByEmployeeAsync(internalMonthYear, changed);
-				foreach (var id in changed)
-					inputs.AdjustmentsByEmployee[id] = refreshed.GetValueOrDefault(id) ?? [];
-			}
-			return inputs.AdjustmentsByEmployee;
+			if (changed.Count == 0) return inputs.AdjustmentsByEmployee;
+			var refreshed = await adjustmentReader.GetByEmployeeAsync(internalMonthYear, changed);
+			var updated = new Dictionary<Guid, List<PayrollAdjustment>>(inputs.AdjustmentsByEmployee);
+			foreach (var id in changed)
+				updated[id] = refreshed.GetValueOrDefault(id) ?? [];
+			return updated;
 		}
 
 		// Recalculate this derived adjustment in memory. A correction draft must not write attendance penalties.

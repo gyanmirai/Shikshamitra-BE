@@ -213,8 +213,7 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 			() => events.Count(x => x.EventKey == HrNotificationEventKeys.PayrollApprovalRequested && x.SourceId == ready.Id).ShouldBe(1),
 			() => history.ResolvedByUserId.ShouldBe(principal),
 			() => history.ResolutionReason.ShouldBe(back.Reason),
-			() => returned.ResolvedAt.ShouldNotBeNull(),
-			() => history.ResolvedAt!.Value.ShouldBe(returned.ResolvedAt!.Value, TimeSpan.FromMicroseconds(1)));
+			() => AssertDecisionTimes(returned, history));
 		parent = replacement.Single(x => !x.StageId.HasValue);
 		parent.ApproverId.ShouldBe(alternate);
 		parent.StaffCount.ShouldBe(2);
@@ -244,6 +243,9 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 		var decisions = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ =>
 			PostAsync<PayrollSubmissionDto>(deputyClient, $"{url}/{parent.Id}/finalize", final)));
 		decisions.ShouldAllBe(decision => decision.State == PayrollSubmission.Finalized);
+		var finalized = await deputyClient.GetFromJsonAsync<PayrollSubmissionStaffPageDto>($"{url}/{parent.Id}/staff", JsonOptions);
+		foreach (var decision in decisions)
+			AssertDecisionTimes(decision, finalized!.Submission);
 		(await Factory.ReadHrCapturesAsync()).Where(x => x.EventKey == HrNotificationEventKeys.PayrollApproved)
 			.Select(x => x.SourceId).ShouldBe([parent.Id]);
 		await WithDatabaseAsync(async (_, db) =>
@@ -271,6 +273,18 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 				.GetFromJsonAsync<PayrollSubmissionDetailDto>($"{url}/{parent.Id}", JsonOptions))!.Submission;
 		Task<PayrollSubmissionDto> DecideAsync(HttpClient actor, PayrollSubmissionDto row, string action) =>
 			PostAsync<PayrollSubmissionDto>(actor, $"{url}/{row.Id}/{action}", Command(row));
+	}
+
+	private static void AssertDecisionTimes(PayrollSubmissionDto command, PayrollSubmissionDto reloaded)
+	{
+		// Offset-free JSON becomes Unspecified and can shift the displayed day in the browser.
+		reloaded.SubmittedAt.Kind.ShouldNotBe(DateTimeKind.Unspecified);
+		command.ResolvedAt.ShouldNotBeNull();
+		reloaded.ResolvedAt.ShouldNotBeNull();
+		command.ResolvedAt!.Value.Kind.ShouldNotBe(DateTimeKind.Unspecified);
+		reloaded.ResolvedAt!.Value.Kind.ShouldNotBe(DateTimeKind.Unspecified);
+		reloaded.ResolvedAt.Value.ToUniversalTime().ShouldBe(
+			command.ResolvedAt.Value.ToUniversalTime(), TimeSpan.FromMicroseconds(1));
 	}
 
 	private async Task<Guid[]> SeedUnassignedStaffAsync(List<Guid> assigned)

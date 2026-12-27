@@ -523,14 +523,14 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     }
 
     [Authorize]
-    public async Task<UserScopeHierarchyDto> GetUserScopeHierarchyAsync(Guid userId, Guid? academicYearId = null)
+    public async Task<UserScopeHierarchyDto> GetUserScopeHierarchyAsync(Guid userId, Guid? academicYearId = null, bool yearsOnly = false)
     {
         if (CurrentUser.Id != userId)
             await AuthorizationService.CheckAsync(ShikshaMitraPermissions.UserScope.View);
-        return await ReadEmployeeScopeHierarchyAsync(userId, academicYearId);
+        return await ReadEmployeeScopeHierarchyAsync(userId, academicYearId, yearsOnly);
     }
 
-    internal async Task<UserScopeHierarchyDto> ReadEmployeeScopeHierarchyAsync(Guid userId, Guid? academicYearId)
+    internal async Task<UserScopeHierarchyDto> ReadEmployeeScopeHierarchyAsync(Guid userId, Guid? academicYearId, bool yearsOnly = false)
     {
         var cancellation = LazyServiceProvider.LazyGetRequiredService<ICancellationTokenProvider>().Token;
         var timer = Stopwatch.StartNew();
@@ -547,7 +547,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
             var identityMs = timer.Elapsed.TotalMilliseconds;
             var scopeContext = await _userScopeService.GetUserScopeAsync(userId, cancellation);
             var scopeMs = timer.Elapsed.TotalMilliseconds - identityMs;
-            var hierarchy = await BuildHierarchyAsync(scopeContext, academicYearId, cancellation);
+            var hierarchy = await BuildHierarchyAsync(scopeContext, academicYearId, cancellation, yearsOnly);
             _logger.LogInformation("ScopeHierarchy CorrelationId={CorrelationId} IdentityMs={IdentityMs} ScopeMs={ScopeMs} HierarchyMs={HierarchyMs} TotalMs={TotalMs}",
                 correlation, identityMs, scopeMs, timer.Elapsed.TotalMilliseconds - identityMs - scopeMs, timer.Elapsed.TotalMilliseconds);
             return new UserScopeHierarchyDto
@@ -576,7 +576,8 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     private async Task<List<AcademicYearScopeNode>> BuildHierarchyAsync(
         UserScopeContext scopeContext,
         Guid? academicYearId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool yearsOnly = false)
     {
         // If admin, user has access to everything
         var isAdmin = scopeContext.IsAdmin;
@@ -609,6 +610,13 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
 
         var academicYears = await AsyncExecuter.ToListAsync(academicYearsQuery
             .Select(year => new { year.Id, year.Name, year.StartDate }), cancellationToken);
+
+        // The full tree emits a node for every visible school year, including those
+        // without child grants. A picker needs the same year IDs, never board access.
+        if (yearsOnly)
+            return academicYears.OrderByDescending(year => year.StartDate)
+                .Select(year => new AcademicYearScopeNode { AcademicYearId = year.Id, AcademicYearName = year.Name })
+                .ToList();
 
         // Six bounded projections. No navigation entities are materialized and no query runs inside a node loop.
         // Keep Enumerable.Contains explicit: newer compilers prefer span overloads that EF cannot interpret.

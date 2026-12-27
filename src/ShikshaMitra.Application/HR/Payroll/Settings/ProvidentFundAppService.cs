@@ -13,7 +13,7 @@ namespace ShikshaMitra.HR.Payroll.Settings;
 [RemoteService(false)]
 public partial class ProvidentFundAppService(
 	IProvidentFundRepository providentFundRepository,
-	PayrollStatutoryRuleInvalidator statutoryRuleInvalidator)
+	Lazy<PayrollStatutoryRuleInvalidator> statutoryRuleInvalidator)
 	: CrudAppService<HR.Payroll.Settings.ProvidentFund, ProvidentFundDto, Guid, PagedAndSortedResultRequestDto, CreateUpdateProvidentFundDto>(providentFundRepository),
 		IProvidentFundAppService
 {
@@ -76,7 +76,7 @@ public partial class ProvidentFundAppService(
 				input.ContributionBasis, input.WageCeiling, input.EffectiveFrom,
 				input.EffectiveTo, input.IsActive);
 			await Repository.UpdateAsync(existing, autoSave: true);
-			await statutoryRuleInvalidator.InvalidateProvidentFundAsync(id);
+			await statutoryRuleInvalidator.Value.InvalidateProvidentFundAsync(id);
 			return ObjectMapper.Map<ProvidentFund, ProvidentFundDto>(existing);
 		}
 		catch (Exception ex) when (IsProvidentFundCodeUniqueViolation(ex))
@@ -94,7 +94,7 @@ public partial class ProvidentFundAppService(
 	public override async Task DeleteAsync(Guid id)
 	{
 		await base.DeleteAsync(id);
-		await statutoryRuleInvalidator.InvalidateProvidentFundAsync(id);
+		await statutoryRuleInvalidator.Value.InvalidateProvidentFundAsync(id);
 	}
 
 	public async Task<PagedResultDto<ProvidentFundDto>> GetFilteredListAsync(int skipCount, int maxResultCount, string? search, DateTime? payrollMonth = null)

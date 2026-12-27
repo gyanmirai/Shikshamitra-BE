@@ -21,7 +21,7 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 [Authorize, RemoteService(false), DisableAuditing, UnitOfWork(true)]
 public partial class AppraisalAppService(AppraisalAccess access, IRepository<AcademicYear, Guid> years,
 	IRepository<Employee, Guid> employees, IRepository<AppraisalCycle, Guid> cycles,
-	IRepository<StaffAppraisal, Guid> reviews, HrNotificationCapture notifications) : ApplicationService, IAppraisalAppService
+	IRepository<StaffAppraisal, Guid> reviews, Lazy<HrNotificationCapture> notifications) : ApplicationService, IAppraisalAppService
 {
 	private DateTimeOffset UtcNow => new(Clock.Now.ToUniversalTime());
 
@@ -135,7 +135,7 @@ public partial class AppraisalAppService(AppraisalAccess access, IRepository<Aca
 	{
 		var result = await ApplyAsync(id, Permissions.Manage, row => row.IsManager && !row.HasApproved,
 			(row, userId) => row.Review.Publish(UtcNow, userId, input.ExpectedRevision));
-		await notifications.AppraisalPublishedAsync(id);
+		await notifications.Value.AppraisalPublishedAsync(id);
 		return result;
 	}
 

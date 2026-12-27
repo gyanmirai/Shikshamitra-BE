@@ -45,7 +45,7 @@ public partial class GroupAppService
         await CheckRuleAccessAsync([field], []);
         if (field is StudentRuleField.PublishedExamName or StudentRuleField.PublishedExamGrade
             or StudentRuleField.LearningTaskTitle)
-            return await _studentAudienceRules.GetAcademicValueQueryAsync(input.AcademicYearId, field);
+            return await _studentAudienceRules.Value.GetAcademicValueQueryAsync(input.AcademicYearId, field);
 
         await AuthorizationService.CheckAsync(RuleFieldsAppService.StudentRecordsView);
         if (field is StudentRuleField.Name or StudentRuleField.LastName)
@@ -58,7 +58,7 @@ public partial class GroupAppService
                 throw new AbpAuthorizationException("Student names are hidden by the student records policy.");
         }
 
-        var students = (await _studentRepository.GetQueryableAsync())
+        var students = (await _studentRepository.Value.GetQueryableAsync())
             .Where(student => student.AcademicYearId == input.AcademicYearId);
         students = await LazyServiceProvider.LazyGetRequiredService<StudentScopeAccessService>()
             .ApplyCurrentUserScopeAsync(students);
@@ -66,7 +66,7 @@ public partial class GroupAppService
         {
             StudentRuleField.Name => students.Select(student => student.FirstName),
             StudentRuleField.LastName => students.Select(student => student.LastName),
-            StudentRuleField.House => (await _studentAudienceRules.GetHouseRowsAsync(students, input.AcademicYearId))
+            StudentRuleField.House => (await _studentAudienceRules.Value.GetHouseRowsAsync(students, input.AcademicYearId))
                 .Select(student => student.HouseName),
             _ => throw new AbpValidationException("This student field does not have searchable values."),
         };

@@ -56,6 +56,10 @@ public partial class PayrollApprovalPostgres_Tests
 		matching.Submission.StaffCount.ShouldBe(500);
 		matching.TotalCount.ShouldBe(100);
 		matching.Items[0].EmployeeIdentifier.ShouldBe("HIS0424");
+		var empty = await GetAndReadAsync<PayrollSubmissionStaffPageDto>($"{url}?search=HIS04&offset=100&size=25");
+		empty.Items.ShouldBeEmpty();
+		empty.TotalCount.ShouldBe(100);
+		empty.Submission.Id.ShouldBe(id);
 		using var oversized = await Client.GetAsync($"{url}?size=101");
 		oversized.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 	}

@@ -60,6 +60,8 @@ public partial class PayrollSubmissionWorkflow
 		var saved = await AsyncExecuter.ToListAsync(selected.Select(x => x.ItemJson));
 		var items = saved.Select(json => JsonSerializer.Deserialize<RunPayrollItem>(json)!)
 			.Select(row => description.SalaryVisible ? row : AttendanceOnly(row)).ToList();
+		var members = rows.Select(row => row.EmployeeId).ToHashSet();
+		if (items.Any(item => !members.Remove(item.EmployeeId))) throw new AbpAuthorizationException();
 		if (batch.GetProperty<string>("StaffSections") is { } routing)
 		{
 			var assignments = JsonSerializer.Deserialize<Dictionary<Guid, Guid>>(routing)!;

@@ -112,6 +112,11 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 		var inbox = await firstClient.GetFromJsonAsync<PayrollSubmissionPageDto>(inboxUrl, JsonOptions);
 		inbox!.Items.Single().Id.ShouldBe(one.Id);
 		inbox.Items.Single().SalaryVisible.ShouldBeFalse();
+		var hidden = await firstClient.GetFromJsonAsync<PayrollSubmissionPageDto>(
+			$"{url}/page{period}&focusId={two.Id}", JsonOptions);
+		hidden!.Summary.TotalCount.ShouldBeGreaterThan(0);
+		hidden.Items.ShouldBeEmpty();
+		hidden.RecommendedId.ShouldBeNull();
 		var privateStaff = await firstClient.GetFromJsonAsync<PayrollSubmissionStaffPageDto>($"{url}/{one.Id}/staff", JsonOptions);
 		privateStaff!.Items.Single().NetPay.ShouldBe(0m);
 		using (var denied = await firstClient.GetAsync($"{url}/{one.Id}/staff?sort=netPay"))

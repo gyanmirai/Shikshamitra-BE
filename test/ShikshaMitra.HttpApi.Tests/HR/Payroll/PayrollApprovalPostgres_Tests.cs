@@ -303,6 +303,11 @@ public partial class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFa
 		var focused = await GetAndReadAsync<PayrollSubmissionPageDto>($"{pageUrl}&focusId={history[72].Id}");
 		focused.Offset.ShouldBe(50);
 		focused.Items.Select(x => x.Id).ShouldBe(history.Skip(50).Take(25).Select(x => x.Id));
+		var missing = await GetAndReadAsync<PayrollSubmissionPageDto>($"{pageUrl}&focusId={Guid.NewGuid()}");
+		missing.Items.ShouldBeEmpty();
+		missing.Offset.ShouldBe(0);
+		missing.RecommendedId.ShouldBeNull();
+		missing.Summary.ShouldBe(expanded);
 		await CheckLargeStaffPageAsync(first.Id, ids[0]);
 
 		static IQueryable<Employee> EligibleStaff(ShikshaMitraDbContext db) =>

@@ -124,9 +124,11 @@ public partial class PayrollSubmissionWorkflow
 			if (group.Count < chunkSize) break;
 			cursor = group[^1];
 		}
+		var summary = new PayrollSubmissionSummaryDto(total, pendingSections, pendingApprovals, correction.HasValue);
+		// A missing or no-longer-visible notification target must never select a different decision.
+		if (locating) return new([], 0, summary, null);
 		var items = await DescribeSelectedAsync(selected, employees, setting, period);
-		return new(items, offset, new(total, pendingSections, pendingApprovals, correction.HasValue),
-			actionable ?? correction ?? pending);
+		return new(items, offset, summary, actionable ?? correction ?? pending);
 	}
 
 	private async Task<List<PayrollSubmissionDto>> DescribeSelectedAsync(

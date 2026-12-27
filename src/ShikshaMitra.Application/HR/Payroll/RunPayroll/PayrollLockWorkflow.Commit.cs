@@ -102,7 +102,7 @@ public partial class PayrollLockWorkflow
 		}
 		var issuedIds = result.Outcomes.Where(x => x.Kind == PayrollReceiptOutcomeKind.Issued).Select(x => x.EmployeeId).ToArray();
 		if (issuedIds.Length > 0)
-			await funding.RecordAsync(payingBank, payrollBatchId, request.Month,
+			await payingBank.RecordAsync(payrollBatchId, request.Month,
 				issuedIds.Sum(id => snapshotByEmployee[id].NetPay), issuedIds.Length);
 		await continuityInvalidator.InvalidateAsync(internalMonthYear, targetEmployeeIds);
 

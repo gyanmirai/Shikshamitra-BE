@@ -17,8 +17,7 @@ public class RunPayrollAppService(
 	PayrollReviewWorkflow reviewWorkflow,
 	PayrollAdjustmentAppWorkflow adjustmentWorkflow,
 	SalaryTdsDecisionWorkflow tdsDecisions,
-	PayrollFinanceFunding funding,
-	ShikshaMitra.Finance.FinanceScopeAccessService financeScope) : ApplicationService, IRunPayrollAppService
+	PayrollFinanceFunding funding) : ApplicationService, IRunPayrollAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View)]
 	public Task<RunPayrollResponse> GetPreviewAsync(GetRunPayrollInput input) =>
@@ -29,11 +28,8 @@ public class RunPayrollAppService(
 		previewWorkflow.GetReadinessAsync(month, academicYearId);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock)]
-	public async Task<List<PayrollFundingOption>> GetFundingOptionsAsync(Guid academicYearId)
-	{
-		await financeScope.EnsureAcademicContextAccessibleAsync(academicYearId, null, null, null, null);
-		return await funding.GetOptionsAsync(academicYearId);
-	}
+	public Task<List<PayrollFundingOption>> GetFundingOptionsAsync(Guid academicYearId) =>
+		funding.GetOptionsAsync(academicYearId);
 
 	[UnitOfWork]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock)]

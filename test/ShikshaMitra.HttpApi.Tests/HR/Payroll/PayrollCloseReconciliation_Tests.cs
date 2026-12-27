@@ -20,7 +20,7 @@ namespace ShikshaMitra.HR.Payroll;
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
 [Trait("Database", "PostgreSQL")]
-public class PayrollCloseReconciliation_Tests
+public partial class PayrollCloseReconciliation_Tests
 {
 	[PayrollRegistrationPostgresFact]
 	[TestTier(TestTraits.Tiers.Critical)]
@@ -78,7 +78,7 @@ public class PayrollCloseReconciliation_Tests
 			item.TotalDeduction.ShouldBe(gross - net);
 			item.NetPay.ShouldBe(net);
 			await workflow.ReviewAsync(preview.Id, employee.Id, month);
-			await RaceClosesAsync(factory, api, month, preview.Id, employee.Id, isRetry);
+			var bankId = await RaceClosesAsync(factory, api, month, preview.Id, employee.Id, isRetry);
 
 			var query = $"employeeId={employee.Id}&monthYear={month:yyyy-MM}";
 			var slip = (await api.GetFromJsonAsync<SalarySlipResponse>($"/api/payroll/salary-slips?{query}"))!;
@@ -89,11 +89,13 @@ public class PayrollCloseReconciliation_Tests
 			if (month == second) slip.Deductions.Single(x => x.Name == "Advance recovery").Amount.ShouldBe(123);
 			slip.TotalDeduction.ShouldBe(gross - net);
 			slip.NetPay.ShouldBe(net);
-			return await VerifyDeliveryAsync(factory, api, query);
+			var document = await VerifyDeliveryAsync(factory, api, query);
+			await ReconcileAsync(factory, api, month, document, bankId, net, confirm: month == first);
+			return document;
 		}
 	}
 
-	private static async Task RaceClosesAsync(PayslipPostgresTestFactory factory, HttpClient api, DateTime month,
+	private static async Task<Guid> RaceClosesAsync(PayslipPostgresTestFactory factory, HttpClient api, DateTime month,
 		Guid previewRunId, Guid employeeId, bool isRetry)
 	{
 		const string url = "/api/payroll/run";
@@ -154,6 +156,7 @@ public class PayrollCloseReconciliation_Tests
 			await other.ShouldRejectAsync(HRErrorCodes.PayrollAlreadyLocked);
 			(await api.GetAsync($"{url}/locks/{competitor}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
 		}
+		return bankAccountId;
 	}
 
 	private static async Task<PayslipDocumentDto> VerifyDeliveryAsync(PayslipPostgresTestFactory factory, HttpClient api, string query)

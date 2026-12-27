@@ -6,8 +6,6 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.Notifications;
-using ShikshaMitra.HR.Payroll.SalarySlips;
-using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -33,12 +31,8 @@ public partial class PayrollSubmissionWorkflow(
 	IRepository<PayrollPreviewEmployee, Guid> previewRows,
 	IRepository<PayrollRunReview, Guid> reviews,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots,
-	ISalarySlipRepository salarySlips,
-	PayrollLockBatchProcessor processor,
-	PayrollFinanceFunding funding,
+	PayrollSubmissionIssuance issuance,
 	PayrollLockReceipts receiptDocuments,
-	PayslipIssuanceService issuance,
-	EsiContinuityInvalidator continuity,
 	HrAuditWriter audit,
 	HrNotificationCapture notifications) : ApplicationService
 {
@@ -94,16 +88,7 @@ public partial class PayrollSubmissionWorkflow(
 			var stale = verified == null && (action is "finalize" or "review" or "return-stale");
 			IReadOnlyList<PayrollReceiptOutcome> issued = [];
 			if (action == "finalize" && verified != null)
-			{
-				var payingBank = await funding.RequireFundsAsync(batch.AcademicYearId ?? throw new BusinessException("Finance:PayrollCategoryMissing"),
-					command.BankAccountId, verified.Sum(x => x.Snapshot.NetPay));
-				try { issued = await IssueAsync(batch, verified, payingBank.Id); }
-				catch (Exception failure) when (failure is not OperationCanceledException)
-				{
-					throw new BusinessException("PAYROLL_BATCH_ISSUANCE_FAILED", innerException: failure);
-				}
-				await funding.RecordAsync(payingBank, batch.Id, batch.Month, batch.NetPay, batch.StaffCount);
-			}
+				issued = await issuance.FinalizeAsync(batch, verified, command.BankAccountId);
 			if (batch.CycleId.HasValue && (sectionReview || action == "return"))
 				return await ResolveCycleAsync(batch, setting!, roles, command, action, fingerprint, reason, ids, activeClaims,
 					stale || (command.EmployeeIds != null && verified == null));
@@ -124,22 +109,6 @@ public partial class PayrollSubmissionWorkflow(
 			await notifications.PayrollChangedAsync(batch);
 			return result;
 		});
-	}
-
-	private async Task<IReadOnlyList<PayrollReceiptOutcome>> IssueAsync(PayrollSubmission batch, List<PayrollVerifiedRow> verified, Guid bankAccountId)
-	{
-		var selected = verified.Select(x => new PayrollTargetEmployee(x.Preview.EmployeeId, x.Preview.EmployeeCode, x.Preview.EmployeeName)).ToList();
-		await issuance.EnsureSchoolConfiguredAsync();
-		var result = await processor.ProcessAsync(selected, verified.ToDictionary(x => x.Preview.EmployeeId, x => x.Snapshot),
-			batch.Month, new PayrollExpenseLink(batch.Id, bankAccountId), requireAll: true);
-		var ids = selected.Select(x => x.Id).ToList();
-		var issued = (await salarySlips.GetIssuedSummariesAsync(batch.Month, ids))
-			.Where(x => x.Status == SalarySlipStatus.Finalized).ToList();
-		if (result.GeneratedCount != batch.StaffCount || issued.Count != batch.StaffCount ||
-			issued.Sum(x => x.NetSalary) != batch.NetPay)
-			throw new BusinessException("PAYROLL_SUBMISSION_ISSUANCE_MISMATCH");
-		await continuity.InvalidateAsync(batch.Month, ids);
-		return result.Outcomes;
 	}
 
 	private async Task ClearStaleReviewsAsync(PayrollSubmission batch, IReadOnlyCollection<Guid> ids)

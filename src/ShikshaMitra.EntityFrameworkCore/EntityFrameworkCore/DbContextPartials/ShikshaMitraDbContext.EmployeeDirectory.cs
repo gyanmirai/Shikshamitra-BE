@@ -11,7 +11,9 @@ using ShikshaMitra.EntityFrameworkCore.HR.Employees;
 using ShikshaMitra.EntityFrameworkCore.HR.WorkShifts;
 using ShikshaMitra.EntityFrameworkCore.Security.Permissions;
 using ShikshaMitra.EntityFrameworkCore.Security.UserScope;
+using ShikshaMitra.EntityFrameworkCore.Students.Portal;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.Divisions;
@@ -22,6 +24,7 @@ using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using ShikshaMitra.TenantSettings.RoomsManagement.RoomTypes;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
+using Volo.Abp.Identity;
 using Volo.Abp.Identity.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
 
@@ -29,11 +32,11 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	private readonly EmployeeDirectoryRead.ReadModel _directoryRead = EmployeeDirectoryRead.ActiveModel;
+	private readonly EmployeeDirectoryRead.RequestMode _requestMode = EmployeeDirectoryRead.ActiveMode;
 
 	private void ConfigureDirectoryRead(DbContextOptionsBuilder options)
 	{
-		if (_directoryRead != EmployeeDirectoryRead.ReadModel.Directory) return;
+		if (_requestMode is not (EmployeeDirectoryRead.RequestMode.DirectoryRead or EmployeeDirectoryRead.RequestMode.PasswordGrant)) return;
 
 		// This EF service provider has its own model cache and build lock. The host can keep
 		// preparing the full model while the ordinary ABP repositories use the smaller one.
@@ -44,8 +47,23 @@ public partial class ShikshaMitraDbContext
 	// ABP completes read units with an empty save. Reject writes before revision SQL or entity events.
 	private void EnsureDirectoryUnchanged()
 	{
-		if (_directoryRead == EmployeeDirectoryRead.ReadModel.None) return;
+		if (_requestMode == EmployeeDirectoryRead.RequestMode.None) return;
 		if (!ChangeTracker.AutoDetectChangesEnabled) ChangeTracker.DetectChanges();
+		if (_requestMode == EmployeeDirectoryRead.RequestMode.PasswordGrant)
+		{
+			// The standard identity manager persists password, lockout, session and
+			// security log changes. No directory, role or portal changes are needed.
+			foreach (var entry in ChangeTracker.Entries())
+			{
+				if (entry.State is EntityState.Unchanged or EntityState.Detached) continue;
+				if (entry.Entity is IdentityUser && entry.State == EntityState.Modified) continue;
+				if (entry.Entity is IdentityUserPasswordHistory && entry.State is EntityState.Added or EntityState.Deleted) continue;
+				if (entry.Entity is IdentitySecurityLog && entry.State == EntityState.Added) continue;
+				if (entry.Entity is IdentitySession or IdentityUserToken) continue;
+				throw new NotSupportedException("A password grant can only save sign-in state.");
+			}
+			return;
+		}
 		if (ChangeTracker.HasChanges())
 			throw new NotSupportedException("The employee directory model is read-only.");
 	}
@@ -79,6 +97,7 @@ public partial class ShikshaMitraDbContext
 		builder.Ignore<EmployeeDocument>();
 		using (builder.Model.DelayConventions())
 		{
+			ConfigurePortalAccess(builder);
 			builder.ApplyConfiguration(new UserPermissionDenyConfiguration());
 			builder.ApplyConfiguration(new UserScopeAssignmentConfiguration());
 			builder.ApplyConfiguration(new EmployeeConfiguration());
@@ -112,5 +131,25 @@ public partial class ShikshaMitraDbContext
 				!entity.GetDeclaredQueryFilters().Any())
 				throw new InvalidOperationException($"Missing directory query filter for {entity.Name}.");
 		}
+	}
+
+	private static void ConfigurePortalAccess(ModelBuilder builder)
+	{
+		// Student and parent grants check current associations and restrictions.
+		// The eligibility query uses student scalars without loading aggregate details.
+		var student = builder.Entity<Student>();
+		StudentConfiguration.ConfigureRecord(student);
+		student.Ignore(x => x.AdditionalDetail);
+		student.Ignore(x => x.ContactDetail);
+		student.Ignore(x => x.FamilyDetail);
+		student.Ignore(x => x.StatusHistories);
+		student.Ignore(x => x.CommunicationDetail);
+		student.Ignore(x => x.MedicalRecord);
+		student.Ignore(x => x.PreviousSchoolDetail);
+		student.Ignore(x => x.BankDetail);
+		student.Ignore(x => x.FeeStructure);
+		student.Ignore(x => x.Notes);
+		builder.ApplyConfiguration(new StudentPortalAccountLinkConfiguration());
+		builder.ApplyConfiguration(new StudentAppAccessRestrictionConfiguration());
 	}
 }

@@ -75,8 +75,9 @@ EF can serialize model creation across contexts.
 Prepare the settings model first so startup settings reads can proceed while the main model builds.
 Next prepare the [school access model](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) so the tenant and account checks can run while the main model builds.
 On the same worker, prepare the directory model and its table mappings in a fresh scope before building the full model.
-Exit directory read mode and prepare the OpenIddict model and its table mappings before resolving the full context.
-This lets a real grant validate its client while EF builds the full model for the account.
+Exit directory read mode and prepare the OpenIddict and audit logging models and their table mappings before resolving the full context.
+This lets the server validate the client and persist the grant audit record while EF builds the full model.
+An audit wait after the grant response can delay a subsequent GET on the same connection.
 Do not request a token or resolve a school during preparation.
 Use `ApiRequestTiming_Tests` to check model order, scope disposal and single execution.
 Compare the end of directory preparation with readiness and the first parsed staff page.
@@ -107,12 +108,17 @@ For a staff list or picker GET, [employee session middleware](../../../src/Shiks
 The routed action and authenticated school must match.
 The usual repositories and policy checks share this model choice across nested units of work, each with its own context.
 If a directory request arrives first, EF builds the directory metadata under a separate lock from the full application model.
-If a sign-in timestamp update has already committed on this host, the directory can reuse the ordinary model and compiled identity queries.
+For a routed OpenIddict password grant, the same middleware selects the smaller mappings before the token action starts.
+The identity manager can persist sign-in state, including failed attempts and security logs, while staff and portal data remain read-only.
+Other grants keep their ordinary model.
+When the sign-in timestamp update commits before the first directory request, that request reuses the identity mappings already prepared by the grant.
 The [choice](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Employees/EmployeeDirectoryRead.cs) stays fixed for that host so subsequent sign-ins cannot switch a warm directory to another query cache.
 Only the model choice is shared across requests.
 Measure both orders on separate launches and report the password grant and the following page separately.
 In a separate diagnostic run, compare EF context initialization and the first account and directory commands against the end of main model preparation.
 Both models use the same context type, so distinguish them by their entity sets.
+Compare runtime contention events on the request thread with model initialization and the first account query.
+Keep the PostgreSQL row lock protecting [concurrent sign-ins](../../modules/host-tenants/testing.md#concurrent-sign-ins).
 Run `EmployeeDirectoryModel_Tests` after mapping or provider changes and repeat the [live access checks](../../modules/hr/testing.md#focused-test-map).
 Warmup does not query a school or run a business operation.
 Failures log only the step, elapsed time and exception type.

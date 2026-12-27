@@ -13,6 +13,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Reports;
+using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
 
@@ -49,8 +50,10 @@ public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<
 		// Prepare the directory's smaller mappings before the full model occupies
 		// this worker. Leave read mode before resolving the next context.
 		await EmployeeDirectoryRead.RunAsync(() => PrepareMappingsAsync("Directory model", token));
-		// Client validation can then run while EF builds the full model for the account.
+		// Client validation and the audit write after a grant both need their own
+		// mappings before the full model takes the shared EF model lock.
 		await PrepareAsync<OpenIddictDbContext>("OpenIddict model", token, static context => _ = context.Model.GetRelationalModel());
+		await PrepareAsync<AbpAuditLoggingDbContext>("Audit model", token, static context => _ = context.Model.GetRelationalModel());
 		await PrepareMappingsAsync("EF model", token);
 	}
 

@@ -27,6 +27,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Shouldly;
+using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
 using Xunit;
@@ -63,11 +64,16 @@ public class ApiRequestTiming_Tests
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
 		var clients = Substitute.For<OpenIddictDbContext>(new DbContextOptionsBuilder<OpenIddictDbContext>().UseNpgsql().Options);
 		clients.Model.Returns(grant.Model);
+		await using var audit = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
+			.UseNpgsql().EnableServiceProviderCaching(false).Options);
+		var logs = Substitute.For<AbpAuditLoggingDbContext>(new DbContextOptionsBuilder<AbpAuditLoggingDbContext>().UseNpgsql().Options);
+		logs.Model.Returns(audit.Model);
 		var activations = 0;
 		await using var provider = new ServiceCollection()
 			.AddScoped(_ => settings)
 			.AddScoped(_ => access)
 			.AddScoped(_ => clients)
+			.AddScoped(_ => logs)
 			.AddScoped(_ => EmployeeDirectoryRead.IsActive ? readOnly : database)
 			.AddScoped(_ => reports)
 			.AddScoped(_ => tables)
@@ -94,6 +100,7 @@ public class ApiRequestTiming_Tests
 			_ = access.Model;
 			_ = readOnly.Model;
 			_ = clients.Model;
+			_ = logs.Model;
 			_ = database.Model;
 		});
 		_ = settings.Received(1).Model;
@@ -107,6 +114,9 @@ public class ApiRequestTiming_Tests
 		_ = clients.Received(1).Model;
 		grant.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await clients.Received(1).DisposeAsync();
+		_ = logs.Received(1).Model;
+		audit.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
+		await logs.Received(1).DisposeAsync();
 		_ = database.Received(1).Model;
 		model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await database.Received(1).DisposeAsync();

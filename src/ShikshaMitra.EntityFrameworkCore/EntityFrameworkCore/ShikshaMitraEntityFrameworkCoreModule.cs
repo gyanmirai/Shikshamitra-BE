@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.EntityFrameworkCore.HR.AttendanceAndLeaves;
 using ShikshaMitra.EntityFrameworkCore.Security.UserScope;
 using ShikshaMitra.HR.AttendanceAndLeaves;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HR.Payroll.SalarySlips;
@@ -14,6 +15,7 @@ using ShikshaMitra.HR.Calendar.Events;
 using ShikshaMitra.EntityFrameworkCore.HR.Calendar.Events;
 using ShikshaMitra.EntityFrameworkCore.HR.Reports;
 using ShikshaMitra.HR.Reports;
+using ShikshaMitra.Security;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Students;
@@ -29,6 +31,7 @@ using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Domain.Repositories.EntityFrameworkCore;
 using Volo.Abp.EntityFrameworkCore.PostgreSql;
 using Volo.Abp.FeatureManagement.EntityFrameworkCore;
+using Volo.Abp.Identity;
 using Volo.Abp.Identity.EntityFrameworkCore;
 using Volo.Abp.Modularity;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
@@ -83,10 +86,18 @@ public class ShikshaMitraEntityFrameworkCoreModule : AbpModule
 		var configuration = context.Services.GetConfiguration();
 
 		context.Services.AddAbpDbContext<AccessReadDbContext>();
+		context.Services.AddAbpDbContext<AuthenticationDbContext>();
+		context.Services.AddAbpDbContext<EmployeeDirectoryDbContext>();
+		context.Services.AddTransient(typeof(IAuthenticationReader<>), typeof(AuthenticationReader<>));
+		context.Services.AddTransient(typeof(IEmployeeDirectoryReader<>), typeof(EmployeeDirectoryReader<>));
 		var prepared = _defaults?.GetAwaiter().GetResult();
 		_defaults = null;
 		DefaultRepositoryRegistration.AddMainDbContext(context.Services, prepared, options =>
 		{
+			// Generic repositories participate in business joins. ABP identity stores and managers
+			// use IIdentityDbContext independently, including for password grants.
+			options.AddRepository<IdentityUser, EfCoreRepository<ShikshaMitraDbContext, IdentityUser, Guid>>();
+			options.AddRepository<IdentityRole, EfCoreRepository<ShikshaMitraDbContext, IdentityRole, Guid>>();
 			options.AddRepository<ShikshaMitra.TenantSettings.Reports.InstituteReportJob,
 				ShikshaMitra.TenantSettings.Reports.EfCoreInstituteReportJobRepository>();
 			options.AddRepository<ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityAsset,

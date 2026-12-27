@@ -23,8 +23,11 @@ public partial class ShikshaMitraDbContext
 		StatutoryRuleVersion rule => rule.SchemeCode == StatutorySchemeCodes.EmployeeStateInsurance,
 		_ => false
 	};
+}
 
-	private static FormattableString InvalidateHrSetup(Guid tenantId) => $"""
+internal static class HrSetupRevision
+{
+	internal static FormattableString Invalidate(Guid tenantId) => $"""
 		INSERT INTO "HR_SetupConfigurationRevisions" ("TenantId", "Revision") VALUES ({tenantId}, {Guid.NewGuid()})
 		ON CONFLICT ("TenantId") DO UPDATE SET "Revision" = EXCLUDED."Revision"
 		""";

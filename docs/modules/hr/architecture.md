@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-25
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -16,6 +16,11 @@ Start with `EmployeeBasicInfoInput` and `EmployeeBasicInfoValidator` for shared 
 Contracts define data transfer objects, application services orchestrate workflows, domain objects enforce business rules, and EF Core owns persistence.
 
 Employee directory reads apply visibility and filters, page in the database, then project display scalars through `EmployeeSearchProjection.Summary` before materialization.
+[EmployeeDirectoryDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/EmployeeDirectoryDbContext.cs) owns read-only staff and scope queries.
+Use the same provider for an employee query and its assignment subquery so the database can enforce visibility before paging.
+Business queries such as HR notification recipients join staff to the generic user and role repositories on the main context.
+[AuthenticationDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/AuthenticationDbContext.cs) serves identity and login checks independently of staff reads.
+Both contexts use the same school connection and unit of work as the main application context, which owns migrations.
 The directory and picker use [EmployeeSearchVisibilityService](../../../src/ShikshaMitra.Application/HR/Employees/Search/EmployeeSearchVisibilityService.cs) after the Staff View check.
 When the signed-in school matches the current school, an active account with a current school-wide user or role assignment can read that school's non-deleted staff without loading the reporting tree.
 All other cases use the existing scope resolver for administrator, inherited, stage and self visibility.

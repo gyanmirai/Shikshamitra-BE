@@ -30,12 +30,10 @@ namespace ShikshaMitra.EntityFrameworkCore;
 /// Main DbContext. Module-specific DbSet properties are defined in partial class files
 /// under EntityFrameworkCore/DbContextPartials/.
 /// </summary>
-[ReplaceDbContext(typeof(IIdentityDbContext))]
 [ReplaceDbContext(typeof(ITenantManagementDbContext))]
 [ConnectionStringName("Default")]
 public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContext> options)
 	: AbpDbContext<ShikshaMitraDbContext>(options),
-		IIdentityDbContext,
 		ITenantManagementDbContext
 {
 	// ───────────────────────────────────────────────

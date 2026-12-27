@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-12-26
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -51,8 +51,8 @@ For [the two-host test](../../../test/ShikshaMitra.HttpApi.Tests/MultiTenancy/Co
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~ConcurrentSignInPostgres_Tests"` and verify the test ran without skips.
 The test pauses the first account update and overlaps a second successful sign-in on another API host.
 Both grants must succeed, both security logs must persist and the newer time must win.
-Verify that the account queries on both hosts use the [smaller identity mappings](../../common/testing/api-performance-diagnostics.md) and that the next directory read can reuse them.
-Run `EmployeeDirectoryModel_Tests` to check filter and column parity and the write limits of the password and directory scopes.
+Verify that the account queries on both hosts use the [authentication context](../../common/testing/api-performance-diagnostics.md) and that a role edit and its HR setup revision roll back together.
+Run `EmployeeDirectoryModel_Tests` for filter and column parity and `RequestWriteGuard_Tests` for password and directory write limits.
 Run `StudentPortalLoginApi_Tests` to cover temporary passwords, linked students, parent access and revocation through the same token endpoint.
 
 The [timestamp writer](../../../src/ShikshaMitra.HttpApi.Host/Controllers/LastSignInWriter.cs) runs after the grant commits in the original tenant.

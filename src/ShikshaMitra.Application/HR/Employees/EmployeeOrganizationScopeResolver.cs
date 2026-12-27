@@ -4,14 +4,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 using static ShikshaMitra.HR.Employees.EmployeeOrganizationScopeHierarchy;
 
 namespace ShikshaMitra.HR.Employees;
 
 public class EmployeeOrganizationScopeResolver(
-	IRepository<UserScopeAssignment, Guid> userScopeAssignmentRepository,
+	IEmployeeDirectoryReader<UserScopeAssignment> userScopeAssignmentRepository,
 	EmployeeOrganizationScopeLookupReader lookupReader,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency

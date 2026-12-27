@@ -29,6 +29,8 @@ public class PayrollApprovalConfiguration :
 		builder.Property(x => x.State).IsRequired().HasMaxLength(12);
 		builder.Property(x => x.ReasonCode).HasMaxLength(48);
 		builder.Property(x => x.ResolutionReason).HasMaxLength(500);
+		builder.Property(x => x.SubmittedAt).HasColumnType("timestamp with time zone");
+		builder.Property(x => x.ResolvedAt).HasColumnType("timestamp with time zone");
 		builder.Property(x => x.NetPay).HasPrecision(18, 2);
 		builder.HasIndex(x => new { x.TenantId, x.Month, x.ApproverId, x.SubmittedAt });
 		builder.HasIndex(x => new { x.TenantId, x.Month, x.ReviewerRoleId, x.SubmittedAt });

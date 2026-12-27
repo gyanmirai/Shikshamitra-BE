@@ -40,7 +40,7 @@ namespace ShikshaMitra.HR.Payroll;
 
 [Collection(ApiTestCollection.Name)]
 [Trait("Database", "PostgreSQL")]
-public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory factory)
+public partial class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory factory)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<PayrollApprovalPostgresTestFactory>
 {
 	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
@@ -167,6 +167,12 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		var listed = await approver.GetFromJsonAsync<List<PayrollSubmissionDto>>(submissionsUrl + period, JsonOptions);
 		listed!.Single().AllowedActions.ShouldContain("finalize");
 		listed!.Single().IsStale.ShouldBeFalse();
+		var principalPage = await approver.GetFromJsonAsync<PayrollSubmissionPageDto>($"{submissionsUrl}/page{period}", JsonOptions);
+		principalPage!.RecommendedId.ShouldBe(first.Id);
+		principalPage.Items.Single().AllowedActions.ShouldContain("finalize");
+		var ownPage = await employee.GetFromJsonAsync<PayrollSubmissionPageDto>($"{submissionsUrl}/page{period}", JsonOptions);
+		ownPage!.Items.ShouldBeEmpty();
+		ownPage.Summary.TotalCount.ShouldBe(0);
 		await UndecidedLeaveStaysVisibleWithoutChangingPayrollAsync();
 		using (var denied = await Client.PostAsJsonAsync($"{submissionsUrl}/{first.Id}/finalize", FinalizeCommand(first)))
 			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await denied.Content.ReadAsStringAsync());
@@ -290,6 +296,14 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		(factory.Barrier.ReadCounts.Selects - before).ShouldBeLessThanOrEqualTo(listReads + 10);
 		history.Select(x => x.Id).Distinct().Count().ShouldBe(expanded.TotalCount);
 		history.Count.ShouldBe(expanded.TotalCount);
+		var pageUrl = $"{submissionsUrl}/page{period}&size=25";
+		var page = await GetAndReadAsync<PayrollSubmissionPageDto>($"{pageUrl}&offset=25");
+		page.Summary.ShouldBe(expanded);
+		page.Items.Select(x => x.Id).ShouldBe(history.Skip(25).Take(25).Select(x => x.Id));
+		var focused = await GetAndReadAsync<PayrollSubmissionPageDto>($"{pageUrl}&focusId={history[72].Id}");
+		focused.Offset.ShouldBe(50);
+		focused.Items.Select(x => x.Id).ShouldBe(history.Skip(50).Take(25).Select(x => x.Id));
+		await CheckLargeStaffPageAsync(first.Id, ids[0]);
 
 		static IQueryable<Employee> EligibleStaff(ShikshaMitraDbContext db) =>
 			db.Set<Employee>().Where(x => x.DateOfJoining < new DateOnly(2027, 1, 1)

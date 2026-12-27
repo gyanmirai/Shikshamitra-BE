@@ -60,6 +60,18 @@ public class PayrollApprovalAppService(PayrollApprovalAccess access)
 		return await Submissions.GetListAsync(input);
 	}
 
+	public virtual async Task<PayrollSubmissionPageDto> GetPageAsync(PayrollSubmissionPageInput input)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await Submissions.GetPageAsync(input);
+	}
+
+	public virtual async Task<PayrollSubmissionStaffPageDto> GetStaffPageAsync(Guid id, PayrollSubmissionStaffInput input)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await Submissions.GetStaffPageAsync(id, input);
+	}
+
 	public virtual async Task<PayrollSubmissionDetailDto> GetAsync(Guid id)
 	{
 		await EnsureSubmissionAccessAsync();

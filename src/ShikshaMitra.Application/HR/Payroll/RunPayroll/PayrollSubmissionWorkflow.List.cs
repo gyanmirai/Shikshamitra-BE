@@ -15,8 +15,11 @@ public partial class PayrollSubmissionWorkflow
 	internal async Task<PayrollSubmissionSummaryDto> GetSummaryAsync(PayrollPreviewMonthInput input) =>
 		(await ReadSubmissionsAsync(input, summaryOnly: true)).Summary;
 
-	private async Task<(List<PayrollSubmissionDto> Items, PayrollSubmissionSummaryDto Summary)> ReadSubmissionsAsync(
-		PayrollPreviewMonthInput input, bool summaryOnly)
+	internal Task<PayrollSubmissionPageDto> GetPageAsync(PayrollSubmissionPageInput input) =>
+		ReadSubmissionsAsync(input, summaryOnly: false, input);
+
+	private async Task<PayrollSubmissionPageDto> ReadSubmissionsAsync(PayrollPreviewMonthInput input,
+		bool summaryOnly, PayrollSubmissionPageInput? page = null)
 	{
 		var (year, month, period) = PayrollRunRules.ParseMonth(input.Month);
 		var academicYear = await academicYears.ResolveAsync(input.AcademicYearId, year, month);
@@ -26,7 +29,8 @@ public partial class PayrollSubmissionWorkflow
 		using var tracking = submissionRows.DisableTracking();
 		var query = (await submissions.GetQueryableAsync()).Where(x => x.TenantId == tenant &&
 			x.Month == period && x.AcademicYearId == academicYear);
-		if (!await AsyncExecuter.AnyAsync(query)) return ([], new(0, 0, 0, false));
+		if (page?.SectionsOnly == true) query = query.Where(x => x.StageId != null);
+		if (!await AsyncExecuter.AnyAsync(query)) return new([], 0, new(0, 0, 0, false), null);
 
 		var manager = await access.CanManageAsync();
 		var roleIds = manager && summaryOnly ? [] : await access.GetCurrentRoleIdsAsync(actor);
@@ -35,13 +39,16 @@ public partial class PayrollSubmissionWorkflow
 				(x.ReviewerRoleId.HasValue && Enumerable.Contains(roleIds, x.ReviewerRoleId.Value)));
 		var setting = manager && summaryOnly ? null : await access.ReadSettingsAsync();
 		var employees = (await submissionRows.GetQueryableAsync()).Where(x => x.TenantId == tenant);
-		List<PayrollSubmissionDto> items = [];
+		var selected = new List<(PayrollSubmission Batch, SubmissionRoles Roles)>();
+		var latest = new HashSet<(Guid Cycle, Guid? Stage)>();
+		var locating = page?.FocusId != null;
+		var offset = page?.Offset ?? 0;
+		var size = page?.Size ?? int.MaxValue;
+		Guid? actionable = null, correction = null, pending = null;
 		var total = 0;
 		var pendingSections = 0;
 		var pendingApprovals = 0;
-		var hasCorrections = false;
-		bool? canSubmit = null, canReview = null, canApprove = null, canFinalizeSelf = null, sectionSalary = null;
-		Guid? revision = null;
+		bool? canSubmit = null, canReview = null, canApprove = null, canFinalizeSelf = null;
 		PayrollSubmission? cursor = null;
 		const int chunkSize = 64;
 		while (true)
@@ -60,9 +67,10 @@ public partial class PayrollSubmissionWorkflow
 			var covered = await access.CoveredEmployeesAsync(actor, employeeIds);
 			var byBatch = members.ToLookup(x => x.SubmissionId, x => x.EmployeeId);
 			var byStage = new Dictionary<Guid, HashSet<Guid>>();
-			var selected = new List<(PayrollSubmission Batch, SubmissionRoles Roles)>();
 			foreach (var batch in group)
 			{
+				// CycleId is an ABP extra property rather than a database column.
+				if (page?.CycleId is { } cycle && batch.CycleId != cycle) continue;
 				var ids = byBatch[batch.Id].ToList();
 				if (ids.Count == 0 || ids.Count != batch.StaffCount || ids.Distinct().Count() != ids.Count || !ids.All(covered.Contains))
 					continue;
@@ -93,34 +101,56 @@ public partial class PayrollSubmissionWorkflow
 				}
 				var roles = new SubmissionRoles(submitter, approver, manager);
 				if (!roles.CanRead) continue;
-				if (!summaryOnly) selected.Add((batch, roles));
+				if (page?.LatestOnly == true && batch.CycleId is { } id && !latest.Add((id, batch.StageId))) continue;
+				if (locating && total % size == 0)
+				{
+					selected.Clear();
+					offset = total;
+				}
+				if (!summaryOnly && total >= offset && selected.Count < size) selected.Add((batch, roles));
+				if (batch.Id == page?.FocusId) locating = false;
 				total++;
 				if (batch.State == PayrollSubmission.Pending)
 				{
 					if (batch.StageId.HasValue) pendingSections++;
 					else pendingApprovals++;
+					pending ??= batch.Id;
+					if (roles.Approver || ((roles.Submitter || roles.Manager) && !(batch.StageId.HasValue && batch.CycleId.HasValue)))
+						actionable ??= batch.Id;
 				}
-				if (batch.State == PayrollSubmission.Waiting && batch.ReturnedEmployeeIds.Length != 0) hasCorrections = true;
+				if (batch.State == PayrollSubmission.Waiting && batch.ReturnedEmployeeIds.Length != 0) correction ??= batch.Id;
 			}
 
-			if (selected.Count > 0)
-			{
-				var pendingIds = selected.Where(x => x.Batch.State == PayrollSubmission.Pending).Select(x => x.Batch.Id).ToArray();
-				if (pendingIds.Length != 0) revision ??= await revisions.ReadMonthAsync(period);
-				List<PayrollSubmissionEmployee> evidenceRows = pendingIds.Length == 0 ? [] : await AsyncExecuter.ToListAsync(
-					employees.Where(x => Enumerable.Contains(pendingIds, x.SubmissionId)).OrderBy(x => x.EmployeeId));
-				var rows = evidenceRows.ToLookup(x => x.SubmissionId);
-				var labels = await access.GetSubmissionLabelsAsync(selected.Select(x => x.Batch).ToList());
-				if (selected.Any(x => x.Batch.StageId.HasValue)) sectionSalary ??= await access.CanAsync(actor, Permission.View);
-				foreach (var (batch, roles) in selected)
-				{
-					var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows[batch.Id].ToList(), revision!.Value) == null;
-					items.Add(await DescribeAsync(batch, roles, setting, stale, sectionSalary, labels));
-				}
-			}
 			if (group.Count < chunkSize) break;
 			cursor = group[^1];
 		}
-		return (items, new(total, pendingSections, pendingApprovals, hasCorrections));
+		var items = await DescribeSelectedAsync(selected, employees, setting, period);
+		return new(items, offset, new(total, pendingSections, pendingApprovals, correction.HasValue),
+			actionable ?? correction ?? pending);
+	}
+
+	private async Task<List<PayrollSubmissionDto>> DescribeSelectedAsync(
+		List<(PayrollSubmission Batch, SubmissionRoles Roles)> selected,
+		IQueryable<PayrollSubmissionEmployee> employees, PayrollApprovalSettings? setting, string period)
+	{
+		if (selected.Count == 0) return [];
+		var items = new List<PayrollSubmissionDto>(selected.Count);
+		var sectionSalary = selected.Any(x => x.Batch.StageId.HasValue) && await access.CanAsync(access.ActorId, Permission.View);
+		var revision = selected.Any(x => x.Batch.State == PayrollSubmission.Pending)
+			? await revisions.ReadMonthAsync(period) : Guid.Empty;
+		foreach (var group in selected.Chunk(100))
+		{
+			var pendingIds = group.Where(x => x.Batch.State == PayrollSubmission.Pending).Select(x => x.Batch.Id).ToArray();
+			List<PayrollSubmissionEmployee> evidenceRows = pendingIds.Length == 0 ? [] : await AsyncExecuter.ToListAsync(
+				employees.Where(x => Enumerable.Contains(pendingIds, x.SubmissionId)).OrderBy(x => x.EmployeeId));
+			var rows = evidenceRows.ToLookup(x => x.SubmissionId);
+			var labels = await access.GetSubmissionLabelsAsync(group.Select(x => x.Batch).ToList());
+			foreach (var (batch, roles) in group)
+			{
+				var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows[batch.Id].ToList(), revision) == null;
+				items.Add(await DescribeAsync(batch, roles, setting, stale, sectionSalary, labels));
+			}
+		}
+		return items;
 	}
 }

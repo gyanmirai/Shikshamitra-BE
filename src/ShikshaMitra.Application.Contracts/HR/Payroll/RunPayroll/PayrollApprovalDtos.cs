@@ -80,6 +80,30 @@ public record PayrollSubmissionDto(Guid Id, string Month, string State, int Vers
 
 public record PayrollSubmissionDetailDto(PayrollSubmissionDto Submission, List<RunPayrollItem> Items);
 
+public class PayrollSubmissionPageInput : PayrollPreviewMonthInput
+{
+	[Range(0, 500000)] public int Offset { get; set; }
+	[Range(1, 100)] public int Size { get; set; } = 25;
+	public Guid? FocusId { get; set; }
+	public Guid? CycleId { get; set; }
+	public bool SectionsOnly { get; set; }
+	public bool LatestOnly { get; set; }
+}
+
+public class PayrollSubmissionStaffInput
+{
+	[Range(0, 500000)] public int Offset { get; set; }
+	[Range(1, 100)] public int Size { get; set; } = 25;
+	[MaxLength(256)] public string? Search { get; set; }
+	[RegularExpression("^(staff|payableDays|netPay)$")] public string Sort { get; set; } = "staff";
+	public bool Descending { get; set; }
+}
+
+public record PayrollSubmissionPageDto(List<PayrollSubmissionDto> Items, int Offset,
+	PayrollSubmissionSummaryDto Summary, Guid? RecommendedId);
+
+public record PayrollSubmissionStaffPageDto(PayrollSubmissionDto Submission, List<RunPayrollItem> Items, int TotalCount);
+
 public interface IPayrollApprovalAppService : IApplicationService
 {
 	Task<PayrollApprovalSettingsDto> GetSettingsAsync();
@@ -92,6 +116,8 @@ public interface IPayrollApprovalAppService : IApplicationService
 	Task<PayrollApprovalSettingsDto> ChangeModeAsync(string action, PayrollApprovalSettingsCommand command);
 	Task<PayrollSubmissionSummaryDto> GetSummaryAsync(PayrollPreviewMonthInput input);
 	Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input);
+	Task<PayrollSubmissionPageDto> GetPageAsync(PayrollSubmissionPageInput input);
+	Task<PayrollSubmissionStaffPageDto> GetStaffPageAsync(Guid id, PayrollSubmissionStaffInput input);
 	Task<PayrollSubmissionDetailDto> GetAsync(Guid id);
 	Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id);
 	Task<List<PayrollSectionAssignmentOptionDto>> GetSectionAssignmentsAsync(PayrollSectionAssignmentInput input);

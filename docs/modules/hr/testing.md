@@ -296,7 +296,9 @@ Each issuance fixture uses a funded synthetic school bank account for its payrol
 
 `PayrollApprovalPostgres_Tests` compares summary and list reads before and after adding 80 historical decisions with equal timestamps and one incomplete batch.
 The incomplete batch stays hidden and each read adds at most ten SELECTs for the second chunk.
-`PayrollCombinedPostgres_Tests` checks section and principal counts, corrections, the summary permission and salary redaction in the reviewer list.
+Verify a link to a decision on the third page and a 25-row staff response from a 500-person batch.
+Both approval page routes accept a zero-based offset and a size from 1 to 100 with a default of 25.
+`PayrollCombinedPostgres_Tests` checks section and principal counts, corrections, the summary permission, salary redaction, reviewer role removal and finalizing two staff from a one-row view.
 
 `PayrollSectionReviewerApi_Tests` checks the stage academic year, exact scope and membership removal.
 On a fresh loopback PostgreSQL database, `PayrollSectionReviewPostgres_Tests` compares intercepted reads for two and twenty role members split evenly across two sections.

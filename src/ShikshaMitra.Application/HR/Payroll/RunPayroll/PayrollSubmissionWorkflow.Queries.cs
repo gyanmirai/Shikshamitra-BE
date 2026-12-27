@@ -21,22 +21,50 @@ public partial class PayrollSubmissionWorkflow
 {
 	internal async Task<PayrollSubmissionDetailDto> GetAsync(Guid id)
 	{
+		var detail = await GetStaffPageAsync(id, null);
+		return new(detail.Submission, detail.Items);
+	}
+
+	internal async Task<PayrollSubmissionStaffPageDto> GetStaffPageAsync(Guid id, PayrollSubmissionStaffInput? page)
+	{
 		var batch = await GetBatchAsync(id);
+		using var tracking = submissionRows.DisableTracking();
 		var rows = await ReadRowsAsync(batch);
 		var setting = await access.ReadSettingsAsync();
 		var roles = await ReadRolesAsync(batch, setting, rows);
 		if (!roles.CanRead) throw new AbpAuthorizationException();
 		var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows, await revisions.ReadMonthAsync(batch.Month)) == null;
 		var previewIds = rows.Select(x => x.PreviewEmployeeId).ToList();
-		var saved = await AsyncExecuter.ToListAsync((await previewRows.GetQueryableAsync()).Where(x => previewIds.Contains(x.Id))
-			.OrderBy(x => x.EmployeeName).ThenBy(x => x.EmployeeId));
 		var description = await DescribeAsync(batch, roles, setting, stale);
-		var items = saved.Select(x => JsonSerializer.Deserialize<RunPayrollItem>(x.ItemJson)!)
+		if (page?.Sort == "netPay" && !description.SalaryVisible) throw new AbpAuthorizationException();
+
+		// Keep the full membership, actor and evidence checks above independent of display criteria.
+		var source = (await previewRows.GetQueryableAsync()).Where(x => x.TenantId == batch.TenantId &&
+			x.RunId == batch.SourceRunId && previewIds.Contains(x.Id));
+		var search = page?.Search?.Trim().ToLowerInvariant();
+		if (!string.IsNullOrEmpty(search))
+			source = source.Where(x => x.EmployeeName.ToLower().Contains(search) || x.EmployeeCode.ToLower().Contains(search));
+		var ordered = (page?.Sort, page?.Descending) switch
+		{
+			("payableDays", true) => source.OrderByDescending(x => x.PayableDays),
+			("payableDays", false) => source.OrderBy(x => x.PayableDays),
+			("netPay", true) => source.OrderByDescending(x => x.NetPay),
+			("netPay", false) => source.OrderBy(x => x.NetPay),
+			(_, true) => source.OrderByDescending(x => x.EmployeeName),
+			_ => source.OrderBy(x => x.EmployeeName)
+		};
+		var total = page == null ? batch.StaffCount : await AsyncExecuter.CountAsync(source);
+		if (string.IsNullOrEmpty(search) && total != batch.StaffCount) throw new AbpAuthorizationException();
+		IQueryable<PayrollPreviewEmployee> selected = ordered.ThenBy(x => x.EmployeeId);
+		if (page != null) selected = selected.Skip(page.Offset).Take(page.Size);
+		var saved = await AsyncExecuter.ToListAsync(selected.Select(x => x.ItemJson));
+		var items = saved.Select(json => JsonSerializer.Deserialize<RunPayrollItem>(json)!)
 			.Select(row => description.SalaryVisible ? row : AttendanceOnly(row)).ToList();
 		if (batch.GetProperty<string>("StaffSections") is { } routing)
 		{
 			var assignments = JsonSerializer.Deserialize<Dictionary<Guid, Guid>>(routing)!;
-			var sectionIds = assignments.Values.Where(stage => stage != Guid.Empty).Distinct().ToArray();
+			var sectionIds = items.Select(item => assignments.GetValueOrDefault(item.EmployeeId))
+				.Where(stage => stage != Guid.Empty).Distinct().ToArray();
 			var names = (await access.GetReviewSectionsAsync(sectionIds)).ToDictionary(stage => stage.Id, stage => stage.Name);
 			foreach (var item in items)
 			{
@@ -45,7 +73,7 @@ public partial class PayrollSubmissionWorkflow
 				item.ReviewSectionName = names.GetValueOrDefault(stage);
 			}
 		}
-		return new(description, items);
+		return new(description, items, total);
 	}
 
 	internal async Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id)

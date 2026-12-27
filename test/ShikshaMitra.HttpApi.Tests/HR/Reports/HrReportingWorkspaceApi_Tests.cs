@@ -195,6 +195,17 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Reports.View);
 		var catalogue = await client.GetFromJsonAsync<List<HrReportDatasetDto>>(Root + "/catalogue", JsonOptions);
 		catalogue.ShouldBeEmpty();
+		(await client.GetFromJsonAsync<List<HrReportLibraryTemplateDto>>(Root + "/library", JsonOptions)).ShouldBeEmpty();
+		using var staff = Factory.CreateClient();
+		staff.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, string.Join(',',
+			ShikshaMitraSubmodulePermissions.HR.Reports.View, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View));
+		var staffDatasets = await staff.GetFromJsonAsync<List<HrReportDatasetDto>>(Root + "/catalogue", JsonOptions);
+		staffDatasets!.Single().Id.ShouldBe("employee");
+		var templates = await staff.GetFromJsonAsync<List<HrReportLibraryTemplateDto>>(Root + "/library", JsonOptions);
+		templates.ShouldNotBeEmpty();
+		templates!.All(t => t.Definition.DataSource == "employee").ShouldBeTrue();
+		// A new request from the same user must re-evaluate the grants.
+		(await client.GetFromJsonAsync<List<HrReportDatasetDto>>(Root + "/catalogue", JsonOptions)).ShouldBeEmpty();
 		var options = await client.GetAsync(Root + "/workspace-options?dataset=payroll_register");
 		options.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		foreach (var template in new[] { "salary-register", "pf-contributions", "esi-contributions", "professional-tax" })

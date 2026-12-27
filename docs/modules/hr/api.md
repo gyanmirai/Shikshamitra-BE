@@ -635,6 +635,7 @@ Finalized employees are excluded before recalculation.
 | Operation | Contract |
 |---|---|
 | `GET /api/payroll/run/register` | Uses Run Payroll View and current staff scope. Accepts month, academic year, zero-based paging, staff name or code search, review state, issue class or code, and one sort. Counts eligible staff plus issued staff before filtering. Flags pending section reviews separately from submissions for finalization. |
+| `GET /api/payroll/run/register?includePreview=true` | Full register with `previewLookup.currentRun` for the latest authorized attempt, or null if none exists. Shares the selected month, academic year and eligible staff fingerprint with the displayed register. A pending attempt may differ from the last successful run. The rows-only projection omits lookup data. |
 | `GET /api/payroll/run/register?rowsOnly=true` | Uses the same permissions and criteria to return the requested page of saved staff facts in `registerRows`. Use the full read for counts, detailed rows, and review or locking evidence. |
 | `GET /api/payroll/run/approval-settings` | Requires View and returns the school policy, version and caller’s `canManage` flag, including approver names for school-wide managers. |
 | `PUT /api/payroll/run/approval-settings/workflow` | Saves the entire school workflow in one version with View, ManageWorkflow and school-wide HR scope. |
@@ -901,6 +902,8 @@ Both types require `startTime` and `endTime` in `H:mm` or `HH:mm` format.
 Holiday dates include the last day.
 
 The report workspace uses the capability catalogue, versioned library, designer preview, private runs, captured rows, and captured-result exports under this route family.
+The library and catalogue each resolve the caller's live membership once per request and evaluate distinct dataset permissions together.
+Subsequent reads, generation and exports still authorize separately.
 See [HR reporting workspace](./references/reporting-workspace.md#interfaces) for the current endpoint contract and source authorization rules.
 The narrow salary-document adapter retains preview/export routes for existing payroll screens and requires the salary-slip source permission.
 Schedules, delivery, AI planning, and result sharing are removed.

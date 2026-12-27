@@ -68,7 +68,7 @@ public interface IUserScopeAppService : IApplicationService
     /// <param name="userId">User ID</param>
     /// <param name="academicYearId">Optional: Filter hierarchy to a specific academic year to reduce response size</param>
     /// <returns>Fully resolved scope hierarchy with access indicators</returns>
-    Task<UserScopeHierarchyDto> GetUserScopeHierarchyAsync(Guid userId, Guid? academicYearId = null);
+    Task<UserScopeHierarchyDto> GetUserScopeHierarchyAsync(Guid userId, Guid? academicYearId = null, bool yearsOnly = false);
 
     /// <summary>
     /// Gets all users who have access to a specific division.

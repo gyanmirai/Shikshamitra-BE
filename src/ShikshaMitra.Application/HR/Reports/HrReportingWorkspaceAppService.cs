@@ -36,8 +36,11 @@ public partial class HrReportingWorkspaceAppService(
 
 	public async Task<List<HrReportDatasetDto>> GetCatalogueAsync()
 	{
-		var result = new List<HrReportDatasetDto>();
-		foreach (var d in HrReportingCatalogue.Datasets()) if (await access.CanReadAsync(d.Id, UserId())) { if (d.Id == "performance" && !await access.CanReadConfidentialAsync(UserId())) d.Fields.RemoveAll(x => x.Id is "finalScore" or "finalRating"); result.Add(d); }
+		var datasets = HrReportingCatalogue.Datasets();
+		var (allowed, confidential) = await access.ReadCatalogueAccessAsync(UserId(), datasets);
+		var result = datasets.Where(dataset => allowed.Contains(dataset.Id)).ToList();
+		if (!confidential)
+			result.Find(dataset => dataset.Id == "performance")?.Fields.RemoveAll(field => field.Id is "finalScore" or "finalRating");
 		return result;
 	}
 	public async Task<HrReportWorkspaceOptionsDto> GetOptionsAsync(string dataset, string search = "")

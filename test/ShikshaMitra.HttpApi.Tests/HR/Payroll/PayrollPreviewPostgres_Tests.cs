@@ -60,6 +60,9 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		empty.Readiness.EmployeeCount.ShouldBeGreaterThan(0);
 		empty.IsGenerated.ShouldBeFalse();
 		empty.PreviewRunId.ShouldBeNull();
+		empty.PreviewLookup.ShouldBeNull();
+		var withLookup = await GetAndReadAsync<RunPayrollResponse>(route + "&includePreview=true");
+		withLookup.PreviewLookup.ShouldNotBeNull().CurrentRun.ShouldBeNull();
 		empty.Items.ShouldBeEmpty();
 		empty.Readiness.LockedCount.ShouldBe(0);
 		(await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true")).RegisterRows!.ShouldBeEmpty();
@@ -68,7 +71,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		// The synthetic permission checker grants every named policy unless constrained explicitly.
 		anonymous.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
 		unauthorized.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
-		foreach (var endpoint in new[] { route, route + "&rowsOnly=true" })
+		foreach (var endpoint in new[] { route, route + "&rowsOnly=true", route + "&includePreview=true" })
 		{
 			using var challenge = await anonymous.GetAsync(endpoint);
 			challenge.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
@@ -134,7 +137,8 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		beyondLast.TotalCount.ShouldBe(2);
 		beyondLast.Items.ShouldBeEmpty();
 		beyondLast.Readiness.LockedCount.ShouldBe(1);
-		var mixed = await GetAndReadAsync<RunPayrollResponse>(route + "&pageSize=10");
+		var mixed = await GetAndReadAsync<RunPayrollResponse>(route + "&pageSize=10&includePreview=true");
+		mixed.PreviewLookup.ShouldNotBeNull().CurrentRun.ShouldNotBeNull().Id.ShouldBe(run.Id);
 		mixed.Items.Select(x => x.EmployeeId).ShouldBe(staffIds);
 		var opening = await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true");
 		opening.PreviewRunId.ShouldBe(run.Id);

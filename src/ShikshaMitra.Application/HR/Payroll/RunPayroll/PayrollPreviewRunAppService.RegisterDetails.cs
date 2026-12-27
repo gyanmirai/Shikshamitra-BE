@@ -20,11 +20,29 @@ public partial class PayrollPreviewRunAppService
 			throw new BusinessException("PAYROLL_REGISTER_CRITERIA_INVALID");
 	}
 
+	private async Task<(PayrollPreviewRun? WorkingRun, PayrollPreviewLookupDto? Lookup)> ReadRegisterRunsAsync(
+		PayrollRegisterInput input, IOrderedQueryable<PayrollPreviewRun> scopedRuns)
+	{
+		// A pending or failed preview can be newer than the successful run displayed in the register.
+		// Use the same authorized month and eligibility fingerprint for both decisions.
+		var includePreview = input.IncludePreview && !input.RowsOnly;
+		var latest = includePreview ? await AsyncExecuter.FirstOrDefaultAsync(scopedRuns) : null;
+		var workingRun = includePreview && (latest == null || latest.Status == "SUCCEEDED")
+			? latest
+			: await AsyncExecuter.FirstOrDefaultAsync(scopedRuns.Where(x => x.Status == "SUCCEEDED"));
+		var lookup = includePreview ? new PayrollPreviewLookupDto
+		{
+			CurrentRun = latest == null ? null : await ReadStatusAsync(latest)
+		} : null;
+		return (workingRun, lookup);
+	}
+
 	private static RunPayrollResponse FullRegisterPage(PayrollRegisterInput input, RunPayrollReadinessSummary summary,
-		int count, List<RunPayrollItem> items, Guid? previewRunId, bool isCurrent)
+		int count, List<RunPayrollItem> items, Guid? previewRunId, bool isCurrent, PayrollPreviewLookupDto? lookup)
 	{
 		return new RunPayrollResponse
 		{
+			PreviewLookup = lookup,
 			PreviewRunId = previewRunId,
 			IsCurrent = isCurrent,
 			IsGenerated = summary.EmployeeCount > 0 && summary.LockedCount == summary.EmployeeCount,

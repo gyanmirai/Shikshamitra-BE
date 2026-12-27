@@ -68,12 +68,13 @@ public sealed partial class EsiStatutoryPreviewReader(
 			.OrderByDescending(x => x.EffectiveFrom)
 			.GroupBy(x => x.ComponentId)
 			.ToDictionary(x => x.Key, x => x.First().Treatment);
-		foreach (var earning in await earningComponentRepository.Value.GetListAsync(x => x.IsActive))
+		var activeEarnings = await earningComponentRepository.Value.GetListAsync(x => x.IsActive);
+		foreach (var earning in activeEarnings)
 			treatments.TryAdd(earning.Id, EsiWageDefaults.ByName.GetValueOrDefault(earning.Name, StatutoryWageTreatment.Unclassified));
 		foreach (var treatment in savedConfiguration?.GetTreatments() ?? []) treatments[treatment.Key] = treatment.Value;
 		foreach (var treatment in draft?.Treatments ?? [])
 			treatments[treatment.ComponentId] = Enum.Parse<StatutoryWageTreatment>(treatment.Treatment);
-		Dictionary<Guid, PayrollStatutoryProfile> profiles = compensation.Count == 0
+		Dictionary<Guid, PayrollStatutoryProfile> profiles = employeeIds.Count == 0
 			? [] : await profileResolver.Value.ResolveAsync(payrollMonth, employeeIds);
 		Dictionary<Guid, EmployeeStatutoryEnrollment> enrollments = employeeIds.Count == 0
 			? [] : await enrollmentResolver.Value.ResolveAsync(payrollMonth, employeeIds);
@@ -81,7 +82,6 @@ public sealed partial class EsiStatutoryPreviewReader(
 			x.SchemeCode == StatutorySchemeCodes.EmployeeStateInsurance && employeeIds.Contains(x.EmployeeId) &&
 			x.EffectiveFrom <= payrollMonth && x.EffectiveTo >= payrollMonth);
 		var overrides = overrideRows.ToLookup(x => x.EmployeeId);
-		var activeEarnings = await earningComponentRepository.Value.GetListAsync(x => x.IsActive);
 		var calculationSettings = configuration!.GetCalculationSettings();
 		calculationSettings = calculationSettings with
 		{

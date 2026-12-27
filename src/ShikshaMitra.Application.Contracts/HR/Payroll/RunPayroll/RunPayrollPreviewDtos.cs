@@ -6,6 +6,8 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public class RunPayrollResponse
 {
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public PayrollPreviewLookupDto? PreviewLookup { get; set; }
 	public Guid? PreviewRunId { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public List<PayrollRegisterRowDto>? RegisterRows { get; set; }

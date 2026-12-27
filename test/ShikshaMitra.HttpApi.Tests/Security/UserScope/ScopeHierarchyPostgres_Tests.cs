@@ -4,6 +4,7 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
+using System.Net.Http.Json;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -189,6 +190,17 @@ public class ScopeHierarchyPostgres_Tests(ITestOutputHelper output)
                 maxQueries.ShouldBeLessThanOrEqualTo(firstQueryCount.Value);
                 if (size == 1000)
                     await factory.Queries.ExplainLastRequestAsync(Environment.GetEnvironmentVariable("SECURITY_TEST_POSTGRES")!, output);
+
+                var url = $"/api/app/user-scope/user-scope-hierarchy?userId={managerId}";
+                var full = (await client.GetFromJsonAsync<UserScopeHierarchyDto>(url))!;
+                factory.Queries.Reset();
+                var picker = (await client.GetFromJsonAsync<UserScopeHierarchyDto>(url + "&yearsOnly=true"))!;
+                picker.UserId.ShouldBe(managerId);
+                picker.AccessibleHierarchy.ShouldNotBeEmpty();
+                picker.AccessibleHierarchy.Select(y => y.AcademicYearId).ShouldBe(full.AccessibleHierarchy.Select(y => y.AcademicYearId));
+                picker.AccessibleHierarchy.All(y => !y.HasFullBoardAccess && y.Boards.Count == 0).ShouldBeTrue();
+                output.WriteLine($"Year picker queries={factory.Queries.Count}; full queries={maxQueries}");
+                factory.Queries.Count.ShouldBeLessThan(maxQueries);
             }
         }
     }

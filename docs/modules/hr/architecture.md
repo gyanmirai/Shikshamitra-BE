@@ -113,6 +113,14 @@ Issued history and salary documents do not recompute payroll.
 A staff salary estimate is a live read of effective compensation and statutory setup, not an issued result.
 
 
+## HR entry and academic selection
+
+The HR header reads academic year metadata alongside the signed-in user's scope hierarchy with `yearsOnly=true`.
+This projection retains the full hierarchy's year IDs after tenant, user and access checks and returns no child grants.
+Board and medium choices still require the full hierarchy.
+The register can return the latest preview and the last completed register from one scoped eligibility calculation.
+See the [HR API contract](api.md) for the distinction between current and completed payroll.
+
 ## Trace changes across workflows
 
 | Change | Start here | Check before release |

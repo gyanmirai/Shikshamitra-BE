@@ -22,7 +22,7 @@ public partial class PayrollPreviewRunAppService
 		var eligibleIds = await PayrollScopedEmployeeResolver.ReadEligibleIdsAsync(scopedStaff, year, month, AsyncExecuter);
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.StaffScopeResolved);
 		var scopedRuns = await GetScopedRunsAsync(canonicalMonth, academicYear, ScopeFingerprint(eligibleIds));
-		var workingRun = await AsyncExecuter.FirstOrDefaultAsync(scopedRuns.Where(x => x.Status == "SUCCEEDED"));
+		var (workingRun, lookup) = await ReadRegisterRunsAsync(input, scopedRuns);
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PreviewResolved);
 		var issuedSlips = await coverage.GetIssuedAsync(canonicalMonth, scopedStaff);
 		var issuedIdsQuery = issuedSlips.Select(x => x.EmployeeId);
@@ -33,7 +33,7 @@ public partial class PayrollPreviewRunAppService
 		{
 			PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.StatusRead);
 			return FullRegisterPage(input, new() { Month = canonicalMonth, EmployeeCount = eligibleIds.Distinct().Count() },
-				0, [], null, false);
+				0, [], null, false, lookup);
 		}
 		var monthSnapshots = (await snapshots.GetQueryableAsync()).Where(x => x.MonthYear == internalMonth);
 		var lockedSnapshots = monthSnapshots.Where(x => x.IsLocked && issuedIdsQuery.Contains(x.EmployeeId));
@@ -194,6 +194,6 @@ public partial class PayrollPreviewRunAppService
 		await LazyServiceProvider.LazyGetRequiredService<PayrollDocumentSchoolService>().ApplyReadinessAsync(summary);
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.StatusRead);
 		return FullRegisterPage(input, summary, count, pageRows.Select(x => x.EmployeeId)
-			.Where(items.ContainsKey).Select(id => items[id]).ToList(), workingRun?.Id, isCurrent);
+			.Where(items.ContainsKey).Select(id => items[id]).ToList(), workingRun?.Id, isCurrent, lookup);
 	}
 }

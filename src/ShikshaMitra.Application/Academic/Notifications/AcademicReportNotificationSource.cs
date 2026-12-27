@@ -17,16 +17,18 @@ using static ShikshaMitra.Academic.Notifications.LearningTaskNotificationContent
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(IAcademicNotificationSourceAuthorizer))]
+[RemoteService(false), ExposeServices(typeof(AcademicReportNotificationSource), typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class AcademicReportNotificationSource(IRepository<HrReportExportJob, Guid> jobs,
 	IAsyncQueryableExecuter queries, ICurrentTenant tenant, ITenantStore tenants, ICurrentUser current)
-	: INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	: INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	internal const string Type = "Academic.Report";
 	internal const string Ready = AcademicNotificationEventKeys.ReportExportReady;
 	internal const string Failed = AcademicNotificationEventKeys.ReportExportFailed;
 	private static readonly NotificationSourceScopeDto SchoolScope = new();
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { Ready, Failed });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { Ready, Failed });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal static string? TerminalEvent(HrReportExportJob job) => job.Status switch
 	{

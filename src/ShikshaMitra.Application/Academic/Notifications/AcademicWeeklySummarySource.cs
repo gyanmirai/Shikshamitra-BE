@@ -15,14 +15,16 @@ using static ShikshaMitra.Academic.Notifications.LearningTaskNotificationContent
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(IAcademicNotificationSourceAuthorizer))]
+[RemoteService(false), ExposeServices(typeof(AcademicWeeklySummarySource), typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class AcademicWeeklySummarySource(AcademicNotificationDivisionReader divisions, AcademicWeeklySummaryTiming timing,
 	AcademicSummaryBuilder summaries, AcademicWeeklySummaryStaff staff, ClassTeacherNotificationAccess scopeAccess,
 	IPermissionChecker permissions, ICurrentTenant tenant, ITenantStore tenants, ICurrentUser current,
 	NotificationSchoolTimeZone schoolZone)
-	: INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	: INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { AcademicWeeklySummaryTiming.EventKey });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { AcademicWeeklySummaryTiming.EventKey });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken token)
 	{

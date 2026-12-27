@@ -25,17 +25,19 @@ namespace ShikshaMitra.Academic.Notifications;
 
 internal sealed record SubjectNoticePlacement(AssignedSubject Assignment, NotificationSourceScopeDto Scope, string ClassName, string SubjectName);
 
-[RemoteService(false), ExposeServices(typeof(SubjectAllocationNotificationSource), typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(SubjectAllocationNotificationSource))]
 public sealed class SubjectAllocationNotificationSource(IRepository<AssignedSubject, Guid> assignments,
 	IRepository<Standard, Guid> standards, IRepository<Division, Guid> divisions, IRepository<Subject, Guid> subjects,
 	IRepository<ClassTeacherRecord, Guid> classTeachers, IRepository<Student, Guid> students,
 	IRepository<StudentElectiveSelection, Guid> electives, IRepository<ElectiveGroup, Guid> electiveGroups,
 	AcademicNotificationEnrollmentRoster enrollment,
 	TimetableNotificationAudience staff, DivisionSubjectNotification divisionNotices, IDataFilter filters, IAsyncQueryableExecuter queries, ICurrentTenant tenant, ITenantStore tenants)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
 	internal const string Type = "Academic.Subject";
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { SubjectAllocated, SubjectTeacherChanged, SubjectWithdrawn });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { SubjectAllocated, SubjectTeacherChanged, SubjectWithdrawn });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal async Task<SubjectNoticePlacement?> FindAsync(Guid school, Guid id, bool includeDeleted, CancellationToken token)
 	{

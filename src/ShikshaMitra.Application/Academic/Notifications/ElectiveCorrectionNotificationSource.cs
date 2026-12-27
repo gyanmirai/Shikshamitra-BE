@@ -22,15 +22,17 @@ internal sealed record ElectiveCorrectionState(Guid SelectedSubjectId, ElectiveC
 internal sealed record ElectiveCorrectionPlacement(StudentElectiveCorrection Audit, ElectiveCorrectionNotice Notice,
 	Guid PreviousSubjectId, Guid SelectedSubjectId, string ClassName);
 
-[RemoteService(false), ExposeServices(typeof(ElectiveCorrectionNotificationSource), typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(ElectiveCorrectionNotificationSource))]
 public sealed class ElectiveCorrectionNotificationSource(IRepository<StudentElectiveCorrection, Guid> corrections,
 	IRepository<StudentElectiveSelection, Guid> selections, IRepository<ClassTeacherRecord, Guid> classTeachers,
 	ElectiveNotificationAudience audience, TimetableNotificationAudience staff,
-	IAsyncQueryableExecuter queries, ICurrentTenant tenant, ITenantStore tenants) : INotificationSourceAdapter, ITransientDependency
+	IAsyncQueryableExecuter queries, ICurrentTenant tenant, ITenantStore tenants) : INotificationSourceDefinition, ITransientDependency
 {
 	internal const string Type = "Academic.Elective";
 	internal const string EventKey = AcademicNotificationEventKeys.ElectiveLockedSelectionCorrected;
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { EventKey });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { EventKey });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal async Task<ElectiveCorrectionPlacement?> FindAsync(Guid school, Guid id, CancellationToken token)
 	{

@@ -14,12 +14,14 @@ using static ShikshaMitra.Communication.Notifications.TransportNotificationEvent
 
 namespace ShikshaMitra.Transport.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(TransportRequestNotificationSource))]
 public sealed class TransportRequestNotificationSource(ICurrentTenant tenant, ITenantStore tenants,
 	IRepository<TransportApplication, Guid> applications, IRepository<TransportMemberRouteAssignment, Guid> assignments, IStudentRepository students, IAsyncQueryableExecuter queries)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
-	public IReadOnlyCollection<string> EventKeys { get; } = [Submitted, Approved, Rejected, OnHold, Cancelled, RouteAssigned, StopChanged];
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { Submitted, Approved, Rejected, OnHold, Cancelled, RouteAssigned, StopChanged });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken cancellationToken)
 	{

@@ -17,18 +17,20 @@ using static ShikshaMitra.Communication.Notifications.TransportNotificationEvent
 
 namespace ShikshaMitra.Transport.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationDueSource), typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(INotificationDueSource), typeof(TransportComplianceNotificationSource))]
 public sealed class TransportComplianceNotificationSource(ICurrentTenant tenant, NotificationSchoolTimeZone schoolZone,
 	IRepository<TransportVehicleCompliance, Guid> compliance, IRepository<TransportVehicle, Guid> vehicles,
 	IRepository<AcademicYear, Guid> years,
 	IRepository<EducationMedium, Guid> mediums, IRepository<EducationBoard, Guid> boards,
 	IRepository<NotificationRule, Guid> rules, TransportOfficeRecipients office, TransportNotificationEvidence evidence,
-	IAsyncQueryableExecuter queries) : INotificationDueSource, INotificationSourceAdapter, ITransientDependency
+	IAsyncQueryableExecuter queries) : INotificationDueSource, INotificationSourceDefinition, ITransientDependency
 {
 	private const int DaysBeforeExpiry = 30;
 	private const int DaysAfterExpiry = 30;
 	public string SourceType => ComplianceSource;
-	public IReadOnlyCollection<string> EventKeys { get; } = [ComplianceExpiring, ComplianceExpired];
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { ComplianceExpiring, ComplianceExpired });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 	public IReadOnlyCollection<string> ScheduledEventKeys => EventKeys;
 
 	public async Task<NotificationDueSourcePage> ReadPageAsync(NotificationDueScanRequest request, CancellationToken token)

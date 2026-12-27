@@ -16,18 +16,20 @@ using static ShikshaMitra.Academic.Notifications.LearningTaskNotificationContent
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(LearningTaskSubmissionDigestSourceAdapter))]
 public sealed class LearningTaskSubmissionDigestSourceAdapter(LearningTaskNotificationRecordReader records, LearningTaskNotificationRoster roster,
 	HomeworkNotificationTeachers teachers, IRepository<StudentSubmissionEntity, Guid> submissions, IAsyncQueryableExecuter queries,
 	LearningTaskSubmissionDigestTiming timing, NotificationSchoolTimeZone schoolZone, IClock clock, ICurrentTenant tenant, ITenantStore tenants)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
 	private sealed record ScopedWindow(LearningTaskNotificationSchedule Schedule, NotificationSourceScopeDto Scope, LearningTaskDigestWindow Window);
 
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[]
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[]
 	{
 		AcademicNotificationEventKeys.HomeworkSubmitted, AcademicNotificationEventKeys.AssignmentSubmitted
 	});
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken cancellationToken)
 	{

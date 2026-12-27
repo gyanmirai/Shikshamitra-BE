@@ -12,12 +12,12 @@ namespace ShikshaMitra.Application.HR.Calendar.CalendarView;
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Calendar.View)]
 public class CalendarViewAppService(
-	CalendarViewReadService readService,
-	CalendarItemDetailsService detailsService) : ApplicationService, ICalendarViewAppService
+	Lazy<CalendarViewReadService> readService,
+	Lazy<CalendarItemDetailsService> detailsService) : ApplicationService, ICalendarViewAppService
 {
 	public Task<PagedResultDto<CalendarViewItemDto>> GetViewAsync(GetCalendarViewRequestDto input) =>
-		readService.GetViewAsync(input);
+		readService.Value.GetViewAsync(input);
 
 	public Task<CalendarItemDetailsDto> GetItemDetailsAsync(Guid itemId) =>
-		detailsService.GetItemDetailsAsync(itemId);
+		detailsService.Value.GetItemDetailsAsync(itemId);
 }

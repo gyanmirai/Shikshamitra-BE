@@ -105,6 +105,11 @@ Run the [strict snapshot check](../../modules/hr/testing.md#local-payslip-browse
 The [design factory](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraDbContextFactory.cs) and [runtime module](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraEntityFrameworkCoreModule.cs) select different process-wide Npgsql timestamp modes.
 
 In parallel with model preparation, resolve the Run Payroll, attendance register, report workspace, table export and staff search services in that order.
+Then prepare the shared header services for school branding, appraisal deadlines and the inbox in separate disposable scopes.
+These three reads arrived together on HR entry and spent several seconds before their action methods started.
+Keep their preparation sequential and after the primary HR services.
+Check the one-time startup CPU cost separately from steady-state worker CPU.
+No header method runs and no per-user data is cached during preparation.
 The directory endpoints resolve only the service for the current action.
 Run `EmployeeDirectoryActivation_Tests` and the employee HTTP tests after changing that boundary.
 Each step has its own short-lived scope and logs elapsed time.

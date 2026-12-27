@@ -20,21 +20,23 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 
 [RemoteService(false)]
 public partial class EsiStatutoryAppService(
-	PayrollSelfActionGuard selfActions,
-	IRepository<StatutoryEstablishment, Guid> establishmentRepository,
-	IRepository<EmployeeStatutoryEnrollment, Guid> enrollmentRepository,
-	IRepository<PayrollComponentStatutoryTreatment, Guid> treatmentRepository,
-	IRepository<StatutoryOverride, Guid> overrideRepository,
-	IEmployeeRepository employeeRepository,
-	IEmployeeAuthorizationService employeeAuthorizationService,
-	IEmployeePayrollComponentRepository payrollComponentRepository,
-	IRepository<PayrollAdjustment, Guid> adjustmentRepository,
-	PayrollComponentVersionResolver componentVersionResolver,
-	PayrollScopedEmployeeResolver scopedEmployeeResolver,
-	IUserScopeService userScopeService,
-	IEarningComponentRepository earningComponentRepository,
-	EsiStatutoryPreviewReader previewReader,
-	EsiPayrollConfigurationResolver configurationResolver, EmployeeStatutoryProfileResolver profileResolver, EsiPolicyResolver policyResolver)
+	Lazy<PayrollSelfActionGuard> selfActions,
+	Lazy<IRepository<StatutoryEstablishment, Guid>> establishmentRepository,
+	Lazy<IRepository<EmployeeStatutoryEnrollment, Guid>> enrollmentRepository,
+	Lazy<IRepository<PayrollComponentStatutoryTreatment, Guid>> treatmentRepository,
+	Lazy<IRepository<StatutoryOverride, Guid>> overrideRepository,
+	Lazy<IEmployeeRepository> employeeRepository,
+	Lazy<IEmployeeAuthorizationService> employeeAuthorizationService,
+	Lazy<IEmployeePayrollComponentRepository> payrollComponentRepository,
+	Lazy<IRepository<PayrollAdjustment, Guid>> adjustmentRepository,
+	Lazy<PayrollComponentVersionResolver> componentVersionResolver,
+	Lazy<PayrollScopedEmployeeResolver> scopedEmployeeResolver,
+	Lazy<IUserScopeService> userScopeService,
+	Lazy<IEarningComponentRepository> earningComponentRepository,
+	Lazy<EsiStatutoryPreviewReader> previewReader,
+	Lazy<EsiPayrollConfigurationResolver> configurationResolver,
+	Lazy<EmployeeStatutoryProfileResolver> profileResolver,
+	Lazy<EsiPolicyResolver> policyResolver)
 	: ApplicationService, IEsiStatutoryAppService
 {
 	[Authorize(EsiPermissions.View)]
@@ -75,7 +77,7 @@ public partial class EsiStatutoryAppService(
 				!= DateTime.ParseExact(input.MonthYear, "MM-yyyy", System.Globalization.CultureInfo.InvariantCulture))
 				throw new BusinessException(HRErrorCodes.EsiConfigurationInvalidMonth);
 		}
-		var calculation = await previewReader.CalculateAsync(input.MonthYear, input.ConfigurationDraft);
+		var calculation = await previewReader.Value.CalculateAsync(input.MonthYear, input.ConfigurationDraft);
 		return EsiStatutoryPreviewReader.Project(calculation, input, allRows);
 	}
 
@@ -87,7 +89,7 @@ public partial class EsiStatutoryAppService(
 			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);
 		}
 
-		var scope = await userScopeService.GetUserScopeAsync(userId.Value);
+		var scope = await userScopeService.Value.GetUserScopeAsync(userId.Value);
 		if (!HrUserScopeAccess.HasHrWideAccess(scope))
 		{
 			throw new BusinessException(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
@@ -96,11 +98,11 @@ public partial class EsiStatutoryAppService(
 
 	private async Task<StatutoryRuleVersion> ResolveRuleAsync(DateTime effectiveOn)
 	{
-		return (await policyResolver.ResolveAsync(null, effectiveOn)).Rule;
+		return (await policyResolver.Value.ResolveAsync(null, effectiveOn)).Rule;
 	}
 
 	private async Task<StatutoryEstablishment?> FindEstablishmentAsync() =>
-		await establishmentRepository.FindAsync(x => x.SchemeCode == StatutorySchemeCodes.EmployeeStateInsurance);
+		await establishmentRepository.Value.FindAsync(x => x.SchemeCode == StatutorySchemeCodes.EmployeeStateInsurance);
 
 	private static StatutoryRuleVersionDto MapRule(StatutoryRuleVersion rule) => new()
 	{

@@ -96,6 +96,10 @@ Resolve optional dependencies through the current scope so writes retain the sam
 Time the first request and a repeat on the same host, keeping the page order fixed because services can reuse generated proxy types.
 Compare service construction separately from the complete request to catch work that moved into the read itself.
 For ESI and PF, verify that opening configuration and rule lists skips payroll invalidation, archive checks and eligibility history.
+For ESI, check that a disabled preview needs no payroll roster and a configured but empty school still contributes its policies, earnings and treatments to the preview fingerprint.
+Run [CalendarReadActivation_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Calendar/CalendarReadActivation_Tests.cs) alongside calendar audience and group management tests.
+School-wide readers skip group resolution, while scoped readers still need the same employee membership rules and exclusions.
+Check both the calendar list and item details with scoped access.
 Keep the ESI default configuration check on first read and verify that saving settings still protects locked payroll periods.
 
 Use `SeededAttendanceCalendar.WorkingDay` for ordinary attendance tracking scenarios.

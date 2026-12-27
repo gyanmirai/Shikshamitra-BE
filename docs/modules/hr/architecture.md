@@ -247,7 +247,7 @@ A new preview alone never submits, approves or locks payroll.
 
 ### Monthly register and issuance
 
-Open the full register for saved rows and the current scoped calculation in one request.
+Request `compact=true&includePreview=true` for the table and the current scoped calculation in one request.
 An active or failed run can differ from the successful run supplying the rows.
 Progress, command retries and explicit run links still use the status endpoint.
 When a calculation clears a prior review in the same scope and year, it records the affected identities on the published run.

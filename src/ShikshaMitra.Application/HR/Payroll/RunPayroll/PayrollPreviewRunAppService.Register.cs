@@ -21,8 +21,9 @@ public partial class PayrollPreviewRunAppService
 		var eligibleIds = await PayrollScopedEmployeeResolver.ReadEligibleIdsAsync(scopedStaff, year, month, AsyncExecuter);
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.StaffScopeResolved);
 		var scopedRuns = await GetScopedRunsAsync(canonicalMonth, academicYear, ScopeFingerprint(eligibleIds));
-		var latest = await AsyncExecuter.FirstOrDefaultAsync(scopedRuns);
-		var workingRun = latest == null || latest.Status == "SUCCEEDED" ? latest :
+		var includePreview = input.IncludePreview && !input.RowsOnly;
+		var latest = includePreview ? await AsyncExecuter.FirstOrDefaultAsync(scopedRuns) : null;
+		var workingRun = includePreview && (latest == null || latest.Status == "SUCCEEDED") ? latest :
 			await AsyncExecuter.FirstOrDefaultAsync(scopedRuns.Where(x => x.Status == "SUCCEEDED"));
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PreviewResolved);
 		var issuedSlips = await coverage.GetIssuedAsync(canonicalMonth, scopedStaff);

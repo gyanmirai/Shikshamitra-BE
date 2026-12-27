@@ -57,10 +57,12 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		empty.TotalPages.ShouldBe(0);
 		empty.TotalCount.ShouldBe(0);
 		empty.Readiness.Month.ShouldBe(month);
-		empty.Preview.ShouldNotBeNull().CurrentRun.ShouldBeNull();
 		empty.Readiness.EmployeeCount.ShouldBeGreaterThan(0);
 		empty.IsGenerated.ShouldBeFalse();
 		empty.PreviewRunId.ShouldBeNull();
+		empty.PreviewLookup.ShouldBeNull();
+		var withLookup = await GetAndReadAsync<RunPayrollResponse>(route + "&includePreview=true");
+		withLookup.PreviewLookup.ShouldNotBeNull().CurrentRun.ShouldBeNull();
 		empty.Items.ShouldBeEmpty();
 		empty.Readiness.LockedCount.ShouldBe(0);
 		(await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true")).RegisterRows!.ShouldBeEmpty();
@@ -69,7 +71,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		// The synthetic permission checker grants every named policy unless constrained explicitly.
 		anonymous.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
 		unauthorized.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
-		foreach (var endpoint in new[] { route, route + "&rowsOnly=true" })
+		foreach (var endpoint in new[] { route, route + "&rowsOnly=true", route + "&includePreview=true", route + "&includePreview=true&compact=true" })
 		{
 			using var challenge = await anonymous.GetAsync(endpoint);
 			challenge.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
@@ -108,9 +110,9 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		issued.Readiness.EmployeeCount.ShouldBe(empty.Readiness.EmployeeCount);
 
 		var run = await StartAsync(month);
-		var queued = await GetAndReadAsync<RunPayrollResponse>(route);
-		queued.Preview!.CurrentRun!.Id.ShouldBe(run.Id);
-		queued.Preview.CurrentRun.Status.ShouldBe("QUEUED");
+		var queued = await GetAndReadAsync<RunPayrollResponse>(route + "&includePreview=true");
+		queued.PreviewLookup!.CurrentRun!.Id.ShouldBe(run.Id);
+		queued.PreviewLookup.CurrentRun.Status.ShouldBe("QUEUED");
 		queued.IsCurrent.ShouldBeFalse();
 		queued.Items.Single().IsLocked.ShouldBeTrue();
 		await WithDatabaseAsync(async db =>
@@ -140,7 +142,8 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		beyondLast.TotalCount.ShouldBe(2);
 		beyondLast.Items.ShouldBeEmpty();
 		beyondLast.Readiness.LockedCount.ShouldBe(1);
-		var mixed = await GetAndReadAsync<RunPayrollResponse>(route + "&pageSize=10");
+		var mixed = await GetAndReadAsync<RunPayrollResponse>(route + "&pageSize=10&includePreview=true");
+		mixed.PreviewLookup.ShouldNotBeNull().CurrentRun.ShouldNotBeNull().Id.ShouldBe(run.Id);
 		mixed.Items.Select(x => x.EmployeeId).ShouldBe(staffIds);
 		var opening = await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true");
 		opening.PreviewRunId.ShouldBe(run.Id);

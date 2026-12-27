@@ -162,10 +162,10 @@ public partial class PayrollPreviewPostgres_Tests
 		unchanged.ReviewedAt.ShouldBe(retained.ReviewedAt);
 		unchanged.ReviewedByUserId.ShouldBe(retained.ReviewedByUserId);
 
-		var route = $"/api/payroll/run/register?month={month}&reviewState=RECHECK";
+		var route = $"/api/payroll/run/register?month={month}&reviewState=RECHECK&includePreview=true";
 		var recheck = await GetAndReadAsync<RunPayrollResponse>(route);
-		recheck.Preview!.CurrentRun!.Id.ShouldBe(replacement.Id);
-		recheck.Preview.CurrentRun.IsCurrent.ShouldBeTrue();
+		recheck.PreviewLookup!.CurrentRun!.Id.ShouldBe(replacement.Id);
+		recheck.PreviewLookup.CurrentRun.IsCurrent.ShouldBeTrue();
 		recheck.Readiness.ReviewResetCount.ShouldBe(1);
 		recheck.TotalCount.ShouldBe(1);
 		recheck.Items.Single().EmployeeId.ShouldBe(employee);
@@ -182,6 +182,7 @@ public partial class PayrollPreviewPostgres_Tests
 		}
 		var compact = await GetAndReadAsync<RunPayrollResponse>(route + "&compact=true");
 		compact.Items.ShouldBeEmpty();
+		compact.PreviewLookup.ShouldNotBeNull().CurrentRun.ShouldNotBeNull().Id.ShouldBe(replacement.Id);
 		var cell = compact.RegisterItems!.Single();
 		cell.EmployeeId.ShouldBe(employee);
 		cell.NetPay.ShouldBe(recheck.Items.Single().NetPay);
@@ -200,7 +201,7 @@ public partial class PayrollPreviewPostgres_Tests
 		hidden.Readiness.ReviewResetCount.ShouldBe(1);
 		var resetPage = await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true");
 		resetPage.RegisterRows!.Single().EmployeeId.ShouldBe(employee);
-		resetPage.Preview.ShouldBeNull();
+		resetPage.PreviewLookup.ShouldBeNull();
 		using var confirm = await Client.PostAsJsonAsync("/api/payroll/run/reviews", new PayrollRunReviewRequest
 		{
 			Month = month, PreviewRunId = replacement.Id, EmployeeIds = [employee], OperationId = Guid.NewGuid()

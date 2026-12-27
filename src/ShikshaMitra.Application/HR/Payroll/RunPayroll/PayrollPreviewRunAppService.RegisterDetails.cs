@@ -27,7 +27,7 @@ public partial class PayrollPreviewRunAppService
 		return new RunPayrollResponse
 		{
 			PreviewRunId = previewRunId,
-			Preview = new PayrollPreviewLookupDto { CurrentRun = latest },
+			PreviewLookup = input.IncludePreview ? new PayrollPreviewLookupDto { CurrentRun = latest } : null,
 			IsCurrent = isCurrent,
 			IsGenerated = summary.EmployeeCount > 0 && summary.LockedCount == summary.EmployeeCount,
 			TotalCount = count,

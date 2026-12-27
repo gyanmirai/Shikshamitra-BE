@@ -32,10 +32,29 @@ public partial class MobileAcademicAppService_Tests
     [FamilyFinancePostgresFact]
     public Task PostgreSQL_family_different_keys_cannot_overreserve_one_due() => FamilyAdjustmentPostgresRace(false);
 
-    private Task FamilyAdjustmentPostgresRace(bool sameKey) => WithUnitOfWorkAsync(new AbpUnitOfWorkOptions { IsTransactional = false }, async () =>
+    private async Task FamilyAdjustmentPostgresRace(bool sameKey)
     {
         var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
-        var f = await Seed(tenantId, true); using var identity = FinanceIdentity(f.User.Id);
+        // Commit the school first so both racing connections can see it.
+        Fixture f = null!; DueFee due = null!;
+        await WithFamilyFinanceUnitOfWorkAsync(async () => (f, due) = await SeedPaidCreditAsync(tenantId));
+        using var identity = FinanceIdentity(f.User.Id);
+        await WithUnitOfWorkAsync(new AbpUnitOfWorkOptions { IsTransactional = false }, () => RaceFamilyAdjustmentsAsync(f, due.Id, sameKey));
+        // Read the outcome through a new context, never the copies tracked while preparing the race.
+        await WithUnitOfWorkAsync(new AbpUnitOfWorkOptions { IsTransactional = false }, async () =>
+        {
+            var pending = await GetRequiredService<IRepository<FeeAdjustmentRequest, Guid>>().GetListAsync(x => x.StudentId == f.Student.Id);
+            pending.ShouldHaveSingleItem().RequestedAmount.ShouldBe(400d);
+            (await GetRequiredService<IRepository<FinanceAuditEvent, Guid>>().CountAsync(x => x.StudentId == f.Student.Id && x.EntityType == "family_command_receipt")).ShouldBe(1);
+            var persistedDue = await GetRequiredService<IRepository<DueFee, Guid>>().GetAsync(due.Id);
+            persistedDue.OutstandingAmount.ShouldBe(0m);
+            persistedDue.ReservedPaidCreditAmount.ShouldBe(400m);
+        });
+    }
+
+    private async Task<(Fixture Fixture, DueFee Due)> SeedPaidCreditAsync(Guid tenantId)
+    {
+        var f = await Seed(tenantId, true);
         await GrantFinancePermissionAsync(f.User.Id, Permissions.RequestAdjustment);
         var category = await Insert(new FeeCategory(Guid.NewGuid(), tenantId, f.Year.Id, "PG family fees", null));
         var income = await Insert(new TransactionCategory(Guid.NewGuid(), tenantId, f.Year.Id, TransactionType.Income, "PG family income", null));
@@ -46,20 +65,25 @@ public partial class MobileAcademicAppService_Tests
         due.ApplyConcession(400m);
         await GetRequiredService<IRepository<DueFee, Guid>>().UpdateAsync(due, autoSave: true);
         var payment = await Insert(new FeeRecordMetadata(Guid.NewGuid(), tenantId, f.Student.Id,
-            f.Year.Id, 500d, $"ADJ-{Guid.NewGuid():N}", FeeCollectionStatus.Paid));
+            f.Year.Id, 500d, $"ADJ-{Guid.NewGuid():N}"[..20], FeeCollectionStatus.Paid));
         await Insert(new FeeCollectionDueFeeAllocation(Guid.NewGuid(), tenantId,
             payment.Id, due.Id, 500d));
         await Insert(new FeePaymentReceipt(Guid.NewGuid())
         {
             TenantId = tenantId, StudentId = f.Student.Id, AcademicYearId = f.Year.Id,
-            FeeCollectionTransactionId = payment.Id, ReceiptNumber = $"ADJ-FIN-{Guid.NewGuid():N}",
+            FeeCollectionTransactionId = payment.Id, ReceiptNumber = $"ADJ-FIN-{Guid.NewGuid():N}"[..30],
             ReceiptKind = FeeReceiptKind.FinalFee, ReceiptScope = FeeReceiptScope.Fee,
             VerificationStatus = FeeReceiptVerificationStatus.Verified,
             TotalPaidAmount = 500m, ReceiptDate = DateOnly.FromDateTime(DateTime.UtcNow),
         });
+        return (f, due);
+    }
+
+    private async Task RaceFamilyAdjustmentsAsync(Fixture f, Guid dueId, bool sameKey)
+    {
         var key = Guid.NewGuid().ToString("N");
         var input = new MobileAdjustmentInput { IdempotencyKey = key, Reason = "Transfer retained paid credit",
-            SourceLines = [new() { DueFeeId = due.Id, Amount = "400.00" }] };
+            SourceLines = [new() { DueFeeId = dueId, Amount = "400.00" }] };
         var preview = JsonSerializer.SerializeToElement(await FamilyService<FeeAdjustmentAppService>().FamilyAdjustmentPreviewAsync(f.Student.Id, f.Year.Id, input));
         input.PreviewFingerprint = preview.GetProperty("PreviewFingerprint").GetString();
         var second = JsonSerializer.Deserialize<MobileAdjustmentInput>(JsonSerializer.Serialize(input))!;
@@ -104,11 +128,5 @@ public partial class MobileAcademicAppService_Tests
             var losingInput = outcomes[0].Result == null ? input : second;
             await Should.ThrowAsync<BusinessException>(() => FamilyService<FeeAdjustmentAppService>().FamilyAdjustmentCreateAsync(f.Student.Id, f.Year.Id, losingInput));
         }
-        var pending = await GetRequiredService<IRepository<FeeAdjustmentRequest, Guid>>().GetListAsync(x => x.StudentId == f.Student.Id);
-        pending.ShouldHaveSingleItem().RequestedAmount.ShouldBe(400d);
-        (await GetRequiredService<IRepository<FinanceAuditEvent, Guid>>().CountAsync(x => x.StudentId == f.Student.Id && x.EntityType == "family_command_receipt")).ShouldBe(1);
-        var persistedDue = await GetRequiredService<IRepository<DueFee, Guid>>().GetAsync(due.Id);
-        persistedDue.OutstandingAmount.ShouldBe(0m);
-        persistedDue.ReservedPaidCreditAmount.ShouldBe(400m);
-    });
+    }
 }

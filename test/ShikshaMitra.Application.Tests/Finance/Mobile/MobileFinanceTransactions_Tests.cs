@@ -63,7 +63,7 @@ public partial class MobileAcademicAppService_Tests
 	});
 
 	[FamilyFinancePostgresFact]
-	public Task PostgreSQL_family_transactions_union_refunds_returns_legacy_and_global_page() => WithUnitOfWorkAsync(async () =>
+	public Task PostgreSQL_family_transactions_union_refunds_returns_legacy_and_global_page() => WithFamilyFinanceUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, true); using var identity = FinanceIdentity(f.User.Id);

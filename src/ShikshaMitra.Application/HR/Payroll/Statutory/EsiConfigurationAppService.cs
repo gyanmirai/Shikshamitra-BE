@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -20,9 +21,9 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 [RemoteService(false)]
 [Authorize]
 public class EsiConfigurationAppService(IRepository<EsiPayrollConfiguration, Guid> configurations,
-	EsiPayrollConfigurationResolver resolver, EsiStatutoryAppService statutoryService,
-	EsiConfigurationPeriodGuard periodGuard, IPayrollInputRevisionStore revisions,
-	IUserScopeService userScopeService, ShikshaMitra.HR.Payroll.Settings.IEarningComponentRepository earnings) : ApplicationService, IEsiConfigurationAppService
+	EsiPayrollConfigurationResolver resolver, Lazy<EsiStatutoryAppService> statutoryService,
+	Lazy<EsiConfigurationPeriodGuard> periodGuard, IPayrollInputRevisionStore revisions,
+	IUserScopeService userScopeService, Lazy<IEarningComponentRepository> earnings) : ApplicationService, IEsiConfigurationAppService
 {
 	[Authorize(EsiPermissions.View)]
 	public async Task<EsiConfigurationSettingsDto> GetAsync()
@@ -59,14 +60,14 @@ public class EsiConfigurationAppService(IRepository<EsiPayrollConfiguration, Gui
 		}
 		var month = input.EffectiveMonth == null ? CurrentMonth() :
 			DateTime.ParseExact(input.EffectiveMonth, "yyyy-MM", CultureInfo.InvariantCulture);
-		if (month < CurrentMonth()) await periodGuard.EnsureEditableAsync(month);
+		if (month < CurrentMonth()) await periodGuard.Value.EnsureEditableAsync(month);
 		var current = await resolver.ResolveAsync(month);
-		if ((input.CalculationSettings.EligibilityComponentId is { } eligibilityId && !await earnings.AnyAsync(x => x.Id == eligibilityId && x.IsActive)) ||
-			(input.CalculationSettings.CalculationComponentId is { } calculationId && !await earnings.AnyAsync(x => x.Id == calculationId && x.IsActive)))
+		if ((input.CalculationSettings.EligibilityComponentId is { } eligibilityId && !await earnings.Value.AnyAsync(x => x.Id == eligibilityId && x.IsActive)) ||
+			(input.CalculationSettings.CalculationComponentId is { } calculationId && !await earnings.Value.AnyAsync(x => x.Id == calculationId && x.IsActive)))
 			throw new BusinessException("HR:Payroll:EsiComponentInvalid");
 		if (current == null || current.ConcurrencyStamp != input.ConcurrencyStamp)
 			throw new BusinessException(HRErrorCodes.StatutoryPreviewStale);
-		var catalog = await statutoryService.ReadComponentTreatmentsAsync(month);
+		var catalog = await statutoryService.Value.ReadComponentTreatmentsAsync(month);
 		if (input.Treatments.Any(x => catalog.All(c => c.ComponentId != x.ComponentId)))
 			throw new BusinessException(HRErrorCodes.PayrollComponentInactive);
 		var treatments = current.GetTreatments();
@@ -80,7 +81,7 @@ public class EsiConfigurationAppService(IRepository<EsiPayrollConfiguration, Gui
 		await configurations.InsertAsync(new EsiPayrollConfiguration(GuidGenerator.Create(), CurrentTenant.Id,
 			month, input.Enabled, input.RegistrationNumber, input.CoveredSince, fingerprint,
 			current.EffectiveMonth == month ? current.Id : null, treatments, input.CalculationSettings));
-		await periodGuard.InvalidateAsync(month, null);
+		await periodGuard.Value.InvalidateAsync(month, null);
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		return await ReadAsync();
 	}

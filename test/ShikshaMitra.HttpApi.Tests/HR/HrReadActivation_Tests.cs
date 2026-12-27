@@ -20,6 +20,7 @@ using ShikshaMitra.HR.Payroll.SalaryPayments;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.SalaryStructure;
 using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.ProfessionalManagement;
@@ -55,6 +56,13 @@ public class HrReadActivation_Tests(ShikshaMitraApiTestFactory factory)
 	[InlineData(typeof(INotificationInboxAppService), typeof(IStudentLeaveRepository))]
 	[InlineData(typeof(INotificationInboxAppService), typeof(StudentNotificationRecordReader))]
 	[InlineData(typeof(IDeductionComponentAppService), typeof(DeductionComponentMutationService))]
+	[InlineData(typeof(IEsiConfigurationAppService), typeof(EsiStatutoryAppService))]
+	[InlineData(typeof(IEsiConfigurationAppService), typeof(EsiConfigurationPeriodGuard))]
+	[InlineData(typeof(IEsiPolicyAppService), typeof(EsiPolicyArchiveDependencyReader))]
+	[InlineData(typeof(IEsiPolicyAppService), typeof(EsiConfigurationPeriodGuard))]
+	[InlineData(typeof(IPfCoverageAppService), typeof(EsiConfigurationPeriodGuard))]
+	[InlineData(typeof(IPfCoverageAppService), typeof(PfEligibilityResolver))]
+	[InlineData(typeof(IProvidentFundAppService), typeof(PayrollStatutoryRuleInvalidator))]
 	[InlineData(typeof(ISalarySlipAppService), typeof(SalarySlipPdfWorkflow))]
 	[InlineData(typeof(IPayslipDocumentAppService), typeof(PayslipCommandReceipts))]
 	[InlineData(typeof(IPayslipDeliveryAppService), typeof(PayslipIssuanceService))]

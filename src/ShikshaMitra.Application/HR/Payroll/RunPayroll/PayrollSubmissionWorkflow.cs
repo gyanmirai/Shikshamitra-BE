@@ -1,44 +1,34 @@
 using System;
 using System.Collections.Generic;
-using System.Data;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Notifications;
 using Volo.Abp;
-using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Uow;
-using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Timing;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-[RemoteService(false)]
-public partial class PayrollSubmissionWorkflow(
+/// <summary>Resolve an authorized command, verify current evidence and record the decision under the same transaction.</summary>
+public class PayrollSubmissionWorkflow(
 	PayrollApprovalAccess access,
-	PayrollSubmissionEvidence evidence,
-	PayrollReviewContinuity reviewEvidence,
-	PayrollPreviewReviewGuard previews,
-	PayrollAcademicYearScopeResolver academicYears,
-	PayrollSnapshotLockProvider monthLocks,
-	IPayrollInputRevisionStore revisions,
-	IRepository<PayrollSubmission, Guid> submissions,
-	IRepository<PayrollSubmissionEmployee, Guid> submissionRows,
-	IRepository<PayrollEmployeeClaim, Guid> claims,
 	PayrollSubmissionReader reader,
-	IRepository<PayrollRunReview, Guid> reviews,
-	IRepository<PayrollRunItemSnapshot, Guid> snapshots,
+	PayrollSubmissionCycles cycles,
+	PayrollSubmissionBatchStore batches,
+	PayrollSubmissionTransaction transaction,
+	PayrollSnapshotReviewInvalidator invalidator,
 	PayrollSubmissionIssuance issuance,
+	IClock clock,
 	PayrollSubmissionJournal journal,
-	HrNotificationCapture notifications) : ApplicationService
+	HrNotificationCapture notifications) : ITransientDependency
 {
 	internal async Task<PayrollSubmissionDto> ResolveAsync(Guid id, string action, ResolvePayrollSubmissionCommand command)
 	{
 		if (action is not ("finalize" or "review" or "withdraw" or "return" or "return-stale") || command.CommandKey == Guid.Empty)
 			throw new BusinessException("PAYROLL_SUBMISSION_COMMAND_INVALID");
 		var month = (await reader.GetBatchAsync(id)).Month;
-		return await UnderFenceAsync(month, async revision =>
+		return await transaction.UnderFenceAsync(month, async revision =>
 		{
 			var batch = await reader.GetBatchAsync(id);
 			var rows = await reader.ReadRowsAsync(batch);
@@ -68,14 +58,14 @@ public partial class PayrollSubmissionWorkflow(
 			if (batch.CycleId.HasValue && sectionReview && action == "withdraw") throw new AbpAuthorizationException();
 			if (batch.State == PayrollSubmission.Waiting)
 			{
-				await WithdrawCycleAsync(batch, rows, setting!, reason!);
+				await cycles.WithdrawCycleAsync(batch, rows, setting!, reason!);
 				return await journal.RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false);
 			}
 			if ((action == "finalize" && (sectionReview || setting?.Mode is not (PayrollApprovalSettings.Active or PayrollApprovalSettings.Combined))) ||
 				(action == "review" && (!sectionReview || setting?.Mode is not (PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined))))
 				throw new BusinessException("PAYROLL_WORKFLOW_NOT_ACTIVE");
 			var ids = rows.Select(x => x.EmployeeId).ToList();
-			var activeClaims = await ReadClaimsAsync(month, ids);
+			var activeClaims = await batches.ReadClaimsAsync(month, ids);
 			if (activeClaims.Count != rows.Count || activeClaims.Any(x => x.SubmissionId != batch.Id))
 				throw new BusinessException("PAYROLL_SUBMISSION_CLAIM_MISMATCH");
 
@@ -87,57 +77,19 @@ public partial class PayrollSubmissionWorkflow(
 			if (action == "finalize" && verified != null)
 				issued = await issuance.FinalizeAsync(batch, verified, command.BankAccountId);
 			if (batch.CycleId.HasValue && (sectionReview || action == "return"))
-				return await ResolveCycleAsync(batch, setting!, roles, command, action, fingerprint, reason, ids, activeClaims,
+				return await cycles.ResolveCycleAsync(batch, setting!, roles, command, action, fingerprint, reason, ids, activeClaims,
 					stale || (command.EmployeeIds != null && verified == null));
-			if (stale && !sectionReview) await ClearStaleReviewsAsync(batch, ids);
+			if (stale && !sectionReview) await invalidator.ClearStaleReviewsAsync(batch, ids);
 			var nextState = action == "withdraw" ? PayrollSubmission.Withdrawn
 				: action == "finalize" && !stale ? PayrollSubmission.Finalized
 				: action == "review" && !stale ? PayrollSubmission.Reviewed : PayrollSubmission.Returned;
-			batch.Resolve(command.ExpectedVersion, nextState, Clock.Now, stale ? "EvidenceChanged" : action,
+			batch.Resolve(command.ExpectedVersion, nextState, clock.Now, stale ? "EvidenceChanged" : action,
 				access.ActorId, reason);
-			await submissions.UpdateAsync(batch);
-			foreach (var claim in activeClaims)
-			{
-				claim.Release(batch.Id);
-				await claims.UpdateAsync(claim);
-			}
+			await batches.ReleaseAsync(batch, activeClaims);
 			var result = await journal.RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false,
 				ids, issued);
 			await notifications.PayrollChangedAsync(batch);
 			return result;
 		});
 	}
-
-	private async Task ClearStaleReviewsAsync(PayrollSubmission batch, IReadOnlyCollection<Guid> ids)
-	{
-		var stale = await AsyncExecuter.ToListAsync((await reviews.GetQueryableAsync())
-			.Where(x => x.PreviewRunId == batch.SourceRunId && ids.Contains(x.EmployeeId)));
-		var current = (await AsyncExecuter.ToListAsync((await snapshots.GetQueryableAsync())
-			.Where(x => x.MonthYear == batch.Month && ids.Contains(x.EmployeeId) && !x.IsLocked))).ToDictionary(x => x.EmployeeId);
-		foreach (var mark in stale)
-		{
-			if (current.TryGetValue(mark.EmployeeId, out var snapshot) && snapshot.ReviewedAt == mark.ReviewedAt &&
-				snapshot.ReviewedByUserId == mark.ReviewedByUserId)
-			{
-				snapshot.MarkPending();
-				await snapshots.UpdateAsync(snapshot);
-			}
-			await reviews.DeleteAsync(mark);
-		}
-	}
-
-	private async Task<T> UnderFenceAsync<T>(string period, Func<Guid, Task<T>> action) =>
-		await monthLocks.WithMonthLockAsync(period, async checkLease =>
-		{
-			using var unit = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions
-			{ IsTransactional = true, IsolationLevel = IsolationLevel.RepeatableRead }, requiresNew: true);
-			var revision = await revisions.LockMonthAsync(period);
-			var result = await action(revision);
-			await checkLease();
-			await unit.CompleteAsync();
-			return result;
-		});
-
-	private async Task<List<PayrollEmployeeClaim>> ReadClaimsAsync(string period, IReadOnlyCollection<Guid> ids) =>
-		await AsyncExecuter.ToListAsync((await claims.GetQueryableAsync()).Where(x => x.Month == period && ids.Contains(x.EmployeeId)));
 }

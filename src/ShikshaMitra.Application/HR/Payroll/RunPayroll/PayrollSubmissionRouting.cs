@@ -4,15 +4,30 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
+using ShikshaMitra.HR.Notifications;
 using Volo.Abp;
 using Volo.Abp.Authorization;
 using Volo.Abp.Data;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public partial class PayrollSubmissionWorkflow
+public class PayrollSubmissionRouting(
+	PayrollApprovalAccess access,
+	PayrollSubmissionReader reader,
+	PayrollSubmissionCycles cycles,
+	PayrollSubmissionBatchStore batches,
+	IRepository<PayrollSubmission, Guid> submissions,
+	PayrollSubmissionEvidence evidence,
+	PayrollReviewContinuity reviewEvidence,
+	PayrollPreviewReviewGuard previews,
+	PayrollSubmissionJournal journal,
+	HrNotificationCapture notifications,
+	IAsyncQueryableExecuter queries) : ITransientDependency
 {
-	private async Task<Guid> SelectApproverAsync(PayrollApprovalSettings setting, List<Guid> ids)
+	internal async Task<Guid> SelectApproverAsync(PayrollApprovalSettings setting, List<Guid> ids)
 	{
 		foreach (var candidate in new[] { setting.ApproverId, setting.AlternateApproverId })
 		{
@@ -22,7 +37,7 @@ public partial class PayrollSubmissionWorkflow
 		throw new BusinessException("PAYROLL_APPROVER_UNAVAILABLE");
 	}
 
-	private async Task<List<PayrollSubmissionDto>> CreateReviewsAsync(SubmitPayrollCommand command, string period,
+	internal async Task<List<PayrollSubmissionDto>> CreateReviewsAsync(SubmitPayrollCommand command, string period,
 		Guid? academicYear, Guid revision, List<Guid> ids, PayrollApprovalSettings setting)
 	{
 		var combined = setting.Mode == PayrollApprovalSettings.Combined;
@@ -51,7 +66,7 @@ public partial class PayrollSubmissionWorkflow
 		var stages = await access.ResolveSectionRoutesAsync(ids, academicYear, routes, assignments, nonTeaching);
 		var roleByStage = routes.ToDictionary(x => x.StageId, x => x.RoleId);
 		var results = new List<PayrollSubmissionDto>();
-		var staffClaims = (await ReadClaimsAsync(period, ids)).ToDictionary(x => x.EmployeeId);
+		var staffClaims = (await batches.ReadClaimsAsync(period, ids)).ToDictionary(x => x.EmployeeId);
 		PayrollSubmission? parent = null;
 		var outstanding = new HashSet<Guid>();
 		if (combined)
@@ -66,12 +81,12 @@ public partial class PayrollSubmissionWorkflow
 				foreach (var id in ids.Except(outstanding))
 					if (!proof.TryGetValue(id, out var digest) || saved.GetValueOrDefault(id) != digest) selected.Add(id);
 				if (approver != previous.ApproverId)
-					await RequireIndependentReviewsAsync(previous, approver, selected, outstanding);
-				await ReplaceCycleAsync(previous, setting, staffClaims, selected);
+					await cycles.RequireIndependentReviewsAsync(previous, approver, selected, outstanding);
+				await cycles.ReplaceCycleAsync(previous, setting, staffClaims, selected);
 			}
 			if (staffClaims.Values.Any(x => x.SubmissionId.HasValue))
 				throw new BusinessException("PAYROLL_EMPLOYEE_ALREADY_SUBMITTED");
-			parent = await CreateBatchAsync(command, period, academicYear, revision, setting.Version, ready,
+			parent = await batches.CreateBatchAsync(command, period, academicYear, revision, setting.Version, ready,
 				staffClaims, approver, cycleId: previous?.CycleId, parent: true);
 			parent.SetProperty("ReviewSections", JsonSerializer.Serialize(assignments));
 			parent.SetProperty("StaffSections", JsonSerializer.Serialize(stages));
@@ -92,7 +107,7 @@ public partial class PayrollSubmissionWorkflow
 				throw new BusinessException("PAYROLL_APPROVER_UNAVAILABLE");
 			if (parent != null)
 				foreach (var id in people) staffClaims[id].Release(parent.Id);
-			var batch = await CreateBatchAsync(command, period, academicYear, revision, setting.Version,
+			var batch = await batches.CreateBatchAsync(command, period, academicYear, revision, setting.Version,
 				section.ToList(), staffClaims, Guid.Empty, section.Key, role, parent?.CycleId);
 			if (parent != null) batch.SetFinalReviewer(parent.ApproverId);
 			results.Add(await reader.DescribeAsync(batch, new(true, false, false), setting, false));
@@ -111,7 +126,7 @@ public partial class PayrollSubmissionWorkflow
 
 	private async Task<PayrollSubmission?> FindCorrectionAsync(string period, List<Guid> ids)
 	{
-		var open = await AsyncExecuter.ToListAsync((await submissions.GetQueryableAsync()).Where(x =>
+		var open = await queries.ToListAsync((await submissions.GetQueryableAsync()).Where(x =>
 			x.TenantId == access.TenantId && x.Month == period && x.State == PayrollSubmission.Waiting));
 		var matches = open.Where(batch => batch.ReturnedEmployeeIds.Intersect(ids).Any()).ToList();
 		if (matches.Count == 0) return null;

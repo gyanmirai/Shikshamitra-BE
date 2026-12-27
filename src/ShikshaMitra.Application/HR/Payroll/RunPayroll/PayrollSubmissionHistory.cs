@@ -2,12 +2,22 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public partial class PayrollSubmissionReader
+/// <summary>Page complete authorized batches and summarize their live decisions independently of command processing.</summary>
+public class PayrollSubmissionHistory(
+	PayrollApprovalAccess access,
+	PayrollSubmissionReader reader,
+	IRepository<PayrollSubmission, Guid> submissions,
+	IRepository<PayrollSubmissionEmployee, Guid> submissionRows,
+	PayrollAcademicYearScopeResolver academicYears,
+	IPayrollInputRevisionStore revisions,
+	IAsyncQueryableExecuter queries) : ITransientDependency
 {
 	internal async Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input) =>
 		(await ReadSubmissionsAsync(input, summaryOnly: false)).Items;
@@ -83,7 +93,7 @@ public partial class PayrollSubmissionReader
 						(canSubmit ??= await access.CanAsync(actor, Permission.View, Permission.Submit));
 					if (batch.StageId is { } stage && batch.ReviewerRoleId is { } role)
 					{
-						approver = academicYear.HasValue && roleIds.Contains(role) && IsSectionReviewer(batch, actor, setting) &&
+						approver = academicYear.HasValue && roleIds.Contains(role) && reader.IsSectionReviewer(batch, actor, setting) &&
 							(canReview ??= await access.HasSectionReviewPermissionAsync(actor));
 						if (submitter || approver)
 						{
@@ -149,8 +159,8 @@ public partial class PayrollSubmissionReader
 			var labels = await access.GetSubmissionLabelsAsync(group.Select(x => x.Batch).ToList());
 			foreach (var (batch, roles) in group)
 			{
-				var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows[batch.Id].ToList(), revision) == null;
-				items.Add(await DescribeAsync(batch, roles, setting, stale, sectionSalary, labels));
+				var stale = batch.State == PayrollSubmission.Pending && await reader.ReadCurrentAsync(batch, rows[batch.Id].ToList(), revision) == null;
+				items.Add(await reader.DescribeAsync(batch, roles, setting, stale, sectionSalary, labels));
 			}
 		}
 		return items;

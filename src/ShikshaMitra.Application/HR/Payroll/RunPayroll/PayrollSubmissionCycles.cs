@@ -2,21 +2,35 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Notifications;
 using Volo.Abp;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
+using Volo.Abp.Timing;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public partial class PayrollSubmissionWorkflow
+/// <summary>Keep section decisions, claim ownership and the parent approval state consistent.</summary>
+public class PayrollSubmissionCycles(
+	PayrollApprovalAccess access,
+	IRepository<PayrollSubmission, Guid> submissions,
+	IRepository<PayrollSubmissionEmployee, Guid> submissionRows,
+	PayrollSubmissionBatchStore batches,
+	IClock clock,
+	PayrollSubmissionJournal journal,
+	HrNotificationCapture notifications,
+	IAsyncQueryableExecuter queries) : ITransientDependency
 {
 	private async Task<List<PayrollSubmission>> OpenCycleAsync(PayrollSubmission batch)
 	{
-		var open = await AsyncExecuter.ToListAsync((await submissions.GetQueryableAsync()).Where(x =>
+		var open = await queries.ToListAsync((await submissions.GetQueryableAsync()).Where(x =>
 			x.TenantId == access.TenantId && x.Month == batch.Month && x.AcademicYearId == batch.AcademicYearId &&
 			(x.State == PayrollSubmission.Waiting || x.State == PayrollSubmission.Pending)));
 		return open.Where(x => x.CycleId == batch.CycleId && x.Id != batch.Id).ToList();
 	}
 
-	private async Task<PayrollSubmissionDto> ResolveCycleAsync(PayrollSubmission batch, PayrollApprovalSettings setting,
+	internal async Task<PayrollSubmissionDto> ResolveCycleAsync(PayrollSubmission batch, PayrollApprovalSettings setting,
 		PayrollSubmissionRoles roles, ResolvePayrollSubmissionCommand command, string action, string fingerprint, string? reason,
 		List<Guid> ids, List<PayrollEmployeeClaim> activeClaims, bool stale)
 	{
@@ -39,12 +53,12 @@ public partial class PayrollSubmissionWorkflow
 		{
 			batch.RecordReturn(returned);
 			batch.Resolve(command.ExpectedVersion, returned.Length == 0 ? PayrollSubmission.Reviewed : PayrollSubmission.Returned,
-				Clock.Now, stale ? "EvidenceChanged" : action, access.ActorId, reason);
+				clock.Now, stale ? "EvidenceChanged" : action, access.ActorId, reason);
 			await submissions.UpdateAsync(batch);
 			await notifications.PayrollChangedAsync(batch);
 		}
 		if (section) parent.UpdateReviewProgress(outstanding, open.Any(x => x.StageId.HasValue));
-		else parent.ReturnForCorrection(outstanding, Clock.Now, access.ActorId, reason!);
+		else parent.ReturnForCorrection(outstanding, clock.Now, access.ActorId, reason!);
 		await submissions.UpdateAsync(parent);
 		if (section && parent.State == PayrollSubmission.Pending)
 		{
@@ -55,23 +69,23 @@ public partial class PayrollSubmissionWorkflow
 		return await journal.RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, stale);
 	}
 
-	private async Task RequireIndependentReviewsAsync(PayrollSubmission parent, Guid approver,
+	internal async Task RequireIndependentReviewsAsync(PayrollSubmission parent, Guid approver,
 		HashSet<Guid> selected, HashSet<Guid> outstanding)
 	{
 		// A newly assigned principal may have reviewed some staff in an earlier round.
-		var decisions = await AsyncExecuter.ToListAsync((await submissions.GetQueryableAsync()).Where(x =>
+		var decisions = await queries.ToListAsync((await submissions.GetQueryableAsync()).Where(x =>
 			x.TenantId == access.TenantId && x.Month == parent.Month && x.AcademicYearId == parent.AcademicYearId &&
 			x.StageId.HasValue && x.ResolvedByUserId == approver &&
 			(x.State == PayrollSubmission.Reviewed || x.State == PayrollSubmission.Returned)));
 		var reviewed = decisions.Where(x => x.CycleId == parent.CycleId).Select(x => x.Id).ToArray();
 		if (reviewed.Length == 0) return;
-		var staff = await AsyncExecuter.ToListAsync((await submissionRows.GetQueryableAsync())
+		var staff = await queries.ToListAsync((await submissionRows.GetQueryableAsync())
 			.Where(x => x.TenantId == access.TenantId && Enumerable.Contains(reviewed, x.SubmissionId))
 			.Select(x => x.EmployeeId).Distinct());
 		selected.UnionWith(staff.Except(outstanding));
 	}
 
-	private async Task ReplaceCycleAsync(PayrollSubmission parent, PayrollApprovalSettings setting,
+	internal async Task ReplaceCycleAsync(PayrollSubmission parent, PayrollApprovalSettings setting,
 		Dictionary<Guid, PayrollEmployeeClaim> staffClaims, HashSet<Guid> selected)
 	{
 		var pending = await OpenCycleAsync(parent);
@@ -86,17 +100,17 @@ public partial class PayrollSubmissionWorkflow
 			claim.Release(owner);
 		}
 		await CloseSectionsAsync(pending, setting, "Replaced by current payroll review");
-		parent.CloseWaiting(PayrollSubmission.Returned, Clock.Now, access.ActorId,
+		parent.CloseWaiting(PayrollSubmission.Returned, clock.Now, access.ActorId,
 			parent.ResolutionReason ?? "Returned staff resubmitted");
 		await submissions.UpdateAsync(parent);
 		await journal.WriteAuditAsync(parent, setting, "resubmit", null);
 	}
 
-	private async Task WithdrawCycleAsync(PayrollSubmission parent, List<PayrollSubmissionEmployee> rows,
+	internal async Task WithdrawCycleAsync(PayrollSubmission parent, List<PayrollSubmissionEmployee> rows,
 		PayrollApprovalSettings setting, string reason)
 	{
 		var pending = await OpenCycleAsync(parent);
-		foreach (var claim in await ReadClaimsAsync(parent.Month, rows.Select(x => x.EmployeeId).ToList()))
+		foreach (var claim in await batches.ReadClaimsAsync(parent.Month, rows.Select(x => x.EmployeeId).ToList()))
 		{
 			if (claim.SubmissionId is not Guid owner) continue;
 			if (owner != parent.Id && !pending.Any(x => x.Id == owner))
@@ -104,7 +118,7 @@ public partial class PayrollSubmissionWorkflow
 			claim.Release(owner);
 		}
 		await CloseSectionsAsync(pending, setting, reason);
-		parent.CloseWaiting(PayrollSubmission.Withdrawn, Clock.Now, access.ActorId, reason);
+		parent.CloseWaiting(PayrollSubmission.Withdrawn, clock.Now, access.ActorId, reason);
 		await submissions.UpdateAsync(parent);
 	}
 
@@ -112,7 +126,7 @@ public partial class PayrollSubmissionWorkflow
 	{
 		foreach (var child in pending)
 		{
-			child.Resolve(child.Version, PayrollSubmission.Withdrawn, Clock.Now, "withdraw", access.ActorId, reason);
+			child.Resolve(child.Version, PayrollSubmission.Withdrawn, clock.Now, "withdraw", access.ActorId, reason);
 			await submissions.UpdateAsync(child);
 			await journal.WriteAuditAsync(child, setting, "withdraw", reason);
 		}

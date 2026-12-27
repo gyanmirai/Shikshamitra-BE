@@ -1,22 +1,27 @@
 using System;
 using System.Collections.Generic;
-using System.Data;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.Audit;
-using ShikshaMitra.HR.Payroll.SalarySlips;
-using ShikshaMitra.HR.Payroll.Statutory;
+using ShikshaMitra.HR.Notifications;
 using Volo.Abp;
-using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Uow;
+using Volo.Abp.DependencyInjection;
 using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public partial class PayrollSubmissionWorkflow
+/// <summary>Submit direct and section-based reviews without activating issuance.</summary>
+public class PayrollSubmissionCreator(
+	PayrollApprovalAccess access,
+	PayrollSubmissionReader reader,
+	PayrollSubmissionTransaction transaction,
+	PayrollSubmissionBatchStore batches,
+	PayrollSubmissionEvidence evidence,
+	PayrollPreviewReviewGuard previews,
+	PayrollAcademicYearScopeResolver academicYears,
+	PayrollSubmissionRouting routing,
+	PayrollSubmissionJournal journal,
+	HrNotificationCapture notifications) : ITransientDependency
 {
 	internal async Task<PayrollSubmissionDto> SubmitAsync(SubmitPayrollCommand command)
 	{
@@ -24,7 +29,7 @@ public partial class PayrollSubmissionWorkflow
 		var ids = command.EmployeeIds.Order().ToList();
 		if (command.CommandKey == Guid.Empty || ids.Count == 0 || ids.Contains(Guid.Empty) || ids.Distinct().Count() != ids.Count)
 			throw new BusinessException("PAYROLL_SUBMISSION_SELECTION_INVALID");
-		return await UnderFenceAsync(period, async revision =>
+		return await transaction.UnderFenceAsync(period, async revision =>
 		{
 			var actor = access.ActorId;
 			if (!await access.CanAsync(actor, Permission.View, Permission.Submit) || !await access.CoversAsync(actor, ids))
@@ -40,7 +45,7 @@ public partial class PayrollSubmissionWorkflow
 			var setting = await access.ReadSettingsAsync();
 			if (setting?.Mode != PayrollApprovalSettings.Active) throw new BusinessException("PAYROLL_WORKFLOW_NOT_ACTIVE");
 			if (setting.Version != command.ExpectedSettingsVersion) throw new BusinessException("PAYROLL_SETTINGS_VERSION_CONFLICT");
-			var approver = command.SelfFinalize ? actor : await SelectApproverAsync(setting, ids);
+			var approver = command.SelfFinalize ? actor : await routing.SelectApproverAsync(setting, ids);
 			if (command.SelfFinalize && (!setting.AllowSelfFinalization || !await access.CanApproveAsync(actor, true)))
 				throw new BusinessException("PAYROLL_APPROVER_UNAVAILABLE");
 			if (command.PreviousSubmissionId is { } previousId)
@@ -55,8 +60,8 @@ public partial class PayrollSubmissionWorkflow
 			await previews.EnsureCurrentAsync(command.PreviewRunId, period, academicYear, ids);
 			var ready = await evidence.ReadCurrentAsync(access.TenantId, command.PreviewRunId, revision, period, academicYear, ids)
 				?? throw new BusinessException("PAYROLL_SUBMISSION_REVIEW_REQUIRED");
-			var staffClaims = await ReadAvailableClaimsAsync(period, ids);
-			var batch = await CreateBatchAsync(command, period, academicYear, revision, setting.Version,
+			var staffClaims = await batches.ReadAvailableClaimsAsync(period, ids);
+			var batch = await batches.CreateBatchAsync(command, period, academicYear, revision, setting.Version,
 				ready, staffClaims, approver);
 			var roles = new PayrollSubmissionRoles(true, command.SelfFinalize, false);
 			var result = await journal.RecordAsync(batch, setting, roles, "submit", command.CommandKey, fingerprint, null, false);
@@ -72,7 +77,7 @@ public partial class PayrollSubmissionWorkflow
 		if (command.CommandKey == Guid.Empty || ids.Count == 0 || ids.Contains(Guid.Empty) ||
 			ids.Distinct().Count() != ids.Count || command.SelfFinalize || command.PreviousSubmissionId.HasValue)
 			throw new BusinessException("PAYROLL_SUBMISSION_SELECTION_INVALID");
-		return await UnderFenceAsync(period, async revision =>
+		return await transaction.UnderFenceAsync(period, async revision =>
 		{
 			var actor = access.ActorId;
 			if (!await access.CanAsync(actor, Permission.View, Permission.Submit) || !await access.CoversAsync(actor, ids))
@@ -89,47 +94,9 @@ public partial class PayrollSubmissionWorkflow
 			if (setting?.Mode is not (PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined))
 				throw new BusinessException("PAYROLL_WORKFLOW_NOT_ACTIVE");
 			if (setting.Version != command.ExpectedSettingsVersion) throw new BusinessException("PAYROLL_SETTINGS_VERSION_CONFLICT");
-			var results = await CreateReviewsAsync(command, period, academicYear, revision, ids, setting);
+			var results = await routing.CreateReviewsAsync(command, period, academicYear, revision, ids, setting);
 			await journal.RecordSectionsAsync(command.CommandKey, fingerprint, results);
 			return results;
 		});
-	}
-
-	private async Task<Dictionary<Guid, PayrollEmployeeClaim>> ReadAvailableClaimsAsync(string period, IReadOnlyCollection<Guid> ids)
-	{
-		var staffClaims = (await ReadClaimsAsync(period, ids)).ToDictionary(x => x.EmployeeId);
-		if (staffClaims.Values.Any(x => x.SubmissionId.HasValue))
-			throw new BusinessException("PAYROLL_EMPLOYEE_ALREADY_SUBMITTED");
-		return staffClaims;
-	}
-
-	private async Task<PayrollSubmission> CreateBatchAsync(SubmitPayrollCommand command, string period, Guid? academicYear,
-		Guid revision, int settingsVersion, List<PayrollVerifiedRow> ready, Dictionary<Guid, PayrollEmployeeClaim> staffClaims,
-		Guid approver, Guid? stageId = null, Guid? roleId = null, Guid? cycleId = null, bool parent = false)
-	{
-		var batch = new PayrollSubmission(GuidGenerator.Create(), access.TenantId, academicYear, period, command.PreviewRunId,
-			revision, access.ActorId, approver, command.SelfFinalize, settingsVersion, command.PreviousSubmissionId,
-			ready.Sum(x => x.Snapshot.NetPay), ready.Count, Clock.Now, stageId, roleId);
-		if (parent || cycleId.HasValue) batch.JoinCycle(cycleId ?? batch.Id);
-		await submissions.InsertAsync(batch);
-		foreach (var row in ready)
-		{
-			var id = row.Preview.EmployeeId;
-			await submissionRows.InsertAsync(new PayrollSubmissionEmployee(GuidGenerator.Create(), access.TenantId,
-				batch.Id, id, row.Preview.Id, evidence.Seal(row), row.Snapshot.NetPay));
-			if (staffClaims.TryGetValue(id, out var existing))
-			{
-				// Claims stay tracked for the full transaction, including newly inserted parent claims.
-				existing.Claim(batch.Id);
-			}
-			else
-			{
-				var claim = new PayrollEmployeeClaim(GuidGenerator.Create(), access.TenantId, period, id);
-				claim.Claim(batch.Id);
-				staffClaims.Add(id, claim);
-				await claims.InsertAsync(claim);
-			}
-		}
-		return batch;
 	}
 }

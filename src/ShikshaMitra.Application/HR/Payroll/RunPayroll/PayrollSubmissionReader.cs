@@ -14,10 +14,9 @@ using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermi
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 /// <summary>Reads present-day access and evidence without constructing the payroll write pipeline.</summary>
-public partial class PayrollSubmissionReader(
+public class PayrollSubmissionReader(
 	PayrollApprovalAccess access,
 	PayrollSubmissionEvidence evidence,
-	PayrollAcademicYearScopeResolver academicYears,
 	IPayrollInputRevisionStore revisions,
 	IRepository<PayrollSubmission, Guid> submissions,
 	IRepository<PayrollSubmissionEmployee, Guid> submissionRows,
@@ -150,7 +149,7 @@ public partial class PayrollSubmissionReader(
 		return new(submitter, approver, manager);
 	}
 
-	private bool IsSectionReviewer(PayrollSubmission batch, Guid actor, PayrollApprovalSettings? setting) =>
+	internal bool IsSectionReviewer(PayrollSubmission batch, Guid actor, PayrollApprovalSettings? setting) =>
 		actor != batch.SubmitterId && actor != batch.FinalReviewerId &&
 		setting?.Mode is PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined or PayrollApprovalSettings.CombinedPaused &&
 		access.SectionRoutes(setting).Any(route => route.StageId == batch.StageId && route.RoleId == batch.ReviewerRoleId);

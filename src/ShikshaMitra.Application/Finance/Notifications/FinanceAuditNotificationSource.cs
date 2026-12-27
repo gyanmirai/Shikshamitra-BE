@@ -15,14 +15,16 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.Finance.Notifications;
 
-[ExposeServices(typeof(INotificationSourceAdapter))]
+[ExposeServices(typeof(FinanceAuditNotificationSource))]
 public sealed class FinanceAuditNotificationSource(ICurrentTenant tenant, ITenantStore tenants,
 	IRepository<FinanceAuditEvent, Guid> audits, IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<Standard, Guid> standards, IAsyncQueryableExecuter queries, FinanceNotificationCatalogue catalogue,
 	NotificationEffectiveRuleResolver rules, NotificationRuleConfigurationCodec configurations,
-	FinanceNotificationStaffDirectory staff) : INotificationSourceAdapter, ITransientDependency
+	FinanceNotificationStaffDirectory staff) : INotificationSourceDefinition, ITransientDependency
 {
-	public IReadOnlyCollection<string> EventKeys { get; } = FinanceAuditNotificationEvents.All.Select(x => x.Key).ToArray();
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(FinanceAuditNotificationEvents.All.Select(x => x.Key).ToArray());
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken cancellationToken)
 	{

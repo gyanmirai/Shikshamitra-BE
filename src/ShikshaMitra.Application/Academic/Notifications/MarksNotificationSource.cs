@@ -16,14 +16,14 @@ using static ShikshaMitra.Academic.Notifications.LearningTaskNotificationContent
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(MarksNotificationSource), typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(MarksNotificationSource))]
 public sealed class MarksNotificationSource(IRepository<ExamMarksWorkflowState, Guid> states, IExamRepository exams,
 	IRepository<Subject, Guid> subjects, ExamNotificationPlacement placements, ExamNotificationAudience audience,
 	MarksNotificationAccess access, ICurrentTenant tenant, ITenantStore tenants, IAsyncQueryableExecuter queries)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
 	internal const string Type = "Academic.Marks";
-	internal static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[]
+	public static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[]
 	{
 		AcademicNotificationEventKeys.MarksSubmitted, AcademicNotificationEventKeys.MarksChangesRequested
 	});

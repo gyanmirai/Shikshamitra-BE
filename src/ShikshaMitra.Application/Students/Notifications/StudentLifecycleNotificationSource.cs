@@ -11,11 +11,13 @@ using static ShikshaMitra.Communication.Notifications.StudentNotificationEventKe
 
 namespace ShikshaMitra.Students.Notifications;
 
-[RemoteService(false), DisableAuditing, ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), DisableAuditing, ExposeServices(typeof(StudentLifecycleNotificationSource))]
 public sealed class StudentLifecycleNotificationSource(ICurrentTenant tenant, ITenantStore tenants,
-	StudentLifecycleNotificationRecords records, StudentLifecycleNotificationAudience audience) : INotificationSourceAdapter, ITransientDependency
+	StudentLifecycleNotificationRecords records, StudentLifecycleNotificationAudience audience) : INotificationSourceDefinition, ITransientDependency
 {
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { ParentRegistrationReadyForReview, OnboardingCaseReady, OnboardingLoginDeliveryFailed });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { ParentRegistrationReadyForReview, OnboardingCaseReady, OnboardingLoginDeliveryFailed });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken token)
 	{

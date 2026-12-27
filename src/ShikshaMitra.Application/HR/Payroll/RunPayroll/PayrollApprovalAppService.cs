@@ -47,10 +47,29 @@ public class PayrollApprovalAppService(PayrollApprovalAccess access)
 	public virtual Task<PayrollApprovalSettingsDto> ChangeModeAsync(string action, PayrollApprovalSettingsCommand command) =>
 		Settings.ChangeModeAsync(action, command);
 
+	[Authorize(Permission.View)]
+	public virtual async Task<PayrollSubmissionSummaryDto> GetSummaryAsync(PayrollPreviewMonthInput input)
+	{
+		if (!await access.CanAsync(access.ActorId, Permission.View)) throw new AbpAuthorizationException();
+		return await Submissions.GetSummaryAsync(input);
+	}
+
 	public virtual async Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input)
 	{
 		await EnsureSubmissionAccessAsync();
 		return await Submissions.GetListAsync(input);
+	}
+
+	public virtual async Task<PayrollSubmissionPageDto> GetPageAsync(PayrollSubmissionPageInput input)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await Submissions.GetPageAsync(input);
+	}
+
+	public virtual async Task<PayrollSubmissionStaffPageDto> GetStaffPageAsync(Guid id, PayrollSubmissionStaffInput input)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await Submissions.GetStaffPageAsync(id, input);
 	}
 
 	public virtual async Task<PayrollSubmissionDetailDto> GetAsync(Guid id)

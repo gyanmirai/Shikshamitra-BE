@@ -6,11 +6,13 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public class RunPayrollResponse
 {
-	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	public PayrollPreviewLookupDto? PreviewLookup { get; set; }
 	public Guid? PreviewRunId { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public PayrollPreviewLookupDto? PreviewLookup { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public List<PayrollRegisterRowDto>? RegisterRows { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public List<PayrollRegisterItemDto>? RegisterItems { get; set; }
 	public bool IsCurrent { get; set; }
 	public bool IsGenerated { get; set; }
 
@@ -26,6 +28,15 @@ public class RunPayrollResponse
 
 	public RunPayrollReadinessSummary Readiness { get; set; } = new();
 }
+
+/// <summary>Columns and action guards only. Full employee evidence stays on the detail read.</summary>
+public sealed record PayrollRegisterItemDto(
+	Guid EmployeeId, string EmployeeName, string EmployeeIdentifier, bool IsTeaching,
+	decimal TotalWorkingDays, decimal PayableDays, decimal FullGrossSalary, decimal GrossSalary,
+	decimal AdditionalEarnings, decimal TotalEarnings, decimal TotalDeduction, decimal NetPay,
+	decimal? PreviousMonthNetPay, decimal? NetPayDelta, decimal? NetPayDeltaPercent,
+	List<string> IssueCodes, string ReviewStatus, bool IsLocked, bool IsSubmitted,
+	bool HasPendingSectionReview, bool IsIssuedWithoutRegisterDetails, bool HasPayrollAdjustments);
 
 public class PayrollRegisterRowDto
 {

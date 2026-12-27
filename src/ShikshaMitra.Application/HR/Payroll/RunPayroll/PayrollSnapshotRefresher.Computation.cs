@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -42,62 +43,8 @@ public partial class PayrollSnapshotRefresher
 		var computedItems = new List<RunPayrollItem>();
 		using var policyReadBatch = hrPolicyResolver.BeginReadBatch(scopedEmployees);
 		using var pfReadBatch = providentFundComponentBuilder.BeginReadBatch();
-		var calendarHolidays = new Dictionary<Guid, List<ShikshaMitra.HR.Calendar.Holidays.Holiday>>();
-		var payrollContextByEmployee = new Dictionary<Guid, PayrollEmployeeComputationContext>();
-		var policyResolutionDate = PayrollRunRules.GetPayrollPolicyResolutionDate(year, month);
-		foreach (var employee in scopedEmployees)
-		{
-			try
-			{
-				var resolvedPolicies = await hrPolicyResolver.ResolveAsync(
-					employee.Id,
-					policyResolutionDate,
-					inputs.Calendar.AcademicYearId);
-				var holidayOverrides = resolvedPolicies.PayrollPolicy.GetHolidayOverrides();
-				var calendarId = resolvedPolicies.PayrollWorkCalendarPolicy.Id;
-				if (!calendarHolidays.TryGetValue(calendarId, out var workCalendarHolidays))
-				{
-					workCalendarHolidays = await basisPreviewResolver.GetIncludedWorkCalendarHolidaysAsync(calendarId, year, month);
-					calendarHolidays[calendarId] = workCalendarHolidays;
-				}
-				var workingUnitsByDate = PayrollMonthCalendar.BuildWorkingUnitsByDate(
-					year,
-					month,
-					workCalendarHolidays,
-					resolvedPolicies.PayrollPolicy.SaturdayWorkPolicy,
-					holidayOverrides,
-					resolvedPolicies.PayrollWorkCalendarPolicy);
-				var payrollPolicyIssueCodes = new List<string>();
-				var basis = basisPreviewResolver.Resolve(
-					resolvedPolicies.PayrollPolicy,
-					year,
-					month,
-					workingUnitsByDate,
-					payrollPolicyIssueCodes);
-				if (frozen is not null)
-					(basis, workingUnitsByDate) = ResolveFrozenBasis(frozen.Basis, employee);
-				else if (correctionEmployeeId.HasValue)
-					basis = basis with { EmploymentEndDate = CorrectedLastDay(employee, PayrollRunRules.GetPayrollMonthEndDate(year, month)) };
-				payrollContextByEmployee[employee.Id] = new PayrollEmployeeComputationContext(
-					resolvedPolicies,
-					workCalendarHolidays,
-					workingUnitsByDate,
-					basis,
-					frozen?.HolidayImpact ?? PayrollRunItemBuilder.BuildHolidayImpactJson(year, month, workCalendarHolidays, holidayOverrides),
-					payrollPolicyIssueCodes);
-			}
-			catch (BusinessException ex) when (PayrollRunRules.IsPayrollPolicySetupException(ex))
-			{
-				logger.LogWarning(
-					ex,
-					"Payroll preview setup issue for staff {EmployeeId} in {Month}. ErrorCode={ErrorCode}",
-					employee.Id,
-					internalMonthYear,
-					ex.Code);
-				computedItems.Add(await BuildPayrollSetupIssueItemAsync(
-					employee, inputs, year, month, correctionEmployeeId, finalizedEmployeeIds));
-			}
-		}
+		var payrollContextByEmployee = await ResolveEmployeeContextsAsync(internalMonthYear, year, month,
+			scopedEmployees, inputs, correctionEmployeeId, frozen, finalizedEmployeeIds, computedItems);
 
 		var leaveUnitsByEmployee = correctionEmployeeId is Guid corrected
 			? await ResolveCorrectionLeaveAsync(corrected, inputs.AttendanceByEmployee[corrected], scopedEmployees, year, month, payrollContextByEmployee, frozen)
@@ -115,6 +62,7 @@ public partial class PayrollSnapshotRefresher
 			? await pfEligibilityResolver.GetMemberHistoryAsync(scopedEmployees.Select(x => x.Id).ToList(), period.Month, priorMonthsOnly: true)
 			: null;
 		using var attendanceBatch = attendanceBasisCapture.BeginBatch(scopedEmployees, firstDay);
+		var lastProgress = Stopwatch.GetTimestamp();
 		foreach (var employee in scopedEmployees)
 		{
 			if (!payrollContextByEmployee.TryGetValue(employee.Id, out var payrollContext))
@@ -185,9 +133,15 @@ public partial class PayrollSnapshotRefresher
 				},
 				revision, frozen?.Basis.MonthlyPolicy
 			));
-			if (reportProgress != null && (computedItems.Count % 25 == 0 || computedItems.Count == scopedEmployees.Count))
+			// Each progress report owns a separate transaction and locks this school's input revision.
+			if (reportProgress != null && computedItems.Count < scopedEmployees.Count &&
+				Stopwatch.GetElapsedTime(lastProgress) >= TimeSpan.FromSeconds(1))
+			{
 				await reportProgress(computedItems.Count + immutableCount);
+				lastProgress = Stopwatch.GetTimestamp();
+			}
 		}
+		if (reportProgress != null) await reportProgress(computedItems.Count + immutableCount);
 
 		await AddStatutoryAndSettlementEvidenceAsync(computedItems, inputs, internalMonthYear, year, month);
 		if (!correctionEmployeeId.HasValue) await salaryTds.AddIssuesAsync(computedItems, scopedEmployees, year, month);

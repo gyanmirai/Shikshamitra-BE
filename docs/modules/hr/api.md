@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-25
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -633,8 +633,11 @@ Finalized employees are excluded before recalculation.
 
 | Operation | Contract |
 |---|---|
-| `GET /api/payroll/run/register` | Uses Run Payroll View and current staff scope. Accepts month, academic year, zero-based paging, staff name or code search, review state, issue class or code, and one sort. Counts eligible staff plus issued staff before filtering. Flags pending section reviews separately from submissions for finalization. |
-| `GET /api/payroll/run/register?includePreview=true` | Full register with `previewLookup.currentRun` for the latest authorized attempt, or null if none exists. Shares the selected month, academic year and eligible staff fingerprint with the displayed register. A pending attempt may differ from the last successful run. The rows-only projection omits lookup data. |
+| `GET /api/payroll/run/register` | Uses Run Payroll View and current staff scope. Accepts month, academic year, zero-based paging, staff name or code search, review state, issue class or code, and one sort. Counts eligible staff plus issued staff before filtering. Flags pending section reviews separately from submissions for finalization. Use `reviewState=RECHECK` to show pending staff whose review was cleared by that calculation. `readiness.reviewResetCount` covers the same pending group before table filters. |
+| `GET /api/payroll/run/register?includePreview=true` | Full or compact register with `previewLookup.currentRun` for the latest authorized attempt, or null if none exists. Shares the selected month, academic year and eligible staff fingerprint with the displayed register. A pending attempt may differ from the last successful run. The rows-only projection omits lookup data. |
+| `GET /api/payroll/run/register?compact=true` | Includes only register columns, issue codes and action guards in `registerItems`. The full `items` list is empty. Mutually exclusive with `rowsOnly`. |
+| `GET /api/payroll/run/register?employeeId={id}` | Filters the live authorized month to one employee. Use the default full projection for detail, check the run and identity against the selection, and discard superseded results. Period readiness still covers the full authorized month. |
+| `GET /api/payroll/run/register?reviewState=READY` | Pending, unsubmitted working rows without a lock blocker match `readyForReviewCount`. `BLOCKED` includes unissued rows with a lock blocker (`blockedCount`). `SUBMITTED` counts staff awaiting final approval (`submittedCount`). The counts cover the authorized month before search and paging. |
 | `GET /api/payroll/run/register?rowsOnly=true` | Uses the same permissions and criteria to return the requested page of saved staff facts in `registerRows`. Use the full read for counts, detailed rows, and review or locking evidence. |
 | `GET /api/payroll/run/approval-settings` | Requires View and returns the school policy, version and caller’s `canManage` flag, including approver names for school-wide managers. |
 | `PUT /api/payroll/run/approval-settings/workflow` | Saves the entire school workflow in one version with View, ManageWorkflow and school-wide HR scope. |
@@ -642,6 +645,9 @@ Finalized employees are excluded before recalculation.
 | `PUT /api/payroll/run/approval-settings` and `POST /api/payroll/run/approval-settings/{activate,pause,resume}` | Require ManageWorkflow, school-wide scope, a reason and the expected settings version. |
 | `GET /api/payroll/run/approval-settings/{section-options,section-reviewers}` | Requires ManageWorkflow and school-wide scope. Lists tenant sections and roles or eligible users for one exact stage and role. |
 | `PUT /api/payroll/run/approval-settings/sections` | Requires ManageWorkflow, school-wide scope, a reason and the expected settings version. Maps each academic section to one tenant role. An empty configuration returns to manual finalization once open section reviews have been resolved. |
+| `GET /api/payroll/run/submissions/summary` | Requires Run Payroll View and checks current access to every batch member for `month` and `academicYearId`. Returns only `totalCount`, `pendingSections`, `pendingApprovals` and `hasCorrections`. |
+| `GET /api/payroll/run/submissions/page` | Returns authorized batches newest first with a stable ID tiebreaker, a summary, page offset and recommended decision. `focusId` locates a permitted submission. `sectionsOnly`, `cycleId` and `latestOnly` narrow progress views. |
+| `GET /api/payroll/run/submissions/{id}/staff` | Authorizes and verifies the entire batch before staff search, ordering and paging. `totalCount` counts matches and `submission.staffCount` covers the decision. Attendance-only users cannot sort by net pay. |
 | `GET /api/payroll/run/submissions` and `GET /api/payroll/run/submissions/{id}` | Show batches to currently authorized participants who cover every employee in the batch. The read may mark evidence stale in the response while preserving the saved state. |
 | `GET /api/payroll/run/submissions/{id}/undecided-leave` | Uses the same access as reading the batch. Lists undecided leave for the batch’s staff and month without changing the batch. |
 | `POST /api/payroll/run/submissions` | Requires View, Submit, exact reviewed staff IDs, current preview evidence, settings version and a command key for principal-only approval. |

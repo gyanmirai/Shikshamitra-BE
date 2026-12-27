@@ -52,15 +52,15 @@ public partial class PayrollSubmissionWorkflow
 					!ids.All(previousRows.Contains) || !await access.CoversAsync(actor, previousRows))
 					throw new BusinessException("PAYROLL_RESUBMISSION_INVALID");
 			}
-			await previews.EnsureCurrentAsync(command.PreviewRunId, period, academicYear, ids);
-			var ready = await evidence.ReadCurrentAsync(access.TenantId, command.PreviewRunId, revision, period, academicYear, ids)
+			await Previews.EnsureCurrentAsync(command.PreviewRunId, period, academicYear, ids);
+			var ready = await Evidence.ReadCurrentAsync(access.TenantId, command.PreviewRunId, revision, period, academicYear, ids)
 				?? throw new BusinessException("PAYROLL_SUBMISSION_REVIEW_REQUIRED");
 			var staffClaims = await ReadAvailableClaimsAsync(period, ids);
 			var batch = await CreateBatchAsync(command, period, academicYear, revision, setting.Version,
 				ready, staffClaims, approver);
 			var roles = new SubmissionRoles(true, command.SelfFinalize, false);
 			var result = await RecordAsync(batch, setting, roles, "submit", command.CommandKey, fingerprint, null, false);
-			await notifications.PayrollChangedAsync(batch);
+			await Notifications.PayrollChangedAsync(batch);
 			return result;
 		});
 	}
@@ -130,7 +130,7 @@ public partial class PayrollSubmissionWorkflow
 		{
 			var id = row.Preview.EmployeeId;
 			await submissionRows.InsertAsync(new PayrollSubmissionEmployee(GuidGenerator.Create(), access.TenantId,
-				batch.Id, id, row.Preview.Id, evidence.Seal(row), row.Snapshot.NetPay));
+				batch.Id, id, row.Preview.Id, Evidence.Seal(row), row.Snapshot.NetPay));
 			if (staffClaims.TryGetValue(id, out var existing))
 			{
 				// Claims stay tracked for the full transaction, including newly inserted parent claims.

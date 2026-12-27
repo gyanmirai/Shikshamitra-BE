@@ -69,6 +69,8 @@ public class ResolvePayrollSubmissionCommand
 	[MinLength(1), MaxLength(1000)] public Guid[]? EmployeeIds { get; set; }
 }
 
+public record PayrollSubmissionSummaryDto(int TotalCount, int PendingSections, int PendingApprovals, bool HasCorrections);
+
 public record PayrollSubmissionDto(Guid Id, string Month, string State, int Version, int StaffCount,
 	decimal NetPay, Guid SubmitterId, Guid ApproverId, bool SelfFinalization, DateTime SubmittedAt,
 	DateTime? ResolvedAt, string? ReasonCode, bool IsStale, string[] AllowedActions,
@@ -77,6 +79,30 @@ public record PayrollSubmissionDto(Guid Id, string Month, string State, int Vers
 	bool SalaryVisible = true, Guid? CycleId = null, Guid[]? ReturnedEmployeeIds = null);
 
 public record PayrollSubmissionDetailDto(PayrollSubmissionDto Submission, List<RunPayrollItem> Items);
+
+public class PayrollSubmissionPageInput : PayrollPreviewMonthInput
+{
+	[Range(0, 500000)] public int Offset { get; set; }
+	[Range(1, 100)] public int Size { get; set; } = 25;
+	public Guid? FocusId { get; set; }
+	public Guid? CycleId { get; set; }
+	public bool SectionsOnly { get; set; }
+	public bool LatestOnly { get; set; }
+}
+
+public class PayrollSubmissionStaffInput
+{
+	[Range(0, 500000)] public int Offset { get; set; }
+	[Range(1, 100)] public int Size { get; set; } = 25;
+	[MaxLength(256)] public string? Search { get; set; }
+	[RegularExpression("^(staff|payableDays|netPay)$")] public string Sort { get; set; } = "staff";
+	public bool Descending { get; set; }
+}
+
+public record PayrollSubmissionPageDto(List<PayrollSubmissionDto> Items, int Offset,
+	PayrollSubmissionSummaryDto Summary, Guid? RecommendedId);
+
+public record PayrollSubmissionStaffPageDto(PayrollSubmissionDto Submission, List<RunPayrollItem> Items, int TotalCount);
 
 public interface IPayrollApprovalAppService : IApplicationService
 {
@@ -88,7 +114,10 @@ public interface IPayrollApprovalAppService : IApplicationService
 	Task<List<PayrollApproverDto>> GetSectionReviewersAsync(Guid stageId, Guid roleId);
 	Task<PayrollApprovalSettingsDto> ConfigureSectionsAsync(ConfigurePayrollSectionsCommand command);
 	Task<PayrollApprovalSettingsDto> ChangeModeAsync(string action, PayrollApprovalSettingsCommand command);
+	Task<PayrollSubmissionSummaryDto> GetSummaryAsync(PayrollPreviewMonthInput input);
 	Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input);
+	Task<PayrollSubmissionPageDto> GetPageAsync(PayrollSubmissionPageInput input);
+	Task<PayrollSubmissionStaffPageDto> GetStaffPageAsync(Guid id, PayrollSubmissionStaffInput input);
 	Task<PayrollSubmissionDetailDto> GetAsync(Guid id);
 	Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id);
 	Task<List<PayrollSectionAssignmentOptionDto>> GetSectionAssignmentsAsync(PayrollSectionAssignmentInput input);

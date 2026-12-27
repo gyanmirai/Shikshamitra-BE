@@ -35,8 +35,8 @@ public partial class PayrollSubmissionWorkflow
 				!await access.CoversAsync(access.ActorId, ids)) throw new AbpAuthorizationException();
 		}
 
-		await previews.EnsureCurrentAsync(command.PreviewRunId, period, academicYear, ids);
-		var ready = await evidence.ReadCurrentAsync(access.TenantId, command.PreviewRunId, revision, period, academicYear, ids)
+		await Previews.EnsureCurrentAsync(command.PreviewRunId, period, academicYear, ids);
+		var ready = await Evidence.ReadCurrentAsync(access.TenantId, command.PreviewRunId, revision, period, academicYear, ids)
 			?? throw new BusinessException("PAYROLL_SUBMISSION_REVIEW_REQUIRED");
 		var routes = access.SectionRoutes(setting);
 		var assignments = previous?.GetProperty<string>("ReviewSections") is { } json
@@ -57,7 +57,7 @@ public partial class PayrollSubmissionWorkflow
 		if (combined)
 		{
 			var approver = await SelectApproverAsync(setting, ids);
-			var facts = await reviewEvidence.ReadEvidenceAsync(ready.ToDictionary(x => x.Item.EmployeeId, x => x.Snapshot));
+			var facts = await ReviewEvidence.ReadEvidenceAsync(ready.ToDictionary(x => x.Item.EmployeeId, x => x.Snapshot));
 			var proof = facts.ToDictionary(x => x.Key, x => PayrollSubmissionEvidence.Fingerprint(new { x.Value, Stage = stages[x.Key] }));
 			if (previous != null)
 			{
@@ -97,13 +97,13 @@ public partial class PayrollSubmissionWorkflow
 			if (parent != null) batch.SetFinalReviewer(parent.ApproverId);
 			results.Add(await DescribeAsync(batch, new(true, false, false), setting, false));
 			await WriteAuditAsync(batch, setting, "submit-sections", null);
-			await notifications.PayrollChangedAsync(batch);
+			await Notifications.PayrollChangedAsync(batch);
 		}
 		if (parent != null)
 		{
 			parent.UpdateReviewProgress(outstanding.Order().ToArray(), results.Count > 0);
 			await WriteAuditAsync(parent, setting, "submit-combined", null);
-			if (parent.State == PayrollSubmission.Pending) await notifications.PayrollChangedAsync(parent);
+			if (parent.State == PayrollSubmission.Pending) await Notifications.PayrollChangedAsync(parent);
 			results.Add(await DescribeAsync(parent, new(true, false, false), setting, false));
 		}
 		return results;

@@ -54,7 +54,7 @@ public partial class PayrollSnapshotRefresher
 	{
 		if (!correctionEmployeeId.HasValue)
 		{
-			await lateArrivalDeductionAdjustmentService.SyncAsync(
+			var changed = await lateArrivalDeductionAdjustmentService.SyncAsync(
 				internalMonthYear,
 				year,
 				month,
@@ -62,7 +62,13 @@ public partial class PayrollSnapshotRefresher
 				inputs.AttendanceByEmployee,
 				inputs.ShiftsById,
 				payrollContextByEmployee.ToDictionary(x => x.Key, x => x.Value.ResolvedPolicies));
-			return await adjustmentReader.GetByEmployeeAsync(internalMonthYear, scopedEmployees.Select(x => x.Id).ToList());
+			if (changed.Count > 0)
+			{
+				var refreshed = await adjustmentReader.GetByEmployeeAsync(internalMonthYear, changed);
+				foreach (var id in changed)
+					inputs.AdjustmentsByEmployee[id] = refreshed.GetValueOrDefault(id) ?? [];
+			}
+			return inputs.AdjustmentsByEmployee;
 		}
 
 		// Recalculate this derived adjustment in memory. A correction draft must not write attendance penalties.

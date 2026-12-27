@@ -12,6 +12,10 @@ public class RunPayrollReadinessSummary
 	public int EmployeeCount { get; set; }
 	public int SnapshotCount { get; set; }
 	public int ReviewedCount { get; set; }
+	public int? ReviewResetCount { get; set; }
+	public int? BlockedCount { get; set; }
+	public int? ReadyForReviewCount { get; set; }
+	public int? SubmittedCount { get; set; }
 	public int LockedCount { get; set; }
 	public int AttendanceFoundCount { get; set; }
 	public int MissingAttendanceCount { get; set; }

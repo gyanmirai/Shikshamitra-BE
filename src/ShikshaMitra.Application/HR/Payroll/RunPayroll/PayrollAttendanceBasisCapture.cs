@@ -74,6 +74,7 @@ internal sealed class PayrollAttendanceBasisBatch(
 		var flags = false;
 		var currentZoneUnavailable = false;
 		var days = new List<FrozenPayrollDay>(last.Day);
+		FrozenAttendancePolicy? previousPolicy = null;
 		for (var date = first; date <= last; date = date.AddDays(1))
 		{
 			var row = rowByDate.GetValueOrDefault(date);
@@ -89,14 +90,16 @@ internal sealed class PayrollAttendanceBasisBatch(
 			{
 				try
 				{
-					var daily = await policies.ResolveAttendanceAsync(employee.Id, date.ToDateTime(TimeOnly.MinValue));
-					dailyPolicy = FrozenAttendancePolicy.From(daily.Policy);
+					dailyPolicy = previousPolicy is not null && policies.CanReuseAttendanceCalendar(employee.Id, date.AddDays(-1), date)
+						? previousPolicy
+						: FrozenAttendancePolicy.From((await policies.ResolveAttendanceAsync(employee.Id, date.ToDateTime(TimeOnly.MinValue))).Policy);
 				}
 				catch (Exception error) when (error is BusinessException or EntityNotFoundException)
 				{
 					if (evidence.Mode == FrozenAttendanceMode.ApprovedHalfTimed) flags = true;
 				}
 			}
+			previousPolicy = dailyPolicy;
 			var fallback = evidence.MayUseCurrentZone && employment &&
 				assignment is not null && assignment.EndTime > assignment.StartTime &&
 				basis.WorkingUnitsByDate?.GetValueOrDefault(date) > 0m &&

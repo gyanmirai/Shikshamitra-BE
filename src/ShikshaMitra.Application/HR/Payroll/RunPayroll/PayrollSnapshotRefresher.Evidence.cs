@@ -52,10 +52,11 @@ public partial class PayrollSnapshotRefresher
 			}
 		}
 		var settlementEmployees = computedItems.Select(x => x.EmployeeId).ToList();
-		var settlements = await payslipCorrections.GetListAsync(x => x.Status == "APPLIED" &&
-			x.SettlementMonth == internalMonthYear && settlementEmployees.Contains(x.EmployeeId));
+		var settlements = (await payslipCorrections.GetListAsync(x => x.Status == "APPLIED" &&
+			x.SettlementMonth == internalMonthYear && settlementEmployees.Contains(x.EmployeeId)))
+			.ToLookup(x => x.EmployeeId);
 		foreach (var item in computedItems)
-			foreach (var settlement in settlements.Where(x => x.EmployeeId == item.EmployeeId).OrderBy(x => x.CompletedAt).ThenBy(x => x.Id))
+			foreach (var settlement in settlements[item.EmployeeId].OrderBy(x => x.CompletedAt).ThenBy(x => x.Id))
 				PayslipSettlementProjection.Apply(item, settlement);
 		await rehirePay.AddIssuesAsync(computedItems, internalMonthYear, year, month);
 	}

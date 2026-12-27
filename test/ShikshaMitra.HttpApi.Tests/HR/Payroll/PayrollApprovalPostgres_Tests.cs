@@ -40,7 +40,7 @@ namespace ShikshaMitra.HR.Payroll;
 
 [Collection(ApiTestCollection.Name)]
 [Trait("Database", "PostgreSQL")]
-public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory factory)
+public partial class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory factory)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<PayrollApprovalPostgresTestFactory>
 {
 	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
@@ -94,6 +94,9 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		});
 		using var approver = Factory.CreateClient();
 		approver.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, approverId.ToString());
+		var period = $"?month={month}&academicYearId={academicYearId}";
+		var summaryUrl = $"{submissionsUrl}/summary{period}";
+		(await GetAndReadAsync<PayrollSubmissionSummaryDto>(summaryUrl)).ShouldBe(new PayrollSubmissionSummaryDto(0, 0, 0, false));
 		using var configure = await Client.PutAsJsonAsync(settingsUrl, new ConfigurePayrollApprovalCommand
 		{ ApproverId = approverId, Reason = "Synthetic designated approver" });
 		configure.StatusCode.ShouldBe(HttpStatusCode.OK, await configure.Content.ReadAsStringAsync());
@@ -157,6 +160,19 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 
 		await using var notices = await Factory.UseHrNotificationsAsync();
 		var first = await SubmitAsync(ids[0]);
+		(await approver.GetFromJsonAsync<PayrollSubmissionSummaryDto>(summaryUrl, JsonOptions))
+			.ShouldBe(new PayrollSubmissionSummaryDto(1, 0, 1, false));
+		(await employee.GetFromJsonAsync<PayrollSubmissionSummaryDto>(summaryUrl, JsonOptions))
+			.ShouldBe(new PayrollSubmissionSummaryDto(0, 0, 0, false));
+		var listed = await approver.GetFromJsonAsync<List<PayrollSubmissionDto>>(submissionsUrl + period, JsonOptions);
+		listed!.Single().AllowedActions.ShouldContain("finalize");
+		listed!.Single().IsStale.ShouldBeFalse();
+		var principalPage = await approver.GetFromJsonAsync<PayrollSubmissionPageDto>($"{submissionsUrl}/page{period}", JsonOptions);
+		principalPage!.RecommendedId.ShouldBe(first.Id);
+		principalPage.Items.Single().AllowedActions.ShouldContain("finalize");
+		var ownPage = await employee.GetFromJsonAsync<PayrollSubmissionPageDto>($"{submissionsUrl}/page{period}", JsonOptions);
+		ownPage!.Items.ShouldBeEmpty();
+		ownPage.Summary.TotalCount.ShouldBe(0);
 		await UndecidedLeaveStaysVisibleWithoutChangingPayrollAsync();
 		using (var denied = await Client.PostAsJsonAsync($"{submissionsUrl}/{first.Id}/finalize", FinalizeCommand(first)))
 			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await denied.Content.ReadAsStringAsync());
@@ -171,6 +187,22 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		firstFinal.State.ShouldBe(PayrollSubmission.Finalized);
 		var replay = await PostAsync<PayrollSubmissionDto>(approver, $"{submissionsUrl}/{first.Id}/finalize", firstConfirm);
 		replay.Version.ShouldBe(firstFinal.Version);
+		await WithDatabaseAsync(async db =>
+		{
+			var snapshot = await db.Set<PayrollRunItemSnapshot>().AsNoTracking()
+				.SingleAsync(x => x.MonthYear == month && x.EmployeeId == ids[0]);
+			snapshot.IsLocked.ShouldBeTrue();
+			snapshot.ReviewStatus.ShouldBe(ReviewStatuses.Locked);
+			var slip = await db.Set<SalarySlip>().AsNoTracking()
+				.SingleAsync(x => x.MonthYear == month && x.EmployeeId == ids[0]);
+			slip.Status.ShouldBe(SalarySlipStatus.Finalized);
+			slip.PayrollBankAccountId.ShouldBe(bankAccountId);
+			slip.PayrollExpenseId.ShouldBe(first.Id);
+			var sourceKey = $"payroll:{first.Id:N}";
+			var expense = await db.Set<Finance.Accounts.Incomes.Transaction>().AsNoTracking().SingleAsync(x => x.SourceKey == sourceKey);
+			expense.BankAccountId.ShouldBe(bankAccountId);
+			expense.Amount.ShouldBe(slip.NetSalary);
+		});
 		await approver.GetAsync($"{exportsUrl}/{approverSheet.Id}/download").ShouldRejectAsync("PAYROLL_REVIEW_SHEET_EXPIRED", HttpStatusCode.Conflict);
 
 		var documentId = Guid.Empty;
@@ -245,6 +277,54 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		inbox.Single(x => x.EventKey == HrNotificationEventKeys.PayrollReturned).UserId.ShouldBe(hrId);
 		inbox.Single(x => x.EventKey == HrNotificationEventKeys.PayslipIssued && x.UserId == operatorId).Link.ShouldEndWith("/dashboard/my-payslips");
 		inbox.ShouldAllBe(x => !(x.Title + x.Body).Contains("9900") && !(x.Title + x.Body).Contains("9,900"));
+
+		// A second chunk of historical decisions should add a bounded set of queries, regardless of
+		// staff count. Equal submission times also exercise the stable ID tiebreaker across chunks.
+		var before = factory.Barrier.ReadCounts.Selects;
+		var initialSummary = await GetAndReadAsync<PayrollSubmissionSummaryDto>(summaryUrl);
+		var summaryReads = factory.Barrier.ReadCounts.Selects - before;
+		before = factory.Barrier.ReadCounts.Selects;
+		var initialList = await GetAndReadAsync<List<PayrollSubmissionDto>>(submissionsUrl + period);
+		var listReads = factory.Barrier.ReadCounts.Selects - before;
+		initialSummary.TotalCount.ShouldBe(initialList.Count);
+		await WithDatabaseAsync(async db =>
+		{
+			var original = await db.Set<PayrollSubmission>().SingleAsync(x => x.Id == first.Id);
+			var row = await db.Set<PayrollSubmissionEmployee>().SingleAsync(x => x.SubmissionId == first.Id);
+			for (var index = 0; index < 81; index++)
+			{
+				// The final batch has incomplete membership and must be invisible, including to managers.
+				var copy = new PayrollSubmission(Guid.NewGuid(), TenantId, academicYearId, month, original.SourceRunId,
+					original.InputRevision, hrId, approverId, false, settings.Version, null, row.NetPay,
+					index == 80 ? 2 : 1, original.SubmittedAt);
+				copy.Resolve(1, PayrollSubmission.Withdrawn, original.SubmittedAt, "withdraw");
+				db.Add(copy);
+				db.Add(new PayrollSubmissionEmployee(Guid.NewGuid(), TenantId, copy.Id, row.EmployeeId,
+					row.PreviewEmployeeId, row.EvidenceDigest, row.NetPay));
+			}
+		});
+		before = factory.Barrier.ReadCounts.Selects;
+		var expanded = await GetAndReadAsync<PayrollSubmissionSummaryDto>(summaryUrl);
+		(factory.Barrier.ReadCounts.Selects - before).ShouldBeLessThanOrEqualTo(summaryReads + 10);
+		expanded.ShouldBe(initialSummary with { TotalCount = initialSummary.TotalCount + 80 });
+		before = factory.Barrier.ReadCounts.Selects;
+		var history = await GetAndReadAsync<List<PayrollSubmissionDto>>(submissionsUrl + period);
+		(factory.Barrier.ReadCounts.Selects - before).ShouldBeLessThanOrEqualTo(listReads + 10);
+		history.Select(x => x.Id).Distinct().Count().ShouldBe(expanded.TotalCount);
+		history.Count.ShouldBe(expanded.TotalCount);
+		var pageUrl = $"{submissionsUrl}/page{period}&size=25";
+		var page = await GetAndReadAsync<PayrollSubmissionPageDto>($"{pageUrl}&offset=25");
+		page.Summary.ShouldBe(expanded);
+		page.Items.Select(x => x.Id).ShouldBe(history.Skip(25).Take(25).Select(x => x.Id));
+		var focused = await GetAndReadAsync<PayrollSubmissionPageDto>($"{pageUrl}&focusId={history[72].Id}");
+		focused.Offset.ShouldBe(50);
+		focused.Items.Select(x => x.Id).ShouldBe(history.Skip(50).Take(25).Select(x => x.Id));
+		var missing = await GetAndReadAsync<PayrollSubmissionPageDto>($"{pageUrl}&focusId={Guid.NewGuid()}");
+		missing.Items.ShouldBeEmpty();
+		missing.Offset.ShouldBe(0);
+		missing.RecommendedId.ShouldBeNull();
+		missing.Summary.ShouldBe(expanded);
+		await CheckLargeStaffPageAsync(first.Id, ids[0]);
 
 		static IQueryable<Employee> EligibleStaff(ShikshaMitraDbContext db) =>
 			db.Set<Employee>().Where(x => x.DateOfJoining < new DateOnly(2027, 1, 1)

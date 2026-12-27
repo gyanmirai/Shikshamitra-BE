@@ -49,6 +49,8 @@ public class PayrollRegisterInput : PayrollPageInput
 	public Guid? AcademicYearId { get; set; }
 	public bool RowsOnly { get; set; }
 	public bool IncludePreview { get; set; }
+	public bool Compact { get; set; }
+	public Guid? EmployeeId { get; set; }
 	public string? Sort { get; set; }
 	public bool Descending { get; set; }
 	public string? ReviewState { get; set; }

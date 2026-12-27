@@ -37,12 +37,15 @@ public class CashActivitySummaryApi_Tests(FinanceReceiptApiTestFactory factory) 
 			var repository = services.GetRequiredService<IRepository<CashCollection, Guid>>();
 			foreach (var (reference, amount) in new[] { ("BENCHES-A", 100m), ("BENCHES-B", 900m) })
 			{
+				// Spend these future-dated sources in full: the school is shared, and any cash left in its pool
+				// cannot be deposited today, which breaks the bulk deposit tests that run after this one.
+				var standalone = amount == 900m ? 25m : 0m;
 				var cash = new CashCollection(Guid.NewGuid(), tenantId, year, Guid.NewGuid(), reference,
-					null, reference, "Cash payer", amount + 25m, paidAt.AddDays(-1), Guid.NewGuid(), null, null);
+					null, reference, "Cash payer", amount + standalone, paidAt.AddDays(-1), Guid.NewGuid(), null, null);
 				var allocationId = Guid.NewGuid();
 				cash.SpendAvailable(allocationId, "New benches", amount, paidAt);
 				cash.ExtraProperties["ExpenseTransaction:" + allocationId.ToString("N")] = transactionId.ToString();
-				if (amount == 900m) cash.SpendAvailable(standaloneId, "New benches", 25m, paidAt.AddMinutes(-1));
+				if (standalone > 0m) cash.SpendAvailable(standaloneId, "New benches", standalone, paidAt.AddMinutes(-1));
 				await repository.InsertAsync(cash);
 			}
 			await uow.CompleteAsync();

@@ -2,14 +2,26 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.Services;
+using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public partial class PayrollSnapshotRefresher
+public class PayrollSnapshotAttendanceAdjustments(
+	PayrollApprovedLeaveResolver payrollApprovedLeaveResolver,
+	PayrollLateArrivalDeductionAdjustmentService lateArrivalDeductionAdjustmentService,
+	PayrollAdjustmentReader adjustmentReader) : ITransientDependency
 {
+	internal Task<Dictionary<Guid, IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>>> ResolveLeaveAsync(
+		List<Employee> employees, int year, int month, PayrollComputationInputs inputs,
+		Dictionary<Guid, PayrollEmployeeComputationContext> contexts, PayrollCorrectionInputs? correction) =>
+		correction is null
+			? ResolveApprovedLeaveAsync(employees, year, month, contexts)
+			: ResolveCorrectionLeaveAsync(correction.EmployeeId, inputs.AttendanceByEmployee[correction.EmployeeId],
+				employees, year, month, contexts, correction.Frozen);
+
 	private async Task<Dictionary<Guid, IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>>> ResolveApprovedLeaveAsync(
 		List<Employee> scopedEmployees, int year, int month,
 		IReadOnlyDictionary<Guid, PayrollEmployeeComputationContext> payrollContextByEmployee)
@@ -47,12 +59,11 @@ public partial class PayrollSnapshotRefresher
 		return leave;
 	}
 
-	private async Task<Dictionary<Guid, List<PayrollAdjustment>>> ResolveLateArrivalAdjustmentsAsync(
+	internal async Task<Dictionary<Guid, List<PayrollAdjustment>>> ResolveLateArrivalAdjustmentsAsync(
 		string internalMonthYear, int year, int month, List<Employee> scopedEmployees, PayrollComputationInputs inputs,
-		IReadOnlyDictionary<Guid, PayrollEmployeeComputationContext> payrollContextByEmployee, Guid? correctionEmployeeId,
-		FrozenCorrectionCalculation? frozen)
+		IReadOnlyDictionary<Guid, PayrollEmployeeComputationContext> payrollContextByEmployee, PayrollCorrectionInputs? correction)
 	{
-		if (!correctionEmployeeId.HasValue)
+		if (correction is null)
 		{
 			await lateArrivalDeductionAdjustmentService.SyncAsync(
 				internalMonthYear,
@@ -72,17 +83,16 @@ public partial class PayrollSnapshotRefresher
 		adjustments.RemoveAll(x => x.SourceType == PayrollAdjustmentSourceTypes.LateArrivalSalaryDeduction);
 		if (payrollContextByEmployee.TryGetValue(employee.Id, out var context))
 		{
-			var desired = frozen is null
+			var desired = correction.Frozen is null
 				? PayrollLateArrivalDeductionCalculator.Calculate(internalMonthYear, year, month, employee,
-					inputs.AttendanceByEmployee[employee.Id], ResolveShift(employee, inputs.ShiftsById), context.ResolvedPolicies.AttendancePolicy)
-				: CalculateFrozenDeduction(frozen, employee.Id, internalMonthYear, context.Basis.EmploymentEndDate);
+					inputs.AttendanceByEmployee[employee.Id], inputs.ShiftsById.GetValueOrDefault(employee.Id), context.ResolvedPolicies.AttendancePolicy)
+				: CalculateFrozenDeduction(correction.Frozen, employee.Id, internalMonthYear, context.Basis.EmploymentEndDate);
 			if (desired != null) adjustments.Add(new PayrollAdjustment(previous?.Id ?? desired.SourceId, employee.TenantId,
 				internalMonthYear, employee.Id, PayrollLateArrivalDeductionCalculator.AdjustmentName, desired.Amount, false,
 				PayrollLateArrivalDeductionCalculator.AdjustmentReason, desired.Description,
 				PayrollAdjustmentSourceTypes.LateArrivalSalaryDeduction, desired.SourceId, true));
 		}
-		inputs.AdjustmentsByEmployee[employee.Id] = adjustments;
-		return inputs.AdjustmentsByEmployee;
+		return new Dictionary<Guid, List<PayrollAdjustment>> { [employee.Id] = adjustments };
 	}
 
 	private static PayrollLateArrivalDeductionCalculation? CalculateFrozenDeduction(FrozenCorrectionCalculation frozen,

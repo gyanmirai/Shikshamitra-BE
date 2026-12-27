@@ -2,18 +2,21 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.Common;
-using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Payroll.Statutory;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public partial class PayrollSnapshotRefresher
+public class PayrollSnapshotEvidence(
+	PfEligibilityResolver pfEligibilityResolver,
+	IRepository<PayslipCorrection, Guid> payslipCorrections,
+	RehirePayOverlapService rehirePay) : ITransientDependency
 {
-	private async Task AddStatutoryAndSettlementEvidenceAsync(
-		List<RunPayrollItem> computedItems, PayrollComputationInputs inputs, string internalMonthYear, int year, int month)
+	internal async Task ApplyAsync(
+		List<RunPayrollItem> computedItems, PayrollCompensationInputs inputs, string internalMonthYear, int year, int month)
 	{
 		// Keep the ESIC blocker even when another policy forced the setup-only row.
 		foreach (var item in computedItems)
@@ -52,32 +55,12 @@ public partial class PayrollSnapshotRefresher
 			}
 		}
 		var settlementEmployees = computedItems.Select(x => x.EmployeeId).ToList();
-		var settlements = await payslipCorrections.GetListAsync(x => x.Status == "APPLIED" &&
-			x.SettlementMonth == internalMonthYear && settlementEmployees.Contains(x.EmployeeId));
+		var settlements = (await payslipCorrections.GetListAsync(x => x.Status == "APPLIED" &&
+			x.SettlementMonth == internalMonthYear && settlementEmployees.Contains(x.EmployeeId)))
+			.ToLookup(x => x.EmployeeId);
 		foreach (var item in computedItems)
-			foreach (var settlement in settlements.Where(x => x.EmployeeId == item.EmployeeId).OrderBy(x => x.CompletedAt).ThenBy(x => x.Id))
+			foreach (var settlement in settlements[item.EmployeeId].OrderBy(x => x.CompletedAt).ThenBy(x => x.Id))
 				PayslipSettlementProjection.Apply(item, settlement);
 		await rehirePay.AddIssuesAsync(computedItems, internalMonthYear, year, month);
 	}
-
-	private static (PayrollBasisDaysResult Basis, Dictionary<DateOnly, decimal> WorkingUnitsByDate) ResolveFrozenBasis(
-		FrozenPayrollAttendanceBasis frozenBasis, Employee employee)
-	{
-		if (!frozenBasis.Days.Any(day => day.EmploymentEligible))
-			throw FrozenPayrollAttendanceBasis.Invalid();
-		var lastDay = frozenBasis.Days.Where(day => day.EmploymentEligible).Max(day => day.Date);
-		lastDay = CorrectedLastDay(employee, lastDay);
-		var workingUnitsByDate = frozenBasis.Days.ToDictionary(day => day.Date, day => day.MaximumPayableUnits);
-		var basis = new PayrollBasisDaysResult(frozenBasis.BasisDays, frozenBasis.DayCalculationMode,
-			frozenBasis.UsedDefaultDayCalculation, WorkingUnitsByDate: workingUnitsByDate)
-		{
-			EmploymentEndDate = lastDay
-		};
-		return (basis, workingUnitsByDate);
-	}
-
-	/// <summary>An exit entered after payment ends the corrected pay on the recorded last day, even before the month began.</summary>
-	private static DateOnly CorrectedLastDay(Employee employee, DateOnly lastDay) =>
-		employee.EmployeeStatusType is not (null or EmployeeStatusType.Active) && employee.StatusEffectiveDate is { } exit && exit < lastDay
-			? exit : lastDay;
 }

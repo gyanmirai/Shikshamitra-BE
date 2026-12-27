@@ -1,54 +1,25 @@
-using ShikshaMitra.HR.WorkShifts;
-using Microsoft.Extensions.Logging;
-using ShikshaMitra.Common;
-using ShikshaMitra.HR.AttendanceAndLeaves;
-using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Employees.Payroll;
-using ShikshaMitra.HR.Payroll.Compensation;
-using ShikshaMitra.HR.Payroll.Services;
-using ShikshaMitra.HR.Payroll.SalarySlips;
-using ShikshaMitra.HR.Payroll.Settings;
-using ShikshaMitra.HR.Payroll.Statutory;
-using ShikshaMitra.HR.Policies;
-using ShikshaMitra.TenantSettings;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public partial class PayrollSnapshotRefresher(
+/// <summary>Owns payroll scope, issued-row immutability and publication. Correction drafts never publish.</summary>
+public class PayrollSnapshotRefresher(
 	IEmployeeRepository employeeRepository,
-	IEmployeePayrollDetailsRepository payrollDetailsRepository,
-	IEmployeePayrollComponentRepository payrollComponentRepository,
-	EmployeeShiftResolver shiftResolver,
-	ISalarySlipRepository salarySlipRepository,
-	HrPolicyResolver hrPolicyResolver,
-	PayrollCalendarResolver payrollCalendarResolver,
-	PayrollApprovedLeaveResolver payrollApprovedLeaveResolver,
-	PayrollComponentVersionResolver componentVersionResolver,
-	PayrollAdjustmentReader adjustmentReader,
-	PayrollLateArrivalDeductionAdjustmentService lateArrivalDeductionAdjustmentService,
-	PayrollScopedEmployeeResolver scopedEmployeeResolver,
-	PayrollRunSnapshotStore snapshotStore,
-	PayrollAttendanceBasisCapture attendanceBasisCapture,
-	IPayrollInputRevisionStore inputRevisions,
 	IAsyncQueryableExecuter queries,
-	PayrollBasisPreviewResolver basisPreviewResolver,
-	PayrollSnapshotRefreshLookupReader lookupReader,
-	PayrollProvidentFundComponentBuilder providentFundComponentBuilder,
-	PayrollCompensationRevisionResolver compensationRevisionResolver,
-	PayrollEsiContextResolver esiContextResolver,
-	EsiPayrollConfigurationResolver esiConfigurationResolver,
-	IProfessionalTaxRepository professionalTaxRepository,
-	IRepository<PayslipCorrection, Guid> payslipCorrections,
-	RehirePayOverlapService rehirePay, ILogger<PayrollSnapshotRefresher> logger, PfEligibilityResolver pfEligibilityResolver, EmployeeStatutoryProfileResolver statutoryProfiles, PayrollEsiPolicyCompensationRecalculator esiCompensation, SalaryTdsReviewer salaryTds)
-	: ITransientDependency
+	PayrollScopedEmployeeResolver scopedEmployeeResolver,
+	ISalarySlipRepository salarySlipRepository,
+	PayrollRunSnapshotStore snapshotStore,
+	PayrollSnapshotCalculator calculator,
+	SalaryTdsReviewer salaryTds) : ITransientDependency
 {
 	public async Task RefreshForEmployeeIdsAsync(
 		string internalMonthYear,
@@ -92,6 +63,7 @@ public partial class PayrollSnapshotRefresher(
 			.ThenBy(employee => employee.EmployeeCode)
 			.ToList();
 	}
+
 	public async Task RefreshAsync(
 		string internalMonthYear,
 		int year,
@@ -102,8 +74,21 @@ public partial class PayrollSnapshotRefresher(
 		Func<int, Task>? reportProgress = null,
 		Func<Task>? beforePersist = null, PayrollPreviewRun? publishingRun = null)
 	{
-		await ComputeAsync(internalMonthYear, year, month, academicYearId, scopedEmployees,
-			preserveReviewedSnapshots, reportProgress, beforePersist, publishingRun: publishingRun);
+		if (scopedEmployees.Count == 0) return;
+
+		var scopedIds = scopedEmployees.Select(x => x.Id).ToArray();
+		var issued = await salarySlipRepository.GetIssuedSummariesAsync(internalMonthYear, scopedIds);
+		var immutable = issued.Select(x => x.EmployeeId).ToHashSet();
+		immutable.UnionWith(await snapshotStore.GetLockedEmployeeIdsAsync(internalMonthYear, scopedIds));
+		var editable = scopedEmployees.Where(x => !immutable.Contains(x.Id)).ToList();
+		if (editable.Count == 0) return;
+
+		var result = await calculator.CalculateAsync(internalMonthYear, year, month, academicYearId, editable,
+			reportProgress: reportProgress, immutableCount: scopedEmployees.Count - editable.Count);
+		await salaryTds.AddIssuesAsync(result.Items, editable, year, month);
+		if (beforePersist != null) await beforePersist();
+		await snapshotStore.UpsertWithAttendanceBasisAsync(internalMonthYear, result.Items, preserveReviewedSnapshots,
+			result.InputRevision, result.AttendanceEvidence, publishingRun);
 	}
 
 	internal async Task<RunPayrollItem> CalculateCorrectionAsync(Guid employeeId, string monthYear,
@@ -124,60 +109,17 @@ public partial class PayrollSnapshotRefresher(
 		if (attendance.Any(x => x.TenantId != scoped[0].TenantId) || adjustments.Any(x => x.TenantId != scoped[0].TenantId)) throw new BusinessException(HRErrorCodes.PayslipConflict);
 		if (frozen is null)
 			foreach (var day in attendance) PayslipCorrectionAttendanceRules.EnsureValidPunches(day);
-		var items = await ComputeAsync(internalMonth, year, month, academicYearId, scoped, false,
-			correctionEmployeeId: employeeId, correctionAttendance: attendance, correctionAdjustments: adjustments, frozen: frozen);
-		// Months issued without TDS stay correctable. Taking TDS off a payslip needs the same check as Run Payroll.
-		if (reviewMissingTds) await salaryTds.AddIssuesAsync(items, scoped, year, month);
-		var result = items.Single();
+		var correction = new PayrollCorrectionInputs(employeeId, attendance, adjustments, frozen);
+		var calculation = await calculator.CalculateAsync(internalMonth, year, month, academicYearId, scoped, correction);
+		// Keep historical months correctable, but recheck a proposal that removes a TDS deduction.
+		if (reviewMissingTds) await salaryTds.AddIssuesAsync(calculation.Items, scoped, year, month);
+		var result = calculation.Items.Single();
 		result.PayrollAttendanceSource = "payslip_correction";
 		return result;
 	}
-
-	private static List<EmployeePayrollComponent> GetResolvedComponents(
-		ILookup<Guid, EmployeePayrollComponent> resolvedComponentsByEmployee,
-		Guid employeeId,
-		int year,
-		int month) =>
-		PayrollComponentMonthScope.FilterForMonth(resolvedComponentsByEmployee[employeeId], year, month);
-
-	private async Task<List<EmployeePayrollComponent>> GetPayrollComponentsAsync(
-		IReadOnlyDictionary<Guid, PayrollCompensationRevisionResolution> compensationByEmployee,
-		Guid employeeId,
-		int year,
-		int month,
-		bool pfHandledExternally)
-	{
-		var resolution = compensationByEmployee.GetValueOrDefault(employeeId);
-		var components = resolution?.Components.ToList() ?? [];
-		return await providentFundComponentBuilder.AddProvidentFundDeductionAsync(
-			employeeId,
-			pfHandledExternally ? null : resolution?.Revision.PfRuleId,
-			components,
-			year,
-			month);
-	}
-
-	private async Task<Dictionary<Guid, EmployeeWorkSchedule>> GetShiftsByIdAsync(IEnumerable<Employee> employees, int year, int month)
-	{
-		var from = new DateOnly(year, month, 1);
-		var rows = await shiftResolver.LoadAsync(employees.Select(x => x.Id), from, from.AddMonths(1).AddDays(-1));
-		return rows.GroupBy(x => x.EmployeeId).ToDictionary(x => x.Key, x => new EmployeeWorkSchedule(x.ToList()));
-	}
-
-	private static EmployeeWorkSchedule? ResolveShift(
-		Employee employee,
-		IReadOnlyDictionary<Guid, EmployeeWorkSchedule> shiftsById)
-	{
-		return shiftsById.GetValueOrDefault(employee.Id);
-	}
-
-	private sealed record PayrollEmployeeComputationContext(
-		HrResolvedPolicies ResolvedPolicies,
-		IReadOnlyList<ShikshaMitra.HR.Calendar.Holidays.Holiday> WorkCalendarHolidays,
-		Dictionary<DateOnly, decimal> WorkingUnitsByDate,
-		PayrollBasisDaysResult Basis,
-		string HolidayImpactJson,
-		IReadOnlyList<string> PayrollPolicyIssueCodes);
 }
+
+internal sealed record PayrollCorrectionInputs(Guid EmployeeId, IReadOnlyCollection<EmployeeAttendance> Attendance,
+	List<PayrollAdjustment> Adjustments, FrozenCorrectionCalculation? Frozen);
 
 internal sealed record FrozenCorrectionCalculation(FrozenPayrollAttendanceBasis Basis, FrozenAttendanceCandidate Candidate, string? HolidayImpact);

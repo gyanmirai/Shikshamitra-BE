@@ -21,9 +21,9 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 [RemoteService(false), Authorize]
 public class EsiPolicyAppService(IRepository<EsiPolicy, Guid> policies,
 	IRepository<StatutoryRuleVersion, Guid> versions, IPayrollInputRevisionStore fence,
-	EsiConfigurationPeriodGuard periodGuard, IUserScopeService scopes,
-	IEarningComponentRepository earnings, IRepository<Compensation.EmployeeCompensationRevision, Guid> compensation,
-	EsiPolicyArchiveDependencyReader archiveDependencies) : ApplicationService, IEsiPolicyAppService
+	Lazy<EsiConfigurationPeriodGuard> periodGuard, IUserScopeService scopes,
+	Lazy<IEarningComponentRepository> earnings, Lazy<IRepository<Compensation.EmployeeCompensationRevision, Guid>> compensation,
+	Lazy<EsiPolicyArchiveDependencyReader> archiveDependencies) : ApplicationService, IEsiPolicyAppService
 {
 	[Authorize(EsiPermissions.View)]
 	public async Task<List<EsiPolicyDto>> GetListAsync()
@@ -87,7 +87,7 @@ public class EsiPolicyAppService(IRepository<EsiPolicy, Guid> policies,
 		await AuthorizeWriteAsync();
 		await policies.GetAsync(id);
 		var policy = (await ReadAsync()).Single(x => x.Id == id);
-		var dependencies = await archiveDependencies.ReadAsync(id);
+		var dependencies = await archiveDependencies.Value.ReadAsync(id);
 		return new() { Policy = policy, Templates = dependencies, CanArchive = !policy.IsArchived && !policy.IsDefault && dependencies.Count == 0 };
 	}
 	[UnitOfWork(isTransactional: true)]
@@ -99,7 +99,7 @@ public class EsiPolicyAppService(IRepository<EsiPolicy, Guid> policies,
 		if (policy.IsArchived) return;
 		if (policy.ConcurrencyStamp != concurrencyStamp) throw new BusinessException(HRErrorCodes.StatutoryPreviewStale);
 		if (!confirmed) throw new BusinessException(HRErrorCodes.EsiPolicyArchiveConfirmationRequired);
-		var dependencies = await archiveDependencies.ReadAsync(id);
+		var dependencies = await archiveDependencies.Value.ReadAsync(id);
 		if (dependencies.Count > 0)
 			throw new BusinessException(HRErrorCodes.EsiPolicyInUse).WithData("templates", dependencies);
 		policy.Archive();
@@ -107,12 +107,12 @@ public class EsiPolicyAppService(IRepository<EsiPolicy, Guid> policies,
 	}
 	private async Task InsertVersionAsync(EsiPolicy policy, EsiPolicyVersionInput input, int number)
 	{
-		var assigned = (await compensation.GetListAsync(x => x.EsiPolicyId == policy.Id && x.Status == Compensation.CompensationRevisionStatus.Approved)).Select(x => x.EmployeeId).Distinct().ToList();
-		if (assigned.Count > 0) await periodGuard.InvalidateAsync(input.EffectiveFrom.Date, null, assigned);
+		var assigned = (await compensation.Value.GetListAsync(x => x.EsiPolicyId == policy.Id && x.Status == Compensation.CompensationRevisionStatus.Approved)).Select(x => x.EmployeeId).Distinct().ToList();
+		if (assigned.Count > 0) await periodGuard.Value.InvalidateAsync(input.EffectiveFrom.Date, null, assigned);
 		var settings = input.CalculationSettings;
 		settings.Validate();
-		if ((settings.EligibilityComponentId.HasValue && !await earnings.AnyAsync(x => x.Id == settings.EligibilityComponentId && x.IsActive)) ||
-			(settings.CalculationComponentId.HasValue && !await earnings.AnyAsync(x => x.Id == settings.CalculationComponentId && x.IsActive)))
+		if ((settings.EligibilityComponentId.HasValue && !await earnings.Value.AnyAsync(x => x.Id == settings.EligibilityComponentId && x.IsActive)) ||
+			(settings.CalculationComponentId.HasValue && !await earnings.Value.AnyAsync(x => x.Id == settings.CalculationComponentId && x.IsActive)))
 			throw new BusinessException(HRErrorCodes.PayrollComponentInactive);
 		var version = new StatutoryRuleVersion(VersionId(input.IdempotencyKey), CurrentTenant.Id, "ESI", "IN", number,
 			input.EffectiveFrom, null, input.EstablishmentThreshold, input.StandardWageCeiling, input.DisabilityWageCeiling,

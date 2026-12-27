@@ -21,15 +21,15 @@ namespace ShikshaMitra.TenantSettings.SchoolIdentity;
 [Authorize]
 [RemoteService(false)]
 public partial class SchoolIdentityAppService(
-	IRepository<SchoolIdentityProfile, Guid> profiles,
+	Lazy<IRepository<SchoolIdentityProfile, Guid>> profiles,
 	IRepository<SchoolIdentityAsset, Guid> assets,
-	IRepository<SchoolIdentityRevision, Guid> revisions,
-	IBlobContainer blobs,
-	IPermissionChecker permissionChecker,
+	Lazy<IRepository<SchoolIdentityRevision, Guid>> revisions,
+	Lazy<IBlobContainer> blobs,
+	Lazy<IPermissionChecker> permissionChecker,
 	SchoolIdentityScopeAccess access,
 	SchoolIdentityReadService reader,
-	SchoolIdentityDocumentService documents,
-	IRepository<IdentityUser, Guid> identityUsers,
+	Lazy<SchoolIdentityDocumentService> documents,
+	Lazy<IRepository<IdentityUser, Guid>> identityUsers,
 	ITenantRepository tenants) : ApplicationService, ISchoolIdentityAppService
 {
 	public async Task<SchoolIdentityProfileDto> GetAsync(SchoolIdentityContextDto input)
@@ -37,8 +37,8 @@ public partial class SchoolIdentityAppService(
 		await AuthorizationService.CheckAsync(SchoolIdentityPermissions.View);
 		var year = await access.EnsureAsync(input.BoardId, input.MediumId, organizationId: input.OrganizationId);
 		var result = await reader.ReadAsync(input.BoardId, input.MediumId, year,
-			await permissionChecker.IsGrantedAsync(SchoolIdentityPermissions.AccessSignature), organizationId: input.OrganizationId);
-		result.CanManage = await permissionChecker.IsGrantedAsync(input.BoardId.HasValue
+			await permissionChecker.Value.IsGrantedAsync(SchoolIdentityPermissions.AccessSignature), organizationId: input.OrganizationId);
+		result.CanManage = await permissionChecker.Value.IsGrantedAsync(input.BoardId.HasValue
 			? SchoolIdentityPermissions.ManageOverrides : SchoolIdentityPermissions.ManageDefaults)
 			&& await access.CanManageAsync(input.BoardId, input.MediumId, year, input.OrganizationId);
 		return result;
@@ -61,14 +61,14 @@ public partial class SchoolIdentityAppService(
 		{
 			profile = new(GuidGenerator.Create(), CurrentTenant.Id!.Value, year, input.BoardId, input.MediumId, input.OrganizationId);
 			profile.Replace(choices, profile.ConcurrencyStamp);
-			await profiles.InsertAsync(profile, autoSave: true);
+			await profiles.Value.InsertAsync(profile, autoSave: true);
 		}
 		else
 		{
 			profile.Replace(choices, input.ConcurrencyStamp);
-			await profiles.UpdateAsync(profile, autoSave: true);
+			await profiles.Value.UpdateAsync(profile, autoSave: true);
 		}
-		await revisions.InsertAsync(new(GuidGenerator.Create(), profile, "Updated school identity"));
+		await revisions.Value.InsertAsync(new(GuidGenerator.Create(), profile, "Updated school identity"));
 		return await GetAsync(new() { BoardId = input.BoardId, MediumId = input.MediumId, OrganizationId = input.OrganizationId });
 	}
 
@@ -109,7 +109,7 @@ public partial class SchoolIdentityAppService(
 			ConcurrencyStamp = input.TargetConcurrencyStamp, Choices = SchoolIdentityMapping.Dto(source.Choices, true)
 		});
 		var target = await reader.FindAsync(input.TargetBoardId, input.TargetMediumId, input.TargetOrganizationId);
-		await revisions.InsertAsync(new(GuidGenerator.Create(), target!, $"Copied from profile {source.Id}"));
+		await revisions.Value.InsertAsync(new(GuidGenerator.Create(), target!, $"Copied from profile {source.Id}"));
 		return result;
 	}
 
@@ -127,7 +127,7 @@ public partial class SchoolIdentityAppService(
 		var name = Path.GetFileName(fileName);
 		if (string.IsNullOrWhiteSpace(name) || name.Length > 256) throw new BusinessException(SchoolIdentityErrorCodes.FileNameInvalid);
 		var blobName = $"school-identity/{CurrentTenant.Id:N}/{id:N}";
-		await blobs.SaveAsync(blobName, bytes, overrideExisting: false);
+		await blobs.Value.SaveAsync(blobName, bytes, overrideExisting: false);
 		var asset = new SchoolIdentityAsset(id, CurrentTenant.Id!.Value, kind, blobName, name, type, bytes.LongLength, width, height, boardId, mediumId, organizationId);
 		await assets.InsertAsync(asset, autoSave: true);
 		return SchoolIdentityMapping.Dto(asset);
@@ -152,7 +152,7 @@ public partial class SchoolIdentityAppService(
 			if (!asset.IsRetained) throw new AbpAuthorizationException();
 			await access.EnsureAsync(asset.EducationBoardId, asset.EducationMediumId, organizationId: asset.OrganizationId);
 		}
-		return new() { Content = await blobs.GetAllBytesAsync(asset.BlobName), ContentType = asset.ContentType, FileName = asset.FileName };
+		return new() { Content = await blobs.Value.GetAllBytesAsync(asset.BlobName), ContentType = asset.ContentType, FileName = asset.FileName };
 	}
 
 	public async Task<SchoolBrandingDto> GetBrandingAsync()
@@ -185,7 +185,7 @@ public partial class SchoolIdentityAppService(
 		if (ifNoneMatch?.Split(',').Select(value => value.Trim()).Any(value => value == "*" || value == tag || value == "W/" + tag) == true)
 			return new() { ContentType = asset.ContentType, EntityTag = tag, NotModified = true };
 		// Uploaded assets are immutable; replacing an image creates a new asset ID.
-		return new() { Content = await blobs.GetAllBytesAsync(asset.BlobName), ContentType = asset.ContentType,
+		return new() { Content = await blobs.Value.GetAllBytesAsync(asset.BlobName), ContentType = asset.ContentType,
 			EntityTag = tag };
 	}
 
@@ -193,7 +193,7 @@ public partial class SchoolIdentityAppService(
 	{
 		await AuthorizationService.CheckAsync(SchoolIdentityPermissions.View);
 		var year = await access.EnsureAsync(input.BoardId, input.MediumId, organizationId: input.OrganizationId);
-		var signature = await permissionChecker.IsGrantedAsync(SchoolIdentityPermissions.AccessSignature);
+		var signature = await permissionChecker.Value.IsGrantedAsync(SchoolIdentityPermissions.AccessSignature);
 		SchoolIdentityChoices? draft = null;
 		if (input.Choices != null)
 		{
@@ -206,7 +206,7 @@ public partial class SchoolIdentityAppService(
 		}
 		var profile = await reader.ReadAsync(input.BoardId, input.MediumId, year, signature, draft, input.OrganizationId);
 		var snapshot = SchoolIdentityDocumentService.Snapshot(profile, CurrentTenant.Id!.Value);
-		var images = await documents.LoadAsync(snapshot);
+		var images = await documents.Value.LoadAsync(snapshot);
 		return new() { Content = SchoolIdentityPreviewRenderer.Render(CurrentTenant.Name ?? "School", profile, images),
 			ContentType = "application/pdf", FileName = "school-identity-preview.pdf" };
 	}

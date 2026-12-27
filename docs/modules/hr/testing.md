@@ -95,6 +95,8 @@ The activation tests use the host container to catch unrelated workflows and rep
 Resolve optional dependencies through the current scope so writes retain the same permissions, tenant and transaction.
 Time the first request and a repeat on the same host, keeping the page order fixed because services can reuse generated proxy types.
 Compare service construction separately from the complete request to catch work that moved into the read itself.
+For ESI and PF, verify that opening configuration and rule lists skips payroll invalidation, archive checks and eligibility history.
+Keep the ESI default configuration check on first read and verify that saving settings still protects locked payroll periods.
 
 Use `SeededAttendanceCalendar.WorkingDay` for ordinary attendance tracking scenarios.
 Run tests that change school holidays or create overlapping academic years with `IClassFixture<IsolatedHrCalendarTestFactory>` in the API collection.

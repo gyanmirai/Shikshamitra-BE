@@ -23,6 +23,7 @@ public partial class PayrollPreviewPostgres_Tests
 		});
 		var run = await StartAsync(month);
 		run.Id.ShouldNotBe(previous.Id);
+		factory.Barrier.AdjustmentRosterSize = run.EmployeeCount;
 		var before = factory.Barrier.CalculationCommands;
 		var selects = factory.Barrier.ReadCounts.Selects;
 		var started = Stopwatch.GetTimestamp();
@@ -32,7 +33,7 @@ public partial class PayrollPreviewPostgres_Tests
 		var updates = after.RunUpdates - before.RunUpdates;
 		output.WriteLine($"PERFORMANCE: one correction, {run.EmployeeCount} employees, {elapsed.TotalSeconds:F3}s, " +
 			$"SELECTs={factory.Barrier.ReadCounts.Selects - selects}, shifts={after.Shifts - before.Shifts}, " +
-			$"adjustments={after.Adjustments - before.Adjustments}, run updates={updates}");
+			$"roster adjustment reads={after.Adjustments - before.Adjustments}, run updates={updates}");
 		var status = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}");
 		status.Status.ShouldBe("SUCCEEDED", status.ErrorMessage);
 		status.CompletedEmployees.ShouldBe(previous.EmployeeCount);

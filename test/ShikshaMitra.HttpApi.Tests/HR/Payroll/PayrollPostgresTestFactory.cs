@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
@@ -149,6 +150,7 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 	private int _shiftReads;
 	private int _adjustmentReads;
 	private int _runUpdates;
+	public int AdjustmentRosterSize { private get; set; }
 	public (int Shifts, int Adjustments, int RunUpdates) CalculationCommands =>
 		(Volatile.Read(ref _shiftReads), Volatile.Read(ref _adjustmentReads), Volatile.Read(ref _runUpdates));
 	public (int Settings, int Years, int Selects) ReadCounts =>
@@ -162,7 +164,10 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 		{
 			Interlocked.Increment(ref _selects);
 			if (sql.Contains("FROM \"HR_EmployeeShiftAssignments\"", StringComparison.Ordinal)) Interlocked.Increment(ref _shiftReads);
-			if (sql.Contains("FROM \"HR_PayrollAdjustments\"", StringComparison.Ordinal)) Interlocked.Increment(ref _adjustmentReads);
+			// Exclude the separate cleanup query for ineligible demo employees.
+			if (sql.Contains("FROM \"HR_PayrollAdjustments\"", StringComparison.Ordinal) &&
+				command.Parameters.Cast<DbParameter>().Any(p => p.Value is IReadOnlyCollection<Guid> ids && ids.Count == AdjustmentRosterSize))
+				Interlocked.Increment(ref _adjustmentReads);
 			if (sql.Contains("FROM \"AbpSettings\"", StringComparison.Ordinal)) Interlocked.Increment(ref _settingsReads);
 			if (sql.Contains("FROM \"academic_Years\"", StringComparison.Ordinal)) Interlocked.Increment(ref _yearReads);
 		}

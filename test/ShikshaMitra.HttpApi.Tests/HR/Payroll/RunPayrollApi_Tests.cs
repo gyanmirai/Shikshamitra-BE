@@ -1221,14 +1221,14 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			refreshedItem.ReviewStatus.ShouldBe(ReviewStatuses.Pending);
 
 			await CreatePayrollAdjustmentAsync(employee.Id, month, 500m);
-			await MarkTimedAttendanceAsync(employee.Id, attendanceDate, "09:30");
+			await ConfigureDefaultAttendancePolicySalaryDeductionAsync(new DateTime(2026, 6, 1), 300m, graceTime: 31);
 			var onTime = await GetPayrollPreviewAsync(month, forceRefresh: false);
 			var onTimeItem = onTime.Items.Single(x => x.EmployeeId == employee.Id);
 			onTimeItem.DeductionComponents.ShouldNotContain(x => x.Name == firstLine.Name);
 			onTimeItem.PayrollAdjustments.Single().Name.ShouldBe("Freshness adjustment");
 			await AssertSnapshotAdjustmentsMatchAsync(employee.Id, month);
 
-			await MarkTimedAttendanceAsync(employee.Id, attendanceDate, "09:31");
+			await ConfigureDefaultAttendancePolicySalaryDeductionAsync(new DateTime(2026, 6, 1), 300m, graceTime: 30);
 			var lateAgain = await GetPayrollPreviewAsync(month, forceRefresh: false);
 			var restored = lateAgain.Items.Single(x => x.EmployeeId == employee.Id).PayrollAdjustments;
 			restored.Single(x => x.Name == firstLine.Name).Id.ShouldBe(firstLine.Id);

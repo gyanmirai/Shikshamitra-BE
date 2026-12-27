@@ -648,6 +648,7 @@ Finalized employees are excluded before recalculation.
 | `PUT /api/payroll/run/approval-settings/sections` | Requires ManageWorkflow, school-wide scope, a reason and the expected settings version. Maps each academic section to one tenant role. An empty configuration returns to manual finalization once open section reviews have been resolved. |
 | `GET /api/payroll/run/submissions/summary` | Requires Run Payroll View and checks current access to every batch member for `month` and `academicYearId`. Returns only `totalCount`, `pendingSections`, `pendingApprovals` and `hasCorrections`. |
 | `GET /api/payroll/run/submissions/page` | Returns authorized batches newest first with a stable ID tiebreaker, a summary, page offset and recommended decision. `focusId` locates a permitted submission. `sectionsOnly`, `cycleId` and `latestOnly` narrow progress views. |
+| `GET /api/payroll/run/submissions/{id}/return-roster?version=` | Requires the current reviewer or approver with return authority over the whole pending batch and the expected version. Returns compact submission metadata, totalCount and employee IDs, names, identifiers and review sections for the complete picker. A stale batch or version returns `PAYROLL_SUBMISSION_VERSION_CONFLICT`. |
 | `GET /api/payroll/run/submissions/{id}/staff` | Authorizes and verifies the entire batch before staff search, ordering and paging. `totalCount` counts matches and `submission.staffCount` covers the decision. Attendance-only users cannot sort by net pay. |
 | `GET /api/payroll/run/submissions` and `GET /api/payroll/run/submissions/{id}` | Show batches to currently authorized participants who cover every employee in the batch. The read may mark evidence stale in the response while preserving the saved state. |
 | `GET /api/payroll/run/submissions/{id}/undecided-leave` | Uses the same access as reading the batch. Lists undecided leave for the batch’s staff and month without changing the batch. |
@@ -1199,7 +1200,8 @@ There is no public document URL or arbitrary email-recipient override.
 | GET /api/payroll/payslip-documents?employeeId=&monthYear= | GenerateSalarySlip.View | Revision metadata, current marker, checksum, replacement reason/relation, recorded employee email and separate payment state. |
 | GET /api/payroll/payslip-documents/{id}/pdf | GenerateSalarySlip.View | Exact immutable PDF bytes for the requested revision, including a replaced revision. |
 | POST /api/payroll/payslip-documents/payment | GenerateSalarySlip.View and Add | DocumentId, IdempotencyKey, PaidAt and Reference for a current finalized revision. |
-| GET /api/payroll/salary-payments?monthYear= | GenerateSalarySlip.View | Current payslip per staff member with net pay, settlement state, masked account and reference, bankRevision, bankDetailsChanged, sheetIssue, canOpenException and latest paymentException. |
+| GET /api/payroll/salary-payments?monthYear= | GenerateSalarySlip.View | Current payslips with masked details, review revisions, exception actions, filtered totalCount and unfiltered summary. |
+| POST /api/payroll/salary-payments/selection | GenerateSalarySlip.View | Re-read matching unpaid documents across pages for review, with optional documentIds, search and filters. |
 | POST /api/payroll/salary-payments/bank-sheet | GenerateSalarySlip.View and Add, PayrollStructure.Add and EmployeeList.Edit | Send MonthYear, 1 to 1,000 DocumentIds, BankRevisions keyed by document ID and ConfirmChangedDetails for changes since issue to receive a no-store XLSX with full account numbers. |
 | POST /api/payroll/salary-payments/record | GenerateSalarySlip.View and Add | Send MonthYear, 1 to 1,000 DocumentIds, IdempotencyKey, PaidAt and Reference to receive one outcome per payslip. |
 | POST /api/payroll/salary-payments/exceptions | GenerateSalarySlip.View and Add | Send DocumentId, IdempotencyKey, Kind and Reason (1 to 500 characters) to open a settlement exception. |
@@ -1791,12 +1793,31 @@ Turning on email for an issued or corrected payslip returns HTTP 400 because pay
 A change applies to new events only.
 Recipients read the notices through the shared personal inbox API.
 
+## Salary payment paging and selection
+
+The list accepts `status` (all, unpaid, paid or review), `skipCount` (default 0), `maxResultCount` (default 25, range 1 to 100), `sorting`, `search` and up to 40 indexed column filters.
+For example, send `filters[0].column=netPay&filters[0].type=between&filters[0].value=100&filters[0].maximum=200`.
+Match any filter within a column and require every filtered column to match.
+The summary is for the whole authorized month, regardless of status, page or search.
+
+Post the same month and optional search and filters to select all matching unpaid rows.
+For a specific set, supply 1 to 1,000 distinct document IDs.
+An oversized match returns the count with no items, so narrow the selection before continuing.
+Compare every reviewed document ID and revision before preparing the bank sheet.
+Neither endpoint marks any salary as paid.
+See the [versioned JSON example](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/salary-payments.v1.json) for exact field names and nullable values.
+
 ## Reviewed payroll adjustments and statutory checks
 
-For salary tax, submit an ordinary deduction named `TDS` through the existing reviewed-row adjustment API.
+For calculated salary tax, submit a deduction named `TDS` through the reviewed-row adjustment API.
 Supply `salaryTds.annualSalary`, `salaryTds.priorWithholding` and `salaryTds.confirmedResidentSalaryOnly` with the amount shown in the preview.
 The server recomputes the installment under the month lock and rejects mismatches or duplicate tax lines with `HR:Payroll:030050`.
-A manual exception omits `salaryTds`.
+A verified manual withholding uses `isManualSalaryTds: true` and omits `salaryTds` in both adjustments and corrections.
+The two classifications are mutually exclusive and both require a deduction.
+The source types are `MANUAL_SALARY_TDS` and `SALARY_TDS` with the same `SalaryTds` semantics.
+Naming an ordinary deduction TDS does not classify it.
+New component and payslip lines can include `classificationVersion` and `wageTreatment`.
+Unversioned lines represent historical evidence.
 A calculated posting keeps its calculation evidence on the adjustment and requires fresh inputs when edited.
 The audit contributor removes serialized adjustment parameters while retaining the action metadata.
 The payslip and registers show the deduction without the annual projection.

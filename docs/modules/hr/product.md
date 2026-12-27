@@ -124,7 +124,8 @@ Use this map to choose the right API and source path:
 An unpaid month needs no TDS review.
 Payroll blocks issuance when withholding appears due and a paid month has no positive income tax deduction.
 An unsupported tax year or an annual estimate above the calculator's limit requires explicit review even if a recurring component is named TDS.
-An authorized reviewer must add a verified deduction with a reason or document why no additional TDS is due for the April to March tax year.
+An authorized reviewer must mark a verified deduction as manual salary TDS with a reason or document why no additional TDS is due for the April to March tax year.
+Changing the name of an ordinary adjustment cannot meet this requirement.
 A higher salary estimate or a new tax year requires a fresh assessment.
 Locking rechecks the estimate against issued pay, including prior employment at the same school.
 An unpaid payslip correction rechecks withholding if earnings increase or the deduction is removed.

@@ -269,13 +269,13 @@ It still verifies live submission evidence before requesting [Finance funding](.
 ### Combined approval cycles
 
 [Approval settings](../../../src/ShikshaMitra.Domain/HR/Payroll/RunPayroll/Aggregates/PayrollApprovalSettings.cs) store the school mode and section routes, with the optional alternate in the existing aggregate extra properties.
-[Approval reads](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionReader.cs) load the matching batch rows together and apply current role, scope and evidence checks to each batch.
-Review sheets also read through that service.
+[Approval history](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionHistory.cs) loads matching batch rows together.
+The [reader](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionReader.cs) applies current role, scope and evidence checks and supplies the review sheet.
 [Command receipts](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionJournal.cs) recheck the current reader before returning stored decisions.
 Neither operation constructs the [issuance service](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionIssuance.cs).
-[Routing](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionWorkflow.Routing.cs) creates a consolidated submission and its section submissions under the payroll lock.
+[Routing](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionRouting.cs) creates a consolidated submission and its section submissions under the payroll lock.
 The cycle identifier, selected sections, review evidence and returned employee identifiers use the existing submission extra properties.
-[Review decisions](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionWorkflow.Cycles.cs) move existing employee claims to the consolidated submission as sections clear.
+[Review decisions](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionCycles.cs) move existing employee claims to the consolidated submission as sections clear.
 Resubmission replaces the waiting submission, preserving the cycle history and checking employee evidence and section assignments before reusing completed reviews.
 The final approver must approve current evidence before issuance.
 Upgrade every API and worker reading approval settings before enabling the combined mode, so all instances enforce the new states.
@@ -316,6 +316,65 @@ Recording a transfer is separate from booking that expense.
 The overview uses the same scoped settlement rows for counts and amounts.
 Held amounts stay in issued net and are excluded from both confirmed payments and new payment instructions.
 Counts-only dashboard reads omit net salary, and the prior five trend months use one grouped database query.
+
+## Workflow ownership
+
+The employee application service authorizes the entry point and delegates to an invitation, submission, file or finalization operation.
+The invitation store serializes invitation changes and the access checks bind each submission to its school and application.
+Finalization writes the employee, policy assignments and salary within the same unit of work.
+Keep welcome messages and other deferred effects behind successful completion.
+A retry reads the finalization receipt instead of provisioning a second employee.
+
+Leave settlement reads and calculations cannot depend on posting.
+The calculator resolves balances and entitlements, then the domain allocation rule splits carry-forward, encashment and lapse.
+Scope the read batch to the resolver that actually serves each staff lookup.
+Opening a cache on another transient instance will repeat policy queries inside the payroll lock.
+The draft store owns persistence and the workflow checks current evidence and independent review before the poster writes leave movements.
+
+Payroll submission history, creation and decisions are separate operations.
+The transaction owner serializes by payroll month.
+The decision path checks current authority, request evidence and expected version before changing a pending batch.
+Only the issuance path can fund and lock it.
+Keep the authorization check ahead of replay.
+Opening a summary or paging staff cannot initiate a decision or limit its coverage.
+The [return roster](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollReturnRosterReader.cs) verifies one whole batch and reuses its evidence to project staff and section labels.
+The operator receives no amounts or attendance details from this read.
+The return command still verifies current authority, version and evidence under the month lock.
+The [ownership tests](../../../test/ShikshaMitra.HttpApi.Tests/Infrastructure/Safety/HrWorkflowOwnership_Tests.cs) count constructor inputs and deferred services across complete types, including partial declarations.
+
+The preview job retains the principal, lease and transaction boundary.
+The attempt checks, publication and progress or failure reporting have independent owners.
+The lock workflow checks authority and handles receipts before preparation and issuance.
+Preparing a lock cannot commit funding.
+The correction service keeps authorization and transactional interception on its endpoints.
+History reads require neither a calculator nor the funding graph.
+Reissue and settlement share one calculator and load the original evidence through the source reader.
+
+### Evidence for calculations and corrections
+
+Resolve wage treatment at the beginning of the pay month for salary templates, impact previews and payroll.
+Keep the effective rows for preview fingerprinting before overlaying a draft.
+An editable template has no approved salary revision.
+The template composer therefore requires an effective school treatment for each earning.
+Selecting Basic in a draft cannot classify it or use a later month to clear an earlier review.
+Respect explicit component references and approved Basic or DA semantics when resolving dependencies.
+Freeze the classification version, semantic type, treatment and component or source identity on newly calculated lines.
+A correction must retain the original earning treatment even if the current component has changed.
+Paid settlements compare the recurring component, temporary adjustment or statutory scheme rather than matching display text.
+Ambiguous evidence requires review.
+Only unversioned withholding history may use the historical deduction name as evidence.
+
+### Salary payment reads
+
+Resolve authorized current documents, status and month totals under one consistent snapshot.
+The provider query reads the last exception separately from the last confirmed transfer.
+An open dispute belongs in review even if a previous transfer was recorded.
+Apply normal filters, ordering, a deterministic tie break and pagination before hydrating bank and correction details.
+Explicit protected-column criteria require scanning matching candidates to compare masked values.
+Keep those comparisons separate from ordinary page reads.
+For an export with protected criteria, reuse the ordered matching IDs only within the same serializable capture for this school, operator and query.
+Recheck the current permission and staff scope before releasing the result.
+Workbook selection and recording always recheck the currently authorized documents under the payroll lock.
 
 ## Payroll dependency graph
 

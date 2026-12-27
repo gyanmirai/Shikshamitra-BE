@@ -274,6 +274,13 @@ Staging migration and deployment require a manual run on main after the [deploym
 The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks employee and onboarding permissions, attendance, appraisal access, payroll calculations, section review, direct payslip guards, worker recovery and concurrent closes.
 The script also runs the [Finance boundary check](../../../test/ShikshaMitra.HttpApi.Tests/Infrastructure/Safety/HrPayrollFinanceBoundary_Tests.cs), endpoint inventory, report access after revocation and the payroll register reconciliation.
 Separate databases cover payment exceptions, corrections, four settlement boundaries, first-use leave notifications, overlapping leave requests, staff integrity and rehire.
+The onboarding, encashment and mixed close checks each use a dedicated fresh school database.
+[PayrollMixedClose_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollMixedClose_Tests.cs) compares two fixed expected salaries with recovery and manual withholding through preview, lock, retry, payslips, one-row payment pages and full selection.
+Keep the independent school acceptance step even when synthetic amounts reconcile.
+The workflow checks exercise application finalization, upload policy, leave preview, wage classification and settlement identity.
+Run the separate Bug6564 rollback check on its dedicated cluster.
+Preserve the existing unit-of-work connection between the identity and employee contexts so that the employee insert sees the new user before the salary failure and both records roll back.
+Run the HR domain tests separately for leave allocation, payroll chains, PF bases and ESI calculation.
 The script reports a failed check for missing results, skipped tests or failures.
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
 Run `bash scripts/deployment/check-hr-release.sh` from the repository root with the PostgreSQL client, Python 3 and pinned SDK available.
@@ -311,6 +318,11 @@ For former staff without another payable month, record an owner and an authorize
 Do not manufacture a payable month or a withholding amount to clear a blocker.
 
 ### Payroll approval regression
+
+Run the pending-batch regression in `PayrollApprovalPostgres_Tests` with a fresh `PAYROLL_APPROVAL_TEST_POSTGRES` database.
+Verify the compact roster on the current assignment and the principal's full combined batch.
+Check that a different section, the submitter and an outdated version cannot open the picker.
+The [combined review test](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollCombinedPostgres_Tests.cs) also checks that the response omits net pay.
 
 Run the settings and submission domain tests with `dotnet test test/ShikshaMitra.Domain.Tests --filter 'FullyQualifiedName~PayrollApprovalSettings_Tests|FullyQualifiedName~PayrollSectionReview_Tests'`.
 For each HTTP fixture, set the named connection variable securely to a separate new empty loopback PostgreSQL database named `payroll_tests_*`.
@@ -605,6 +617,19 @@ The public application case also submits the real form and rolls it back when it
 The leave, appraisal and payroll suites check that each business action records its notice once.
 The application test host does not open transactions, so wrap an action that records a notice in `WithTransactionalUnitOfWorkAsync`.
 Filter captured notices by source ID when a test shares its school with others.
+
+### Payment contract and query regression
+
+[SalaryPaymentContract_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/SalaryPaymentContract_Tests.cs) uses the application MVC serializer and rejects unknown fields or changed outcome codes in the [versioned examples](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/salary-payments.v1.json).
+Use synthetic values only.
+Run `node scripts/hr/sync-salary-payment-contract.mjs --check` in the sibling frontend checkout.
+Regenerate with `--write` only after reviewing the contract on both sides.
+Run the frontend salary payment contract test and TypeScript checks against that generated file.
+
+Set `SALARY_PAYMENT_BENCHMARK=1` for 50 pairs of simultaneous reads at each of 100, 500 and 1,000 staff.
+Check the 25-row response, command and row bounds, monthly totals, filtered exports, independent actor and selection checks before interpreting timings.
+Measure ordinary and masked-column queries separately.
+Compare percentiles under similar load and retain the slower runs.
 
 ### Salary payment checks
 

@@ -620,6 +620,10 @@ This label applies to newly issued documents without rewriting earlier stored PD
 Payment status, date/reference and actor are recorded separately and never regenerate the issued artifact.
 Payment timestamps use PostgreSQL microsecond precision so identical retries remain idempotent after a reload.
 For a whole month, Salary Payments lists the current payslips, prepares a bank sheet and records many payments under the school payroll lock.
+Check the month totals separately from the filtered count.
+Selecting all unpaid results includes matching people on other pages.
+Narrow a selection above 1,000 and verify the number of staff and net amount before continuing.
+If a reviewed payslip or payee changes, load the list again and repeat the review.
 Review the current bank details before preparing the sheet.
 Confirm changed destinations with the staff member, including older payslips without a verifiable original destination.
 If a destination changes after review, refresh and review the selection again before preparing a new sheet.
@@ -814,7 +818,9 @@ Payroll checks every unlocked row that has no income tax deduction.
 It estimates the April to March salary from finalized and paid payslips, this month's earnings and a full month's pay for each month left to March.
 No later months are projected for an employee who leaves this month.
 If tax would still be due after earlier TDS, the row shows TDS_REVIEW_REQUIRED and cannot be locked.
-Clear it by adding a TDS deduction, or by recording why no TDS is due.
+Clear it with a calculated deduction, a verified manual salary TDS deduction or a recorded reason why no TDS is due.
+For a manual deduction or correction, choose the explicit salary TDS option and check the amount and reason.
+The deduction name alone is insufficient.
 For returning staff, the estimate includes pay, TDS and any decision from their earlier employment in the same tax year.
 A month without earnings needs no review.
 Locking repeats this check, so issuing an earlier month can require the later month to be recalculated.

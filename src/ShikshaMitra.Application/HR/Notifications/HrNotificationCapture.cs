@@ -113,7 +113,7 @@ public class HrNotificationCapture(ICurrentTenant tenant, ICurrentUser current, 
 	private async Task WriteAsync(string eventKey, Guid sourceId, string revision, IReadOnlyList<NotificationRecipientRefDto> recipients)
 	{
 		var now = new DateTimeOffset(clock.Now.ToUniversalTime());
-		await services.LazyGetRequiredService<INotificationIntentWriter>().WriteAsync(new(eventKey, SourceFor(eventKey)!, sourceId,
+		await services.LazyGetRequiredService<HrNotificationRuntime>().WriteAsync(new(eventKey, SourceFor(eventKey)!, sourceId,
 			revision, now, recipients, current.Id, ExpiresAt: now.Add(Lifetime)), CancellationToken.None);
 	}
 }

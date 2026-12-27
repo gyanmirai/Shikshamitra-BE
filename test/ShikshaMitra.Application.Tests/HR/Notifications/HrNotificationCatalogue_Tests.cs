@@ -57,6 +57,18 @@ public class HrNotificationCatalogue_Tests : ShikshaMitraApplicationTestBase<Shi
 	}
 
 	[Fact]
+	public void Transactional_capture_and_shared_delivery_use_the_same_sources()
+	{
+		var shared = GetRequiredService<IEnumerable<INotificationSourceAdapter>>();
+		var local = GetRequiredService<IEnumerable<IHrNotificationSource>>();
+		foreach (var key in EventKeys)
+		{
+			var adapter = shared.Single(x => x.EventKeys.Contains(key));
+			local.Single(x => x.EventKeys.Contains(key)).GetType().ShouldBe(adapter.GetType());
+		}
+	}
+
+	[Fact]
 	public void Hr_campaigns_are_owned_by_the_notification_workflow()
 	{
 		NotificationCampaignTypes.ForModule(CommunicationSourceModule.HR).ShouldBe("HRNotification");

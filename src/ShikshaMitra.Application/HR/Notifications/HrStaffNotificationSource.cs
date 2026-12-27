@@ -20,11 +20,11 @@ using HrPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePe
 namespace ShikshaMitra.HR.Notifications;
 
 /// <summary>Exit corrections, submitted staff applications and published appraisals.</summary>
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(IHrNotificationSource))]
 public sealed class HrStaffNotificationSource(ICurrentTenant tenant, IRepository<EmployeeExitCorrection, Guid> corrections,
 	IRepository<EmployeeApplication, Guid> applications, IRepository<StaffAppraisal, Guid> appraisals,
 	IRepository<Employee, Guid> employees, PayrollApprovalAccess access, HrNotificationAudience audience,
-	HrNotificationSnapshots snapshots, IAsyncQueryableExecuter queries) : INotificationSourceAdapter, ITransientDependency
+	HrNotificationSnapshots snapshots, IAsyncQueryableExecuter queries) : IHrNotificationSource, ITransientDependency
 {
 	public IReadOnlyCollection<string> EventKeys { get; } =
 		[ExitCorrectionRequested, ExitCorrectionDecided, OnboardingSubmitted, AppraisalPublished];

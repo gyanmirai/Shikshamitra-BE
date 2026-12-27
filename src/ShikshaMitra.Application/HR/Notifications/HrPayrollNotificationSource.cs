@@ -20,12 +20,12 @@ using PayslipPermission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodu
 namespace ShikshaMitra.HR.Notifications;
 
 /// <summary>Payroll submissions and payslip corrections that wait for, or received, an approval decision.</summary>
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(IHrNotificationSource))]
 public sealed class HrPayrollNotificationSource(ICurrentTenant tenant, IRepository<PayrollSubmission, Guid> submissions,
 	IRepository<PayrollSubmissionEmployee, Guid> submissionRows, IRepository<PayslipCorrection, Guid> corrections,
 	IRepository<Employee, Guid> employees, PayrollApprovalAccess access, PayrollSectionScope sections,
 	HrNotificationAudience audience, HrNotificationSnapshots snapshots, IAsyncQueryableExecuter queries)
-	: INotificationSourceAdapter, ITransientDependency
+	: IHrNotificationSource, ITransientDependency
 {
 	public IReadOnlyCollection<string> EventKeys { get; } =
 		[PayrollApprovalRequested, PayrollApproved, PayrollReturned, PayslipCorrectionApprovalRequested];

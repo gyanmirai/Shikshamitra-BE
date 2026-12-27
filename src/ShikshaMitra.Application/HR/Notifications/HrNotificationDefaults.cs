@@ -24,7 +24,7 @@ namespace ShikshaMitra.HR.Notifications;
 /// </summary>
 [RemoteService(false), DisableAuditing]
 public class HrNotificationDefaults(ICurrentTenant tenant, IUnitOfWorkManager units, IClock clock, HrNotificationCatalogue catalogue,
-	NotificationTemplateRevisionService templates, IRepository<NotificationRule, Guid> rules, NotificationRuleConfigurationCodec codec,
+	HrNotificationRuntime runtime, IRepository<NotificationRule, Guid> rules, NotificationRuleConfigurationCodec codec,
 	INotificationPersonalWriteLock writeLock, IGuidGenerator guids, IDataFilter filters, IAsyncQueryableExecuter queries) : ITransientDependency
 {
 	public virtual async Task ProvisionAsync(CancellationToken cancellationToken)
@@ -48,7 +48,7 @@ public class HrNotificationDefaults(ICurrentTenant tenant, IUnitOfWorkManager un
 		await writeLock.AcquireAsync(["hr-notification-defaults"], cancellationToken);
 		var missing = await FindMissingAsync(cancellationToken);
 		if (missing.Count == 0) return [];
-		await templates.PublishDefaultsAsync(missing, new DateTimeOffset(clock.Now.ToUniversalTime()), cancellationToken);
+		await runtime.PublishDefaultsAsync(missing, new DateTimeOffset(clock.Now.ToUniversalTime()), cancellationToken);
 		var added = missing.Select(definition =>
 		{
 			var rule = new NotificationRule(guids.Create(), tenantId, definition.EventKey, NotificationRuleScope.Create());

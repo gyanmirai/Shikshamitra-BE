@@ -18,11 +18,11 @@ using static ShikshaMitra.HR.Notifications.HrNotificationSnapshots;
 namespace ShikshaMitra.HR.Notifications;
 
 /// <summary>Leave requests, their decisions and credits after an early return.</summary>
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(HrLeaveNotificationSource))]
+[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(IHrNotificationSource), typeof(HrLeaveNotificationSource))]
 public sealed class HrLeaveNotificationSource(ICurrentTenant tenant, IRepository<EmployeeLeave, Guid> leaves,
 	IRepository<EmployeeLeaveEarlyReturn, Guid> earlyReturns, IRepository<Employee, Guid> employees, HrNotificationAudience audience,
 	HrNotificationSnapshots snapshots, EmploymentPersonReader people, AdminPermissionAccess admins,
-	IAsyncQueryableExecuter queries) : INotificationSourceAdapter, ITransientDependency
+	IAsyncQueryableExecuter queries) : IHrNotificationSource, ITransientDependency
 {
 	internal sealed record LeaveFacts(Guid Id, Guid EmployeeId, Guid? EmployeeUserId, EmployeeLeaveStatusType Status,
 		DateOnly Start, DateOnly End, bool IsMarked, DateTime CreatedAt, string? FirstName, string? LastName)

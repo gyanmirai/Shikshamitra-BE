@@ -18,11 +18,11 @@ using static ShikshaMitra.HR.Notifications.HrNotificationSnapshots;
 namespace ShikshaMitra.HR.Notifications;
 
 /// <summary>Reminds approvers once when a leave request is still undecided shortly before it starts.</summary>
-[RemoteService(false), ExposeServices(typeof(INotificationDueSource), typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(INotificationDueSource), typeof(INotificationSourceAdapter), typeof(IHrNotificationSource))]
 public sealed class HrLeaveReminderNotificationSource(ICurrentTenant tenant, NotificationSchoolTimeZone schoolZone,
 	IRepository<EmployeeLeave, Guid> leaves, IRepository<Employee, Guid> employees, IRepository<NotificationRule, Guid> rules,
 	HrLeaveNotificationSource requests, IAsyncQueryableExecuter queries)
-	: INotificationDueSource, INotificationSourceAdapter, ITransientDependency
+	: INotificationDueSource, IHrNotificationSource, ITransientDependency
 {
 	private const int DaysBeforeStart = 2;
 	private const int ReminderHour = 8;

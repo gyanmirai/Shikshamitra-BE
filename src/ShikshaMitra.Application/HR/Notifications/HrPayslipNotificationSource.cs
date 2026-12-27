@@ -20,10 +20,10 @@ namespace ShikshaMitra.HR.Notifications;
 /// Tells staff that their own payslip is available. One payroll lock is one event whose source is
 /// one of its documents, and the captured recipients are the staff it issued a payslip to.
 /// </summary>
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(IHrNotificationSource))]
 public sealed class HrPayslipNotificationSource(ICurrentTenant tenant, IRepository<PayslipDocument, Guid> documents,
 	IRepository<Employee, Guid> employees, HrNotificationAudience audience, HrNotificationSnapshots snapshots,
-	IAsyncQueryableExecuter queries) : INotificationSourceAdapter, ITransientDependency
+	IAsyncQueryableExecuter queries) : IHrNotificationSource, ITransientDependency
 {
 	public IReadOnlyCollection<string> EventKeys { get; } = [PayslipIssued, PayslipCorrected];
 

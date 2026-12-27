@@ -83,7 +83,7 @@ public partial class AcademicSetupGuideApi_Tests(InitialSetupTestFactory factory
 			actor.SetIsActive(false); await repo.UpdateAsync(actor, true);
 		});
 		using var inactive = As(school);
-		(await inactive.GetAsync(Base + "/visit-status")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await inactive.GetAsync(Base + "/visit-status")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 		using var host = factory.CreateClient(); host.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
 		(await host.PostAsJsonAsync(Base + "/visit", new { })).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		using var anonymous = factory.CreateClient(); anonymous.DefaultRequestHeaders.Add("X-Skip-Auth", "true");

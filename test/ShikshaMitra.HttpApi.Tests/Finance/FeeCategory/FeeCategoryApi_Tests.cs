@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Settings.Dtos;
@@ -24,7 +25,7 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
         _academicYearId = factory.SeededAcademicYearId;
     }
 
-    private FeeCategoryCreateRequest BuildCreateRequest(string? name = null) => new()
+    private async Task<FeeCategoryCreateRequest> BuildCreateRequestAsync(string? name = null) => new()
     {
         Name = name ?? $"Category-{Guid.NewGuid():N}",
         Description = "Created by test",
@@ -32,6 +33,7 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
         {
             new()
             {
+                IncomeCategoryId = await CreateIncomeCategoryAsync(),
                 Name = $"Head-{Guid.NewGuid():N}".Substring(0, 20),
                 Module = FeeHeadModule.Academics,
                 IsConcessionApplied = true,
@@ -44,7 +46,7 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Create_FeeCategory_With_Nested_FeeHeads()
     {
-        var input = BuildCreateRequest();
+        var input = await BuildCreateRequestAsync();
 
         var response = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={_academicYearId}", input, JsonOptions);
 
@@ -56,7 +58,8 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
         body.IsActive.ShouldBeTrue();
         body.FeeHeads.Count.ShouldBe(1);
         body.TotalFeeHeads.ShouldBe(1);
-        body.FeeHeads[0].Module.ShouldBe(FeeHeadModule.Academics);
+        // Module links are retired for new fee heads, so a submitted value is not saved.
+        body.FeeHeads[0].Module.ShouldBeNull();
         body.FeeHeads[0].IsConcessionApplied.ShouldBeTrue();
     }
 
@@ -64,7 +67,7 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Create_FeeCategory_With_FeeHead_Without_Module()
     {
-        var input = BuildCreateRequest();
+        var input = await BuildCreateRequestAsync();
         input.FeeHeads[0].Module = null;
 
         var response = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={_academicYearId}", input, JsonOptions);
@@ -81,11 +84,11 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
     public async Task Should_Reject_Create_When_Name_Duplicate_In_Same_AcademicYear()
     {
         var name = $"Category-{Guid.NewGuid():N}";
-        var first = BuildCreateRequest(name);
+        var first = await BuildCreateRequestAsync(name);
         (await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={_academicYearId}", first, JsonOptions))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
 
-        var second = BuildCreateRequest(name);
+        var second = await BuildCreateRequestAsync(name);
         var response = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={_academicYearId}", second, JsonOptions);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
@@ -95,7 +98,7 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Reject_Create_When_No_FeeHeads_Provided()
     {
-        var input = BuildCreateRequest();
+        var input = await BuildCreateRequestAsync();
         input.FeeHeads.Clear();
 
         var response = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={_academicYearId}", input, JsonOptions);
@@ -134,6 +137,7 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
                 new()
                 {
                     Id = existingHead.Id,
+                    IncomeCategoryId = existingHead.IncomeCategoryId,
                     Name = existingHead.Name,
                     Module = FeeHeadModule.Transport,
                     IsConcessionApplied = false,
@@ -141,6 +145,7 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
                 },
                 new()
                 {
+                    IncomeCategoryId = await CreateIncomeCategoryAsync(),
                     Name = $"Head-{Guid.NewGuid():N}".Substring(0, 20),
                     Module = FeeHeadModule.Library,
                     IsConcessionApplied = true,
@@ -156,12 +161,13 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
         body.ShouldNotBeNull();
         body!.Description.ShouldBe("Updated description");
         body.FeeHeads.Count.ShouldBe(2);
-        body.FeeHeads.ShouldContain(h => h.Id == existingHead.Id && h.Module == FeeHeadModule.Transport);
+        body.FeeHeads.ShouldContain(h => h.Id == existingHead.Id && h.Module == existingHead.Module &&
+            !h.IsConcessionApplied && h.Description == "Updated head");
     }
 
     [Fact]
     [TestTier(TestTraits.Tiers.Critical)]
-    public async Task Should_Cascade_Status_To_FeeHeads_On_Deactivate()
+    public async Task Should_Preserve_FeeHead_Statuses_On_Deactivate()
     {
         var created = await CreateCategoryAsync();
 
@@ -178,7 +184,8 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
         body.ShouldNotBeNull();
         body!.IsActive.ShouldBeFalse();
         body.DeactivationReason.ShouldBe("No longer needed");
-        body.FeeHeads.ShouldAllBe(h => !h.IsActive && h.DeactivationReason == "No longer needed");
+        // Archiving hides the category from new setup and keeps each fee head's own status.
+        body.FeeHeads.ShouldHaveSingleItem().IsActive.ShouldBeTrue();
     }
 
     [Fact]
@@ -300,9 +307,16 @@ public class FeeCategoryApi_Tests : ShikshaMitraApiTestBase
         body.ShouldContain(m => m.Value == (int)FeeHeadModule.Academics);
     }
 
+    private async Task<Guid> CreateIncomeCategoryAsync()
+    {
+        var income = await PostAndReadAsync<JsonElement>($"/api/income-categories?academicYearId={_academicYearId}",
+            new { name = $"Fee income {Guid.NewGuid():N}"[..39], tags = Array.Empty<string>() });
+        return income.GetProperty("id").GetGuid();
+    }
+
     private async Task<FeeCategoryResponse> CreateCategoryAsync(string? name = null)
     {
-        var input = BuildCreateRequest(name);
+        var input = await BuildCreateRequestAsync(name);
         var response = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={_academicYearId}", input, JsonOptions);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         return (await response.Content.ReadFromJsonAsync<FeeCategoryResponse>(JsonOptions))!;

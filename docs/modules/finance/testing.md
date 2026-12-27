@@ -412,6 +412,8 @@ Adjustment table lookup regression: the unchanged 103-student HTTP fact passed a
 `FeeRefundRequestLifecycle_Tests` covers Pending mutation, preserved identity, policy and submission metadata, recalculated amounts, unchanged status and protection after approval.
 `FeeRefundApi.EditTests.cs` covers same-request editing, stale-stamp conflicts, reviewer approval and rejection after editing, requester readback, owner-only editing for staff without decision rights, and compatibility with previously edited requests.
 HTTP workflow tests require `SHIKSHAMITRA_REFUND_TEST_DB` pointing to a migrated disposable loopback PostgreSQL database accepted by `FeeRefundApiTestFactory`.
+Without that variable, `FeeRefundApi_Tests`, `ConcessionAutomaticRefundApprovalApi_Tests`, `ConcessionRefundCreationApi_Tests` and `AdmissionFinanceCollectionPostgres_Tests` are reported as skipped.
+Check that a release run reports none of them as skipped.
 Do not treat an absent database or a host compilation failure as passing API coverage.
 
 `FeeRefundLineTracking_Tests` exercises the production refund EF configuration without opening a database connection.

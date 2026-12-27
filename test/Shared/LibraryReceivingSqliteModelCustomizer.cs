@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using ShikshaMitra.Communication;
 using ShikshaMitra.Finance.Fees.Charges;
+using ShikshaMitra.Finance.Fees.FeeRefund;
 using ShikshaMitra.HR.Calendar.Events;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Settings;
@@ -79,6 +80,10 @@ internal sealed class LibraryReceivingSqliteModelCustomizer(ModelCustomizerDepen
 				.HasColumnType("INTEGER");
 		if (modelBuilder.Model.FindEntityType(typeof(Charge)) != null)
 			modelBuilder.Entity<Charge>().Property(charge => charge.AppliedOn)
+				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(FeeRefundAccountingEntry)) != null)
+			modelBuilder.Entity<FeeRefundAccountingEntry>().Property(entry => entry.PostedAt)
 				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
 				.HasColumnType("INTEGER");
 		// SQLite NUMERIC affinity otherwise coerces the decimal(18,2) boundary

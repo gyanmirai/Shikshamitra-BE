@@ -61,7 +61,10 @@ public partial class AcademicOrganizationOptionsApi_Tests
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var seeded = await SeedAcademicOrganizationsAsync();
-		using var client = restrictedActor ? CreateClientAs(Guid.NewGuid()) : Factory.CreateClient();
+		var actorId = Guid.NewGuid();
+		if (restrictedActor)
+			await EnsureUserHasBoardScopeAsync(actorId, seeded.AcademicYearId, seeded.CbseBoardId);
+		using var client = restrictedActor ? CreateClientAs(actorId) : Factory.CreateClient();
 		var response = await client.PostAsJsonAsync("/api/employee-applications", new CreateEmployeeApplicationInviteDto
 		{
 			Email = $"invalid-work-assignment.{Guid.NewGuid():N}@example.com",
@@ -71,6 +74,7 @@ public partial class AcademicOrganizationOptionsApi_Tests
 				OrganizationIds = [restrictedActor ? seeded.GsebGujaratiPrimaryStageId : seeded.OtherYearStageId]
 			}
 		}, JsonOptions);
-		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
+		// Invitations need school-wide access, so a board-scoped actor is refused before the assignment is checked.
+		response.StatusCode.ShouldBe(restrictedActor ? HttpStatusCode.Forbidden : HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
 	}
 }

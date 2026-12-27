@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Examination.Exams;
 using ShikshaMitra.Academic.Examination.Results;
 using ShikshaMitra.Academic.Examination.Settings;
@@ -58,9 +59,16 @@ public sealed class ResultNotificationPrivacy_Tests(ShikshaMitraApiTestFactory f
 			var type = await InsertAsync(services, new ExamType(Guid.NewGuid(), TenantId, "Result exam type", null, medium.Id));
 			var exam = new Exam(Guid.NewGuid(), type.Id, "Synthetic exam", standard.Id, TenantId);
 			exam.AddDivision(Guid.NewGuid(), group.Id);
+			var subject = await InsertAsync(services, new Subject(Guid.NewGuid(), TenantId, "Result subject", "#112233", medium.Id));
+			exam.AddSubject(new ExamSubject(Guid.NewGuid(), exam.Id, subject.Id));
 			exam.ChangeStatus(ExamStatus.Completed);
 			await InsertAsync(services, exam);
-			await InsertAsync(services, new ExamResultHeader(resultId, exam.Id, group.Id, Publisher, TenantId));
+			// Publication requires locked marks for every student in the division.
+			var marks = new ExamMarksWorkflowState(Guid.NewGuid(), exam.Id, subject.Id, group.Id, TenantId);
+			marks.TransitionTo(ExamMarksWorkflowStatus.Published);
+			await InsertAsync(services, marks);
+			await InsertAsync(services, new ExamResultHeader(resultId, exam.Id, group.Id, Publisher, TenantId,
+				generatedOn: DateTime.UtcNow.AddMinutes(1)));
 			foreach (var (student, division, status) in new[]
 			{
 				(learner, group.Id, ExamStudentResultStatus.Pass),
@@ -71,6 +79,9 @@ public sealed class ResultNotificationPrivacy_Tests(ShikshaMitraApiTestFactory f
 				await InsertAsync(services, new Student(student, TenantId, "Synthetic", null, "Learner", year.Id, board.Id,
 					medium.Id, stage.Id, standard.Id, division, status: StudentLifeCycleStatusEnum.Enrolled));
 				await InsertAsync(services, StudentEnrollment.Create(Guid.NewGuid(), TenantId, student, year.Id, standard.Id, division));
+				if (division == group.Id)
+					await InsertAsync(services, new ExamMark(Guid.NewGuid(), exam.Id, student, subject.Id, division, 78, false,
+						tenantId: TenantId));
 				await InsertAsync(services, new ExamResultDetail(Guid.NewGuid(), resultId, exam.Id, student, group.Id,
 					100, 78, 78, confidentialGrade, 2, 2, status, TenantId));
 			}

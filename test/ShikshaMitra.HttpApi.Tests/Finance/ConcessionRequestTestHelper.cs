@@ -10,14 +10,13 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
 using ShikshaMitra.Students;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Finance.ConcessionRequests;
 using ShikshaMitra.Infrastructure.Data;
-using ShikshaMitra.Students.Enrollment;
-using ShikshaMitra.Students.Enrollments.Registrations;
 using Volo.Abp.Application.Dtos;
 using ShikshaMitra.Finance.Fees.Concessions;
 using ShikshaMitra.Finance.Fees.Concessions.Dtos;
@@ -33,50 +32,19 @@ public static class ConcessionRequestTestHelper
 {
 	private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-	private const string RegistrationUrl = "/api/student/enrollment/registrations";
 	private const string ConcessionRequestUrl = "/api/concession-request";
 	private const string FeeCategoryUrl = "/api/fee-categories";
 	private const string FeeHeadUrl = "/api/fee-heads";
 
-	public static Guid DefaultAcademicYearId { get; set; }
-	public static Guid DefaultMediumId { get; set; }
-	public static Guid DefaultStandardId { get; set; }
-	public static Guid DefaultDivisionId { get; set; }
-
-	public static async Task<(Guid StudentId, Guid BoardId)> CreateStudentAsync(
-		HttpClient client,
-		Guid? divisionId = null)
-	{
-		var dto = new CreateDirectRegistrationDto
-		{
-			AcademicMediumId = DefaultMediumId,
-			StandardId = DefaultStandardId,
-			DivisionId = divisionId ?? DefaultDivisionId,
-			FormNumber = $"FORM-{Guid.NewGuid():N}"[..13].ToUpperInvariant(),
-			FirstName = TestDataHelper.UniqueName("ConcStudent"),
-			LastName = "TestStudent",
-			DateOfBirth = DateTimeOffset.UtcNow.AddYears(-12),
-			Gender = GenderEnum.Male,
-			PrimaryContactNo = TestDataHelper.UniquePhone(),
-			FamilyCast = "General",
-			City = "Mumbai",
-			State = new State("Maharashtra", "MH"),
-			Country = new Country("India", "IN"),
-		};
-
-		var response = await client.PostAsJsonAsync($"{RegistrationUrl}/general-details", dto, JsonOptions);
-		await EnsureSuccessAsync(response, "Student creation failed");
-
-		var result = await response.Content
-			.ReadFromJsonAsync<Result<StudentGeneralDetailsDto>>(JsonOptions)
-			?? throw new InvalidOperationException("Null response from student creation");
-
-		var details = result.Data
-			?? throw new InvalidOperationException("Null student details in response");
-
-		return (details.StudentId, details.AcademicBoardId);
-	}
-
+	// Collections with different factories run concurrently. Keep each test's IDs in its own execution context.
+	private static readonly AsyncLocal<Guid> defaultAcademicYearId = new();
+	public static Guid DefaultAcademicYearId { get => defaultAcademicYearId.Value; set => defaultAcademicYearId.Value = value; }
+	private static readonly AsyncLocal<Guid> defaultMediumId = new();
+	public static Guid DefaultMediumId { get => defaultMediumId.Value; set => defaultMediumId.Value = value; }
+	private static readonly AsyncLocal<Guid> defaultStandardId = new();
+	public static Guid DefaultStandardId { get => defaultStandardId.Value; set => defaultStandardId.Value = value; }
+	private static readonly AsyncLocal<Guid> defaultDivisionId = new();
+	public static Guid DefaultDivisionId { get => defaultDivisionId.Value; set => defaultDivisionId.Value = value; }
 
 	// Receipt tests seed prerequisite students directly; the legacy registration HTTP route was retired.
 	public static async Task<(Guid StudentId, Guid BoardId)> CreateStudentAsync(
@@ -271,17 +239,20 @@ public static class ConcessionRequestTestHelper
 		HttpClient client,
 		CreateConcessionRequestDto input)
 	{
-		var contextUrl = $"{ConcessionRequestUrl}/context?studentId={input.StudentId}" +
-			$"&academicYearId={DefaultAcademicYearId}&concessionTypeId={input.ConcessionTypeId}" +
-			(input.StudentFeeStructureId.HasValue
-				? $"&studentFeeStructureId={input.StudentFeeStructureId.Value}" : string.Empty);
-		var context = await client.GetFromJsonAsync<ConcessionRequestContextDto>(contextUrl, JsonOptions)
-			?? throw new InvalidOperationException("Null concession request context");
-		var policy = context.ConcessionPolicies.FirstOrDefault(x => x.IsDefault)
-			?? context.ConcessionPolicies.FirstOrDefault()
-			?? throw new InvalidOperationException("No active concession policy available for the request");
-		input.ConcessionPolicyId = policy.ConcessionPolicyId;
-		input.ConcessionPolicyVersionId = policy.ConcessionPolicyVersionId;
+		if (input.ConcessionPolicyId == Guid.Empty || input.ConcessionPolicyVersionId == Guid.Empty)
+		{
+			var contextUrl = $"{ConcessionRequestUrl}/context?studentId={input.StudentId}" +
+				$"&academicYearId={DefaultAcademicYearId}&concessionTypeId={input.ConcessionTypeId}" +
+				(input.StudentFeeStructureId.HasValue
+					? $"&studentFeeStructureId={input.StudentFeeStructureId.Value}" : string.Empty);
+			var context = await client.GetFromJsonAsync<ConcessionRequestContextDto>(contextUrl, JsonOptions)
+				?? throw new InvalidOperationException("Null concession request context");
+			var policy = context.ConcessionPolicies.FirstOrDefault(x => x.IsDefault)
+				?? context.ConcessionPolicies.FirstOrDefault()
+				?? throw new InvalidOperationException("No active concession policy available for the request");
+			input.ConcessionPolicyId = policy.ConcessionPolicyId;
+			input.ConcessionPolicyVersionId = policy.ConcessionPolicyVersionId;
+		}
 		var previewResponse = await client.PostAsJsonAsync(
 			$"{ConcessionRequestUrl}/preview?academicYearId={DefaultAcademicYearId}",
 			new ConcessionRequestPreviewInputDto

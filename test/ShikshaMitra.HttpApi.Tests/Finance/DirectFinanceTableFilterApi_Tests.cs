@@ -117,7 +117,7 @@ public class DirectFinanceTableFilterApi_Tests(FinanceRoutingApiTestFactory fact
 			Criterion("requestedBy", "equals", "Filter Requester"), Criterion("createdAt", "equals", "2026-06-12"),
 			Criterion("status", "equals", "Pending")
 		}) await AssertAsync(Client, url, 1, context.TargetId, criterion, Criterion("adjustmentAmount", "greaterThan", 900));
-		foreach (var search in new[] { "Target Student", "456789", "TARGET-VOUCHER", "target reason" })
+		foreach (var search in new[] { "Target Student", "456789", context.TargetVoucher, "target reason" })
 			await AssertAsync(Client, url + "&filter=" + Uri.EscapeDataString(search), 1, context.TargetId);
 		await AssertAsync(Client, url + "&filter=absent", 0, null);
 		await AssertAsync(Client, url + "&status=1", 0, null, Criterion("adjustmentAmount", "greaterThan", 900));
@@ -146,7 +146,7 @@ public class DirectFinanceTableFilterApi_Tests(FinanceRoutingApiTestFactory fact
 			var studentRepository = services.GetRequiredService<IRepository<Student, Guid>>();
 			var student = await studentRepository.GetAsync(request.StudentId);
 			var hidden = (await services.GetRequiredService<IRepository<Standard, Guid>>()
-				.GetListAsync(item => item.Name == "Hidden")).Single();
+				.GetListAsync(item => item.EducationMediumStageId == context.StageId && item.Name == "Hidden")).Single();
 			typeof(Student).GetProperty(nameof(Student.StandardId))!.SetValue(student, hidden.Id);
 			await studentRepository.UpdateAsync(student);
 			await uow.CompleteAsync();
@@ -269,6 +269,8 @@ public class DirectFinanceTableFilterApi_Tests(FinanceRoutingApiTestFactory fact
 		var hidden = await Save(await services.GetRequiredService<StandardManager>().CreateAsync(context.StageId, "Hidden", 6, null));
 		var hiddenDivision = await Save(await services.GetRequiredService<DivisionManager>().CreateAsync(hidden.Id, "B", 40));
 		var targetId = Guid.NewGuid();
+		// Voucher numbers are unique per school, and every case seeds the same school.
+		var targetVoucher = $"TARGET-{targetId:N}"[..20];
 		for (var i = 0; i < 103; i++)
 		{
 			var target = i == 0; var isHidden = i == 102;
@@ -280,7 +282,7 @@ public class DirectFinanceTableFilterApi_Tests(FinanceRoutingApiTestFactory fact
 			var request = (FeeAdjustmentRequest)Activator.CreateInstance(typeof(FeeAdjustmentRequest), BindingFlags.Instance | BindingFlags.NonPublic,
 				null, [target ? targetId : Guid.NewGuid(), tenantId, student.Id, context.YearId, context.BoardId, context.MediumId,
 					isHidden ? hidden.Id : context.StandardId, isHidden ? hiddenDivision.Id : context.DivisionId, target ? "target reason" : "other reason",
-					target ? "TARGET-VOUCHER" : "DIRECT-" + Guid.NewGuid().ToString("N")[..12], target ? 999d : 100d], CultureInfo.InvariantCulture)!;
+					target ? targetVoucher : "DIRECT-" + Guid.NewGuid().ToString("N")[..12], target ? 999d : 100d], CultureInfo.InvariantCulture)!;
 			request.CreationTime = target ? new DateTime(2026, 6, 12) : new DateTime(2026, 6, 13).AddMinutes(i);
 			request.CreatorId = userId;
 			if (target && targetStatus != FeeAdjustmentStatus.Pending)
@@ -296,10 +298,10 @@ public class DirectFinanceTableFilterApi_Tests(FinanceRoutingApiTestFactory fact
 			await services.GetRequiredService<IRepository<FeeAdjustmentRequest, Guid>>().InsertAsync(request);
 		}
 		await uow.CompleteAsync();
-		return new AdjustmentContext(context.YearId, context.BoardId, context.MediumId, targetId, userId);
+		return new AdjustmentContext(context.YearId, context.BoardId, context.MediumId, context.StageId, targetId, userId, targetVoucher);
 	}
 
 	private sealed record Context(Guid YearId, Guid BoardId, Guid MediumId, Guid StageId, Guid StandardId, Guid DivisionId);
 	private sealed record SettingsContext(Guid YearId, Guid HeadId, Guid BookId, Guid OtherCategoryId);
-	private sealed record AdjustmentContext(Guid YearId, Guid BoardId, Guid MediumId, Guid TargetId, Guid UserId);
+	private sealed record AdjustmentContext(Guid YearId, Guid BoardId, Guid MediumId, Guid StageId, Guid TargetId, Guid UserId, string TargetVoucher);
 }

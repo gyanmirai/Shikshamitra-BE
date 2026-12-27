@@ -842,8 +842,7 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 			await services.GetRequiredService<IRepository<StudentRecordTransition, Guid>>().InsertAsync(exit, true);
 			// Historical inconsistent state from before the promotion guard was introduced.
 			var years = services.GetRequiredService<IRepository<AcademicYear, Guid>>();
-			var sourceYear = await years.GetAsync(record.YearId);
-			var year = await services.GetRequiredService<AcademicYearManager>().CreateAsync("Exit PG " + Guid.NewGuid().ToString("N"), sourceYear.StartDate.AddYears(1), sourceYear.EndDate.AddYears(1));
+			var year = await CreateNextYearAsync(services, "Exit PG " + Guid.NewGuid().ToString("N"));
 			await years.InsertAsync(year, true);
 			var board = await services.GetRequiredService<EducationBoardManager>().CreateAsync(year.Id, EducationBoardType.CBSE);
 			await services.GetRequiredService<IRepository<EducationBoard, Guid>>().InsertAsync(board, true);
@@ -1065,8 +1064,7 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		var record = await CreateRecordAsync(); var actor = await CreateActorAsync(scopeRecord: record);
 		var target = await InTenantAsync<TargetFixture>(TenantId, async services =>
 		{
-			var sourceYear = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(record.YearId);
-			var year = await services.GetRequiredService<AcademicYearManager>().CreateAsync($"Http-{Guid.NewGuid():N}", sourceYear.StartDate.AddYears(1), sourceYear.EndDate.AddYears(1));
+			var year = await CreateNextYearAsync(services, $"Http-{Guid.NewGuid():N}");
 			await services.GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(year, true);
 			var board = await services.GetRequiredService<EducationBoardManager>().CreateAsync(year.Id, EducationBoardType.CBSE);
 			await services.GetRequiredService<IRepository<EducationBoard, Guid>>().InsertAsync(board, true);
@@ -1240,6 +1238,16 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 				standardId: scopeRecord?.StandardId, description: "Isolated Records HTTP regression actor"), true);
 		return id;
 	});
+
+	// The database is shared. A year that overlaps a seeded one makes other tests' lookups by date ambiguous.
+	private static async Task<AcademicYear> CreateNextYearAsync(IServiceProvider services, string name)
+	{
+		var years = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetListAsync();
+		var latest = years.MaxBy(x => x.EndDate)!;
+		return await services.GetRequiredService<AcademicYearManager>()
+			.CreateAsync(name, latest.StartDate.AddYears(1), latest.EndDate.AddYears(1));
+	}
+
 	private Task<RecordFixture> CreateRecordAsync(ParentGuardianDetails? father = null) => InTenantAsync<RecordFixture>(TenantId, async services =>
 	{
 		var board = await services.GetRequiredService<IRepository<EducationBoard, Guid>>().GetAsync(Factory.SeededBoardId);

@@ -84,12 +84,9 @@ public class TransportAttendanceCrewApiFactory : ShikshaMitraApiTestFactory
 				var user = new IdentityUser(Guid.NewGuid(), $"staff-{number}", $"staff-{number}@example.invalid", tenantId);
 				user.AddRole(role.Id);
 				await services.GetRequiredService<IIdentityUserRepository>().InsertAsync(user, true);
-				var grants = services.GetRequiredService<IPermissionGrantRepository>();
-				await grants.InsertAsync(new PermissionGrant(Guid.NewGuid(), Attendance.View, "R", name, tenantId), true);
-				if (write)
-					await grants.InsertAsync(new PermissionGrant(Guid.NewGuid(), Attendance.Add, "R", name, tenantId), true);
 				if (staffRole is null)
 				{
+					await GrantAsync();
 					await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
 						new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: user.Id, academicYearId: year.Id), true);
 					return new(user.Id, name, null);
@@ -100,6 +97,8 @@ public class TransportAttendanceCrewApiFactory : ShikshaMitraApiTestFactory
 					panNo: $"ABCDE{number:0000}F", adharNo: $"00000000{number:0000}", dateOfJoining: date.AddYears(-1),
 					employeeGroup: EmployeeGroupType.NonTeaching);
 				await services.GetRequiredService<IEmployeeRepository>().InsertAsync(employee, true);
+				// Staff are added without a signed-in user, who could not delegate a role that already carries grants.
+				await GrantAsync();
 				if (number == 1)
 				{
 					// A linked login may differ from the employee primary key in existing school data.
@@ -115,6 +114,14 @@ public class TransportAttendanceCrewApiFactory : ShikshaMitraApiTestFactory
 				staff.SetAcademicYear(year.Id);
 				await services.GetRequiredService<IRepository<TransportStaff, Guid>>().InsertAsync(staff, true);
 				return new(user.Id, name, staff.Id);
+
+				async Task GrantAsync()
+				{
+					var grants = services.GetRequiredService<IPermissionGrantRepository>();
+					await grants.InsertAsync(new PermissionGrant(Guid.NewGuid(), Attendance.View, "R", name, tenantId), true);
+					if (write)
+						await grants.InsertAsync(new PermissionGrant(Guid.NewGuid(), Attendance.Add, "R", name, tenantId), true);
+				}
 			}
 
 			var driver = await ActorAsync("Driver", TransportStaffRole.Driver, true, 1);

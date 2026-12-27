@@ -1,19 +1,27 @@
-using System;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
+using System;
 using Microsoft.Extensions.Logging;
-using Volo.Abp;
 using Volo.Abp.Data;
-using Volo.Abp.Domain.Entities;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Security.Encryption;
+using Volo.Abp;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
-public partial class EmployeeApplicationAppService
+public class EmployeeInvitationLinks(
+	IRepository<EmployeeApplication, Guid> applicationRepository,
+	IDataFilter dataFilter,
+	IAsyncQueryableExecuter queries,
+	IStringEncryptionService stringEncryptionService,
+	ILogger<EmployeeInvitationLinks> logger) : ITransientDependency
 {
-	private async Task<EmployeeApplication> GetApplicationByTokenAsync(string token)
+	internal async Task<EmployeeApplication> GetApplicationByTokenAsync(string token)
 	{
 		if (string.IsNullOrWhiteSpace(token))
 		{
@@ -24,14 +32,14 @@ public partial class EmployeeApplicationAppService
 		using (dataFilter.Disable<IMultiTenant>())
 		{
 			var query = await applicationRepository.GetQueryableAsync();
-			var application = await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.TokenHash == tokenHash));
+			var application = await queries.FirstOrDefaultAsync(query.Where(x => x.TokenHash == tokenHash));
 			return application ?? throw new BusinessException(HRErrorCodes.EmployeeApplicationTokenInvalid);
 		}
 	}
 
-	private static string CreatePublicPath(string token) => $"/employee-application#token={token}";
+	internal static string CreatePublicPath(string token) => $"/employee-application#token={token}";
 
-	private static string CreateRawToken()
+	internal static string CreateRawToken()
 	{
 		var bytes = RandomNumberGenerator.GetBytes(32);
 		return Convert.ToBase64String(bytes)
@@ -40,13 +48,13 @@ public partial class EmployeeApplicationAppService
 			.Replace('/', '_');
 	}
 
-	private static string HashToken(string token)
+	internal static string HashToken(string token)
 	{
 		var hash = SHA256.HashData(Encoding.UTF8.GetBytes(token.Trim()));
 		return Convert.ToHexString(hash).ToLowerInvariant();
 	}
 
-	private string? CreatePublicPathFromStoredToken(EmployeeApplication application)
+	internal string? CreatePublicPathFromStoredToken(EmployeeApplication application)
 	{
 		if (string.IsNullOrWhiteSpace(application.EncryptedToken))
 		{
@@ -60,11 +68,13 @@ public partial class EmployeeApplicationAppService
 		}
 		catch (Exception ex)
 		{
-			Logger.LogWarning(
+			logger.LogWarning(
 				ex,
 				"Staff application {ApplicationId} has an encrypted invite token that could not be decrypted.",
 				application.Id);
 			return null;
 		}
 	}
+
+	internal string? Protect(string token) => stringEncryptionService.Encrypt(token);
 }

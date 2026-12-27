@@ -3,34 +3,25 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings.AcademicYears;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Guids;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
-public partial class LeaveYearEndSettlementWorkflow
+public class LeaveSettlementCalculator(
+	LeaveBalanceUnitService leaveBalanceUnitService,
+	LeaveWorkCalendarUnitService leaveWorkCalendarUnitService,
+	HrPolicyResolver hrPolicyResolver,
+	LeaveCarryForwardBalanceReader carryForwardBalanceReader,
+	IGuidGenerator guidGenerator,
+	ICurrentTenant currentTenant,
+	LeaveSettlementPolicyResolver policy,
+	LeaveEncashmentCalculator encashment) : ITransientDependency
 {
-	private async Task<(List<LeaveYearEndSettlementItem> Items, List<Employee> Employees)> RefreshDraftRunAsync(
-		LeaveYearEndSettlementRun run,
-		AcademicYear sourceYear,
-		AcademicYear? targetYear,
-		DateTime previewedAt,
-		bool isNew)
-	{
-		if (isNew)
-		{
-			await runRepository.InsertAsync(run, autoSave: true);
-		}
-
-		var employees = await GetActiveEmployeesForYearEndAsync(sourceYear);
-		var existingItems = isNew ? [] : await GetItemsAsync(run.Id);
-		var draftItems = await BuildDraftItemsAsync(run, sourceYear, targetYear, employees, existingItems);
-		await ReplaceDraftItemsAsync(existingItems, draftItems);
-		run.Refresh(targetYear?.Id, previewedAt, draftItems);
-		await runRepository.UpdateAsync(run, autoSave: true);
-		return (draftItems, employees);
-	}
-
-	private async Task<List<LeaveYearEndSettlementItem>> BuildDraftItemsAsync(
+	internal async Task<List<LeaveYearEndSettlementItem>> BuildDraftItemsAsync(
 		LeaveYearEndSettlementRun run,
 		AcademicYear sourceYear,
 		AcademicYear? targetYear,
@@ -43,7 +34,7 @@ public partial class LeaveYearEndSettlementWorkflow
 			.ToDictionary(x => (x.EmployeeId, x.SourceLeavePolicyRuleId));
 
 		using var policyBatch = hrPolicyResolver.BeginReadBatch(employees);
-		var sources = await ResolveDraftSourcesAsync(employees, sourceYear);
+		var sources = await policy.ResolveDraftSourcesAsync(employees, sourceYear);
 		if (sources.Count == 0)
 		{
 			return result;
@@ -53,7 +44,7 @@ public partial class LeaveYearEndSettlementWorkflow
 		using var balances = await leaveBalanceUnitService.BeginReadBatchAsync(employeeIds, sourceYear.Id);
 		using var carryForward = await carryForwardBalanceReader.BeginReadBatchAsync(employeeIds, sourceYear.Id);
 		using var workCalendars = leaveWorkCalendarUnitService.BeginReadBatch();
-		var payrollInputsByMonth = new Dictionary<string, PayrollMonthInputs>();
+		var payrollInputsByMonth = new Dictionary<string, LeaveEncashmentCalculator.PayrollMonthInputs>();
 
 		foreach (var (employee, sourcePolicy, sourceRule) in sources)
 		{
@@ -79,15 +70,11 @@ public partial class LeaveYearEndSettlementWorkflow
 				sourceYear.EndDate,
 				employee.DateOfJoining,
 				sourceYear.EndDate.Date) ?? 0m;
-			var available = accrued + carryIn;
-			var unused = Math.Max(0m, available - approvedUsed);
-			var carryLimit = sourceRule.CarryForwardLimit.HasValue
-				? Math.Max(0m, sourceRule.CarryForwardLimit.Value)
-				: unused;
-			var intendedCarry = sourceRule.CarryForward ? Math.Min(unused, carryLimit) : 0m;
+			var allocation = LeaveSettlementAllocation.Calculate(accrued, carryIn, approvedUsed,
+				sourceRule.CarryForward, sourceRule.CarryForwardLimit, sourceRule.Encashable);
 			Guid? targetRuleId = null;
 			var carryIssues = new List<string>();
-			if (intendedCarry > 0m)
+			if (allocation.Carried > 0m)
 			{
 				if (targetYear == null)
 				{
@@ -95,12 +82,12 @@ public partial class LeaveYearEndSettlementWorkflow
 				}
 				else
 				{
-					targetRuleId = await ResolveTargetPaidRuleIdAsync(employee.Id, targetYear, carryIssues);
+					targetRuleId = await policy.ResolveTargetPaidRuleIdAsync(employee.Id, targetYear, carryIssues);
 				}
 
 				if (targetRuleId == null)
 				{
-					intendedCarry = 0m;
+					allocation = allocation.WithoutTarget(sourceRule.Encashable);
 					if (!sourceRule.Encashable)
 					{
 						issues.AddRange(carryIssues);
@@ -108,20 +95,17 @@ public partial class LeaveYearEndSettlementWorkflow
 				}
 			}
 
-			var encashedDays = sourceRule.Encashable
-				? Math.Max(0m, unused - intendedCarry)
-				: 0m;
+			var encashedDays = allocation.Encashed;
 			var payrollMonth = encashedDays > 0m
-				? ResolvePayrollMonth(sourceRule.EncashmentTiming, sourceYear.EndDate)
+				? LeaveEncashmentCalculator.ResolvePayrollMonth(sourceRule.EncashmentTiming, sourceYear.EndDate)
 				: null;
 			var amount = 0m;
 			if (encashedDays > 0m && payrollMonth != null)
 			{
-				amount = await CalculateEncashmentAmountAsync(employee.Id, payrollMonth, encashedDays, issues,
+				amount = await encashment.CalculateEncashmentAmountAsync(employee.Id, payrollMonth, encashedDays, issues,
 					employeeIds, payrollInputsByMonth);
 			}
 
-			var forfeited = Math.Max(0m, unused - intendedCarry - encashedDays);
 			var key = (employee.Id, sourceRule.Id);
 			var item = existingByKey.TryGetValue(key, out var existing)
 				? existing
@@ -142,17 +126,17 @@ public partial class LeaveYearEndSettlementWorkflow
 				RoundDays(carryIn),
 				RoundDays(approvedUsed),
 				RoundDays(pending),
-				RoundDays(unused),
-				RoundDays(intendedCarry),
+				RoundDays(allocation.Unused),
+				RoundDays(allocation.Carried),
 				RoundDays(encashedDays),
-				RoundDays(forfeited),
+				RoundDays(allocation.Forfeited),
 				payrollMonth,
 				Math.Round(amount, 2, MidpointRounding.AwayFromZero),
 				issues);
 			result.Add(item);
 		}
 
-		await ApplyPayrollPostingIssuesAsync(result);
+		await encashment.ApplyPayrollPostingIssuesAsync(result);
 		return result;
 	}
 

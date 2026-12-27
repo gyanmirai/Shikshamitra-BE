@@ -1,38 +1,47 @@
-using System;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
+using System;
 using ShikshaMitra.Common;
-using Volo.Abp;
+using ShikshaMitra.HR.Notifications;
 using Volo.Abp.BlobStoring;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Guids;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Timing;
 using Volo.Abp.Validation;
+using Volo.Abp;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
-public partial class EmployeeApplicationAppService
+public class EmployeeCandidateSubmission(
+	IRepository<EmployeeApplication, Guid> applicationRepository,
+	EmployeeInvitationLinks links,
+	ICurrentTenant tenant,
+	IClock clock,
+	IGuidGenerator guids,
+	IBlobContainer blobContainer,
+	HrNotificationCapture notifications) : ITransientDependency
 {
-	[AllowAnonymous]
-	public async Task<PublicEmployeeApplicationDto> GetPublicAsync(string token)
+	internal async Task<PublicEmployeeApplicationDto> GetPublicAsync(string token)
 	{
-		var application = await GetApplicationByTokenAsync(token);
-		using (CurrentTenant.Change(application.TenantId))
+		var application = await links.GetApplicationByTokenAsync(token);
+		using (tenant.Change(application.TenantId))
 		{
-			return EmployeeApplicationProjection.ToPublicDto(application, Clock.Now);
+			return EmployeeApplicationProjection.ToPublicDto(application, clock.Now);
 		}
 	}
 
-	[AllowAnonymous]
-	public async Task<EmployeeApplicationDto> SubmitPublicAsync(
+	internal async Task<EmployeeApplicationDto> SubmitPublicAsync(
 		string token,
 		PublicEmployeeApplicationSubmitDto input,
 		EmployeeApplicationFileInput? resume,
 		EmployeeApplicationFileInput? photo)
 	{
-		var application = await GetApplicationByTokenAsync(token);
-		using (CurrentTenant.Change(application.TenantId))
+		var application = await links.GetApplicationByTokenAsync(token);
+		using (tenant.Change(application.TenantId))
 		{
-			var now = Clock.Now;
+			var now = clock.Now;
 			application.EnsureCanSubmit(now);
 			ValidatePublicSubmitInput(input, now);
 			ValidateUploadInputs(resume, photo);
@@ -111,7 +120,7 @@ public partial class EmployeeApplicationAppService
 			EmployeeApplicationUploadKind.Resume);
 		FileValidationService.ValidateDocumentUpload(fileName, file.Content, file.Size);
 
-		var blobName = $"staff-applications/{applicationId}/resume/{GuidGenerator.Create():N}_{fileName}";
+		var blobName = $"staff-applications/{applicationId}/resume/{guids.Create():N}_{fileName}";
 		await blobContainer.SaveAsync(blobName, file.Content, overrideExisting: true);
 		return new EmployeeApplicationUploadMetadata
 		{
@@ -137,7 +146,7 @@ public partial class EmployeeApplicationAppService
 			EmployeeApplicationUploadKind.Photo);
 		FileValidationService.ValidateProfilePictureUpload(fileName, file.Content);
 
-		var blobName = $"staff-applications/{applicationId}/photo/{GuidGenerator.Create():N}_{fileName}";
+		var blobName = $"staff-applications/{applicationId}/photo/{guids.Create():N}_{fileName}";
 		await blobContainer.SaveAsync(blobName, file.Content, overrideExisting: true);
 		return new EmployeeApplicationUploadMetadata
 		{
@@ -146,5 +155,28 @@ public partial class EmployeeApplicationAppService
 			ContentType = canonicalContentType,
 			Size = file.Size
 		};
+	}
+
+	private static (string FileName, string ContentType) NormalizeUploadMetadata(
+		string? fileName,
+		string? contentType,
+		EmployeeApplicationUploadKind kind)
+	{
+		if (!EmployeeApplicationUploadPolicy.TryNormalize(
+			    fileName,
+			    contentType,
+			    kind,
+			    out var safeFileName,
+			    out var canonicalContentType))
+		{
+			throw new BusinessException(
+					HRErrorCodes.EmployeeApplicationInvalidUpload,
+					"The upload filename, extension, or content type is not allowed.")
+				.WithData(
+					"allowedExtensions",
+					EmployeeApplicationUploadPolicy.GetAllowedExtensions(kind));
+		}
+
+		return (safeFileName, canonicalContentType);
 	}
 }

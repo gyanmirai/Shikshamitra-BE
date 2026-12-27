@@ -2,14 +2,47 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.TenantSettings.AcademicYears;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
+using Volo.Abp.Timing;
+using Volo.Abp.Users;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
-public partial class LeaveYearEndSettlementWorkflow
+/// <summary>Read pages and exports from the saved run without constructing payroll posting services.</summary>
+public class LeaveSettlementReader(
+	IRepository<LeaveYearEndSettlementRun, Guid> runRepository,
+	IRepository<LeaveYearEndSettlementItem, Guid> itemRepository,
+	IAcademicYearRepository academicYearRepository,
+	IEmployeeRepository employeeRepository,
+	IAsyncQueryableExecuter asyncExecuter,
+	LeaveSettlementQueries queries,
+	ICurrentUser currentUser,
+	IClock clock) : ITransientDependency
 {
+	public async Task<List<LeaveYearEndSettlementRunDto>> GetListAsync(Guid academicYearId)
+	{
+		var query = await runRepository.GetQueryableAsync();
+		var runs = await asyncExecuter.ToListAsync(query
+			.Where(x => x.AcademicYearId == academicYearId)
+			.OrderByDescending(x => x.PreviewedAt));
+
+		return runs.Select(LeaveSettlementReview.MapSummary)
+			.ToList();
+	}
+
+	public async Task<LeaveYearEndSettlementRunDto> GetAsync(Guid runId)
+	{
+		var run = await queries.GetRunOrThrowAsync(runId);
+		var items = await queries.GetItemsAsync(run.Id);
+		var employeeLookup = await queries.GetEmployeeLookupAsync(items.Select(x => x.EmployeeId).ToHashSet());
+		return LeaveSettlementReview.MapRun(run, items, employeeLookup);
+	}
+
 	public async Task<LeaveYearEndSettlementRunDto?> GetPageAsync(LeaveYearEndSettlementPageRequest input)
 	{
 		var runs = await runRepository.GetQueryableAsync();
@@ -35,14 +68,14 @@ public partial class LeaveYearEndSettlementWorkflow
 			return null;
 		}
 
-		var employees = await GetEmployeeLookupAsync(page.Items.Select(x => x.EmployeeId).ToHashSet());
+		var employees = await queries.GetEmployeeLookupAsync(page.Items.Select(x => x.EmployeeId).ToHashSet());
 		var token = page.Run.Status == LeaveYearEndSettlementRunStatus.Draft && page.Run.TotalItems > 0
-			? CreatePageReviewToken(page.Run)
+			? LeaveSettlementReview.CreatePageReviewToken(page.Run)
 			: null;
-		var result = MapRun(page.Run, page.Items, employees, token);
+		var result = LeaveSettlementReview.MapRun(page.Run, page.Items, employees, token);
 		if (page.Run.Status == LeaveYearEndSettlementRunStatus.Draft && page.EndDate.HasValue)
 		{
-			result.AwaitingYearEnd = await AwaitingYearEndAsync(page.EndDate.Value);
+			result.AwaitingYearEnd = await queries.AwaitingYearEndAsync(page.EndDate.Value, clock.Now);
 			result.IncludesOwnPayout = page.IncludesOwnPayout;
 		}
 		return result;
@@ -51,11 +84,11 @@ public partial class LeaveYearEndSettlementWorkflow
 	public async Task<List<LeaveYearEndSettlementItemDto>> GetExportAsync(
 		Guid runId, LeaveYearEndSettlementRowsRequest input)
 	{
-		await GetRunOrThrowAsync(runId);
+		await queries.GetRunOrThrowAsync(runId);
 		var query = await GetSortedItemsQueryAsync(input);
 		var items = await asyncExecuter.ToListAsync(query.Where(item => item.RunId == runId));
-		var employees = await GetEmployeeLookupAsync(items.Select(x => x.EmployeeId).ToHashSet());
-		return items.Select(item => MapItem(item, employees.GetValueOrDefault(item.EmployeeId))).ToList();
+		var employees = await queries.GetEmployeeLookupAsync(items.Select(x => x.EmployeeId).ToHashSet());
+		return items.Select(item => LeaveSettlementReview.MapItem(item, employees.GetValueOrDefault(item.EmployeeId))).ToList();
 	}
 
 	private async Task<IOrderedQueryable<LeaveYearEndSettlementItem>> GetSortedItemsQueryAsync(
@@ -93,7 +126,4 @@ public partial class LeaveYearEndSettlementWorkflow
 		IOrderedQueryable<LeaveYearEndSettlementItem> Order<TKey>(Expression<Func<LeaveYearEndSettlementItem, TKey>> key) =>
 			(input.Descending ? items.OrderByDescending(key) : items.OrderBy(key)).ThenBy(item => item.Id);
 	}
-
-	private static string CreatePageReviewToken(LeaveYearEndSettlementRun run) =>
-		Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"settlement:{run.Id}:{run.ConcurrencyStamp}")));
 }

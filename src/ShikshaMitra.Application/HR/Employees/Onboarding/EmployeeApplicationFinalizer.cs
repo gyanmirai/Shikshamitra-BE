@@ -1,40 +1,45 @@
-using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
+using System;
 using ShikshaMitra.Common;
-using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Payroll.Compensation;
-using Volo.Abp;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Timing;
 using Volo.Abp.Uow;
 using Volo.Abp.Validation;
+using Volo.Abp;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
-public partial class EmployeeApplicationAppService
+/// <summary>One transactional hire, including academic assignments and the first salary revision.</summary>
+public class EmployeeApplicationFinalizer(
+	IRepository<EmployeeApplication, Guid> applicationRepository,
+	EmployeeApplicationAccess access,
+	EmployeeFinalizationReceipt receipt,
+	EmployeeWorkAssignmentValidator workAssignmentValidator,
+	EmployeeOnboardingAcademicScopeAssigner academicScopeAssigner,
+	EmployeeApplicationFiles files,
+	EmployeePersonalInfoCreationWorkflow personalInfoCreationWorkflow,
+	EmployeeOnboardingPolicyAssignment policy,
+	ICompensationRevisionAppService compensationRevisions,
+	EmployeeOnboardingProfileWriter profile,
+	IUnitOfWorkManager unitOfWorkManager,
+	IClock clock) : ITransientDependency
 {
-	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Finalize)]
-	public async Task<EmployeeApplicationFinalizeResultDto> FinalizeAsync(Guid id, FinalizeEmployeeApplicationDto input)
+	internal async Task<EmployeeApplicationFinalizeResultDto> FinalizeAsync(Guid id, FinalizeEmployeeApplicationDto input)
 	{
 		using var finalizationUnitOfWork = unitOfWorkManager.Begin(
 			new AbpUnitOfWorkOptions { IsTransactional = true },
 			requiresNew: true);
-		var application = await GetApplicationAsync(id, forFinalization: true);
+		var application = await access.GetApplicationAsync(id, forFinalization: true);
 		var salaryRequestKey = $"onboarding:{id:D}";
 		if (application.Status == EmployeeApplicationStatus.Finalized && application.FinalizedEmployeeId is { } finalizedEmployeeId)
 		{
-			if (!await compensationRepository.AnyAsync(x => x.EmployeeId == finalizedEmployeeId && x.IdempotencyKey == salaryRequestKey))
-				throw new BusinessException(HRErrorCodes.EmployeeApplicationAlreadyFinalized);
-			var completed = new EmployeeApplicationFinalizeResultDto
-			{
-				Application = EmployeeApplicationProjection.ToDto(application),
-				Employee = await personalInfoProjection.ToPersonalInfoDtoAsync(await employeeRepository.GetAsync(finalizedEmployeeId)),
-				ActivationReadiness = await activationReadiness.GetAsync(finalizedEmployeeId)
-			};
+			var completed = await receipt.ReadAsync(application, finalizedEmployeeId, salaryRequestKey);
 			await finalizationUnitOfWork.CompleteAsync();
 			return completed;
 		}
@@ -57,7 +62,7 @@ public partial class EmployeeApplicationAppService
 		{
 			if (!input.WorkAssignmentConfirmed)
 				throw new AbpValidationException("Confirm the organization / work assignment before finalizing.");
-			ApplyWorkAssignment(application, await workAssignmentValidator.ValidateAsync(assignment));
+			EmployeeApplicationFormMapper.ApplyWorkAssignment(application, await workAssignmentValidator.ValidateAsync(assignment));
 		}
 
 
@@ -87,15 +92,15 @@ public partial class EmployeeApplicationAppService
 		var rows = input.WorkExperiences is { Count: 0 }
 			? application.WorkExperiences.Select(EmployeeApplicationFormMapper.ToWorkExperienceDto).ToList()
 			: input.WorkExperiences;
-		EmployeeApplicationFormMapper.ValidateWorkExperiences(rows, Clock.Now);
+		EmployeeApplicationFormMapper.ValidateWorkExperiences(rows, clock.Now);
 		var workExperiences = rows.Select(EmployeeApplicationFormMapper.ToWorkExperience).ToList();
 
-		var (photoFileName, photoContent) = await ReadProfilePhotoForFinalizationAsync(application, input.UseSubmittedPhoto);
+		var (photoFileName, photoContent) = await files.ReadProfilePhotoForFinalizationAsync(application, input.UseSubmittedPhoto);
 		var employee = await personalInfoCreationWorkflow.CreateInCurrentUnitOfWorkAsync(
 			input.PersonalInfo,
 			photoFileName,
 			photoContent);
-		await EnsureFinalizationPolicyOverrideAsync(input.PersonalInfo, employee.Id);
+		await policy.EnsureFinalizationPolicyOverrideAsync(input.PersonalInfo, employee.Id);
 
 		if (isTeachingEmployee)
 		{
@@ -122,21 +127,14 @@ public partial class EmployeeApplicationAppService
 		if (salary.ActivationReadiness.BlockerCodes.Contains("PAYROLL_SETUP_REQUIRED"))
 			throw new AbpValidationException("Salary must cover the employee's required activation month.");
 
-		if (workExperiences.Count > 0)
-		{
-			var updatedEmployee = await employeeManager.UpdateExperienceInfoByEmployeeIdAsync(employee.Id, workExperiences);
-			await employeeRepository.UpdateAsync(updatedEmployee, autoSave: true);
-		}
-
-		await ApplyFamilyInfoAsync(employee.Id, family);
-		await ApplyAdditionalInfoAsync(employee.Id, additional);
+		await profile.ApplyAsync(employee.Id, workExperiences, family, additional);
 
 		if (input.AttachResumeAsDocument)
 		{
-			await AttachResumeAsync(employee.Id, application);
+			await files.AttachResumeAsync(employee.Id, application);
 		}
 
-		application.MarkFinalized(employee.Id, Clock.Now);
+		application.MarkFinalized(employee.Id, clock.Now);
 		application = await applicationRepository.UpdateAsync(application, autoSave: true);
 
 		var result = new EmployeeApplicationFinalizeResultDto

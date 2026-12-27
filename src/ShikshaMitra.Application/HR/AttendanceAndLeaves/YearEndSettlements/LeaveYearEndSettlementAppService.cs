@@ -10,28 +10,30 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
 [RemoteService(false)]
 public class LeaveYearEndSettlementAppService(
-	LeaveYearEndSettlementWorkflow workflow,
+	LeaveSettlementReader reader,
 	HrUserScopeAccessService userScopeService) : ApplicationService, ILeaveYearEndSettlementAppService
 {
+	private LeaveYearEndSettlementWorkflow Workflow => LazyServiceProvider.LazyGetRequiredService<LeaveYearEndSettlementWorkflow>();
+
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
 	public async Task<List<LeaveYearEndSettlementRunDto>> GetListAsync(LeaveYearEndSettlementListRequest input)
 	{
 		await EnsureSchoolWideAccessAsync();
-		return await workflow.GetListAsync(input.AcademicYearId);
+		return await reader.GetListAsync(input.AcademicYearId);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
 	public async Task<LeaveYearEndSettlementRunDto> GetAsync(Guid runId)
 	{
 		await EnsureSchoolWideAccessAsync();
-		return await workflow.GetAsync(runId);
+		return await reader.GetAsync(runId);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
 	public async Task<LeaveYearEndSettlementRunDto?> GetPageAsync(LeaveYearEndSettlementPageRequest input)
 	{
 		await EnsureSchoolWideAccessAsync();
-		return await workflow.GetPageAsync(input);
+		return await reader.GetPageAsync(input);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
@@ -39,21 +41,21 @@ public class LeaveYearEndSettlementAppService(
 		Guid runId, LeaveYearEndSettlementRowsRequest input)
 	{
 		await EnsureSchoolWideAccessAsync();
-		return await workflow.GetExportAsync(runId, input);
+		return await reader.GetExportAsync(runId, input);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.Edit)]
 	public async Task<LeaveYearEndSettlementRunDto> PreviewAsync(LeaveYearEndSettlementPreviewRequest input, bool summaryOnly = false)
 	{
 		await EnsureSchoolWideAccessAsync();
-		return await workflow.PreviewAsync(input.AcademicYearId, summaryOnly);
+		return await Workflow.PreviewAsync(input.AcademicYearId, summaryOnly);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
 	public async Task<LeaveYearEndSettlementRunDto> FinalizeAsync(Guid runId, LeaveYearEndSettlementFinalizeRequest input, bool summaryOnly = false)
 	{
 		await EnsureSchoolWideAccessAsync();
-		return await workflow.FinalizeAsync(runId, input.ReviewToken, summaryOnly);
+		return await Workflow.FinalizeAsync(runId, input.ReviewToken, summaryOnly);
 	}
 
 	private async Task EnsureSchoolWideAccessAsync()

@@ -21,14 +21,14 @@ public partial class LeaveYearEndSettlementWorkflow_Tests
 		_settlementClock.Now.Returns(new DateTime(2027, 3, 31, 18, 29, 59, DateTimeKind.Utc));
 		var draft = await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
 		var request = new LeaveYearEndSettlementPageRequest { AcademicYearId = scenario.SourceAcademicYearId };
-		(await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(request)))!.AwaitingYearEnd.ShouldBe(true);
+		(await WithUnitOfWorkAsync(() => _reader.GetPageAsync(request)))!.AwaitingYearEnd.ShouldBe(true);
 		var error = await Should.ThrowAsync<BusinessException>(() =>
 			WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(draft.Id, draft.ReviewToken!)));
 		error.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementTooEarly);
 		(await WithUnitOfWorkAsync(() => _payrollAdjustmentRepository.GetListAsync())).ShouldBeEmpty();
 
 		_settlementClock.Now.Returns(new DateTime(2027, 3, 31, 18, 30, 0, DateTimeKind.Utc));
-		(await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(request)))!.AwaitingYearEnd.ShouldBe(false);
+		(await WithUnitOfWorkAsync(() => _reader.GetPageAsync(request)))!.AwaitingYearEnd.ShouldBe(false);
 		var finalized = await WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(draft.Id, draft.ReviewToken!));
 		finalized.Status.ShouldBe(nameof(LeaveYearEndSettlementRunStatus.Finalized));
 	}

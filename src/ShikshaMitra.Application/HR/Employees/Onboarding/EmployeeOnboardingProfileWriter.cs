@@ -1,17 +1,32 @@
-using System;
-using System.Linq;
+using System.Collections.Generic;
 using System.Threading.Tasks;
+using System;
 using ShikshaMitra.Common;
-using ShikshaMitra.HR.Employees.PersonalInfo;
-using ShikshaMitra.HR.Policies;
-using Volo.Abp;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Guids;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
-public partial class EmployeeApplicationAppService
+public class EmployeeOnboardingProfileWriter(
+	IEmployeeRepository employeeRepository,
+	IEmployeeAdditionalDetailsRepository additionalDetailsRepository,
+	EmployeeManager employeeManager,
+	IGuidGenerator guids,
+	ICurrentTenant tenant) : ITransientDependency
 {
-	private const string DefaultPolicyAssignmentReason = "Staff onboarding default policy assignment";
-	private const string DefaultPolicyConfirmationTokenMarker = "__employee_onboarding_default_policy_assignment__";
+	internal async Task ApplyAsync(Guid employeeId, List<WorkExperience> workExperiences,
+		EmployeeApplicationFamilyInfoDto? family, EmployeeApplicationAdditionalInfoDto? additional)
+	{
+		if (workExperiences.Count > 0)
+		{
+			var updatedEmployee = await employeeManager.UpdateExperienceInfoByEmployeeIdAsync(employeeId, workExperiences);
+			await employeeRepository.UpdateAsync(updatedEmployee, autoSave: true);
+		}
+
+		await ApplyFamilyInfoAsync(employeeId, family);
+		await ApplyAdditionalInfoAsync(employeeId, additional);
+	}
 
 	private async Task ApplyFamilyInfoAsync(Guid employeeId, EmployeeApplicationFamilyInfoDto? familyInfo)
 	{
@@ -38,8 +53,8 @@ public partial class EmployeeApplicationAppService
 		if (existingDetails == null)
 		{
 			await additionalDetailsRepository.InsertAsync(new EmployeeAdditionalDetails(
-				GuidGenerator.Create(),
-				CurrentTenant.Id,
+				guids.Create(),
+				tenant.Id,
 				employeeId,
 				bplCardNo: null,
 				personWithDisability: additionalInfo!.PersonWithDisability,
@@ -104,45 +119,4 @@ public partial class EmployeeApplicationAppService
 	private static bool IsEmptyLocation(EmployeeApplicationLocationInfo? input) =>
 		input == null ||
 		(string.IsNullOrWhiteSpace(input.Name) && string.IsNullOrWhiteSpace(input.IsoCode));
-
-	private async Task EnsureFinalizationPolicyOverrideAsync(CreateEmployeePersonalInfoDto personalInfo, Guid employeeId)
-	{
-		if (personalInfo.PolicyOverride != null)
-		{
-			return;
-		}
-
-		var dateOfJoining = personalInfo.DateOfJoining.ToDateTime(TimeOnly.MinValue);
-		var academicYearQuery = await academicYearRepository.GetQueryableAsync();
-		var academicYear = await AsyncExecuter.FirstOrDefaultAsync(academicYearQuery.Where(x =>
-			x.StartDate <= dateOfJoining &&
-			x.EndDate >= dateOfJoining));
-
-		if (academicYear == null)
-		{
-			throw new BusinessException(HRErrorCodes.AcademicYearRequiredForPolicyResolution);
-		}
-
-		var resolved = await policyResolver.ResolveAsync(
-			employeeId,
-			dateOfJoining,
-			academicYear.Id);
-		if (resolved.Assignment != null)
-			return;
-
-		var policyOverride = new CreateEmployeePolicyOverrideDto
-		{
-			AcademicYearId = resolved.AcademicYearId,
-			AttendancePolicyId = resolved.AttendancePolicy.Id,
-			PayrollPolicyId = resolved.PayrollPolicy.Id,
-			LeavePolicyId = resolved.LeavePolicy?.Id
-				?? throw new BusinessException(HRErrorCodes.DefaultLeavePolicyRequired),
-			EffectiveFrom = dateOfJoining,
-			AssignmentReason = DefaultPolicyAssignmentReason,
-			ConfirmationToken = DefaultPolicyConfirmationTokenMarker
-		};
-		var writer = LazyServiceProvider.LazyGetRequiredService<EmployeePersonalInfoPolicyOverrideWriter>();
-		await writer.CheckAccessAsync(policyOverride);
-		await writer.ApplyAsync(await employeeRepository.GetAsync(employeeId), policyOverride);
-	}
 }

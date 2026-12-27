@@ -1,21 +1,21 @@
-using System;
 using System.IO;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Logging;
+using System;
 using ShikshaMitra.Common;
-using ShikshaMitra.Constants.Permissions;
-using Volo.Abp;
 using Volo.Abp.BlobStoring;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
-public partial class EmployeeApplicationAppService
+public class EmployeeApplicationFiles(
+	EmployeeApplicationAccess access,
+	EmployeeDocumentManager employeeDocumentManager,
+	IBlobContainer blobContainer) : ITransientDependency
 {
-	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
-	public async Task<EmployeeApplicationFileDto?> GetResumeAsync(Guid id)
+	internal async Task<EmployeeApplicationFileDto?> GetResumeAsync(Guid id)
 	{
-		var application = await GetApplicationAsync(id);
+		var application = await access.GetApplicationAsync(id);
 		if (!application.HasResume || application.ResumeBlobName == null)
 		{
 			return null;
@@ -39,10 +39,9 @@ public partial class EmployeeApplicationAppService
 		};
 	}
 
-	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
-	public async Task<EmployeeApplicationFileDto?> GetPhotoAsync(Guid id)
+	internal async Task<EmployeeApplicationFileDto?> GetPhotoAsync(Guid id)
 	{
-		var application = await GetApplicationAsync(id);
+		var application = await access.GetApplicationAsync(id);
 		if (!application.HasPhoto || application.PhotoBlobName == null)
 		{
 			return null;
@@ -63,7 +62,7 @@ public partial class EmployeeApplicationAppService
 		};
 	}
 
-	private async Task<(string? fileName, byte[]? content)> ReadProfilePhotoForFinalizationAsync(
+	internal async Task<(string? fileName, byte[]? content)> ReadProfilePhotoForFinalizationAsync(
 		EmployeeApplication application,
 		bool useSubmittedPhoto)
 	{
@@ -81,7 +80,7 @@ public partial class EmployeeApplicationAppService
 		return (fileName, content);
 	}
 
-	private async Task AttachResumeAsync(Guid employeeId, EmployeeApplication application)
+	internal async Task AttachResumeAsync(Guid employeeId, EmployeeApplication application)
 	{
 		if (string.IsNullOrWhiteSpace(application.ResumeBlobName))
 		{
@@ -114,29 +113,6 @@ public partial class EmployeeApplicationAppService
 		using var memoryStream = new MemoryStream();
 		await stream.CopyToAsync(memoryStream);
 		return memoryStream.ToArray();
-	}
-
-	private static (string FileName, string ContentType) NormalizeUploadMetadata(
-		string? fileName,
-		string? contentType,
-		EmployeeApplicationUploadKind kind)
-	{
-		if (!EmployeeApplicationUploadPolicy.TryNormalize(
-			    fileName,
-			    contentType,
-			    kind,
-			    out var safeFileName,
-			    out var canonicalContentType))
-		{
-			throw new BusinessException(
-					HRErrorCodes.EmployeeApplicationInvalidUpload,
-					"The upload filename, extension, or content type is not allowed.")
-				.WithData(
-					"allowedExtensions",
-					EmployeeApplicationUploadPolicy.GetAllowedExtensions(kind));
-		}
-
-		return (safeFileName, canonicalContentType);
 	}
 
 	private static (string FileName, string ContentType) NormalizeStoredUploadMetadata(

@@ -33,6 +33,7 @@ public partial class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicat
 {
 	private readonly IClock _settlementClock = Substitute.For<IClock>();
 	private readonly LeaveYearEndSettlementWorkflow _workflow;
+	private readonly LeaveSettlementReader _reader;
 	private readonly IAcademicYearRepository _academicYearRepository;
 	private readonly IEmployeeRepository _employeeRepository;
 	private readonly IEmployeeLeaveRepository _leaveRepository;
@@ -55,7 +56,8 @@ public partial class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicat
 		user.Id.Returns(Guid.NewGuid());
 		var guard = ActivatorUtilities.CreateInstance<PayrollSelfActionGuard>(ServiceProvider, user);
 		_workflow = ActivatorUtilities.CreateInstance<LeaveYearEndSettlementWorkflow>(
-			ServiceProvider, _settlementClock, user, guard);
+			ServiceProvider, _settlementClock, guard);
+		_reader = ActivatorUtilities.CreateInstance<LeaveSettlementReader>(ServiceProvider, _settlementClock, user);
 		_academicYearRepository = GetRequiredService<IAcademicYearRepository>();
 		_employeeRepository = GetRequiredService<IEmployeeRepository>();
 		_leaveRepository = GetRequiredService<IEmployeeLeaveRepository>();
@@ -86,9 +88,9 @@ public partial class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicat
 				AcademicYearId = scenario.SourceAcademicYearId,
 				MaxResultCount = 1
 			};
-			var first = (await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(page)))!;
+			var first = (await WithUnitOfWorkAsync(() => _reader.GetPageAsync(page)))!;
 			page.SkipCount = 1;
-			var second = (await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(page)))!;
+			var second = (await WithUnitOfWorkAsync(() => _reader.GetPageAsync(page)))!;
 			first.Items.Single().Id.ShouldNotBe(second.Items.Single().Id);
 			first.TotalItems.ShouldBe(2);
 			second.TotalEncashmentAmount.ShouldBe(first.TotalEncashmentAmount);
@@ -97,18 +99,18 @@ public partial class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicat
 
 			page.SkipCount = 0;
 			page.BlockedOnly = true;
-			var blocked = (await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(page)))!;
+			var blocked = (await WithUnitOfWorkAsync(() => _reader.GetPageAsync(page)))!;
 			blocked.TotalItems.ShouldBe(2);
 			blocked.BlockedItems.ShouldBe(1);
 			blocked.Items.Single().EmployeeId.ShouldBe(scenario.BlockedEmployeeId!.Value);
 			blocked.ReviewToken.ShouldBe(first.ReviewToken);
-			var exported = await WithUnitOfWorkAsync(() => _workflow.GetExportAsync(blocked.Id, page));
+			var exported = await WithUnitOfWorkAsync(() => _reader.GetExportAsync(blocked.Id, page));
 			exported.Single().Id.ShouldBe(blocked.Items.Single().Id);
 		}
 
 		using (_currentTenant.Change(Guid.NewGuid()))
 		{
-			(await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(new()
+			(await WithUnitOfWorkAsync(() => _reader.GetPageAsync(new()
 			{
 				AcademicYearId = scenario.SourceAcademicYearId
 			}))).ShouldBeNull();
@@ -123,7 +125,7 @@ public partial class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicat
 		{
 			await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
 			var request = new LeaveYearEndSettlementPageRequest { AcademicYearId = scenario.SourceAcademicYearId };
-			var reviewed = (await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(request)))!;
+			var reviewed = (await WithUnitOfWorkAsync(() => _reader.GetPageAsync(request)))!;
 
 			await WithUnitOfWorkAsync(() => InsertLeaveAsync(scenario.TenantId, scenario.EmployeeId,
 				scenario.SourceLeavePolicyId, scenario.SourcePaidRuleId, new DateTime(2026, 6, 1),
@@ -134,7 +136,7 @@ public partial class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicat
 			stale.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementReviewStale);
 
 			await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
-			var refreshed = (await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(request)))!;
+			var refreshed = (await WithUnitOfWorkAsync(() => _reader.GetPageAsync(request)))!;
 			refreshed.ReviewToken.ShouldNotBe(reviewed.ReviewToken);
 			var old = await Should.ThrowAsync<BusinessException>(() =>
 				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(reviewed.Id, reviewed.ReviewToken!)));
@@ -341,7 +343,7 @@ public partial class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicat
 				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id, preview.ReviewToken!)));
 			ex.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementFinalizeBlocked);
 
-			var run = await WithUnitOfWorkAsync(() => _workflow.GetAsync(preview.Id));
+			var run = await WithUnitOfWorkAsync(() => _reader.GetAsync(preview.Id));
 			run.Status.ShouldBe(nameof(LeaveYearEndSettlementRunStatus.Draft));
 			run.Items.Single(x => x.EmployeeId == scenario.EmployeeId)
 				.Status.ShouldBe(nameof(LeaveYearEndSettlementItemStatus.Draft));
@@ -389,7 +391,7 @@ public partial class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicat
 			var stale = await Should.ThrowAsync<BusinessException>(() =>
 				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id, preview.ReviewToken!)));
 			stale.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementReviewStale);
-			var unchanged = await WithUnitOfWorkAsync(() => _workflow.GetAsync(preview.Id));
+			var unchanged = await WithUnitOfWorkAsync(() => _reader.GetAsync(preview.Id));
 			unchanged.ReviewToken.ShouldBe(preview.ReviewToken);
 			unchanged.TotalEncashmentAmount.ShouldBe(5000m);
 			await WithUnitOfWorkAsync(async () =>

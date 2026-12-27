@@ -1,58 +1,31 @@
-using System;
 using System.Linq;
 using System.Threading.Tasks;
+using System;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
-using ShikshaMitra.HR.Employees.PersonalInfo;
-using ShikshaMitra.HR.Notifications;
-using ShikshaMitra.HR.Policies;
-using ShikshaMitra.HR.Payroll.Compensation;
-using ShikshaMitra.HR.Payroll.RunPayroll;
-using ShikshaMitra.TenantSettings.AcademicYears;
-using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
-using Volo.Abp.Authorization;
-using Volo.Abp.BlobStoring;
-using Volo.Abp.Data;
-using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Security.Encryption;
-using Volo.Abp.Uow;
+using Volo.Abp;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
 [RemoteService(false)]
-public partial class EmployeeApplicationAppService(
+public class EmployeeApplicationAppService(
 	IRepository<EmployeeApplication, Guid> applicationRepository,
-	IEmployeeRepository employeeRepository,
-	IEmployeeAdditionalDetailsRepository additionalDetailsRepository,
-	EmployeeManager employeeManager,
-	EmployeeDocumentManager employeeDocumentManager,
-	EmployeePersonalInfoCreationWorkflow personalInfoCreationWorkflow,
-	HrPolicyResolver policyResolver,
-	IAcademicYearRepository academicYearRepository,
-	IBlobContainer blobContainer,
-	IDataFilter dataFilter,
-	IUnitOfWorkManager unitOfWorkManager,
-	IStringEncryptionService stringEncryptionService,
-	IEmployeeOnboardingInvitationEmailService invitationEmailService,
-	IEmployeeInvitationWriteLock invitationWriteLock,
-	EmployeeOnboardingAcademicScopeAssigner academicScopeAssigner,
-	ICompensationRevisionAppService compensationRevisions,
-	IRepository<EmployeeCompensationRevision, Guid> compensationRepository,
-	IPayrollInputRevisionStore payrollFence,
-	EmployeePersonalInfoProjection personalInfoProjection,
-	EmployeeActivationReadinessService activationReadiness,
-	EmployeeWorkAssignmentValidator workAssignmentValidator,
-	HrUserScopeAccessService scopes,
-	HrNotificationCapture notifications)
-	: ApplicationService, IEmployeeApplicationAppService
+	EmployeeApplicationAccess access) : ApplicationService, IEmployeeApplicationAppService
 {
+	// Directory reads should never activate compensation, invitation delivery or file storage.
+	private EmployeeInvitationLinks Links => LazyServiceProvider.LazyGetRequiredService<EmployeeInvitationLinks>();
+	private EmployeeInvitationWorkflow Invitations => LazyServiceProvider.LazyGetRequiredService<EmployeeInvitationWorkflow>();
+	private EmployeeApplicationFiles Files => LazyServiceProvider.LazyGetRequiredService<EmployeeApplicationFiles>();
+	private EmployeeCandidateSubmission Submission => LazyServiceProvider.LazyGetRequiredService<EmployeeCandidateSubmission>();
+	private EmployeeApplicationFinalizer Finalizer => LazyServiceProvider.LazyGetRequiredService<EmployeeApplicationFinalizer>();
+
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
 	public async Task<PagedResultDto<EmployeeApplicationListItemDto>> GetListAsync(GetEmployeeApplicationListInput input)
 	{
-		var school = await RequireSchoolScopeAsync();
+		var school = await access.RequireSchoolScopeAsync();
 		var query = (await applicationRepository.GetQueryableAsync()).Where(x => x.TenantId == school);
 
 		if (input.Status.HasValue)
@@ -89,19 +62,19 @@ public partial class EmployeeApplicationAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
 	public async Task<EmployeeApplicationDto> GetAsync(Guid id)
 	{
-		var application = await GetApplicationAsync(id);
+		var application = await access.GetApplicationAsync(id);
 		var canShareLink = CurrentTenant.Id is Guid tenant && application.TenantId == tenant &&
 			application.Status == EmployeeApplicationStatus.InvitationSent &&
 			!application.SubmittedAt.HasValue && application.TokenExpiresAt > Clock.Now &&
 			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Edit);
 		return EmployeeApplicationProjection.ToDto(application,
-			canShareLink ? CreatePublicPathFromStoredToken(application) : null);
+			canShareLink ? Links.CreatePublicPathFromStoredToken(application) : null);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Edit)]
 	public async Task<EmployeeApplicationDto> UpdateStatusAsync(Guid id, EmployeeApplicationStatusUpdateDto input)
 	{
-		var application = await GetApplicationAsync(id);
+		var application = await access.GetApplicationAsync(id);
 		application.ChangeStatus(input.Status, input.Reason);
 		application = await applicationRepository.UpdateAsync(application, autoSave: true);
 		return EmployeeApplicationProjection.ToDto(application);
@@ -110,7 +83,7 @@ public partial class EmployeeApplicationAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Delete)]
 	public async Task DeleteAsync(Guid id)
 	{
-		var application = await GetApplicationAsync(id);
+		var application = await access.GetApplicationAsync(id);
 		if (application.Status == EmployeeApplicationStatus.Finalized)
 		{
 			throw new BusinessException(HRErrorCodes.EmployeeApplicationCannotDeleteFinalized);
@@ -119,22 +92,36 @@ public partial class EmployeeApplicationAppService(
 		await applicationRepository.DeleteAsync(application, autoSave: true);
 	}
 
-	// A proposed work assignment cannot establish a candidate's academic access boundary.
-	private async Task<Guid> RequireSchoolScopeAsync()
-	{
-		if (CurrentTenant.Id is not Guid school || CurrentUser.Id is not Guid actor)
-			throw new AbpAuthorizationException();
-		var scope = await scopes.GetUserScopeAsync(actor);
-		if (scope.TenantId != school || !HrUserScopeAccess.HasHrWideAccess(scope))
-			throw new AbpAuthorizationException();
-		return school;
-	}
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Add)]
+	public Task<EmployeeApplicationInviteDto> CreateAsync(CreateEmployeeApplicationInviteDto input) =>
+		Invitations.CreateAsync(input);
 
-	private async Task<EmployeeApplication> GetApplicationAsync(Guid id, bool forFinalization = false)
-	{
-		var school = await RequireSchoolScopeAsync();
-		if (forFinalization) await payrollFence.LockAsync();
-		return await applicationRepository.GetAsync(x => x.Id == id && x.TenantId == school)
-			?? throw new EntityNotFoundException(typeof(EmployeeApplication), id);
-	}
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Edit)]
+	public Task<EmployeeApplicationInviteDto> RegenerateLinkAsync(Guid id) =>
+		Invitations.RegenerateLinkAsync(id);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
+	public Task<EmployeeApplicationFileDto?> GetResumeAsync(Guid id) =>
+		Files.GetResumeAsync(id);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
+	public Task<EmployeeApplicationFileDto?> GetPhotoAsync(Guid id) =>
+		Files.GetPhotoAsync(id);
+
+	[AllowAnonymous]
+	public Task<PublicEmployeeApplicationDto> GetPublicAsync(string token) =>
+		Submission.GetPublicAsync(token);
+
+	[AllowAnonymous]
+	public Task<EmployeeApplicationDto> SubmitPublicAsync(
+		string token,
+		PublicEmployeeApplicationSubmitDto input,
+		EmployeeApplicationFileInput? resume,
+		EmployeeApplicationFileInput? photo) =>
+		Submission.SubmitPublicAsync(token, input, resume, photo);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Finalize)]
+	public Task<EmployeeApplicationFinalizeResultDto> FinalizeAsync(Guid id, FinalizeEmployeeApplicationDto input) =>
+		Finalizer.FinalizeAsync(id, input);
 }

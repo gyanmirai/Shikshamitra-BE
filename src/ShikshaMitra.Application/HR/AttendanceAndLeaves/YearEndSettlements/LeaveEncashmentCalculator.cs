@@ -7,12 +7,21 @@ using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Policies;
 using Volo.Abp;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
-public partial class LeaveYearEndSettlementWorkflow
+public class LeaveEncashmentCalculator(
+	PayrollCompensationRevisionResolver compensationRevisionResolver,
+	IRepository<PayrollRunItemSnapshot, Guid> payrollRunItemSnapshotRepository,
+	HrPolicyResolver hrPolicyResolver,
+	PayrollCalendarResolver payrollCalendarResolver,
+	PayrollDayPriceReader payrollDayPriceReader,
+	IAsyncQueryableExecuter asyncExecuter) : ITransientDependency
 {
-	private sealed record PayrollMonthInputs(
+	internal sealed record PayrollMonthInputs(
 		int Year,
 		int Month,
 		Guid? AcademicYearId,
@@ -21,7 +30,7 @@ public partial class LeaveYearEndSettlementWorkflow
 		public Dictionary<(Guid PolicyId, Guid CalendarId), decimal> BasisDays { get; } = new();
 	}
 
-	private async Task<decimal> CalculateEncashmentAmountAsync(
+	internal async Task<decimal> CalculateEncashmentAmountAsync(
 		Guid employeeId,
 		string payrollMonth,
 		decimal encashedDays,
@@ -71,7 +80,7 @@ public partial class LeaveYearEndSettlementWorkflow
 		}
 	}
 
-	private async Task ApplyPayrollPostingIssuesAsync(IEnumerable<LeaveYearEndSettlementItem> items)
+	internal async Task ApplyPayrollPostingIssuesAsync(IEnumerable<LeaveYearEndSettlementItem> items)
 	{
 		var itemsByMonth = items.Where(x => !x.HasIssues && x.EncashedDays > 0m).GroupBy(x => x.PayrollMonth);
 		foreach (var monthItems in itemsByMonth)
@@ -107,7 +116,7 @@ public partial class LeaveYearEndSettlementWorkflow
 		}
 	}
 
-	private static string? ResolvePayrollMonth(LeaveEncashmentTiming? timing, DateTime academicYearEnd)
+	internal static string? ResolvePayrollMonth(LeaveEncashmentTiming? timing, DateTime academicYearEnd)
 	{
 		if (!timing.HasValue)
 		{

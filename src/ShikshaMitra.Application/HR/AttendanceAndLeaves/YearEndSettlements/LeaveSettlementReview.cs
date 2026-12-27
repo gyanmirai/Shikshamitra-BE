@@ -1,30 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
-using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using System.Security.Cryptography;
+using System.Text;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Employees.Payroll;
-using ShikshaMitra.HR.Payroll;
-using ShikshaMitra.HR.Payroll.RunPayroll;
-using ShikshaMitra.HR.Payroll.Services;
-using ShikshaMitra.HR.Payroll.Settings;
-using ShikshaMitra.HR.Policies;
-using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
-using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Guids;
-using Volo.Abp.Linq;
-using Volo.Abp.MultiTenancy;
-using Volo.Abp.Timing;
-using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
-public partial class LeaveYearEndSettlementWorkflow
+internal static class LeaveSettlementReview
 {
-	private static LeaveYearEndSettlementRunDto MapRun(
+	internal static LeaveYearEndSettlementRunDto MapRun(
 		LeaveYearEndSettlementRun run,
 		IReadOnlyCollection<LeaveYearEndSettlementItem> items,
 		IReadOnlyDictionary<Guid, Employee> employeeLookup,
@@ -38,7 +24,7 @@ public partial class LeaveYearEndSettlementWorkflow
 		return result;
 	}
 
-	private static LeaveYearEndSettlementRunDto MapSummary(LeaveYearEndSettlementRun run) =>
+	internal static LeaveYearEndSettlementRunDto MapSummary(LeaveYearEndSettlementRun run) =>
 		new()
 		{
 			Id = run.Id,
@@ -56,7 +42,7 @@ public partial class LeaveYearEndSettlementWorkflow
 			TotalEncashmentAmount = run.TotalEncashmentAmount
 		};
 
-	private static void EnsureReviewed(
+	internal static void EnsureReviewed(
 		Guid runId,
 		Guid? targetYearId,
 		IReadOnlyCollection<LeaveYearEndSettlementItem> items,
@@ -69,7 +55,7 @@ public partial class LeaveYearEndSettlementWorkflow
 		}
 	}
 
-	private static LeaveYearEndSettlementItemDto MapItem(LeaveYearEndSettlementItem item, Employee? employee) =>
+	internal static LeaveYearEndSettlementItemDto MapItem(LeaveYearEndSettlementItem item, Employee? employee) =>
 		new()
 		{
 			Id = item.Id,
@@ -96,4 +82,7 @@ public partial class LeaveYearEndSettlementWorkflow
 			IssueCodes = item.GetIssueCodes().ToList(),
 			PayrollAdjustmentId = item.PayrollAdjustmentId
 		};
+
+	internal static string CreatePageReviewToken(LeaveYearEndSettlementRun run) =>
+		Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"settlement:{run.Id}:{run.ConcurrencyStamp}")));
 }

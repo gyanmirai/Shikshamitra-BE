@@ -199,6 +199,12 @@ public partial class FeeAdjustmentAppService
         };
     }
 
+    // Audit entries only need fields on the student itself. The default read also loads the whole school setup,
+    // and as a single query its row count multiplies across every medium, stage, standard and division.
+    private async Task<Student> GetStudentForAuditAsync(Guid studentId) =>
+        await studentRepository.GetForFinanceContextAsync(studentId)
+            ?? throw new EntityNotFoundException(typeof(Student), studentId);
+
     private static FinanceAuditStudentContext BuildStudentContext(Student student, string voucher) =>
         new() { StudentId = student.Id, StudentName = FormatStudentName(student), GrNo = student.GrNo?.ToString(), RollNo = student.RollNo?.ToString() };
 

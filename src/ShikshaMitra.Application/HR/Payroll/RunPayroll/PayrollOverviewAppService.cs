@@ -18,6 +18,7 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 [Authorize]
 public class PayrollOverviewAppService(
 	PayrollCycleReader cycleReader,
+	PayrollMonthCoverageReader coverage,
 	PayrollScopedEmployeeResolver scopeResolver,
 	PayrollAcademicYearScopeResolver academicYears,
 	ISalarySlipRepository slips,
@@ -33,14 +34,15 @@ public class PayrollOverviewAppService(
 		var (year, number, month) = PayrollRunRules.ParseMonth(input.Month);
 		var academicYearId = await academicYears.ResolveAsync(input.AcademicYearId, year, number);
 		var staff = await scopeResolver.GetScopedEmployeeQueryAsync(includeUnknownStageEmployees: false);
-		var cycle = capabilities.CanViewCycle ? await cycleReader.ReadAsync(staff, month, academicYearId) : null;
-		var issued = capabilities.CanViewIssuedAmounts ? await ReadIssuedAsync(staff, new DateOnly(year, number, 1)) : null;
-		PayrollOverviewAmountsDto? amounts = issued is null ? null : new(
+		// Count and value each payment from the same scoped snapshot, including returned transfers.
+		var settlement = await coverage.ReadSettlementAsync(month, staff, capabilities.CanViewIssuedAmounts);
+		var cycle = capabilities.CanViewCycle
+			? await cycleReader.ReadAsync(staff, month, academicYearId, settlement: settlement) : null;
+		PayrollOverviewAmountsDto? amounts = capabilities.CanViewIssuedAmounts ? new(
 			capabilities.CanViewWorkingAmounts ? await SumWorkingAsync(cycle?.WorkingRunId, staff) : null,
-			issued.Where(x => x.Month == month).Sum(x => x.NetPay),
-			issued.Where(x => x.Month == month && x.IsPaid).Sum(x => x.NetPay));
-		return new(month, new DateTimeOffset(Clock.Now.ToUniversalTime()), capabilities, cycle?.Counts, amounts,
-			issued is null ? null : BuildTrend(new DateOnly(year, number, 1), issued));
+			settlement.IssuedNet, settlement.SettledNet) { UnderReviewNetPay = settlement.HeldNet } : null;
+		var trend = amounts is null ? null : await ReadTrendAsync(staff, new DateOnly(year, number, 1), settlement);
+		return new(month, new DateTimeOffset(Clock.Now.ToUniversalTime()), capabilities, cycle?.Counts, amounts, trend);
 	}
 
 	private async Task<PayrollOverviewCapabilitiesDto> ReadCapabilitiesAsync()
@@ -60,24 +62,22 @@ public class PayrollOverviewAppService(
 			.Where(x => x.RunId == workingRunId && scoped.Contains(x.EmployeeId)).Select(x => x.NetPay)) ?? 0m;
 	}
 
-	/// <summary>One grouped read covers the selected month and the trend.</summary>
-	private async Task<List<IssuedMonth>> ReadIssuedAsync(IQueryable<Employee> staff, DateOnly lastMonth)
+	/// <summary>Aggregate prior months in SQL without loading historical settlement evidence.</summary>
+	private async Task<List<PayrollTrendPointDto>> ReadTrendAsync(IQueryable<Employee> staff, DateOnly lastMonth,
+		PayrollSettlementSummary settlement)
 	{
 		var months = ListTrendMonths(lastMonth);
+		var previous = months.Take(months.Count - 1).ToList();
 		var scoped = staff.Select(x => x.Id);
-		return await AsyncExecuter.ToListAsync((await slips.GetQueryableAsync())
-			.Where(x => months.Contains(x.MonthYear) && scoped.Contains(x.EmployeeId) &&
+		var history = await AsyncExecuter.ToListAsync((await slips.GetQueryableAsync())
+			.Where(x => previous.Contains(x.MonthYear) && scoped.Contains(x.EmployeeId) &&
 				(x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid))
-			.GroupBy(x => new { x.MonthYear, x.Status })
-			.Select(group => new IssuedMonth(group.Key.MonthYear, group.Key.Status == SalarySlipStatus.Paid,
-				group.Count(), group.Sum(x => x.NetSalary))));
-	}
-
-	private static List<PayrollTrendPointDto> BuildTrend(DateOnly lastMonth, List<IssuedMonth> issued)
-	{
-		var byMonth = issued.ToLookup(x => x.Month);
-		return ListTrendMonths(lastMonth).Select(month => new PayrollTrendPointDto(
-			month, byMonth[month].Sum(x => x.StaffCount), byMonth[month].Sum(x => x.NetPay))).ToList();
+			.GroupBy(x => x.MonthYear)
+			.Select(group => new PayrollTrendPointDto(group.Key, group.Count(), group.Sum(x => x.NetSalary))));
+		var byMonth = history.ToDictionary(x => x.Month);
+		var trend = previous.Select(month => byMonth.GetValueOrDefault(month) ?? new PayrollTrendPointDto(month, 0, 0)).ToList();
+		trend.Add(new(months[^1], settlement.SlipCount, settlement.IssuedNet));
+		return trend;
 	}
 
 	private static List<string> ListTrendMonths(DateOnly lastMonth)
@@ -86,6 +86,4 @@ public class PayrollOverviewAppService(
 		return Enumerable.Range(0, earlier + 1)
 			.Select(offset => lastMonth.AddMonths(offset - earlier).ToString("yyyy-MM", CultureInfo.InvariantCulture)).ToList();
 	}
-
-	private sealed record IssuedMonth(string Month, bool IsPaid, int StaffCount, decimal NetPay);
 }

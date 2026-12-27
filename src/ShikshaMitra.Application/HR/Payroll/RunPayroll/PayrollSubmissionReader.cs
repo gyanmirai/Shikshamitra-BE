@@ -38,7 +38,8 @@ public class PayrollSubmissionReader(
 		var setting = await access.ReadSettingsAsync();
 		var roles = await ReadRolesAsync(batch, setting, rows);
 		if (!roles.CanRead) throw new AbpAuthorizationException();
-		var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows, await revisions.ReadMonthAsync(batch.Month)) == null;
+		var stale = batch.State == PayrollSubmission.Pending &&
+			(await ReadStaleAsync([batch], rows, await revisions.ReadMonthAsync(batch.Month))).Contains(batch.Id);
 		var previewIds = rows.Select(x => x.PreviewEmployeeId).ToList();
 		var description = await DescribeAsync(batch, roles, setting, stale);
 		if (page?.Sort == "netPay" && !description.SalaryVisible) throw new AbpAuthorizationException();
@@ -120,6 +121,10 @@ public class PayrollSubmissionReader(
 	internal async Task<List<PayrollSubmissionEmployee>> ReadRowsAsync(PayrollSubmission batch) =>
 		await queries.ToListAsync((await submissionRows.GetQueryableAsync())
 			.Where(x => x.SubmissionId == batch.Id).OrderBy(x => x.EmployeeId));
+
+	internal Task<HashSet<Guid>> ReadStaleAsync(IEnumerable<PayrollSubmission> batches, IEnumerable<PayrollSubmissionEmployee> rows,
+		Guid revision, List<PayrollReturnStaffDto>? roster = null) =>
+		evidence.ReadStaleAsync(access.TenantId, batches, rows, revision, roster);
 
 	internal async Task<List<PayrollVerifiedRow>?> ReadCurrentAsync(PayrollSubmission batch, List<PayrollSubmissionEmployee> rows, Guid revision)
 	{

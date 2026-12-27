@@ -17,6 +17,7 @@ public class PayrollApprovalAppService(PayrollApprovalAccess access)
 	// Settings reads do not need the submission, issuance or notification services.
 	private PayrollApprovalSettingsWorkflow Settings => LazyServiceProvider.LazyGetRequiredService<PayrollApprovalSettingsWorkflow>();
 	private PayrollSubmissionReader Reader => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionReader>();
+	private PayrollReturnRosterReader ReturnRoster => LazyServiceProvider.LazyGetRequiredService<PayrollReturnRosterReader>();
 	private PayrollSubmissionHistory History => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionHistory>();
 	private PayrollSubmissionCreator Creator => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionCreator>();
 	private PayrollSubmissionWorkflow Submissions => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionWorkflow>();
@@ -67,6 +68,12 @@ public class PayrollApprovalAppService(PayrollApprovalAccess access)
 	{
 		await EnsureSubmissionAccessAsync();
 		return await History.GetPageAsync(input);
+	}
+
+	public virtual async Task<PayrollReturnRosterDto> GetReturnRosterAsync(Guid id, int version)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await ReturnRoster.GetAsync(id, version);
 	}
 
 	public virtual async Task<PayrollSubmissionStaffPageDto> GetStaffPageAsync(Guid id, PayrollSubmissionStaffInput input)

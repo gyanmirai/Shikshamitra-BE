@@ -65,6 +65,10 @@ public class PayrollApprovalController(IPayrollApprovalAppService service) : Abp
 	public Task<PayrollSubmissionPageDto> GetPageAsync([FromQuery] PayrollSubmissionPageInput input) =>
 		service.GetPageAsync(input);
 
+	[HttpGet("submissions/{id:guid}/return-roster")]
+	public Task<PayrollReturnRosterDto> GetReturnRosterAsync(Guid id, [FromQuery] int version) =>
+		service.GetReturnRosterAsync(id, version);
+
 	[HttpGet("submissions/{id:guid}/staff")]
 	public Task<PayrollSubmissionStaffPageDto> GetStaffPageAsync(Guid id, [FromQuery] PayrollSubmissionStaffInput input) =>
 		service.GetStaffPageAsync(id, input);

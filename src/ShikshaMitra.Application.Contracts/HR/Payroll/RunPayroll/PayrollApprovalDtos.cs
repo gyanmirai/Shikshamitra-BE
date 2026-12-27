@@ -104,6 +104,13 @@ public record PayrollSubmissionPageDto(List<PayrollSubmissionDto> Items, int Off
 
 public record PayrollSubmissionStaffPageDto(PayrollSubmissionDto Submission, List<RunPayrollItem> Items, int TotalCount);
 
+public record PayrollReturnStaffDto(Guid EmployeeId, string EmployeeName, string EmployeeIdentifier,
+	Guid? ReviewSectionId, string? ReviewSectionName);
+
+public record PayrollReturnBatchDto(Guid Id, int Version, int StaffCount, string State, bool IsStale, string[] AllowedActions);
+
+public record PayrollReturnRosterDto(PayrollReturnBatchDto Submission, List<PayrollReturnStaffDto> Items, int TotalCount);
+
 public interface IPayrollApprovalAppService : IApplicationService
 {
 	Task<PayrollApprovalSettingsDto> GetSettingsAsync();
@@ -117,6 +124,7 @@ public interface IPayrollApprovalAppService : IApplicationService
 	Task<PayrollSubmissionSummaryDto> GetSummaryAsync(PayrollPreviewMonthInput input);
 	Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input);
 	Task<PayrollSubmissionPageDto> GetPageAsync(PayrollSubmissionPageInput input);
+	Task<PayrollReturnRosterDto> GetReturnRosterAsync(Guid id, int version);
 	Task<PayrollSubmissionStaffPageDto> GetStaffPageAsync(Guid id, PayrollSubmissionStaffInput input);
 	Task<PayrollSubmissionDetailDto> GetAsync(Guid id);
 	Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id);

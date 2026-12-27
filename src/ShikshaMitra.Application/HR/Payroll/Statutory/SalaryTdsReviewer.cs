@@ -27,16 +27,23 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 	internal async Task<bool> BlocksLockAsync(IReadOnlyCollection<RunPayrollItem> items, IReadOnlyCollection<Employee> employees, int year, int month) =>
 		(await FindOpenIssuesAsync(items, employees, year, month)).Count > 0;
 
-	private async Task<Dictionary<Guid, string>> FindOpenIssuesAsync(IReadOnlyCollection<RunPayrollItem> items,
+	private Task<Dictionary<Guid, string>> FindOpenIssuesAsync(IReadOnlyCollection<RunPayrollItem> items,
 		IReadOnlyCollection<Employee> employees, int year, int month)
+		=> FindOpenIssuesAsync(PendingRows(items, year, month), employees, year, month);
+
+	internal static List<SalaryTdsRow> PendingRows(IEnumerable<RunPayrollItem> items, int year, int month)
 	{
 		// Nothing can be deducted from a month without pay. The next paid month is still checked.
 		var monthKey = MonthKey(year, month);
-		var pending = items.Where(item => !item.IsLocked && item.TotalEarnings > 0m &&
-			!HasReviewedWithholding(item, monthKey)).ToList();
+		return items.Where(item => !item.IsLocked && item.TotalEarnings > 0m && !HasReviewedWithholding(item, monthKey))
+			.Select(item => new SalaryTdsRow(item.EmployeeId, item.TotalEarnings, item.FullGrossSalary)).ToList();
+	}
+
+	internal async Task<Dictionary<Guid, string>> FindOpenIssuesAsync(IReadOnlyCollection<SalaryTdsRow> pending,
+		IReadOnlyCollection<Employee> employees, int year, int month)
+	{
 		if (pending.Count == 0) return [];
-		var estimates = await EstimateAsync(pending.Select(item =>
-			new SalaryTdsRow(item.EmployeeId, item.TotalEarnings, item.FullGrossSalary)).ToList(), employees, year, month);
+		var estimates = await EstimateAsync(pending, employees, year, month);
 		var flagged = await FindIssuesAsync(estimates, employees, year, month);
 		if (flagged.Count == 0) return flagged;
 		var taxYear = SalaryTdsReview.TaxYear(year, month);

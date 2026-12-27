@@ -152,15 +152,15 @@ public class PayrollSubmissionHistory(
 			? await revisions.ReadMonthAsync(period) : Guid.Empty;
 		foreach (var group in selected.Chunk(100))
 		{
-			var pendingIds = group.Where(x => x.Batch.State == PayrollSubmission.Pending).Select(x => x.Batch.Id).ToArray();
+			var pending = group.Where(x => x.Batch.State == PayrollSubmission.Pending).Select(x => x.Batch).ToList();
+			var pendingIds = pending.Where(x => x.InputRevision == revision).Select(x => x.Id).ToArray();
 			List<PayrollSubmissionEmployee> evidenceRows = pendingIds.Length == 0 ? [] : await queries.ToListAsync(
-				employees.Where(x => Enumerable.Contains(pendingIds, x.SubmissionId)).OrderBy(x => x.EmployeeId));
-			var rows = evidenceRows.ToLookup(x => x.SubmissionId);
+				employees.Where(x => Enumerable.Contains(pendingIds, x.SubmissionId)));
+			var stale = await reader.ReadStaleAsync(pending, evidenceRows, revision);
 			var labels = await access.GetSubmissionLabelsAsync(group.Select(x => x.Batch).ToList());
 			foreach (var (batch, roles) in group)
 			{
-				var stale = batch.State == PayrollSubmission.Pending && await reader.ReadCurrentAsync(batch, rows[batch.Id].ToList(), revision) == null;
-				items.Add(await reader.DescribeAsync(batch, roles, setting, stale, sectionSalary, labels));
+				items.Add(await reader.DescribeAsync(batch, roles, setting, stale.Contains(batch.Id), sectionSalary, labels));
 			}
 		}
 		return items;

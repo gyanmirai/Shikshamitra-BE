@@ -19,7 +19,7 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 internal record PayrollVerifiedRow(PayrollPreviewEmployee Preview, RunPayrollItem Item,
 	PayrollRunItemSnapshot Snapshot, string Digest, EmployeeGroupType? EmployeeGroup);
 
-public class PayrollSubmissionEvidence(
+public partial class PayrollSubmissionEvidence(
 	IRepository<PayrollPreviewRun, Guid> runs,
 	IRepository<PayrollPreviewEmployee, Guid> previewRows,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots,
@@ -37,16 +37,30 @@ public class PayrollSubmissionEvidence(
 	internal async Task<List<PayrollVerifiedRow>?> ReadCurrentAsync(Guid tenantId, Guid runId, Guid revision,
 		string month, Guid? academicYearId, IReadOnlyCollection<Guid> ids)
 	{
-		var run = await runs.FindAsync(runId);
-		if (run == null || run.TenantId != tenantId || run.Month != month || run.AcademicYearId != academicYearId ||
-			run.Status != "SUCCEEDED" || !run.HasCurrentCalculationVersion || run.InputRevision != revision ||
-			!await previews.IsLatestCompletedRunAsync(run))
-			return null;
+		if (!await IsCurrentRunAsync(tenantId, runId, revision, month, academicYearId)) return null;
+		// Issuance locks these exact snapshot instances and flushes them in this transaction.
+		using var tracking = snapshots.EnableTracking();
+		var verified = await VerifyAsync(tenantId, runId, revision, month, ids);
+		if (verified.Count != ids.Count || verified.Select(x => x.Person.Id).Distinct().Count() != ids.Count) return null;
+		var (year, monthNumber, _) = PayrollRunRules.ParseMonth(month);
+		if (await salaryTds.BlocksLockAsync(verified.Select(x => x.Row.Item).ToList(),
+			verified.Select(x => x.Person).ToList(), year, monthNumber)) return null;
+		return verified.Select(x => x.Row).ToList();
+	}
 
+	private async Task<bool> IsCurrentRunAsync(Guid tenantId, Guid runId, Guid revision, string month, Guid? academicYearId)
+	{
+		var run = await runs.FindAsync(runId);
+		return run != null && run.TenantId == tenantId && run.Month == month && run.AcademicYearId == academicYearId &&
+			run.Status == "SUCCEEDED" && run.HasCurrentCalculationVersion && run.InputRevision == revision &&
+			await previews.IsLatestCompletedRunAsync(run);
+	}
+
+	private async Task<List<(PayrollVerifiedRow Row, Employee Person)>> VerifyAsync(
+		Guid tenantId, Guid runId, Guid revision, string month, IReadOnlyCollection<Guid> ids)
+	{
 		var saved = await queries.ToListAsync((await previewRows.GetQueryableAsync())
 			.Where(x => x.TenantId == tenantId && x.RunId == runId && ids.Contains(x.EmployeeId)));
-		// Issuance marks these exact snapshots locked and flushes them in the current transaction.
-		using var tracking = snapshots.EnableTracking();
 		var monthly = (await queries.ToListAsync((await snapshots.GetQueryableAsync())
 			.Where(x => x.TenantId == tenantId && x.MonthYear == month && ids.Contains(x.EmployeeId)))).ToDictionary(x => x.EmployeeId);
 		var marks = (await queries.ToListAsync((await reviews.GetQueryableAsync())
@@ -59,32 +73,32 @@ public class PayrollSubmissionEvidence(
 		var (year, monthNumber, _) = PayrollRunRules.ParseMonth(month);
 		var firstDay = new DateOnly(year, monthNumber, 1);
 		var lastDay = PayrollRunRules.GetPayrollMonthEndDate(year, monthNumber);
-		var alreadyIssued = await queries.AnyAsync((await slips.GetQueryableAsync()).Where(x =>
+		var alreadyIssued = (await queries.ToListAsync((await slips.GetQueryableAsync()).Where(x =>
 			x.MonthYear == month && ids.Contains(x.EmployeeId) &&
-			(x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid)));
-		if (alreadyIssued || saved.Count != ids.Count || marks.Count != ids.Count || monthly.Count != ids.Count)
-			return null;
+			(x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid))
+			.Select(x => x.EmployeeId))).ToHashSet();
 
-		var result = new List<PayrollVerifiedRow>(ids.Count);
+		var result = new List<(PayrollVerifiedRow, Employee)>(ids.Count);
 		foreach (var row in saved.OrderBy(x => x.EmployeeId))
 		{
+			if (alreadyIssued.Contains(row.EmployeeId) || !monthly.TryGetValue(row.EmployeeId, out var snapshot) ||
+				!marks.TryGetValue(row.EmployeeId, out var review)) continue;
 			var item = JsonSerializer.Deserialize<RunPayrollItem>(row.ItemJson)!;
-			var snapshot = monthly[row.EmployeeId];
-			var review = marks[row.EmployeeId];
 			if (item.IsLocked || snapshot.IsLocked || snapshot.ReviewStatus != ReviewStatuses.Reviewed ||
 				review.ReviewedAt != snapshot.ReviewedAt || review.ReviewedByUserId != snapshot.ReviewedByUserId ||
 				!staff.TryGetValue(row.EmployeeId, out var employee) ||
 				!EmployeeLifecycleEligibility.IsEligibleForPayrollMonth(employee, firstDay, lastDay) ||
 				PayrollLockPreconditionGuard.HasBlockingLockIssue(snapshot.IssueCodesJson) ||
-				!FrozenPayrollAttendanceBasis.MatchesPreview(row, snapshot, revision) ||
-				!MatchesSnapshot(item, snapshot))
-				return null;
+				!FrozenPayrollAttendanceBasis.MatchesPreview(row, snapshot, revision))
+				continue;
+			var current = PayrollRunProjection.ToItem(snapshot);
+			if (!MatchesSnapshot(item, snapshot, current)) continue;
 
 			var account = bank.GetValueOrDefault(row.EmployeeId);
 			var projection = new
 			{
 				tenantId, month, runId, revision, row.Id, row.EmployeeId, row.ItemJson,
-				Snapshot = PayrollRunProjection.ToItem(snapshot),
+				Snapshot = current,
 				Review = new { review.Id, review.ReviewedByUserId, review.ReviewedAt },
 				Identity = new
 				{
@@ -95,9 +109,9 @@ public class PayrollSubmissionEvidence(
 			var digest = row.CorrectionBasisVersion.HasValue
 				? Fingerprint(new { projection, row.CorrectionBasisVersion, row.CorrectionBasisDigest })
 				: Fingerprint(projection);
-			result.Add(new(row, item, snapshot, digest, employee.EmployeeGroup));
+			result.Add((new PayrollVerifiedRow(row, item, snapshot, digest, employee.EmployeeGroup), employee));
 		}
-		return await salaryTds.BlocksLockAsync(result.Select(x => x.Item).ToList(), staff.Values, year, monthNumber) ? null : result;
+		return result;
 	}
 
 	internal static string Fingerprint<T>(T value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
@@ -110,9 +124,8 @@ public class PayrollSubmissionEvidence(
 		catch (CryptographicException) { return false; }
 	}
 
-	private static bool MatchesSnapshot(RunPayrollItem item, PayrollRunItemSnapshot snapshot)
+	private static bool MatchesSnapshot(RunPayrollItem item, PayrollRunItemSnapshot snapshot, RunPayrollItem current)
 	{
-		var current = PayrollRunProjection.ToItem(snapshot);
 		return !PayrollRunProjection.SnapshotValuesChanged(snapshot, item,
 				snapshot.IssueCodesJson, snapshot.AttendancePolicyWarningsJson,
 				snapshot.EarningComponentsJson, snapshot.DeductionComponentsJson,

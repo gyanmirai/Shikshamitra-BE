@@ -27,7 +27,7 @@ public class HrWorkflowOwnership_Tests
 			typeof(LeaveYearEndSettlementWorkflow), typeof(LeaveSettlementReader), typeof(LeaveSettlementCalculator),
 			typeof(LeaveSettlementPoster), typeof(LeaveEncashmentCalculator), typeof(LeaveSettlementDraftStore),
 			typeof(PayrollSubmissionWorkflow), typeof(PayrollSubmissionCreator), typeof(PayrollSubmissionReader),
-			typeof(PayrollSubmissionHistory), typeof(PayrollSubmissionCycles), typeof(PayrollSubmissionRouting),
+			typeof(PayrollSubmissionHistory), typeof(PayrollReturnRosterReader), typeof(PayrollSubmissionCycles), typeof(PayrollSubmissionRouting),
 			typeof(PayrollSubmissionBatchStore), typeof(PayrollSubmissionJournal), typeof(PayrollSubmissionIssuance),
 			typeof(PayrollPreviewBackgroundJob), typeof(PayrollPreviewAttempt), typeof(PayrollPreviewPublication),
 			typeof(PayrollPreviewOutcomes), typeof(PayrollLockWorkflow), typeof(PayrollLockPreparation), typeof(PayrollLockIssuance),
@@ -45,7 +45,7 @@ public class HrWorkflowOwnership_Tests
 	[TestTier(TestTraits.Tiers.Important)]
 	public void Query_and_command_dependencies_remain_separate()
 	{
-		var reads = Reachable(typeof(LeaveSettlementReader), typeof(PayrollSubmissionHistory), typeof(PayrollSubmissionReader));
+		var reads = Reachable(typeof(PayrollReturnRosterReader), typeof(LeaveSettlementReader), typeof(PayrollSubmissionHistory), typeof(PayrollSubmissionReader));
 		reads.Intersect([
 			typeof(LeaveSettlementPoster), typeof(LeaveYearEndSettlementWorkflow),
 			typeof(PayrollSubmissionWorkflow), typeof(PayrollSubmissionCreator), typeof(PayrollSubmissionJournal),

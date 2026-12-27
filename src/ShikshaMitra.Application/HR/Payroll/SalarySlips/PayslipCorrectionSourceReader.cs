@@ -8,7 +8,7 @@ using Volo.Abp.Domain.Repositories;
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
 /// <summary>Checks employee independence, source lineage and the active document under the payroll lock.</summary>
-public class PayslipCorrectionSource(
+public class PayslipCorrectionSourceReader(
 	IRepository<PayslipCorrection, Guid> corrections,
 	IRepository<PayslipDocument, Guid> documents,
 	ISalarySlipRepository slips,

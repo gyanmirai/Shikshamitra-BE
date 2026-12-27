@@ -5,6 +5,8 @@ using System.Reflection;
 using ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.SalaryPayments;
+using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Xunit;
@@ -26,7 +28,13 @@ public class HrWorkflowOwnership_Tests
 			typeof(LeaveSettlementPoster), typeof(LeaveEncashmentCalculator), typeof(LeaveSettlementDraftStore),
 			typeof(PayrollSubmissionWorkflow), typeof(PayrollSubmissionCreator), typeof(PayrollSubmissionReader),
 			typeof(PayrollSubmissionHistory), typeof(PayrollSubmissionCycles), typeof(PayrollSubmissionRouting),
-			typeof(PayrollSubmissionBatchStore), typeof(PayrollSubmissionJournal), typeof(PayrollSubmissionIssuance)
+			typeof(PayrollSubmissionBatchStore), typeof(PayrollSubmissionJournal), typeof(PayrollSubmissionIssuance),
+			typeof(PayrollPreviewBackgroundJob), typeof(PayrollPreviewAttempt), typeof(PayrollPreviewPublication),
+			typeof(PayrollPreviewOutcomes), typeof(PayrollLockWorkflow), typeof(PayrollLockPreparation), typeof(PayrollLockIssuance),
+			typeof(PayslipCorrectionAppService), typeof(PayslipCorrectionReader), typeof(PayslipCorrectionEvidence),
+			typeof(PayslipCorrectionSourceReader), typeof(PayslipCorrectionStart), typeof(PayslipCorrectionCalculator),
+			typeof(PayslipCorrectionCompletion), typeof(PayslipCorrectionReissue), typeof(PayslipCorrectionSettlement),
+			typeof(SalaryPaymentReader), typeof(SalaryPaymentPageReader), typeof(SalaryPaymentMaskedQuery)
 		];
 		var oversized = workflows.Select(type => (type.Name, Count: Collaborators(type).Count()))
 			.Where(x => x.Count > 12).ToArray();
@@ -60,6 +68,29 @@ public class HrWorkflowOwnership_Tests
 			dependencies.ShouldContain(typeof(PayrollSubmissionJournal));
 			dependencies.ShouldContain(typeof(PayrollSubmissionBatchStore));
 		}
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public void Reading_corrections_or_payments_never_activates_the_recalculation_and_funding_graph()
+	{
+		Reachable(typeof(PayslipCorrectionReader), typeof(PayslipCorrectionEvidence), typeof(SalaryPaymentPageReader))
+			.Intersect([
+				typeof(PayslipCorrectionCalculator), typeof(PayslipCorrectionCompletion),
+				typeof(PayslipCorrectionReissue), typeof(PayslipCorrectionSettlement),
+				typeof(PayrollFinanceFunding), typeof(PayrollSnapshotRefresher)
+			]).ShouldBeEmpty();
+		foreach (var command in new[] { typeof(PayslipCorrectionReissue), typeof(PayslipCorrectionSettlement) })
+			Collaborators(command).ShouldContain(typeof(PayslipCorrectionCalculator));
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public void Worker_attempts_and_lock_preparation_cannot_commit_funding_or_issue_payslips()
+	{
+		Reachable(typeof(PayrollPreviewAttempt), typeof(PayrollPreviewPublication), typeof(PayrollLockPreparation))
+			.Intersect([typeof(PayrollLockIssuance), typeof(PayrollFinanceFunding), typeof(PayrollLockBatchProcessor)])
+			.ShouldBeEmpty();
 	}
 
 	private static HashSet<Type> Reachable(params Type[] roots)

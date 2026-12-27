@@ -71,8 +71,9 @@ internal static partial class SalaryTemplateCalculator
 			line.ComponentId,
 			line.Name,
 			line.Amount,
-			PayrollWageTreatment.Resolve(esiContext.ComponentTreatments, line.ComponentId,
-				PayrollComponentSemanticTypeCodes.TryParse(line.SemanticType, out var type) ? type : PayrollComponentSemanticType.Ordinary),
+			// A proposed template line has no approved salary revision. Its editable semantic type
+			// cannot stand in for the school's treatment decision for this component and month.
+			esiContext.ComponentTreatments.GetValueOrDefault(line.ComponentId, StatutoryWageTreatment.Unclassified),
 			IsBasic: line.SemanticType == "BASIC"))
 			.ToList();
 		var esiResult = EsiStatutoryCalculator.Calculate(

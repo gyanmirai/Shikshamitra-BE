@@ -19,7 +19,7 @@ public class PayslipCorrectionAppService(
 	IPayrollInputRevisionStore fence,
 	IRepository<PayslipCorrection, Guid> corrections,
 	Lazy<PayslipCorrectionStart> start,
-	Lazy<PayslipCorrectionSource> source,
+	Lazy<PayslipCorrectionSourceReader> source,
 	Lazy<PayslipCorrectionCalculator> calculator,
 	Lazy<PayslipCorrectionCompletion> completion,
 	Lazy<HrNotificationCapture> notifications) : ApplicationService, IPayslipCorrectionAppService

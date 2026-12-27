@@ -13,7 +13,7 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
 /// <summary>Unpaid reissue and paid settlement share one receipt, approval and invalidation protocol.</summary>
 public class PayslipCorrectionCompletion(
-	PayslipCorrectionSource sources,
+	PayslipCorrectionSourceReader sources,
 	PayslipCommandReceipts commandReceipts,
 	PayslipCorrectionApproval approval,
 	IRepository<PayslipCorrection, Guid> corrections,

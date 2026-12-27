@@ -150,6 +150,11 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 	private int _shiftReads;
 	private int _adjustmentReads;
 	private int _runUpdates;
+	private int _slipReads;
+	private int _documentReads;
+	private int _revisionReads;
+	public (int Slips, int Documents, int Revisions) IssuanceReads =>
+		(Volatile.Read(ref _slipReads), Volatile.Read(ref _documentReads), Volatile.Read(ref _revisionReads));
 	public int AdjustmentRosterSize { private get; set; }
 	public (int Shifts, int Adjustments, int RunUpdates) CalculationCommands =>
 		(Volatile.Read(ref _shiftReads), Volatile.Read(ref _adjustmentReads), Volatile.Read(ref _runUpdates));
@@ -163,6 +168,9 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 		if (sql.StartsWith("SELECT", StringComparison.Ordinal))
 		{
 			Interlocked.Increment(ref _selects);
+			if (sql.Contains("FROM \"HR_SalarySlips\"", StringComparison.Ordinal)) Interlocked.Increment(ref _slipReads);
+			if (sql.Contains("FROM \"HR_PayslipDocuments\"", StringComparison.Ordinal)) Interlocked.Increment(ref _documentReads);
+			if (sql.Contains("FROM \"HR_PayrollInputRevisions\"", StringComparison.Ordinal)) Interlocked.Increment(ref _revisionReads);
 			if (sql.Contains("FROM \"HR_EmployeeShiftAssignments\"", StringComparison.Ordinal)) Interlocked.Increment(ref _shiftReads);
 			// Exclude the separate cleanup query for ineligible demo employees.
 			if (sql.Contains("FROM \"HR_PayrollAdjustments\"", StringComparison.Ordinal) &&

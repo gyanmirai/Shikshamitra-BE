@@ -69,8 +69,9 @@ public partial class PayrollLockWorkflow
 
 		PayrollLockPreconditionGuard.EnsureReviewed(targetEmployeeIds, snapshotByEmployee, request.Month);
 		PayrollLockPreconditionGuard.EnsureNoBlockingSetupIssues(targetEmployeeIds, snapshotByEmployee, request.Month);
+		var revision = await revisions.ReadMonthAsync(internalMonthYear);
 		var verified = await submissionEvidence.ReadCurrentAsync(approvalAccess.TenantId, request.PreviewRunId,
-			await revisions.ReadMonthAsync(internalMonthYear), internalMonthYear, academicYearId, targetEmployeeIds);
+			revision, internalMonthYear, academicYearId, targetEmployeeIds);
 		if (verified is null) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		snapshotByEmployee = verified.ToDictionary(row => row.Preview.EmployeeId, row => row.Snapshot);
 		var sectionReviewPlan = sectionReview
@@ -85,8 +86,11 @@ public partial class PayrollLockWorkflow
 			request.BankAccountId, snapshotByEmployee.Values.Sum(x => x.NetPay));
 		await issuance.EnsureSchoolConfiguredAsync();
 		var payrollBatchId = guidGenerator.Create();
+		// EnsureCurrentAsync holds the school and month revision locks through issuance and commit.
+		var checkedMonth = new PayrollLockReadSet(approvalAccess.TenantId, internalMonthYear, revision,
+			existingSlips.ToDictionary(x => x.EmployeeId));
 		var result = await batchProcessor.ProcessAsync(employees, snapshotByEmployee, request.Month,
-			new PayrollExpenseLink(payrollBatchId, payingBank.Id), requireAll: sectionReview);
+			new PayrollExpenseLink(payrollBatchId, payingBank.Id), requireAll: sectionReview, checkedMonth: checkedMonth);
 		if (sectionReviewPlan != null)
 		{
 			var issued = await salarySlipRepository.GetListAsync(x =>

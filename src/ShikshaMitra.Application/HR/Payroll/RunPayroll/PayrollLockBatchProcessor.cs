@@ -16,7 +16,7 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 public class PayrollLockBatchProcessor(
 	ISalarySlipRepository salarySlipRepository,
 	IRepository<PayrollRunItemSnapshot, Guid> payrollRunItemSnapshotRepository,
-	SalarySlipManager salarySlipManager,
+	SalarySlipSnapshotWriter snapshotWriter,
 	PayslipIssuanceService issuance,
 	IUnitOfWorkManager unitOfWorkManager,
 	HrNotificationCapture notifications,
@@ -31,7 +31,8 @@ public class PayrollLockBatchProcessor(
 		IReadOnlyDictionary<Guid, PayrollRunItemSnapshot> snapshotByEmployee,
 		string month,
 		PayrollExpenseLink expense,
-		bool requireAll = false)
+		bool requireAll = false,
+		PayrollLockReadSet? checkedMonth = null)
 	{
 		logger.LogInformation(
 			"Generating salary slips from reviewed payroll snapshots for {ProcessCount} staff",
@@ -53,7 +54,7 @@ public class PayrollLockBatchProcessor(
 
 			foreach (var employee in batch)
 			{
-				await ProcessEmployeeAsync(employee, snapshotByEmployee[employee.Id], expense, result, requireAll);
+				await ProcessEmployeeAsync(employee, snapshotByEmployee[employee.Id], expense, result, requireAll, checkedMonth);
 			}
 
 			await SaveBatchAsync(batchNum, totalBatches, month, result);
@@ -69,7 +70,7 @@ public class PayrollLockBatchProcessor(
 		PayrollRunItemSnapshot snapshot,
 		PayrollExpenseLink expense,
 		PayrollLockBatchResult result,
-		bool requireAll)
+		bool requireAll, PayrollLockReadSet? checkedMonth)
 	{
 		var persistenceStarted = false;
 		try
@@ -81,12 +82,15 @@ public class PayrollLockBatchProcessor(
 			var dayCalculationMode = PayrollRunRules.ParseDayCalculationMode(snapshot.DayCalculationMode);
 
 			persistenceStarted = true;
-			var salarySlip = await salarySlipManager.GenerateOrGetSalarySlipFromSnapshotAsync(
+			if (checkedMonth != null && (snapshot.TenantId != checkedMonth.TenantId ||
+				snapshot.MonthYear != checkedMonth.Month || snapshot.EmployeeId != employee.Id))
+				throw new BusinessException(HRErrorCodes.PayslipConflict);
+			var salarySlip = await snapshotWriter.GenerateOrGetSalarySlipFromSnapshotAsync(
 				snapshot,
 				earningLineItems,
 				deductionLineItems,
 				employerContributionLineItems,
-				dayCalculationMode);
+				dayCalculationMode, checkedSlips: checkedMonth?.ExistingSlips);
 
 			if (salarySlip.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 			{
@@ -97,7 +101,7 @@ public class PayrollLockBatchProcessor(
 				return;
 			}
 
-			var document = await issuance.IssueAsync(salarySlip, fromPayrollLock: true, snapshotEvidence: snapshot);
+			var document = await issuance.IssueFromSnapshotAsync(salarySlip, snapshot, fromPayrollLock: true, checkedMonth: checkedMonth);
 			salarySlip.LinkPayrollExpense(expense.ExpenseId, expense.BankAccountId);
 			salarySlip.FinalizeSlip();
 			await salarySlipRepository.UpdateAsync(salarySlip, autoSave: false);
@@ -148,3 +152,6 @@ public class PayrollLockBatchProcessor(
 }
 
 internal sealed record PayrollExpenseLink(Guid ExpenseId, Guid BankAccountId);
+
+internal sealed record PayrollLockReadSet(Guid TenantId, string Month, Guid InputRevision,
+	IReadOnlyDictionary<Guid, SalarySlip> ExistingSlips);

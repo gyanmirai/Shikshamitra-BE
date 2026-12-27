@@ -605,6 +605,8 @@ Repeat the [local PostgreSQL comparison](testing.md) with comparable CPU limits 
 
 The [payslip acceptance specification](references/payslip-design.md) owns the completion requirements and remaining work.
 Payroll locking and direct finalization persist frozen document facts, PDF bytes and a SHA-256 checksum in the same transaction as finalization.
+During direct lock, issuance reuses the existing salary slips and input revision checked under the school and month locks.
+Existing drafts still check for a first document before issuing, and each new document requires validation of the frozen attendance basis, line amounts and policy evidence.
 Configured school name and address are required for draft PDFs and official issuance.
 Draft PDFs use the saved school facts rather than the tenant display name or employee name.
 Missing school facts block document rendering with the existing actionable error while payroll preparation remains available.

@@ -48,6 +48,8 @@ public partial class PayrollPreviewPostgres_Tests
 		page.Items.Single(x => x.EmployeeId == changed.EmployeeId).PayrollAdjustments
 			.Single(x => x.Id == adjustment.Id).Amount.ShouldBe(125m);
 		page.Items.Single(x => x.EmployeeId == unchanged.EmployeeId).NetPay.ShouldBe(unchanged.NetPay);
+		if (Environment.GetEnvironmentVariable("PAYROLL_DIRECT_LOCK_ROSTER") == "1")
+			await MeasureDirectLockAsync(month);
 	}
 
 	private async Task MeasureInteractiveAsync(string month, PayrollPreviewStatusDto run)

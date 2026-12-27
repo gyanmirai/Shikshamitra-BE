@@ -352,6 +352,9 @@ The fixture adds a deduction for one of 1,000 staff and runs the worker again, c
 This recalculation reads shifts once and adjustments twice when no late deductions change.
 The run update budget allows start, the final count, completion and one intermediate update per elapsed second.
 The late-arrival workflow regression also checks unchanged lines, a changed amount, removal with a manual adjustment present and restoration of the original line ID.
+Set `PAYROLL_DIRECT_LOCK_ROSTER=1` on the isolated performance fixture to review and lock a draft and then 51 fresh salary slips from this synthetic roster.
+The second lock crosses the 50-person save boundary.
+The test separates salary slip, document and input revision reads from total worker commands, repeats each request and checks one document per person, frozen pay, PDF digest and correction roots.
 It verifies that a synthetic employee's complete month and approved compensation are read without tracking attendance, revision or line entities.
 For a timing comparison, use matching Release builds, processor counts and disposable databases, swap CPU groups between repeats and keep other builds off those groups.
 The worker timing excludes fixture setup and request measurements.

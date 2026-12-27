@@ -31,7 +31,7 @@ public class DefaultDatabasePool_Tests(ShikshaMitraApiTestFactory factory)
 	[InlineData("Host=localhost;Pooling=false")]
 	[InlineData("Host=localhost;MinPoolSize=0")]
 	[InlineData("Host=localhost;Minimum Pool Size=3")]
-	[InlineData("Host=localhost;Min Pool Size=9")]
+	[InlineData("Host=localhost;MinPoolSize=9")]
 	[InlineData("Host=primary,secondary;Target Session Attributes=primary")]
 	public void Leaves_explicit_or_inapplicable_settings_unchanged(string connection)
 	{

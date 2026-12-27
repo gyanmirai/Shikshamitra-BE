@@ -1,4 +1,5 @@
-using System;
+﻿using System;
+using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.EntityFrameworkCore.HR.AttendanceAndLeaves;
 using ShikshaMitra.EntityFrameworkCore.Security.UserScope;
@@ -50,105 +51,108 @@ using ShikshaMitra.Finance.Fees.FeeAdjustment;
 namespace ShikshaMitra.EntityFrameworkCore;
 
 [DependsOn(
-    typeof(ShikshaMitraDomainModule),
-    typeof(AbpIdentityEntityFrameworkCoreModule),
-    typeof(AbpOpenIddictEntityFrameworkCoreModule),
-    typeof(AbpPermissionManagementEntityFrameworkCoreModule),
-    typeof(AbpSettingManagementEntityFrameworkCoreModule),
-    typeof(AbpEntityFrameworkCorePostgreSqlModule),
-    typeof(AbpBackgroundJobsEntityFrameworkCoreModule),
-    typeof(AbpAuditLoggingEntityFrameworkCoreModule),
-    typeof(AbpTenantManagementEntityFrameworkCoreModule),
-    typeof(AbpFeatureManagementEntityFrameworkCoreModule)
-    )]
+	typeof(ShikshaMitraDomainModule),
+	typeof(AbpIdentityEntityFrameworkCoreModule),
+	typeof(AbpOpenIddictEntityFrameworkCoreModule),
+	typeof(AbpPermissionManagementEntityFrameworkCoreModule),
+	typeof(AbpSettingManagementEntityFrameworkCoreModule),
+	typeof(AbpEntityFrameworkCorePostgreSqlModule),
+	typeof(AbpBackgroundJobsEntityFrameworkCoreModule),
+	typeof(AbpAuditLoggingEntityFrameworkCoreModule),
+	typeof(AbpTenantManagementEntityFrameworkCoreModule),
+	typeof(AbpFeatureManagementEntityFrameworkCoreModule)
+	)]
 [DependsOn(typeof(BlobStoringDatabaseEntityFrameworkCoreModule))]
 public class ShikshaMitraEntityFrameworkCoreModule : AbpModule
 {
-    public override void PreConfigureServices(ServiceConfigurationContext context)
-    {
-        // https://www.npgsql.org/efcore/release-notes/6.0.html#opting-out-of-the-new-timestamp-mapping-logic
-        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+	private Task<DefaultRepositoryRegistration>? _defaults;
 
-        ShikshaMitraEfCoreEntityExtensionMappings.Configure();
-    }
+	public override void PreConfigureServices(ServiceConfigurationContext context)
+	{
+		// https://www.npgsql.org/efcore/release-notes/6.0.html#opting-out-of-the-new-timestamp-mapping-logic
+		AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
-    public override void ConfigureServices(ServiceConfigurationContext context)
-    {
-        context.Services.AddTransient<IStudentIdentityProtection, StudentFieldProtection>();
-        var configuration = context.Services.GetConfiguration();
+		ShikshaMitraEfCoreEntityExtensionMappings.Configure();
+		if (Environment.ProcessorCount > 1)
+			_defaults = Task.Run(() => new DefaultRepositoryRegistration());
+	}
 
-        context.Services.AddAbpDbContext<AccessReadDbContext>();
-        context.Services.AddAbpDbContext<ShikshaMitraDbContext>(options =>
-        {
-            /* Remove "includeAllEntities: true" to create
-             * default repositories only for aggregate roots */
-            options.AddDefaultRepositories(includeAllEntities: true);
-            options.AddRepository<ShikshaMitra.TenantSettings.Reports.InstituteReportJob,
-                ShikshaMitra.TenantSettings.Reports.EfCoreInstituteReportJobRepository>();
-            options.AddRepository<ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityAsset,
-                ShikshaMitra.TenantSettings.SchoolIdentity.EfCoreSchoolIdentityAssetRepository>();
-            options.AddRepository<ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityProfile,
-                ShikshaMitra.TenantSettings.SchoolIdentity.EfCoreSchoolIdentityProfileRepository>();
-            options.AddRepository<AssignedSubjectDocument, EfCoreRepository<ShikshaMitraDbContext, AssignedSubjectDocument, Guid>>();
-            options.AddRepository<ShikshaMitra.Academic.Examination.Settings.ReportCardTemplate,
-                ShikshaMitra.Academic.Examination.Settings.EfCoreReportCardTemplateRepository>();
+	public override void ConfigureServices(ServiceConfigurationContext context)
+	{
+		context.Services.AddTransient<IStudentIdentityProtection, StudentFieldProtection>();
+		var configuration = context.Services.GetConfiguration();
 
-            options.Entity<AssignedSubject>(opt =>
-            {
-                opt.DefaultWithDetailsFunc = query =>
-                    query.Include(x => x.Chapters)
-                         .ThenInclude(c => c.Documents)
-                         .Include(x => x.Documents)
-                         .Include(x => x.Teachers);
-            });
+		context.Services.AddAbpDbContext<AccessReadDbContext>();
+		var prepared = _defaults?.GetAwaiter().GetResult();
+		_defaults = null;
+		DefaultRepositoryRegistration.AddMainDbContext(context.Services, prepared, options =>
+		{
+			options.AddRepository<ShikshaMitra.TenantSettings.Reports.InstituteReportJob,
+				ShikshaMitra.TenantSettings.Reports.EfCoreInstituteReportJobRepository>();
+			options.AddRepository<ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityAsset,
+				ShikshaMitra.TenantSettings.SchoolIdentity.EfCoreSchoolIdentityAssetRepository>();
+			options.AddRepository<ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityProfile,
+				ShikshaMitra.TenantSettings.SchoolIdentity.EfCoreSchoolIdentityProfileRepository>();
+			options.AddRepository<AssignedSubjectDocument, EfCoreRepository<ShikshaMitraDbContext, AssignedSubjectDocument, Guid>>();
+			options.AddRepository<ShikshaMitra.Academic.Examination.Settings.ReportCardTemplate,
+				ShikshaMitra.Academic.Examination.Settings.EfCoreReportCardTemplateRepository>();
 
-            options.Entity<Standard>(opt =>
-            {
-                opt.DefaultWithDetailsFunc = query =>
-                    query.Include(s => s.EducationMediumStage)
-                        .ThenInclude((EducationMediumStage ms) => ms.EducationMedium)
-                        .ThenInclude((EducationMedium m) => m.EducationBoard);
-            });
+			options.Entity<AssignedSubject>(opt =>
+			{
+				opt.DefaultWithDetailsFunc = query =>
+					query.Include(x => x.Chapters)
+						 .ThenInclude(c => c.Documents)
+						 .Include(x => x.Documents)
+						 .Include(x => x.Teachers);
+			});
 
-            // Register custom repositories
-            options.AddRepository<Standard, EfCoreStandardRepository>();
-            options.AddRepository<UserScopeAssignment, EfCoreUserScopeAssignmentRepository>();
-            options.AddRepository<SalarySlip, EfCoreSalarySlipRepository>();
-            options.AddRepository<HolidayType, EFCoreHolidayTypeRepository>();
-            options.AddRepository<Holiday, EFCoreHolidayRepository>();
-            options.AddRepository<Event, EFCoreEventRepository>();
-            options.AddRepository<PayrollRunReview, EfCorePayrollRunReviewRepository>();
-            options.AddRepository<Student, EfCoreStudentRepository>();
-            options.AddRepository<Charge, EfCoreChargeRepository>();
-            options.AddRepository<ChargeRequest, EfCoreChargeRequestRepository>();
-            options.AddRepository<ConcessionRequest, EfCoreConcessionRequestRepository>();
-            options.AddRepository<StaffAttendanceDayLock, EfCoreStaffAttendanceDayLockRepository>();
-            options.AddRepository<HrReportExportJob, EfCoreHrReportExportJobRepository>();
-            options.AddRepository<DueFee, EfCoreDueFeeRepository>();
-            options.AddRepository<FeeRefundRequest, EfCoreFeeRefundRepository>();
-            options.AddRepository<FeeAdjustmentRequest, EfCoreFeeAdjustmentRepository>();
-            options.AddRepository<FeePaymentReceipt, EfCoreFeePaymentReceiptRepository>();
-        });
+			options.Entity<Standard>(opt =>
+			{
+				opt.DefaultWithDetailsFunc = query =>
+					query.Include(s => s.EducationMediumStage)
+						.ThenInclude((EducationMediumStage ms) => ms.EducationMedium)
+						.ThenInclude((EducationMedium m) => m.EducationBoard);
+			});
 
-        // Register custom repository extensions
-        context.Services.AddTransient<IIdentityUserRepositoryExtensions, EfCoreIdentityUserRepositoryExtensions>();
+			// Register custom repositories
+			options.AddRepository<Standard, EfCoreStandardRepository>();
+			options.AddRepository<UserScopeAssignment, EfCoreUserScopeAssignmentRepository>();
+			options.AddRepository<SalarySlip, EfCoreSalarySlipRepository>();
+			options.AddRepository<HolidayType, EFCoreHolidayTypeRepository>();
+			options.AddRepository<Holiday, EFCoreHolidayRepository>();
+			options.AddRepository<Event, EFCoreEventRepository>();
+			options.AddRepository<PayrollRunReview, EfCorePayrollRunReviewRepository>();
+			options.AddRepository<Student, EfCoreStudentRepository>();
+			options.AddRepository<Charge, EfCoreChargeRepository>();
+			options.AddRepository<ChargeRequest, EfCoreChargeRequestRepository>();
+			options.AddRepository<ConcessionRequest, EfCoreConcessionRequestRepository>();
+			options.AddRepository<StaffAttendanceDayLock, EfCoreStaffAttendanceDayLockRepository>();
+			options.AddRepository<HrReportExportJob, EfCoreHrReportExportJobRepository>();
+			options.AddRepository<DueFee, EfCoreDueFeeRepository>();
+			options.AddRepository<FeeRefundRequest, EfCoreFeeRefundRepository>();
+			options.AddRepository<FeeAdjustmentRequest, EfCoreFeeAdjustmentRepository>();
+			options.AddRepository<FeePaymentReceipt, EfCoreFeePaymentReceiptRepository>();
+		});
 
-        Configure<AbpDbContextOptions>(options =>
-        {
-            /* The main point to change your DBMS.
+		// Register custom repository extensions
+		context.Services.AddTransient<IIdentityUserRepositoryExtensions, EfCoreIdentityUserRepositoryExtensions>();
+
+		Configure<AbpDbContextOptions>(options =>
+		{
+			/* The main point to change your DBMS.
              * See also ShikshaMitraMigrationsDbContextFactory for EF Core tooling. */
-            options.UseNpgsql();
-        });
+			options.UseNpgsql();
+		});
 
-        // Ensure connection strings are available from configuration
-        Configure<AbpDbConnectionOptions>(options =>
-        {
-            var connectionString = configuration["ConnectionStrings:Default"];
-            if (!string.IsNullOrWhiteSpace(connectionString))
-            {
-                options.ConnectionStrings.Default = connectionString;
-            }
-        });
+		// Ensure connection strings are available from configuration
+		Configure<AbpDbConnectionOptions>(options =>
+		{
+			var connectionString = configuration["ConnectionStrings:Default"];
+			if (!string.IsNullOrWhiteSpace(connectionString))
+			{
+				options.ConnectionStrings.Default = connectionString;
+			}
+		});
 
-    }
+	}
 }

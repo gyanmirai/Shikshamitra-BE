@@ -25,6 +25,7 @@ using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -81,14 +82,21 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		}
 
 		var staffIds = new List<Guid>();
+		var academicYearId = Guid.Empty;
+		DateOnly? originalJoinDate = null;
 		using var services = Factory.Services.CreateScope();
 		using var tenant = services.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantId);
 		await WithDatabaseAsync(async db =>
 		{
-			staffIds = await db.Set<Employee>().Where(x => x.DateOfJoining < new DateOnly(2027, 2, 1))
+			var start = new DateTime(2027, 2, 1);
+			academicYearId = await db.Set<AcademicYear>().Where(x => x.StartDate <= start && x.EndDate >= start)
+				.Select(x => x.Id).SingleAsync();
+			staffIds = await db.Set<Employee>().Where(x => x.DateOfJoining < new DateOnly(2027, 2, 1)
+				&& x.EmployeeStatusType == ShikshaMitra.Common.EmployeeStatusType.Active)
 				.OrderBy(x => x.Id).Select(x => x.Id).Take(2).ToListAsync();
 			staffIds.Count.ShouldBe(2);
 			var employee = await db.Set<Employee>().SingleAsync(x => x.Id == staffIds[0]);
+			originalJoinDate = employee.DateOfJoining;
 			db.Entry(employee).Property(x => x.DateOfJoining).CurrentValue = new DateOnly(2027, 3, 1);
 			var snapshot = new PayrollRunItemSnapshot(Guid.NewGuid(), TenantId, month, employee.Id)
 			{ EmployeeName = "Register A", EmployeeIdentifier = "REGISTER-FINAL", GrossSalary = 12000m, NetPay = 12000m };
@@ -109,7 +117,11 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		issued.Readiness.LockedCount.ShouldBe(1);
 		issued.Readiness.EmployeeCount.ShouldBe(empty.Readiness.EmployeeCount);
 
-		var run = await StartAsync(month);
+		route += $"&academicYearId={academicYearId}";
+		using var create = await Client.PostAsJsonAsync(Previews, new { month, academicYearId });
+		create.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+		var run = (await create.Content.ReadFromJsonAsync<PayrollPreviewStatusDto>(JsonOptions))!;
+		run.AcademicYearId.ShouldBe(academicYearId);
 		var queued = await GetAndReadAsync<RunPayrollResponse>(route + "&includePreview=true");
 		queued.PreviewLookup!.CurrentRun!.Id.ShouldBe(run.Id);
 		queued.PreviewLookup.CurrentRun.Status.ShouldBe("QUEUED");
@@ -173,8 +185,26 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		cheapest.Items.Single().EmployeeId.ShouldBe(staffIds[1]);
 		var critical = await GetAndReadAsync<RunPayrollResponse>(route + "&issueClass=CRITICAL&issueCode=NO_WORKING_DAYS");
 		critical.Items.Single().EmployeeId.ShouldBe(staffIds[1]);
+		var blocked = await GetAndReadAsync<RunPayrollResponse>(route + "&compact=true&includePreview=true&reviewState=BLOCKED");
+		blocked.PreviewLookup!.CurrentRun!.Id.ShouldBe(run.Id);
+		blocked.RegisterItems!.Single().EmployeeId.ShouldBe(staffIds[1]);
+		blocked.Readiness.BlockedCount.ShouldBe(1);
+		blocked.Readiness.LockedCount.ShouldBe(1);
+		blocked.Readiness.EmployeeCount.ShouldBe(issued.Readiness.EmployeeCount);
 		var locked = await GetAndReadAsync<RunPayrollResponse>(route + "&reviewState=LOCKED");
 		locked.Items.Single().EmployeeId.ShouldBe(staffIds[0]);
+
+		// Restoring the issued employee changes the eligible roster, so the previous preview no longer applies.
+		await WithDatabaseAsync(async db =>
+		{
+			var employee = await db.Set<Employee>().SingleAsync(x => x.Id == staffIds[0]);
+			db.Entry(employee).Property(x => x.DateOfJoining).CurrentValue = originalJoinDate;
+		});
+		var changed = await GetAndReadAsync<RunPayrollResponse>(route + "&compact=true&includePreview=true");
+		changed.PreviewLookup!.CurrentRun.ShouldBeNull();
+		changed.PreviewRunId.ShouldBeNull();
+		changed.RegisterItems!.Single().EmployeeId.ShouldBe(staffIds[0]);
+		changed.Readiness.BlockedCount.ShouldBe(0);
 	}
 
 	[PayrollPostgresFact]

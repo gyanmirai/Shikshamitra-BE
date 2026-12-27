@@ -427,6 +427,11 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			$"{BaseUrl}/readiness?month=2026-03");
 		marchReadiness.EmployeeCount.ShouldBeGreaterThanOrEqualTo(before.EmployeeCount + 1);
 
+		previewItem.IssueCodes.ShouldContain(IssueCodes.TdsRulesUnavailable);
+		(await DecideAsync(Client, employee.Id, "2026-03", "Reviewed synthetic final salary for the earlier year"))
+			.ShouldBe(HttpStatusCode.NoContent);
+		await GetPayrollPreviewAsync("2026-03", forceRefresh: true);
+
 		var reviewResponse = await Client.PostAsJsonAsync(
 			ReviewUrl,
 			new PayrollRunReviewRequest

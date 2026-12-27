@@ -15,7 +15,7 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTdsDecision, Guid> decisions,
 	IEmployeeRepository employmentRecords, IAsyncQueryableExecuter queries) : ITransientDependency
 {
-	// Payslip corrections skip this check, because issued months without TDS must stay correctable.
+	// Corrections recheck proposals that remove TDS and leave historical untaxed months correctable.
 	internal async Task AddIssuesAsync(List<RunPayrollItem> items, IReadOnlyCollection<Employee> employees, int year, int month)
 	{
 		var issues = await FindOpenIssuesAsync(items, employees, year, month);
@@ -25,16 +25,26 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 
 	// Payslips issued for earlier months after a row was calculated can bring it over the limit.
 	internal async Task<bool> BlocksLockAsync(IReadOnlyCollection<RunPayrollItem> items, IReadOnlyCollection<Employee> employees, int year, int month) =>
-		(await FindOpenIssuesAsync(items, employees, year, month)).ContainsValue(IssueCodes.TdsReviewRequired);
+		(await FindOpenIssuesAsync(items, employees, year, month)).Count > 0;
 
 	private async Task<Dictionary<Guid, string>> FindOpenIssuesAsync(IReadOnlyCollection<RunPayrollItem> items,
 		IReadOnlyCollection<Employee> employees, int year, int month)
 	{
 		// Nothing can be deducted from a month without pay. The next paid month is still checked.
+		var monthKey = MonthKey(year, month);
 		var pending = items.Where(item => !item.IsLocked && item.TotalEarnings > 0m &&
-			!item.DeductionComponents.Any(line => line.Amount > 0m && SalaryTdsCalculator.IsIncomeTax(line.Name))).ToList();
+			!HasReviewedWithholding(item, monthKey)).ToList();
+		if (pending.Count == 0) return [];
 		var estimates = await EstimateAsync(pending.Select(item =>
 			new SalaryTdsRow(item.EmployeeId, item.TotalEarnings, item.FullGrossSalary)).ToList(), employees, year, month);
+		// Keep existing recurring withholding for supported cases. A label alone cannot settle an exception.
+		if (SalaryTdsCalculator.Covers(year, month))
+		{
+			foreach (var row in pending)
+				if (estimates[row.EmployeeId] <= SalaryTdsCalculator.MaximumAnnualSalary &&
+					row.DeductionComponents.Any(IsWithholding))
+					estimates.Remove(row.EmployeeId);
+		}
 		var flagged = await FindIssuesAsync(estimates, employees, year, month);
 		if (flagged.Count == 0) return flagged;
 		var taxYear = SalaryTdsReview.TaxYear(year, month);
@@ -45,6 +55,16 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 		foreach (var id in decided) flagged.Remove(id);
 		return flagged;
 	}
+
+	private static bool IsWithholding(RunPayrollComponentItem line) =>
+		line.Amount > 0m && SalaryTdsCalculator.IsIncomeTax(line.Name);
+
+	private static bool HasReviewedWithholding(RunPayrollItem item, string month) =>
+		item.DeductionComponents.Any(line => IsWithholding(line) && line.SourceLineId is { } id && id != Guid.Empty &&
+			item.PayrollAdjustments.Any(adjustment => adjustment.Id == id && adjustment.EmployeeId == item.EmployeeId &&
+				adjustment.MonthYear == month && !adjustment.IsSystemGenerated && !adjustment.IsEarning &&
+				adjustment.Amount == line.Amount && SalaryTdsCalculator.IsIncomeTax(adjustment.Name) &&
+				!string.IsNullOrWhiteSpace(adjustment.Reason)));
 
 	internal async Task<Dictionary<Guid, decimal>> EstimateAsync(IReadOnlyCollection<SalaryTdsRow> rows,
 		IReadOnlyCollection<Employee> employees, int year, int month)
@@ -64,7 +84,8 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 		var issues = estimates.Select(x => (x.Key, Issue: SalaryTdsReview.FindIssue(year, month, x.Value, 0m)))
 			.Where(x => x.Issue != null).ToDictionary(x => x.Key, x => x.Issue!);
 		// Read deduction lines only for staff who may owe tax.
-		var taxable = issues.Where(x => x.Value == IssueCodes.TdsReviewRequired).Select(x => x.Key).ToArray();
+		var taxable = issues.Where(x => x.Value == IssueCodes.TdsReviewRequired &&
+			estimates[x.Key] <= SalaryTdsCalculator.MaximumAnnualSalary).Select(x => x.Key).ToArray();
 		if (taxable.Length == 0) return issues;
 		var owners = await ReadEmploymentRecordsAsync(taxable, employees);
 		var withheld = (await slips.GetIssuedDeductionsAsync(EarlierMonths(year, month), owners.Keys.ToArray()))

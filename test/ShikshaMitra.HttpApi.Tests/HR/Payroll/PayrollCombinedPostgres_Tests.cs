@@ -101,6 +101,32 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 		var one = batches.Single(x => x.StageId == first);
 		var two = batches.Single(x => x.StageId == second);
 		var url = $"{Root}/submissions";
+		var period = $"?month={month}&academicYearId={year}";
+		var summaryUrl = $"{url}/summary{period}";
+		using (var denied = await firstClient.GetAsync(summaryUrl))
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var attendance = await firstClient.GetFromJsonAsync<List<PayrollSubmissionDto>>(url + period, JsonOptions);
+		attendance!.ShouldAllBe(row => row.StageId == first && !row.SalaryVisible && row.NetPay == 0m);
+		attendance!.Single(row => row.Id == one.Id).AllowedActions.ShouldContain("review");
+		var inboxUrl = $"{url}/page{period}&size=1&sectionsOnly=true&focusId={one.Id}";
+		var inbox = await firstClient.GetFromJsonAsync<PayrollSubmissionPageDto>(inboxUrl, JsonOptions);
+		inbox!.Items.Single().Id.ShouldBe(one.Id);
+		inbox.Items.Single().SalaryVisible.ShouldBeFalse();
+		var hidden = await firstClient.GetFromJsonAsync<PayrollSubmissionPageDto>(
+			$"{url}/page{period}&focusId={two.Id}", JsonOptions);
+		hidden!.Summary.TotalCount.ShouldBeGreaterThan(0);
+		hidden.Items.ShouldBeEmpty();
+		hidden.RecommendedId.ShouldBeNull();
+		var privateStaff = await firstClient.GetFromJsonAsync<PayrollSubmissionStaffPageDto>($"{url}/{one.Id}/staff", JsonOptions);
+		privateStaff!.Items.Single().NetPay.ShouldBe(0m);
+		using (var denied = await firstClient.GetAsync($"{url}/{one.Id}/staff?sort=netPay"))
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using (var denied = await firstClient.GetAsync($"{url}/{two.Id}/staff"))
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var counts = await Client.GetFromJsonAsync<PayrollSubmissionSummaryDto>(summaryUrl, JsonOptions);
+		counts!.PendingSections.ShouldBe(2);
+		counts.PendingApprovals.ShouldBe(0);
+		counts.HasCorrections.ShouldBeFalse();
 		var detail = await firstClient.GetFromJsonAsync<PayrollSubmissionDetailDto>($"{url}/{one.Id}", JsonOptions);
 		detail!.Submission.SalaryVisible.ShouldBeFalse();
 		detail.Submission.NetPay.ShouldBe(0m);
@@ -125,6 +151,9 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 		rejected.Reason = "Correct this section";
 		await PostAsync<PayrollSubmissionDto>(secondClient, $"{url}/{two.Id}/return", rejected);
 		(await ReadParentAsync()).ReturnedEmployeeIds.ShouldBe([staff[1]]);
+		var corrections = await Client.GetFromJsonAsync<PayrollSubmissionSummaryDto>(summaryUrl, JsonOptions);
+		corrections!.HasCorrections.ShouldBeTrue();
+		corrections.PendingSections.ShouldBe(0);
 		request.EmployeeIds = [staff[1]];
 		request.CommandKey = Guid.NewGuid();
 		var retry = await SubmitAsync();
@@ -134,6 +163,9 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 		await DecideAsync(deputyClient, secondReview, "review");
 		var ready = await ReadParentAsync();
 		ready.AllowedActions.ShouldContain("finalize");
+		var approved = await Client.GetFromJsonAsync<PayrollSubmissionSummaryDto>(summaryUrl, JsonOptions);
+		approved!.HasCorrections.ShouldBeFalse();
+		approved.PendingApprovals.ShouldBe(1);
 		var principalDetail = await manager.GetFromJsonAsync<PayrollSubmissionDetailDto>($"{url}/{parent.Id}", JsonOptions);
 		principalDetail!.Items.Single(x => x.EmployeeId == staff[0]).ReviewSectionId.ShouldBe(first);
 		principalDetail.Items.Single(x => x.EmployeeId == staff[1]).ReviewSectionId.ShouldBe(second);
@@ -179,6 +211,15 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 		ready.AllowedActions.ShouldContain("finalize");
 		(await Factory.ReadHrCapturesAsync()).Count(x => x.EventKey == HrNotificationEventKeys.PayrollApprovalRequested &&
 			x.SourceId == ready.Id).ShouldBe(1);
+		var cycle = await Client.GetFromJsonAsync<PayrollSubmissionPageDto>(
+			$"{url}/page{period}&cycleId={ready.CycleId}&latestOnly=true", JsonOptions);
+		cycle!.Summary.TotalCount.ShouldBe(3);
+		cycle.Items.ShouldAllBe(x => x.CycleId == ready.CycleId);
+		var principalPage = await deputyClient.GetFromJsonAsync<PayrollSubmissionStaffPageDto>(
+			$"{url}/{ready.Id}/staff?size=1&offset=1", JsonOptions);
+		principalPage!.Items.Count.ShouldBe(1);
+		principalPage.Submission.StaffCount.ShouldBe(2);
+		principalPage.Submission.AllowedActions.ShouldContain("finalize");
 		var final = Command(ready);
 		final.BankAccountId = await PayrollTestHelper.CreatePayrollBankAsync(Client, year);
 		var decisions = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ =>
@@ -191,6 +232,17 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 			(await db.Set<SalarySlip>().CountAsync(x => x.MonthYear == month)).ShouldBe(2);
 			(await db.Set<PayrollEmployeeClaim>().AnyAsync(x => x.Month == month && x.SubmissionId.HasValue)).ShouldBeFalse();
 		});
+
+		await WithDatabaseAsync(async (_, db) =>
+		{
+			var account = await db.Set<IdentityUser>().Include(x => x.Roles).SingleAsync(x => x.Id == reviewer);
+			account.RemoveRole(role);
+		});
+		var revoked = await firstClient.GetFromJsonAsync<PayrollSubmissionPageDto>(inboxUrl, JsonOptions);
+		revoked!.Summary.TotalCount.ShouldBe(0);
+		revoked.Items.ShouldBeEmpty();
+		using (var denied = await firstClient.GetAsync($"{url}/{one.Id}/staff"))
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 
 		Task<List<PayrollSubmissionDto>> SubmitAsync() => PostAsync<List<PayrollSubmissionDto>>(Client, $"{Root}/section-reviews", request);
 		static ResolvePayrollSubmissionCommand Command(PayrollSubmissionDto row) =>

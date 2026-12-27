@@ -320,6 +320,12 @@ Verify a single principal request for that round, one final notification and one
 Check that the fixture ran without skips.
 Each issuance fixture uses a funded synthetic school bank account for its payroll year.
 
+`PayrollApprovalPostgres_Tests` compares summary and list reads before and after adding 80 historical decisions with equal timestamps and one incomplete batch.
+The incomplete batch stays hidden and each read adds at most ten SELECTs for the second chunk.
+Verify a link to a decision on the third page and a 25-row staff response from a 500-person batch.
+Both approval page routes accept a zero-based offset and a size from 1 to 100 with a default of 25.
+`PayrollCombinedPostgres_Tests` checks section and principal counts, corrections, the summary permission, salary redaction, reviewer role removal and finalizing two staff from a one-row view.
+
 `PayrollSectionReviewerApi_Tests` checks the stage academic year, exact scope and membership removal.
 On a fresh loopback PostgreSQL database, `PayrollSectionReviewPostgres_Tests` compares intercepted reads for two and twenty role members split evenly across two sections.
 Only matching reviewers should appear and the larger role should add at most one SELECT under the test permission checker.
@@ -367,7 +373,18 @@ Its performance fixture expands synthetic seeded compensation to 50 and 1,000 sc
 Each added employee has an effective shift and a full month of canonical school-local punches, with approved half-day leave and matching afternoon punches for every tenth new employee.
 The test checks persisted correction evidence, including the approved half-day, and logs worker SELECT counts from the asynchronous EF interceptor.
 Settings and academic-year reads must stay at one and two respectively across roster sizes.
-The remaining SELECT count includes progress reporting, which scales with the roster.
+The remaining SELECT count includes elapsed-time progress reports.
+The fixture adds a deduction for one of 1,000 staff and runs the worker again, checking the changed line, an unaffected net payment, frozen attendance evidence and final employee count.
+This recalculation reads shifts once and adjustments twice when no late deductions change.
+The run update budget allows start, the final count, completion and one intermediate update per elapsed second.
+The late-arrival workflow regression also checks unchanged lines, a changed amount, removal with a manual adjustment present and restoration of the original line ID.
+Set `PAYROLL_DIRECT_LOCK_ROSTER=1` on the isolated performance fixture to review and lock a draft and then 51 fresh salary slips from this synthetic roster.
+The second lock crosses the 50-person save boundary.
+The fixture first changes the last snapshot's original concurrency stamp during the second save.
+Check that the failed close leaves the first 50 reviews untouched and creates no payslips, delivery records, receipts or expenses.
+Retry the same operation and read the final review stamps, linked bank, expense total and draft identifier in a fresh context.
+Keep the verified snapshots and slips tracked through the batch save so the concurrency check still applies without per-person repository updates.
+The test separates salary slip, document and input revision reads from total worker commands, repeats each request and checks one document per person, frozen pay, PDF digest and correction roots.
 It verifies that a synthetic employee's complete month and approved compensation are read without tracking attendance, revision or line entities.
 For a timing comparison, use matching Release builds, processor counts and disposable databases, swap CPU groups between repeats and keep other builds off those groups.
 The worker timing excludes fixture setup and request measurements.
@@ -565,6 +582,11 @@ On an existing school, zero rows updated by the device lock is expected.
 A row lock can still generate WAL, and fewer WAL bytes do not guarantee a faster storage flush.
 
 ### HR event notification checks
+
+The first payroll close can create missing school notification defaults inside its transaction.
+Resolving the payslip template schema must not construct delivery adapters or schedulers for other modules.
+Run the [HR catalogue checks](../../../test/ShikshaMitra.Application.Tests/HR/Notifications/HrNotificationCatalogue_Tests.cs) and the [academic source checks](../../../test/ShikshaMitra.Application.Tests/Academic/Notifications/AcademicNotificationSourceCoverage_Tests.cs) when changing this path.
+Keep the live source and recipient checks when recording a notification.
 
 Exercise concurrent first actions and rollback before initializing rules.
 Check school isolation, filtered history totals, a rejected attendance retry and refusal of uncertain or stale requests.

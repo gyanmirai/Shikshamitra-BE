@@ -16,7 +16,7 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public class PayrollSectionScope(
+public partial class PayrollSectionScope(
 	IRepository<EducationMediumStage, Guid> stages,
 	IRepository<IdentityRole, Guid> roles,
 	IRepository<IdentityUser, Guid> users,
@@ -65,26 +65,6 @@ public class PayrollSectionScope(
 			return new PayrollSectionOptionDto(row.Id, $"{row.Name} ({row.Medium}, {board}, {row.Year})")
 				{ AcademicYearId = row.AcademicYearId };
 		}).OrderBy(x => x.Name).ThenBy(x => x.Id).ToArray();
-	}
-
-	public async Task<(string? StageName, string? RoleName)> GetRouteNamesAsync(Guid stageId, Guid roleId) =>
-		((await stages.FindAsync(stage => stage.Id == stageId && stage.TenantId == tenant.Id))?.Name,
-			(await roles.FindAsync(role => role.Id == roleId && role.TenantId == tenant.Id))?.Name);
-
-	public async Task<string?> GetUserNameAsync(Guid userId) =>
-		(await GetUserNamesAsync([userId])).GetValueOrDefault(userId);
-
-	internal async Task<Dictionary<Guid, string>> GetUserNamesAsync(Guid[] userIds)
-	{
-		if (userIds.Length == 0) return [];
-		var accounts = await queries.ToListAsync((await users.GetQueryableAsync())
-			.Where(user => user.TenantId == tenant.Id && Enumerable.Contains(userIds, user.Id))
-			.Select(user => new { user.Id, user.Name, user.Surname, user.UserName }));
-		return accounts.ToDictionary(user => user.Id, user =>
-		{
-			var fullName = $"{user.Name} {user.Surname}".Trim();
-			return fullName.Length > 0 ? fullName : user.UserName;
-		});
 	}
 
 	public async Task<Guid[]> GetRoleIdsAsync(Guid userId)
@@ -168,10 +148,23 @@ public class PayrollSectionScope(
 		var scope = await scopes.GetUserScopeAsync(userId);
 		if (scope.TenantId != tenant.Id || !await stageAccess.CanAccessEmployeeStageAsync(scope, stage.StageId)) return false;
 		if (employeeIds.Count == 0) return true;
+		var ids = employeeIds.Distinct().ToArray();
+		return await queries.CountAsync(await EmployeeIdsAsync(userId, stage, ids, scope)) == ids.Length;
+	}
+
+	internal async Task<HashSet<Guid>> CoveredEmployeesAsync(Guid userId, HrMediumStageScope stage, Guid[] ids)
+	{
+		var scope = await scopes.GetUserScopeAsync(userId);
+		if (scope.TenantId != tenant.Id || !await stageAccess.CanAccessEmployeeStageAsync(scope, stage.StageId)) return [];
+		return (await queries.ToListAsync(await EmployeeIdsAsync(userId, stage, ids, scope))).ToHashSet();
+	}
+
+	private async Task<IQueryable<Guid>> EmployeeIdsAsync(Guid userId, HrMediumStageScope stage, Guid[] ids, UserScopeContext scope)
+	{
 		var employeesInStage = await employees.BuildScopedEmployeeQueryAsync(scope,
 			new HrEmployeeScopeOptions { EducationMediumStageId = stage.StageId });
-		var ids = employeeIds.Distinct().ToArray();
-		return await queries.CountAsync(employeesInStage.Where(employee =>
-			employee.TenantId == tenant.Id && employee.UserId != userId && Enumerable.Contains(ids, employee.Id))) == ids.Length;
+		return employeesInStage.Where(employee =>
+			employee.TenantId == tenant.Id && employee.UserId != userId && Enumerable.Contains(ids, employee.Id))
+			.Select(employee => employee.Id);
 	}
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
@@ -47,6 +48,7 @@ public class PayrollSnapshotCalculator(
 			: null;
 
 		using var attendanceBatch = attendanceBasisCapture.BeginBatch(employees, firstDay);
+		var lastProgress = Stopwatch.GetTimestamp();
 		foreach (var employee in employees)
 		{
 			if (!contexts.TryGetValue(employee.Id, out var context)) continue;
@@ -65,9 +67,14 @@ public class PayrollSnapshotCalculator(
 			items.Add(await rows.BuildAsync(employee, inputs, year, month, correction, context,
 				adjustments.GetValueOrDefault(employee.Id) ?? [], employeeLeave, coverageReviewRequired, period,
 				firstEnrollmentCandidate: priorMembers != null && !priorMembers.ContainsKey(employee.Id)));
-			if (reportProgress != null && (items.Count % 25 == 0 || items.Count == employees.Count))
+			// Progress locks the school revision in its own transaction. Throttle updates and always send the final count.
+			if (reportProgress != null && items.Count < employees.Count && Stopwatch.GetElapsedTime(lastProgress) >= TimeSpan.FromSeconds(1))
+			{
 				await reportProgress(items.Count + immutableCount);
+				lastProgress = Stopwatch.GetTimestamp();
+			}
 		}
+		if (reportProgress != null) await reportProgress(items.Count + immutableCount);
 
 		await evidence.ApplyAsync(items, inputs.Compensation, internalMonthYear, year, month);
 		return new PayrollSnapshotCalculation(items, inputRevision, attendanceEvidence);

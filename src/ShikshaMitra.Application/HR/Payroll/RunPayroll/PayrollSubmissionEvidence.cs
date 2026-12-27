@@ -45,6 +45,8 @@ public class PayrollSubmissionEvidence(
 
 		var saved = await queries.ToListAsync((await previewRows.GetQueryableAsync())
 			.Where(x => x.TenantId == tenantId && x.RunId == runId && ids.Contains(x.EmployeeId)));
+		// Issuance marks these exact snapshots locked and flushes them in the current transaction.
+		using var tracking = snapshots.EnableTracking();
 		var monthly = (await queries.ToListAsync((await snapshots.GetQueryableAsync())
 			.Where(x => x.TenantId == tenantId && x.MonthYear == month && ids.Contains(x.EmployeeId)))).ToDictionary(x => x.EmployeeId);
 		var marks = (await queries.ToListAsync((await reviews.GetQueryableAsync())

@@ -101,7 +101,11 @@ public class PayrollReviewContinuity(
 			tracked[review.EmployeeId].MarkPending();
 			invalid.Add(review);
 		}
-		if (invalid.Count != 0) await reviews.DeleteManyAsync(invalid, autoSave: false);
+		if (invalid.Count == 0) return;
+		// Only explain a reset to the same authorized population and academic year.
+		run.RecordReviewResets(invalid.Where(x => x.PreviewRunId is { } id && validSources.Contains(id))
+			.Select(x => x.EmployeeId).ToArray());
+		await reviews.DeleteManyAsync(invalid, autoSave: false);
 	}
 
 	private bool Matches(PayrollRunReview review, string digest)

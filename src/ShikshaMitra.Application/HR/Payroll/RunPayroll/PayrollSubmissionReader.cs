@@ -14,7 +14,7 @@ using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermi
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 /// <summary>Reads present-day access and evidence without constructing the payroll write pipeline.</summary>
-public class PayrollSubmissionReader(
+public partial class PayrollSubmissionReader(
 	PayrollApprovalAccess access,
 	PayrollSubmissionEvidence evidence,
 	PayrollAcademicYearScopeResolver academicYears,
@@ -25,54 +25,54 @@ public class PayrollSubmissionReader(
 	PayrollUndecidedLeaveReader leave,
 	IAsyncQueryableExecuter queries) : ITransientDependency
 {
-	internal async Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input)
-	{
-		var (year, month, period) = PayrollRunRules.ParseMonth(input.Month);
-		var academicYear = await academicYears.ResolveAsync(input.AcademicYearId, year, month);
-		var actor = access.ActorId;
-		var roleIds = await access.GetCurrentRoleIdsAsync(actor);
-		var manager = await access.CanManageAsync();
-		var setting = await access.ReadSettingsAsync();
-		var revision = await revisions.ReadMonthAsync(period);
-		var query = (await submissions.GetQueryableAsync()).Where(x => x.Month == period && x.AcademicYearId == academicYear &&
-			(manager || x.SubmitterId == actor || x.ApproverId == actor ||
-				(x.ReviewerRoleId.HasValue && Enumerable.Contains(roleIds, x.ReviewerRoleId.Value))));
-		var visible = new List<PayrollSubmissionDto>();
-		var batches = await queries.ToListAsync(query.OrderByDescending(x => x.SubmittedAt).ThenBy(x => x.Id));
-		if (batches.Count == 0) return visible;
-		var ids = batches.Select(x => x.Id).ToArray();
-		var staff = await queries.ToListAsync((await submissionRows.GetQueryableAsync())
-			.Where(x => ids.Contains(x.SubmissionId)).OrderBy(x => x.EmployeeId));
-		var grouped = staff.ToLookup(x => x.SubmissionId);
-		foreach (var batch in batches)
-		{
-			var rows = grouped[batch.Id].ToList();
-			var roles = await ReadRolesAsync(batch, setting, rows);
-			if (!roles.CanRead) continue;
-			var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows, revision) == null;
-			visible.Add(await DescribeAsync(batch, roles, setting, stale));
-		}
-		return visible;
-	}
-
 	internal async Task<PayrollSubmissionDetailDto> GetAsync(Guid id)
 	{
+		var detail = await GetStaffPageAsync(id, null);
+		return new(detail.Submission, detail.Items);
+	}
+
+	internal async Task<PayrollSubmissionStaffPageDto> GetStaffPageAsync(Guid id, PayrollSubmissionStaffInput? page)
+	{
 		var batch = await GetBatchAsync(id);
+		using var tracking = submissionRows.DisableTracking();
 		var rows = await ReadRowsAsync(batch);
 		var setting = await access.ReadSettingsAsync();
 		var roles = await ReadRolesAsync(batch, setting, rows);
 		if (!roles.CanRead) throw new AbpAuthorizationException();
 		var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows, await revisions.ReadMonthAsync(batch.Month)) == null;
 		var previewIds = rows.Select(x => x.PreviewEmployeeId).ToList();
-		var saved = await queries.ToListAsync((await previewRows.GetQueryableAsync()).Where(x => previewIds.Contains(x.Id))
-			.OrderBy(x => x.EmployeeName).ThenBy(x => x.EmployeeId));
 		var description = await DescribeAsync(batch, roles, setting, stale);
-		var items = saved.Select(x => JsonSerializer.Deserialize<RunPayrollItem>(x.ItemJson)!)
+		if (page?.Sort == "netPay" && !description.SalaryVisible) throw new AbpAuthorizationException();
+
+		// Keep the full membership, actor and evidence checks above independent of display criteria.
+		var source = (await previewRows.GetQueryableAsync()).Where(x => x.TenantId == batch.TenantId &&
+			x.RunId == batch.SourceRunId && previewIds.Contains(x.Id));
+		var search = page?.Search?.Trim().ToLowerInvariant();
+		if (!string.IsNullOrEmpty(search))
+			source = source.Where(x => x.EmployeeName.ToLower().Contains(search) || x.EmployeeCode.ToLower().Contains(search));
+		var ordered = (page?.Sort, page?.Descending) switch
+		{
+			("payableDays", true) => source.OrderByDescending(x => x.PayableDays),
+			("payableDays", false) => source.OrderBy(x => x.PayableDays),
+			("netPay", true) => source.OrderByDescending(x => x.NetPay),
+			("netPay", false) => source.OrderBy(x => x.NetPay),
+			(_, true) => source.OrderByDescending(x => x.EmployeeName),
+			_ => source.OrderBy(x => x.EmployeeName)
+		};
+		var total = page == null ? batch.StaffCount : await queries.CountAsync(source);
+		if (string.IsNullOrEmpty(search) && total != batch.StaffCount) throw new AbpAuthorizationException();
+		IQueryable<PayrollPreviewEmployee> selected = ordered.ThenBy(x => x.EmployeeId);
+		if (page != null) selected = selected.Skip(page.Offset).Take(page.Size);
+		var saved = await queries.ToListAsync(selected.Select(x => x.ItemJson));
+		var items = saved.Select(json => JsonSerializer.Deserialize<RunPayrollItem>(json)!)
 			.Select(row => description.SalaryVisible ? row : AttendanceOnly(row)).ToList();
+		var members = rows.Select(row => row.EmployeeId).ToHashSet();
+		if (items.Any(item => !members.Remove(item.EmployeeId))) throw new AbpAuthorizationException();
 		if (batch.GetProperty<string>("StaffSections") is { } routing)
 		{
 			var assignments = JsonSerializer.Deserialize<Dictionary<Guid, Guid>>(routing)!;
-			var sectionIds = assignments.Values.Where(stage => stage != Guid.Empty).Distinct().ToArray();
+			var sectionIds = items.Select(item => assignments.GetValueOrDefault(item.EmployeeId))
+				.Where(stage => stage != Guid.Empty).Distinct().ToArray();
 			var names = (await access.GetReviewSectionsAsync(sectionIds)).ToDictionary(stage => stage.Id, stage => stage.Name);
 			foreach (var item in items)
 			{
@@ -81,7 +81,7 @@ public class PayrollSubmissionReader(
 				item.ReviewSectionName = names.GetValueOrDefault(stage);
 			}
 		}
-		return new(description, items);
+		return new(description, items, total);
 	}
 
 	internal async Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id)
@@ -140,8 +140,7 @@ public class PayrollSubmissionReader(
 		var manager = await access.CanManageAsync();
 		if (batch.StageId is { } stageId && batch.ReviewerRoleId is { } roleId)
 		{
-			var reviewer = actor != batch.SubmitterId && actor != batch.FinalReviewerId && setting?.Mode is (PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined or PayrollApprovalSettings.CombinedPaused) &&
-				access.SectionRoutes(setting).Any(route => route.StageId == stageId && route.RoleId == roleId) &&
+			var reviewer = IsSectionReviewer(batch, actor, setting) &&
 				await access.CanSectionReviewAsync(actor, stageId, roleId, batch.AcademicYearId, ids);
 			return new(submitter && await access.CoversSectionAsync(actor, stageId, batch.AcademicYearId, ids),
 				reviewer, manager);
@@ -151,8 +150,13 @@ public class PayrollSubmissionReader(
 		return new(submitter, approver, manager);
 	}
 
+	private bool IsSectionReviewer(PayrollSubmission batch, Guid actor, PayrollApprovalSettings? setting) =>
+		actor != batch.SubmitterId && actor != batch.FinalReviewerId &&
+		setting?.Mode is PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined or PayrollApprovalSettings.CombinedPaused &&
+		access.SectionRoutes(setting).Any(route => route.StageId == batch.StageId && route.RoleId == batch.ReviewerRoleId);
+
 	internal async Task<PayrollSubmissionDto> DescribeAsync(PayrollSubmission batch, PayrollSubmissionRoles roles,
-		PayrollApprovalSettings? setting, bool stale)
+		PayrollApprovalSettings? setting, bool stale, bool? sectionSalaryAccess = null, PayrollSubmissionLabels? labels = null)
 	{
 		var actions = new List<string>();
 		if (batch.State == PayrollSubmission.Pending)
@@ -170,11 +174,14 @@ public class PayrollSubmissionReader(
 			}
 		}
 		if (batch.State == PayrollSubmission.Waiting && (roles.Submitter || roles.Manager)) actions.Add("withdraw");
-		var salaryVisible = !batch.StageId.HasValue || await access.CanAsync(access.ActorId, Permission.View);
+		var salaryVisible = !batch.StageId.HasValue || (sectionSalaryAccess ?? await access.CanAsync(access.ActorId, Permission.View));
 		var (stageName, roleName) = batch.StageId is { } stageId && batch.ReviewerRoleId is { } roleId
-			? await access.GetSectionRouteNamesAsync(stageId, roleId) : (null, null);
+			? labels == null ? await access.GetSectionRouteNamesAsync(stageId, roleId)
+				: (labels.Stages.GetValueOrDefault(stageId), labels.Roles.GetValueOrDefault(roleId))
+			: (null, null);
 		var resolvedByName = batch.ResolvedByUserId is { } userId
-			? await access.GetSectionReviewerNameAsync(userId) : null;
+			? labels == null ? await access.GetSectionReviewerNameAsync(userId) : labels.Users.GetValueOrDefault(userId)
+			: null;
 		return new(batch.Id, batch.Month, batch.State, batch.Version, batch.StaffCount, salaryVisible ? batch.NetPay : 0m, batch.SubmitterId,
 			batch.ApproverId, batch.SelfFinalization, batch.SubmittedAt, batch.ResolvedAt, batch.ReasonCode, stale, actions.ToArray(),
 			batch.StageId, batch.ReviewerRoleId, stageName, roleName, batch.ResolvedByUserId, batch.ResolutionReason, resolvedByName,

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
@@ -34,6 +35,7 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 {
 	protected virtual string ConnectionVariable => "PAYROLL_TEST_POSTGRES";
 	public PayrollCalculationBarrier Barrier { get; } = new();
+	internal PayrollLockSaveProbe LockSaves { get; } = new();
 	public ILogger<PayrollPreviewBackgroundJob> PreviewLogger { get; } = Substitute.For<ILogger<PayrollPreviewBackgroundJob>>();
 
 	protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -52,7 +54,7 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 		var connection = ResolveDisposableConnection();
 		services.Configure<AbpDbConnectionOptions>(options => options.ConnectionStrings.Default = connection.ConnectionString);
 		services.Configure<AbpDbContextOptions>(options => options.PreConfigure(context =>
-			context.DbContextOptions.AddInterceptors(Barrier)));
+			context.DbContextOptions.AddInterceptors(Barrier, LockSaves)));
 		var options = new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 			.UseNpgsql(connection.ConnectionString).Options;
 		using var database = new ShikshaMitraDbContext(options);
@@ -68,6 +70,18 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 			throw new InvalidOperationException("Payroll tests require a disposable loopback payroll_tests_* database.");
 
 		return connection;
+	}
+}
+
+internal sealed class PayrollLockSaveProbe : SaveChangesInterceptor
+{
+	internal Action<DbContext>? BeforeSave { get; set; }
+
+	public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+		InterceptionResult<int> result, CancellationToken cancellationToken = default)
+	{
+		if (eventData.Context is { } db) BeforeSave?.Invoke(db);
+		return ValueTask.FromResult(result);
 	}
 }
 
@@ -146,15 +160,35 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 	private int _settingsReads;
 	private int _yearReads;
 	private int _selects;
+	private int _shiftReads;
+	private int _adjustmentReads;
+	private int _runUpdates;
+	private int _slipReads;
+	private int _documentReads;
+	private int _revisionReads;
+	public (int Slips, int Documents, int Revisions) IssuanceReads =>
+		(Volatile.Read(ref _slipReads), Volatile.Read(ref _documentReads), Volatile.Read(ref _revisionReads));
+	public int AdjustmentRosterSize { private get; set; }
+	public (int Shifts, int Adjustments, int RunUpdates) CalculationCommands =>
+		(Volatile.Read(ref _shiftReads), Volatile.Read(ref _adjustmentReads), Volatile.Read(ref _runUpdates));
 	public (int Settings, int Years, int Selects) ReadCounts =>
 		(Volatile.Read(ref _settingsReads), Volatile.Read(ref _yearReads), Volatile.Read(ref _selects));
 
 	private void ObserveCommand(DbCommand command)
 	{
 		var sql = command.CommandText;
+		if (sql.Contains("UPDATE \"HR_PayrollPreviewRuns\"", StringComparison.Ordinal)) Interlocked.Increment(ref _runUpdates);
 		if (sql.StartsWith("SELECT", StringComparison.Ordinal))
 		{
 			Interlocked.Increment(ref _selects);
+			if (sql.Contains("FROM \"HR_SalarySlips\"", StringComparison.Ordinal)) Interlocked.Increment(ref _slipReads);
+			if (sql.Contains("FROM \"HR_PayslipDocuments\"", StringComparison.Ordinal)) Interlocked.Increment(ref _documentReads);
+			if (sql.Contains("FROM \"HR_PayrollInputRevisions\"", StringComparison.Ordinal)) Interlocked.Increment(ref _revisionReads);
+			if (sql.Contains("FROM \"HR_EmployeeShiftAssignments\"", StringComparison.Ordinal)) Interlocked.Increment(ref _shiftReads);
+			// Exclude the separate cleanup query for ineligible demo employees.
+			if (sql.Contains("FROM \"HR_PayrollAdjustments\"", StringComparison.Ordinal) &&
+				command.Parameters.Cast<DbParameter>().Any(p => p.Value is IReadOnlyCollection<Guid> ids && ids.Count == AdjustmentRosterSize))
+				Interlocked.Increment(ref _adjustmentReads);
 			if (sql.Contains("FROM \"AbpSettings\"", StringComparison.Ordinal)) Interlocked.Increment(ref _settingsReads);
 			if (sql.Contains("FROM \"academic_Years\"", StringComparison.Ordinal)) Interlocked.Increment(ref _yearReads);
 		}

@@ -24,6 +24,8 @@ public class PayrollSnapshotBasisResolver(
 	{
 		using var policyReadBatch = hrPolicyResolver.BeginReadBatch(scopedEmployees);
 		var calendarHolidays = new Dictionary<Guid, List<ShikshaMitra.HR.Calendar.Holidays.Holiday>>();
+		var monthByPolicy = new Dictionary<(Guid Payroll, Guid Calendar), PayrollEmployeeComputationContext>();
+		var loggedSetupIssues = new HashSet<string>();
 		var payrollContextByEmployee = new Dictionary<Guid, PayrollEmployeeComputationContext>();
 		var policyResolutionDate = PayrollRunRules.GetPayrollPolicyResolutionDate(year, month);
 		foreach (var employee in scopedEmployees)
@@ -34,8 +36,15 @@ public class PayrollSnapshotBasisResolver(
 					employee.Id,
 					policyResolutionDate,
 					academicYearId);
-				var holidayOverrides = resolvedPolicies.PayrollPolicy.GetHolidayOverrides();
 				var calendarId = resolvedPolicies.PayrollWorkCalendarPolicy.Id;
+				var key = (resolvedPolicies.PayrollPolicy.Id, calendarId);
+				// Only the month basis and holidays are shared. Keep each person's own resolved assignment.
+				if (correction is null && monthByPolicy.TryGetValue(key, out var shared))
+				{
+					payrollContextByEmployee[employee.Id] = shared with { ResolvedPolicies = resolvedPolicies };
+					continue;
+				}
+				var holidayOverrides = resolvedPolicies.PayrollPolicy.GetHolidayOverrides();
 				if (!calendarHolidays.TryGetValue(calendarId, out var workCalendarHolidays))
 				{
 					workCalendarHolidays = await basisPreviewResolver.GetIncludedWorkCalendarHolidaysAsync(calendarId, year, month);
@@ -66,15 +75,12 @@ public class PayrollSnapshotBasisResolver(
 					basis,
 					correction?.Frozen?.HolidayImpact ?? PayrollRunItemBuilder.BuildHolidayImpactJson(year, month, workCalendarHolidays, holidayOverrides),
 					payrollPolicyIssueCodes);
+				if (correction is null) monthByPolicy[key] = payrollContextByEmployee[employee.Id];
 			}
 			catch (BusinessException ex) when (PayrollRunRules.IsPayrollPolicySetupException(ex))
 			{
-				logger.LogWarning(
-					ex,
-					"Payroll preview setup issue for staff {EmployeeId} in {Month}. ErrorCode={ErrorCode}",
-					employee.Id,
-					internalMonthYear,
-					ex.Code);
+				if (loggedSetupIssues.Add(ex.Code!))
+					logger.LogWarning("Payroll preview setup issue in {Month}. ErrorCode={ErrorCode}", internalMonthYear, ex.Code);
 			}
 		}
 		return payrollContextByEmployee;

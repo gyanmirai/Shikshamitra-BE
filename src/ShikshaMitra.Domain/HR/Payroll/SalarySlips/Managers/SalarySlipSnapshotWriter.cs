@@ -2,6 +2,7 @@ using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Settings;
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -30,12 +31,17 @@ public class SalarySlipSnapshotWriter(ISalarySlipRepository salarySlipRepository
 		List<SalarySlipLineItem> deductionLineItems,
 		List<SalarySlipLineItem> employerContributionLineItems,
 		DayCalculationType dayCalculationMode,
-		CancellationToken cancellationToken = default)
+		CancellationToken cancellationToken = default,
+		IReadOnlyDictionary<Guid, SalarySlip>? checkedSlips = null)
 	{
-		var existingSlip = await salarySlipRepository.GetByEmployeeAndMonthAsync(
-			snapshot.EmployeeId,
-			snapshot.MonthYear,
-			cancellationToken);
+		var existingSlip = checkedSlips is null
+			? await salarySlipRepository.GetByEmployeeAndMonthAsync(snapshot.EmployeeId, snapshot.MonthYear, cancellationToken)
+			: checkedSlips.GetValueOrDefault(snapshot.EmployeeId);
+		if (checkedSlips != null && snapshot.TenantId != CurrentTenant.Id)
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		if (existingSlip != null && (existingSlip.EmployeeId != snapshot.EmployeeId ||
+			existingSlip.MonthYear != snapshot.MonthYear || existingSlip.TenantId != snapshot.TenantId))
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
 
 		if (existingSlip != null && existingSlip.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 		{

@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-12-25
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -558,6 +558,16 @@ Eligible employee and employer contributions apply before identifiers are availa
 
 ## Payroll preview worker timings
 
+The worker calculates every eligible, unlocked employee again because a school or month revision cannot identify all affected employees.
+Within one run, staff who share a payroll policy and work calendar use the same monthly working days and holiday impact.
+Daily attendance evidence reuses the preceding policy only when the same employee's effective assignment resolves to the same attendance policy and school year.
+Late deductions use the shifts already loaded for the run.
+The worker saves changed deductions together and reloads adjustments only for the affected staff.
+Correction drafts continue to calculate deductions in memory.
+The worker reports intermediate employee counts at most once per second and sends the final count before publication.
+Wait for a successful, current preview before using the results because ownership, input revision and lease checks still follow the last count.
+Each setup error code produces one warning per calculation while each affected employee keeps their own issue.
+
 After committing a result or scheduling a retry, the worker logs `PreviewStatus`, `PreviewCategory`, `RosterBand`, `Attempt` and `ElapsedMs`.
 Duration starts at worker entry, includes lock waits and the database commit, and excludes queue delay.
 The roster bands are 0-50, 51-250, 251-1000 and 1001+ scoped employees.
@@ -595,6 +605,8 @@ Repeat the [local PostgreSQL comparison](testing.md) with comparable CPU limits 
 
 The [payslip acceptance specification](references/payslip-design.md) owns the completion requirements and remaining work.
 Payroll locking and direct finalization persist frozen document facts, PDF bytes and a SHA-256 checksum in the same transaction as finalization.
+During direct lock, issuance reuses the existing salary slips and input revision checked under the school and month locks.
+Existing drafts still check for a first document before issuing, and each new document requires validation of the frozen attendance basis, line amounts and policy evidence.
 Configured school name and address are required for draft PDFs and official issuance.
 Draft PDFs use the saved school facts rather than the tenant display name or employee name.
 Missing school facts block document rendering with the existing actionable error while payroll preparation remains available.

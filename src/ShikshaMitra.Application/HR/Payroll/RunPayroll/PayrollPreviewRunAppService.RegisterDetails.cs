@@ -14,43 +14,34 @@ public partial class PayrollPreviewRunAppService
 	private static void ValidateRegisterCriteria(PayrollRegisterInput input)
 	{
 		ValidatePage(input);
-		if (input.Sort is not (null or "employeeName" or "payableDays" or "netPay" or "netPayDelta") ||
-			input.ReviewState is not (null or "PENDING" or "REVIEWED" or "SUBMITTED" or "LOCKED") ||
+		if ((input.RowsOnly && input.Compact) || input.EmployeeId == Guid.Empty ||
+			input.Sort is not (null or "employeeName" or "payableDays" or "netPay" or "netPayDelta") ||
+			input.ReviewState is not (null or "PENDING" or "REVIEWED" or "SUBMITTED" or "LOCKED" or "RECHECK" or "READY" or "BLOCKED") ||
 			input.IssueClass is not (null or "CLEAN" or "CRITICAL" or "HAS_ISSUES"))
 			throw new BusinessException("PAYROLL_REGISTER_CRITERIA_INVALID");
 	}
 
-	private async Task<(PayrollPreviewRun? WorkingRun, PayrollPreviewLookupDto? Lookup)> ReadRegisterRunsAsync(
-		PayrollRegisterInput input, IOrderedQueryable<PayrollPreviewRun> scopedRuns)
-	{
-		// A pending or failed preview can be newer than the successful run displayed in the register.
-		// Use the same authorized month and eligibility fingerprint for both decisions.
-		var includePreview = input.IncludePreview && !input.RowsOnly;
-		var latest = includePreview ? await AsyncExecuter.FirstOrDefaultAsync(scopedRuns) : null;
-		var workingRun = includePreview && (latest == null || latest.Status == "SUCCEEDED")
-			? latest
-			: await AsyncExecuter.FirstOrDefaultAsync(scopedRuns.Where(x => x.Status == "SUCCEEDED"));
-		var lookup = includePreview ? new PayrollPreviewLookupDto
-		{
-			CurrentRun = latest == null ? null : await ReadStatusAsync(latest)
-		} : null;
-		return (workingRun, lookup);
-	}
-
 	private static RunPayrollResponse FullRegisterPage(PayrollRegisterInput input, RunPayrollReadinessSummary summary,
-		int count, List<RunPayrollItem> items, Guid? previewRunId, bool isCurrent, PayrollPreviewLookupDto? lookup)
+		int count, List<RunPayrollItem> items, Guid? previewRunId, bool isCurrent, PayrollPreviewStatusDto? latest)
 	{
 		return new RunPayrollResponse
 		{
-			PreviewLookup = lookup,
 			PreviewRunId = previewRunId,
+			PreviewLookup = input.IncludePreview ? new PayrollPreviewLookupDto { CurrentRun = latest } : null,
 			IsCurrent = isCurrent,
 			IsGenerated = summary.EmployeeCount > 0 && summary.LockedCount == summary.EmployeeCount,
 			TotalCount = count,
 			CurrentPage = input.Page,
 			PageSize = input.PageSize,
 			TotalPages = (int) Math.Ceiling((double) count / input.PageSize),
-			Items = items,
+			Items = input.Compact ? [] : items,
+			RegisterItems = input.Compact ? items.Select(row => new PayrollRegisterItemDto(
+				row.EmployeeId, row.EmployeeName, row.EmployeeIdentifier, row.IsTeaching,
+				row.TotalWorkingDays, row.PayableDays, row.FullGrossSalary, row.GrossSalary,
+				row.AdditionalEarnings, row.TotalEarnings, row.TotalDeduction, row.NetPay,
+				row.PreviousMonthNetPay, row.NetPayDelta, row.NetPayDeltaPercent, row.IssueCodes,
+				row.ReviewStatus, row.IsLocked, row.IsSubmitted, row.HasPendingSectionReview,
+				row.IsIssuedWithoutRegisterDetails, row.PayrollAdjustments is { Count: > 0 })).ToList() : null,
 			Readiness = summary
 		};
 	}

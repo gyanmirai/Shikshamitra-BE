@@ -1208,6 +1208,15 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			var firstItem = firstPreview.Items.Single(x => x.EmployeeId == employee.Id);
 			firstItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250m);
 
+			var firstLine = firstItem.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction");
+			var barrier = ((PayrollWorkflowPostgresTestFactory)Factory).Barrier;
+			barrier.Observe("UPDATE \"HR_PayrollAdjustments\"");
+			var unchanged = await GetPayrollPreviewAsync(month, forceRefresh: true);
+			unchanged.PreviewRunId.ShouldNotBe(firstPreview.PreviewRunId);
+			unchanged.Items.Single(x => x.EmployeeId == employee.Id).PayrollAdjustments
+				.Single(x => x.Name == firstLine.Name).Id.ShouldBe(firstLine.Id);
+			barrier.Observed.IsCompleted.ShouldBeFalse();
+
 			await UpdateDefaultAttendancePolicySalaryDeductionAmountAsync(new DateTime(2026, 6, 1), 300m);
 
 			var refreshedPreview = await GetPayrollPreviewAsync(month, forceRefresh: false);
@@ -1215,6 +1224,21 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			refreshedItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(300m);
 			refreshedItem.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(300m);
 			refreshedItem.ReviewStatus.ShouldBe(ReviewStatuses.Pending);
+
+			await CreatePayrollAdjustmentAsync(employee.Id, month, 500m);
+			await ConfigureDefaultAttendancePolicySalaryDeductionAsync(new DateTime(2026, 6, 1), 300m, graceTime: 31);
+			var onTime = await GetPayrollPreviewAsync(month, forceRefresh: false);
+			var onTimeItem = onTime.Items.Single(x => x.EmployeeId == employee.Id);
+			onTimeItem.DeductionComponents.ShouldNotContain(x => x.Name == firstLine.Name);
+			onTimeItem.PayrollAdjustments.Single().Name.ShouldBe("Freshness adjustment");
+			await AssertSnapshotAdjustmentsMatchAsync(employee.Id, month);
+
+			await ConfigureDefaultAttendancePolicySalaryDeductionAsync(new DateTime(2026, 6, 1), 300m, graceTime: 30);
+			var lateAgain = await GetPayrollPreviewAsync(month, forceRefresh: false);
+			var restored = lateAgain.Items.Single(x => x.EmployeeId == employee.Id).PayrollAdjustments;
+			restored.Single(x => x.Name == firstLine.Name).Id.ShouldBe(firstLine.Id);
+			restored.Single(x => x.Name == firstLine.Name).Amount.ShouldBe(300m);
+			await AssertSnapshotAdjustmentsMatchAsync(employee.Id, month);
 		}
 		finally
 		{

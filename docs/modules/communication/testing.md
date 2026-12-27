@@ -3,12 +3,16 @@ module: communication
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-22
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
 
 # Family communication verification
+
+Run `NotificationSelfApi_Tests` for the unread badge used on HR pages.
+Check an empty inbox, an inactive login, cancelled navigation and a mixture of visible and restricted messages.
+The owner check must run before the empty result, and item visibility must be evaluated for any positive count.
 
 TL;DR: verify family scope and independent RSVP alongside existing school schedule and inbox regression suites.
 

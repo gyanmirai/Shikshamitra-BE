@@ -15,63 +15,67 @@ namespace ShikshaMitra.Controllers.Communication.Notifications;
 [Authorize, DisableAuditing, Area("app"), RemoteService(Name = "ShikshaMitra")]
 [Route("api/communication/notifications/me")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public class NotificationSelfController(INotificationInboxAppService inbox, INotificationPreferenceAppService preferences,
-	IWebPushSubscriptionAppService push) : AbpControllerBase
+public class NotificationSelfController(Lazy<INotificationInboxAppService> inbox, Lazy<INotificationPreferenceAppService> preferences,
+	Lazy<IWebPushSubscriptionAppService> push) : AbpControllerBase
 {
 	[HttpGet("inbox")]
 	public Task<PagedResultDto<NotificationInboxItemDto>> GetInboxAsync([FromQuery] GetNotificationInboxInput input, CancellationToken cancellationToken) =>
-		inbox.GetListAsync(input, cancellationToken);
+		inbox.Value.GetListAsync(input, cancellationToken);
 
 	[HttpGet("inbox/{id:guid}/student-record")]
 	public Task<StudentNotificationRecordDto> GetStudentRecordAsync(Guid id, CancellationToken cancellationToken) =>
-		inbox.GetStudentRecordAsync(id, cancellationToken);
+		inbox.Value.GetStudentRecordAsync(id, cancellationToken);
 
 	[HttpGet("inbox/{id:guid}/finance-record")]
 	public Task<FinanceNotificationRecordDto> GetFinanceRecordAsync(Guid id, CancellationToken cancellationToken) =>
-		inbox.GetFinanceRecordAsync(id, cancellationToken);
+		inbox.Value.GetFinanceRecordAsync(id, cancellationToken);
 
 	[HttpGet("inbox/{id:guid}/announcement-documents")]
 	public Task<IReadOnlyList<AnnouncementNotificationDocumentDto>> GetAnnouncementDocumentsAsync(Guid id, CancellationToken cancellationToken) =>
-		inbox.GetAnnouncementDocumentsAsync(id, cancellationToken);
+		inbox.Value.GetAnnouncementDocumentsAsync(id, cancellationToken);
 
 	[HttpGet("inbox/{id:guid}/announcement-documents/{index:int}")]
 	public async Task<IActionResult> DownloadAnnouncementDocumentAsync(Guid id, int index, CancellationToken cancellationToken)
 	{
-		var document = await inbox.DownloadAnnouncementDocumentAsync(id, index, cancellationToken);
+		var document = await inbox.Value.DownloadAnnouncementDocumentAsync(id, index, cancellationToken);
 		return File(document.Content, document.ContentType, document.FileName);
 	}
 
 	[HttpGet("unread-count")]
-	public Task<NotificationUnreadCountDto> GetUnreadCountAsync(CancellationToken cancellationToken) => inbox.GetUnreadCountAsync(cancellationToken);
+	public Task<NotificationUnreadCountDto> GetUnreadCountAsync(CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+		return inbox.Value.GetUnreadCountAsync(cancellationToken);
+	}
 
 	[HttpPost("inbox/{id:guid}/read")]
-	public Task<NotificationInboxItemDto> MarkReadAsync(Guid id, CancellationToken cancellationToken) => inbox.MarkReadAsync(id, cancellationToken);
+	public Task<NotificationInboxItemDto> MarkReadAsync(Guid id, CancellationToken cancellationToken) => inbox.Value.MarkReadAsync(id, cancellationToken);
 
 	[HttpPost("inbox/{id:guid}/acknowledge")]
-	public Task<NotificationInboxItemDto> AcknowledgeAsync(Guid id, CancellationToken cancellationToken) => inbox.AcknowledgeAsync(id, cancellationToken);
+	public Task<NotificationInboxItemDto> AcknowledgeAsync(Guid id, CancellationToken cancellationToken) => inbox.Value.AcknowledgeAsync(id, cancellationToken);
 
 	[HttpGet("preferences")]
-	public Task<IReadOnlyList<NotificationPreferenceDto>> GetPreferencesAsync(CancellationToken cancellationToken) => preferences.GetListAsync(cancellationToken);
+	public Task<IReadOnlyList<NotificationPreferenceDto>> GetPreferencesAsync(CancellationToken cancellationToken) => preferences.Value.GetListAsync(cancellationToken);
 
 	[HttpGet("preferences/options")]
 	public Task<NotificationPreferenceOptionsDto> GetPreferenceOptionsAsync(CancellationToken cancellationToken) =>
-		preferences.GetOptionsAsync(cancellationToken);
+		preferences.Value.GetOptionsAsync(cancellationToken);
 
 	[HttpPut("preferences")]
 	public Task<NotificationPreferenceDto> SavePreferencesAsync([FromBody] SaveNotificationPreferenceDto input, CancellationToken cancellationToken) =>
-		preferences.SaveAsync(input, cancellationToken);
+		preferences.Value.SaveAsync(input, cancellationToken);
 
 	[HttpGet("push/public-key")]
-	public Task<WebPushPublicKeyDto> GetPushPublicKeyAsync(CancellationToken cancellationToken) => push.GetPublicKeyAsync(cancellationToken);
+	public Task<WebPushPublicKeyDto> GetPushPublicKeyAsync(CancellationToken cancellationToken) => push.Value.GetPublicKeyAsync(cancellationToken);
 
 	[HttpPost("push/subscriptions")]
 	public Task<WebPushSubscriptionDto> RegisterPushAsync([FromBody] RegisterWebPushSubscriptionDto input, CancellationToken cancellationToken) =>
-		push.RegisterAsync(input, cancellationToken);
+		push.Value.RegisterAsync(input, cancellationToken);
 
 	[HttpGet("push/subscriptions/{id:guid}")]
 	public Task<WebPushSubscriptionStatusDto> GetPushSubscriptionStatusAsync(Guid id, CancellationToken cancellationToken) =>
-		push.GetStatusAsync(id, cancellationToken);
+		push.Value.GetStatusAsync(id, cancellationToken);
 
 	[HttpDelete("push/subscriptions/{id:guid}")]
-	public Task DisablePushAsync(Guid id, CancellationToken cancellationToken) => push.DisableAsync(id, cancellationToken);
+	public Task DisablePushAsync(Guid id, CancellationToken cancellationToken) => push.Value.DisableAsync(id, cancellationToken);
 }

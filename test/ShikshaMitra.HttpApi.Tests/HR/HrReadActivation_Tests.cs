@@ -3,6 +3,8 @@ using System.Linq;
 using Autofac;
 using Castle.DynamicProxy;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.Curriculum;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
@@ -17,10 +19,13 @@ using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalaryPayments;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.SalaryStructure;
+using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.WorkShifts;
+using ShikshaMitra.Students.Attendance;
+using ShikshaMitra.Students.Notifications;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 using Xunit;
@@ -45,6 +50,11 @@ public class HrReadActivation_Tests(ShikshaMitraApiTestFactory factory)
 	[InlineData(typeof(IHRAttendanceDashboardAppService), typeof(EmployeeShiftResolver))]
 	[InlineData(typeof(IHrDeliveryAppService), typeof(HrDeliveryRetryService))]
 	[InlineData(typeof(IHrNotificationSettingsAppService), typeof(HrNotificationDefaults))]
+	[InlineData(typeof(INotificationInboxAppService), typeof(IRepository<LessonPlan, Guid>))]
+	[InlineData(typeof(INotificationInboxAppService), typeof(IAttendanceDayRepository))]
+	[InlineData(typeof(INotificationInboxAppService), typeof(IStudentLeaveRepository))]
+	[InlineData(typeof(INotificationInboxAppService), typeof(StudentNotificationRecordReader))]
+	[InlineData(typeof(IDeductionComponentAppService), typeof(DeductionComponentMutationService))]
 	[InlineData(typeof(ISalarySlipAppService), typeof(SalarySlipPdfWorkflow))]
 	[InlineData(typeof(IPayslipDocumentAppService), typeof(PayslipCommandReceipts))]
 	[InlineData(typeof(IPayslipDeliveryAppService), typeof(PayslipIssuanceService))]

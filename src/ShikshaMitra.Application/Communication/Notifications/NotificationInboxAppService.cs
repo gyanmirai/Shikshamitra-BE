@@ -26,8 +26,9 @@ namespace ShikshaMitra.Communication.Notifications;
 public class NotificationInboxAppService(NotificationSelfIdentity identity, NotificationPersonalStudentAccess students,
 	IRepository<NotificationInboxItem, Guid> inbox, IRepository<NotificationDispatch, Guid> dispatches,
 	IRepository<CommunicationTemplateRevision, Guid> revisions, IRepository<CommunicationCampaign, Guid> campaigns,
-	IRepository<LessonPlan, Guid> lessonPlans, IAttendanceDayRepository attendanceDays, IStudentLeaveRepository studentLeaves,
-	StudentNotificationRecordReader studentRecords, IRepository<SchoolSchedule, Guid> schedules) : ApplicationService, INotificationInboxAppService
+	Lazy<IRepository<LessonPlan, Guid>> lessonPlans, Lazy<IAttendanceDayRepository> attendanceDays,
+	Lazy<IStudentLeaveRepository> studentLeaves, Lazy<StudentNotificationRecordReader> studentRecords,
+	IRepository<SchoolSchedule, Guid> schedules) : ApplicationService, INotificationInboxAppService
 {
 	private const string StoredFilePrefix = "/api/files/";
 	private static readonly JsonSerializerOptions AttachmentJsonOptions = new(JsonSerializerDefaults.Web);
@@ -90,7 +91,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		var owned = (await GetOwnedQueryAsync(cancellationToken)).Where(row => row.Item.Id == id);
 		var entry = await AsyncExecuter.SingleOrDefaultAsync(owned, cancellationToken);
 		if (entry != null && StudentNotificationRecordReader.Supports(entry.Item.SourceType, entry.EventKey) &&
-			await studentRecords.ReadAsync(entry.Item, cancellationToken) is { } record)
+			await studentRecords.Value.ReadAsync(entry.Item, cancellationToken) is { } record)
 			return record;
 		throw new EntityNotFoundException(typeof(NotificationInboxItem), id);
 	}
@@ -219,10 +220,10 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 
 	private async Task<IQueryable<InboxEntry>> WithActionsAsync(IQueryable<OwnedItem> items)
 	{
-		var plans = await lessonPlans.GetQueryableAsync();
+		var plans = await lessonPlans.Value.GetQueryableAsync();
 		var campaignQuery = await campaigns.GetQueryableAsync();
-		var days = await attendanceDays.GetQueryableAsync();
-		var leaves = await studentLeaves.GetQueryableAsync();
+		var days = await attendanceDays.Value.GetQueryableAsync();
+		var leaves = await studentLeaves.Value.GetQueryableAsync();
 		return items.Select(x => new InboxEntry
 		{
 			Item = x.Item,

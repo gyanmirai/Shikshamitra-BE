@@ -10,7 +10,7 @@ namespace ShikshaMitra.HR.Payroll.Settings;
 [RemoteService(false)]
 public class DeductionComponentAppService(
 	IRepository<DeductionComponent, Guid> repository,
-	DeductionComponentMutationService mutationService,
+	Lazy<DeductionComponentMutationService> mutationService,
 	DeductionComponentReader reader) : CrudAppService<
 		DeductionComponent,
 		DeductionComponentDto,
@@ -20,10 +20,10 @@ public class DeductionComponentAppService(
 		UpdateDeductionComponentDto>(repository), IDeductionComponentAppService
 {
 	public override Task<DeductionComponentDto> CreateAsync(CreateDeductionComponentDto input) =>
-		mutationService.CreateAsync(input);
+		mutationService.Value.CreateAsync(input);
 
 	public override Task<DeductionComponentDto> UpdateAsync(Guid id, UpdateDeductionComponentDto input) =>
-		mutationService.UpdateAsync(id, input);
+		mutationService.Value.UpdateAsync(id, input);
 
 	public Task<PayrollComponentUpdateImpactPreviewDto> PreviewUpdateImpactAsync(
 		Guid id,
@@ -31,14 +31,14 @@ public class DeductionComponentAppService(
 		bool includeEmployees = false,
 		int skipCount = 0,
 		int maxResultCount = 20) =>
-		mutationService.PreviewUpdateImpactAsync(id, input, includeEmployees, skipCount, maxResultCount);
+		mutationService.Value.PreviewUpdateImpactAsync(id, input, includeEmployees, skipCount, maxResultCount);
 
 	public Task<PayrollComponentUpdateImpactPreviewDto> PreviewDeleteImpactAsync(
 		Guid id,
 		bool includeEmployees = false,
 		int skipCount = 0,
 		int maxResultCount = 20) =>
-		mutationService.PreviewDeleteImpactAsync(id, includeEmployees, skipCount, maxResultCount);
+		mutationService.Value.PreviewDeleteImpactAsync(id, includeEmployees, skipCount, maxResultCount);
 
 	public override Task DeleteAsync(Guid id)
 	{
@@ -47,7 +47,7 @@ public class DeductionComponentAppService(
 	}
 
 	public Task DeleteConfirmedAsync(Guid id, string previewHash) =>
-		mutationService.DeleteConfirmedAsync(id, previewHash);
+		mutationService.Value.DeleteConfirmedAsync(id, previewHash);
 
 	public override Task<PagedResultDto<DeductionComponentDto>> GetListAsync(PagedAndSortedResultRequestDto input) =>
 		GetFilteredListAsync(input.SkipCount, input.MaxResultCount, null);
@@ -62,8 +62,8 @@ public class DeductionComponentAppService(
 		reader.GetAllActiveAsync(input);
 
 	public Task ActivateAsync(Guid id) =>
-		mutationService.ActivateAsync(id);
+		mutationService.Value.ActivateAsync(id);
 
 	public Task DeactivateAsync(Guid id) =>
-		mutationService.DeactivateAsync(id);
+		mutationService.Value.DeactivateAsync(id);
 }

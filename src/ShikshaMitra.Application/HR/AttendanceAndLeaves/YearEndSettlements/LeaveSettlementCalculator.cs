@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Guids;
@@ -13,8 +12,6 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
 public class LeaveSettlementCalculator(
 	LeaveBalanceUnitService leaveBalanceUnitService,
-	LeaveWorkCalendarUnitService leaveWorkCalendarUnitService,
-	HrPolicyResolver hrPolicyResolver,
 	LeaveCarryForwardBalanceReader carryForwardBalanceReader,
 	IGuidGenerator guidGenerator,
 	ICurrentTenant currentTenant,
@@ -33,7 +30,7 @@ public class LeaveSettlementCalculator(
 			.Where(x => x.Status != LeaveYearEndSettlementItemStatus.Finalized)
 			.ToDictionary(x => (x.EmployeeId, x.SourceLeavePolicyRuleId));
 
-		using var policyBatch = hrPolicyResolver.BeginReadBatch(employees);
+		using var policyBatch = policy.BeginReadBatch(employees);
 		var sources = await policy.ResolveDraftSourcesAsync(employees, sourceYear);
 		if (sources.Count == 0)
 		{
@@ -43,7 +40,7 @@ public class LeaveSettlementCalculator(
 		var employeeIds = sources.Select(x => x.Employee.Id).ToArray();
 		using var balances = await leaveBalanceUnitService.BeginReadBatchAsync(employeeIds, sourceYear.Id);
 		using var carryForward = await carryForwardBalanceReader.BeginReadBatchAsync(employeeIds, sourceYear.Id);
-		using var workCalendars = leaveWorkCalendarUnitService.BeginReadBatch();
+		using var workCalendars = leaveBalanceUnitService.BeginCalendarReadBatch(employees);
 		var payrollInputsByMonth = new Dictionary<string, LeaveEncashmentCalculator.PayrollMonthInputs>();
 
 		foreach (var (employee, sourcePolicy, sourceRule) in sources)
@@ -103,7 +100,7 @@ public class LeaveSettlementCalculator(
 			if (encashedDays > 0m && payrollMonth != null)
 			{
 				amount = await encashment.CalculateEncashmentAmountAsync(employee.Id, payrollMonth, encashedDays, issues,
-					employeeIds, payrollInputsByMonth);
+					employeeIds, payrollInputsByMonth, policy);
 			}
 
 			var key = (employee.Id, sourceRule.Id);

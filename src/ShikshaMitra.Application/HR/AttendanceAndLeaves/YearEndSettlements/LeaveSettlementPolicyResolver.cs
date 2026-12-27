@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
@@ -14,6 +15,12 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 public class LeaveSettlementPolicyResolver(
 	HrPolicyResolver hrPolicyResolver) : ITransientDependency
 {
+	// HrPolicyResolver caches on the instance. Share it for source, carry and payroll month reads.
+	internal IDisposable BeginReadBatch(IEnumerable<Employee> employees) => hrPolicyResolver.BeginReadBatch(employees);
+
+	internal Task<HrResolvedPolicies> ResolvePayrollAsync(Guid employeeId, int year, int month, Guid? academicYearId) =>
+		hrPolicyResolver.ResolveAsync(employeeId, PayrollRunRules.GetPayrollPolicyResolutionDate(year, month), academicYearId);
+
 	internal async Task<List<(Employee Employee, LeavePolicy Policy, LeavePolicyRule Rule)>> ResolveDraftSourcesAsync(
 		IReadOnlyCollection<Employee> employees,
 		AcademicYear sourceYear)

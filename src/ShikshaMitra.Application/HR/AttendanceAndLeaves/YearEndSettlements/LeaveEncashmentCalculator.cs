@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Services;
-using ShikshaMitra.HR.Policies;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
@@ -16,7 +15,6 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 public class LeaveEncashmentCalculator(
 	PayrollCompensationRevisionResolver compensationRevisionResolver,
 	IRepository<PayrollRunItemSnapshot, Guid> payrollRunItemSnapshotRepository,
-	HrPolicyResolver hrPolicyResolver,
 	PayrollCalendarResolver payrollCalendarResolver,
 	PayrollDayPriceReader payrollDayPriceReader,
 	IAsyncQueryableExecuter asyncExecuter) : ITransientDependency
@@ -36,7 +34,8 @@ public class LeaveEncashmentCalculator(
 		decimal encashedDays,
 		List<string> issues,
 		Guid[] employeeIds,
-		Dictionary<string, PayrollMonthInputs> inputsByMonth)
+		Dictionary<string, PayrollMonthInputs> inputsByMonth,
+		LeaveSettlementPolicyResolver policy)
 	{
 		try
 		{
@@ -49,10 +48,7 @@ public class LeaveEncashmentCalculator(
 				inputsByMonth.Add(payrollMonth, inputs);
 			}
 
-			var resolved = await hrPolicyResolver.ResolveAsync(
-				employeeId,
-				PayrollRunRules.GetPayrollPolicyResolutionDate(inputs.Year, inputs.Month),
-				inputs.AcademicYearId);
+			var resolved = await policy.ResolvePayrollAsync(employeeId, inputs.Year, inputs.Month, inputs.AcademicYearId);
 			var key = (resolved.PayrollPolicy.Id, resolved.PayrollWorkCalendarPolicy.Id);
 			if (!inputs.BasisDays.TryGetValue(key, out var basisDays))
 			{

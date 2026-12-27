@@ -13,7 +13,7 @@ namespace ShikshaMitra.HR.Policies;
 [Authorize]
 public class WorkCalendarPolicyAppService(
 	WorkCalendarPolicyReader reader,
-	WorkCalendarPolicyWorkflow workflow)
+	Lazy<WorkCalendarPolicyWorkflow> workflow)
 	: ApplicationService, IWorkCalendarPolicyAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.View)]
@@ -43,30 +43,30 @@ public class WorkCalendarPolicyAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Add)]
 	public async Task<WorkCalendarPolicyDto> CreateAsync(CreateUpdateWorkCalendarPolicyDto input)
 	{
-		return await workflow.CreateAsync(input);
+		return await workflow.Value.CreateAsync(input);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Edit)]
 	public async Task<WorkCalendarPolicyDto> UpdateAsync(Guid id, CreateUpdateWorkCalendarPolicyDto input)
 	{
-		return await workflow.UpdateAsync(id, input);
+		return await workflow.Value.UpdateAsync(id, input);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Clone)]
 	public async Task<WorkCalendarPolicyDto> CloneAsync(Guid id, HrPolicyCloneRequestDto input)
 	{
-		return await workflow.CloneAsync(id, input);
+		return await workflow.Value.CloneAsync(id, input);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Archive)]
 	public async Task DeleteAsync(Guid id)
 	{
-		await workflow.DeleteAsync(id);
+		await workflow.Value.DeleteAsync(id);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Archive)]
 	public async Task<WorkCalendarPolicyDto> UnarchiveAsync(Guid id)
 	{
-		return await workflow.UnarchiveAsync(id);
+		return await workflow.Value.UnarchiveAsync(id);
 	}
 }

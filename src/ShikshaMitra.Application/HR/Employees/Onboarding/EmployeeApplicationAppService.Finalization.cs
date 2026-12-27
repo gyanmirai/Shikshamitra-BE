@@ -27,13 +27,13 @@ public partial class EmployeeApplicationAppService
 		var salaryRequestKey = $"onboarding:{id:D}";
 		if (application.Status == EmployeeApplicationStatus.Finalized && application.FinalizedEmployeeId is { } finalizedEmployeeId)
 		{
-			if (!await compensationRepository.AnyAsync(x => x.EmployeeId == finalizedEmployeeId && x.IdempotencyKey == salaryRequestKey))
+			if (!await compensationRepository.Value.AnyAsync(x => x.EmployeeId == finalizedEmployeeId && x.IdempotencyKey == salaryRequestKey))
 				throw new BusinessException(HRErrorCodes.EmployeeApplicationAlreadyFinalized);
 			var completed = new EmployeeApplicationFinalizeResultDto
 			{
 				Application = EmployeeApplicationProjection.ToDto(application),
-				Employee = await personalInfoProjection.ToPersonalInfoDtoAsync(await employeeRepository.GetAsync(finalizedEmployeeId)),
-				ActivationReadiness = await activationReadiness.GetAsync(finalizedEmployeeId)
+				Employee = await personalInfoProjection.Value.ToPersonalInfoDtoAsync(await employeeRepository.Value.GetAsync(finalizedEmployeeId)),
+				ActivationReadiness = await activationReadiness.Value.GetAsync(finalizedEmployeeId)
 			};
 			await finalizationUnitOfWork.CompleteAsync();
 			return completed;
@@ -57,7 +57,7 @@ public partial class EmployeeApplicationAppService
 		{
 			if (!input.WorkAssignmentConfirmed)
 				throw new AbpValidationException("Confirm the organization / work assignment before finalizing.");
-			ApplyWorkAssignment(application, await workAssignmentValidator.ValidateAsync(assignment));
+			ApplyWorkAssignment(application, await workAssignmentValidator.Value.ValidateAsync(assignment));
 		}
 
 
@@ -72,7 +72,7 @@ public partial class EmployeeApplicationAppService
 					"Teaching staff academic permission validation failed.");
 			}
 
-			await academicScopeAssigner.ValidateAsync(
+			await academicScopeAssigner.Value.ValidateAsync(
 				input.AcademicYearId.Value,
 				input.AcademicScopes);
 		}
@@ -91,7 +91,7 @@ public partial class EmployeeApplicationAppService
 		var workExperiences = rows.Select(EmployeeApplicationFormMapper.ToWorkExperience).ToList();
 
 		var (photoFileName, photoContent) = await ReadProfilePhotoForFinalizationAsync(application, input.UseSubmittedPhoto);
-		var employee = await personalInfoCreationWorkflow.CreateInCurrentUnitOfWorkAsync(
+		var employee = await personalInfoCreationWorkflow.Value.CreateInCurrentUnitOfWorkAsync(
 			input.PersonalInfo,
 			photoFileName,
 			photoContent);
@@ -107,7 +107,7 @@ public partial class EmployeeApplicationAppService
 					"Teaching staff academic permission validation failed.");
 			}
 
-			await academicScopeAssigner.AssignAsync(
+			await academicScopeAssigner.Value.AssignAsync(
 				employee.UserId.Value,
 				input.AcademicYearId.Value,
 				input.AcademicScopes);
@@ -118,14 +118,14 @@ public partial class EmployeeApplicationAppService
 		input.Salary.IdempotencyKey = salaryRequestKey;
 		if (input.StatutoryProfile != null)
 			input.Salary.StatutoryProfileOverride = input.StatutoryProfile;
-		var salary = await compensationRevisions.SaveAsync(employee.Id, input.Salary);
+		var salary = await compensationRevisions.Value.SaveAsync(employee.Id, input.Salary);
 		if (salary.ActivationReadiness.BlockerCodes.Contains("PAYROLL_SETUP_REQUIRED"))
 			throw new AbpValidationException("Salary must cover the employee's required activation month.");
 
 		if (workExperiences.Count > 0)
 		{
-			var updatedEmployee = await employeeManager.UpdateExperienceInfoByEmployeeIdAsync(employee.Id, workExperiences);
-			await employeeRepository.UpdateAsync(updatedEmployee, autoSave: true);
+			var updatedEmployee = await employeeManager.Value.UpdateExperienceInfoByEmployeeIdAsync(employee.Id, workExperiences);
+			await employeeRepository.Value.UpdateAsync(updatedEmployee, autoSave: true);
 		}
 
 		await ApplyFamilyInfoAsync(employee.Id, family);

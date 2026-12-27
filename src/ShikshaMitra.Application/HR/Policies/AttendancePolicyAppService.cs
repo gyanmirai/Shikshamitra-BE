@@ -14,7 +14,7 @@ namespace ShikshaMitra.HR.Policies;
 public class AttendancePolicyAppService(
 	IRepository<AttendancePolicy, Guid> repository,
 	IRepository<WorkCalendarPolicy, Guid> calendarRepository,
-	AttendancePolicyMutationService mutationService)
+	Lazy<AttendancePolicyMutationService> mutationService)
 	: ApplicationService, IAttendancePolicyAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.View)]
@@ -73,25 +73,25 @@ public class AttendancePolicyAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Add)]
 	public Task<AttendancePolicyDto> CreateAsync(CreateUpdateAttendancePolicyDto input) =>
-		mutationService.CreateAsync(input);
+		mutationService.Value.CreateAsync(input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Edit)]
 	public Task<AttendancePolicyDto> UpdateAsync(Guid id, CreateUpdateAttendancePolicyDto input) =>
-		mutationService.UpdateAsync(id, input);
+		mutationService.Value.UpdateAsync(id, input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Clone)]
 	public Task<AttendancePolicyDto> CloneAsync(Guid id, HrPolicyCloneRequestDto input) =>
-		mutationService.CloneAsync(id, input);
+		mutationService.Value.CloneAsync(id, input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Archive)]
 	public Task DeleteAsync(Guid id) =>
-		mutationService.DeleteAsync(id);
+		mutationService.Value.DeleteAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Archive)]
 	public Task<AttendancePolicyDto> UnarchiveAsync(Guid id) =>
-		mutationService.UnarchiveAsync(id);
+		mutationService.Value.UnarchiveAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.SetDefault)]
 	public Task<AttendancePolicyDto> SetDefaultAsync(Guid id) =>
-		mutationService.SetDefaultAsync(id);
+		mutationService.Value.SetDefaultAsync(id);
 }

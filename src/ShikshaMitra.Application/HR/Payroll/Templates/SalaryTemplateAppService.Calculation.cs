@@ -26,7 +26,7 @@ public partial class SalaryTemplateAppService
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_CompensationRevisions.Manage);
 		if (input.EmployeeId.HasValue)
-			await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(input.EmployeeId.Value,
+			await employeeAuthorizationService.Value.CheckEmployeeScopedPermissionAsync(input.EmployeeId.Value,
 				ShikshaMitraSubmodulePermissions.HR.PayrollManagement_CompensationRevisions.Manage);
 		var version = await versionRepository.GetAsync(templateVersionId);
 		var template = await templateRepository.GetAsync(version.TemplateId);
@@ -38,7 +38,7 @@ public partial class SalaryTemplateAppService
 
 		var sourceRules = version.GetRules();
 		var rules = ApplyOverrides(sourceRules, input.Overrides);
-		return await calculationService.CalculateAsync(rules, input, template.Id, version.Id, version.VersionNumber);
+		return await calculationService.Value.CalculateAsync(rules, input, template.Id, version.Id, version.VersionNumber);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.View)]
@@ -58,11 +58,11 @@ public partial class SalaryTemplateAppService
 			throw new BusinessException("HR:Payroll:SalaryTemplateSaveConflict");
 		var result = await CalculatePreviewAsync(input);
 		EnsureSampleCanActivate(result);
-		return previewProofService.Issue(PreviewBinding(input), result);
+		return previewProofService.Value.Issue(PreviewBinding(input), result);
 	}
 
 	private Task<SalaryTemplateCalculationDto> CalculatePreviewAsync(PreviewSalaryTemplateRequestDto input) =>
-		calculationService.CalculateAsync(MapRules(input.Rules), new CalculateSalaryTemplateRequestDto
+		calculationService.Value.CalculateAsync(MapRules(input.Rules), new CalculateSalaryTemplateRequestDto
 		{
 			StatutoryProfile = input.StatutoryProfile, SalaryBasis = input.SalaryBasis, ProtectionPolicy = input.ProtectionPolicy,
 			MonthlyAmount = GrossEarningAllocation.Money(input.MonthlyAmount), EffectiveMonth = input.EffectiveMonth.Date,

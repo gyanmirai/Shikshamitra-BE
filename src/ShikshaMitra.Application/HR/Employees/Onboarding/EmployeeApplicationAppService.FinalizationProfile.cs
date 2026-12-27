@@ -20,7 +20,7 @@ public partial class EmployeeApplicationAppService
 			return;
 		}
 
-		await employeeManager.UpdateFamilyInfoByEmployeeIdAsync(
+		await employeeManager.Value.UpdateFamilyInfoByEmployeeIdAsync(
 			employeeId,
 			MapToContactDetails(familyInfo?.FatherDetails),
 			MapToContactDetails(familyInfo?.MotherDetails),
@@ -34,10 +34,10 @@ public partial class EmployeeApplicationAppService
 			return;
 		}
 
-		var existingDetails = await additionalDetailsRepository.GetByEmployeeIdAsync(employeeId);
+		var existingDetails = await additionalDetailsRepository.Value.GetByEmployeeIdAsync(employeeId);
 		if (existingDetails == null)
 		{
-			await additionalDetailsRepository.InsertAsync(new EmployeeAdditionalDetails(
+			await additionalDetailsRepository.Value.InsertAsync(new EmployeeAdditionalDetails(
 				GuidGenerator.Create(),
 				CurrentTenant.Id,
 				employeeId,
@@ -55,7 +55,7 @@ public partial class EmployeeApplicationAppService
 			secondLanguage: additionalInfo.SecondLanguage?.Trim(),
 			libraryMember: additionalInfo.IsLibraryMember,
 			transportMember: additionalInfo.IsTransportMember);
-		await additionalDetailsRepository.UpdateAsync(existingDetails);
+		await additionalDetailsRepository.Value.UpdateAsync(existingDetails);
 	}
 
 	private static ContactDetails? MapToContactDetails(EmployeeApplicationFamilyMemberDto? input) =>
@@ -113,7 +113,7 @@ public partial class EmployeeApplicationAppService
 		}
 
 		var dateOfJoining = personalInfo.DateOfJoining.ToDateTime(TimeOnly.MinValue);
-		var academicYearQuery = await academicYearRepository.GetQueryableAsync();
+		var academicYearQuery = await academicYearRepository.Value.GetQueryableAsync();
 		var academicYear = await AsyncExecuter.FirstOrDefaultAsync(academicYearQuery.Where(x =>
 			x.StartDate <= dateOfJoining &&
 			x.EndDate >= dateOfJoining));
@@ -123,7 +123,7 @@ public partial class EmployeeApplicationAppService
 			throw new BusinessException(HRErrorCodes.AcademicYearRequiredForPolicyResolution);
 		}
 
-		var resolved = await policyResolver.ResolveAsync(
+		var resolved = await policyResolver.Value.ResolveAsync(
 			employeeId,
 			dateOfJoining,
 			academicYear.Id);
@@ -143,6 +143,6 @@ public partial class EmployeeApplicationAppService
 		};
 		var writer = LazyServiceProvider.LazyGetRequiredService<EmployeePersonalInfoPolicyOverrideWriter>();
 		await writer.CheckAccessAsync(policyOverride);
-		await writer.ApplyAsync(await employeeRepository.GetAsync(employeeId), policyOverride);
+		await writer.ApplyAsync(await employeeRepository.Value.GetAsync(employeeId), policyOverride);
 	}
 }

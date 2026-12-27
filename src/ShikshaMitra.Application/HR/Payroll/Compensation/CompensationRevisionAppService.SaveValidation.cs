@@ -60,7 +60,7 @@ public partial class CompensationRevisionAppService
 
 	private async Task EnsureNoLockedPayrollAsync(Guid employeeId, DateTime effectiveMonth)
 	{
-		var locked = await payrollSnapshotRepository.GetListAsync(x => x.EmployeeId == employeeId && x.IsLocked);
+		var locked = await payrollSnapshotRepository.Value.GetListAsync(x => x.EmployeeId == employeeId && x.IsLocked);
 		if (locked.Any(x => string.CompareOrdinal(x.MonthYear, effectiveMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture)) >= 0))
 		{
 			throw new BusinessException("HR:Payroll:CompensationRevisionLockedPayroll")

@@ -28,7 +28,7 @@ public partial class CompensationRevisionAppService
 		{
 			SourceRevisionId = source.Id, PreviousPolicy = ToContractEnum(source.ProtectionPolicy.ToString()),
 			PreviousGross = source.GrossSalary, PreviousNet = source.NetSalary, PreviousEmployerCost = source.EmployerCost,
-			Preview = previewProofService.Issue(MigrationIdentity(source, request), calculation)
+			Preview = previewProofService.Value.Issue(MigrationIdentity(source, request), calculation)
 		};
 	}
 
@@ -50,11 +50,11 @@ public partial class CompensationRevisionAppService
 			if (replay.ApprovedByUserId != CurrentUser.GetId() || replay.GetProperty<string>(CompletedMigrationProof) != proofHash)
 				throw new BusinessException("HR:Payroll:SalaryTemplatePreviewRequired");
 			var result = await MapAsync(replay, await CanViewAuditAsync(), await activationReadinessService.GetAsync(employeeId));
-			result.SavedStatutoryProfile = await profileService.GetAsync(employeeId, replay.EffectiveMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture));
+			result.SavedStatutoryProfile = await profileService.Value.GetAsync(employeeId, replay.EffectiveMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture));
 			return result;
 		}
 		var (source, request, calculation) = await BuildProtectionMigrationAsync(employeeId, input);
-		previewProofService.Validate(input.PreviewToken, MigrationIdentity(source, request), calculation);
+		previewProofService.Value.Validate(input.PreviewToken, MigrationIdentity(source, request), calculation);
 		var applied = await SaveAsync(employeeId, request);
 		var revision = await revisionRepository.GetAsync(applied.Id);
 		revision.SetProperty(CompletedMigrationProof, proofHash);
@@ -99,7 +99,7 @@ public partial class CompensationRevisionAppService
 			ExpectedRevision = source.EffectiveMonth == month ? source.RevisionNumber : null,
 			IdempotencyKey = MigrationKey(input)
 		};
-		var calculation = await salaryTemplateAppService.CalculateAsync(request.TemplateVersionId, new CalculateSalaryTemplateRequestDto
+		var calculation = await salaryTemplateAppService.Value.CalculateAsync(request.TemplateVersionId, new CalculateSalaryTemplateRequestDto
 		{
 			SalaryBasis = request.SalaryBasis, MonthlyAmount = request.MonthlyAmount,
 			EffectiveMonth = month, EmployeeId = employeeId, PfEnrollment = request.PfEnrollment,

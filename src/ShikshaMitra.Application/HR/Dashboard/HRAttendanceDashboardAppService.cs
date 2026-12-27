@@ -18,7 +18,7 @@ namespace ShikshaMitra.HR.Dashboard;
 public class HRAttendanceDashboardAppService(
 	HRDashboardScopeService scopeService,
 	HRDashboardOperationalStaffReader staffReader,
-	IRepository<AcademicYear, Guid> yearRepository) : ApplicationService, IHRAttendanceDashboardAppService
+	Lazy<IRepository<AcademicYear, Guid>> yearRepository) : ApplicationService, IHRAttendanceDashboardAppService
 {
 	private const int TrendDays = 7;
 	private const int ReviewLimit = 5;
@@ -67,7 +67,7 @@ public class HRAttendanceDashboardAppService(
 
 		var start = dates[0].ToDateTime(TimeOnly.MinValue);
 		var end = dates[^1].ToDateTime(TimeOnly.MaxValue);
-		var query = await yearRepository.GetQueryableAsync();
+		var query = await yearRepository.Value.GetQueryableAsync();
 		var years = await AsyncExecuter.ToListAsync(query
 			.Where(year => year.StartDate <= end && year.EndDate >= start)
 			.Select(year => new { year.Id, year.StartDate, year.EndDate }));

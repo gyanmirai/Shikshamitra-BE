@@ -73,9 +73,9 @@ public partial class SalaryTemplateAppService
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.View);
 		var earnings = await asyncExecuter.ToListAsync(
-			(await earningComponentRepository.GetQueryableAsync()).Where(x => x.IsActive).OrderBy(x => x.DisplayOrder).ThenBy(x => x.Name));
+			(await earningComponentRepository.Value.GetQueryableAsync()).Where(x => x.IsActive).OrderBy(x => x.DisplayOrder).ThenBy(x => x.Name));
 		var deductions = await asyncExecuter.ToListAsync(
-			(await deductionComponentRepository.GetQueryableAsync())
+			(await deductionComponentRepository.Value.GetQueryableAsync())
 				.Where(x => x.IsActive && x.Name != CanonicalEsiComponentName)
 				.OrderBy(x => x.DisplayOrder)
 				.ThenBy(x => x.Name));

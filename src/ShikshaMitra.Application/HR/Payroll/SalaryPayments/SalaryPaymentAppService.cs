@@ -19,6 +19,7 @@ namespace ShikshaMitra.HR.Payroll.SalaryPayments;
 [RemoteService(false)]
 public partial class SalaryPaymentAppService(
 	SalaryPaymentReader reader,
+	ISalaryPaymentStateQuery states,
 	SalarySlipAccessService access,
 	PayrollDocumentSchoolService school,
 	IRepository<PayslipDocument, Guid> documents,
@@ -29,11 +30,14 @@ public partial class SalaryPaymentAppService(
 	EmployeeBankAudit bankAudit,
 	HrAuditWriter audit) : ApplicationService, ISalaryPaymentAppService
 {
+	private SalaryPaymentPageReader Pages() =>
+		new(reader, states, AsyncExecuter, UnitOfWorkManager, CurrentTenant.Id, CurrentUser.Id);
+
 	public async Task<SalaryPaymentMonthDto> GetMonthAsync(string monthYear, SalaryPaymentQueryDto? input = null)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
 		var month = SalarySlipMonthYearNormalizer.Normalize(monthYear);
-		var page = await reader.ReadPageAsync(month, input ?? new());
+		var page = await Pages().ReadAsync(month, input ?? new());
 		return new SalaryPaymentMonthDto(month, await DescribeAsync(page.Rows), page.Total, page.Summary);
 	}
 
@@ -41,7 +45,7 @@ public partial class SalaryPaymentAppService(
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
 		var month = SalarySlipMonthYearNormalizer.Normalize(input.MonthYear);
-		var page = await reader.ReadPageAsync(month, new SalaryPaymentQueryDto
+		var page = await Pages().ReadAsync(month, new SalaryPaymentQueryDto
 		{
 			Status = "unpaid", Search = input.Search, Filters = input.Filters
 		}, input);

@@ -3,18 +3,23 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
+using Volo.Abp.Validation;
 
 namespace ShikshaMitra.HR.Payroll.SalaryPayments;
 
-public partial class SalaryPaymentReader
+internal static class SalaryPaymentFilters
 {
+	internal static AbpValidationException InvalidQuery() => new("Choose valid salary payment filters and a page of up to 100 rows.");
+
+	internal static bool RequiresMask(string column) => column is "maskedAccountNumber" or "sheetIssue" or "paymentReference";
+
 	internal static void ValidateExport(SalaryPaymentQueryDto input)
 	{
 		Validate(input);
 		foreach (var filter in input.Filters.Where(x => !RequiresMask(x.Column))) _ = Predicate(filter);
 	}
 
-	private static (string Sort, bool Descending) Validate(SalaryPaymentQueryDto input)
+	internal static (string Sort, bool Descending) Validate(SalaryPaymentQueryDto input)
 	{
 		if (input.Status is not ("all" or "unpaid" or "paid" or "review") ||
 			input.MaxResultCount is < 1 or > 100 || input.SkipCount < 0 || input.Search?.Length > 100 ||
@@ -48,14 +53,14 @@ public partial class SalaryPaymentReader
 	}
 
 	// OR within a column, AND across columns. Keep captured constants parameterized.
-	private static Expression<Func<IndexRow, bool>> AnyOf(IEnumerable<SalaryPaymentFilter> group)
+	internal static Expression<Func<SalaryPaymentIndexRow, bool>> AnyOf(IEnumerable<SalaryPaymentFilter> group)
 	{
-		var row = Expression.Parameter(typeof(IndexRow), "row");
+		var row = Expression.Parameter(typeof(SalaryPaymentIndexRow), "row");
 		var body = group.Select(x => (Expression)Expression.Invoke(Predicate(x), row)).Aggregate(Expression.OrElse);
-		return Expression.Lambda<Func<IndexRow, bool>>(body, row);
+		return Expression.Lambda<Func<SalaryPaymentIndexRow, bool>>(body, row);
 	}
 
-	private static Expression<Func<IndexRow, bool>> Predicate(SalaryPaymentFilter filter)
+	private static Expression<Func<SalaryPaymentIndexRow, bool>> Predicate(SalaryPaymentFilter filter)
 	{
 		if (filter.Column == "netPay")
 		{

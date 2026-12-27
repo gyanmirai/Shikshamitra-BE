@@ -4,32 +4,19 @@ using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using Volo.Abp.Linq;
 using Volo.Abp.Uow;
-using Volo.Abp.Validation;
+using static ShikshaMitra.HR.Payroll.SalaryPayments.SalaryPaymentReader;
+using static ShikshaMitra.HR.Payroll.SalaryPayments.SalaryPaymentFilters;
 
 namespace ShikshaMitra.HR.Payroll.SalaryPayments;
 
-public partial class SalaryPaymentReader
+internal sealed class SalaryPaymentPageReader(SalaryPaymentReader details, ISalaryPaymentStateQuery states,
+	IAsyncQueryableExecuter query, IUnitOfWorkManager units, Guid? school, Guid? actor)
 {
 	internal sealed record Page(List<Payslip> Rows, int Total, SalaryPaymentSummaryDto Summary);
 
-	private sealed class IndexRow
-	{
-		public Guid Id { get; init; }
-		public Guid SlipId { get; init; }
-		public Guid EmployeeId { get; init; }
-		public required string Name { get; init; }
-		public required string Searchable { get; init; }
-		public required string Status { get; init; }
-		public required string Review { get; init; }
-		public decimal NetPay { get; init; }
-		public DateTimeOffset? PaidAt { get; init; }
-		public Guid? ConfirmationId { get; init; }
-		public string? ProtectedReference { get; init; }
-		public string? Reference { get; init; }
-	}
-
-	internal async Task<Page> ReadPageAsync(string month, SalaryPaymentQueryDto input, SalaryPaymentSelectionInput? selection = null)
+	internal async Task<Page> ReadAsync(string month, SalaryPaymentQueryDto input, SalaryPaymentSelectionInput? selection = null)
 	{
 		// The queued table export already holds a serializable snapshot across every page.
 		if (units.Current?.Options.IsolationLevel is IsolationLevel.Serializable or IsolationLevel.RepeatableRead)
@@ -44,16 +31,17 @@ public partial class SalaryPaymentReader
 	private async Task<Page> ReadSnapshotAsync(string month, SalaryPaymentQueryDto input, SalaryPaymentSelectionInput? selection)
 	{
 		var (sort, descending) = Validate(input);
-		var issued = await EligibleAsync(month);
+		var issued = await details.EligibleAsync(month);
 		var masked = RequiresMask(sort) || input.Filters.Any(x => RequiresMask(x.Column));
-		var capture = selection == null && masked ? CurrentExport(month, input) : null;
+		var capture = selection == null && masked
+			? SalaryPaymentExportCapture.Current(units.Current, school, actor, month, input) : null;
 		if (capture?.Ids != null)
 			return await HydrateAsync(issued, capture.Slice(input), capture.Ids.Count, capture.Summary!);
 		var exceptions = await states.QueryAsync(month);
 		var index = from row in issued
 			join item in exceptions on row.Slip.Id equals item.SlipId into matches
 			from item in matches.DefaultIfEmpty()
-			select new IndexRow
+			select new SalaryPaymentIndexRow
 			{
 				Id = row.Document.Id, SlipId = row.Slip.Id, EmployeeId = row.Document.EmployeeId,
 				Name = row.Name, Searchable = (row.Name + " " + (row.Code ?? "")).Trim(),
@@ -86,7 +74,7 @@ public partial class SalaryPaymentReader
 		var size = selection == null ? input.MaxResultCount : SalaryPaymentLimits.MaxSelection;
 		if (masked)
 		{
-			(ids, total) = await MaskedPageAsync(ordered, input, sort, descending,
+			(ids, total) = await details.Masked.ReadAsync(ordered, input, sort, descending,
 				capture == null ? input.SkipCount : 0, capture?.Limit ?? size);
 			if (capture != null)
 			{
@@ -115,12 +103,12 @@ public partial class SalaryPaymentReader
 	private async Task<Page> HydrateAsync(IQueryable<Issued> issued, List<Guid> ids, int total, SalaryPaymentSummaryDto summary)
 	{
 		if (ids.Count == 0) return new([], total, summary);
-		var details = (await ReadDetailsAsync(issued.Where(x => ids.Contains(x.Document.Id)))).ToDictionary(x => x.DocumentId);
-		if (details.Count != ids.Count) throw new Volo.Abp.BusinessException(HRErrorCodes.SalaryBankSheetChanged);
-		return new(ids.Select(id => details[id]).ToList(), total, summary);
+		var rows = (await details.ReadDetailsAsync(issued.Where(x => ids.Contains(x.Document.Id)))).ToDictionary(x => x.DocumentId);
+		if (rows.Count != ids.Count) throw new Volo.Abp.BusinessException(HRErrorCodes.SalaryBankSheetChanged);
+		return new(ids.Select(id => rows[id]).ToList(), total, summary);
 	}
 
-	private async Task<SalaryPaymentSummaryDto> SummarizeAsync(IQueryable<IndexRow> rows)
+	private async Task<SalaryPaymentSummaryDto> SummarizeAsync(IQueryable<SalaryPaymentIndexRow> rows)
 	{
 		var totals = (await query.ToListAsync(rows.GroupBy(x => x.Status)
 			.Select(x => new { Status = x.Key, Count = x.Count(), Amount = x.Sum(item => item.NetPay) })))
@@ -132,7 +120,7 @@ public partial class SalaryPaymentReader
 			unpaid?.Amount ?? 0, paid?.Amount ?? 0, review?.Amount ?? 0);
 	}
 
-	private static IOrderedQueryable<IndexRow> Order(IQueryable<IndexRow> rows, string sort, bool descending)
+	private static IOrderedQueryable<SalaryPaymentIndexRow> Order(IQueryable<SalaryPaymentIndexRow> rows, string sort, bool descending)
 	{
 		var ordered = sort switch
 		{
@@ -143,6 +131,20 @@ public partial class SalaryPaymentReader
 		};
 		return ordered.ThenBy(x => x.Id);
 	}
+}
 
-	private static AbpValidationException InvalidQuery() => new("Choose valid salary payment filters and a page of up to 100 rows.");
+internal sealed class SalaryPaymentIndexRow
+{
+	public Guid Id { get; init; }
+	public Guid SlipId { get; init; }
+	public Guid EmployeeId { get; init; }
+	public required string Name { get; init; }
+	public required string Searchable { get; init; }
+	public required string Status { get; init; }
+	public required string Review { get; init; }
+	public decimal NetPay { get; init; }
+	public DateTimeOffset? PaidAt { get; init; }
+	public Guid? ConfirmationId { get; init; }
+	public string? ProtectedReference { get; init; }
+	public string? Reference { get; init; }
 }

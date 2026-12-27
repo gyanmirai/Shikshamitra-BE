@@ -2,18 +2,24 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Threading;
+using static ShikshaMitra.HR.Payroll.SalaryPayments.SalaryPaymentReader;
+using static ShikshaMitra.HR.Payroll.SalaryPayments.SalaryPaymentFilters;
 
 namespace ShikshaMitra.HR.Payroll.SalaryPayments;
 
-public partial class SalaryPaymentReader
+internal sealed class SalaryPaymentMaskedQuery(IEmployeePayrollDetailsRepository bankDetails,
+	IRepository<PayslipCorrection, Guid> corrections, ISalaryPaymentProtection protection,
+	ICurrentTenant tenant, ICancellationTokenProvider cancellation)
 {
-	private static bool RequiresMask(string column) => column is "maskedAccountNumber" or "sheetIssue" or "paymentReference";
-
 	// The bank destination and replacement reference are encrypted. Only an explicit
 	// filter or sort on a derived display value reads these candidates, one at a time.
 	// Keep IDs and masked sort keys only, bounded by the requested window.
-	private async Task<(List<Guid> Ids, int Total)> MaskedPageAsync(IOrderedQueryable<IndexRow> rows,
+	internal async Task<(List<Guid> Ids, int Total)> ReadAsync(IOrderedQueryable<SalaryPaymentIndexRow> rows,
 		SalaryPaymentQueryDto input, string sort, bool descending, int skip, int size)
 	{
 		var filters = input.Filters.Where(x => RequiresMask(x.Column)).ToLookup(x => x.Column);
@@ -30,8 +36,7 @@ public partial class SalaryPaymentReader
 		if (input.Status == "unpaid")
 		{
 			var includeIssue = filters.Contains("sheetIssue") || sort == "sheetIssue";
-			var pending = (await corrections.GetQueryableAsync()).Where(x =>
-				x.Status == "DRAFT" || x.Status == "CALCULATED" || x.Status == "REVIEWED");
+			var pending = Pending(await corrections.GetQueryableAsync());
 			var values = from row in rows
 				join account in await bankDetails.GetQueryableAsync() on row.EmployeeId equals account.EmployeeId into accounts
 				from account in accounts.DefaultIfEmpty()

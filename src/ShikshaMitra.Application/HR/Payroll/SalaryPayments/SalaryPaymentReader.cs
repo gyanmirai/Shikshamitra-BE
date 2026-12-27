@@ -19,11 +19,9 @@ public partial class SalaryPaymentReader(
 	ISalarySlipRepository slips,
 	IRepository<PayslipCorrection, Guid> corrections,
 	IEmployeePayrollDetailsRepository bankDetails,
-	ISalaryPaymentStateQuery states,
 	ISalaryPaymentProtection protection,
 	SalarySlipAccessService access,
 	IAsyncQueryableExecuter query,
-	Volo.Abp.Uow.IUnitOfWorkManager units,
 	Volo.Abp.Threading.ICancellationTokenProvider cancellation,
 	ICurrentTenant tenant,
 	ICurrentUser user) : ITransientDependency
@@ -38,7 +36,7 @@ public partial class SalaryPaymentReader(
 		public Guid? PaymentRecordedBy { get; init; }
 	}
 
-	private sealed class Issued
+	internal sealed class Issued
 	{
 		public required PayslipDocument Document { get; init; }
 		public required SalarySlip Slip { get; init; }
@@ -47,7 +45,9 @@ public partial class SalaryPaymentReader(
 		public bool IsOwn { get; init; }
 	}
 
-	private async Task<IQueryable<Issued>> EligibleAsync(string month)
+	internal SalaryPaymentMaskedQuery Masked => new(bankDetails, corrections, protection, tenant, cancellation);
+
+	internal async Task<IQueryable<Issued>> EligibleAsync(string month)
 	{
 		var staff = await access.GetIssuedHistoryEmployeesAsync();
 		if (tenant.Id is not { } tenantId || user.Id is not { } actor)
@@ -71,7 +71,7 @@ public partial class SalaryPaymentReader(
 	internal async Task<List<Payslip>> ReadSheetAsync(string month) =>
 		await ReadDetailsAsync((await EligibleAsync(month)).Where(x => x.Slip.Status != SalarySlipStatus.Paid));
 
-	private async Task<List<Payslip>> ReadDetailsAsync(IQueryable<Issued> issued)
+	internal async Task<List<Payslip>> ReadDetailsAsync(IQueryable<Issued> issued)
 	{
 		var tenantId = tenant.Id!.Value;
 		var actor = user.Id!.Value;
@@ -113,10 +113,12 @@ public partial class SalaryPaymentReader(
 		}).ToList();
 	}
 
+	internal static IQueryable<PayslipCorrection> Pending(IQueryable<PayslipCorrection> source) =>
+		source.Where(x => x.Status == "DRAFT" || x.Status == "CALCULATED" || x.Status == "REVIEWED");
+
 	internal async Task<HashSet<Guid>> ReadPendingCorrectionsAsync(List<Guid> slipIds) =>
-		(await query.ToListAsync((await corrections.GetQueryableAsync())
-			.Where(x => slipIds.Contains(x.SalarySlipId) &&
-				(x.Status == "DRAFT" || x.Status == "CALCULATED" || x.Status == "REVIEWED"))
+		(await query.ToListAsync(Pending(await corrections.GetQueryableAsync())
+			.Where(x => slipIds.Contains(x.SalarySlipId))
 			.Select(x => x.SalarySlipId))).ToHashSet();
 
 	internal static string? FindSheetIssue(decimal netPay, bool correctionPending, BankAccount account)
@@ -129,7 +131,7 @@ public partial class SalaryPaymentReader(
 		return account.Holder is null ? SalaryBankSheetIssues.AccountHolderMissing : null;
 	}
 
-	private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+	internal static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
 	[GeneratedRegex(@"\A[0-9]{8,20}\z")] private static partial Regex AccountNumberPattern();
 	[GeneratedRegex(@"\A[A-Z]{4}0[A-Z0-9]{6}\z")] private static partial Regex IfscPattern();

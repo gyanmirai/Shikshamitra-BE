@@ -19,7 +19,7 @@ public partial class HrTableExportSources
 		await Service<IAuthorizationService>().CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
 		await Service<SalarySlipAccessService>().GetIssuedHistoryEmployeesAsync();
 		var (_, input) = PaymentQuery(request, BuildPageQuery(request, 0, 1), 0, 1);
-		SalaryPaymentReader.ValidateExport(input);
+		SalaryPaymentFilters.ValidateExport(input);
 	}
 
 	private static (string Month, SalaryPaymentQueryDto Input) PaymentQuery(
@@ -51,7 +51,7 @@ public partial class HrTableExportSources
 	private async Task<object> ReadPaymentsAsync(HrTableExportRequest request, JsonObject query, int offset, int size)
 	{
 		var (month, input) = PaymentQuery(request, query, offset, size);
-		SalaryPaymentReader.PrepareExport(Service<Volo.Abp.Uow.IUnitOfWorkManager>(), HrReportingEngine.MaximumPopulation);
+		SalaryPaymentExportCapture.PrepareExport(Service<Volo.Abp.Uow.IUnitOfWorkManager>(), HrReportingEngine.MaximumPopulation);
 		var page = await Service<ISalaryPaymentAppService>().GetMonthAsync(month, input);
 		// No bank verification tokens, exception notes, unmasked references or destination numbers enter the report.
 		return new

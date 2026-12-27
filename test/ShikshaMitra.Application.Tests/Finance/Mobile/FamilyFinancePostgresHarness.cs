@@ -48,7 +48,13 @@ internal static class FamilyFinancePostgresHarness
         var barrier = new FamilyFinancePostgresBarrier();
         services.AddSingleton(barrier);
         services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-            context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(barrier)));
+        {
+            // Onboarding writes identity and employee rows through different contexts in the same transaction.
+            var optionsBuilder = context.ExistingConnection is null
+                ? context.DbContextOptions.UseNpgsql(connection.ConnectionString)
+                : context.DbContextOptions.UseNpgsql(context.ExistingConnection);
+            optionsBuilder.AddInterceptors(barrier);
+        }));
         using var database = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(connection.ConnectionString).Options);
         database.GetService<IRelationalDatabaseCreator>().CreateTables();
     }

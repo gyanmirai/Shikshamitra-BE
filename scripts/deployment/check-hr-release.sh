@@ -5,7 +5,7 @@ set -euo pipefail
 [[ ${PGHOST:?} == 127.0.0.1 ]] || { echo 'Use a disposable loopback PostgreSQL instance.' >&2; exit 1; }
 : "${PGUSER:?}" "${PGPASSWORD:?}"
 suffix=$(date +%s)_$$
-for name in preview workflow close sections combined slips payments corrections leave staff rehire notifications; do
+for name in preview workflow close sections combined slips payments corrections leave staff rehire notifications onboarding encashment mixed correction_read continuity esi approvals; do
     createdb --maintenance-db=postgres "payroll_tests_${name}_$suffix"
 done
 createdb --maintenance-db=postgres "smtp_startup_tests_$suffix"
@@ -56,6 +56,19 @@ PY
 check_suites Application calculations SalaryPaymentRules_Tests HrNotificationCatalogue_Tests.Transactional_capture_and_shared_delivery \
     AttendanceRegisterAdjustmentMapper_Tests PayrollRunItemPreview_Tests \
     Update_Preview_Hash_Should_Expire_When_Linked_Slip_Status_Changes
+# Bug6564 uses the dedicated Family Finance PostgreSQL harness. Run it separately as documented.
+check_suites Application staff-workflows EmployeeWorkAssignmentValidator_Tests \
+    EmployeeApplicationAppService_Tests.CreateAsync EmployeeApplicationAppService_Tests.Finaliz \
+    EmployeeApplicationAppService_Tests.Get EmployeeApplicationAppService_Tests.Invite \
+    EmployeeApplicationAppService_Tests.Missing EmployeeApplicationAppService_Tests.Public \
+    EmployeeApplicationAppService_Tests.RegenerateLinkAsync EmployeeApplicationAppService_Tests.School \
+    EmployeeApplicationAppService_Tests.SubmitPublicAsync \
+    EmployeeApplicationListQuery_Tests EmployeeOnboardingAcademicScopeAssigner_Tests EmployeeApplicationUploadPolicy_Tests \
+    LeaveYearEndSettlementWorkflow_Tests EmployeePayrollComponentAmountPlanner_Tests SalaryDocumentAndVariance_Tests \
+    SalaryTemplateCalculator_Tests SalaryTemplateComposerAppService_Tests SalarySlipAppService_Tests
+check_suites HttpApi contracts HrWorkflowOwnership_Tests SalaryPaymentContract_Tests PayrollComponentEvidence_Tests \
+    EmployeeApplicationPublicApi_Tests PublicEmployeeApplicationLogProtection_Tests LeaveYearEndSettlementPreviewWorker_Tests \
+    PayslipCorrectionCalculation_Tests PayslipCorrectionLines_Tests PayslipSettlementProjection_Tests EsiHistoricalConfigurationApi_Tests.June_initial_setup
 check_suites HttpApi authorization OpenIddictCertificateStore_Tests HrMaintainabilityGuard_Tests EmployeeOptionsApi_Tests \
     EmployeeOnboardingPermissionApi_Tests AttendanceImportApi_Tests TakeAttendanceApi_Tests \
     AppraisalApi_Tests.Grants_are_distinct CompensationRevisionApi_Tests.Compensation_permissions_should \
@@ -80,3 +93,17 @@ PAYROLL_TEST_POSTGRES="$connection;Database=payroll_tests_staff_$suffix" \
     check_suites HttpApi staff EmployeeIntegrityPostgres_Tests
 PAYROLL_TEST_POSTGRES="$connection;Database=payroll_tests_rehire_$suffix" \
     check_suites HttpApi rehire EmployeeRehirePostgres_Tests
+PAYROLL_TEST_POSTGRES="$connection;Database=payroll_tests_onboarding_$suffix" \
+    check_suites HttpApi onboarding EmployeeApplicationFinalizationPostgres_Tests
+PAYROLL_WORKFLOW_TEST_POSTGRES="$connection;Database=payroll_tests_encashment_$suffix" \
+    check_suites HttpApi encashment LeaveEncashmentPayroll_Tests
+PAYROLL_REGISTRATION_TEST_POSTGRES="$connection;Database=payroll_tests_mixed_$suffix" \
+    check_suites HttpApi mixed PayrollMixedClose_Tests
+PAYROLL_PAYSLIP_CORRECTION_READ_TEST_POSTGRES="$connection;Database=payroll_tests_correction_read_$suffix" \
+    check_suites HttpApi correction-read PayslipCorrectionReadOrder_Tests
+PAYROLL_TEST_POSTGRES="$connection;Database=payroll_tests_continuity_$suffix" \
+    check_suites HttpApi continuity EsiContinuityInvalidationPostgres_Tests
+PAYROLL_REGISTRATION_TEST_POSTGRES="$connection;Database=payroll_tests_esi_$suffix" \
+    check_suites HttpApi esi EsiPayrollWorkflowApi_Tests
+PAYROLL_APPROVAL_TEST_POSTGRES="$connection;Database=payroll_tests_approvals_$suffix" \
+    check_suites HttpApi approvals PayrollApprovalPostgres_Tests

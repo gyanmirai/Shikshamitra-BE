@@ -81,6 +81,8 @@ public class PayrollMixedClose_Tests
 			await workflow.SaveCompensationAsync(employee.Id, period, "GROSS", gross);
 			await RequireSuccess(await workflow.ActivateAsync(employee.Id));
 			await workflow.SeedAttendanceAsync(employee.Id, period);
+			var before = await workflow.CalculateWithTdsReviewAsync(period, employee.Id);
+			await workflow.ReviewAsync(before.Id, employee.Id, period);
 			await RequireSuccess(await api.PostAsJsonAsync("/api/payroll/run/adjustments", new
 			{
 				month, employeeId = employee.Id, name, amount, isEarning = false, isManualSalaryTds = manual,

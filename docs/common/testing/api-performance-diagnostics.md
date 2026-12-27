@@ -189,6 +189,27 @@ request and check cold and warm requests separately before changing hosting,
 pool limits, indexes or caching. Headers and warnings become available only
 after the updated backend is deployed.
 
+## Connection reuse after a quiet period
+
+Six requests for the shared header and Payroll Overview started within 8 ms in a staging trace.
+Two of those calls spent 2.40 and 4.74 seconds respectively creating new physical connections, with no time reported in the driver queue.
+The [API host](../../../src/ShikshaMitra.HttpApi.Host/Settings/DefaultDatabasePool.cs) lets its single-host default pool retain six connections as they are used, capped by the existing maximum.
+The [Npgsql idle pruning rules](https://www.npgsql.org/doc/connection-string-parameters.html#pooling) still apply above this minimum.
+The host does not open six connections at startup.
+Budget for retained sessions per application instance.
+Lifetime expiry, network failure, server-side idle limits and bursts above the retained count can still trigger new connections.
+
+An explicit `Minimum Pool Size`, including zero, overrides the default.
+The policy skips unpooled and multi-host connections and leaves named settings, per-tenant connection strings and the separate migrator unchanged.
+Keep TLS settings, maximum pool size and timeouts intact when comparing traces.
+
+Run [DefaultDatabasePool_Tests](../../../test/ShikshaMitra.HttpApi.Tests/Infrastructure/Safety/DefaultDatabasePool_Tests.cs) to check the registered host options.
+For a local reuse check, use a fresh disposable PostgreSQL pool with six slots, a two-second idle lifetime and one-second pruning interval.
+Hold six connections together, record their `pg_backend_pid()` values, release all six and wait at least five seconds.
+Repeat twice and compare the number of reused processes with the minimum explicitly set to zero and with the host policy.
+Repeat with two slots to verify the maximum wins.
+On staging compare first use and a second pass after the normal idle window, counting physical opens and pool waits separately.
+
 ## Validation
 
 `ApiRequestTiming_Tests` uses an actual SQLite command through EF diagnostics and

@@ -30,7 +30,7 @@ public partial class PayrollSubmissionWorkflow
 		var selected = ids.ToHashSet();
 		if (previous != null)
 		{
-			ids = (await ReadRowsAsync(previous)).Select(x => x.EmployeeId).ToList();
+			ids = (await reader.ReadRowsAsync(previous)).Select(x => x.EmployeeId).ToList();
 			if (previous.SubmitterId != access.ActorId || previous.AcademicYearId != academicYear ||
 				!await access.CoversAsync(access.ActorId, ids)) throw new AbpAuthorizationException();
 		}
@@ -95,16 +95,16 @@ public partial class PayrollSubmissionWorkflow
 			var batch = await CreateBatchAsync(command, period, academicYear, revision, setting.Version,
 				section.ToList(), staffClaims, Guid.Empty, section.Key, role, parent?.CycleId);
 			if (parent != null) batch.SetFinalReviewer(parent.ApproverId);
-			results.Add(await DescribeAsync(batch, new(true, false, false), setting, false));
-			await WriteAuditAsync(batch, setting, "submit-sections", null);
+			results.Add(await reader.DescribeAsync(batch, new(true, false, false), setting, false));
+			await journal.WriteAuditAsync(batch, setting, "submit-sections", null);
 			await notifications.PayrollChangedAsync(batch);
 		}
 		if (parent != null)
 		{
 			parent.UpdateReviewProgress(outstanding.Order().ToArray(), results.Count > 0);
-			await WriteAuditAsync(parent, setting, "submit-combined", null);
+			await journal.WriteAuditAsync(parent, setting, "submit-combined", null);
 			if (parent.State == PayrollSubmission.Pending) await notifications.PayrollChangedAsync(parent);
-			results.Add(await DescribeAsync(parent, new(true, false, false), setting, false));
+			results.Add(await reader.DescribeAsync(parent, new(true, false, false), setting, false));
 		}
 		return results;
 	}

@@ -35,7 +35,7 @@ public partial class PayrollSubmissionWorkflow
 				period, academicYear, ids, command.PreviewRunId, command.SelfFinalize,
 				command.PreviousSubmissionId, command.ExpectedSettingsVersion
 			});
-			var recorded = await ReplayAsync("submit", command.CommandKey, fingerprint);
+			var recorded = await journal.ReplayAsync("submit", command.CommandKey, fingerprint);
 			if (recorded != null) return recorded;
 			var setting = await access.ReadSettingsAsync();
 			if (setting?.Mode != PayrollApprovalSettings.Active) throw new BusinessException("PAYROLL_WORKFLOW_NOT_ACTIVE");
@@ -45,8 +45,8 @@ public partial class PayrollSubmissionWorkflow
 				throw new BusinessException("PAYROLL_APPROVER_UNAVAILABLE");
 			if (command.PreviousSubmissionId is { } previousId)
 			{
-				var previous = await GetBatchAsync(previousId);
-				var previousRows = (await ReadRowsAsync(previous)).Select(x => x.EmployeeId).ToHashSet();
+				var previous = await reader.GetBatchAsync(previousId);
+				var previousRows = (await reader.ReadRowsAsync(previous)).Select(x => x.EmployeeId).ToHashSet();
 				if (previous.SubmitterId != actor || previous.Month != period || previous.AcademicYearId != academicYear ||
 					previous.State is not (PayrollSubmission.Returned or PayrollSubmission.Withdrawn) ||
 					!ids.All(previousRows.Contains) || !await access.CoversAsync(actor, previousRows))
@@ -58,8 +58,8 @@ public partial class PayrollSubmissionWorkflow
 			var staffClaims = await ReadAvailableClaimsAsync(period, ids);
 			var batch = await CreateBatchAsync(command, period, academicYear, revision, setting.Version,
 				ready, staffClaims, approver);
-			var roles = new SubmissionRoles(true, command.SelfFinalize, false);
-			var result = await RecordAsync(batch, setting, roles, "submit", command.CommandKey, fingerprint, null, false);
+			var roles = new PayrollSubmissionRoles(true, command.SelfFinalize, false);
+			var result = await journal.RecordAsync(batch, setting, roles, "submit", command.CommandKey, fingerprint, null, false);
 			await notifications.PayrollChangedAsync(batch);
 			return result;
 		});
@@ -78,33 +78,19 @@ public partial class PayrollSubmissionWorkflow
 			if (!await access.CanAsync(actor, Permission.View, Permission.Submit) || !await access.CoversAsync(actor, ids))
 				throw new AbpAuthorizationException();
 			var academicYear = await academicYears.ResolveAsync(command.AcademicYearId, year, month);
-			const string operation = "submit-sections";
 			var fingerprint = PayrollSubmissionEvidence.Fingerprint(new
 			{
 				period, academicYear, ids, command.PreviewRunId, command.ExpectedSettingsVersion,
 				Assignments = command.SectionAssignments?.OrderBy(x => x.Key)
 			});
-			var receipt = await receipts.FindAsync(x => x.ActorId == actor && x.Command == operation && x.Key == command.CommandKey);
-			if (receipt != null)
-			{
-				if (receipt.Fingerprint != fingerprint) throw new BusinessException("PAYROLL_COMMAND_KEY_CONFLICT");
-				var recorded = JsonSerializer.Deserialize<List<PayrollSubmissionDto>>(receipt.ResultJson)!;
-				var currentSettings = await access.ReadSettingsAsync();
-				foreach (var result in recorded)
-				{
-					var batch = await GetBatchAsync(result.Id);
-					if (!(await ReadRolesAsync(batch, currentSettings, await ReadRowsAsync(batch))).Submitter)
-						throw new AbpAuthorizationException();
-				}
-				return recorded;
-			}
+			var recorded = await journal.ReplaySectionsAsync(command.CommandKey, fingerprint);
+			if (recorded != null) return recorded;
 			var setting = await access.ReadSettingsAsync();
 			if (setting?.Mode is not (PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined))
 				throw new BusinessException("PAYROLL_WORKFLOW_NOT_ACTIVE");
 			if (setting.Version != command.ExpectedSettingsVersion) throw new BusinessException("PAYROLL_SETTINGS_VERSION_CONFLICT");
 			var results = await CreateReviewsAsync(command, period, academicYear, revision, ids, setting);
-			await receipts.InsertAsync(new PayrollCommandReceipt(GuidGenerator.Create(), access.TenantId, actor,
-				operation, command.CommandKey, fingerprint, results[0].Id, JsonSerializer.Serialize(results)));
+			await journal.RecordSectionsAsync(command.CommandKey, fingerprint, results);
 			return results;
 		});
 	}

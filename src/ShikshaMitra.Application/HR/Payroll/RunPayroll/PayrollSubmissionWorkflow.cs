@@ -4,7 +4,6 @@ using System.Data;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.Notifications;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -27,26 +26,24 @@ public partial class PayrollSubmissionWorkflow(
 	IRepository<PayrollSubmission, Guid> submissions,
 	IRepository<PayrollSubmissionEmployee, Guid> submissionRows,
 	IRepository<PayrollEmployeeClaim, Guid> claims,
-	IRepository<PayrollCommandReceipt, Guid> receipts,
-	IRepository<PayrollPreviewEmployee, Guid> previewRows,
+	PayrollSubmissionReader reader,
 	IRepository<PayrollRunReview, Guid> reviews,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots,
 	PayrollSubmissionIssuance issuance,
-	PayrollLockReceipts receiptDocuments,
-	HrAuditWriter audit,
+	PayrollSubmissionJournal journal,
 	HrNotificationCapture notifications) : ApplicationService
 {
 	internal async Task<PayrollSubmissionDto> ResolveAsync(Guid id, string action, ResolvePayrollSubmissionCommand command)
 	{
 		if (action is not ("finalize" or "review" or "withdraw" or "return" or "return-stale") || command.CommandKey == Guid.Empty)
 			throw new BusinessException("PAYROLL_SUBMISSION_COMMAND_INVALID");
-		var month = (await GetBatchAsync(id)).Month;
+		var month = (await reader.GetBatchAsync(id)).Month;
 		return await UnderFenceAsync(month, async revision =>
 		{
-			var batch = await GetBatchAsync(id);
-			var rows = await ReadRowsAsync(batch);
+			var batch = await reader.GetBatchAsync(id);
+			var rows = await reader.ReadRowsAsync(batch);
 			var setting = await access.ReadSettingsAsync();
-			var roles = await ReadRolesAsync(batch, setting, rows);
+			var roles = await reader.ReadRolesAsync(batch, setting, rows);
 			var permitted = action is "withdraw" or "return-stale" ? roles.Submitter || roles.Manager : roles.Approver;
 			if (!permitted) throw new AbpAuthorizationException();
 			var reason = command.Reason?.Trim();
@@ -58,7 +55,7 @@ public partial class PayrollSubmissionWorkflow(
 				{ EmployeeIds: not null } => PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason, selected = command.EmployeeIds.Order() }),
 				_ => PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason })
 			};
-			var replay = await ReplayAsync(action, command.CommandKey, fingerprint);
+			var replay = await journal.ReplayAsync(action, command.CommandKey, fingerprint);
 			if (replay != null) return replay;
 			if (batch.Version != command.ExpectedVersion || (batch.State != PayrollSubmission.Pending &&
 				!(batch.State == PayrollSubmission.Waiting && action == "withdraw")))
@@ -72,7 +69,7 @@ public partial class PayrollSubmissionWorkflow(
 			if (batch.State == PayrollSubmission.Waiting)
 			{
 				await WithdrawCycleAsync(batch, rows, setting!, reason!);
-				return await RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false);
+				return await journal.RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false);
 			}
 			if ((action == "finalize" && (sectionReview || setting?.Mode is not (PayrollApprovalSettings.Active or PayrollApprovalSettings.Combined))) ||
 				(action == "review" && (!sectionReview || setting?.Mode is not (PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined))))
@@ -82,7 +79,7 @@ public partial class PayrollSubmissionWorkflow(
 			if (activeClaims.Count != rows.Count || activeClaims.Any(x => x.SubmissionId != batch.Id))
 				throw new BusinessException("PAYROLL_SUBMISSION_CLAIM_MISMATCH");
 
-			var verified = action is "finalize" or "review" or "return-stale" || command.EmployeeIds != null ? await ReadCurrentAsync(batch, rows, revision) : null;
+			var verified = action is "finalize" or "review" or "return-stale" || command.EmployeeIds != null ? await reader.ReadCurrentAsync(batch, rows, revision) : null;
 			if (action == "return-stale" && verified != null)
 				throw new BusinessException("PAYROLL_SUBMISSION_IS_CURRENT");
 			var stale = verified == null && (action is "finalize" or "review" or "return-stale");
@@ -104,7 +101,7 @@ public partial class PayrollSubmissionWorkflow(
 				claim.Release(batch.Id);
 				await claims.UpdateAsync(claim);
 			}
-			var result = await RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false,
+			var result = await journal.RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false,
 				ids, issued);
 			await notifications.PayrollChangedAsync(batch);
 			return result;
@@ -141,9 +138,6 @@ public partial class PayrollSubmissionWorkflow(
 			return result;
 		});
 
-	private async Task WriteAuditAsync(PayrollSubmission batch, PayrollApprovalSettings? setting, string command, string? reason) =>
-		await audit.WriteAsync(batch.AcademicYearId, "payroll_submission", batch.Id, batch.Month, command,
-			$"Payroll batch {batch.State.ToLowerInvariant()}.", reason,
-			context: new { batch.Version, batch.StaffCount, batch.ApproverId, batch.StageId, batch.ReviewerRoleId,
-				SettingsVersion = setting?.Version, batch.ReasonCode, batch.CycleId, batch.ReturnedEmployeeIds });
+	private async Task<List<PayrollEmployeeClaim>> ReadClaimsAsync(string period, IReadOnlyCollection<Guid> ids) =>
+		await AsyncExecuter.ToListAsync((await claims.GetQueryableAsync()).Where(x => x.Month == period && ids.Contains(x.EmployeeId)));
 }

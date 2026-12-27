@@ -16,6 +16,7 @@ public class PayrollApprovalAppService(PayrollApprovalAccess access)
 {
 	// Settings reads do not need the submission, issuance or notification services.
 	private PayrollApprovalSettingsWorkflow Settings => LazyServiceProvider.LazyGetRequiredService<PayrollApprovalSettingsWorkflow>();
+	private PayrollSubmissionReader Reader => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionReader>();
 	private PayrollSubmissionWorkflow Submissions => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionWorkflow>();
 
 	[Authorize(Permission.View)]
@@ -50,19 +51,19 @@ public class PayrollApprovalAppService(PayrollApprovalAccess access)
 	public virtual async Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input)
 	{
 		await EnsureSubmissionAccessAsync();
-		return await Submissions.GetListAsync(input);
+		return await Reader.GetListAsync(input);
 	}
 
 	public virtual async Task<PayrollSubmissionDetailDto> GetAsync(Guid id)
 	{
 		await EnsureSubmissionAccessAsync();
-		return await Submissions.GetAsync(id);
+		return await Reader.GetAsync(id);
 	}
 
 	public virtual async Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id)
 	{
 		await EnsureSubmissionAccessAsync();
-		return await Submissions.GetUndecidedLeaveAsync(id);
+		return await Reader.GetUndecidedLeaveAsync(id);
 	}
 
 	[Authorize(Permission.View), Authorize(Permission.Submit)]

@@ -1,31 +1,68 @@
 using System;
 using System.Collections.Generic;
-using System.Data;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Audit;
-using ShikshaMitra.HR.Payroll.SalarySlips;
-using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
-using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Uow;
+using Volo.Abp.Guids;
 using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public partial class PayrollSubmissionWorkflow
+/// <summary>Persist command results and audit events, then verify current scope before replay.</summary>
+public class PayrollSubmissionJournal(
+	PayrollApprovalAccess access,
+	PayrollSubmissionReader reader,
+	IRepository<PayrollCommandReceipt, Guid> receipts,
+	PayrollLockReceipts receiptDocuments,
+	IGuidGenerator guids,
+	HrAuditWriter audit) : ITransientDependency
 {
-	private async Task<PayrollSubmissionDto?> ReplayAsync(string command, Guid key, string fingerprint)
+	private const string SectionCommand = "submit-sections";
+
+	internal async Task<List<PayrollSubmissionDto>?> ReplaySectionsAsync(Guid key, string fingerprint)
+	{
+		var receipt = await receipts.FindAsync(x => x.TenantId == access.TenantId && x.ActorId == access.ActorId && x.Command == SectionCommand && x.Key == key);
+		if (receipt != null)
+		{
+			if (receipt.Fingerprint != fingerprint) throw new BusinessException("PAYROLL_COMMAND_KEY_CONFLICT");
+			var recorded = JsonSerializer.Deserialize<List<PayrollSubmissionDto>>(receipt.ResultJson)!;
+			var currentSettings = await access.ReadSettingsAsync();
+			foreach (var result in recorded)
+			{
+				var batch = await reader.GetBatchAsync(result.Id);
+				if (!(await reader.ReadRolesAsync(batch, currentSettings, await reader.ReadRowsAsync(batch))).Submitter)
+					throw new AbpAuthorizationException();
+			}
+			return recorded;
+		}
+		return null;
+	}
+
+	internal async Task RecordSectionsAsync(Guid key, string fingerprint, List<PayrollSubmissionDto> results)
+	{
+		await receipts.InsertAsync(new PayrollCommandReceipt(guids.Create(), access.TenantId, access.ActorId,
+			SectionCommand, key, fingerprint, results[0].Id, JsonSerializer.Serialize(results)));
+	}
+
+	internal async Task WriteAuditAsync(PayrollSubmission batch, PayrollApprovalSettings? setting, string command, string? reason) =>
+		await audit.WriteAsync(batch.AcademicYearId, "payroll_submission", batch.Id, batch.Month, command,
+			$"Payroll batch {batch.State.ToLowerInvariant()}.", reason,
+			context: new { batch.Version, batch.StaffCount, batch.ApproverId, batch.StageId, batch.ReviewerRoleId,
+				SettingsVersion = setting?.Version, batch.ReasonCode, batch.CycleId, batch.ReturnedEmployeeIds });
+
+	internal async Task<PayrollSubmissionDto?> ReplayAsync(string command, Guid key, string fingerprint)
 	{
 		var receipt = await receipts.FindAsync(x => x.TenantId == access.TenantId && x.ActorId == access.ActorId && x.Command == command && x.Key == key);
 		if (receipt == null) return null;
 		if (receipt.Fingerprint != fingerprint) throw new BusinessException("PAYROLL_COMMAND_KEY_CONFLICT");
-		var batch = await GetBatchAsync(receipt.ResultId);
-		var rows = await ReadRowsAsync(batch);
-		var roles = await ReadRolesAsync(batch, await access.ReadSettingsAsync(), rows);
+		var batch = await reader.GetBatchAsync(receipt.ResultId);
+		var rows = await reader.ReadRowsAsync(batch);
+		var roles = await reader.ReadRolesAsync(batch, await access.ReadSettingsAsync(), rows);
 		if (!roles.CanRead) throw new AbpAuthorizationException();
 		if (command != "finalize")
 		{
@@ -57,16 +94,16 @@ public partial class PayrollSubmissionWorkflow
 		return result;
 	}
 
-	private async Task<PayrollSubmissionDto> RecordAsync(PayrollSubmission batch, PayrollApprovalSettings? setting, SubmissionRoles roles,
+	internal async Task<PayrollSubmissionDto> RecordAsync(PayrollSubmission batch, PayrollApprovalSettings? setting, PayrollSubmissionRoles roles,
 		string command, Guid key, string fingerprint, string? reason, bool stale,
 		IReadOnlyList<Guid>? scopedEmployees = null, IReadOnlyList<PayrollReceiptOutcome>? issued = null)
 	{
-		var dto = await DescribeAsync(batch, roles, setting, stale);
+		var dto = await reader.DescribeAsync(batch, roles, setting, stale);
 		var json = JsonSerializer.Serialize(dto);
 		var binding = command == "finalize" ? new FinalizeBinding(command, batch.Id, batch.SourceRunId, batch.Month,
 			fingerprint, PayrollSubmissionEvidence.Fingerprint(json), scopedEmployees!.OrderBy(id => id).ToArray(),
 			issued!.OrderBy(row => row.EmployeeId).ToArray()) : null;
-		await receipts.InsertAsync(new PayrollCommandReceipt(GuidGenerator.Create(), access.TenantId, access.ActorId,
+		await receipts.InsertAsync(new PayrollCommandReceipt(guids.Create(), access.TenantId, access.ActorId,
 			command, key, fingerprint, batch.Id, json,
 			binding is null ? PayrollCommandReceipt.LegacyBindingVersion : PayrollCommandReceipt.ScopedBindingVersion,
 			binding is null ? null : JsonSerializer.Serialize(binding)));

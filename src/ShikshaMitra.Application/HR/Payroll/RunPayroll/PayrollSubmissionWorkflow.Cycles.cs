@@ -17,7 +17,7 @@ public partial class PayrollSubmissionWorkflow
 	}
 
 	private async Task<PayrollSubmissionDto> ResolveCycleAsync(PayrollSubmission batch, PayrollApprovalSettings setting,
-		SubmissionRoles roles, ResolvePayrollSubmissionCommand command, string action, string fingerprint, string? reason,
+		PayrollSubmissionRoles roles, ResolvePayrollSubmissionCommand command, string action, string fingerprint, string? reason,
 		List<Guid> ids, List<PayrollEmployeeClaim> activeClaims, bool stale)
 	{
 		if (setting.Mode is not (PayrollApprovalSettings.Combined or PayrollApprovalSettings.CombinedPaused))
@@ -48,11 +48,11 @@ public partial class PayrollSubmissionWorkflow
 		await submissions.UpdateAsync(parent);
 		if (section && parent.State == PayrollSubmission.Pending)
 		{
-			await WriteAuditAsync(parent, setting, "send-to-principal", null);
+			await journal.WriteAuditAsync(parent, setting, "send-to-principal", null);
 			await notifications.PayrollChangedAsync(parent);
 		}
 		else if (!section) await notifications.PayrollChangedAsync(parent);
-		return await RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, stale);
+		return await journal.RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, stale);
 	}
 
 	private async Task RequireIndependentReviewsAsync(PayrollSubmission parent, Guid approver,
@@ -89,7 +89,7 @@ public partial class PayrollSubmissionWorkflow
 		parent.CloseWaiting(PayrollSubmission.Returned, Clock.Now, access.ActorId,
 			parent.ResolutionReason ?? "Returned staff resubmitted");
 		await submissions.UpdateAsync(parent);
-		await WriteAuditAsync(parent, setting, "resubmit", null);
+		await journal.WriteAuditAsync(parent, setting, "resubmit", null);
 	}
 
 	private async Task WithdrawCycleAsync(PayrollSubmission parent, List<PayrollSubmissionEmployee> rows,
@@ -114,7 +114,7 @@ public partial class PayrollSubmissionWorkflow
 		{
 			child.Resolve(child.Version, PayrollSubmission.Withdrawn, Clock.Now, "withdraw", access.ActorId, reason);
 			await submissions.UpdateAsync(child);
-			await WriteAuditAsync(child, setting, "withdraw", reason);
+			await journal.WriteAuditAsync(child, setting, "withdraw", reason);
 		}
 	}
 }

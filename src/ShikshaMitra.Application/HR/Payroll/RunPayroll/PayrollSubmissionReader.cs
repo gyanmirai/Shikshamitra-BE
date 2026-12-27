@@ -1,23 +1,29 @@
 using System;
 using System.Collections.Generic;
-using System.Data;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.Audit;
-using ShikshaMitra.HR.Payroll.SalarySlips;
-using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
-using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Data;
-using Volo.Abp.Uow;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public partial class PayrollSubmissionWorkflow
+/// <summary>Reads present-day access and evidence without constructing the payroll write pipeline.</summary>
+public class PayrollSubmissionReader(
+	PayrollApprovalAccess access,
+	PayrollSubmissionEvidence evidence,
+	PayrollAcademicYearScopeResolver academicYears,
+	IPayrollInputRevisionStore revisions,
+	IRepository<PayrollSubmission, Guid> submissions,
+	IRepository<PayrollSubmissionEmployee, Guid> submissionRows,
+	IRepository<PayrollPreviewEmployee, Guid> previewRows,
+	PayrollUndecidedLeaveReader leave,
+	IAsyncQueryableExecuter queries) : ITransientDependency
 {
 	internal async Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input)
 	{
@@ -32,9 +38,15 @@ public partial class PayrollSubmissionWorkflow
 			(manager || x.SubmitterId == actor || x.ApproverId == actor ||
 				(x.ReviewerRoleId.HasValue && Enumerable.Contains(roleIds, x.ReviewerRoleId.Value))));
 		var visible = new List<PayrollSubmissionDto>();
-		foreach (var batch in await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.SubmittedAt).ThenBy(x => x.Id)))
+		var batches = await queries.ToListAsync(query.OrderByDescending(x => x.SubmittedAt).ThenBy(x => x.Id));
+		if (batches.Count == 0) return visible;
+		var ids = batches.Select(x => x.Id).ToArray();
+		var staff = await queries.ToListAsync((await submissionRows.GetQueryableAsync())
+			.Where(x => ids.Contains(x.SubmissionId)).OrderBy(x => x.EmployeeId));
+		var grouped = staff.ToLookup(x => x.SubmissionId);
+		foreach (var batch in batches)
 		{
-			var rows = await ReadRowsAsync(batch);
+			var rows = grouped[batch.Id].ToList();
 			var roles = await ReadRolesAsync(batch, setting, rows);
 			if (!roles.CanRead) continue;
 			var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows, revision) == null;
@@ -52,7 +64,7 @@ public partial class PayrollSubmissionWorkflow
 		if (!roles.CanRead) throw new AbpAuthorizationException();
 		var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows, await revisions.ReadMonthAsync(batch.Month)) == null;
 		var previewIds = rows.Select(x => x.PreviewEmployeeId).ToList();
-		var saved = await AsyncExecuter.ToListAsync((await previewRows.GetQueryableAsync()).Where(x => previewIds.Contains(x.Id))
+		var saved = await queries.ToListAsync((await previewRows.GetQueryableAsync()).Where(x => previewIds.Contains(x.Id))
 			.OrderBy(x => x.EmployeeName).ThenBy(x => x.EmployeeId));
 		var description = await DescribeAsync(batch, roles, setting, stale);
 		var items = saved.Select(x => JsonSerializer.Deserialize<RunPayrollItem>(x.ItemJson)!)
@@ -79,8 +91,7 @@ public partial class PayrollSubmissionWorkflow
 		var roles = await ReadRolesAsync(batch, await access.ReadSettingsAsync(), rows);
 		if (!roles.CanRead) throw new AbpAuthorizationException();
 		var previewIds = rows.Select(x => x.PreviewEmployeeId).ToList();
-		return await LazyServiceProvider.LazyGetRequiredService<PayrollUndecidedLeaveReader>()
-			.ReadAsync(batch.Month, (await previewRows.GetQueryableAsync()).Where(x => previewIds.Contains(x.Id)));
+		return await leave.ReadAsync(batch.Month, (await previewRows.GetQueryableAsync()).Where(x => previewIds.Contains(x.Id)));
 	}
 
 	internal async Task<(string Month, List<PayrollVerifiedRow> Rows)> ReadPendingForExportAsync(Guid id, int version)
@@ -103,18 +114,15 @@ public partial class PayrollSubmissionWorkflow
 		TotalWorkingDays = row.TotalWorkingDays, LeaveUnitsByTypeJson = row.LeaveUnitsByTypeJson
 	};
 
-	private async Task<PayrollSubmission> GetBatchAsync(Guid id) =>
+	internal async Task<PayrollSubmission> GetBatchAsync(Guid id) =>
 		await submissions.FindAsync(x => x.Id == id && x.TenantId == access.TenantId)
 			?? throw new BusinessException("PAYROLL_SUBMISSION_NOT_FOUND");
 
-	private async Task<List<PayrollSubmissionEmployee>> ReadRowsAsync(PayrollSubmission batch) =>
-		await AsyncExecuter.ToListAsync((await submissionRows.GetQueryableAsync())
+	internal async Task<List<PayrollSubmissionEmployee>> ReadRowsAsync(PayrollSubmission batch) =>
+		await queries.ToListAsync((await submissionRows.GetQueryableAsync())
 			.Where(x => x.SubmissionId == batch.Id).OrderBy(x => x.EmployeeId));
 
-	private async Task<List<PayrollEmployeeClaim>> ReadClaimsAsync(string period, IReadOnlyCollection<Guid> ids) =>
-		await AsyncExecuter.ToListAsync((await claims.GetQueryableAsync()).Where(x => x.Month == period && ids.Contains(x.EmployeeId)));
-
-	private async Task<List<PayrollVerifiedRow>?> ReadCurrentAsync(PayrollSubmission batch, List<PayrollSubmissionEmployee> rows, Guid revision)
+	internal async Task<List<PayrollVerifiedRow>?> ReadCurrentAsync(PayrollSubmission batch, List<PayrollSubmissionEmployee> rows, Guid revision)
 	{
 		if (batch.InputRevision != revision || rows.Count != batch.StaffCount) return null;
 		var verified = await evidence.ReadCurrentAsync(access.TenantId, batch.SourceRunId, revision, batch.Month, batch.AcademicYearId,
@@ -122,7 +130,7 @@ public partial class PayrollSubmissionWorkflow
 		return verified != null && rows.Zip(verified).All(pair => evidence.Matches(pair.First, pair.Second)) ? verified : null;
 	}
 
-	private async Task<SubmissionRoles> ReadRolesAsync(PayrollSubmission batch, PayrollApprovalSettings? setting, List<PayrollSubmissionEmployee> rows)
+	internal async Task<PayrollSubmissionRoles> ReadRolesAsync(PayrollSubmission batch, PayrollApprovalSettings? setting, List<PayrollSubmissionEmployee> rows)
 	{
 		var actor = access.ActorId;
 		var ids = rows.Select(x => x.EmployeeId).ToList();
@@ -143,7 +151,7 @@ public partial class PayrollSubmissionWorkflow
 		return new(submitter, approver, manager);
 	}
 
-	private async Task<PayrollSubmissionDto> DescribeAsync(PayrollSubmission batch, SubmissionRoles roles,
+	internal async Task<PayrollSubmissionDto> DescribeAsync(PayrollSubmission batch, PayrollSubmissionRoles roles,
 		PayrollApprovalSettings? setting, bool stale)
 	{
 		var actions = new List<string>();
@@ -172,9 +180,9 @@ public partial class PayrollSubmissionWorkflow
 			batch.StageId, batch.ReviewerRoleId, stageName, roleName, batch.ResolvedByUserId, batch.ResolutionReason, resolvedByName,
 			salaryVisible, batch.CycleId, batch.CycleId.HasValue ? batch.ReturnedEmployeeIds : null);
 	}
+}
 
-	private sealed record SubmissionRoles(bool Submitter, bool Approver, bool Manager)
-	{
-		internal bool CanRead => Submitter || Approver || Manager;
-	}
+internal sealed record PayrollSubmissionRoles(bool Submitter, bool Approver, bool Manager)
+{
+	internal bool CanRead => Submitter || Approver || Manager;
 }

@@ -26,6 +26,26 @@ public class HrPayrollFinanceBoundary_Tests
 		violations.Distinct().ShouldBeEmpty();
 	}
 
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public void Approval_queries_and_receipt_replay_do_not_construct_the_issue_pipeline()
+	{
+		var read = ConstructorInputs<PayrollSubmissionReader>();
+		var journal = ConstructorInputs<PayrollSubmissionJournal>();
+		var writes = ConstructorInputs<PayrollSubmissionWorkflow>();
+		writes.ShouldContain(typeof(PayrollSubmissionIssuance));
+		writes.ShouldContain(typeof(PayrollSubmissionJournal));
+		journal.ShouldContain(typeof(PayrollSubmissionReader));
+		ConstructorInputs<PayrollReviewSheetSource>().ShouldContain(typeof(PayrollSubmissionReader));
+		var forbidden = new[] { typeof(PayrollSubmissionWorkflow), typeof(PayrollSubmissionIssuance),
+			typeof(PayrollFinanceFunding), typeof(PayrollLockBatchProcessor), typeof(IPayrollFundingV1) };
+		read.Concat(journal).Intersect(forbidden).ShouldBeEmpty();
+		read.ShouldNotContain(typeof(PayrollSubmissionJournal));
+
+		static Type[] ConstructorInputs<T>() => typeof(T).GetConstructors().Single().GetParameters()
+			.Select(parameter => parameter.ParameterType).ToArray();
+	}
+
 	private static IEnumerable<Type> Dependencies(Type type)
 	{
 		yield return type;

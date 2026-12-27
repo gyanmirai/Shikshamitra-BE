@@ -25,11 +25,14 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 	public async Task Should_Approve_Pending_Charge_By_Different_User_Returns_Approved()
 	{
 		var (chargeId, _, _) = await CreatePendingChargeAsync();
-		using var approverClient = CreateClientAs(Guid.NewGuid());
+		using var approverClient = await CreateReviewerClientAsync();
 
 		var response = await approverClient.PostAsJsonAsync(
 			$"{BaseUrl}/{chargeId}/approve",
-			new ApproveChargeRequest { ApprovalNotes = "Approved in test" },
+			new ApproveChargeRequest
+			{
+				ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), ApprovalNotes = "Approved in test"
+			},
 			JsonOptions);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -48,12 +51,15 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 	public async Task Should_Reject_Pending_Charge_By_Different_User_Returns_Rejected_With_Reason()
 	{
 		var (chargeId, _, _) = await CreatePendingChargeAsync();
-		using var rejectorClient = CreateClientAs(Guid.NewGuid());
+		using var rejectorClient = await CreateReviewerClientAsync();
 		const string reason = "Insufficient documentation for this charge.";
 
 		var response = await rejectorClient.PostAsJsonAsync(
 			$"{BaseUrl}/{chargeId}/reject",
-			new RejectChargeRequest { RejectionReason = reason },
+			new RejectChargeRequest
+			{
+				ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), RejectionReason = reason
+			},
 			JsonOptions);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -76,7 +82,7 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 
 		var response = await Client.PutAsJsonAsync(
 			$"{BaseUrl}/{chargeId}",
-			new UpdateChargeRequest { Amount = newAmount },
+			new UpdateChargeRequest { ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), Amount = newAmount },
 			JsonOptions);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -94,10 +100,11 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 
 		var response = await Client.PutAsJsonAsync(
 			$"{BaseUrl}/{chargeId}",
-			new UpdateChargeRequest { Amount = 100m },
+			new UpdateChargeRequest { ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), Amount = 100m },
 			JsonOptions);
 
 		response.IsSuccessStatusCode.ShouldBeFalse();
+		(await response.Content.ReadAsStringAsync()).ShouldContain(FinanceChargeErrorCodes.ChargeRequestNotFullyPending);
 	}
 
 	[Fact]
@@ -187,7 +194,7 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Auto_Approve_Charge_On_Update_When_Category_Does_Not_Require_Approval()
+	public async Task Should_Remain_Pending_On_Update_When_New_Category_Does_Not_Require_Approval()
 	{
 		// Create a pending charge (approval-required category)
 		var (chargeId, _, _) = await CreatePendingChargeAsync();
@@ -195,10 +202,13 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 		// Create a category that does NOT require approval
 		var noApprovalCategoryId = await ChargeTestHelper.CreateChargeCategoryAsync(Client, isApprovalRequired: false);
 
-		// Update the charge to use the no-approval category
+		// The approval requirement is pinned at creation, so changing the category never approves the batch
 		var response = await Client.PutAsJsonAsync(
 			$"{BaseUrl}/{chargeId}",
-			new UpdateChargeRequest { ChargeCategoryId = noApprovalCategoryId },
+			new UpdateChargeRequest
+			{
+				ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), ChargeCategoryId = noApprovalCategoryId
+			},
 			JsonOptions);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -206,7 +216,7 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 		body.ShouldNotBeNull();
 		body.Success.ShouldBeTrue();
 		body.Data.ShouldNotBeNull();
-		body.Data.Status.ShouldBe((int)ChargeStatus.Approved);
+		body.Data.Status.ShouldBe((int)ChargeStatus.Pending);
 	}
 
 	[Fact]
@@ -219,7 +229,7 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 		// Update only the amount — category stays approval-required
 		var response = await Client.PutAsJsonAsync(
 			$"{BaseUrl}/{chargeId}",
-			new UpdateChargeRequest { Amount = 750m },
+			new UpdateChargeRequest { ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), Amount = 750m },
 			JsonOptions);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);

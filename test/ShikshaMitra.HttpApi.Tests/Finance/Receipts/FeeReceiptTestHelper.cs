@@ -2,6 +2,7 @@
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Finance.Fees.Receipts;
@@ -20,9 +21,13 @@ public static class FeeReceiptTestHelper
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public static Guid DefaultAcademicYearId { get; set; }
-    public static Guid DefaultMediumId { get; set; }
-    public static Guid DefaultBoardId { get; set; }
+    // Collections with different factories run concurrently. Keep each test's IDs in its own execution context.
+    private static readonly AsyncLocal<Guid> defaultAcademicYearId = new();
+    public static Guid DefaultAcademicYearId { get => defaultAcademicYearId.Value; set => defaultAcademicYearId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultMediumId = new();
+    public static Guid DefaultMediumId { get => defaultMediumId.Value; set => defaultMediumId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultBoardId = new();
+    public static Guid DefaultBoardId { get => defaultBoardId.Value; set => defaultBoardId.Value = value; }
 
     /// <summary>
     /// Seeds a <see cref="FeePaymentReceipt"/> row directly through the domain repository.

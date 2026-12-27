@@ -267,7 +267,8 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
 
         output.Id.ShouldNotBe(Guid.Empty);
         output.ReceiptNumber.ShouldNotBeNullOrWhiteSpace();
-        output.ReceiptNumber.ShouldStartWith("REC-");
+        output.ReceiptNumber.ShouldStartWith("FIN-");
+        output.CollectionReference.ShouldStartWith("REC-");
         output.TotalAmount.ShouldBe(1000d);
         output.Status.ShouldBe(FeeCollectionStatus.Paid);
         output.PaidFeeHeads.ShouldNotBeEmpty();
@@ -381,7 +382,9 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
         response.StatusCode.ShouldBe(HttpStatusCode.Created);
         var output = await response.Content.ReadFromJsonAsync<CollectFeeOutput>(JsonOptions);
         output.ShouldNotBeNull();
-        output.ReceiptNumber.ShouldStartWith("REC-");
+        // Only cash finalizes at collection. Other methods get a provisional receipt until reconciliation.
+        output.ReceiptNumber.ShouldStartWith("KFE-");
+        output.CollectionReference.ShouldStartWith("REC-");
     }
 
     [Theory]
@@ -543,10 +546,18 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
         summary.PaidFees.ShouldBe(6000d);
         summary.PendingCharges.ShouldBe(0d);
 
-        var eligibility = (await Client.GetFromJsonAsync<RefundEligibilityDto>(
-            $"/api/fee-refunds/eligibility?studentId={studentId}&academicYearId={yearId}", JsonOptions))!;
-        var sources = eligibility.FeeHeads.SelectMany(head => head.Months)
-            .Where(line => line.SourceReceiptId == receiptId).ToList();
+        async Task<List<RefundEligibilityMonthDto>> GetRefundSourcesAsync() => (await Client.GetFromJsonAsync<RefundEligibilityDto>(
+                $"/api/fee-refunds/eligibility?studentId={studentId}&academicYearId={yearId}", JsonOptions))!
+            .FeeHeads.SelectMany(head => head.Months).ToList();
+        if (method != PaymentMethodEnum.Cash)
+        {
+            // Only cash settles at collection. Money becomes refundable once reconciliation verifies it.
+            (await GetRefundSourcesAsync()).ShouldBeEmpty();
+            var approved = await Client.PatchAsJsonAsync($"/api/v1/finance/reconciliations/{receiptId}/approve",
+                new { remarks = "Verified against the bank statement" }, JsonOptions);
+            approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
+        }
+        var sources = await GetRefundSourcesAsync();
         sources.Count.ShouldBe(2);
         sources.Single(line => line.DueFeeId == firstId).Refundable.ShouldBe(4000m);
         sources.Single(line => line.ChargeId == chargeId).Refundable.ShouldBe(500m);

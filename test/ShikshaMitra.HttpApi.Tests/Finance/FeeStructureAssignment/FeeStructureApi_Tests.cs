@@ -78,11 +78,11 @@ public class FeeStructureApi_Tests : ShikshaMitraApiTestBase
         var account = new AccountHead(Guid.NewGuid(), tenantId, yearId, $"Fee income {Guid.NewGuid():N}", AccountHeadType.Income, null, null);
         await services.GetRequiredService<IRepository<AccountHead, Guid>>().InsertAsync(account, autoSave: true);
         var income = new TransactionCategory(Guid.NewGuid(), tenantId, yearId, TransactionType.Income,
-            $"Fee income {Guid.NewGuid():N}", null, defaultAccountHeadId: account.Id);
+            $"Fee income {Guid.NewGuid():N}"[..40], null, defaultAccountHeadId: account.Id);
         await services.GetRequiredService<IRepository<TransactionCategory, Guid>>().InsertAsync(income, autoSave: true);
         var category = new FeeCategory(Guid.NewGuid(), tenantId, yearId, $"Fees {Guid.NewGuid():N}", null);
         await services.GetRequiredService<IRepository<FeeCategory, Guid>>().InsertAsync(category, autoSave: true);
-        var head = new FeeHead(Guid.NewGuid(), tenantId, yearId, category.Id, $"Tuition {Guid.NewGuid():N}",
+        var head = new FeeHead(Guid.NewGuid(), tenantId, yearId, category.Id, $"Tuition {Guid.NewGuid():N}"[..40],
             FeeHeadModule.Finance, true, null, income.Id);
         await services.GetRequiredService<IRepository<FeeHead, Guid>>().InsertAsync(head, autoSave: true);
         await uow.CompleteAsync();

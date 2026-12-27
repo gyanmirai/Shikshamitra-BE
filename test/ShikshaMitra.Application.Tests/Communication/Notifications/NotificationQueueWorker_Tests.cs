@@ -11,6 +11,7 @@ using ShikshaMitra.HostTenants;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Data;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
@@ -52,8 +53,10 @@ public class NotificationQueueWorker_Tests
 			.Code.ShouldBe(NotificationErrorCodes.StateConflict);
 	}
 
-	[Fact]
-	public async Task Worker_commits_each_claim_before_dispatch_and_caps_each_school_turn()
+	[Theory]
+	[InlineData(0)]
+	[InlineData(3)]
+	public async Task Worker_activates_delivery_only_for_committed_claims_and_caps_each_school_turn(int available)
 	{
 		var tenantId = Guid.NewGuid();
 		var now = new DateTime(2026, 11, 18, 9, 0, 0, DateTimeKind.Utc);
@@ -64,6 +67,8 @@ public class NotificationQueueWorker_Tests
 		var units = Substitute.For<IUnitOfWorkManager>();
 		var queue = Substitute.For<INotificationQueueRepository>();
 		var dispatcher = Substitute.For<INotificationDispatcher>();
+		var lazy = Substitute.For<IAbpLazyServiceProvider>();
+		lazy.LazyGetRequiredService<INotificationDispatcher>().Returns(dispatcher);
 		var trace = new List<string>();
 		IUnitOfWork? active = null;
 		units.Current.Returns(_ => active);
@@ -81,6 +86,7 @@ public class NotificationQueueWorker_Tests
 			.Returns(_ => {
 				active.ShouldNotBeNull();
 				trace.Add("claim");
+				if (available == 0) return Task.FromResult<IReadOnlyList<NotificationQueueClaim>>([]);
 				return Task.FromResult<IReadOnlyList<NotificationQueueClaim>>([new(Guid.NewGuid(), tenantId, Guid.NewGuid())]);
 			});
 		dispatcher.DispatchAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(_ => {
@@ -102,7 +108,7 @@ public class NotificationQueueWorker_Tests
 		using var services = new ServiceCollection().BuildServiceProvider();
 		var heartbeat = new NotificationDispatchHeartbeat(services.GetRequiredService<IServiceScopeFactory>(),
 			NullLogger<NotificationDispatchHeartbeat>.Instance);
-		var runner = new NotificationTenantQueueRunner(tenant, units, clock, queue, null!, dispatcher, heartbeat, maintenance,
+		var runner = new NotificationTenantQueueRunner(tenant, units, clock, queue, lazy, heartbeat, maintenance,
 			outcome, new(tenant, units, clock, Substitute.For<INotificationPersonalWriteLock>(),
 				new(Substitute.For<INotificationPersonalWriteLock>()), delivery, Empty<NotificationProviderEvent>(), dispatches,
 				intents, Empty<WhatsAppTemplateBinding>(), queries, Substitute.For<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
@@ -111,8 +117,10 @@ public class NotificationQueueWorker_Tests
 
 		await runner.RunAsync(3, default);
 
-		await dispatcher.Received(3).DispatchAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
-		await queue.Received(3).ClaimDispatchesAsync(new DateTimeOffset(now), 1, TimeSpan.FromMinutes(5), Arg.Any<CancellationToken>(), 1);
+		lazy.DidNotReceive().LazyGetRequiredService<NotificationDispatchPlanner>();
+		if (available == 0) lazy.DidNotReceive().LazyGetRequiredService<INotificationDispatcher>();
+		await dispatcher.Received(available).DispatchAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+		await queue.Received(Math.Max(1, available)).ClaimDispatchesAsync(new DateTimeOffset(now), 1, TimeSpan.FromMinutes(5), Arg.Any<CancellationToken>(), 1);
 	}
 
 	private static IRepository<T, Guid> Empty<T>() where T : class, Volo.Abp.Domain.Entities.IEntity<Guid>

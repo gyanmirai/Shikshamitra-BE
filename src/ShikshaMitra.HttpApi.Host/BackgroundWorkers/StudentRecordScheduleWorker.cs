@@ -24,7 +24,6 @@ public class StudentRecordScheduleWorker : AsyncPeriodicBackgroundWorkerBase
 		var filter = provider.GetRequiredService<IDataFilter>();
 		var tenant = provider.GetRequiredService<ICurrentTenant>();
 		var uows = provider.GetRequiredService<IUnitOfWorkManager>();
-		var application = provider.GetRequiredService<StudentRecordChangeApplication>();
 		var logger = provider.GetRequiredService<ILogger<StudentRecordScheduleWorker>>();
 		var executor = provider.GetRequiredService<Volo.Abp.Linq.IAsyncQueryableExecuter>();
 		System.Collections.Generic.List<(Guid Id, Guid? TenantId)> due;
@@ -38,6 +37,8 @@ public class StudentRecordScheduleWorker : AsyncPeriodicBackgroundWorkerBase
 			due = rows.Select(x => (x.Id, x.TenantId)).ToList();
 			await read.CompleteAsync();
 		}
+		if (due.Count == 0) return;
+		var application = provider.GetRequiredService<StudentRecordChangeApplication>();
 		foreach (var item in due)
 		{
 			try

@@ -18,11 +18,15 @@ namespace ShikshaMitra.Communication.Notifications;
 
 [RemoteService(false), DisableAuditing]
 public sealed class NotificationTenantQueueRunner(ICurrentTenant tenant, IUnitOfWorkManager units, IClock clock,
-	INotificationQueueRepository queue, NotificationDispatchPlanner planner, INotificationDispatcher dispatcher,
+	INotificationQueueRepository queue, IAbpLazyServiceProvider services,
 	NotificationDispatchHeartbeat heartbeat, NotificationLeaseRecoveryService recovery, NotificationOutcomeProjector projector,
 	WhatsAppProviderEventProcessor whatsappReceipts,
 	ILogger<NotificationTenantQueueRunner> logger, IConfiguration configuration) : ITransientDependency
 {
+	// Each school has a fresh scope. Empty polls need neither recipient resolution nor delivery providers.
+	private INotificationDispatcher Dispatcher => services.LazyGetRequiredService<INotificationDispatcher>();
+	private NotificationDispatchPlanner Planner => services.LazyGetRequiredService<NotificationDispatchPlanner>();
+
 	public async Task RunAsync(int batchSize, CancellationToken cancellationToken)
 	{
 		if (tenant.Id is not Guid tenantId || tenantId == Guid.Empty) throw new BusinessException(NotificationErrorCodes.TenantRequired);
@@ -54,7 +58,7 @@ public sealed class NotificationTenantQueueRunner(ICurrentTenant tenant, IUnitOf
 		if (claim != null)
 		{
 			if (claim.TenantId != pilot.TenantId) throw new BusinessException(NotificationErrorCodes.TenantRequired);
-			await heartbeat.RunAsync(claim, dispatcher, cancellationToken, pilot);
+			await heartbeat.RunAsync(claim, Dispatcher, cancellationToken, pilot);
 		}
 		await projector.RefreshTemplateTestPilotAsync(pilot, cancellationToken);
 	}
@@ -70,11 +74,11 @@ public sealed class NotificationTenantQueueRunner(ICurrentTenant tenant, IUnitOf
 			try
 			{
 				if (dispatch)
-					await heartbeat.RunAsync(claim, dispatcher, cancellationToken);
+					await heartbeat.RunAsync(claim, Dispatcher, cancellationToken);
 				else
 				{
 					using var unit = units.Begin(requiresNew: true, isTransactional: true);
-					var exclusions = await planner.PlanAsync(claim, cancellationToken);
+					var exclusions = await Planner.PlanAsync(claim, cancellationToken);
 					await unit.CompleteAsync(cancellationToken);
 					foreach (var item in exclusions)
 						logger.LogInformation("AcademicNotificationPlanningExclusion TenantId={TenantId} Channel={Channel} Reason={Reason} Count={Count}",

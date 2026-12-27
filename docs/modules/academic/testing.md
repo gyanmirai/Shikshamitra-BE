@@ -3,7 +3,7 @@ module: academic
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-11-23
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -124,6 +124,11 @@ Run a disposable PostgreSQL acceptance check before claiming provider-level para
 Do not repurpose a deployed school database for that test.
 
 ## Staff notification configuration checks
+
+Run `NotificationQueueWorker_Tests` and `NotificationDueScheduler_Tests` in the application test project after changing queue activation.
+Empty polls must skip the planner and dispatcher while recovery, receipts and projection still run.
+For a performance check, compare process CPU, allocated bytes and garbage collections for the same number of active synthetic schools with empty queues.
+Measure the first pass separately because reminder provisioning can write missing school defaults.
 
 ```powershell
 dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~AcademicNotificationStaffApi_Tests|FullyQualifiedName~AcademicNotificationRulePreviewApi_Tests|FullyQualifiedName~AcademicNotificationManualApi_Tests|FullyQualifiedName~LearningTaskNotificationEligibility_Tests"

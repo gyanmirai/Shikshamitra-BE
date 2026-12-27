@@ -1,181 +1,119 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
-using ShikshaMitra.HR.AttendanceAndLeaves;
-using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
-using ShikshaMitra.HR.Policies;
-using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
-using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
 [RemoteService(false)]
-public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, Guid> corrections,
-	IRepository<PayslipDocument, Guid> documents, IRepository<WorkCalendarPolicy, Guid> calendars,
-	IRepository<EmployeeAttendance, Guid> attendanceRecords,
-	IRepository<PayrollRunItemSnapshot, Guid> snapshots, ISalarySlipRepository slips,
-	SalarySlipAccessService access, IPayrollInputRevisionStore fence, PayslipCommandReceipts commandReceipts,
-	IRepository<PayrollPreviewRun, Guid> previewRuns, IRepository<PayrollPreviewEmployee, Guid> previewEmployees,
-	IRepository<PayrollRunReview, Guid> payrollReviews, PayslipCorrectionApproval approval) : ApplicationService, IPayslipCorrectionAppService
+public class PayslipCorrectionAppService(
+	PayslipCorrectionReader reader,
+	PayslipCorrectionApproval approval,
+	IPayrollInputRevisionStore fence,
+	IRepository<PayslipCorrection, Guid> corrections,
+	Lazy<PayslipCorrectionStart> start,
+	Lazy<PayslipCorrectionSource> source,
+	Lazy<PayslipCorrectionCalculator> calculator,
+	Lazy<PayslipCorrectionCompletion> completion,
+	Lazy<HrNotificationCapture> notifications) : ApplicationService, IPayslipCorrectionAppService
 {
-	private PayslipIssuanceService Issuance => LazyServiceProvider.LazyGetRequiredService<PayslipIssuanceService>();
-	private PayrollSnapshotRefresher Calculator => LazyServiceProvider.LazyGetRequiredService<PayrollSnapshotRefresher>();
-	private SalarySlipSnapshotWriter Writer => LazyServiceProvider.LazyGetRequiredService<SalarySlipSnapshotWriter>();
-	private EsiContinuityInvalidator Continuity => LazyServiceProvider.LazyGetRequiredService<EsiContinuityInvalidator>();
-	private PayrollScopedEmployeeResolver EmployeeScope => LazyServiceProvider.LazyGetRequiredService<PayrollScopedEmployeeResolver>();
-	private HrNotificationCapture Notifications => LazyServiceProvider.LazyGetRequiredService<HrNotificationCapture>();
-	private PayrollAdjustmentReader AdjustmentRules => LazyServiceProvider.LazyGetRequiredService<PayrollAdjustmentReader>();
-	private PayrollFinanceFunding Funding => LazyServiceProvider.LazyGetRequiredService<PayrollFinanceFunding>();
-	private RehirePayOverlapService RehirePay => LazyServiceProvider.LazyGetRequiredService<RehirePayOverlapService>();
-
-	private async Task EnsureReadAsync()
-	{
-		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
-		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View);
-	}
-	private async Task EnsureCompleteAsync()
-	{
-		await EnsureReadAsync();
-		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
-		// Only an approval workflow lets someone complete a correction without permission to prepare one.
-		if (!await approval.IsRequiredAsync()) await EnsureEditAsync();
-	}
-	private async Task EnsureEditAsync()
-	{
-		await EnsureReadAsync();
-		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.Add);
-		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments);
-	}
 	public async Task<List<PayslipCorrectionDto>> GetAsync(Guid documentId)
 	{
 		await EnsureReadAsync();
-		var document = await FindDocumentBasisAsync(documentId)
-			?? throw new EntityNotFoundException(typeof(PayslipDocument), documentId);
-		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
-		await ReadIssuedBasisAsync(document);
-		var history = new List<PayslipCorrectionDto>();
-		foreach (var correction in (await corrections.GetListAsync(x => x.SalarySlipId == document.SalarySlipId))
-			.OrderByDescending(x => x.CreationTime))
-			history.Add(await WithApprovalAsync(correction));
-		return history;
+		return await reader.GetAsync(documentId);
 	}
+
+	[UnitOfWork(true)]
+	public virtual async Task<PayslipCorrectionDto> StartAsync(StartPayslipCorrectionDto input)
+	{
+		await EnsureEditAsync();
+		await fence.LockAsync();
+		return await start.Value.StartAsync(input);
+	}
+
+	[UnitOfWork(true)]
+	public virtual async Task<PayslipCorrectionDto> CalculateAsync(Guid id, CalculatePayslipCorrectionDto input)
+	{
+		await EnsureEditAsync();
+		await fence.LockAsync();
+		var correction = await source.Value.ForWriteAsync(id);
+		var slip = await source.Value.ForChangeAsync(correction, input.ConcurrencyStamp);
+		var revision = await fence.LockMonthAsync(correction.SourceMonth);
+		await calculator.Value.CalculateAsync(correction, slip, input, revision);
+		await corrections.UpdateAsync(correction, autoSave: true);
+		return await reader.WithApprovalAsync(correction);
+	}
+
 	[UnitOfWork(true)]
 	public virtual async Task<PayslipCorrectionDto> ReviewAsync(Guid id, PayslipCorrectionActionDto input)
 	{
 		await EnsureEditAsync();
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Add);
 		await fence.LockAsync();
-		var correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
+		var correction = await source.Value.ForWriteAsync(id);
+		var slip = await source.Value.ForChangeAsync(correction, input.ConcurrencyStamp);
 		var revision = await fence.LockMonthAsync(correction.SourceMonth);
-		var candidate = JsonSerializer.Deserialize<RunPayrollItem>(correction.CandidateJson ?? "null")
-			?? throw new BusinessException(HRErrorCodes.PayslipConflict);
-		EnsureSameCalculation(candidate, await RecalculateAsync(correction));
-		var snapshot = new PayrollRunItemSnapshot(GuidGenerator.Create(), correction.TenantId,
-			correction.SourceMonth, correction.EmployeeId);
-		PayrollRunProjection.ApplySnapshotValues(snapshot, candidate, JsonSerializer.Serialize(candidate.IssueCodes),
-			JsonSerializer.Serialize(candidate.AttendancePolicyWarnings), JsonSerializer.Serialize(candidate.EarningComponents),
-			JsonSerializer.Serialize(candidate.DeductionComponents), JsonSerializer.Serialize(candidate.EmployerContributions),
-			JsonSerializer.Serialize(candidate.PayrollAdjustments));
-		PayrollLockPreconditionGuard.EnsureNoBlockingSetupIssues([correction.EmployeeId],
-			new Dictionary<Guid, PayrollRunItemSnapshot> { [correction.EmployeeId] = snapshot }, correction.SourceMonth);
+		await calculator.Value.VerifyForReviewAsync(correction, slip);
 		correction.Review(revision, CurrentUser.Id ?? Guid.Empty, Clock.Now);
 		await corrections.UpdateAsync(correction, autoSave: true);
-		await Notifications.PayslipCorrectionReviewedAsync(correction);
-		return await WithApprovalAsync(correction);
+		await notifications.Value.PayslipCorrectionReviewedAsync(correction);
+		return await reader.WithApprovalAsync(correction);
 	}
+
 	[UnitOfWork(true)]
 	public virtual async Task<PayslipCorrectionDto> CancelAsync(Guid id, PayslipCorrectionActionDto input)
 	{
 		await EnsureEditAsync();
 		await fence.LockAsync();
-		var existing = await corrections.GetAsync(id);
-		await access.EnsureEmployeeWriteAllowedAsync(existing.EmployeeId);
-		if (existing.Status == "CANCELLED") return ToDto(existing);
-		var correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
+		var correction = await source.Value.ForWriteAsync(id);
+		if (correction.Status == "CANCELLED") return PayslipCorrectionReader.ToDto(correction);
+		await source.Value.ForChangeAsync(correction, input.ConcurrencyStamp);
 		correction.Cancel(CurrentUser.Id ?? Guid.Empty, Clock.Now);
 		await corrections.UpdateAsync(correction, autoSave: true);
-		return ToDto(correction);
-	}
-	private async Task<PayslipCorrection> LoadForChangeAsync(Guid id, string stamp)
-	{
-		var correction = await corrections.GetAsync(id);
-		await access.EnsureEmployeeWriteAllowedAsync(correction.EmployeeId);
-		var source = await documents.GetAsync(correction.SourceDocumentId);
-		var basis = await ReadDocumentBasisAsync(source);
-		EnsureCorrectionSource(correction, source, basis);
-		if (string.IsNullOrWhiteSpace(stamp) || correction.ConcurrencyStamp != stamp || !correction.IsActive ||
-			(await Issuance.GetCurrentAsync(correction.SalarySlipId)).Id != correction.SourceDocumentId)
-			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		var slip = await slips.GetAsync(correction.SalarySlipId);
-		if (slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
-			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		return correction;
+		return PayslipCorrectionReader.ToDto(correction);
 	}
 
-	private async Task<PayslipCorrectionDto> WithApprovalAsync(PayslipCorrection correction) =>
-		ToDto(correction) with { Approval = await approval.DescribeAsync(correction) };
-
-	private static PayslipCorrectionDto ToDto(PayslipCorrection value)
+	[UnitOfWork(true)]
+	public virtual async Task<PayslipCorrectionDto> ApplyAsync(Guid id, PayslipCorrectionActionDto input)
 	{
-		using var original = JsonDocument.Parse(value.OriginalSnapshotJson);
-		var facts = original.RootElement;
-		return new(value.Id, value.SourceDocumentId, value.Reason, value.Status, value.ConcurrencyStamp,
-			value.CandidateJson == null ? null : JsonSerializer.Deserialize<RunPayrollItem>(value.CandidateJson),
-			value.ReviewedBy, value.ReviewedAt, value.ResultDocumentId, value.SettlementMonth)
-		{
-			SourceMonth = value.SourceMonth,
-			AttendanceEvidenceVersion = value.CorrectionBasisVersion,
-			Attendance = ReadAttendance(value),
-			Adjustments = PayslipCorrectionLines.ToDtos(PayslipCorrectionLines.Read(value), value),
-			OriginalAdjustments = PayslipCorrectionLines.ToDtos(PayslipCorrectionLines.ReadOriginal(value), value),
-			OriginalEarningComponents = ReadAmounts(facts, nameof(PayrollRunItemSnapshot.EarningComponentsJson)),
-			OriginalDeductionComponents = ReadAmounts(facts, nameof(PayrollRunItemSnapshot.DeductionComponentsJson)),
-			OriginalNetPay = facts.GetProperty("NetPay").GetDecimal(),
-			OriginalDeductions = facts.GetProperty("TotalDeduction").GetDecimal(),
-			OriginalEarnings = facts.GetProperty("NetPay").GetDecimal() + facts.GetProperty("TotalDeduction").GetDecimal(),
-			OriginalEmployerCost = facts.GetProperty("EmployerCost").GetDecimal()
-		};
+		await EnsureCompleteAsync();
+		await fence.LockAsync();
+		return await completion.Value.CompleteAsync(id, input.ConcurrencyStamp, CurrentUser.Id ?? Guid.Empty, null);
 	}
 
-	private static List<PayslipCorrectionAmountDto> ReadAmounts(JsonElement facts, string field) =>
-		(JsonSerializer.Deserialize<List<RunPayrollComponentItem>>(facts.GetProperty(field).GetString() ?? "[]") ?? [])
-			.Select(x => new PayslipCorrectionAmountDto(x.Name, x.Amount)).ToList();
-
-	private static List<PayslipCorrectionAttendanceDto> ReadAttendance(PayslipCorrection value)
+	[UnitOfWork(true)]
+	public virtual async Task<PayslipCorrectionDto> SettleAsync(Guid id, SettlePayslipCorrectionDto input)
 	{
-		if (!value.CorrectionBasisVersion.HasValue)
-			return JsonSerializer.Deserialize<List<PayslipCorrectionAttendanceDto>>(value.AttendanceJson)!;
-		var basis = ReadCorrectionBasis(value);
-		var candidate = FrozenPayslipAttendanceReplay.Read(basis, value.AttendanceJson);
-		return basis.Days.Zip(candidate.Days).Zip(candidate.Results).Select(item => new PayslipCorrectionAttendanceDto
-		{
-			Date = item.First.First.Date,
-			RecordPresent = item.First.Second.RecordPresent,
-			Status = item.Second.Classified ?? EmployeeAttendanceStatusType.FullDayLeave,
-			TimeIn = item.First.Second.In.LegacyValue,
-			TimeOut = item.First.Second.Out.LegacyValue,
-			SchoolLocalTimeIn = FrozenPayslipAttendanceReplay.Clock(item.First.Second.In.SchoolClock),
-			SchoolLocalTimeOut = FrozenPayslipAttendanceReplay.Clock(item.First.Second.Out.SchoolClock),
-			RequiresExplicitPunchEdit = item.First.First.Mode.HasValue && item.First.First.Mode != FrozenAttendanceMode.ApprovedHalfNoAttendance,
-			AttendanceReadOnly = !item.First.First.EmploymentEligible || item.First.First.UnresolvedHalfDayContext ||
-				item.First.First.Mode == FrozenAttendanceMode.ApprovedHalfNoAttendance,
-			HasApprovedHalfDay = item.First.First.ApprovedLeaveId.HasValue,
-			ApprovedPaidUnits = item.First.First.ApprovedLeaveId.HasValue ? item.First.First.LeaveUnits?.PaidUnits : null,
-			ApprovedUnpaidUnits = item.First.First.ApprovedLeaveId.HasValue ? item.First.First.LeaveUnits?.UnpaidUnits : null,
-			CanEditPunches = item.First.First.Mode != FrozenAttendanceMode.ApprovedHalfStatusOnly &&
-				item.First.First.Mode != FrozenAttendanceMode.ApprovedHalfNoAttendance,
-			CanReplacePunches = item.First.First.SchoolTimeZoneId != null,
-			CanRestoreOriginalPunches = value.IsActive && item.First.First.EmploymentEligible && FrozenPayslipAttendanceReplay.CanRestore(item.First.First)
-		}).ToList();
+		await EnsureCompleteAsync();
+		await fence.LockAsync();
+		return await completion.Value.CompleteAsync(id, input.ConcurrencyStamp, CurrentUser.Id ?? Guid.Empty, input);
+	}
+
+	private async Task EnsureReadAsync()
+	{
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View);
+	}
+
+	private async Task EnsureEditAsync()
+	{
+		await EnsureReadAsync();
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.Add);
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments);
+	}
+
+	private async Task EnsureCompleteAsync()
+	{
+		await EnsureReadAsync();
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
+		// Only an approval workflow lets someone complete a correction without permission to prepare one.
+		if (!await approval.IsRequiredAsync()) await EnsureEditAsync();
 	}
 }

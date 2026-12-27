@@ -4,12 +4,18 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
-public partial class PayslipCorrectionAppService
+/// <summary>Validates the original attendance basis through all document revisions.</summary>
+public class PayslipCorrectionEvidence(
+	IRepository<PayslipDocument, Guid> documents,
+	IAsyncQueryableExecuter queries) : ITransientDependency
 {
-	private static void EnsureCorrectionSource(PayslipCorrection correction, PayslipDocument source, FrozenPayrollAttendanceBasis? basis)
+	internal static void EnsureCorrectionSource(PayslipCorrection correction, PayslipDocument source, FrozenPayrollAttendanceBasis? basis)
 	{
 		if (source.Id != correction.SourceDocumentId || source.TenantId != correction.TenantId)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
@@ -19,21 +25,21 @@ public partial class PayslipCorrectionAppService
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 	}
 
-	private async Task<FrozenPayrollAttendanceBasis?> ReadDocumentBasisAsync(PayslipDocument document, bool exactReplay = false)
+	internal async Task<FrozenPayrollAttendanceBasis?> ReadDocumentBasisAsync(PayslipDocument document, bool exactReplay = false)
 	{
 		try { return await ReadIssuedBasisAsync(PayslipDocumentBasisEvidence.FromDocument(document)); }
 		catch (BusinessException) when (exactReplay) { throw new BusinessException(HRErrorCodes.PayslipConflict); }
 	}
 
-	private async Task<PayslipDocumentBasisEvidence?> FindDocumentBasisAsync(Guid documentId)
+	internal async Task<PayslipDocumentBasisEvidence?> FindDocumentBasisAsync(Guid documentId)
 	{
 		var query = await documents.GetQueryableAsync();
-		return await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == documentId)
+		return await queries.FirstOrDefaultAsync(query.Where(x => x.Id == documentId)
 			.Select(x => new PayslipDocumentBasisEvidence(x.Id, x.TenantId, x.SalarySlipId, x.EmployeeId,
 				x.MonthYear, x.Revision, x.CorrectionBasisVersion, x.CorrectionBasisJson)));
 	}
 
-	private async Task<FrozenPayrollAttendanceBasis?> ReadIssuedBasisAsync(PayslipDocumentBasisEvidence document)
+	internal async Task<FrozenPayrollAttendanceBasis?> ReadIssuedBasisAsync(PayslipDocumentBasisEvidence document)
 	{
 		var basis = PayslipIssuanceService.ValidateDocumentBasis(document);
 		if (basis?.RootSourceDocumentId is Guid rootId && document.Id != rootId)
@@ -46,7 +52,7 @@ public partial class PayslipCorrectionAppService
 		return basis;
 	}
 
-	private static FrozenPayrollAttendanceBasis ReadCorrectionBasis(PayslipCorrection correction)
+	internal static FrozenPayrollAttendanceBasis ReadCorrectionBasis(PayslipCorrection correction)
 	{
 		var basis = FrozenPayrollAttendanceBasis.Read(correction.CorrectionBasisVersion, correction.OriginalAttendanceEvidenceJson);
 		if (basis is null || basis.RootSourceDocumentId != correction.RootSourceDocumentId ||
@@ -56,6 +62,6 @@ public partial class PayslipCorrectionAppService
 		return basis;
 	}
 
-	private static bool SameBasis(FrozenPayrollAttendanceBasis left, FrozenPayrollAttendanceBasis right) =>
+	internal static bool SameBasis(FrozenPayrollAttendanceBasis left, FrozenPayrollAttendanceBasis right) =>
 		JsonElement.DeepEquals(JsonSerializer.SerializeToElement(left), JsonSerializer.SerializeToElement(right));
 }

@@ -34,6 +34,7 @@ public partial class SalarySlip
 
 	internal void BeginUnpaidCorrection()
 	{
+		EnsureNoPaymentException();
 		if (Status != SalarySlipStatus.Finalized)
 			throw new Volo.Abp.BusinessException(HRErrorCodes.PayslipConflict);
 		Status = SalarySlipStatus.Draft;
@@ -52,6 +53,7 @@ public partial class SalarySlip
 
 	public void RecordPayment(DateTimeOffset paidAt, string reference, Guid actor, Guid requestId)
 	{
+		EnsureNoPaymentException();
 		if (string.IsNullOrWhiteSpace(reference)) throw new Volo.Abp.BusinessException(HRErrorCodes.PayslipConflict);
 		if (HasPayment(paidAt, reference, requestId)) return;
 		if (Status != SalarySlipStatus.Finalized || string.IsNullOrWhiteSpace(reference) || reference.Trim().Length > 200 ||

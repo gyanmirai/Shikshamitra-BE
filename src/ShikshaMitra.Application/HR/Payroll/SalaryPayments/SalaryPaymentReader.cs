@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees.Payroll;
@@ -20,6 +19,7 @@ public partial class SalaryPaymentReader(
 	ISalarySlipRepository slips,
 	IRepository<PayslipCorrection, Guid> corrections,
 	IEmployeePayrollDetailsRepository bankDetails,
+	ISalaryPaymentProtection protection,
 	SalarySlipAccessService access,
 	IAsyncQueryableExecuter query,
 	ICurrentTenant tenant,
@@ -28,13 +28,18 @@ public partial class SalaryPaymentReader(
 	internal sealed record BankAccount(string? BankName, string? BranchName, string? Holder, string? Number, string? Ifsc);
 	internal sealed record Payslip(Guid DocumentId, Guid EmployeeId, string EmployeeName, string? EmployeeCode, decimal NetPay,
 		bool IsPaid, DateTimeOffset? PaidAt, string? PaymentReference, bool IsOwn, bool CorrectionPending, BankAccount Bank,
-		string? SheetIssue, bool BankDetailsChanged);
+		string? SheetIssue, bool BankDetailsChanged)
+	{
+		public string? BankRevision { get; init; }
+		public SalaryPaymentException? PaymentException { get; init; }
+		public Guid? PaymentRecordedBy { get; init; }
+	}
 
 	internal async Task<List<Payslip>> ReadAsync(string month)
 	{
 		var staff = await access.GetIssuedHistoryEmployeesAsync();
-		var tenantId = tenant.Id;
-		var actor = user.Id;
+		if (tenant.Id is not { } tenantId || user.Id is not { } actor)
+			throw new Volo.Abp.Authorization.AbpAuthorizationException();
 		var issued = (await documents.GetQueryableAsync()).Where(x => x.TenantId == tenantId && x.MonthYear == month);
 		var finalized = (await slips.GetQueryableAsync()).Where(x => x.TenantId == tenantId && x.MonthYear == month &&
 			(x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid));
@@ -48,7 +53,8 @@ public partial class SalaryPaymentReader(
 			select new
 			{
 				document.Id, SlipId = slip.Id, document.EmployeeId, employee.FirstName, employee.LastName, employee.EmployeeCode,
-				slip.NetSalary, slip.Status, slip.PaidAt, slip.PaymentReference, IsOwn = actor != null && employee.UserId == actor
+				slip.NetSalary, slip.Status, slip.PaidAt, slip.PaymentReference, slip.PaymentRecordedBy, IsOwn = employee.UserId == actor,
+				SlipProperties = slip.ExtraProperties, IssuedProperties = document.ExtraProperties
 			});
 		if (rows.Count == 0) return [];
 
@@ -58,22 +64,27 @@ public partial class SalaryPaymentReader(
 				.Select(x => new { x.EmployeeId, x.BankName, x.BranchName, x.AccountHolderName, x.AccountNumber, x.IfscCode })))
 			.ToDictionary(x => x.EmployeeId, x => new BankAccount(Clean(x.BankName), Clean(x.BranchName),
 				Clean(x.AccountHolderName), Clean(x.AccountNumber), Clean(x.IfscCode)?.ToUpperInvariant()));
-		var unpaid = rows.Where(x => x.Status == SalarySlipStatus.Finalized).ToList();
-		var pending = await ReadPendingCorrectionsAsync(unpaid.Select(x => x.SlipId).ToList());
-		var unpaidIds = unpaid.Select(x => x.Id).ToList();
-		// Issued facts are encrypted, so read them only for payslips that can still be paid.
-		var facts = (await query.ToListAsync(issued.Where(x => unpaidIds.Contains(x.Id))
-			.Select(x => new { x.Id, x.FactsJson }))).ToDictionary(x => x.Id, x => x.FactsJson);
+		var pending = await ReadPendingCorrectionsAsync(rows.Select(x => x.SlipId).ToList());
 
 		return rows.Select(row =>
 		{
 			var account = accounts.GetValueOrDefault(row.EmployeeId) ?? new BankAccount(null, null, null, null, null);
 			var isPaid = row.Status == SalarySlipStatus.Paid;
 			var correctionPending = pending.Contains(row.SlipId);
+			var (item, confirmed) = SalarySlip.Settlement(row.SlipProperties);
+			var issue = item is { Resolution: null } ? SalaryBankSheetIssues.ExceptionPending :
+				isPaid ? null : FindSheetIssue(row.NetSalary, correctionPending, account);
+			string Revision(Guid? reviewer, Guid? exceptionId) => protection.BankRevision(tenantId, row.Id, row.EmployeeId,
+				reviewer, exceptionId, account.BankName, account.BranchName, account.Holder, account.Number, account.Ifsc);
 			return new Payslip(row.Id, row.EmployeeId, $"{row.FirstName} {row.LastName}".Trim(), row.EmployeeCode, row.NetSalary,
-				isPaid, row.PaidAt, row.PaymentReference, row.IsOwn, correctionPending, account,
-				isPaid ? null : FindSheetIssue(row.NetSalary, correctionPending, account),
-				!isPaid && facts.TryGetValue(row.Id, out var json) && DiffersFromPayslip(json, account));
+				isPaid, confirmed?.PaidAt ?? row.PaidAt, confirmed?.DisplayReference(tenantId, protection) ??
+					SalaryPaymentException.MaskReference(row.PaymentReference), row.IsOwn, correctionPending, account, issue,
+				!isPaid && SalaryBankReview.HasChanged(row.IssuedProperties, Revision(null, null)))
+			{
+				BankRevision = isPaid || issue != null ? null : Revision(actor, item?.Id),
+				PaymentException = item,
+				PaymentRecordedBy = row.PaymentRecordedBy
+			};
 		}).ToList();
 	}
 
@@ -91,19 +102,6 @@ public partial class SalaryPaymentReader(
 		if (account.Number is null || !AccountNumberPattern().IsMatch(account.Number)) return SalaryBankSheetIssues.AccountNumberInvalid;
 		if (account.Ifsc is null || !IfscPattern().IsMatch(account.Ifsc)) return SalaryBankSheetIssues.IfscInvalid;
 		return account.Holder is null ? SalaryBankSheetIssues.AccountHolderMissing : null;
-	}
-
-	/// <summary>A payslip issued without bank details has nothing to compare with.</summary>
-	internal static bool DiffersFromPayslip(string factsJson, BankAccount account)
-	{
-		using var facts = JsonDocument.Parse(factsJson);
-		var issuedNumber = Text(nameof(SalarySlipDto.MaskedAccountNumber));
-		if (issuedNumber is null) return false;
-		return issuedNumber != SalarySlipProjectionFormatting.MaskAccountNumber(account.Number) ||
-			!string.Equals(Text(nameof(SalarySlipDto.IfscCode)), account.Ifsc, StringComparison.OrdinalIgnoreCase);
-
-		string? Text(string name) => facts.RootElement.TryGetProperty(name, out var value) &&
-			value.ValueKind == JsonValueKind.String ? Clean(value.GetString()) : null;
 	}
 
 	private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

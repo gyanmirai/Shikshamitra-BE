@@ -43,6 +43,7 @@ public partial class PayslipCorrectionAppService
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var basis = await ReadDocumentBasisAsync(document);
 		var slip = await slips.GetAsync(document.SalarySlipId);
+		slip.EnsureNoPaymentException();
 		if (slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		if (repeated is not null) return ToDto(repeated);

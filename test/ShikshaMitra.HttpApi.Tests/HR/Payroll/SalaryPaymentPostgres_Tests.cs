@@ -47,7 +47,7 @@ public sealed class SalaryPaymentPostgresFactory : PayslipPostgresTestFactory
 
 [Trait("Database", "PostgreSQL")]
 [Collection(ApiTestCollection.Name)]
-public class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
+public partial class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 {
 	private const string Root = "/api/payroll/salary-payments";
 	private const string View = ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View;
@@ -77,17 +77,20 @@ public class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 		var noBank = await CreateStaffAsync("PaymentNoBank", "1000000003");
 		var correcting = await CreateStaffAsync("PaymentCorrecting", "1000000004");
 		var own = await CreateStaffAsync("PaymentOwn", "1000000005");
+		var unknown = await CreateStaffAsync("PaymentUnknown", "1000000006");
 		await SetBankAsync(ready, "0012345678", "Synthetic, Ready");
 		await SetBankAsync(changed, "2222222222", "=1+1");
 		await SetBankAsync(correcting, "4444444444", "Synthetic Correcting");
 		await SetBankAsync(own, "5555555555", "Synthetic Own");
-		var run = await workflow.CalculateAsync(month);
-		foreach (var id in new[] { ready, changed, noBank, correcting, own })
+		Guid[] staff = [ready, changed, noBank, correcting, own, unknown];
+		var run = await workflow.CalculateWithTdsReviewAsync(month, staff);
+		foreach (var id in staff)
 		{
 			await workflow.ReviewAsync(run.Id, id, month);
 			await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(run.Id, id, month));
 		}
-		await SetBankAsync(changed, "3333333333", "=1+1");
+		// A different destination can have the same last four digits and IFSC.
+		await SetBankAsync(changed, "3333332222", "=1+1");
 		await InTenantAsync(factory, async services =>
 		{
 			var actor = Guid.Parse(TestAuthHandler.TestUserId);
@@ -99,7 +102,7 @@ public class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 		});
 
 		var list = await GetAsync(api);
-		list.Count.ShouldBe(5);
+		list.Count.ShouldBe(6);
 		Row(ready).ShouldSatisfyAllConditions(
 			x => x.SheetIssue.ShouldBeNull(),
 			x => x.MaskedAccountNumber!.ShouldEndWith("5678"),
@@ -117,7 +120,8 @@ public class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 		Row(correcting).CorrectionPending.ShouldBeTrue();
 
 		// Access: reading needs View, recording needs Add, and the sheet also needs the right to see full account numbers.
-		var sheetInput = new CreateSalaryBankSheetDto { MonthYear = period, DocumentIds = [Row(ready).DocumentId, Row(changed).DocumentId, Row(own).DocumentId] };
+		var selection = new List<Guid> { Row(ready).DocumentId, Row(changed).DocumentId, Row(own).DocumentId };
+		var sheetInput = Sheet(selection);
 		var record = new RecordSalaryPaymentsDto
 		{
 			MonthYear = period, IdempotencyKey = Guid.NewGuid(), PaidAt = DateTimeOffset.UtcNow.AddMinutes(-5), Reference = "NEFT batch 1",
@@ -126,10 +130,12 @@ public class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 		using (var none = Client("__none__")) (await none.GetAsync($"{Root}?monthYear={period}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		using (var viewer = Client(View))
 		{
-			(await GetAsync(viewer)).Count.ShouldBe(5);
+			(await GetAsync(viewer)).Count.ShouldBe(6);
 			(await viewer.PostAsJsonAsync(Root + "/record", record, Json)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 			(await viewer.PostAsJsonAsync(Root + "/bank-sheet", sheetInput, Json)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		}
+		using (var writer = Client(Issue))
+			(await writer.PostAsJsonAsync(Root + "/record", record, Json)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		foreach (var partial in new[] { $"{View},{Issue}", $"{View},{Issue},{PayrollEdit}", $"{View},{Issue},{StaffEdit}", $"{View},{PayrollEdit},{StaffEdit}" })
 			using (var limited = Client(partial))
 				(await limited.PostAsJsonAsync(Root + "/bank-sheet", sheetInput, Json)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
@@ -145,7 +151,30 @@ public class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 			await ShouldFailAsync(await api.PostAsJsonAsync(Root + "/bank-sheet",
 				new CreateSalaryBankSheetDto { MonthYear = period, DocumentIds = [Row(ready).DocumentId, Row(blocked).DocumentId] }, Json),
 				HRErrorCodes.SalaryBankSheetChanged);
-		using (var response = await api.PostAsJsonAsync(Root + "/bank-sheet", sheetInput, Json))
+		var export = Root + "/bank-sheet";
+		await ShouldFailAsync(await api.PostAsJsonAsync(export, new { monthYear = period, documentIds = selection }), HRErrorCodes.SalaryBankSheetChanged);
+		sheetInput.ConfirmChangedDetails = false;
+		await ShouldFailAsync(await api.PostAsJsonAsync(export, sheetInput), HRErrorCodes.SalaryBankSheetChanged);
+		sheetInput.ConfirmChangedDetails = true;
+		await SetBankAsync(changed, "9999992222", "=1+1");
+		await ShouldFailAsync(await api.PostAsJsonAsync(export, sheetInput), HRErrorCodes.SalaryBankSheetChanged);
+		list = await GetAsync(api);
+		sheetInput = Sheet(selection);
+		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PatchAsJsonAsync(
+			$"/api/employees/{changed}/payroll/profile-details", new EmployeePayrollProfileDetailsPatch
+			{
+				BankDetails = new()
+				{
+					BankName = "State Bank of India", BranchName = "Main Branch", AccountHolderName = "Updated holder",
+					AccountNumber = "9999992222", IfscCode = "SBIN0001234"
+				}
+			}));
+		await ShouldFailAsync(await api.PostAsJsonAsync(export, sheetInput), HRErrorCodes.SalaryBankSheetChanged);
+		(await AuditCountAsync("revealed", " salary bank sheet.")).ShouldBe(0);
+		await SetBankAsync(changed, "3333333333", "=1+1");
+		list = await GetAsync(api);
+		sheetInput = Sheet(selection);
+		using (var response = await api.PostAsJsonAsync(export, sheetInput, Json))
 		{
 			await EsiPayrollWorkflowScenario.RequireSuccess(response);
 			response.Headers.CacheControl!.NoStore.ShouldBeTrue();
@@ -164,11 +193,14 @@ public class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 			workbook.Worksheet("Summary").Cell(6, 2).GetValue<decimal>()
 				.ShouldBe(Row(ready).NetPay + Row(changed).NetPay + Row(own).NetPay);
 			var checks = workbook.Worksheet("Check before paying").RowsUsed().Skip(1).Select(x => x.Cell(5).GetString()).ToList();
-			checks.Count.ShouldBe(3);
+			checks.Count.ShouldBe(4);
 			checks.ShouldContain("Bank details are missing.");
 			checks.ShouldContain("A payslip correction is pending.");
 		}
 		(await AuditCountAsync("revealed", " salary bank sheet.")).ShouldBe(3);
+		using (var repeat = await api.PostAsJsonAsync(export, sheetInput, Json))
+			await EsiPayrollWorkflowScenario.RequireSuccess(repeat);
+		(await AuditCountAsync("revealed", " salary bank sheet.")).ShouldBe(6);
 		(await GetAsync(api)).ShouldAllBe(x => !x.IsPaid, "Preparing a sheet must not record a payment.");
 
 		record.PaidAt = DateTimeOffset.UtcNow.AddMinutes(10);
@@ -189,10 +221,13 @@ public class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 		};
 		(await RecordAsync(other)).ShouldBe([SalaryPaymentOutcomes.AlreadyPaid]);
 		list = await GetAsync(api);
-		Row(ready).ShouldSatisfyAllConditions(x => x.IsPaid.ShouldBeTrue(), x => x.PaymentReference.ShouldBe("NEFT batch 1"), x => x.SheetIssue.ShouldBeNull());
+		Row(ready).ShouldSatisfyAllConditions(x => x.IsPaid.ShouldBeTrue(), x => x.PaymentReference.ShouldBe("••••ch 1"), x => x.SheetIssue.ShouldBeNull());
 		list.Count(x => x.IsPaid).ShouldBe(2);
 		await ShouldFailAsync(await api.PostAsJsonAsync(Root + "/bank-sheet",
 			new CreateSalaryBankSheetDto { MonthYear = period, DocumentIds = [Row(ready).DocumentId] }, Json), HRErrorCodes.SalaryBankSheetChanged);
+
+		await VerifyExceptionsAsync(factory, api, period, Row(ready), Row(changed), Row(own), Row(correcting));
+		await VerifyUnrecordedTransferAsync(factory, api, period, Row(unknown));
 
 		// Two operators recording the same payslip together: one payment is kept and the other is told.
 		var race = await Task.WhenAll(new[] { "First operator", "Second operator" }.Select(reference => RecordAsync(new()
@@ -211,23 +246,29 @@ public class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 				await CopyPayslipAsync(database, Row(correcting).EmployeeId, 1000);
 			});
 			var before = factory.Barrier.ReadCounts.Selects;
-			(await GetAsync(api)).Count.ShouldBe(1005);
+			(await GetAsync(api)).Count.ShouldBe(1006);
 			var selects = factory.Barrier.ReadCounts.Selects - before;
 			var timings = new List<long>();
 			for (var i = 0; i < 10; i++) timings.Add(await TimeAsync(async () => list = await GetAsync(api)));
 			var batch = list.Where(x => !x.IsPaid && x.SheetIssue is null && !x.IsOwnPayslip).Select(x => x.DocumentId).ToList();
 			batch.Count.ShouldBe(1000);
 			var sheet = await TimeAsync(async () => await EsiPayrollWorkflowScenario.RequireSuccess(await api.PostAsJsonAsync(Root + "/bank-sheet",
-				new CreateSalaryBankSheetDto { MonthYear = period, DocumentIds = batch }, Json)));
+				Sheet(batch), Json)));
 			var recorded = await TimeAsync(async () => (await RecordAsync(new()
 			{
 				MonthYear = period, IdempotencyKey = Guid.NewGuid(), PaidAt = record.PaidAt, Reference = "Large batch", DocumentIds = batch
 			})).ShouldAllBe(x => x == SalaryPaymentOutcomes.Recorded));
-			output.WriteLine($"1005 payslips: {selects} selects, list max {timings.Max()} ms, sheet {sheet} ms, record 1000 {recorded} ms");
+			output.WriteLine($"1006 payslips: {selects} selects, list max {timings.Max()} ms, sheet {sheet} ms, record 1000 {recorded} ms");
 			selects.ShouldBeLessThan(40, "Reading a month must not query once per person.");
 		}
 
 		SalaryPaymentRowDto Row(Guid employeeId) => list.Single(x => x.EmployeeId == employeeId);
+
+		CreateSalaryBankSheetDto Sheet(List<Guid> ids) => new()
+		{
+			MonthYear = period, DocumentIds = ids, ConfirmChangedDetails = true,
+			BankRevisions = list.Where(x => ids.Contains(x.DocumentId)).ToDictionary(x => x.DocumentId, x => x.BankRevision!)
+		};
 
 		async Task<Guid> CreateStaffAsync(string name, string insuranceNumber)
 		{

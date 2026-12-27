@@ -4,6 +4,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
 using FluentValidation;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Auditing;
 
 namespace ShikshaMitra.HR.Payroll.SalaryPayments;
 
@@ -15,6 +16,7 @@ public static class SalaryPaymentLimits
 /// <summary>Why an unpaid payslip cannot be placed on the bank sheet.</summary>
 public static class SalaryBankSheetIssues
 {
+	public const string ExceptionPending = "EXCEPTION_PENDING";
 	public const string CorrectionPending = "CORRECTION_PENDING";
 	public const string NothingToPay = "NOTHING_TO_PAY";
 	public const string BankDetailsMissing = "BANK_DETAILS_MISSING";
@@ -25,6 +27,7 @@ public static class SalaryBankSheetIssues
 
 public static class SalaryPaymentOutcomes
 {
+	public const string ExceptionPending = "EXCEPTION_PENDING";
 	public const string Recorded = "RECORDED";
 	public const string AlreadyPaid = "ALREADY_PAID";
 	public const string OwnPayslip = "OWN_PAYSLIP";
@@ -42,12 +45,17 @@ public record SalaryPaymentRowDto(Guid DocumentId, Guid EmployeeId, string Emplo
 	public bool CorrectionPending { get; init; }
 	public bool IsOwnPayslip { get; init; }
 	public bool BankDetailsChanged { get; init; }
+	public string? BankRevision { get; init; }
+	public bool CanOpenException { get; init; }
+	public SalaryPaymentExceptionDto? PaymentException { get; init; }
 }
 
 public record SalaryPaymentMonthDto(string MonthYear, List<SalaryPaymentRowDto> Items);
 
 public class CreateSalaryBankSheetDto
 {
+	[DisableAuditing] public Dictionary<Guid, string> BankRevisions { get; set; } = [];
+	public bool ConfirmChangedDetails { get; set; }
 	[Required, StringLength(7)] public string MonthYear { get; set; } = string.Empty;
 	[Required, MinLength(1), MaxLength(SalaryPaymentLimits.MaxSelection)] public List<Guid> DocumentIds { get; set; } = [];
 }
@@ -58,7 +66,7 @@ public class RecordSalaryPaymentsDto
 	[Required, MinLength(1), MaxLength(SalaryPaymentLimits.MaxSelection)] public List<Guid> DocumentIds { get; set; } = [];
 	public Guid IdempotencyKey { get; set; }
 	public DateTimeOffset PaidAt { get; set; }
-	[Required, StringLength(200)] public string Reference { get; set; } = string.Empty;
+	[Required, StringLength(200), DisableAuditing] public string Reference { get; set; } = string.Empty;
 }
 
 public class RecordSalaryPaymentsDtoValidator : AbstractValidator<RecordSalaryPaymentsDto>
@@ -80,4 +88,6 @@ public interface ISalaryPaymentAppService : IApplicationService
 	Task<SalaryPaymentMonthDto> GetMonthAsync(string monthYear);
 	Task<byte[]> CreateBankSheetAsync(CreateSalaryBankSheetDto input);
 	Task<RecordSalaryPaymentsResultDto> RecordAsync(RecordSalaryPaymentsDto input);
+	Task<SalaryPaymentExceptionDto> OpenExceptionAsync(OpenSalaryPaymentExceptionDto input);
+	Task<SalaryPaymentExceptionDto> ResolveExceptionAsync(Guid id, ResolveSalaryPaymentExceptionDto input);
 }

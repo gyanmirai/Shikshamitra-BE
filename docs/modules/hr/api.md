@@ -571,7 +571,8 @@ The decision marks only the requested month as changed, and other months read it
 Repeating the same reason is safe.
 `HR:Payroll:030055` means the reason is missing and `HR:Payroll:030056` means the row is not waiting for TDS review.
 The estimate adds pay, TDS and decisions from the same person's earlier employment records in the tax year, and a month without earnings needs no review.
-`TDS_REVIEW_REQUIRED` in `IssueCodes` blocks locking, while `TDS_RULES_UNAVAILABLE` is only a warning.
+`TDS_REVIEW_REQUIRED` and `TDS_RULES_UNAVAILABLE` in `IssueCodes` block locking.
+For a tax year without supported rules, enter manual TDS or record a valid no-TDS-due reason for that year.
 The full payroll register returns `readiness.payslipSchoolDetailsReady` and blocks lock readiness when the required payslip settings or institute address are missing. Finalization independently revalidates school details.
 
 PF and professional-tax application services enforce their existing View, Add and Delete actions for direct calls as well as HTTP requests; Add does not require View.
@@ -1110,13 +1111,16 @@ It answers with `Cache-Control: no-store`.
 | `amounts.workingNetPay` | Run Payroll View | `null` |
 
 `capabilities` repeats these checks as `canViewCycle`, `canViewIssuedAmounts` and `canViewWorkingAmounts`.
-Each member of staff is in exactly one of `notCalculated`, `toReview`, `reviewed`, `submitted`, `issued` and `paid`, so the six counts add up to `staffCount`.
-`issued` counts finalized payslips that are not paid yet.
+Each staff member belongs to exactly one of `notCalculated`, `toReview`, `reviewed`, `submitted`, `issued`, `underReview` and `paid`.
+The seven counts add up to `staffCount`.
+`underReview` counts unresolved payment exceptions, including returned payments previously recorded as paid.
+`issued` counts unpaid finalized payslips without an open payment exception.
 A request waiting for a section reviewer stays in `toReview` or `reviewed` until it is submitted for approval.
 `blockedCount`, `missingAttendanceCount`, `missingSalaryStructureCount`, `policyConfigurationIssueCount` and `blockingIssues` cover calculated staff who are not issued.
 `runState` is `NotStarted`, `Calculating`, `Current`, `OutOfDate` or `Failed`.
 `workingNetPay` totals the latest completed calculation for everyone in it and is null when there is none.
-`issuedNetPay` totals every issued payslip of the month including paid ones, and `paidNetPay` is the paid part of it.
+`issuedNetPay` totals every issued payslip of the month including the portions reported in `paidNetPay` and `underReviewNetPay`.
+An unresolved payment contributes to `underReviewNetPay` and is excluded from `paidNetPay`.
 `trend` lists six months ending on the selected month, and a month without issued payslips has zero staff and zero net pay.
 
 ### Leave team overview
@@ -1185,10 +1189,12 @@ There is no public document URL or arbitrary email-recipient override.
 | GET /api/payroll/payslip-documents/issued?monthYear=&search=&skipCount=&maxResultCount= | GenerateSalarySlip.View | Paged metadata for the latest issued revision of each finalized or paid payslip in the caller's current employee scope, newest pay period first. Search matches staff name or code, and month is optional. |
 | GET /api/payroll/payslip-documents?employeeId=&monthYear= | GenerateSalarySlip.View | Revision metadata, current marker, checksum, replacement reason/relation, recorded employee email and separate payment state. |
 | GET /api/payroll/payslip-documents/{id}/pdf | GenerateSalarySlip.View | Exact immutable PDF bytes for the requested revision, including a replaced revision. |
-| POST /api/payroll/payslip-documents/payment | GenerateSalarySlip.Add | DocumentId, IdempotencyKey, PaidAt and Reference; current finalized revision only. |
-| GET /api/payroll/salary-payments?monthYear= | GenerateSalarySlip.View | Latest issued payslip per staff member for the month, with net pay, payment state, masked bank account, bank sheet issue and a flag for bank details changed after issuance. |
-| POST /api/payroll/salary-payments/bank-sheet | GenerateSalarySlip.Add, PayrollStructure.Add and EmployeeList.Edit | MonthYear and 1 to 1,000 DocumentIds; returns a no-store XLSX with full account numbers and changes no payment. |
-| POST /api/payroll/salary-payments/record | GenerateSalarySlip.Add | MonthYear, 1 to 1,000 DocumentIds, IdempotencyKey, PaidAt and Reference; returns one outcome per payslip. |
+| POST /api/payroll/payslip-documents/payment | GenerateSalarySlip.View and Add | DocumentId, IdempotencyKey, PaidAt and Reference for a current finalized revision. |
+| GET /api/payroll/salary-payments?monthYear= | GenerateSalarySlip.View | Current payslip per staff member with net pay, settlement state, masked account and reference, bankRevision, bankDetailsChanged, sheetIssue, canOpenException and latest paymentException. |
+| POST /api/payroll/salary-payments/bank-sheet | GenerateSalarySlip.View and Add, PayrollStructure.Add and EmployeeList.Edit | Send MonthYear, 1 to 1,000 DocumentIds, BankRevisions keyed by document ID and ConfirmChangedDetails for changes since issue to receive a no-store XLSX with full account numbers. |
+| POST /api/payroll/salary-payments/record | GenerateSalarySlip.View and Add | Send MonthYear, 1 to 1,000 DocumentIds, IdempotencyKey, PaidAt and Reference to receive one outcome per payslip. |
+| POST /api/payroll/salary-payments/exceptions | GenerateSalarySlip.View and Add | Send DocumentId, IdempotencyKey, Kind and Reason (1 to 500 characters) to open a settlement exception. |
+| POST /api/payroll/salary-payments/exceptions/{id}/resolve | GenerateSalarySlip.View and Finance.Accounts.Reconciliation.View and Add | Send DocumentId, IdempotencyKey, Resolution, ResolutionNote (1 to 500 characters), Reference (1 to 200) and PaidAt for a confirmed transfer. |
 | POST /api/payroll/payslip-documents/replace-facts | GenerateSalarySlip.Add | DocumentId, IdempotencyKey and Reason; preserves payroll amounts and returns replacement metadata. |
 | GET /api/payroll/payslip-deliveries?salarySlipId= | GenerateSalarySlip.View | Delivery history across all issued revisions, with recipient, actor, times, status and safe error category. |
 | POST /api/payroll/payslip-deliveries | GenerateSalarySlip.Add | DocumentId and IdempotencyKey; queues the current official document for its employee. |
@@ -1200,10 +1206,25 @@ These short permission suffixes refer to the existing HR permission catalogue, n
 
 The salary payment endpoints prepare a file and record payments made elsewhere.
 They never contact a bank or move money.
-The bank sheet is refused with `HR:Payroll:030059` when any selected payslip is no longer payable by bank transfer, so nobody is left out silently.
+Send the opaque `bankRevision` from each selected row in `bankRevisions`.
+The revision binds the current operator, school, staff member, document, settlement history and complete bank destination.
+The API refuses the whole sheet with `HR:Payroll:030059` for missing, mismatched or stale revisions, an ineligible row, or missing confirmation of changed details.
+Review all selected rows again before retrying.
 Each prepared sheet records one bank detail access event per staff member in the audit trail.
-Recording returns `RECORDED`, `ALREADY_PAID`, `OWN_PAYSLIP`, `CORRECTION_PENDING`, `CHANGED` or `NOT_AVAILABLE` for each payslip and saves the recordable ones together.
-Repeating the same key, date and reference returns `RECORDED` without a second audit event.
+Recording returns `RECORDED`, `ALREADY_PAID`, `OWN_PAYSLIP`, `CORRECTION_PENDING`, `EXCEPTION_PENDING`, `CHANGED` or `NOT_AVAILABLE` for each payslip and saves the recordable ones together.
+An exact retry by the same operator returns the original per-document outcomes, including skipped rows, without recording another payment or audit event.
+The receipt binds the school, operator, normalized month, ordered document selection, employee scope, payment instant and reference.
+Changing the command or losing access to a selected document invalidates replay.
+Review a previously skipped row again and submit a new key to record it after a hold clears.
+Report `RETURNED` or `INCORRECT` against a paid slip and `UNKNOWN` against a paid or unpaid slip.
+An unresolved exception sets `sheetIssue` to `EXCEPTION_PENDING` and `paymentExceptionPending` on payslip history and issued rows.
+Use `paymentException.canResolve` for an independent reviewer's actions.
+`CONFIRMED` needs an actual payment time no later than now.
+`UNPAID` omits PaidAt and only releases a previously unpaid slip.
+Each action needs a new non-empty idempotency key.
+An exact retry by the same authorized actor returns the existing case without repeating the change.
+Conflicting actions return `HR:Payroll:030063`.
+Keep bank and identity details out of the reason and resolution note because operators with payslip view access can read them.
 A future payment date is refused with `HR:Payroll:030058`.
 
 School Payroll Register layouts use the existing HR Reports View and GenerateSalarySlip.View permissions under the current school tenant.
@@ -1276,6 +1297,9 @@ Annual TDS inputs are stored with the correction and never returned.
 HR:Payroll:030060 rejects a new or higher deduction on a paid payslip, and HR:Payroll:030061 rejects a TDS change on one.
 HR:Payroll:030062 rejects a reissue when the bank account that paid the payroll cannot cover the increase.
 Calculation, review, reissue and paid settlement share this invariant through the correction calculation pipeline.
+`HR:Payroll:030064` stops a net pay change when the slip lacks its original payroll expense or bank account.
+Finance must reconcile the original posting before reissue.
+Corrections that leave net pay unchanged require no additional posting.
 Apply accepts unpaid finalized payroll only.
 Settle accepts paid source payroll only and retains its issued artifact and monetary snapshot.
 The target preview must be successful, current, contain the employee and belong to the selected later month.

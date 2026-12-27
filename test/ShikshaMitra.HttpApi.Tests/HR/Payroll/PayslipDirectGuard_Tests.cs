@@ -123,6 +123,8 @@ public class PayslipDirectGuard_Tests
 				["settings read"] = async () => { await settings.GetAsync(); },
 				["settings save"] = async () => { await settings.SaveAsync(new()); },
 				["month payments"] = async () => { await payments.GetMonthAsync("invalid"); },
+				["report exception"] = async () => { await payments.OpenExceptionAsync(new()); },
+				["resolve exception"] = async () => { await payments.ResolveExceptionAsync(unknown, new()); },
 				["bank sheet"] = async () => { await payments.CreateBankSheetAsync(new()); },
 				["bulk payment"] = async () => { await payments.RecordAsync(new()); }
 			};
@@ -135,6 +137,14 @@ public class PayslipDirectGuard_Tests
 			}
 			Permissions();
 			await DeniedAsync(entries.Keys);
+			Permissions(Issue);
+			await DeniedAsync(["payment", "bulk payment", "bank sheet", "report exception", "resolve exception"]);
+			Permissions(View, Issue);
+			await DeniedAsync(["resolve exception"]);
+			Permissions(View, ShikshaMitraSubmodulePermissions.Finance.Accounts_Reconciliation.View);
+			await DeniedAsync(["resolve exception"]);
+			Permissions(View, ShikshaMitraSubmodulePermissions.Finance.Accounts_Reconciliation.Add);
+			await DeniedAsync(["resolve exception"]);
 			Permissions(View, PayrollView);
 			var mutations = entries.Keys.Except(["document history", "PDF", "correction history", "delivery history", "settings read", "month payments"]).ToArray();
 			await DeniedAsync(mutations);
@@ -196,6 +206,14 @@ public class PayslipDirectGuard_Tests
 			using (var unscoped = services.GetRequiredService<ICurrentPrincipalAccessor>().Change(Principal(outside, "admin")))
 			{
 				foreach (var action in protectedReads.Concat(protectedWrites)) await ScopeDeniedAsync(action);
+				await ScopeDeniedAsync(async () => { await payments.OpenExceptionAsync(new()
+				{
+					DocumentId = document.Id, IdempotencyKey = Guid.NewGuid(), Kind = "UNKNOWN", Reason = "Missing employee scope"
+				}); });
+				Permissions(View, ShikshaMitraSubmodulePermissions.Finance.Accounts_Reconciliation.View,
+					ShikshaMitraSubmodulePermissions.Finance.Accounts_Reconciliation.Add);
+				await ScopeDeniedAsync(async () => { await payments.ResolveExceptionAsync(unknown, new() { DocumentId = document.Id }); });
+				Permissions(View, PayrollView, Issue, Review, Adjust, Lock);
 				await ScopeDeniedAsync(async () => { await settings.SaveAsync(new() { SchoolName = "Synthetic denied school", SchoolAddress = "Synthetic denied address", IdempotencyKey = Guid.NewGuid() }); });
 			}
 			Guid otherTenantId;

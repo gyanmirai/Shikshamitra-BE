@@ -7,6 +7,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.SalaryPayments;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Data;
@@ -38,6 +39,7 @@ public partial class PayslipIssuanceService
 		if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000 || requestId == Guid.Empty ||
 			slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		slip.EnsureNoPaymentException();
 		ValidateDocumentBasis(previous);
 		if (ensureNoPendingCorrectionAsync is not null) await ensureNoPendingCorrectionAsync();
 		if (historical is not null) return historical;
@@ -66,6 +68,7 @@ public partial class PayslipIssuanceService
 			dto.DocumentRevision.Value, dto.ProcessedDate, CurrentUser.Id, JsonSerializer.Serialize(dto), pdfService.Generate(model),
 			previous.Id, reason, requestId, previous.CorrectionBasisVersion, previous.CorrectionBasisJson);
 		document.SetProperty(PayslipCommandReceipts.RequiredReceiptProperty, true);
+		SalaryBankReview.Capture(document, details, paymentProtection);
 		await documents.InsertAsync(document);
 		if (school.AutomaticEmail) await deliveryQueue.QueueAsync(document, document.Id, automatic: true);
 		return document;

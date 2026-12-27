@@ -28,8 +28,8 @@ public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory fa
 {
 	// Includes the payroll and leave overviews, HR delivery history, retry and test email,
 	// and the optional worked dates confirmed with a leave request.
-	private const int ExpectedEndpointCount = 479;
-	private const string ExpectedSnapshotHash = "b406ebab9f852393c5e11c35eb69816470b23691b70ab87f28756ce2316bb4ad";
+	private const int ExpectedEndpointCount = 481;
+	private const string ExpectedSnapshotHash = "90f38062d158beb23c99918712f8fd5d3b2c684058a37cd5275cd01d9cb41f69";
 
 	[Theory]
 	[InlineData(typeof(RunPayrollController))]

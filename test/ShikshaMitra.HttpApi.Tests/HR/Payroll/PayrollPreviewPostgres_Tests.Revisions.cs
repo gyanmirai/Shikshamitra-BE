@@ -169,6 +169,32 @@ public partial class PayrollPreviewPostgres_Tests
 		recheck.Readiness.ReviewResetCount.ShouldBe(1);
 		recheck.TotalCount.ShouldBe(1);
 		recheck.Items.Single().EmployeeId.ShouldBe(employee);
+		foreach (var (filter, expected) in new[]
+		{
+			("READY", recheck.Readiness.ReadyForReviewCount),
+			("BLOCKED", recheck.Readiness.BlockedCount),
+			("SUBMITTED", recheck.Readiness.SubmittedCount)
+		})
+		{
+			var tab = await GetAndReadAsync<RunPayrollResponse>($"/api/payroll/run/register?month={month}&reviewState={filter}&pageSize=1");
+			tab.TotalCount.ShouldBe(expected!.Value);
+			tab.Readiness.ReviewResetCount.ShouldBe(1);
+		}
+		var compact = await GetAndReadAsync<RunPayrollResponse>(route + "&compact=true");
+		compact.Items.ShouldBeEmpty();
+		var cell = compact.RegisterItems!.Single();
+		cell.EmployeeId.ShouldBe(employee);
+		cell.NetPay.ShouldBe(recheck.Items.Single().NetPay);
+		cell.TotalEarnings.ShouldBe(recheck.Items.Single().TotalEarnings);
+		cell.ReviewStatus.ShouldBe(ReviewStatuses.Pending);
+		cell.HasPayrollAdjustments.ShouldBe(recheck.Items.Single().PayrollAdjustments.Count > 0);
+		var detailUrl = $"/api/payroll/run/register?month={month}&pageSize=1&employeeId=";
+		var detail = await GetAndReadAsync<RunPayrollResponse>(detailUrl + employee);
+		detail.RegisterItems.ShouldBeNull();
+		detail.Items.Single().EmployeeId.ShouldBe(employee);
+		detail.PreviewRunId.ShouldBe(compact.PreviewRunId);
+		detail.Readiness.EmployeeCount.ShouldBe(compact.Readiness.EmployeeCount);
+		(await GetAndReadAsync<RunPayrollResponse>(detailUrl + Guid.NewGuid())).Items.ShouldBeEmpty();
 		var hidden = await GetAndReadAsync<RunPayrollResponse>(route + "&search=" + Uri.EscapeDataString(otherCode));
 		hidden.TotalCount.ShouldBe(0);
 		hidden.Readiness.ReviewResetCount.ShouldBe(1);

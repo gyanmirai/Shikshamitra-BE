@@ -178,20 +178,9 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 		}
 	}
 
-	internal async Task<bool> CoversAsync(Guid userId, IReadOnlyCollection<Guid> ids)
-	{
-		if (ids.Count == 0) return false;
-		try
-		{
-			var visible = await staff.GetEmployeeQueryForUserAsync(userId);
-			// An approver or submitter must cover every employee independently, even in self-finalization mode.
-			return await queries.CountAsync(visible.Where(x => x.UserId != userId && ids.Contains(x.Id))) == ids.Count;
-		}
-		catch (AbpAuthorizationException)
-		{
-			return false;
-		}
-	}
+	// Every member must be covered independently, including in self-finalization mode.
+	internal async Task<bool> CoversAsync(Guid userId, IReadOnlyCollection<Guid> ids) =>
+		ids.Count > 0 && (await CoveredEmployeesAsync(userId, ids)).Count == ids.Count;
 
 	internal Task<bool> CanApproveAsync(Guid userId, bool selfFinalize) =>
 		selfFinalize

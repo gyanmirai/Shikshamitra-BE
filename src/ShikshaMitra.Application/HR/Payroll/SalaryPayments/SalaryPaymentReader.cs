@@ -19,9 +19,12 @@ public partial class SalaryPaymentReader(
 	ISalarySlipRepository slips,
 	IRepository<PayslipCorrection, Guid> corrections,
 	IEmployeePayrollDetailsRepository bankDetails,
+	ISalaryPaymentStateQuery states,
 	ISalaryPaymentProtection protection,
 	SalarySlipAccessService access,
 	IAsyncQueryableExecuter query,
+	Volo.Abp.Uow.IUnitOfWorkManager units,
+	Volo.Abp.Threading.ICancellationTokenProvider cancellation,
 	ICurrentTenant tenant,
 	ICurrentUser user) : ITransientDependency
 {
@@ -35,7 +38,16 @@ public partial class SalaryPaymentReader(
 		public Guid? PaymentRecordedBy { get; init; }
 	}
 
-	internal async Task<List<Payslip>> ReadAsync(string month)
+	private sealed class Issued
+	{
+		public required PayslipDocument Document { get; init; }
+		public required SalarySlip Slip { get; init; }
+		public required string Name { get; init; }
+		public string? Code { get; init; }
+		public bool IsOwn { get; init; }
+	}
+
+	private async Task<IQueryable<Issued>> EligibleAsync(string month)
 	{
 		var staff = await access.GetIssuedHistoryEmployeesAsync();
 		if (tenant.Id is not { } tenantId || user.Id is not { } actor)
@@ -43,19 +55,32 @@ public partial class SalaryPaymentReader(
 		var issued = (await documents.GetQueryableAsync()).Where(x => x.TenantId == tenantId && x.MonthYear == month);
 		var finalized = (await slips.GetQueryableAsync()).Where(x => x.TenantId == tenantId && x.MonthYear == month &&
 			(x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid));
-		var rows = await query.ToListAsync(
-			from document in issued
+		return from document in issued
 			join slip in finalized on document.SalarySlipId equals slip.Id
 			join employee in staff on document.EmployeeId equals employee.Id
 			where document.EmployeeId == slip.EmployeeId &&
 				!issued.Any(newer => newer.SalarySlipId == document.SalarySlipId && newer.Revision > document.Revision)
 			orderby employee.FirstName, employee.LastName, document.Id
-			select new
+			select new Issued
 			{
-				document.Id, SlipId = slip.Id, document.EmployeeId, employee.FirstName, employee.LastName, employee.EmployeeCode,
-				slip.NetSalary, slip.Status, slip.PaidAt, slip.PaymentReference, slip.PaymentRecordedBy, IsOwn = employee.UserId == actor,
-				SlipProperties = slip.ExtraProperties, IssuedProperties = document.ExtraProperties
-			});
+				Document = document, Slip = slip, Name = (employee.FirstName + " " + employee.LastName).Trim(),
+				Code = employee.EmployeeCode, IsOwn = employee.UserId == actor
+			};
+	}
+
+	internal async Task<List<Payslip>> ReadSheetAsync(string month) =>
+		await ReadDetailsAsync((await EligibleAsync(month)).Where(x => x.Slip.Status != SalarySlipStatus.Paid));
+
+	private async Task<List<Payslip>> ReadDetailsAsync(IQueryable<Issued> issued)
+	{
+		var tenantId = tenant.Id!.Value;
+		var actor = user.Id!.Value;
+		var rows = await query.ToListAsync(issued.Select(x => new
+		{
+			x.Document.Id, SlipId = x.Slip.Id, x.Document.EmployeeId, x.Name, x.Code, x.IsOwn,
+			x.Slip.NetSalary, x.Slip.Status, x.Slip.PaidAt, x.Slip.PaymentReference, x.Slip.PaymentRecordedBy,
+			SlipProperties = x.Slip.ExtraProperties, IssuedProperties = x.Document.ExtraProperties
+		}));
 		if (rows.Count == 0) return [];
 
 		var employeeIds = rows.Select(x => x.EmployeeId).ToList();
@@ -76,7 +101,7 @@ public partial class SalaryPaymentReader(
 				isPaid ? null : FindSheetIssue(row.NetSalary, correctionPending, account);
 			string Revision(Guid? reviewer, Guid? exceptionId) => protection.BankRevision(tenantId, row.Id, row.EmployeeId,
 				reviewer, exceptionId, account.BankName, account.BranchName, account.Holder, account.Number, account.Ifsc);
-			return new Payslip(row.Id, row.EmployeeId, $"{row.FirstName} {row.LastName}".Trim(), row.EmployeeCode, row.NetSalary,
+			return new Payslip(row.Id, row.EmployeeId, row.Name, row.Code, row.NetSalary,
 				isPaid, confirmed?.PaidAt ?? row.PaidAt, confirmed?.DisplayReference(tenantId, protection) ??
 					SalaryPaymentException.MaskReference(row.PaymentReference), row.IsOwn, correctionPending, account, issue,
 				!isPaid && SalaryBankReview.HasChanged(row.IssuedProperties, Revision(null, null)))

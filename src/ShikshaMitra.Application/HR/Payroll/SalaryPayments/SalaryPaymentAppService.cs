@@ -29,14 +29,30 @@ public partial class SalaryPaymentAppService(
 	EmployeeBankAudit bankAudit,
 	HrAuditWriter audit) : ApplicationService, ISalaryPaymentAppService
 {
-	public async Task<SalaryPaymentMonthDto> GetMonthAsync(string monthYear)
+	public async Task<SalaryPaymentMonthDto> GetMonthAsync(string monthYear, SalaryPaymentQueryDto? input = null)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
 		var month = SalarySlipMonthYearNormalizer.Normalize(monthYear);
-		var rows = await reader.ReadAsync(month);
+		var page = await reader.ReadPageAsync(month, input ?? new());
+		return new SalaryPaymentMonthDto(month, await DescribeAsync(page.Rows), page.Total, page.Summary);
+	}
+
+	public async Task<SalaryPaymentSelectionDto> GetSelectionAsync(SalaryPaymentSelectionInput input)
+	{
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
+		var month = SalarySlipMonthYearNormalizer.Normalize(input.MonthYear);
+		var page = await reader.ReadPageAsync(month, new SalaryPaymentQueryDto
+		{
+			Status = "unpaid", Search = input.Search, Filters = input.Filters
+		}, input);
+		return new SalaryPaymentSelectionDto(month, page.Total, await DescribeAsync(page.Rows));
+	}
+
+	private async Task<List<SalaryPaymentRowDto>> DescribeAsync(List<SalaryPaymentReader.Payslip> rows)
+	{
 		var canOpen = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.Add);
 		var canResolve = rows.Any(x => x.PaymentException is { Resolution: null }) && await MayReconcileAsync();
-		return new SalaryPaymentMonthDto(month, rows.Select(x =>
+		return rows.Select(x =>
 		{
 			var item = x.PaymentException;
 			var exception = item == null ? null : Describe(item, canResolve && !x.IsOwn && !x.CorrectionPending &&
@@ -52,7 +68,7 @@ public partial class SalaryPaymentAppService(
 				PaymentException = exception,
 				CanOpenException = canOpen && !x.IsOwn && !x.CorrectionPending && x.NetPay > 0 && item is not { Resolution: null }
 			};
-		}).ToList());
+		}).ToList();
 	}
 
 	[UnitOfWork(true)]
@@ -65,7 +81,7 @@ public partial class SalaryPaymentAppService(
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit);
 		var month = SalarySlipMonthYearNormalizer.Normalize(input.MonthYear);
 		await fence.LockAsync();
-		var payslips = await reader.ReadAsync(month);
+		var payslips = await reader.ReadSheetAsync(month);
 		var selected = input.DocumentIds.ToHashSet();
 		var included = payslips.Where(x => selected.Contains(x.DocumentId) && !x.IsPaid && x.SheetIssue is null).ToList();
 		// Never drop someone the user chose to pay without telling them.

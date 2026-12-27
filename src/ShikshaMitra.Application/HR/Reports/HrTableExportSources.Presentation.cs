@@ -90,7 +90,7 @@ public partial class HrTableExportSources
 			var original = await Service<IHrReportingWorkspaceAppService>().GetAsync(request.Query.GetProperty("runId").GetGuid());
 			return original.Totals.Where(x => result.Columns.Any(c => c.Id == x.Key)).ToDictionary(x => x.Key, x => x.Value);
 		}
-		var sumAllNumbers = request.Table is "payroll-monthly-workbench-table" or "esi-employee-impact" or "hr-salary-documents" or "hr-attendance-register" or "hr-attendance-imports";
+		var sumAllNumbers = request.Table is "payroll-monthly-workbench-table" or "esi-employee-impact" or "hr-salary-documents" or "hr-salary-payments" or "hr-attendance-register" or "hr-attendance-imports";
 		if (!sumAllNumbers && request.Table != PayrollReviewSheetSource.Table) return [];
 		return result.Columns.Where(x => x.Type == "money" || (sumAllNumbers && x.Type == "number")).ToDictionary(x => x.Id, x =>
 		{
@@ -121,6 +121,7 @@ public partial class HrTableExportSources
 			"hr-generated-report-history" => "Generated reports",
 			"hr-salary-documents" when isSchoolPayrollRegister => "School payroll register",
 			"hr-salary-documents" => "Salary documents",
+			"hr-salary-payments" => "Salary payments",
 			"hr-policy-versions" => "Policy versions",
 			"hr-policy-assignments" => "Policy assignments",
 			"hr-earning-components" => "Earning components",
@@ -158,6 +159,13 @@ public partial class HrTableExportSources
 		if (query.TryGetProperty("employeeIds", out var staff) && staff.ValueKind == JsonValueKind.Array) p.EmployeeIds = staff.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String && x.TryGetGuid(out var id) ? id : Guid.Empty).Where(x => x != Guid.Empty).ToList();
 		if (query.TryGetProperty("departments", out var departments) && departments.ValueKind == JsonValueKind.Array) p.Departments = departments.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList();
 		string? Text(string key) => query.TryGetProperty(key, out var value) ? value.ToString() : null;
+		if (request.Table == "hr-salary-payments")
+		{
+			var start = DateOnly.ParseExact(Text("monthYear") + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+			p.FromDate = start;
+			p.ToDate = start.AddMonths(1).AddDays(-1);
+			return (name, p, $"Salary payments ({Text("status")}) matching the selected filters. Bank details and references are masked.");
+		}
 		if (DateOnly.TryParse(Text("startDate") ?? Text("fromDate") ?? Text("attendanceDate"), out var from)) p.FromDate = from;
 		if (DateOnly.TryParse(Text("endDate") ?? Text("toDate") ?? Text("attendanceDate"), out var to)) p.ToDate = request.Table == "hr-salary-documents" ? new DateOnly(to.Year, to.Month, 1).AddMonths(1).AddDays(-1) : to;
 		if (DateOnly.TryParse(Text("month") + "-01", out var anchor)) { p.FromDate = anchor; p.ToDate = anchor.AddMonths(1).AddDays(-1); }

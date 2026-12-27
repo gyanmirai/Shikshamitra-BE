@@ -160,6 +160,7 @@ public partial class HrTableExportSources
 			"hr-policy-leave" => await Service<ILeavePolicyAppService>().GetListByAcademicYearIdAsync(RequiredId("academicYearId"), offset / size + 1, size, q["search"]?.ToString(), q["archivedOnly"]?.GetValue<bool>()),
 			"hr-leave-requests" => await Service<ILeaveManagementAppService>().GetListAsync(Input<LeaveManagementGetListInput>()),
 			"hr-salary-documents" => await ReadSalaryAsync(request, q),
+			"hr-salary-payments" => await ReadPaymentsAsync(request, q, offset, size),
 			_ => throw HrReportingEngine.Invalid("Choose a supported HR table.")
 		};
 	}

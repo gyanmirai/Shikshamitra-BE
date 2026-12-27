@@ -72,6 +72,7 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 		["hr-pf-rules"] = ["name", "code", "employeePercentage", "employerPercentage", "contributionBasis", "wageCeiling", "effectiveFrom", "isActive"],
 		["hr-professional-tax"] = ["jurisdictionCode", "effectiveFrom", "fromSalary", "toSalary", "taxAmount", "deductInCessationMonth"],
 		["hr-salary-documents"] = [],
+		["hr-salary-payments"] = ["employeeName", "netPay", "paidAt", "paymentReference", "maskedAccountNumber", "sheetIssue", "paymentException"],
 		["hr-generated-report-history"] = ["name", "status", "period", "capturedAt", "rowCount"],
 		["employee-table"] = ["roleValue", "fullName", "dob", "genderValue", "doi", "email", "mobileNo", "isTeaching", "shiftName", "organization", "statusValue"],
 		["employee-onboarding-table"] = ["candidate", "position", "status", "submittedAt", "tokenExpiresAt"],
@@ -122,7 +123,7 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 			await Service<AttendanceRegisterReader>().ValidateScopeAsync(input);
 		}
 		else await ReadUnfilteredAsync(request, 0, 1);
-		if (ReportingCriteria(request).HasCriteria)
+		if (request.Table != "hr-salary-payments" && ReportingCriteria(request).HasCriteria)
 			_ = new HrReportingTableQuery(ReportingCriteria(request), await OperationalColumnsAsync(request), await Service<HrReportingTimeZone>().GetAsync());
 	}
 	private async Task<HrReportRunDto> CapturedRunAsync(HrTableExportRequest request)

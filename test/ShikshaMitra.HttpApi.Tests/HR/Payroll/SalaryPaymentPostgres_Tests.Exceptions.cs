@@ -39,6 +39,7 @@ public partial class SalaryPaymentPostgres_Tests
 		using var finance = await IndependentClientAsync(factory, Checker);
 		using var reporter = await IndependentClientAsync(factory, $"{Checker},{Issue},{PayrollEdit},{StaffEdit}");
 		using var foreign = await IndependentClientAsync(factory, $"{Checker},{Issue}", anotherSchool: true);
+		using var unassigned = await IndependentClientAsync(factory, $"{View},{Issue}", assigned: false);
 		using var viewer = await IndependentClientAsync(factory, View);
 		var alreadyPaid = paid.DocumentId;
 		var paidAt = DateTimeOffset.UtcNow.AddMinutes(-2);
@@ -62,6 +63,9 @@ public partial class SalaryPaymentPostgres_Tests
 		(await finance.PostAsJsonAsync(Exceptions, open)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await api.PostAsJsonAsync(Exceptions, open with { DocumentId = own.DocumentId })).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await foreign.GetFromJsonAsync<SalaryPaymentMonthDto>($"{Root}?monthYear={month}"))!.Items.ShouldBeEmpty();
+		(await SelectionAsync(foreign, new { monthYear = month, documentIds = new[] { alreadyPaid, unpaid.DocumentId } })).Items.ShouldBeEmpty();
+		(await unassigned.GetAsync($"{Root}?monthYear={month}")).IsSuccessStatusCode.ShouldBeFalse();
+		(await unassigned.PostAsJsonAsync($"{Root}/selection", new { monthYear = month })).IsSuccessStatusCode.ShouldBeFalse();
 		await ConflictAsync(foreign.PostAsJsonAsync(Exceptions, open));
 		await ConflictAsync(api.PostAsJsonAsync(Exceptions, open with { DocumentId = correcting.DocumentId, Kind = "UNKNOWN" }));
 		await ConflictAsync(api.PostAsJsonAsync(Exceptions, open with { DocumentId = unpaid.DocumentId }));
@@ -72,6 +76,10 @@ public partial class SalaryPaymentPostgres_Tests
 		var pending = await ReadAsync(races.Single(x => x.IsSuccessStatusCode));
 		pending.CanResolve.ShouldBeFalse();
 		var paused = await ReadOverviewAsync(api, month);
+		var disputed = await PageAsync(api, month, "status=review&filters[0].column=paymentException&filters[0].type=contains&filters[0].value=returned");
+		disputed.Items.Single().DocumentId.ShouldBe(alreadyPaid);
+		disputed.Summary.ReviewNetPay.ShouldBe(paid.NetPay);
+		disputed.Summary.Paid.ShouldBe(1);
 		var path = $"{Exceptions}/{pending.Id}/resolve";
 		(await RowAsync(finance, alreadyPaid)).PaymentException!.CanResolve.ShouldBeTrue();
 		(await RowAsync(viewer, alreadyPaid)).PaymentException!.CanResolve.ShouldBeFalse();
@@ -107,6 +115,10 @@ public partial class SalaryPaymentPostgres_Tests
 		corrected.Kind.ShouldBe("INCORRECT");
 		corrected.Reference.ShouldBe("••••2893");
 		(await RowAsync(api, alreadyPaid)).PaymentReference.ShouldBe(corrected.Reference);
+		var stamp = Uri.EscapeDataString(paidAt.ToString("O"));
+		var verified = await PageAsync(api, month, "status=paid&sorting=paidAt%20desc&filters[0].column=paymentReference&filters[0].type=endsWith" +
+			$"&filters[0].value=2893&filters[1].column=paidAt&filters[1].type=equals&filters[1].value={stamp}");
+		verified.Items.Single().DocumentId.ShouldBe(alreadyPaid);
 		(await PostingAsync(factory, paid.EmployeeId)).ShouldBe(posting);
 		(await TotalsAsync(factory)).ShouldBe(before);
 
@@ -123,6 +135,7 @@ public partial class SalaryPaymentPostgres_Tests
 		var onHold = await RowAsync(api, unpaid.DocumentId);
 		onHold.SheetIssue.ShouldBe(SalaryBankSheetIssues.ExceptionPending);
 		onHold.BankRevision.ShouldBeNull();
+		(await SelectionAsync(api, new { monthYear = month, documentIds = new[] { unpaid.DocumentId } })).Items.ShouldBeEmpty();
 		var withheld = await ReadOverviewAsync(api, month);
 		var history = await api.GetFromJsonAsync<PayslipDocumentDto[]>($"{Docs}?employeeId={unpaid.EmployeeId}&monthYear={month}");
 		history!.Single().PaymentExceptionPending.ShouldBeTrue();
@@ -261,7 +274,7 @@ public partial class SalaryPaymentPostgres_Tests
 	}
 
 	private static async Task<HttpClient> IndependentClientAsync(SalaryPaymentPostgresFactory factory,
-		string permissions, bool anotherSchool = false)
+		string permissions, bool anotherSchool = false, bool assigned = true)
 	{
 		using var scope = factory.Services.CreateScope();
 		var services = scope.ServiceProvider;
@@ -280,7 +293,7 @@ public partial class SalaryPaymentPostgres_Tests
 		using var setup = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 		db.Add(new IdentityUser(user, $"reviewer{user:N}", $"{user:N}@example.invalid", school));
-		db.Add(new UserScopeAssignment(Guid.NewGuid(), school, userId: user));
+		if (assigned) db.Add(new UserScopeAssignment(Guid.NewGuid(), school, userId: user));
 		await setup.CompleteAsync();
 		var client = factory.CreateClient();
 		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, school.ToString());

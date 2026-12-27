@@ -123,6 +123,7 @@ public class PayslipDirectGuard_Tests
 				["settings read"] = async () => { await settings.GetAsync(); },
 				["settings save"] = async () => { await settings.SaveAsync(new()); },
 				["month payments"] = async () => { await payments.GetMonthAsync("invalid"); },
+				["payment selection"] = async () => { await payments.GetSelectionAsync(new()); },
 				["report exception"] = async () => { await payments.OpenExceptionAsync(new()); },
 				["resolve exception"] = async () => { await payments.ResolveExceptionAsync(unknown, new()); },
 				["bank sheet"] = async () => { await payments.CreateBankSheetAsync(new()); },
@@ -146,7 +147,7 @@ public class PayslipDirectGuard_Tests
 			Permissions(View, ShikshaMitraSubmodulePermissions.Finance.Accounts_Reconciliation.Add);
 			await DeniedAsync(["resolve exception"]);
 			Permissions(View, PayrollView);
-			var mutations = entries.Keys.Except(["document history", "PDF", "correction history", "delivery history", "settings read", "month payments"]).ToArray();
+			var mutations = entries.Keys.Except(["document history", "PDF", "correction history", "delivery history", "settings read", "month payments", "payment selection"]).ToArray();
 			await DeniedAsync(mutations);
 			Permissions(View, PayrollView, Issue, Review, Lock);
 			await DeniedAsync(["start", "calculate", "review", "cancel", "reissue", "settle"]);

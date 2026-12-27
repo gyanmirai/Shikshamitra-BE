@@ -47,6 +47,9 @@ public partial class HrTableExportSources
 	public async Task<HrTableExportPage> ReadAsync(HrTableExportRequest request, int offset, int size, bool capturePopulation = false)
 	{
 		Validate(request);
+		// Payment criteria and paging belong to the authoritative payment reader.
+		if (request.Table == "hr-salary-payments")
+			return await ReadUnfilteredAsync(request, offset, size);
 		var criteria = ReportingCriteria(request);
 		if (capturePopulation && !criteria.HasCriteria && criteria.Search is { Length: <= 256 }
 			&& request.Table is ("employee-table" or "employee-icard-selection-table" or "hr-attendance-register"))

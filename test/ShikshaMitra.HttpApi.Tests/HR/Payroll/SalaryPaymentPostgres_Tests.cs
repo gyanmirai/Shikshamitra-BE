@@ -43,6 +43,14 @@ public sealed class SalaryPaymentPostgresFactory : PayslipPostgresTestFactory
 {
 	internal const string Variable = "PAYROLL_SALARY_PAYMENT_TEST_POSTGRES";
 	protected override string ConnectionVariable => Variable;
+	internal SalaryPageProbe PageProbe { get; } = new();
+
+	protected override void ConfigureTestDatabase(IServiceCollection services)
+	{
+		base.ConfigureTestDatabase(services);
+		services.Configure<AbpDbContextOptions>(options => options.PreConfigure(context =>
+			context.DbContextOptions.AddInterceptors(PageProbe)));
+	}
 }
 
 [Trait("Database", "PostgreSQL")]
@@ -118,6 +126,7 @@ public partial class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 		list = await GetAsync(api);
 		Row(correcting).SheetIssue.ShouldBe(SalaryBankSheetIssues.CorrectionPending);
 		Row(correcting).CorrectionPending.ShouldBeTrue();
+		await VerifyPagesAsync(api, period, list);
 
 		// Access: reading needs View, recording needs Add, and the sheet also needs the right to see full account numbers.
 		var selection = new List<Guid> { Row(ready).DocumentId, Row(changed).DocumentId, Row(own).DocumentId };
@@ -127,10 +136,15 @@ public partial class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 			MonthYear = period, IdempotencyKey = Guid.NewGuid(), PaidAt = DateTimeOffset.UtcNow.AddMinutes(-5), Reference = "NEFT batch 1",
 			DocumentIds = [Row(ready).DocumentId, Row(noBank).DocumentId, Row(correcting).DocumentId, Row(own).DocumentId, Guid.NewGuid()]
 		};
-		using (var none = Client("__none__")) (await none.GetAsync($"{Root}?monthYear={period}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using (var none = Client("__none__"))
+		{
+			(await none.GetAsync($"{Root}?monthYear={period}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+			(await none.PostAsJsonAsync(Root + "/selection", new { monthYear = period })).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		}
 		using (var viewer = Client(View))
 		{
 			(await GetAsync(viewer)).Count.ShouldBe(6);
+			(await SelectionAsync(viewer, new { monthYear = period, documentIds = selection })).TotalCount.ShouldBe(3);
 			(await viewer.PostAsJsonAsync(Root + "/record", record, Json)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 			(await viewer.PostAsJsonAsync(Root + "/bank-sheet", sheetInput, Json)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		}
@@ -240,16 +254,12 @@ public partial class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 
 		async Task MeasureLargeMonthAsync()
 		{
-			await InTenantAsync(factory, async services =>
-			{
-				var database = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-				await CopyPayslipAsync(database, Row(correcting).EmployeeId, 1000);
-			});
-			var before = factory.Barrier.ReadCounts.Selects;
-			(await GetAsync(api)).Count.ShouldBe(1006);
-			var selects = factory.Barrier.ReadCounts.Selects - before;
-			var timings = new List<long>();
-			for (var i = 0; i < 10; i++) timings.Add(await TimeAsync(async () => list = await GetAsync(api)));
+			await MeasurePageSizesAsync(factory, api, period, Row(correcting).EmployeeId);
+			var oversized = await SelectionAsync(api, new { monthYear = period });
+			oversized.TotalCount.ShouldBe(1002);
+			oversized.Items.ShouldBeEmpty();
+			list = (await SelectionAsync(api, new { monthYear = period, search = "COPY" })).Items;
+			await VerifyPaymentExportAsync(factory, api, period);
 			var batch = list.Where(x => !x.IsPaid && x.SheetIssue is null && !x.IsOwnPayslip).Select(x => x.DocumentId).ToList();
 			batch.Count.ShouldBe(1000);
 			var sheet = await TimeAsync(async () => await EsiPayrollWorkflowScenario.RequireSuccess(await api.PostAsJsonAsync(Root + "/bank-sheet",
@@ -258,8 +268,8 @@ public partial class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 			{
 				MonthYear = period, IdempotencyKey = Guid.NewGuid(), PaidAt = record.PaidAt, Reference = "Large batch", DocumentIds = batch
 			})).ShouldAllBe(x => x == SalaryPaymentOutcomes.Recorded));
-			output.WriteLine($"1006 payslips: {selects} selects, list max {timings.Max()} ms, sheet {sheet} ms, record 1000 {recorded} ms");
-			selects.ShouldBeLessThan(40, "Reading a month must not query once per person.");
+			output.WriteLine($"1006 payslips: sheet {sheet} ms, record 1000 {recorded} ms");
+			(await SelectionAsync(api, new { monthYear = period, documentIds = batch })).Items.ShouldBeEmpty();
 		}
 
 		SalaryPaymentRowDto Row(Guid employeeId) => list.Single(x => x.EmployeeId == employeeId);
@@ -340,7 +350,7 @@ public partial class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 	}
 
 	/// <summary>Clones one synthetic payslip inside the disposable database so the month has a school-sized list.</summary>
-	private static async Task CopyPayslipAsync(ShikshaMitraDbContext database, Guid employeeId, int count)
+	private static async Task CopyPayslipAsync(ShikshaMitraDbContext database, Guid employeeId, int start, int end)
 	{
 		string Table<T>() => $"\"{database.Model.FindEntityType(typeof(T))!.GetTableName()}\"";
 		const string staffId = "md5('staff' || n)::uuid", slipId = "md5('slip' || n)::uuid";
@@ -353,7 +363,7 @@ public partial class SalaryPaymentPostgres_Tests(ITestOutputHelper output)
 		})
 		{
 			var sql = $"INSERT INTO {table} SELECT (jsonb_populate_record(source, jsonb_build_object({values}))).* " +
-				$"FROM {table} source CROSS JOIN generate_series(1, {count}) n WHERE source.{filter} = '{employeeId}'";
+				$"FROM {table} source CROSS JOIN generate_series({start}, {end}) n WHERE source.{filter} = '{employeeId}'";
 			await database.Database.ExecuteSqlRawAsync(sql.Replace("{", "{{").Replace("}", "}}"));
 		}
 	}

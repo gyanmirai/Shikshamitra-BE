@@ -67,6 +67,7 @@ public partial class PayslipCorrectionAppService
 			baseline["EarningComponentsJson"] = JsonSerializer.Serialize(prior.EarningComponents);
 			baseline["DeductionComponentsJson"] = JsonSerializer.Serialize(prior.DeductionComponents);
 			baseline["EmployerContributionsJson"] = JsonSerializer.Serialize(prior.EmployerContributions);
+			baseline[nameof(source.StatutoryApplicationJson)] = prior.StatutoryApplicationJson;
 			baseline[nameof(source.PayrollAdjustmentsJson)] = JsonSerializer.Serialize(prior.PayrollAdjustments);
 		}
 		var correction = new PayslipCorrection(GuidGenerator.Create(), document, academicYearId,
@@ -138,7 +139,7 @@ public partial class PayslipCorrectionAppService
 		}).ToList();
 		var candidate = await Calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth,
 			correction.AcademicYearId, attendance, PayslipCorrectionLines.ToAdjustments(lines, correction),
-			withholding: withholding);
+			withholding: withholding, originalSnapshotJson: correction.OriginalSnapshotJson);
 		correction.Calculate(JsonSerializer.Serialize(input.Attendance), PayslipCorrectionLines.Save(lines, candidate), JsonSerializer.Serialize(candidate), revision, CurrentUser.Id ?? Guid.Empty);
 		await corrections.UpdateAsync(correction, autoSave: true);
 		return await WithApprovalAsync(correction);
@@ -164,7 +165,7 @@ public partial class PayslipCorrectionAppService
 				StatusType = x.Status,
 				TimeIn = x.TimeIn,
 				TimeOut = x.TimeOut
-			}).ToList(), PayslipCorrectionLines.ToAdjustments(lines, correction), withholding: withholding);
+			}).ToList(), PayslipCorrectionLines.ToAdjustments(lines, correction), withholding: withholding, originalSnapshotJson: correction.OriginalSnapshotJson);
 	}
 
 	private Task<RunPayrollItem> CalculateFrozenAsync(PayslipCorrection correction, FrozenPayrollAttendanceBasis basis,
@@ -179,7 +180,7 @@ public partial class PayslipCorrectionAppService
 			holiday.ValueKind == JsonValueKind.String ? holiday.GetString() : null;
 		return Calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth, correction.AcademicYearId,
 			rows, PayslipCorrectionLines.ToAdjustments(lines, correction), new FrozenCorrectionCalculation(basis, attendance, holidayImpact),
-			withholding);
+			withholding, correction.OriginalSnapshotJson);
 	}
 	internal static void EnsureSameCalculation(RunPayrollItem expected, RunPayrollItem actual)
 	{

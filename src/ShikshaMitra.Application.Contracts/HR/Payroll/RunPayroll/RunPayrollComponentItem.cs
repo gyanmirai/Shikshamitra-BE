@@ -9,6 +9,10 @@ public class RunPayrollComponentItem
 	public Guid? ComponentId { get; set; }
 	public Guid? SourceLineId { get; set; }
 	public string? SemanticType { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public int? ClassificationVersion { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? WageTreatment { get; set; }
 	public decimal? FullMonthAmount { get; set; }
 	public string? FormulaType { get; set; }
 	public decimal? FormulaValue { get; set; }

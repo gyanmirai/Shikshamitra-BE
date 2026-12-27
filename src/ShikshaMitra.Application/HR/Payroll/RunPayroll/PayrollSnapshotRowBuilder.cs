@@ -34,6 +34,7 @@ public class PayrollSnapshotRowBuilder(PayrollProvidentFundComponentBuilder prov
 			pay.EsiContexts.GetValueOrDefault(id), pay.EsiConfigurationId)
 		{
 			StatutoryProfile = pay.ApplicationProfiles.GetValueOrDefault(id),
+			WageTreatments = pay.WageTreatments,
 			PfHandledExternally = pay.PfHandledExternally,
 			PfPeriod = pfRule == null || period is not { } wagePeriod ? null : wagePeriod with
 			{

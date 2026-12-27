@@ -36,6 +36,7 @@ public partial class PayslipCorrectionAppService
 			return null;
 		}
 		return new CorrectionWithholdingBasis(source.TotalEarning,
-			source.Deductions.Any(line => line.Amount > 0m && SalaryTdsCalculator.IsIncomeTax(line.Name)));
+			source.Deductions.Any(line => line.Amount > 0m &&
+				ReviewedSalaryTds.WasWithheld(line.SemanticType, line.ClassificationVersion, line.Name)));
 	}
 }

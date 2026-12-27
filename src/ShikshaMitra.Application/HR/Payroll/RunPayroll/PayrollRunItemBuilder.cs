@@ -95,7 +95,8 @@ internal static partial class PayrollRunItemBuilder
 			itemAttendancePolicyWarnings.Add("Missing attendance: " + string.Join(", ",
 				preview.AttendanceSummary.MissingDates.Order().Select(date => date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture))));
 		}
-		if (preview.Computation.Deductions.Count(line => Statutory.SalaryTdsCalculator.IsIncomeTax(line.Source.Name)) > 1)
+		var deductions = PayrollRunProjection.ToDeductions(preview.Computation.Deductions, adjustments);
+		if (deductions.Count(Statutory.SalaryTdsReviewer.IsWithholding) > 1)
 			issueCodes.Add(IssueCodes.DuplicateTds);
 		var protection = preview.Computation.Protection;
 		if (protection is { Status: not "BLOCKED" })
@@ -167,7 +168,7 @@ internal static partial class PayrollRunItemBuilder
 			PayrollAttendanceSource = "raw_attendance",
 			AttendancePolicyWarnings = itemAttendancePolicyWarnings,
 			EarningComponents = preview.Computation.Earnings.Select(PayrollRunProjection.ToComponentItem).ToList(),
-			DeductionComponents = preview.Computation.Deductions.Select(PayrollRunProjection.ToComponentItem).ToList(),
+			DeductionComponents = deductions,
 			EmployerContributions = preview.Computation.EmployerContributions.Select(PayrollRunProjection.ToEmployerContributionItem).ToList(),
 			ProvidentFundRuleId = preview.Computation.ProvidentFundRuleId,
 			ProvidentFundRuleVersion = preview.Computation.ProvidentFundRuleVersion,

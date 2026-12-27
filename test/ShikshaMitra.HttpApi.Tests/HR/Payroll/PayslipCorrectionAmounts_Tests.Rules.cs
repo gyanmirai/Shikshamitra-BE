@@ -139,10 +139,14 @@ public partial class PayslipCorrectionAmounts_Tests
 		}
 
 		// The draft now has no lines, so the replacement is a new one.
-		var changed = await CalculateAsync(removed, [Line("TDS", 7000m, false)]);
+		var replacement = Line("TDS", 7000m, false);
+		replacement.Name = "Reviewed withholding";
+		var changed = await CalculateAsync(removed, [replacement]);
 		changed.Candidate!.NetPay.ShouldBe(issued.NetPay - 2000m);
+		changed.Candidate.DeductionComponents.Single(x => x.Name == replacement.Name).SemanticType.ShouldBe("SalaryTds");
 		var applied = await ApplyAsync(await ReviewAsync(changed));
 		(await PayrollExpenseAsync(issued.BankId)).ShouldBe(applied.Candidate!.NetPay);
+		(await StartAsync(issued)).OriginalAdjustments.Single(x => x.Name == replacement.Name).SourceType.ShouldBe("MANUAL_SALARY_TDS");
 	}
 
 	[PayslipCorrectionAmountsFact]

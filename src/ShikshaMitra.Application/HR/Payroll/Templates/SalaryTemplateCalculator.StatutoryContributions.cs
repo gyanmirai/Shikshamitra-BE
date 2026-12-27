@@ -71,7 +71,9 @@ internal static partial class SalaryTemplateCalculator
 			line.ComponentId,
 			line.Name,
 			line.Amount,
-			esiContext.ComponentTreatments.GetValueOrDefault(line.ComponentId, StatutoryWageTreatment.Unclassified), IsBasic: line.SemanticType == "BASIC"))
+			PayrollWageTreatment.Resolve(esiContext.ComponentTreatments, line.ComponentId,
+				PayrollComponentSemanticTypeCodes.TryParse(line.SemanticType, out var type) ? type : PayrollComponentSemanticType.Ordinary),
+			IsBasic: line.SemanticType == "BASIC"))
 			.ToList();
 		var esiResult = EsiStatutoryCalculator.Calculate(
 			esiContext.EffectiveMonth,

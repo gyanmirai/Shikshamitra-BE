@@ -31,6 +31,7 @@ public sealed record SalaryTdsInput(
 
 public class PayrollAdjustmentRequest
 {
+	public bool IsManualSalaryTds { get; set; }
 	[Volo.Abp.Auditing.DisableAuditing]
 	public SalaryTdsInput? SalaryTds { get; set; }
 	public Guid? EarningComponentId { get; set; }

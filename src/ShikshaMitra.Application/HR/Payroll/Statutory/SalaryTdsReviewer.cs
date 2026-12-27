@@ -37,14 +37,6 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 		if (pending.Count == 0) return [];
 		var estimates = await EstimateAsync(pending.Select(item =>
 			new SalaryTdsRow(item.EmployeeId, item.TotalEarnings, item.FullGrossSalary)).ToList(), employees, year, month);
-		// Keep existing recurring withholding for supported cases. A label alone cannot settle an exception.
-		if (SalaryTdsCalculator.Covers(year, month))
-		{
-			foreach (var row in pending)
-				if (estimates[row.EmployeeId] <= SalaryTdsCalculator.MaximumAnnualSalary &&
-					row.DeductionComponents.Any(IsWithholding))
-					estimates.Remove(row.EmployeeId);
-		}
 		var flagged = await FindIssuesAsync(estimates, employees, year, month);
 		if (flagged.Count == 0) return flagged;
 		var taxYear = SalaryTdsReview.TaxYear(year, month);
@@ -57,13 +49,13 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 	}
 
 	internal static bool IsWithholding(RunPayrollComponentItem line) =>
-		line.Amount > 0m && SalaryTdsCalculator.IsIncomeTax(line.Name);
+		line.Amount > 0m && line.SemanticType == ReviewedSalaryTds.SemanticType;
 
 	private static bool HasReviewedWithholding(RunPayrollItem item, string month) =>
 		item.DeductionComponents.Any(line => IsWithholding(line) && line.SourceLineId is { } id && id != Guid.Empty &&
 			item.PayrollAdjustments.Any(adjustment => adjustment.Id == id && adjustment.EmployeeId == item.EmployeeId &&
 				adjustment.MonthYear == month && !adjustment.IsSystemGenerated && !adjustment.IsEarning &&
-				adjustment.Amount == line.Amount && SalaryTdsCalculator.IsIncomeTax(adjustment.Name) &&
+				adjustment.Amount == line.Amount && ReviewedSalaryTds.IsWithholding(adjustment.SourceType) &&
 				!string.IsNullOrWhiteSpace(adjustment.Reason)));
 
 	internal async Task<Dictionary<Guid, decimal>> EstimateAsync(IReadOnlyCollection<SalaryTdsRow> rows,
@@ -91,7 +83,8 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 		var withheld = (await slips.GetIssuedDeductionsAsync(EarlierMonths(year, month), owners.Keys.ToArray()))
 			.Concat(await slips.GetIssuedDeductionsAsync([MonthKey(year, month)], EarlierRecords(owners)))
 			.ToLookup(x => owners[x.Key], x => x.SelectMany(lines => lines)
-				.Where(line => SalaryTdsCalculator.IsWithheldIncomeTax(line.Name)).Sum(line => line.Amount));
+				.Where(line => ReviewedSalaryTds.WasWithheld(line.SemanticType, line.ClassificationVersion, line.Name))
+				.Sum(line => line.Amount));
 		foreach (var id in taxable)
 			if (SalaryTdsReview.FindIssue(year, month, estimates[id], withheld[id].Sum()) == null) issues.Remove(id);
 		return issues;

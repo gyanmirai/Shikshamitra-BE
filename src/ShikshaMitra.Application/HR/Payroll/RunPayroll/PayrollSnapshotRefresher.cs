@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
@@ -93,7 +94,8 @@ public class PayrollSnapshotRefresher(
 
 	internal async Task<RunPayrollItem> CalculateCorrectionAsync(Guid employeeId, string monthYear,
 		Guid? academicYearId, IReadOnlyCollection<EmployeeAttendance> attendance,
-		List<PayrollAdjustment> adjustments, FrozenCorrectionCalculation? frozen = null, CorrectionWithholdingBasis? withholding = null)
+		List<PayrollAdjustment> adjustments, FrozenCorrectionCalculation? frozen = null, CorrectionWithholdingBasis? withholding = null,
+		string? originalSnapshotJson = null)
 	{
 		var (year, month, internalMonth) = PayrollRunRules.ParseMonth(monthYear);
 		if (employeeId == Guid.Empty || attendance == null ||
@@ -109,7 +111,7 @@ public class PayrollSnapshotRefresher(
 		if (attendance.Any(x => x.TenantId != scoped[0].TenantId) || adjustments.Any(x => x.TenantId != scoped[0].TenantId)) throw new BusinessException(HRErrorCodes.PayslipConflict);
 		if (frozen is null)
 			foreach (var day in attendance) PayslipCorrectionAttendanceRules.EnsureValidPunches(day);
-		var correction = new PayrollCorrectionInputs(employeeId, attendance, adjustments, frozen);
+		var correction = new PayrollCorrectionInputs(employeeId, attendance, adjustments, frozen, originalSnapshotJson);
 		var calculation = await calculator.CalculateAsync(internalMonth, year, month, academicYearId, scoped, correction);
 		var result = calculation.Items.Single();
 		if (withholding?.RequiresReview(result) == true)
@@ -120,6 +122,26 @@ public class PayrollSnapshotRefresher(
 }
 
 internal sealed record PayrollCorrectionInputs(Guid EmployeeId, IReadOnlyCollection<EmployeeAttendance> Attendance,
-	List<PayrollAdjustment> Adjustments, FrozenCorrectionCalculation? Frozen);
+	List<PayrollAdjustment> Adjustments, FrozenCorrectionCalculation? Frozen, string? OriginalSnapshotJson = null)
+{
+	// An issued earning keeps the source month's classification. New corrections still use the effective catalogue.
+	internal void RestoreWageTreatments(Dictionary<Guid, StatutoryWageTreatment> treatments)
+	{
+		if (OriginalSnapshotJson == null) return;
+		using var source = JsonDocument.Parse(OriginalSnapshotJson);
+		var earnings = source.RootElement.GetProperty(nameof(PayrollRunItemSnapshot.EarningComponentsJson)).GetString();
+		var restored = new Dictionary<Guid, StatutoryWageTreatment>();
+		foreach (var line in JsonSerializer.Deserialize<List<RunPayrollComponentItem>>(earnings!) ?? [])
+		{
+			if (line.ClassificationVersion == null || line.WageTreatment == null) continue;
+			var id = line.ComponentId ?? line.SourceLineId;
+			if (id is null || id == Guid.Empty || !Enum.TryParse<StatutoryWageTreatment>(line.WageTreatment, out var treatment) ||
+				!Enum.IsDefined(treatment) || (restored.TryGetValue(id.Value, out var previous) && previous != treatment))
+				throw new BusinessException(HRErrorCodes.PayslipConflict);
+			restored[id.Value] = treatment;
+		}
+		foreach (var entry in restored) treatments[entry.Key] = entry.Value;
+	}
+}
 
 internal sealed record FrozenCorrectionCalculation(FrozenPayrollAttendanceBasis Basis, FrozenAttendanceCandidate Candidate, string? HolidayImpact);

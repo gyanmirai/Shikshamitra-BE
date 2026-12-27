@@ -36,6 +36,22 @@ public class PayslipCorrectionLines_Tests
 	}
 
 	[Fact]
+	public void Manual_tax_requires_explicit_treatment_and_a_paid_line_cannot_be_replaced_by_a_copy()
+	{
+		var line = new PayslipCorrectionLineDto { Name = "Income Tax", Amount = 125m, Reason = "Manual verification" };
+		Rejects([], HRErrorCodes.SalaryTdsReviewRequired, line);
+		line.IsManualSalaryTds = true;
+		line.Name = "Withheld";
+		var original = Edit([], line);
+		original[0].SourceType.ShouldBe("MANUAL_SALARY_TDS");
+		original[0].IsIncomeTax.ShouldBeTrue();
+		Should.Throw<BusinessException>(() => PayslipCorrectionLines.EnsureAllowedAfterPayment(original, Edit([], line)))
+			.Code.ShouldBe(HRErrorCodes.PayslipCorrectionPaidTds);
+		line.SalaryTds = Inputs;
+		Rejects([], HRErrorCodes.SalaryTdsReviewRequired, line);
+	}
+
+	[Fact]
 	public void Annual_tds_inputs_never_reach_the_payslip_or_a_response()
 	{
 		var correction = new PayslipCorrection(Guid.NewGuid(), new PayslipDocument(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),

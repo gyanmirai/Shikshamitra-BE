@@ -78,11 +78,18 @@ public partial class RunPayrollApi_Tests
 		await PrepareMonthAsync(new DateOnly(2027, 4, 5), employee);
 		(await IssuesAsync(employee, month)).ShouldContain(IssueCodes.TdsRulesUnavailable);
 		await ReviewAsync(employee, month);
+		using var labelOnly = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
+		{
+			Month = month, EmployeeId = employee, Name = "TDS", Amount = 500m, IsEarning = false, Reason = "Name only"
+		}, JsonOptions);
+		labelOnly.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		using var added = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
 		{
-			Month = month, EmployeeId = employee, Name = "TDS", Amount = 500m, IsEarning = false, Reason = "Reviewed manually for 2027"
+			Month = month, EmployeeId = employee, Name = "Withheld", Amount = 500m,
+			IsManualSalaryTds = true, IsEarning = false, Reason = "Reviewed manually for 2027"
 		}, JsonOptions);
 		added.StatusCode.ShouldBe(HttpStatusCode.OK, await added.Content.ReadAsStringAsync());
+		(await added.Content.ReadFromJsonAsync<PayrollAdjustmentDto>(JsonOptions))!.SourceType.ShouldBe("MANUAL_SALARY_TDS");
 		(await IssuesAsync(employee, month)).ShouldNotContain(IssueCodes.TdsRulesUnavailable);
 		await ReviewAsync(employee, month);
 		var request = await CreateFundedLockAsync(employee, month);

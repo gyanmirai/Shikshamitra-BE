@@ -20,22 +20,23 @@ public partial class PayrollSalaryDocumentRowReader
 	internal static Dictionary<string, string?> ToRow(DocumentRow row)
 	{
 		var facts = row.FactsJson == null ? null : JsonSerializer.Deserialize<SalarySlipDto>(row.FactsJson);
-		var deductions = facts?.Deductions.Select(x => (x.Name, x.Amount)).ToList() ?? ReadLines(row.DeductionsJson);
+		var deductions = facts?.Deductions ?? ReadLines(row.DeductionsJson);
 		bool Named(string name, params string[] aliases) => aliases.Any(alias => string.Equals(name.Replace(" ", ""), alias, StringComparison.OrdinalIgnoreCase));
-		decimal? LegacyAmount(Guid? ruleId, Func<(string Name, decimal Amount), bool> matches)
+		decimal? LegacyAmount(Guid? ruleId, string semantic, Func<SalarySlipLineItemDto, bool> matches)
 		{
-			var identified = deductions.Where(matches).ToList();
+			var identified = deductions.Where(x => x.SemanticType == semantic || (x.ClassificationVersion == null && matches(x))).ToList();
 			return identified.Count > 0 ? identified.Sum(x => x.Amount) : ruleId.HasValue ? null : 0m;
 		}
 		var application = facts?.StatutoryApplication ?? (row.SnapshotJson == null ? null : JsonSerializer.Deserialize<ShikshaMitra.HR.Payroll.Statutory.PayrollStatutoryApplication>(row.SnapshotJson));
-		var pf = application?.ProvidentFund.AppliedEmployeeAmount ?? LegacyAmount(facts?.ProvidentFundRuleId,
+		var pf = application?.ProvidentFund.AppliedEmployeeAmount ?? LegacyAmount(facts?.ProvidentFundRuleId, "EmployeeProvidentFund",
 			x => x.Name.Contains("Provident", StringComparison.OrdinalIgnoreCase) || Named(x.Name, "PF", "EPF"));
-		var esi = application?.EmployeeStateInsurance.AppliedEmployeeAmount ?? LegacyAmount(facts?.EmployeeStateInsuranceRuleId,
+		var esi = application?.EmployeeStateInsurance.AppliedEmployeeAmount ?? LegacyAmount(facts?.EmployeeStateInsuranceRuleId, "EmployeeStateInsurance",
 			x => x.Name.Contains("Insurance", StringComparison.OrdinalIgnoreCase) || Named(x.Name, "ESIC", "ESI"));
 		var typedDeductions = facts?.StatutoryDeductionAmounts ?? (row.SnapshotJson == null || row.DeductionsJson == null ? null : ShikshaMitra.HR.Payroll.SalarySlips.SalarySlipProjection.ReadStatutoryDeductions(row.DeductionsJson));
-		var pt = typedDeductions?.GetValueOrDefault("pt") ?? LegacyAmount(facts?.ProfessionalTaxRuleId,
+		var pt = typedDeductions?.GetValueOrDefault("pt") ?? LegacyAmount(facts?.ProfessionalTaxRuleId, "ProfessionalTax",
 			x => x.Name.Contains("Professional", StringComparison.OrdinalIgnoreCase) || Named(x.Name, "PT", "P.T."));
-		var tds = typedDeductions?.GetValueOrDefault("tds") ?? deductions.Where(x => Payroll.Statutory.SalaryTdsCalculator.IsIncomeTax(x.Name)).Sum(x => x.Amount);
+		var tds = typedDeductions?.GetValueOrDefault("tds") ?? deductions.Where(x =>
+			Payroll.Statutory.ReviewedSalaryTds.WasWithheld(x.SemanticType, x.ClassificationVersion, x.Name)).Sum(x => x.Amount);
 		var leave = facts?.LeaveUnitsByType ?? (row.LeaveJson == null ? null : JsonSerializer.Deserialize<Dictionary<string, decimal>>(row.LeaveJson));
 		string? Money(decimal? value) => value?.ToString("0.00", CultureInfo.InvariantCulture);
 		return new()
@@ -70,16 +71,9 @@ public partial class PayrollSalaryDocumentRowReader
 			["status"] = facts == null ? "Preview" : "Issued"
 		};
 	}
-	private static List<(string Name, decimal Amount)> ReadLines(string? json)
-	{
-		if (json == null) return [];
-		using var document = JsonDocument.Parse(json);
-		return document.RootElement.EnumerateArray().Select(line =>
-		{
-			var properties = line.EnumerateObject().ToDictionary(x => x.Name, x => x.Value, StringComparer.OrdinalIgnoreCase);
-			return (properties["name"].GetString() ?? "", properties["amount"].GetDecimal());
-		}).ToList();
-	}
+	private static readonly JsonSerializerOptions LineOptions = new() { PropertyNameCaseInsensitive = true };
+	private static List<SalarySlipLineItemDto> ReadLines(string? json) =>
+		json == null ? [] : JsonSerializer.Deserialize<List<SalarySlipLineItemDto>>(json, LineOptions) ?? [];
 	internal class DocumentRow
 	{
 		public Guid EmployeeId { get; set; }

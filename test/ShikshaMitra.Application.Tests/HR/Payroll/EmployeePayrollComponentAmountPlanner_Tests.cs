@@ -50,6 +50,24 @@ public class EmployeePayrollComponentAmountPlanner_Tests
 	}
 
 	[Fact]
+	public void Percentage_uses_the_configured_component_after_rename_even_with_a_second_basic_label()
+	{
+		var tenant = Guid.NewGuid();
+		var basis = new EarningComponent(Guid.NewGuid(), tenant, "Regular pay", null, EarningComponentType.Fixed,
+			CalculationType.Amount, 25000m, null, null, ComponentDependency.None, true);
+		var other = new EarningComponent(Guid.NewGuid(), tenant, "Basic salary", null, EarningComponentType.Fixed,
+			CalculationType.Amount, 3000m, null, null, ComponentDependency.None, true);
+		var allowance = new EarningComponent(Guid.NewGuid(), tenant, "Allowance", null, EarningComponentType.Variable,
+			CalculationType.Percentage, null, 10m, basis.Id, ComponentDependency.Basic, true);
+		var result = EmployeePayrollComponentAmountPlanner.Create([Line(other), Line(basis), Line(allowance)], []);
+		result.EarningAmountsByComponentId[allowance.Id].ShouldBe(2500m);
+
+		static EmployeePayrollResolvedLine<EarningComponent> Line(EarningComponent component) => new(
+			new SalaryComponentContract { ComponentId = component.Id, Name = component.Name, IsTemp = false, UsesMasterValue = true },
+			component, null);
+	}
+
+	[Fact]
 	public void Should_Allow_Zero_Amount_For_A_Statutory_Marker_Line()
 	{
 		var deduction = new EmployeePayrollResolvedLine<DeductionComponent>(

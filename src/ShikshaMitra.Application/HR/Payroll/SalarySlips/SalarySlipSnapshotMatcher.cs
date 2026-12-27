@@ -123,6 +123,11 @@ internal static class SalarySlipSnapshotMatcher
 
 	private static SalarySlipLineComparisonKey ToLineComparisonKey(SalarySlipLineItem item) =>
 		new(
+			item.ComponentId,
+			item.SourceLineId,
+			item.SemanticType,
+			item.ClassificationVersion,
+			item.WageTreatment,
 			item.Name ?? string.Empty,
 			Math.Round(item.Amount, 2, MidpointRounding.AwayFromZero),
 			item.Description ?? string.Empty,
@@ -136,6 +141,11 @@ internal static class SalarySlipSnapshotMatcher
 			item.BasisComponentId);
 
 	private readonly record struct SalarySlipLineComparisonKey(
+		Guid? ComponentId,
+		Guid? SourceLineId,
+		string? SemanticType,
+		int? ClassificationVersion,
+		string? WageTreatment,
 		string Name,
 		decimal Amount,
 		string Description,

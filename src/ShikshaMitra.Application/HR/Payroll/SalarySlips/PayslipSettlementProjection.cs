@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
@@ -10,7 +13,7 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 /// <summary>Frozen source-period differences, applied after the target's ordinary statutory calculation.</summary>
 internal static class PayslipSettlementProjection
 {
-	internal sealed record Difference(string Kind, string Name, decimal Amount);
+	internal sealed record Difference(string Kind, string Identity, RunPayrollComponentItem Source, decimal Amount);
 
 	internal static List<Difference> Differences(PayslipCorrection correction)
 	{
@@ -30,14 +33,69 @@ internal static class PayslipSettlementProjection
 		void Add(string kind, string field, List<RunPayrollComponentItem> revised)
 		{
 			var previous = JsonSerializer.Deserialize<List<RunPayrollComponentItem>>(original.RootElement.GetProperty(field).GetString()!)!;
-			var old = previous.GroupBy(x => x.Name).ToDictionary(x => x.Key, x => x.Sum(y => Money(y.Amount)));
-			var next = revised.GroupBy(x => x.Name).ToDictionary(x => x.Key, x => x.Sum(y => Money(y.Amount)));
-			foreach (var name in old.Keys.Union(next.Keys).OrderBy(x => x, StringComparer.Ordinal))
+			if (kind == "EMPLOYER")
 			{
-				var difference = next.GetValueOrDefault(name) - old.GetValueOrDefault(name);
-				if (difference != 0) differences.Add(new(kind, name, difference));
+				var source = original.RootElement;
+				RestoreEmployerIdentity(previous, source.TryGetProperty("StatutoryApplicationJson", out var recorded) ? recorded.GetString() : null,
+					Rule("ProvidentFundRuleId"), Rule("EmployeeStateInsuranceRuleId"));
+				RestoreEmployerIdentity(revised, candidate.StatutoryApplicationJson, candidate.ProvidentFundRuleId, candidate.EmployeeStateInsuranceRuleId);
+				Guid? Rule(string name) => source.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
+					value.TryGetGuid(out var id) ? id : null;
+			}
+			var old = Index(previous);
+			var next = Index(revised);
+			foreach (var identity in old.Keys.Union(next.Keys).Order(StringComparer.Ordinal))
+			{
+				var before = old.GetValueOrDefault(identity);
+				var after = next.GetValueOrDefault(identity);
+				var difference = Money(after?.Amount ?? 0) - Money(before?.Amount ?? 0);
+				if (difference != 0) differences.Add(new(kind, identity, before ?? after!, difference));
 			}
 		}
+	}
+
+	// Older employer lines had no ID. Rebuild only the exact PF-then-ESI sequence documented by the
+	// source calculation, with its frozen scheme decisions, rule IDs and amounts. Never match by amount alone.
+	private static void RestoreEmployerIdentity(List<RunPayrollComponentItem> lines, string? applicationJson, Guid? pfRule, Guid? esiRule)
+	{
+		if (lines.Count == 0 || applicationJson == null ||
+			lines.Any(x => x.IsTemp || x.ClassificationVersion != null || x.SemanticType != null || x.SourceLineId.HasValue)) return;
+		var application = JsonSerializer.Deserialize<PayrollStatutoryApplication>(applicationJson);
+		if (application == null) return;
+		var expected = new List<(Guid? Rule, string Type, decimal Amount)>();
+		if (application.ProvidentFund is { Scheme: "PF", AppliedEmployerAmount: > 0m } pf)
+			expected.Add((pfRule, "EmployerProvidentFund", pf.AppliedEmployerAmount));
+		if (application.EmployeeStateInsurance is { Scheme: "ESI", AppliedEmployerAmount: > 0m } esi)
+			expected.Add((esiRule, "EmployerStateInsurance", esi.AppliedEmployerAmount));
+		if (expected.Any(x => x.Rule == null || x.Rule == Guid.Empty) || expected.Select(x => x.Amount).Distinct().Count() != expected.Count ||
+			!expected.Select(x => x.Amount).SequenceEqual(lines.Select(x => x.Amount))) return;
+		for (var i = 0; i < lines.Count; i++)
+		{
+			lines[i].SourceLineId = expected[i].Rule;
+			lines[i].SemanticType = expected[i].Type;
+		}
+	}
+
+	private static Dictionary<string, RunPayrollComponentItem> Index(List<RunPayrollComponentItem> lines)
+	{
+		var result = new Dictionary<string, RunPayrollComponentItem>();
+		foreach (var line in lines)
+		{
+			// Separate repeated adjustments against the same component. A transient scheme may have no master row.
+			var identity = line switch
+			{
+				{ IsTemp: true, SourceLineId: Guid id } when id != Guid.Empty => $"adjustment:{id:N}",
+				{ IsTemp: false, SemanticType: "EmployeeStateInsurance" or "EmployeeProvidentFund" or "ProfessionalTax"
+					or "EmployerStateInsurance" or "EmployerProvidentFund" } => $"scheme:{line.SemanticType}",
+				{ IsTemp: false, ComponentId: Guid id } when id != Guid.Empty => $"component:{id:N}",
+				{ IsTemp: false, SourceLineId: Guid id } when id != Guid.Empty => $"source:{id:N}",
+				_ => null
+			};
+			if (identity == null || !result.TryAdd(identity, line))
+				throw new BusinessException(HRErrorCodes.PayslipSettlementInvalid)
+					.WithData("reason", "The source payroll has missing or ambiguous component identities. Review the source evidence before settling.");
+		}
+		return result;
 	}
 
 	internal static void Apply(RunPayrollItem target, PayslipCorrection correction)
@@ -62,8 +120,12 @@ internal static class PayslipSettlementProjection
 		var beforeCost = Money(target.EmployerCost);
 		foreach (var delta in differences)
 		{
-			var label = $"{delta.Name} ({correction.SourceMonth} correction)";
-			var line = new RunPayrollComponentItem { Name = label, Amount = Math.Abs(delta.Amount), IsTemp = true,
+			var key = Encoding.UTF8.GetBytes($"{correction.Id:N}|{delta.Kind}|{delta.Identity}");
+			var line = new RunPayrollComponentItem {
+				SourceLineId = new Guid(SHA256.HashData(key).AsSpan(0, 16)),
+				ComponentId = delta.Source.ComponentId, ClassificationVersion = 1,
+				SemanticType = delta.Kind == "DEDUCTION" && delta.Amount > 0 ? delta.Source.SemanticType : "Settlement",
+				Name = $"{delta.Source.Name} ({correction.SourceMonth} correction)", Amount = Math.Abs(delta.Amount), IsTemp = true,
 				Description = $"Source document {correction.SourceDocumentId}; correction {correction.Id}; {delta.Kind} difference {delta.Amount:0.00}" };
 			if (delta.Kind == "EMPLOYER")
 			{
@@ -91,13 +153,11 @@ internal static class PayslipSettlementProjection
 		// Cash correction refunds/arrears do not enlarge the target's regular wage-period recovery limit.
 		foreach (var component in components.Where(x => !x.IsTemp && x.Amount != 0))
 		{
-			switch (component.Name.Trim().ToUpperInvariant())
+			switch (component.WageTreatment)
 			{
-				case "BASIC": case "BASIC SALARY": case "DEARNESS ALLOWANCE": case "DEARNESS ALLOWANCE (DA)":
-				case "DA": case "RETAINING ALLOWANCE": case "SPECIAL ALLOWANCE": case "MEDICAL ALLOWANCE":
+				case nameof(StatutoryWageTreatment.Included):
 					included += Money(component.Amount); break;
-				case "HOUSE RENT ALLOWANCE (HRA)": case "HOUSE RENT ALLOWANCE": case "HRA":
-				case "TRANSPORT ALLOWANCE": case "CONVEYANCE ALLOWANCE":
+				case nameof(StatutoryWageTreatment.SpecifiedExclusion):
 					excluded += Money(component.Amount); break;
 				default:
 					throw new BusinessException(HRErrorCodes.PayslipSettlementInvalid).WithData("reason", "The selected payroll has earnings without a verified wage-recovery classification. Resolve wage classifications before recovery.");

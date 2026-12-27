@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
@@ -159,6 +160,8 @@ public class PayslipSettlementBoundary_Tests
 		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
 		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
 		var configurations = scope.ServiceProvider.GetRequiredService<IRepository<EsiPayrollConfiguration, Guid>>();
+		var earnings = await scope.ServiceProvider.GetRequiredService<IEarningComponentRepository>().GetListAsync(x => x.IsActive);
+		var treatments = earnings.ToDictionary(x => x.Id, _ => StatutoryWageTreatment.Included);
 		foreach (var month in new[] { sourceMonth, targetMonth })
 		{
 			foreach (var existing in await configurations.GetListAsync(x => x.EffectiveMonth == month && !x.IsCancelled))
@@ -167,7 +170,7 @@ public class PayslipSettlementBoundary_Tests
 				await configurations.UpdateAsync(existing, autoSave: true);
 			}
 			await configurations.InsertAsync(new EsiPayrollConfiguration(Guid.NewGuid(), tenantId, month, true,
-				null, null, $"SYNTHETIC_PAYSLIP_BOUNDARY_{month:yyyyMM}"), autoSave: true);
+				null, null, $"SYNTHETIC_PAYSLIP_BOUNDARY_{month:yyyyMM}", treatments: treatments), autoSave: true);
 		}
 		await unit.CompleteAsync();
 	}

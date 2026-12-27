@@ -58,7 +58,7 @@ public class PayrollSnapshotInputsReader(
 					new EmployeeWorkShift(frozen.Basis.EmployeeId, frozen.Basis.TenantId, "Recorded shift", day.ShiftStart!.Value, day.ShiftEnd!.Value),
 					day.Date, day.Date.AddDays(1))).ToList())
 		};
-		var compensation = await compensationReader.ReadAsync(internalMonthYear, year, month, employeeIds, correction is not null);
+		var compensation = await compensationReader.ReadAsync(internalMonthYear, year, month, employeeIds, correction);
 		// A correction calculates its own proposed lines. The month's original adjustments stay as they were issued.
 		var adjustmentsByEmployee = correction is not null
 			? new Dictionary<Guid, List<PayrollAdjustment>> { [correction.EmployeeId] = correction.Adjustments }

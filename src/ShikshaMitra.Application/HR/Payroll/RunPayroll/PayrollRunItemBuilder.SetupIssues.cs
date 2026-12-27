@@ -106,7 +106,7 @@ internal static partial class PayrollRunItemBuilder
 			PayableUnits = preview.Computation.PayableDays,
 			PayrollAttendanceSource = "raw_attendance",
 			EarningComponents = preview.Computation.Earnings.Select(PayrollRunProjection.ToComponentItem).ToList(),
-			DeductionComponents = preview.Computation.Deductions.Select(PayrollRunProjection.ToComponentItem).ToList(),
+			DeductionComponents = PayrollRunProjection.ToDeductions(preview.Computation.Deductions, adjustments),
 			EmployerContributions = preview.Computation.EmployerContributions.Select(PayrollRunProjection.ToEmployerContributionItem).ToList(),
 			ProvidentFundRuleId = preview.Computation.ProvidentFundRuleId,
 			ProvidentFundRuleVersion = preview.Computation.ProvidentFundRuleVersion,

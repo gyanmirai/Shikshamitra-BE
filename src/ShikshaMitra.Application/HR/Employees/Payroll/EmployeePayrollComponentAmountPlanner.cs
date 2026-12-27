@@ -171,7 +171,7 @@ public static class EmployeePayrollComponentAmountPlanner
 		return new PayrollComponentAmountLine<EarningComponent>(
 			line.Id,
 			line.ComponentId,
-			resolved.Master?.Name ?? line.Name,
+			line.SemanticType,
 			line.Amount,
 			line.IsTemp ?? resolved.ExistingPayrollComponent?.IsTemp ?? resolved.Master is null,
 			line.UsesMasterValue,
@@ -185,7 +185,7 @@ public static class EmployeePayrollComponentAmountPlanner
 		return new PayrollComponentAmountLine<DeductionComponent>(
 			line.Id,
 			line.ComponentId,
-			resolved.Master?.Name ?? line.Name,
+			line.SemanticType,
 			line.Amount,
 			line.IsTemp ?? resolved.ExistingPayrollComponent?.IsTemp ?? resolved.Master is null,
 			line.UsesMasterValue,

@@ -18,12 +18,11 @@ public class PayrollCompensationInputsReader(
 	PfEligibilityResolver pfEligibilityResolver,
 	EmployeeStatutoryProfileResolver statutoryProfiles,
 	IProfessionalTaxRepository professionalTaxRepository,
-	EsiPayrollConfigurationResolver esiConfigurationResolver,
 	PayrollEsiContextResolver esiContextResolver,
 	PayrollEsiPolicyCompensationRecalculator esiCompensation) : ITransientDependency
 {
 	internal async Task<PayrollCompensationInputs> ReadAsync(
-		string internalMonthYear, int year, int month, List<Guid> employeeIds, bool isCorrection)
+		string internalMonthYear, int year, int month, List<Guid> employeeIds, PayrollCorrectionInputs? correction)
 	{
 		var payrollMonth = new DateTime(year, month, 1);
 		var pfCoverage = await pfEligibilityResolver.GetCoverageAsync(payrollMonth);
@@ -41,18 +40,11 @@ public class PayrollCompensationInputsReader(
 		foreach (var (employeeId, resolution) in compensationByEmployee)
 			if (resolution.Revision.EsiManagementMode == Statutory.EsiManagement.External && applicationProfiles.TryGetValue(employeeId, out var profile))
 				applicationProfiles[employeeId] = profile with { ApplyEsic = false, EsicDisabledReason = resolution.Revision.EsiExternalReason };
-		var compensationComponentsByEmployee = compensationByEmployee.Values
-			.SelectMany(x => x.Components)
-			.ToLookup(x => x.EmployeeId);
 		var professionalTaxSlabs = await professionalTaxRepository.GetByJurisdictionAsync(payrollMonth);
-		var esiConfiguration = await esiConfigurationResolver.ResolveAsync(payrollMonth);
-		var missingEsiPolicy = new HashSet<Guid>();
-		var esiContexts = await esiContextResolver.ResolveForConfigurationAsync(
-			payrollMonth, employeeIds, compensationComponentsByEmployee, compensationByEmployee, esiConfiguration,
-			isCorrection ? null : missingEsiPolicy);
-		await esiCompensation.RecalculateAsync(compensationByEmployee, esiContexts, applicationProfiles, payrollMonth, pfHandledExternally);
+		var esi = await esiContextResolver.ResolvePayrollAsync(payrollMonth, employeeIds, compensationByEmployee, correction);
+		await esiCompensation.RecalculateAsync(compensationByEmployee, esi.Contexts, applicationProfiles, payrollMonth, pfHandledExternally);
 		return new PayrollCompensationInputs(pfCoverage, applicationProfiles, compensationByEmployee,
-			professionalTaxSlabs, esiConfiguration?.Id, esiContexts, missingEsiPolicy);
+			professionalTaxSlabs, esi.ConfigurationId, esi.Contexts, esi.MissingPolicy, esi.Treatments);
 	}
 }
 
@@ -63,7 +55,8 @@ internal sealed record PayrollCompensationInputs(
 	IReadOnlyDictionary<string, IReadOnlyList<ProfessionalTax>> ProfessionalTaxSlabs,
 	Guid? EsiConfigurationId,
 	IReadOnlyDictionary<Guid, PayrollEsiStatutoryContext> EsiContexts,
-	IReadOnlySet<Guid> MissingEsiPolicy)
+	IReadOnlySet<Guid> MissingEsiPolicy,
+	IReadOnlyDictionary<Guid, StatutoryWageTreatment> WageTreatments)
 {
 	internal bool PfHandledExternally => PfCoverage?.IsHandledExternally == true;
 }

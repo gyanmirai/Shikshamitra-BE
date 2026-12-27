@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.Templates;
 using Volo.Abp;
 
 namespace ShikshaMitra.HR.Payroll;
@@ -132,7 +133,10 @@ internal static class PayrollComponentAmountResolver
 		switch (dependOn)
 		{
 			case ComponentDependency.Basic:
-				return TryResolveBasicAmount(earnings, earningAmountsByComponentId, out amount);
+				var basicId = earnings?.FirstOrDefault(x => !x.IsTemp && x.SemanticType == PayrollComponentSemanticType.Basic)?.Master?.Id
+					?? selectedComponentId;
+				amount = 0m;
+				return basicId.HasValue && earningAmountsByComponentId.TryGetValue(basicId.Value, out amount);
 			case ComponentDependency.Gross:
 				amount = grossAmount ?? earningAmountsByComponentId.Values.Sum();
 				return true;
@@ -148,44 +152,5 @@ internal static class PayrollComponentAmountResolver
 				amount = 0m;
 				return false;
 		}
-	}
-
-	private static bool TryResolveBasicAmount(
-		IReadOnlyList<PayrollComponentAmountLine<EarningComponent>>? earnings,
-		IReadOnlyDictionary<Guid, decimal> earningAmountsByComponentId,
-		out decimal amount)
-	{
-		if (earnings != null)
-		{
-			var basic = earnings.FirstOrDefault(x =>
-				x.Master?.Id is Guid masterId &&
-				earningAmountsByComponentId.ContainsKey(masterId) &&
-				IsBasicSalaryComponentName(x.Name));
-			if (basic?.Master?.Id is Guid masterId)
-			{
-				amount = earningAmountsByComponentId[masterId];
-				return true;
-			}
-		}
-
-		if (earningAmountsByComponentId.Count == 1)
-		{
-			amount = earningAmountsByComponentId.Values.Single();
-			return true;
-		}
-
-		amount = 0m;
-		return false;
-	}
-
-	private static bool IsBasicSalaryComponentName(string? name)
-	{
-		if (string.IsNullOrWhiteSpace(name))
-		{
-			return false;
-		}
-
-		return string.Equals(name, "Basic", StringComparison.OrdinalIgnoreCase)
-		       || name.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase);
 	}
 }

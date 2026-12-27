@@ -59,7 +59,7 @@ public class PayslipSettlementBoundary_Tests
 		await workflow.SaveCompensationAsync(employee.Id, sourceMonth, "GROSS", 10000m);
 		await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.ActivateAsync(employee.Id));
 		await workflow.SeedAttendanceAsync(employee.Id, sourceMonth);
-		var source = await CalculateWithTdsReviewAsync(sourceMonth);
+		var source = await workflow.CalculateWithTdsReviewAsync(sourceMonth, employee.Id);
 		var sourceItem = await workflow.EmployeeAsync(source.Id, employee.Id);
 		sourceItem.EmployeeStateInsuranceCoverageDecision.ShouldBe("WITHIN_WAGE_CEILING");
 		await workflow.ReviewAsync(source.Id, employee.Id, sourceMonth);
@@ -77,7 +77,7 @@ public class PayslipSettlementBoundary_Tests
 
 		await workflow.SaveCompensationAsync(employee.Id, targetMonth, "GROSS", 23000m);
 		await workflow.SeedAttendanceAsync(employee.Id, targetMonth);
-		var target = await CalculateWithTdsReviewAsync(targetMonth);
+		var target = await workflow.CalculateWithTdsReviewAsync(targetMonth, employee.Id);
 		var before = await workflow.EmployeeAsync(target.Id, employee.Id);
 		AssertCurrentCoverage(before, coverageContinues);
 		await workflow.ReviewAsync(target.Id, employee.Id, targetMonth);
@@ -119,7 +119,7 @@ public class PayslipSettlementBoundary_Tests
 			employeeIds = new[] { employee.Id }
 		}, json).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 
-		var regenerated = await CalculateWithTdsReviewAsync(targetMonth);
+		var regenerated = await workflow.CalculateWithTdsReviewAsync(targetMonth, employee.Id);
 		var after = await workflow.EmployeeAsync(regenerated.Id, employee.Id);
 		AssertCurrentCoverage(after, coverageContinues);
 		after.EmployeeStateInsuranceWages.ShouldBe(before.EmployeeStateInsuranceWages);
@@ -148,20 +148,6 @@ public class PayslipSettlementBoundary_Tests
 		var protectedSource = (await api.GetFromJsonAsync<SalarySlipResponse>(
 			$"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={sourceMonth:yyyy-MM}", json))!;
 		Money(protectedSource.NetSalary).ShouldBe(Money(sourceItem.NetPay));
-
-		async Task<RunPayroll.PayrollPreviewStatusDto> CalculateWithTdsReviewAsync(DateTime month)
-		{
-			var run = await workflow.CalculateAsync(month);
-			if (SalaryTdsCalculator.Covers(month.Year, month.Month)) return run;
-			var row = await workflow.EmployeeAsync(run.Id, employee.Id);
-			if (!row.IssueCodes.Contains(RunPayroll.IssueCodes.TdsRulesUnavailable)) return run;
-			using var reviewed = await api.PostAsJsonAsync("/api/payroll/run/tds-decisions", new
-			{
-				Month = month.ToString("yyyy-MM"), EmployeeId = employee.Id, Reason = "Reviewed synthetic settlement wages"
-			}, json);
-			await EsiPayrollWorkflowScenario.RequireSuccess(reviewed);
-			return await workflow.CalculateAsync(month);
-		}
 	}
 
 	private static decimal Money(decimal amount) => Math.Round(amount, 2);

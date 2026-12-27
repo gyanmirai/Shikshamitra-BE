@@ -58,7 +58,7 @@ public partial class PayrollCloseReconciliation_Tests
 			await workflow.SeedAttendanceAsync(employee.Id, month);
 			if (month == second)
 			{
-				var before = await workflow.CalculateAsync(month);
+				var before = await workflow.CalculateWithTdsReviewAsync(month, employee.Id);
 				await workflow.ReviewAsync(before.Id, employee.Id, month);
 				await RequireSuccess(await api.PostAsJsonAsync("/api/payroll/run/adjustments", new
 				{
@@ -69,7 +69,7 @@ public partial class PayrollCloseReconciliation_Tests
 				await stale.ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 			}
 
-			var preview = await workflow.CalculateAsync(month);
+			var preview = await workflow.CalculateWithTdsReviewAsync(month, employee.Id);
 			var item = await workflow.EmployeeAsync(preview.Id, employee.Id);
 			if (month == second) item.PreviousMonthNetPay.ShouldBe(19649);
 			item.GrossSalary.ShouldBe(gross);

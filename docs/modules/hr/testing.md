@@ -354,6 +354,10 @@ The run update budget allows start, the final count, completion and one intermed
 The late-arrival workflow regression also checks unchanged lines, a changed amount, removal with a manual adjustment present and restoration of the original line ID.
 Set `PAYROLL_DIRECT_LOCK_ROSTER=1` on the isolated performance fixture to review and lock a draft and then 51 fresh salary slips from this synthetic roster.
 The second lock crosses the 50-person save boundary.
+The fixture first changes the last snapshot's original concurrency stamp during the second save.
+Check that the failed close leaves the first 50 reviews untouched and creates no payslips, delivery records, receipts or expenses.
+Retry the same operation and read the final review stamps, linked bank, expense total and draft identifier in a fresh context.
+Keep the verified snapshots and slips tracked through the batch save so the concurrency check still applies without per-person repository updates.
 The test separates salary slip, document and input revision reads from total worker commands, repeats each request and checks one document per person, frozen pay, PDF digest and correction roots.
 It verifies that a synthetic employee's complete month and approved compensation are read without tracking attendance, revision or line entities.
 For a timing comparison, use matching Release builds, processor counts and disposable databases, swap CPU groups between repeats and keep other builds off those groups.
@@ -552,6 +556,11 @@ On an existing school, zero rows updated by the device lock is expected.
 A row lock can still generate WAL, and fewer WAL bytes do not guarantee a faster storage flush.
 
 ### HR event notification checks
+
+The first payroll close can create missing school notification defaults inside its transaction.
+Resolving the payslip template schema must not construct delivery adapters or schedulers for other modules.
+Run the [HR catalogue checks](../../../test/ShikshaMitra.Application.Tests/HR/Notifications/HrNotificationCatalogue_Tests.cs) and the [academic source checks](../../../test/ShikshaMitra.Application.Tests/Academic/Notifications/AcademicNotificationSourceCoverage_Tests.cs) when changing this path.
+Keep the live source and recipient checks when recording a notification.
 
 Exercise concurrent first actions and rollback before initializing rules.
 Check school isolation, filtered history totals, a rejected attendance retry and refusal of uncertain or stale requests.

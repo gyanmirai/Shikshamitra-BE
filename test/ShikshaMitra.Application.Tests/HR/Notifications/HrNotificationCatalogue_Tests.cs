@@ -3,9 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Configuration;
+using NSubstitute;
+using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Communication;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Students.Notifications;
 using Shouldly;
+using Volo.Abp.DependencyInjection;
 using Xunit;
 using static ShikshaMitra.Communication.Notifications.HrNotificationEventKeys;
 
@@ -20,6 +25,24 @@ public class HrNotificationCatalogue_Tests : ShikshaMitraApplicationTestBase<Shi
 		.Select(x => (string)x.GetRawConstantValue()!).Where(Contains).ToArray();
 
 	public static TheoryData<string> Events => new(EventKeys);
+
+	[Fact]
+	public void Resolving_the_payslip_template_schema_does_not_construct_delivery_sources()
+	{
+		var services = Substitute.For<IAbpLazyServiceProvider>();
+		var academic = new AcademicNotificationCatalogue(services);
+		var students = new StudentNotificationCatalogue(services);
+		var validator = new NotificationTemplateVariableValidator(
+			[academic, students, new HrNotificationCatalogue()], new ConfigurationBuilder().Build());
+
+		validator.GetDefinition(PayslipIssued).EventKey.ShouldBe(PayslipIssued);
+		services.DidNotReceive().LazyGetRequiredService<IEnumerable<INotificationSourceAdapter>>();
+		services.DidNotReceive().LazyGetRequiredService<IEnumerable<INotificationDueSource>>();
+
+		academic.GetAvailability(academic.GetAll().First().EventKey).IsAvailable.ShouldBeFalse();
+		students.GetAvailability(students.GetAll().First().EventKey).IsAvailable.ShouldBeFalse();
+		services.Received(2).LazyGetRequiredService<IEnumerable<INotificationSourceAdapter>>();
+	}
 
 	[Fact]
 	public void Every_event_is_defined_once() => new HrNotificationCatalogue().GetAll().Select(x => x.EventKey)

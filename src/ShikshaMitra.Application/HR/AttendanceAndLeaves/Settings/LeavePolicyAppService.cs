@@ -15,7 +15,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 public class LeavePolicyAppService(
 	IRepository<LeavePolicy, Guid> repository,
 	LeavePolicyReadService readService,
-	LeavePolicyMutationWorkflow mutationWorkflow)
+	Lazy<LeavePolicyMutationWorkflow> mutationWorkflow)
 	: CrudAppService<
 		LeavePolicy,
 		LeavePolicyDto,
@@ -36,7 +36,7 @@ public class LeavePolicyAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.Archive)]
 	public override Task DeleteAsync(Guid id) =>
-		mutationWorkflow.DeactivateAsync(id);
+		mutationWorkflow.Value.DeactivateAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
 	public override Task<LeavePolicyDto> GetAsync(Guid id) =>
@@ -62,7 +62,7 @@ public class LeavePolicyAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.Create)]
 	public Task<LeavePolicyResponse> CreateLeavePolicyAsync(Guid academicYearId, LeavePolicyCreateRequest input) =>
-		mutationWorkflow.CreateLeavePolicyAsync(academicYearId, input);
+		mutationWorkflow.Value.CreateLeavePolicyAsync(academicYearId, input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
 	public Task<LeavePolicyDetailResponse> GetLeavePolicyByIdAsync(Guid policyId) =>
@@ -70,17 +70,17 @@ public class LeavePolicyAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.Edit)]
 	public Task<LeavePolicyDetailResponse> UpdateLeavePolicyAsync(Guid policyId, LeavePolicyUpdateRequest input) =>
-		mutationWorkflow.UpdateLeavePolicyAsync(policyId, input);
+		mutationWorkflow.Value.UpdateLeavePolicyAsync(policyId, input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.SetDefault)]
 	public Task<LeavePolicyDetailResponse> SetDefaultAsync(Guid policyId) =>
-		mutationWorkflow.SetDefaultAsync(policyId);
+		mutationWorkflow.Value.SetDefaultAsync(policyId);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.Archive)]
 	public Task<LeavePolicyDetailResponse> UnarchiveAsync(Guid policyId) =>
-		mutationWorkflow.UnarchiveAsync(policyId);
+		mutationWorkflow.Value.UnarchiveAsync(policyId);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.Archive)]
 	public Task<LeavePolicyDeleteResponse> DeleteLeavePolicyAsync(Guid policyId) =>
-		mutationWorkflow.DeleteLeavePolicyAsync(policyId);
+		mutationWorkflow.Value.DeleteLeavePolicyAsync(policyId);
 }

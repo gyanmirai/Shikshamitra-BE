@@ -48,14 +48,14 @@ public partial class TeacherPerformancePilotAppService
 		}
 		else
 		{
-			if (await members.AnyAsync(x => x.TenantId == actor.TenantId &&
+			if (await members.Value.AnyAsync(x => x.TenantId == actor.TenantId &&
 				x.CohortId == cohort.Id && x.TeacherEmployeeId == employee))
 				throw new BusinessException(TeacherPilotErrors.Conflict);
 			cohort.RegisterEnrollment();
 			await cohorts.UpdateAsync(cohort, autoSave: true);
 		}
 		var member = new TeacherPilotMember(GuidGenerator.Create(), actor.TenantId, cohort, employee, null);
-		await members.InsertAsync(member);
+		await members.Value.InsertAsync(member);
 		return await RecordAsync(actor, cohort, member, "start", year.Id, input);
 	}
 
@@ -86,7 +86,7 @@ public partial class TeacherPerformancePilotAppService
 		cohort.Expect(input.ExpectedRevision);
 		cohort.Configure(input.AcademicYearId, input.Name, input.StartsOn, input.EndsOn, input.CpdStartsOn,
 			input.CpdEndsOn, input.GoalPrompt, input.GujaratiPrompt, input.WorksheetReference,
-			input.WorksheetOfficerUserId, !creating && await members.AnyAsync(x => x.TenantId == actor.TenantId && x.CohortId == cohort.Id));
+			input.WorksheetOfficerUserId, !creating && await members.Value.AnyAsync(x => x.TenantId == actor.TenantId && x.CohortId == cohort.Id));
 		if (creating) await cohorts.InsertAsync(cohort);
 		else await cohorts.UpdateAsync(cohort);
 		return await RecordAsync(actor, cohort, cohort, "cohort", null, input);
@@ -102,12 +102,12 @@ public partial class TeacherPerformancePilotAppService
 		if (replay is not null) return replay;
 
 		cohort.Expect(input.ExpectedRevision);
-		if (await members.AnyAsync(x => x.TenantId == actor.TenantId && x.CohortId == cohort.Id && x.TeacherEmployeeId == input.TeacherEmployeeId))
+		if (await members.Value.AnyAsync(x => x.TenantId == actor.TenantId && x.CohortId == cohort.Id && x.TeacherEmployeeId == input.TeacherEmployeeId))
 			throw new BusinessException(TeacherPilotErrors.Conflict);
 		var member = new TeacherPilotMember(GuidGenerator.Create(), actor.TenantId, cohort, input.TeacherEmployeeId, input.MentorEmployeeId);
 		cohort.RegisterEnrollment();
 		await cohorts.UpdateAsync(cohort, autoSave: true);
-		await members.InsertAsync(member);
+		await members.Value.InsertAsync(member);
 		return await RecordAsync(actor, cohort, member, "enroll", cohort.Id, input);
 	}
 
@@ -121,12 +121,12 @@ public partial class TeacherPerformancePilotAppService
 		if (replay is not null) return replay;
 		member.Expect(input.ExpectedRevision);
 		member.Reassign(input.MentorEmployeeId, input.Reason);
-		await members.UpdateAsync(member);
+		await members.Value.UpdateAsync(member);
 		var plan = await FindPlanAsync(actor, memberId);
 		if (plan is { ObservationShared: false, FollowUpDueOn: not null })
 		{
 			plan.ForgetUnsharedObservation();
-			await plans.UpdateAsync(plan);
+			await plans.Value.UpdateAsync(plan);
 		}
 		return await RecordAsync(actor, cohort, member, "reassign", memberId, input);
 	}
@@ -140,7 +140,7 @@ public partial class TeacherPerformancePilotAppService
 		if (replay is not null) return replay;
 		member.Expect(input.ExpectedRevision);
 		member.Close();
-		await members.UpdateAsync(member);
+		await members.Value.UpdateAsync(member);
 		return await RecordAsync(actor, cohort, member, "close-member", memberId, input);
 	}
 }

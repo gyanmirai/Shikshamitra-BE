@@ -20,7 +20,7 @@ namespace ShikshaMitra.HR.Notifications;
 [RemoteService(false), Authorize(Permission.View)]
 public class HrDeliveryAppService(HrNotificationAccess access, HrNotificationCatalogue catalogue,
 	IRepository<NotificationIntent, Guid> intents, IRepository<NotificationDispatch, Guid> dispatches,
-	IRepository<NotificationInfo, Guid> attendance, HrDeliveryRetryService retries, IConfiguration settings,
+	IRepository<NotificationInfo, Guid> attendance, Lazy<HrDeliveryRetryService> retries, IConfiguration settings,
 	IClock clock) : ApplicationService, IHrDeliveryAppService
 {
 	public virtual async Task<HrDeliveryPage> GetAsync(HrDeliveryQuery input, CancellationToken cancellationToken)
@@ -88,7 +88,7 @@ public class HrDeliveryAppService(HrNotificationAccess access, HrNotificationCat
 		}
 		if (input.Source != "dispatch" || !EventEmailEnabled(school))
 			throw new BusinessException(NotificationErrorCodes.RetryRequiresReview);
-		await retries.RequestAsync(school, id, input.RetryToken, now, cancellationToken);
+		await retries.Value.RequestAsync(school, id, input.RetryToken, now, cancellationToken);
 	}
 
 	private bool WorkersEnabled => settings.GetValue("BackgroundWorkers:IsEnabled", true);

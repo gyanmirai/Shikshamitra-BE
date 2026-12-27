@@ -21,17 +21,17 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 public partial class PayrollSubmissionWorkflow(
 	PayrollApprovalAccess access,
 	PayrollAcademicYearScopeResolver academicYears,
-	PayrollSnapshotLockProvider monthLocks,
+	Lazy<PayrollSnapshotLockProvider> monthLocks,
 	IPayrollInputRevisionStore revisions,
 	IRepository<PayrollSubmission, Guid> submissions,
 	IRepository<PayrollSubmissionEmployee, Guid> submissionRows,
 	IRepository<PayrollEmployeeClaim, Guid> claims,
-	IRepository<PayrollCommandReceipt, Guid> receipts,
+	Lazy<IRepository<PayrollCommandReceipt, Guid>> receipts,
 	IRepository<PayrollPreviewEmployee, Guid> previewRows,
 	IRepository<PayrollRunReview, Guid> reviews,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots,
-	ISalarySlipRepository salarySlips,
-	HrAuditWriter audit) : ApplicationService
+	Lazy<ISalarySlipRepository> salarySlips,
+	Lazy<HrAuditWriter> audit) : ApplicationService
 {
 	// Approval reads can complete without constructing the funding, issuance or notification workflows.
 	private PayrollLockBatchProcessor Processor => LazyServiceProvider.LazyGetRequiredService<PayrollLockBatchProcessor>();
@@ -135,7 +135,7 @@ public partial class PayrollSubmissionWorkflow(
 		var result = await Processor.ProcessAsync(selected, verified.ToDictionary(x => x.Preview.EmployeeId, x => x.Snapshot),
 			batch.Month, new PayrollExpenseLink(batch.Id, bankAccountId), requireAll: true);
 		var ids = selected.Select(x => x.Id).ToList();
-		var issued = (await salarySlips.GetIssuedSummariesAsync(batch.Month, ids))
+		var issued = (await salarySlips.Value.GetIssuedSummariesAsync(batch.Month, ids))
 			.Where(x => x.Status == SalarySlipStatus.Finalized).ToList();
 		if (result.GeneratedCount != batch.StaffCount || issued.Count != batch.StaffCount ||
 			issued.Sum(x => x.NetSalary) != batch.NetPay)
@@ -163,7 +163,7 @@ public partial class PayrollSubmissionWorkflow(
 	}
 
 	private async Task<T> UnderFenceAsync<T>(string period, Func<Guid, Task<T>> action) =>
-		await monthLocks.WithMonthLockAsync(period, async checkLease =>
+		await monthLocks.Value.WithMonthLockAsync(period, async checkLease =>
 		{
 			using var unit = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions
 			{ IsTransactional = true, IsolationLevel = IsolationLevel.RepeatableRead }, requiresNew: true);
@@ -175,7 +175,7 @@ public partial class PayrollSubmissionWorkflow(
 		});
 
 	private async Task WriteAuditAsync(PayrollSubmission batch, PayrollApprovalSettings? setting, string command, string? reason) =>
-		await audit.WriteAsync(batch.AcademicYearId, "payroll_submission", batch.Id, batch.Month, command,
+		await audit.Value.WriteAsync(batch.AcademicYearId, "payroll_submission", batch.Id, batch.Month, command,
 			$"Payroll batch {batch.State.ToLowerInvariant()}.", reason,
 			context: new { batch.Version, batch.StaffCount, batch.ApproverId, batch.StageId, batch.ReviewerRoleId,
 				SettingsVersion = setting?.Version, batch.ReasonCode, batch.CycleId, batch.ReturnedEmployeeIds });

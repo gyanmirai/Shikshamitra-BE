@@ -23,7 +23,7 @@ public partial class TeacherPerformancePilotAppService
 					where verify ? !member.Closed && teacher.UserId != actor.UserId : teacher.Id == actor.EmployeeId
 					join claim in await CpdClaimsAsync(actor) on (Guid?)member.Id equals claim.MemberId
 					where !verify || claim.Status != TeacherCpdStatus.Draft
-					join decision in (await decisions.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId)
+					join decision in (await decisions.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId)
 						on claim.CurrentDecisionId equals (Guid?)decision.Id into history
 					from decision in history.DefaultIfEmpty()
 					orderby claim.CompletedOn descending, claim.Id
@@ -52,7 +52,7 @@ public partial class TeacherPerformancePilotAppService
 		claim.Expect(input.ExpectedRevision);
 		EditClaim(claim, input);
 		await LockMembershipAsync(member);
-		await claims.InsertAsync(claim);
+		await claims.Value.InsertAsync(claim);
 		return await RecordAsync(actor, cohort, claim, "create-claim", member.Id, input);
 	}
 
@@ -64,7 +64,7 @@ public partial class TeacherPerformancePilotAppService
 		claim.Expect(input.ExpectedRevision);
 		EditClaim(claim, input);
 		await LockMembershipAsync(member);
-		await claims.UpdateAsync(claim);
+		await claims.Value.UpdateAsync(claim);
 		return await RecordAsync(actor, cohort, claim, "save-claim", id, input);
 	}
 
@@ -76,7 +76,7 @@ public partial class TeacherPerformancePilotAppService
 		claim.Expect(input.ExpectedRevision);
 		claim.Submit();
 		await LockMembershipAsync(member);
-		await claims.UpdateAsync(claim);
+		await claims.Value.UpdateAsync(claim);
 		return await RecordAsync(actor, cohort, claim, "submit-claim", id, input);
 	}
 
@@ -95,7 +95,7 @@ public partial class TeacherPerformancePilotAppService
 			if (claim.CompletedOn < cohort.CpdStartsOn || claim.CompletedOn > cohort.CpdEndsOn ||
 				string.IsNullOrWhiteSpace(cohort.WorksheetReference))
 				throw new BusinessException(TeacherPilotErrors.InvalidInput);
-			if (await claims.AnyAsync(x => x.TenantId == actor.TenantId &&
+			if (await claims.Value.AnyAsync(x => x.TenantId == actor.TenantId &&
 				(x.MemberId == claim.MemberId || x.EmployeeId == member.TeacherEmployeeId) && x.Id != id &&
 				x.Status == TeacherCpdStatus.Verified && x.SessionKey == claim.SessionKey))
 				throw new BusinessException(TeacherPilotErrors.Conflict);
@@ -105,8 +105,8 @@ public partial class TeacherPerformancePilotAppService
 			input.VerifiedAttendanceMinutes, input.CreditedMinutes, input.Channel, input.Domain,
 			cohort.WorksheetReference, input.Note, input.EvidenceReference);
 		await LockMembershipAsync(member);
-		await decisions.InsertAsync(decision);
-		await claims.UpdateAsync(claim);
+		await decisions.Value.InsertAsync(decision);
+		await claims.Value.UpdateAsync(claim);
 		return await RecordAsync(actor, cohort, claim, "decide-claim", id, input);
 	}
 
@@ -120,7 +120,7 @@ public partial class TeacherPerformancePilotAppService
 					  join claim in await CpdClaimsAsync(actor) on (Guid?)member.Id equals claim.MemberId
 					  where claim.Status == TeacherCpdStatus.Verified &&
 						  claim.CompletedOn >= cohort.CpdStartsOn && claim.CompletedOn <= cohort.CpdEndsOn
-					  join decision in (await decisions.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId)
+					  join decision in (await decisions.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId)
 						  on claim.CurrentDecisionId equals (Guid?)decision.Id
 					  where decision.ClaimId == claim.Id && decision.Decision == TeacherCpdStatus.Verified &&
 						  decision.Channel != null && decision.Domain != null
@@ -164,7 +164,7 @@ public partial class TeacherPerformancePilotAppService
 	}
 
 	private async Task<IQueryable<TeacherCpdClaim>> CpdClaimsAsync(TeacherPilotActor actor) =>
-		(await claims.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId && x.MemberId.HasValue &&
+		(await claims.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId && x.MemberId.HasValue &&
 			!x.PeriodId.HasValue);
 
 	private void EditClaim(TeacherCpdClaim claim, TeacherCpdClaimInput input)

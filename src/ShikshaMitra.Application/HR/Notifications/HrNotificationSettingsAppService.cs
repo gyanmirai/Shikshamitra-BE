@@ -19,8 +19,8 @@ namespace ShikshaMitra.HR.Notifications;
 
 [RemoteService(false), Authorize(Permission.View)]
 public class HrNotificationSettingsAppService(HrNotificationAccess access, HrNotificationCatalogue catalogue,
-	HrNotificationDefaults defaults, IRepository<NotificationRule, Guid> rules, NotificationRuleConfigurationCodec codec,
-	AcademicNotificationRuleTemplates templates, NotificationEmailRoute emailRoute, INotificationPersonalWriteLock writeLock,
+	Lazy<HrNotificationDefaults> defaults, IRepository<NotificationRule, Guid> rules, NotificationRuleConfigurationCodec codec,
+	Lazy<AcademicNotificationRuleTemplates> templates, NotificationEmailRoute emailRoute, Lazy<INotificationPersonalWriteLock> writeLock,
 	IConfiguration configuration) : ApplicationService, IHrNotificationSettingsAppService
 {
 	private static readonly NotificationRuleScope School = NotificationRuleScope.Create();
@@ -52,10 +52,10 @@ public class HrNotificationSettingsAppService(HrNotificationAccess access, HrNot
 			throw new BusinessException(NotificationErrorCodes.RuleConfigurationInvalid);
 
 		var definitions = changes.ToDictionary(x => x.EventKey, x => catalogue.Get(x.EventKey));
-		var added = await defaults.EnsureAsync(cancellationToken);
+		var added = await defaults.Value.EnsureAsync(cancellationToken);
 		// Overlapping batches and individual updates must take the same locks in the same order.
 		foreach (var keys in definitions.Keys.Order(StringComparer.Ordinal).Select(key => $"hr-notification-rule:{key}").Chunk(4))
-			await writeLock.AcquireAsync(keys, cancellationToken);
+			await writeLock.Value.AcquireAsync(keys, cancellationToken);
 
 		var saved = await LoadRulesAsync(tenantId, cancellationToken);
 		var emailConfigured = await emailRoute.FindAsync(cancellationToken) != null;
@@ -77,7 +77,7 @@ public class HrNotificationSettingsAppService(HrNotificationAccess access, HrNot
 			var settings = HrNotificationDefaults.Configuration(tenantId, definition, channels);
 			return (definition, settings, change.Enabled);
 		}).ToArray();
-		await templates.EnsureBatchAsync(tenantId, School, selections, cancellationToken);
+		await templates.Value.EnsureBatchAsync(tenantId, School, selections, cancellationToken);
 		foreach (var (definition, settings, enabled) in selections)
 		{
 			var rule = saved[definition.EventKey];
@@ -102,7 +102,7 @@ public class HrNotificationSettingsAppService(HrNotificationAccess access, HrNot
 		saved ??= await LoadRulesAsync(tenantId, cancellationToken);
 		var definitions = catalogue.GetAll();
 		// A worker may provision missing defaults between reads. Only an explicit deletion means removed.
-		var deletedKeys = saved.Count == definitions.Count ? [] : await defaults.FindKnownKeysAsync(removedOnly: true, cancellationToken);
+		var deletedKeys = saved.Count == definitions.Count ? [] : await defaults.Value.FindKnownKeysAsync(removedOnly: true, cancellationToken);
 		return new(definitions.Select(definition =>
 		{
 			var key = definition.EventKey;

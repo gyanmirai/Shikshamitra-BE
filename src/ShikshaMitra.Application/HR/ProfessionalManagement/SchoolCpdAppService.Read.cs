@@ -41,9 +41,9 @@ public partial class SchoolCpdAppService
 		var period = await GetPeriodAsync(actor, periodId);
 		var cutoff = new DateTimeOffset(Clock.Now.ToUniversalTime());
 		var (population, records) = await GetInspectionRowsAsync(actor, period);
-		var unassigned = from claim in await claims.GetQueryableAsync()
-			join member in await legacyMembers.GetQueryableAsync() on claim.MemberId equals (Guid?)member.Id
-			join cohort in await legacyCohorts.GetQueryableAsync() on member.CohortId equals cohort.Id
+		var unassigned = from claim in await claims.Value.GetQueryableAsync()
+			join member in await legacyMembers.Value.GetQueryableAsync() on claim.MemberId equals (Guid?)member.Id
+			join cohort in await legacyCohorts.Value.GetQueryableAsync() on member.CohortId equals cohort.Id
 			where claim.TenantId == actor.Tenant && member.TenantId == actor.Tenant && cohort.TenantId == actor.Tenant &&
 				cohort.AcademicYearId == period.AcademicYearId && claim.PeriodId == null &&
 				claim.Status != TeacherCpdStatus.Draft &&
@@ -67,15 +67,15 @@ public partial class SchoolCpdAppService
 	{
 		var canReview = actor.Wide && actor.Has(Permissions.CpdVerify) && !own;
 		var canRecord = actor.Wide && actor.Has(Permissions.CpdRecord) && !own;
-		var candidateClaims = (await claims.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant &&
+		var candidateClaims = (await claims.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant &&
 			(unassigned ? x.PeriodId == null : x.PeriodId.HasValue));
 		if (periodId.HasValue) candidateClaims = candidateClaims.Where(x => x.PeriodId == periodId);
 		if (own) candidateClaims = candidateClaims.Where(x => x.EmployeeId == actor.EmployeeId);
 		if (!own) candidateClaims = candidateClaims.Where(x => x.Status != TeacherCpdStatus.Draft);
 		var staff = (await employees.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);
-		var history = (await decisions.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);
-		var schoolSessions = (await sessions.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);
-		var pilotMembers = (await legacyMembers.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);
+		var history = (await decisions.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);
+		var schoolSessions = (await sessions.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);
+		var pilotMembers = (await legacyMembers.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);
 		return from claim in candidateClaims
 			join member in pilotMembers on claim.MemberId equals (Guid?)member.Id into legacy
 			from member in legacy.DefaultIfEmpty()

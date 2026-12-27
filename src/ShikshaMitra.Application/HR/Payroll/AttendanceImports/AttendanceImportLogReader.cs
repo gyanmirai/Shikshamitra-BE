@@ -18,12 +18,12 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
 [RemoteService(false)]
 public class AttendanceImportLogReader(
-	IRepository<AttendanceImportBatch, Guid> attendanceImportBatchRepository,
-	ISalarySlipRepository salarySlipRepository,
-	AttendanceImportEmployeeResolver employeeResolver,
-	AttendanceImportScopeReader targetReader,
-	IEmployeeLeaveRepository leaves,
-	AttendanceCaptureModeLookupResolver captureModes,
+	Lazy<IRepository<AttendanceImportBatch, Guid>> attendanceImportBatchRepository,
+	Lazy<ISalarySlipRepository> salarySlipRepository,
+	Lazy<AttendanceImportEmployeeResolver> employeeResolver,
+	Lazy<AttendanceImportScopeReader> targetReader,
+	Lazy<IEmployeeLeaveRepository> leaves,
+	Lazy<AttendanceCaptureModeLookupResolver> captureModes,
 	AttendanceImportLogAccessService access)
 	: ApplicationService, ITransientDependency
 {
@@ -83,7 +83,7 @@ public class AttendanceImportLogReader(
 	{
 		AttendanceImportLogPaging.Validate(input.SkipCount, input.MaxResultCount, maxUpperBound: 500);
 
-		var batch = await attendanceImportBatchRepository.FindAsync(importId)
+		var batch = await attendanceImportBatchRepository.Value.FindAsync(importId)
 			?? throw new EntityNotFoundException(typeof(AttendanceImportBatch), importId);
 		if (batch.RunSource == AttendanceImportRunSource.Integration)
 			await access.GetVisibleBatchAsync(importId);
@@ -98,7 +98,7 @@ public class AttendanceImportLogReader(
 				.ThenBy(x => x.Id)
 				.Skip(skipCount)
 				.Take(maxResultCount));
-		var employeeLookup = await employeeResolver.ResolveRowEmployeesAsync(batch, items);
+		var employeeLookup = await employeeResolver.Value.ResolveRowEmployeesAsync(batch, items);
 		var result = items.Select(row => AttendanceImportLogProjection.ToRowDto(row, employeeLookup[row.Id], batch)).ToList();
 		if (batch.Status == AttendanceImportBatchStatus.Confirmed)
 		{
@@ -106,15 +106,15 @@ public class AttendanceImportLogReader(
 			foreach (var row in result.Where(row => row.EmployeeId.HasValue))
 				if (AttendanceImportSaveEntryParsing.TryParseImportRowDate(row.AttendanceDate, out var date))
 					dated[row.Id] = (row.EmployeeId!.Value, date);
-			var targets = await targetReader.ResolveAsync(await targetReader.GetScopeAsync(), dated.Values.Distinct().ToList());
+			var targets = await targetReader.Value.ResolveAsync(await targetReader.Value.GetScopeAsync(), dated.Values.Distinct().ToList());
 			var approved = new HashSet<(Guid EmployeeId, DateOnly Date)>();
 			foreach (var group in targets.Keys.GroupBy(key => key.Date))
 			{
-				var coverage = await leaves.GetApprovedAttendanceLeaveRowsForDateAsync(group.Select(key => key.EmployeeId).ToList(), group.Key);
+				var coverage = await leaves.Value.GetApprovedAttendanceLeaveRowsForDateAsync(group.Select(key => key.EmployeeId).ToList(), group.Key);
 				foreach (var leave in coverage.Where(leave => leave.HasShiftRelativeEvidence))
 					approved.Add((leave.EmployeeId, group.Key));
 			}
-			var modes = await captureModes.ResolveForDatesOrDefaultAsync(
+			var modes = await captureModes.Value.ResolveForDatesOrDefaultAsync(
 				targets.Keys.Select(key => key.EmployeeId), targets.Keys.Select(key => key.Date));
 			foreach (var row in result)
 			{
@@ -150,7 +150,7 @@ public class AttendanceImportLogReader(
 		if (months.Length == 0)
 			return [];
 
-		var slips = await salarySlipRepository.GetQueryableAsync();
+		var slips = await salarySlipRepository.Value.GetQueryableAsync();
 		var locked = await AsyncExecuter.ToListAsync(slips
 			.Where(slip => Enumerable.Contains(months, slip.MonthYear) &&
 				(slip.Status == SalarySlipStatus.Finalized || slip.Status == SalarySlipStatus.Paid))

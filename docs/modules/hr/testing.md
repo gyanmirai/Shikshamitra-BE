@@ -90,6 +90,12 @@ Expect HTTP 403 while denied and the original authorized rows after removal.
 Use the same token to verify account deactivation, school suspension, an unrelated school header, and a second school's employee excluded from both the count and the page.
 For [cold startup](../../common/testing/api-performance-diagnostics.md#cold-startup), measure the immediate authenticated page separately from a fresh password grant.
 
+Run [HrReadActivation_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/HrReadActivation_Tests.cs) with `ApplicationServiceProxy_Tests` and `RepositoryRegistration_Tests` after changing HR service dependencies.
+The activation tests use the host container to catch unrelated workflows and repositories constructed before a read starts, and check that the service interface retains ABP unit of work interception.
+Resolve optional dependencies through the current scope so writes retain the same permissions, tenant and transaction.
+Time the first request and a repeat on the same host, keeping the page order fixed because services can reuse generated proxy types.
+Compare service construction separately from the complete request to catch work that moved into the read itself.
+
 Use `SeededAttendanceCalendar.WorkingDay` for ordinary attendance tracking scenarios.
 Run tests that change school holidays or create overlapping academic years with `IClassFixture<IsolatedHrCalendarTestFactory>` in the API collection.
 Each class then gets a separate seeded school and leaves the shared attendance calendar unchanged.

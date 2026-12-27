@@ -26,12 +26,12 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 public partial class SchoolCpdAppService(
 	TeacherPerformancePilotAccess rollout, ITeacherPilotWriteLock writeLock, HrReportingAccess identities,
 	IPermissionChecker permissionChecker, HrUserScopeAccessService scopes,
-	IRepository<Employee, Guid> employees, IRepository<EducationBoard, Guid> boards,
-	IRepository<AcademicYear, Guid> years, IRepository<SchoolCpdPeriod, Guid> periods,
-	IRepository<SchoolCpdParticipant, Guid> participants, IRepository<SchoolCpdSession, Guid> sessions,
-	IRepository<TeacherCpdClaim, Guid> claims, IRepository<TeacherCpdVerification, Guid> decisions,
-	IRepository<TeacherPilotMember, Guid> legacyMembers, IRepository<TeacherPilotCohort, Guid> legacyCohorts,
-	IRepository<TeacherPilotCommandReceipt, Guid> receipts) : ApplicationService, ISchoolCpdAppService
+	IRepository<Employee, Guid> employees, Lazy<IRepository<EducationBoard, Guid>> boards,
+	Lazy<IRepository<AcademicYear, Guid>> years, Lazy<IRepository<SchoolCpdPeriod, Guid>> periods,
+	Lazy<IRepository<SchoolCpdParticipant, Guid>> participants, Lazy<IRepository<SchoolCpdSession, Guid>> sessions,
+	Lazy<IRepository<TeacherCpdClaim, Guid>> claims, Lazy<IRepository<TeacherCpdVerification, Guid>> decisions,
+	Lazy<IRepository<TeacherPilotMember, Guid>> legacyMembers, Lazy<IRepository<TeacherPilotCohort, Guid>> legacyCohorts,
+	Lazy<IRepository<TeacherPilotCommandReceipt, Guid>> receipts) : ApplicationService, ISchoolCpdAppService
 {
 	public async Task<SchoolCpdAccess> GetAccessAsync()
 	{
@@ -46,8 +46,8 @@ public partial class SchoolCpdAppService(
 	public async Task<List<SchoolCpdBoard>> GetBoardsAsync()
 	{
 		var actor = await RequireAsync(Permissions.CpdSetup);
-		var query = from board in await boards.GetQueryableAsync()
-			join year in await years.GetQueryableAsync() on board.AcademicYearId equals year.Id
+		var query = from board in await boards.Value.GetQueryableAsync()
+			join year in await years.Value.GetQueryableAsync() on board.AcademicYearId equals year.Id
 			where board.TenantId == actor.Tenant && year.TenantId == actor.Tenant
 			orderby year.StartDate descending, board.Type, board.Id
 			select new { board.Id, board.AcademicYearId, board.Type, year.Name };
@@ -58,10 +58,10 @@ public partial class SchoolCpdAppService(
 	public async Task<List<SchoolCpdPeriodDto>> GetPeriodsAsync(bool own)
 	{
 		var actor = own ? await RequireAsync(Permissions.CpdSelf, own: true) : await RequireOperatorAsync();
-		var query = (await periods.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);
+		var query = (await periods.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);
 		if (own)
 		{
-			var population = (await participants.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant &&
+			var population = (await participants.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant &&
 				x.EmployeeId == actor.EmployeeId);
 			query = query.Where(x => population.Any(member => member.PeriodId == x.Id));
 		}
@@ -73,18 +73,18 @@ public partial class SchoolCpdAppService(
 	public async Task<SchoolCpdPeriodDto> CreatePeriodAsync(SchoolCpdPeriodInput input)
 	{
 		var actor = await RequireAsync(Permissions.CpdSetup, writing: true);
-		var board = await boards.FindAsync(x => x.TenantId == actor.Tenant && x.Id == input.BoardId) ??
+		var board = await boards.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == input.BoardId) ??
 			throw new EntityNotFoundException(typeof(EducationBoard));
-		var year = await years.FindAsync(x => x.TenantId == actor.Tenant && x.Id == board.AcademicYearId) ??
+		var year = await years.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == board.AcademicYearId) ??
 			throw new EntityNotFoundException(typeof(AcademicYear));
 		if (input.StartsOn < DateOnly.FromDateTime(year.StartDate) || input.EndsOn > DateOnly.FromDateTime(year.EndDate) ||
-			await periods.AnyAsync(x => x.TenantId == actor.Tenant && x.BoardId == board.Id &&
+			await periods.Value.AnyAsync(x => x.TenantId == actor.Tenant && x.BoardId == board.Id &&
 				x.StartsOn <= input.EndsOn && input.StartsOn <= x.EndsOn))
 			throw new BusinessException(TeacherPilotErrors.InvalidInput, message: "Choose a non-overlapping period within the board's academic year.");
 		var period = new SchoolCpdPeriod(GuidGenerator.Create(), actor.Tenant, board.AcademicYearId, board.Id,
 			board.Type == EducationBoardType.CBSE, input.StartsOn, input.EndsOn, input.PolicyReference,
 			input.AcceptSignedRoster, input.AllowOwnClaims);
-		await periods.InsertAsync(period);
+		await periods.Value.InsertAsync(period);
 		return ToDto(period);
 	}
 

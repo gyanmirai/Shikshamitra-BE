@@ -23,12 +23,12 @@ namespace ShikshaMitra.HR.Payroll.Templates;
 public partial class SalaryTemplateAppService(
 	IRepository<SalaryStructureTemplate, Guid> templateRepository,
 	IRepository<SalaryStructureTemplateVersion, Guid> versionRepository,
-	IEarningComponentRepository earningComponentRepository,
-	IDeductionComponentRepository deductionComponentRepository,
-	SalaryTemplateCalculationService calculationService,
-	SalaryTemplatePreviewProofService previewProofService,
+	Lazy<IEarningComponentRepository> earningComponentRepository,
+	Lazy<IDeductionComponentRepository> deductionComponentRepository,
+	Lazy<SalaryTemplateCalculationService> calculationService,
+	Lazy<SalaryTemplatePreviewProofService> previewProofService,
 	IAsyncQueryableExecuter asyncExecuter,
-	IClock clock, IEmployeeAuthorizationService employeeAuthorizationService,
+	IClock clock, Lazy<IEmployeeAuthorizationService> employeeAuthorizationService,
 	IPayrollInputRevisionStore fence) : ApplicationService, ISalaryTemplateAppService
 {
 	private const string CanonicalEsiComponentName = "Employee State Insurance (ESI) - Auto";
@@ -42,7 +42,7 @@ public partial class SalaryTemplateAppService(
 		if (replay != null)
 		{
 			EnsureEsiAssignmentMatchesReplay(replay, input);
-			previewProofService.Validate(input.PreviewToken, PreviewBinding(ToPreview(input)), replay: true);
+			previewProofService.Value.Validate(input.PreviewToken, PreviewBinding(ToPreview(input)), replay: true);
 			return await ReadAsync(replay.TemplateId);
 		}
 
@@ -78,7 +78,7 @@ public partial class SalaryTemplateAppService(
 		if (replay != null)
 		{
 			EnsureEsiAssignmentMatchesReplay(replay, input);
-			previewProofService.Validate(input.PreviewToken, PreviewBinding(ToPreview(input, id)), replay: true);
+			previewProofService.Value.Validate(input.PreviewToken, PreviewBinding(ToPreview(input, id)), replay: true);
 			return await ReadAsync(id);
 		}
 
@@ -143,10 +143,10 @@ public partial class SalaryTemplateAppService(
 		var preview = ToPreview(input, templateId);
 		ValidatePreviewInput(preview);
 		SalaryTemplateCalculator.ValidateRules(MapRules(preview.Rules));
-		previewProofService.Validate(input.PreviewToken, PreviewBinding(preview));
+		previewProofService.Value.Validate(input.PreviewToken, PreviewBinding(preview));
 		var result = await CalculatePreviewAsync(preview);
 		EnsureSampleCanActivate(result);
-		previewProofService.Validate(input.PreviewToken, PreviewBinding(preview), result);
+		previewProofService.Value.Validate(input.PreviewToken, PreviewBinding(preview), result);
 	}
 
 	private static void EnsureSampleCanActivate(SalaryTemplateCalculationDto result)

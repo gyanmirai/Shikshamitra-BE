@@ -10,7 +10,6 @@ using ShikshaMitra.Finance.Audit;
 using Shouldly;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
-using Volo.Abp.MultiTenancy;
 using Xunit;
 
 namespace ShikshaMitra.Finance.Settings;
@@ -20,8 +19,7 @@ public partial class SettingsTableFilters_Tests
     [Fact]
     public async Task Bank_account_version_choices_preserve_evidence_and_refresh_only_eligible_register_labels()
     {
-        using var tenant = GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid());
-        using var identityScope = BeginPrincipal();
+        using var school = BeginSchool();
         var year = await YearAsync();
         var bankId = await SeedAsync("bank", year, "Original Bank", 1);
         var categoryId = await SeedAsync("income", year, "Training", 1);

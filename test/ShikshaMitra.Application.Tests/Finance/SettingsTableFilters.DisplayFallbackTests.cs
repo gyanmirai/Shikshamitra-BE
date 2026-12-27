@@ -23,7 +23,7 @@ public partial class SettingsTableFilters_Tests
 	[InlineData("concession", "deactivationReason")]
 	public async Task Displayed_dash_matches_null_and_empty_values_before_count_and_page_and_clears(string screen, string column)
 	{
-		using var identityScope = BeginPrincipal();
+		using var school = BeginSchool();
 		var year = await YearAsync();
 		var nullId = await SeedBlankDisplayAsync(screen, year, "Null", null, 1);
 		var emptyId = await SeedBlankDisplayAsync(screen, year, "Empty", "", 2);
@@ -38,14 +38,14 @@ public partial class SettingsTableFilters_Tests
 		(await ListAsync(screen, year, filter, page: 3)).Ids.ShouldBeEmpty();
 		(await ListAsync(screen, year, Filter(column, "", "equals"))).Total.ShouldBe(0);
 		(await ListAsync(screen, year, filter, search: "Null")).Ids.Single().ShouldBe(nullId);
-		(await ListAsync(screen, year, "[]")).Total.ShouldBe(3);
-		(await ListAsync(screen, year, null)).Total.ShouldBe(3);
+		(await ListAsync(screen, year, "[]")).Total.ShouldBe(UnfilteredTotal(screen));
+		(await ListAsync(screen, year, null)).Total.ShouldBe(UnfilteredTotal(screen));
 	}
 
 	[Fact]
 	public async Task Bank_purpose_keeps_its_raw_empty_display_instead_of_a_dash()
 	{
-		using var identityScope = BeginPrincipal();
+		using var school = BeginSchool();
 		var year = await YearAsync();
 		await SeedBlankDisplayAsync("bank", year, "Null", null, 1);
 		await SeedBlankDisplayAsync("bank", year, "Empty", "", 2);

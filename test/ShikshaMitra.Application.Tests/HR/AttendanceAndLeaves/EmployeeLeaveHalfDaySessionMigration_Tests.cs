@@ -1,55 +1,20 @@
-using System;
-using System.Reflection;
-using System.Runtime.Loader;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Migrations;
 using Shouldly;
 using Xunit;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-[CollectionDefinition(Name, DisableParallelization = true)]
-public sealed class LeaveMigrationCollection
-{
-	public const string Name = "HR leave migration model";
-}
-
-[Collection(LeaveMigrationCollection.Name)]
+[Collection(OfflineMigrationCollection.Name)]
 public class EmployeeLeaveHalfDaySessionMigration_Tests
 {
 	[Fact]
 	[Trait("Category", "OfflineMigrationModel")]
-	public void Migration_adds_a_nullable_session_and_preserves_existing_leave_requests()
-	{
-		// Npgsql caches the process switch on first use, including in unrelated translation tests.
-		const string setting = "Npgsql.EnableLegacyTimestampBehavior";
-		AppContext.TryGetSwitch(setting, out var previous);
-		var type = typeof(EmployeeLeaveHalfDaySessionMigration_Tests);
-		var assemblyPath = type.Assembly.Location;
-		var context = new MigrationLoadContext(assemblyPath);
-		try
-		{
-			AppContext.SetSwitch(setting, false);
-			var isolated = context.LoadFromAssemblyPath(assemblyPath).GetType(type.FullName!, throwOnError: true)!;
-			var verify = isolated.GetMethod(nameof(VerifyMigration), BindingFlags.NonPublic | BindingFlags.Static)!;
-			verify.CreateDelegate<Action>()();
-		}
-		finally
-		{
-			AppContext.SetSwitch(setting, previous);
-			context.Unload();
-		}
-	}
-
-	private sealed class MigrationLoadContext(string path) : AssemblyLoadContext(isCollectible: true)
-	{
-		private readonly AssemblyDependencyResolver _resolver = new(path);
-
-		protected override Assembly? Load(AssemblyName name) =>
-			_resolver.ResolveAssemblyToPath(name) is { } file ? LoadFromAssemblyPath(file) : null;
-	}
+	public void Migration_adds_a_nullable_session_and_preserves_existing_leave_requests() =>
+		OfflineMigrationModel.Verify(typeof(EmployeeLeaveHalfDaySessionMigration_Tests), nameof(VerifyMigration));
 
 	private static void VerifyMigration()
 	{

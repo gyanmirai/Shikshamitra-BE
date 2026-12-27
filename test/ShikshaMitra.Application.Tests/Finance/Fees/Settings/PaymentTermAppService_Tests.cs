@@ -637,7 +637,7 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 		var version2 = revised.Versions.Single(v => v.VersionNumber == 2).Id;
 		(await structures.GetAsync(editableStructure.Id)).FeeStructureDetails.Single().PaymentTermVersionId
 			.ShouldBe(updateDraftUses ? version2 : version1);
-		await structures.DeleteAsync(editableStructure, autoSave: true);
+		await structures.DeleteAsync(editableStructure.Id, autoSave: true);
 		var second = new FeeStructure(Guid.NewGuid(), tenantId, metadata.Id, standardId, "FS 2");
 		var secondDetail = new FeeStructureDetail(Guid.NewGuid(), tenantId, second.Id, head.Id, 1000m, false, false, null, null);
 		secondDetail.AttachPaymentTerm(term.Id, version2); second.FeeStructureDetails.Add(secondDetail); second.Lock();

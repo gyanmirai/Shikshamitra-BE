@@ -3,7 +3,7 @@ module: communication
 domain: workflow
 content_type: Reference
 status: canonical
-updated_on: 2026-12-22
+updated_on: 2026-12-26
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -33,6 +33,9 @@ TL;DR: use the shared application services and let the server determine eligible
 3. A parent accepts or declines a future RSVP-enabled occurrence for that child; other invited children's answers are independent.
 4. Existing reminders and cancellations appear in the family inbox. Students can view occurrences but do not respond via the family API.
 5. Email invitations and reminders include named document download links. Opening a link requires a signed-in recipient with access to the schedule.
+6. WhatsApp notices also require an enabled `Academic.SchoolSchedule.Notice` rule with a published template.
+   The template can use the school name, schedule title, action, start time and a link to the schedule.
+   Only an organizer or co-organizer who can still manage the schedule can open its rule delivery history, and these notices cannot be sent manually.
 
 
 ## Staff announcement delivery

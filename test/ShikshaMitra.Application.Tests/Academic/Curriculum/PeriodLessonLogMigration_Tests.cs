@@ -4,18 +4,22 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Migrations;
 using Shouldly;
 using Xunit;
 
 namespace ShikshaMitra.Academic.Curriculum;
 
+[Collection(OfflineMigrationCollection.Name)]
 public class PeriodLessonLogMigration_Tests
 {
     [Fact]
     [Trait("Category", "OfflineMigrationModel")]
-    public void Migration_matches_the_model_and_creates_the_period_uniqueness_constraint()
+    public void Migration_matches_the_model_and_creates_the_period_uniqueness_constraint() =>
+        OfflineMigrationModel.Verify(typeof(PeriodLessonLogMigration_Tests), nameof(VerifyMigration));
+
+    private static void VerifyMigration()
     {
-        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", false);
         ShikshaMitraEfCoreEntityExtensionMappings.Configure();
         using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
             .UseNpgsql("Host=127.0.0.1;Port=1;Database=lesson_log_model_offline;Username=validation;Password=unused")

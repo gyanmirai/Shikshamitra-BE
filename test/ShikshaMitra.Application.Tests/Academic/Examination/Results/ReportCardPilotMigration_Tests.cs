@@ -6,18 +6,22 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Metadata;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Migrations;
 using Shouldly;
 using Xunit;
 
 namespace ShikshaMitra.Academic.Examination.Results;
 
+[Collection(OfflineMigrationCollection.Name)]
 public class ReportCardPilotMigration_Tests
 {
     [Fact]
     [Trait("Category", "OfflineMigrationModel")]
-    public void Report_card_migration_adds_nullable_snapshot_fields_and_matches_the_model()
+    public void Report_card_migration_adds_nullable_snapshot_fields_and_matches_the_model() =>
+        OfflineMigrationModel.Verify(typeof(ReportCardPilotMigration_Tests), nameof(VerifyMigration));
+
+    private static void VerifyMigration()
     {
-        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", false);
         ShikshaMitraEfCoreEntityExtensionMappings.Configure();
         using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
             .UseNpgsql("Host=127.0.0.1;Port=1;Database=report_cards_model_offline;Username=validation;Password=unused")

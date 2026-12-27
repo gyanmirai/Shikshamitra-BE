@@ -48,13 +48,20 @@ public partial class AcademicLearningTaskExportParity_Tests : SubjectTeacherReas
     }
 
     [Fact]
-    public async Task Export_Should_Preserve_Unknown_Report_Error_For_Different_Casing()
+    public async Task Export_Should_Accept_Report_Names_In_Any_Casing_And_Reject_Unknown_Names()
     {
         await WithUnitOfWorkAsync(async () =>
         {
             using (Tenant.Change(Guid.NewGuid()))
+            using (AsAdmin())
             {
-                var kind = AcademicReportTypes.ChapterProgressReport.ToLowerInvariant();
+                var generator = GetRequiredService<AcademicReportGenerator>();
+                var expected = await generator.GenerateExportAsync(new() { ReportType = AcademicReportTypes.ChapterProgressReport }, ActorId, Tenant.Id);
+                var lowercase = await generator.GenerateExportAsync(
+                    new() { ReportType = AcademicReportTypes.ChapterProgressReport.ToLowerInvariant() }, ActorId, Tenant.Id);
+                lowercase.Metadata.Columns.Select(column => column.Id).ShouldBe(expected.Metadata.Columns.Select(column => column.Id));
+
+                const string kind = "not-a-report";
                 var error = await Should.ThrowAsync<BusinessException>(() => GetRequiredService<AcademicReportGenerator>()
                     .GenerateExportAsync(new() { ReportType = kind }, ActorId, Tenant.Id));
                 error.Code.ShouldBe("Academic:Reports:UnknownReportType");

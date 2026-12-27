@@ -633,7 +633,7 @@ Finalized employees are excluded before recalculation.
 
 | Operation | Contract |
 |---|---|
-| `GET /api/payroll/run/register` | Uses Run Payroll View and current staff scope. Accepts month, academic year, zero-based paging, staff name or code search, review state, issue class or code, and one sort. Counts eligible staff plus issued staff before filtering. Flags pending section reviews separately from submissions for finalization. |
+| `GET /api/payroll/run/register` | Uses Run Payroll View and current staff scope. Accepts month, academic year, zero-based paging, staff name or code search, review state, issue class or code, and one sort. Counts eligible staff plus issued staff before filtering. Flags pending section reviews separately from submissions for finalization. Returns the latest scoped status in `preview.currentRun` (null if absent) alongside the last successful `previewRunId`. Use `reviewState=RECHECK` to show pending staff whose review was cleared by that calculation. `readiness.reviewResetCount` covers the same pending group before table filters. |
 | `GET /api/payroll/run/register?rowsOnly=true` | Uses the same permissions and criteria to return the requested page of saved staff facts in `registerRows`. Use the full read for counts, detailed rows, and review or locking evidence. |
 | `GET /api/payroll/run/approval-settings` | Requires View and returns the school policy, version and caller’s `canManage` flag, including approver names for school-wide managers. |
 | `PUT /api/payroll/run/approval-settings/workflow` | Saves the entire school workflow in one version with View, ManageWorkflow and school-wide HR scope. |

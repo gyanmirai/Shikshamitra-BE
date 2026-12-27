@@ -57,6 +57,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		empty.TotalPages.ShouldBe(0);
 		empty.TotalCount.ShouldBe(0);
 		empty.Readiness.Month.ShouldBe(month);
+		empty.Preview.ShouldNotBeNull().CurrentRun.ShouldBeNull();
 		empty.Readiness.EmployeeCount.ShouldBeGreaterThan(0);
 		empty.IsGenerated.ShouldBeFalse();
 		empty.PreviewRunId.ShouldBeNull();
@@ -107,6 +108,11 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		issued.Readiness.EmployeeCount.ShouldBe(empty.Readiness.EmployeeCount);
 
 		var run = await StartAsync(month);
+		var queued = await GetAndReadAsync<RunPayrollResponse>(route);
+		queued.Preview!.CurrentRun!.Id.ShouldBe(run.Id);
+		queued.Preview.CurrentRun.Status.ShouldBe("QUEUED");
+		queued.IsCurrent.ShouldBeFalse();
+		queued.Items.Single().IsLocked.ShouldBeTrue();
 		await WithDatabaseAsync(async db =>
 		{
 			var stored = await db.PayrollPreviewRuns.SingleAsync(x => x.Id == run.Id);

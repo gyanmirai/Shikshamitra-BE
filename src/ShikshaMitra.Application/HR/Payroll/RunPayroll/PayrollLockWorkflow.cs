@@ -24,7 +24,6 @@ public partial class PayrollLockWorkflow(
 	HrAuditWriter auditWriter,
 	PayrollIneligibleRowCleaner ineligibleRowCleaner,
 	PayrollScopedEmployeeResolver scopedEmployeeResolver,
-	PayrollRunSnapshotStore snapshotStore,
 	IUnitOfWorkManager uows,
 	PayrollSnapshotLockProvider snapshotLockProvider,
 	PayrollLockBatchProcessor batchProcessor,

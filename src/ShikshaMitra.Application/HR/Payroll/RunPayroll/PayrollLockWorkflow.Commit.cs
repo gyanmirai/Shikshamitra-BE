@@ -24,7 +24,7 @@ public partial class PayrollLockWorkflow
 		string internalMonthYear,
 		Guid? academicYearId)
 	{
-		await previewGuard.EnsureCurrentAsync(request.PreviewRunId, request.Month, academicYearId, request.EmployeeIds);
+		var snapshotByEmployee = await previewGuard.EnsureCurrentAsync(request.PreviewRunId, request.Month, academicYearId, request.EmployeeIds);
 		var sectionReview = (await approvalAccess.ReadSettingsAsync())?.Mode == PayrollApprovalSettings.SectionReview;
 		if (!sectionReview) await approvalAccess.EnsureLegacyIssuanceAsync();
 		await previewGuard.EnsureReviewedAsync(request.PreviewRunId, request.EmployeeIds!);
@@ -67,8 +67,6 @@ public partial class PayrollLockWorkflow
 
 		var employees = targetEmployees;
 
-		var snapshotByEmployee = (await snapshotStore.GetForEmployeesAsync(internalMonthYear, targetEmployeeIds))
-			.ToDictionary(x => x.EmployeeId, x => x);
 		PayrollLockPreconditionGuard.EnsureReviewed(targetEmployeeIds, snapshotByEmployee, request.Month);
 		PayrollLockPreconditionGuard.EnsureNoBlockingSetupIssues(targetEmployeeIds, snapshotByEmployee, request.Month);
 		var verified = await submissionEvidence.ReadCurrentAsync(approvalAccess.TenantId, request.PreviewRunId,

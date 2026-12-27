@@ -61,6 +61,19 @@ public sealed class FinanceNotificationDeliveryApi_Tests
 	private static readonly Guid Actor = Guid.Parse(TestAuthHandler.TestUserId);
 
 	[AcademicPerformancePostgresFact]
+	public async Task Payroll_funding_and_an_expense_without_an_enabled_rule_do_not_activate_delivery()
+	{
+		await using var factory = new FinanceNotificationApiFactory(rejectDelivery: true);
+		await InTenantAsync(factory, async services =>
+		{
+			services.GetRequiredService<ShikshaMitra.HR.Payroll.RunPayroll.PayrollFinanceFunding>();
+			await services.GetRequiredService<FinanceAuditWriter>().WriteAsync(
+				factory.SeededAcademicYearId, FinanceAuditEntityTypes.ExpenseEntry, Guid.NewGuid(),
+				"Payroll funding", FinanceAuditActions.Create, "Expense recorded.");
+		});
+	}
+
+	[AcademicPerformancePostgresFact]
 	public async Task Expense_notice_reaches_selected_staff_with_year_access()
 	{
 		const string eventKey = "Finance.Expense.Recorded";
@@ -605,7 +618,7 @@ public sealed class FinanceNotificationDeliveryApi_Tests
 		}
 	}
 
-	private sealed class FinanceNotificationApiFactory(FinanceReminderTestClock? clock = null) : AcademicPerformancePostgresTestFactory
+	private sealed class FinanceNotificationApiFactory(FinanceReminderTestClock? clock = null, bool rejectDelivery = false) : AcademicPerformancePostgresTestFactory
 	{
 		public Func<Guid, Task>? BeforeInboxSend { get; set; }
 
@@ -616,6 +629,13 @@ public sealed class FinanceNotificationDeliveryApi_Tests
 			{
 				["App:ClientUrl"] = "https://school.example.invalid"
 			}));
+			if (rejectDelivery)
+				builder.ConfigureTestServices(services =>
+				{
+					services.RemoveAll<INotificationIntentWriter>();
+					services.AddTransient<INotificationIntentWriter>(_ =>
+						throw new InvalidOperationException("An inactive notification must not resolve delivery services."));
+				});
 			if (clock != null)
 				builder.ConfigureTestServices(services =>
 				{

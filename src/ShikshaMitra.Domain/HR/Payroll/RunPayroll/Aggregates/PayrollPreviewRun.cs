@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Text.Json;
 using Volo.Abp;
 using System.ComponentModel.DataAnnotations.Schema;
 using Volo.Abp.Data;
@@ -15,6 +16,17 @@ public class PayrollPreviewRun : AggregateRoot<Guid>, IMultiTenant
 	public int CalculationVersion => this.GetProperty<int>(CalculationVersionProperty, 0);
 	[NotMapped]
 	public bool HasCurrentCalculationVersion => CalculationVersion == CurrentCalculationVersion;
+	private const string ReviewResets = "ReviewResetEmployeeIds";
+	[NotMapped]
+	public Guid[] ReviewResetEmployeeIds => this.GetProperty<string>(ReviewResets) is { } json
+		? JsonSerializer.Deserialize<Guid[]>(json) ?? [] : [];
+
+	public void RecordReviewResets(Guid[] employeeIds)
+	{
+		EnsureOwner(Attempts);
+		if (employeeIds.Length != 0) this.SetProperty(ReviewResets, JsonSerializer.Serialize(employeeIds));
+	}
+
 	public Guid? TenantId { get; private set; }
 	public Guid RequestedBy { get; private set; }
 	public string Month { get; private set; } = "";

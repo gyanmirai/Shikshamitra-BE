@@ -245,6 +245,19 @@ It compares protected evidence over the employee, register, daily attendance, co
 Missing or changed evidence requires a fresh review.
 A new preview alone never submits, approves or locks payroll.
 
+### Monthly register and issuance
+
+Open the full register for saved rows and the current scoped calculation in one request.
+An active or failed run can differ from the successful run supplying the rows.
+Progress, command retries and explicit run links still use the status endpoint.
+When a calculation clears a prior review in the same scope and year, it records the affected identities on the published run.
+Only currently visible and pending rows contribute to the review-again count.
+A new review removes that person from the count without changing the stored calculation.
+
+Review commands resolve only their own workflow.
+Direct locking uses the snapshots already checked by the preview guard for initial preconditions.
+It still verifies live submission evidence before requesting [Finance funding](../finance/architecture.md#category-and-bank-routing) and issuing payslips.
+
 ### Combined approval cycles
 
 [Approval settings](../../../src/ShikshaMitra.Domain/HR/Payroll/RunPayroll/Aggregates/PayrollApprovalSettings.cs) store the school mode and section routes, with the optional alternate in the existing aggregate extra properties.

@@ -161,5 +161,27 @@ public partial class PayrollPreviewPostgres_Tests
 		unchanged.ReviewStatus.ShouldBe(ReviewStatuses.Reviewed);
 		unchanged.ReviewedAt.ShouldBe(retained.ReviewedAt);
 		unchanged.ReviewedByUserId.ShouldBe(retained.ReviewedByUserId);
+
+		var route = $"/api/payroll/run/register?month={month}&reviewState=RECHECK";
+		var recheck = await GetAndReadAsync<RunPayrollResponse>(route);
+		recheck.Preview!.CurrentRun!.Id.ShouldBe(replacement.Id);
+		recheck.Preview.CurrentRun.IsCurrent.ShouldBeTrue();
+		recheck.Readiness.ReviewResetCount.ShouldBe(1);
+		recheck.TotalCount.ShouldBe(1);
+		recheck.Items.Single().EmployeeId.ShouldBe(employee);
+		var hidden = await GetAndReadAsync<RunPayrollResponse>(route + "&search=" + Uri.EscapeDataString(otherCode));
+		hidden.TotalCount.ShouldBe(0);
+		hidden.Readiness.ReviewResetCount.ShouldBe(1);
+		var resetPage = await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true");
+		resetPage.RegisterRows!.Single().EmployeeId.ShouldBe(employee);
+		resetPage.Preview.ShouldBeNull();
+		using var confirm = await Client.PostAsJsonAsync("/api/payroll/run/reviews", new PayrollRunReviewRequest
+		{
+			Month = month, PreviewRunId = replacement.Id, EmployeeIds = [employee], OperationId = Guid.NewGuid()
+		});
+		confirm.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var finished = await GetAndReadAsync<RunPayrollResponse>(route);
+		finished.Readiness.ReviewResetCount.ShouldBe(0);
+		finished.Items.ShouldBeEmpty();
 	}
 }

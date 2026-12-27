@@ -15,17 +15,18 @@ public partial class PayrollPreviewRunAppService
 	{
 		ValidatePage(input);
 		if (input.Sort is not (null or "employeeName" or "payableDays" or "netPay" or "netPayDelta") ||
-			input.ReviewState is not (null or "PENDING" or "REVIEWED" or "SUBMITTED" or "LOCKED") ||
+			input.ReviewState is not (null or "PENDING" or "REVIEWED" or "SUBMITTED" or "LOCKED" or "RECHECK") ||
 			input.IssueClass is not (null or "CLEAN" or "CRITICAL" or "HAS_ISSUES"))
 			throw new BusinessException("PAYROLL_REGISTER_CRITERIA_INVALID");
 	}
 
 	private static RunPayrollResponse FullRegisterPage(PayrollRegisterInput input, RunPayrollReadinessSummary summary,
-		int count, List<RunPayrollItem> items, Guid? previewRunId, bool isCurrent)
+		int count, List<RunPayrollItem> items, Guid? previewRunId, bool isCurrent, PayrollPreviewStatusDto? latest)
 	{
 		return new RunPayrollResponse
 		{
 			PreviewRunId = previewRunId,
+			Preview = new PayrollPreviewLookupDto { CurrentRun = latest },
 			IsCurrent = isCurrent,
 			IsGenerated = summary.EmployeeCount > 0 && summary.LockedCount == summary.EmployeeCount,
 			TotalCount = count,

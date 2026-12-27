@@ -8,6 +8,8 @@ public class RunPayrollResponse
 {
 	public Guid? PreviewRunId { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public PayrollPreviewLookupDto? Preview { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public List<PayrollRegisterRowDto>? RegisterRows { get; set; }
 	public bool IsCurrent { get; set; }
 	public bool IsGenerated { get; set; }

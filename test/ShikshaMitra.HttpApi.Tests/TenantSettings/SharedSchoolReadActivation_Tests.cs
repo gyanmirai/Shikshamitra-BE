@@ -5,7 +5,6 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
-using ShikshaMitra.TenantSettings.AcademicSetups.AcademicYears;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
@@ -24,8 +23,9 @@ public class SharedSchoolReadActivation_Tests(ShikshaMitraApiTestFactory factory
 	[Theory]
 	[InlineData(typeof(ITenantAppService), typeof(HrStarterPolicyInitializer))]
 	[InlineData(typeof(ITenantAppService), typeof(IRepository<AcademicYear, Guid>))]
-	[InlineData(typeof(IAcademicYearsAppService), typeof(AcademicYearManager))]
-	[InlineData(typeof(IAcademicYearsAppService), typeof(IUserScopeAccessService))]
+	// MVC activates the conventional academic-year endpoint by its concrete service type.
+	[InlineData(typeof(AcademicYearAppService), typeof(AcademicYearManager))]
+	[InlineData(typeof(AcademicYearAppService), typeof(IUserScopeAccessService))]
 	[InlineData(typeof(ISchoolIdentityAppService), typeof(SchoolIdentityDocumentService))]
 	[InlineData(typeof(ISchoolIdentityAppService), typeof(IRepository<SchoolIdentityRevision, Guid>))]
 	[InlineData(typeof(ISchoolIdentityAppService), typeof(IBlobContainer))]

@@ -282,7 +282,7 @@ The funding regression checks rejection of missing and insufficient accounts, th
 If the first close fails before the payslip insert, inspect its HTTP response before investigating lock contention.
 The concurrent payroll test sends five matching preview requests per school for the same month.
 It checks schools with 1,000 and 275 employees, including every preview and register page, foreign run denials and an out-of-range register page.
-Use the TRX output from the preview suite to compare p50, p95 and p99 across the five endpoints and both staff counts.
+Use the TRX output from the preview suite to compare p50, p95 and p99 across the six endpoints and both staff counts.
 
 ### Payroll approval regression
 
@@ -344,6 +344,10 @@ The abandoned-attempt and first-preview cases also check the [worker outcome fie
 Replaying a terminal success or failure must leave the number of committed outcomes unchanged.
 An injected database failure with a throwing log provider checks the retry, the restricted diagnostic fields and W3C trace continuity.
 Its performance fixture expands synthetic seeded compensation to 50 and 1,000 scoped employees, executes the real worker, and measures 100 requests per endpoint with four concurrent requests after warmup.
+After the rows-only and full register correctness checks, measure the compact register with `includePreview=true` first in the interactive benchmark.
+For a slow first page, inspect the page, count and summary plans on a disposable database before refreshing statistics.
+Verify that working rows reuse the eligible roster for the selected run without repeatedly scanning staff.
+Issued rows still use the full authorized staff query so that a change in eligibility cannot hide an existing payslip.
 Each added employee has an effective shift and a full month of canonical school-local punches, with approved half-day leave and matching afternoon punches for every tenth new employee.
 The test checks persisted correction evidence, including the approved half-day, and logs worker SELECT counts from the asynchronous EF interceptor.
 Settings and academic-year reads must stay at one and two respectively across roster sizes.

@@ -270,6 +270,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			var fullPage = await GetAndReadAsync<RunPayrollResponse>(register);
 			firstRows.RegisterRows.Select(x => x.EmployeeId).ShouldBe(fullPage.Items.Select(x => x.EmployeeId));
 			await MeasureInteractiveAsync(month, run);
+			if (size == 1000) await MeasureRecalculationAsync(month, run, rows.Items[0], rows.Items[1]);
 		}
 	}
 

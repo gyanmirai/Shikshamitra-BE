@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-12-25
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -557,6 +557,16 @@ Registration pending permits salary preparation, payroll locking and payslip fin
 Eligible employee and employer contributions apply before identifiers are available; adding identifiers later does not change amounts.
 
 ## Payroll preview worker timings
+
+The worker calculates every eligible, unlocked employee again because a school or month revision cannot identify all affected employees.
+Within one run, staff who share a payroll policy and work calendar use the same monthly working days and holiday impact.
+Daily attendance evidence reuses the preceding policy only when the same employee's effective assignment resolves to the same attendance policy and school year.
+Late deductions use the shifts already loaded for the run.
+The worker saves changed deductions together and reloads adjustments only for the affected staff.
+Correction drafts continue to calculate deductions in memory.
+The worker reports intermediate employee counts at most once per second and sends the final count before publication.
+Wait for a successful, current preview before using the results because ownership, input revision and lease checks still follow the last count.
+Each setup error code produces one warning per calculation while each affected employee keeps their own issue.
 
 After committing a result or scheduling a retry, the worker logs `PreviewStatus`, `PreviewCategory`, `RosterBand`, `Attempt` and `ElapsedMs`.
 Duration starts at worker entry, includes lock waits and the database commit, and excludes queue delay.

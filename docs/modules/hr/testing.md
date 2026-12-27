@@ -345,7 +345,11 @@ Its performance fixture expands synthetic seeded compensation to 50 and 1,000 sc
 Each added employee has an effective shift and a full month of canonical school-local punches, with approved half-day leave and matching afternoon punches for every tenth new employee.
 The test checks persisted correction evidence, including the approved half-day, and logs worker SELECT counts from the asynchronous EF interceptor.
 Settings and academic-year reads must stay at one and two respectively across roster sizes.
-The remaining SELECT count includes progress reporting, which scales with the roster.
+The remaining SELECT count includes elapsed-time progress reports.
+The fixture adds a deduction for one of 1,000 staff and runs the worker again, checking the changed line, an unaffected net payment, frozen attendance evidence and final employee count.
+This recalculation reads shifts once and adjustments twice when no late deductions change.
+The run update budget allows start, the final count, completion and one intermediate update per elapsed second.
+The late-arrival workflow regression also checks unchanged lines, a changed amount, removal with a manual adjustment present and restoration of the original line ID.
 It verifies that a synthetic employee's complete month and approved compensation are read without tracking attendance, revision or line entities.
 For a timing comparison, use matching Release builds, processor counts and disposable databases, swap CPU groups between repeats and keep other builds off those groups.
 The worker timing excludes fixture setup and request measurements.

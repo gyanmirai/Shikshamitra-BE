@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -43,6 +44,8 @@ public partial class PayrollSnapshotRefresher
 		using var policyReadBatch = hrPolicyResolver.BeginReadBatch(scopedEmployees);
 		using var pfReadBatch = providentFundComponentBuilder.BeginReadBatch();
 		var calendarHolidays = new Dictionary<Guid, List<ShikshaMitra.HR.Calendar.Holidays.Holiday>>();
+		var monthByPolicy = new Dictionary<(Guid Payroll, Guid Calendar), PayrollEmployeeComputationContext>();
+		var loggedSetupIssues = new HashSet<string>();
 		var payrollContextByEmployee = new Dictionary<Guid, PayrollEmployeeComputationContext>();
 		var policyResolutionDate = PayrollRunRules.GetPayrollPolicyResolutionDate(year, month);
 		foreach (var employee in scopedEmployees)
@@ -53,8 +56,15 @@ public partial class PayrollSnapshotRefresher
 					employee.Id,
 					policyResolutionDate,
 					inputs.Calendar.AcademicYearId);
-				var holidayOverrides = resolvedPolicies.PayrollPolicy.GetHolidayOverrides();
 				var calendarId = resolvedPolicies.PayrollWorkCalendarPolicy.Id;
+				var key = (resolvedPolicies.PayrollPolicy.Id, calendarId);
+				// Only the month basis and holidays are shared. Keep each person's own resolved assignment.
+				if (!correctionEmployeeId.HasValue && monthByPolicy.TryGetValue(key, out var shared))
+				{
+					payrollContextByEmployee[employee.Id] = shared with { ResolvedPolicies = resolvedPolicies };
+					continue;
+				}
+				var holidayOverrides = resolvedPolicies.PayrollPolicy.GetHolidayOverrides();
 				if (!calendarHolidays.TryGetValue(calendarId, out var workCalendarHolidays))
 				{
 					workCalendarHolidays = await basisPreviewResolver.GetIncludedWorkCalendarHolidaysAsync(calendarId, year, month);
@@ -85,15 +95,12 @@ public partial class PayrollSnapshotRefresher
 					basis,
 					frozen?.HolidayImpact ?? PayrollRunItemBuilder.BuildHolidayImpactJson(year, month, workCalendarHolidays, holidayOverrides),
 					payrollPolicyIssueCodes);
+				if (!correctionEmployeeId.HasValue) monthByPolicy[key] = payrollContextByEmployee[employee.Id];
 			}
 			catch (BusinessException ex) when (PayrollRunRules.IsPayrollPolicySetupException(ex))
 			{
-				logger.LogWarning(
-					ex,
-					"Payroll preview setup issue for staff {EmployeeId} in {Month}. ErrorCode={ErrorCode}",
-					employee.Id,
-					internalMonthYear,
-					ex.Code);
+				if (loggedSetupIssues.Add(ex.Code!))
+					logger.LogWarning("Payroll preview setup issue in {Month}. ErrorCode={ErrorCode}", internalMonthYear, ex.Code);
 				computedItems.Add(await BuildPayrollSetupIssueItemAsync(
 					employee, inputs, year, month, correctionEmployeeId, finalizedEmployeeIds));
 			}
@@ -115,6 +122,7 @@ public partial class PayrollSnapshotRefresher
 			? await pfEligibilityResolver.GetMemberHistoryAsync(scopedEmployees.Select(x => x.Id).ToList(), period.Month, priorMonthsOnly: true)
 			: null;
 		using var attendanceBatch = attendanceBasisCapture.BeginBatch(scopedEmployees, firstDay);
+		var lastProgress = Stopwatch.GetTimestamp();
 		foreach (var employee in scopedEmployees)
 		{
 			if (!payrollContextByEmployee.TryGetValue(employee.Id, out var payrollContext))
@@ -185,9 +193,15 @@ public partial class PayrollSnapshotRefresher
 				},
 				revision, frozen?.Basis.MonthlyPolicy
 			));
-			if (reportProgress != null && (computedItems.Count % 25 == 0 || computedItems.Count == scopedEmployees.Count))
+			// Each progress report owns a separate transaction and locks this school's input revision.
+			if (reportProgress != null && computedItems.Count < scopedEmployees.Count &&
+				Stopwatch.GetElapsedTime(lastProgress) >= TimeSpan.FromSeconds(1))
+			{
 				await reportProgress(computedItems.Count + immutableCount);
+				lastProgress = Stopwatch.GetTimestamp();
+			}
 		}
+		if (reportProgress != null) await reportProgress(computedItems.Count + immutableCount);
 
 		await AddStatutoryAndSettlementEvidenceAsync(computedItems, inputs, internalMonthYear, year, month);
 		if (!correctionEmployeeId.HasValue) await salaryTds.AddIssuesAsync(computedItems, scopedEmployees, year, month);

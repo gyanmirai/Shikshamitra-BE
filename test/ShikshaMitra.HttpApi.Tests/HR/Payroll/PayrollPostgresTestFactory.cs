@@ -146,15 +146,23 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 	private int _settingsReads;
 	private int _yearReads;
 	private int _selects;
+	private int _shiftReads;
+	private int _adjustmentReads;
+	private int _runUpdates;
+	public (int Shifts, int Adjustments, int RunUpdates) CalculationCommands =>
+		(Volatile.Read(ref _shiftReads), Volatile.Read(ref _adjustmentReads), Volatile.Read(ref _runUpdates));
 	public (int Settings, int Years, int Selects) ReadCounts =>
 		(Volatile.Read(ref _settingsReads), Volatile.Read(ref _yearReads), Volatile.Read(ref _selects));
 
 	private void ObserveCommand(DbCommand command)
 	{
 		var sql = command.CommandText;
+		if (sql.Contains("UPDATE \"HR_PayrollPreviewRuns\"", StringComparison.Ordinal)) Interlocked.Increment(ref _runUpdates);
 		if (sql.StartsWith("SELECT", StringComparison.Ordinal))
 		{
 			Interlocked.Increment(ref _selects);
+			if (sql.Contains("FROM \"HR_EmployeeShiftAssignments\"", StringComparison.Ordinal)) Interlocked.Increment(ref _shiftReads);
+			if (sql.Contains("FROM \"HR_PayrollAdjustments\"", StringComparison.Ordinal)) Interlocked.Increment(ref _adjustmentReads);
 			if (sql.Contains("FROM \"AbpSettings\"", StringComparison.Ordinal)) Interlocked.Increment(ref _settingsReads);
 			if (sql.Contains("FROM \"academic_Years\"", StringComparison.Ordinal)) Interlocked.Increment(ref _yearReads);
 		}

@@ -76,7 +76,8 @@ An authorization belongs to one transaction and can post once up to the authoriz
 Posting records a PAYROLL expense with a payroll operation source key and audit entry in the issuance transaction.
 An unpaid reissue uses a separate correction source key and records only the signed difference.
 A positive difference needs available funds, while a return can still credit a retired account.
-Historical unlinked slips produce no adjustment.
+A net-changing reissue stops for Finance review if either the original payroll expense or funding bank link is missing.
+A correction with no net difference needs no posting.
 External transfer status and transfer exceptions never create another automatic expense.
 See [the HR release checks](../hr/testing.md#hr-release-checks) for reconciliation and replay.
 

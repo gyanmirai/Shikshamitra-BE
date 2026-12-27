@@ -272,6 +272,8 @@ Run the HR release checks and the suites in the [security regression workflow](.
 The [backend deployment workflow](../../../.github/workflows/deploy.yml) does not run either set of checks.
 Staging migration and deployment require a manual run on main after the [deployment regression gate](#deployment-regression-gate) passes.
 The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks employee and onboarding permissions, attendance, appraisal access, payroll calculations, section review, direct payslip guards, worker recovery and concurrent closes.
+The script also runs the [Finance boundary check](../../../test/ShikshaMitra.HttpApi.Tests/Infrastructure/Safety/HrPayrollFinanceBoundary_Tests.cs), endpoint inventory, report access after revocation and the payroll register reconciliation.
+Separate databases cover payment exceptions, corrections, four settlement boundaries, first-use leave notifications, overlapping leave requests, staff integrity and rehire.
 The script reports a failed check for missing results, skipped tests or failures.
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
 Run `bash scripts/deployment/check-hr-release.sh` from the repository root with the PostgreSQL client, Python 3 and pinned SDK available.
@@ -279,10 +281,34 @@ Every run creates separate fresh databases and leaves disposal to the owner of t
 For tests that issue payslips, use `PayrollTestHelper.CreatePayrollBankForMonthAsync` to fund the school account for the payroll month.
 Keep the same account on overlapping close requests and receipt retries.
 The funding regression checks rejection of missing and insufficient accounts, then verifies one debit and one additional expense after a successful lock and replay.
+[Two monthly closes](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollCloseReconciliation_Tests.Finance.cs) compare the predetermined net, the latest issued document, the linked expense and the remaining bank balance.
+One transfer is confirmed twice with the same key and the other remains pending.
+Both months must have exactly one expense.
 If the first close fails before the payslip insert, inspect its HTTP response before investigating lock contention.
 The concurrent payroll test sends five matching preview requests per school for the same month.
 It checks schools with 1,000 and 275 employees, including every preview and register page, foreign run denials and an out-of-range register page.
 Use the TRX output from the preview suite to compare p50, p95 and p99 across the five endpoints and both staff counts.
+
+### School payroll acceptance
+
+Keep synthetic fixture results separate from the school's approval of its policies, tax examples and role assignments.
+Use two disposable schools with different staff, approvers and funded bank accounts.
+Record the month, role, expected result, actual result and owner decision without copying payroll data into test logs.
+Never initiate external transfers for these checks.
+
+| Check | Evidence required |
+| --- | --- |
+| Independent amounts | Agree expected gross, attendance, deductions, employer contributions and net before calculation. Include a joiner, leaver, rehire, salary revision, paid half day, unpaid leave and holiday. |
+| Authority | Exercise scoped HR, a section reviewer, the principal, alternate, Accounts and a staff member. Revoke access after review or report creation and repeat the read, decision and download. Check the other school separately. |
+| Contention and replay | Overlap first and repeat leave requests with attendance edits and payroll review. Require a single accepted write, a business conflict for the duplicate and no stale issuance. Retry a lost close response with the same bank and key. |
+| Tax years | Repeat the final covered and first uncovered months. Require an explicit decision or supported adjustment for each uncovered employee, including increased corrected earnings. |
+| Payment | Reconcile issued amounts to the register, retained document and bank expense. Edit a bank account without changing its last digits. Repeat an authorized export and prove no payment was recorded. |
+| Exceptions | Reconcile a confirmed, returned, uncertain and incorrectly referenced transfer. Have a different authorized reviewer resolve each hold and repeat the resolution. Verify the original evidence and expense still exist exactly once. |
+| Correction | Reissue an unpaid amount, reconcile the signed difference and settle a paid difference in an open period. Stop a net-changing reissue with missing expense or bank links. |
+
+Hold any unexplained difference for HR and Accounts.
+For former staff without another payable month, record an owner and an authorized external settlement decision before treating the matter as closed.
+Do not manufacture a payable month or a withholding amount to clear a blocker.
 
 ### Payroll approval regression
 
@@ -561,7 +587,10 @@ Filter captured notices by source ID when a test shares its school with others.
 ### Salary payment checks
 
 Run `SalaryPaymentPostgres_Tests` with `PAYROLL_SALARY_PAYMENT_TEST_POSTGRES` set to its own empty loopback `payroll_tests_*` database.
-It covers permissions, another school, sheet contents, audit events, retries, competing requests and a month with 1,000 copied payslips.
+It covers permissions, another school, sheet contents, audit events, retries, competing requests and 1,000 copied payslips in addition to six staff.
+Changing account digits while retaining the same last four must invalidate the prior review.
+Also compare the overview before a returned transfer, while it is under review and after independent resolution.
+The issued expense must remain unchanged throughout.
 Set `SALARY_PAYMENT_ARTIFACTS` to a private folder to keep the synthetic workbook for a visual check.
 Run `SalaryPaymentRules_Tests` in the application test project for the bank detail rules.
 

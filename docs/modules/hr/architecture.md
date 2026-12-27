@@ -248,6 +248,10 @@ A new preview alone never submits, approves or locks payroll.
 ### Combined approval cycles
 
 [Approval settings](../../../src/ShikshaMitra.Domain/HR/Payroll/RunPayroll/Aggregates/PayrollApprovalSettings.cs) store the school mode and section routes, with the optional alternate in the existing aggregate extra properties.
+[Approval reads](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionReader.cs) load the matching batch rows together and apply current role, scope and evidence checks to each batch.
+Review sheets also read through that service.
+[Command receipts](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionJournal.cs) recheck the current reader before returning stored decisions.
+Neither operation constructs the [issuance service](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionIssuance.cs).
 [Routing](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionWorkflow.Routing.cs) creates a consolidated submission and its section submissions under the payroll lock.
 The cycle identifier, selected sections, review evidence and returned employee identifiers use the existing submission extra properties.
 [Review decisions](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionWorkflow.Cycles.cs) move existing employee claims to the consolidated submission as sections clear.
@@ -266,6 +270,31 @@ Back up the keys and certificate separately and retain decryption capability dur
 A partial configuration prevents startup.
 Without these settings ASP.NET Core uses its normal single-host defaults.
 See [Microsoft key storage guidance](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/overview).
+
+## Notification capture during HR writes
+
+[HrNotificationRuntime](../../../src/ShikshaMitra.Application/HR/Notifications/HrNotificationRuntime.cs) supplies the HR catalogue and HR sources to the shared notification planner and writer.
+This avoids constructing other modules' event catalogues and schedulers under the school lock.
+First-use template validation uses the same HR definitions as settings.
+Default creation, leave submission and notification capture still commit or roll back together.
+Register each new HR source for both local capture and shared delivery.
+[Catalogue tests](../../../test/ShikshaMitra.Application.Tests/HR/Notifications/HrNotificationCatalogue_Tests.cs) check that both registrations select the same source type for every event.
+
+## Payroll calculation and funding
+
+[PayrollSnapshotRefresher](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSnapshotRefresher.cs) coordinates publication, including the revision check.
+[PayrollSnapshotCalculator](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSnapshotCalculator.cs) composes the period inputs, compensation, attendance and adjustment decisions, row construction and retained evidence.
+Use the same calculation path for reviewed previews and approval decisions.
+[PayrollFinanceFunding](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollFinanceFunding.cs) maps school context, public funding options and the links on an issued slip to [Finance's versioned contract](../finance/architecture.md#payroll-funding).
+Both direct and principal issuance obtain authorization before generating documents.
+A direct run posts only the net of the issued subset, while an independent approval requires the complete batch.
+Reissuing an unpaid linked slip adjusts the original expense by the signed difference.
+If the bank or expense link is missing, keep the old slip in force until Accounts can reconcile it.
+Recording a transfer is separate from booking that expense.
+[Month coverage](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollMonthCoverageReader.cs) keeps the original issuance locked while a transfer is under review.
+The overview uses the same scoped settlement rows for counts and amounts.
+Held amounts stay in issued net and are excluded from both confirmed payments and new payment instructions.
+Counts-only dashboard reads omit net salary, and the prior five trend months use one grouped database query.
 
 ## Payroll dependency graph
 

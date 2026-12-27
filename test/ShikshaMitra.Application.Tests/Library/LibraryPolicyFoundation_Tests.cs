@@ -1,17 +1,35 @@
 using System;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using ShikshaMitra.Library.Policies;
 using Shouldly;
 using Volo.Abp;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.SettingManagement;
 using Volo.Abp.Settings;
+using Volo.Abp.Timing;
 using Xunit;
 
 namespace ShikshaMitra.Library;
 
 public class LibraryPolicyFoundation_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
+	protected override void AfterAddApplication(IServiceCollection services)
+	{
+		base.AfterAddApplication(services);
+		services.Replace(ServiceDescriptor.Transient<IClock, FixedClock>());
+	}
+
+	// The policies and closures in these tests use November 2026 dates.
+	[DisableConventionalRegistration]
+	private sealed class FixedClock(IOptions<AbpClockOptions> options, ICurrentTimezoneProvider currentTimezone,
+		ITimezoneProvider timezones) : Clock(options, currentTimezone, timezones)
+	{
+		public override DateTime Now => new(2026, 11, 16, 15, 0, 0, DateTimeKind.Utc);
+	}
+
 	private ILibraryBorrowingPolicyAppService Policies()
 	{
 		var service = ServiceProvider.GetService<ILibraryBorrowingPolicyAppService>();

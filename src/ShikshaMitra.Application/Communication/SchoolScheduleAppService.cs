@@ -6,6 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Application.Communication;
@@ -619,6 +620,13 @@ public partial class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> 
 		if (!(IsOrganizer(entry, UserId) && await CanManageAsync(entry.AcademicYearId)) && !(entry.Scheduled && entry.InviteeUserIds.Contains(UserId)))
 			throw new EntityNotFoundException(typeof(SchoolSchedule), id);
 		return entry;
+	}
+
+	internal async Task<bool> CanViewNotificationSourceAsync(Guid tenantId, Guid id, CancellationToken token)
+	{
+		var entry = await schedules.FindAsync(id, cancellationToken: token);
+		return entry is { Scheduled: true } && entry.TenantId == tenantId && entry.TenantId == CurrentTenant.Id &&
+			IsOrganizer(entry, UserId) && await CanManageAsync(entry.AcademicYearId);
 	}
 
 	private async Task<SchoolSchedule> GetManagedAsync(Guid id, string version)

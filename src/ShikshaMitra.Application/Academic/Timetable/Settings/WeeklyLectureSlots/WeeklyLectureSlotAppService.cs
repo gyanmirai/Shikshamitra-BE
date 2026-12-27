@@ -100,7 +100,7 @@ public class WeeklyLectureSlotAppService(
                             Id = c.SubjectId,
                             Name = subjects.FirstOrDefault(s => s.Id == c.SubjectId)?.Name ?? string.Empty,
                             Color = subjects.FirstOrDefault(s => s.Id == c.SubjectId)?.Color
-                        }).ToList() ?? [],
+                        }).OrderBy(subject => subject.Name, StringComparer.OrdinalIgnoreCase).ThenBy(subject => subject.Id).ToList() ?? [],
                         WeeklyLectures = sub.WeeklyLectures
                     };
                 }).ToList()
@@ -188,7 +188,7 @@ public class WeeklyLectureSlotAppService(
                         Id = subjectId,
                         Name = subjects.GetValueOrDefault(subjectId)?.Name ?? string.Empty,
                         Color = subjects.GetValueOrDefault(subjectId)?.Color
-                    }).ToList() ?? [],
+                    }).OrderBy(subject => subject.Name, StringComparer.OrdinalIgnoreCase).ThenBy(subject => subject.Id).ToList() ?? [],
                     WeeklyLectures = sub.WeeklyLectures
                 };
             }).ToList()

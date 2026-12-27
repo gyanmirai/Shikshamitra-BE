@@ -70,7 +70,7 @@ public partial class TimetableClassReadPerformance_Tests
 						result.TotalLectures.ShouldBe(7);
 						var group = result.Subjects.Single(subject => subject.ElectiveGroupId == fixture.GroupId);
 						group.ElectiveGroupName.ShouldBe("Archived group");
-						group.ElectiveGroupSubjects.Select(subject => subject.Name).ShouldBe(new[] { "Previous selection", "Archived selected" });
+						group.ElectiveGroupSubjects.Select(subject => subject.Name).ShouldBe(new[] { "Archived selected", "Previous selection" });
 						return JsonSerializer.Serialize(result);
 					}
 					var lectures = await GetRequiredService<ISubstitutionAppService>().GetLecturesAsync(new SubstitutionLectureLookupInput

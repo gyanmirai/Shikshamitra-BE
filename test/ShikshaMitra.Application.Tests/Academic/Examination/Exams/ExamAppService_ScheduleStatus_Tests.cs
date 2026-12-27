@@ -8,6 +8,7 @@ using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Examination.Exams.Dtos;
 using ShikshaMitra.Academic.Examination.Settings;
+using ShikshaMitra.Academic.Mobile;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
@@ -283,18 +284,21 @@ public partial class ExamAppService_ScheduleStatus_Tests : ShikshaMitraApplicati
 			using (_currentTenant.Change(TestTenantId))
 			{
 				var (exam, mediumId) = await CreateScheduledExamAsync(ExamStatus.Pending);
+				var today = MobileAcademicContextAppService.SchoolToday;
 
 				var result = await _examAppService.GetListAsync(new GetExamsInput
 				{
 					AcademicMediumId = mediumId,
 					Status = ExamStatus.Pending,
+					StartDate = today,
+					EndDate = today.AddDays(6),
 					MaxResultCount = 10
 				});
 
 				var item = result.Items.Single(item => item.ExamId == exam.Id);
 				item.SubjectCount.ShouldBe(2);
-				item.StartDate.ShouldBe(DateTime.Now.Date.AddDays(1));
-				item.EndDate.ShouldBe(DateTime.Now.Date.AddDays(6).AddHours(15));
+				item.StartDate.ShouldBe(today.AddDays(1));
+				item.EndDate.ShouldBe(today.AddDays(6).AddHours(15));
 			}
 		});
 	}
@@ -367,11 +371,14 @@ public partial class ExamAppService_ScheduleStatus_Tests : ShikshaMitraApplicati
 			using (_currentTenant.Change(TestTenantId))
 			{
 				var (exam, mediumId) = await CreateScheduledExamAsync(ExamStatus.Pending);
+				var today = MobileAcademicContextAppService.SchoolToday;
 
 				var result = await _examAppService.GetListAsync(new GetExamsInput
 				{
 					AcademicMediumId = mediumId,
 					Status = ExamStatus.Pending,
+					StartDate = today,
+					EndDate = today.AddDays(6),
 					MaxResultCount = 10
 				});
 
@@ -730,8 +737,9 @@ public partial class ExamAppService_ScheduleStatus_Tests : ShikshaMitraApplicati
 			new List<Guid> { division.Id },
 			new List<Guid> { firstSubject.Id, finalSubject.Id });
 
-		var firstExamDate = DateTime.Now.Date.AddDays(activeToday ? 0 : 1);
-		var finalExamDate = DateTime.Now.Date.AddDays(activeToday ? 0 : 6);
+		var schoolToday = MobileAcademicContextAppService.SchoolToday;
+		var firstExamDate = schoolToday.AddDays(activeToday ? 0 : 1);
+		var finalExamDate = schoolToday.AddDays(activeToday ? 0 : 6);
 		exam.ExamSubjects.Single(subject => subject.SubjectId == firstSubject.Id)
 			.UpdateSchedule(
 				firstExamDate,

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ShikshaMitra.Communication;
 using ShikshaMitra.Communication.Notifications;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
@@ -82,7 +83,7 @@ public sealed class AcademicNotificationCatalogue : INotificationEventDefinition
 			AcademicNotificationEventKeys.CalendarEventReminder or AcademicNotificationEventKeys.ProgressBehindSchedule or
 			AcademicNotificationEventKeys.ProgressMilestoneReached or AcademicNotificationEventKeys.ReportExportReady or
 			AcademicNotificationEventKeys.ReportExportFailed or AcademicNotificationEventKeys.SummaryWeekly or
-			AcademicNotificationEventKeys.SettingsOperationalImpact) &&
+			AcademicNotificationEventKeys.SettingsOperationalImpact or SchoolScheduleNotificationSource.Event) &&
 			_supportedEvents.Contains(eventKey)
 			? new(true, null)
 			: new(false, NotificationErrorCodes.SourceUnavailable);

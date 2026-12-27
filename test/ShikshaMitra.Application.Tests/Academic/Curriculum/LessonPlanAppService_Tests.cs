@@ -8,6 +8,7 @@ using ShikshaMitra.Academic.HomeworkAssignment;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Volo.Abp.Authorization;
@@ -280,10 +281,12 @@ public class LessonPlanAppService_Tests : ShikshaMitraApplicationTestBase<Shiksh
 		{
 			using (_currentTenant.Change(TestTenantId))
 			{
-				var plan = await CreateSubmittedLessonPlanAsync(TeacherEmployeeId, "Algebra Foundations");
+				var stageId = await EmployeeOrganizationTestHelper.EnsureOrganizationExistsAsync(ServiceProvider);
+				var standard = await GetRequiredService<IRepository<Standard, Guid>>().InsertAsync(
+					new Standard(Guid.NewGuid(), TestTenantId, "Homework class", 1, stageId, null), autoSave: true);
+				var plan = await CreateSubmittedLessonPlanAsync(TeacherEmployeeId, "Algebra Foundations", standard.Id);
 				await _lessonPlanAppService.ApproveAsync(plan.Id, new ReviewRemarksDto { Comment = "Approved" });
 
-				var stageId = await EmployeeOrganizationTestHelper.EnsureOrganizationExistsAsync(ServiceProvider);
 				var stageRepository = GetRequiredService<IRepository<EducationMediumStage, Guid>>();
 				var stage = await stageRepository.GetAsync(stageId);
 				var academicMediumId = stage.EducationMediumId;

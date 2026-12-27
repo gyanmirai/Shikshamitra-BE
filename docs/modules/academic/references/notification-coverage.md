@@ -3,7 +3,7 @@ module: academic
 domain: notification-coverage
 content_type: Reference
 status: active
-updated_on: 2026-12-25
+updated_on: 2026-12-26
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -21,6 +21,7 @@ Run the [catalogue coverage command](../testing.md#notification-catalogue-covera
 | Events | Owning workflow | Recipient and transition tests |
 |---|---|---|
 | `Academic.ClassTeacher.Assigned`, `Academic.ClassTeacher.Replaced`, `Academic.ClassTeacher.Removed` | [Class teacher assignment](../api.md#class-teacher-assignment-notifications) | `A_confirmed_class_teacher_replacement_uses_old_and_new_assignees_without_draft_notices` |
+| `Academic.SchoolSchedule.Notice` | [School schedule notices](../api.md#catalogue-availability) | `A_rule_driven_schedule_notice_is_prepared_only_for_the_saved_invitee`, `Only_an_organizer_who_still_manages_the_schedule_can_open_its_notice_history` |
 | `Academic.Subject.Allocated`, `Academic.Subject.TeacherChanged`, `Academic.Subject.Withdrawn` | [Subject allocation](../api.md#subject-allocation-notifications) | `Subject_allocation_notices_use_the_saved_publication_and_only_changed_teachers`, `Withdrawing_an_elective_notifies_only_the_enrolled_learners_with_the_locked_choice`, `Subject_publication_and_withdrawal_routes_queue_scoped_notices`, `Division_teacher_save_queues_only_the_changed_division` |
 | `Academic.Syllabus.Published`, `Academic.Syllabus.Revised` | [Syllabus](../api.md#syllabus-notifications) | `Syllabus_only_notifies_for_the_saved_publication_and_material_revision`, `A_published_chapter_targets_the_matching_elective_and_honours_parent_visibility` |
 | `Academic.Elective.SelectionConfirmed`, `Academic.Elective.LockedSelectionCorrected` | [Elective confirmation](../api.md#elective-confirmation-notices), [locked correction](../api.md#locked-elective-corrections) | `A_successful_lock_only_notifies_newly_confirmed_selections`, `Lock_and_correction_notify_only_the_saved_learner_and_assigned_staff` |

@@ -9,12 +9,14 @@ using Microsoft.EntityFrameworkCore.Storage;
 using NSubstitute;
 using Npgsql;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Migrations;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
 using Xunit;
 
 namespace ShikshaMitra.Academic.Examination.Settings;
 
+[Collection(OfflineMigrationCollection.Name)]
 public class ReportCardTemplateMigration_Tests
 {
 	private const string Prior = "20261211160000_AddPublishedReportCardSnapshots";
@@ -23,9 +25,11 @@ public class ReportCardTemplateMigration_Tests
 
 	[Fact]
 	[Trait("Category", "OfflineMigrationModel")]
-	public void Template_migration_adds_two_tables_and_preserves_pilot_snapshots()
+	public void Template_migration_adds_two_tables_and_preserves_pilot_snapshots() =>
+		OfflineMigrationModel.Verify(typeof(ReportCardTemplateMigration_Tests), nameof(VerifyMigration));
+
+	private static void VerifyMigration()
 	{
-		AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", false);
 		ShikshaMitraEfCoreEntityExtensionMappings.Configure();
 		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 			.UseNpgsql("Host=127.0.0.1;Port=1;Database=report_card_templates_offline;Username=validation;Password=unused").Options);

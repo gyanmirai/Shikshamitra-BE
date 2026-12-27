@@ -19,15 +19,15 @@ using static ShikshaMitra.Communication.Notifications.AcademicNotificationEventK
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(RoomNotificationSource))]
 public sealed class RoomNotificationSource(IRepository<RoomReservation, Guid> reservations, IRepository<Room, Guid> rooms,
 	RoomNotificationScopeReader placement, RoomNotificationReviewer reviewer, TimetableNotificationAudience staff,
 	NotificationSchoolTimeZone schoolZone, ICurrentTenant tenant, ITenantStore tenants, IClock clock, IAsyncQueryableExecuter queries)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
 	internal const string Type = "Academic.Room";
 	internal const string RoomWorkspace = "/academic/roomAvailability";
-	internal static IReadOnlyCollection<string> SupportedEvents { get; } =
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
 		Array.AsReadOnly(new[] { RoomApprovalRequested, RoomApproved, RoomRejected, RoomChanged, RoomCancelled });
 
 	public IReadOnlyCollection<string> EventKeys => SupportedEvents;

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Security.Roles;
 using Volo.Abp.Account;
@@ -30,6 +31,7 @@ public class ShikshaMitraApplicationModule : AbpModule
 	public override void ConfigureServices(ServiceConfigurationContext context)
 	{
 		context.Services.AddHttpContextAccessor();
+		context.Services.AddNotificationSources();
 		Configure<AbpPermissionOptions>(options =>
 		{
 			options.ValueProviders.Remove<RolePermissionValueProvider>();

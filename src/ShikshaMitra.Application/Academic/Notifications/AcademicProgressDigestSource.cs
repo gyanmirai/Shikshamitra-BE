@@ -29,21 +29,23 @@ using ClassTeacherRecord = ShikshaMitra.Academic.ClassTeacher.ClassTeacher;
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(IAcademicNotificationSourceAuthorizer))]
+[RemoteService(false), ExposeServices(typeof(AcademicProgressDigestSource), typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class AcademicProgressDigestSource(AcademicProgressDigestTargets targets, SubjectAllocationNotificationSource subjects,
 	AcademicNotificationDivisionReader divisions, IRepository<Division, Guid> divisionRows,
 	IRepository<TeacherSubjectAllocation, Guid> allocations, IRepository<ClassTeacherRecord, Guid> classTeachers,
 	TimetableNotificationAudience staff, IRepository<IdentityUser, Guid> users, AdminPermissionAccess identities,
 	IUserScopeService scopes, IPermissionChecker permissions, IConfiguration configuration, IAsyncQueryableExecuter queries,
 	AcademicProgressDigestTiming timing, NotificationSchoolTimeZone schoolZone, ICurrentTenant tenant, ITenantStore tenants,
-	ICurrentUser current) : INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	ICurrentUser current) : INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	private const string Type = AcademicProgressDigestDueSource.Type;
 	private const string ProgressWorkspace = "/academic/courseSubjects";
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[]
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[]
 	{
 		AcademicNotificationEventKeys.ProgressBehindSchedule, AcademicNotificationEventKeys.ProgressMilestoneReached
 	});
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken token)
 	{

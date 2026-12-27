@@ -25,15 +25,17 @@ internal sealed record ResultNotificationRecord(ExamResultHeader Header, Guid Ye
 	internal NotificationSourceScopeDto Scope => new(YearId, BoardId, MediumId, ClassId, Header.DivisionId);
 }
 
-[RemoteService(false), ExposeServices(typeof(ResultNotificationSource), typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(ResultNotificationSource))]
 public sealed class ResultNotificationSource(IRepository<ExamResultHeader, Guid> headers, IRepository<Exam, Guid> exams,
 	IRepository<ExamResultDetail, Guid> details, IRepository<Standard, Guid> standards, IRepository<Division, Guid> divisions,
 	IRepository<Student, Guid> students, AcademicNotificationEnrollmentRoster enrollments, ICurrentTenant tenant,
-	ITenantStore tenants, IAsyncQueryableExecuter queries) : INotificationSourceAdapter, ITransientDependency
+	ITenantStore tenants, IAsyncQueryableExecuter queries) : INotificationSourceDefinition, ITransientDependency
 {
 	internal const string Type = "Academic.Result";
 	internal const string PublicationRevisionProperty = "AcademicResultPublicationNoticeRevision";
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { AcademicNotificationEventKeys.ResultPublished });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { AcademicNotificationEventKeys.ResultPublished });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal async Task<ResultNotificationRecord?> FindAsync(Guid tenantId, Guid headerId, CancellationToken token) =>
 		await queries.SingleOrDefaultAsync(

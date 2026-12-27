@@ -22,19 +22,21 @@ using CalendarPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmo
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(AcademicCalendarPublicationSource), typeof(INotificationSourceAdapter),
+[RemoteService(false), ExposeServices(typeof(AcademicCalendarPublicationSource),
 	typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class AcademicCalendarPublicationSource(IRepository<AcademicCalendar, Guid> calendars,
 	IRepository<EducationMedium, Guid> mediums, AcademicCalendarNotificationAudience audience, IUserScopeService scopes,
 	AcademicNotificationRuleScopeAccess access, IPermissionChecker permissions, IAsyncQueryableExecuter queries,
 	ICurrentTenant tenant, ICurrentUser current, ITenantStore tenants, NotificationSchoolTimeZone schoolZone)
-	: INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	: INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	internal const string EventKey = AcademicNotificationEventKeys.CalendarPublished;
 	internal const string Type = "Academic.Calendar";
 	private const string Property = "AcademicCalendarPublicationNotice";
 	private sealed record Publication(string Revision, string Title, DateTime Start, DateTime End, NotificationSourceScopeDto Scope);
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { EventKey });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { EventKey });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal async Task<NotificationSourceScopeDto?> ReadScopeAsync(Guid school, AcademicCalendar calendar, CancellationToken token)
 	{

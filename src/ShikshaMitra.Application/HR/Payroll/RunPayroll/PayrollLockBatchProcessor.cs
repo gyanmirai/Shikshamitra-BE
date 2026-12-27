@@ -8,14 +8,11 @@ using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public class PayrollLockBatchProcessor(
-	ISalarySlipRepository salarySlipRepository,
-	IRepository<PayrollRunItemSnapshot, Guid> payrollRunItemSnapshotRepository,
 	SalarySlipSnapshotWriter snapshotWriter,
 	PayslipIssuanceService issuance,
 	IUnitOfWorkManager unitOfWorkManager,
@@ -57,6 +54,8 @@ public class PayrollLockBatchProcessor(
 				await ProcessEmployeeAsync(employee, snapshotByEmployee[employee.Id], expense, result, requireAll, checkedMonth);
 			}
 
+			// The writer tracks new slips and drafts. The verified snapshots belong to this same unit of work.
+			// Save both here so change detection runs per batch instead of twice per employee.
 			await SaveBatchAsync(batchNum, totalBatches, month, result);
 		}
 
@@ -97,17 +96,14 @@ public class PayrollLockBatchProcessor(
 				if (requireAll) throw new BusinessException(HRErrorCodes.PayrollAlreadyLocked);
 				result.RecordSkipped(employee.Id);
 				snapshot.MarkLocked();
-				await payrollRunItemSnapshotRepository.UpdateAsync(snapshot, autoSave: false);
 				return;
 			}
 
 			var document = await issuance.IssueFromSnapshotAsync(salarySlip, snapshot, fromPayrollLock: true, checkedMonth: checkedMonth);
 			salarySlip.LinkPayrollExpense(expense.ExpenseId, expense.BankAccountId);
 			salarySlip.FinalizeSlip();
-			await salarySlipRepository.UpdateAsync(salarySlip, autoSave: false);
 			result.RecordGenerated(employee.Id, PayrollReceiptDocument.From(document));
 			snapshot.MarkLocked();
-			await payrollRunItemSnapshotRepository.UpdateAsync(snapshot, autoSave: false);
 		}
 		catch (BusinessException bex)
 		{

@@ -187,6 +187,22 @@ public partial class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFa
 		firstFinal.State.ShouldBe(PayrollSubmission.Finalized);
 		var replay = await PostAsync<PayrollSubmissionDto>(approver, $"{submissionsUrl}/{first.Id}/finalize", firstConfirm);
 		replay.Version.ShouldBe(firstFinal.Version);
+		await WithDatabaseAsync(async db =>
+		{
+			var snapshot = await db.Set<PayrollRunItemSnapshot>().AsNoTracking()
+				.SingleAsync(x => x.MonthYear == month && x.EmployeeId == ids[0]);
+			snapshot.IsLocked.ShouldBeTrue();
+			snapshot.ReviewStatus.ShouldBe(ReviewStatuses.Locked);
+			var slip = await db.Set<SalarySlip>().AsNoTracking()
+				.SingleAsync(x => x.MonthYear == month && x.EmployeeId == ids[0]);
+			slip.Status.ShouldBe(SalarySlipStatus.Finalized);
+			slip.PayrollBankAccountId.ShouldBe(bankAccountId);
+			slip.PayrollExpenseId.ShouldBe(first.Id);
+			var sourceKey = $"payroll:{first.Id:N}";
+			var expense = await db.Set<Finance.Accounts.Incomes.Transaction>().AsNoTracking().SingleAsync(x => x.SourceKey == sourceKey);
+			expense.BankAccountId.ShouldBe(bankAccountId);
+			expense.Amount.ShouldBe(slip.NetSalary);
+		});
 		await approver.GetAsync($"{exportsUrl}/{approverSheet.Id}/download").ShouldRejectAsync("PAYROLL_REVIEW_SHEET_EXPIRED", HttpStatusCode.Conflict);
 
 		var documentId = Guid.Empty;

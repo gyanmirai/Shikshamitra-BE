@@ -35,6 +35,7 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 {
 	protected virtual string ConnectionVariable => "PAYROLL_TEST_POSTGRES";
 	public PayrollCalculationBarrier Barrier { get; } = new();
+	internal PayrollLockSaveProbe LockSaves { get; } = new();
 	public ILogger<PayrollPreviewBackgroundJob> PreviewLogger { get; } = Substitute.For<ILogger<PayrollPreviewBackgroundJob>>();
 
 	protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -53,7 +54,7 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 		var connection = ResolveDisposableConnection();
 		services.Configure<AbpDbConnectionOptions>(options => options.ConnectionStrings.Default = connection.ConnectionString);
 		services.Configure<AbpDbContextOptions>(options => options.PreConfigure(context =>
-			context.DbContextOptions.AddInterceptors(Barrier)));
+			context.DbContextOptions.AddInterceptors(Barrier, LockSaves)));
 		var options = new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 			.UseNpgsql(connection.ConnectionString).Options;
 		using var database = new ShikshaMitraDbContext(options);
@@ -69,6 +70,18 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 			throw new InvalidOperationException("Payroll tests require a disposable loopback payroll_tests_* database.");
 
 		return connection;
+	}
+}
+
+internal sealed class PayrollLockSaveProbe : SaveChangesInterceptor
+{
+	internal Action<DbContext>? BeforeSave { get; set; }
+
+	public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+		InterceptionResult<int> result, CancellationToken cancellationToken = default)
+	{
+		if (eventData.Context is { } db) BeforeSave?.Invoke(db);
+		return ValueTask.FromResult(result);
 	}
 }
 

@@ -151,12 +151,13 @@ public sealed class RoomReservationNotificationDelivery_Tests(ShikshaMitraApiTes
 			former.Variables.Keys.ShouldNotContain("start_time");
 		});
 		input.TeacherId = null;
-		input.AcademicMediumId = null;
 		input.StandardId = null;
 		input.DivisionId = null;
 
+		// A closure cancels only the bookings made for its own medium.
 		input.Date = input.Date.AddDays(2);
 		var affected = await PostAndReadAsync<RoomReservationDto>(Route, input);
+		input.AcademicMediumId = null;
 		await InSchoolAsync(async services =>
 		{
 			var calendar = new AcademicCalendar(Guid.NewGuid(), TenantId, Factory.SeededMediumId, Factory.SeededAcademicYearId,

@@ -24,11 +24,11 @@ namespace ShikshaMitra.TenantSettings;
 [AllowAnonymous]
 public class MultiTenancyAppService : TenantAppService
 {
-	private readonly IPermissionChecker _permissionChecker;
+	private readonly Lazy<IPermissionChecker> _permissionChecker;
 	private readonly ICurrentPrincipalAccessor _currentPrincipalAccessor;
 	private readonly ITenantRepository _tenants;
-	private readonly IRepository<AcademicYear, Guid> _years;
-	private readonly HrStarterPolicyInitializer _hrStarter;
+	private readonly Lazy<IRepository<AcademicYear, Guid>> _years;
+	private readonly Lazy<HrStarterPolicyInitializer> _hrStarter;
 
 	public MultiTenancyAppService(
 		ITenantRepository tenantRepository,
@@ -36,10 +36,10 @@ public class MultiTenancyAppService : TenantAppService
 		IDataSeeder dataSeeder,
 		IDistributedEventBus distributedEventBus,
 		ILocalEventBus localEventBus,
-		IPermissionChecker permissionChecker,
+		Lazy<IPermissionChecker> permissionChecker,
 		ICurrentPrincipalAccessor currentPrincipalAccessor,
-		IRepository<AcademicYear, Guid> years,
-		HrStarterPolicyInitializer hrStarter
+		Lazy<IRepository<AcademicYear, Guid>> years,
+		Lazy<HrStarterPolicyInitializer> hrStarter
 	)
 		: base(tenantRepository, tenantManager, dataSeeder, distributedEventBus, localEventBus)
 	{
@@ -77,8 +77,8 @@ public class MultiTenancyAppService : TenantAppService
 		tenant.SetProperty(HrStarterPolicyDefaults.TenantEnabledProperty, true);
 		await _tenants.UpdateAsync(tenant, autoSave: true);
 		using (CurrentTenant.Change(tenant.Id))
-			foreach (var year in await _years.GetListAsync(x => x.TenantId == tenant.Id))
-				await _hrStarter.InitializeAsync(year);
+			foreach (var year in await _years.Value.GetListAsync(x => x.TenantId == tenant.Id))
+				await _hrStarter.Value.InitializeAsync(year);
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		return ObjectMapper.Map<Tenant, TenantDto>(tenant);
 	}
@@ -145,7 +145,7 @@ public class MultiTenancyAppService : TenantAppService
 
 	private async Task CheckTenantViewPermissionAsync()
 	{
-		if (!await _permissionChecker.IsGrantedAsync(TenantManagementPermissions.Tenants.Default))
+		if (!await _permissionChecker.Value.IsGrantedAsync(TenantManagementPermissions.Tenants.Default))
 		{
 			throw new AbpAuthorizationException("You are not authorized to view tenants.");
 		}
@@ -154,7 +154,7 @@ public class MultiTenancyAppService : TenantAppService
 
 	private async Task CheckTenantUpdatePermissionAsync()
 	{
-		if (!await _permissionChecker.IsGrantedAsync(TenantManagementPermissions.Tenants.Update))
+		if (!await _permissionChecker.Value.IsGrantedAsync(TenantManagementPermissions.Tenants.Update))
 		{
 			throw new AbpAuthorizationException("You are not authorized to update tenant information.");
 		}
@@ -167,7 +167,7 @@ public class MultiTenancyAppService : TenantAppService
 			throw new AbpAuthorizationException("Only host users can manage tenants.");
 		}
 
-		if (!await _permissionChecker.IsGrantedAsync(permissionName))
+		if (!await _permissionChecker.Value.IsGrantedAsync(permissionName))
 		{
 			throw new AbpAuthorizationException("You are not authorized to manage tenants.");
 		}

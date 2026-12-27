@@ -126,7 +126,10 @@ Do not repurpose a deployed school database for that test.
 ## Staff notification configuration checks
 
 Run `NotificationQueueWorker_Tests` and `NotificationDueScheduler_Tests` in the application test project after changing queue activation.
-Empty polls must skip the planner and dispatcher while recovery, receipts and projection still run.
+Only a confirmed idle school can skip recovery, claims, provider receipts and projection.
+An inconclusive check must run the normal queue, which activates the planner and dispatcher only after a claim commits.
+Use `NotificationQueueMaintenancePostgres_Tests` with `SHIKSHAMITRA_NOTIFICATION_TEST_POSTGRES` set to an isolated loopback `notification_tests_*` database to verify each work source and cross-school isolation.
+Keep pilot delivery on its separate scoped path and remember that the next regular poll picks up work committed after an empty snapshot.
 For a performance check, compare process CPU, allocated bytes and garbage collections for the same number of active synthetic schools with empty queues.
 Measure the first pass separately because reminder provisioning can write missing school defaults.
 

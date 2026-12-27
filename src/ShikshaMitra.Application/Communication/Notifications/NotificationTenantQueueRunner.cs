@@ -33,6 +33,7 @@ public sealed class NotificationTenantQueueRunner(ICurrentTenant tenant, IUnitOf
 		if (units.Current != null) throw new BusinessException(NotificationErrorCodes.StateConflict);
 		if (batchSize is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(batchSize));
 		if (NotificationQueueWorkerConfiguration.IsPilotConfigured(configuration)) return;
+		if (await IsIdleAsync(tenantId, cancellationToken)) return;
 		var recovered = await recovery.RecoverAsync(Now(), batchSize, cancellationToken);
 		if (recovered.Intents > 0 || recovered.Dispatches > 0)
 			logger.LogInformation("AcademicNotificationQueueRecovery TenantId={TenantId} IntentLeases={IntentLeases} DispatchLeases={DispatchLeases} " +
@@ -42,6 +43,24 @@ public sealed class NotificationTenantQueueRunner(ICurrentTenant tenant, IUnitOf
 		await ProcessAsync(tenantId, batchSize, dispatch: true, cancellationToken);
 		await whatsappReceipts.ProcessBatchAsync(batchSize, cancellationToken);
 		await projector.RefreshBatchAsync(batchSize, cancellationToken);
+	}
+
+	private async Task<bool> IsIdleAsync(Guid tenantId, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+		try
+		{
+			using var read = units.Begin(requiresNew: true, isTransactional: false);
+			var idle = await queue.IsIdleAsync(cancellationToken);
+			await read.CompleteAsync(cancellationToken);
+			return idle;
+		}
+		catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+		{
+			logger.LogWarning("Notification queue check failed for school {TenantId} ({FailureType}). Running full maintenance.",
+				tenantId, error.GetType().Name);
+			return false;
+		}
 	}
 
 	public async Task RunTemplateTestPilotAsync(NotificationTemplateTestPilot pilot, CancellationToken cancellationToken)

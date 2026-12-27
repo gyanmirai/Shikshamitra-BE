@@ -53,10 +53,33 @@ public class NotificationQueueWorker_Tests
 			.Code.ShouldBe(NotificationErrorCodes.StateConflict);
 	}
 
+	[Fact]
+	public async Task Cancelled_and_pilot_turns_never_probe_the_regular_queue()
+	{
+		var tenant = Substitute.For<ICurrentTenant>();
+		tenant.Id.Returns(Guid.NewGuid());
+		var units = Substitute.For<IUnitOfWorkManager>();
+		units.Current.Returns((IUnitOfWork?)null);
+		var queue = Substitute.For<INotificationQueueRepository>();
+		var configuration = new ConfigurationBuilder().AddInMemoryCollection().Build();
+		var runner = new NotificationTenantQueueRunner(tenant, units, Substitute.For<IClock>(), queue,
+			Substitute.For<IAbpLazyServiceProvider>(), null!, null!, null!, null!, NullLogger<NotificationTenantQueueRunner>.Instance,
+			configuration);
+
+		await Should.ThrowAsync<OperationCanceledException>(() => runner.RunAsync(1, new CancellationToken(true)));
+		configuration["Notifications:QueueWorker:InAppPilot:TenantId"] = tenant.Id.ToString();
+		await runner.RunAsync(1, default);
+
+		await queue.DidNotReceive().IsIdleAsync(Arg.Any<CancellationToken>());
+		units.DidNotReceive().Begin(Arg.Any<AbpUnitOfWorkOptions>(), Arg.Any<bool>());
+	}
+
 	[Theory]
-	[InlineData(0)]
-	[InlineData(3)]
-	public async Task Worker_activates_delivery_only_for_committed_claims_and_caps_each_school_turn(int available)
+	[InlineData(0, true)]
+	[InlineData(0, false)]
+	[InlineData(3, false)]
+	[InlineData(3, null)]
+	public async Task Worker_skips_only_confirmed_idle_turns_and_delivers_only_committed_claims(int available, bool? idle)
 	{
 		var tenantId = Guid.NewGuid();
 		var now = new DateTime(2026, 11, 18, 9, 0, 0, DateTimeKind.Utc);
@@ -66,6 +89,8 @@ public class NotificationQueueWorker_Tests
 		clock.Now.Returns(now);
 		var units = Substitute.For<IUnitOfWorkManager>();
 		var queue = Substitute.For<INotificationQueueRepository>();
+		queue.IsIdleAsync(Arg.Any<CancellationToken>()).Returns(_ => idle.HasValue
+			? Task.FromResult(idle.Value) : Task.FromException<bool>(new TimeoutException()));
 		var dispatcher = Substitute.For<INotificationDispatcher>();
 		var lazy = Substitute.For<IAbpLazyServiceProvider>();
 		lazy.LazyGetRequiredService<INotificationDispatcher>().Returns(dispatcher);
@@ -117,10 +142,24 @@ public class NotificationQueueWorker_Tests
 
 		await runner.RunAsync(3, default);
 
+		await queue.Received(1).IsIdleAsync(Arg.Any<CancellationToken>());
+		if (idle == true)
+		{
+			trace.ShouldBe(new[] { "commit", "dispose" });
+			await intents.DidNotReceive().GetQueryableAsync();
+			await dispatches.DidNotReceive().GetQueryableAsync();
+		}
+		else
+		{
+			await intents.Received().GetQueryableAsync();
+			await dispatches.Received().GetQueryableAsync();
+		}
 		lazy.DidNotReceive().LazyGetRequiredService<NotificationDispatchPlanner>();
 		if (available == 0) lazy.DidNotReceive().LazyGetRequiredService<INotificationDispatcher>();
 		await dispatcher.Received(available).DispatchAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
-		await queue.Received(Math.Max(1, available)).ClaimDispatchesAsync(new DateTimeOffset(now), 1, TimeSpan.FromMinutes(5), Arg.Any<CancellationToken>(), 1);
+		await queue.Received(idle == true ? 0 : 1).ClaimIntentsAsync(new DateTimeOffset(now), 1, TimeSpan.FromMinutes(5), Arg.Any<CancellationToken>());
+		await queue.Received(idle == true ? 0 : Math.Max(1, available)).ClaimDispatchesAsync(
+			new DateTimeOffset(now), 1, TimeSpan.FromMinutes(5), Arg.Any<CancellationToken>(), 1);
 	}
 
 	private static IRepository<T, Guid> Empty<T>() where T : class, Volo.Abp.Domain.Entities.IEntity<Guid>

@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Academic.Calendar;
 using ShikshaMitra.Communication;
+using ShikshaMitra.Communication.AnnouncementTypes;
+using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.EntityFrameworkCore.Communication;
 using ShikshaMitra.EntityFrameworkCore.Communication.Notifications;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -13,6 +15,10 @@ public sealed class NotificationPersistenceTestDbContext(DbContextOptions<Notifi
 {
 	protected override void OnModelCreating(ModelBuilder builder)
 	{
+		// The queue fixture stores campaign setting IDs only. Exclude the settings before
+		// convention discovery brings their unmapped ABP extra properties into this model.
+		builder.Ignore<AnnouncementType>();
+		builder.Ignore<CommunicationPriority>();
 		builder.Entity<CommunicationTemplate>().ConfigureByConvention();
 		builder.ApplyConfiguration(new CommunicationTemplateConfiguration());
 		builder.Entity<ChannelProviderSetting>().ConfigureByConvention();
@@ -20,7 +26,6 @@ public sealed class NotificationPersistenceTestDbContext(DbContextOptions<Notifi
 		builder.Entity<CommunicationReply>().ToTable("CommunicationReplies");
 		builder.Entity<CommunicationCampaign>().ConfigureByConvention();
 		builder.Entity<CommunicationCampaign>().ToTable("CommunicationCampaigns");
-		builder.Entity<CommunicationCampaign>().Ignore(x => x.AnnouncementType);
 		builder.Entity<CommunicationRecipientSnapshot>().ConfigureByConvention();
 		builder.ApplyConfiguration(new CommunicationRecipientSnapshotConfiguration());
 		builder.Entity<DeliveryAttempt>().ConfigureByConvention();

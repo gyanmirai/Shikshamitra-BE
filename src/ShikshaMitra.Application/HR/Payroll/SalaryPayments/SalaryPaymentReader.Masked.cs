@@ -14,11 +14,11 @@ public partial class SalaryPaymentReader
 	// filter or sort on a derived display value reads these candidates, one at a time.
 	// Keep IDs and masked sort keys only, bounded by the requested window.
 	private async Task<(List<Guid> Ids, int Total)> MaskedPageAsync(IOrderedQueryable<IndexRow> rows,
-		SalaryPaymentQueryDto input, string sort, bool descending, int size)
+		SalaryPaymentQueryDto input, string sort, bool descending, int skip, int size)
 	{
 		var filters = input.Filters.Where(x => RequiresMask(x.Column)).ToLookup(x => x.Column);
 		var derivedSort = RequiresMask(sort);
-		var limit = (long)input.SkipCount + size;
+		var limit = (long)skip + size;
 		var retained = new PriorityQueue<Guid, (string Value, Guid Id)>(Comparer<(string Value, Guid Id)>.Create((a, b) =>
 		{
 			var order = descending ? StringComparer.OrdinalIgnoreCase.Compare(a.Value, b.Value) :
@@ -64,7 +64,7 @@ public partial class SalaryPaymentReader
 		}
 		if (derivedSort)
 		{
-			while (retained.Count > input.SkipCount) ids.Add(retained.Dequeue());
+			while (retained.Count > skip) ids.Add(retained.Dequeue());
 			ids.Reverse();
 		}
 		return (ids, total);
@@ -76,7 +76,7 @@ public partial class SalaryPaymentReader
 				if (retained.Count < limit) retained.Enqueue(id, (display, id));
 				else retained.EnqueueDequeue(id, (display, id));
 			}
-			else if (total >= input.SkipCount && ids.Count < size) ids.Add(id);
+			else if (total >= skip && ids.Count < size) ids.Add(id);
 			total++;
 		}
 

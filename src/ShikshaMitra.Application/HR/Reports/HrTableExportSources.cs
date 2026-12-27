@@ -108,6 +108,11 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 	public async Task EnsureAccessAsync(HrTableExportRequest request)
 	{
 		Validate(request);
+		if (request.Table == "hr-salary-payments")
+		{
+			await EnsurePaymentAccessAsync(request);
+			return;
+		}
 		if (request.Table == "hr-generated-report")
 		{
 			var run = await CapturedRunAsync(request);
@@ -123,7 +128,7 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 			await Service<AttendanceRegisterReader>().ValidateScopeAsync(input);
 		}
 		else await ReadUnfilteredAsync(request, 0, 1);
-		if (request.Table != "hr-salary-payments" && ReportingCriteria(request).HasCriteria)
+		if (ReportingCriteria(request).HasCriteria)
 			_ = new HrReportingTableQuery(ReportingCriteria(request), await OperationalColumnsAsync(request), await Service<HrReportingTimeZone>().GetAsync());
 	}
 	private async Task<HrReportRunDto> CapturedRunAsync(HrTableExportRequest request)

@@ -8,6 +8,12 @@ namespace ShikshaMitra.HR.Payroll.SalaryPayments;
 
 public partial class SalaryPaymentReader
 {
+	internal static void ValidateExport(SalaryPaymentQueryDto input)
+	{
+		Validate(input);
+		foreach (var filter in input.Filters.Where(x => !RequiresMask(x.Column))) _ = Predicate(filter);
+	}
+
 	private static (string Sort, bool Descending) Validate(SalaryPaymentQueryDto input)
 	{
 		if (input.Status is not ("all" or "unpaid" or "paid" or "review") ||

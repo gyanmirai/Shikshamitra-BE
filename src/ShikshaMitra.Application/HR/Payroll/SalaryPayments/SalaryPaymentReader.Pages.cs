@@ -45,6 +45,10 @@ public partial class SalaryPaymentReader
 	{
 		var (sort, descending) = Validate(input);
 		var issued = await EligibleAsync(month);
+		var masked = RequiresMask(sort) || input.Filters.Any(x => RequiresMask(x.Column));
+		var capture = selection == null && masked ? CurrentExport(month, input) : null;
+		if (capture?.Ids != null)
+			return await HydrateAsync(issued, capture.Slice(input), capture.Ids.Count, capture.Summary!);
 		var exceptions = await states.QueryAsync(month);
 		var index = from row in issued
 			join item in exceptions on row.Slip.Id equals item.SlipId into matches
@@ -80,8 +84,18 @@ public partial class SalaryPaymentReader
 		List<Guid> ids;
 		int total;
 		var size = selection == null ? input.MaxResultCount : SalaryPaymentLimits.MaxSelection;
-		if (RequiresMask(sort) || input.Filters.Any(x => RequiresMask(x.Column)))
-			(ids, total) = await MaskedPageAsync(ordered, input, sort, descending, size);
+		if (masked)
+		{
+			(ids, total) = await MaskedPageAsync(ordered, input, sort, descending,
+				capture == null ? input.SkipCount : 0, capture?.Limit ?? size);
+			if (capture != null)
+			{
+				if (total > capture.Limit) throw new Volo.Abp.BusinessException(HRErrorCodes.ReportPopulationTooLarge);
+				capture.Ids = ids;
+				capture.Summary = summary;
+				ids = capture.Slice(input);
+			}
+		}
 		else
 		{
 			total = selection != null || !string.IsNullOrEmpty(search) || input.Filters.Count > 0
@@ -94,7 +108,13 @@ public partial class SalaryPaymentReader
 			ids = input.SkipCount >= total || (selection != null && total > size) ? [] :
 				await query.ToListAsync(ordered.Skip(input.SkipCount).Take(size).Select(x => x.Id));
 		}
-		if (ids.Count == 0 || (selection != null && total > size)) return new([], total, summary);
+		if (selection != null && total > size) return new([], total, summary);
+		return await HydrateAsync(issued, ids, total, summary);
+	}
+
+	private async Task<Page> HydrateAsync(IQueryable<Issued> issued, List<Guid> ids, int total, SalaryPaymentSummaryDto summary)
+	{
+		if (ids.Count == 0) return new([], total, summary);
 		var details = (await ReadDetailsAsync(issued.Where(x => ids.Contains(x.Document.Id)))).ToDictionary(x => x.DocumentId);
 		if (details.Count != ids.Count) throw new Volo.Abp.BusinessException(HRErrorCodes.SalaryBankSheetChanged);
 		return new(ids.Select(id => details[id]).ToList(), total, summary);

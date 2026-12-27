@@ -162,8 +162,9 @@ public partial class HrTableExportSources
 		if (request.Table == "hr-salary-payments")
 		{
 			var start = DateOnly.ParseExact(Text("monthYear") + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+			p.TimeZone = "Asia/Kolkata"; // Match the payment register's Paid on filter and display.
 			p.FromDate = start;
-			p.ToDate = start.AddMonths(1).AddDays(-1);
+			p.ToDate = new DateOnly(start.Year, start.Month, DateTime.DaysInMonth(start.Year, start.Month));
 			return (name, p, $"Salary payments ({Text("status")}) matching the selected filters. Bank details and references are masked.");
 		}
 		if (DateOnly.TryParse(Text("startDate") ?? Text("fromDate") ?? Text("attendanceDate"), out var from)) p.FromDate = from;

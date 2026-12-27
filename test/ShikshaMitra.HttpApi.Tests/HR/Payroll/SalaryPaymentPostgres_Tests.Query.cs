@@ -79,13 +79,15 @@ public partial class SalaryPaymentPostgres_Tests
 				monthYear = month, status = "unpaid", search,
 				criteria = new
 				{
-					search, filters = new[] { new { column = "netPay", type = "between", value = new { min = 1, max = 10000 } } },
-					sorts = new[] { new { column = "employeeName", direction = "desc" } }
+					search, filters = new object[] { new { column = "netPay", type = "between", value = new { min = 1, max = 10000 } },
+						new { column = "sheetIssue", type = "equals", value = "Ready" } },
+					sorts = new[] { new { column = "maskedAccountNumber", direction = "desc" } }
 				}
 			}),
 			Columns = [new() { Id = "employeeName", Label = "Staff" }, new() { Id = "netPay", Label = "Net pay" },
 				new() { Id = "maskedAccountNumber", Label = "Bank account" }, new() { Id = "sheetIssue", Label = "Sheet" }]
 		};
+		factory.PageProbe.BankRows.Clear();
 		using var response = await api.PostAsJsonAsync(exports, request);
 		await EsiPayrollWorkflowScenario.RequireSuccess(response);
 		var job = (await response.Content.ReadFromJsonAsync<HrTableExportStatus>())!;
@@ -95,15 +97,22 @@ public partial class SalaryPaymentPostgres_Tests
 			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 			attempt = await db.Set<HrReportRun>().Where(x => x.Id == job.Id).Select(x => x.AttemptId).SingleAsync();
 		});
+		factory.PageProbe.BankRows.ShouldBeEmpty();
 		using var scope = factory.Services.CreateScope();
+		var sources = scope.ServiceProvider.GetRequiredService<HrTableExportSources>();
+		(await sources.PresentationAsync(request, "UTC")).Parameters.TimeZone.ShouldBe("Asia/Kolkata");
 		await scope.ServiceProvider.GetRequiredService<HrTableExportJob>().ExecuteAsync(new()
 		{
 			RunId = job.Id, TenantId = EsiPayrollWorkflowScenario.Tenant, AttemptId = attempt
 		});
+		var reads = factory.PageProbe.BankRows.Count;
 		var status = (await api.GetFromJsonAsync<HrTableExportStatus>($"{exports}/{job.Id}"))!;
 		status.Status.ShouldBe("Completed", status.Error);
 		status.RowCount.ShouldBe(112);
+		factory.PageProbe.BankRows.Count(x => x > 101).ShouldBe(1, "Only one encrypted candidate scan across both pages.");
+		reads.ShouldBe(3, "One candidate stream and two bounded bank pages.");
 		using var workbook = new XLWorkbook(new MemoryStream(await api.GetByteArrayAsync($"{exports}/{job.Id}/download")));
+		factory.PageProbe.BankRows.Count.ShouldBe(reads, "Polling and downloading must only recheck access.");
 		var cells = workbook.Worksheet("Report").CellsUsed().Select(x => x.GetString()).ToList();
 		cells.Count(x => x.Contains("XXXX4444", StringComparison.Ordinal)).ShouldBe(112);
 		cells.ShouldNotContain(x => x.Contains("4444444444", StringComparison.Ordinal));

@@ -25,7 +25,10 @@ public class PayrollFinanceFunding(IPayrollFundingV1 finance, ICurrentTenant ten
 
     internal async Task RecordCorrectionAsync(SalarySlip slip, Guid correctionId, decimal difference)
     {
-        if (difference == 0 || slip.PayrollExpenseId is not { } expenseId || slip.PayrollBankAccountId is not { } bankId) return;
+        if (difference == 0m) return;
+        if (slip.PayrollExpenseId is not { } expenseId || expenseId == Guid.Empty ||
+            slip.PayrollBankAccountId is not { } bankId || bankId == Guid.Empty)
+            throw new BusinessException(HRErrorCodes.PayslipCorrectionFundingReviewRequired);
         try
         {
             await finance.AdjustAsync(tenant.GetId(), bankId, expenseId, correctionId, slip.MonthYear, difference);

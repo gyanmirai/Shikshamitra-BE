@@ -98,6 +98,14 @@ A compensation manager can preview and apply a new CTC revision using the approv
 The signed preview binds the employee, source revision, effective month, and current calculation.
 Applying it creates an effective revision through the existing save workflow while retaining the source in history.
 
+## Unpaid payslip funding
+
+Reissuing an unpaid payslip with a different net amount requires links to the original payroll expense and bank account.
+If either link is missing, `HR:Payroll:030064` stops the reissue before any expense or replacement document is recorded.
+Finance must reconcile the original funding before the reviewed correction can proceed.
+A correction that leaves net pay unchanged needs no additional posting.
+See [payroll funding and expense recording](workflows.md#payroll-funding-and-expense-recording) for the bank checks and retry behavior.
+
 ## Product behavior by area
 
 Use this map to choose the right API and source path:

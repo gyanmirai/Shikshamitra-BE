@@ -60,6 +60,8 @@ public class EmployeeDirectoryScopeApi_Tests(DirectoryReadTestFactory factory)
 		reader.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "HR Manager");
 		var url = $"/api/employees?search={marker}&pageSize=1";
 		var models = new ConcurrentQueue<IModel>();
+		var allModels = new ConcurrentQueue<IModel>();
+		using (new SelectCommandCapture(string.Empty, connection: connection) { OnModel = allModels.Enqueue })
 		using (var reads = new SelectCommandCapture("AppEmployees", connection: connection) { OnModel = models.Enqueue })
 		{
 			var page = await reader.GetFromJsonAsync<EmployeeListResponse>(url, JsonOptions);
@@ -71,7 +73,10 @@ public class EmployeeDirectoryScopeApi_Tests(DirectoryReadTestFactory factory)
 			foreach (var sql in reads.Commands)
 				sql.Split("AppEmployees", StringSplitOptions.None).Length.ShouldBe(2);
 			models.Count.ShouldBe(4);
-			models.Distinct().Single().FindEntityType(typeof(HrReportRun)).ShouldBeNull();
+			var directory = models.Distinct().Single();
+			directory.FindEntityType(typeof(ShikshaMitra.Students.Student)).ShouldBeNull();
+			foreach (var model in allModels.Distinct())
+				model.FindEntityType(typeof(HrReportRun)).ShouldBeNull();
 		}
 
 		using (var scope = Factory.Services.CreateScope())

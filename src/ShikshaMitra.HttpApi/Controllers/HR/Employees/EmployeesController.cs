@@ -27,6 +27,7 @@ public class EmployeesController : AbpControllerBase
 	private IEmployeeSearchAppService Search => LazyServiceProvider.LazyGetRequiredService<IEmployeeSearchAppService>();
 
 	[HttpGet]
+	[ReadOnlyOperation]
 	[ProducesResponseType(typeof(EmployeeListResponse), StatusCodes.Status200OK)]
 	public virtual async Task<EmployeeListResponse> GetAllEmployeesAsync(
 		[FromQuery] Guid? mediumStageId = null,
@@ -58,6 +59,7 @@ public class EmployeesController : AbpControllerBase
 	}
 
 	[HttpGet("options")]
+	[ReadOnlyOperation]
 	[ProducesResponseType(typeof(EmployeeOptionsResponse), StatusCodes.Status200OK)]
 	public Task<EmployeeOptionsResponse> GetEmployeeOptionsAsync(
 		[FromQuery, Range(1, MaxEmployeePage)] int page = 1,

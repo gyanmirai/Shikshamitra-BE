@@ -1,3 +1,4 @@
+﻿using ShikshaMitra.HR.Employees;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -5,7 +6,6 @@ using System.Threading.Tasks;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR;
@@ -17,9 +17,9 @@ namespace ShikshaMitra.HR;
 public class HrMediumStageScopeReader(IAbpLazyServiceProvider services, IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
-	private IRepository<EducationMediumStage, Guid> StageRepository => services.LazyGetRequiredService<IRepository<EducationMediumStage, Guid>>();
-	private IRepository<EducationMedium, Guid> MediumRepository => services.LazyGetRequiredService<IRepository<EducationMedium, Guid>>();
-	private IRepository<EducationBoard, Guid> BoardRepository => services.LazyGetRequiredService<IRepository<EducationBoard, Guid>>();
+	private IEmployeeDirectoryReader<EducationMediumStage> StageRepository => services.LazyGetRequiredService<IEmployeeDirectoryReader<EducationMediumStage>>();
+	private IEmployeeDirectoryReader<EducationMedium> MediumRepository => services.LazyGetRequiredService<IEmployeeDirectoryReader<EducationMedium>>();
+	private IEmployeeDirectoryReader<EducationBoard> BoardRepository => services.LazyGetRequiredService<IEmployeeDirectoryReader<EducationBoard>>();
 
 	public async Task<List<HrMediumStageScope>> GetAllAsync()
 	{

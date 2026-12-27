@@ -54,7 +54,8 @@ public class RoleDeletionPostgresFactory : RoleDeletionTestFactory
 		}
 		connection.Database = _database;
 		ConnectionString = connection.ConnectionString;
-		services.Configure<AbpDbContextOptions>(options => options.Configure(context => context.DbContextOptions.UseNpgsql(ConnectionString)));
+		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
+			UseTestPostgres(context, ConnectionString)));
 		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(ConnectionString).Options);
 		db.GetService<IRelationalDatabaseCreator>().CreateTables();
 	}

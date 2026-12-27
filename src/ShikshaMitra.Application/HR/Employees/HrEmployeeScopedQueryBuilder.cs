@@ -21,11 +21,15 @@ public class HrEmployeeScopedQueryBuilder(
 		UserScopeContext scope,
 		HrEmployeeScopeOptions? options = null)
 	{
+		return await BuildAsync(scope, await employeeRepository.GetQueryableAsync(),
+			await employeeOrganizationAssignmentRepository.GetQueryableAsync(), options);
+	}
+
+	// Keep both sides of the authorization subquery on the caller's query provider.
+	internal async Task<IQueryable<Employee>> BuildAsync(UserScopeContext scope, IQueryable<Employee> employeeQuery,
+		IQueryable<EmployeeOrganizationAssignment> assignmentQuery, HrEmployeeScopeOptions? options = null)
+	{
 		options ??= new HrEmployeeScopeOptions();
-
-		var employeeQuery = await employeeRepository.GetQueryableAsync();
-		var assignmentQuery = await employeeOrganizationAssignmentRepository.GetQueryableAsync();
-
 		employeeQuery = ApplyLifecycleFilter(employeeQuery, options);
 		return await ApplyScopeFilterAsync(
 			employeeQuery,

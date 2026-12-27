@@ -28,7 +28,7 @@ public class RoleDeletionTestFactory : ShikshaMitraApiTestFactory
 		using var scope = Services.CreateScope();
 		var services = scope.ServiceProvider;
 		using var host = services.GetRequiredService<ICurrentTenant>().Change(null);
-		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
 		var tenant = await services.GetRequiredService<ITenantManager>().CreateAsync("role-delete-" + Guid.NewGuid().ToString("N"));
 		await services.GetRequiredService<IRepository<Tenant, Guid>>().InsertAsync(tenant);
 		using var currentTenant = services.GetRequiredService<ICurrentTenant>().Change(tenant.Id);
@@ -45,6 +45,8 @@ public class RoleDeletionTestFactory : ShikshaMitraApiTestFactory
 		}
 		if (employee)
 		{
+			await unit.SaveChangesAsync();
+
 			var record = (Employee)Activator.CreateInstance(typeof(Employee), nonPublic: true)!;
 			Set(record, nameof(Employee.Id), Guid.NewGuid());
 			Set(record, nameof(Employee.TenantId), tenant.Id);

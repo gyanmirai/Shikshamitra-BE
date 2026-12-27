@@ -20,7 +20,6 @@ using NSubstitute;
 using ShikshaMitra.Common.Middleware;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
-using ShikshaMitra.EntityFrameworkCore.HR.Employees;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Diagnostics;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
@@ -56,9 +55,13 @@ public class ApiRequestTiming_Tests
 		await using var account = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
 		access.Model.Returns(account.Model);
+		await using var identity = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
+			.UseNpgsql().EnableServiceProviderCaching(false).Options);
+		var authentication = Substitute.For<AuthenticationDbContext>(new DbContextOptionsBuilder<AuthenticationDbContext>().UseNpgsql().Options);
+		authentication.Model.Returns(identity.Model);
 		await using var directory = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
-		var readOnly = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options);
+		var readOnly = Substitute.For<EmployeeDirectoryDbContext>(new DbContextOptionsBuilder<EmployeeDirectoryDbContext>().UseNpgsql().Options);
 		readOnly.Model.Returns(directory.Model);
 		await using var grant = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
@@ -74,7 +77,9 @@ public class ApiRequestTiming_Tests
 			.AddScoped(_ => access)
 			.AddScoped(_ => clients)
 			.AddScoped(_ => logs)
-			.AddScoped(_ => EmployeeDirectoryRead.IsActive ? readOnly : database)
+			.AddScoped(_ => authentication)
+			.AddScoped(_ => readOnly)
+			.AddScoped(_ => database)
 			.AddScoped(_ => reports)
 			.AddScoped(_ => tables)
 			.AddScoped(_ => search)
@@ -98,6 +103,7 @@ public class ApiRequestTiming_Tests
 		{
 			_ = settings.Model;
 			_ = access.Model;
+			_ = authentication.Model;
 			_ = readOnly.Model;
 			_ = clients.Model;
 			_ = logs.Model;
@@ -108,6 +114,9 @@ public class ApiRequestTiming_Tests
 		_ = access.Received(1).Model;
 		account.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await access.Received(1).DisposeAsync();
+		_ = authentication.Received(1).Model;
+		identity.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
+		await authentication.Received(1).DisposeAsync();
 		_ = readOnly.Received(1).Model;
 		directory.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await readOnly.Received(1).DisposeAsync();

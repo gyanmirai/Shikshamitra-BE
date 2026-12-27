@@ -20,6 +20,7 @@ public interface IUserPermissionDenyStore
 
 public class UserPermissionDenyStore(
     IRepository<UserPermissionDeny, Guid> repository,
+	IAuthenticationReader<UserPermissionDeny> reader,
     ICurrentTenant tenant,
     IGuidGenerator guids,
     IUnitOfWorkManager manager) : IUserPermissionDenyStore, ITransientDependency
@@ -32,7 +33,7 @@ public class UserPermissionDenyStore(
         var items = manager.Current?.Items;
         if (items != null && items.TryGetValue(key, out var cached))
             return (HashSet<string>)cached;
-        var rows = await repository.GetListAsync(row => row.UserId == userId && row.TenantId == tenant.Id);
+		var rows = await reader.GetListAsync(row => row.UserId == userId && row.TenantId == tenant.Id);
         var denied = StudentPermissionCompatibility.IncludeCanonicalDenials(rows.Select(row => row.PermissionName));
         if (items != null) items[key] = denied;
         return denied;
@@ -48,7 +49,7 @@ public class UserPermissionDenyStore(
         var uncached = userIds.Distinct().Where(id => !items.ContainsKey(CacheKey(tenantId, id))).ToArray();
         if (uncached.Length == 0) return;
 
-        var rows = await repository.GetListAsync(row => row.TenantId == tenantId && Enumerable.Contains(uncached, row.UserId));
+		var rows = await reader.GetListAsync(row => row.TenantId == tenantId && Enumerable.Contains(uncached, row.UserId));
         var names = rows.ToLookup(row => row.UserId, row => row.PermissionName);
         foreach (var id in uncached)
             items[CacheKey(tenantId, id)] = StudentPermissionCompatibility.IncludeCanonicalDenials(names[id]);

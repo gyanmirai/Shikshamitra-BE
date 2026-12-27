@@ -1,15 +1,16 @@
 ﻿using System;
-using ShikshaMitra.Common;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Identity;
+using ShikshaMitra.Common;
+using ShikshaMitra.Security;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.Linq;
-using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Employees;
 
-public class EmployeeAccountEmailUserValidator(IRepository<IdentityUser, Guid> users, IEmployeeRepository employees,
+public class EmployeeAccountEmailUserValidator(IAuthenticationReader<IdentityUser> users, IEmployeeRepository employees,
 	IAsyncQueryableExecuter queries) : IUserValidator<IdentityUser>
 {
 	public async Task<IdentityResult> ValidateAsync(UserManager<IdentityUser> manager, IdentityUser user)

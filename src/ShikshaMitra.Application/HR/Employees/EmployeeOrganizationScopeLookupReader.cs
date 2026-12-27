@@ -8,17 +8,16 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Employees;
 
 public class EmployeeOrganizationScopeLookupReader(
-	IRepository<EducationMediumStage, Guid> educationMediumStageRepository,
-	IRepository<EducationMedium, Guid> educationMediumRepository,
-	IRepository<EducationBoard, Guid> educationBoardRepository,
-	IRepository<Standard, Guid> standardRepository,
-	IRepository<Division, Guid> divisionRepository,
+	IEmployeeDirectoryReader<EducationMediumStage> educationMediumStageRepository,
+	IEmployeeDirectoryReader<EducationMedium> educationMediumRepository,
+	IEmployeeDirectoryReader<EducationBoard> educationBoardRepository,
+	IEmployeeDirectoryReader<Standard> standardRepository,
+	IEmployeeDirectoryReader<Division> divisionRepository,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {

@@ -140,7 +140,7 @@ public class SmtpStartupConcurrency_Tests
 
 		protected override void ConfigureTestDatabase(IServiceCollection services) =>
 			services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-				context.DbContextOptions.UseNpgsql(connection).AddInterceptors(probe)));
+				UseTestPostgres(context, connection).AddInterceptors(probe)));
 	}
 
 	private sealed class SmtpStartupWriteProbe(bool pauseFirst = true) : DbCommandInterceptor

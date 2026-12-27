@@ -79,8 +79,8 @@ The host monitors that same instance without repeating the work.
 EF can serialize model creation across contexts.
 Prepare the settings model first so startup settings reads can proceed while the main model builds.
 Next prepare the [school access model](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) so the tenant and account checks can run while the main model builds.
-On the same worker, prepare the directory model and its table mappings in a fresh scope before building the full model.
-Exit directory read mode and prepare the OpenIddict and audit logging models and their table mappings before resolving the full context.
+On the same worker, prepare the authentication and directory models and their table mappings in separate scopes.
+Prepare the OpenIddict and audit logging models and their table mappings before resolving the full context.
 This lets the server validate the client and persist the grant audit record while EF builds the full model.
 An audit wait after the grant response can delay a subsequent GET on the same connection.
 Do not request a token or resolve a school during preparation.
@@ -109,19 +109,17 @@ The directory endpoints resolve only the service for the current action.
 Run `EmployeeDirectoryActivation_Tests` and the employee HTTP tests after changing that boundary.
 Each step has its own short-lived scope and logs elapsed time.
 
-For a staff list or picker GET, [employee session middleware](../../../src/ShikshaMitra.HttpApi.Host/Middleware/EmployeeSessionMiddleware.cs) enters a [read-only scope](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/DbContextPartials/ShikshaMitraDbContext.EmployeeDirectory.cs) after the school and login checks.
-The routed action and authenticated school must match.
-The usual repositories and policy checks share this model choice across nested units of work, each with its own context.
-If a directory request arrives first, EF builds the directory metadata under a separate lock from the full application model.
-For a routed OpenIddict password grant, the same middleware selects the smaller mappings before the token action starts.
-The identity manager can persist sign-in state, including failed attempts and security logs, while staff and portal data remain read-only.
-Other grants keep their ordinary model.
-When the sign-in timestamp update commits before the first directory request, that request reuses the identity mappings already prepared by the grant.
-The [choice](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Employees/EmployeeDirectoryRead.cs) stays fixed for that host so subsequent sign-ins cannot switch a warm directory to another query cache.
-Only the model choice is shared across requests.
+[Employee session middleware](../../../src/ShikshaMitra.HttpApi.Host/Middleware/EmployeeSessionMiddleware.cs) checks the current school account on each protected API call.
+[AuthenticationDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/AuthenticationDbContext.cs) serves ABP identity stores, current permission denials and portal login eligibility.
+The [request write guard](../../../src/ShikshaMitra.HttpApi.Host/Middleware/RequestWriteGuard.cs) limits password grants to sign-in state, including failed attempts and security logs.
+It rejects identity and business changes during staff list and picker requests.
+[EmployeeDirectoryDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/EmployeeDirectoryDbContext.cs) serves staff, assignment, visibility and shift snapshot queries and rejects tracked changes in every scope.
+Both contexts use the current connection and ABP unit of work.
+Keep migrations and business writes on `ShikshaMitraDbContext`.
+Each context type has a fixed model independent of the endpoint, grant type and request order.
 Measure both orders on separate launches and report the password grant and the following page separately.
 In a separate diagnostic run, compare EF context initialization and the first account and directory commands against the end of main model preparation.
-Both models use the same context type, so distinguish them by their entity sets.
+Group commands by context type and confirm neither operation waits for the full application model.
 Compare runtime contention events on the request thread with model initialization and the first account query.
 Keep the PostgreSQL row lock protecting [concurrent sign-ins](../../modules/host-tenants/testing.md#concurrent-sign-ins).
 Run `EmployeeDirectoryModel_Tests` after mapping or provider changes and repeat the [live access checks](../../modules/hr/testing.md#focused-test-map).

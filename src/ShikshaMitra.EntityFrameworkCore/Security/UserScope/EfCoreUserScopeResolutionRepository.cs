@@ -14,7 +14,7 @@ using Volo.Abp.MultiTenancy;
 namespace ShikshaMitra.EntityFrameworkCore.Security.UserScope;
 
 public sealed class EfCoreUserScopeResolutionRepository(
-    IDbContextProvider<ShikshaMitraDbContext> contexts, ICurrentTenant tenant)
+	IDbContextProvider<EmployeeDirectoryDbContext> contexts, ICurrentTenant tenant)
     : IUserScopeResolutionRepository, ITransientDependency
 {
 	public async Task<List<Guid>> GetActiveUserIdsAsync(IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken = default)
@@ -55,7 +55,7 @@ public sealed class EfCoreUserScopeResolutionRepository(
         return await ReadRoleNamesAsync(db, users, cancellationToken);
     }
 
-    private async Task<Dictionary<Guid, List<string>>> ReadRoleNamesAsync(ShikshaMitraDbContext db,
+	private async Task<Dictionary<Guid, List<string>>> ReadRoleNamesAsync(EmployeeDirectoryDbContext db,
         IQueryable<IdentityUser> users, CancellationToken cancellationToken)
     {
         var memberships = from user in users
@@ -105,7 +105,7 @@ public sealed class EfCoreUserScopeResolutionRepository(
     }
 
     private IQueryable<UserScopeAssignment> AssignmentsForUsers(
-        ShikshaMitraDbContext db, IQueryable<IdentityUser> users)
+		EmployeeDirectoryDbContext db, IQueryable<IdentityUser> users)
     {
         var roles = from user in users
                     from membership in user.Roles

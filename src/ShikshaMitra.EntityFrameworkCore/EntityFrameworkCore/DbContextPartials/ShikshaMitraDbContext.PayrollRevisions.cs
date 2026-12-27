@@ -30,9 +30,9 @@ public partial class ShikshaMitraDbContext
 
 	public override int SaveChanges(bool acceptAllChangesOnSuccess)
 	{
-		EnsureDirectoryUnchanged();
+		LazyServiceProvider?.LazyGetService<IRequestWriteGuard>()?.Validate(ChangeTracker);
 		DetectChangesAndValidateLibraryEvidence();
-		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
+		using var authorizationScopeChange = AuthorizationScopeChanges.Invalidate(ChangeTracker, LazyServiceProvider);
 		var changes = ReadInputChanges();
 		if (changes.Length == 0) return SaveEmployeeChanges(acceptAllChangesOnSuccess);
 		using var transaction = Database.CurrentTransaction == null ? Database.BeginTransaction() : null;
@@ -41,7 +41,7 @@ public partial class ShikshaMitraDbContext
 			if (change.Payroll) Database.ExecuteSqlInterpolated(InvalidatePayrollInputs(change.Tenant));
 			foreach (var month in change.Months)
 				Database.ExecuteSqlInterpolated(InvalidatePayrollMonth(change.Tenant!.Value, month));
-			if (change.HrSetup) Database.ExecuteSqlInterpolated(InvalidateHrSetup(change.Tenant!.Value));
+			if (change.HrSetup) Database.ExecuteSqlInterpolated(HrSetupRevision.Invalidate(change.Tenant!.Value));
 		}
 		var membership = CaptureGroupsAsync(true, default).GetAwaiter().GetResult();
 		QueueAttendanceMailAsync(true, default).GetAwaiter().GetResult();
@@ -53,9 +53,9 @@ public partial class ShikshaMitraDbContext
 
 	public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
 	{
-		EnsureDirectoryUnchanged();
+		LazyServiceProvider?.LazyGetService<IRequestWriteGuard>()?.Validate(ChangeTracker);
 		DetectChangesAndValidateLibraryEvidence();
-		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
+		using var authorizationScopeChange = AuthorizationScopeChanges.Invalidate(ChangeTracker, LazyServiceProvider);
 		var changes = ReadInputChanges();
 		if (changes.Length == 0) return await SaveEmployeeChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
 		// The fence and the input write must commit together, including callers without an ABP transaction.
@@ -65,7 +65,7 @@ public partial class ShikshaMitraDbContext
 			if (change.Payroll) await Database.ExecuteSqlInterpolatedAsync(InvalidatePayrollInputs(change.Tenant), cancellationToken);
 			foreach (var month in change.Months)
 				await Database.ExecuteSqlInterpolatedAsync(InvalidatePayrollMonth(change.Tenant!.Value, month), cancellationToken);
-			if (change.HrSetup) await Database.ExecuteSqlInterpolatedAsync(InvalidateHrSetup(change.Tenant!.Value), cancellationToken);
+			if (change.HrSetup) await Database.ExecuteSqlInterpolatedAsync(HrSetupRevision.Invalidate(change.Tenant!.Value), cancellationToken);
 		}
 		var membership = await CaptureGroupsAsync(false, cancellationToken);
 		await QueueAttendanceMailAsync(false, cancellationToken);

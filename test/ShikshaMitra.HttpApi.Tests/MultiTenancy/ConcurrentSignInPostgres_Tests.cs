@@ -16,8 +16,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using OpenIddict.Abstractions;
 using ShikshaMitra.EntityFrameworkCore;
-using ShikshaMitra.EntityFrameworkCore.HR.Employees;
 using ShikshaMitra.HR.Payroll;
+using ShikshaMitra.HR.Setup;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
 using Shouldly;
@@ -103,8 +103,8 @@ public sealed class ConcurrentSignInPostgres_Tests
 			model.FindEntityType(typeof(IdentityUser)).ShouldNotBeNull();
 			model.FindEntityType(typeof(ShikshaMitra.HR.Reports.HrReportRun)).ShouldBeNull();
 		}
-		await VerifyDirectoryModelAsync(first);
-		await VerifyDirectoryModelAsync(second);
+		await VerifyAuthenticationModelAsync(first);
+		await VerifyAuthenticationModelAsync(second);
 		await InSchoolAsync(first, async services =>
 		{
 			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
@@ -116,14 +116,16 @@ public sealed class ConcurrentSignInPostgres_Tests
 			saved.LastSignInTime.ShouldNotBeNull().ShouldBeGreaterThanOrEqualTo(laterStart);
 		});
 
-		async Task VerifyDirectoryModelAsync(ShikshaMitraApiTestFactory host)
+		await VerifyRoleTransactionAsync(first);
+
+		async Task VerifyAuthenticationModelAsync(ShikshaMitraApiTestFactory host)
 		{
-			var directory = host.Services.GetRequiredService<EmployeeDirectoryRead>();
-			await directory.RunRequestAsync(() => InSchoolAsync(host, async services =>
+			await InSchoolAsync(host, async services =>
 			{
-				var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+				var db = await services.GetRequiredService<IDbContextProvider<AuthenticationDbContext>>().GetDbContextAsync();
 				models.ShouldContain(db.Model);
-			}));
+				db.Model.FindEntityType(typeof(ShikshaMitra.HR.Employees.Employee)).ShouldBeNull();
+			});
 		}
 
 		async Task SignInAsync(HttpClient client)
@@ -139,6 +141,37 @@ public sealed class ConcurrentSignInPostgres_Tests
 			response.StatusCode.ShouldBe(HttpStatusCode.OK);
 			(await response.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("access_token", out _).ShouldBeTrue();
 		}
+	}
+
+	private static async Task VerifyRoleTransactionAsync(ShikshaMitraApiTestFactory host)
+	{
+		using var scope = host.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(TenantId);
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		var main = services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>();
+		var identity = services.GetRequiredService<IDbContextProvider<AuthenticationDbContext>>();
+		var roleId = Guid.NewGuid();
+		Guid before;
+		using (var change = units.Begin(requiresNew: true, isTransactional: true))
+		{
+			var db = await main.GetDbContextAsync();
+			before = await RevisionAsync(db);
+			var accounts = await identity.GetDbContextAsync();
+			accounts.Roles.Add(new IdentityRole(roleId, "temporary", TenantId));
+			await accounts.SaveChangesAsync();
+			(await RevisionAsync(db)).ShouldNotBe(before);
+			(await db.Roles.AnyAsync(x => x.Id == roleId)).ShouldBeTrue();
+			await change.RollbackAsync();
+		}
+
+		using var verify = units.Begin(requiresNew: true, isTransactional: false);
+		var after = await main.GetDbContextAsync();
+		(await RevisionAsync(after)).ShouldBe(before);
+		(await after.Roles.AnyAsync(x => x.Id == roleId)).ShouldBeFalse();
+
+		static Task<Guid> RevisionAsync(ShikshaMitraDbContext db) => db.Set<HrSetupConfigurationRevision>()
+			.Where(x => x.TenantId == TenantId).Select(x => x.Revision).SingleOrDefaultAsync();
 	}
 
 	private static HttpClient Client(ShikshaMitraApiTestFactory factory)

@@ -56,7 +56,7 @@ public class PayslipWorkerAttachFactory : PayslipWorkerProcessSeedFactory
 			connection.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)
 			throw new InvalidOperationException("Worker tests require a disposable loopback payroll_tests_* database.");
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(connection.ConnectionString)));
+			UseTestPostgres(context, connection.ConnectionString)));
 	}
 	protected override void ConfigureWebHost(IWebHostBuilder builder)
 	{

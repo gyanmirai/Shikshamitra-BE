@@ -110,7 +110,7 @@ public partial class PayslipCorrectionAppService
 		await fence.LockAsync();
 		var correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
 		var revision = await fence.LockMonthAsync(correction.SourceMonth);
-		var lines = await ReadProposedLinesAsync(correction, input.Adjustments);
+		var (lines, withholding) = await ReadProposedLinesAsync(correction, input.Adjustments);
 		if (correction.CorrectionBasisVersion.HasValue)
 		{
 			if (input.AttendanceEdits is null || input.Attendance is { Count: > 0 })
@@ -118,7 +118,7 @@ public partial class PayslipCorrectionAppService
 			var basis = ReadCorrectionBasis(correction);
 			var current = FrozenPayslipAttendanceReplay.Read(basis, correction.AttendanceJson);
 			var edited = FrozenPayslipAttendanceReplay.Edit(basis, current, input.AttendanceEdits);
-			var computed = await CalculateFrozenAsync(correction, basis, edited, lines);
+			var computed = await CalculateFrozenAsync(correction, basis, edited, lines, withholding);
 			correction.Calculate(JsonSerializer.Serialize(edited), PayslipCorrectionLines.Save(lines, computed), JsonSerializer.Serialize(computed), revision, CurrentUser.Id ?? Guid.Empty);
 			await corrections.UpdateAsync(correction, autoSave: true);
 			return await WithApprovalAsync(correction);
@@ -137,7 +137,7 @@ public partial class PayslipCorrectionAppService
 		}).ToList();
 		var candidate = await Calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth,
 			correction.AcademicYearId, attendance, PayslipCorrectionLines.ToAdjustments(lines, correction),
-			reviewMissingTds: RemovesTds(correction, lines));
+			withholding: withholding);
 		correction.Calculate(JsonSerializer.Serialize(input.Attendance), PayslipCorrectionLines.Save(lines, candidate), JsonSerializer.Serialize(candidate), revision, CurrentUser.Id ?? Guid.Empty);
 		await corrections.UpdateAsync(correction, autoSave: true);
 		return await WithApprovalAsync(correction);
@@ -146,11 +146,12 @@ public partial class PayslipCorrectionAppService
 	private async Task<RunPayrollItem> RecalculateAsync(PayslipCorrection correction)
 	{
 		var lines = PayslipCorrectionLines.Read(correction);
-		await EnsureLinesAllowedAsync(correction, lines);
+		var withholding = await ValidateLinesAsync(correction, lines);
 		if (correction.CorrectionBasisVersion.HasValue)
 		{
 			var basis = ReadCorrectionBasis(correction);
-			return await CalculateFrozenAsync(correction, basis, FrozenPayslipAttendanceReplay.Read(basis, correction.AttendanceJson), lines);
+			return await CalculateFrozenAsync(correction, basis,
+				FrozenPayslipAttendanceReplay.Read(basis, correction.AttendanceJson), lines, withholding);
 		}
 		var attendance = JsonSerializer.Deserialize<List<PayslipCorrectionAttendanceDto>>(correction.AttendanceJson)!;
 		return await Calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth,
@@ -162,11 +163,11 @@ public partial class PayslipCorrectionAppService
 				StatusType = x.Status,
 				TimeIn = x.TimeIn,
 				TimeOut = x.TimeOut
-			}).ToList(), PayslipCorrectionLines.ToAdjustments(lines, correction), reviewMissingTds: RemovesTds(correction, lines));
+			}).ToList(), PayslipCorrectionLines.ToAdjustments(lines, correction), withholding: withholding);
 	}
 
 	private Task<RunPayrollItem> CalculateFrozenAsync(PayslipCorrection correction, FrozenPayrollAttendanceBasis basis,
-		FrozenAttendanceCandidate attendance, List<PayslipCorrectionLine> lines)
+		FrozenAttendanceCandidate attendance, List<PayslipCorrectionLine> lines, CorrectionWithholdingBasis? withholding)
 	{
 		var rows = basis.Days.Zip(attendance.Days).Zip(attendance.Results)
 			.Where(item => item.First.First.EmploymentEligible && item.First.Second.RecordPresent)
@@ -177,7 +178,7 @@ public partial class PayslipCorrectionAppService
 			holiday.ValueKind == JsonValueKind.String ? holiday.GetString() : null;
 		return Calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth, correction.AcademicYearId,
 			rows, PayslipCorrectionLines.ToAdjustments(lines, correction), new FrozenCorrectionCalculation(basis, attendance, holidayImpact),
-			RemovesTds(correction, lines));
+			withholding);
 	}
 	internal static void EnsureSameCalculation(RunPayrollItem expected, RunPayrollItem actual)
 	{

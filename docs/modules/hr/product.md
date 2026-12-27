@@ -119,8 +119,9 @@ An unsupported tax year or an annual estimate above the calculator's limit requi
 An authorized reviewer must add a verified deduction with a reason or document why no additional TDS is due for the April to March tax year.
 A higher salary estimate or a new tax year requires a fresh assessment.
 Locking rechecks the estimate against issued pay, including prior employment at the same school.
-Removing an income tax line during a correction also triggers review.
+An unpaid payslip correction rechecks withholding if earnings increase or the deduction is removed.
 An unrelated correction to a historical untaxed payslip preserves the original treatment.
+Paid slips retain their deductions and any settlement earnings are checked in the target month.
 
 The school verifies manual deductions, outside earnings, exemptions and eligibility for the supported calculator.
 Payroll does not prepare tax declarations or file returns.

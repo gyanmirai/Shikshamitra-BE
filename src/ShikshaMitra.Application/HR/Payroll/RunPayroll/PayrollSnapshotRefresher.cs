@@ -93,7 +93,7 @@ public class PayrollSnapshotRefresher(
 
 	internal async Task<RunPayrollItem> CalculateCorrectionAsync(Guid employeeId, string monthYear,
 		Guid? academicYearId, IReadOnlyCollection<EmployeeAttendance> attendance,
-		List<PayrollAdjustment> adjustments, FrozenCorrectionCalculation? frozen = null, bool reviewMissingTds = false)
+		List<PayrollAdjustment> adjustments, FrozenCorrectionCalculation? frozen = null, CorrectionWithholdingBasis? withholding = null)
 	{
 		var (year, month, internalMonth) = PayrollRunRules.ParseMonth(monthYear);
 		if (employeeId == Guid.Empty || attendance == null ||
@@ -111,9 +111,9 @@ public class PayrollSnapshotRefresher(
 			foreach (var day in attendance) PayslipCorrectionAttendanceRules.EnsureValidPunches(day);
 		var correction = new PayrollCorrectionInputs(employeeId, attendance, adjustments, frozen);
 		var calculation = await calculator.CalculateAsync(internalMonth, year, month, academicYearId, scoped, correction);
-		// Keep historical months correctable, but recheck a proposal that removes a TDS deduction.
-		if (reviewMissingTds) await salaryTds.AddIssuesAsync(calculation.Items, scoped, year, month);
 		var result = calculation.Items.Single();
+		if (withholding?.RequiresReview(result) == true)
+			await salaryTds.AddIssuesAsync(calculation.Items, scoped, year, month);
 		result.PayrollAttendanceSource = "payslip_correction";
 		return result;
 	}

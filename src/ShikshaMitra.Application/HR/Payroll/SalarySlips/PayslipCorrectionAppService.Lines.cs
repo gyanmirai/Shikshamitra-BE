@@ -2,12 +2,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Payroll.Statutory;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
 public partial class PayslipCorrectionAppService
 {
-	private async Task<List<PayslipCorrectionLine>> ReadProposedLinesAsync(PayslipCorrection correction, List<PayslipCorrectionLineDto>? edits)
+	private async Task<(List<PayslipCorrectionLine> Lines, CorrectionWithholdingBasis? Withholding)> ReadProposedLinesAsync(
+		PayslipCorrection correction, List<PayslipCorrectionLineDto>? edits)
 	{
 		var current = PayslipCorrectionLines.Read(correction);
 		var proposed = current;
@@ -21,16 +23,19 @@ public partial class PayslipCorrectionAppService
 			// Calculate from the saved form, so review and completion compare the same values.
 			proposed = JsonSerializer.Deserialize<List<PayslipCorrectionLine>>(JsonSerializer.Serialize(proposed))!;
 		}
-		await EnsureLinesAllowedAsync(correction, proposed);
-		return proposed;
+		return (proposed, await ValidateLinesAsync(correction, proposed));
 	}
 
-	private async Task EnsureLinesAllowedAsync(PayslipCorrection correction, List<PayslipCorrectionLine> proposed)
+	private async Task<CorrectionWithholdingBasis?> ValidateLinesAsync(PayslipCorrection correction, List<PayslipCorrectionLine> proposed)
 	{
-		if ((await slips.GetAsync(correction.SalarySlipId)).Status == SalarySlipStatus.Paid)
+		var source = await slips.GetAsync(correction.SalarySlipId);
+		if (source.Status == SalarySlipStatus.Paid)
+		{
 			PayslipCorrectionLines.EnsureAllowedAfterPayment(PayslipCorrectionLines.ReadOriginal(correction), proposed);
+			// The paid slip stays unchanged. The target month's payroll checks its settlement earnings.
+			return null;
+		}
+		return new CorrectionWithholdingBasis(source.TotalEarning,
+			source.Deductions.Any(line => line.Amount > 0m && SalaryTdsCalculator.IsIncomeTax(line.Name)));
 	}
-
-	private static bool RemovesTds(PayslipCorrection correction, List<PayslipCorrectionLine> lines) =>
-		!lines.Any(x => x.IsIncomeTax) && PayslipCorrectionLines.ReadOriginal(correction).Any(x => x.IsIncomeTax);
 }

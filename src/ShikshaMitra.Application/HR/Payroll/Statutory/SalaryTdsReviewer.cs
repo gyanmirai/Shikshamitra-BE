@@ -15,7 +15,7 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTdsDecision, Guid> decisions,
 	IEmployeeRepository employmentRecords, IAsyncQueryableExecuter queries) : ITransientDependency
 {
-	// Corrections recheck proposals that remove TDS and leave historical untaxed months correctable.
+	// Corrections recheck increases and removals while leaving historical untaxed months correctable.
 	internal async Task AddIssuesAsync(List<RunPayrollItem> items, IReadOnlyCollection<Employee> employees, int year, int month)
 	{
 		var issues = await FindOpenIssuesAsync(items, employees, year, month);
@@ -56,7 +56,7 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 		return flagged;
 	}
 
-	private static bool IsWithholding(RunPayrollComponentItem line) =>
+	internal static bool IsWithholding(RunPayrollComponentItem line) =>
 		line.Amount > 0m && SalaryTdsCalculator.IsIncomeTax(line.Name);
 
 	private static bool HasReviewedWithholding(RunPayrollItem item, string month) =>
@@ -129,3 +129,11 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 }
 
 internal sealed record SalaryTdsRow(Guid EmployeeId, decimal Earnings, decimal FullMonthSalary);
+
+/// <summary>Compare corrected pay with the issued slip, including increases from attendance edits.</summary>
+internal sealed record CorrectionWithholdingBasis(decimal OriginalEarnings, bool HadWithholding)
+{
+	internal bool RequiresReview(RunPayrollItem candidate) =>
+		candidate.TotalEarnings > OriginalEarnings ||
+		(HadWithholding && !candidate.DeductionComponents.Any(SalaryTdsReviewer.IsWithholding));
+}

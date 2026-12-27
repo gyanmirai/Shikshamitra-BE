@@ -162,7 +162,12 @@ Reader-->>Endpoint: Contract plus zoneErrors
 
 Live dashboard areas currently include scoped student records, scoped student attendance, selected action queue counts, Finance/HR snapshots, Academic curriculum/exam/result signals, Calendar item enrichment, local student identity compliance readiness, limited Teacher assigned-class/workload/exam/result signals, and limited Student/Parent personal attendance, assignment, fee, document, and result signals through exact single-student email resolution. Communication announcements, Transport/Security exception counts, broad Teacher workload, Student/Parent transport/safety values, and official external compliance portal status remain readiness or drilldown oriented until their owning modules expose scoped sources.
 
-`DashboardSummaryReader` also records slice-level operational signals: elapsed time is logged at debug level, new `zoneErrors` are logged at warning level, and unexpected slice exceptions are logged at error level before they propagate.
+`DashboardSummaryReader` resolves each staff provider only when the selected template reaches that slice.
+Keep template membership in `DashboardSummarySlicePipeline` aligned with the provider and the staff template cases in `MainDashboardApi_Tests`.
+Each provider still checks access to its data, and the reader filters the assembled widgets by permission.
+The personal reader runs only for the student and parent template.
+The reader checks for request cancellation between slices so a visit abandoned during navigation can stop before constructing the next provider.
+Debug logs record slice duration, warnings identify new `zoneErrors`, and a failed slice restores the previous widgets and reports the affected zone.
 
 `GET /api/dashboard/widgets` exposes the backend-owned dashboard widget catalog. It is protected by the Dashboard permission and returns registered widget IDs, zones, drilldown URLs, owners, and required permissions so future frontend registry generation or runtime adoption can move away from duplicated metadata.
 

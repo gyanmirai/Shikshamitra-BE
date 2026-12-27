@@ -46,6 +46,8 @@ public class EmployeeDirectoryDbContext(DbContextOptions<EmployeeDirectoryDbCont
 			builder.ApplyConfiguration(new RoomTypeConfiguration());
 			builder.ApplyConfiguration(new BuildingConfiguration());
 			builder.ApplyConfiguration(new FloorConfiguration());
+			builder.ApplyConfiguration(new InstituteSetupProgressConfiguration());
+			builder.ApplyConfiguration(new InstituteSetupExtraPropertiesConfiguration());
 			// Child mappings define the navigations used by each parent's AutoInclude.
 			var academic = new AcademicSetupsConfiguration();
 			academic.Configure(builder.Entity<Division>());

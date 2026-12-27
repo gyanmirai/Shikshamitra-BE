@@ -15,7 +15,7 @@ using ShikshaMitra.TenantSettings.InitialSetup;
 namespace ShikshaMitra.HostTenants;
 
 [Authorize, RemoteService(false)]
-public class HostSessionAppService(HostIdentityGuard guard, InitialSetupStatusReader setup,
+public class HostSessionAppService(InitialSetupStructureReader setup,
 	AdminPermissionAccess admins, IPermissionDefinitionManager definitions,
 	ISimpleStateCheckerManager<PermissionDefinition> states, IPermissionChecker checker, IUserPermissionDenyStore denies) : ShikshaMitraAppService, IHostSessionAppService
 {
@@ -36,7 +36,7 @@ public class HostSessionAppService(HostIdentityGuard guard, InitialSetupStatusRe
 				return result;
 			});
 		}
-		await guard.CheckAsync();
+		await LazyServiceProvider.LazyGetRequiredService<HostIdentityGuard>().CheckAsync();
 		return new HostSessionContextDto
 		{
 			AccountMode = "host",
@@ -49,11 +49,10 @@ public class HostSessionAppService(HostIdentityGuard guard, InitialSetupStatusRe
 
 	private async Task<HostSessionContextDto> ReadSchoolAsync()
 	{
-		var progress = await setup.ReadAsync();
 		return new HostSessionContextDto
 		{
 			AccountMode = "tenant", TenantId = CurrentUser.TenantId,
-			SetupCompleted = progress.CompletedAt.HasValue, CanManageSetup = await setup.CanManageAsync()
+			SetupCompleted = await setup.IsCompletedAsync(), CanManageSetup = await setup.CanManageAsync()
 		};
 	}
 

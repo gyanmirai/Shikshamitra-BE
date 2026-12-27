@@ -114,6 +114,9 @@ Each step has its own short-lived scope and logs elapsed time.
 The [request write guard](../../../src/ShikshaMitra.HttpApi.Host/Middleware/RequestWriteGuard.cs) limits password grants to sign-in state, including failed attempts and security logs.
 It rejects identity and business changes during staff list and picker requests.
 [EmployeeDirectoryDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/EmployeeDirectoryDbContext.cs) serves staff, assignment, visibility and shift snapshot queries and rejects tracked changes in every scope.
+The [school session query](../../../src/ShikshaMitra.EntityFrameworkCore/TenantSettings/InitialSetup/EfCoreInitialSetupQuery.cs) uses that same read-only model to return a single setup completion flag without loading the draft.
+Saved progress takes precedence, followed by explicit legacy state and then a valid academic structure when neither record exists.
+Check that permission snapshots still reflect deactivation, role removal and explicit denial on the next request.
 Both contexts use the current connection and ABP unit of work.
 Keep migrations and business writes on `ShikshaMitraDbContext`.
 Generic `IdentityUser` and `IdentityRole` repositories use that context and load the same details as ABP's identity repositories.
@@ -148,6 +151,21 @@ Requests taking at least 2,000 ms produce one `SlowApiRequest` warning with:
 total command time, maximum command time and connection-open time.
 When available, the warning includes the same Run Payroll phase timings as the response.
 
+The [request observer](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/ApiRequestTimingObserver.cs) counts successful EF opens separately from Npgsql connection creation and queue events.
+These fields appear only in the warning.
+
+| Field | Meaning |
+|---|---|
+| `DbOpenCount`, `DbConnectionOpenMs` | Completed EF opens and their total elapsed milliseconds, including checkouts of existing pooled connections |
+| `PgPhysicalOpens`, `PgPhysicalOpenMs` | New physical connections observed on this request and total creation time reported by Npgsql |
+| `PgPoolWaits`, `PgPoolWaitMs` | Requests for a connection that entered the Npgsql queue and total time until leaving that queue |
+
+The counters include Npgsql events on the request's async flow and ignore instrument tags, including pool names.
+Creation and queue intervals can fall inside EF open time, and concurrent waits can overlap.
+Keep the totals separate.
+A fast pooled checkout can increase `DbOpenCount` with zero physical opens or queue waits.
+Check driver instrumentation after upgrades before interpreting missing events as proof of healthy connections.
+
 `PerformanceDiagnostics__SlowRequestMilliseconds` overrides the threshold.
 Zero logs every API request for a short diagnostic run; the default avoids that
 volume. Invalid or negative values fall back to 2,000 ms. Normal EF SQL logging
@@ -159,7 +177,9 @@ and sensitive-data logging stay disabled.
 |---|---|
 | High `app` and high maximum command time | Database query plan, locks and database resources for that route |
 | High command count and cumulative command time | Repeated reads and avoidable sequential round trips |
-| High `db-open` | Connection-pool saturation and application-to-database connectivity |
+| High `db-open` and `PgPoolWaitMs` | Check concurrent borrowers, transaction lifetimes and cancellation before changing pool capacity |
+| High `db-open` and `PgPhysicalOpenMs` | Compare new connection frequency, connectivity, TLS and database login timings |
+| High `db-open` with little observed queue or creation time | Match runtime queue length, CPU, GC pauses and driver events to the same request interval |
 | High `app` with low recorded database time | Unmeasured processing/dependencies, reader consumption, cold EF initialization or host contention |
 | Low `app` with high browser TTFB | Time before middleware entry, hosting/proxy queues and network path |
 
@@ -174,6 +194,10 @@ after the updated backend is deployed.
 an HTTP test server to check timing headers, unchanged response behavior, absence
 of request/SQL secrets in warnings, non-API bypass, concurrent-request isolation,
 and configured phase timings with normal and short-circuited requests.
+The meter test also checks that physical opens and queue waits are attributed to one request without logging tags.
+When upgrading Npgsql, repeat the check against a disposable local PostgreSQL pool with one slot.
+Hold the first connection, queue a second open, release the first, then repeat with cancellation.
+Verify that both waits have matching queue entry and exit events and a later checkout reuses the connection.
 
 Source: `src/ShikshaMitra.HttpApi.Host/Diagnostics/` and
 `src/ShikshaMitra.HttpApi.Host/Middleware/ApiRequestTimingMiddleware.cs`.

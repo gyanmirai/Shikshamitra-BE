@@ -16,6 +16,11 @@ public sealed class ApiRequestTimingScope : IDisposable
 	private readonly long[]? _payrollCheckpoints;
 	private long _commandTicks;
 	private long _connectionTicks;
+	private long _connectionCount;
+	private long _physicalOpenTicks;
+	private long _physicalOpenCount;
+	private long _poolWaitCount;
+	private long _poolWaitTicks;
 	private long _commandCount;
 	private long _maxCommandTicks;
 	private long _beforeAuthTicks = -1;
@@ -56,6 +61,11 @@ public sealed class ApiRequestTimingScope : IDisposable
 	public long CommandCount => Interlocked.Read(ref _commandCount);
 	public double CommandMilliseconds => TimeSpan.FromTicks(Interlocked.Read(ref _commandTicks)).TotalMilliseconds;
 	public double ConnectionMilliseconds => TimeSpan.FromTicks(Interlocked.Read(ref _connectionTicks)).TotalMilliseconds;
+	public long ConnectionCount => Interlocked.Read(ref _connectionCount);
+	public long PhysicalOpenCount => Interlocked.Read(ref _physicalOpenCount);
+	public double PhysicalOpenMilliseconds => TimeSpan.FromTicks(Interlocked.Read(ref _physicalOpenTicks)).TotalMilliseconds;
+	public long PoolWaitCount => Interlocked.Read(ref _poolWaitCount);
+	public double PoolWaitMilliseconds => TimeSpan.FromTicks(Math.Max(0, Interlocked.Read(ref _poolWaitTicks))).TotalMilliseconds;
 	public double MaxCommandMilliseconds => TimeSpan.FromTicks(Interlocked.Read(ref _maxCommandTicks)).TotalMilliseconds;
 
 	public void RecordCommand(TimeSpan duration)
@@ -70,7 +80,24 @@ public sealed class ApiRequestTimingScope : IDisposable
 		} while (Interlocked.CompareExchange(ref _maxCommandTicks, duration.Ticks, previous) != previous);
 	}
 
-	public void RecordConnection(TimeSpan duration) => Interlocked.Add(ref _connectionTicks, duration.Ticks);
+	public void RecordConnection(TimeSpan duration)
+	{
+		Interlocked.Increment(ref _connectionCount);
+		Interlocked.Add(ref _connectionTicks, duration.Ticks);
+	}
+
+	internal void RecordPhysicalOpen(TimeSpan duration)
+	{
+		Interlocked.Increment(ref _physicalOpenCount);
+		Interlocked.Add(ref _physicalOpenTicks, duration.Ticks);
+	}
+
+	internal void RecordPoolQueueChange(int delta)
+	{
+		// Npgsql emits +1 on enqueue and -1 on exit. Summing ends minus starts also covers overlapping waits.
+		if (delta > 0) Interlocked.Add(ref _poolWaitCount, delta);
+		Interlocked.Add(ref _poolWaitTicks, -delta * _watch.Elapsed.Ticks);
+	}
 
 	public void RecordPayrollCheckpoint(PayrollReadCheckpoint checkpoint)
 	{

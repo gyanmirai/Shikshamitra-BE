@@ -98,6 +98,9 @@ public class ShikshaMitraEntityFrameworkCoreModule : AbpModule
 			// use IIdentityDbContext independently, including for password grants.
 			options.AddRepository<IdentityUser, EfCoreRepository<ShikshaMitraDbContext, IdentityUser, Guid>>();
 			options.AddRepository<IdentityRole, EfCoreRepository<ShikshaMitraDbContext, IdentityRole, Guid>>();
+			// ABP's own identity repositories define their details in code, which a plain EfCoreRepository does not inherit.
+			options.Entity<IdentityUser>(entity => entity.DefaultWithDetailsFunc = query => query.IncludeDetails());
+			options.Entity<IdentityRole>(entity => entity.DefaultWithDetailsFunc = query => query.IncludeDetails());
 			options.AddRepository<ShikshaMitra.TenantSettings.Reports.InstituteReportJob,
 				ShikshaMitra.TenantSettings.Reports.EfCoreInstituteReportJobRepository>();
 			options.AddRepository<ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityAsset,

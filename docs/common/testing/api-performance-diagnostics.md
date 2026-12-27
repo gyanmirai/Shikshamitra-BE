@@ -116,6 +116,8 @@ It rejects identity and business changes during staff list and picker requests.
 [EmployeeDirectoryDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/EmployeeDirectoryDbContext.cs) serves staff, assignment, visibility and shift snapshot queries and rejects tracked changes in every scope.
 Both contexts use the current connection and ABP unit of work.
 Keep migrations and business writes on `ShikshaMitraDbContext`.
+Generic `IdentityUser` and `IdentityRole` repositories use that context and load the same details as ABP's identity repositories.
+`GetAsync` and `FindAsync` include details by default, so pass `includeDetails: false` when only account or role fields are needed.
 Each context type has a fixed model independent of the endpoint, grant type and request order.
 Measure both orders on separate launches and report the password grant and the following page separately.
 In a separate diagnostic run, compare EF context initialization and the first account and directory commands against the end of main model preparation.

@@ -50,7 +50,7 @@ public sealed partial class EsiStatutoryPreviewReader(
 		var existingComponentsByEmployee = existingComponents.SelectMany(x => x).ToLookup(x => x.EmployeeId);
 		var compensation = await compensationRevisionResolver.ResolveAsync(
 			employeeIds, payrollMonth.Year, payrollMonth.Month, existingComponentsByEmployee);
-		var treatments = await treatmentReader.ReadAsync(payrollMonth, savedConfiguration);
+		var (treatments, effectiveTreatments) = await treatmentReader.ReadWithEvidenceAsync(payrollMonth, savedConfiguration);
 		foreach (var treatment in draft?.Treatments ?? [])
 			treatments[treatment.ComponentId] = Enum.Parse<StatutoryWageTreatment>(treatment.Treatment);
 		var profiles = await profileResolver.ResolveAsync(payrollMonth, employeeIds);

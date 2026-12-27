@@ -7,6 +7,7 @@ namespace ShikshaMitra.Communication.Notifications;
 
 public interface INotificationQueueRepository
 {
+	Task<bool> IsIdleAsync(CancellationToken cancellationToken);
 	Task<NotificationQueueHealth> ReadHealthAsync(DateTimeOffset now, CancellationToken cancellationToken);
 	Task<IReadOnlyList<NotificationQueueClaim>> ClaimIntentsAsync(DateTimeOffset now, int batchSize,
 		TimeSpan leaseDuration, CancellationToken cancellationToken, StagingInAppNotificationPilot? pilot = null);

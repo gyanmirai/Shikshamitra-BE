@@ -3,7 +3,7 @@ module: student
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-11-24
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -966,6 +966,9 @@ dotnet test test/ShikshaMitra.EntityFrameworkCore.Tests/ShikshaMitra.EntityFrame
 powershell -ExecutionPolicy Bypass -File scripts/docs/validate-docs.ps1 -Module student
 git diff --check
 ```
+
+Run `StudentRecordMidnightSchedule_Tests` in the HTTP API test project with `STUDENT_RECORDS_APPLICATION_POSTGRES` pointing to a new disposable loopback database named `records_tests_*`.
+The scheduler must skip application activation before a change is due and after completion, and must recheck the actor when applying the change.
 
 ### Final automated evidence (2026-10-01)
 

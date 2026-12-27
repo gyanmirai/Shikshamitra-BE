@@ -21,7 +21,7 @@ namespace ShikshaMitra.HR.Notifications;
 [RemoteService(false), ExposeServices(typeof(INotificationDueSource), typeof(HrLeaveReminderNotificationSource))]
 public sealed class HrLeaveReminderNotificationSource(ICurrentTenant tenant, NotificationSchoolTimeZone schoolZone,
 	IRepository<EmployeeLeave, Guid> leaves, IRepository<Employee, Guid> employees, IRepository<NotificationRule, Guid> rules,
-	HrLeaveNotificationSource requests, IAsyncQueryableExecuter queries)
+	IAbpLazyServiceProvider services, IAsyncQueryableExecuter queries)
 	: INotificationDueSource, INotificationSourceDefinition, ITransientDependency
 {
 	private const int DaysBeforeStart = 2;
@@ -68,6 +68,7 @@ public sealed class HrLeaveReminderNotificationSource(ICurrentTenant tenant, Not
 	{
 		if (tenant.Id != context.TenantId || context.SourceType != SourceType || context.EventKey != LeavePendingReminder ||
 			context.DueOccurrenceAt == null) return Unavailable(context);
+		var requests = services.LazyGetRequiredService<HrLeaveNotificationSource>();
 		var leave = await requests.FindLeaveAsync(context.TenantId, context.SourceId, cancellationToken);
 		if (leave is not { IsWaiting: true } || Revision(leave.Start) != context.SourceRevision) return Unavailable(context);
 		var (start, end) = Window(leave, await schoolZone.GetAsync(cancellationToken));

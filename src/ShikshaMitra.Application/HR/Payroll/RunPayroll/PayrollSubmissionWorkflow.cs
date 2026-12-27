@@ -20,9 +20,6 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 [RemoteService(false)]
 public partial class PayrollSubmissionWorkflow(
 	PayrollApprovalAccess access,
-	PayrollSubmissionEvidence evidence,
-	PayrollReviewContinuity reviewEvidence,
-	PayrollPreviewReviewGuard previews,
 	PayrollAcademicYearScopeResolver academicYears,
 	PayrollSnapshotLockProvider monthLocks,
 	IPayrollInputRevisionStore revisions,
@@ -34,14 +31,19 @@ public partial class PayrollSubmissionWorkflow(
 	IRepository<PayrollRunReview, Guid> reviews,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots,
 	ISalarySlipRepository salarySlips,
-	PayrollLockBatchProcessor processor,
-	PayrollFinanceFunding funding,
-	PayrollLockReceipts receiptDocuments,
-	PayslipIssuanceService issuance,
-	EsiContinuityInvalidator continuity,
-	HrAuditWriter audit,
-	HrNotificationCapture notifications) : ApplicationService
+	HrAuditWriter audit) : ApplicationService
 {
+	// Approval reads can complete without constructing the funding, issuance or notification workflows.
+	private PayrollLockBatchProcessor Processor => LazyServiceProvider.LazyGetRequiredService<PayrollLockBatchProcessor>();
+	private PayrollFinanceFunding Funding => LazyServiceProvider.LazyGetRequiredService<PayrollFinanceFunding>();
+	private PayrollLockReceipts ReceiptDocuments => LazyServiceProvider.LazyGetRequiredService<PayrollLockReceipts>();
+	private PayslipIssuanceService Issuance => LazyServiceProvider.LazyGetRequiredService<PayslipIssuanceService>();
+	private EsiContinuityInvalidator Continuity => LazyServiceProvider.LazyGetRequiredService<EsiContinuityInvalidator>();
+	private HrNotificationCapture Notifications => LazyServiceProvider.LazyGetRequiredService<HrNotificationCapture>();
+	private PayrollPreviewReviewGuard Previews => LazyServiceProvider.LazyGetRequiredService<PayrollPreviewReviewGuard>();
+	private PayrollSubmissionEvidence Evidence => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionEvidence>();
+	private PayrollReviewContinuity ReviewEvidence => LazyServiceProvider.LazyGetRequiredService<PayrollReviewContinuity>();
+
 	internal async Task<PayrollSubmissionDto> ResolveAsync(Guid id, string action, ResolvePayrollSubmissionCommand command)
 	{
 		if (action is not ("finalize" or "review" or "withdraw" or "return" or "return-stale") || command.CommandKey == Guid.Empty)
@@ -95,14 +97,14 @@ public partial class PayrollSubmissionWorkflow(
 			IReadOnlyList<PayrollReceiptOutcome> issued = [];
 			if (action == "finalize" && verified != null)
 			{
-				var payingBank = await funding.RequireFundsAsync(batch.AcademicYearId ?? throw new BusinessException("Finance:PayrollCategoryMissing"),
+				var payingBank = await Funding.RequireFundsAsync(batch.AcademicYearId ?? throw new BusinessException("Finance:PayrollCategoryMissing"),
 					command.BankAccountId, verified.Sum(x => x.Snapshot.NetPay));
 				try { issued = await IssueAsync(batch, verified, payingBank.Id); }
 				catch (Exception failure) when (failure is not OperationCanceledException)
 				{
 					throw new BusinessException("PAYROLL_BATCH_ISSUANCE_FAILED", innerException: failure);
 				}
-				await funding.RecordAsync(payingBank, batch.Id, batch.Month, batch.NetPay, batch.StaffCount);
+				await Funding.RecordAsync(payingBank, batch.Id, batch.Month, batch.NetPay, batch.StaffCount);
 			}
 			if (batch.CycleId.HasValue && (sectionReview || action == "return"))
 				return await ResolveCycleAsync(batch, setting!, roles, command, action, fingerprint, reason, ids, activeClaims,
@@ -121,7 +123,7 @@ public partial class PayrollSubmissionWorkflow(
 			}
 			var result = await RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false,
 				ids, issued);
-			await notifications.PayrollChangedAsync(batch);
+			await Notifications.PayrollChangedAsync(batch);
 			return result;
 		});
 	}
@@ -129,8 +131,8 @@ public partial class PayrollSubmissionWorkflow(
 	private async Task<IReadOnlyList<PayrollReceiptOutcome>> IssueAsync(PayrollSubmission batch, List<PayrollVerifiedRow> verified, Guid bankAccountId)
 	{
 		var selected = verified.Select(x => new PayrollTargetEmployee(x.Preview.EmployeeId, x.Preview.EmployeeCode, x.Preview.EmployeeName)).ToList();
-		await issuance.EnsureSchoolConfiguredAsync();
-		var result = await processor.ProcessAsync(selected, verified.ToDictionary(x => x.Preview.EmployeeId, x => x.Snapshot),
+		await Issuance.EnsureSchoolConfiguredAsync();
+		var result = await Processor.ProcessAsync(selected, verified.ToDictionary(x => x.Preview.EmployeeId, x => x.Snapshot),
 			batch.Month, new PayrollExpenseLink(batch.Id, bankAccountId), requireAll: true);
 		var ids = selected.Select(x => x.Id).ToList();
 		var issued = (await salarySlips.GetIssuedSummariesAsync(batch.Month, ids))
@@ -138,7 +140,7 @@ public partial class PayrollSubmissionWorkflow(
 		if (result.GeneratedCount != batch.StaffCount || issued.Count != batch.StaffCount ||
 			issued.Sum(x => x.NetSalary) != batch.NetPay)
 			throw new BusinessException("PAYROLL_SUBMISSION_ISSUANCE_MISMATCH");
-		await continuity.InvalidateAsync(batch.Month, ids);
+		await Continuity.InvalidateAsync(batch.Month, ids);
 		return result.Outcomes;
 	}
 

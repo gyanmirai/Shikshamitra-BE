@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-25
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -641,6 +641,7 @@ Finalized employees are excluded before recalculation.
 | `PUT /api/payroll/run/approval-settings` and `POST /api/payroll/run/approval-settings/{activate,pause,resume}` | Require ManageWorkflow, school-wide scope, a reason and the expected settings version. |
 | `GET /api/payroll/run/approval-settings/{section-options,section-reviewers}` | Requires ManageWorkflow and school-wide scope. Lists tenant sections and roles or eligible users for one exact stage and role. |
 | `PUT /api/payroll/run/approval-settings/sections` | Requires ManageWorkflow, school-wide scope, a reason and the expected settings version. Maps each academic section to one tenant role. An empty configuration returns to manual finalization once open section reviews have been resolved. |
+| `GET /api/payroll/run/submissions/summary` | Requires Run Payroll View and checks current access to every batch member for `month` and `academicYearId`. Returns only `totalCount`, `pendingSections`, `pendingApprovals` and `hasCorrections`. |
 | `GET /api/payroll/run/submissions` and `GET /api/payroll/run/submissions/{id}` | Show batches to currently authorized participants who cover every employee in the batch. The read may mark evidence stale in the response while preserving the saved state. |
 | `GET /api/payroll/run/submissions/{id}/undecided-leave` | Uses the same access as reading the batch. Lists undecided leave for the batch’s staff and month without changing the batch. |
 | `POST /api/payroll/run/submissions` | Requires View, Submit, exact reviewed staff IDs, current preview evidence, settings version and a command key for principal-only approval. |

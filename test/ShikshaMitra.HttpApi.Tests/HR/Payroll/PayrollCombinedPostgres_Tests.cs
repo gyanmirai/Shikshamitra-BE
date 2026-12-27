@@ -101,6 +101,17 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 		var one = batches.Single(x => x.StageId == first);
 		var two = batches.Single(x => x.StageId == second);
 		var url = $"{Root}/submissions";
+		var period = $"?month={month}&academicYearId={year}";
+		var summaryUrl = $"{url}/summary{period}";
+		using (var denied = await firstClient.GetAsync(summaryUrl))
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var attendance = await firstClient.GetFromJsonAsync<List<PayrollSubmissionDto>>(url + period, JsonOptions);
+		attendance!.ShouldAllBe(row => row.StageId == first && !row.SalaryVisible && row.NetPay == 0m);
+		attendance!.Single(row => row.Id == one.Id).AllowedActions.ShouldContain("review");
+		var counts = await Client.GetFromJsonAsync<PayrollSubmissionSummaryDto>(summaryUrl, JsonOptions);
+		counts!.PendingSections.ShouldBe(2);
+		counts.PendingApprovals.ShouldBe(0);
+		counts.HasCorrections.ShouldBeFalse();
 		var detail = await firstClient.GetFromJsonAsync<PayrollSubmissionDetailDto>($"{url}/{one.Id}", JsonOptions);
 		detail!.Submission.SalaryVisible.ShouldBeFalse();
 		detail.Submission.NetPay.ShouldBe(0m);
@@ -125,6 +136,9 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 		rejected.Reason = "Correct this section";
 		await PostAsync<PayrollSubmissionDto>(secondClient, $"{url}/{two.Id}/return", rejected);
 		(await ReadParentAsync()).ReturnedEmployeeIds.ShouldBe([staff[1]]);
+		var corrections = await Client.GetFromJsonAsync<PayrollSubmissionSummaryDto>(summaryUrl, JsonOptions);
+		corrections!.HasCorrections.ShouldBeTrue();
+		corrections.PendingSections.ShouldBe(0);
 		request.EmployeeIds = [staff[1]];
 		request.CommandKey = Guid.NewGuid();
 		var retry = await SubmitAsync();
@@ -134,6 +148,9 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 		await DecideAsync(deputyClient, secondReview, "review");
 		var ready = await ReadParentAsync();
 		ready.AllowedActions.ShouldContain("finalize");
+		var approved = await Client.GetFromJsonAsync<PayrollSubmissionSummaryDto>(summaryUrl, JsonOptions);
+		approved!.HasCorrections.ShouldBeFalse();
+		approved.PendingApprovals.ShouldBe(1);
 		var principalDetail = await manager.GetFromJsonAsync<PayrollSubmissionDetailDto>($"{url}/{parent.Id}", JsonOptions);
 		principalDetail!.Items.Single(x => x.EmployeeId == staff[0]).ReviewSectionId.ShouldBe(first);
 		principalDetail.Items.Single(x => x.EmployeeId == staff[1]).ReviewSectionId.ShouldBe(second);

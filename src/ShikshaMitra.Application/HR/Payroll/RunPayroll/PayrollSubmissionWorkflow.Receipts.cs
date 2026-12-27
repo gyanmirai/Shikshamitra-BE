@@ -53,7 +53,7 @@ public partial class PayrollSubmissionWorkflow
 				? !binding.Documents.Select(row => row.EmployeeId).OrderBy(id => id).SequenceEqual(employeeIds)
 				: result.State != PayrollSubmission.Returned || binding.Documents.Length != 0))
 			throw PayrollLockReceipts.Invalid();
-		await receiptDocuments.VerifyDocumentsAsync(batch.Month, binding.Documents);
+		await ReceiptDocuments.VerifyDocumentsAsync(batch.Month, binding.Documents);
 		return result;
 	}
 

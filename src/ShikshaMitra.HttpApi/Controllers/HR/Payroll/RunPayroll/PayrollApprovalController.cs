@@ -54,6 +54,10 @@ public class PayrollApprovalController(IPayrollApprovalAppService service) : Abp
 	public Task<PayrollApprovalSettingsDto> ChangeModeAsync(string actionName, [FromBody] PayrollApprovalSettingsCommand command) =>
 		service.ChangeModeAsync(actionName, command);
 
+	[HttpGet("submissions/summary")]
+	[Authorize(Permission.View)]
+	public Task<PayrollSubmissionSummaryDto> GetSummaryAsync([FromQuery] PayrollPreviewMonthInput input) => service.GetSummaryAsync(input);
+
 	[HttpGet("submissions")]
 	public Task<List<PayrollSubmissionDto>> GetListAsync([FromQuery] PayrollPreviewMonthInput input) => service.GetListAsync(input);
 

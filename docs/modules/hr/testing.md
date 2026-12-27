@@ -294,6 +294,10 @@ Verify a single principal request for that round, one final notification and one
 Check that the fixture ran without skips.
 Each issuance fixture uses a funded synthetic school bank account for its payroll year.
 
+`PayrollApprovalPostgres_Tests` compares summary and list reads before and after adding 80 historical decisions with equal timestamps and one incomplete batch.
+The incomplete batch stays hidden and each read adds at most ten SELECTs for the second chunk.
+`PayrollCombinedPostgres_Tests` checks section and principal counts, corrections, the summary permission and salary redaction in the reviewer list.
+
 `PayrollSectionReviewerApi_Tests` checks the stage academic year, exact scope and membership removal.
 On a fresh loopback PostgreSQL database, `PayrollSectionReviewPostgres_Tests` compares intercepted reads for two and twenty role members split evenly across two sections.
 Only matching reviewers should appear and the larger role should add at most one SELECT under the test permission checker.

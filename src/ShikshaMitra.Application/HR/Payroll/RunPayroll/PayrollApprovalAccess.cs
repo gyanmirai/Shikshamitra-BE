@@ -68,7 +68,18 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 	internal Task<(string? StageName, string? RoleName)> GetSectionRouteNamesAsync(Guid stageId, Guid roleId) =>
 		sections.GetRouteNamesAsync(stageId, roleId);
 
+	internal Task<PayrollSubmissionLabels> GetSubmissionLabelsAsync(IReadOnlyList<PayrollSubmission> batches) =>
+		sections.GetLabelsAsync(batches);
+
 	internal Task<string?> GetSectionReviewerNameAsync(Guid userId) => sections.GetUserNameAsync(userId);
+
+	internal async Task<HashSet<Guid>> CoveredSectionEmployeesAsync(Guid userId, Guid stageId, Guid? academicYearId, Guid[] ids)
+	{
+		var stage = await sections.FindStageAsync(stageId);
+		return stage != null && stage.AcademicYearId == academicYearId
+			? await sections.CoveredEmployeesAsync(userId, stage, ids)
+			: [];
+	}
 
 	internal async Task<bool> CoversSectionAsync(Guid userId, Guid stageId, Guid? academicYearId,
 		IReadOnlyCollection<Guid> employeeIds)
@@ -110,8 +121,11 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 		return await EligibleCandidatesAsync(members.OrderBy(user => user.UserName).ThenBy(user => user.Id), stage);
 	}
 
+	internal async Task<bool> HasSectionReviewPermissionAsync(Guid userId) =>
+		await CanAsync(userId, Permission.ReviewSection) || await CanAsync(userId, Permission.View, Permission.Add);
+
 	private async Task<bool> CanReviewSectionAsync(Guid userId, HrMediumStageScope stage, IReadOnlyCollection<Guid> employeeIds) =>
-		(await CanAsync(userId, Permission.ReviewSection) || await CanAsync(userId, Permission.View, Permission.Add)) && await sections.CoversAsync(userId, stage, employeeIds);
+		await HasSectionReviewPermissionAsync(userId) && await sections.CoversAsync(userId, stage, employeeIds);
 
 	internal Task<bool> CanManageAsync()
 	{
@@ -146,6 +160,21 @@ public partial class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, 
 		catch (AbpAuthorizationException)
 		{
 			return false;
+		}
+	}
+
+	internal async Task<HashSet<Guid>> CoveredEmployeesAsync(Guid userId, IReadOnlyCollection<Guid> ids)
+	{
+		if (ids.Count == 0) return [];
+		try
+		{
+			var visible = await staff.GetEmployeeQueryForUserAsync(userId);
+			return (await queries.ToListAsync(visible.Where(x => x.UserId != userId && ids.Contains(x.Id))
+				.Select(x => x.Id))).ToHashSet();
+		}
+		catch (AbpAuthorizationException)
+		{
+			return [];
 		}
 	}
 

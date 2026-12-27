@@ -19,30 +19,6 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public partial class PayrollSubmissionWorkflow
 {
-	internal async Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input)
-	{
-		var (year, month, period) = PayrollRunRules.ParseMonth(input.Month);
-		var academicYear = await academicYears.ResolveAsync(input.AcademicYearId, year, month);
-		var actor = access.ActorId;
-		var roleIds = await access.GetCurrentRoleIdsAsync(actor);
-		var manager = await access.CanManageAsync();
-		var setting = await access.ReadSettingsAsync();
-		var revision = await revisions.ReadMonthAsync(period);
-		var query = (await submissions.GetQueryableAsync()).Where(x => x.Month == period && x.AcademicYearId == academicYear &&
-			(manager || x.SubmitterId == actor || x.ApproverId == actor ||
-				(x.ReviewerRoleId.HasValue && Enumerable.Contains(roleIds, x.ReviewerRoleId.Value))));
-		var visible = new List<PayrollSubmissionDto>();
-		foreach (var batch in await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.SubmittedAt).ThenBy(x => x.Id)))
-		{
-			var rows = await ReadRowsAsync(batch);
-			var roles = await ReadRolesAsync(batch, setting, rows);
-			if (!roles.CanRead) continue;
-			var stale = batch.State == PayrollSubmission.Pending && await ReadCurrentAsync(batch, rows, revision) == null;
-			visible.Add(await DescribeAsync(batch, roles, setting, stale));
-		}
-		return visible;
-	}
-
 	internal async Task<PayrollSubmissionDetailDto> GetAsync(Guid id)
 	{
 		var batch = await GetBatchAsync(id);
@@ -117,9 +93,9 @@ public partial class PayrollSubmissionWorkflow
 	private async Task<List<PayrollVerifiedRow>?> ReadCurrentAsync(PayrollSubmission batch, List<PayrollSubmissionEmployee> rows, Guid revision)
 	{
 		if (batch.InputRevision != revision || rows.Count != batch.StaffCount) return null;
-		var verified = await evidence.ReadCurrentAsync(access.TenantId, batch.SourceRunId, revision, batch.Month, batch.AcademicYearId,
+		var verified = await Evidence.ReadCurrentAsync(access.TenantId, batch.SourceRunId, revision, batch.Month, batch.AcademicYearId,
 			rows.Select(x => x.EmployeeId).ToList());
-		return verified != null && rows.Zip(verified).All(pair => evidence.Matches(pair.First, pair.Second)) ? verified : null;
+		return verified != null && rows.Zip(verified).All(pair => Evidence.Matches(pair.First, pair.Second)) ? verified : null;
 	}
 
 	private async Task<SubmissionRoles> ReadRolesAsync(PayrollSubmission batch, PayrollApprovalSettings? setting, List<PayrollSubmissionEmployee> rows)
@@ -132,8 +108,7 @@ public partial class PayrollSubmissionWorkflow
 		var manager = await access.CanManageAsync();
 		if (batch.StageId is { } stageId && batch.ReviewerRoleId is { } roleId)
 		{
-			var reviewer = actor != batch.SubmitterId && actor != batch.FinalReviewerId && setting?.Mode is (PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined or PayrollApprovalSettings.CombinedPaused) &&
-				access.SectionRoutes(setting).Any(route => route.StageId == stageId && route.RoleId == roleId) &&
+			var reviewer = IsSectionReviewer(batch, actor, setting) &&
 				await access.CanSectionReviewAsync(actor, stageId, roleId, batch.AcademicYearId, ids);
 			return new(submitter && await access.CoversSectionAsync(actor, stageId, batch.AcademicYearId, ids),
 				reviewer, manager);
@@ -143,8 +118,13 @@ public partial class PayrollSubmissionWorkflow
 		return new(submitter, approver, manager);
 	}
 
+	private bool IsSectionReviewer(PayrollSubmission batch, Guid actor, PayrollApprovalSettings? setting) =>
+		actor != batch.SubmitterId && actor != batch.FinalReviewerId &&
+		setting?.Mode is PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined or PayrollApprovalSettings.CombinedPaused &&
+		access.SectionRoutes(setting).Any(route => route.StageId == batch.StageId && route.RoleId == batch.ReviewerRoleId);
+
 	private async Task<PayrollSubmissionDto> DescribeAsync(PayrollSubmission batch, SubmissionRoles roles,
-		PayrollApprovalSettings? setting, bool stale)
+		PayrollApprovalSettings? setting, bool stale, bool? sectionSalaryAccess = null, PayrollSubmissionLabels? labels = null)
 	{
 		var actions = new List<string>();
 		if (batch.State == PayrollSubmission.Pending)
@@ -162,11 +142,14 @@ public partial class PayrollSubmissionWorkflow
 			}
 		}
 		if (batch.State == PayrollSubmission.Waiting && (roles.Submitter || roles.Manager)) actions.Add("withdraw");
-		var salaryVisible = !batch.StageId.HasValue || await access.CanAsync(access.ActorId, Permission.View);
+		var salaryVisible = !batch.StageId.HasValue || (sectionSalaryAccess ?? await access.CanAsync(access.ActorId, Permission.View));
 		var (stageName, roleName) = batch.StageId is { } stageId && batch.ReviewerRoleId is { } roleId
-			? await access.GetSectionRouteNamesAsync(stageId, roleId) : (null, null);
+			? labels == null ? await access.GetSectionRouteNamesAsync(stageId, roleId)
+				: (labels.Stages.GetValueOrDefault(stageId), labels.Roles.GetValueOrDefault(roleId))
+			: (null, null);
 		var resolvedByName = batch.ResolvedByUserId is { } userId
-			? await access.GetSectionReviewerNameAsync(userId) : null;
+			? labels == null ? await access.GetSectionReviewerNameAsync(userId) : labels.Users.GetValueOrDefault(userId)
+			: null;
 		return new(batch.Id, batch.Month, batch.State, batch.Version, batch.StaffCount, salaryVisible ? batch.NetPay : 0m, batch.SubmitterId,
 			batch.ApproverId, batch.SelfFinalization, batch.SubmittedAt, batch.ResolvedAt, batch.ReasonCode, stale, actions.ToArray(),
 			batch.StageId, batch.ReviewerRoleId, stageName, roleName, batch.ResolvedByUserId, batch.ResolutionReason, resolvedByName,

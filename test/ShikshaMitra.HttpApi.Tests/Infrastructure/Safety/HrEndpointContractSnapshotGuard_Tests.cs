@@ -27,9 +27,22 @@ namespace ShikshaMitra.Infrastructure.Safety;
 public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory factory)
 {
 	// Includes the payroll and leave overviews, HR delivery history, retry and test email,
-	// and the optional worked dates confirmed with a leave request.
-	private const int ExpectedEndpointCount = 479;
-	private const string ExpectedSnapshotHash = "b406ebab9f852393c5e11c35eb69816470b23691b70ab87f28756ce2316bb4ad";
+	// optional worked dates confirmed with a leave request and the payroll approval summary.
+	private const int ExpectedEndpointCount = 480;
+	private const string ExpectedSnapshotHash = "822a81689a1894380d2b00dfb82364f7aa98a6b54ea00d5e49a7b50e8a15383d";
+
+	[Theory]
+	[InlineData(typeof(PayrollApprovalController))]
+	[InlineData(typeof(PayrollApprovalAppService))]
+	[TestTier(TestTraits.Tiers.Important)]
+	public void Approval_summary_requires_payroll_view_permission(Type boundary)
+	{
+		var method = boundary.GetMethod(nameof(IPayrollApprovalAppService.GetSummaryAsync), [typeof(PayrollPreviewMonthInput)])!;
+		boundary.IsDefined(typeof(AllowAnonymousAttribute)).ShouldBeFalse();
+		method.IsDefined(typeof(AllowAnonymousAttribute)).ShouldBeFalse();
+		method.GetCustomAttributes<AuthorizeAttribute>().Select(attribute => attribute.Policy)
+			.ShouldContain(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View);
+	}
 
 	[Theory]
 	[InlineData(typeof(RunPayrollController))]

@@ -41,7 +41,7 @@ public partial class PayrollSubmissionWorkflow
 			batch.Resolve(command.ExpectedVersion, returned.Length == 0 ? PayrollSubmission.Reviewed : PayrollSubmission.Returned,
 				Clock.Now, stale ? "EvidenceChanged" : action, access.ActorId, reason);
 			await submissions.UpdateAsync(batch);
-			await notifications.PayrollChangedAsync(batch);
+			await Notifications.PayrollChangedAsync(batch);
 		}
 		if (section) parent.UpdateReviewProgress(outstanding, open.Any(x => x.StageId.HasValue));
 		else parent.ReturnForCorrection(outstanding, Clock.Now, access.ActorId, reason!);
@@ -49,9 +49,9 @@ public partial class PayrollSubmissionWorkflow
 		if (section && parent.State == PayrollSubmission.Pending)
 		{
 			await WriteAuditAsync(parent, setting, "send-to-principal", null);
-			await notifications.PayrollChangedAsync(parent);
+			await Notifications.PayrollChangedAsync(parent);
 		}
-		else if (!section) await notifications.PayrollChangedAsync(parent);
+		else if (!section) await Notifications.PayrollChangedAsync(parent);
 		return await RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, stale);
 	}
 

@@ -18,11 +18,11 @@ using static ShikshaMitra.HR.Notifications.HrNotificationSnapshots;
 namespace ShikshaMitra.HR.Notifications;
 
 /// <summary>Reminds approvers once when a leave request is still undecided shortly before it starts.</summary>
-[RemoteService(false), ExposeServices(typeof(INotificationDueSource), typeof(INotificationSourceAdapter), typeof(IHrNotificationSource))]
+[RemoteService(false), ExposeServices(typeof(INotificationDueSource), typeof(HrLeaveReminderNotificationSource))]
 public sealed class HrLeaveReminderNotificationSource(ICurrentTenant tenant, NotificationSchoolTimeZone schoolZone,
 	IRepository<EmployeeLeave, Guid> leaves, IRepository<Employee, Guid> employees, IRepository<NotificationRule, Guid> rules,
 	HrLeaveNotificationSource requests, IAsyncQueryableExecuter queries)
-	: INotificationDueSource, IHrNotificationSource, ITransientDependency
+	: INotificationDueSource, INotificationSourceDefinition, ITransientDependency
 {
 	private const int DaysBeforeStart = 2;
 	private const int ReminderHour = 8;
@@ -30,7 +30,9 @@ public sealed class HrLeaveReminderNotificationSource(ICurrentTenant tenant, Not
 	private static readonly TimeSpan QuietAfterRequest = TimeSpan.FromHours(24);
 
 	public string SourceType => LeaveReminderSource;
-	public IReadOnlyCollection<string> EventKeys { get; } = [LeavePendingReminder];
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { LeavePendingReminder });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 	public IReadOnlyCollection<string> ScheduledEventKeys => EventKeys;
 
 	public async Task<NotificationDueSourcePage> ReadPageAsync(NotificationDueScanRequest request, CancellationToken cancellationToken)

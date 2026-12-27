@@ -294,12 +294,13 @@ See [Microsoft key storage guidance](https://learn.microsoft.com/en-us/aspnet/co
 
 ## Notification capture during HR writes
 
-[HrNotificationRuntime](../../../src/ShikshaMitra.Application/HR/Notifications/HrNotificationRuntime.cs) supplies the HR catalogue and HR sources to the shared notification planner and writer.
+[HrNotificationRuntime](../../../src/ShikshaMitra.Application/HR/Notifications/HrNotificationRuntime.cs) uses the HR catalogue with the shared notification planner and writer.
 This avoids constructing other modules' event catalogues and schedulers under the school lock.
 First-use template validation uses the same HR definitions as settings.
 Default creation, leave submission and notification capture still commit or roll back together.
-Register each new HR source for both local capture and shared delivery.
-[Catalogue tests](../../../test/ShikshaMitra.Application.Tests/HR/Notifications/HrNotificationCatalogue_Tests.cs) check that both registrations select the same source type for every event.
+Register each new HR source once in the [shared routes](../../../src/ShikshaMitra.Application/Communication/Notifications/NotificationSourceRegistration.cs).
+[Catalogue tests](../../../test/ShikshaMitra.Application.Tests/HR/Notifications/HrNotificationCatalogue_Tests.cs) check that every HR event has one route.
+Only the selected source is constructed in the current scope.
 
 ## Payroll calculation and funding
 

@@ -25,16 +25,18 @@ using CalendarPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmo
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(AcademicCalendarEventReminderSource), typeof(INotificationSourceAdapter),
+[RemoteService(false), ExposeServices(typeof(AcademicCalendarEventReminderSource),
 	typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class AcademicCalendarEventReminderSource(AcademicCalendarPublicationSource publication,
 	AcademicCalendarNotificationAudience audience, AcademicCalendarEventChangedSource scopeAccess,
 	IRepository<AcademicCalendar, Guid> calendars, IRepository<AcademicCalendarDay, Guid> days,
 	IUserScopeService scopes, IPermissionChecker permissions, IAsyncQueryableExecuter queries, ICurrentTenant tenant, ICurrentUser current,
-	ITenantStore tenants, NotificationSchoolTimeZone schoolZone) : INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	ITenantStore tenants, NotificationSchoolTimeZone schoolZone) : INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	internal const string Key = AcademicNotificationEventKeys.CalendarEventReminder;
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { Key });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { Key });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal static DateTimeOffset? StartAt(AcademicCalendarDay day, TimeZoneInfo zone)
 	{

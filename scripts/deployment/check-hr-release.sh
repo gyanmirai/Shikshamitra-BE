@@ -53,7 +53,7 @@ if any(test.get("outcome") != "Passed" for test in tests):
 PY
 }
 
-check_suites Application calculations SalaryPaymentRules_Tests HrNotificationCatalogue_Tests.Transactional_capture_and_shared_delivery \
+check_suites Application calculations NotificationSourceRegistration_Tests NotificationSourceActivation_Tests SalaryPaymentRules_Tests HrNotificationCatalogue_Tests.Transactional_capture_and_shared_delivery \
     AttendanceRegisterAdjustmentMapper_Tests PayrollRunItemPreview_Tests \
     Update_Preview_Hash_Should_Expire_When_Linked_Slip_Status_Changes
 # Bug6564 uses the dedicated Family Finance PostgreSQL harness. Run it separately as documented.

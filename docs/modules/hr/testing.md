@@ -294,7 +294,7 @@ Both months must have exactly one expense.
 If the first close fails before the payslip insert, inspect its HTTP response before investigating lock contention.
 The concurrent payroll test sends five matching preview requests per school for the same month.
 It checks schools with 1,000 and 275 employees, including every preview and register page, foreign run denials and an out-of-range register page.
-Use the TRX output from the preview suite to compare p50, p95 and p99 across the five endpoints and both staff counts.
+Use the TRX output from the preview suite to compare p50, p95 and p99 across the six endpoints and both staff counts.
 
 ### School payroll acceptance
 
@@ -382,6 +382,10 @@ The abandoned-attempt and first-preview cases also check the [worker outcome fie
 Replaying a terminal success or failure must leave the number of committed outcomes unchanged.
 An injected database failure with a throwing log provider checks the retry, the restricted diagnostic fields and W3C trace continuity.
 Its performance fixture expands synthetic seeded compensation to 50 and 1,000 scoped employees, executes the real worker, and measures 100 requests per endpoint with four concurrent requests after warmup.
+After the rows-only and full register correctness checks, measure the compact register with `includePreview=true` first in the interactive benchmark.
+For a slow first page, inspect the page, count and summary plans on a disposable database before refreshing statistics.
+Verify that working rows reuse the eligible roster for the selected run without repeatedly scanning staff.
+Issued rows still use the full authorized staff query so that a change in eligibility cannot hide an existing payslip.
 Each added employee has an effective shift and a full month of canonical school-local punches, with approved half-day leave and matching afternoon punches for every tenth new employee.
 The test checks persisted correction evidence, including the approved half-day, and logs worker SELECT counts from the asynchronous EF interceptor.
 Settings and academic-year reads must stay at one and two respectively across roster sizes.
@@ -599,6 +603,12 @@ The first payroll close can create missing school notification defaults inside i
 Resolving the payslip template schema must not construct delivery adapters or schedulers for other modules.
 Run the [HR catalogue checks](../../../test/ShikshaMitra.Application.Tests/HR/Notifications/HrNotificationCatalogue_Tests.cs) and the [academic source checks](../../../test/ShikshaMitra.Application.Tests/Academic/Notifications/AcademicNotificationSourceCoverage_Tests.cs) when changing this path.
 Keep the live source and recipient checks when recording a notification.
+When adding a source, declare its immutable event keys once and register the source in [NotificationSourceRegistration](../../../src/ShikshaMitra.Application/Communication/Notifications/NotificationSourceRegistration.cs).
+The [registration tests](../../../test/ShikshaMitra.Application.Tests/Communication/Notifications/NotificationSourceRegistration_Tests.cs) check that discovery needs no business services and that each selected source loads in the current scope.
+Run `PayrollCloseReconciliation_Tests` on a fresh host and compare the first and second `payroll.payslip.notification.capture.duration` samples.
+This histogram on the `ShikshaMitra.HR.Payroll` meter measures seconds spent writing an issuance or correction notification after recipient selection, including failed attempts.
+An exact retry must return its existing receipt without another capture.
+Keep the full request duration separate because it also includes review, issuance and reconciliation.
 
 Exercise concurrent first actions and rollback before initializing rules.
 Check school isolation, filtered history totals, a rejected attendance retry and refusal of uncertain or stale requests.

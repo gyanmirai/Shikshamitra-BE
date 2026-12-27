@@ -16,17 +16,19 @@ using static ShikshaMitra.Academic.Notifications.LearningTaskNotificationContent
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(LearningTaskFeedbackSourceAdapter))]
 public sealed class LearningTaskFeedbackSourceAdapter(IRepository<StudentSubmissionEntity, Guid> submissions,
 	LearningTaskNotificationRecordReader records, LearningTaskNotificationRoster roster, IAsyncQueryableExecuter queries,
-	ICurrentTenant tenant, ITenantStore tenants, IClock clock) : INotificationSourceAdapter, ITransientDependency
+	ICurrentTenant tenant, ITenantStore tenants, IClock clock) : INotificationSourceDefinition, ITransientDependency
 {
 	internal const string ReleaseRevision = "first-feedback-release";
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[]
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[]
 	{
 		AcademicNotificationEventKeys.HomeworkFeedbackReleased, AcademicNotificationEventKeys.HomeworkRevisionRequested,
 		AcademicNotificationEventKeys.AssignmentFeedbackReleased, AcademicNotificationEventKeys.AssignmentRevisionRequested
 	});
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken cancellationToken)
 	{

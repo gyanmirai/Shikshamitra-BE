@@ -39,18 +39,20 @@ internal sealed record AcademicCalendarEventMaterial(Guid Id, DayType Type, Date
 internal sealed record AcademicCalendarEventChange(string Revision, string? CalendarRevision, AcademicCalendarEventMaterial[] Before,
 	AcademicCalendarEventMaterial[] After, string PreviousTitle);
 
-[RemoteService(false), ExposeServices(typeof(AcademicCalendarEventChangedSource), typeof(INotificationSourceAdapter),
+[RemoteService(false), ExposeServices(typeof(AcademicCalendarEventChangedSource),
 	typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class AcademicCalendarEventChangedSource(AcademicCalendarPublicationSource publication,
 	AcademicCalendarNotificationAudience audience, IRepository<AcademicCalendar, Guid> calendars,
 	IRepository<AcademicCalendarDay, Guid> days, IUserScopeService scopes, AcademicNotificationRuleScopeAccess access,
 	IPermissionChecker permissions, IAsyncQueryableExecuter queries, ICurrentTenant tenant, ICurrentUser current,
 	ITenantStore tenants, NotificationSchoolTimeZone schoolZone)
-	: INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	: INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	internal const string EventKey = AcademicNotificationEventKeys.CalendarEventChanged;
 	internal const string HolidayKey = AcademicNotificationEventKeys.CalendarHolidayChanged;
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { EventKey, HolidayKey });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { EventKey, HolidayKey });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal static string? EventKeyFor(DayType type) => type switch
 	{

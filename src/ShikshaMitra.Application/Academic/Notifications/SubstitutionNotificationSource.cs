@@ -25,12 +25,12 @@ using Volo.Abp.Timing;
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(SubstitutionNotificationSource), typeof(INotificationSourceAdapter), typeof(INotificationDueSource))]
+[RemoteService(false), ExposeServices(typeof(SubstitutionNotificationSource), typeof(INotificationDueSource))]
 public sealed class SubstitutionNotificationSource(IRepository<SubstitutionRequest, Guid> duties, IRepository<Standard, Guid> classes,
 	IRepository<Division, Guid> divisions, IRepository<Employee, Guid> employees, ICurrentTenant tenant, ITenantStore tenants,
 	IAsyncQueryableExecuter queries, IClock clock, IConfiguration configuration, IUserScopeService userScopes,
 	SubstitutionNotificationEvidence evidence, SubstitutionReviewerEscalationPolicy escalation)
-	: INotificationSourceAdapter, INotificationDueSource, ITransientDependency
+	: INotificationSourceDefinition, INotificationDueSource, ITransientDependency
 {
 	internal const string Type = "Academic.Substitution";
 	internal const string Assigned = AcademicNotificationEventKeys.SubstitutionAssigned;
@@ -43,7 +43,7 @@ public sealed class SubstitutionNotificationSource(IRepository<SubstitutionReque
 	private const string TransitionEvent = "AcademicSubstitutionTransition";
 	private const string RemovedDuties = "AcademicSubstitutionRemovedDuties";
 	public string SourceType => Type;
-	internal static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[] { Assigned, Changed, Cancelled, AcknowledgementDue });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[] { Assigned, Changed, Cancelled, AcknowledgementDue });
 	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 	public IReadOnlyCollection<string> ScheduledEventKeys { get; } = Array.AsReadOnly(new[] { AcknowledgementDue });
 

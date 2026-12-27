@@ -15,15 +15,17 @@ using static ShikshaMitra.Communication.Notifications.TransportNotificationEvent
 
 namespace ShikshaMitra.Transport.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(TransportOfficeNotificationSource))]
 public sealed class TransportOfficeNotificationSource(ICurrentTenant tenant,
 	IRepository<TransportApplication, Guid> applications, IRepository<TransportRoute, Guid> routes, IRepository<TransportStop, Guid> stops, IRepository<TransportVehicle, Guid> vehicles,
 	IRepository<FinanceAuditEvent, Guid> audits, IRepository<TransportMemberRouteAssignment, Guid> assignments,
 	IRepository<TransportMember, Guid> members,
 	TransportOfficeRecipients office, TransportNotificationEvidence evidence, IAsyncQueryableExecuter queries)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
-	public IReadOnlyCollection<string> EventKeys { get; } = [ReviewRequested, RouteCreated, RoutePublished, StopCreated, VehicleRegistered, FeeActionRequired];
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { ReviewRequested, RouteCreated, RoutePublished, StopCreated, VehicleRegistered, FeeActionRequired });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken token)
 	{

@@ -19,17 +19,17 @@ using static ShikshaMitra.Academic.Notifications.LearningTaskNotificationContent
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(SeatingNotificationSource))]
 public sealed class SeatingNotificationSource(IRepository<ExamSeatingPublication, Guid> publications,
 	IRepository<ExamSeatingPlan, Guid> plans, IRepository<ExamSeatingPlanSubject, Guid> planSubjects,
 	IRepository<ExamSeatAllocation, Guid> seats, IExamRepository exams, ExamNotificationPlacement placements,
 	ExamNotificationAudience audience, AcademicNotificationWorkingDays calendar,
 	ICurrentTenant tenant, ITenantStore tenants, IClock clock, IAsyncQueryableExecuter queries)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
 	internal const string Published = AcademicNotificationEventKeys.SeatingPublished;
 	internal const string Type = "Academic.Seating";
-	internal static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[] { Published });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[] { Published });
 	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken token)

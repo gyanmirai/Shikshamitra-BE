@@ -17,12 +17,4 @@ public class StudentDashboardAppService(StudentDashboardPreviewService previewSe
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Dashboard.Add)]
 	public Task<StudentDashboardPreviewDto> RefreshPreviewAsync(string dashboardKey) =>
 		previewService.RefreshPreviewAsync(dashboardKey);
-
-	[AllowAnonymous]
-	public Task RefreshExistingPreviewsAsync() =>
-		previewService.RefreshExistingPreviewsAsync();
-
-	[AllowAnonymous]
-	public Task ExecutePreviewRefreshAsync(StudentDashboardPreviewRefreshJobArgs args) =>
-		previewService.ExecutePreviewRefreshAsync(args);
 }

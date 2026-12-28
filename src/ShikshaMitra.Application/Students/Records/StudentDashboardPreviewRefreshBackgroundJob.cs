@@ -7,7 +7,7 @@ using Volo.Abp.Uow;
 namespace ShikshaMitra.Students.Records;
 
 public class StudentDashboardPreviewRefreshBackgroundJob(
-	StudentDashboardAppService dashboardAppService,
+	StudentDashboardPreviewService previewService,
 	ICurrentTenant currentTenant)
 	: AsyncBackgroundJob<StudentDashboardPreviewRefreshJobArgs>, ITransientDependency
 {
@@ -16,7 +16,7 @@ public class StudentDashboardPreviewRefreshBackgroundJob(
 	{
 		using (currentTenant.Change(args.TenantId))
 		{
-			await dashboardAppService.ExecutePreviewRefreshAsync(args);
+			await previewService.ExecutePreviewRefreshAsync(args);
 		}
 	}
 }

@@ -29,8 +29,8 @@ public class EmployeePayrollDetailsConfiguration : IEntityTypeConfiguration<Empl
 		builder.Property(x => x.AccountNumber).HasConversion(EmployeeFieldProtection.Text("Payroll.AccountNumber"));
 		builder.Property(x => x.IfscCode).HasConversion(EmployeeFieldProtection.Text("Payroll.IfscCode"));
 		builder.Property(x => x.PfRule).HasMaxLength(100);
-		builder.Property(x => x.EpfNumber).HasMaxLength(50);
-		builder.Property(x => x.UanNumber).HasMaxLength(50);
+		builder.Property(x => x.EpfNumber).HasConversion(EmployeeFieldProtection.Text("Payroll.EpfNumber"));
+		builder.Property(x => x.UanNumber).HasConversion(EmployeeFieldProtection.Text("Payroll.UanNumber"));
 		builder.Property(x => x.PunchId).HasMaxLength(50);
 
 		builder.Property(x => x.TotalWorkingHourPerMonth).HasColumnType("decimal(18,2)");

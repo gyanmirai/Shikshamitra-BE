@@ -28,10 +28,7 @@ public class EfCorePayrollMonthLockStore(
 	{
 		var db = await dbContextProvider.GetDbContextAsync();
 		if (db.Database.IsNpgsql())
-		{
 			return await TryAcquirePostgreSqlAsync(db, tenantId, monthYear, ownerId, leaseDuration);
-		}
-
 		return await TryAcquireFallbackAsync(tenantId, monthYear, ownerId, leaseDuration);
 	}
 
@@ -59,11 +56,7 @@ public class EfCorePayrollMonthLockStore(
 			x.TenantId == tenantId &&
 			x.OwnerId == ownerId));
 		var now = clock.Now;
-		if (lease == null || lease.ExpiresAt <= now)
-		{
-			return false;
-		}
-
+		if (lease == null || lease.ExpiresAt <= now) return false;
 		lease.Renew(now.Add(leaseDuration));
 		await payrollMonthLockRepository.UpdateAsync(lease, autoSave: true);
 		return true;
@@ -86,13 +79,8 @@ public class EfCorePayrollMonthLockStore(
 		using var _ = multiTenantFilter.Disable();
 		var query = await payrollMonthLockRepository.GetQueryableAsync();
 		var existing = await asyncExecuter.FirstOrDefaultAsync(query.Where(x =>
-			x.MonthYear == monthYear &&
-			x.TenantId == tenantId &&
-			x.OwnerId == ownerId));
-		if (existing != null)
-		{
-			await payrollMonthLockRepository.DeleteAsync(existing, autoSave: true);
-		}
+			x.MonthYear == monthYear && x.TenantId == tenantId && x.OwnerId == ownerId));
+		if (existing != null) await payrollMonthLockRepository.DeleteAsync(existing, autoSave: true);
 	}
 
 	private async Task<bool> TryAcquirePostgreSqlAsync(
@@ -178,24 +166,14 @@ public class EfCorePayrollMonthLockStore(
 				x.MonthYear == monthYear &&
 				x.TenantId == tenantId));
 
-			if (existing != null)
-			{
-				if (existing.ExpiresAt > now)
-				{
-					return false;
-				}
-
-				await payrollMonthLockRepository.DeleteAsync(existing, autoSave: true);
-			}
-
-			await payrollMonthLockRepository.InsertAsync(
-				new PayrollMonthLock(
-					guidGenerator.Create(),
-					tenantId,
-					monthYear,
-					ownerId,
-					now.Add(leaseDuration)),
-				autoSave: true);
+		if (existing != null)
+		{
+			if (existing.ExpiresAt > now) return false;
+			await payrollMonthLockRepository.DeleteAsync(existing, autoSave: true);
+		}
+		await payrollMonthLockRepository.InsertAsync(
+			new PayrollMonthLock(guidGenerator.Create(), tenantId, monthYear, ownerId, now.Add(leaseDuration)),
+			autoSave: true);
 			return true;
 		}
 		catch (DbUpdateException)

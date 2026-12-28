@@ -93,6 +93,11 @@ public class EntityFrameworkCoreShikshaMitraDbSchemaMigrator(IServiceProvider se
 			!appliedMigrations.Contains(HrProtectionStorageMigration.MigrationId, StringComparer.Ordinal),
 			configuration.GetValue<bool>(HrProtectionStorageMigration.MaintenanceSetting));
 
+		await HrStatutoryProtectionStorageMigration.PrepareAsync(dbContext,
+			availableMigrations.Contains(HrStatutoryProtectionStorageMigration.MigrationId, StringComparer.Ordinal) &&
+			!appliedMigrations.Contains(HrStatutoryProtectionStorageMigration.MigrationId, StringComparer.Ordinal),
+			configuration.GetValue<bool>(HrStatutoryProtectionStorageMigration.MaintenanceSetting));
+
 		await StudentProtectionStorageMigration.PrepareAsync(dbContext,
 			availableMigrations.Contains(StudentProtectionStorageMigration.MigrationId, StringComparer.Ordinal) &&
 			!appliedMigrations.Contains(StudentProtectionStorageMigration.MigrationId, StringComparer.Ordinal),

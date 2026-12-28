@@ -30,7 +30,7 @@ public class StudentDashboardPreviewRefreshWorker : AsyncPeriodicBackgroundWorke
 				return;
 			}
 
-			var dashboardAppService = workerContext.ServiceProvider.GetRequiredService<StudentDashboardAppService>();
+			var previewService = workerContext.ServiceProvider.GetRequiredService<StudentDashboardPreviewService>();
 			var unitOfWorkManager = workerContext.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
 			var tenantRepository = workerContext.ServiceProvider.GetRequiredService<ITenantRepository>();
 			var currentTenant = workerContext.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -41,7 +41,7 @@ public class StudentDashboardPreviewRefreshWorker : AsyncPeriodicBackgroundWorke
 				using (currentTenant.Change(tenant.Id))
 				using (var uow = unitOfWorkManager.Begin(requiresNew: true, isTransactional: false))
 				{
-					await dashboardAppService.RefreshExistingPreviewsAsync();
+					await previewService.RefreshExistingPreviewsAsync();
 					await uow.CompleteAsync();
 				}
 			}

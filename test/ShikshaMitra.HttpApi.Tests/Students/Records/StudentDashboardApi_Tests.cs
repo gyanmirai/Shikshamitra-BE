@@ -142,7 +142,7 @@ public class StudentDashboardApi_Tests : ShikshaMitraApiTestBase
 			var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
 			var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
 			var repository = scope.ServiceProvider.GetRequiredService<IRepository<StudentDashboardPreview, Guid>>();
-			var dashboardAppService = scope.ServiceProvider.GetRequiredService<StudentDashboardAppService>();
+			var previewService = scope.ServiceProvider.GetRequiredService<StudentDashboardPreviewService>();
 
 			using (currentTenant.Change(tenantId))
 			using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
@@ -162,7 +162,7 @@ public class StudentDashboardApi_Tests : ShikshaMitraApiTestBase
 						"scoped-test"),
 					autoSave: true);
 
-				await dashboardAppService.RefreshExistingPreviewsAsync();
+				await previewService.RefreshExistingPreviewsAsync();
 				await uow.CompleteAsync();
 			}
 		}

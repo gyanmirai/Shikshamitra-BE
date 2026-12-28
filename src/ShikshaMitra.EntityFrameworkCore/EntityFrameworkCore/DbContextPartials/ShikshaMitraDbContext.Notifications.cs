@@ -13,6 +13,7 @@ public partial class ShikshaMitraDbContext
 	public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
 	public DbSet<NotificationInboxItem> NotificationInboxItems => Set<NotificationInboxItem>();
 	public DbSet<WebPushSubscription> WebPushSubscriptions => Set<WebPushSubscription>();
+	public DbSet<MobilePushSubscription> MobilePushSubscriptions { get; set; }
 	public DbSet<NotificationScheduleCursor> NotificationScheduleCursors => Set<NotificationScheduleCursor>();
 	public DbSet<NotificationProviderEvent> NotificationProviderEvents => Set<NotificationProviderEvent>();
 	public DbSet<NotificationSendReview> NotificationSendReviews => Set<NotificationSendReview>();

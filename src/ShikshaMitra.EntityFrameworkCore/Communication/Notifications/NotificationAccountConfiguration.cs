@@ -53,3 +53,14 @@ public sealed class WebPushSubscriptionConfiguration : IEntityTypeConfiguration<
 			.HasFilter("\"IsEnabled\" = true AND \"IsDeleted\" = false").HasDatabaseName("UX_WebPush_Active_Installation");
 	}
 }
+
+public sealed class MobilePushSubscriptionConfiguration : IEntityTypeConfiguration<MobilePushSubscription>
+{
+	public void Configure(EntityTypeBuilder<MobilePushSubscription> builder)
+	{
+		NotificationMapping.Configure(builder, "MobilePushSubscriptions");
+		builder.Property(x => x.ProtectedToken).IsRequired().HasMaxLength(8192);
+		builder.HasIndex(x => new { x.TenantId, x.UserId, x.InstallationId }).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.UserId, x.IsEnabled });
+	}
+}

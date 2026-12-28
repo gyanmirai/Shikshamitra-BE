@@ -281,6 +281,8 @@ src/ShikshaMitra.Blazor.Server.Tiered/Logs/*
 .agents/skills/*
 !.agents/skills/shikshamitra-module-docs/
 !.agents/skills/shikshamitra-module-docs/**
+!.agents/skills/shikshamitra-secure-development/
+!.agents/skills/shikshamitra-secure-development/SKILL.md
 !.agents/skills/shikshamitra-performance/
 !.agents/skills/shikshamitra-performance/**
 !.agents/skills/ecc-be-*/

@@ -18,6 +18,12 @@ public class TransportNotificationCatalogue_Tests
 	[InlineData(TransportNotificationEventKeys.AttendanceCorrected, "PrimaryGuardian", "Guardian")]
 	[InlineData(TransportNotificationEventKeys.OnHold, "PrimaryGuardian", "Guardian")]
 	[InlineData(TransportNotificationEventKeys.Cancelled, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.CancellationSubmitted, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.CancellationReviewRequested, "TransportOffice", "TransportOffice")]
+	[InlineData(TransportNotificationEventKeys.CancellationApproved, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.CancellationRejected, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.CancellationOnHold, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.CancellationWithdrawn, "PrimaryGuardian", "Guardian")]
 	[InlineData(TransportNotificationEventKeys.RouteAssigned, "PrimaryGuardian", "Guardian")]
 	[InlineData(TransportNotificationEventKeys.StopChanged, "PrimaryGuardian", "Guardian")]
 	[InlineData(TransportNotificationEventKeys.MembershipActivated, "PrimaryGuardian", "Guardian")]
@@ -39,7 +45,11 @@ public class TransportNotificationCatalogue_Tests
 	public void Transport_events_have_an_in_app_recipient_and_starter_message(string eventKey, string selector, string recipient)
 	{
 		var definition = new TransportNotificationCatalogue().Get(eventKey);
-		Assert.Equal(selector, Assert.Single(definition.RecipientSelectors));
+		Assert.Contains(selector, definition.RecipientSelectors);
+		var studentEligible = TransportNotificationEventKeys.SourceFor(eventKey) is TransportNotificationEventKeys.Source or
+			TransportNotificationEventKeys.MemberSource or TransportNotificationEventKeys.AttendanceSource;
+		Assert.Equal(studentEligible, definition.RecipientSelectors.Contains("StudentAccount"));
+		Assert.Equal(studentEligible ? 2 : 1, definition.RecipientSelectors.Count);
 		Assert.Equal(CommunicationChannelType.InApp, Assert.Single(definition.SupportedChannels));
 		Assert.Equal(eventKey is TransportNotificationEventKeys.ComplianceExpiring or TransportNotificationEventKeys.ComplianceExpired
 			? NotificationTriggerType.Due : NotificationTriggerType.Change, definition.TriggerType);
@@ -49,6 +59,11 @@ public class TransportNotificationCatalogue_Tests
 		var content = new NotificationDefaultTemplateFactory().Create(definition, recipient, CommunicationChannelType.InApp, "en");
 		Assert.False(string.IsNullOrWhiteSpace(content.Subject));
 		Assert.Contains("{{school_name}}", content.Body);
+		if (studentEligible)
+		{
+			var studentContent = new NotificationDefaultTemplateFactory().Create(definition, "StudentAccount", CommunicationChannelType.InApp, "en");
+			Assert.False(string.IsNullOrWhiteSpace(studentContent.Subject));
+		}
 	}
 
 	[Fact]
@@ -56,6 +71,6 @@ public class TransportNotificationCatalogue_Tests
 	{
 		Assert.Equal("TransportNotification", NotificationCampaignTypes.ForModule(CommunicationSourceModule.Transport));
 		Assert.True(NotificationCampaignTypes.IsWorkflowOwned(" transportnotification "));
-		Assert.Equal(27, new TransportNotificationCatalogue().GetAll().Select(x => x.EventKey).Distinct().Count());
+		Assert.Equal(33, new TransportNotificationCatalogue().GetAll().Select(x => x.EventKey).Distinct().Count());
 	}
 }

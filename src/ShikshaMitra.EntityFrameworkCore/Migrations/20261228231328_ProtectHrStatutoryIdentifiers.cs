@@ -67,55 +67,9 @@ namespace ShikshaMitra.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.AlterColumn<string>(
-                name: "UanNumber",
-                table: "HR_EmployeeStatutoryProfileVersions",
-                type: "character varying(50)",
-                maxLength: 50,
-                nullable: true,
-                oldClrType: typeof(string),
-                oldType: "text",
-                oldNullable: true);
-
-            migrationBuilder.AlterColumn<string>(
-                name: "PfNumber",
-                table: "HR_EmployeeStatutoryProfileVersions",
-                type: "character varying(50)",
-                maxLength: 50,
-                nullable: true,
-                oldClrType: typeof(string),
-                oldType: "text",
-                oldNullable: true);
-
-            migrationBuilder.AlterColumn<string>(
-                name: "EsicInsuranceNumber",
-                table: "HR_EmployeeStatutoryProfileVersions",
-                type: "character varying(100)",
-                maxLength: 100,
-                nullable: true,
-                oldClrType: typeof(string),
-                oldType: "text",
-                oldNullable: true);
-
-            migrationBuilder.AlterColumn<string>(
-                name: "UanNumber",
-                table: "AppEmployeePayrollDetails",
-                type: "character varying(50)",
-                maxLength: 50,
-                nullable: true,
-                oldClrType: typeof(string),
-                oldType: "text",
-                oldNullable: true);
-
-            migrationBuilder.AlterColumn<string>(
-                name: "EpfNumber",
-                table: "AppEmployeePayrollDetails",
-                type: "character varying(50)",
-                maxLength: 50,
-                nullable: true,
-                oldClrType: typeof(string),
-                oldType: "text",
-                oldNullable: true);
+            throw new System.NotSupportedException(
+                "Reverting encrypted HR statutory identifiers requires a coordinated decryption rollback migration; " +
+                "automatic Down() is disabled to prevent leaving ciphertext inside shortened columns.");
         }
     }
 }

@@ -24,6 +24,7 @@ public class EfCorePayrollMonthLockStore(
 	IAsyncQueryableExecuter asyncExecuter)
 	: IPayrollMonthLockStore, ITransientDependency
 {
+	private static readonly string EmptyJson = "{}";
 	public async Task<bool> TryAcquireAsync(Guid? tenantId, string monthYear, Guid ownerId, TimeSpan leaseDuration)
 	{
 		var db = await dbContextProvider.GetDbContextAsync();
@@ -90,7 +91,6 @@ public class EfCorePayrollMonthLockStore(
 		Guid ownerId,
 		TimeSpan leaseDuration)
 	{
-		const string emptyJson = "{}";
 		var lockId = guidGenerator.Create();
 		var concurrencyStamp = Guid.NewGuid().ToString("N");
 		var durationSeconds = leaseDuration.TotalSeconds;
@@ -100,30 +100,23 @@ public class EfCorePayrollMonthLockStore(
 			if (tenantId.HasValue)
 			{
 				var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
-					INSERT INTO "HR_PayrollMonthLocks" (
-						"Id", "TenantId", "MonthYear", "OwnerId", "ExpiresAt",
-						"ExtraProperties", "ConcurrencyStamp", "CreationTime"
-					)
-					VALUES (
-						{lockId}, {tenantId}, {monthYear}, {ownerId}, now() + make_interval(secs => {durationSeconds}),
-						{emptyJson}, {concurrencyStamp}, now()
-					)
+					INSERT INTO "HR_PayrollMonthLocks" ("Id", "TenantId", "MonthYear", "OwnerId", "ExpiresAt", "ExtraProperties", "ConcurrencyStamp", "CreationTime")
+					VALUES ({lockId}, {tenantId}, {monthYear}, {ownerId}, now() + make_interval(secs => {durationSeconds}), {EmptyJson}, {concurrencyStamp}, now())
 					ON CONFLICT ("TenantId", "MonthYear") DO UPDATE
-					SET "Id" = EXCLUDED."Id",
-						"OwnerId" = EXCLUDED."OwnerId",
-						"ExpiresAt" = EXCLUDED."ExpiresAt",
-						"ConcurrencyStamp" = EXCLUDED."ConcurrencyStamp",
-						"CreationTime" = EXCLUDED."CreationTime"
+					SET "Id" = EXCLUDED."Id", "OwnerId" = EXCLUDED."OwnerId", "ExpiresAt" = EXCLUDED."ExpiresAt",
+						"ExtraProperties" = EXCLUDED."ExtraProperties", "ConcurrencyStamp" = EXCLUDED."ConcurrencyStamp",
+						"CreationTime" = EXCLUDED."CreationTime", "CreatorId" = NULL
 					WHERE "HR_PayrollMonthLocks"."ExpiresAt" <= now()
 					""");
 				return affected == 1;
 			}
 
+			// Serialize null-tenant (host) acquisitions because IX_HR_PayrollMonthLocks_Tenant_Month treats NULLs as distinct.
+			await db.Database.ExecuteSqlInterpolatedAsync(
+				$"SELECT pg_advisory_xact_lock(hashtext('hr-payroll-month-lock-host'), hashtext({monthYear}))");
 			await db.Database.ExecuteSqlInterpolatedAsync($"""
 				DELETE FROM "HR_PayrollMonthLocks"
-				WHERE "TenantId" IS NULL
-					AND "MonthYear" = {monthYear}
-					AND "ExpiresAt" <= now()
+				WHERE "TenantId" IS NULL AND "MonthYear" = {monthYear} AND "ExpiresAt" <= now()
 				""");
 			var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
 				INSERT INTO "HR_PayrollMonthLocks" (
@@ -132,7 +125,7 @@ public class EfCorePayrollMonthLockStore(
 				)
 				SELECT
 					{lockId}, NULL, {monthYear}, {ownerId}, now() + make_interval(secs => {durationSeconds}),
-					{emptyJson}, {concurrencyStamp}, now()
+					{EmptyJson}, {concurrencyStamp}, now()
 				WHERE NOT EXISTS (
 					SELECT 1 FROM "HR_PayrollMonthLocks"
 					WHERE "TenantId" IS NULL AND "MonthYear" = {monthYear}
@@ -166,19 +159,24 @@ public class EfCorePayrollMonthLockStore(
 				x.MonthYear == monthYear &&
 				x.TenantId == tenantId));
 
-		if (existing != null)
-		{
-			if (existing.ExpiresAt > now) return false;
-			await payrollMonthLockRepository.DeleteAsync(existing, autoSave: true);
-		}
-		await payrollMonthLockRepository.InsertAsync(
-			new PayrollMonthLock(guidGenerator.Create(), tenantId, monthYear, ownerId, now.Add(leaseDuration)),
-			autoSave: true);
+			if (existing != null)
+			{
+				if (existing.ExpiresAt > now) return false;
+				await payrollMonthLockRepository.DeleteAsync(existing, autoSave: true);
+			}
+			await payrollMonthLockRepository.InsertAsync(
+				new PayrollMonthLock(guidGenerator.Create(), tenantId, monthYear, ownerId, now.Add(leaseDuration)),
+				autoSave: true);
 			return true;
 		}
-		catch (DbUpdateException)
+		catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
 		{
 			return false;
 		}
 	}
+
+	private static bool IsUniqueConstraintViolation(DbUpdateException exception) =>
+		exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } ||
+		exception.InnerException is System.Data.Common.DbException dbException &&
+		dbException.Message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase);
 }

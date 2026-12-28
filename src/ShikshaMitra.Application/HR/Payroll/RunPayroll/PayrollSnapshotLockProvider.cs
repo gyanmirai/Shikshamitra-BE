@@ -35,7 +35,8 @@ public class PayrollSnapshotLockProvider(
 		Exception? renewalFailure = null;
 		async Task CheckLeaseAsync()
 		{
-			if (renewalFailure != null) throw new BusinessException(HRErrorCodes.PayrollPreviewStale, innerException: renewalFailure);
+			var failure = Volatile.Read(ref renewalFailure);
+			if (failure != null) throw new BusinessException(HRErrorCodes.PayrollPreviewStale, innerException: failure);
 			await RenewAsync(monthYear, tenantId, ownerId);
 		}
 		async Task RenewLoopAsync()
@@ -46,7 +47,7 @@ public class PayrollSnapshotLockProvider(
 				while (await timer.WaitForNextTickAsync(cancellation.Token)) await RenewAsync(monthYear, tenantId, ownerId);
 			}
 			catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-			catch (Exception ex) { renewalFailure = ex; }
+			catch (Exception ex) { Volatile.Write(ref renewalFailure, ex); }
 		}
 		var renewal = RenewLoopAsync();
 		try

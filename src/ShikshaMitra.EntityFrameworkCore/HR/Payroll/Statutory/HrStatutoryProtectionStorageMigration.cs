@@ -73,17 +73,15 @@ internal sealed class HrStatutoryProtectionStorageMigration : DbCommandIntercept
 	private static async Task ConvertPayrollDetailsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
 		EmployeeFieldProtection protection, CancellationToken cancellationToken)
 	{
+		const string countSql = """SELECT count(*) FROM "AppEmployeePayrollDetails" WHERE "EpfNumber" IS NOT NULL OR "UanNumber" IS NOT NULL""";
 		const string select = """
 			SELECT p."Id", e."TenantId", p."EpfNumber", p."UanNumber"
 			FROM "AppEmployeePayrollDetails" p JOIN "AppEmployees" e ON e."Id" = p."EmployeeId"
-			WHERE (p."EpfNumber" IS NOT NULL OR p."UanNumber" IS NOT NULL)
-				AND (@after IS NULL OR p."Id" > @after)
+			WHERE (p."EpfNumber" IS NOT NULL OR p."UanNumber" IS NOT NULL) AND (@after IS NULL OR p."Id" > @after)
 			ORDER BY p."Id" LIMIT @take
 			""";
-		const string update = """
-			UPDATE "AppEmployeePayrollDetails" SET "EpfNumber" = @epf, "UanNumber" = @uan WHERE "Id" = @id
-			""";
-		await ConvertBatchesAsync(connection, transaction, select, 100,
+		const string update = """UPDATE "AppEmployeePayrollDetails" SET "EpfNumber" = @epf, "UanNumber" = @uan WHERE "Id" = @id""";
+		await ConvertBatchesAsync(connection, transaction, countSql, select, 100,
 			reader => (Id: reader.GetGuid(0), Tenant: Tenant(reader, 1), Epf: Text(reader, 2), Uan: Text(reader, 3)),
 			row => row.Id, async row =>
 			{
@@ -98,18 +96,15 @@ internal sealed class HrStatutoryProtectionStorageMigration : DbCommandIntercept
 	private static async Task ConvertStatutoryVersionsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
 		EmployeeFieldProtection protection, CancellationToken cancellationToken)
 	{
+		const string countSql = """SELECT count(*) FROM "HR_EmployeeStatutoryProfileVersions" WHERE "PfNumber" IS NOT NULL OR "UanNumber" IS NOT NULL OR "EsicInsuranceNumber" IS NOT NULL""";
 		const string select = """
 			SELECT "Id", "TenantId", "PfNumber", "UanNumber", "EsicInsuranceNumber"
 			FROM "HR_EmployeeStatutoryProfileVersions"
-			WHERE ("PfNumber" IS NOT NULL OR "UanNumber" IS NOT NULL OR "EsicInsuranceNumber" IS NOT NULL)
-				AND (@after IS NULL OR "Id" > @after)
+			WHERE ("PfNumber" IS NOT NULL OR "UanNumber" IS NOT NULL OR "EsicInsuranceNumber" IS NOT NULL) AND (@after IS NULL OR "Id" > @after)
 			ORDER BY "Id" LIMIT @take
 			""";
-		const string update = """
-			UPDATE "HR_EmployeeStatutoryProfileVersions"
-			SET "PfNumber" = @pf, "UanNumber" = @uan, "EsicInsuranceNumber" = @esic WHERE "Id" = @id
-			""";
-		await ConvertBatchesAsync(connection, transaction, select, 100,
+		const string update = """UPDATE "HR_EmployeeStatutoryProfileVersions" SET "PfNumber" = @pf, "UanNumber" = @uan, "EsicInsuranceNumber" = @esic WHERE "Id" = @id""";
+		await ConvertBatchesAsync(connection, transaction, countSql, select, 100,
 			reader => (Id: reader.GetGuid(0), Tenant: Tenant(reader, 1), Pf: Text(reader, 2), Uan: Text(reader, 3), Esic: Text(reader, 4)),
 			row => row.Id, async row =>
 			{
@@ -123,10 +118,13 @@ internal sealed class HrStatutoryProtectionStorageMigration : DbCommandIntercept
 	}
 
 	private static async Task ConvertBatchesAsync<T>(NpgsqlConnection connection, NpgsqlTransaction transaction,
-		string selectSql, int batchSize, Func<NpgsqlDataReader, T> read, Func<T, Guid> id,
+		string countSql, string selectSql, int batchSize, Func<NpgsqlDataReader, T> read, Func<T, Guid> id,
 		Func<T, Task> convert, CancellationToken cancellationToken)
 	{
+		await using var count = new NpgsqlCommand(countSql, connection, transaction);
+		var expected = (long)(await count.ExecuteScalarAsync(cancellationToken))!;
 		Guid? after = null;
+		long converted = 0;
 		while (true)
 		{
 			var rows = new List<T>(batchSize);
@@ -138,9 +136,11 @@ internal sealed class HrStatutoryProtectionStorageMigration : DbCommandIntercept
 				while (await reader.ReadAsync(cancellationToken)) rows.Add(read(reader));
 			}
 			if (rows.Count == 0) break;
-			foreach (var row in rows) await convert(row);
+			foreach (var row in rows) { await convert(row); converted++; }
 			after = id(rows[^1]);
 		}
+		if (converted != expected || (long)(await count.ExecuteScalarAsync(cancellationToken))! != expected)
+			throw new InvalidOperationException("HR statutory storage conversion row verification failed.");
 	}
 
 	private static async Task UpdateOneAsync(NpgsqlCommand command, CancellationToken cancellationToken)

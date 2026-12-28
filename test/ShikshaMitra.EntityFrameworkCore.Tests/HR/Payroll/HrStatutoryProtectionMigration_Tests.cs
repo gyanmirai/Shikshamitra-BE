@@ -49,8 +49,10 @@ public class HrStatutoryProtectionMigration_Tests
 		var tenantId = Guid.NewGuid();
 		var employeeId = Guid.NewGuid();
 		var payrollId = Guid.NewGuid();
+		var partialPayrollId = Guid.NewGuid();
 		var statutoryId = Guid.NewGuid();
 		var nullStatutoryId = Guid.NewGuid();
+		var otherEmployeeId = Guid.NewGuid();
 
 		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 			.UseNpgsql(connection.ConnectionString).Options);
@@ -63,12 +65,15 @@ public class HrStatutoryProtectionMigration_Tests
 
 		await db.Database.ExecuteSqlInterpolatedAsync($"""
 			INSERT INTO "AppEmployees" ("Id", "TenantId") VALUES ({employeeId}, {tenantId});
+			INSERT INTO "AppEmployees" ("Id", "TenantId") VALUES ({otherEmployeeId}, {tenantId});
 			INSERT INTO "AppEmployeePayrollDetails" ("Id", "EmployeeId", "EpfNumber", "UanNumber")
 			VALUES ({payrollId}, {employeeId}, {Epf}, {Uan});
+			INSERT INTO "AppEmployeePayrollDetails" ("Id", "EmployeeId", "EpfNumber", "UanNumber")
+			VALUES ({partialPayrollId}, {otherEmployeeId}, {Epf}, NULL);
 			INSERT INTO "HR_EmployeeStatutoryProfileVersions" ("Id", "TenantId", "EmployeeId", "PfNumber", "UanNumber", "EsicInsuranceNumber")
 			VALUES ({statutoryId}, {tenantId}, {employeeId}, {Epf}, {Uan}, {Esic});
 			INSERT INTO "HR_EmployeeStatutoryProfileVersions" ("Id", "TenantId", "EmployeeId", "PfNumber", "UanNumber", "EsicInsuranceNumber")
-			VALUES ({nullStatutoryId}, {tenantId}, {employeeId}, NULL, NULL, NULL);
+			VALUES ({nullStatutoryId}, NULL, {employeeId}, NULL, NULL, NULL);
 			""");
 
 		var settings = new Dictionary<string, string?> { [MaintenanceSetting] = "false" };
@@ -107,6 +112,10 @@ public class HrStatutoryProtectionMigration_Tests
 		Encoding.UTF8.GetString(protection.Decrypt(tenantId, "Statutory.UanNumber", Convert.FromBase64String(statUan))).ShouldBe(Uan);
 		Encoding.UTF8.GetString(protection.Decrypt(tenantId, "Statutory.EsicInsuranceNumber", Convert.FromBase64String(statEsic))).ShouldBe(Esic);
 
+		var partialEpf = await ScalarAsync<string>(connectionString, $"SELECT \"EpfNumber\" FROM \"AppEmployeePayrollDetails\" WHERE \"Id\" = '{partialPayrollId}'");
+		Encoding.UTF8.GetString(protection.Decrypt(tenantId, "Payroll.EpfNumber", Convert.FromBase64String(partialEpf))).ShouldBe(Epf);
+		(await ScalarAsync<object>(connectionString, $"SELECT \"UanNumber\" FROM \"AppEmployeePayrollDetails\" WHERE \"Id\" = '{partialPayrollId}'"))
+			.ShouldBe(DBNull.Value);
 		(await ScalarAsync<object>(connectionString, $"SELECT \"PfNumber\" FROM \"HR_EmployeeStatutoryProfileVersions\" WHERE \"Id\" = '{nullStatutoryId}'"))
 			.ShouldBe(DBNull.Value);
 	}

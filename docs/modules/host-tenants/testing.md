@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-12-27
+updated_on: 2026-12-28
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -25,6 +25,10 @@ git diff --check
 ```
 
 ## Coverage
+
+Run [SchoolDynamicClaims_Tests](../../../test/ShikshaMitra.HttpApi.Tests/Security/SchoolDynamicClaims_Tests.cs) for ordinary claim parity, removal of the last role, cross-school identities, account deactivation, cancellation and extended identities.
+With one issued session, verify a denial on both the session catalogue and the protected endpoint, then remove the denial and verify restoration.
+After removing the last role, compare the remaining permissions with independent direct grants.
 
 Run the `Session_permissions_` cases in `PermissionConsistencyApi_Tests` to compare the signed-in school’s compact permission list with the full self catalogue.
 Check that a stale admin claim cannot hide revocation, that prior denials take effect, and that inactive and cross-school identities fail closed.

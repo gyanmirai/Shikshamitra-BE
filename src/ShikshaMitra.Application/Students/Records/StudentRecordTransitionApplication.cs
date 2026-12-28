@@ -27,9 +27,9 @@ namespace ShikshaMitra.Students.Records;
 public partial class StudentRecordTransitionApplication(IRepository<StudentRecordTransition, Guid> transitions,
 	IRepository<StudentRecordTransitionEvent, Guid> events, IStudentRepository students,
 	IRepository<StudentEnrollment, Guid> enrollments, StudentRecordsAccessService access,
-	StudentRecordTransitionReadinessService readiness, StudentRecordRenewalCoordinator renewals,
+	StudentRecordTransitionReadinessService readiness,
 	StudentRecordTransitionCorrectionService corrections, IPermissionChecker permissions,
-	IdentityUserManager users, ICurrentPrincipalAccessor principals, StudentRecordTransitionAuthorityService authority, StudentRecordAdmissionReturnService admissionReturns) : ApplicationService, ITransientDependency
+	IdentityUserManager users, ICurrentPrincipalAccessor principals, StudentRecordTransitionAuthorityService authority) : ApplicationService, ITransientDependency
 {
 	public async Task ApplyOrScheduleAsync(Guid id)
 	{
@@ -95,9 +95,10 @@ public partial class StudentRecordTransitionApplication(IRepository<StudentRecor
 		{ await MarkExceptionAsync(failedId, "Students:Records:ConcurrencyConflict"); }
 	}
 
-	private static bool IsApplicable(StudentRecordTransition item) => item.Status is "Approved" or "Scheduled" or "Held";
+	private static bool IsSupported(StudentRecordTransition item) => StudentSchoolExitOutstanding.IsExit(item.Outcome) || item.Outcome == "Correction";
+	private static bool IsApplicable(StudentRecordTransition item) => IsSupported(item) && item.Status is "Approved" or "Scheduled" or "Held";
 
-	private static bool IsBatchBlocker(StudentRecordTransition item) => item.Status is "Submitted" or "Rejected" or "Cancelled" or "Exception";
+	private static bool IsBatchBlocker(StudentRecordTransition item) => IsSupported(item) && item.Status is "Submitted" or "Rejected" or "Cancelled" or "Exception";
 
 	private static bool IsDue(StudentRecordTransition item, StudentRecordsPolicy policy, DateTime today) =>
 		item.EffectiveDate <= today || StudentSchoolExitOutstanding.IsExit(item.Outcome) && policy.Transitions.RosterRemovalTiming == "Approval";
@@ -129,34 +130,17 @@ public partial class StudentRecordTransitionApplication(IRepository<StudentRecor
 		else await ApplyCoreAsync(item, policy, exitReadiness);
 		await transitions.UpdateAsync(item);
 		await events.InsertAsync(new(GuidGenerator.Create(), CurrentTenant.Id!.Value, item.Id, CurrentUser.Id!.Value,
-			item.Status == "AwaitingAdmission" ? "AdmissionOpened" : item.Status == "AwaitingRenewal" ? "RenewalOpened" : "Applied", item.CurrentApprovalStage, item.Reason));
+			"Applied", item.CurrentApprovalStage, item.Reason));
 	}
 	private async Task ApplyCoreAsync(StudentRecordTransition item, StudentRecordsPolicy policy, StudentRecordTransitionPreviewRowDto? currentExitReadiness = null)
 	{
-		if (item.ReturnHandoffId.HasValue) { await admissionReturns.StartApprovedAsync(item); return; }
+		if (!StudentSchoolExitOutstanding.IsExit(item.Outcome)) throw new BusinessException("Students:Records:InvalidTransition");
 		var input = JsonSerializer.Deserialize<StudentRecordTransitionInput>(item.InputJson)!;
-		var row = currentExitReadiness ?? await readiness.PreviewAsync(item.AcademicYearId, input, policy, false, validateDate: false, frozenRollRule: item.GetOnboardingRollRule());
+		var row = currentExitReadiness ?? await readiness.PreviewAsync(item.AcademicYearId, input, policy, false, validateDate: false);
 		if (!row.Ready) throw new BusinessException(row.Issues[0].Code).WithData("Issues", string.Join(" ", row.Issues.Select(x => x.Message)));
 		await RequireOutstandingApprovalAsync(item, row);
 		var source = await readiness.GetSourceAsync(item.StudentId, item.AcademicYearId);
 		if (StudentRecordTransitionReadinessService.Capture(source.Student, source.Enrollment) != item.BeforeJson) throw new BusinessException("Students:Records:StaleSnapshot");
-		if (item.Outcome is "Promote" or "Repeat" or "Return")
-		{
-			if (item.Outcome == "Return" || policy.Transitions.AnnualRenewalMode == "ShortChecklist")
-			{
-				var renewal = await renewals.CreateAsync(item, input); item.WaitForRenewal(renewal.Id); return;
-			}
-			var (standard, division) = await readiness.ValidateTargetAsync(item.StudentId, item.AcademicYearId, input.TargetAcademicYearId!.Value, input.TargetStandardId!.Value, input.TargetDivisionId!.Value, input.RollNumber);
-			var next = await readiness.ActivateTargetEnrollmentAsync(item.StudentId, input.TargetAcademicYearId.Value, input.TargetStandardId.Value, input.TargetDivisionId.Value, input.RollNumber, effectiveDate: item.EffectiveDate);
-			await LazyServiceProvider.LazyGetRequiredService<HouseManagement.HouseManagementPlacementService>()
-				.DeactivateAsync(source.Enrollment, item.EffectiveDate);
-			await enrollments.UpdateAsync(source.Enrollment);
-			var stage = standard.EducationMediumStage; var medium = stage.EducationMedium;
-			source.Student.UpdateAcademicPlacementAndRoll(input.TargetAcademicYearId.Value, medium.EducationBoardId, medium.Id, stage.Id, standard.Id, input.TargetDivisionId.Value, input.RollNumber,
-				StudentOnboardingAppService.IsIdentifierGroupLocked(division.ExtraProperties, input.TargetAcademicYearId.Value, "roll"));
-			source.Student.ChangeOperationalStatus(StudentStatus.Active, item.Reason); await students.UpdateAsync(source.Student);
-			item.Apply(next.Id, StudentRecordTransitionReadinessService.Capture(source.Student, next), Clock.Now); return;
-		}
 		if (item.Outcome is "Graduate" or "Withdraw" or "Transfer")
 		{
 			if (item.Outcome == "Withdraw")
@@ -175,7 +159,7 @@ public partial class StudentRecordTransitionApplication(IRepository<StudentRecor
 	private async Task RequireOutstandingApprovalAsync(StudentRecordTransition item, StudentRecordTransitionPreviewRowDto row)
 	{
 		if (row.OutstandingItems.Count == 0) return;
-		var approvals = await events.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.TransitionId == item.Id && (x.Action == "Approved" || x.Action == "OutstandingApproved"));
+		var approvals = await events.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.TransitionId == item.Id && (x.Action == "Approved" || x.Action == "OutstandingApproved" || x.Action == "DirectExitAuthorized"));
 		StudentSchoolExitOutstanding.RequireApprovedEvidence(item, row, approvals.ToArray());
 		await authority.ValidateAsync(item);
 	}
@@ -198,7 +182,7 @@ public partial class StudentRecordTransitionApplication(IRepository<StudentRecor
 		using (var read = UnitOfWorkManager.Begin(requiresNew: true, isTransactional: true))
 		{
 			var item = await transitions.GetAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id);
-			if (!IsApplicable(item) && !(retryException && item.Status == "Exception")) return;
+			if (!IsSupported(item) || !IsApplicable(item) && !(retryException && item.Status == "Exception")) return;
 			actor = item.LastApprovedBy ?? item.RequestedBy;
 			if (item.Status == "Exception") { item.Retry(); await transitions.UpdateAsync(item); }
 			await read.CompleteAsync();

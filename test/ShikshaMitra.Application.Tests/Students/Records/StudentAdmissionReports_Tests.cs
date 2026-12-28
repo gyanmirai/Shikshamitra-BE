@@ -174,9 +174,18 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				await GetRequiredService<IRepository<StudentOnboardingEvent, Guid>>().InsertAsync(activation);
 			}
 			if (reviewedReturn)
-				await GetRequiredService<IRepository<StudentRecordReturnHandoff, Guid>>().InsertAsync(
-					new(Guid.NewGuid(), TestTenantId, student.Id, student.AcademicYearId.Value, application.Id, "FreshApplication",
-						$"report-return-{student.Id:N}", "{}", "{}"));
+			{
+				// Materialize a historical handoff as persisted evidence, without a creation command.
+				var handoff = (StudentRecordReturnHandoff)Activator.CreateInstance(typeof(StudentRecordReturnHandoff), nonPublic: true)!;
+				var properties = new (string Name, object Value)[]
+				{
+					(nameof(handoff.Id), Guid.NewGuid()), (nameof(handoff.TenantId), TestTenantId), (nameof(handoff.StudentId), student.Id),
+					(nameof(handoff.AcademicYearId), student.AcademicYearId!.Value), (nameof(handoff.AdmissionApplicationId), application.Id),
+					(nameof(handoff.Route), "FreshApplication"), (nameof(handoff.IdempotencyKey), $"report-return-{student.Id:N}")
+				};
+				foreach (var (name, value) in properties) typeof(StudentRecordReturnHandoff).GetProperty(name)!.SetValue(handoff, value);
+				await GetRequiredService<IRepository<StudentRecordReturnHandoff, Guid>>().InsertAsync(handoff);
+			}
 		});
 		return student;
 	}

@@ -135,6 +135,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		services.AddSingleton<ShikshaMitra.Middleware.AttendanceDeviceAdmission>();
 		services.AddSingleton<HrReadActivationWarmup>();
 		services.AddHostedService(provider => provider.GetRequiredService<HrReadActivationWarmup>());
+		services.AddSingleton<HttpPipelinePreparation>();
+		services.AddHostedService(provider => provider.GetRequiredService<HttpPipelinePreparation>());
 		services.AddHostedService<HrReportingWakeupWorker>();
 		services.AddAttendanceMailQueue(configuration);
 		services.AddRateLimiter(options =>
@@ -235,6 +237,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		{
 			options.IsDynamicClaimsEnabled = true;
 		});
+		context.Services.PostConfigure<AbpClaimsPrincipalFactoryOptions>(
+			ShikshaMitra.OpenIddict.SchoolDynamicClaimsContributor.Configure);
 
 		context.Services.AddControllers(options =>
 		{
@@ -584,7 +588,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 
 		app.UseCorrelationId();
 		app.UseStaticFiles();
-		app.UseRouting();
+		context.ServiceProvider.GetRequiredService<HttpPipelinePreparation>().UseRouting(app);
 		app.UseRateLimiter();
 		app.UseCors();
 		app.Use(next => httpContext =>

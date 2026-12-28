@@ -131,9 +131,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 
 	private StudentRecordTransitionApplication FaultedTransitionApplication(IRepository<StudentRecordTransition, Guid> repository) => new(repository,
 		GetRequiredService<IRepository<StudentRecordTransitionEvent, Guid>>(), _studentRepository, _studentEnrollmentRepository,
-		GetRequiredService<StudentRecordsAccessService>(), GetRequiredService<StudentRecordTransitionReadinessService>(), GetRequiredService<StudentRecordRenewalCoordinator>(),
+		GetRequiredService<StudentRecordsAccessService>(), GetRequiredService<StudentRecordTransitionReadinessService>(),
 		GetRequiredService<StudentRecordTransitionCorrectionService>(), GetRequiredService<IPermissionChecker>(), GetRequiredService<IdentityUserManager>(),
-		_principalAccessor, GetRequiredService<StudentRecordTransitionAuthorityService>(), GetRequiredService<StudentRecordAdmissionReturnService>()) { LazyServiceProvider = TransactionalApplyServices() };
+		_principalAccessor, GetRequiredService<StudentRecordTransitionAuthorityService>()) { LazyServiceProvider = TransactionalApplyServices() };
 
 	private StudentRecordChangeApplication FaultedChangeApplication(IRepository<StudentRecordChange, Guid> repository) => new(repository,
 		GetRequiredService<IRepository<StudentRecordChangeDecision, Guid>>(), GetRequiredService<StudentRecordPayloadService>(), GetRequiredService<StudentRecordsAccessService>(),

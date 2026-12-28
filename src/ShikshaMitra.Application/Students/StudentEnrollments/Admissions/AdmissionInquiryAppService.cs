@@ -368,9 +368,6 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 	public Task<AdmissionInquiryDto> CreateAsync(CreateAdmissionInquiryDto input) =>
 		CreateCoreAsync(input, isPublic: false, publicAssignmentProfileId: null);
 
-	internal Task<AdmissionInquiryDto> CreateForReturnAsync(CreateAdmissionInquiryDto input, Student student) =>
-		CreateCoreAsync(input, isPublic: false, publicAssignmentProfileId: null, returningStudent: student);
-
 	[AllowAnonymous, RemoteService(false)]
 	public Task<AdmissionInquiryDto> CreateFromPublicLinkAsync(CreateAdmissionInquiryDto input,
 		Guid? assignmentProfileId, Guid? inquiryFormDefinitionId = null) =>
@@ -386,7 +383,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 	}
 
 	private async Task<AdmissionInquiryDto> CreateCoreAsync(CreateAdmissionInquiryDto input, bool isPublic,
-		Guid? publicAssignmentProfileId, Guid? publicFormDefinitionId = null, Student? returningStudent = null,
+		Guid? publicAssignmentProfileId, Guid? publicFormDefinitionId = null,
 		AdmissionPublicInquiryVerifiedParentService.Child? verifiedParent = null)
 	{
 		if (isPublic && verifiedParent == null && (input.ExistingParentApplicantId.HasValue || input.ExistingFamilyId.HasValue))
@@ -423,7 +420,6 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var values = input.FormValues.GroupBy(item => item.FieldCode, StringComparer.OrdinalIgnoreCase)
 			.ToDictionary(group => group.Key, group => UnwrapValue(group.Last().ValueJson), StringComparer.OrdinalIgnoreCase);
 		AdmissionFormDto? publicSource = null;
-		var returningContact = returningStudent == null ? null : new { input.GuardianFirstName, input.GuardianLastName, input.GuardianPhone, input.GuardianEmail };
 		var inquiryFields = new List<AdmissionFormFieldDefinition>();
 		IReadOnlySet<string>? inquiryVisibleFieldCodes = null;
 		int? coreFieldPolicyVersion = null;
@@ -519,12 +515,6 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		}
 		AdmissionInquiryConfiguredFields.ApplyOperationalValues(inquiryFields, values, input, isPublic);
 		input.Email ??= input.GuardianEmail;
-		if (returningContact != null)
-		{
-			input.GuardianFirstName = returningContact.GuardianFirstName; input.GuardianLastName = returningContact.GuardianLastName;
-			input.GuardianPhone = returningContact.GuardianPhone; input.GuardianEmail = returningContact.GuardianEmail;
-			input.Email = returningContact.GuardianEmail;
-		}
 		AdmissionCoreFieldPolicy.EnsureParentEmail(coreFieldPolicyVersion, input.GuardianEmail);
 		if (string.IsNullOrWhiteSpace(input.ApplicantName))
 			input.ApplicantName = string.Join(" ", new[] { input.ApplicantFirstName, input.ApplicantLastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
@@ -649,7 +639,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var guardian = family.PrimaryGuardianId.HasValue ? await guardianRepository.FindAsync(family.PrimaryGuardianId.Value) : null;
 		var newGuardian = guardian == null;
 		if (newGuardian && !input.FamilyLinkOnly) { guardian = new AdmissionGuardian(GuidGenerator.Create(), CurrentTenant.Id, family.Id, input.GuardianFirstName, input.GuardianLastName, input.GuardianPhone, input.GuardianEmail, AdmissionGuardianRelationship.Parent, true); family.SetPrimaryGuardian(guardian.Id); }
-		var applicant = new AdmissionApplicant(GuidGenerator.Create(), CurrentTenant.Id, family.Id, input.ApplicantFirstName, returningStudent?.MiddleName, input.ApplicantLastName, input.ApplicantDateOfBirth, returningStudent?.AdditionalDetail?.Gender?.ToString(), returningStudent?.Id, GuidGenerator.Create());
+		var applicant = new AdmissionApplicant(GuidGenerator.Create(), CurrentTenant.Id, family.Id, input.ApplicantFirstName, null, input.ApplicantLastName, input.ApplicantDateOfBirth, null, null, GuidGenerator.Create());
 		if (input.FamilyLinkOnly)
 		{
 			AdmissionSiblingFamilyLink.CaptureContact(applicant, input.GuardianFirstName, input.GuardianLastName, phone, input.GuardianEmail);
@@ -662,12 +652,12 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			values.TryGetValue(field.Code, out var value) &&
 			!string.IsNullOrWhiteSpace(value)))
 		{
-			// A return captures fresh answers without modifying shared family or permanent identity.
-			if ((returningStudent != null || selectedParent != null) && field.BindingKey is "Guardian.FirstName" or "Guardian.LastName" or "Guardian.Mobile" or "Guardian.Email") continue;
+			// Keep the verified selected parent contact.
+			if (selectedParent != null && field.BindingKey is "Guardian.FirstName" or "Guardian.LastName" or "Guardian.Mobile" or "Guardian.Email") continue;
 			if (field.BindingKey == "Family.SiblingStudentIds")
 			{
 				var siblingIds = AdmissionStudentProfileMapping.ReadSiblings(values[field.Code]) ?? [];
-				if (siblingIds.Contains(returningStudent?.Id ?? applicant.ReservedStudentId))
+				if (siblingIds.Contains(applicant.ReservedStudentId))
 					throw new BusinessException("Admissions:InvalidSiblingSelection");
 				await LazyServiceProvider.LazyGetRequiredService<StudentScopeAccessService>().EnsureCanAccessStudentsAsync(siblingIds, nameof(CreateAsync));
 			}
@@ -697,7 +687,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 				.GroupBy(field => field.BindingKey!, StringComparer.OrdinalIgnoreCase)
 				.ToDictionary(group => group.Key, group => values[group.Last().Code], StringComparer.OrdinalIgnoreCase), guardian);
 		}
-		if (returningStudent == null && selectedParent == null && configuredContact.Relationship != null)
+		if (selectedParent == null && configuredContact.Relationship != null)
 			AdmissionPrimaryContactSelection.Capture(applicant, configuredContact.Relationship,
 				string.Join(" ", new[] { input.GuardianFirstName, input.GuardianLastName }.Where(value => !string.IsNullOrWhiteSpace(value))),
 				phone, input.GuardianEmail, input.GuardianResponsibilityConfirmed, CurrentUser.Id, Clock.Now, isPublic);

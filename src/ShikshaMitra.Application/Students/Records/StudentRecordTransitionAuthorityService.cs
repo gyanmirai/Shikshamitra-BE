@@ -36,7 +36,7 @@ public class StudentRecordTransitionAuthorityService(IdentityUserManager users, 
 	public async Task ValidateAsync(StudentRecordTransition item)
 	{
 		var rule = JsonSerializer.Deserialize<StudentRecordsChangeRule>(item.ApprovalRuleJson)!;
-		if (item.ApprovalStageCount == 0) { await ValidateActorAsync(item.RequestedBy, ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create, null); return; }
+		if (item.ApprovalStageCount == 0) { await ValidateActorAsync(item.RequestedBy, ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create, item.GetDirectSchoolExitEvidence() != null ? ["admin"] : null); return; }
 		var approvals = await events.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.TransitionId == item.Id && x.Action == "Approved");
 		for (var stage = 1; stage <= item.ApprovalStageCount; stage++)
 		{

@@ -61,7 +61,14 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		var otherGuardianId = Guid.NewGuid();
 		var memberId = Guid.NewGuid();
 		var assignmentId = Guid.NewGuid();
-		var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(5.5));
+		// The selected school hierarchy can belong to a past or future academic year.
+		await InTenantAsync(factory, async services =>
+		{
+			var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(factory.SeededAcademicYearId);
+			var serviceDate = DateOnly.FromDateTime(year.StartDate).AddDays(1);
+			factory.Clock.Override = serviceDate.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc);
+		});
+		var today = DateOnly.FromDateTime(factory.Clock.Now);
 		var start = today.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
 		var medium = $"?academicYearId={factory.SeededAcademicYearId}&academicMediumId={factory.SeededMediumId}";
 		var stop = await PostResultAsync<TransportStopDto>(admin, $"/api/transport/stops{medium}",
@@ -69,7 +76,7 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		var route = await PostResultAsync<TransportRouteDto>(admin, $"/api/transport/routes{medium}",
 			new CreateUpdateTransportRouteDto { RouteName = "Cancellation route", RouteCode = "CANCEL", RouteType = "pickup",
 				Distance = 2, StartPoint = "School", EndPoint = "Stop",
-				PickupSchedule = new TransportScheduleDto { StartTime = DateTimeOffset.UtcNow.Date.AddHours(7), EndTime = DateTimeOffset.UtcNow.Date.AddHours(8) } });
+				PickupSchedule = new TransportScheduleDto { StartTime = start.AddHours(7), EndTime = start.AddHours(8) } });
 		await InTenantAsync(factory, async services =>
 		{
 			var adminRole = await services.GetRequiredService<IIdentityRoleRepository>().FindByNormalizedNameAsync("ADMIN");

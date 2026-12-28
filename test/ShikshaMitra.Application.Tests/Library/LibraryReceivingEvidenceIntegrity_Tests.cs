@@ -1,11 +1,14 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Receiving;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Uow;
 using Volo.Abp.Users;
 using Xunit;
 
@@ -27,6 +30,38 @@ public class LibraryReceivingEvidenceIntegrity_Tests : ShikshaMitraApplicationTe
 			(await GetRequiredService<IRepository<LibraryStockReceiptCommand, Guid>>().CountAsync()).ShouldBe(1);
 		});
 		receipt.ExpectedCopyCount.ShouldBe(1);
+	}
+
+	[Theory]
+	[InlineData(false, false)]
+	[InlineData(false, true)]
+	[InlineData(true, false)]
+	[InlineData(true, true)]
+	public async Task Save_Should_Detect_Implicit_Receipt_Edits_And_Preserve_Change_Detection(bool useAsync, bool autoDetect)
+	{
+		using var school = LibraryCopyLifecycleTestFixture.EnterSchool(ServiceProvider);
+		var catalog = await WithUnitOfWorkAsync(() => LibraryPolicyTestFixture.SeedAsync(ServiceProvider));
+		// A rejected save must unwind its unit of work instead of publishing its pending events.
+		using var unit = GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
+		var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		var receipt = await AddAsync(catalog);
+		db.ChangeTracker.AutoDetectChangesEnabled = autoDetect;
+		async Task SaveAsync()
+		{
+			if (useAsync) await db.SaveChangesAsync();
+			else db.SaveChanges();
+		}
+
+		await SaveAsync();
+		// ABP enables detection after a successful async save. A guard rejection occurs before ABP runs.
+		db.ChangeTracker.AutoDetectChangesEnabled.ShouldBe(useAsync || autoDetect);
+		db.ChangeTracker.AutoDetectChangesEnabled = autoDetect;
+
+		// Bypass the private setter without explicitly marking the tracked row modified.
+		typeof(LibraryStockReceipt).GetProperty(nameof(LibraryStockReceipt.SourceName))!.SetValue(receipt, "Changed donor");
+		var error = await Should.ThrowAsync<InvalidOperationException>(SaveAsync);
+		db.ChangeTracker.AutoDetectChangesEnabled.ShouldBe(autoDetect);
+		error.Message.ShouldContain("Committed stock receiving evidence");
 	}
 
 	[Theory]

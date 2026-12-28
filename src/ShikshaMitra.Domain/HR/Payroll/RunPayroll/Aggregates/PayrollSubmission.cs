@@ -5,7 +5,7 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public class PayrollSubmission : AggregateRoot<Guid>, IMultiTenant
+public partial class PayrollSubmission : AggregateRoot<Guid>, IMultiTenant
 {
 	public const string Pending = "Pending";
 	public const string Finalized = "Finalized";
@@ -75,7 +75,7 @@ public class PayrollSubmission : AggregateRoot<Guid>, IMultiTenant
 		Version++;
 		ResolvedAt = resolvedAt;
 		ReasonCode = reasonCode;
-		if (StageId.HasValue)
+		if (StageId.HasValue || CycleId.HasValue)
 		{
 			ResolvedByUserId = resolvedByUserId;
 			ResolutionReason = resolutionReason;

@@ -23,10 +23,10 @@ using Xunit;
 
 namespace ShikshaMitra.HR;
 
-public class StaffServiceBookApi_Tests(ShiftTenantTestFactory factory) : IClassFixture<ShiftTenantTestFactory>
+public partial class StaffServiceBookApi_Tests(ShiftTenantTestFactory factory) : IClassFixture<ShiftTenantTestFactory>
 {
 	[Fact]
-	public async Task Records_probation_correction_and_exit_separately_from_staff_status()
+	public async Task Failed_staff_exit_does_not_end_service_or_create_an_exit_entry()
 	{
 		var school = await SeedSchoolAsync(withActiveReport: true);
 		using var client = CreateClient(school.Tenant, school.Actor);
@@ -63,7 +63,8 @@ public class StaffServiceBookApi_Tests(ShiftTenantTestFactory factory) : IClassF
 		await RecordAsync(client, url, correction);
 		using var futureExit = await client.PostAsJsonAsync(url + "/milestones", Request(StaffServiceEventType.Exit, today.AddDays(1)));
 		await futureExit.ShouldRejectAsync(HRErrorCodes.ServiceBookExitTooEarly);
-		await RecordAsync(client, url, Request(StaffServiceEventType.Exit, today));
+		using var standalone = await client.PostAsJsonAsync(url + "/milestones", Request(StaffServiceEventType.Exit, today));
+		await standalone.ShouldRejectAsync(HRErrorCodes.ServiceBookExitUsesStaffStatus);
 		using var blockedStatus = await client.PutAsJsonAsync($"/api/employees/{school.Employee}/status",
 			new { employeeStatusType = 2, effectiveDate = today, remarks = "Employment ended" });
 		await blockedStatus.ShouldRejectAsync(HRErrorCodes.ReportingManagerHasActiveReports);
@@ -72,11 +73,11 @@ public class StaffServiceBookApi_Tests(ShiftTenantTestFactory factory) : IClassF
 		var book = (await client.GetFromJsonAsync<StaffServiceBookDto>(url))!;
 		book.StaffStatus.ShouldBe("Active");
 		book.ProbationDueDate.ShouldBeNull();
-		book.LastWorkingDay.ShouldBe(today);
+		book.LastWorkingDay.ShouldBeNull();
 		(await client.GetFromJsonAsync<StaffProbationDuePage>("/api/hr/staff-service-book/probation"))!
 			.Items.ShouldBeEmpty();
 		book.Entries.Single(entry => entry.Id == confirmation.Id).Superseded.ShouldBeTrue();
-		book.Entries.Count.ShouldBe(7);
+		book.Entries.Count.ShouldBe(6);
 
 		using var pdf = await client.GetAsync(url + "/inspection");
 		pdf.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -111,6 +112,9 @@ public class StaffServiceBookApi_Tests(ShiftTenantTestFactory factory) : IClassF
 		using (var response = await client.PutAsync(fileUrl + "/" + documentId, update))
 			response.IsSuccessStatusCode.ShouldBeTrue(await response.Content.ReadAsStringAsync());
 		(await client.GetByteArrayAsync(fileUrl + "/" + documentId)).ShouldBe(replacement);
+		(await RecordAsync(client, url, issue)).Id.ShouldBe(cite.Id);
+		var retried = (await client.GetFromJsonAsync<StaffServiceBookDto>(url))!.Entries.Single();
+		retried.DocumentVersionId.ShouldBe(cite.DocumentVersionId);
 		(await client.GetFromJsonAsync<StaffDocumentVersionDto[]>(url + "/versions/" + documentId))!.Length.ShouldBe(2);
 		using var delete = await client.DeleteAsync(fileUrl + "/" + documentId);
 		delete.IsSuccessStatusCode.ShouldBeTrue(await delete.Content.ReadAsStringAsync());
@@ -144,7 +148,10 @@ public class StaffServiceBookApi_Tests(ShiftTenantTestFactory factory) : IClassF
 		await services.GetRequiredService<IIdentityRoleRepository>().InsertAsync(role, true);
 		await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
 			new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: actor), true);
-		var employee = await services.GetRequiredService<EmployeeManager>().CreateEmployeeAsync(actor, role.Id,
+		var staff = Guid.NewGuid();
+		await services.GetRequiredService<IIdentityUserRepository>().InsertAsync(
+			new IdentityUser(staff, "staff", "staff@example.test", tenantId), true);
+		var employee = await services.GetRequiredService<EmployeeManager>().CreateEmployeeAsync(staff, role.Id,
 			"સેવા", "Example", null, "Service book test", EmployeeStatusType.Active, null, panNo: "ABCDE1234F",
 			adharNo: "123412341234", dateOfJoining: DateOnly.FromDateTime(DateTime.Today.AddMonths(-4)),
 			employeeGroup: EmployeeGroupType.NonTeaching);

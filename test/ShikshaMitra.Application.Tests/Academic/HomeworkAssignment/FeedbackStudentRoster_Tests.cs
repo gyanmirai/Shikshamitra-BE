@@ -1,8 +1,11 @@
 using System;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Homework;
+using ShikshaMitra.Academic.Reports;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.AcademicSetups;
@@ -11,17 +14,94 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.TenantSettings.Divisions;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
+using Volo.Abp.Security.Claims;
 using Xunit;
 
 namespace ShikshaMitra.Academic.HomeworkAssignment;
 
 public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 {
+	[Fact]
+	public Task Homework_feedback_respects_the_submission_division() => WithUnitOfWorkAsync(async () =>
+	{
+		using var tenant = Tenant.Change(TenantId);
+		using var administrator = AsAdmin();
+		await SeedAllocationAsync();
+		var medium = await GetRequiredService<IRepository<EducationMedium, Guid>>().GetAsync(AcademicMediumId);
+		var board = await GetRequiredService<IRepository<EducationBoard, Guid>>().GetAsync(medium.EducationBoardId);
+		var standard = await GetRequiredService<IRepository<Standard, Guid>>().GetAsync(StandardId);
+		var otherDivision = await GetRequiredService<IRepository<Division, Guid>>().InsertAsync(
+			new Division(Guid.NewGuid(), TenantId, "Other division", StandardId, 30, "OTHER"), autoSave: true);
+		var type = await GetRequiredService<HomeworkTypeManager>().CreateAsync(AcademicMediumId, "Scoped homework");
+		var homework = new HomeworkAssignmentEntity(Guid.NewGuid(), StandardId, SubjectId, "Reading", "Read chapter", type.Id,
+			SubmissionType.OnlineText, TenantId, board.AcademicYearId, educationBoardId: medium.EducationBoardId, educationMediumId: AcademicMediumId);
+		var due = DateTime.UtcNow.AddDays(1);
+		foreach (var division in new[] { DivisionId, otherDivision.Id })
+			homework.DivisionSchedules.Add(new HomeworkDivisionSchedule(Guid.NewGuid(), homework.Id, division, null, due, TenantId));
+		homework.ChangeStatus(HomeworkStatus.Published);
+		homework.PublishAll();
+		await GetRequiredService<IRepository<HomeworkAssignmentEntity, Guid>>().InsertAsync(homework, autoSave: true);
+
+		var student = new Student(Guid.NewGuid(), TenantId, "Student", null, "Test", board.AcademicYearId, medium.EducationBoardId,
+			AcademicMediumId, standard.EducationMediumStageId, StandardId, otherDivision.Id, grNo: 1001,
+			status: StudentLifeCycleStatusEnum.Enrolled);
+		await GetRequiredService<IRepository<Student, Guid>>().InsertAsync(student, autoSave: true);
+		var submission = new StudentSubmissionEntity(Guid.NewGuid(), homework.Id, student.Id, otherDivision.Id, due, TenantId)
+			{ Status = SubmissionStatus.Submitted, SubmissionDate = DateTime.UtcNow };
+		await GetRequiredService<IStudentSubmissionRepository>().InsertAsync(submission, autoSave: true);
+		var ownStudent = new Student(Guid.NewGuid(), TenantId, "Own", null, "Student", board.AcademicYearId,
+			medium.EducationBoardId, AcademicMediumId, standard.EducationMediumStageId, StandardId, DivisionId,
+			grNo: 1002, status: StudentLifeCycleStatusEnum.Enrolled);
+		await GetRequiredService<IRepository<Student, Guid>>().InsertAsync(ownStudent, autoSave: true);
+		var ownSubmission = new StudentSubmissionEntity(Guid.NewGuid(), homework.Id, ownStudent.Id, DivisionId, due, TenantId)
+			{ Status = SubmissionStatus.Submitted, SubmissionDate = DateTime.UtcNow };
+		await GetRequiredService<IStudentSubmissionRepository>().InsertAsync(ownSubmission, autoSave: true);
+		var rubrics = GetRequiredService<IRubricAssessmentAppService>();
+		var rubric = await rubrics.CreateAsync(new CreateUpdateRubricDto
+		{
+			StandardId = StandardId, SubjectId = SubjectId, HomeworkId = homework.Id,
+			Title = "Reading rubric", ScoringModel = RubricScoringModel.PointsBased,
+			Criteria = [new() { Title = "Reading", Points = 10, IsRequired = true }]
+		});
+		await rubrics.PublishAsync(rubric.Id);
+		foreach (var row in new[] { submission, ownSubmission })
+			await rubrics.UpsertEvaluationAsync(rubric.Id, new UpsertRubricEvaluationDto
+			{
+				StudentId = row.StudentId, StudentSubmissionId = row.Id,
+				Scores = [new() { CriterionId = rubric.Criteria.Single().Id, Marks = 8 }]
+			});
+		(await rubrics.GetEvaluationsAsync(rubric.Id)).Count.ShouldBe(2);
+		var actorId = Guid.NewGuid();
+		await GetRequiredService<IIdentityUserRepository>().InsertAsync(
+			new IdentityUser(actorId, $"homework-reviewer-{actorId:N}", $"{actorId:N}@example.test", TenantId), autoSave: true);
+		await GetRequiredService<IUserScopeAssignmentRepository>().InsertAsync(
+			new UserScopeAssignment(Guid.NewGuid(), TenantId, actorId, standardId: StandardId, divisionId: DivisionId), autoSave: true);
+
+		var feedback = GetRequiredService<IHomeworkFeedbackAppService>();
+		var review = new GiveFeedbackDto { Status = SubmissionStatus.Reviewed, Feedback = "Well done" };
+		using (GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity(
+			[new Claim(AbpClaimTypes.UserId, actorId.ToString())], "Test"))))
+		{
+			(await rubrics.GetEvaluationsAsync(rubric.Id)).Select(row => row.StudentId).ShouldBe(new[] { ownStudent.Id });
+			var filter = new GetHomeworkSubmissionsFilterDto
+				{ HomeworkId = homework.Id, ClassId = StandardId, DivisionId = otherDivision.Id, SubjectId = SubjectId };
+			(await Should.ThrowAsync<BusinessException>(() => feedback.GetSubmissionsAsync(AcademicMediumId, filter)))
+				.Code.ShouldBe(HomeworkAssignmentErrorCodes.AccessDenied);
+			(await Should.ThrowAsync<BusinessException>(() => feedback.GiveFeedbackAsync(homework.Id, student.Id, AcademicMediumId, review)))
+				.Code.ShouldBe(HomeworkAssignmentErrorCodes.AccessDenied);
+			(await Should.ThrowAsync<BusinessException>(() => feedback.UpdateStatusAsync(homework.Id, student.Id, AcademicMediumId,
+				new UpdateSubmissionStatusDto { Status = SubmissionStatus.Reviewed }))).Code.ShouldBe(HomeworkAssignmentErrorCodes.AccessDenied);
+		}
+		(await feedback.GiveFeedbackAsync(homework.Id, student.Id, AcademicMediumId, review)).Data.Feedback.ShouldBe("Well done");
+	});
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
-	public async Task Feedback_Should_Include_Active_Students_Admitted_After_The_Task(bool assignment)
+	public async Task Feedback_Should_Show_Late_Joiners_Without_Counting_Them_As_Pending(bool assignment)
 	{
 		await WithUnitOfWorkAsync(async () =>
 		{
@@ -31,6 +111,7 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 				await SeedAllocationAsync();
 				var medium = await GetRequiredService<IRepository<EducationMedium, Guid>>().GetAsync(AcademicMediumId);
 				var taskId = Guid.NewGuid();
+				var assignedAt = DateTime.UtcNow.AddDays(-2);
 				if (assignment)
 				{
 					var type = await GetRequiredService<AssignmentTypeManager>().CreateAsync(AcademicMediumId, "Roster assignment",
@@ -39,7 +120,8 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 						SubmissionType.OnlineText, 10, TenantId, YearId, educationBoardId: medium.EducationBoardId,
 						educationMediumId: AcademicMediumId, evaluationRequired: true, evaluationMethod: EvaluationMethod.Marks);
 					task.DivisionSchedules.Add(new AssignmentDivisionSchedule(Guid.NewGuid(), taskId, DivisionId,
-						null, DateTime.UtcNow.AddDays(1), TenantId));
+						assignedAt, DateTime.UtcNow.AddDays(1), TenantId));
+					task.DivisionSchedules.Single().Publish(assignedAt);
 					await GetRequiredService<IRepository<AssignmentEntity, Guid>>().InsertAsync(task, autoSave: true);
 				}
 				else
@@ -49,7 +131,8 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 						SubmissionType.OnlineText, TenantId, YearId, educationBoardId: medium.EducationBoardId,
 						educationMediumId: AcademicMediumId);
 					task.DivisionSchedules.Add(new HomeworkDivisionSchedule(Guid.NewGuid(), taskId, DivisionId,
-						null, DateTime.UtcNow.AddDays(1), TenantId));
+						assignedAt, DateTime.UtcNow.AddDays(1), TenantId));
+					task.DivisionSchedules.Single().Publish(assignedAt);
 					await GetRequiredService<IRepository<HomeworkAssignmentEntity, Guid>>().InsertAsync(task, autoSave: true);
 				}
 
@@ -71,6 +154,9 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 				var seeded = Person("Existing", 1, StudentLifeCycleStatusEnum.Admission);
 				seeded.ApproveAdmission();
 				await students.InsertAsync(seeded, autoSave: true);
+				await GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(
+					StudentEnrollment.Create(Guid.NewGuid(), TenantId, seeded.Id, YearId, StandardId, DivisionId,
+						admissionEffectiveDate: LearningTaskScheduleTimestamp.ToSchoolDate(assignedAt)), autoSave: true);
 				async Task<HomeworkSubmissionsResponseDto> ReadAsync()
 				{
 					if (!assignment) return await GetRequiredService<IHomeworkFeedbackAppService>().GetSubmissionsAsync(AcademicMediumId,
@@ -84,6 +170,9 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 				admitted.AssignGrNumber("GR-000013", null, "Onboarding identifier allocation");
 				admitted.AdmissionApprovalStatus.ShouldBe(StudentEnrollmentApprovalState.Pending);
 				await students.InsertAsync(admitted, autoSave: true);
+				await GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(
+					StudentEnrollment.Create(Guid.NewGuid(), TenantId, admitted.Id, YearId, StandardId, DivisionId,
+						admissionEffectiveDate: DateTime.UtcNow.Date), autoSave: true);
 				foreach (var excluded in new[]
 				{
 					Person("Inactive", 5, StudentLifeCycleStatusEnum.InActive),
@@ -103,9 +192,28 @@ public class FeedbackStudentRoster_Tests : SubjectTeacherReassignmentTestBase
 				result.Data.Select(row => row.StudentId).ShouldBe(new[] { seeded.Id, admitted.Id });
 				result.Data[1].GrNumber.ShouldBe("GR-000013");
 				result.Data[1].Status.ShouldBe((int)SubmissionStatus.NotSubmitted);
-				result.Data[1].EvaluationStatus.ShouldBe("Not Started");
-				result.Summary.TotalStudents.ShouldBe(2);
-				result.Summary.NotSubmitted.ShouldBe(2);
+				result.Data[1].IsLateJoiner.ShouldBeTrue();
+				result.Data[1].EvaluationStatus.ShouldBe("Not Applicable");
+				result.Data[1].EligibilityReason.ShouldBe(LearningTaskEnrollmentEligibility.LateJoinerReason);
+				result.Data[0].IsLateJoiner.ShouldBeFalse();
+				result.Summary.TotalStudents.ShouldBe(1);
+				result.Summary.NotSubmitted.ShouldBe(1);
+				var eligibility = GetRequiredService<LearningTaskEnrollmentEligibility>();
+				(await Should.ThrowAsync<BusinessException>(() => eligibility.EnsureEligibleAsync(YearId, DivisionId, assignedAt, admitted.Id)))
+					.Code.ShouldBe(HomeworkAssignmentErrorCodes.StudentJoinedAfterAssignment);
+				var stale = assignment
+					? new StudentSubmissionEntity(Guid.NewGuid(), taskId, admitted.Id, DivisionId, DateTime.UtcNow.AddDays(1), TenantId, true)
+					: new StudentSubmissionEntity(Guid.NewGuid(), taskId, admitted.Id, DivisionId, DateTime.UtcNow.AddDays(1), TenantId);
+				await GetRequiredService<IRepository<StudentSubmissionEntity, Guid>>().InsertAsync(stale, autoSave: true);
+				var report = new AcademicReportRequestDto
+				{
+					ReportType = assignment ? AcademicReportTypes.MissingAssignmentReport : AcademicReportTypes.PendingHomeworkReport,
+					Filters = new() { ClassIds = [StandardId], DivisionIds = [DivisionId], StudentIds = [admitted.Id] }
+				};
+				var generator = GetRequiredService<AcademicReportGenerator>();
+				(await generator.GenerateAsync(report, ActorId, TenantId, exportAllRows: false)).Rows.ShouldBeEmpty();
+				(await generator.GenerateAsync(report, ActorId, TenantId, exportAllRows: true)).Rows.ShouldBeEmpty();
+
 
 				var files = new[]
 				{

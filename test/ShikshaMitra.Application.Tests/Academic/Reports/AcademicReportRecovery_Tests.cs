@@ -17,8 +17,11 @@ namespace ShikshaMitra.Academic.Reports;
 
 public sealed class AcademicReportRecovery_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
-	[Fact]
-	public async Task Expired_notice_requeues_the_owned_export_once_and_fences_old_worker_deliveries()
+	[Theory]
+	[InlineData(false, "Expired")]
+	[InlineData(true, HrReportExportStatus.Failed)]
+	public async Task Expired_or_failed_first_attempt_requeues_the_owned_export_once_and_fences_old_worker_deliveries(
+		bool firstAttemptFailed, string expectedRecoveryStatus)
 	{
 		var schoolId = Guid.NewGuid();
 		var owner = Guid.NewGuid();
@@ -32,7 +35,10 @@ public sealed class AcademicReportRecovery_Tests : ShikshaMitraApplicationTestBa
 		await WithUnitOfWorkAsync(async () => await repository.InsertAsync(new(jobId, schoolId, owner, request.ReportType,
 			request.Format, "{}", JsonSerializer.Serialize(request), DateTime.UtcNow.AddMinutes(-1)), autoSave: true));
 		var originalRun = (await state.TryStartAsync(jobId)).ShouldNotBeNull();
-		(await state.TryCompleteAsync(jobId, originalRun, "expired.xlsx", 3, 40)).ShouldBeTrue();
+		if (firstAttemptFailed)
+			await state.TryFailAsync(jobId, originalRun, "Export failed on its first attempt.");
+		else
+			(await state.TryCompleteAsync(jobId, originalRun, "expired.xlsx", 3, 40)).ShouldBeTrue();
 
 		using (AsUser(Guid.NewGuid()))
 		{
@@ -41,9 +47,9 @@ public sealed class AcademicReportRecovery_Tests : ShikshaMitraApplicationTestBa
 		}
 
 		using var principal = AsUser(owner);
-		var expired = await reports.GetExportRecoveryAsync(jobId);
-		expired.Status.ShouldBe("Expired");
-		expired.CanRegenerate.ShouldBeTrue();
+		var recovery = await reports.GetExportRecoveryAsync(jobId);
+		recovery.Status.ShouldBe(expectedRecoveryStatus);
+		recovery.CanRegenerate.ShouldBeTrue();
 		var queued = await reports.RegenerateExportAsync(jobId);
 		queued.JobId.ShouldBe(jobId);
 		queued.Status.ShouldBe(HrReportExportStatus.Queued);

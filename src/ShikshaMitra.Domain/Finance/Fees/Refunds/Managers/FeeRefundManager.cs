@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.FeeRefund.Repositories;
 using Volo.Abp;
@@ -109,16 +111,29 @@ public partial class FeeRefundManager(IFeeRefundRepository repository, IDueFeeRe
                 request.FinanceFeeAccountId, null, request.Id, request.StudentFeeStructureId)
             : [];
         var reservations = new List<FeeRefundReservation>();
+        var policy = request.ConcessionRequestId.HasValue || string.IsNullOrWhiteSpace(request.PolicySnapshotJson)
+            ? null : JsonSerializer.Deserialize<RefundPolicySnapshot>(request.PolicySnapshotJson);
+        var originalPaid = 0m;
+        var committed = 0m;
+        void CheckPolicyAllocation(FeeRefundLine line, decimal paid, decimal used)
+        {
+            originalPaid += paid;
+            committed += used;
+            if (policy != null && line.CalculatedAmount > RefundPolicyCalculationService.GetAllocationRemaining(policy, paid, used))
+                throw new BusinessException(FeeRefundErrorCodes.RefundExceedsPolicyAmount);
+        }
         var dueRemaining = dues.ToDictionary(x => x.Key,
             x => x.Value.RefundableBalance - reserved.GetValueOrDefault(x.Key));
-        foreach (var line in request.Lines.Where(x => x.CalculatedAmount > 0))
+        foreach (var line in request.Lines.Where(x => x.CalculatedAmount > 0 ||
+            policy?.AmountMode is RefundAmountMode.FixedAmount or RefundAmountMode.Percentage))
         {
             if (line.LateFeeDueFeeId.HasValue)
             {
                 var source = lateFees.SingleOrDefault(x => x.DueFeeId == line.LateFeeDueFeeId && x.AllocationId == line.SourceAllocationId && x.ReceiptId == line.SourceReceiptId);
                 if (source == null || line.CalculatedAmount > source.Available)
                     throw new BusinessException(FeeRefundErrorCodes.ReservationConflict);
-                reservations.Add(new FeeRefundReservation(GuidGenerator.Create(), request.Id, line.Id,
+                CheckPolicyAllocation(line, source.Paid, source.Committed);
+                if (line.CalculatedAmount > 0) reservations.Add(new FeeRefundReservation(GuidGenerator.Create(), request.Id, line.Id,
                     null, line.SourceAllocationId, line.CalculatedAmount));
                 continue;
             }
@@ -127,7 +142,8 @@ public partial class FeeRefundManager(IFeeRefundRepository repository, IDueFeeRe
                 var source = charges.SingleOrDefault(x => x.ChargeId == line.ChargeId && x.AllocationId == line.SourceAllocationId && x.ReceiptId == line.SourceReceiptId);
                 if (source == null || line.CalculatedAmount > source.Available)
                     throw new BusinessException(FeeRefundErrorCodes.ReservationConflict);
-                reservations.Add(new FeeRefundReservation(GuidGenerator.Create(), request.Id, line.Id,
+                CheckPolicyAllocation(line, source.Paid, source.Committed);
+                if (line.CalculatedAmount > 0) reservations.Add(new FeeRefundReservation(GuidGenerator.Create(), request.Id, line.Id,
                     null, line.SourceAllocationId, line.CalculatedAmount, line.ChargeId));
                 continue;
             }
@@ -149,10 +165,25 @@ public partial class FeeRefundManager(IFeeRefundRepository repository, IDueFeeRe
                     throw new BusinessException(FeeRefundErrorCodes.ReservationConflict)
                         .WithData("SourceAllocationId", line.SourceAllocationId.Value)
                         .WithData("Requested", line.CalculatedAmount).WithData("Available", allocationAvailable);
+                CheckPolicyAllocation(line, Convert.ToDecimal(source.Amount), allocationCommitted.GetValueOrDefault(source.Id));
             }
-            reservations.Add(new FeeRefundReservation(GuidGenerator.Create(), request.Id, line.Id,
+            if (line.CalculatedAmount > 0) reservations.Add(new FeeRefundReservation(GuidGenerator.Create(), request.Id, line.Id,
                 line.DueFeeId, line.SourceAllocationId, line.CalculatedAmount));
             dueRemaining[line.DueFeeId!.Value] -= line.CalculatedAmount;
+        }
+        if (policy?.AmountMode is RefundAmountMode.FixedAmount or RefundAmountMode.Percentage)
+        {
+            var studentId = request.StudentId;
+            if (!studentId.HasValue && request.FinanceFeeAccountId.HasValue)
+                studentId = (await accountRepository.GetAsync(request.FinanceFeeAccountId.Value)).StudentId;
+            var yearCommitted = studentId.HasValue
+                ? await repository.GetStudentYearCommittedAmountAsync(studentId.Value, request.AcademicYearId, request.Id)
+                : await repository.GetAccountYearCommittedAmountAsync(request.FinanceFeeAccountId!.Value, request.AcademicYearId, request.Id);
+            var allowed = LazyServiceProvider.LazyGetRequiredService<RefundPolicyCalculationService>().Calculate(policy,
+                new RefundPolicyCalculationInput(originalPaid, committed, 0m, yearCommitted, request.Lines.Sum(x => x.RequestedAmount))).FinalRefund;
+            if (request.CalculatedAmount > allowed)
+                throw new BusinessException(FeeRefundErrorCodes.RefundExceedsPolicyAmount)
+                    .WithData("Requested", request.CalculatedAmount).WithData("Allowed", allowed);
         }
         request.Approve(userId, reservations, notes);
     }

@@ -31,6 +31,14 @@ public partial class LeaveManagementReader
 		return LeaveManagementProjection.ToDetailsDto(leave, submitter, units);
 	}
 
+	private async Task<LeaveEarlyReturnDto?> FindEarlyReturnAsync(Guid leaveId)
+	{
+		var latest = await asyncExecuter.FirstOrDefaultAsync((await earlyReturns.GetQueryableAsync())
+			.Where(x => x.EmployeeLeaveId == leaveId)
+			.OrderByDescending(x => x.CreationTime));
+		return latest is null ? null : LeaveManagementProjection.ToEarlyReturnDto(latest, currentUser.Id);
+	}
+
 	private async Task<Dictionary<Guid, LeaveManagementUnits>> BuildUnitLookupAsync(IReadOnlyCollection<LeaveManagementPageRow> leaves)
 	{
 		using var batch = readSafeLeaveUnitResolver.BeginReadBatch(

@@ -61,21 +61,22 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	});
 
 	[Fact]
-	public Task Onboarding_existing_parent_disabled_policy_hides_all_link_capabilities() => RunCertificationScenarioAsync(async () =>
+	public Task Onboarding_existing_parent_legacy_disabled_policy_allows_explicit_staff_selection() => RunCertificationScenarioAsync(async () =>
 	{
 		var fixture = await CreateSiblingParentOnboardingFixtureAsync(parentAccess: "not-needed"); var parent = await AddSiblingParentOnboardingSourceAsync(fixture, "father");
 		var service = GetRequiredService<IStudentOnboardingAppService>();
 		await service.ActivateAsync(fixture.Case.Id, new() { ConcurrencyStamp = fixture.Case.ConcurrencyStamp, IdempotencyKey = "disabled-parent-capabilities" });
 		var workspace = await service.GetCredentialsAsync(fixture.Case.Id);
-		workspace.GuardianAccessEnabled.ShouldBeFalse(); workspace.ParentSibling!.Candidates.ShouldBeEmpty();
-		workspace.ParentSibling.RequiresOnboardingConfirmation.ShouldBeFalse(); workspace.ParentSibling.CanLink.ShouldBeFalse();
-		await Should.ThrowAsync<BusinessException>(() => service.LinkParentAsync(fixture.Case.Id,
-			new() { ConfirmExistingParentAccess = true, ConcurrencyStamp = workspace.ConcurrencyStamp, SiblingParentSelection = ParentSelection(fixture, parent) }));
+		workspace.GuardianAccessEnabled.ShouldBeTrue(); workspace.ParentSibling!.Candidates.ShouldContain(candidate => candidate.Relationship == "father");
+		workspace.ParentSibling.RequiresOnboardingConfirmation.ShouldBeTrue();
 		(await service.GetPortalAccountsAsync(fixture.Case.Id)).ShouldBeEmpty();
+		await service.LinkParentAsync(fixture.Case.Id,
+			new() { ConfirmExistingParentAccess = true, ConcurrencyStamp = workspace.ConcurrencyStamp, SiblingParentSelection = ParentSelection(fixture, parent) });
+		(await service.GetPortalAccountsAsync(fixture.Case.Id)).ShouldHaveSingleItem().UserId.ShouldBe(parent.UserId);
 	});
 
 	[Theory]
-	[InlineData("required", StudentOnboardingStatus.NeedsAttention)]
+	[InlineData("required", StudentOnboardingStatus.Completed)]
 	[InlineData("optional", StudentOnboardingStatus.Completed)]
 	public Task Onboarding_unconfirmed_existing_parent_email_candidate_does_not_require_identity_update_for_activation(string access, StudentOnboardingStatus status) => RunCertificationScenarioAsync(async () =>
 	{

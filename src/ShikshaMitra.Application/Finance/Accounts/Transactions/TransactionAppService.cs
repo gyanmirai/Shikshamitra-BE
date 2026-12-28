@@ -169,6 +169,7 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 		if (category.CategoryType != transactionType)
 			throw new BusinessException("ShikshaMitra:TransactionCategoryTypeMismatch")
 				.WithData("CategoryId", category.Id).WithData("Expected", transactionType).WithData("Actual", category.CategoryType!);
+		if (category.IsPayrollCategory) throw new BusinessException("Finance:PayrollCategoryReserved");
 		EnsureCategoryAvailable(category, academicYearId, paymentDate, transactionType);
 
 		var transaction = new Transaction(
@@ -256,6 +257,7 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 		if (category.CategoryType.HasValue && category.CategoryType.Value != transactionType)
 			throw new BusinessException("ShikshaMitra:TransactionCategoryTypeMismatch")
 				.WithData("CategoryId", category.Id).WithData("Expected", transactionType).WithData("Actual", category.CategoryType!);
+		if (category.IsPayrollCategory) throw new BusinessException("Finance:PayrollCategoryReserved");
 		var retainingVersion = transaction.CategoryId == category.Id;
 		EnsureCategoryAvailable(category, transaction.AcademicYearId, input.PaymentDate, transactionType, retainingVersion);
 

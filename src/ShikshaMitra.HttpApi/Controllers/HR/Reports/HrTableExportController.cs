@@ -18,6 +18,7 @@ public class HrTableExportController(IHrTableExportAppService exports) : AbpCont
 	public async Task<IActionResult> DownloadAsync(Guid id)
 	{
 		var file = await exports.DownloadAsync(id);
-		return File(file.Bytes, file.ContentType, file.FileName);
+		if (file.Length.HasValue) Response.ContentLength = file.Length;
+		return File(file.Content, file.ContentType, file.FileName);
 	}
 }

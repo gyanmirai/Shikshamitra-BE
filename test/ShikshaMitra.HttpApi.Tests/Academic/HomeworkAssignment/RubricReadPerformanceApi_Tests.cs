@@ -91,7 +91,11 @@ public class RubricReadPerformanceApi_Tests(RubricScoringApiTestFactory factory)
 		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
 		using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var type = await scope.ServiceProvider.GetRequiredService<HomeworkTypeManager>().CreateAsync(Factory.SeededMediumId, $"Read {Guid.NewGuid():N}"[..30]);
-		var homework = new HomeworkAssignmentEntity(Guid.NewGuid(), Factory.SeededStandardId, Guid.NewGuid(), "Evaluation page", "Test", type.Id, SubmissionType.OnlineText, tenantId, educationMediumId: Factory.SeededMediumId);
+		var homework = new HomeworkAssignmentEntity(Guid.NewGuid(), Factory.SeededStandardId, Guid.NewGuid(),
+			"Evaluation page", "Test", type.Id, SubmissionType.OnlineText, tenantId,
+			academicYearId: Factory.SeededAcademicYearId, educationMediumId: Factory.SeededMediumId);
+		homework.AddDivisionSchedule(new HomeworkDivisionSchedule(Guid.NewGuid(), homework.Id,
+			Factory.SeededDivisionId, null, DateTime.UtcNow.AddDays(1), tenantId));
 		await scope.ServiceProvider.GetRequiredService<IRepository<HomeworkAssignmentEntity, Guid>>().InsertAsync(homework, autoSave: true);
 		var rubric = new AssessmentRubric(Guid.NewGuid(), tenantId, homework.StandardId, homework.SubjectId, homework.Id, null, "Evaluation rubric", null);
 		var criterion = new AssessmentRubricCriterion(Guid.NewGuid(), tenantId, rubric.Id, "Accuracy", null, null, null, true, 10, 1);

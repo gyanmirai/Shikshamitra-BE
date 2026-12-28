@@ -62,15 +62,18 @@ public partial class StaffServiceBookAppService(
 			current.FirstOrDefault(x => x.Type == StaffServiceEventType.Exit)?.EffectiveDate, Today,
 			page.Take(MaxReportEntries).Select(x => ToDto(x, supersededIds.Contains(x.Id),
 				x.DocumentVersionId is Guid id ? evidence.GetValueOrDefault(id) : null)).ToList(),
-			page.Count > MaxReportEntries);
+			page.Count > MaxReportEntries, employee.PreviousEmploymentId.HasValue, employee.AwaitingRehireApproval);
 	}
 
 	public async Task<StaffServiceBookClearanceDto> GetClearanceAsync(Guid employeeId)
 	{
-		await RequireAccessAsync(employeeId);
+		var tenantId = await RequireAccessAsync(employeeId);
+		var query = await ScopedEntriesAsync(tenantId, employeeId);
+		var reviews = await AsyncExecuter.ToListAsync(CurrentClearanceReviews(query).Select(x => x.Type).Distinct());
 		var loans = await library.ReadAsync(employeeId);
 		return new StaffServiceBookClearanceDto(loans.Status, loans.OutstandingLoanCount,
-			await library.ReadCustodyCountAsync(employeeId));
+			await library.ReadCustodyCountAsync(employeeId), reviews.Contains(StaffServiceEventType.EquipmentReviewed),
+			reviews.Contains(StaffServiceEventType.SettlementReviewed));
 	}
 
 	public async Task<byte[]> GetInspectionAsync(Guid employeeId, int offset)

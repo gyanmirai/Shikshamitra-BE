@@ -15,13 +15,15 @@ using static ShikshaMitra.Communication.Notifications.FinanceNotificationEventKe
 
 namespace ShikshaMitra.Finance.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(FinancePaymentNotificationSource))]
+[RemoteService(false), ExposeServices(typeof(FinancePaymentNotificationSource))]
 public sealed class FinancePaymentNotificationSource(ICurrentTenant tenant, ITenantStore tenants,
 	IRepository<FeePaymentReceipt, Guid> receipts, IRepository<StudentEnrollment, Guid> enrollments,
-	IAsyncQueryableExecuter queries) : INotificationSourceAdapter, ITransientDependency
+	IAsyncQueryableExecuter queries) : INotificationSourceDefinition, ITransientDependency
 {
 	private const string InboxLink = "/dashboard?openNotifications=1";
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { ReceiptIssued, PendingVerification, VerificationRejected });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { ReceiptIssued, PendingVerification, VerificationRejected });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken cancellationToken)
 	{

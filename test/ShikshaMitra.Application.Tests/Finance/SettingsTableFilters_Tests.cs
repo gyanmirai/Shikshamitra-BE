@@ -24,6 +24,7 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.TenantSettings.Standards;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
@@ -44,8 +45,7 @@ public partial class SettingsTableFilters_Tests : ShikshaMitraApplicationTestBas
 	[InlineData("structure")]
 	public async Task Every_list_filters_before_count_and_second_page_and_clears(string screen)
 	{
-		using var tenant = screen == "structure" ? GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid()) : null;
-		using var identityScope = BeginPrincipal();
+		using var school = BeginSchool();
 		var year = await YearAsync();
 		var alpha = await SeedAsync(screen, year, "Alpha", 1);
 		var beta = await SeedAsync(screen, year, "Beta", 2);
@@ -61,8 +61,8 @@ public partial class SettingsTableFilters_Tests : ShikshaMitraApplicationTestBas
 		(await ListAsync(screen, year, criteria, page: 3)).Ids.ShouldBeEmpty();
 		(await ListAsync(screen, year, Filter(name, "Missing"))).Total.ShouldBe(0);
 		(await ListAsync(screen, year, criteria, search: "Alpha")).Ids.Single().ShouldBe(alpha);
-		(await ListAsync(screen, year, "[]")).Total.ShouldBe(3);
-		(await ListAsync(screen, year, null)).Total.ShouldBe(3);
+		(await ListAsync(screen, year, "[]")).Total.ShouldBe(UnfilteredTotal(screen));
+		(await ListAsync(screen, year, null)).Total.ShouldBe(UnfilteredTotal(screen));
 	}
 
 	[Theory]
@@ -72,7 +72,7 @@ public partial class SettingsTableFilters_Tests : ShikshaMitraApplicationTestBas
 	[InlineData("endsWith", "HA")]
 	public async Task Text_operators_are_case_insensitive_and_combine_with_enum_status(string operation, string value)
 	{
-		using var identityScope = BeginPrincipal();
+		using var school = BeginSchool();
 		var year = await YearAsync();
 		await SeedAsync("income", year, "Alpha", 1);
 		await SeedAsync("income", year, "Other", 2);
@@ -89,7 +89,7 @@ public partial class SettingsTableFilters_Tests : ShikshaMitraApplicationTestBas
 	[InlineData("concession")]
 	public async Task Status_header_intersects_existing_status_switch(string screen)
 	{
-		using var identityScope = BeginPrincipal();
+		using var school = BeginSchool();
 		var year = await YearAsync();
 		await SeedAsync(screen, year, "Alpha", 1);
 		await SeedAsync(screen, year, "Archived", 2, active: false);
@@ -101,7 +101,7 @@ public partial class SettingsTableFilters_Tests : ShikshaMitraApplicationTestBas
 	[Fact]
 	public async Task Banks_match_only_visible_masks_and_upi_fallback()
 	{
-		using var identityScope = BeginPrincipal();
+		using var school = BeginSchool();
 		var year = await YearAsync();
 		var id = await SeedAsync("bank", year, "Alpha", 1);
 		await SeedAsync("bank", year, "Other", 2);
@@ -122,7 +122,7 @@ public partial class SettingsTableFilters_Tests : ShikshaMitraApplicationTestBas
 	[Fact]
 	public async Task Concession_documents_are_names_in_response_order_and_not_ids()
 	{
-		using var identityScope = BeginPrincipal();
+		using var school = BeginSchool();
 		var year = await YearAsync();
 		var id = await SeedAsync("concession", year, "Alpha", 1);
 		await SeedAsync("concession", year, "Other", 2, active: false);
@@ -138,7 +138,7 @@ public partial class SettingsTableFilters_Tests : ShikshaMitraApplicationTestBas
 	[Fact]
 	public async Task Charge_routing_name_and_approval_filters_use_displayed_values()
 	{
-		using var identityScope = BeginPrincipal();
+		using var school = BeginSchool();
 		var year = await YearAsync();
 		var id = await SeedAsync("charge", year, "Alpha", 1);
 		await SeedAsync("charge", year, "Other", 2);
@@ -153,8 +153,7 @@ public partial class SettingsTableFilters_Tests : ShikshaMitraApplicationTestBas
 	[Fact]
 	public async Task Structure_uses_board_medium_and_configured_fraction_as_text()
 	{
-		using var tenant = GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid());
-		using var identityScope = BeginPrincipal();
+		using var school = BeginSchool();
 		var year = await YearAsync();
 		var id = await SeedAsync("structure", year, "Alpha", 1);
 		await SeedAsync("structure", year, "Other", 2);
@@ -173,18 +172,32 @@ public partial class SettingsTableFilters_Tests : ShikshaMitraApplicationTestBas
 	[InlineData("structure")]
 	public async Task Invalid_criteria_are_rejected_even_when_no_rows_match(string screen)
 	{
-		using var identityScope = BeginPrincipal();
+		using var school = BeginSchool();
+		await SaveUserAsync();
 		foreach (var invalid in new[] { "broken", "null", "[null]", "{}", "[{\"column\":null}]", "[{\"column\":\"secret\",\"type\":\"equals\",\"value\":\"x\"}]", "[{\"column\":\"name\",\"type\":\"unknown\",\"value\":\"x\"}]", "[{\"column\":\"isActive\",\"type\":\"equals\",\"value\":2}]", "[{\"column\":\"name\",\"type\":\"equals\",\"value\":null}]" })
 			await Should.ThrowAsync<AbpValidationException>(() => ListAsync(screen, Guid.NewGuid(), invalid));
 	}
 
-	private IDisposable BeginPrincipal() => GetRequiredService<ICurrentPrincipalAccessor>().Change(
-		new ClaimsPrincipal(new ClaimsIdentity([new Claim(AbpClaimTypes.UserId, Guid.NewGuid().ToString()),
-			new Claim(AbpClaimTypes.TenantId, (TenantId ?? Guid.Empty).ToString())], "Test")));
+	private IDisposable BeginSchool()
+	{
+		var tenantId = Guid.NewGuid();
+		var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var principal = GetRequiredService<ICurrentPrincipalAccessor>().Change(
+			new ClaimsPrincipal(new ClaimsIdentity([new Claim(AbpClaimTypes.UserId, Guid.NewGuid().ToString()),
+				new Claim(AbpClaimTypes.TenantId, tenantId.ToString())], "Test")));
+		return new DisposeAction(() =>
+		{
+			principal.Dispose();
+			tenant.Dispose();
+		});
+	}
+
+	// Every new school year also has the built-in Payroll expense category.
+	private static int UnfilteredTotal(string screen) => screen == "expense" ? 4 : 3;
 
 	private Guid? TenantId => GetRequiredService<ICurrentTenant>().Id;
 	private Task<T> InsertAsync<T>(T entity) where T : class, IEntity<Guid> => GetRequiredService<IRepository<T, Guid>>().InsertAsync(entity, autoSave: true);
-	private async Task<Guid> YearAsync()
+	private async Task SaveUserAsync()
 	{
 		var userId = GetRequiredService<ICurrentUser>().Id!.Value;
 		var users = GetRequiredService<IRepository<IdentityUser, Guid>>();
@@ -193,6 +206,10 @@ public partial class SettingsTableFilters_Tests : ShikshaMitraApplicationTestBas
 			await InsertAsync(new IdentityUser(userId, $"filter-{userId:N}", $"{userId:N}@example.test", TenantId));
 			await InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TenantId, userId: userId));
 		}
+	}
+	private async Task<Guid> YearAsync()
+	{
+		await SaveUserAsync();
 		var id = Guid.NewGuid();
 		await InsertAsync(new AcademicYear(id, TenantId, $"Filters {id:N}", new DateTime(2026, 1, 1), new DateTime(2027, 12, 31)));
 		return id;

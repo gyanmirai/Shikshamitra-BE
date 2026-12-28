@@ -9,11 +9,49 @@ namespace ShikshaMitra.HR.Policies;
 
 public partial class HrPolicyAssignmentResolver
 {
-	private sealed class PageAssignments(Employee[] employees)
+	private sealed class PageAssignments(IEmployeeGroupCandidate[] employees)
 	{
-		public Employee[] Employees { get; } = employees;
+		public IEmployeeGroupCandidate[] Employees { get; } = employees;
+		public HashSet<Guid> Ids { get; } = employees.Select(e => e.Id).ToHashSet();
+		public Dictionary<(Guid, DateTime), bool> HasCandidates { get; } = new();
 		public Dictionary<Guid, HashSet<string>> KeysByYear { get; } = new();
 		public Dictionary<(Guid, DateTime), ILookup<string, HrPolicyAssignment>> ByDate { get; } = new();
+	}
+
+	internal bool IsPageEmployee(Guid employeeId) => pageAssignments?.Ids.Contains(employeeId) == true;
+
+	internal async Task<Guid?> ReadPageYearAsync(IQueryable<Guid> orderedYears, DateTime date,
+		CancellationToken cancellationToken)
+	{
+		var page = pageAssignments ?? throw new InvalidOperationException("Attendance page required.");
+		var candidates = await PageCandidatesAsync(page, date);
+		var year = await AsyncExecuter.FirstOrDefaultAsync(orderedYears.Select(id => new
+		{
+			Id = id,
+			HasCandidates = candidates.Any(x => x.AcademicYearId == id)
+		}), cancellationToken);
+		if (year == null) return null;
+		page.HasCandidates.TryAdd((year.Id, date), year.HasCandidates);
+		return year.Id;
+	}
+
+	private async Task<IQueryable<HrPolicyAssignment>> PageCandidatesAsync(PageAssignments page, DateTime date)
+	{
+		var keys = page.Ids.Select(id => id.ToString("D")).ToArray();
+		return (await GetEffectiveQueryAsync(date)).Where(x => x.TargetType == HrPolicyAssignmentTargetType.Group ||
+			Enumerable.Contains(keys, x.TargetKey));
+	}
+
+	private async Task<bool> HasPageCandidatesAsync(PageAssignments page, Guid year, DateTime date,
+		CancellationToken cancellationToken)
+	{
+		if (!page.HasCandidates.TryGetValue((year, date), out var any))
+		{
+			var query = await PageCandidatesAsync(page, date);
+			any = await AsyncExecuter.AnyAsync(query.Where(x => x.AcademicYearId == year), cancellationToken);
+			page.HasCandidates.Add((year, date), any);
+		}
+		return any;
 	}
 
 	private async Task<List<HrPolicyAssignment>> ReadPageCandidatesAsync(
@@ -25,7 +63,7 @@ public partial class HrPolicyAssignmentResolver
 			foreach (var employee in page.Employees)
 			{
 				var targets = await GetTargetKeysAsync(employee, null, year, cancellationToken);
-				keys.UnionWith(targets.Select(target => target.TargetKey));
+				keys.UnionWith(targets.All.Select(target => target.TargetKey));
 			}
 
 			page.KeysByYear.Add(year, keys);

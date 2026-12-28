@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -35,6 +35,7 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 		private readonly IUserScopeService _userScopeService;
 		private readonly IAsyncQueryableExecuter _asyncExecuter;
 	private readonly LearningTaskFeedbackEventCapture _feedbackEvents;
+	private readonly LearningTaskEnrollmentEligibility _eligibility;
 
 
 	public AssignmentFeedbackAppService(
@@ -47,7 +48,8 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 			StudentSubmissionManager submissionManager,
 			IUserScopeService userScopeService,
 			IAsyncQueryableExecuter asyncExecuter,
-		LearningTaskFeedbackEventCapture feedbackEvents
+		LearningTaskFeedbackEventCapture feedbackEvents,
+		LearningTaskEnrollmentEligibility eligibility
 
 	)
 	{
@@ -61,6 +63,7 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 			_userScopeService = userScopeService;
 			_asyncExecuter = asyncExecuter;
 		_feedbackEvents = feedbackEvents;
+		_eligibility = eligibility;
 
 	}
 
@@ -135,8 +138,11 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 			})
 		);
 
+		var lateStudents = await _eligibility.GetLateStudentIdsAsync(assignment.AcademicYearId, filter.DivisionId,
+			LearningTaskEnrollmentEligibility.AssignedDate(assignment, filter.DivisionId), students.Select(student => student.Id).ToArray());
+
 		// 4. Get existing submissions for this assignment and division
-		if (studentId.HasValue && students.Count == 0)
+		if (studentId.HasValue && (students.Count == 0 || lateStudents.Contains(studentId.Value)))
 			throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
 		var submissionsQuery = (await _submissionRepository.GetQueryableAsync()).Where(row =>
 			row.AssignmentId == filter.AssignmentId && row.DivisionId == filter.DivisionId &&
@@ -171,6 +177,8 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 			{
 				Id = submission?.Id.ToString() ?? Guid.Empty.ToString(),
 				StudentId = student.Id,
+				IsLateJoiner = lateStudents.Contains(student.Id),
+				EligibilityReason = lateStudents.Contains(student.Id) ? LearningTaskEnrollmentEligibility.LateJoinerReason : null,
 				RollNumber = student.RollNo?.ToString() ?? string.Empty,
 				GrNumber = student.GrNumber ?? student.GrNo?.ToString() ?? string.Empty,
 				StudentName =
@@ -201,6 +209,12 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 				SubmissionAttachments = SubmissionAttachmentMapper.Map(submission)
 			};
 
+			if (dto.IsLateJoiner)
+			{
+				dto.EvaluationStatus = "Not Applicable";
+				dto.SubmissionStatusLabel = "Not Applicable";
+				dto.FeedbackStatus = "Not Applicable";
+			}
 			submissionDtos.Add(dto);
 		}
 
@@ -228,6 +242,7 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 
 	private static EvaluationWorkspaceSummaryDto BuildSummary(List<HomeworkSubmissionDto> submissions)
 	{
+		submissions = submissions.Where(row => !row.IsLateJoiner).ToList();
 		var reviewedRows = submissions.Where(s => s.Marks.HasValue && s.TotalMarks.HasValue).ToList();
 
 		return new EvaluationWorkspaceSummaryDto
@@ -323,11 +338,15 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 					.WithData("DivisionId", student.DivisionId!);
 			}
 			await EnsureCurrentUserCanAccessDivisionAsync(assignment, divisionSchedule.DivisionId, nameof(GiveFeedbackAsync));
+			await _eligibility.EnsureEligibleAsync(assignment.AcademicYearId, divisionSchedule.DivisionId,
+				LearningTaskEnrollmentEligibility.AssignedDate(assignment, divisionSchedule.DivisionId), studentId);
 
 			// 4. Validate feedback data
 			var evaluation = AssignmentEvaluationResolver.Resolve(assignment, assignment.AssignmentType);
 			EnsureFeedbackMatchesEvaluation(input, evaluation);
-			_submissionManager.ValidateFeedback(input.Marks, input.TotalMarks);
+			var totalMarks = evaluation.Method == EvaluationMethod.Marks && input.Marks.HasValue
+				? (decimal?)assignment.TotalMarks : null;
+			_submissionManager.ValidateFeedback(input.Marks, totalMarks);
 			EnsureFeedbackStatusAllowed(input, evaluation);
 
 
@@ -363,7 +382,7 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 		var startsRevisionRequest = LearningTaskFeedbackEventCapture.StartsRevisionRequest(submission, input.Status);
 		submission.UpdateFeedback(
 			input.Marks,
-			input.TotalMarks,
+			totalMarks,
 			input.Feedback,
 			input.Remarks,
 			input.Status,
@@ -383,8 +402,8 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 				SubmissionId = submission.Id.ToString(),
 				StudentId = studentId.ToString(),
 				HomeworkId = assignmentId.ToString(),
-				Marks = input.Marks,
-				TotalMarks = input.TotalMarks,
+				Marks = submission.Marks,
+				TotalMarks = submission.TotalMarks,
 				Feedback = input.Feedback,
 				Remarks = input.Remarks,
 				Status = input.Status.ToString()
@@ -429,6 +448,8 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 					.WithData("StudentId", studentId);
 			}
 			await EnsureCurrentUserCanAccessDivisionAsync(assignment, divisionSchedule.DivisionId, nameof(UpdateStatusAsync));
+			await _eligibility.EnsureEligibleAsync(assignment.AcademicYearId, divisionSchedule.DivisionId,
+				LearningTaskEnrollmentEligibility.AssignedDate(assignment, divisionSchedule.DivisionId), studentId);
 
 			// 4. Get or create submission
 
@@ -523,7 +544,7 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 			if (input.Status == SubmissionStatus.Reviewed &&
 				(string.IsNullOrWhiteSpace(input.Feedback) ||
 				 (evaluation.Method == EvaluationMethod.Marks &&
-				  (!input.Marks.HasValue || !input.TotalMarks.HasValue))))
+				  !input.Marks.HasValue)))
 			{
 				throw new BusinessException("ShikshaMitra.Submission:ReviewRequiresMarksAndFeedback");
 			}

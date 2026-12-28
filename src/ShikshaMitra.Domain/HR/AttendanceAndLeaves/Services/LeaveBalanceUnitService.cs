@@ -35,7 +35,7 @@ public class LeaveBalanceUnitService(
 		var previous = batchRows;
 		batchRows = (await AsyncExecuter.ToListAsync(query.Select(x => new LeaveBalanceUnitRow(
 			x.EmployeeId, x.ApprovedPaidType ?? x.PaidType, x.Status, x.ApprovedLeaveUnits,
-			x.StartDate, x.EndDate, x.HalfDay, academicYearId))))
+			x.StartDate, x.EndDate, x.HalfDay, academicYearId, x.PendingCreditUnits))))
 			.ToLookup(x => x.EmployeeId);
 		return new Volo.Abp.DisposeAction(() => batchRows = previous);
 	}
@@ -78,7 +78,8 @@ public class LeaveBalanceUnitService(
 			result[group.Key] = new LeavePaidTypeBalanceUnits(
 				group.Key,
 				SumApprovedUnits(group),
-				await SumPendingUnitsAsync(group, pendingCache, cancellationToken));
+				await SumPendingUnitsAsync(group, pendingCache, cancellationToken),
+				group.Sum(x => x.PendingCreditUnits));
 		}
 
 		return result;

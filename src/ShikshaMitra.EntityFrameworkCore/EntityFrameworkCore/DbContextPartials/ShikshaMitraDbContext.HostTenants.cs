@@ -5,6 +5,6 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<TenantStatusChange> TenantStatusChanges { get; set; }
-	public DbSet<TenantHrAvailabilityChange> TenantHrAvailabilityChanges { get; set; }
+	public DbSet<TenantStatusChange> TenantStatusChanges => Set<TenantStatusChange>();
+	public DbSet<TenantHrAvailabilityChange> TenantHrAvailabilityChanges => Set<TenantHrAvailabilityChange>();
 }

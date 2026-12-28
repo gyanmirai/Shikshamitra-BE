@@ -14,7 +14,7 @@ namespace ShikshaMitra.Academic.Notifications;
 
 [RemoteService(false)]
 public sealed class LearningTaskNotificationRoster(IRepository<Student, Guid> students, AcademicNotificationEnrollmentRoster enrollment,
-	IRepository<StudentElectiveSelection, Guid> electiveSelections, IRepository<StudentSubmissionEntity, Guid> submissions) : ITransientDependency
+	IRepository<StudentElectiveSelection, Guid> electiveSelections, IRepository<StudentSubmissionEntity, Guid> submissions, LearningTaskEnrollmentEligibility eligibility) : ITransientDependency
 {
 	internal async Task<IReadOnlyList<AcademicNotificationLearner>?> FindAsync(Guid tenantId, LearningTaskNotificationRecord record,
 		Guid[] divisions, Guid[]? capturedStudents, bool pendingOnly, CancellationToken cancellationToken)
@@ -41,6 +41,12 @@ public sealed class LearningTaskNotificationRoster(IRepository<Student, Guid> st
 		}
 		if (capturedStudents != null) live = live.Where(x => Enumerable.Contains(capturedStudents, x.Id));
 
-		return await enrollment.FindAsync(tenantId, yearId, mediumId, classId, divisions, live, cancellationToken);
+		var rows = await enrollment.FindAsync(tenantId, yearId, mediumId, classId, divisions, live, cancellationToken);
+		if (rows == null || rows.Count == 0) return rows;
+		var starts = (await eligibility.GetEnrollmentStartsAsync(divisions))
+			.Where(start => start.AcademicYearId == yearId).ToLookup(start => (start.StudentId, start.DivisionId));
+		var assignedDates = record.Schedules.ToDictionary(schedule => schedule.DivisionId, schedule => schedule.AssignedAt);
+		return rows.Where(row => !starts[(row.StudentId, row.DivisionId)]
+			.Any(start => start.JoinedAfter(assignedDates[row.DivisionId]))).ToArray();
 	}
 }

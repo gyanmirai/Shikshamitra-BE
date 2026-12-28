@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using System.Text.Json;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
@@ -18,11 +17,13 @@ public partial class PayrollPreviewRunAppService
 		var academicYear = await academicYearResolver.ResolveAsync(input.AcademicYearId, year, month);
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.AcademicYearResolved);
 		var scopedStaff = await scopeResolver.GetScopedEmployeeQueryAsync(false);
-		var scopedIds = scopedStaff.Select(x => x.Id);
 		var eligibleIds = await PayrollScopedEmployeeResolver.ReadEligibleIdsAsync(scopedStaff, year, month, AsyncExecuter);
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.StaffScopeResolved);
 		var scopedRuns = await GetScopedRunsAsync(canonicalMonth, academicYear, ScopeFingerprint(eligibleIds));
-		var workingRun = await AsyncExecuter.FirstOrDefaultAsync(scopedRuns.Where(x => x.Status == "SUCCEEDED"));
+		var includePreview = input.IncludePreview && !input.RowsOnly;
+		var latest = includePreview ? await AsyncExecuter.FirstOrDefaultAsync(scopedRuns) : null;
+		var workingRun = includePreview && (latest == null || latest.Status == "SUCCEEDED") ? latest :
+			await AsyncExecuter.FirstOrDefaultAsync(scopedRuns.Where(x => x.Status == "SUCCEEDED"));
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PreviewResolved);
 		var issuedSlips = await coverage.GetIssuedAsync(canonicalMonth, scopedStaff);
 		var issuedIdsQuery = issuedSlips.Select(x => x.EmployeeId);
@@ -33,7 +34,7 @@ public partial class PayrollPreviewRunAppService
 		{
 			PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.StatusRead);
 			return FullRegisterPage(input, new() { Month = canonicalMonth, EmployeeCount = eligibleIds.Distinct().Count() },
-				0, [], null, false);
+				0, [], null, false, latest == null ? null : await ReadStatusAsync(latest));
 		}
 		var monthSnapshots = (await snapshots.GetQueryableAsync()).Where(x => x.MonthYear == internalMonth);
 		var lockedSnapshots = monthSnapshots.Where(x => x.IsLocked && issuedIdsQuery.Contains(x.EmployeeId));
@@ -47,8 +48,9 @@ public partial class PayrollPreviewRunAppService
 				slip.Id, slip.EmployeeId, EmployeeName = ((staff.FirstName ?? "") + " " + (staff.LastName ?? "")).Trim(),
 				Code = staff.EmployeeCode ?? "", slip.PayableDays, slip.NetSalary, slip.TotalDeduction, slip.Status
 			};
+		// Reuse the authorized roster to avoid a staff table rescan per row before PostgreSQL has fresh statistics.
 		var working = (await employees.GetQueryableAsync()).Where(x => workingRun != null && x.RunId == workingRun.Id
-			&& scopedIds.Contains(x.EmployeeId) && !issuedIdsQuery.Contains(x.EmployeeId));
+			&& Enumerable.Contains(eligibleIds, x.EmployeeId) && !issuedIdsQuery.Contains(x.EmployeeId));
 		var allWorking = working;
 		var issueCode = input.IssueCode?.Trim();
 		if (!string.IsNullOrEmpty(issueCode))
@@ -78,6 +80,9 @@ public partial class PayrollPreviewRunAppService
 		var activeClaims = (await claims.GetQueryableAsync()).Where(x => x.Month == canonicalMonth && x.SubmissionId.HasValue);
 		var batches = await submissions.GetQueryableAsync();
 		var submittedQuery = activeClaims.Where(x => batches.Any(batch => batch.Id == x.SubmissionId && batch.StageId == null));
+		var resetIds = workingRun?.ReviewResetEmployeeIds ?? [];
+		if (input.ReviewState == "READY") working = working.Where(x => !x.RegisterIssueCodes.Intersect(blockingCodes).Any());
+		if (input.ReviewState == "BLOCKED") working = working.Where(x => x.RegisterIssueCodes.Intersect(blockingCodes).Any());
 		var displayRows = working.Select(x => new
 			{
 				x.EmployeeId, x.EmployeeName, Code = x.EmployeeCode, x.PayableDays, x.NetPay, x.NetPayDelta, Source = 0,
@@ -94,10 +99,16 @@ public partial class PayrollPreviewRunAppService
 				x.EmployeeId, x.EmployeeName, x.Code, x.PayableDays,
 				NetPay = (decimal?) x.NetSalary, NetPayDelta = (decimal?) null, Source = 2, State = "LOCKED"
 			}));
+		if (input.EmployeeId is { } employeeId)
+			displayRows = displayRows.Where(x => x.EmployeeId == employeeId);
 		var search = input.Search?.Trim().ToLowerInvariant();
 		if (!string.IsNullOrEmpty(search))
 			displayRows = displayRows.Where(x => x.EmployeeName.ToLower().Contains(search) || x.Code.ToLower().Contains(search));
-		if (input.ReviewState != null)
+		if (input.ReviewState == "RECHECK")
+			displayRows = displayRows.Where(x => x.State == "PENDING" && Enumerable.Contains(resetIds, x.EmployeeId));
+		else if (input.ReviewState == "READY") displayRows = displayRows.Where(x => x.State == "PENDING");
+		else if (input.ReviewState == "BLOCKED") displayRows = displayRows.Where(x => x.Source == 0);
+		else if (input.ReviewState != null)
 			displayRows = displayRows.Where(x => x.State == input.ReviewState);
 		var ordered = (input.Sort, input.Descending) switch
 		{
@@ -181,19 +192,9 @@ public partial class PayrollPreviewRunAppService
 		AppendWorkingRegisterRows(items, workingRows, pageReviews, pageClaims);
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.DetailsRead);
 
-		var isCurrent = workingRun is { HasCurrentCalculationVersion: true }
-			&& workingRun.InputRevision == await revisions.ReadMonthAsync(workingRun.Month);
-		var summary = workingRun?.SummaryJson is { } json
-			? JsonSerializer.Deserialize<RunPayrollReadinessSummary>(json)!
-			: new RunPayrollReadinessSummary { Month = canonicalMonth };
-		summary.EmployeeCount = eligibleIds.Union(issuedIds).Count();
-		summary.LockedCount = issuedIds.Count;
-		summary.ReviewedCount = workingRun == null ? 0 :
-			await AsyncExecuter.CountAsync(reviewQuery.Where(x => allWorking.Any(row => row.EmployeeId == x.EmployeeId)));
-		summary.CanLock = isCurrent && summary.BlockingIssues.Count == 0 && summary.ReviewedCount > 0;
-		await LazyServiceProvider.LazyGetRequiredService<PayrollDocumentSchoolService>().ApplyReadinessAsync(summary);
-		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.StatusRead);
+		var (summary, status, isCurrent) = await ReadRegisterStatusAsync(canonicalMonth, latest, workingRun,
+			eligibleIds, issuedIds, allWorking, reviewQuery, submittedQuery, blockingCodes, resetIds);
 		return FullRegisterPage(input, summary, count, pageRows.Select(x => x.EmployeeId)
-			.Where(items.ContainsKey).Select(id => items[id]).ToList(), workingRun?.Id, isCurrent);
+			.Where(items.ContainsKey).Select(id => items[id]).ToList(), workingRun?.Id, isCurrent, status);
 	}
 }

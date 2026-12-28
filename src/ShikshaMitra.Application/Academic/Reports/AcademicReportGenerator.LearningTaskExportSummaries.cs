@@ -21,7 +21,12 @@ public partial class AcademicReportGenerator
             await foreach (var root in ReadLearningRootStatsAsync(request.Filters, false, batchSize, cancellationToken))
                 yield return new(root.Source, true, root.Count, root.Submitted, root.TotalStudentsAcrossSchedules);
         }
-        else if (kind is AcademicReportTypes.AssignmentEvaluationReport or AcademicReportTypes.AssignmentPerformanceReport)
+        else if (kind == AcademicReportTypes.AssignmentPerformanceReport)
+        {
+            await foreach (var root in ReadLearningRootStatsAsync(request.Filters, true, batchSize, cancellationToken))
+                yield return new(root.Source, true, Students: root.TotalStudentsAcrossSchedules);
+        }
+        else if (kind == AcademicReportTypes.AssignmentEvaluationReport)
         {
             var roots = await GetLearningExportTasksAsync(request.Filters, true);
             for (var offset = 0; ; offset += batchSize)
@@ -118,7 +123,7 @@ public partial class AcademicReportGenerator
                 row = new() { ["Class"] = task.StandardName, ["Subject"] = task.SubjectName, ["TotalAssignments"] = state.Tasks.ToString(),
                     ["AverageScore"] = $"{(state.Marked > 0 ? Math.Round(state.RateSum / state.Marked, 2) : 0)}%",
                     ["HighestScore"] = (state.Marked > 0 ? state.Highest : 0).ToString("F2"),
-                    ["LowestScore"] = (state.Marked > 0 ? state.Lowest : 0).ToString("F2"), ["CompletionRate"] = LearningPercent(state.Submitted, state.Count) };
+                    ["LowestScore"] = (state.Marked > 0 ? state.Lowest : 0).ToString("F2"), ["CompletionRate"] = LearningPercent(state.Submitted, state.EligibleStudents) };
                 break;
             case AcademicReportTypes.AssignmentGradeDistributionReport:
                 foreach (var grade in new[] { "A+", "A", "B+", "B", "C+", "C", "D", "F" })
@@ -142,16 +147,18 @@ public partial class AcademicReportGenerator
     {
         static (Guid? Creator, Guid Subject, Guid Standard, Guid Division) Key(LearningScheduleStat s) =>
             (s.Source.Task.CreatorId, s.Source.Task.SubjectId, s.Source.Task.StandardId, s.Source.DivisionId);
-        static LearningExportRow Finish(LearningScheduleStat first, int tasks, int submitted) => new(first.Source, new()
+        static LearningExportRow Finish(LearningScheduleStat first, int tasks, int submitted, int maxStudents, int eligibleStudents) => new(first.Source, new()
         {
             ["Teacher"] = first.Source.Task.TeacherName, ["Subject"] = first.Source.Task.SubjectName,
             ["Class"] = first.Source.Task.StandardName, ["Division"] = first.Source.DivisionName,
-            ["HomeworkAssigned"] = tasks.ToString(), ["TotalStudents"] = first.StudentCount.ToString(),
-            ["SubmissionRate"] = LearningPercent(submitted, first.StudentCount * tasks)
+            ["HomeworkAssigned"] = tasks.ToString(), ["TotalStudents"] = maxStudents.ToString(),
+            ["SubmissionRate"] = LearningPercent(submitted, eligibleStudents)
         });
         LearningScheduleStat? first = null;
         var tasks = 0;
         var submitted = 0;
+        var maxStudents = 0;
+        var eligibleStudents = 0;
         Guid? previousTask = null;
         await foreach (var stat in AcademicReportExternalSort.SortAsync(
             ReadLearningScheduleStatsAsync(request.Filters, false, batchSize, cancellationToken),
@@ -160,10 +167,12 @@ public partial class AcademicReportGenerator
         {
             if (first != null && Key(first) != Key(stat))
             {
-                yield return Finish(first, tasks, submitted);
+                yield return Finish(first, tasks, submitted, maxStudents, eligibleStudents);
                 first = null;
                 tasks = 0;
                 submitted = 0;
+                maxStudents = 0;
+                eligibleStudents = 0;
                 previousTask = null;
             }
             first ??= stat;
@@ -171,8 +180,10 @@ public partial class AcademicReportGenerator
             previousTask = stat.Source.Task.Id;
             tasks++;
             submitted += stat.Submitted;
+            maxStudents = Math.Max(maxStudents, stat.StudentCount);
+            eligibleStudents += stat.StudentCount;
         }
-        if (first != null) yield return Finish(first, tasks, submitted);
+        if (first != null) yield return Finish(first, tasks, submitted, maxStudents, eligibleStudents);
     }
 
     private sealed record LearningSummaryFact(LearningExportSubmission Source, bool IsTask,
@@ -182,6 +193,7 @@ public partial class AcademicReportGenerator
     {
         public LearningExportSubmission First { get; } = first;
         public int Tasks { get; private set; }
+        public int EligibleStudents { get; private set; }
         public int Count { get; private set; }
         public int Submitted { get; private set; }
         public int Pending { get; private set; }
@@ -204,6 +216,7 @@ public partial class AcademicReportGenerator
             if (fact.IsTask)
             {
                 Tasks++;
+                EligibleStudents += fact.Students;
                 if (kind == AcademicReportTypes.SubjectwiseHomeworkReport)
                 {
                     Count += fact.Count;

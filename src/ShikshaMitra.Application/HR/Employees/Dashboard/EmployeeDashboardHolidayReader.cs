@@ -13,7 +13,7 @@ using Volo.Abp.Linq;
 namespace ShikshaMitra.HR.Employees.Dashboard;
 
 public class EmployeeDashboardHolidayReader(
-	IRepository<WorkCalendarHoliday, Guid> workCalendarHolidayRepository,
+	WorkCalendarHolidayResolver workCalendarHolidays,
 	IRepository<Holiday, Guid> holidayRepository,
 	HrAttendanceWorkCalendarResolver attendanceWorkCalendarResolver,
 	IAsyncQueryableExecuter asyncExecuter)
@@ -30,7 +30,7 @@ public class EmployeeDashboardHolidayReader(
 			dashboardDate);
 		var holidays = workCalendar is null
 			? await ResolveCentralHolidaysAsync(academicYear.Id)
-			: await ResolvePolicyHolidaysAsync(workCalendar.Id);
+			: await ResolvePolicyHolidaysAsync(workCalendar);
 		return new EmployeeDashboardHolidayContext(workCalendar, holidays);
 	}
 
@@ -53,17 +53,12 @@ public class EmployeeDashboardHolidayReader(
 	}
 
 	private async Task<List<EmployeeDashboardHolidayDto>> ResolvePolicyHolidaysAsync(
-		Guid workCalendarId)
+		WorkCalendarPolicy workCalendar)
 	{
-		var query = await workCalendarHolidayRepository.GetQueryableAsync();
-		var holidays = await asyncExecuter.ToListAsync(
-			query
-				.Where(holiday =>
-					holiday.WorkCalendarPolicyId == workCalendarId &&
-					holiday.IsIncluded)
-				.OrderBy(holiday => holiday.FromDate)
-				.ThenBy(holiday => holiday.HolidayName));
-		return holidays
+		return (await workCalendarHolidays.GetRowsAsync([workCalendar]))
+			.Where(holiday => holiday.IsIncluded)
+			.OrderBy(holiday => holiday.FromDate)
+			.ThenBy(holiday => holiday.HolidayName)
 			.Select(holiday => new EmployeeDashboardHolidayDto
 			{
 				Name = holiday.HolidayName,

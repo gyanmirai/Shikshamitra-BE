@@ -83,16 +83,18 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var requests = GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>();
 			var first = await WithUnitOfWorkAsync(() => requests.GetAsync(row => row.CaseId == workspace.CaseId && row.AccountType == "student"));
 			first.RequiresSavedOwnerValidation().ShouldBeTrue();
-			if (timing == "completion") first.Message.ShouldNotBeNull().ShouldContain("completion");
+			first.Message.ShouldBeNull("Explicit staff delivery is enabled without waiting for onboarding completion.");
 			var repeated = await service.SendCredentialsAsync(workspace.CaseId, firstInput);
 			repeated.ConcurrencyStamp.ShouldBe(workspace.ConcurrencyStamp);
 			(await WithUnitOfWorkAsync(() => requests.CountAsync(row => row.CaseId == workspace.CaseId))).ShouldBe(1);
 			workspace = await service.SendCredentialsAsync(workspace.CaseId, new() { AccountType = "guardian", ConfirmRecipientAccess = true, Relationship = "father",
 				ExpectedEmail = fixture.FatherEmail, ConcurrencyStamp = workspace.ConcurrencyStamp });
 			var item = await service.GetAsync(workspace.CaseId);
-			item.Status.ShouldBe(timing == "completion" ? StudentOnboardingStatus.Completed : StudentOnboardingStatus.NeedsAttention);
-			item.StudentAccountStatus.ShouldBe(StudentOnboardingServiceHandoffStatus.Acknowledged);
-			item.GuardianAccountStatus.ShouldBe(StudentOnboardingServiceHandoffStatus.Acknowledged);
+			item.Status.ShouldBe(StudentOnboardingStatus.Completed);
+			var handoffs = await service.GetServiceHandoffsAsync(item.Id);
+			handoffs.Count.ShouldBe(2);
+			handoffs.ShouldAllBe(value => !value.Required && value.Status == StudentOnboardingServiceHandoffStatus.Acknowledged);
+			item.RequiredServiceHandoffs.ShouldBeEmpty();
 			workspace.Recipients.Single(owner => owner.Relationship == "mother").CanSend.ShouldBeFalse();
 			(await WithUnitOfWorkAsync(() => requests.CountAsync(row => row.CaseId == item.Id))).ShouldBe(2);
 			var users = GetRequiredService<IdentityUserManager>();
@@ -114,12 +116,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var service = GetRequiredService<IStudentOnboardingAppService>();
 			var before = (await service.GetSettingsAsync(fixture.Case.AcademicYearId)).Single(value => value.AcademicYearId == fixture.Case.AcademicYearId).ConfigurationJson;
 			var workspace = await service.GetCredentialsAsync(fixture.Case.Id);
-			workspace.Recipients.ShouldAllBe(owner => !owner.CanSend);
-			(await Should.ThrowAsync<BusinessException>(() => service.SendCredentialsAsync(workspace.CaseId,
-				new() { AccountType = "guardian", ConfirmRecipientAccess = true, Relationship = "father", ExpectedEmail = fixture.FatherEmail,
-					ConcurrencyStamp = workspace.ConcurrencyStamp }))).Code.ShouldBe(StudentOnboardingErrorCodes.PortalAccountInvalid);
+			workspace.Recipients.ShouldAllBe(owner => owner.CanSend);
 			(await service.GetPortalAccountsAsync(workspace.CaseId)).ShouldBeEmpty();
 			(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>().CountAsync(row => row.CaseId == workspace.CaseId))).ShouldBe(0);
+			workspace = await service.SendCredentialsAsync(workspace.CaseId,
+				new() { AccountType = "guardian", ConfirmRecipientAccess = true, Relationship = "father", ExpectedEmail = fixture.FatherEmail,
+					ConcurrencyStamp = workspace.ConcurrencyStamp });
+			(await service.GetPortalAccountsAsync(workspace.CaseId)).ShouldHaveSingleItem().AccountType.ShouldBe("guardian");
+			(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>().CountAsync(row => row.CaseId == workspace.CaseId))).ShouldBe(1);
 			(await service.GetSettingsAsync(fixture.Case.AcademicYearId)).Single(value => value.AcademicYearId == fixture.Case.AcademicYearId).ConfigurationJson.ShouldBe(before);
 		});
 
@@ -135,8 +139,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			workspace.Recipients.Where(owner => owner.Relationship is "self" or "father").ShouldAllBe(owner => owner.CanSend);
 			workspace.Recipients.Single(owner => owner.Relationship == "mother").CanSend.ShouldBeFalse();
 			var legacy = GetRequiredService<IStudentCredentialEmailAppService>();
-			(await Should.ThrowAsync<BusinessException>(() => legacy.RequestAsync(workspace.CaseId, new()
-				{ AccountType = "student", ConcurrencyStamp = workspace.ConcurrencyStamp }))).Code.ShouldBe(StudentOnboardingErrorCodes.PortalAccountInvalid);
+			(await legacy.RequestAsync(workspace.CaseId, new()
+				{ AccountType = "student", ConcurrencyStamp = workspace.ConcurrencyStamp })).Status.ShouldBe("Pending");
+			workspace = await service.GetCredentialsAsync(workspace.CaseId);
 			workspace = await service.SendCredentialsAsync(workspace.CaseId, new() { AccountType = "student", Relationship = "self",
 				ExpectedEmail = fixture.StudentEmail, ConcurrencyStamp = workspace.ConcurrencyStamp });
 			workspace = await service.SendCredentialsAsync(workspace.CaseId, new() { AccountType = "guardian", ConfirmRecipientAccess = true, Relationship = "father",
@@ -178,7 +183,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				ExpectedEmail = fixture.StudentEmail, ConcurrencyStamp = workspace.ConcurrencyStamp });
 			workspace = await service.SendCredentialsAsync(workspace.CaseId, new() { AccountType = "guardian", ConfirmRecipientAccess = true, Relationship = "father",
 				ExpectedEmail = fixture.FatherEmail, ConcurrencyStamp = workspace.ConcurrencyStamp });
-			var item = await service.GetAsync(workspace.CaseId); item.Status.ShouldBe(StudentOnboardingStatus.NeedsAttention); item.CredentialsPending.ShouldBeTrue();
+			var item = await service.GetAsync(workspace.CaseId); item.Status.ShouldBe(StudentOnboardingStatus.Completed); item.CredentialsPending.ShouldBeTrue();
 			await WithUnitOfWorkAsync(async () =>
 			{
 				var repository = GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>();

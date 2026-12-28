@@ -7,16 +7,14 @@ using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
-using Volo.Abp.BackgroundJobs;
-using Volo.Abp.BlobStoring;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Reports;
 
 [Authorize, RemoteService(false)]
 public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTableExportSources sources,
-	HrTableExportAccess access, HrReportExportScopeAuthorizationService scope, IBackgroundJobManager jobs,
-	IBlobContainer blobs, HrReportingTimeZone timezone, PayrollReviewSheetSource reviewSheets) : ApplicationService, IHrTableExportAppService
+	HrTableExportAccess access, HrReportExportScopeAuthorizationService scope, HrReportingAdmission admission,
+	HrWorkbookFiles files, HrReportingTimeZone timezone) : ApplicationService, IHrTableExportAppService
 {
 	public async Task<HrTableExportStatus> CreateAsync(HrTableExportRequest request)
 	{
@@ -24,7 +22,7 @@ public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTabl
 		HrTableExportSources.ValidateForExport(request);
 		if (request.Table == PayrollReviewSheetSource.Table)
 		{
-			request.Query = await reviewSheets.BindAsync(request.Query);
+			request.Query = await LazyServiceProvider.LazyGetRequiredService<PayrollReviewSheetSource>().BindAsync(request.Query);
 			request.Columns = PayrollReviewSheetSource.DisplayColumns();
 		}
 		await sources.EnsureAccessAsync(request);
@@ -38,8 +36,8 @@ public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTabl
 		if (request.Table == "hr-salary-documents") run.ExtraProperties["issuedSalaryDocumentsOnly"] = true;
 		run.ExtraProperties["tableExportRequest"] = JsonSerializer.Serialize(request, HrReportingEngine.Json);
 		run.ExtraProperties["tableExportContext"] = presentation.Context;
+		await admission.EnqueueAsync(run.TenantId);
 		await runs.InsertAsync(run, true);
-		await jobs.EnqueueAsync(new HrTableExportJobArgs { RunId = run.Id, TenantId = run.TenantId, AttemptId = run.AttemptId });
 		return Status(run);
 	}
 	public async Task<HrTableExportStatus> GetAsync(Guid id) => Status(await AuthorizedAsync(id));
@@ -47,14 +45,13 @@ public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTabl
 	{
 		var run = await AuthorizedAsync(id); run.Cancel(); await runs.UpdateAsync(run, true);
 	}
-	public async Task<HrReportDownloadDto> DownloadAsync(Guid id)
+	public async Task<HrReportFile> DownloadAsync(Guid id)
 	{
 		var run = await AuthorizedAsync(id);
 		var request = Request(run);
 		if (run.Status != "Completed" || !(request.Format == "excel" ? run.ExcelReady : run.PdfReady)) throw new BusinessException(HRErrorCodes.ReportExportNotReady);
-		return new() { Bytes = await blobs.GetAllBytesAsync(HrReportingWorkspaceAppService.BlobName(run, request.Format)),
-			ContentType = request.Format == "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-			FileName = $"{(request.Table == PayrollReviewSheetSource.Table ? "payroll-review-sheet-pending-finalization" : request.Table)}-{run.CapturedAt:yyyyMMdd-HHmm}.{(request.Format == "pdf" ? "pdf" : "xlsx")}" };
+		return await files.OpenAsync(run, request.Format,
+			$"{(request.Table == PayrollReviewSheetSource.Table ? "payroll-review-sheet-pending-finalization" : request.Table)}-{run.CapturedAt:yyyyMMdd-HHmm}.{(request.Format == "pdf" ? "pdf" : "xlsx")}");
 	}
 	private async Task<HrReportRun> AuthorizedAsync(Guid id)
 	{
@@ -62,6 +59,7 @@ public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTabl
 		if (run == null || run.TenantId != CurrentTenant.Id || run.OwnerUserId != CurrentUser.Id || !run.DataSource.StartsWith("table:", StringComparison.Ordinal)) throw new AbpAuthorizationException();
 		if (run.ExpiresAt <= Clock.Now) throw HrReportingEngine.Invalid("This export expired. Export the table again.");
 		await access.EnsureAsync(run);
+		run.RecoverInterruptedWork(Clock.Now);
 		return run;
 	}
 	internal static HrTableExportRequest Request(HrReportRun run) => JsonSerializer.Deserialize<HrTableExportRequest>(run.ExtraProperties["tableExportRequest"]!.ToString()!, HrReportingEngine.Json)!;

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Mail;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -41,15 +42,15 @@ public class PayslipDeliveryBackgroundJob(ICurrentTenant tenant, IUnitOfWorkMana
 			await fence.LockAsync();
 			var delivery = await deliveries.GetAsync(args.DeliveryId);
 			if (delivery.TenantId != args.TenantId) return;
-			if (delivery.Status == "PROCESSING")
+			if (delivery.Status is "PROCESSING" or PayslipDelivery.Sending)
 			{
 				// A fresh worker may still own this attempt. Never steal its SMTP send.
-				if (delivery.StartedAt?.ToUniversalTime() > clock.Now.ToUniversalTime().AddMinutes(-30)) return;
+				if (delivery.StartedAt?.ToUniversalTime() > clock.Now.ToUniversalTime() - PayslipDelivery.Lease) return;
 				delivery.Finish("UNCERTAIN", clock.Now, "SEND_OUTCOME_UNKNOWN");
 				await CommitOutcomeAsync(claim, delivery, started);
 				return;
 			}
-			if (delivery.Status != "QUEUED") return;
+			if (!delivery.CanStart(clock.Now)) return;
 			if (!await IsAuthorizedAsync(delivery))
 			{
 				delivery.Finish("FAILED", clock.Now, "ACCESS_REVOKED");
@@ -72,6 +73,12 @@ public class PayslipDeliveryBackgroundJob(ICurrentTenant tenant, IUnitOfWorkMana
 				await CommitOutcomeAsync(claim, delivery, started);
 				return;
 			}
+			if (delivery.Recipient != null && delivery.Recipient != recipient.Address)
+			{
+				delivery.Finish("FAILED", clock.Now, "RECIPIENT_CHANGED");
+				await CommitOutcomeAsync(claim, delivery, started);
+				return;
+			}
 			delivery.Start(recipient.Address, clock.Now);
 			documentId = document.Id;
 			await deliveries.UpdateAsync(delivery);
@@ -80,46 +87,80 @@ public class PayslipDeliveryBackgroundJob(ICurrentTenant tenant, IUnitOfWorkMana
 			await claim.CompleteAsync();
 		}
 
-		using var send = units.Begin(requiresNew: true, isTransactional: true);
+		MailMessage message;
+		using (var prepare = units.Begin(requiresNew: true, isTransactional: true))
+		{
+			await fence.LockAsync();
+			var attempt = await deliveries.GetAsync(args.DeliveryId);
+			if (attempt.Status != "PROCESSING" || attempt.TenantId != args.TenantId) return;
+			var issued = await documents.GetAsync(documentId);
+			var currentEmployee = await employees.GetAsync(attempt.EmployeeId, includeDetails: false);
+			if (!await IsAuthorizedAsync(attempt))
+				attempt.Finish("FAILED", clock.Now, "ACCESS_REVOKED");
+			else if ((await issuance.GetCurrentAsync(issued.SalarySlipId)).Id != issued.Id)
+				attempt.Finish("SUPERSEDED", clock.Now, "DOCUMENT_REPLACED");
+			else if (currentEmployee.Email?.Trim() != attempt.Recipient)
+				attempt.Finish("FAILED", clock.Now, "RECIPIENT_CHANGED");
+			else if (attempt.StartedAt?.ToUniversalTime() <= clock.Now.ToUniversalTime() - PayslipDelivery.Lease)
+				attempt.Finish("FAILED", clock.Now, "CLAIM_EXPIRED");
+			if (attempt.Status != "PROCESSING")
+			{
+				await CommitOutcomeAsync(prepare, attempt, started);
+				return;
+			}
+
+			// Persist the handoff before calling SMTP. A crash after this point cannot prove non-delivery.
+			attempt.BeginHandoff();
+			await deliveries.UpdateAsync(attempt);
+			await prepare.CompleteAsync();
+			message = BuildMessage(attempt.Recipient!, issued);
+		}
+
+		SendOutcome outcome;
+		using (message) outcome = await SendAsync(message);
+
+		using var record = units.Begin(requiresNew: true, isTransactional: true);
 		await fence.LockAsync();
-		var attempt = await deliveries.GetAsync(args.DeliveryId);
-		if (attempt.Status != "PROCESSING") return;
-		var issued = await documents.GetAsync(documentId);
-		var currentEmployee = await employees.GetAsync(attempt.EmployeeId, includeDetails: false);
-		if (!await IsAuthorizedAsync(attempt))
+		var result = await deliveries.GetAsync(args.DeliveryId);
+		if (result.Status != PayslipDelivery.Sending || result.TenantId != args.TenantId) return;
+		if (outcome == SendOutcome.ConnectionFailed)
 		{
-			attempt.Finish("FAILED", clock.Now, "ACCESS_REVOKED");
+			if (result.RecordConnectionFailure(clock.Now) is { } delay)
+				await jobs.EnqueueAsync(new PayslipDeliveryJobArgs { TenantId = args.TenantId, DeliveryId = args.DeliveryId }, delay: delay);
 		}
-		else if ((await issuance.GetCurrentAsync(issued.SalarySlipId)).Id != issued.Id)
+		else if (outcome == SendOutcome.Accepted) result.Finish("PROVIDER_ACCEPTED", clock.Now);
+		else result.Finish("UNCERTAIN", clock.Now, "SEND_OUTCOME_UNKNOWN");
+		await CommitOutcomeAsync(record, result, started);
+	}
+
+	private enum SendOutcome { Accepted, ConnectionFailed, Unknown }
+
+	private async Task<SendOutcome> SendAsync(MailMessage message)
+	{
+		try
 		{
-			attempt.Finish("SUPERSEDED", clock.Now, "DOCUMENT_REPLACED");
+			await emailSender.SendAsync(message);
+			return SendOutcome.Accepted;
 		}
-		else if (currentEmployee.Email?.Trim() != attempt.Recipient)
+		catch (Exception exception)
 		{
-			attempt.Finish("FAILED", clock.Now, "RECIPIENT_CHANGED");
+			// Only direct DNS or connection refusal errors establish that SMTP never received this message.
+			// A timeout, socket reset or wrapped provider error can follow acceptance.
+			logger.LogWarning("Payslip email transport failed with {ExceptionType}.", exception.GetType().Name);
+			return exception is SocketException { SocketErrorCode: SocketError.ConnectionRefused or SocketError.HostNotFound or SocketError.TryAgain }
+				? SendOutcome.ConnectionFailed : SendOutcome.Unknown;
 		}
-		else
-		{
-			using var message = new MailMessage();
-			message.To.Add(attempt.Recipient!);
-			message.Subject = $"Payslip {issued.MonthYear}";
-			message.Body = "Your finalized payslip is attached. Please contact HR for any discrepancy.";
-			message.Attachments.Add(new Attachment(new MemoryStream(issued.Pdf, writable: false),
-				$"Payslip_{issued.MonthYear}_R{issued.Revision}.pdf", "application/pdf"));
-			try
-			{
-				await emailSender.SendAsync(message);
-				attempt.Finish("PROVIDER_ACCEPTED", clock.Now);
-			}
-			catch (Exception exception)
-			{
-				// SMTP exceptions can occur after acceptance. Do not infer that resending is safe.
-				// Provider messages can contain credentials or document facts. Log only the exception class.
-				logger.LogWarning("Payslip email transport failed with {ExceptionType}.", exception.GetType().Name);
-				attempt.Finish("UNCERTAIN", clock.Now, "SEND_OUTCOME_UNKNOWN");
-			}
-		}
-		await CommitOutcomeAsync(send, attempt, started);
+	}
+
+	private static MailMessage BuildMessage(string recipient, PayslipDocument issued)
+	{
+		var message = new MailMessage();
+		message.To.Add(recipient);
+		message.Subject = $"Payslip {issued.MonthYear}";
+		message.Body = "Your finalized payslip is attached. Please contact HR for any discrepancy.";
+		message.Attachments.Add(new Attachment(new MemoryStream(issued.Pdf, writable: false),
+			$"Payslip_{issued.MonthYear}_R{issued.Revision}.pdf", "application/pdf"));
+		return message;
 	}
 
 	private async Task CommitOutcomeAsync(IUnitOfWork unit, PayslipDelivery delivery, long started)

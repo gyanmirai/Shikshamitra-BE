@@ -60,13 +60,14 @@ public class StudentUploadSwaggerApi_Tests(ShikshaMitraApiTestFactory factory) :
 	}
 
 	[Theory]
-	[InlineData(false, HttpStatusCode.Forbidden)]
-	[InlineData(true, HttpStatusCode.NotFound)]
-	public async Task Mobile_photo_keeps_unlinked_ownership_and_unknown_tenant_denials(bool unknownTenant, HttpStatusCode expected)
+	[InlineData(false, HttpStatusCode.Forbidden, true)]
+	[InlineData(false, HttpStatusCode.Forbidden, false)]
+	[InlineData(true, HttpStatusCode.NotFound, true)]
+	public async Task Mobile_photo_keeps_unlinked_ownership_and_unknown_tenant_denials(bool unknownTenant, HttpStatusCode expected, bool legacyGrants)
 	{
 		using var client = Factory.CreateClient();
 		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
-			$"{ShikshaMitraSubmodulePermissions.Students.Portal_ProfilePhoto.View},{ShikshaMitraSubmodulePermissions.Students.Portal_ProfilePhoto.Add}");
+			legacyGrants ? $"{ShikshaMitraSubmodulePermissions.Students.Portal_ProfilePhoto.View},{ShikshaMitraSubmodulePermissions.Students.Portal_ProfilePhoto.Add}" : "__none__");
 		if (unknownTenant) client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
 		using var body = StudentPhotoMultipartApi_Tests.Multipart([1], "file");
 		using var response = await client.PostAsync($"/api/mobile/v1/students/{Guid.NewGuid()}/profile/photo/drafts", body);
@@ -133,16 +134,20 @@ public class StudentPhotoMultipartApi_Tests : IClassFixture<StudentPhotoMultipar
 
 	[Theory]
 	[InlineData("anonymous", HttpStatusCode.Unauthorized)]
-	[InlineData("none", HttpStatusCode.Forbidden)]
-	[InlineData("view", HttpStatusCode.Forbidden)]
-	[InlineData("add", HttpStatusCode.Forbidden)]
-	public async Task Mobile_photo_http_requires_authenticated_profile_view_and_add_before_upload(string grants, HttpStatusCode expected)
+	[InlineData("none", HttpStatusCode.OK)]
+	[InlineData("view", HttpStatusCode.OK)]
+	[InlineData("add", HttpStatusCode.OK)]
+	public async Task Mobile_photo_http_requires_authentication_and_delegates_association_authority(string grants, HttpStatusCode expected)
 	{
 		using var client = PermissionClient(grants);
 		using var body = Multipart([1], "file");
-		using var response = await client.PostAsync(Url(Guid.NewGuid()), body);
+		var studentId = Guid.NewGuid();
+		using var response = await client.PostAsync(Url(studentId), body);
 		response.StatusCode.ShouldBe(expected, await response.Content.ReadAsStringAsync());
-		await factory.Photos.DidNotReceiveWithAnyArgs().UploadAsync(default, default!);
+		if (expected == HttpStatusCode.Unauthorized)
+			await factory.Photos.DidNotReceiveWithAnyArgs().UploadAsync(default, default!);
+		else
+			await factory.Photos.Received(1).UploadAsync(studentId, Arg.Any<UploadStudentPhotoDto>());
 	}
 
 	internal static MultipartFormDataContent Multipart(byte[] bytes, string field)

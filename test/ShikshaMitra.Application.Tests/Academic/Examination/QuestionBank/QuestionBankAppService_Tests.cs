@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Security.Claims;
 using Volo.Abp.Users;
@@ -35,6 +36,7 @@ public class QuestionBankAppService_Tests : ShikshaMitraApplicationTestBase<Shik
 			var userId = GetRequiredService<ICurrentUser>().GetId();
 			await WithUnitOfWorkAsync(async () =>
 			{
+				await SaveUserAsync(userId);
 				await GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
 					new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: userId,
 						academicYearId: createInput.AcademicYearId), autoSave: true);
@@ -69,6 +71,7 @@ public class QuestionBankAppService_Tests : ShikshaMitraApplicationTestBase<Shik
 			var hiddenYearId = Guid.NewGuid();
 			await WithUnitOfWorkAsync(async () =>
 			{
+				await SaveUserAsync(userId);
 				await GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
 					new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: userId, academicYearId: yearId), autoSave: true);
 				await GetRequiredService<IUserScopeService>().InvalidateUserScopeCacheAsync(userId);
@@ -106,6 +109,9 @@ public class QuestionBankAppService_Tests : ShikshaMitraApplicationTestBase<Shik
 			}
 		}
 	}
+
+	private Task SaveUserAsync(Guid userId) => GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(
+		new IdentityUser(userId, $"bank-{userId:N}", $"{userId:N}@example.test", TestTenantId), autoSave: true);
 
 	private static CreateUpdateQuestionDto CreateQuestionInput(string questionText) =>
 		new()

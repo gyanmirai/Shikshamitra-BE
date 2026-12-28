@@ -15,6 +15,21 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
 	[Fact]
+	public async Task End_journey_preserves_draft_subject_marks()
+	{
+		using var tenant = _currentTenant.Change(TestTenantId);
+		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
+		var (application, stageId, _) = await CreateSubjectAssessmentApplicationAsync(requireAttendance: false);
+		var service = GetRequiredService<IAdmissionAssessmentAppService>();
+		var state = await service.GetAsync(application.Id, stageId);
+		state = await service.BookAsync(application.Id, stageId, new() { ConcurrencyStamp = state.ConcurrencyStamp });
+		var attempt = state.Attempts.Single();
+		state = await service.SaveResultDraftAsync(attempt.Id, new() { ConcurrencyStamp = attempt.ConcurrencyStamp, SubjectScores = [SubjectScore("english", 20)] });
+		await _applicationAppService.EndJourneyAsync(application.Id, new() { Reason = "Family withdrew", ConcurrencyStamp = state.ConcurrencyStamp });
+		var persisted = await service.GetAsync(application.Id, stageId);
+		persisted.Attempts.Single().SubjectScores.Single(score => score.Code == "english").Marks.ShouldBe(20);
+	}
+	[Fact]
 	public async Task Subject_assessment_persists_partial_marks_then_authoritatively_submits_and_advances()
 	{
 		using var tenant = _currentTenant.Change(TestTenantId);

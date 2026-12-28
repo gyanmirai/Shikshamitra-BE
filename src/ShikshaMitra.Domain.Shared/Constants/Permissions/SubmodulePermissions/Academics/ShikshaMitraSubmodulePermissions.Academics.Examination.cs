@@ -64,12 +64,19 @@ public static partial class ShikshaMitraSubmodulePermissions
 			public const string Add = $"{SubmoduleName}.Add";
 			public const string Delete = $"{SubmoduleName}.Delete";
 
-			public static readonly string[] All = { View, Add, Delete };
+			public const string Verify = $"{SubmoduleName}.Verify";
+			public const string Publish = $"{SubmoduleName}.Publish";
+			public const string Unlock = $"{SubmoduleName}.Unlock";
+
+			public static readonly string[] All = { View, Add, Delete, Verify, Publish, Unlock };
 			public static readonly Dictionary<string, string> DisplayNames = new()
 			{
 				{ View, $"{SubmoduleDisplayName}.View" },
 				{ Add, $"{SubmoduleDisplayName}.Add" },
-				{ Delete, $"{SubmoduleDisplayName}.Delete" }
+				{ Delete, $"{SubmoduleDisplayName}.Delete" },
+				{ Verify, $"{SubmoduleDisplayName}.Verify" },
+				{ Publish, $"{SubmoduleDisplayName}.Publish" },
+				{ Unlock, $"{SubmoduleDisplayName}.Unlock" }
 			};
 		}
 

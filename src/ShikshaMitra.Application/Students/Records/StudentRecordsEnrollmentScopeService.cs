@@ -66,6 +66,35 @@ public class StudentRecordsEnrollmentScopeService(IUserScopeAccessService scopes
 					(!mediumId.HasValue || medium.Id == mediumId) && (!boardId.HasValue || medium.EducationBoardId == boardId)))));
 	}
 
+	internal Task<IQueryable<StudentEnrollment>> FilterReportScopeAsync(IQueryable<StudentEnrollment> query, StudentRecordReportInput input)
+	{
+		var filters = input.ListFilters;
+		return FilterEnrollmentSelectionsAsync(query,
+			StudentListReportCriteria.Selected(filters?.BoardIds, input.BoardId),
+			StudentListReportCriteria.Selected(filters?.MediumIds, input.MediumId),
+			StudentListReportCriteria.Selected(filters?.StandardIds, input.StandardId),
+			StudentListReportCriteria.Selected(filters?.DivisionIds, input.DivisionId));
+	}
+
+	internal async Task<IQueryable<StudentEnrollment>> FilterEnrollmentSelectionsAsync(IQueryable<StudentEnrollment> query,
+		Guid[] boardIds, Guid[] mediumIds, Guid[] standardIds, Guid[] divisionIds)
+	{
+		if (boardIds.Length > 0 || mediumIds.Length > 0)
+		{
+			var standardQuery = await standards.GetQueryableAsync();
+			var stageQuery = await stages.GetQueryableAsync();
+			var mediumQuery = await mediums.GetQueryableAsync();
+			query = query.Where(e => standardQuery.Any(s => s.TenantId == CurrentTenant.Id && s.Id == e.StandardId &&
+				stageQuery.Any(stage => stage.TenantId == CurrentTenant.Id && stage.Id == s.EducationMediumStageId &&
+					mediumQuery.Any(medium => medium.TenantId == CurrentTenant.Id && medium.Id == stage.EducationMediumId &&
+						(mediumIds.Length == 0 || Enumerable.Contains(mediumIds, medium.Id)) &&
+						(boardIds.Length == 0 || Enumerable.Contains(boardIds, medium.EducationBoardId))))));
+		}
+		if (standardIds.Length > 0) query = query.Where(e => e.StandardId.HasValue && Enumerable.Contains(standardIds, e.StandardId.Value));
+		if (divisionIds.Length > 0) query = query.Where(e => e.DivisionId.HasValue && Enumerable.Contains(divisionIds, e.DivisionId.Value));
+		return query;
+	}
+
 	public async Task EnsureTargetPlacementAsync(Guid yearId, Guid standardId, Guid divisionId)
 	{
 		var authorized = await GetTargetDivisionsAsync(yearId, standardId);

@@ -10,6 +10,12 @@ internal static class PayrollIssuedReportBoundary
 	internal static bool IsSalaryDocument(string? source) => source is HrReportDataSources.PayrollRegister or
 		HrReportDataSources.PayrollStatement;
 
+	/// <summary>PF, ESI and professional tax reports. They only ever read issued payslips and have no draft option.</summary>
+	internal static bool IsStatutory(string? source) => source is HrReportDataSources.PayrollProvidentFund or
+		HrReportDataSources.PayrollStateInsurance or HrReportDataSources.PayrollProfessionalTax;
+
+	internal static bool IsMonthly(string? source) => source == HrReportDataSources.PayrollRegister || IsStatutory(source);
+
 	internal static void EnsureCaptured(string source, HrReportingResult result)
 	{
 		if (IsSalaryDocument(source) && result.Rows.Any(row => row.TryGetValue("status", out var value) &&

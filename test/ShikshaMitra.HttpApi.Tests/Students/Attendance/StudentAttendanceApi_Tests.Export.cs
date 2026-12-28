@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -19,6 +20,74 @@ namespace ShikshaMitra.Students.Attendance;
 public partial class StudentAttendanceApi_Tests
 {
     private const string AttendanceExportsUrl = AttendanceBaseUrl + "/reports/exports";
+
+    [Fact, TestTier(TestTraits.Tiers.Critical)]
+    public async Task Enhanced_attendance_reports_share_filtered_preview_and_export_columns()
+    {
+        var context = await ResolveSeededDivisionContextAsync();
+        var date = context.ReferenceDate;
+        var first = await CreateDivisionAsync(context.StandardId, "EnhancedAttendanceFirst");
+        var second = await CreateDivisionAsync(context.StandardId, "EnhancedAttendanceSecond");
+        var present = await CreateEnrolledStudentAsync(context, "EnhancedAttendancePresent", first);
+        var absent = await CreateEnrolledStudentAsync(context, "EnhancedAttendanceAbsent", second);
+        await EnsureWorkingDateAsync(context, date);
+        await SaveDailyStrengthMarksAsync(context, first, date, true, new StrengthMark(present.StudentId, AttendanceStatus.Present, .5, 1, HalfDay: true));
+        await SaveDailyStrengthMarksAsync(context, second, date, true, new StrengthMark(absent.StudentId, AttendanceStatus.Absent, 0, 1));
+        var criteria = new AttendanceReportCriteria
+        {
+            BoardIds = [context.AcademicBoardId], MediumIds = [context.AcademicMediumId], ClassIds = [context.StandardId], DivisionIds = [first, second],
+            Genders = ["NotRecorded"]
+        };
+        foreach (var type in new[] { "EligibleRegister", "DailyStrengthAttendanceSummary", "DailyStrengthGenderSummary", "MonthlyStrengthAttendanceSummary", "MonthlyStrengthSummary", "MonthlyStrengthSummaryDateRange" })
+        {
+            var monthly = type is "MonthlyStrengthAttendanceSummary" or "MonthlyStrengthSummary";
+            var start = monthly ? new DateTime(date.Year, date.Month, 1) : date;
+            var end = monthly ? start.AddMonths(1).AddDays(-1) : date;
+            var request = new AttendanceRegisterExportInput { AcademicYearId = context.AcademicYearId, ReportType = type, StartDate = start, EndDate = end,
+                Criteria = criteria, MaxResultCount = 100, Format = "excel", ClientKey = Guid.NewGuid().ToString() };
+            using var response = await Client.PostAsJsonAsync(AttendanceBaseUrl + "/reports/preview", request, JsonOptions);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+            var preview = (await response.Content.ReadFromJsonAsync<AttendanceReportPreviewDto>(JsonOptions))!;
+            preview.TotalCount.ShouldBeGreaterThan(0);
+            preview.Columns.ShouldContain("Board");
+            preview.Columns.ShouldContain("Medium");
+            preview.Columns.ShouldContain("Class");
+            preview.Columns.ShouldContain("Division");
+            preview.Summary.ShouldNotBeNull();
+            if (type == "EligibleRegister")
+            {
+                preview.Columns.ShouldContain("GR Number");
+                preview.Columns.ShouldContain("Student");
+                preview.Summary["Total Students"].ShouldBe("2");
+                preview.Summary["Attendance %"].ShouldBe("25.00%");
+            }
+            else if (type.StartsWith("Daily", StringComparison.Ordinal))
+            {
+                preview.Summary["Total Students"].ShouldBe("2");
+                preview.Summary["Attendance %"].ShouldBe("25.00%");
+                preview.Rows.ShouldContain(row => row["Division"] == "Class total");
+            }
+            else preview.Columns.ShouldContain("Net Change");
+
+            var excel = await RunAndDownloadDailyStrengthAsync(await QueueExportAsync(request), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            using var workbook = new XLWorkbook(new MemoryStream(excel));
+            var sheet = workbook.Worksheet(1);
+            for (var column = 0; column < preview.Columns.Length; column++) sheet.Cell(1, column + 1).GetString().ShouldBe(preview.Columns[column]);
+            request.Format = "pdf";
+            request.ClientKey = Guid.NewGuid().ToString();
+            var pdf = await RunAndDownloadDailyStrengthAsync(await QueueExportAsync(request), "application/pdf");
+            System.Text.Encoding.ASCII.GetString(pdf.AsSpan(0, 5)).ShouldBe("%PDF-");
+        }
+        var low = new AttendanceReportRequest { AcademicYearId = context.AcademicYearId, ReportType = "EligibleRegister", StartDate = date, EndDate = date,
+            Criteria = new() { DivisionIds = [first, second], AttendanceStatuses = ["BelowTarget"], RecordingStatuses = ["Complete"] } };
+        using var filtered = await Client.PostAsJsonAsync(AttendanceBaseUrl + "/reports/preview", low, JsonOptions);
+        filtered.StatusCode.ShouldBe(HttpStatusCode.OK, await filtered.Content.ReadAsStringAsync());
+        (await filtered.Content.ReadFromJsonAsync<AttendanceReportPreviewDto>(JsonOptions))!.TotalCount.ShouldBe(2);
+        low.Criteria.DivisionIds = [Guid.NewGuid()];
+        using var outside = await Client.PostAsJsonAsync(AttendanceBaseUrl + "/reports/preview", low, JsonOptions);
+        outside.StatusCode.ShouldBe(HttpStatusCode.OK, await outside.Content.ReadAsStringAsync());
+        (await outside.Content.ReadFromJsonAsync<AttendanceReportPreviewDto>(JsonOptions))!.TotalCount.ShouldBe(0);
+    }
 
     [Fact, TestTier(TestTraits.Tiers.Critical)]
     public async Task View_only_attendance_staff_cannot_queue_exports()

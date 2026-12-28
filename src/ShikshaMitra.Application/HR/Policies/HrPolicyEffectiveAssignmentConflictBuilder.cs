@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.Groups;
 using ShikshaMitra.HR.Employees;
 using Volo.Abp.DependencyInjection;
 using static ShikshaMitra.HR.Policies.HrPolicyAssignmentProjection;
@@ -16,10 +15,10 @@ public class HrPolicyEffectiveAssignmentConflictBuilder(
 		HrPolicyAssignmentTargetType targetType,
 		string targetKey,
 		CreateUpdateHrPolicyAssignmentDto proposed,
-		IReadOnlyCollection<HrPolicyAffectedEmployeeDto> affectedEmployees,
+		IQueryable<Employee> affectedEmployees,
 		Guid? proposedAssignmentId = null)
 	{
-		if (targetType != HrPolicyAssignmentTargetType.Group || affectedEmployees.Count == 0 || !Guid.TryParse(targetKey, out var proposedGroupId))
+		if (targetType != HrPolicyAssignmentTargetType.Group || !Guid.TryParse(targetKey, out var proposedGroupId))
 		{
 			return [];
 		}
@@ -33,72 +32,67 @@ public class HrPolicyEffectiveAssignmentConflictBuilder(
 		var start = proposed.EffectiveFrom.Date;
 
 		var conflicts = new List<HrPolicyEffectiveAssignmentConflictDto>();
+		var matchers = lookup.GroupMap.Values.ToDictionary(g => g.Id.ToString("D"), HrPolicyGroupMembership.BuildMatcher);
+		var end = proposed.EffectiveTo?.Date ?? DateTime.MaxValue.Date;
+		var byTarget = lookup.ActiveAssignments.ToLookup(x => x.TargetKey, StringComparer.OrdinalIgnoreCase);
 		foreach (var employee in lookup.Employees)
 		{
-			var candidates = BuildCandidates(
-				employee,
-				lookup.ProposedGroup,
-				targetKey,
-				proposed,
-				lookup.ActiveAssignments,
-				lookup.GroupMap,
-				lookup.PayrollNames,
-				lookup.AttendanceNames);
-
-			if (candidates.Count <= 1)
+			var current = matchers.Where(x => x.Value(employee)).Select(x => x.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+			var membership = new DatedPolicyMembership(current, lookup.Changes[employee.Id]);
+			var possible = membership.AllKeys.Append(employee.Id.ToString("D")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+			var assignments = possible.SelectMany(key => byTarget[key]).ToList();
+			var boundaries = assignments.Select(x => x.EffectiveFrom.Date).Concat(membership.ChangeDates)
+				.Append(start).Where(d => d >= start && d <= end).Distinct().Order();
+			foreach (var date in boundaries)
 			{
-				continue;
+				var groups = membership.On(DateOnly.FromDateTime(date));
+				if (!groups.Contains(targetKey)) continue;
+				var candidates = BuildCandidates(employee, date, targetKey, proposed, assignments, groups,
+					lookup.PayrollNames, lookup.AttendanceNames);
+				if (candidates.Count <= 1) continue;
+
+				conflicts.Add(new HrPolicyEffectiveAssignmentConflictDto
+				{
+					EmployeeId = employee.Id,
+					EmployeeCode = employee.EmployeeCode,
+					EmployeeName = employee.EmployeeName,
+					Date = date,
+					WinningAssignment = MarkWinner(candidates),
+					CandidateAssignments = candidates
+				});
+				break;
 			}
-
-			var winner = MarkWinner(candidates);
-			conflicts.Add(new HrPolicyEffectiveAssignmentConflictDto
-			{
-				EmployeeId = employee.Id,
-				EmployeeCode = employee.EmployeeCode,
-				EmployeeName = employee.EmployeeName,
-				Date = candidates
-					.Where(x => x.AssignmentId.HasValue)
-					.Select(x => x.EffectiveFrom > start ? x.EffectiveFrom : start)
-					.DefaultIfEmpty(start)
-					.Min(),
-				WinningAssignment = winner,
-				CandidateAssignments = candidates
-			});
 		}
-
 		return conflicts;
 	}
 
 	private static List<HrPolicyEffectiveAssignmentCandidateDto> BuildCandidates(
-		Employee employee,
-		Group proposedGroup,
+		HrPolicyImpactEmployee employee,
+		DateTime date,
 		string targetKey,
 		CreateUpdateHrPolicyAssignmentDto proposed,
 		IReadOnlyCollection<HrPolicyAssignment> activeAssignments,
-		IReadOnlyDictionary<Guid, Group> groupMap,
+		HashSet<string> groups,
 		IReadOnlyDictionary<Guid, string> payrollNames,
 		IReadOnlyDictionary<Guid, string> attendanceNames)
 	{
 		var candidates = new List<HrPolicyEffectiveAssignmentCandidateDto>();
-		if (HrPolicyGroupMembership.MatchesEmployee(proposedGroup, employee))
-		{
-			candidates.Add(MapCandidate(
-				null,
-				HrPolicyAssignmentTargetType.Group,
-				targetKey,
-				proposed.TargetDisplayName,
-				proposed.PayrollPolicyId,
-				proposed.AttendancePolicyId,
-				proposed.EffectiveFrom,
-				proposed.EffectiveTo,
-				proposed.Priority,
-				payrollNames,
-				attendanceNames));
-		}
+		candidates.Add(MapCandidate(
+			null,
+			HrPolicyAssignmentTargetType.Group,
+			targetKey,
+			proposed.TargetDisplayName,
+			proposed.PayrollPolicyId,
+			proposed.AttendancePolicyId,
+			proposed.EffectiveFrom,
+			proposed.EffectiveTo,
+			proposed.Priority,
+			payrollNames,
+			attendanceNames));
 
 		foreach (var assignment in activeAssignments)
 		{
-			if (!MatchesEmployee(assignment, employee, groupMap))
+			if (!assignment.IsEffectiveOn(date) || !MatchesEmployee(assignment, employee, groups))
 			{
 				continue;
 			}
@@ -122,14 +116,12 @@ public class HrPolicyEffectiveAssignmentConflictBuilder(
 
 	private static bool MatchesEmployee(
 		HrPolicyAssignment assignment,
-		Employee employee,
-		IReadOnlyDictionary<Guid, Group> groupMap) => assignment.TargetType switch
+		HrPolicyImpactEmployee employee,
+		HashSet<string> groups) => assignment.TargetType switch
 	{
 		HrPolicyAssignmentTargetType.Employee =>
 			string.Equals(assignment.TargetKey, employee.Id.ToString("D"), StringComparison.OrdinalIgnoreCase),
-		HrPolicyAssignmentTargetType.Group when Guid.TryParse(assignment.TargetKey, out var groupId) &&
-			groupMap.TryGetValue(groupId, out var group) =>
-			HrPolicyGroupMembership.MatchesEmployee(group, employee),
+		HrPolicyAssignmentTargetType.Group => groups.Contains(assignment.TargetKey),
 		_ => false
 	};
 

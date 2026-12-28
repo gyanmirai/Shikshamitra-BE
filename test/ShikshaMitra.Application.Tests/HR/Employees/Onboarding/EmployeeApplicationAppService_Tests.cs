@@ -32,7 +32,7 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
-public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTestBase
+public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTestBase, IAsyncLifetime
 {
 	private readonly IEmployeeApplicationAppService _applications;
 	private readonly IEmployeePersonalInfoAppService _personalInfoAppService;
@@ -83,6 +83,19 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		_guidGenerator = GetRequiredService<IGuidGenerator>();
 	}
 
+	public Task InitializeAsync() => WithUnitOfWorkAsync(() => OnboardingOperatorFixture.GrantSchoolScopeAsync(ServiceProvider));
+	public Task DisposeAsync() => Task.CompletedTask;
+
+	[Fact]
+	public async Task Missing_operator_cannot_read_applications_even_with_claimed_admin_role()
+	{
+		var invite = await CreateInviteAsync($"scope-{Guid.NewGuid():N}@example.test");
+		using var actor = GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity(
+			[new Claim(AbpClaimTypes.UserId, Guid.NewGuid().ToString()), new Claim(AbpClaimTypes.Role, "admin")], "Test")));
+		await Should.ThrowAsync<Volo.Abp.Authorization.AbpAuthorizationException>(() => _applications.GetListAsync(new()));
+		await Should.ThrowAsync<Volo.Abp.Authorization.AbpAuthorizationException>(() => _applications.GetAsync(invite.Application.Id));
+	}
+
 	[Fact]
 	public async Task CreateAsync_Should_Store_Copyable_Token_And_Send_Email()
 	{
@@ -91,7 +104,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		var invite = await CreateInviteAsync($"onboarding.invite.{Guid.NewGuid():N}@test.com");
 
 		invite.Token.ShouldNotBeNullOrWhiteSpace();
-		invite.PublicPath.ShouldBe($"/employee-application/{invite.Token}");
+		invite.PublicPath.ShouldBe($"/employee-application#token={invite.Token}");
 		invite.Application.PublicPath.ShouldBe(invite.PublicPath);
 		invite.EmailDeliverySucceeded.ShouldBeTrue();
 		invite.EmailDeliveryMessage.ShouldBe("Invite email sent.");
@@ -176,7 +189,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 
 		invite.EmailDeliverySucceeded.ShouldBeFalse();
 		invite.EmailDeliveryMessage.ShouldBe("Invite was created, but email could not be sent.");
-		invite.PublicPath.ShouldBe($"/employee-application/{invite.Token}");
+		invite.PublicPath.ShouldBe($"/employee-application#token={invite.Token}");
 		_emailService.Sent.Single().ApplicationId.ShouldBe(invite.Application.Id);
 
 		var persisted = await _applicationRepository.GetAsync(invite.Application.Id);
@@ -274,7 +287,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		detail.PublicPath.ShouldBeNull();
 
 		var regenerated = await _applications.RegenerateLinkAsync(legacy.Id);
-		regenerated.PublicPath.ShouldBe($"/employee-application/{regenerated.Token}");
+		regenerated.PublicPath.ShouldBe($"/employee-application#token={regenerated.Token}");
 		regenerated.Application.PublicPath.ShouldBe(regenerated.PublicPath);
 		_emailService.Sent.Single().ApplicationId.ShouldBe(legacy.Id);
 
@@ -322,7 +335,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		var regenerated = await _applications.RegenerateLinkAsync(invite.Application.Id);
 
 		regenerated.Token.ShouldNotBe(oldToken);
-		regenerated.PublicPath.ShouldBe($"/employee-application/{regenerated.Token}");
+		regenerated.PublicPath.ShouldBe($"/employee-application#token={regenerated.Token}");
 		regenerated.Application.PublicPath.ShouldBe(regenerated.PublicPath);
 		regenerated.EmailDeliverySucceeded.ShouldBeTrue();
 		_emailService.Sent.Count.ShouldBe(2);
@@ -416,7 +429,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 			PositionAppliedFor = "Teacher",
 			DepartmentAppliedFor = "Primary"
 		});
-		var submitted = await _applications.SubmitPublicAsync(
+		var submitted = await WithTransactionalUnitOfWorkAsync(() => _applications.SubmitPublicAsync(
 			invite.Token,
 			BuildSubmitDto($"onboarding.submitted.{Guid.NewGuid():N}@test.com"),
 			new EmployeeApplicationFileInput
@@ -432,7 +445,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 				ContentType = "image/png",
 				Content = BuildMinimalPng(),
 				Size = BuildMinimalPng().Length
-			});
+			}));
 
 		var personalInfo = await BuildPersonalInfoAsync();
 		personalInfo.EmployeeGroup = EmployeeGroupType.NonTeaching;
@@ -1128,7 +1141,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 				input,
 				PublicEmployeeApplicationSubmitValidation.GetInstitutionDate(DateTime.UtcNow))
 			.ShouldBeEmpty();
-		return await _applications.SubmitPublicAsync(
+		return await WithTransactionalUnitOfWorkAsync(() => _applications.SubmitPublicAsync(
 			invite.Token,
 			input,
 			new EmployeeApplicationFileInput
@@ -1144,7 +1157,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 				ContentType = "image/png",
 				Content = BuildMinimalPng(),
 				Size = BuildMinimalPng().Length
-			});
+			}));
 	}
 
 	private static string HashTokenForTest(string token)

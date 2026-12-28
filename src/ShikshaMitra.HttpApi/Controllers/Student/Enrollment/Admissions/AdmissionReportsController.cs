@@ -18,6 +18,10 @@ public class AdmissionReportsController(IAdmissionReportAppService reports) : Ab
 	public async Task<Result<AdmissionReportOptionsDto>> Options([FromQuery] Guid academicYearId) =>
 		Result.Success(await reports.GetOptionsAsync(academicYearId));
 
+	[HttpGet("document-types")]
+	public async Task<Result<string[]>> DocumentTypes([FromQuery] Guid academicYearId, [FromQuery] string documentSection) =>
+		Result.Success(await reports.GetDocumentTypesAsync(academicYearId, documentSection));
+
 	[HttpPost("preview")]
 	public async Task<Result<AdmissionReportPreviewDto>> Preview(AdmissionReportInput input) =>
 		Result.Success(await reports.PreviewAsync(input));

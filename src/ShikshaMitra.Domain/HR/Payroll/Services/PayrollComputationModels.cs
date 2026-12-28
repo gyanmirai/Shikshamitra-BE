@@ -30,6 +30,9 @@ public sealed record PayrollStatutoryRuleSet(
 	public PayrollStatutoryProfile? StatutoryProfile { get; init; }
 	public PfWagePeriod? PfPeriod { get; init; }
 	public bool PfHandledExternally { get; init; }
+
+	/// <summary>Final dues paid in a month after the exit are not wages for that month.</summary>
+	public bool IsAfterEmployment { get; init; }
 }
 
 public sealed record PayrollEsiStatutoryContext(

@@ -1,4 +1,3 @@
-using ShikshaMitra.HR.Employees;
 using System;
 using System.Collections.Generic;
 
@@ -16,7 +15,8 @@ internal sealed record WorkCalendarPolicyReferences(
 	public int AttendancePolicyCount => AttendancePolicyIds.Count;
 }
 
-internal sealed record AffectedEmployeePreview(int Count, List<Employee> Sample, List<Guid> EmployeeIds)
+internal sealed record AffectedEmployeePreview(List<Guid> ActiveIds, HashSet<Guid> PayrollIds,
+	string TargetKey, Dictionary<Guid, DatedPolicyMembership> Memberships)
 {
-	public static AffectedEmployeePreview Empty { get; } = new(0, [], []);
+	public static AffectedEmployeePreview Empty { get; } = new([], [], string.Empty, []);
 }

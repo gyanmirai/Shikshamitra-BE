@@ -31,7 +31,10 @@ public class EmployeeStatutoryProfileDto
 	public bool CanManageEsic { get; set; }
 }
 public record EmployeeStatutoryProfileHistoryDto(Guid Id, string EffectiveMonth, bool ApplyPf, bool ApplyEsic,
-	bool PfNumberPresent, bool EsicNumberPresent, string? PfDisabledReason, string? EsicDisabledReason, DateTime CreatedAt);
+	bool PfNumberPresent, bool EsicNumberPresent, string? PfDisabledReason, string? EsicDisabledReason, DateTime CreatedAt)
+{
+	public bool? PensionMember { get; init; }
+}
 public interface IEmployeeStatutoryProfileAppService : IApplicationService
 {
 	Task<PayrollRegistrationReadinessDto> GetReadinessAsync(string? month = null, int page = 1, int pageSize = 25, string? search = null);
@@ -48,4 +51,6 @@ public record PayrollRegistrationReadinessRowDto(Guid EmployeeId, string Employe
 	bool ApplyPf, bool PfNumberPresent, bool ApplyEsic, bool EsicNumberPresent, string EffectiveMonth)
 {
 	public bool PfHandledExternally { get; init; }
+	/// <summary>Null while PF applies means the pension question still needs an answer.</summary>
+	public bool? PensionMember { get; init; }
 }

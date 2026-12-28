@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-23
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -63,6 +63,8 @@ Configuration writes continue through their existing authorized endpoints, and o
 
 ## Employee picker lookup
 
+`GET /api/employees` accepts one-based `page` (1 to 1,000,000) and `pageSize` (1 to 500, default 10).
+The directory and picker validate page bounds before calculating the offset.
 `GET /api/employees/options` accepts one-based `page` (1 to 1,000,000), `pageSize` (1 to 50, default 25), optional `search`, and optional `status`.
 The response contains `items` with `id`, `fullName`, and numeric `status`, plus `hasMore`.
 Name, employee-code, email, and phone searches use the directory's existing search semantics.
@@ -72,6 +74,11 @@ Payroll Structure filters active staff on the server; Payslips leaves status unf
 Deploy this backend endpoint before the frontend picker changes.
 
 ## Employee API families
+
+Authenticated onboarding operations require school-wide HR scope and the action permission, including table reads and file downloads.
+Applications have no reliable stage ownership before finalization.
+Public invitation submission remains token-bound.
+Each authorized full bank read records an `employee_bank` event with action `revealed`, the operator and employee, without bank values.
 
 `GET /api/employees/reporting-manager/options?search=...` requires Staff View and returns existing visible active employees plus active, unlocked, current-tenant administrator logins without an employee profile. Administrator eligibility uses current database membership in the configured administrator roles. Linked employee profiles retain the directory's active/status and joining-date rules. No role, scope, or permission is granted by this lookup.
 
@@ -97,10 +104,10 @@ Employee APIs manage staff identity, profile data, documents, status, reporting,
 | Reporting manager | `/api/employees/reporting-manager` | `HR.Employee.EmployeeList.*` |
 | Employee status | `/api/employees/{id}/status` | `HR.Employee.EmployeeList.*` |
 | Employee deactivation check | `GET /api/employees/{id}/status-deactivation-check` | `HR.Employee.EmployeeList.Edit` and employee scope |
-| Document settings | `/api/employees/document-config` | `HR.Employee.Setting.DocumentTypes.*` |
+| Document settings | `/api/employees/documents`; a type with uploaded staff files cannot be deleted (`HR:Employee:010049`) | `HR.Employee.EmployeeList.*` |
 | Employee documents | `/api/employees/{id}/documents` | `HR.Employee.EmployeeList.*` |
 | Employee onboarding | `/api/employee-applications*` | `HR.Employee.EmployeeOnboarding.*` |
-| Public employee application | `/api/public/employee-applications/{token}`, `/api/public/employee-applications/{token}/submit` | Anonymous token |
+| Public employee application | `GET /api/public/employee-applications`, `POST /api/public/employee-applications/submit` | Anonymous with `X-Employee-Application-Token` |
 
 Employee create and update flows must protect email, mobile, date of birth, date of joining, role, and academic scope consistency.
 
@@ -129,16 +136,78 @@ The deactivation check returns reporting-manager eligibility and advisory `libra
 
 An employee status change to a non-active status requires an effective date from the employee's employment start through the current school date. `HR:Employee:010045` identifies an effective date before joining.
 The staff record retains the reason for a status change.
-Left and Retired are terminal.
+Left and Retired are terminal for this operation.
 Repeating the same exit status and effective date returns the stored response.
-Changing the date or moving to another status, including Inactive, is forbidden.
+Changing the date or moving to another status, including Inactive, is forbidden here and uses an [exit correction](#exit-corrections).
 The same transaction disables the linked tenant account, rotates its security stamp, revokes valid OpenIddict tokens and authorizations and ends active direct academic scope assignments.
-Staff cannot close their own or a school administrator's login through this operation.
+Changing a person to Inactive disables the login, rotates the stamp and revokes tokens in the same way, but keeps direct academic scope assignments.
+Changing them back to Active turns that login on again and requires a new sign-in.
+A login closed for another reason, including one still off after an undone exit, stays off on activation.
+New employees are created Inactive with a working setup login, which closes only when this operation marks them Inactive.
+Staff cannot close their own or a school administrator's login through this operation, including by choosing Inactive.
 Tenant API requests check the account's current active and deletion flags to reject still-valid bearer tokens on any server.
 Run the account lookup after authentication and tenant resolution, before the request middleware reserves the endpoint unit of work.
 The lookup uses its own nontransactional unit of work so that bulk commands can start independent transactions for individual records.
 Run `EmployeeIdentityBoundaryApi_Tests` and `StudentFeeAssignmentApi_Tests` together when changing this middleware to verify account revocation and independent write transactions.
 Operational status-change logs include the employee ID and transition and omit the free-text reason.
+
+### Exit corrections
+
+These routes sit under `/api/employees/{employeeId}/exit-corrections`.
+
+| Method and route | Access | Behavior |
+| --- | --- | --- |
+| GET `/impact?lastDay=` | Staff edit and scoped modify access | Lists attendance and leave after the day and locked or paid months whose pay runs past it, without salary amounts or leave descriptions |
+| GET `/` | Scoped staff view | Returns the latest 20 requests, newest first |
+| POST `/` | Staff edit and scoped modify access | Requests a changed last day with `type` 1 and `lastDay`, or an undone exit with `type` 2; `reason` is required, up to 240 characters |
+| POST `/{id}/decision` | Scoped staff view and `RunPayroll.Lock` | Approves or declines; the requester can only withdraw |
+| POST `/restore-sign-in` | `AbpIdentity.Users.Update` and scoped modify access | Turns the login on after an undone exit |
+
+Nothing changes until a different person approves.
+The requester and approver cannot be the staff member concerned.
+Only one request can wait at a time.
+Approval checks the recorded exit again and returns 409 `HR:ExitCorrection:000008` if it changed.
+Both actions return 409 `HR:ExitCorrection:000002` once a later employment record exists.
+Self-approval returns 403 `HR:ExitCorrection:000006`, including through a login from another period of employment.
+An approved change or undo sets the exit's own leave credits to `Reversed`.
+It also withdraws a final settlement whose payroll is not locked.
+The impact response names that month in `openSettlementMonth` and any locked ones in `lockedSettlementMonths`.
+
+### Final settlement
+
+These routes sit under `/api/employees/{employeeId}/final-settlement` and return the same current state.
+
+| Method | Access | Behavior |
+| --- | --- | --- |
+| GET | `RunPayroll.View` | Returns the pay month, daily rate, unused and pending leave days, agreed and short notice, the open settlement and locked ones |
+| PUT | `RunPayroll.Adjustments` | Creates or replaces the open settlement; send its `concurrencyStamp`, or null for a new one |
+| DELETE `?concurrencyStamp=` | `RunPayroll.Adjustments` | Withdraws the open settlement |
+
+Every route also requires scoped access to the employee.
+The body has leave days, a notice choice (0 none, 1 deduct from pay, 2 pay in lieu) with days, and up to 10 named dues or recoveries.
+The server prices leave and notice days, so clients never send those amounts.
+An optional earning component on a due decides how ESIC treats it.
+
+| Error | Status | Meaning |
+| --- | --- | --- |
+| `HR:FinalSettlement:000001` | 400 | The person has not left |
+| `HR:FinalSettlement:000002` | 403 | Operators cannot settle their own record |
+| `HR:FinalSettlement:000003` | 409 | Someone else changed the settlement |
+| `HR:FinalSettlement:000004` | 400 | The settlement is empty |
+| `HR:FinalSettlement:000005` | 400 | More leave days than are unused |
+| `HR:FinalSettlement:000006` | 400 | The daily rate is unavailable |
+| `HR:FinalSettlement:000007` | 409 | No open payroll month is left |
+| `HR:FinalSettlement:000008` | 400 | Income tax must use the TDS review |
+| `HR:FinalSettlement:000009` | 400 | An amount or component is invalid |
+
+For a return after Left or Retired, post a new multipart `data` object to `POST /api/employees/personal-info` with `previousEmploymentId`.
+This requires Add and scoped View and Edit on the previous employee in the current school.
+Application finalization cannot request a rehire.
+Supply fresh onboarding fields and a new joining date after the last working day and no later than today in India.
+PAN and Aadhaar must match the prior identity, as must an existing date of birth.
+The employee list and detail expose `statusEffectiveDate`, `hasSubsequentEmployment`, `isRehire` and `awaitingRehireApproval`.
+Approval uses the regular change to Active after payroll readiness checks.
+See [returning staff](./workflows.md#permanent-exit-and-return) for access and clearance rules.
 
 `libraryOutstandingCustodyCount` is a separate advisory count of outstanding classroom copies assigned to the staff member. It requires school-wide scope with exact `Library.Custody.View` and `Library.AllBooks.View`. The field is null when the caller lacks this independent authority.
 
@@ -236,7 +305,10 @@ Attempts to advance or finalize an unsubmitted application return `HR:Employee:0
 Profile-picture storage, employee-created publication, and the welcome email run only after that finalization unit of work commits.
 Invitation application numbers use the varying sequential-GUID tail and retry only application-number uniqueness collisions in a bounded new transaction.
 Treat public employee application invitation tokens as credentials.
-Host request logs and database audit URLs keep the public route with a `{token}` placeholder, and audit action parameters omit the token while retaining the action evidence.
+Invitation links use `/employee-application#token=...` so the page request never carries the credential in its path or query.
+Pass one `X-Employee-Application-Token` header on both public API calls.
+Public responses are uncached and audit records retain the action without recording the submitted parameters.
+Never log the header, full link or file contents.
 The public link returns candidate name, email, and mobile for form prefill while the application accepts submissions.
 Closed, submitted, and expired links still return application state and work assignment without candidate name or contact values.
 Public submission uses multipart fields named `data`, `resume`, and `photo`, limits the complete form to 20MB, limits a resume to 10MB, limits a photo to 5MB, and checks each file length before copying it into application memory.
@@ -279,6 +351,15 @@ Deploy this backend contract before the corresponding frontend onboarding change
 
 ## Attendance and leave API families
 
+Check `isOwnAttendance` and `canEditOwnAttendance` before offering a direct mark change.
+The server checks staff identity, attendance access and school administrator membership independently.
+For an administrator's own day save, send a nonblank `selfEditReason` of at most 256 characters.
+The register uses its existing correction reason of at most 500 characters.
+Unauthorized self-edits, including operator imports, return `HR:Attendance:020317`.
+A missing administrator reason returns `HR:Attendance:020318`.
+When a correction changes a later penalty in that month, the service checks the affected dates and writes the audited changes together.
+Locks on affected attendance or payroll stop the entire correction.
+
 Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 
 | Family | Routes | Permission family |
@@ -288,10 +369,14 @@ Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 | Attendance register | `/api/hr/attendance/register*` | `HR.AttendanceAndLeave.AttendanceTracking.*` |
 | Attendance notification history | `GET /api/attendance/notifications` and `GET /api/attendance/notifications/{id}` | `HR.Notification.View` with school-wide scope in the current tenant |
 | Onboarding invitation introduction | `GET` and `PUT /api/hr/notifications/invitation-introduction` | School-wide scope plus `HR.Notification.View` and `HR.Employee.EmployeeOnboarding.View`. Writing also requires Notification Add and Onboarding Edit. |
+| HR event notifications | `GET` and `PUT /api/hr/notifications/events`, `PUT /api/hr/notifications/events/{eventKey}` | School-wide scope and `HR.Notification.View`. Saving also requires Add. |
+| HR delivery history | `GET /api/hr/notifications/deliveries` | School-wide scope and `HR.Notification.View` |
+| Retry and test email | `POST /api/hr/notifications/deliveries/{id}/retry` and `POST /api/hr/notifications/test-email` | School-wide scope and both Notification View and Add |
 | Automated attendance notification settings | `/api/attendance/automated-notifications` | School-wide scope and `HR.Notification.View`. Creating and updating require Add. Removal requires Delete. |
 | Attendance import | `/api/attendance-import/*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance runs | `/api/hr/attendance/automated-runs*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance ingestion | `POST /api/hr/attendance/integration-runs` | `HR.AttendanceAndLeave.BiometricAttendance.Add` and school-wide HR scope |
+| Raw clock events | `/api/hr/attendance/device-events` | School-wide HR scope with BiometricAttendance Add for POST, View for GET and both for POST to `/{id}/retry` |
 | Attendance evaluations | `/api/hr/attendance/evaluations*` | `HR.AttendanceAndLeave.Evaluations.*` |
 | Leave policies | `/api/leave-policies`, `/api/hr-leave-types` | `HR.AttendanceAndLeave.Setting.LeavePolicy.*` |
 | Leave management | `/api/leave-management*` | `HR.AttendanceAndLeave.LeaveManagement.*` |
@@ -312,9 +397,23 @@ An explicit null or blank status is invalid.
 `GET /api/leave-management/my/effective-policy?academicYearId={id}&date={date}` resolves the authenticated staff member's effective leave policy using the self-service employee identity. The response contains only the applicable leave policy and its active rules. It does not grant policy administration access or accept another employee ID.
 Leave list and detail responses include `appliedDate` and the organization resolved for the employee. Approval remarks and rejection reasons are persisted independently.
 Employee-wise attendance uses the confirmed attendance facts, approved leave, applicable holidays and unmarked dates. Dates outside the recorded employment period are classified as `OutsideEmployment` (8) and excluded from attendance totals. Approved half-day leave without recorded punches is classified as `ApprovedHalfDayLeave` (7), including future approved leave; the approved-leave total counts half-day units as 0.5. A school-wide reader may read an authorized tenant employee's attendance without requiring an academic-stage assignment. Explicit stage filters and restricted-reader scope checks still apply.
+Weekly offs are classified as `WeeklyOff` (9), and past working days nobody marked as `NotMarked` (4).
+Neither counts in the attendance totals, so Absent counts only days recorded as absent.
+Attendance on a weekly off keeps the `WeeklyOff` status with the description "Weekly off (worked)".
 
 Manual attendance reads require `HR.AttendanceAndLeave.MarkAttendance.View`, saves require `.Add`, and day lock or unlock requires `.Delete`.
 Tenant and user-scope checks remain mandatory in addition to these endpoint permissions.
+Attendance is open on a date when either the person's attendance calendar or their payroll calendar counts it as a working day.
+A school holiday therefore closes the day only for staff whose own calendars both have the day off.
+On a holiday for that person, manual attendance accepts Present or Half Day with `holidayWorkReason` and returns the saved reason.
+Imports, device events and register adjustments return `HR:Attendance:020314` for a holiday without a recorded reason.
+Sending `holidayWorkReason` on a working day returns `HR:Attendance:020324`, and another status returns `HR:Attendance:020325`.
+Holiday work is evidence only: it adds no payable day, late penalty or compensatory leave, and the attendance policy's holiday work setting is not applied to pay.
+When the attendance policy does not allow manual corrections, a hand edit to a saved mark returns 409 `HR:Attendance:020326`.
+The same error applies to any hand mark for staff on device capture.
+First marks for staff on manual capture, device punches, remarks and unchanged resends stay allowed.
+An import skips only the rows that would replace a saved mark.
+Day rows return `manualCorrectionBlocked` so clients can disable those controls.
 An authorized attendance or employee leave write returns HTTP 409 with `HR:Attendance:WritesPaused` when the host has paused writes for that school.
 Read-only leave interval previews remain available, and persisted CSV previews require refresh after an availability revision changes.
 New timed records keep the school-local clock and resolved instant, and dated input must resolve to the selected school attendance date.
@@ -346,6 +445,7 @@ The target leave model uses paid and unpaid rule buckets inside leave policies.
 Do not reintroduce removed leave-type behavior without product approval.
 
 Self-service leave access requires exactly one current staff link to an active user account in the same school.
+Full-day and half-day self-service details return `/api/leave-management/my/{id}/attachment` when a file is available.
 A matching email, a seeded login alias or a role claim alone grants no access.
 An administrator acting without a staff profile needs persisted admin membership and school-wide HR scope.
 Managers' leave reads cover their own requests and staff linked through up to 64 reporting levels in the current school.
@@ -359,11 +459,32 @@ An unknown stage or one outside the caller's academic scope returns an empty pag
 The effective direct staff assignment takes precedence over role assignments, which must agree on a single stage to qualify.
 Leave list, detail and calendar responses return the stored school dates at midnight, including for historical requests that carried a time.
 
+Unpaid leave removes the pay for a day already marked Present or Half Day.
+`PATCH /api/leave-management/{id}/approve`, and creation when the unpaid rule needs no approval, therefore return HTTP 409 with `HR:Leave:WorkedDaysConfirmationRequired` and nothing is saved.
+The response `data.workedDates` lists the days that would lose pay.
+Send the same request again with those days in `confirmedWorkedDates` to continue.
+The server checks the days again, so a day marked since the first response is asked about too.
+Paid leave, days that are not working days, and half-day leave beside a half-day mark need no confirmation.
+
 For new half-day requests, send a single date, `halfDay=true`, `shiftHalf` and the preview confirmation fields.
 Both staff and HR creation return HTTP 409 with `HR:Leave:HalfDayPreviewStale` if the supplied `confirmedDate` differs from the requested school date.
 Leave list, detail and calendar responses retain the nullable `halfDaySession` for historical records.
 Existing half-day requests without a session or shift evidence require manual review for period-level lesson log coverage.
 A half-day uses 0.5 leave units.
+
+`PATCH /api/leave-management/{id}/end-early` shortens approved leave from a `returnDate` with a required `reason`.
+It uses the leave approval permission and staff scope, and requires a date after the first day and on or before the last day.
+Only payroll months that lose leave days are checked, so an earlier locked month does not block the change.
+Days in open months are removed and return to the balance at once.
+Days in a locked month stay on the leave as a pending balance credit, and pay changes for them go through a payslip correction.
+After the credit is approved, attendance entered in that correction replaces the leave on those days, so unpaid leave can be paid back.
+Locked months must come before open months within the removed days.
+A finalized year-end settlement refuses the change with `HR:Leave:020042`.
+`PATCH /api/leave-management/{id}/credit/approve` returns those days to the balance and rejects the person who ended the leave with `HR:Leave:020052`.
+`PATCH /api/leave-management/{id}/credit/decline` keeps the balance unchanged.
+Leave with a pending or approved credit cannot end early again.
+List items expose `creditPending`, `GET /api/leave-management?creditPending=true` returns only those requests, and details include the latest `earlyReturn`.
+Year-end settlement reports `pending_leave_credit` until the credit is decided.
 
 ### Leave impact and immutable versions
 
@@ -404,12 +525,20 @@ This request contract requires a coordinated frontend and backend rollout.
 
 ## Payroll API families
 
+Preview reports `ESI_POLICY_REQUIRED` on staff whose in-platform ESIC policy is missing or ineffective for the period.
+The affected row cannot be reviewed or locked.
+Correct its setup and regenerate before proceeding.
+Unrelated staff remain reviewable.
+
 Supply an Indian state or union territory code such as `IN-KA` in `jurisdictionCode` for professional tax and `statutoryProfile` for template preview, save, calculation and employee compensation.
 Template samples use the selected profile for proof validation.
 An approved compensation revision records the employee’s profile for the effective month.
 Changing the profile requires a new preview and a distinct compensation request key.
 Only that school's effective rules for the selected jurisdiction apply.
 Configure each required salary band explicitly, including a zero deduction where appropriate.
+Bands entered in whole rupees cover the paise up to the next band, so 0 to 14,999 also applies to 14,999.50 when the next band starts at 15,000.
+When tax starts just above a limit, start the next band one paisa higher, such as 12,000.01.
+A gap wider than one rupee has no band.
 A missing band for an included tax blocks the preview or raises `PROFESSIONAL_TAX_RULE_REQUIRED` before payroll lock.
 The supported formula is a fixed monthly deduction by salary band with an optional cessation-month exemption.
 No other state-specific exemptions, periodic adjustments or statutory rates are inferred.
@@ -435,6 +564,14 @@ Payroll APIs manage setup, preview, review, lock, and salary slips:
 | Payroll attendance imports | `/api/payroll/attendance-imports*` | `HR.PayrollManagement.RunPayroll.View` | Implemented |
 
 `GET /api/payroll/run/adjustments/earning-options` requires Run Payroll Adjustments permission and returns active tenant earning-component IDs and names. Manual adjustment requests can provide the optional `earningComponentId` to use that configured component's statutory treatment. The server validates the active same-tenant component before storing the adjustment, and preview and issuance use the same ID.
+`POST /api/payroll/run/tds-decisions` requires Run Payroll Adjustments permission and employee payroll scope.
+It accepts `Month`, optional `AcademicYearId`, `EmployeeId` and a `Reason` of up to 512 characters, then returns HTTP 204.
+It records that no TDS is due for the April to March tax year, writes an HR audit event and recalculates the employee's payroll row.
+The decision marks only the requested month as changed, and other months read it when they are next calculated.
+Repeating the same reason is safe.
+`HR:Payroll:030055` means the reason is missing and `HR:Payroll:030056` means the row is not waiting for TDS review.
+The estimate adds pay, TDS and decisions from the same person's earlier employment records in the tax year, and a month without earnings needs no review.
+`TDS_REVIEW_REQUIRED` in `IssueCodes` blocks locking, while `TDS_RULES_UNAVAILABLE` is only a warning.
 The full payroll register returns `readiness.payslipSchoolDetailsReady` and blocks lock readiness when the required payslip settings or institute address are missing. Finalization independently revalidates school details.
 
 PF and professional-tax application services enforce their existing View, Add and Delete actions for direct calls as well as HTTP requests; Add does not require View.
@@ -473,6 +610,7 @@ Do not deploy this contract until the additive migration, PostgreSQL concurrency
 | `GET /api/payroll/run/previews/current` | Accepts `month` and optional `academicYearId`. Returns `currentRun` with the latest status for the exact authorized preview scope, or `null` when no matching run exists. An active or failed run may include `lastCompletedRunId`. The lookup does not change runs, calculation inputs, or jobs. |
 | `GET /api/payroll/run/previews/{id}` | Returns status, completed employee count, timestamps, freshness, and safe failure information |
 | `GET /api/payroll/run/previews/{id}/employees` | Accepts zero-based `page`, `pageSize` from 1 to 100, and trimmed `search`; returns one page plus unfiltered authorized-population readiness |
+| `GET /api/payroll/run/previews/{id}/undecided-leave` | Lists leave touching the payroll month that is still pending or reviewed, for staff in the preview. It is a live read and never changes the payroll revision |
 | Review and lock | Require `previewRunId` and explicit selected `employeeIds`; stale inputs return HTTP 409 with `PAYROLL_PREVIEW_STALE` |
 
 Run reuse requires matching tenant, month, academic year, and server-resolved employee scope.
@@ -495,27 +633,62 @@ Finalized employees are excluded before recalculation.
 
 | Operation | Contract |
 |---|---|
-| `GET /api/payroll/run/register` | Uses Run Payroll View and current staff scope. Accepts month, academic year, zero-based paging, staff name or code search, review state, issue class or code, and one sort. Counts eligible staff plus issued staff before filtering. Flags pending section reviews separately from submissions for finalization. |
+| `GET /api/payroll/run/register` | Uses Run Payroll View and current staff scope. Accepts month, academic year, zero-based paging, staff name or code search, review state, issue class or code, and one sort. Counts eligible staff plus issued staff before filtering. Flags pending section reviews separately from submissions for finalization. Use `reviewState=RECHECK` to show pending staff whose review was cleared by that calculation. `readiness.reviewResetCount` covers the same pending group before table filters. |
+| `GET /api/payroll/run/register?includePreview=true` | Full or compact register with `previewLookup.currentRun` for the latest authorized attempt, or null if none exists. Shares the selected month, academic year and eligible staff fingerprint with the displayed register. A pending attempt may differ from the last successful run. The rows-only projection omits lookup data. |
+| `GET /api/payroll/run/register?compact=true` | Includes only register columns, issue codes and action guards in `registerItems`. The full `items` list is empty. Mutually exclusive with `rowsOnly`. |
+| `GET /api/payroll/run/register?employeeId={id}` | Filters the live authorized month to one employee. Use the default full projection for detail, check the run and identity against the selection, and discard superseded results. Period readiness still covers the full authorized month. |
+| `GET /api/payroll/run/register?reviewState=READY` | Pending, unsubmitted working rows without a lock blocker match `readyForReviewCount`. `BLOCKED` includes unissued rows with a lock blocker (`blockedCount`). `SUBMITTED` counts staff awaiting final approval (`submittedCount`). The counts cover the authorized month before search and paging. |
 | `GET /api/payroll/run/register?rowsOnly=true` | Uses the same permissions and criteria to return the requested page of saved staff facts in `registerRows`. Use the full read for counts, detailed rows, and review or locking evidence. |
-| `GET /api/payroll/run/approval-settings` | Returns the school's mode, settings version and section routes. Legacy is the default. |
-| `GET /api/payroll/run/approval-settings/approvers` | Requires ManageWorkflow and school-wide HR scope. Searches active users with payroll view and lock permissions. |
+| `GET /api/payroll/run/approval-settings` | Requires View and returns the school policy, version and caller’s `canManage` flag, including approver names for school-wide managers. |
+| `PUT /api/payroll/run/approval-settings/workflow` | Saves the entire school workflow in one version with View, ManageWorkflow and school-wide HR scope. |
+| `GET /api/payroll/run/approval-settings/approvers` | Requires ManageWorkflow and school-wide HR scope. Searches active users with payroll view, payroll lock and payslip view permissions. |
 | `PUT /api/payroll/run/approval-settings` and `POST /api/payroll/run/approval-settings/{activate,pause,resume}` | Require ManageWorkflow, school-wide scope, a reason and the expected settings version. |
 | `GET /api/payroll/run/approval-settings/{section-options,section-reviewers}` | Requires ManageWorkflow and school-wide scope. Lists tenant sections and roles or eligible users for one exact stage and role. |
 | `PUT /api/payroll/run/approval-settings/sections` | Requires ManageWorkflow, school-wide scope, a reason and the expected settings version. Maps each academic section to one tenant role. An empty configuration returns to manual finalization once open section reviews have been resolved. |
+| `GET /api/payroll/run/submissions/summary` | Requires Run Payroll View and checks current access to every batch member for `month` and `academicYearId`. Returns only `totalCount`, `pendingSections`, `pendingApprovals` and `hasCorrections`. |
+| `GET /api/payroll/run/submissions/page` | Returns authorized batches newest first with a stable ID tiebreaker, a summary, page offset and recommended decision. `focusId` locates a permitted submission. `sectionsOnly`, `cycleId` and `latestOnly` narrow progress views. |
+| `GET /api/payroll/run/submissions/{id}/staff` | Authorizes and verifies the entire batch before staff search, ordering and paging. `totalCount` counts matches and `submission.staffCount` covers the decision. Attendance-only users cannot sort by net pay. |
 | `GET /api/payroll/run/submissions` and `GET /api/payroll/run/submissions/{id}` | Show batches to currently authorized participants who cover every employee in the batch. The read may mark evidence stale in the response while preserving the saved state. |
-| `POST /api/payroll/run/submissions` | Requires Submit, exact reviewed staff IDs, current preview evidence and a command key. The server checks that the designated approver covers every selected employee. |
-| `POST /api/payroll/run/section-reviews` | Requires View and Submit, reviewed staff from the selected academic year, current preview evidence, a command key and settings version. Creates one batch per configured section in the selection. |
-| `POST /api/payroll/run/submissions/{id}/review` | Requires current membership in the configured role, View, Add, and scope for the exact section and staff. An eligible reviewer other than the submitter records review without issuing payroll. |
+| `GET /api/payroll/run/submissions/{id}/undecided-leave` | Uses the same access as reading the batch. Lists undecided leave for the batch’s staff and month without changing the batch. |
+| `POST /api/payroll/run/submissions` | Requires View, Submit, exact reviewed staff IDs, current preview evidence, settings version and a command key for principal-only approval. |
+| `POST /api/payroll/run/section-options` | Requires View and Submit for `month`, `academicYearId` and `employeeIds`, returning scoped stage choices for employees with multiple configured matches. |
+| `POST /api/payroll/run/section-reviews` | Requires View and Submit, reviewed staff from the selected academic year, current preview evidence, a command key, settings version and explicit `sectionAssignments` for ambiguous employees. |
+| `POST /api/payroll/run/submissions/{id}/review` | Requires ReviewSection or both View and Add, current membership of the assigned role and scope over the section and staff. |
 | `POST /api/payroll/run/submissions/{id}/{finalize,return,withdraw,return-stale}` | Requires the expected batch version, command key and the relevant current permission and scope. All financial writes for one batch share a transaction. |
 | `POST /api/payroll/run` | In SectionReview mode, authorized HR still locks current, reviewed payroll. A nonblank `sectionReviewOverrideReason` is required for selected staff awaiting review or whose latest section review for the payroll month was returned. Recalculation does not clear a return. |
 | `GET /api/payroll/run/locks/{operationId}` | Requires RunPayroll.Lock and current access to the receipt’s payroll scope. Returns the committed result for the current tenant and actor, or HTTP 404 when no matching receipt exists. |
 | `POST /api/hr/table-exports` with `table=payroll-review-sheet` | Requires Run Payroll ExportReview and View. Exports an exact reviewed preview selection or the exact pending submission version in Excel or PDF. |
 
-Active and Paused schools use the approval boundary for payroll issuance.
-SectionReview schools retain HR finalization and use section reviews as optional evidence.
-Section routing reads only the stage, medium, board, and academic-year identifiers needed for authorization.
-Sending a selection rejects a staff member with no configured section or more than one matching section.
-Switching from the single-approver workflow requires resolving its open batches first.
+The [approval workflow](workflows.md#payroll-approval-and-section-review) defaults to direct finalization (`Legacy`).
+Each stage in the section options includes its `academicYearId` so clients can prioritize the selected year while retaining routes for other years.
+Roles are school-wide and have no academic year.
+Reviewer discovery checks active membership, effective permissions and stage scope in the current request.
+Submission and review still check the actual staff in each batch.
+For principal approval, use the same `academicYearId` for the preview, reviews and submission.
+At finalization, send the `bankAccountId` of an active school account for that year with an opening balance and enough available funds for the net payroll.
+The operator with Run Payroll Lock can check balances at `GET /api/payroll/run/funding-options?academicYearId={id}`.
+Send `mode`, `sectionRoutes`, `approverId`, `alternateApproverId`, `allowSelfFinalization`, `expectedVersion` and a nonblank `reason` to the workflow endpoint.
+Supply unique stage and role pairs with one role per stage for `SectionReview` and `Combined`, or an empty array otherwise.
+Supply a primary and optionally a distinct alternate for `Active` and `Combined`, or nulls otherwise.
+Only `Active` allows self-finalization.
+Pausing returns `mode=Paused` for principal-only schools and `mode=Combined` with `paused=true` for combined schools.
+Pausing stops new submissions, review completion and issuance while allowing return and withdrawal.
+Resolve open batches before changing settings and resume before switching paused workflows.
+HTTP 409 reports stale settings (`PAYROLL_SETTINGS_VERSION_CONFLICT`), open batches (`PAYROLL_WORKFLOW_BATCHES_PENDING`) or paused mode changes (`PAYROLL_WORKFLOW_PAUSED`).
+
+For section submissions map each ambiguous employee ID to one of the returned stage IDs in `sectionAssignments`.
+The server rechecks assignment and scope on submission.
+Missing or ambiguous routing fails unless a non-teaching employee has no section in the selected year and the workflow is combined.
+A combined submission returns section batches and a consolidated batch linked by `cycleId`.
+The consolidated batch stays `Waiting` until all required reviews clear, then becomes `Pending` for principal approval.
+A combined return accepts a reason and optional `employeeIds` subset, with `returnedEmployeeIds` identifying staff needing correction.
+Resubmit those employees through `section-reviews` using current reviewed evidence and a fresh command key.
+For a retry of the same command keep the original key and payload.
+ReviewSection alone permits scoped section reads and decisions with `salaryVisible=false`.
+Treat the redacted amount fields as unavailable even when a numeric field defaults to zero.
+See [payroll actions](references/permissions.md#exact-payroll-and-esi-actions) for salary, issuance and export access.
+
+Only `SectionReview` allows an HR override for pending or returned section checks.
 The override audit records the affected batches and HR's reason.
 An open section batch from an older calculation does not prevent HR from marking the current calculation reviewed.
 Locking staff from a pending section batch closes that batch and releases its outstanding claims in the issuance transaction.
@@ -650,6 +823,11 @@ Policy APIs resolve work calendars, payroll policies, attendance policies, assig
 | Policy versions | `/api/hr/{policyType}/policies/{policyId}/versions*` |
 
 Work-calendar effective dates accept years from 1900 through 2100, and a custom weekly-off pattern must leave at least one working day.
+`holidaySyncMode` is `linked_with_overrides` by default: the calendar follows the school's holidays, and its saved rows hold only its own holidays and its changes to school holidays.
+A saved row with `calendarHolidayId` and `isIncluded: false` removes that school holiday from the calendar.
+`snapshot` and `independent` calendars use only their saved rows.
+The list and detail `holidaySummary` count the school holidays a linked calendar follows, while the detail `holidays` and `GET /api/hr/work-calendar-policies/{id}/holidays` return the saved rows.
+The HR and staff dashboards use the same holidays as attendance and payroll.
 Attendance and payroll policy creation and updates require the respective `HR.Policies.Add` or `HR.Policies.Edit` action.
 Creating a default or changing a policy's default designation also requires `HR.Policies.SetDefault`.
 The dedicated `set-default` actions use `HR.Policies.SetDefault` and the existing impact review.
@@ -729,13 +907,16 @@ Both types require `startTime` and `endTime` in `H:mm` or `HH:mm` format.
 Holiday dates include the last day.
 
 The report workspace uses the capability catalogue, versioned library, designer preview, private runs, captured rows, and captured-result exports under this route family.
+The library and catalogue each resolve the caller's live membership once per request and evaluate distinct dataset permissions together.
+Subsequent reads, generation and exports still authorize separately.
 See [HR reporting workspace](./references/reporting-workspace.md#interfaces) for the current endpoint contract and source authorization rules.
 The narrow salary-document adapter retains preview/export routes for existing payroll screens and requires the salary-slip source permission.
 Schedules, delivery, AI planning, and result sharing are removed.
 
 ## Operational HR dashboard
 
-`GET /api/hr/dashboard/overview` requires `HR.Dashboard.View` and returns generation time, current IST `asOfDate`, capabilities, explicit section states, typed workforce, leave, onboarding and appraisal summaries, seven-day attendance counts, and saved payroll progress.
+`GET /api/hr/dashboard/overview` requires `HR.Dashboard.View` and returns generation time, current IST `asOfDate`, capabilities, explicit section states, typed workforce, leave, onboarding and appraisal summaries, seven-day attendance counts, and this month's payroll progress.
+It answers with `Cache-Control: no-store`.
 `GET /api/hr/dashboard/staff` additionally requires `HR.AttendanceAndLeave.AttendanceTracking.View` and returns matching staff with bounded server pagination.
 Both reads enforce the current tenant and persisted UserScope before serialization.
 Attendance aggregates require `HR.AttendanceAndLeave.Dashboard.View`, employee counts and profile actions require `HR.Employee.EmployeeList.View`, leave counts require `HR.LeaveManagement.LeaveCenter.View` with the existing own/reporting hierarchy boundary, and payroll counts require `HR.PayrollManagement.Dashboard.View`.
@@ -753,15 +934,17 @@ It counts the shared attendance classifications directly and leaves stage, shift
 `Review` filters secondary review flags without inventing another primary attendance status.
 
 Workforce counts eligible current staff with teaching/non-teaching totals and joins from the current IST month.
-Leave counts current pending requests visible through the existing Leave Center read scope.
-The count can include the viewer's own requests and does not determine which requests the viewer can approve.
+Leave uses the same reader as the [leave team overview](#leave-team-overview) and returns `pendingRequests`, `oldestPendingDays`, `pendingStartingSoon`, `awayToday`, `upcomingCount` and up to five approved requests in `upcoming`.
+The pending figures count requests with status `Pending` or `Reviewed`.
+Both upcoming fields cover seven days including today.
 Onboarding requires `HR.Employee.EmployeeOnboarding.View` and HR-wide scope because pending applications have no reliable school/stage ownership.
 Restricted users receive Unavailable, a safe explanation, and `canOpenOnboarding=false` rather than an unscoped count or shortcut.
 Onboarding counts ReadyForOnboarding separately from Applied, Screening, Interviewing, and Offered applications; invitations and completed/rejected applications are excluded.
 The appraisal section counts formal reviews visible to an independent appraisal manager across academic years.
 Pending includes every review awaiting action, including staff responses and disputes.
 Overdue means the cycle has ended in India and the review has not been acknowledged or resolved.
-Payroll uses saved snapshots for the current IST month, regardless of the attendance date.
+Payroll returns `month` and the staff counts of the [payroll overview](#payroll-overview) for the current IST month, regardless of the attendance date.
+It uses the latest calculation of that month in any academic year and never returns an amount.
 Each module failure produces a Failed state with a null payload without blocking independent sections.
 
 ### Staff appraisals
@@ -778,6 +961,7 @@ See [approval, feedback and plan options](references/appraisal-workflow.md).
 | GET `/insights?academicYearId={id}` | Manage, aggregate comparison with up to two earlier academic years |
 | GET or POST `/rubrics`, DELETE `/rubrics/{id}` | Manage, shared school criteria with an archive operation |
 | GET `/staff`, POST `/cycles` | Manage within the selected academic year and employee scope |
+| POST `/cycles/{id}/assignments` | Manage with independent access to an existing review in that cycle and scope over each new subject |
 | GET `/reviews`, GET `/reviews/{id}` | Own Self, assigned Review, independent Manage or eligible Resolve for disputed and resolved cases |
 | POST `/reviews/{id}/reflect`, `/respond` | Self on the named employee account |
 | POST `/reviews/{id}/review` | Review on the named reviewer account with current access to the subject |
@@ -791,6 +975,12 @@ End dates use `dd-MM-yyyy` with `before`, `after` or `equals`.
 Status uses `equals` with the enum name.
 
 Staff and review lists accept `academicYearId`, `search`, `skipCount` and `maxResultCount` up to 100 per page.
+Use `excludeCycleId` on the staff list to omit employees already assigned to a managed cycle.
+Send 1 to 100 distinct employees in the `assignments` array per batch.
+Adding a duplicate subject returns HTTP 409 and rolls back the batch.
+Refresh the list and confirm the remaining choices before retrying.
+Reviews for employees marked Left or Retired remain available to authorized readers as read-only history.
+They no longer appear in pending work or deadlines.
 Reviews also accept `cycleId` and the exact status name.
 Send date-only ISO values for the period and the current `expectedRevision` on each transition.
 Reload after a conflict and reconfirm the action.
@@ -871,6 +1061,10 @@ The response includes the scope label, generation time, daily classified counts,
 Primary status counts sum to the eligible staff count.
 The review count measures distinct staff with review flags and may overlap any primary status.
 `review` is included only with `HR.AttendanceAndLeave.AttendanceTracking.View` and returns at most five flagged staff with status and review reasons.
+The same grant adds `groups`, `absent` and `notMarked`, which are left out of the response without it.
+`groups` splits the selected date by department with the staff count and every primary status, and puts the departments with the most unmarked and absent staff first.
+Staff without a department share one group whose `name` is null.
+`absent` and `notMarked` each name at most five staff with their department.
 The read has no preview writes, scheduled refresh, or shared response caching.
 Legacy Attendance preview read and refresh responses redact stored named exceptions during rollout.
 
@@ -881,7 +1075,7 @@ Legacy Attendance preview read and refresh responses redact stored named excepti
 | OnLeave | Approved full-day leave without contradictory present or half-day attendance |
 | HalfDay | Recorded half-day attendance, with approved half-day leave shown separately |
 | NotMarked | Required working attendance remains unrecorded or unresolved |
-| NotScheduled | Configured holiday or weekly off without a recorded working exception |
+| NotScheduled | Holiday or weekly off in both the attendance and payroll calendars, without a recorded working exception |
 | NeedsSetup | Missing or ambiguous calendar or policy prevents classification of an unrecorded day |
 
 Counts, staff rows, filters, and trends share one classification and eligible employee population.
@@ -889,6 +1083,8 @@ Approved full-day leave converts a recorded absence to OnLeave, while recorded p
 Incomplete imported or integrated punches never establish absence, and unmarked attendance never becomes confirmed absence.
 Joining and effective employment-status dates constrain each daily population.
 Effective attendance assignment precedence, group membership, work-calendar holidays, and configured weekly offs determine scheduling through batch reads.
+The dashboards expect a mark on the same days as the attendance register, so a day off in the attendance calendar stays NotMarked while the person's payroll calendar schedules it.
+Payroll Saturday rules and payroll holidays apply, and a linked calendar includes school holidays that it has not moved or excluded.
 Unavailable and failed sections use explicit states and nullable payloads rather than zero counts.
 The read model excludes leave reasons, salary, banking information, and documents.
 Reads do not create payroll previews or alter attendance, leave, or audit records.
@@ -908,6 +1104,46 @@ Missing, incomplete or stale payroll data produces `Failed` with `isStale=true` 
 Failure retains the prior payload and last successful timestamp when available.
 Automatic retries wait five minutes per tenant, dashboard and staff scope.
 An explicit refresh can retry sooner.
+
+### Payroll overview
+
+`GET /api/payroll/run/overview?month=YYYY-MM&academicYearId={id}` returns one month's staff counts, amounts and six-month trend within the caller's payroll staff scope.
+The academic year is optional and selects saved calculations the same way as `GET /api/payroll/run/register`.
+Any one of `HR.PayrollManagement.RunPayroll.View`, `HR.PayrollManagement.GenerateSalarySlip.View` and `HR.PayrollManagement.Dashboard.View` opens it, and other callers receive 403.
+It answers with `Cache-Control: no-store`.
+
+| Section | Permission | Without it |
+|---|---|---|
+| `cycle` | Run Payroll View or Payroll Dashboard View | `null` |
+| `amounts` and `trend` | Run Payroll View or Salary Slip View | `null` |
+| `amounts.workingNetPay` | Run Payroll View | `null` |
+
+`capabilities` repeats these checks as `canViewCycle`, `canViewIssuedAmounts` and `canViewWorkingAmounts`.
+Each member of staff is in exactly one of `notCalculated`, `toReview`, `reviewed`, `submitted`, `issued` and `paid`, so the six counts add up to `staffCount`.
+`issued` counts finalized payslips that are not paid yet.
+A request waiting for a section reviewer stays in `toReview` or `reviewed` until it is submitted for approval.
+`blockedCount`, `missingAttendanceCount`, `missingSalaryStructureCount`, `policyConfigurationIssueCount` and `blockingIssues` cover calculated staff who are not issued.
+`runState` is `NotStarted`, `Calculating`, `Current`, `OutOfDate` or `Failed`.
+`workingNetPay` totals the latest completed calculation for everyone in it and is null when there is none.
+`issuedNetPay` totals every issued payslip of the month including paid ones, and `paidNetPay` is the paid part of it.
+`trend` lists six months ending on the selected month, and a month without issued payslips has zero staff and zero net pay.
+
+### Leave team overview
+
+`GET /api/leave-management/team-overview` uses the access rules and staff scopes of the leave list and answers with `Cache-Control: no-store`.
+Pending figures and the `pending` list cover every request still waiting for a decision, which is any request with status `Pending` or `Reviewed`.
+A reviewed request counts because it can still be approved or rejected.
+The caller's own requests are left out, including those on their earlier or later employment records, because nobody decides their own leave.
+`pendingStartingSoon` counts waiting requests whose first day is at most two days ahead, including leave that has already started.
+`oldestPendingDays` is null when nothing is waiting.
+`pending` lists up to five requests by first day, and `upcoming` lists up to eight approved requests overlapping 14 days including today.
+`upcomingCount` counts every approved request in those days, so a client can tell when the list is shortened.
+`days` has one entry for each of the 14 dates.
+`away` counts distinct staff with approved leave on the date, and `halfDay` is the part of them away for half the day.
+`awayToday` equals `away` for today.
+The counts are calendar days, so a weekend inside a leave request is included.
+The read covers every academic year, while the leave list shows the selected year.
+Reasons, remarks and attachments are never returned.
 
 ## Error and contract rules
 
@@ -959,6 +1195,9 @@ There is no public document URL or arbitrary email-recipient override.
 | GET /api/payroll/payslip-documents?employeeId=&monthYear= | GenerateSalarySlip.View | Revision metadata, current marker, checksum, replacement reason/relation, recorded employee email and separate payment state. |
 | GET /api/payroll/payslip-documents/{id}/pdf | GenerateSalarySlip.View | Exact immutable PDF bytes for the requested revision, including a replaced revision. |
 | POST /api/payroll/payslip-documents/payment | GenerateSalarySlip.Add | DocumentId, IdempotencyKey, PaidAt and Reference; current finalized revision only. |
+| GET /api/payroll/salary-payments?monthYear= | GenerateSalarySlip.View | Latest issued payslip per staff member for the month, with net pay, payment state, masked bank account, bank sheet issue and a flag for bank details changed after issuance. |
+| POST /api/payroll/salary-payments/bank-sheet | GenerateSalarySlip.Add, PayrollStructure.Add and EmployeeList.Edit | MonthYear and 1 to 1,000 DocumentIds; returns a no-store XLSX with full account numbers and changes no payment. |
+| POST /api/payroll/salary-payments/record | GenerateSalarySlip.Add | MonthYear, 1 to 1,000 DocumentIds, IdempotencyKey, PaidAt and Reference; returns one outcome per payslip. |
 | POST /api/payroll/payslip-documents/replace-facts | GenerateSalarySlip.Add | DocumentId, IdempotencyKey and Reason; preserves payroll amounts and returns replacement metadata. |
 | GET /api/payroll/payslip-deliveries?salarySlipId= | GenerateSalarySlip.View | Delivery history across all issued revisions, with recipient, actor, times, status and safe error category. |
 | POST /api/payroll/payslip-deliveries | GenerateSalarySlip.Add | DocumentId and IdempotencyKey; queues the current official document for its employee. |
@@ -966,7 +1205,15 @@ There is no public document URL or arbitrary email-recipient override.
 | POST /api/payroll/payslip-settings/preview | GenerateSalarySlip.View | Accepts validated `SalaryDocumentPresentation` and returns a no-store A4 PDF using the issuance renderer. Reads current tenant school identity/logo; ignores client logo references. Fixed, explicitly synthetic employee/payroll facts only; no employee lookup, settings persistence, document issuance or delivery. |
 | PUT /api/payroll/payslip-settings | GenerateSalarySlip.Add | Presentation, AutomaticEmail, ConcurrencyStamp and IdempotencyKey; optimistic concurrency and idempotent retries under the payroll fence. Incoming school details are ignored. |
 
-These short permission suffixes refer to the existing HR payroll payslip permission catalogue, not new grants.
+These short permission suffixes refer to the existing HR permission catalogue, not new grants.
+
+The salary payment endpoints prepare a file and record payments made elsewhere.
+They never contact a bank or move money.
+The bank sheet is refused with `HR:Payroll:030059` when any selected payslip is no longer payable by bank transfer, so nobody is left out silently.
+Each prepared sheet records one bank detail access event per staff member in the audit trail.
+Recording returns `RECORDED`, `ALREADY_PAID`, `OWN_PAYSLIP`, `CORRECTION_PENDING`, `CHANGED` or `NOT_AVAILABLE` for each payslip and saves the recordable ones together.
+Repeating the same key, date and reference returns `RECORDED` without a second audit event.
+A future payment date is refused with `HR:Payroll:030058`.
 
 School Payroll Register layouts use the existing HR Reports View and GenerateSalarySlip.View permissions under the current school tenant.
 The school write additionally requires GenerateSalarySlip.Add and HR-wide scope.
@@ -984,6 +1231,9 @@ Payslip reads require an existing Finalized or Paid slip and its issued document
 Existing saved salary-register/statement definitions may declare the retired `includeDrafts` parameter. Validation removes that exact declaration from the working definition so preview, queued generation and saving remain usable with `IncludeDrafts=false`; explicit true run requests remain rejected. Reading or previewing never rewrites the stored published revision, and saving persists the normalized definition as the next ordinary revision. Captured legacy draft-report guards remain in force.
 
 `GET /api/payroll/salary-slips/availability?employeeId=&monthYear=&academicYearId=` requires GenerateSalarySlip.View and the existing employee scope. The optional academic year identifies preview context; issued history remains readable independently of that current context. Its read-only response contains `employeeId`, canonical `monthYear` (`yyyy-MM`), `status`, fixed `message`, and `canViewPayslip`, with no monetary or draft evidence. Status is `NOT_PREPARED`, `PREPARING`, `FAILED`, `PENDING`, `REVIEWED`, `UNAVAILABLE`, `ISSUANCE_REQUIRED`, or `AVAILABLE`; only `AVAILABLE` enables payslip reads. `UNAVAILABLE` identifies an authorized staff member outside the eligible payroll population for that month and asks for employment-date/eligibility review without advising an impossible preparation or lock action.
+Only a preview using the current calculation version can report `PREPARING`, `FAILED` or `REVIEWED`.
+For `REVIEWED`, the latest successful preview must also match the current payroll input revision and the employee's saved review.
+
 Background delivery from payroll locking rechecks the recorded RunPayroll.Lock action, so an approver does not need RunPayroll.Add to distribute an already reviewed payroll.
 Manual Send/Resend and direct payslip issuance retain GenerateSalarySlip.Add; delivery still revalidates the actor, tenant, employee scope, current revision and recipient.
 A retried Send request returns the same attempt; deliberate resend uses a new key.
@@ -1001,17 +1251,39 @@ Every operation also checks employee scope and tenant ownership.
 | --- | --- | --- |
 | GET /api/payroll/payslip-corrections?documentId= | GenerateSalarySlip.View and RunPayroll.View | Correction history with source, reason, status, attendance, original totals, candidate and concurrency stamp. |
 | POST /api/payroll/payslip-corrections | Read permissions, GenerateSalarySlip.Add and RunPayroll.Adjustments | DocumentId, IdempotencyKey and Reason; one active correction per salary slip. |
-| POST /api/payroll/payslip-corrections/{id}/calculate | Same edit permissions | ConcurrencyStamp and source-month Attendance; calculates without changing issued payroll. |
+| POST /api/payroll/payslip-corrections/{id}/calculate | Same edit permissions | ConcurrencyStamp, source-month Attendance and optional Adjustments; calculates without changing issued payroll. |
 | POST /api/payroll/payslip-corrections/{id}/review | Edit permissions and RunPayroll.Add | ConcurrencyStamp; revalidates current inputs, statutory evidence and blocking issues. |
 | POST /api/payroll/payslip-corrections/{id}/cancel | Edit permissions | ConcurrencyStamp; retains the cancelled evidence and supports repeated cancellation. |
-| POST /api/payroll/payslip-corrections/{id}/apply | Edit permissions and RunPayroll.Lock | ConcurrencyStamp; rechecks the calculation, replaces unpaid payroll and issues the next revision atomically. |
-| POST /api/payroll/payslip-corrections/{id}/settle | Edit permissions and RunPayroll.Lock | ConcurrencyStamp, TargetMonth (yyyy-MM) and PreviewRunId; commits a reviewed paid-source difference to a calculated later unlocked payroll and invalidates that target for regeneration. |
+| POST /api/payroll/payslip-corrections/{id}/apply | Read permissions and RunPayroll.Lock, plus edit permissions when approval is not required | ConcurrencyStamp; rechecks the calculation, replaces unpaid payroll and issues the next revision atomically. |
+| POST /api/payroll/payslip-corrections/{id}/settle | Read permissions and RunPayroll.Lock, plus edit permissions when approval is not required | ConcurrencyStamp, TargetMonth (yyyy-MM) and PreviewRunId; commits a reviewed paid-source difference to a calculated later unlocked payroll and invalidates that target for regeneration. |
+
+Apply and Settle follow the school's payroll approval setting, checked under the payroll fence.
+Both principal workflows require an independent eligible approver for corrections.
+The alternate can act if the primary started, last calculated or reviewed the correction or cannot approve this employee.
+Only in principal-only mode with self-finalization enabled can an operator with edit permissions and RunPayroll.Add, Submit and Lock also complete it.
+HR:Payroll:030052 returns HTTP 409 while approval is paused.
+HR:Payroll:030053 returns HTTP 403 to anyone who is not the approver.
+HR:Payroll:030054 returns HTTP 403 to an approver who last calculated or reviewed the correction, until another person recalculates and reviews it.
+HR:Payroll:030057 returns HTTP 403 to an approver who started the correction, which must be cancelled and started by another person.
+A correction reviewed before the calculation author was recorded returns HR:Payroll:030047 under an active setting until it is recalculated and reviewed.
+Section review mode keeps the existing permissions because HR already gives the final approval.
+History, Calculate and Review responses include Approval for an active correction, with Required, ApproverName, CanComplete and BlockedCode for the current user.
 
 Correction attendance uses ISO calendar dates, statuses Present (0), HalfDayLeave (1) and FullDayLeave (2), and optional offset-aware TimeIn/TimeOut.
 Duplicate dates, dates outside the source month and undefined statuses are rejected.
 Supplied punches use attendance's offset-zero clock contract and must fall on the attendance date when read as UTC.
 TimeOut must be after TimeIn when both are supplied, except the supported FullDayLeave midnight pair.
 Status-only records and individual missing punches remain supported; invalid supplied timestamps return HR:Attendance:020313 with the attendanceDate and field.
+Adjustments is the complete list of editable one-off lines after the correction, with at most 50 entries.
+Omit it to keep the current lines, and leave a line out of the list to remove it.
+Each entry has an optional Id, Name, Amount, IsEarning, Reason, optional EarningComponentId and Description, and optional SalaryTds inputs for calculated TDS.
+Send Id for an existing line and omit it for a new one.
+An unknown or repeated Id returns HR:Payroll:030047, and a line posted by another HR feature returns HR:Payroll:030034.
+Changing calculated TDS requires SalaryTds again, and a second income tax line returns HR:Payroll:030050.
+Responses return the proposed Adjustments, OriginalAdjustments, OriginalEarningComponents and OriginalDeductionComponents for comparison.
+Annual TDS inputs are stored with the correction and never returned.
+HR:Payroll:030060 rejects a new or higher deduction on a paid payslip, and HR:Payroll:030061 rejects a TDS change on one.
+HR:Payroll:030062 rejects a reissue when the bank account that paid the payroll cannot cover the increase.
 Calculation, review, reissue and paid settlement share this invariant through the correction calculation pipeline.
 Apply accepts unpaid finalized payroll only.
 Settle accepts paid source payroll only and retains its issued artifact and monetary snapshot.
@@ -1074,7 +1346,7 @@ Eligibility and name or code search apply before pagination.
 
 `GET /api/payroll/pf-rules/coverage` requires `HR.PayrollManagement.Settings.PfRule.View` and returns immutable configuration history and `hasSchoolWideScope`.
 `PUT` requires `HR.PayrollManagement.Settings.PfRule.Add` and school-wide UserScope.
-Its payload contains `effectiveMonth` (first day of the current or a future month), `isCovered`, `evidenceReference`, `expectedConfigurationId`, and `idempotencyKey`.
+Its payload contains `effectiveMonth` (first day of a month), `isCovered`, `evidenceReference`, `expectedConfigurationId`, and `idempotencyKey`.
 `evidenceReference` carries the PF establishment number for a covered school as nonblank text of up to 1000 characters.
 For `isCovered: false`, callers may omit the reference and history returns an empty string when none was provided.
 Set `isHandledExternally: true` together with `isCovered: false` to manage PF outside ShikshaMitra starting in the effective month.
@@ -1082,6 +1354,9 @@ This option needs no establishment number and completes the PF setup check.
 An effective external setting returns `HANDLED_EXTERNALLY` for PF eligibility, suppresses PF rules, registration warnings and both contribution shares, and leaves staff registration records and finalized payroll intact.
 Apply the additive `AddExternalSchoolPfManagement` migration before deploying the API.
 Existing coverage versions start with external management disabled.
+The effective month can be in the past.
+A setting applies until the month of the next saved one, and a past month is refused with HTTP 409 and `HR:Payroll:PfCoverageMonthLocked` when payroll is locked, finalized or paid in any month it would cover.
+Saving clears unlocked payroll previews and reviews for the covered months.
 Identical retries reuse the saved outcome; stale version IDs and changed retry payloads return 409.
 
 `GET /api/payroll/pf-rules/coverage/management?effectiveMonth=yyyy-MM-01` requires Compensation Revisions Manage and returns the tenant's effective external-management flag and `isCovered` (null when no effective coverage decision exists).
@@ -1115,16 +1390,21 @@ Missing required salary rules, invalid selected components, unknown coverage, st
 | --- | --- |
 | GET /api/employees/{employeeId}/payroll/statutory-profile | Employee UserScope and the applicable CompensationRevisions.View or StatutorySchemes.View; identifiers are projected only for authorized schemes. |
 | PUT /api/employees/{employeeId}/payroll/statutory-profile | CompensationRevisions.Manage for PF and StatutorySchemes.ManageEnrollment for ESIC, with employee scope, concurrency stamp and a GUID idempotency key. |
-| GET /api/payroll/statutory-profile/readiness | RunPayroll.View and scoped employees; bounded page size of 100, flags and number-presence only. |
+| GET /api/payroll/statutory-profile/readiness | RunPayroll.View and scoped employees. Search matches the displayed first and last name or staff code without case sensitivity before paging. Returns up to 100 rows with flags and number presence only. |
 | POST /api/payroll/payslip-settings/logo | GenerateSalarySlip.Add and HR-wide UserScope; tenant-owned PNG/JPEG, 2 MiB maximum, validated dimensions and decoded pixels. |
 | POST /api/hr/reports/preview | Existing HR Reports View; payroll_statement requires one employee and an inclusive month range, payroll_register requires one month. |
 | POST /api/hr/reports/exports | Existing salary-source View access; queued PDF/Excel exports with ownership, current scope, limits and expiry. |
 
-The profile payload contains Apply PF, PF number, 12-digit UAN, PF disabled reason, Apply ESIC, insurance number and ESIC disabled reason.
+The profile payload contains Apply PF, PF number, 12-digit UAN, PF disabled reason, pension scheme membership, Apply ESIC, insurance number and ESIC disabled reason.
 The two schemes are independent; blank, whitespace and the exact placeholder 0 count as a missing number.
 PF, UAN and ESIC identifiers may be supplied later and do not block salary calculation, saving, activation, payroll locking or payslip issuance.
 School PF references such as 7 and 244 are accepted.
 An intentional disabled scheme requires a reason; incomplete registration can be saved.
+`pensionMember` is true, false or absent.
+Absent means nobody has answered; the server never derives it from age, wages, a UAN or joining date.
+A PF save that leaves it out keeps the recorded answer.
+The readiness endpoint returns the answer so staff with PF applied and no answer can be reviewed.
+The answer is saved with each payroll snapshot and payslip and does not change contribution amounts or block payroll.
 Existing onboarding finalization persists supplied statutory details within its transaction.
 Legacy bank/profile and enrollment APIs delegate or project these identifiers instead of maintaining another writable owner.
 The effective month defaults to the current Indian month and moves past locked or issued months.
@@ -1308,12 +1588,18 @@ The routes below are relative to `/api/employees/{employeeId}/service-book`.
 | `POST /milestones` | A new immutable milestone or a correction referencing the latest recorded entry. |
 | `GET /documents` and `GET /versions/{documentId}` | School-approved current Staff Documents and eligible known versions. |
 | `GET /evidence/{versionId}` | Scope-checked bytes of a cited version. |
-| `GET /clearance` | Separate Library loan scope and outstanding custody counts. |
+| `GET /clearance` | Separate Library loan scope and outstanding custody counts, plus equipment and settlement review flags. |
 | `GET /inspection?offset=0` | Single-employee PDF summary and evidence index for one timeline part. |
 
 `GET /api/hr/staff-service-book/probation?offset=0` lists 25 scoped staff with a recorded pending probation date, earliest due first.
 Historical records do not start live probation, post payroll or change identity or staff status.
-Exit recording on the last working day in the school's India time zone or later permits independent clearance and does not execute Staff Status.
+Staff Status records the operational exit in the same transaction as the permanent status change.
+Only a correction with the same last working day can amend that live entry directly.
+An approved [exit correction](#exit-corrections) adds a linked entry for a new date, or an `ExitReversed` entry (type 13), and keeps the original.
+Type 13 cannot be recorded by hand.
+Use milestone type 11 for equipment review or 12 for settlement review, with a paper reference or approved document evidence.
+Each review requires a permanent exit and a date between the last working day and today's school date inclusive.
+Repeat an identical request ID and payload to recover a receipt, or correct the latest entry with a new request ID and reason.
 Only a genuinely cited version can be downloaded through the Service Book.
 Replacing an approved file publishes a new Staff Documents version; ordinarily removing a versioned logical document leaves its historical versions retained.
 
@@ -1326,8 +1612,160 @@ Account cut-off, retention, and exceptional disposal remain school-owned policie
 ## Public application uploads
 
 The submit route checks invitation eligibility before multipart model binding and again when writing the submission.
-The API limits this route to 30 attempts per minute per remote address on each instance.
-This limit is local to the instance and does not impose a shared cluster quota.
+Hosts sharing the same database share a limit of 30 submissions per address per 60-second window and a separate budget of 30 invitation reads.
+The request's remote address is normalized and hashed with the operation before storage.
+No invitation token or tenant header selects the quota.
+Invalid requests consume an attempt even if validation later fails.
+HTTP 429 includes `Retry-After: 60`.
+Expired counters are reclaimed in small batches as traffic arrives.
+
+## Attendance integrations and delivery history
+
+### Individual device punches
+
+Use `POST /api/hr/attendance/device-events` for individual arrivals and departures.
+The clock or its connector verifies the person and maps the vendor's staff identifier to a school employee UUID before submission.
+Keep fingerprint or face templates out of attendance payloads.
+Send an `integrationProvider` of 1 to 100 characters and an `events` array with 1 to 100 items within 128 KiB.
+Each event needs a stable `externalEventId` of 1 to 100 characters, an `employeeId` UUID, a `direction` of `in` or `out` and an ISO 8601 `occurredAt` with Z or an explicit offset and at most microsecond precision.
+One reader can send one event immediately without waiting to fill a batch.
+When several readers share an integration provider, keep event IDs unique across those readers within the school.
+For example, if each reader numbers scans independently, prefix its stable scan number with its permanent reader ID and keep that combined ID on every retry.
+Use the same provider for readers that share a pairing workflow.
+Events from different providers remain separate and cannot form an automatic pair.
+Keep the same school, operator, provider, event IDs and payload when retrying an interrupted submission.
+Check each result in input order.
+Malformed rows, unknown staff, self-actions and conflicting references are rejected without creating a new event.
+
+Arrival and departure events are saved before pairing.
+A successful response reports the result for each event after attempted posting.
+Only `applied` confirms a posted mark.
+The host can reject a busy device submission or retry before processing with HTTP 429.
+Database connection exhaustion can return HTTP 503 after some events have already been recorded.
+For either status respect `Retry-After`, then retry with increasing delays and jitter and the original IDs.
+Use the same idempotent retry after a timeout or lost response.
+Do not assign a fresh reference to clear an uncertain result.
+
+For a vendor that provides a daily spreadsheet, map the columns to the school attendance template, then preview and confirm the Excel or CSV file.
+Each row represents one employee and attendance date.
+Review replacement rows before confirmation.
+An unpaired list of raw scans needs explicit pairing and exception review before it can serve as a daily attendance file.
+
+The school date determines the pairing day.
+Within a submission, ready pairs are evaluated in school date order so later dates see earlier punches.
+When academic years overlap, date-based HR policy selection follows the register and chooses the latest start date, then the lowest year ID.
+Same-day pairs can share one integration batch ID.
+Match receipts by event ID and keep input order when reporting results.
+One arrival and one later departure from the same provider can create a mark only on an unmarked working day under an integrated attendance policy.
+Three or more punches for one employee and day require review.
+An extra punch after posting leaves the applied pair and mark intact, even when other staff in the submission have clear pairs.
+The normal attendance workflow enforces school availability, shift and payroll restrictions.
+HR can inspect exceptions with `GET /api/hr/attendance/device-events` using `skipCount`, `maxResultCount` up to 100 and optional `status` of `pending`, `failed` or `applied`.
+Use `POST /api/hr/attendance/device-events/{id}/retry` only when `canRetry` is true and the underlying issue is resolved.
+This also lets an operator recheck a pending day with multiple events after an interrupted submission.
+Review ambiguous events and existing marks in the attendance register.
+
+### Whole-day attendance
+
+Send a stable, nonblank `externalCorrelationId` of up to 100 characters for each device or internal submission to `POST /api/hr/attendance/integration-runs`.
+Keep the school, provider, operator, file name, source and data unchanged for retries.
+An exact retry returns the original batch and counts after access and lock checks.
+Reusing the same reference with different input returns a conflict.
+Use a new reference only for a deliberate full-day replacement.
+These requests synchronize attendance-owned timetable availability.
+Omitting the stage preserves the recorded stage on replacement.
+An explicit stage must be assigned to the employee, match any recorded stage and cover the attendance date in the school's academic year.
+
+### Staff attendance email
+
+At `/api/attendance/automated-notifications`, enable one rule per attendance status with `notificationMethods: [0]` for email.
+Use `employeeAttendanceStatusType` 0 for present, 1 for half day or 2 for absent.
+PUT cannot change the chosen status.
+Disable a rule by deleting it.
+Saving a rule does not send historical notifications.
+A new or changed attendance mark can queue one message per school, employee, attendance date and status in the same transaction.
+The worker rechecks the rule, current mark, school, employee and confirmed active school login before sending.
+It never uses a directory fallback address.
+Each worker rotates through schools with due messages and [schedules up to 100 attempts per pass](architecture.md#staff-attendance-email-queue) by default.
+The worker checks eligibility for a small group of messages together and claims at most one live email per transaction.
+The next claim checks the current login again.
+PostgreSQL workers skip locked rows and commit each live claim before handing it to the email provider.
+
+`GET /api/attendance/notifications` defaults to descending notification time and ID.
+Use the optional `deliveryStatus` query parameter to select one of the six uppercase outcomes below.
+Filtering happens within the authorized school before counting and paging.
+For the oldest waiting items request `?deliveryStatus=PENDING&sorting=NotificationTime%20asc`.
+The notification time is the original queue time, including any wait for a scheduled retry.
+Sort on NotificationTime, AttendanceDate, DeliveryStatus, NotificationType, ReceiverName, ReceiverRole, IsDelivered or Id with an optional direction.
+Unknown statuses and sorts return HTTP 400.
+The history endpoint does not schedule new messages.
+Read `deliveryStatus` for the outcome.
+`PENDING` includes scheduled retries and `PROCESSING` identifies a claimed attempt.
+`ACCEPTED` confirms provider acceptance only.
+`CANCELLED` means the rule, mark or recipient no longer qualified.
+Only explicit transient rejection can retry automatically, after one and then five minutes.
+`FAILED` is a terminal rejection.
+An unknown provider response or a claim outstanding for 15 minutes becomes `UNCERTAIN`.
+Check provider records before considering any separate contact.
+
+### HR delivery history and test email
+
+Request `GET /api/hr/notifications/deliveries` with `skipCount` and `maxResultCount` (1 to 100).
+Filters default to `all`.
+Use `source=events|attendance`, `channel=inApp|email` and a lowercase `status` from the [delivery contract](../../../src/ShikshaMitra.Application/HR/Notifications/HrDeliveryAppService.cs).
+The `attention` filter selects failed and uncertain rows.
+Pending sorts oldest first and all other views sort newest first.
+The filtered count and page cover HR event deliveries and attendance mail only.
+An event without deliveries appears once, with no channel, until dispatch rows replace it.
+School totals cover retained history across all filters.
+Worker indicators describe configuration, without promising a running process.
+HR event rows exclude recipient identities, message contents and source records.
+Official payslip documents and invitation links retain their own workflows.
+
+Send the displayed `source` and `retryToken` to `POST /api/hr/notifications/deliveries/{id}/retry`.
+HTTP 204 confirms requeue only.
+Refresh on any conflict or uncertain response.
+Attendance allows up to four total attempts, including automatic retries.
+The shared event queue permits a final retry only for a matching temporary provider rejection after checking the operation, attempt, recipient and current policy.
+Never retry uncertain handoffs.
+
+Send a fresh UUID as `requestId` to `POST /api/hr/notifications/test-email` and reuse it if the response is lost.
+This synchronous diagnostic only sends fixed content to the signed-in operator's verified school account.
+The endpoint reserves a receipt before sending and limits attempts to one per operator per minute and five per school in 15 minutes.
+Provider acceptance does not prove mailbox receipt.
+
+### HR event notifications
+
+`GET /api/hr/notifications/events` returns the [HR events](workflows.md#hr-notifications) with their category, in-app state, email state and `concurrencyStamp`.
+The built-in `sampleSubject` and `sampleMessage` use fictional values and do not read custom templates or staff records.
+A null version with `isRemoved: false` means the default is pending setup.
+A removed rule has `isRemoved: true`, stays off and rejects updates.
+`isDeliveryAvailable` is false while the notification worker is disabled or paused for the school.
+`isEmailConfigured` is false until the school has an enabled email provider.
+Send changed rules together to `PUT /api/hr/notifications/events`.
+
+```json
+{
+  "changes": [
+    { "eventKey": "HR.Leave.Approved", "enabled": true, "emailEnabled": true, "concurrencyStamp": null }
+  ]
+}
+```
+
+Send each event key at most once and include at least one change, up to the catalogue size.
+Use the version from the last read for each rule.
+The first successful write may create missing defaults.
+The batch returns the entire updated catalogue with fresh versions.
+An invalid or stale change rolls back the whole transaction, including any defaults.
+The single-event `PUT /api/hr/notifications/events/{eventKey}` accepts the same fields except `eventKey` and returns that rule.
+Email requires in-app delivery and a configured email route for new opt-ins.
+A missing provider does not prevent switching email off.
+See [delivery channel setup](references/notification-channels.md) for the provider checklist.
+Both choices are required, so leaving one out returns HTTP 400.
+A stale stamp returns HTTP 409.
+Turning on email for an issued or corrected payslip returns HTTP 400 because payslip delivery sends that email.
+A change applies to new events only.
+Recipients read the notices through the shared personal inbox API.
 
 ## Reviewed payroll adjustments and statutory checks
 

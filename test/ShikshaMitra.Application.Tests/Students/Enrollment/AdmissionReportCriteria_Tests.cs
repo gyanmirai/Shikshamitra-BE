@@ -44,4 +44,16 @@ public class AdmissionReportCriteria_Tests
 
 		Assert.Equal("month", input.GroupBy);
 	}
+
+	[Fact]
+	public void New_overview_defaults_to_week_and_validates_scope_arrays()
+	{
+		var id = Guid.NewGuid();
+		var input = new AdmissionReportInput { ReportType = "Overview", AcademicYearId = id, OverviewFilters = new() { CycleIds = [id, id] } };
+		AdmissionReportCriteria.Normalize(input);
+		Assert.Equal("week", input.GroupBy);
+		Assert.Equal(new[] { id }, input.OverviewFilters.CycleIds);
+		input.OverviewFilters.OfferingIds = [Guid.Empty];
+		Assert.Throws<BusinessException>(() => AdmissionReportCriteria.Normalize(input));
+	}
 }

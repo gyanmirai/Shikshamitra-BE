@@ -16,8 +16,8 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 
 [RemoteService(false), Authorize]
 public class PfCoverageAppService(IRepository<PfCoverageConfiguration, Guid> configurations,
-	IUserScopeService scope, IPayrollInputRevisionStore inputRevisions,
-	EsiConfigurationPeriodGuard periods, PfEligibilityResolver eligibility) : ApplicationService, IPfCoverageAppService
+	IUserScopeService scope, Lazy<IPayrollInputRevisionStore> inputRevisions,
+	Lazy<EsiConfigurationPeriodGuard> periods, Lazy<PfEligibilityResolver> eligibility) : ApplicationService, IPfCoverageAppService
 {
 	[Authorize(Permissions.View)]
 	public async Task<PfCoverageSettingsDto> GetAsync()
@@ -31,7 +31,7 @@ public class PfCoverageAppService(IRepository<PfCoverageConfiguration, Guid> con
 		await AuthorizationService.CheckAsync(CompensationPermissions.Manage);
 		if (effectiveMonth.Year is < 2000 or >= 9999 || effectiveMonth.Day != 1)
 			throw new BusinessException("HR:Payroll:PfCoverageConfigurationInvalid");
-		var coverage = await eligibility.GetCoverageAsync(effectiveMonth.Date);
+		var coverage = await eligibility.Value.GetCoverageAsync(effectiveMonth.Date);
 		return new(coverage?.IsHandledExternally == true, coverage?.IsCovered);
 	}
 	[Authorize(Permissions.Add), UnitOfWork(isTransactional: true)]
@@ -42,10 +42,7 @@ public class PfCoverageAppService(IRepository<PfCoverageConfiguration, Guid> con
 		ArgumentNullException.ThrowIfNull(input);
 		if (!new SavePfCoverageDtoValidator().Validate(input).IsValid)
 			throw new BusinessException("HR:Payroll:PfCoverageConfigurationInvalid");
-		var localNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(Clock.Now, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
-		if (input.EffectiveMonth.Date < new DateTime(localNow.Year, localNow.Month, 1))
-			throw new BusinessException("HR:Payroll:PfCoveragePastMonth");
-		await inputRevisions.LockAsync();
+		await inputRevisions.Value.LockAsync();
 		var key = input.IdempotencyKey.ToString("N");
 		var evidenceReference = input.EvidenceReference?.Trim() ?? string.Empty;
 		var replay = await configurations.FindAsync(x => x.RequestKey == key);
@@ -60,6 +57,13 @@ public class PfCoverageAppService(IRepository<PfCoverageConfiguration, Guid> con
 		var current = (await configurations.GetListAsync(x => !x.IsCancelled && x.EffectiveMonth <= input.EffectiveMonth))
 			.OrderByDescending(x => x.EffectiveMonth).FirstOrDefault();
 		if (current?.Id != input.ExpectedConfigurationId) throw new BusinessException("HR:Payroll:PfCoverageSaveConflict");
+		// This setting applies only until the next saved one, so later locked months stay as they were.
+		var next = (await configurations.GetListAsync(x => !x.IsCancelled && x.EffectiveMonth > input.EffectiveMonth))
+			.OrderBy(x => x.EffectiveMonth).FirstOrDefault();
+		var localNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(Clock.Now, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+		if (input.EffectiveMonth.Date < new DateTime(localNow.Year, localNow.Month, 1) &&
+			await periods.Value.HasLockedPayrollAsync(input.EffectiveMonth, next?.EffectiveMonth))
+			throw new BusinessException(HRErrorCodes.PfCoverageMonthLocked);
 		if (current?.EffectiveMonth == input.EffectiveMonth.Date)
 		{
 			current.Cancel();
@@ -67,7 +71,7 @@ public class PfCoverageAppService(IRepository<PfCoverageConfiguration, Guid> con
 		}
 		await configurations.InsertAsync(new PfCoverageConfiguration(GuidGenerator.Create(), CurrentTenant.Id,
 			input.EffectiveMonth, input.IsCovered, evidenceReference, key, input.IsHandledExternally));
-		await periods.InvalidateAsync(input.EffectiveMonth, null);
+		await periods.Value.InvalidateAsync(input.EffectiveMonth, next?.EffectiveMonth);
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		return await ReadAsync();
 	}

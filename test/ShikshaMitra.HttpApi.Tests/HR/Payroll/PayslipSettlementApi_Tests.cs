@@ -6,11 +6,16 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Uow;
 using Xunit;
 
 namespace ShikshaMitra.HR.Payroll;
@@ -94,6 +99,23 @@ public class PayslipSettlementApi_Tests
 			TargetMonth = request.TargetMonth, PreviewRunId = target.Id }, json).ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 		await api.PostAsJsonAsync(settleUrl, new SettlePayslipCorrectionDto { ConcurrencyStamp = request.ConcurrencyStamp,
 			TargetMonth = sourceMonth.ToString("yyyy-MM"), PreviewRunId = target.Id }, json).ShouldRejectAsync(HRErrorCodes.PayslipConflict);
+		// Recalculating without changing payroll inputs still replaces the selected target.
+		target = await workflow.CalculateAsync(targetMonth);
+		(await workflow.StatusAsync(request.PreviewRunId)).IsCurrent.ShouldBeFalse();
+		await api.PostAsJsonAsync(settleUrl, request, json).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
+		using (var scope = factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(EsiPayrollWorkflowScenario.Tenant))
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			var run = await scope.ServiceProvider.GetRequiredService<IRepository<PayrollPreviewRun, Guid>>().GetAsync(target.Id);
+			run.ExtraProperties.Remove(PayrollPreviewRun.CalculationVersionProperty);
+			await unit.CompleteAsync();
+		}
+		request.PreviewRunId = target.Id;
+		(await workflow.StatusAsync(target.Id)).IsCurrent.ShouldBeFalse();
+		await api.PostAsJsonAsync(settleUrl, request, json).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
+		target = await workflow.CalculateAsync(targetMonth);
+		request.PreviewRunId = target.Id;
 		var unchanged = (await api.GetFromJsonAsync<List<PayslipCorrectionDto>>(
 			$"/api/payroll/payslip-corrections?documentId={original.Id}", json))!.Single();
 		unchanged.ConcurrencyStamp.ShouldBe(reviewed.ConcurrencyStamp);

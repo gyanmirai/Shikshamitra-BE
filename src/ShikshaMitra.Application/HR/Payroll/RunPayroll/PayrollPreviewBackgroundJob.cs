@@ -147,6 +147,7 @@ public partial class PayrollPreviewBackgroundJob(
 				await checkLease();
 				var current = await runs.GetAsync(run.Id);
 				if (current.Attempts != run.Attempts || current.Status != "RUNNING") throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
+				current.RecordReviewResets(run.ReviewResetEmployeeIds);
 				current.Complete(JsonSerializer.Serialize(PayrollReadinessProjector.BuildSummary(internalMonth, items, items.Any(x => x.IsLocked))), clock.Now);
 				await runs.UpdateAsync(current, autoSave: true);
 				await CommitOutcomeAsync(calculation, current, started);

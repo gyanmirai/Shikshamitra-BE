@@ -14,7 +14,7 @@ namespace ShikshaMitra.HR.Payroll.SalaryStructure;
 public class EmployeeSalaryStructureAppService(
 	IEmployeeRepository employeeRepository,
 	EmployeeSalaryStructureReadService readService,
-	EmployeeSalaryStructureUpdateWorkflow updateWorkflow,
+	Lazy<EmployeeSalaryStructureUpdateWorkflow> updateWorkflow,
 	IEmployeeAuthorizationService access)
 	: ApplicationService, IEmployeeSalaryStructureAppService
 {
@@ -32,7 +32,7 @@ public class EmployeeSalaryStructureAppService(
 		await AuthorizationService.CheckAsync(H.PayrollManagement_PayrollStructure.Add);
 		await access.CheckEmployeeModifyAccessAsync(employeeId);
 		await EnsureEmployeeExistsAsync(employeeId);
-		await updateWorkflow.UpdateAsync(employeeId, input);
+		await updateWorkflow.Value.UpdateAsync(employeeId, input);
 	}
 
 	private async Task EnsureEmployeeExistsAsync(Guid employeeId)

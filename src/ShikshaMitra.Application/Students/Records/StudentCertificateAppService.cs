@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
+using System.Data.Common;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -428,12 +430,14 @@ public partial class StudentCertificateAppService(
 		Guid? expectedAcademicYearId = null, bool? omitSchoolBranding = null, Guid? templateRevisionId = null,
 		string? expectedPreviewFingerprint = null)
 	{
+		var isOriginalLeavingCertificate = certificateType == StudentCertificateType.Leaving && !sourceCertificateId.HasValue;
 		for (var attempt = 1; attempt <= MaxCertificateNumberGenerationAttempts; attempt++)
 		{
 			try
 			{
 				using var uow = UnitOfWorkManager.Begin(
-					new AbpUnitOfWorkOptions { IsTransactional = true },
+					new AbpUnitOfWorkOptions { IsTransactional = true,
+						IsolationLevel = isOriginalLeavingCertificate ? IsolationLevel.Serializable : null },
 					requiresNew: true);
 				var student = await LoadScopedStudentAsync(studentId, "issue certificate");
 				EnsureExpectedAcademicYear(student, expectedAcademicYearId);
@@ -453,6 +457,13 @@ public partial class StudentCertificateAppService(
 					return replay;
 				}
 				var exit = await ValidateIssuanceAsync(student, new() { StudentId = studentId, CertificateType = certificateType, TransitionId = transitionId, ExpectedAcademicYearId = expectedAcademicYearId });
+				// Keep the absence check and insert in the same Serializable transaction.
+				// A concurrent original for the exit must fail or observe the committed original on retry.
+				if (isOriginalLeavingCertificate && await certificateRepository.AnyAsync(certificate =>
+					certificate.TenantId == CurrentTenant.Id && certificate.StudentId == studentId &&
+					certificate.CertificateType == StudentCertificateType.Leaving && certificate.TransitionId == transitionId &&
+					!certificate.SourceCertificateId.HasValue && certificate.Status != StudentCertificateStatus.Cancelled))
+					throw new BusinessException(StudentErrorCodes.LeavingOriginalAlreadyIssued);
 				var certificateNo = await GenerateCertificateNumberAsync(certificateType, issueDate.Year, student.AcademicYearId);
 				var certificateId = GuidGenerator.Create();
 				var response = await responseFactory(certificateNo, certificateId);
@@ -483,7 +494,7 @@ public partial class StudentCertificateAppService(
 				await uow.CompleteAsync();
 				return response;
 			}
-			catch (Exception ex) when (IsCertificateNumberRetryablePersistenceFailure(ex))
+			catch (Exception ex) when (IsCertificateIssuanceRetryablePersistenceFailure(ex))
 			{
 				if (attempt == MaxCertificateNumberGenerationAttempts)
 				{
@@ -503,19 +514,10 @@ public partial class StudentCertificateAppService(
 	{
 		var policy = (await recordsPolicies.ResolveAsync(academicYearId)).Policy;
 		var prefix = $"{policy.Documents.CertificateNumberPrefix}-{GetCertificatePrefix(certificateType)}-{year}-";
-		var queryable = await certificateRepository.GetQueryableAsync();
-		var numbers = await AsyncExecuter.ToListAsync(
-			queryable
-				.Where(x =>
-					x.TenantId == CurrentTenant.Id &&
-					x.CertificateType == certificateType &&
-					x.CertificateNumber.StartsWith(prefix))
-				.Select(x => x.CertificateNumber));
-
-		var max = numbers
-			.Select(x => int.TryParse(x[prefix.Length..], out var sequence) ? sequence : 0)
-			.DefaultIfEmpty(0)
-			.Max();
+		var max = await LazyServiceProvider.LazyGetRequiredService<IStudentCertificateNumberReader>()
+			.GetHighestSequenceAsync(certificateType, prefix);
+		if (max == int.MaxValue)
+			throw new BusinessException(StudentErrorCodes.CertificateNumberGenerationConflict);
 
 		return $"{prefix}{max + 1:000000}";
 	}
@@ -743,13 +745,14 @@ public partial class StudentCertificateAppService(
 			? parsed
 			: null;
 
-	private static bool IsCertificateNumberRetryablePersistenceFailure(Exception exception)
+	private static bool IsCertificateIssuanceRetryablePersistenceFailure(Exception exception)
 	{
 		const string tableHint = "AppStudentCertificates";
 		const string indexHint = "IX_AppStudentCertificates_TenantId_CertificateType_Certificate";
 
 		for (var ex = exception; ex != null; ex = ex.InnerException!)
 		{
+			if (ex is DbException { SqlState: "40001" or "40P01" }) return true;
 			var message = ex.Message;
 			if (string.IsNullOrEmpty(message))
 			{

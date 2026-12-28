@@ -83,9 +83,8 @@ public class SalarySummaryAppService(
 			PfEligibilityResolver.Declaration(salary.Revision), pfRuleId.HasValue, pfCoverage);
 		var includesPt = components.Any(x => x.SemanticType == PayrollComponentSemanticType.ProfessionalTax);
 		var pt = slabs.FirstOrDefault(x => x.Id == result.ProfessionalTaxRuleId);
-		var cessationExemption = includesPt && cessationMonth && pt == null && slabs.Any(x =>
-			!x.DeductInCessationMonth && result.TotalEarnings >= x.FromSalary &&
-			(!x.ToSalary.HasValue || result.TotalEarnings <= x.ToSalary));
+		var cessationExemption = includesPt && cessationMonth && pt == null &&
+			ProfessionalTaxRanges.Find(slabs, result.TotalEarnings) is { DeductInCessationMonth: false };
 		var ptSummary = SalaryStatutorySummary.ProfessionalTax(includesPt, pt, cessationExemption);
 		summary.StatutorySummary = [SalaryStatutorySummary.Pf(result.StatutoryApplication?.ProvidentFund, decision, pfRule),
 			SalaryStatutorySummary.Esi(result.EsiCalculation, result.StatutoryApplication?.EmployeeStateInsurance, configuration?.Enabled == true),

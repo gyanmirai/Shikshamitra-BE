@@ -12,11 +12,12 @@ namespace ShikshaMitra.Students.Records;
 
 public class StudentListReportExportScopeGuard(StudentActiveListReportQueryService active,
 	StudentLeftReportQueryService left, StudentBirthdayReportQueryService birthdays, StudentOperationalReportQueryService operational,
-	StudentRecordsAdmissionReportQueryService admissions, IBlobContainer blobs) : ITransientDependency
+	StudentRecordsAdmissionReportQueryService admissions, StudentComplianceReportQueryService compliance, IBlobContainer blobs) : ITransientDependency
 {
-	internal static bool IsNamedList(string type) =>
-		StudentOperationalReportTypes.IsRecordsReport(type) || StudentOperationalReportTypes.IsAdmissionReport(type) ||
-		type is "DivisionStudentList" or "GrNumberStudentList" or "AgeStudentList" or "LeftStudentList" or "StudentContactList" or "BirthdayWishList";
+	internal static bool IsNamedList(StudentRecordReportInput input) =>
+		StudentOperationalReportTypes.IsRecordsReport(input.ReportType) || StudentOperationalReportTypes.IsAdmissionReport(input.ReportType) ||
+		input.ReportType is "DivisionStudentList" or "GrNumberStudentList" or "AgeStudentList" or "LeftStudentList" or "StudentContactList" or "BirthdayWishList" ||
+		input.ListFilters != null && StudentComplianceReportQueryService.IsComplianceReport(input.ReportType);
 
 	internal static string ScopeBlobName(string fileName) => fileName + ".records-scope.json";
 
@@ -61,6 +62,7 @@ public class StudentListReportExportScopeGuard(StudentActiveListReportQueryServi
 				StudentBirthdayReportQueryService.ReportType => await birthdays.GetVisibleSubjectsAsync(request, studentIds),
 				var reportType when StudentOperationalReportTypes.IsRecordsReport(reportType) => await operational.GetVisibleSubjectsAsync(request, studentIds),
 				var reportType when StudentOperationalReportTypes.IsAdmissionReport(reportType) => await admissions.GetVisibleSubjectsAsync(request, studentIds),
+				var reportType when StudentComplianceReportQueryService.IsComplianceReport(reportType) => await compliance.GetVisibleSubjectsAsync(request, studentIds),
 				_ => await active.GetVisibleSubjectsAsync(request, studentIds)
 			};
 		}

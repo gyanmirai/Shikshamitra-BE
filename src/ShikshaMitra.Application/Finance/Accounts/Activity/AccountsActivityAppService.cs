@@ -218,13 +218,13 @@ public partial class AccountsActivityAppService(
             {
                 Id = x.Id, SourceId = x.SourceId ?? x.Id, StudentId = x.StudentId, FinanceFeeAccountId = x.FinanceFeeAccountId,
                 BankAccountId = x.BankAccountId, BankLabel = x.BankLabel ?? "",
-                Source = x.SourceKey == null ? (x.TransactionType == TransactionType.Income ? "Income" : "Expense") : (x.TransactionType == TransactionType.Income ? "Collection" : "Refund"),
+                Source = x.SourceKey?.StartsWith("payroll:", StringComparison.Ordinal) == true ? "Payroll" : x.SourceKey == null ? (x.TransactionType == TransactionType.Income ? "Income" : "Expense") : (x.TransactionType == TransactionType.Income ? "Collection" : "Refund"),
                 Reference = x.Name, CategoryName = x.CategoryNameSnapshot ?? x.CategoryName,
                 SourceStatus = x.SourceKey == null ? "Recorded (legacy)" : x.Amount < 0 ? "Returned" : "Confirmed",
                 AccountingStatus = "Not posted",
                 Amount = x.TransactionType == TransactionType.Income ? x.Amount : -x.Amount,
                 OccurredAt = new DateTimeOffset(DateTime.SpecifyKind(x.PaymentDate, DateTimeKind.Utc)),
-                CanOpenSource = x.SourceKey == null || (x.TransactionType == TransactionType.Income
+                CanOpenSource = x.SourceKey?.StartsWith("payroll:", StringComparison.Ordinal) == true || x.SourceKey == null || (x.TransactionType == TransactionType.Income
                     ? awaitCanOpenCollection : awaitCanOpenRefund)
             }));
         }

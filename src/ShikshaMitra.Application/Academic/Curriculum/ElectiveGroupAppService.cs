@@ -1,3 +1,5 @@
+using ShikshaMitra.Constants.Permissions;
+using Microsoft.AspNetCore.Authorization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -18,6 +20,7 @@ namespace ShikshaMitra.Academic.Curriculum;
 /// Application service for managing elective groups
 /// Implements CRUD operations with academic medium scoping and security validation
 /// </summary>
+[RemoteService(false)]
 public class ElectiveGroupAppService(
 	IRepository<ElectiveGroup, Guid> ElectiveGroupRepository,
 	ElectiveGroupManager ElectiveGroupManager,
@@ -33,6 +36,7 @@ public class ElectiveGroupAppService(
 	/// <summary>
 	/// Get all elective groups for a specific education medium with optional search
 	/// </summary>
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SettingsElectiveGroupCreation.View)]
 	public async Task<List<ElectiveGroupDto>> GetListAsync(
 		Guid academicMediumId,
 		string? searchTerm = null,
@@ -74,6 +78,7 @@ public class ElectiveGroupAppService(
 	/// <summary>
 	/// Get a single elective group by ID with medium verification
 	/// </summary>
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SettingsElectiveGroupCreation.View)]
 	public async Task<ElectiveGroupDto> GetAsync(Guid academicMediumId, Guid id)
 	{
 		try
@@ -109,6 +114,7 @@ public class ElectiveGroupAppService(
 	/// <summary>
 	/// Create a new elective group
 	/// </summary>
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SettingsElectiveGroupCreation.Add)]
 	public async Task<ElectiveGroupDto> CreateAsync(
 		Guid academicMediumId,
 		CreateUpdateElectiveGroupDto input
@@ -156,6 +162,7 @@ public class ElectiveGroupAppService(
 	/// <summary>
 	/// Update an existing elective group
 	/// </summary>
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SettingsElectiveGroupCreation.Add)]
 	public async Task<ElectiveGroupDto> UpdateAsync(
 		Guid academicMediumId,
 		Guid id,
@@ -211,6 +218,7 @@ public class ElectiveGroupAppService(
 	/// <summary>
 	/// Delete an elective group. Blocked if the group is still in use.
 	/// </summary>
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SettingsElectiveGroupCreation.Delete)]
 	public async Task DeleteAsync(Guid academicMediumId, Guid id)
 	{
 		try
@@ -262,6 +270,7 @@ public class ElectiveGroupAppService(
 		}
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SettingsElectiveGroupCreation.Add)]
 	public async Task<ElectiveGroupDto> ArchiveAsync(
 		Guid academicMediumId,
 		Guid id,
@@ -274,6 +283,7 @@ public class ElectiveGroupAppService(
 		return await GetAsync(academicMediumId, id);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SettingsElectiveGroupCreation.Add)]
 	public async Task<ElectiveGroupDto> RestoreAsync(Guid academicMediumId, Guid id)
 	{
 		var electiveGroup = await GetGroupForMediumAsync(academicMediumId, id);
@@ -282,6 +292,7 @@ public class ElectiveGroupAppService(
 		return await GetAsync(academicMediumId, id);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SettingsElectiveGroupCreation.View)]
 	public async Task<ElectiveGroupDuplicateCheckResultDto> CheckDuplicateAsync(
 		Guid academicMediumId,
 		ElectiveGroupDuplicateCheckDto input
@@ -326,6 +337,7 @@ public class ElectiveGroupAppService(
 		};
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SettingsElectiveGroupCreation.View)]
 	public async Task<ElectiveGroupUsageDetailDto> GetUsageDetailsAsync(
 		Guid academicMediumId,
 		Guid id
@@ -363,6 +375,7 @@ public class ElectiveGroupAppService(
 		};
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SettingsElectiveGroupCreation.View)]
 	public async Task<List<ElectiveGroupAuditLogDto>> GetAuditLogsAsync(
 		Guid academicMediumId,
 		Guid id

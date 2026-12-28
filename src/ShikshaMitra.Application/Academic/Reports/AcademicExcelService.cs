@@ -75,7 +75,7 @@ public class AcademicExcelService(IExcelService excelService) : ITransientDepend
             cancellationToken.ThrowIfCancellationRequested();
             if (++rowCount >= 1_048_576)
                 throw new ArgumentOutOfRangeException(nameof(rows), "An Excel worksheet supports at most 1,048,576 rows including the header.");
-            WriteRow(sheetWriter, stringWriter, ref stringIndex, report.Columns.Select(column => row.GetValueOrDefault(column.Id) ?? string.Empty), spreadsheetNamespace);
+            WriteRow(sheetWriter, stringWriter, ref stringIndex, report.Columns.Select(column => ReportPlainText.Convert(row.GetValueOrDefault(column.Id))), spreadsheetNamespace);
             if (rowCount % 256 == 0)
             {
                 await sheetWriter.FlushAsync();
@@ -146,7 +146,7 @@ public class AcademicExcelService(IExcelService excelService) : ITransientDepend
             Cells = report.Columns
                 .Select(column => new ExcelCell
                 {
-                    Value = row.TryGetValue(column.Id, out var value) ? value ?? string.Empty : string.Empty
+                    Value = ReportPlainText.Convert(row.GetValueOrDefault(column.Id))
                 })
                 .ToList()
         }));

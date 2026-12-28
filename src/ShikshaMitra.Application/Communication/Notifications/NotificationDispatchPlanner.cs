@@ -45,7 +45,8 @@ public sealed class NotificationDispatchPlanner(ICurrentTenant tenant, IUnitOfWo
 				!x.IsDeleted && ((x.CampaignType == NotificationCampaignTypes.Academic && x.SourceModule == CommunicationSourceModule.Academic) ||
 					(x.CampaignType == NotificationCampaignTypes.Student && x.SourceModule == CommunicationSourceModule.Student) ||
 					(x.CampaignType == NotificationCampaignTypes.Finance && x.SourceModule == CommunicationSourceModule.Finance) ||
-					(x.CampaignType == NotificationCampaignTypes.Transport && x.SourceModule == CommunicationSourceModule.Transport)) &&
+					(x.CampaignType == NotificationCampaignTypes.Transport && x.SourceModule == CommunicationSourceModule.Transport) ||
+					(x.CampaignType == NotificationCampaignTypes.HR && x.SourceModule == CommunicationSourceModule.HR)) &&
 				x.SourceEntityId == intent.SourceId &&
 				x.SourceEntityType == intent.SourceType && (intent.Origin != NotificationIntentOrigin.ReviewedManual ||
 					(x.Status == CommunicationCampaignStatus.Queued || x.Status == CommunicationCampaignStatus.Scheduled ||

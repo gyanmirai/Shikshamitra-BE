@@ -4,14 +4,14 @@ using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
+using ShikshaMitra.Security;
 using Volo.Abp.Identity;
 
 namespace ShikshaMitra.Students.Portal;
 
 /// <summary>Portal-only login eligibility; does not change staff authentication rules.</summary>
 [RemoteService(false)]
-public class StudentPortalLoginService(IRepository<IdentityUser, Guid> identities, StudentAppAccessEnforcement appAccess)
+public class StudentPortalLoginService(IAuthenticationReader<IdentityUser> identities, StudentAppAccessEnforcement appAccess)
 	: ApplicationService, ITransientDependency
 {
 	public Task<bool> IsPortalUserAsync(IdentityUser user) => appAccess.IsPortalUserAsync(user);

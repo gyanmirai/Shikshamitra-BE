@@ -4,6 +4,7 @@ using System.Globalization;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
+using ShikshaMitra.Common;
 
 namespace ShikshaMitra.Finance.Reports;
 
@@ -50,7 +51,7 @@ internal static class FinanceReportPdfTableStyle
             if (column.Kind == "money" && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount))
                 value = Money(amount);
             Cell(table.Cell().BorderBottom(0.4f).BorderColor(Colors.Grey.Lighten2), column, columns.Count)
-                .ShowEntire().Text(value ?? "");
+                .ShowEntire().Text(ReportPlainText.Convert(value));
         }
     }
 

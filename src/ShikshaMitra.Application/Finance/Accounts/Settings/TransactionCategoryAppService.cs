@@ -76,6 +76,8 @@ public partial class TransactionCategoryAppService(
 		await referenceLock.AcquireAsync();
 		var id = GuidGenerator.Create();
 		var code = id.ToString("N").ToUpperInvariant();
+		if (categoryType == TransactionType.Expense && string.Equals(input.Name.Trim(), "Payroll", StringComparison.OrdinalIgnoreCase))
+			throw new BusinessException(AccountSettingErrorCodes.SystemCategoryReadOnly);
 		await EnsureUniqueAsync(academicYearId, categoryType, code, input.Name);
 		var entity = new TransactionCategory(id, CurrentTenant.Id, academicYearId,
 			categoryType, input.Name, input.Description, input.Tags, true, code);
@@ -164,6 +166,8 @@ public partial class TransactionCategoryAppService(
 				throw new BusinessException(AccountSettingErrorCodes.CategoryVersionImpactChanged);
 		}
 
+		if (categoryType == TransactionType.Expense && string.Equals(input.Name.Trim(), "Payroll", StringComparison.OrdinalIgnoreCase))
+			throw new BusinessException(AccountSettingErrorCodes.SystemCategoryReadOnly);
 		var code = entity.Code ?? id.ToString("N").ToUpperInvariant();
 		await EnsureUniqueAsync(entity.AcademicYearId, categoryType, code, input.Name, id);
 		var occurredAt = DateTimeOffset.UtcNow;
@@ -262,7 +266,7 @@ public partial class TransactionCategoryAppService(
 	{
 		var account = entity.DefaultAccountHeadId.HasValue ? await accountHeadRepository.FindAsync(entity.DefaultAccountHeadId.Value) : null;
 		var blockedReason = entity.IsSystemCategory
-			? "None is a built-in category and cannot be changed or deleted."
+			? "This is a built-in category and cannot be changed or deleted."
 			: await GetDeletionBlockedReasonAsync(entity.Id);
 		return Map(entity, account?.Name, blockedReason);
 	}
@@ -314,7 +318,7 @@ public partial class TransactionCategoryAppService(
         return rows.Select(row =>
         {
             var areas = usage.GetValueOrDefault(row.Id) ?? [];
-            var reason = row.IsSystemCategory ? "None is a built-in category and cannot be changed or deleted."
+            var reason = row.IsSystemCategory ? "This is a built-in category and cannot be changed or deleted."
                 : areas.Count > 0 ? $"Used by {areas[0].ToLowerInvariant()}." : null;
             var response = Map(row, row.DefaultAccountHeadId.HasValue ? names.GetValueOrDefault(row.DefaultAccountHeadId.Value) : null, reason);
             response.UsageAreas = areas;

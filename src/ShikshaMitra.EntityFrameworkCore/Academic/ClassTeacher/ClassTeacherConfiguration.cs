@@ -14,5 +14,8 @@ public class ClassTeacherConfiguration : IEntityTypeConfiguration<ClassTeacher>
 		builder.Property(assignment => assignment.Status)
 			.HasDefaultValue(ClassTeacherAssignmentStatus.Active)
 			.ValueGeneratedNever();
+		builder.Property(assignment => assignment.HasDraftChange)
+			.HasDefaultValue(false)
+			.ValueGeneratedNever();
 	}
 }

@@ -4,6 +4,7 @@ namespace ShikshaMitra.Domain.Finance.Policies;
 public static class CollectionPolicyNumericLimits
 {
 	public const int MaximumDays = 365;
+	public const int MaximumSlabs = 10;
 	public const decimal MaximumAmount = 999999m;
 	public const decimal MinimumValue = 0.01m;
 	public const decimal MaximumPercentage = 100m;

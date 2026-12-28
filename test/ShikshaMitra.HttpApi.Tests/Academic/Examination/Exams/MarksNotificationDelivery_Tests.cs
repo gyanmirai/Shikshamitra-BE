@@ -75,8 +75,10 @@ public sealed class MarksNotificationDelivery_Tests(ShikshaMitraApiTestFactory f
 				var assigned = new AssignedSubject(Guid.NewGuid(), School, standard.Id, subject.Id, "NOTICE", SubjectStatus.Published);
 				assigned.SetPrimaryTeacher(teacher.Id);
 				await InsertAsync(services, assigned);
-				await InsertAsync(services, new Student(learnerId, School, "Synthetic", null, "Learner", board.AcademicYearId,
-					board.Id, medium.Id, Factory.SeededMediumStageId, standard.Id, division.Id, status: StudentLifeCycleStatusEnum.Enrolled));
+				var learner = new Student(learnerId, School, "Synthetic", null, "Learner", board.AcademicYearId,
+					board.Id, medium.Id, Factory.SeededMediumStageId, standard.Id, division.Id, status: StudentLifeCycleStatusEnum.Admission);
+				learner.ApproveAdmission();
+				await InsertAsync(services, learner);
 				await InsertAsync(services, new IdentityUser(reviewerId, $"marks-reviewer-{reviewerId:N}"[..31], "marks-reviewer@example.test", School));
 				await InsertAsync(services, new UserScopeAssignment(Guid.NewGuid(), School, userId: reviewerId));
 				var exam = new Exam(examId, type.Id, "Test marks workflow", standard.Id, School);

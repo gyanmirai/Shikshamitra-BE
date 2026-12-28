@@ -15,6 +15,7 @@ public static class NotificationTemplateEventModule
 			StudentNotificationEventKeys.IsLifecycleEvent(eventKey)),
 		CommunicationSourceModule.Finance => FinanceNotificationEventKeys.Contains(eventKey),
 		CommunicationSourceModule.Transport => TransportNotificationEventKeys.Contains(eventKey),
+		CommunicationSourceModule.HR => HrNotificationEventKeys.Contains(eventKey),
 		_ => false
 	};
 

@@ -1,3 +1,4 @@
+using ShikshaMitra.Students.Compliance;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -91,8 +92,14 @@ public partial class StudentRecordChangeAppService(
 		var data = section == StudentRecordGrNumberService.Section
 			? await LazyServiceProvider.LazyGetRequiredService<StudentRecordGrNumberService>().GetOptionsAsync(studentId, json)
 			: JsonSerializer.Deserialize<JsonElement>(json);
-		return new() { Section = section, Snapshot = StudentRecordPayloadService.Hash(json), Data = data };
+		return new() { Section = section, Snapshot = SnapshotToken(section, json), Data = StudentRecordSensitiveJson.Mask(data.GetRawText()) };
 	}
+	private string SnapshotToken(string section, string json) =>
+		section is "general" or "family" or "bank" or "custom-details"
+			? LazyServiceProvider.LazyGetRequiredService<IStudentIdentityProtection>()
+				.SnapshotLookup(CurrentTenant.Id, StudentRecordPayloadService.Canonical(json))
+			: StudentRecordPayloadService.Hash(json);
+
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create)]
 	public Task<StudentRecordChangeDto> CreateAsync(CreateStudentRecordChangeDto input) => CreateCoreAsync(input, false);
 
@@ -181,7 +188,7 @@ public partial class StudentRecordChangeAppService(
 			if (input.Section == "photo") await payloads.EnsurePhotoDraftAsync(input.StudentId, CurrentUser.GetId(), json);
 			var before = placementBefore ?? await payloads.CaptureAsync(input.StudentId, input.Section);
 			EnsureSectionBoundaries(input.Section, before, json);
-			if (StudentRecordPayloadService.Hash(before) != input.ExpectedSnapshot)
+			if (SnapshotToken(input.Section, before) != input.ExpectedSnapshot)
 				throw new BusinessException("Students:Records:StaleSnapshot");
 			if (StudentRecordPayloadService.Canonical(before) == json) throw new BusinessException("Students:Records:NoChanges");
 			var year = allowed.Student.AcademicYearId ?? throw new BusinessException("Students:Records:EnrollmentMissing");

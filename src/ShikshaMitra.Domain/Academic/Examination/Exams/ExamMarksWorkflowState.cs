@@ -14,6 +14,7 @@ public class ExamMarksWorkflowState : FullAuditedEntity<Guid>, IMultiTenant
     public Guid SubjectId { get; private set; }
     public Guid DivisionId { get; private set; }
     public ExamMarksWorkflowStatus Status { get; private set; }
+    public Guid? SubmittedByUserId { get; private set; }
     public string? ReviewerNote { get; private set; }
     public string? UnlockReason { get; private set; }
 
@@ -36,6 +37,12 @@ public class ExamMarksWorkflowState : FullAuditedEntity<Guid>, IMultiTenant
     public void TransitionTo(ExamMarksWorkflowStatus newStatus)
     {
         Status = newStatus;
+    }
+
+    public void Submit(Guid userId)
+    {
+        SubmittedByUserId = userId;
+        TransitionTo(ExamMarksWorkflowStatus.Submitted);
     }
 
     public void SetReviewerNote(string? note)

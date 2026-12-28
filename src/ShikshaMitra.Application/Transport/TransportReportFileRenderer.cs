@@ -54,7 +54,7 @@ public class TransportReportFileRenderer(AcademicReportIdentityService identity,
 	}
 
 	private static object CellValue(TransportReportColumnDto column, string? value) => column.Numeric &&
-		decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) ? amount : value ?? string.Empty;
+		decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) ? amount : ReportPlainText.Convert(value);
 
 	private static ExcelRow Row(params object[] values) => new() { Cells = values.Select(value => new ExcelCell { Value = value }).ToList() };
 

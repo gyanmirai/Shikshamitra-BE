@@ -392,7 +392,7 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 		var attendanceDate = await GetCoveredAttendanceDateAsync();
 		var csv = BuildCsv(
 			"Attendance Date,Employee Code,Time In,Time Out,Status,Remarks,Employee Name,Contact No",
-			$"{attendanceDate:dd-MM-yyyy},{employee.EmployeeCode},03:00 PM,05:30 PM,,Low worked time,{employee.FullName},{employee.MobileNo}");
+			$"{attendanceDate:dd-MM-yyyy},{employee.EmployeeCode},11:30 AM,05:30 PM,,Low worked time,{employee.FullName},{employee.MobileNo}");
 
 		var preview = await _attendanceImportAppService.PreviewAsync("low-worked-time.csv", "text/csv", csv);
 
@@ -799,6 +799,27 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 			attendance[firstAttendanceDate].StatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
 			attendance[secondAttendanceDate].StatusType.ShouldBe(EmployeeAttendanceStatusType.HalfDayLeave);
 		});
+	}
+
+	[Theory]
+	[InlineData("12:44 PM", EmployeeAttendanceStatusType.FullDayLeave, "Auto-marked Absent", "below half-day threshold 50%")]
+	[InlineData("12:45 PM", EmployeeAttendanceStatusType.HalfDayLeave, "Auto-marked Half Day", "below full-day threshold 75%")]
+	public async Task Half_day_threshold_decides_absence_when_the_absent_threshold_is_zero(
+		string timeOut, EmployeeAttendanceStatusType expected, string label, string reason)
+	{
+		var shiftId = await EnsureEightToFiveShiftExistsAsync();
+		var employee = await CreateEmployeeAsync($"half{(int)expected}", shiftId);
+		var attendanceDate = await GetCoveredAttendanceDateAsync();
+		await SetDefaultAttendancePolicyRulesAsync(graceTime: 30, penaltyType: AttendancePenaltyType.None);
+		var csv = BuildCsv(
+			"Attendance Date,Employee Code,Time In,Time Out,Status,Remarks,Employee Name,Contact No",
+			$"{attendanceDate:dd-MM-yyyy},{employee.EmployeeCode},08:00 AM,{timeOut},,Around half the shift,{employee.FullName},{employee.MobileNo}");
+
+		var preview = await _attendanceImportAppService.PreviewAsync("half-day-threshold.csv", "text/csv", csv);
+
+		var row = preview.Rows.Single();
+		row.Status.ShouldBe(expected.ToString());
+		row.Warnings.ShouldContain(x => x.Contains(label) && x.Contains(reason));
 	}
 
 	[Fact]

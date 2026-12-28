@@ -2,7 +2,9 @@ using ShikshaMitra.Common;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HostTenants;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using System;
@@ -22,9 +24,12 @@ public class LeaveRequestCreationWorkflow(
 	IAcademicYearRepository academicYearRepository,
 	HrAvailabilityWriteGuard availability,
 	AttendancePayrollWriteGuard payrollWriteGuard,
+	PayrollSnapshotReviewInvalidator payrollReviews,
 	LeaveActorAccessService leaveActorAccessService,
 	IEmployeeShiftWriteFence shiftFence,
-	LeaveShiftCoverageService shiftCoverage)
+	LeaveShiftCoverageService shiftCoverage,
+	LeaveWorkedDayGuard workedDays,
+	HrNotificationCapture notifications)
 	: ApplicationService
 {
 	public async Task<LeaveRequestCreatedDto> CreateAsync(
@@ -107,7 +112,12 @@ public class LeaveRequestCreationWorkflow(
 			hasAttachment: attachmentBytes is { Length: > 0 });
 
 		if (!resolved.Rule.RequiresApproval)
-			await payrollWriteGuard.EnsureLeaveEditableUnderFenceAsync(targetEmployee.Id, DateOnly.FromDateTime(start), DateOnly.FromDateTime(end));
+		{
+			var (firstDay, lastDay) = (DateOnly.FromDateTime(start), DateOnly.FromDateTime(end));
+			await payrollWriteGuard.EnsureLeaveEditableUnderFenceAsync(targetEmployee.Id, firstDay, lastDay);
+			await workedDays.EnsureConfirmedAsync(targetEmployee.Id, firstDay, lastDay, input.HalfDay,
+				resolved.Rule.PaidType, academicYearId, input.ConfirmedWorkedDates);
+		}
 
 		var leave = await employeeLeaveManager.CreateAsync(
 			targetEmployee.Id,
@@ -130,6 +140,9 @@ public class LeaveRequestCreationWorkflow(
 		}
 
 		await employeeLeaveRepository.InsertAsync(leave, autoSave: true);
+		if (leave.Status == EmployeeLeaveStatusType.Approved)
+			await payrollReviews.InvalidateLeaveAsync(leave);
+		await notifications.LeaveSubmittedAsync(leave);
 
 		return new LeaveRequestCreatedDto
 		{

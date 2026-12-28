@@ -1,4 +1,4 @@
-﻿using ShikshaMitra.Students.Enrollments.Registrations;
+using ShikshaMitra.Students.Enrollments.Registrations;
 using ShikshaMitra.Students.StudentEnrollments.Helpers;
 using System;
 using ShikshaMitra.Students.Records;
@@ -105,14 +105,14 @@ public class StudentFamilyInfoAppService : StudentRegistrationBaseAppService,
                 nameof(UpdateFamilyInfoAsync));
         }
 
-        var fatherDetails = input.FatherDetails != null
-            ? mappingHelper.MapDtoToParentGuardianDetails(input.FatherDetails) : null;
-        var motherDetails = input.MotherDetails != null
-            ? mappingHelper.MapDtoToParentGuardianDetails(input.MotherDetails) : null;
-        var guardianDetails = input.GuardianDetails != null
-            ? mappingHelper.MapDtoToParentGuardianDetails(input.GuardianDetails) : null;
-
         var existingFamilyDetail = await familyDetailRepository.FindAsync(studentId);
+        var fatherDetails = input.FatherDetails != null
+            ? mappingHelper.MapDtoToParentGuardianDetails(input.FatherDetails, existingFamilyDetail?.FatherDetails) : null;
+        var motherDetails = input.MotherDetails != null
+            ? mappingHelper.MapDtoToParentGuardianDetails(input.MotherDetails, existingFamilyDetail?.MotherDetails) : null;
+        var guardianDetails = input.GuardianDetails != null
+            ? mappingHelper.MapDtoToParentGuardianDetails(input.GuardianDetails, existingFamilyDetail?.GuardianDetails) : null;
+
         var selectsGuardian = input.MainContactRelationship == "guardian" || input.MainContactRelationship == null &&
             string.IsNullOrEmpty(student.GetProperty<string>(StudentFamilyContactSelection.SelectionKey)) &&
             !StudentFamilyContactSelection.Present(fatherDetails) && !StudentFamilyContactSelection.Present(motherDetails) &&

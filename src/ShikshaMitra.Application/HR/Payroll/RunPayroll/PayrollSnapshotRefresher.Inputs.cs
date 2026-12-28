@@ -17,7 +17,8 @@ public partial class PayrollSnapshotRefresher
 {
 	private async Task<PayrollComputationInputs> LoadComputationInputsAsync(
 		string internalMonthYear, int year, int month, Guid? academicYearId, List<Employee> scopedEmployees,
-		Guid? correctionEmployeeId, IReadOnlyCollection<EmployeeAttendance>? correctionAttendance, FrozenCorrectionCalculation? frozen)
+		Guid? correctionEmployeeId, IReadOnlyCollection<EmployeeAttendance>? correctionAttendance,
+		List<PayrollAdjustment>? correctionAdjustments, FrozenCorrectionCalculation? frozen)
 	{
 		var calendar = await payrollCalendarResolver.ResolveAsync(year, month, academicYearId);
 		var payrollMonth = new DateTime(year, month, 1);
@@ -34,7 +35,14 @@ public partial class PayrollSnapshotRefresher
 		var endDate = DateOnly.FromDateTime(new DateTime(year, month, DateTime.DaysInMonth(year, month)));
 		var attendanceByEmployee = await lookupReader.GetAttendanceRecordsAsync(employeeIds, startDate, endDate);
 		if (correctionEmployeeId.HasValue)
-			attendanceByEmployee[correctionEmployeeId.Value] = correctionAttendance!.ToList();
+		{
+			// A correction changes times and statuses, not why the person was at work on their holiday.
+			var recorded = attendanceByEmployee.GetValueOrDefault(correctionEmployeeId.Value)?
+				.Where(day => day.IsHolidayWork).ToDictionary(day => day.AttendanceDate, day => day.HolidayWorkReason) ?? [];
+			var corrected = correctionAttendance!.ToList();
+			foreach (var day in corrected) day.HolidayWorkReason = recorded.GetValueOrDefault(day.AttendanceDate);
+			attendanceByEmployee[correctionEmployeeId.Value] = corrected;
+		}
 		foreach (var employee in scopedEmployees)
 		{
 			if (frozen is null && attendanceByEmployee.TryGetValue(employee.Id, out var attendance))
@@ -65,18 +73,20 @@ public partial class PayrollSnapshotRefresher
 		var compensationComponentsByEmployee = compensationByEmployee.Values
 			.SelectMany(x => x.Components)
 			.ToLookup(x => x.EmployeeId);
-		var adjustmentsByEmployee = await adjustmentReader.GetByEmployeeAsync(internalMonthYear, employeeIds);
+		// A correction calculates its own proposed lines. The month's original adjustments stay as they were issued.
+		var adjustmentsByEmployee = correctionEmployeeId is Guid correctedId && correctionAdjustments != null
+			? new Dictionary<Guid, List<PayrollAdjustment>> { [correctedId] = correctionAdjustments }
+			: await adjustmentReader.GetByEmployeeAsync(internalMonthYear, employeeIds);
 		var professionalTaxSlabs = await professionalTaxRepository.GetByJurisdictionAsync(payrollMonth);
 		var esiConfiguration = await esiConfigurationResolver.ResolveAsync(new DateTime(year, month, 1));
-		var esiContexts = await esiContextResolver.ResolveAsync(
-			year,
-			month,
-			employeeIds,
-			compensationComponentsByEmployee, compensationByEmployee);
+		var missingEsiPolicy = new HashSet<Guid>();
+		var esiContexts = await esiContextResolver.ResolveForConfigurationAsync(
+			payrollMonth, employeeIds, compensationComponentsByEmployee, compensationByEmployee, esiConfiguration,
+			correctionEmployeeId.HasValue ? null : missingEsiPolicy);
 		await esiCompensation.RecalculateAsync(compensationByEmployee, esiContexts, applicationProfiles, payrollMonth, pfHandledExternally);
 		return new PayrollComputationInputs(calendar, pfCoverage, pfHandledExternally, applicationProfiles,
 			previousMonthNetPayByEmployee, reviewByEmployee, attendanceByEmployee, payrollDetailsByEmployee, shiftsById,
-			compensationByEmployee, adjustmentsByEmployee, professionalTaxSlabs, esiConfiguration?.Id, esiContexts);
+			compensationByEmployee, adjustmentsByEmployee, professionalTaxSlabs, esiConfiguration?.Id, esiContexts, missingEsiPolicy);
 	}
 
 	private sealed record PayrollComputationInputs(
@@ -93,5 +103,6 @@ public partial class PayrollSnapshotRefresher
 		Dictionary<Guid, List<PayrollAdjustment>> AdjustmentsByEmployee,
 		IReadOnlyDictionary<string, IReadOnlyList<ProfessionalTax>> ProfessionalTaxSlabs,
 		Guid? EsiConfigurationId,
-		IReadOnlyDictionary<Guid, PayrollEsiStatutoryContext> EsiContexts);
+		IReadOnlyDictionary<Guid, PayrollEsiStatutoryContext> EsiContexts,
+		IReadOnlySet<Guid> MissingEsiPolicy);
 }

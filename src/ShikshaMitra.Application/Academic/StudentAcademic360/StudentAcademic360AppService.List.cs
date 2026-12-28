@@ -235,46 +235,25 @@ public partial class StudentAcademic360AppService
 
 	private async Task<Dictionary<Guid, AttendanceSummaryRead>> LoadAttendanceSummariesAsync(
 		IReadOnlyCollection<Guid> studentIds,
-		Guid academicYearId)
+		Guid? academicYearId, DateTime? fromDate = null, DateTime? toDate = null)
 	{
-		var (startDate, endDate) = ResolveAttendanceDateRange(null, null);
+		var (startDate, endDate) = ResolveAttendanceDateRange(fromDate, toDate);
 		var days = await studentScopeAccessService.ApplyCurrentUserAttendanceDayScopeAsync(
 			await attendanceDayRepository.GetQueryableAsync());
 		var entries = await attendanceEntryRepository.GetQueryableAsync();
-		var history =
-			from entry in entries
-			join day in days on entry.AttendanceDayId equals day.Id
-			where studentIds.Contains(entry.StudentId) && day.AcademicYearId == academicYearId &&
-				day.Date >= startDate && day.Date <= endDate
-			select new AttendanceStatusRead
-			{
-				StudentId = entry.StudentId,
-				Status = entry.Status,
-				UpdatedAt = entry.LastModificationTime ?? entry.CreationTime
-			};
-		var rows = await AsyncExecuter.ToListAsync(history.GroupBy(row => row.StudentId).Select(group => new
-		{
-			StudentId = group.Key,
-			Present = group.Count(row => row.Status == AttendanceStatus.Present),
-			Absent = group.Count(row => row.Status == AttendanceStatus.Absent),
-			Pending = group.Count(row => row.Status == AttendanceStatus.Pending),
-			UpdatedAt = group.Max(row => row.UpdatedAt)
-		}));
+		var dailyCredits = AttendanceCreditRead.Query(
+			entries.Where(entry => Enumerable.Contains(studentIds, entry.StudentId)),
+			days.Where(day => (!academicYearId.HasValue || day.AcademicYearId == academicYearId.Value) && day.Date >= startDate && day.Date <= endDate));
+		var rows = await AsyncExecuter.ToListAsync(AttendanceCreditRead.QueryStudentSummaries(dailyCredits));
 
-		return rows.ToDictionary(row => row.StudentId, row =>
+		return rows.ToDictionary(row => row.StudentId, row => new AttendanceSummaryRead
 		{
-			var present = row.Present;
-			var absent = row.Absent;
-			var counted = present + absent;
-			return new AttendanceSummaryRead
-			{
-				Present = present,
-				Absent = absent,
-				Pending = row.Pending,
-				Total = counted,
-				Percentage = counted == 0 ? null : Math.Round(present * 100d / counted, 2),
-				LastUpdatedAt = row.UpdatedAt
-			};
+			Present = row.PresentDays,
+			Absent = row.RecordedDays - row.PresentDays,
+			Pending = row.MissingDays,
+			Total = row.RecordedDays,
+			Percentage = AttendanceCalculation.CalculatePercentage(row.PresentCredit, row.DenominatorCredit),
+			LastUpdatedAt = row.UpdatedAt
 		});
 	}
 
@@ -516,18 +495,10 @@ public partial class StudentAcademic360AppService
 		LearningSummaryRead? learning,
 		ExamSummaryRead? exams)
 	{
-		if (attendance?.Total is not > 0 && learning?.Total is not > 0 && exams?.Count is not > 0)
-		{
-			return "Insufficient Data";
-		}
-
-		var attendanceEarned = attendance?.Total is > 0 ? (int)Math.Round(attendance.Percentage!.Value * 25 / 100) : 0;
-		var homeworkEarned = learning?.Total is > 0 ? (int)Math.Round(learning.Submitted * 25d / learning.Total) : 0;
-		var examEarned = exams?.Count is > 0 ? (int)Math.Round(exams.Average * 30 / 100) : 0;
-		var consistencyEarned = (learning?.Late ?? 0) == 0 && (attendance?.Absent ?? 0) <= 2 ? 10 : 5;
-		var improvementEarned = exams?.Count >= 2 && exams.Trend == "Improving" ? 10 : exams?.Count > 0 ? 6 : 0;
-		var score = attendanceEarned + homeworkEarned + examEarned + consistencyEarned + improvementEarned;
-		return score >= 80 ? "On Track" : score >= 65 ? "Improving" : score >= 50 ? "Needs Attention" : "Support Recommended";
+		return ScoreAcademicHealth(
+			(attendance?.Percentage, attendance?.Absent ?? 0),
+			(learning?.Total ?? 0, learning?.Submitted ?? 0, learning?.Late ?? 0),
+			(exams?.Count ?? 0, exams?.Average ?? 0, exams?.Trend == "Improving")).Status;
 	}
 
 	private static StudentAcademic360ListSummaryDto BuildListSummary(
@@ -610,13 +581,6 @@ public partial class StudentAcademic360AppService
 		public Guid DivisionId { get; init; }
 		public string DivisionName { get; init; } = string.Empty;
 		public DateTime LastUpdatedAt { get; init; }
-	}
-
-	private sealed class AttendanceStatusRead
-	{
-		public Guid StudentId { get; init; }
-		public AttendanceStatus Status { get; init; }
-		public DateTime UpdatedAt { get; init; }
 	}
 
 	private sealed class AttendanceSummaryRead

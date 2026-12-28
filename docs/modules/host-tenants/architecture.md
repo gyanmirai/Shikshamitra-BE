@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-10-08
+updated_on: 2026-12-24
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -29,9 +29,30 @@ TL;DR: ABP Tenant remains the tenant aggregate; a host-owned history records acc
 
 IsActive and InstituteName are mapped tenant extensions.
 TenantStatusChanges is host-owned, so TargetTenantId deliberately does not implement an IMultiTenant filter key.
-TenantActivityStore preserves ordinary cached tenant configuration but refreshes status from the database on every lookup.
+TenantActivityStore preserves ordinary cached tenant configuration and refreshes status for each explicit asynchronous lookup by ID or name.
+TenantConnectionStringResolver reads the same ABP configuration for database routing without opening a host unit of work to check activity on every repository call.
+Each active unit of work owns one routing store and repeats the configuration lookup for the current tenant on every call.
+Nested independent units have separate stores.
+Outside a unit of work the resolver creates and disposes a lookup scope for that call.
+The resolver stores no connection strings, tenant configurations or access decisions on the unit of work.
+ABP still selects named connections and default routes.
+Routing is never an authorization decision.
+Middleware, token grants and worker eligibility checks must continue to read current status.
 TenantActivityChecker opens an independent, read-only host unit of work because middleware resolution precedes the request unit of work.
 Query errors are never converted into active status.
+
+### School access before the endpoint
+
+The [access context](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) uses the same default connection selection as the main context.
+[Configuration lookups](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/EfCoreTenantLookupRepository.cs) reuse ABP tenant mapping and connection-string loading.
+The host checks current school status separately on every explicit lookup.
+After resolution the [account check](../../../src/ShikshaMitra.HttpApi.Host/Middleware/EmployeeSessionMiddleware.cs) opens its own read on the selected school connection.
+The account projection includes disabled and soft-deleted rows and matches both school and user.
+Missing accounts still go through the endpoint's existing access checks.
+Do not reuse a context across the host and school reads.
+An empty unit of work can complete, but the access context rejects tracked changes.
+Tenant writes, audit history and migrations stay on `ShikshaMitraDbContext`.
+See [startup verification](../../common/testing/api-performance-diagnostics.md#cold-startup).
 
 ## Migration
 

@@ -9,24 +9,33 @@ using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Policies;
 
+internal sealed record AssignmentCoverage(HashSet<Guid> Staff, DateTime From, DateTime? To, AffectedEmployeePreview? Members = null);
+
 public class HrPolicyPayrollRiskReader(
 	IRepository<PayrollRunItemSnapshot, Guid> payrollSnapshotRepository,
 	IAsyncQueryableExecuter asyncExecuter) : ITransientDependency
 {
-	internal async Task FillPayrollRiskAsync(HrPolicyImpactPreviewDto preview, HrEffectiveImpact impact)
+	internal async Task FillPayrollRiskAsync(HrPolicyImpactPreviewDto preview, HrEffectiveImpact impact,
+		WorkCalendarPolicyReferences calendars, List<string>? changedMonths)
 	{
 		if (!impact.ChangesRules && impact.ReplacedId == null) return;
 		var query = await payrollSnapshotRepository.GetQueryableAsync();
 		var changed = impact.ChangesRules ? preview.PolicyId : null;
 		var displaced = impact.ReplacedId;
+		var attendance = calendars.AttendancePolicyIds.ToList();
+		var payroll = calendars.PayrollPolicyIds.ToList();
 		query = preview.PolicyType switch
 		{
 			"payroll" => query.Where(x => x.PayrollPolicyId != null &&
 				(x.PayrollPolicyId == changed || x.PayrollPolicyId == displaced)),
 			"attendance" => query.Where(x => x.AttendancePolicyId != null &&
 				(x.AttendancePolicyId == changed || x.AttendancePolicyId == displaced)),
-			_ => query.Where(x => x.WorkCalendarPolicyId != null && x.WorkCalendarPolicyId == changed)
+			_ => query.Where(x => (x.WorkCalendarPolicyId != null && x.WorkCalendarPolicyId == changed) ||
+				(x.AttendancePolicyId.HasValue && attendance.Contains(x.AttendancePolicyId.Value)) ||
+				(x.PayrollPolicyId.HasValue && payroll.Contains(x.PayrollPolicyId.Value)))
 		};
+		if (changedMonths != null)
+			query = query.Where(x => changedMonths.Contains(x.MonthYear));
 		var snapshots = await asyncExecuter.ToListAsync(query.Select(x => new
 		{
 			x.EmployeeId, x.MonthYear, x.IsLocked, x.PayrollPolicyId, x.AttendancePolicyId
@@ -63,18 +72,22 @@ public class HrPolicyPayrollRiskReader(
 		await FillAssignmentPayrollRiskAsync(preview, [employeeId], effectiveFrom, effectiveTo);
 	}
 
-	public async Task FillAssignmentPayrollRiskAsync(
+	public Task FillAssignmentPayrollRiskAsync(
 		HrPolicyImpactPreviewDto preview,
 		IReadOnlyCollection<Guid> employeeIds,
 		DateTime effectiveFrom,
-		DateTime? effectiveTo)
+		DateTime? effectiveTo) =>
+		FillCoverageRiskAsync(preview, [new(employeeIds.ToHashSet(), effectiveFrom, effectiveTo)]);
+
+	internal async Task FillCoverageRiskAsync(HrPolicyImpactPreviewDto preview, List<AssignmentCoverage> periods)
 	{
+		var employeeIds = periods.SelectMany(x => x.Staff).Distinct().ToList();
+		if (employeeIds.Count == 0) return;
 		var query = await payrollSnapshotRepository.GetQueryableAsync();
-		var snapshots = employeeIds.Count == 0
-			? []
-			: await asyncExecuter.ToListAsync(query.Where(x => employeeIds.Contains(x.EmployeeId)));
+		var snapshots = await asyncExecuter.ToListAsync(query.Where(x => employeeIds.Contains(x.EmployeeId))
+			.Select(x => new { x.EmployeeId, x.MonthYear, x.IsLocked }));
 		var affected = snapshots
-			.Where(x => MonthOverlapsAssignment(x.MonthYear, effectiveFrom, effectiveTo))
+			.Where(x => periods.Any(p => p.Staff.Contains(x.EmployeeId) && MonthOverlapsAssignment(x.MonthYear, p.From, p.To, p.Members, x.EmployeeId)))
 			.ToList();
 
 		preview.AffectedPayrollMonths = affected
@@ -125,7 +138,9 @@ public class HrPolicyPayrollRiskReader(
 	private static bool MonthOverlapsAssignment(
 		string monthYear,
 		DateTime effectiveFrom,
-		DateTime? effectiveTo)
+		DateTime? effectiveTo,
+		AffectedEmployeePreview? members = null,
+		Guid employeeId = default)
 	{
 		var (year, month) = ParseMonthYear(monthYear);
 		if (year <= 0 || month <= 0)
@@ -136,6 +151,9 @@ public class HrPolicyPayrollRiskReader(
 		var monthStart = new DateTime(year, month, 1);
 		var monthEnd = monthStart.AddMonths(1).AddDays(-1);
 		var assignmentEnd = effectiveTo?.Date ?? DateTime.MaxValue.Date;
-		return effectiveFrom.Date <= monthEnd && assignmentEnd >= monthStart;
+		if (effectiveFrom.Date > monthEnd || assignmentEnd < monthStart) return false;
+		if (members == null || !members.Memberships.TryGetValue(employeeId, out var history)) return true;
+		return history.Includes(members.TargetKey, effectiveFrom.Date > monthStart ? effectiveFrom : monthStart,
+				assignmentEnd < monthEnd ? assignmentEnd : monthEnd);
 	}
 }

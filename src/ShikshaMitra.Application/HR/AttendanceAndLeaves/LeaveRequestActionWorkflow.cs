@@ -2,6 +2,7 @@ using ShikshaMitra.Common;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.WorkShifts;
 using System;
@@ -26,9 +27,12 @@ public partial class LeaveRequestActionWorkflow(
 	IEmployeeShiftWriteFence shiftFence,
 	PayrollSnapshotReviewInvalidator payrollSnapshotReviewInvalidator,
 	LeaveShiftCoverageService shiftCoverage,
+	LeaveWorkedDayGuard workedDays,
 	HrAvailabilityWriteGuard availability,
 	AttendancePayrollWriteGuard payrollWriteGuard,
-	IHostTenantHrAvailabilityStore availabilityStore)
+	LeaveEarlyReturnService earlyReturns,
+	IHostTenantHrAvailabilityStore availabilityStore,
+	HrNotificationCapture notifications)
 	: ApplicationService
 {
 	public async Task<LeaveActionResultDto> ApproveAsync(Guid leaveRequestId, LeaveApprovalRequestDto? input = null)
@@ -76,6 +80,9 @@ public partial class LeaveRequestActionWorkflow(
 			approvedLeaveUnits,
 			start);
 
+		await workedDays.EnsureConfirmedAsync(leave.EmployeeId, leave.StartDateOnly, leave.EndDateOnly, leave.HalfDay,
+			leaveRule.PaidType, leavePolicy.AcademicYearId, input?.ConfirmedWorkedDates);
+
 		await employeeLeaveManager.ApproveAsync(
 			leave,
 			leaveRule.PaidType,
@@ -83,6 +90,7 @@ public partial class LeaveRequestActionWorkflow(
 			approvedWindow,
 			input?.Remarks);
 		await payrollSnapshotReviewInvalidator.InvalidateLeaveAsync(leave);
+		await notifications.LeaveDecidedAsync(leave);
 
 		return new LeaveActionResultDto
 		{
@@ -111,6 +119,7 @@ public partial class LeaveRequestActionWorkflow(
 			leave,
 			EmployeeLeaveStatusType.Rejected,
 			rejectionReason: input.Remarks);
+		await notifications.LeaveDecidedAsync(leave);
 
 		return new LeaveActionResultDto
 		{

@@ -5,9 +5,12 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Localization;
+using ShikshaMitra.Localization;
 using ShikshaMitra.Constants.Permissions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
@@ -30,9 +33,56 @@ public class TransportVehicleSettingsAppService(
 	IDataFilter<ISoftDelete> softDeleteFilter,
 	ITransportSettingsDependencyLock dependencyLock,
 	TransportAcademicScope academicScope,
-	TransportRequiredVehicleDocumentDefaults documentDefaults
+	TransportRequiredVehicleDocumentDefaults documentDefaults,
+	IStringLocalizer<ShikshaMitraResource> messages
 ) : ApplicationService, ITransportVehicleSettingsAppService
 {
+	public async Task<TransportSettingsDeletionReviewDto> ReviewDeletionAsync(string kind, Guid id, Guid academicYearId)
+	{
+		var (view, delete, label) = kind switch
+		{
+			"vehicle-type" => (ShikshaMitraSubmodulePermissions.Transport.Settings_VehicleType.View, ShikshaMitraSubmodulePermissions.Transport.Settings_VehicleType.Delete, "Vehicle Type"),
+			"fuel-type" => (ShikshaMitraSubmodulePermissions.Transport.Settings_FuelType.View, ShikshaMitraSubmodulePermissions.Transport.Settings_FuelType.Delete, "Fuel Type"),
+			"servicing-type" => (ShikshaMitraSubmodulePermissions.Transport.Settings_ServicingType.View, ShikshaMitraSubmodulePermissions.Transport.Settings_ServicingType.Delete, "Servicing Type"),
+			"vehicle-document" => (ShikshaMitraSubmodulePermissions.Transport.Settings_VehicleDocument.View, ShikshaMitraSubmodulePermissions.Transport.Settings_VehicleDocument.Delete, "Vehicle Document"),
+			_ => throw new EntityNotFoundException("Transport setting")
+		};
+		await AuthorizationService.CheckAsync(view);
+		await AuthorizationService.CheckAsync(delete);
+		await EnsureCanUseYearAsync(academicYearId, nameof(ReviewDeletionAsync), writing: true);
+		switch (kind)
+		{
+			case "vehicle-type":
+			{
+				var row = await GetVehicleTypeForYearAsync(id, academicYearId);
+				return BuildDeletionReview(new(id, kind, row.Name, label, row.ConcurrencyStamp), await VehicleTypeDeleteBlockerAsync(id));
+			}
+			case "fuel-type":
+			{
+				var row = await GetFuelTypeForYearAsync(id, academicYearId);
+				return BuildDeletionReview(new(id, kind, row.Name, label, row.ConcurrencyStamp), await FuelTypeDeleteBlockerAsync(id));
+			}
+			case "servicing-type":
+			{
+				var row = await GetServiceTypeForYearAsync(id, academicYearId);
+				return BuildDeletionReview(new(id, kind, row.Name, label, row.ConcurrencyStamp), await ServiceTypeDeleteBlockerAsync(row, academicYearId));
+			}
+			default:
+			{
+				var row = await GetRequiredDocumentForYearAsync(id, academicYearId);
+				return BuildDeletionReview(new(id, kind, row.Name, label, row.ConcurrencyStamp), await VehicleDocumentDeleteBlockerAsync(id));
+			}
+		}
+	}
+
+	private TransportSettingsDeletionReviewDto BuildDeletionReview(TransportSettingsDeletionTargetDto target, string? blocker) =>
+		new(target, blocker == null, blocker == null ? null : messages[blocker].Value, [], []);
+
+	internal static void EnsureCanDelete(string? blocker)
+	{
+		if (blocker != null) throw new BusinessException(blocker);
+	}
+
 	[UnitOfWork(isTransactional: true)]
 	public virtual async Task<List<TransportVehicleTypeDto>> GetVehicleTypesAsync(Guid academicYearId)
 	{
@@ -71,16 +121,23 @@ public class TransportVehicleSettingsAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_VehicleType.Delete)]
-	public virtual async Task DeleteVehicleTypeAsync(Guid vehicleTypeId, Guid academicYearId)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task DeleteVehicleTypeAsync(Guid vehicleTypeId, Guid academicYearId, string? concurrencyStamp = null)
 	{
 		await EnsureCanUseYearAsync(academicYearId, nameof(DeleteVehicleTypeAsync), writing: true);
 		await dependencyLock.AcquireAsync();
 		var row = await GetVehicleTypeForYearAsync(vehicleTypeId, academicYearId);
-		using (softDeleteFilter.Disable())
-			if (await vehicles.AnyAsync(vehicle => vehicle.VehicleTypeId == vehicleTypeId) ||
-				await seatLayouts.AnyAsync(layout => layout.VehicleTypeId == vehicleTypeId))
-				throw new BusinessException(TransportErrorCodes.VehicleTypeInUse);
+		EnsureDeletionConcurrencyStamp(row.ConcurrencyStamp, concurrencyStamp);
+		EnsureCanDelete(await VehicleTypeDeleteBlockerAsync(vehicleTypeId));
 		await vehicleTypeRepository.DeleteAsync(row, autoSave: true);
+	}
+
+	private async Task<string?> VehicleTypeDeleteBlockerAsync(Guid id)
+	{
+		using var history = softDeleteFilter.Disable();
+		return await vehicles.AnyAsync(vehicle => vehicle.VehicleTypeId == id) ||
+			await seatLayouts.AnyAsync(layout => layout.VehicleTypeId == id)
+			? TransportErrorCodes.VehicleTypeInUse : null;
 	}
 
 	[UnitOfWork(isTransactional: true)]
@@ -122,15 +179,22 @@ public class TransportVehicleSettingsAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_VehicleDocument.Delete)]
-	public virtual async Task DeleteRequiredVehicleDocumentAsync(Guid documentId, Guid academicYearId)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task DeleteRequiredVehicleDocumentAsync(Guid documentId, Guid academicYearId, string? concurrencyStamp = null)
 	{
 		await EnsureCanUseYearAsync(academicYearId, nameof(DeleteRequiredVehicleDocumentAsync), writing: true);
 		await dependencyLock.AcquireAsync();
 		var row = await GetRequiredDocumentForYearAsync(documentId, academicYearId);
-		using (softDeleteFilter.Disable())
-			if (await vehicleDocuments.AnyAsync(document => document.RequiredDocumentId == documentId))
-				throw new BusinessException(TransportErrorCodes.VehicleDocumentInUse);
+		EnsureDeletionConcurrencyStamp(row.ConcurrencyStamp, concurrencyStamp);
+		EnsureCanDelete(await VehicleDocumentDeleteBlockerAsync(documentId));
 		await requiredDocumentRepository.DeleteAsync(row, autoSave: true);
+	}
+
+	private async Task<string?> VehicleDocumentDeleteBlockerAsync(Guid id)
+	{
+		using var history = softDeleteFilter.Disable();
+		return await vehicleDocuments.AnyAsync(document => document.RequiredDocumentId == id)
+			? TransportErrorCodes.VehicleDocumentInUse : null;
 	}
 
 	[UnitOfWork(isTransactional: true)]
@@ -171,11 +235,19 @@ public class TransportVehicleSettingsAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_ServicingType.Delete)]
-	public virtual async Task DeleteServiceTypeAsync(Guid serviceTypeId, Guid academicYearId)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task DeleteServiceTypeAsync(Guid serviceTypeId, Guid academicYearId, string? concurrencyStamp = null)
 	{
 		await EnsureCanUseYearAsync(academicYearId, nameof(DeleteServiceTypeAsync), writing: true);
 		await dependencyLock.AcquireAsync();
 		var row = await GetServiceTypeForYearAsync(serviceTypeId, academicYearId);
+		EnsureDeletionConcurrencyStamp(row.ConcurrencyStamp, concurrencyStamp);
+		EnsureCanDelete(await ServiceTypeDeleteBlockerAsync(row, academicYearId));
+		await serviceTypeRepository.DeleteAsync(row, autoSave: true);
+	}
+
+	private async Task<string?> ServiceTypeDeleteBlockerAsync(TransportServiceType row, Guid academicYearId)
+	{
 		using (softDeleteFilter.Disable())
 		{
 			var history = (await maintenanceRecords.GetQueryableAsync())
@@ -183,7 +255,7 @@ public class TransportVehicleSettingsAppService(
 			var names = row.MaintenanceNames().Select(NormalizeMaintenanceList).ToArray();
 			var recordedNames = await AsyncExecuter.ToListAsync(history.Select(record => record.ServiceType).Distinct());
 			if (recordedNames.Select(NormalizeMaintenanceList).Any(record => names.Any(name => record.Contains(name, StringComparison.Ordinal))))
-				throw new BusinessException(TransportErrorCodes.ServiceTypeInUse);
+				return TransportErrorCodes.ServiceTypeInUse;
 
 			if (row.LastModificationTime is { } modified)
 			{
@@ -195,10 +267,10 @@ public class TransportVehicleSettingsAppService(
 					.Where(record => record.CreationTime >= row.CreationTime && record.CreationTime <= modified)
 					.Select(record => record.ServiceType).Distinct());
 				if (legacyNames.SelectMany(SplitMaintenanceTypes).Any(name => !known.Contains(NormalizeName(name))))
-					throw new BusinessException(TransportErrorCodes.ServiceTypeUsageUnknown);
+					return TransportErrorCodes.ServiceTypeUsageUnknown;
 			}
 		}
-		await serviceTypeRepository.DeleteAsync(row, autoSave: true);
+		return null;
 	}
 
 	[UnitOfWork(isTransactional: true)]
@@ -237,15 +309,22 @@ public class TransportVehicleSettingsAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_FuelType.Delete)]
-	public virtual async Task DeleteFuelTypeAsync(Guid fuelTypeId, Guid academicYearId)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task DeleteFuelTypeAsync(Guid fuelTypeId, Guid academicYearId, string? concurrencyStamp = null)
 	{
 		await EnsureCanUseYearAsync(academicYearId, nameof(DeleteFuelTypeAsync), writing: true);
 		await dependencyLock.AcquireAsync();
 		var row = await GetFuelTypeForYearAsync(fuelTypeId, academicYearId);
-		using (softDeleteFilter.Disable())
-			if (await vehicles.AnyAsync(vehicle => vehicle.FuelTypeId == fuelTypeId))
-				throw new BusinessException(TransportErrorCodes.FuelTypeInUse);
+		EnsureDeletionConcurrencyStamp(row.ConcurrencyStamp, concurrencyStamp);
+		EnsureCanDelete(await FuelTypeDeleteBlockerAsync(fuelTypeId));
 		await fuelTypeRepository.DeleteAsync(row, autoSave: true);
+	}
+
+	private async Task<string?> FuelTypeDeleteBlockerAsync(Guid id)
+	{
+		using var history = softDeleteFilter.Disable();
+		return await vehicles.AnyAsync(vehicle => vehicle.FuelTypeId == id)
+			? TransportErrorCodes.FuelTypeInUse : null;
 	}
 
 	[UnitOfWork(isTransactional: true)]
@@ -428,6 +507,12 @@ public class TransportVehicleSettingsAppService(
 		{
 			throw new AbpDbConcurrencyException();
 		}
+	}
+
+	internal static void EnsureDeletionConcurrencyStamp(string currentStamp, string? suppliedStamp)
+	{
+		if (suppliedStamp != null && !string.Equals(currentStamp, suppliedStamp, StringComparison.Ordinal))
+			throw new BusinessException(TransportErrorCodes.SettingDeletionReviewChanged);
 	}
 
 	private static string? NormalizeSeatRange(string? input, string? current = null)

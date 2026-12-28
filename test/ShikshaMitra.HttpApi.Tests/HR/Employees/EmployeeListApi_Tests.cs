@@ -3,9 +3,11 @@ using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Employees.Status;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
@@ -25,7 +27,50 @@ public class EmployeeListApi_Tests : ShikshaMitraApiTestBase
 
 	public EmployeeListApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
+	[Theory]
+	[InlineData(0)]
+	[InlineData(1_000_001)]
+	[InlineData(1_073_741_825)]
+	[InlineData(int.MaxValue)]
+	public async Task Directory_should_reject_invalid_pages_before_calculating_the_offset(int page)
+	{
+		using var response = await Client.GetAsync($"{BaseUrl}?page={page}&pageSize=500");
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
+
+	[Fact]
+	public async Task Directory_should_allow_the_last_supported_page()
+	{
+		var result = await Client.GetFromJsonAsync<EmployeeListResponse>($"{BaseUrl}?page=1000000&pageSize=500", JsonOptions);
+		result!.CurrentPage.ShouldBe(1_000_000);
+		result.PageSize.ShouldBe(500);
+		result.Items.ShouldBeEmpty();
+	}
+
 	#region Tier 0 — Critical
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Directory_and_picker_should_parameterize_each_search_term()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var employees = await services.GetRequiredService<IEmployeeRepository>().GetQueryableAsync();
+		var organizations = services.GetRequiredService<EmployeeOrganizationScopeResolver>();
+		(await SqlAsync("alpha@example.test")).ShouldBe(await SqlAsync("beta@example.test"));
+		(await SqlAsync("Maya  Rao")).ShouldBe(await SqlAsync("Riya Shah"));
+		await unit.CompleteAsync();
+
+		async Task<string> SqlAsync(string search)
+		{
+			var filtered = await EmployeeSearchQuery.ApplyFiltersAsync(employees,
+				new GetEmployeeListInput { Search = search }, organizations, EmployeeTestHelper.SchoolToday);
+			using var command = filtered.Select(x => x.Id).CreateDbCommand();
+			return command.CommandText;
+		}
+	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]

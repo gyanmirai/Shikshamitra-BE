@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-12-23
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -76,6 +76,65 @@ Employee workflows create and maintain staff records:
 | Employee status change | Submit target status and remarks, then persist transition and audit metadata | Required remarks, blocked transitions, idempotent same-status behavior, and payroll or attendance eligibility impact |
 | Employee documents | Upload, list, download, replace, and delete configured document types | File size, file type, magic bytes, blob storage, and tenant scope |
 
+### Temporary inactivity
+
+Use Staff Status to mark a suspended or long-absent person Inactive.
+Reassign active direct reports first.
+The change turns off sign-in and ends open sessions immediately, and it keeps the person's access scopes.
+Marking the person Active again turns sign-in back on with the same password and access.
+Someone marked Inactive before this rule applied keeps a working login until HR saves Inactive again with a different effective date.
+New hires stay able to set up and use their login while they wait for activation.
+
+### Permanent exit and return
+
+Reassign active direct reports before closing employment.
+Use Staff Status to mark a person Left or Retired.
+The permanent exit closes the linked login and records the last day in the service book atomically.
+Open loans, equipment and settlement checks do not delay revocation.
+Record returns through Library and review equipment and settlement separately in the former employee's service book.
+A restricted Library count remains unknown.
+Review evidence records a decision only and does not post a payment or return an item.
+
+Before confirming, the exit shows attendance and leave after the last day and months whose locked or paid salary runs past it.
+Attendance after the last day stays as evidence.
+Pending and approved leave wholly after the last day is cancelled, and leave that crosses it ends on that day.
+Leave days in a locked month stay on the record until a second person approves the balance credit.
+Leave in a settled leave year, or with an earlier credit, stays unchanged for separate review.
+Leave never blocks an exit.
+
+Use an exit correction for a wrong date or an exit entered by mistake.
+It needs a reason and approval by a second person with payroll lock permission.
+Undoing an exit returns the person to their status before it and keeps their login off until an administrator turns it on.
+Someone who left before activation goes back to waiting for activation.
+Changing or undoing an exit reverses the leave balance credits it created, except in a settled leave year.
+Access scopes and cancelled or shortened leave are not restored automatically.
+A returning person cannot approve through an earlier login what they started with a later one.
+Clearance reviews recorded before an undone exit do not count toward a later one.
+Neither correction is available once a return has been recorded.
+
+### Final settlement
+
+After a permanent exit, a payroll operator can add unused leave, notice and other dues or recoveries to the leaver's last pay.
+The settlement joins the exit month's payroll, or the next open month within 12 months when the exit month is locked.
+A month after the exit pays only the settlement, with no salary, attendance, PF or professional tax for days not worked.
+Leave and notice days use the same daily rate as leave encashment.
+The agreed notice in the service book is a suggestion only, and the operator chooses whether to deduct it, pay it or leave it.
+Decide pending leave first because it changes the unused days.
+The amounts become payroll adjustments and follow the school's usual review, TDS check, approval and lock.
+A recovery larger than the pay leaves a negative net pay, which blocks the lock until the settlement is changed.
+An open settlement can be changed or withdrawn until its payroll locks, and further dues then need a new settlement in a later month.
+Correcting or undoing an exit withdraws an open settlement.
+A locked one stays as paid, so recover or add any difference by hand.
+Gratuity is not calculated and can be entered as a named due.
+
+For a return, start a new employment from the last closed record in the same school.
+Supply an assignable role and initial shift and complete fresh payroll setup.
+The prior employee retains their personal details, access history and clearance tasks.
+When the returning person uses the same email, only the disabled identity's login email moves to a reserved non-deliverable address.
+The new account remains disabled until an authorized operator activates the new record.
+Activation schedules the welcome message after commit.
+Do not reuse an earlier credential, direct scope grant, salary or status.
+
 ## Attendance workflows
 
 The HR attendance register resolves the employee's continuous assigned shift for each date.
@@ -108,6 +167,14 @@ Authorized operators can still unlock a previously locked future day.
 Manual attendance saves synchronize attendance-owned teacher unavailability inside the authorized, employee-scoped save workflow. The synchronization service uses a unit of work and preserves overlapping records from other sources. An authorized HR operator does not need the administrator role to persist this derived fact. Present cancels only attendance-owned unavailability; it does not cancel substitution duties.
 The HR quick-substitution workflow uses the existing Academic APIs: affected periods require Timetable Management View and are filtered by UserScope; creation requires Timetable Management Add at the application-service boundary and validates the target scope and current substitute/room conflicts. Attendance permission alone does not grant assignment authority. Teacher conflicts recognize both employee IDs and linked user IDs in published timetable slots.
 
+### Manual corrections
+
+The attendance policy's manual correction choice controls edits by hand to saved attendance.
+When it is off, saved statuses and times stay as recorded in manual attendance, the register and file imports.
+Staff on device capture are then marked only by the device.
+Staff on manual capture can still receive their first mark for a day, and remarks stay editable.
+Turn the choice on in the policy that covers the date to correct a mistake.
+
 ### Attendance file confirmation
 
 The file preview accepts CSV and XLSX and classifies rows as add, replace, or skip.
@@ -134,6 +201,8 @@ Leave workflows use policy rules and affect payroll:
 | Year-end settlement | Preview unused paid leave, carry eligible days forward, and post eligible encashment to payroll on finalization | Pending leave, target policy, payroll basis and gross, payroll lock, and duplicate posting |
 
 Submission and leave actions take the tenant payroll write lock followed by the employee write lock.
+Automatic and manual approval both clear the employee's unlocked, unissued payroll snapshots and associated reviews for the months covered by the request.
+Pending requests leave those reviews intact.
 New requests require active staff.
 Submission and approval check the entire date range against the joining date and the inclusive last employment day, even for unlimited or negative-balance rules.
 The creation date is the fallback when the joining date is missing.
@@ -142,10 +211,21 @@ If older requests overlap, reject or cancel the duplicate before approving the r
 For previously approved overlaps, follow [historical leave reconciliation](#historical-leave-reconciliation) before correcting any records.
 Pending requests appear separately from used days.
 Approval rechecks the available balance after any competing transaction commits.
+When someone returns before approved leave ends, end the leave early instead of cancelling it.
+Leave days in open payroll months are removed and return to the balance.
+Leave days in a locked month stay on the record until a second person approves the balance credit, and any pay change needs a payslip correction.
+See the [leave API](api.md) for the date, lock and settlement rules.
 
 Policy assignment confirmation binds the reviewer, tenant, target, selected assignment version and proposed changes to the reviewed impact.
 Changing the proposal or editing an assignment after preview requires a fresh review when confirmation is required.
 Run `LeaveRequestConcurrencyPostgres_Tests` with `PAYROLL_TEST_POSTGRES` pointing to a dedicated empty loopback `payroll_tests_*` database to verify these workflows through HTTP.
+
+### Year-end preview retries
+
+The scheduled worker uses the school's local date for year-end preview eligibility.
+A failure in one school or academic year leaves the other previews able to run.
+Review the failed scope and retry on the next scheduled pass.
+The preview does not finalize settlement.
 
 ### Historical leave reconciliation
 
@@ -203,9 +283,41 @@ Route that employee separately to another authorized operator and choose an inde
 When a school allows self-finalization, a submitter can still finalize other employees' pay.
 
 Payroll lock blocks affected selected employees when the register reports an approved leave coverage conflict.
+The lock, submission and approval dialogs also name selected staff whose leave for the month is still pending or reviewed.
+This warning is a live read, so a staff request never makes payroll stale and does not stop the lock.
+Leave for a locked month can no longer be approved, so decide it first.
 Issuance uses the reviewed snapshot and preserves required version 2 attendance evidence with the original document.
 Version 2 correction can restore either original punch independently and recalculates from the frozen source-month attendance inputs.
 Command receipts retain the originally committed result for exact authorized retries.
+
+### Payroll approval and section review
+
+1. A school-wide workflow manager chooses the [approval policy](product.md#payroll-approval-choices), assigns one role per participating section and selects the principal and optional alternate where required.
+   Saving records the reason and version in the school’s audit trail.
+   Resolve or withdraw all open batches before replacing the policy.
+2. HR reviews the current preview and submits the selected staff for the month and academic year.
+   For multiple matching sections HR explicitly chooses one eligible section for that employee.
+   An unavailable reviewer blocks submission.
+3. In the combined workflow, reviewers work in parallel on their own sections.
+   Neither the submitter nor the assigned final approver can serve as the section reviewer.
+   The [review-only permission](references/permissions.md#exact-payroll-and-esi-actions) exposes attendance and payable days without salary amounts.
+   Non-teaching staff with no section assignment for the year remain in the consolidated submission and require only principal approval.
+4. The last required review automatically sends the consolidated submission to the principal.
+   The authorized alternate takes that assignment if the principal submitted payroll or cannot cover the full selection, including their own pay.
+   If neither person is eligible HR must correct the assignment or split the selection.
+   The school’s [notification rules](#hr-notifications) control delivery.
+5. Either reviewer can return staff with a reason.
+   HR corrects, recalculates as needed, reviews and resubmits the returned staff.
+   The combined workflow retains completed reviews only for unchanged employees with matching evidence and section assignments.
+   Outstanding reviews and changed evidence require fresh review.
+   If the final approver changes, send any staff previously reviewed by that person for independent review again.
+   Closing the old batch on resubmission preserves the principal's original return reason, identity and time.
+6. Principal approval finalizes the submitted employees together.
+   In the combined workflow, only finalization produces the payroll approval notification.
+   In the combined workflow HR cannot override an incomplete review, lock directly or self-finalize.
+   A pending or returned review in section-only mode can still be overridden by authorized HR with an audited reason.
+
+See the [register and approval contract](api.md#payroll-register-and-approval) for commands, status values and retry rules.
 
 ### Staff scope for monthly reads
 
@@ -248,7 +360,8 @@ Eligible components with zero earned wages produce zero employee and employer PF
 Update the affected salary structure to match its assigned PF rule, then run a fresh preview and review before locking or finalizing.
 The same blocker applies to correction approval.
 
-New preview runs store calculation version `4` in `ExtraProperties`, and an absent version is `0`.
+New previews store [`PayrollPreviewRun.CurrentCalculationVersion`](../../../src/ShikshaMitra.Domain/HR/Payroll/RunPayroll/Aggregates/PayrollPreviewRun.cs) in `ExtraProperties`.
+An absent version is `0`.
 Version `4` selects Professional Tax and usable PF rules on the first day of the payroll month across salary previews and payroll.
 A rule that starts after day one first applies in a later payroll month if it remains effective then.
 Version `3` counts approved unpaid leave as attendance evidence while preserving its zero payable units.
@@ -313,10 +426,22 @@ The employee contribution remains a deduction, while an eligible employer share 
 Users with override approval permission can review immutable exception history and add a dated exception with a mandatory reason and optional evidence reference.
 
 Finalized and Paid salary slips are both immutable payroll facts and both block attendance, policy, component, preview-refresh, and month-lock changes that would invalidate their snapshots.
-An exiting employee remains eligible for the final employment month and is excluded from following months.
+An exiting employee remains eligible for the final employment month and is excluded from following months unless a [final settlement](#final-settlement) is paid there.
 Payroll and correction preparation filter attendance and approved leave using the existing inclusive employment lifecycle boundary.
 This prevents retained post-exit punches, overtime and paid leave from increasing earned pay after a retroactive exit.
 Source attendance and leave records remain intact, and locked or issued payroll stays immutable.
+Each payroll row records the last employment day it covers, and an older row without one counts as the full month.
+A payslip correction ends pay at the recorded last day even when the original evidence covered the whole month.
+When the last day falls before the paid month, the corrected pay is zero.
+It cannot add days beyond the original evidence, so a later corrected last day or an undone exit needs a payroll adjustment for the extra days.
+
+A returning person's payroll cannot lock while an earlier employment record has pay for the same days (`PREVIOUS_EMPLOYMENT_PAY_OVERLAP`).
+Correct the earlier payslip, then calculate again.
+Applying or settling that correction clears the returning record's unlocked calculation for the month.
+An earlier payslip already marked paid cannot be corrected this way because recovery needs a later payroll month, which a leaver does not normally have.
+The returning person's payroll stays blocked for that month until the overlap is resolved.
+An exit and return in the same month add `SAME_MONTH_REHIRE_REVIEW` to both records because PF and professional tax could each apply a monthly limit twice.
+That warning does not block the lock.
 
 ## Policy workflows
 
@@ -325,7 +450,7 @@ Policy workflows resolve effective behavior for employees:
 | Workflow | Main steps | Validation focus |
 |---|---|---|
 | Work calendar policy | Define academic-year calendar and weekly-off behavior | Years 1900 through 2100, at least one working day, holiday sync mode, and default behavior |
-| Attendance policy | Define punch, missing punch, late, early, overtime, and holiday work rules | Evaluation results and holiday behavior |
+| Attendance policy | Define punch, missing punch, late, early, overtime, and holiday work rules | Evaluation results and holiday behavior. The holiday work choice is saved but not applied to pay |
 | Payroll policy | Define day calculation, Saturday units, manual month days, and payroll holiday overrides | Payroll basis days and locked-month safety |
 | Policy assignment | Assign policy to employee or group with effective dates and priority | Overlap detection, specificity, priority, and preview explanation |
 | Policy versioning | Compare, restore, clone, archive, and audit policy versions | Immutable snapshots, semantic holiday changes, readable weekly-off days, and restore-as-draft behavior |
@@ -357,6 +482,43 @@ Reports and notifications expose HR data outside operational screens:
 See [HR reporting workspace](./references/reporting-workspace.md) for actors, states, exceptions, interfaces, and the controlled cleanup procedure.
 Generation never changes a template and downloads never reread HR source records.
 
+### HR notifications
+
+HR records its events on the school's shared notification queue, so they appear in the same inbox as other modules.
+Each notice is stored in the transaction that saves the business change, so a rollback leaves no notice.
+An exact retry of the same change does not create a second notice.
+
+| Event | Recipients | Opens |
+|---|---|---|
+| Leave submitted, or still waiting two days before it starts | Reporting managers above the employee and school administrators who can approve it | The request in Leave Center approvals |
+| Leave approved, rejected or cancelled by someone else | The employee | The request in My Leave |
+| Leave credit waiting for review | People who can review the credit | The request in Leave Center approvals |
+| Leave credit approved or declined | The employee | The request in My Leave |
+| Payroll sent for approval | The payroll approver, or the reviewers of each section | The batch in Run Payroll |
+| Payroll approved or returned | The person who submitted it | The batch in Run Payroll |
+| Payslip issued or corrected | The employee | My Payslips |
+| Payslip correction ready for a second person | The payroll approver | The employee's payslip for that month |
+| Exit correction waiting for a decision | People who can decide it | The employee's service book |
+| Exit correction decided | The person who requested it | The employee's service book |
+| Staff application submitted through the public form | School-wide staff who can read onboarding applications | The application |
+| Appraisal published | The employee | The published review |
+
+The server checks the active login, employment, permission and staff scope of each recipient again before delivery.
+It never notifies the person who performed the action, and self-approval rules apply when it selects approvers.
+A notice that is no longer relevant when the queue reaches it, such as a request already decided, is dropped.
+The wording contains names, dates and months only.
+It never contains amounts, bank or identity details, reasons, attachments or appraisal outcomes.
+
+Every event is on in the app by default, and email is off until the school turns it on for that event.
+The first eligible HR action, the first settings change or the background worker adds the default rules and wording.
+An action that creates its own defaults records the notice in the same transaction.
+A school can review and save several changes together.
+A stale version prevents every change in that request and requires a fresh review.
+See [delivery channel setup](references/notification-channels.md) for email requirements and preparation for WhatsApp and SMS.
+Setup does not backfill earlier events or restore a disabled or removed rule.
+Issued and corrected payslips have no email choice here because [payslip delivery](#issued-payslip-documents-and-delivery) already sends one.
+The leave reminder is sent once at 08:00 school time, two days before the leave starts and at least 24 hours after the request was made.
+
 ## Partial workflow rule
 
 If a workflow depends on a commented menu item or unconfirmed route, mark it partial in docs and tests.
@@ -366,6 +528,9 @@ Do not present partial routes as shipped navigation until frontend `hr-menus.ts`
 
 Full-month gross is resolved from the employee compensation basis and saved with the immutable revision.
 The attendance-adjusted Gross Salary equals full-month gross multiplied by payable days divided by salary basis days, using the existing school policies.
+When the working-days rule finds no working day in the month, such as a full summer vacation, payroll uses the calendar days of the month instead.
+Staff employed for the whole month receive the full monthly salary, and staff who join or leave are paid for the calendar days they were employed.
+No attendance is required for a month paid on calendar or manual days when every day the person was employed was a holiday or weekly off.
 Regular earnings must allocate this value completely, with an optional explicit remainder earning.
 Gross-based earning and deduction formulas run against this value and receive no second attendance reduction.
 One-time bonuses and incentives are additional earnings, excluded from this base and included in total earnings and net pay.
@@ -392,6 +557,16 @@ Registration pending permits salary preparation, payroll locking and payslip fin
 Eligible employee and employer contributions apply before identifiers are available; adding identifiers later does not change amounts.
 
 ## Payroll preview worker timings
+
+The worker calculates every eligible, unlocked employee again because a school or month revision cannot identify all affected employees.
+Within one run, staff who share a payroll policy and work calendar use the same monthly working days and holiday impact.
+Daily attendance evidence reuses the preceding policy only when the same employee's effective assignment resolves to the same attendance policy and school year.
+Late deductions use the shifts already loaded for the run.
+The worker saves changed deductions together and reloads adjustments only for the affected staff.
+Correction drafts continue to calculate deductions in memory.
+The worker reports intermediate employee counts at most once per second and sends the final count before publication.
+Wait for a successful, current preview before using the results because ownership, input revision and lease checks still follow the last count.
+Each setup error code produces one warning per calculation while each affected employee keeps their own issue.
 
 After committing a result or scheduling a retry, the worker logs `PreviewStatus`, `PreviewCategory`, `RosterBand`, `Attempt` and `ElapsedMs`.
 Duration starts at worker entry, includes lock waits and the database commit, and excludes queue delay.
@@ -430,6 +605,8 @@ Repeat the [local PostgreSQL comparison](testing.md) with comparable CPU limits 
 
 The [payslip acceptance specification](references/payslip-design.md) owns the completion requirements and remaining work.
 Payroll locking and direct finalization persist frozen document facts, PDF bytes and a SHA-256 checksum in the same transaction as finalization.
+During direct lock, issuance reuses the existing salary slips and input revision checked under the school and month locks.
+Existing drafts still check for a first document before issuing, and each new document requires validation of the frozen attendance basis, line amounts and policy evidence.
 Configured school name and address are required for draft PDFs and official issuance.
 Draft PDFs use the saved school facts rather than the tenant display name or employee name.
 Missing school facts block document rendering with the existing actionable error while payroll preparation remains available.
@@ -442,6 +619,11 @@ The document labels the recorded payroll-basis-minus-payable aggregate as Non-pa
 This label applies to newly issued documents without rewriting earlier stored PDFs or changing their payroll facts.
 Payment status, date/reference and actor are recorded separately and never regenerate the issued artifact.
 Payment timestamps use PostgreSQL microsecond precision so identical retries remain idempotent after a reload.
+For a whole month, Salary Payments lists the current payslips, prepares a bank sheet and records many payments under the school payroll lock.
+The bank sheet uses current bank details and flags staff whose details changed after their payslip was issued.
+Staff without usable bank details stay off the sheet but can still be recorded as paid by another method.
+Nobody can record their own salary payment.
+A recorded payment is final, so later corrections use the paid settlement path.
 Reasoned document-detail replacement retains monetary/attendance/statutory evidence and creates another immutable revision.
 Older revisions remain readable, but manual sending and mutating actions target only the current revision.
 
@@ -475,6 +657,24 @@ Retrying a previously failed delivery requires an explicit new delivery attempt 
 The account workflow sends no address-verification message and does not relax the host's existing bearer-token validation policy.
 
 Unpaid monetary correction starts a reasoned draft with recorded attendance and an immutable copy of the source calculation evidence.
+It also starts with the issued one-off earnings, deductions and TDS, which HR can change, remove or add in the same draft.
+The month's original payroll adjustments are never edited.
+Lines posted by year-end leave, final settlement or late arrivals stay read-only, and the late-arrival deduction still follows the corrected attendance.
+PF, ESI and Professional Tax are always recalculated and cannot be typed.
+
+| Change | Payslip not yet paid | Payslip already paid |
+| --- | --- | --- |
+| Add or increase a one-off earning | Reissue | Pay the difference in a later payroll |
+| Reduce or remove a one-off earning | Reissue | Recover it in a later payroll within the existing deduction limit |
+| Reduce or remove a one-off deduction | Reissue | Refund it in a later payroll |
+| Add or increase a one-off deduction | Reissue | Rejected, add it to the next open payroll |
+| Change TDS | Reissue | Rejected, adjust it in the next open payroll |
+
+A renamed deduction counts as a new one because settlement matches lines by name.
+Choose a configured earning component when ESI applies, because an unclassified custom earning blocks review.
+Removing TDS repeats the yearly TDS check, so it needs another TDS line or a recorded reason when tax is still due.
+Record that reason from a month in the same tax year that is not locked.
+Reissuing changes the month's PF, ESI, Professional Tax and TDS reports, so check whether returns already filed need revising.
 Draft calculation reuses PayrollSnapshotRefresher without overwriting the issued snapshot or derived system adjustments.
 HR can correct clock-in and clock-out alongside attendance status to recalculate overtime and lateness through the same payroll services.
 The correction calculation rejects supplied punches from another attendance date and reversed or equal time ranges, while preserving status-only records, missing punches and the explicit absent-day midnight pair.
@@ -482,8 +682,15 @@ The existing same-day attendance clock contract applies; multi-day and overnight
 Review and reissue recalculate under the tenant transaction fence and reject changed statutory or ordinary input evidence.
 Generated statutory and overtime lines retain stable component, rule, or attendance-policy references across calculation and review.
 Reissue applies the existing component, total and missing-insurance guards, replaces unpaid payroll and stores the next PDF revision atomically.
+Reissue and settlement follow the school's payroll approval setting, so a correction cannot bypass an independent approver.
+Both principal workflows require an eligible approver who did not start, last calculate or review the correction and still has access to the employee.
+An eligible alternate can take over if the principal prepared the correction or cannot approve that employee.
+Only principal-only approval permits the existing school-authorized self-finalization exception.
+Changing the approver or pausing approval takes effect on the next reissue or settlement.
+Each completed correction writes a payslip_correction audit event with the preparers, the approver and the approval setting version.
+The assigned approver receives an [HR notification](#hr-notifications) when a reviewed correction is ready for a second person.
 The original PDF and correction evidence remain readable.
-Subsequent corrections start from the latest applied correction attendance, including after a non-monetary document replacement, so recalculation cannot silently restore older raw attendance.
+Subsequent corrections start from the latest applied correction amounts and attendance, including after a non-monetary document replacement, so recalculation cannot silently restore an older amount or raw attendance.
 The resulting payroll evidence identifies its attendance source as payslip_correction.
 Cancellation retains the draft and allows payment to proceed; repeated cancellation returns the same cancelled record.
 Pending corrections block payment and non-monetary replacement with an actionable error.
@@ -493,6 +700,8 @@ On 2026-10-07 the user deferred DOC-15 current Gujarat legal-format verification
 This deferral does not change statutory calculations, signature fields, immutable issued records or authorization guards, and does not establish legal certification.
 Paid corrections retain the paid original and stage signed source-component differences in a selected later unlocked payroll.
 Settlement validates source review freshness, target membership, current preview evidence, reconciliation and recovery constraints under the tenant fence.
+After checking for an exact retry, settlement requires the latest successful target preview for its month, academic year, staff scope and input revision.
+Recalculating with unchanged inputs replaces the earlier preview for settlement.
 It supersedes target previews and removes the affected employee's snapshot and reviews, requiring ordinary recalculation, review and locking.
 The ordinary payroll calculation applies each committed correction once after attendance and statutory calculation, so source-period differences are neither prorated nor assessed as new target-period ESIC wages.
 Subsequent corrections start from the previous applied correction's logical source evidence and attendance without changing the paid snapshot.
@@ -560,8 +769,10 @@ The migrator needs permission to install the `btree_gist` extension if it is abs
 ## Run a staff appraisal
 
 1. Choose an academic year, a unique cycle name and a period within the year.
-2. Define 1 to 20 criteria with positive integer percentage weights totalling 100 and assign up to 100 distinct employees to named reviewers.
+2. Define 1 to 20 criteria with positive integer percentage weights totalling 100 and assign up to 100 distinct employees to named reviewers per batch.
 3. Launch to freeze the terms and open self-reflection immediately.
+   An independent manager can open an existing review and use Add staff to cycle for additional batches.
+   Each batch inherits the original criteria and approval levels and leaves existing feedback and scores unchanged.
    Dates describe the assessment period, so late responses remain possible.
 4. After reflection, the reviewer supplies evidence and a 1 to 5 rating for every criterion, feedback and a development plan.
    A manager may change the reviewer with a reason before ratings are submitted.
@@ -583,8 +794,21 @@ Include salary and withholding from prior employers in the reviewed figures.
 The calculator deducts INR 75,000 once, applies annual slabs, rebate, marginal relief and cess, then allocates the balance after prior withholding across remaining months including this month.
 Recalculate from updated totals each month and reconcile in March.
 Use manual review for other tax years, projected salary above INR 5,075,000, short payment schedules, excess prior withholding, other income, exemptions or any other exceptions.
-No adjustment is needed when nothing is due.
-A salary or attendance change requires the operator to revisit the projection.
+Payroll checks every unlocked row that has no income tax deduction.
+It estimates the April to March salary from finalized and paid payslips, this month's earnings and a full month's pay for each month left to March.
+No later months are projected for an employee who leaves this month.
+If tax would still be due after earlier TDS, the row shows TDS_REVIEW_REQUIRED and cannot be locked.
+Clear it by adding a TDS deduction, or by recording why no TDS is due.
+For returning staff, the estimate includes pay, TDS and any decision from their earlier employment in the same tax year.
+A month without earnings needs no review.
+Locking repeats this check, so issuing an earlier month can require the later month to be recalculated.
+A recorded reason lasts for the tax year and stops applying if the estimated salary rises.
+A row without TDS always needs review when the estimate is above INR 5,075,000.
+Months outside the supported tax year show TDS_RULES_UNAVAILABLE as a warning that does not block locking.
+The check does not judge the amount of a manually entered deduction.
+It cannot see salary from a previous employer or months paid outside this system, so include those in the manual review.
+Payslip corrections skip the check unless they remove an income tax line, so earlier payslips issued without TDS remain correctable.
+TDS withheld through a settled correction counts towards the same tax year.
 
 For regular cash earnings the configured PF components are subject to the half-pay wage floor from the first full month under the new definition.
 The standard INR 15,000 and INR 25,000 capped schedules follow the ceiling in force for the payroll month without editing the stored rule.
@@ -606,3 +830,13 @@ Payroll, attendance and linked work calendar previews count distinct employed st
 Changing a default may reach earlier unlocked months of that academic year.
 Review locked snapshot warnings and recalculate after any change to staff membership, assignment dates or the proposal.
 School-wide totals can exceed the scoped detail sample of up to 100 people.
+
+## Payroll funding and expense recording
+
+Direct payroll locking and approval finalization require an active school bank account for the academic year. The server checks the verified selection’s net salary payable against the opening balance plus confirmed recorded bank credits less confirmed debits. Insufficient funds or an unconfigured opening balance block finalization. One automatic Payroll expense records the net salary of the successfully finalized staff in the same transactional unit of work as payroll issuance. Retrying a command receipt returns its previous result without creating another expense.
+
+Reissuing an unpaid payslip records the change in net salary as a second Payroll expense on the same bank account.
+An increase needs enough balance in that account, and a decrease is recorded as money returned to it.
+The payslip, its expense and the correction are saved together, so a failure or retry never records the difference twice.
+Payslips issued before this link existed keep their original expense, so adjust Accounts separately when reissuing one of those.
+A paid settlement records no separate expense because the later payroll includes the difference.

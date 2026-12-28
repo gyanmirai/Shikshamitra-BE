@@ -32,7 +32,7 @@ public class HrTableExport_Tests
 		request.Query = JsonSerializer.SerializeToElement(new { runId = id, criteria = new { filters = new[] { new { column = "netPay", type = "greaterThan", value = 0 } } } });
 		await source.EnsureAccessAsync(request);
 		await workspace.Received(1).GetAsync(id);
-		workspace.ReceivedCalls().ShouldNotContain(call => call.GetMethodInfo().Name == "GetRowsAsync" || call.GetMethodInfo().Name == "GetExportRowsAsync");
+		workspace.ReceivedCalls().ShouldHaveSingleItem();
 		run.IsExpired = true;
 		await Should.ThrowAsync<BusinessException>(() => source.EnsureAccessAsync(request));
 		run.IsExpired = false;

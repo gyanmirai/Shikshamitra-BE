@@ -24,6 +24,9 @@ public class AdmissionInquiryConfiguration : IEntityTypeConfiguration<AdmissionI
 		builder.HasIndex(x => new { x.TenantId, x.AdmissionCycleId, x.NormalizedPhone });
 		builder.HasIndex(x => new { x.TenantId, x.AdmissionCycleId, x.Status });
 		builder.HasIndex(x => new { x.TenantId, x.AssignedCounsellorId });
+		builder.HasIndex(x => new { x.NextEmailDueAt, x.Id })
+			.HasDatabaseName("IX_AdmissionInquiries_NextEmailDueAt")
+			.HasFilter("\"IsDeleted\" = false AND \"TenantId\" IS NOT NULL AND \"NextEmailDueAt\" IS NOT NULL");
 		builder.HasOne<AdmissionOffering>().WithMany().HasForeignKey(x => x.AdmissionOfferingId).OnDelete(DeleteBehavior.Restrict);
 	}
 }

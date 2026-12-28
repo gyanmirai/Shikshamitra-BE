@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
 
@@ -47,6 +48,9 @@ public class PayrollRegisterInput : PayrollPageInput
 	[Required, MaxLength(30)] public string Month { get; set; } = "";
 	public Guid? AcademicYearId { get; set; }
 	public bool RowsOnly { get; set; }
+	public bool IncludePreview { get; set; }
+	public bool Compact { get; set; }
+	public Guid? EmployeeId { get; set; }
 	public string? Sort { get; set; }
 	public bool Descending { get; set; }
 	public string? ReviewState { get; set; }
@@ -61,6 +65,9 @@ public class PayrollPageInput
 	[MaxLength(100)] public string? Search { get; set; }
 }
 
+/// <summary>Leave in the payroll month that nobody has approved or rejected yet.</summary>
+public record PayrollUndecidedLeaveDto(Guid EmployeeId, string EmployeeName, DateOnly StartDate, DateOnly EndDate);
+
 public interface IPayrollPreviewRunAppService
 {
 	Task<PayrollPreviewStatusDto> StartAsync(StartPayrollPreviewRequest request);
@@ -68,6 +75,7 @@ public interface IPayrollPreviewRunAppService
 	Task<RunPayrollResponse> GetRegisterAsync(PayrollRegisterInput input);
 	Task<PayrollPreviewStatusDto> GetAsync(Guid id);
 	Task<RunPayrollResponse> GetEmployeesAsync(Guid id, PayrollPreviewPageInput input);
+	Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id);
 }
 
 public class PayrollPreviewJobArgs

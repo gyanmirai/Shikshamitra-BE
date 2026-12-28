@@ -16,11 +16,16 @@ public class AttendanceDailyStrengthReportReader(AttendanceRegisterQueryService 
 	internal async Task<AttendanceExportData> ReadAsync(AttendanceReportRequest input, bool includeGender)
 	{
 		var facts = await register.ReadDailyStrengthFactsAsync(input);
-		string[] columns = includeGender ? ["Date", "Class", "Division", "Gender", .. Metrics] : ["Date", "Class", "Division", .. Metrics];
+		var enhanced = input.Criteria != null;
+		var selection = input.Criteria?.Genders ?? [];
+		string[] placement = enhanced ? ["Date", "Board", "Medium", "Class", "Division"] : ["Date", "Class", "Division"];
+		string[] columns = includeGender ? [.. placement, "Gender", .. Metrics] : [.. placement, .. Metrics];
+		if (selection.Length > 0) await dimensions.EnsureGenderVisibleAsync(input.AcademicYearId, []);
 		if (facts.Count == 0) return new(columns, [], []);
 
 		var labels = await dimensions.ReadLabelsAsync(facts.Select(fact => fact.DivisionId).Distinct().ToArray());
-		var genders = includeGender ? await dimensions.ReadGendersAsync(facts.Select(fact => fact.StudentId).Distinct().ToArray(), input.AcademicYearId) : null;
+		var genders = includeGender || selection.Length > 0 ? await dimensions.ReadGendersAsync(facts.Select(fact => fact.StudentId).Distinct().ToArray(), input.AcademicYearId) : null;
+		if (selection.Length > 0) facts = facts.Where(fact => AttendanceEnhancedReport.GenderMatches(selection, genders!.GetValueOrDefault(fact.StudentId))).ToList();
 		var approved = await dimensions.ReadUnsubmittedLeavesAsync(input.AcademicYearId, input.StartDate, input.EndDate, facts);
 		var date = input.StartDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 		var rows = new List<object?[]>();
@@ -28,22 +33,23 @@ public class AttendanceDailyStrengthReportReader(AttendanceRegisterQueryService 
 			.OrderBy(group => labels[group.First().DivisionId].ClassOrder)
 			.ThenBy(group => labels[group.First().DivisionId].ClassName, StringComparer.OrdinalIgnoreCase).ThenBy(group => group.Key))
 		{
-			var className = labels[group.First().DivisionId].ClassName;
-			AppendRows(rows, date, className, "Class total", group, genders, approved);
+			var classLabel = labels[group.First().DivisionId];
+			AppendRows(rows, date, classLabel, "Class total", group, includeGender ? genders : null, approved, enhanced);
 			foreach (var division in group.GroupBy(fact => fact.DivisionId)
 				.OrderBy(item => labels[item.Key].DivisionName, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.Key))
-				AppendRows(rows, date, className, labels[division.Key].DivisionName, division, genders, approved);
+				AppendRows(rows, date, labels[division.Key], labels[division.Key].DivisionName, division, includeGender ? genders : null, approved, enhanced);
 		}
 		return new(columns, rows, facts.Select(fact => fact.EnrollmentId).ToArray());
 	}
 
-	private static void AppendRows(List<object?[]> result, string date, string className, string division,
-		IEnumerable<AttendanceDatedStrengthFact> facts, Dictionary<Guid, string>? genders, HashSet<(Guid Student, DateTime Date)> approved)
+	private static void AppendRows(List<object?[]> result, string date, AttendanceStrengthDivisionLabel label, string division,
+		IEnumerable<AttendanceDatedStrengthFact> facts, Dictionary<Guid, string>? genders, HashSet<(Guid Student, DateTime Date)> approved, bool enhanced)
 	{
-		if (genders == null) result.Add([date, className, division, .. Count(facts, approved)]);
+		object?[] placement = enhanced ? [date, label.BoardName, label.MediumName, label.ClassName, division] : [date, label.ClassName, division];
+		if (genders == null) result.Add([.. placement, .. Count(facts, approved)]);
 		else foreach (var group in facts.GroupBy(fact => genders.GetValueOrDefault(fact.StudentId, AttendanceStrengthReportDimensions.NotRecorded))
 			.OrderBy(group => group.Key == AttendanceStrengthReportDimensions.NotRecorded).ThenBy(group => group.Key, StringComparer.Ordinal))
-			result.Add([date, className, division, group.Key, .. Count(group, approved)]);
+			result.Add([.. placement, enhanced && group.Key == AttendanceStrengthReportDimensions.NotRecorded ? "Not Recorded" : group.Key, .. Count(group, approved)]);
 	}
 
 	private static object?[] Count(IEnumerable<AttendanceDatedStrengthFact> facts, HashSet<(Guid Student, DateTime Date)> approved)

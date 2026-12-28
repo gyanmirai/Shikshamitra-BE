@@ -53,7 +53,7 @@ internal static class CommunicationReportCatalog
 				dateBasis ??= "published";
 				if (dateBasis is not ("published" or "created" or "scheduled" or "due"))
 					throw Invalid("Choose a valid announcement date basis.");
-				if (status is not (null or "Draft" or "Scheduled" or "Sending" or "Delivered" or "Completed" or "Failed" or "Deleted"))
+				if (status is not (null or "Draft" or "Scheduled" or "Delivered" or "Completed" or "Deleted"))
 					throw Invalid("Choose a valid announcement status.");
 			}
 			else if (dateBasis != null || status is not (null or "Scheduled" or "Ongoing" or "Completed" or "Cancelled"))

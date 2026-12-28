@@ -16,14 +16,16 @@ using static ShikshaMitra.Communication.Notifications.AcademicNotificationEventK
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(SyllabusNotificationSource), typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(SyllabusNotificationSource))]
 public sealed class SyllabusNotificationSource(IRepository<AssignedSubjectChapter, Guid> chapters,
 	SubjectAllocationNotificationSource subjects, IRepository<Division, Guid> divisions, TimetableNotificationAudience staff,
 	IAsyncQueryableExecuter queries, ICurrentTenant tenant, ITenantStore tenants)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
 	internal const string Type = "Academic.Syllabus";
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { SyllabusPublished, SyllabusRevised });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { SyllabusPublished, SyllabusRevised });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal async Task<(AssignedSubjectChapter Chapter, SubjectNoticePlacement Subject)?> FindAsync(Guid school, Guid id, CancellationToken token)
 	{

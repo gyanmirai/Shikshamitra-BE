@@ -19,12 +19,13 @@ public class AcademicNotificationCatalogue_Tests
 	public void Catalogue_covers_the_approved_academic_areas_without_duplicate_events()
 	{
 		var definitions = _catalogue.GetAll();
-		definitions.Count.ShouldBe(83);
-		definitions.Select(x => x.EventKey).Distinct(StringComparer.Ordinal).Count().ShouldBe(83);
+		definitions.Count.ShouldBe(84);
+		definitions.Select(x => x.EventKey).Distinct(StringComparer.Ordinal).Count().ShouldBe(84);
 		definitions.ShouldContain(x => x.EventKey == "Academic.Elective.LockedSelectionCorrected");
 		definitions.ShouldContain(x => x.EventKey == "Academic.Calendar.EmergencyClosureDeclared");
 		definitions.ShouldContain(x => x.EventKey == "Academic.Homework.FeedbackReleased");
 		definitions.ShouldContain(x => x.EventKey == "Academic.Report.ExportReady");
+		definitions.ShouldContain(x => x.EventKey == "Academic.SchoolSchedule.Notice");
 		definitions.ShouldNotContain(x => x.EventKey.Contains("Quiz", StringComparison.Ordinal));
 	}
 

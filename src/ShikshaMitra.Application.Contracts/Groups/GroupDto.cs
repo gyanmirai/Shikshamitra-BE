@@ -178,6 +178,7 @@ public class StudentRuleDto
     public Guid? Id { get; set; }
     public StudentRuleField Field { get; set; }
     public RuleOperator Operator { get; set; }
+    public RuleConjunction Conjunction { get; set; } = RuleConjunction.And;
     public string Value { get; set; } = string.Empty;
 }
 
@@ -189,6 +190,7 @@ public class EmployeeRuleDto
     public Guid? Id { get; set; }
     public EmployeeRuleField Field { get; set; }
     public RuleOperator Operator { get; set; }
+    public RuleConjunction Conjunction { get; set; } = RuleConjunction.And;
     public string Value { get; set; } = string.Empty;
 }
 

@@ -71,7 +71,7 @@ public partial class StudentAttendanceApi_Tests
 		var entryBefore = await ReadEntrySnapshotAsync(before.AttendanceDayId!.Value, student.StudentId);
 		var reportBefore = await ReadSingleDaySummaryAsync(context, student.StudentId, date);
 		reportBefore.Percentage.ShouldBe(0d); reportBefore.RecordedDays.ShouldBe(1); reportBefore.DenominatorDays.ShouldBe(1d);
-		var leaveId = await CreateAndApproveRetroactiveLeaveAsync(student.StudentId, date);
+		var leaveId = await CreateAndApproveRetroactiveLeaveAsync(student.StudentId, date, division, context.AcademicYearId);
 		var afterLeave = await ReadRosterAsync(context, division, date);
 		afterLeave.Students.Single(s => s.StudentId == student.StudentId).Status.ShouldBe(AttendanceStatus.Absent);
 		afterLeave.Students.Single(s => s.StudentId == student.StudentId).NeedsCreditCorrection.ShouldBeTrue();
@@ -143,7 +143,7 @@ public partial class StudentAttendanceApi_Tests
 		correction.IsCreditCorrection.ShouldBeFalse();
 		correction.BeforePresentCredit.ShouldBe(0d); correction.BeforeDenominatorCredit.ShouldBe(1d);
 		correction.RequestedPresentCredit.ShouldBe(1d); correction.RequestedDenominatorCredit.ShouldBe(1d);
-		await CreateAndApproveRetroactiveLeaveAsync(student.StudentId, date);
+		await CreateAndApproveRetroactiveLeaveAsync(student.StudentId, date, division, context.AcademicYearId);
 		var listResponse = await Client.GetAsync($"{AttendanceBaseUrl}/corrections?academicYearId={context.AcademicYearId}&standardId={context.StandardId}&divisionId={division}&maxResultCount=20");
 		listResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await listResponse.Content.ReadAsStringAsync());
 		var listed = (await listResponse.Content.ReadFromJsonAsync<PagedResultDto<AttendanceCorrectionDto>>(JsonOptions))!.Items.Single(c => c.Id == correction.Id);
@@ -193,7 +193,7 @@ public partial class StudentAttendanceApi_Tests
 		return (await response.Content.ReadFromJsonAsync<AttendanceCorrectionDto>(JsonOptions))!;
 	}
 
-	private async Task<Guid> CreateAndApproveRetroactiveLeaveAsync(Guid studentId, DateTime date)
+	private async Task<Guid> CreateAndApproveRetroactiveLeaveAsync(Guid studentId, DateTime date, Guid divisionId, Guid academicYearId)
 	{
 		var typeResponse = await Client.PostAsJsonAsync($"{AttendanceBaseUrl}/settings/leave-types",
 			new CreateUpdateStudentLeaveTypeDto { LeaveTypeName = $"Retro {Guid.NewGuid():N}"[..20], Color = "#2F80ED", IsActive = true }, JsonOptions);
@@ -205,7 +205,12 @@ public partial class StudentAttendanceApi_Tests
 			IsHalfDay = false, Description = "Retroactive medical leave after submitted attendance" }, JsonOptions);
 		created.StatusCode.ShouldBe(HttpStatusCode.OK, await created.Content.ReadAsStringAsync());
 		var leave = (await created.Content.ReadFromJsonAsync<StudentLeaveDto>(JsonOptions))!;
-		var approved = await Client.PostAsJsonAsync($"{AttendanceBaseUrl}/leaves/{leave.Id}/approve",
+		var reviewerId = Guid.NewGuid();
+		await SeedDivisionScopeAsync(reviewerId, divisionId, academicYearId);
+		using var reviewer = CreateClientAs(reviewerId);
+		reviewer.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.Add);
+		var approved = await reviewer.PostAsJsonAsync($"{AttendanceBaseUrl}/leaves/{leave.Id}/approve",
 			new ApproveRejectStudentLeaveDto { Status = StudentLeaveStatusEnum.Approved, Remarks = "Approved medical evidence" }, JsonOptions);
 		approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
 		return leave.Id;

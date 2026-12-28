@@ -29,7 +29,7 @@ public class LibraryExcelService(IExcelService excelService) : ITransientDepende
 			Cells = report.Columns
 				.Select(column => new ExcelCell
 				{
-					Value = row.TryGetValue(column.Id, out var value) ? value ?? string.Empty : string.Empty
+					Value = row.TryGetValue(column.Id, out var value) ? ReportPlainText.Convert(value) : string.Empty
 				})
 				.ToList()
 		}));

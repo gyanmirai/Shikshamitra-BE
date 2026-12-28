@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Globalization;
@@ -97,7 +97,7 @@ public partial class EfCoreStudentLeaveRepository : EfCoreRepository<ShikshaMitr
 		IReadOnlyCollection<Guid>? studentIds = null,
 		Guid? tenantId = null,
 		CancellationToken cancellationToken = default,
-		IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null)
+		IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null, IQueryable<Guid>? scopedStudentIds = null)
 	{
 		var isSqlite = (await GetDbContextAsync()).Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
 		var query = ApplyFilter(
@@ -115,6 +115,7 @@ public partial class EfCoreStudentLeaveRepository : EfCoreRepository<ShikshaMitr
 			tenantId,
 			tableFilters,
 			isSqlite);
+		if (scopedStudentIds != null) query = query.Where(leave => scopedStudentIds.Contains(leave.StudentId));
 
 		if (isSqlite && (startDate.HasValue || endDate.HasValue || HasDeferredTableFilters(tableFilters)))
 		{
@@ -132,12 +133,13 @@ public partial class EfCoreStudentLeaveRepository : EfCoreRepository<ShikshaMitr
 		DateTimeOffset? startDate = null, DateTimeOffset? endDate = null,
 		IReadOnlyCollection<Guid>? studentIds = null, Guid? tenantId = null,
 		CancellationToken cancellationToken = default, IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null,
-		Guid[]? divisionIds = null)
+		Guid[]? divisionIds = null, IQueryable<Guid>? scopedStudentIds = null)
 	{
 		var isSqlite = (await GetDbContextAsync()).Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
 		var query = ApplyFilter(await GetQueryableAsync(), filterText, studentId, educationMediumId,
 			standardId, divisionId, studentLeaveTypeId, null, isSqlite ? null : startDate,
 			isSqlite ? null : endDate, studentIds, tenantId, tableFilters, isSqlite);
+		if (scopedStudentIds != null) query = query.Where(leave => scopedStudentIds.Contains(leave.StudentId));
 		if (divisionIds != null)
 			query = query.Where(leave => leave.DivisionId.HasValue && Enumerable.Contains(divisionIds, leave.DivisionId.Value));
 		if (isSqlite && (startDate.HasValue || endDate.HasValue || HasDeferredTableFilters(tableFilters)))
@@ -236,12 +238,13 @@ public partial class EfCoreStudentLeaveRepository : EfCoreRepository<ShikshaMitr
 		StudentLeaveStatusEnum? status = null, DateTimeOffset? startDate = null, DateTimeOffset? endDate = null,
 		string? sorting = null, int maxResultCount = int.MaxValue, int skipCount = 0,
 		IReadOnlyCollection<Guid>? studentIds = null, Guid? tenantId = null,
-		CancellationToken cancellationToken = default, IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null)
+		CancellationToken cancellationToken = default, IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null, IQueryable<Guid>? scopedStudentIds = null)
 	{
 		var isSqlite = (await GetDbContextAsync()).Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
 		var query = ApplyFilter(await GetQueryableAsync(), filterText, studentId, educationMediumId, standardId,
 			divisionId, studentLeaveTypeId, status, isSqlite ? null : startDate, isSqlite ? null : endDate,
 			studentIds, tenantId, tableFilters, isSqlite);
+		if (scopedStudentIds != null) query = query.Where(leave => scopedStudentIds.Contains(leave.StudentId));
 		if (!isSqlite)
 			return await ProjectList(ApplySorting(query, sorting).Skip(skipCount).Take(maxResultCount))
 				.ToListAsync(GetCancellationToken(cancellationToken));

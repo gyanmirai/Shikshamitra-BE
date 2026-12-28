@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.Metrics;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -13,6 +14,7 @@ using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Xunit;
+using Xunit.Abstractions;
 using static ShikshaMitra.HR.Payroll.EsiPayrollWorkflowScenario;
 
 namespace ShikshaMitra.HR.Payroll;
@@ -20,7 +22,7 @@ namespace ShikshaMitra.HR.Payroll;
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
 [Trait("Database", "PostgreSQL")]
-public class PayrollCloseReconciliation_Tests
+public class PayrollCloseReconciliation_Tests(ITestOutputHelper output)
 {
 	[PayrollRegistrationPostgresFact]
 	[TestTier(TestTraits.Tiers.Critical)]
@@ -47,8 +49,20 @@ public class PayrollCloseReconciliation_Tests
 		await workflow.SaveCompensationAsync(employee.Id, second, "GROSS", 20001m);
 		await RequireSuccess(await workflow.ActivateAsync(employee.Id));
 
+		var captures = new List<double>();
+		using var listener = new MeterListener();
+		listener.InstrumentPublished = (instrument, source) =>
+		{
+			if (instrument.Meter.Name == "ShikshaMitra.HR.Payroll" && instrument.Name == "payroll.payslip.notification.capture.duration")
+				source.EnableMeasurementEvents(instrument);
+		};
+		listener.SetMeasurementEventCallback<double>((_, seconds, _, _) => captures.Add(seconds));
+		listener.Start();
 		var original = await CloseAsync(first, 19999, 150, 650, 19649, isRetry: true);
+		captures.ShouldHaveSingleItem();
 		await CloseAsync(second, 20001, 151, 651, 19527, isRetry: false);
+		captures.Count.ShouldBe(2);
+		output.WriteLine($"PERFORMANCE: payslip notification capture first={captures[0]:F3}s second={captures[1]:F3}s");
 		var preserved = await api.GetByteArrayAsync($"/api/payroll/payslip-documents/{original.Id}/pdf");
 		Convert.ToHexString(SHA256.HashData(preserved)).ShouldBe(original.Sha256);
 		factory.Messages.Count.ShouldBe(2);
@@ -99,9 +113,10 @@ public class PayrollCloseReconciliation_Tests
 		const string url = "/api/payroll/run";
 		var key = Guid.NewGuid();
 		var competitor = isRetry ? key : Guid.NewGuid();
+		var bankAccountId = await PayrollTestHelper.CreatePayrollBankForMonthAsync(factory, api, month);
 		Task<HttpResponseMessage> Close(Guid operationId) => api.PostAsJsonAsync(url, new
 		{
-			month = month.ToString("yyyy-MM"), operationId, previewRunId, employeeIds = new[] { employeeId }
+			month = month.ToString("yyyy-MM"), operationId, previewRunId, employeeIds = new[] { employeeId }, bankAccountId
 		});
 
 		factory.Barrier.Arm("INSERT INTO \"HR_PayslipDocuments\"");
@@ -110,7 +125,13 @@ public class PayrollCloseReconciliation_Tests
 		Task<HttpResponseMessage> receiptDuringClose;
 		try
 		{
-			await factory.Barrier.Reached.WaitAsync(TimeSpan.FromSeconds(20));
+			var reached = factory.Barrier.Reached;
+			if (await Task.WhenAny(reached, first).WaitAsync(TimeSpan.FromSeconds(20)) == first)
+			{
+				await RequireSuccess(await first);
+				throw new InvalidOperationException("Payroll closed without reaching the payslip insert.");
+			}
+			await reached;
 			factory.Barrier.Observe("HR_PayrollMonthLocks", 2);
 			overlapping = Close(competitor);
 			await factory.Barrier.Observed.WaitAsync(TimeSpan.FromSeconds(10));

@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -36,7 +37,7 @@ public class StudentLeaveAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.View)]
 	public async Task<PagedResultDto<StudentLeaveDto>> GetListAsync(GetStudentLeaveListInput input)
 	{
-		var scopedStudentIds = await GetScopedStudentIdsAsync(input);
+		var scopedStudentIds = await GetScopedStudentQueryAsync(input);
 		var tableFilters = ParseTableFilters(input.TableFilters);
 
 		var totalCount = await studentLeaveRepository.GetCountAsync(
@@ -49,8 +50,8 @@ public class StudentLeaveAppService(
 			input.Status,
 			input.StartDate,
 			input.EndDate,
-			scopedStudentIds,
-			CurrentTenant.Id,
+			tenantId: CurrentTenant.Id,
+			scopedStudentIds: scopedStudentIds,
 			tableFilters: tableFilters);
 
 		var leaves = await studentLeaveRepository.GetListProjectionAsync(
@@ -66,8 +67,8 @@ public class StudentLeaveAppService(
 			input.Sorting,
 			input.MaxResultCount,
 			input.SkipCount,
-			scopedStudentIds,
-			CurrentTenant.Id,
+			tenantId: CurrentTenant.Id,
+			scopedStudentIds: scopedStudentIds,
 			tableFilters: tableFilters);
 
 		var leaveDtos = leaves.Select(leave => MapToDto(leave)).ToList();
@@ -87,7 +88,7 @@ public class StudentLeaveAppService(
 
 	private async Task<StudentLeaveStatusCountsDto> ReadStatusCountsAsync(GetStudentLeaveListInput input, Guid[]? divisionIds = null)
 	{
-		var scopedStudentIds = await GetScopedStudentIdsAsync(input);
+		var scopedStudentIds = await GetScopedStudentQueryAsync(input);
 		var tableFilters = ParseTableFilters(input.TableFilters)
 			.Where(filter => !filter.Column.Equals("status", StringComparison.OrdinalIgnoreCase)).ToList();
 		var counts = (await studentLeaveRepository.GetStatusCountsAsync(
@@ -99,8 +100,8 @@ public class StudentLeaveAppService(
 			input.StudentLeaveTypeId,
 			input.StartDate,
 			input.EndDate,
-			scopedStudentIds,
-			CurrentTenant.Id,
+			tenantId: CurrentTenant.Id,
+			scopedStudentIds: scopedStudentIds,
 			tableFilters: tableFilters, divisionIds: divisionIds)).ToDictionary(row => row.Status, row => row.Count);
 
 		return new StudentLeaveStatusCountsDto
@@ -131,7 +132,7 @@ public class StudentLeaveAppService(
 		}
 	}
 
-	private async Task<List<Guid>> GetScopedStudentIdsAsync(GetStudentLeaveListInput input)
+	private async Task<IQueryable<Guid>> GetScopedStudentQueryAsync(GetStudentLeaveListInput input)
 	{
 		var scopedStudents = await studentScopeAccessService.ApplyCurrentUserScopeAsync(
 			await studentRepository.GetQueryableWithoutAutoIncludesAsync());
@@ -154,7 +155,7 @@ public class StudentLeaveAppService(
 			input.EndDate = input.EndDate.HasValue && input.EndDate < yearEnd ? input.EndDate : yearEnd;
 		}
 
-		return await AsyncExecuter.ToListAsync(scopedStudents.Select(s => s.Id));
+		return scopedStudents.Select(s => s.Id);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.View)]
@@ -273,6 +274,10 @@ public class StudentLeaveAppService(
 				.WithData("Id", id);
 		}
 		await studentScopeAccessService.EnsureCanAccessLeaveAsync(leave, nameof(ApproveAsync));
+		var reviewerId = CurrentUser.Id ?? throw new AbpAuthorizationException();
+		if (reviewerId == Guid.Empty) throw new AbpAuthorizationException();
+		if (leave.CreatorId == reviewerId || StudentLeave.ReadRequestOrigin(leave.ExtraProperties).GuardianId == reviewerId)
+			throw new BusinessException(AttendanceOperationErrorCodes.LeaveSelfApproval);
 		var student = await studentScopeAccessService.GetStudentAsync(leave.StudentId, nameof(ApproveAsync));
 		await EnsureNoApprovedOverlapAsync(student, leave);
 

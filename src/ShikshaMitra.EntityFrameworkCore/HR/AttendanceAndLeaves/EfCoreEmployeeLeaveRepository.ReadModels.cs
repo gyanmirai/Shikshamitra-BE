@@ -87,6 +87,12 @@ public partial class EfCoreEmployeeLeaveRepository
 		await (await GetDbSetAsync()).Where(leave => leave.Id == id)
 			.Select(LeaveReadTarget.Projection).FirstOrDefaultAsync(cancellationToken);
 
+	public async Task<IQueryable<EmployeeLeave>> GetStaffReadQueryAsync(
+		IReadOnlyCollection<Guid>? employeeIds,
+		IReadOnlyCollection<Guid>? markedEmployeeIds) =>
+		EmployeeLeavePageQuery.ApplyReadScope(
+			(await GetDbSetAsync()).IgnoreAutoIncludes().AsNoTracking(), employeeId: null, employeeIds, markedEmployeeIds);
+
 	public async Task<(int TotalCount, List<Guid> PageIds)> GetPagedIdsForManagementListAsync(
 		DateTime rangeStart,
 		DateTime rangeEnd,

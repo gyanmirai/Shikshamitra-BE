@@ -23,16 +23,46 @@ public sealed class FeeRefundApiTestCollection : ICollectionFixture<FeeRefundApi
     public const string Name = "Fee Refund API";
 }
 
+public sealed class FeeRefundPostgresFactAttribute : FactAttribute
+{
+    public FeeRefundPostgresFactAttribute() => Skip = FeeRefundTestDatabase.SkipReason;
+}
+
+public sealed class FeeRefundPostgresTheoryAttribute : TheoryAttribute
+{
+    public FeeRefundPostgresTheoryAttribute() => Skip = FeeRefundTestDatabase.SkipReason;
+}
+
+/// <summary>The migrated, disposable loopback database shared by the refund workflow fixtures.</summary>
+internal static class FeeRefundTestDatabase
+{
+    private const string ConnectionVariable = "SHIKSHAMITRA_REFUND_TEST_DB";
+    private const string Requirement =
+        $"Set {ConnectionVariable} to a migrated, disposable loopback refund_workflow_test_* PostgreSQL database.";
+
+    public static string? SkipReason =>
+        string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ConnectionVariable)) ? Requirement : null;
+
+    public static string ConnectionString
+    {
+        get
+        {
+            var connection = new Npgsql.NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(ConnectionVariable));
+            if (connection.Host is not ("127.0.0.1" or "localhost" or "::1") ||
+                connection.Database?.StartsWith("refund_workflow_test_", StringComparison.OrdinalIgnoreCase) != true)
+                throw new InvalidOperationException(Requirement);
+            return connection.ConnectionString;
+        }
+    }
+}
+
 public sealed class FeeRefundApiTestFactory : ShikshaMitraApiTestFactory
 {
-    // These workflow fixtures use an independent scoped reviewer and a maker without an employee reporting line.
+    // Each workflow test chooses its own reviewer and reporting line, so skip the shared HR fixtures.
     protected override bool IncludeHrFixtures => false;
 
     public StudentRecordsInsertBarrier Barrier { get; } = new();
     public ConcurrentQueue<string> ServerErrors { get; } = new();
-    private static readonly string ConnectionString =
-        Environment.GetEnvironmentVariable("SHIKSHAMITRA_REFUND_TEST_DB")
-        ?? throw new InvalidOperationException("Set SHIKSHAMITRA_REFUND_TEST_DB to a migrated disposable PostgreSQL refund test database.");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -41,7 +71,7 @@ public sealed class FeeRefundApiTestFactory : ShikshaMitraApiTestFactory
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 [ShikshaMitraSeederProfile.ContextPropertyName] = ShikshaMitraSeederProfile.Minimal,
-                ["ConnectionStrings:Default"] = ConnectionString
+                ["ConnectionStrings:Default"] = FeeRefundTestDatabase.ConnectionString
             }));
         builder.ConfigureTestServices(services =>
         {
@@ -54,12 +84,9 @@ public sealed class FeeRefundApiTestFactory : ShikshaMitraApiTestFactory
 
     protected override void ConfigureTestDatabase(IServiceCollection services)
     {
-        var connection = new Npgsql.NpgsqlConnectionStringBuilder(ConnectionString);
-        if (connection.Host is not ("127.0.0.1" or "localhost" or "::1") || connection.Database == null ||
-            !connection.Database.StartsWith("refund_workflow_test_", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Refund API tests require a disposable loopback refund_workflow_test_ PostgreSQL database.");
+        var connectionString = FeeRefundTestDatabase.ConnectionString;
         services.Configure<AbpDbContextOptions>(options =>
-            options.Configure(context => context.DbContextOptions.UseNpgsql(ConnectionString)
+			options.Configure(context => UseTestPostgres(context, connectionString)
                 .AddInterceptors(Barrier, new StudentRecordsTransactionFailureObserver(Barrier))));
     }
 

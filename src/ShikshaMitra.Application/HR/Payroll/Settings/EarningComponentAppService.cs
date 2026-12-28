@@ -10,7 +10,7 @@ namespace ShikshaMitra.HR.Payroll.Settings;
 [RemoteService(false)]
 public class EarningComponentAppService(
 	IRepository<EarningComponent, Guid> repository,
-	EarningComponentMutationService mutationService,
+	Lazy<EarningComponentMutationService> mutationService,
 	EarningComponentReader reader) : CrudAppService<
 		EarningComponent,
 		EarningComponentDto,
@@ -20,10 +20,10 @@ public class EarningComponentAppService(
 		UpdateEarningComponentDto>(repository), IEarningComponentAppService
 {
 	public override Task<EarningComponentDto> CreateAsync(CreateEarningComponentDto input) =>
-		mutationService.CreateAsync(input);
+		mutationService.Value.CreateAsync(input);
 
 	public override Task<EarningComponentDto> UpdateAsync(Guid id, UpdateEarningComponentDto input) =>
-		mutationService.UpdateAsync(id, input);
+		mutationService.Value.UpdateAsync(id, input);
 
 	public Task<PayrollComponentUpdateImpactPreviewDto> PreviewUpdateImpactAsync(
 		Guid id,
@@ -31,14 +31,14 @@ public class EarningComponentAppService(
 		bool includeEmployees = false,
 		int skipCount = 0,
 		int maxResultCount = 20) =>
-		mutationService.PreviewUpdateImpactAsync(id, input, includeEmployees, skipCount, maxResultCount);
+		mutationService.Value.PreviewUpdateImpactAsync(id, input, includeEmployees, skipCount, maxResultCount);
 
 	public Task<PayrollComponentUpdateImpactPreviewDto> PreviewDeleteImpactAsync(
 		Guid id,
 		bool includeEmployees = false,
 		int skipCount = 0,
 		int maxResultCount = 20) =>
-		mutationService.PreviewDeleteImpactAsync(id, includeEmployees, skipCount, maxResultCount);
+		mutationService.Value.PreviewDeleteImpactAsync(id, includeEmployees, skipCount, maxResultCount);
 
 	public override Task DeleteAsync(Guid id)
 	{
@@ -47,7 +47,7 @@ public class EarningComponentAppService(
 	}
 
 	public Task DeleteConfirmedAsync(Guid id, string previewHash) =>
-		mutationService.DeleteConfirmedAsync(id, previewHash);
+		mutationService.Value.DeleteConfirmedAsync(id, previewHash);
 
 	public override Task<PagedResultDto<EarningComponentDto>> GetListAsync(PagedAndSortedResultRequestDto input) =>
 		GetFilteredListAsync(input.SkipCount, input.MaxResultCount, null);
@@ -62,8 +62,8 @@ public class EarningComponentAppService(
 		reader.GetAllActiveAsync(input);
 
 	public Task ActivateAsync(Guid id) =>
-		mutationService.ActivateAsync(id);
+		mutationService.Value.ActivateAsync(id);
 
 	public Task DeactivateAsync(Guid id) =>
-		mutationService.DeactivateAsync(id);
+		mutationService.Value.DeactivateAsync(id);
 }

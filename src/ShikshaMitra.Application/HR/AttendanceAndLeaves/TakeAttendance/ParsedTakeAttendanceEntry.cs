@@ -11,4 +11,5 @@ public sealed record ParsedTakeAttendanceEntry(
 	bool FromImportLog = false,
 	DateTimeOffset? LegacyIn = null,
 	DateTimeOffset? LegacyOut = null,
-	IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? MonthContext = null);
+	IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? MonthContext = null,
+	string? HolidayWorkReason = null);

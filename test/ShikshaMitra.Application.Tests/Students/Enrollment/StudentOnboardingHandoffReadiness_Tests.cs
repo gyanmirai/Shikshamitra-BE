@@ -1,11 +1,13 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Xunit;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
@@ -61,25 +63,25 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await WithUnitOfWorkAsync(async () =>
 		{
 			var repository = GetRequiredService<IRepository<StudentOnboardingServiceHandoff, Guid>>();
-			var handoff = await repository.GetAsync(value => value.OnboardingCaseId == fixture.Case.Id && value.ServiceKey == "student-account");
-			if (status == StudentOnboardingServiceHandoffStatus.Pending) handoff.QueueRetry();
-			else if (status == StudentOnboardingServiceHandoffStatus.Acknowledged) handoff.Acknowledge(DateTime.UtcNow);
-			else handoff.Fail("Required student account is not linked.", DateTime.UtcNow);
-			await repository.UpdateAsync(handoff, true);
+			var handoff = new StudentOnboardingServiceHandoff(Guid.NewGuid(), TestTenantId, fixture.Case.Id,
+				"student-account", true, "historical-required-account");
+			if (status == StudentOnboardingServiceHandoffStatus.Acknowledged) handoff.Acknowledge(DateTime.UtcNow);
+			else if (status == StudentOnboardingServiceHandoffStatus.Failed) handoff.Fail("Required student account is not linked.", DateTime.UtcNow);
+			await repository.InsertAsync(handoff, true);
 		});
 		var before = await WithUnitOfWorkAsync(() => _onboardingCaseRepository.GetAsync(fixture.Case.Id));
 		var beforeStatus = before.Status; var beforeStamp = before.ConcurrencyStamp;
 		var item = await service.GetAsync(fixture.Case.Id);
-		var handoffRead = item.RequiredServiceHandoffs.ShouldHaveSingleItem();
-		handoffRead.ServiceKey.ShouldBe("student-account"); handoffRead.Required.ShouldBeTrue(); handoffRead.Status.ShouldBe(status);
+		item.RequiredServiceHandoffs.ShouldBeEmpty();
 		item.RequiredCredentialDeliveryConfirmed.ShouldBeNull();
-		if (status == StudentOnboardingServiceHandoffStatus.Acknowledged) item.ProgressPercent.ShouldBe(100);
-		else item.ProgressPercent.ShouldBeLessThan(100);
+		item.ProgressPercent.ShouldBe(100);
 		var listed = (await service.GetListAsync(new() { AcademicYearId = item.AcademicYearId })).Items.Single(value => value.Id == item.Id);
-		listed.RequiredServiceHandoffs.ShouldHaveSingleItem().Status.ShouldBe(status);
+		listed.RequiredServiceHandoffs.ShouldBeEmpty();
 		listed.ProgressPercent.ShouldBe(item.ProgressPercent);
 		var after = await WithUnitOfWorkAsync(() => _onboardingCaseRepository.GetAsync(item.Id));
 		after.Status.ShouldBe(beforeStatus); after.ConcurrencyStamp.ShouldBe(beforeStamp);
+		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentOnboardingServiceHandoff, Guid>>()
+			.GetAsync(value => value.OnboardingCaseId == item.Id && value.ServiceKey == "student-account"))).Status.ShouldBe(status);
 	});
 
 	[Fact]
@@ -89,12 +91,13 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			studentAccess: "required", guardianAccess: "not-needed");
 		var service = GetRequiredService<IStudentOnboardingAppService>();
 		var before = await service.GetAsync(fixture.Case.Id);
-		before.RequiredServiceHandoffs.ShouldHaveSingleItem().Status.ShouldBe(StudentOnboardingServiceHandoffStatus.Failed);
+		before.RequiredServiceHandoffs.ShouldBeEmpty();
 		await service.ProvisionPortalAccountAsync(before.Id, new() { AccountType = "student", Relationship = "self",
 			Email = fixture.StudentEmail, RelationshipVerified = true, ConcurrencyStamp = before.ConcurrencyStamp });
 		var completed = await service.GetAsync(before.Id);
 		completed.Status.ShouldBe(StudentOnboardingStatus.Completed);
-		completed.RequiredServiceHandoffs.ShouldHaveSingleItem().Status.ShouldBe(StudentOnboardingServiceHandoffStatus.Acknowledged);
+		completed.RequiredServiceHandoffs.ShouldBeEmpty();
+		(await service.GetServiceHandoffsAsync(completed.Id)).ShouldHaveSingleItem().Status.ShouldBe(StudentOnboardingServiceHandoffStatus.Acknowledged);
 		completed.ProgressPercent.ShouldBe(100); completed.RequiredCredentialDeliveryConfirmed.ShouldBeNull();
 	});
 
@@ -106,7 +109,12 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await WithUnitOfWorkAsync(async () =>
 		{
 			var item = await _onboardingCaseRepository.GetAsync(fixture.Case.Id);
-			item.ExtraProperties.Remove("ReadinessRulesSnapshot"); await _onboardingCaseRepository.UpdateAsync(item, true);
+			item.ExtraProperties.Remove("ReadinessRulesSnapshot");
+			// Seed the historical state in which enrollment was activated but consent was still outstanding.
+			var database = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			database.Entry(item).Property(value => value.Status).CurrentValue = StudentOnboardingStatus.NeedsAttention;
+			database.Entry(item).Property(value => value.CompletedAt).CurrentValue = null;
+			await _onboardingCaseRepository.UpdateAsync(item, true);
 			var consent = new StudentOnboardingServiceHandoff(Guid.NewGuid(), TestTenantId, item.Id, "service-consent", true, "readiness-applicable-consent");
 			consent.Fail("Confirm the saved consent reference.", DateTime.UtcNow);
 			await GetRequiredService<IRepository<StudentOnboardingServiceHandoff, Guid>>().InsertAsync(consent, true);
@@ -118,7 +126,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var after = await service.ConfirmServiceConsentAsync(before.Id,
 			new() { ConcurrencyStamp = before.ConcurrencyStamp, EvidenceReference = "Saved legacy service consent reference QA-01" });
 		after.RequiredServiceHandoffs.Single(value => value.ServiceKey == "service-consent").Status.ShouldBe(StudentOnboardingServiceHandoffStatus.Acknowledged);
-		after.Status.ShouldBe(StudentOnboardingStatus.NeedsAttention);
+		after.Status.ShouldBe(StudentOnboardingStatus.Completed);
 	});
 
 	[Fact]
@@ -142,7 +150,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	});
 
 	[Fact]
-	public Task Readiness_required_activation_delivery_is_pending_failed_then_confirmed_without_sending_on_read() => RunCertificationScenarioAsync(async () =>
+	public Task Readiness_saved_staff_delivery_is_pending_failed_then_sent_without_sending_on_read() => RunCertificationScenarioAsync(async () =>
 	{
 		var fixture = await CreateOneClickCredentialsCaseAsync("activation", studentAccess: "required", guardianAccess: "not-needed");
 		var service = GetRequiredService<IStudentOnboardingAppService>();
@@ -151,7 +159,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			RelationshipVerified = true, ConcurrencyStamp = item.ConcurrencyStamp });
 		item = await service.GetAsync(item.Id);
 		item.RequiredServiceHandoffs.ShouldAllBe(value => value.Status == StudentOnboardingServiceHandoffStatus.Acknowledged);
-		item.RequiredCredentialDeliveryConfirmed.ShouldBe(false); item.Status.ShouldBe(StudentOnboardingStatus.NeedsAttention);
+		item.RequiredCredentialDeliveryConfirmed.ShouldBeNull(); item.Status.ShouldBe(StudentOnboardingStatus.Completed); item.CredentialsPending.ShouldBeFalse();
 		var requests = GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>();
 		(await WithUnitOfWorkAsync(() => requests.CountAsync(value => value.CaseId == item.Id))).ShouldBe(0);
 		var link = await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentPortalAccountLink, Guid>>().GetAsync(value => value.StudentId == item.StudentId && value.AccountType == "student"));
@@ -159,14 +167,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			"student", fixture.StudentEmail, TestUserId, DateTime.UtcNow);
 		request.RequireSavedOwnerValidation(TestUserId);
 		await WithUnitOfWorkAsync(() => requests.InsertAsync(request, true));
-		(await service.GetAsync(item.Id)).RequiredCredentialDeliveryConfirmed.ShouldBe(false);
+		(await service.GetAsync(item.Id)).CredentialsPending.ShouldBeTrue();
 		await WithUnitOfWorkAsync(async () => { var saved = await requests.GetAsync(request.Id); saved.Failed(DateTime.UtcNow); await requests.UpdateAsync(saved, true); });
-		(await service.GetAsync(item.Id)).RequiredCredentialDeliveryConfirmed.ShouldBe(false);
+		(await service.GetAsync(item.Id)).CredentialsPending.ShouldBeTrue();
 		await WithUnitOfWorkAsync(async () => { var saved = await requests.GetAsync(request.Id); saved.Sent(DateTime.UtcNow); await requests.UpdateAsync(saved, true); });
 		item = await service.GetAsync(item.Id);
-		item.RequiredCredentialDeliveryConfirmed.ShouldBe(true); item.Status.ShouldBe(StudentOnboardingStatus.NeedsAttention);
+		item.RequiredCredentialDeliveryConfirmed.ShouldBeNull(); item.Status.ShouldBe(StudentOnboardingStatus.Completed); item.CredentialsPending.ShouldBeFalse();
 		item = await service.RefreshReadinessAsync(item.Id, item.ConcurrencyStamp);
-		item.Status.ShouldBe(StudentOnboardingStatus.Completed); item.RequiredCredentialDeliveryConfirmed.ShouldBe(true);
+		item.Status.ShouldBe(StudentOnboardingStatus.Completed); item.RequiredCredentialDeliveryConfirmed.ShouldBeNull();
 		(await WithUnitOfWorkAsync(() => requests.CountAsync(value => value.CaseId == item.Id))).ShouldBe(1);
 	});
 
@@ -187,6 +195,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	{
 		var fixture = await CreateOneClickCredentialsCaseAsync("activation", studentAccess: "optional", guardianAccess: "not-needed", provisioningMode: "automatic");
 		var requests = GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>();
+		(await WithUnitOfWorkAsync(() => requests.CountAsync(value => value.CaseId == fixture.Case.Id))).ShouldBe(0);
+		var service = GetRequiredService<IStudentOnboardingAppService>();
+		var workspace = await service.GetCredentialsAsync(fixture.Case.Id);
+		await service.SendCredentialsAsync(fixture.Case.Id, new()
+		{
+			AccountType = "student", Relationship = "self", ExpectedEmail = fixture.StudentEmail,
+			ConcurrencyStamp = workspace.ConcurrencyStamp
+		});
 		await WithUnitOfWorkAsync(async () =>
 		{
 			var request = await requests.GetAsync(value => value.CaseId == fixture.Case.Id);
@@ -194,6 +210,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		});
 		var item = await GetRequiredService<IStudentOnboardingAppService>().GetAsync(fixture.Case.Id);
 		item.Status.ShouldBe(StudentOnboardingStatus.Completed); item.CredentialsPending.ShouldBeTrue();
-		item.RequiredServiceHandoffs.ShouldBeEmpty(); item.RequiredCredentialDeliveryConfirmed.ShouldBeNull();
+		item.RequiredServiceHandoffs.ShouldBeEmpty();
+		(await service.GetServiceHandoffsAsync(item.Id)).ShouldHaveSingleItem().Required.ShouldBeFalse();
+		item.RequiredCredentialDeliveryConfirmed.ShouldBeNull();
 	});
 }

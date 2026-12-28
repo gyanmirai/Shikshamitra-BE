@@ -23,111 +23,111 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<AdmissionPaymentTransaction> AdmissionPaymentTransactions { get; set; }
+	public DbSet<AdmissionPaymentTransaction> AdmissionPaymentTransactions => Set<AdmissionPaymentTransaction>();
 
 	// ───────────────────────────────────────────────
 	// Finance — Fee Settings
 	// ───────────────────────────────────────────────
-	public DbSet<FeeHead> FeeHeads { get; set; }
-	public DbSet<ReceiptBook> ReceiptBooks { get; set; }
-	public DbSet<FeeCategory> FeeCategories { get; set; }
-	public DbSet<FeeStructureMetadata> FeeStructureMetadatas { get; set; }
-	public DbSet<FeeStructure> FeeStructures { get; set; }
-	public DbSet<FeeStructureClassDefault> FeeStructureClassDefaults { get; set; }
-	public DbSet<FeeStructureDetail> FeeStructureDetails { get; set; }
-	public DbSet<PaymentTerm> PaymentTerms { get; set; }
-	public DbSet<PaymentTermVersion> PaymentTermVersions { get; set; }
-	public DbSet<PaymentTermInstallment> PaymentTermInstallments { get; set; }
-	public DbSet<FeeStructureDetailScheduleOverride> FeeStructureDetailScheduleOverrides { get; set; }
+	public DbSet<FeeHead> FeeHeads => Set<FeeHead>();
+	public DbSet<ReceiptBook> ReceiptBooks => Set<ReceiptBook>();
+	public DbSet<FeeCategory> FeeCategories => Set<FeeCategory>();
+	public DbSet<FeeStructureMetadata> FeeStructureMetadatas => Set<FeeStructureMetadata>();
+	public DbSet<FeeStructure> FeeStructures => Set<FeeStructure>();
+	public DbSet<FeeStructureClassDefault> FeeStructureClassDefaults => Set<FeeStructureClassDefault>();
+	public DbSet<FeeStructureDetail> FeeStructureDetails => Set<FeeStructureDetail>();
+	public DbSet<PaymentTerm> PaymentTerms => Set<PaymentTerm>();
+	public DbSet<PaymentTermVersion> PaymentTermVersions => Set<PaymentTermVersion>();
+	public DbSet<PaymentTermInstallment> PaymentTermInstallments => Set<PaymentTermInstallment>();
+	public DbSet<FeeStructureDetailScheduleOverride> FeeStructureDetailScheduleOverrides => Set<FeeStructureDetailScheduleOverride>();
 
 	// ───────────────────────────────────────────────
 	// Finance — Concession Requests
 	// ───────────────────────────────────────────────
-	public DbSet<ConcessionRequest> ConcessionRequests { get; set; }
-	public DbSet<ConcessionFeeHeadMapping> ConcessionFeeHeadMappings { get; set; }
-	public DbSet<ConcessionRequestDocument> ConcessionRequestDocuments { get; set; }
-	public DbSet<ConcessionDueFeeAllocation> ConcessionDueFeeAllocations { get; set; }
-	public DbSet<ConcessionReversal> ConcessionReversals { get; set; }
-	public DbSet<ConcessionCommandReceipt> ConcessionCommandReceipts { get; set; }
-	public DbSet<ConcessionDocumentUpload> ConcessionDocumentUploads { get; set; }
+	public DbSet<ConcessionRequest> ConcessionRequests => Set<ConcessionRequest>();
+	public DbSet<ConcessionFeeHeadMapping> ConcessionFeeHeadMappings => Set<ConcessionFeeHeadMapping>();
+	public DbSet<ConcessionRequestDocument> ConcessionRequestDocuments => Set<ConcessionRequestDocument>();
+	public DbSet<ConcessionDueFeeAllocation> ConcessionDueFeeAllocations => Set<ConcessionDueFeeAllocation>();
+	public DbSet<ConcessionReversal> ConcessionReversals => Set<ConcessionReversal>();
+	public DbSet<ConcessionCommandReceipt> ConcessionCommandReceipts => Set<ConcessionCommandReceipt>();
+	public DbSet<ConcessionDocumentUpload> ConcessionDocumentUploads => Set<ConcessionDocumentUpload>();
 
 	// ───────────────────────────────────────────────
 	// Finance — Concession Types
 	// ───────────────────────────────────────────────
-	public DbSet<ConcessionType> ConcessionTypes { get; set; }
-	public DbSet<ConcessionTypeDocument> ConcessionTypeDocuments { get; set; }
-	public DbSet<ConcessionTypeDocumentFormat> ConcessionTypeDocumentFormats { get; set; }
+	public DbSet<ConcessionType> ConcessionTypes => Set<ConcessionType>();
+	public DbSet<ConcessionTypeDocument> ConcessionTypeDocuments => Set<ConcessionTypeDocument>();
+	public DbSet<ConcessionTypeDocumentFormat> ConcessionTypeDocumentFormats => Set<ConcessionTypeDocumentFormat>();
 
 	// ───────────────────────────────────────────────
 	// Finance — Categories & Bank
 	// ───────────────────────────────────────────────
-	public DbSet<ChargeCategory> ChargeCategories { get; set; }
-	public DbSet<TransactionCategory> TransactionCategories { get; set; }
-	public DbSet<BankAccount> BankAccounts { get; set; }
-	public DbSet<AccountHead> AccountHeads { get; set; }
-	public DbSet<FinancialEvent> FinancialEvents { get; set; }
-	public DbSet<JournalEntry> JournalEntries { get; set; }
-	public DbSet<JournalLine> JournalLines { get; set; }
-	public DbSet<AccountingPeriod> AccountingPeriods { get; set; }
-	public DbSet<AccountsPostingConfiguration> AccountsPostingConfigurations { get; set; }
-	public DbSet<PaymentDestinationRule> PaymentDestinationRules { get; set; }
+	public DbSet<ChargeCategory> ChargeCategories => Set<ChargeCategory>();
+	public DbSet<TransactionCategory> TransactionCategories => Set<TransactionCategory>();
+	public DbSet<BankAccount> BankAccounts => Set<BankAccount>();
+	public DbSet<AccountHead> AccountHeads => Set<AccountHead>();
+	public DbSet<FinancialEvent> FinancialEvents => Set<FinancialEvent>();
+	public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
+	public DbSet<JournalLine> JournalLines => Set<JournalLine>();
+	public DbSet<AccountingPeriod> AccountingPeriods => Set<AccountingPeriod>();
+	public DbSet<AccountsPostingConfiguration> AccountsPostingConfigurations => Set<AccountsPostingConfiguration>();
+	public DbSet<PaymentDestinationRule> PaymentDestinationRules => Set<PaymentDestinationRule>();
 
 	// ───────────────────────────────────────────────
 	// Finance — Student Fee Assignment
 	// ───────────────────────────────────────────────
-	public DbSet<StudentFeeStructure> StudentFeeStructures { get; set; }
+	public DbSet<StudentFeeStructure> StudentFeeStructures => Set<StudentFeeStructure>();
 
 	// ───────────────────────────────────────────────
 	// Finance — Transactions
 	// ───────────────────────────────────────────────
-	public DbSet<ChargeRequest> ChargeRequests { get; set; }
-	public DbSet<Charge> Charges { get; set; }
-	public DbSet<Transaction> Transactions { get; set; }
+	public DbSet<ChargeRequest> ChargeRequests => Set<ChargeRequest>();
+	public DbSet<Charge> Charges => Set<Charge>();
+	public DbSet<Transaction> Transactions => Set<Transaction>();
 
 	// ───────────────────────────────────────────────
 	// Finance — Fee Collection
 	// ───────────────────────────────────────────────
-	public DbSet<DueFee> DueFees { get; set; }
-	public DbSet<FinanceFeeAccount> FinanceFeeAccounts { get; set; }
-	public DbSet<FeeRecordMetadata> FeeRecordMetadatas { get; set; }
-	public DbSet<FeeCollectionRecord> FeeCollectionRecords { get; set; }
-	public DbSet<ChargeCollectionRecord> ChargeCollectionRecords { get; set; }
-	public DbSet<PaymentMethodRecord> PaymentMethodRecords { get; set; }
-	public DbSet<StudentFeeRecord> StudentFeeRecords { get; set; }
-	public DbSet<FeePaymentReceipt> FeePaymentReceipts { get; set; }
-	public DbSet<FeeCollectionDueFeeAllocation> FeeCollectionDueFeeAllocations { get; set; }
-	public DbSet<ReceiptNumberSequence> ReceiptNumberSequences { get; set; }
-	public DbSet<LateFeeCollectionAllocation> LateFeeCollectionAllocations { get; set; }
-	public DbSet<LateFeeWaiverApplication> LateFeeWaiverApplications { get; set; }
-	public DbSet<ChargeWaiverApplication> ChargeWaiverApplications { get; set; }
+	public DbSet<DueFee> DueFees => Set<DueFee>();
+	public DbSet<FinanceFeeAccount> FinanceFeeAccounts => Set<FinanceFeeAccount>();
+	public DbSet<FeeRecordMetadata> FeeRecordMetadatas => Set<FeeRecordMetadata>();
+	public DbSet<FeeCollectionRecord> FeeCollectionRecords => Set<FeeCollectionRecord>();
+	public DbSet<ChargeCollectionRecord> ChargeCollectionRecords => Set<ChargeCollectionRecord>();
+	public DbSet<PaymentMethodRecord> PaymentMethodRecords => Set<PaymentMethodRecord>();
+	public DbSet<StudentFeeRecord> StudentFeeRecords => Set<StudentFeeRecord>();
+	public DbSet<FeePaymentReceipt> FeePaymentReceipts => Set<FeePaymentReceipt>();
+	public DbSet<FeeCollectionDueFeeAllocation> FeeCollectionDueFeeAllocations => Set<FeeCollectionDueFeeAllocation>();
+	public DbSet<ReceiptNumberSequence> ReceiptNumberSequences => Set<ReceiptNumberSequence>();
+	public DbSet<LateFeeCollectionAllocation> LateFeeCollectionAllocations => Set<LateFeeCollectionAllocation>();
+	public DbSet<LateFeeWaiverApplication> LateFeeWaiverApplications => Set<LateFeeWaiverApplication>();
+	public DbSet<ChargeWaiverApplication> ChargeWaiverApplications => Set<ChargeWaiverApplication>();
 
 	// ───────────────────────────────────────────────
 	// Finance — Fee Refunds
 	// ───────────────────────────────────────────────
-	public DbSet<FeeRefundRequest> FeeRefundRequests { get; set; }
-	public DbSet<FeeRefundAccountingEntry> FeeRefundAccountingEntries { get; set; }
+	public DbSet<FeeRefundRequest> FeeRefundRequests => Set<FeeRefundRequest>();
+	public DbSet<FeeRefundAccountingEntry> FeeRefundAccountingEntries => Set<FeeRefundAccountingEntry>();
 
 	// ───────────────────────────────────────────────
 	// Finance — Fee Adjustments
 	// ───────────────────────────────────────────────
-	public DbSet<FeeAdjustmentRequest> FeeAdjustmentRequests { get; set; }
-	public DbSet<FeeAdjustmentSourceLine> FeeAdjustmentSourceLines { get; set; }
-	public DbSet<FeeAdjustmentTargetAllocation> FeeAdjustmentTargetAllocations { get; set; }
+	public DbSet<FeeAdjustmentRequest> FeeAdjustmentRequests => Set<FeeAdjustmentRequest>();
+	public DbSet<FeeAdjustmentSourceLine> FeeAdjustmentSourceLines => Set<FeeAdjustmentSourceLine>();
+	public DbSet<FeeAdjustmentTargetAllocation> FeeAdjustmentTargetAllocations => Set<FeeAdjustmentTargetAllocation>();
 
 	// ───────────────────────────────────────────────
 	// Finance — Audit Trail
 	// ───────────────────────────────────────────────
-	public DbSet<FinanceAuditEvent> FinanceAuditEvents { get; set; }
+	public DbSet<FinanceAuditEvent> FinanceAuditEvents => Set<FinanceAuditEvent>();
 
 	// ───────────────────────────────────────────────
 	// Finance — Policies
 	// ───────────────────────────────────────────────
-	public DbSet<CollectionPolicy> CollectionPolicies { get; set; }
-	public DbSet<ConcessionPolicy> ConcessionPolicies { get; set; }
-	public DbSet<RefundPolicy> RefundPolicies { get; set; }
-	public DbSet<ProrationPolicy> ProrationPolicies { get; set; }
-	public DbSet<ProrationPolicyRule> ProrationPolicyRules { get; set; }
-	public DbSet<FinancePolicyVersion> FinancePolicyVersions { get; set; }
-	public DbSet<StudentFeePolicyOverride> StudentFeePolicyOverrides { get; set; }
-	public DbSet<CollectionPolicyExceptionWindow> CollectionPolicyExceptionWindows { get; set; }
+	public DbSet<CollectionPolicy> CollectionPolicies => Set<CollectionPolicy>();
+	public DbSet<ConcessionPolicy> ConcessionPolicies => Set<ConcessionPolicy>();
+	public DbSet<RefundPolicy> RefundPolicies => Set<RefundPolicy>();
+	public DbSet<ProrationPolicy> ProrationPolicies => Set<ProrationPolicy>();
+	public DbSet<ProrationPolicyRule> ProrationPolicyRules => Set<ProrationPolicyRule>();
+	public DbSet<FinancePolicyVersion> FinancePolicyVersions => Set<FinancePolicyVersion>();
+	public DbSet<StudentFeePolicyOverride> StudentFeePolicyOverrides => Set<StudentFeePolicyOverride>();
+	public DbSet<CollectionPolicyExceptionWindow> CollectionPolicyExceptionWindows => Set<CollectionPolicyExceptionWindow>();
 }

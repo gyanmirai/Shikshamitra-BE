@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Application.Communication;
+using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.HR.Calendar.EventTypes;
 using ShikshaMitra.Students.Portal;
 using Volo.Abp;
@@ -69,6 +70,8 @@ public class FamilySchoolScheduleAppService(IRepository<SchoolSchedule, Guid> sc
 	{
 		var links = await RequireChildAsync(input.StudentId);
 		if (!links.Contains((input.StudentId, "guardian"))) throw new AbpAuthorizationException();
+		await LazyServiceProvider.LazyGetRequiredService<ICommunicationSettingsLock>()
+			.AcquireAsync(CurrentTenant.Id!.Value, $"schedule-notice:{id:N}");
 		var row = await GetOccurrenceAsync(id, input.StudentId, input.OccurrenceKey, links);
 		if (!CanRespond(row, input.StudentId, links)) throw SchoolScheduleRecurrence.Invalid("This occurrence cannot receive a parent response.");
 		if (input.Response is not ("Accepted" or "Declined")) throw SchoolScheduleRecurrence.Invalid("Choose Accept or Decline.");

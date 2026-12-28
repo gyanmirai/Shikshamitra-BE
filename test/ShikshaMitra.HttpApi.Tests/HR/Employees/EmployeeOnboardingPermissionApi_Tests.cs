@@ -10,6 +10,8 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees.PersonalInfo;
+using ShikshaMitra.HR.Employees.Onboarding;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.Infrastructure.Auth;
@@ -35,6 +37,58 @@ public class EmployeeOnboardingPermissionApi_Tests(ShikshaMitraApiTestFactory fa
 	private const string DefaultMarker = "__employee_onboarding_default_policy_assignment__";
 	private const string RoleLookupUrl = "/api/employees/assignable-roles";
 	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Onboarding_requires_school_scope_even_with_all_actions(bool stageOnly)
+	{
+		const string url = "/api/employee-applications";
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var invite = new CreateEmployeeApplicationInviteDto
+		{
+			FirstName = "Scope", MiddleName = "Api", LastName = "Test", Email = $"scope.{Guid.NewGuid():N}@example.test",
+			MobileNo = "9876543210", PositionAppliedFor = "Teacher", DepartmentAppliedFor = "Academics"
+		};
+		var created = await PostAndReadAsync<EmployeeApplicationInviteDto>(url, invite);
+		var path = $"{url}/{created.Application.Id}";
+		var userId = Guid.NewGuid();
+		using (var services = Factory.Services.CreateScope())
+		using (services.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantId))
+		using (var unit = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			await services.ServiceProvider.GetRequiredService<IIdentityUserRepository>().InsertAsync(
+				new IdentityUser(userId, $"stage-{userId:N}", $"stage-{userId:N}@example.test", TenantId));
+			if (stageOnly)
+			{
+				var stageId = Factory.SeededMediumStageId;
+				var stage = (await services.ServiceProvider.GetRequiredService<HrMediumStageScopeReader>().GetByStageIdsAsync([stageId]))[stageId];
+				await services.ServiceProvider.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+					new UserScopeAssignment(Guid.NewGuid(), TenantId, userId: userId,
+						academicYearId: stage.AcademicYearId, educationBoardId: stage.BoardId,
+						educationMediumId: stage.MediumId, educationMediumStageId: stageId));
+			}
+			await unit.CompleteAsync();
+		}
+		using var reader = Factory.CreateClient();
+		reader.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
+		reader.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, userId.ToString());
+		foreach (var route in new[] { url, path, $"{path}/resume", $"{path}/photo" })
+			(await reader.GetAsync(route)).StatusCode.ShouldBe(HttpStatusCode.Forbidden, route);
+		using var table = await reader.PostAsJsonAsync("/api/hr/table-query", new
+		{
+			table = "employee-onboarding-table", query = new { }, size = 5,
+			criteria = new { sorts = new[] { new { column = "candidate", direction = "desc" } } }
+		}, JsonOptions);
+		table.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await reader.PostAsync($"{path}/regenerate-link", null)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await reader.PutAsJsonAsync($"{path}/status", new { status = 7, reason = "Test" }, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await reader.DeleteAsync(path)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		invite.Email = $"other.{Guid.NewGuid():N}@example.test";
+		(await reader.PostAsJsonAsync(url, invite, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await Client.GetFromJsonAsync<EmployeeApplicationDto>(path, JsonOptions))!.PublicPath.ShouldBe(created.PublicPath);
+	}
 
 	[Theory]
 	[InlineData(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View, HttpStatusCode.OK)]

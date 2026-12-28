@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.Timetable.Substitutions;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.AttendanceAndLeaves.Import;
@@ -33,6 +34,85 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 {
 	private const string BaseUrl = "/api/attendance-import";
 	private const string IntegrationRunsUrl = "/api/hr/attendance/integration-runs";
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Device_preserves_recorded_stage_and_rejects_unassigned_stages()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"DeviceStage{Guid.NewGuid():N}",
+			dateOfJoining: new DateTime(2020, 4, 1));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		var date = await SetUpCsvEmployeeScopeAsync(Guid.NewGuid(), employee.Id, Guid.NewGuid());
+		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualStatus);
+		Task<HttpResponseMessage> SubmitAsync(Guid? stage) => Client.PostAsJsonAsync(IntegrationRunsUrl,
+			new AttendanceIntegrationRunRequestDto
+			{
+				FileName = "device-stage.json",
+				ExternalCorrelationId = Guid.NewGuid().ToString("N"),
+				RunSource = AttendanceImportRunSource.Integration,
+				IntegrationProvider = "school-device",
+				Rows = [new() { EmployeeId = employee.Id, AttendanceDate = $"{date:yyyy-MM-dd}",
+					EducationMediumStageId = stage, Status = EmployeeAttendanceStatusType.Present }]
+			}, JsonOptions);
+		using var unassigned = await SubmitAsync(Guid.NewGuid());
+		unassigned.IsSuccessStatusCode.ShouldBeFalse();
+		(await unassigned.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020306");
+		using var created = await SubmitAsync(Factory.SeededMediumStageId);
+		created.IsSuccessStatusCode.ShouldBeTrue(await created.Content.ReadAsStringAsync());
+		using var replaced = await SubmitAsync(null);
+		replaced.IsSuccessStatusCode.ShouldBeTrue(await replaced.Content.ReadAsStringAsync());
+		(await GetAttendanceAsync(employee.Id, date)).EducationMediumStageId.ShouldBe(Factory.SeededMediumStageId);
+		using var denied = await SubmitAsync(Guid.NewGuid());
+		denied.IsSuccessStatusCode.ShouldBeFalse();
+		(await denied.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020306");
+		(await GetAttendanceAsync(employee.Id, date)).EducationMediumStageId.ShouldBe(Factory.SeededMediumStageId);
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Device_retry_returns_original_receipt_without_replacing_a_later_correction()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"DeviceRetry{Guid.NewGuid():N}",
+			dateOfJoining: date.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualStatus);
+		var reference = Guid.NewGuid().ToString("N");
+		var request = new AttendanceIntegrationRunRequestDto
+		{
+			FileName = "device.json", IntegrationProvider = "gate", ExternalCorrelationId = reference,
+			Rows = [new() { EmployeeId = employee.Id, AttendanceDate = $"{date:yyyy-MM-dd}", Status = EmployeeAttendanceStatusType.Present }]
+		};
+		async Task<AttendanceIntegrationRunResponseDto> SubmitAsync()
+		{
+			using var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, request, JsonOptions);
+			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+			return (await response.Content.ReadFromJsonAsync<AttendanceIntegrationRunResponseDto>(JsonOptions))!;
+		}
+
+		var original = await SubmitAsync();
+		original.CreatedCount.ShouldBe(1);
+		request.ExternalCorrelationId = Guid.NewGuid().ToString("N");
+		request.Rows.Single().Status = EmployeeAttendanceStatusType.FullDayLeave;
+		(await SubmitAsync()).ReplacedCount.ShouldBe(1);
+		request.ExternalCorrelationId = reference;
+		request.Rows.Single().Status = EmployeeAttendanceStatusType.Present;
+		var retry = await SubmitAsync();
+		(await GetAttendanceAsync(employee.Id, date)).StatusType.ShouldBe(EmployeeAttendanceStatusType.FullDayLeave);
+		retry.BatchId.ShouldBe(original.BatchId);
+		retry.CreatedCount.ShouldBe(1);
+		retry.ReplacedCount.ShouldBe(0);
+
+		request.Rows.Single().Remarks = "Different input";
+		using var conflict = await Client.PostAsJsonAsync(IntegrationRunsUrl, request, JsonOptions);
+		conflict.StatusCode.ShouldBe(HttpStatusCode.Conflict, await conflict.Content.ReadAsStringAsync());
+		(await conflict.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:020319");
+		request.ExternalCorrelationId = " ";
+		using var missing = await Client.PostAsJsonAsync(IntegrationRunsUrl, request, JsonOptions);
+		missing.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await GetAttendanceAsync(employee.Id, date)).StatusType.ShouldBe(EmployeeAttendanceStatusType.FullDayLeave);
+	}
 
 	[Fact]
 	public async Task Csv_preview_uses_school_checkout_for_ordinary_early_exit_warning()
@@ -82,6 +162,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		var arrival = offsetlessArrival ? shift.StartTime : shift.StartTime.AddMinutes(10);
 		using var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
 		{
+			ExternalCorrelationId = Guid.NewGuid().ToString("N"),
 			FileName = $"offset-late-policy-{Guid.NewGuid():N}.json",
 			Rows = [new AttendanceIntegrationRunRowDto
 			{
@@ -110,6 +191,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, permission);
 		using var response = await client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
 		{
+			ExternalCorrelationId = Guid.NewGuid().ToString("N"),
 			FileName = "permission-test.json",
 			Rows = [new AttendanceIntegrationRunRowDto { EmployeeId = Guid.NewGuid(), AttendanceDate = "2026-04-12" }]
 		}, JsonOptions);
@@ -351,6 +433,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		{
 			using var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
 			{
+				ExternalCorrelationId = Guid.NewGuid().ToString("N"),
 				FileName = $"attendance-{Guid.NewGuid():N}.json", RunSource = AttendanceImportRunSource.Integration,
 				IntegrationProvider = "regression-test",
 				Rows = [new() { EmployeeId = employee.Id, AttendanceDate = "2026-05-19", Status = EmployeeAttendanceStatusType.Present }]
@@ -374,6 +457,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 
 		var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
 		{
+			ExternalCorrelationId = Guid.NewGuid().ToString("N"),
 			FileName = $"integration-{Guid.NewGuid():N}.json",
 			RunSource = AttendanceImportRunSource.Integration,
 			IntegrationProvider = "regression-test",
@@ -411,6 +495,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 
 		var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
 		{
+			ExternalCorrelationId = Guid.NewGuid().ToString("N"),
 			FileName = $"integration-time-only-{Guid.NewGuid():N}.json",
 			RunSource = AttendanceImportRunSource.Integration,
 			IntegrationProvider = "regression-test",
@@ -451,6 +536,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 
 		var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
 		{
+			ExternalCorrelationId = Guid.NewGuid().ToString("N"),
 			FileName = $"integration-normalize-{Guid.NewGuid():N}.json",
 			RunSource = AttendanceImportRunSource.Integration,
 			IntegrationProvider = "regression-test",
@@ -493,6 +579,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 
 		var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
 		{
+			ExternalCorrelationId = Guid.NewGuid().ToString("N"),
 			FileName = $"integration-timestamp-{Guid.NewGuid():N}.json",
 			RunSource = AttendanceImportRunSource.Integration,
 			IntegrationProvider = "regression-test",
@@ -595,7 +682,41 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		result!.TotalCount.ShouldBe(0);
 	}
 
-	private static MultipartFormDataContent BuildCsvUpload(string row)
+	[Fact]
+	public async Task File_confirmation_creates_and_clears_attendance_owned_timetable_blocks()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var day = SeededAttendanceCalendar.WorkingDay;
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"FileCalendar{Guid.NewGuid():N}",
+			dateOfJoining: day.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, Factory.SeededShiftId, day);
+		await AssignCapturePolicyAsync(employee.Id, day, AttendanceCaptureMode.ManualStatus);
+
+		async Task ApplyAsync(string status, int expectedBlocks)
+		{
+			var values = status == "Present" ? "09:00 AM,05:00 PM," : ",,FullDayLeave";
+			var preview = await PreviewCsvAsync(Client, $"{day:dd-MM-yyyy},{employee.EmployeeCode},{values},File,,");
+			using var response = await Client.PostAsJsonAsync($"{BaseUrl}/confirm",
+				new AttendanceImportConfirmRequestDto { PreviewToken = preview.PreviewToken! }, JsonOptions);
+			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+			var mark = await GetAttendanceAsync(employee.Id, day);
+			mark.StatusType.ToString().ShouldBe(status);
+			using var scope = Factory.Services.CreateScope();
+			using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var storage = scope.ServiceProvider.GetRequiredService<IRepository<TeacherAvailability, Guid>>();
+			var blocks = await storage.GetListAsync(x => x.TeacherId == employee.Id && !x.IsCancelled &&
+				x.SourceType == TeacherAvailabilitySource.Attendance && x.SourceEntityId == mark.Id);
+			blocks.Count.ShouldBe(expectedBlocks);
+			await unit.CompleteAsync();
+		}
+
+		await ApplyAsync("FullDayLeave", 1);
+		await ApplyAsync("Present", 0);
+	}
+
+	internal static MultipartFormDataContent BuildCsvUpload(string row)
 	{
 		var content = new MultipartFormDataContent();
 		var csv = string.Join(Environment.NewLine,

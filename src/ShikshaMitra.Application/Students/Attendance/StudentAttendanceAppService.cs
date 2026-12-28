@@ -46,11 +46,10 @@ public class StudentAttendanceAppService(AttendanceRosterService rosters, Attend
 			GrNumber = r.Student.GrNumber ?? r.Student.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture), RollNo = r.RollNumber,
 			StandardId = input.StandardId, DivisionId = input.DivisionId,
 			FirstName = r.Student.FirstName, MiddleName = r.Student.MiddleName, LastName = r.Student.LastName,
-			Status = r.Entry?.Status ?? AttendanceStatus.Pending, Remarks = r.Entry?.Remarks, Late = r.Entry?.Late ?? false,
+			Status = r.Entry?.Status ?? AttendanceStatus.Pending, Remarks = r.Entry?.Remarks, GuardianAbsenceReason = r.Entry?.GuardianAbsenceReason, Late = r.Entry?.Late ?? false,
 			HalfDay = r.Entry?.HalfDay ?? false, IsExpected = r.Expected, NotExpectedReason = r.Reason,
 			NeedsCreditCorrection = AttendanceEntryRules.NeedsCreditCorrection(r, roster),
-			RequiresCorrectionApproval = r.Entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent &&
-				(roster.Day?.IsLocked == true && roster.Options.LockedCorrectionRequiresApproval || roster.Date < schoolToday && roster.Options.PriorDayCorrectionRequiresApproval),
+			RequiresCorrectionApproval = AttendanceEntryRules.RequiresCorrectionApproval(r, roster.Day, roster.Date < schoolToday && roster.Options.PriorDayCorrectionRequiresApproval),
 			PresentDays = cumulative.GetValueOrDefault(r.Student.Id)?.PresentDays ?? 0, AttendancePercentage = cumulative.GetValueOrDefault(r.Student.Id)?.Percentage,
 			ExpectedDays = cumulative.GetValueOrDefault(r.Student.Id)?.ExpectedDays ?? 0, RecordedDays = cumulative.GetValueOrDefault(r.Student.Id)?.RecordedDays ?? 0,
 			MissingDays = cumulative.GetValueOrDefault(r.Student.Id)?.MissingDays ?? 0, IsProvisional = cumulative.GetValueOrDefault(r.Student.Id)?.IsProvisional ?? true,

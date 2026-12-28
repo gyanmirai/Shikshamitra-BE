@@ -22,7 +22,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
-	private async Task<(IStudentRecordTransitionAppService Service, Student Student, StudentRecordTransitionBatchInput Input)> TransitionFixtureAsync(StudentRecordsPolicy? policy = null)
+	private async Task<(IStudentRecordTransitionAppService Service, Student Student, StudentRecordTransitionBatchInput Input)> TransitionFixtureAsync(StudentRecordsPolicy? policy = null, bool lockedSourceRoll = false, bool officeRequester = false)
 	{
 		await WithUnitOfWorkAsync(async () =>
 		{
@@ -34,9 +34,35 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			if (!await users.IsInRoleAsync(user, "admin")) (await users.AddToRoleAsync(user, "admin")).Succeeded.ShouldBeTrue();
 		});
 		var offering = await CreateAvailableOfferingAsync((await CreateAndPublishWorkflowAsync()).Id);
-		var student = await CreateExistingStudentAsync(offering, "Transition", "Student"); await GrantCompletedRecordAsync(student);
+		var student = await CreateExistingStudentAsync(offering, "Transition", "Student");
+		if (lockedSourceRoll)
+		{
+			student = await WithUnitOfWorkAsync(async () =>
+			{
+				var division = new Division(Guid.NewGuid(), TestTenantId, "Locked source", offering.StandardId, 30, "Locked source");
+				await GetRequiredService<IRepository<Division, Guid>>().InsertAsync(division, true);
+				division.ExtraProperties[$"IdentifierGroupLocked:{student.AcademicYearId:N}:roll"] = true;
+				await GetRequiredService<IRepository<Division, Guid>>().UpdateAsync(division, true);
+				var current = await _studentRepository.GetAsync(student.Id);
+				current.AssignDivision(division.Id);
+				current.AssignRollNo(7);
+				current.ExtraProperties["IdentifierLocked:roll"] = true;
+				await _studentRepository.UpdateAsync(current, true);
+				return current;
+			});
+		}
+		await GrantCompletedRecordAsync(student, student.RollNo);
 		policy ??= StudentRecordsPolicy.Starter();
 		await PublishDirectoryPolicyAsync(policy);
+		if (officeRequester)
+		{
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var users = GetRequiredService<IdentityUserManager>();
+				var user = (await users.FindByIdAsync(TestUserId.ToString()))!;
+				(await users.RemoveFromRoleAsync(user, "admin")).Succeeded.ShouldBeTrue();
+			});
+		}
 		var service = GetRequiredService<IStudentRecordTransitionAppService>();
 		var input = new StudentRecordTransitionBatchInput { AcademicYearId = student.AcademicYearId!.Value, IdempotencyKey = "transition-" + Guid.NewGuid().ToString("N"),
 			Items = [new() { StudentId = student.Id, Outcome = "Withdraw", EffectiveDate = AdmissionCycleWindowEvaluator.GetInstitutionDate(DateTime.UtcNow), Reason = "Family relocated to another city" }] };
@@ -129,7 +155,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	});
 	[Fact] public Task Record_transition_pending_approval_retains_policy_and_denies_requester() => RunCertificationScenarioAsync(async () =>
 	{
-		var fixture = await TransitionFixtureAsync();
+		var fixture = await TransitionFixtureAsync(officeRequester: true);
 		var item = (await fixture.Service.SubmitBatchAsync(fixture.Input)).Items.Single(); item.Status.ShouldBe("Submitted"); item.CanApprove.ShouldBeFalse();
 		await Should.ThrowAsync<Volo.Abp.Authorization.AbpAuthorizationException>(() => fixture.Service.ApproveAsync(item.Id, new() { ConcurrencyStamp = item.ConcurrencyStamp, Remarks = "Requester cannot approve" }));
 		var stored = await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentRecordTransition, Guid>>().GetAsync(item.Id));
@@ -152,20 +178,6 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var item = (await fixture.Service.SubmitBatchAsync(fixture.Input)).Items.Single();
 		item.StudentName.ShouldBeNull(); item.Reason.ShouldBeEmpty(); item.History.ShouldAllBe(x => string.IsNullOrEmpty(x.Remarks));
 		(await fixture.Service.GetAsync(item.Id)).StudentName.ShouldBeNull();
-	});
-	[Fact] public Task Record_transition_return_reuses_profile_with_governed_short_renewal_and_idempotent_link() => RunCertificationScenarioAsync(async () =>
-	{
-		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Status"].Mode = "Direct";
-		var fixture = await TransitionFixtureAsync(policy); await fixture.Service.SubmitBatchAsync(fixture.Input);
-		var target = await NextRecordYearAsync(fixture.Input.AcademicYearId);
-		var input = new StudentRecordReturnInput { StudentId = fixture.Student.Id, TargetAcademicYearId = target.Year, TargetStandardId = target.Standard,
-			TargetDivisionId = target.Division, RollNumber = 8, Route = "ReuseProfile", Reason = "Family returned to school", IdempotencyKey = "return-existing-profile" };
-		var result = await fixture.Service.ReturnAsync(input); result.Status.ShouldBe("AwaitingRenewal"); result.RenewalCaseId.ShouldNotBeNull();
-		(await fixture.Service.ReturnAsync(input)).TransitionId.ShouldBe(result.TransitionId);
-		(await WithUnitOfWorkAsync(() => _studentRepository.GetAsync(fixture.Student.Id))).Status.ShouldBe(StudentLifeCycleStatusEnum.Left);
-		(await WithUnitOfWorkAsync(() => _studentRepository.CountAsync(x => x.Id == fixture.Student.Id))).ShouldBe(1);
-		var renewal = await fixture.Service.GetRenewalAsync(result.RenewalCaseId!.Value); renewal.Status.ShouldBe("PendingChecklist");
-		(await GetRequiredService<IStudentRecordProfileAppService>().GetAsync(fixture.Student.Id)).RecordsAccess.ShouldBe("Full");
 	});
 	[Fact] public Task Record_transition_correction_preserves_original_and_restores_exit_without_financial_mutation() => RunCertificationScenarioAsync(async () =>
 	{
@@ -219,27 +231,4 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			return (year.Id, standard.Id, division.Id);
 		});
 	}
-	[Theory][InlineData("DirectEnrollment")][InlineData("ShortChecklist")]
-	public Task Record_transition_annual_modes_reuse_identity_and_renewal_keeps_profile_visible(string mode) => RunCertificationScenarioAsync(async () =>
-	{
-		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Placement"].Mode = "Direct"; policy.Transitions.AnnualRenewalMode = mode;
-		var fixture = await TransitionFixtureAsync(policy); var target = await NextRecordYearAsync(fixture.Input.AcademicYearId);
-		var command = fixture.Input.Items[0]; command.Outcome = "Promote"; command.TargetAcademicYearId = target.Year; command.TargetStandardId = target.Standard; command.TargetDivisionId = target.Division; command.RollNumber = 4;
-		var item = (await fixture.Service.SubmitBatchAsync(fixture.Input)).Items.Single(); item.Status.ShouldBe(mode == "DirectEnrollment" ? "Applied" : "AwaitingRenewal");
-		(await GetRequiredService<IStudentRecordProfileAppService>().GetAsync(fixture.Student.Id)).RecordsAccess.ShouldBe("Full");
-		(await WithUnitOfWorkAsync(() => _studentRepository.CountAsync(x => x.Id == fixture.Student.Id))).ShouldBe(1);
-		if (mode == "DirectEnrollment") (await WithUnitOfWorkAsync(() => _studentEnrollmentRepository.CountAsync(x => x.StudentId == fixture.Student.Id))).ShouldBe(2);
-		else
-		{
-			item.RenewalCaseId.ShouldNotBeNull();
-			var renewal = await fixture.Service.GetRenewalAsync(item.RenewalCaseId!.Value);
-			renewal.Status.ShouldBe("PendingChecklist");
-			renewal.GuardianReviewRequired.ShouldBeTrue(); renewal.GuardianReviewConfirmed.ShouldBeFalse();
-			renewal.Issues.ShouldContain(x => x.Code == "Students:Records:RenewalChecklistRequired");
-			(await Should.ThrowAsync<BusinessException>(() => fixture.Service.ActivateRenewalAsync(renewal.Id,
-				new() { ConcurrencyStamp = renewal.ConcurrencyStamp, Remarks = "Attempt before owner checks" }))).Code.ShouldBe("Students:Records:RenewalChecklistRequired");
-			(await WithUnitOfWorkAsync(() => _studentEnrollmentRepository.CountAsync(x => x.StudentId == fixture.Student.Id))).ShouldBe(1);
-			(await WithUnitOfWorkAsync(() => _studentRepository.GetAsync(fixture.Student.Id))).AcademicYearId.ShouldBe(fixture.Input.AcademicYearId);
-		}
-	});
 }

@@ -20,7 +20,6 @@ public partial class StudentRecordPlacementService(
 	IStudentRepository students, IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<Division, Guid> divisions, IRepository<Standard, Guid> standards,
 	IRepository<StudentOnboardingCase, Guid> cases, IRepository<StudentSeatReservation, Guid> reservations,
-	IRepository<StudentRecordRenewalCase, Guid> renewals,
 	StudentScopeAccessService scope, StudentRecordsAccessService access, OnboardingFeeReadinessReader finance, StudentRecordsEnrollmentScopeService recordScope,
 	AttendancePolicyResolver attendancePolicies) : ApplicationService, ITransientDependency
 {
@@ -110,6 +109,7 @@ public partial class StudentRecordPlacementService(
 		var now = Clock.Now.ToUniversalTime();
 		var seatNumber = await ValidateDivisionAvailabilityAsync(studentId, input, division.Strength, divisionOnly);
 		var stage = standard.EducationMediumStage; var medium = stage.EducationMedium;
+		var targetRollLocked = StudentOnboardingAppService.IsIdentifierGroupLocked(division.ExtraProperties, input.AcademicYearId, "roll");
 		var provisioningCase = await cases.FindAsync(c => c.TenantId == CurrentTenant.Id && c.StudentId == studentId &&
 			c.StudentEnrollmentId == enrollment.Id && c.Status != StudentOnboardingStatus.Completed && c.Status != StudentOnboardingStatus.Cancelled);
 		if (provisioningCase != null)
@@ -126,15 +126,8 @@ public partial class StudentRecordPlacementService(
 				input.AcademicYearId, standard.Id, division.Id, seatNumber, now, now.AddMinutes(1));
 			seat.Commit(now);
 			await reservations.InsertAsync(seat);
-			item.ChangeProvisioningPlacement(medium.EducationBoardId, medium.Id, stage.Id, standard.Id, division.Id, seat.Id, input.RollNumber.Value);
+			item.ChangeProvisioningPlacement(medium.EducationBoardId, medium.Id, stage.Id, standard.Id, division.Id, seat.Id, input.RollNumber.Value, targetRollLocked);
 			await cases.UpdateAsync(item);
-		}
-		var renewal = await renewals.FindAsync(r => r.TenantId == CurrentTenant.Id && r.StudentId == studentId &&
-			r.AcademicYearId == input.AcademicYearId && r.StudentEnrollmentId == enrollment.Id && r.Status == "Provisioning");
-		if (renewal != null)
-		{
-			renewal.ChangeProvisioningPlacement(standard.Id, division.Id, input.RollNumber);
-			await renewals.UpdateAsync(renewal);
 		}
 		var attendanceDate = AttendanceSchoolDate.Today((await attendancePolicies.ResolveAsync(enrollment.AcademicYearId, Clock.Now.Date)).Options, Clock.Now);
 		if (enrollment.StandardId.HasValue && enrollment.DivisionId.HasValue && enrollment.RollNumber.HasValue &&
@@ -144,8 +137,7 @@ public partial class StudentRecordPlacementService(
 		await LazyServiceProvider.LazyGetRequiredService<HouseManagement.HouseManagementPlacementService>()
 			.DepartAsync(enrollment, medium.Id, division.Id);
 		enrollment.ChangePlacement(standard.Id, division.Id, input.RollNumber, attendanceDate);
-		student.UpdateAcademicPlacement(input.AcademicYearId, medium.EducationBoardId, medium.Id, stage.Id, standard.Id, division.Id);
-		student.AssignRollNo(input.RollNumber);
+		student.UpdateAcademicPlacementAndRoll(input.AcademicYearId, medium.EducationBoardId, medium.Id, stage.Id, standard.Id, division.Id, input.RollNumber, targetRollLocked);
 		if (input.RollNumber.HasValue) await LazyServiceProvider.LazyGetRequiredService<StudentOnboardingRollRuleReader>()
 			.RecordIssuedAsync(input.AcademicYearId, input.StandardId, input.DivisionId, input.RollNumber.Value);
 		await enrollments.UpdateAsync(enrollment);

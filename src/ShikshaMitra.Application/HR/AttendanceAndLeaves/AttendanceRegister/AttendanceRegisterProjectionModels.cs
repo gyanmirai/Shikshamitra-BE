@@ -30,6 +30,7 @@ internal sealed class RegisterProjection
 {
 	public EmployeeAttendance? Attendance { get; set; }
 	public AttendanceRegisterTimingDto? Timing { get; set; }
+	public bool WorkedOnHoliday { get; init; }
 	public bool RequiresExplicitPunchEdit { get; set; }
 	public Guid? AttendanceId { get; set; }
 	public Guid EmployeeId { get; set; }

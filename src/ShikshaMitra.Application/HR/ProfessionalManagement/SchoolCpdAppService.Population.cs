@@ -51,10 +51,10 @@ public partial class SchoolCpdAppService
 		var employee = await employees.FindAsync(x => x.TenantId == actor.Tenant && x.Id == input.EmployeeId) ??
 			throw new EntityNotFoundException(typeof(Employee));
 		if (!CanEnroll(employee, input.StartsOn, input.EndsOn) ||
-			await participants.AnyAsync(x => x.TenantId == actor.Tenant && x.PeriodId == periodId &&
+			await participants.Value.AnyAsync(x => x.TenantId == actor.Tenant && x.PeriodId == periodId &&
 				x.EmployeeId == input.EmployeeId && x.StartsOn <= input.EndsOn && input.StartsOn <= x.EndsOn))
 			throw new BusinessException(TeacherPilotErrors.InvalidInput, message: "Use dates within the employee's eligible period.");
-		await participants.InsertAsync(new SchoolCpdParticipant(GuidGenerator.Create(), actor.Tenant, period,
+		await participants.Value.InsertAsync(new SchoolCpdParticipant(GuidGenerator.Create(), actor.Tenant, period,
 			employee.Id, input.StartsOn, input.EndsOn, actor.User));
 	}
 
@@ -71,7 +71,7 @@ public partial class SchoolCpdAppService
 		var staff = await AsyncExecuter.ToListAsync((await employees.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant &&
 			x.EmployeeCode != null && Enumerable.Contains(codes, x.EmployeeCode.ToUpper())));
 		var employeeIds = staff.Select(x => x.Id).ToArray();
-		var assigned = await AsyncExecuter.ToListAsync((await participants.GetQueryableAsync()).Where(x =>
+		var assigned = await AsyncExecuter.ToListAsync((await participants.Value.GetQueryableAsync()).Where(x =>
 			x.TenantId == actor.Tenant && x.PeriodId == periodId && Enumerable.Contains(employeeIds, x.EmployeeId) &&
 			x.StartsOn <= input.EndsOn && input.StartsOn <= x.EndsOn).Select(x => x.EmployeeId));
 		var byCode = staff.ToLookup(x => x.EmployeeCode!.ToUpperInvariant());
@@ -89,7 +89,7 @@ public partial class SchoolCpdAppService
 				result.Add(new(code, "AlreadyAssigned"));
 				continue;
 			}
-			await participants.InsertAsync(new SchoolCpdParticipant(GuidGenerator.Create(), actor.Tenant, period,
+			await participants.Value.InsertAsync(new SchoolCpdParticipant(GuidGenerator.Create(), actor.Tenant, period,
 				matches[0].Id, input.StartsOn, input.EndsOn, actor.User));
 			result.Add(new(code, "Assigned"));
 		}
@@ -101,20 +101,20 @@ public partial class SchoolCpdAppService
 	{
 		var actor = await RequireAsync(Permissions.CpdSetup, writing: true);
 		var period = await GetPeriodAsync(actor, periodId);
-		var enrollment = await participants.FindAsync(x => x.TenantId == actor.Tenant && x.PeriodId == periodId && x.Id == participantId) ??
+		var enrollment = await participants.Value.FindAsync(x => x.TenantId == actor.Tenant && x.PeriodId == periodId && x.Id == participantId) ??
 			throw new EntityNotFoundException(typeof(SchoolCpdParticipant));
 		var employee = await employees.FindAsync(x => x.TenantId == actor.Tenant && x.Id == enrollment.EmployeeId) ??
 			throw new EntityNotFoundException(typeof(Employee));
 		enrollment.Expect(input.ExpectedRevision);
 		if (!CanEnroll(employee, input.StartsOn, input.EndsOn) ||
-			await participants.AnyAsync(x => x.TenantId == actor.Tenant && x.PeriodId == periodId &&
+			await participants.Value.AnyAsync(x => x.TenantId == actor.Tenant && x.PeriodId == periodId &&
 				x.EmployeeId == employee.Id && x.Id != participantId && x.StartsOn <= input.EndsOn && input.StartsOn <= x.EndsOn) ||
-			await claims.AnyAsync(x => x.TenantId == actor.Tenant && x.PeriodId == periodId && x.EmployeeId == employee.Id &&
+			await claims.Value.AnyAsync(x => x.TenantId == actor.Tenant && x.PeriodId == periodId && x.EmployeeId == employee.Id &&
 				x.CompletedOn >= enrollment.StartsOn && x.CompletedOn <= enrollment.EndsOn &&
 				(x.CompletedOn < input.StartsOn || x.CompletedOn > input.EndsOn)))
 			throw new BusinessException(TeacherPilotErrors.Conflict, message: "The new dates overlap another assignment or exclude an existing training record.");
 		enrollment.UpdateDates(period, input.StartsOn, input.EndsOn, actor.User);
-		await participants.UpdateAsync(enrollment);
+		await participants.Value.UpdateAsync(enrollment);
 	}
 
 	private static bool CanEnroll(Employee employee, DateOnly starts, DateOnly ends) =>
@@ -122,12 +122,12 @@ public partial class SchoolCpdAppService
 		(employee.EmployeeStatusType == EmployeeStatusType.Active || employee.StatusEffectiveDate is not { } lastDay || lastDay >= ends);
 
 	private async Task<SchoolCpdPeriod> GetPeriodAsync(Actor actor, Guid id) =>
-		await periods.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id) ??
+		await periods.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id) ??
 		throw new EntityNotFoundException(typeof(SchoolCpdPeriod));
 
 	private async Task<List<SchoolCpdParticipantDto>> GetPopulationAsync(Actor actor, Guid periodId)
 	{
-		var query = from participant in await participants.GetQueryableAsync()
+		var query = from participant in await participants.Value.GetQueryableAsync()
 			join employee in await employees.GetQueryableAsync() on participant.EmployeeId equals employee.Id
 			where participant.TenantId == actor.Tenant && employee.TenantId == actor.Tenant && participant.PeriodId == periodId
 			orderby employee.FirstName, employee.LastName, employee.Id, participant.StartsOn

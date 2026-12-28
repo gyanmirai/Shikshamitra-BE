@@ -34,7 +34,7 @@ public partial class AttendanceRegisterRowReader
 				Absent = g.Count(p => p.StatusType == EmployeeAttendanceStatusType.FullDayLeave)
 			}));
 		var incomplete = counts.Where(p => p.Missing.HasValue).ToList();
-		var modes = await captureModeLookupResolver.ResolveForDatesOrDefaultAsync(
+		var modes = incomplete.Count == 0 ? [] : await captureModes.ResolveForDatesAsync(
 			incomplete.Select(p => p.EmployeeId), incomplete.Select(p => p.Missing!.Value));
 		var summaries = new RegisterSummaries(employees, dates, calendar);
 		foreach (var count in counts)

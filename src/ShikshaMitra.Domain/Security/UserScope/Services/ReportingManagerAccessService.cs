@@ -2,92 +2,56 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Caching.Distributed;
-using ShikshaMitra.HR.Employees;
-using Volo.Abp.Caching;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Services;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Security.UserScope;
 
 public class ReportingManagerAccessService(
-	IEmployeeRepository employeeRepository,
-	IDistributedCache<ReportingManagerAccessCacheItem> cache)
+	IUserScopeResolutionRepository repository, IUnitOfWorkManager units)
 	: DomainService, IReportingManagerAccessService, ITransientDependency
 {
-	private static readonly DistributedCacheEntryOptions CacheOptions = new()
-	{
-		SlidingExpiration = TimeSpan.FromMinutes(15)
-	};
+	internal const string CacheKey = "ShikshaMitra.ReportingManagerAccess";
 
-	public async Task<bool> HasReporteesAsync(Guid userId)
-	{
-		return (await GetReporteeEmployeeIdsAsync(userId)).Count > 0;
-	}
+	public async Task<bool> HasReporteesAsync(Guid userId) =>
+		(await GetReporteeEmployeeIdsAsync(userId)).Count > 0;
 
 	public async Task<IReadOnlyCollection<Guid>> GetReporteeEmployeeIdsAsync(Guid userId)
 	{
-		var cacheKey = GetCacheKey(userId);
-		var cached = await cache.GetAsync(cacheKey);
-		if (cached != null)
+		if (CurrentTenant.Id is not Guid school || userId == Guid.Empty) return [];
+		// Reuse only inside this transaction. Employee saves clear the current and outer units.
+		var unit = units.Current;
+		Dictionary<(Guid, Guid), IReadOnlyCollection<Guid>>? cache = null;
+		if (unit != null)
 		{
-			return cached.ReporteeEmployeeIds;
+			if (!unit.Items.TryGetValue(CacheKey, out var stored))
+				unit.Items[CacheKey] = stored = new Dictionary<(Guid, Guid), IReadOnlyCollection<Guid>>();
+			cache = (Dictionary<(Guid, Guid), IReadOnlyCollection<Guid>>)stored;
+			if (cache.TryGetValue((school, userId), out var found)) return found;
 		}
 
-		var manager = await employeeRepository.GetEmployeeByUserIdAsync(userId);
-		if (manager == null)
+		var hierarchy = await repository.GetReportingHierarchyAsync();
+		var managers = hierarchy.Where(row => row.UserId == userId).Take(2).ToList();
+		if (managers.Count != 1) return [];
+		var byManager = hierarchy.Where(row => row.ReportingManagerId.HasValue)
+			.ToLookup(row => row.ReportingManagerId!.Value, row => row.Id);
+		var visited = new HashSet<Guid> { managers[0].Id };
+		var pending = new Queue<Guid>();
+		pending.Enqueue(managers[0].Id);
+		var reports = new List<Guid>();
+		while (pending.TryDequeue(out var manager))
 		{
-			await cache.SetAsync(cacheKey, new ReportingManagerAccessCacheItem(), CacheOptions);
-			return [];
-		}
-
-		var employees = await employeeRepository.GetListAsync();
-		var reporteesByManager = employees
-			.Where(employee => employee.ReportingManagerId.HasValue)
-			.GroupBy(employee => employee.ReportingManagerId!.Value)
-			.ToDictionary(group => group.Key, group => group.ToList());
-		var visited = new HashSet<Guid> { manager.Id };
-		var pendingManagers = new Queue<Guid>();
-		var reporteeEmployeeIds = new List<Guid>();
-		pendingManagers.Enqueue(manager.Id);
-
-		while (pendingManagers.Count > 0)
-		{
-			var managerId = pendingManagers.Dequeue();
-			if (!reporteesByManager.TryGetValue(managerId, out var directReportees))
+			foreach (var report in byManager[manager])
 			{
-				continue;
-			}
-
-			foreach (var reportee in directReportees)
-			{
-				if (visited.Add(reportee.Id))
-				{
-					reporteeEmployeeIds.Add(reportee.Id);
-					pendingManagers.Enqueue(reportee.Id);
-				}
+				if (!visited.Add(report)) continue;
+				reports.Add(report);
+				pending.Enqueue(report);
 			}
 		}
 
-		await cache.SetAsync(cacheKey, new ReportingManagerAccessCacheItem
-		{
-			ReporteeEmployeeIds = reporteeEmployeeIds
-		}, CacheOptions);
-		return reporteeEmployeeIds;
+		var result = reports.AsReadOnly();
+		if (cache != null) cache[(school, userId)] = result;
+		return result;
 	}
-
-	public async Task InvalidateAsync(IEnumerable<Guid> userIds)
-	{
-		foreach (var userId in userIds.Distinct())
-		{
-			await cache.RemoveAsync(GetCacheKey(userId));
-		}
-	}
-
-	private string GetCacheKey(Guid userId) => $"ReportingManagerAccess:v1:{CurrentTenant.Id}:{userId}";
-}
-
-public class ReportingManagerAccessCacheItem
-{
-	public List<Guid> ReporteeEmployeeIds { get; set; } = [];
 }

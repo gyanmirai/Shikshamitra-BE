@@ -17,10 +17,12 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.TenantSettings.Standards;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Security.Claims;
+using Volo.Abp.Users;
 using Volo.Abp.Validation;
 using Xunit;
 
@@ -40,6 +42,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	[Fact]
 	public async Task History_pages_version_metadata_in_SQL_without_loading_installment_history()
 	{
+		using var school = BeginSchool();
 		var input = await SeedContextAsync();
 		var term = await AddTermAsync(input, "Paged history", version: 3);
 		await WithUnitOfWorkAsync(async () =>
@@ -58,6 +61,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	[Fact]
 	public async Task List_preserves_version_selection_without_loading_installment_history()
 	{
+		using var school = BeginSchool();
 		var input = await SeedContextAsync();
 		var term = await AddTermAsync(input, "Projected schedule", version: 3);
 		await WithUnitOfWorkAsync(async () =>
@@ -81,6 +85,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	[Fact]
 	public async Task Version_Greater_Than_One_Filters_Before_Counting_And_Paging_And_Clears()
 	{
+		using var school = BeginSchool();
 		var input = await SeedContextAsync();
 		for (var i = 0; i < 9; i++) await AddTermAsync(input, $"Version one {i}");
 		var revised = await AddTermAsync(input, "Revised", 2);
@@ -109,6 +114,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	[InlineData("between", "{\"min\":2,\"max\":3}", 2)]
 	public async Task Numeric_Operators_Use_The_Displayed_Version(string operation, string value, int count)
 	{
+		using var school = BeginSchool();
 		var input = await SeedContextAsync();
 		await AddTermAsync(input, "First", 1);
 		await AddTermAsync(input, "Second", 2);
@@ -122,6 +128,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	[InlineData(true, 1)]
 	public async Task Version_Fallback_Respects_The_Current_Pointer_Or_Latest_When_There_Is_No_Draft_Or_Published_Version(bool hasPointer, int expected)
 	{
+		using var school = BeginSchool();
 		var input = await SeedContextAsync();
 		var tenantId = GetRequiredService<ICurrentTenant>().Id;
 		var term = new PaymentTerm(Guid.NewGuid(), tenantId, input.AcademicYearId, input.BoardId!.Value, "Historical", "HISTORICAL", null, false, HolidayShiftingMethod.None, DemandGenerationRule.OnInstallmentStartDate, null, InitialDemandStatus.Published);
@@ -142,6 +149,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	[InlineData("endsWith", "PLUS", 1)]
 	public async Task Name_Operators_Compare_Case_Insensitively(string operation, string value, int count)
 	{
+		using var school = BeginSchool();
 		var input = await SeedContextAsync();
 		await AddTermAsync(input, "Monthly");
 		await AddTermAsync(input, "Monthly Plus");
@@ -156,6 +164,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	[InlineData("Archived")]
 	public async Task Status_Uses_Public_Lifecycle_Including_An_Active_Master_With_A_Draft(string status)
 	{
+		using var school = BeginSchool();
 		var input = await SeedContextAsync();
 		await AddTermAsync(input, "Draft revision", 2);
 		await AddTermAsync(input, "Published", 1, draft: false);
@@ -175,6 +184,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	[Fact]
 	public async Task Alternatives_Are_Ored_And_Columns_Intersect_With_Filtered_Totals_On_Subsequent_Pages()
 	{
+		using var school = BeginSchool();
 		var input = await SeedContextAsync();
 		await AddTermAsync(input, "Monthly", 2);
 		await AddTermAsync(input, "Quarterly", 3);
@@ -197,6 +207,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	[Fact]
 	public async Task Existing_Year_Board_Search_And_Master_Status_Still_Intersect()
 	{
+		using var school = BeginSchool();
 		var input = await SeedContextAsync();
 		var match = await AddTermAsync(input, "Target", 2);
 		await AddTermAsync(input, "Other", 2);
@@ -235,6 +246,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	[InlineData("[{\"column\":\"status\",\"type\":\"equals\",\"value\":1}]")]
 	public async Task Invalid_Criteria_Are_Rejected_Even_Without_Matching_Rows(string filters)
 	{
+		using var school = BeginSchool();
 		var input = await SeedContextAsync();
 		input.Filters = filters;
 		await Should.ThrowAsync<AbpValidationException>(() => _service.GetListAsync(input));
@@ -243,8 +255,8 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	[Fact]
 	public async Task Usage_Filters_Count_Distinct_Heads_And_Classes_Within_The_Callers_Scope()
 	{
-		var tenantId = Guid.NewGuid();
-		using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var school = BeginSchool();
+		var tenantId = GetRequiredService<ICurrentTenant>().Id!.Value;
 		var input = await SeedContextAsync();
 		var used = await AddTermAsync(input, "Used", 2);
 		var unused = await AddTermAsync(input, "Unused");
@@ -303,9 +315,30 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 		}
 	}
 
+	private IDisposable BeginSchool()
+	{
+		var tenantId = Guid.NewGuid();
+		var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var principal = GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity([
+			new Claim(AbpClaimTypes.UserId, Guid.NewGuid().ToString()), new Claim(AbpClaimTypes.TenantId, tenantId.ToString())], "Test")));
+		return new DisposeAction(() =>
+		{
+			principal.Dispose();
+			tenant.Dispose();
+		});
+	}
+
 	private async Task<PaymentTermGetListInput> SeedContextAsync()
 	{
 		var tenantId = GetRequiredService<ICurrentTenant>().Id;
+		var userId = GetRequiredService<ICurrentUser>().Id!.Value;
+		var users = GetRequiredService<IRepository<IdentityUser, Guid>>();
+		if (await users.FindAsync(userId) is null)
+		{
+			await users.InsertAsync(new IdentityUser(userId, $"filter-{userId:N}", $"{userId:N}@example.test", tenantId), autoSave: true);
+			await GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+				new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: userId), autoSave: true);
+		}
 		var yearId = Guid.NewGuid();
 		var boardId = Guid.NewGuid();
 		var start = new DateTime(2026, 1, 1);

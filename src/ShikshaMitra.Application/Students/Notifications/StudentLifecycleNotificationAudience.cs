@@ -27,7 +27,7 @@ namespace ShikshaMitra.Students.Notifications;
 public sealed class StudentLifecycleNotificationAudience(IRepository<IdentityUser, Guid> users, IRepository<IdentityRole, Guid> roles,
 	IRepository<StudentOnboardingCase, Guid> cases, IAsyncQueryableExecuter queries, AdminPermissionAccess identities,
 	IPermissionChecker permissions, ICurrentPrincipalAccessor principals, IUserScopeService scopes,
-	AdmissionApplicationScopeAccessService admissions, IClock clock) : ITransientDependency
+	AdmissionApplicationScopeAccessService admissions, IClock clock, IUserPermissionDenyStore permissionDenies) : ITransientDependency
 {
 	internal static string PermissionFor(string sourceType) => sourceType == ParentRegistrationSource
 		? ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View
@@ -48,25 +48,42 @@ public sealed class StudentLifecycleNotificationAudience(IRepository<IdentityUse
 		else if (captured.Length > 0) eligible = eligible.Where(user => Enumerable.Contains(captured, user.Id));
 		var candidates = await queries.ToListAsync(eligible.OrderBy(user => user.Id)
 			.Select(user => new { user.Id, user.LockoutEnabled, user.LockoutEnd }), token);
-		var audience = new List<NotificationRecipientRefDto>();
-		foreach (var candidate in candidates)
+		if (candidates.Count == 0) return [];
+		return await identities.WithActiveRoleSnapshotAsync(candidates.Select(candidate => candidate.Id).ToArray(), async rolesByUser =>
 		{
-			if (candidate.LockoutEnabled && candidate.LockoutEnd > now) continue;
-			var id = candidate.Id;
-			var names = await identities.GetRolesAsync(id);
-			if (names == null || !names.Any(name => EmployeeRoleAudience.ForRoleName(name) == EmployeeRoleAudience.Employee)) continue;
-			var claims = new[] { new Claim(AbpClaimTypes.UserId, id.ToString()), new Claim(AbpClaimTypes.TenantId, tenantId.ToString()) }
-				.Concat(names.Select(name => new Claim(AbpClaimTypes.Role, name)));
-			var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "StudentLifecycleNotification", AbpClaimTypes.UserName, AbpClaimTypes.Role));
-			using var actor = principals.Change(principal);
-			if (!await permissions.IsGrantedAsync(principal, PermissionFor(context.SourceType))) continue;
-			var scopedIds = context.SourceType == ParentRegistrationSource
-				? (await admissions.GetScopedApplicationsAsync()).Select(application => application.Id)
-				: (await ReadableCasesAsync(tenantId, await scopes.GetUserScopeAsync(id, token))).Select(item => item.Id);
-			if (await queries.AnyAsync(scopedIds.Where(candidate => candidate == targetId), token))
-				audience.Add(new(context.SourceType == ParentRegistrationSource ? "AdmissionsStaff" : "OnboardingStaff", UserId: id));
-		}
-		return audience;
+			await permissionDenies.LoadForCurrentUnitOfWorkAsync(rolesByUser
+				.Where(pair => !pair.Value.Contains(AdminPermissionAccess.RoleName, StringComparer.OrdinalIgnoreCase))
+				.Select(pair => pair.Key).ToArray());
+			var scopesByUser = await scopes.GetUserScopesAsync(rolesByUser.Keys.ToArray(), token);
+			var scopedChecks = new List<IQueryable<Guid>>();
+			foreach (var candidate in candidates)
+			{
+				if (candidate.LockoutEnabled && candidate.LockoutEnd > now) continue;
+				var id = candidate.Id;
+				if (!rolesByUser.TryGetValue(id, out var names) || !scopesByUser.TryGetValue(id, out var scope)) continue;
+				if (!names.Any(name => EmployeeRoleAudience.ForRoleName(name) == EmployeeRoleAudience.Employee)) continue;
+				var claims = new[] { new Claim(AbpClaimTypes.UserId, id.ToString()), new Claim(AbpClaimTypes.TenantId, tenantId.ToString()) }
+					.Concat(names.Select(name => new Claim(AbpClaimTypes.Role, name)));
+				var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "StudentLifecycleNotification", AbpClaimTypes.UserName, AbpClaimTypes.Role));
+				using var actor = principals.Change(principal);
+				if (!await permissions.IsGrantedAsync(principal, PermissionFor(context.SourceType))) continue;
+				var scopedIds = context.SourceType == ParentRegistrationSource
+					? (await admissions.GetScopedApplicationsAsync()).Select(application => application.Id)
+					: (await ReadableCasesAsync(tenantId, scope)).Select(item => item.Id);
+				// Capture the existing actor-specific scope predicate, then evaluate the exact
+				// record checks together. Never replace the owning feature permission check.
+				scopedChecks.Add(scopedIds.Where(candidate => candidate == targetId).Select(_ => id));
+			}
+			var audience = new List<NotificationRecipientRefDto>();
+			foreach (var batch in scopedChecks.Chunk(16))
+			{
+				var combined = batch.Aggregate((left, right) => left.Concat(right));
+				var allowed = await queries.ToListAsync(combined, token);
+				audience.AddRange(allowed.Select(id => new NotificationRecipientRefDto(
+					context.SourceType == ParentRegistrationSource ? "AdmissionsStaff" : "OnboardingStaff", UserId: id)));
+			}
+			return (IReadOnlyList<NotificationRecipientRefDto>)audience;
+		});
 	}
 
 	internal async Task<IQueryable<StudentOnboardingCase>> ReadableCasesAsync(Guid tenantId, UserScopeContext scope) =>

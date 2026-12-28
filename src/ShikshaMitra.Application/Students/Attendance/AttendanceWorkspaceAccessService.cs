@@ -59,6 +59,16 @@ public class AttendanceWorkspaceAccessService(IUserScopeAccessService scopes,
 	public Task EnsureCanMarkClassAsync(Guid yearId, Guid standardId, Guid divisionId) =>
 		EnsureCanReadClassAsync(yearId, standardId, divisionId);
 
+	/// <summary>Office review is separate from the assigned-class teacher role.</summary>
+	public async Task<bool> CanReviewCorrectionsAsync(Guid yearId) =>
+		await IsAdminAsync() || (await AssignedClassesAsync(yearId)).Count == 0;
+
+	public async Task EnsureCanReviewCorrectionAsync(Guid yearId, Guid standardId, Guid divisionId)
+	{
+		if (!await CanReviewCorrectionsAsync(yearId)) throw new AbpAuthorizationException();
+		await scope.EnsureCanAccessAttendanceScopeAsync(yearId, standardId, divisionId, "review attendance correction");
+	}
+
 	public async Task<IQueryable<AttendanceDay>> ApplyReadScopeAsync(IQueryable<AttendanceDay> query)
 	{
 		if (await IsAdminAsync()) return query;

@@ -5,5 +5,5 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<StudentCredentialEmailRequest> StudentCredentialEmailRequests { get; set; }
+	public DbSet<StudentCredentialEmailRequest> StudentCredentialEmailRequests => Set<StudentCredentialEmailRequest>();
 }

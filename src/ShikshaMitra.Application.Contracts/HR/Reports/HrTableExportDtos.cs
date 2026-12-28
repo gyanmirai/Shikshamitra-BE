@@ -28,10 +28,12 @@ public class HrTableExportStatus
 	public int RowCount { get; set; }
 	public DateTimeOffset ExpiresAt { get; set; }
 }
+public sealed record HrReportFile(System.IO.Stream Content, string ContentType, string FileName, long? Length = null);
+
 public interface IHrTableExportAppService : IApplicationService
 {
 	Task<HrTableExportStatus> CreateAsync(HrTableExportRequest request);
 	Task<HrTableExportStatus> GetAsync(Guid id);
-	Task<HrReportDownloadDto> DownloadAsync(Guid id);
+	Task<HrReportFile> DownloadAsync(Guid id);
 	Task CancelAsync(Guid id);
 }

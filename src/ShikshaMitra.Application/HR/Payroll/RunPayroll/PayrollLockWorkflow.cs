@@ -24,7 +24,6 @@ public partial class PayrollLockWorkflow(
 	HrAuditWriter auditWriter,
 	PayrollIneligibleRowCleaner ineligibleRowCleaner,
 	PayrollScopedEmployeeResolver scopedEmployeeResolver,
-	PayrollRunSnapshotStore snapshotStore,
 	IUnitOfWorkManager uows,
 	PayrollSnapshotLockProvider snapshotLockProvider,
 	PayrollLockBatchProcessor batchProcessor,
@@ -33,6 +32,7 @@ public partial class PayrollLockWorkflow(
 	PayrollAcademicYearScopeResolver academicYearScopeResolver,
 	PayrollLockReceipts lockReceipts,
 	PayrollSubmissionEvidence submissionEvidence,
+	PayrollFinanceFunding funding,
 	IPayrollInputRevisionStore revisions,
 	IGuidGenerator guidGenerator,
 	ILogger<PayrollLockWorkflow> logger)

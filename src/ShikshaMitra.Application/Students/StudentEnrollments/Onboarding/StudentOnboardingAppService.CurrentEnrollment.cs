@@ -46,8 +46,8 @@ public partial class StudentOnboardingAppService
 		{
 			if (!byId.TryGetValue(item.StudentEnrollmentId!.Value, out var enrollment) ||
 				enrollment.StudentId != item.StudentId || enrollment.AcademicYearId != item.AcademicYearId) continue;
-			var locked = enrollment.StudentProperties.TryGetValue("IdentifierLocked:roll", out var flag) &&
-				bool.TryParse(flag?.ToString(), out var studentLocked) && studentLocked;
+			var locked = StudentRollNumberLock.IsLocked(enrollment.StudentProperties, enrollment.AcademicYearId, enrollment.DivisionId,
+				enrollment.AcademicYearId, enrollment.DivisionId);
 			locked |= item.DivisionId == enrollment.DivisionId && item.IsIdentifierLocked("roll") ||
 				IsIdentifierGroupLocked(enrollment.DivisionProperties, enrollment.AcademicYearId, "roll");
 			result[item.Id] = new(enrollment.AcademicYearId, enrollment.StandardId, enrollment.StandardName, enrollment.DivisionId,

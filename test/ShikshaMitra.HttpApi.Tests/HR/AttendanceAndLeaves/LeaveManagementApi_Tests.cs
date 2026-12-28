@@ -411,6 +411,13 @@ public partial class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		attachment.FileContent.ShouldBe(proof);
 		attachment.ContentType.ShouldBe("image/png");
 		(await admin.GetByteArrayAsync($"{detail.AttachmentUrl}/download")).ShouldBe(proof);
+
+		using var employeeClient = CreateClientAs(employee.UserId!.Value);
+		employeeClient.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "teacher");
+		var own = await employeeClient.GetFromJsonAsync<LeaveRequestDetailsResponse>($"{BaseUrl}/my/{created.Id}", JsonOptions);
+		own.ShouldNotBeNull();
+		own.AttachmentUrl.ShouldBe($"{BaseUrl}/my/{created.Id}/attachment");
+		(await employeeClient.GetByteArrayAsync($"{own.AttachmentUrl}/download")).ShouldBe(proof);
 	}
 
 	[Theory]

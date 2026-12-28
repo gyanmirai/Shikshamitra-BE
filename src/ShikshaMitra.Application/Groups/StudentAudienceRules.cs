@@ -40,6 +40,36 @@ public partial class StudentAudienceRules(
     internal async Task<IQueryable<Student>> ApplyAsync(IQueryable<Student> students, Guid academicYearId,
         List<StudentRuleDto> rules)
     {
+        var groups = AudienceRuleLogic.SplitOrGroups(rules, rule => rule.Conjunction);
+        if (groups.Count <= 1)
+            return await ApplyAndRulesAsync(students, academicYearId, rules);
+
+        // A branch without a restricted condition cannot bypass the permissions or profile scope
+        // required by another branch of the same audience.
+        var fields = rules.Select(rule => (int)rule.Field).ToHashSet();
+        foreach (var source in RuleFieldsAppService.RestrictedStudentFields)
+        {
+            if (source.Fields.Any(field => fields.Contains(field.FieldValue)) &&
+                !await AuthorizationService.IsGrantedAsync(source.Permission))
+                return students.Where(_ => false);
+        }
+
+        if (rules.Any(rule => ScopedProfileFields.Contains(rule.Field)))
+            students = await studentScope.ApplyCurrentUserScopeAsync(students);
+
+        IQueryable<Guid>? matchingIds = null;
+        foreach (var group in groups)
+        {
+            var matched = (await ApplyAndRulesAsync(students, academicYearId, group)).Select(student => student.Id);
+            matchingIds = matchingIds == null ? matched : matchingIds.Concat(matched);
+        }
+
+        return students.Where(student => matchingIds!.Contains(student.Id));
+    }
+
+    private async Task<IQueryable<Student>> ApplyAndRulesAsync(IQueryable<Student> students, Guid academicYearId,
+        List<StudentRuleDto> rules)
+    {
         if (rules.Any(rule => ScopedProfileFields.Contains(rule.Field)))
         {
             if (!await AuthorizationService.IsGrantedAsync(RuleFieldsAppService.StudentRecordsView))

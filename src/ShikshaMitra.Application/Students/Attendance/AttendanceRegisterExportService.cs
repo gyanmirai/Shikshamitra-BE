@@ -62,6 +62,7 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 			throw new BusinessException(Invalid);
 		input.StartDate = input.StartDate.Date;
 		input.EndDate = input.EndDate.Date;
+		AttendanceEnhancedReport.Normalize(input, definition);
 		// Eligible Register jobs created before the daily reports have no discriminator in their saved request.
 		input.ReportType = definition.Summary ? definition.ReportType : null;
 	}
@@ -80,12 +81,17 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 	{
 		var definition = Definition(input.ReportType);
 		await register.EnsureExportSubjectsAsync(input, subjects, definition.SingleMonth);
-		if (definition.Gender || input.Gender != null) await dimensions.EnsureGenderVisibleAsync(input.AcademicYearId, subjects);
+		if (definition.Gender || input.Gender != null || input.Criteria is { Genders.Length: > 0 } || input.Criteria != null && !definition.Summary)
+			await dimensions.EnsureGenderVisibleAsync(input.AcademicYearId, subjects);
 	}
 
 	internal async Task EnsureHasRowsAsync(AttendanceRegisterExportInput input, AttendanceReportDefinition definition)
 	{
-		if (definition.Summary)
+		if (input.Criteria != null)
+		{
+			if ((await ReadReportAsync(input, definition)).Rows.Count == 0) throw new BusinessException(NoRows);
+		}
+		else if (definition.Summary)
 		{
 			if ((await ReadSummaryAsync(input, definition)).Rows.Count == 0) throw new BusinessException(NoRows);
 		}
@@ -98,16 +104,17 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 
 	internal async Task<AttendanceReportPreviewDto> PreviewAsync(AttendanceReportRequest input, AttendanceReportDefinition definition)
 	{
-		var data = await ReadSummaryAsync(input, definition);
-		return new() { Columns = data.Columns, TotalCount = data.Rows.Count, Rows = data.Rows.Skip(input.SkipCount)
-			.Take(Math.Clamp(input.MaxResultCount, 1, 100)).Select(row => ToDisplayRow(data.Columns, row)).ToList() };
+		var data = await ReadReportAsync(input, definition);
+		var rows = data.Rows.Skip(input.SkipCount).Take(Math.Clamp(input.MaxResultCount, 1, 100)).Select(row => ToDisplayRow(data.Columns, row)).ToList();
+		if (input.Criteria != null) rows = ReportDateTimeDisplay.FormatRows(rows, data.Columns.Select(column => (column, column)));
+		return new() { Columns = data.Columns, TotalCount = data.Rows.Count, Rows = rows, Summary = data.Summary };
 	}
 
 	internal async Task<AttendanceExportData> ReadAsync(AttendanceRegisterExportInput input)
 	{
 		var definition = Definition(input.ReportType);
 		AttendanceExportData data;
-		if (definition.Summary) data = await ReadSummaryAsync(input, definition);
+		if (definition.Summary || input.Criteria != null) data = await ReadReportAsync(input, definition);
 		else
 		{
 			var rows = await register.ReadExportRowsAsync(input, maxRows: 100_000);
@@ -119,16 +126,42 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 	private Task<AttendanceExportData> ReadSummaryAsync(AttendanceReportRequest input, AttendanceReportDefinition definition) =>
 		definition.Daily ? dailyStrength.ReadAsync(input, definition.Gender) : monthlyStrength.ReadAsync(input, definition);
 
+	private async Task<AttendanceExportData> ReadReportAsync(AttendanceReportRequest input, AttendanceReportDefinition definition)
+	{
+		if (input.Criteria is not { } criteria) return await ReadSummaryAsync(input, definition);
+		if (definition.Summary) return AttendanceEnhancedReport.Summarize(await ReadSummaryAsync(input, definition), criteria, definition);
+		await dimensions.EnsureGenderVisibleAsync(input.AcademicYearId, []);
+		var rows = (await register.ReadExportRowsAsync(input, 100_000)).Where(row => AttendanceEnhancedReport.RegisterMatches(row, criteria)).ToList();
+		if (criteria.Genders.Length > 0)
+		{
+			var genders = await dimensions.ReadGendersAsync(rows.Select(row => row.StudentId).Distinct().ToArray(), input.AcademicYearId);
+			rows = rows.Where(row => AttendanceEnhancedReport.GenderMatches(criteria.Genders, genders.GetValueOrDefault(row.StudentId))).ToList();
+		}
+		var gr = await dimensions.ReadGrNumbersAsync(input.AcademicYearId, rows.Select(row => row.StudentId).Distinct().ToArray());
+		var labels = await dimensions.ReadLabelsAsync(rows.SelectMany(row => row.ReportDivisionIds).Distinct().ToArray());
+		var values = rows.Select(row =>
+		{
+			var placements = row.ReportDivisionIds.Where(labels.ContainsKey).Select(id => labels[id]).ToArray();
+			string Join(Func<AttendanceStrengthDivisionLabel, string> field) => string.Join(", ", placements.Select(field).Distinct().Order(StringComparer.OrdinalIgnoreCase));
+			return new object?[] { gr.GetValueOrDefault(row.StudentId), row.FullName, Join(label => label.BoardName), Join(label => label.MediumName),
+				Join(label => label.ClassName), Join(label => label.DivisionName), row.RollNo, row.ExpectedDays, row.RecordedDays, row.PresentDays, row.RecordedDays - row.PresentDays, row.MissingDays, row.PresentCredit,
+				row.Percentage is { } percentage ? $"{percentage.ToString("0.00", CultureInfo.InvariantCulture)}%" : "Not Available",
+				AttendanceEnhancedReport.RegisterRecording(row), AttendanceEnhancedReport.RegisterAttendance(row) };
+		}).ToList();
+		return new(AttendanceEnhancedReport.RegisterColumns, values, rows.Select(row => row.EnrollmentId).ToArray(), AttendanceEnhancedReport.RegisterTotals(rows));
+	}
+
 	internal async Task<AcademicReportPreviewDto> PreparePdfAsync(AttendanceRegisterExportInput input)
 	{
+		var paths = input.Criteria == null ? null : await register.GetExportPathsAsync(input);
 		var report = new AcademicReportPreviewDto
 		{
-			ReportType = Definition(input.ReportType).Title,
+			ReportType = Definition(input.ReportType).DisplayTitle(input.Criteria != null),
 			NormalizedFilters = new()
 			{
 				AcademicYearId = input.AcademicYearId,
-				ClassIds = input.StandardId is { } standard ? [standard] : null,
-				DivisionIds = input.DivisionId is { } division ? [division] : null
+				ClassIds = paths?.Select(path => path.Standard).Distinct().ToList() ?? (input.StandardId is { } standard ? [standard] : null),
+				DivisionIds = paths?.Select(path => path.Division).Distinct().ToList() ?? (input.DivisionId is { } division ? [division] : null)
 			}
 		};
 		await identity.PrepareAsync(report, input.BoardId, input.EducationMediumId);
@@ -144,7 +177,7 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 			AttendanceReportPeriod.Month => ("Month", input.StartDate.ToString("yyyy-MM", CultureInfo.InvariantCulture)),
 			_ => ("Date range", FormattableString.Invariant($"{input.StartDate:dd-MM-yyyy} to {input.EndDate:dd-MM-yyyy}"))
 		};
-		var gender = input.Gender == "NotRecorded" ? AttendanceStrengthReportDimensions.NotRecorded : input.Gender;
+		var gender = input.Criteria is { Genders.Length: > 0 } criteria ? string.Join(", ", criteria.Genders.Select(value => value == "NotRecorded" ? "Not Recorded" : value)) : input.Gender == "NotRecorded" ? AttendanceStrengthReportDimensions.NotRecorded : input.Gender;
 		var displayRows = data.Rows.Select(row => data.Columns.Zip(row, (column, value) =>
 			value is string text ? ReportDateTimeDisplay.FormatCell(column, text) : value).ToArray());
 		if (input.Format == Excel)
@@ -154,10 +187,16 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 			var scope = new List<ExcelRow> { ExcelRowFor([scopeLabel, range]) };
 			if (gender != null) scope.Add(ExcelRowFor(["Gender", gender]));
 			if (definition.MonthlyAttendance) scope.Add(ExcelRowFor(["Attendance counts", "Student-days"]));
+			if (input.Criteria is { } filters)
+			{
+				if (filters.AttendanceStatuses.Length > 0) scope.Add(ExcelRowFor(["Attendance Status", string.Join(", ", filters.AttendanceStatuses)]));
+				if (filters.RecordingStatuses.Length > 0) scope.Add(ExcelRowFor(["Recording Status", string.Join(", ", filters.RecordingStatuses)]));
+			}
+			if (data.Summary != null) scope.AddRange(data.Summary.Select(item => ExcelRowFor([item.Key, item.Value])));
 			scope.Add(ExcelRowFor(["Assigned classes only", input.AssignedClassesOnly]));
 			return excel.GenerateExcelAsBytes(new ExcelDocument
 			{
-				Sheets = [new() { SheetName = definition.SheetName, Rows = table }, new() { SheetName = "Report scope", Rows = scope }]
+				Sheets = [new() { SheetName = input.Criteria == null ? definition.SheetName : definition.DisplayTitle(true), Rows = table }, new() { SheetName = "Report scope", Rows = scope }]
 			});
 		}
 
@@ -167,6 +206,20 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 		report.Rows = displayRows.Select(row => ToDisplayRow(data.Columns, row)).ToList();
 		var subtitle = gender == null ? $"Attendance Report • {range}" : $"Attendance Report • {range} • {gender}";
 		if (definition.MonthlyAttendance) subtitle += " • Attendance counts in student-days";
+		if (data.Summary != null)
+		{
+			var totals = new Dictionary<string, decimal>();
+			foreach (var (label, value) in data.Summary)
+				if (decimal.TryParse(value.TrimEnd('%'), NumberStyles.Number, CultureInfo.InvariantCulture, out var number)) totals[label] = number;
+			if (input.Criteria is { } filters)
+			{
+				var descriptions = new List<string>();
+				if (filters.AttendanceStatuses.Length > 0) descriptions.Add($"Attendance Status: {string.Join(", ", filters.AttendanceStatuses)}");
+				if (filters.RecordingStatuses.Length > 0) descriptions.Add($"Recording Status: {string.Join(", ", filters.RecordingStatuses)}");
+				report.FilterSummary = string.Join(" • ", descriptions);
+			}
+			return pdf.GenerateScopedTabularReportPdf(report, subtitle, totals);
+		}
 		return pdf.GenerateTabularReportPdf(report, subtitle, []);
 	}
 
@@ -194,6 +247,13 @@ internal sealed record AttendanceReportDefinition(string ReportType, string JobT
 	public bool Daily => Period == AttendanceReportPeriod.Day;
 	public bool Monthly => Period is AttendanceReportPeriod.Month or AttendanceReportPeriod.MonthRange;
 	public bool SingleMonth => Period == AttendanceReportPeriod.Month;
+	internal string DisplayTitle(bool enhanced) => !enhanced ? Title : ReportType switch
+	{
+		"EligibleRegister" => "Student Attendance Register", "DailyStrengthAttendanceSummary" => "Daily Attendance Summary",
+		"DailyStrengthGenderSummary" => "Daily Attendance by Gender", "MonthlyStrengthAttendanceSummary" => "Monthly Attendance Summary",
+		"MonthlyStrengthSummary" => "Monthly Student Strength", _ => "Student Strength Trend"
+	};
+	internal string DisplayFileStem(bool enhanced) => enhanced ? DisplayTitle(true).ToLowerInvariant().Replace(' ', '-') : FileStem;
 }
 
-internal sealed record AttendanceExportData(string[] Columns, List<object?[]> Rows, Guid[] Subjects);
+internal sealed record AttendanceExportData(string[] Columns, List<object?[]> Rows, Guid[] Subjects, Dictionary<string, string>? Summary = null);

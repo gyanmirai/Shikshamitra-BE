@@ -11,6 +11,10 @@ public static class EmployeeSearchProjection
 	public static Expression<Func<Employee, EmployeeSummary>> Summary => employee => new EmployeeSummary
 		{
 			Id = employee.Id,
+			HasSubsequentEmployment = employee.HasSubsequentEmployment,
+			IsRehire = employee.PreviousEmploymentId.HasValue,
+			AwaitingRehireApproval = employee.AwaitingRehireApproval,
+			StatusEffectiveDate = employee.StatusEffectiveDate,
 			UserId = employee.UserId,
 			RoleName = employee.Role != null ? employee.Role.Name : null,
 			FullName = JoinNameParts(employee.FirstName, employee.LastName),

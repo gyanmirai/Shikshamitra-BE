@@ -10,10 +10,11 @@ using Volo.Abp.TenantManagement;
 
 namespace ShikshaMitra.EntityFrameworkCore.HostTenants;
 
-public class EfCoreHostTenantQueryRepository(IDbContextProvider<ShikshaMitraDbContext> provider)
+public class EfCoreHostTenantQueryRepository(IDbContextProvider<ShikshaMitraDbContext> provider,
+	IDbContextProvider<AccessReadDbContext> access)
 	: IHostTenantQueryRepository, ITransientDependency
 {
-	public async Task<bool> IsActiveAsync(Guid id) => await (await provider.GetDbContextAsync()).Tenants.AsNoTracking()
+	public async Task<bool> IsActiveAsync(Guid id) => await (await access.GetDbContextAsync()).Tenants.AsNoTracking()
 		.Where(x => x.Id == id).Select(x => EF.Property<bool>(x, HostTenantConsts.IsActiveProperty)).SingleOrDefaultAsync();
 
 	public async Task<(long Count, System.Collections.Generic.List<Tenant> Items)> GetPageAsync(

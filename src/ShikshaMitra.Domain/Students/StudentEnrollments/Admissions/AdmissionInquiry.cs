@@ -28,6 +28,7 @@ public class AdmissionInquiry : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public Guid? DuplicateOfId { get; private set; }
 	public DateTime? ContactedAt { get; private set; }
 	public DateTime? LastActivityAt { get; private set; }
+	public DateTime? NextEmailDueAt { get; private set; }
 	public string? FormResponseSnapshotJson => this.GetProperty<string>(FormResponseSnapshotProperty);
 	public Guid? FormResponseDefinitionId => this.GetProperty<Guid?>("AdmissionFormResponseDefinitionId");
 
@@ -91,11 +92,52 @@ public class AdmissionInquiry : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		if (status == AdmissionInquiryStatus.Interested && !this.GetProperty<DateTime?>("QualificationEmailRequestedAt").HasValue)
 		{
 			this.SetProperty("QualificationEmailRequestedAt", DateTime.UtcNow);
+			RefreshNextEmailDueAt();
 			AddDistributedEvent(new AdmissionInquiryInterestedEto(Id, TenantId));
 		}
 		Status = status;
 		DuplicateOfId = duplicateOfId;
 		LastActivityAt = DateTime.UtcNow;
+	}
+
+	public DateTime? GetQualificationEmailDueAt()
+	{
+		var requested = this.GetProperty<DateTime?>("QualificationEmailRequestedAt");
+		if (!requested.HasValue || this.GetProperty<string>("QualificationEmailStatus") is
+			"Sent" or "Queued" or "Skipped" or "Failed" or "NeedsReview") return null;
+		return this.GetProperty<DateTime?>("QualificationEmailNextAttemptAt") ?? requested;
+	}
+
+	public DateTime? GetAcknowledgementEmailDueAt()
+	{
+		var requested = this.GetProperty<DateTime?>("AcknowledgementEmailRequestedAt");
+		if (!requested.HasValue || this.GetProperty<string>("AcknowledgementEmailStatus") is not
+			("Pending" or "PendingApproval" or "Processing")) return null;
+		return this.GetProperty<DateTime?>("AcknowledgementEmailNextAttemptAt") ?? requested;
+	}
+
+	public void SetQualificationEmailState(string status, string message, DateTime? nextAttemptAt = null)
+	{
+		this.SetProperty("QualificationEmailStatus", status);
+		this.SetProperty("QualificationEmailMessage", message);
+		if (nextAttemptAt.HasValue) this.SetProperty("QualificationEmailNextAttemptAt", nextAttemptAt);
+		RefreshNextEmailDueAt();
+	}
+
+	public void SetAcknowledgementEmailState(string status, DateTime? nextAttemptAt = null)
+	{
+		this.SetProperty("AcknowledgementEmailStatus", status);
+		this.SetProperty("AcknowledgementEmailNextAttemptAt", nextAttemptAt);
+		RefreshNextEmailDueAt();
+	}
+
+	private void RefreshNextEmailDueAt()
+	{
+		var qualification = GetQualificationEmailDueAt();
+		var acknowledgement = GetAcknowledgementEmailDueAt();
+		NextEmailDueAt = qualification.HasValue && acknowledgement.HasValue
+			? (qualification <= acknowledgement ? qualification : acknowledgement)
+			: qualification ?? acknowledgement;
 	}
 
 	public void LinkIdentity(Guid familyId, Guid applicantId)

@@ -81,7 +81,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		entry.Changes.Single(change => change.Field == "Service start").After.ShouldBe("2026-01-01");
 		var older = await service.GetHistoryAsync(input.StudentId,
 			new() { AcademicYearId = input.AcademicYearId, MaxResultCount = 1, SkipCount = 1 });
-		older.Items.Single().Action.ShouldBe("Fee structure assigned");
+		older.Items.Single().Action.ShouldBe("Assigned from Finance");
 		using var outsideTenant = _currentTenant.Change(Guid.NewGuid());
 		(await Should.ThrowAsync<BusinessException>(() => service.GetHistoryAsync(input.StudentId,
 			new() { AcademicYearId = input.AcademicYearId }))).Code.ShouldBe(AssignmentErrorCodes.EnrollmentRequired);

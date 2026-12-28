@@ -114,7 +114,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         published.ConcessionPolicyVersionId.ShouldBeNull();
         published.PublicationReview!.IsReady.ShouldBeTrue();
         published.PublicationReview.PolicyLabels.ShouldNotContainKey("concession");
-        published.PublicationReview.Schedules.Single().Installments.Sum(x => x.CalculatedAmount).ShouldBe(1000.01m);
+        published.PublicationReview.Schedules.Single().Installments.Sum(x => x.CalculatedAmount).ShouldBe(1001m);
     }
 
     [Fact]
@@ -440,22 +440,27 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
         var (year, standardId, metadata, _) = await SeedStandardAsync();
         var stageId = (await _standardRepo.GetAsync(standardId)).EducationMediumStageId;
+        var academicOrder = new[]
+        {
+            "Nursery", "LKG", "UKG", "Class 1", "Class 2", "Class 3", "Class 4", "Class 5",
+            "Class 6", "Class 7", "Class 8", "Class 9", "Class 10", "Class 11", "Class 12"
+        };
         var names = new[]
         {
             "LKG", "Class 12", "Class 1", "Class 10", "Class 6", "Class 9", "Class 7",
             "Class 4", "UKG", "Class 11", "Nursery", "Class 2", "Class 5", "Class 3", "Class 8"
         };
         foreach (var name in names)
-            await _standardRepo.InsertAsync(new Standard(Guid.NewGuid(), TestTenantId, name, 6, stageId, null), autoSave: true);
+        {
+            var standard = new Standard(Guid.NewGuid(), TestTenantId, name, 6, stageId, null);
+            standard.SetSortOrder(Array.IndexOf(academicOrder, name) + 1);
+            await _standardRepo.InsertAsync(standard, autoSave: true);
+        }
 
         var result = await GetRequiredService<IFeeStructureMetadataAppService>().GetListAsync(year);
         result.Items.Single(item => item.Id == metadata).Classes.Select(item => item.Name)
             .Where(names.Contains)
-            .ShouldBe(new[]
-            {
-                "Nursery", "LKG", "UKG", "Class 1", "Class 2", "Class 3", "Class 4", "Class 5",
-                "Class 6", "Class 7", "Class 8", "Class 9", "Class 10", "Class 11", "Class 12"
-            });
+            .ShouldBe(academicOrder);
     }
 
     [Fact]

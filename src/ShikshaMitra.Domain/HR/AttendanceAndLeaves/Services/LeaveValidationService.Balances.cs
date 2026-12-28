@@ -129,11 +129,16 @@ public partial class LeaveValidationService
 
 	public async Task EnsureCancellationAllowedAsync(EmployeeLeave leave)
 	{
-		if ((leave.ApprovedPaidType ?? leave.PaidType) != LeavePaidType.Paid) return;
+		if (await IsPaidYearSettledAsync(leave))
+			throw new BusinessException(HRErrorCodes.LeaveYearEndSettlementAlreadyFinalized);
+	}
+
+	public async Task<bool> IsPaidYearSettledAsync(EmployeeLeave leave)
+	{
+		if ((leave.ApprovedPaidType ?? leave.PaidType) != LeavePaidType.Paid) return false;
 
 		var policy = await _leavePolicyRepository.GetAsync(leave.LeavePolicyId);
-		if ((await _carryForwardBalanceReader.GetPaidSettlementAsync(leave.EmployeeId, policy.AcademicYearId)).IsClosed)
-			throw new BusinessException(HRErrorCodes.LeaveYearEndSettlementAlreadyFinalized);
+		return (await _carryForwardBalanceReader.GetPaidSettlementAsync(leave.EmployeeId, policy.AcademicYearId)).IsClosed;
 	}
 
 	private Task<AnnualPaidSettlement> PaidSettlementAsync(Guid employeeId, Guid academicYearId, LeavePaidType type) =>

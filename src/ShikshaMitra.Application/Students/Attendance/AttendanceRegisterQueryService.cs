@@ -59,6 +59,11 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 
 	private async Task<IQueryable<Division>> ReadSelectedDivisionsAsync(AttendanceRegisterInput input, Guid[]? assignedDivisions)
 	{
+		var criteria = (input as AttendanceReportRequest)?.Criteria;
+		var boards = criteria?.BoardIds ?? [];
+		var mediums = criteria?.MediumIds ?? [];
+		var classes = criteria?.ClassIds ?? [];
+		var selected = criteria?.DivisionIds ?? [];
 		var selectedDivisions = (await divisions.GetQueryableAsync()).Where(d => d.TenantId == CurrentTenant.Id &&
 			d.Standard.TenantId == CurrentTenant.Id && d.Standard.EducationMediumStage.TenantId == CurrentTenant.Id &&
 			d.Standard.EducationMediumStage.EducationMedium.TenantId == CurrentTenant.Id &&
@@ -66,7 +71,10 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 			d.Standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId == input.AcademicYearId &&
 			(!input.BoardId.HasValue || d.Standard.EducationMediumStage.EducationMedium.EducationBoardId == input.BoardId) &&
 			(!input.EducationMediumId.HasValue || d.Standard.EducationMediumStage.EducationMediumId == input.EducationMediumId) &&
-			(!input.StandardId.HasValue || d.StandardId == input.StandardId) && (!input.DivisionId.HasValue || d.Id == input.DivisionId));
+			(!input.StandardId.HasValue || d.StandardId == input.StandardId) && (!input.DivisionId.HasValue || d.Id == input.DivisionId) &&
+			(boards.Length == 0 || Enumerable.Contains(boards, d.Standard.EducationMediumStage.EducationMedium.EducationBoardId)) &&
+			(mediums.Length == 0 || Enumerable.Contains(mediums, d.Standard.EducationMediumStage.EducationMediumId)) &&
+			(classes.Length == 0 || Enumerable.Contains(classes, d.StandardId)) && (selected.Length == 0 || Enumerable.Contains(selected, d.Id)));
 		return assignedDivisions == null ? selectedDivisions : selectedDivisions.Where(d => Enumerable.Contains(assignedDivisions, d.Id));
 	}
 
@@ -90,13 +98,8 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 		var historicalCandidates = new List<StudentEnrollment>();
 		if (authorizedDivisionIds.Length > 0)
 		{
-			var candidates = yearEnrollments.Where(e => e.AttendancePlacementHistoryJson != "[]" && !currentMembers.Any(member => member.Id == e.Id));
-			if (authorizedDivisionIds.Length == 1)
-			{
-				var division = authorizedDivisionIds[0].ToString();
-				candidates = candidates.Where(e => e.AttendancePlacementHistoryJson.Contains(division));
-			}
-			else candidates = candidates.Where(e => authorizedDivisions.Any(d => e.AttendancePlacementHistoryJson.Contains(d.Id.ToString().ToLower())));
+			var candidates = yearEnrollments.Where(e => e.AttendancePlacementDivisionIds.Any(id => Enumerable.Contains(authorizedDivisionIds, id)) &&
+				!currentMembers.Any(member => member.Id == e.Id));
 			historicalCandidates = await AsyncExecuter.ToListAsync(candidates, cancellationToken);
 		}
 		// Filter dated paths before counting/paging; an old division outside this range must not create an empty page.
@@ -221,7 +224,7 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 	}
 
 	internal static bool QualifiesBelowTarget(AttendanceSummaryDto row) =>
-		!row.IsProvisional && row.MissingDays == 0 && row.Percentage.HasValue && row.IsBelowThreshold;
+		row.Percentage.HasValue && row.IsBelowThreshold;
 
 	public async Task<List<AttendanceSummaryDto>> BuildRowsAsync(Guid yearId, DateTime start, DateTime end, IReadOnlyCollection<StudentEnrollment> members,
 		Guid? standardId = null, Guid? divisionId = null, bool includeDaily = false, IReadOnlySet<(Guid Standard, Guid Division)>? allowedPaths = null,
@@ -235,6 +238,7 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 		return slices.GroupBy(s => s.EnrollmentId).Select(group =>
 		{
 			var row = group.First();
+			row.ReportDivisionIds = group.SelectMany(item => item.ReportDivisionIds).Distinct().ToArray();
 			if (!group.Skip(1).Any())
 			{
 				row.IsProvisional |= partial.Contains(row.EnrollmentId);

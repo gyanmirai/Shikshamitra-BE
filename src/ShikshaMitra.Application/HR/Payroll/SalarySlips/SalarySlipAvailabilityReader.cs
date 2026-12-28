@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 
@@ -17,6 +18,13 @@ public class SalarySlipAvailabilityReader(SalarySlipIssuedReader issuedReader,
 	PayrollScopedEmployeeResolver scopeResolver, PayrollAcademicYearScopeResolver academicYears)
 	: ApplicationService, ITransientDependency
 {
+	private sealed record PreviewState(Guid Id, string Status, Guid InputRevision, ExtraPropertyDictionary ExtraProperties)
+		: IHasExtraProperties
+	{
+		public bool HasCurrentCalculationVersion =>
+			this.GetProperty<int>(PayrollPreviewRun.CalculationVersionProperty, 0) == PayrollPreviewRun.CurrentCalculationVersion;
+	}
+
 	public async Task<SalarySlipAvailabilityDto> GetAsync(Guid employeeId, string monthYear, Guid? academicYearId)
 	{
 		await issuedReader.EnsureEmployeeAsync(employeeId);
@@ -34,14 +42,15 @@ public class SalarySlipAvailabilityReader(SalarySlipIssuedReader issuedReader,
 		}
 		var academicYear = await academicYears.ResolveAsync(academicYearId, year, monthNumber);
 
-		var scoped = await scopeResolver.GetScopedPayrollEmployeesAsync(year, monthNumber, false);
-		if (!scoped.Any(x => x.Id == employeeId)) return Describe(employeeId, month, "UNAVAILABLE");
-		var fingerprint = PayrollPreviewRunAppService.ScopeFingerprint(scoped.Select(employee => employee.Id));
+		var eligibleIds = await scopeResolver.ReadScopedEligibleIdsAsync(year, monthNumber);
+		if (!eligibleIds.Contains(employeeId)) return Describe(employeeId, month, "UNAVAILABLE");
+		var fingerprint = PayrollPreviewRunAppService.ScopeFingerprint(eligibleIds);
 		var latest = await AsyncExecuter.FirstOrDefaultAsync((await runs.GetQueryableAsync())
 				.Where(x => x.TenantId == tenantId && x.Month == month && x.AcademicYearId == academicYear &&
 					x.ScopeFingerprint == fingerprint)
-				.OrderByDescending(x => x.CreatedAtUtc)
-				.Select(x => new { x.Id, x.Status, x.InputRevision }));
+				.OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
+				.Select(x => new PreviewState(x.Id, x.Status, x.InputRevision, x.ExtraProperties)));
+		if (latest is { HasCurrentCalculationVersion: false }) latest = null;
 		if (latest?.Status is "QUEUED" or "RUNNING") return Describe(employeeId, month, "PREPARING");
 		if (latest?.Status == "FAILED") return Describe(employeeId, month, "FAILED");
 		var snapshot = await AsyncExecuter.FirstOrDefaultAsync((await snapshots.GetQueryableAsync())

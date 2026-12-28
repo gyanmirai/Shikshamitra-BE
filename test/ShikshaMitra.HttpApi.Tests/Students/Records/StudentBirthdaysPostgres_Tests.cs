@@ -10,7 +10,9 @@ using ClosedXML.Excel;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.Students.StudentRecords;
 using Shouldly;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
@@ -104,6 +106,50 @@ public class StudentBirthdaysPostgres_Tests(StudentRecordsApplicationPostgresTes
 		worksheet.Cell(1, 4).GetString().ShouldBe("Birthday");
 		worksheet.RowsUsed().Skip(1).Select(row => (row.Cell(1).GetString(), row.Cell(2).GetString(), row.Cell(3).GetString(), row.Cell(4).GetString()))
 			.ShouldBe(expected.Select(row => (row.Student ?? "", row.Class ?? "", row.Division ?? "", row.Birthday)));
+
+		// Grant profile eligibility for one fixture while retaining Birthday-only visibility for the others.
+		using (var uow = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
+		{
+			var repository = services.ServiceProvider.GetRequiredService<IRepository<StudentRecordLegacyOverride, Guid>>();
+			var approved = new StudentRecordLegacyOverride(Guid.NewGuid(), Guid.Parse(TestAuthHandler.TestTenantId), regularStudent, Guid.NewGuid(), "Verified fixture enrollment", null);
+			approved.Decide(Guid.NewGuid(), true, null, DateTime.UtcNow);
+			await repository.InsertAsync(approved);
+			await uow.CompleteAsync();
+		}
+		var enhancedInput = new StudentRecordReportInput
+		{
+			ReportType = "BirthdayWishList", AcademicYearId = Factory.SeededAcademicYearId,
+			ListFilters = new() { DivisionIds = [Factory.SeededDivisionId], BoardIds = [Factory.SeededBoardId] },
+			BirthdayFrom = birthdayFrom, BirthdayTo = birthdayTo, AgeAsOf = new DateOnly(2023, 3, 2)
+		};
+		var enhanced = await Client.GetFromJsonAsync<StudentRecordReportPreviewDto>($"{reportsUrl}/preview?academicYearId={Factory.SeededAcademicYearId}&reportType=BirthdayWishList&birthdayFrom=2023-02-28&birthdayTo=2024-02-28&ageAsOf=2023-03-02&maxResultCount=100&listFilters.enhanced=true&listFilters.divisionIds[0]={Factory.SeededDivisionId}&listFilters.boardIds[0]={Factory.SeededBoardId}");
+		enhanced!.Columns.ShouldBe(["Student", "Class", "Division", "Birthday Date", "Day", "Age"]);
+		enhanced.TotalCount.ShouldBe(report.GetProperty("totalCount").GetInt64());
+		enhanced.Rows.Where(row => row["Student"] == "BirthdayOccurrenceUsual Fixture").ShouldAllBe(row => row["Age"] == "11y 0m 2d");
+		enhanced.Rows.Where(row => row["Student"] == "BirthdayOccurrenceLeap Fixture").ShouldAllBe(row => row["Age"] == null);
+		enhanced.Summary!["Total Birthdays"].ShouldBe((int)enhanced.TotalCount);
+		StudentBirthdayReportQueryService.FormatAge(new DateOnly(2016, 2, 29), new DateOnly(2025, 2, 28)).ShouldBe("9y 0m 0d");
+		StudentBirthdayReportQueryService.FormatAge(new DateOnly(2015, 3, 1), new DateOnly(2025, 2, 28)).ShouldBe("9y 11m 27d");
+		foreach (var format in new[] { "excel", "pdf" })
+		{
+			enhancedInput.Format = format;
+			enhancedInput.ClientKey = Guid.NewGuid().ToString("N");
+			using var response = await Client.PostAsJsonAsync(reportsUrl, enhancedInput);
+			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+			var enhancedJob = (await response.Content.ReadFromJsonAsync<StudentRecordReportJobDto>())!;
+			await services.ServiceProvider.GetRequiredService<StudentRecordReportRunner>().RunAsync(enhancedJob.Id);
+			using var file = await Client.GetAsync($"{reportsUrl}/{enhancedJob.Id}/download");
+			file.StatusCode.ShouldBe(HttpStatusCode.OK, await file.Content.ReadAsStringAsync());
+			if (format == "pdf") file.Content.Headers.ContentType!.MediaType.ShouldBe("application/pdf");
+			else
+			{
+				using var enhancedWorkbook = new XLWorkbook(new MemoryStream(await file.Content.ReadAsByteArrayAsync()));
+				var enhancedSheet = enhancedWorkbook.Worksheet(1);
+				enhancedSheet.Row(1).Cells(1, enhanced.Columns.Count).Select(cell => cell.GetString()).ShouldBe(enhanced.Columns);
+				enhancedSheet.RowsUsed().Count().ShouldBe((int)enhanced.TotalCount + 1);
+				enhancedSheet.RowsUsed().Skip(1).Where(row => row.Cell(1).GetString() == "BirthdayOccurrenceUsual Fixture").ShouldAllBe(row => row.Cell(6).GetString() == "11y 0m 2d");
+			}
+		}
 
 		using (var uow = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
 		{

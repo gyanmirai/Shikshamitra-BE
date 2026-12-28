@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Payroll.Statutory;
@@ -23,17 +24,31 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	IRepository<PayslipDocument, Guid> documents, IRepository<WorkCalendarPolicy, Guid> calendars,
 	IRepository<EmployeeAttendance, Guid> attendanceRecords,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots, ISalarySlipRepository slips,
-	SalarySlipAccessService access, IPayrollInputRevisionStore fence, PayslipIssuanceService issuance,
-	PayslipCommandReceipts commandReceipts,
-	PayrollSnapshotRefresher calculator, SalarySlipSnapshotWriter writer,
-	EsiContinuityInvalidator continuity, IRepository<PayrollPreviewRun, Guid> previewRuns,
-	IRepository<PayrollPreviewEmployee, Guid> previewEmployees, IRepository<PayrollRunReview, Guid> payrollReviews,
-	PayrollScopedEmployeeResolver employeeScope) : ApplicationService, IPayslipCorrectionAppService
+	SalarySlipAccessService access, IPayrollInputRevisionStore fence, PayslipCommandReceipts commandReceipts,
+	IRepository<PayrollPreviewRun, Guid> previewRuns, IRepository<PayrollPreviewEmployee, Guid> previewEmployees,
+	IRepository<PayrollRunReview, Guid> payrollReviews, PayslipCorrectionApproval approval) : ApplicationService, IPayslipCorrectionAppService
 {
+	private PayslipIssuanceService Issuance => LazyServiceProvider.LazyGetRequiredService<PayslipIssuanceService>();
+	private PayrollSnapshotRefresher Calculator => LazyServiceProvider.LazyGetRequiredService<PayrollSnapshotRefresher>();
+	private SalarySlipSnapshotWriter Writer => LazyServiceProvider.LazyGetRequiredService<SalarySlipSnapshotWriter>();
+	private EsiContinuityInvalidator Continuity => LazyServiceProvider.LazyGetRequiredService<EsiContinuityInvalidator>();
+	private PayrollScopedEmployeeResolver EmployeeScope => LazyServiceProvider.LazyGetRequiredService<PayrollScopedEmployeeResolver>();
+	private HrNotificationCapture Notifications => LazyServiceProvider.LazyGetRequiredService<HrNotificationCapture>();
+	private PayrollAdjustmentReader AdjustmentRules => LazyServiceProvider.LazyGetRequiredService<PayrollAdjustmentReader>();
+	private PayrollFinanceFunding Funding => LazyServiceProvider.LazyGetRequiredService<PayrollFinanceFunding>();
+	private RehirePayOverlapService RehirePay => LazyServiceProvider.LazyGetRequiredService<RehirePayOverlapService>();
+
 	private async Task EnsureReadAsync()
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View);
+	}
+	private async Task EnsureCompleteAsync()
+	{
+		await EnsureReadAsync();
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
+		// Only an approval workflow lets someone complete a correction without permission to prepare one.
+		if (!await approval.IsRequiredAsync()) await EnsureEditAsync();
 	}
 	private async Task EnsureEditAsync()
 	{
@@ -48,8 +63,11 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			?? throw new EntityNotFoundException(typeof(PayslipDocument), documentId);
 		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
 		await ReadIssuedBasisAsync(document);
-		return (await corrections.GetListAsync(x => x.SalarySlipId == document.SalarySlipId))
-			.OrderByDescending(x => x.CreationTime).Select(ToDto).ToList();
+		var history = new List<PayslipCorrectionDto>();
+		foreach (var correction in (await corrections.GetListAsync(x => x.SalarySlipId == document.SalarySlipId))
+			.OrderByDescending(x => x.CreationTime))
+			history.Add(await WithApprovalAsync(correction));
+		return history;
 	}
 	[UnitOfWork(true)]
 	public virtual async Task<PayslipCorrectionDto> ReviewAsync(Guid id, PayslipCorrectionActionDto input)
@@ -72,7 +90,8 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			new Dictionary<Guid, PayrollRunItemSnapshot> { [correction.EmployeeId] = snapshot }, correction.SourceMonth);
 		correction.Review(revision, CurrentUser.Id ?? Guid.Empty, Clock.Now);
 		await corrections.UpdateAsync(correction, autoSave: true);
-		return ToDto(correction);
+		await Notifications.PayslipCorrectionReviewedAsync(correction);
+		return await WithApprovalAsync(correction);
 	}
 	[UnitOfWork(true)]
 	public virtual async Task<PayslipCorrectionDto> CancelAsync(Guid id, PayslipCorrectionActionDto input)
@@ -95,13 +114,16 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 		var basis = await ReadDocumentBasisAsync(source);
 		EnsureCorrectionSource(correction, source, basis);
 		if (string.IsNullOrWhiteSpace(stamp) || correction.ConcurrencyStamp != stamp || !correction.IsActive ||
-			(await issuance.GetCurrentAsync(correction.SalarySlipId)).Id != correction.SourceDocumentId)
+			(await Issuance.GetCurrentAsync(correction.SalarySlipId)).Id != correction.SourceDocumentId)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var slip = await slips.GetAsync(correction.SalarySlipId);
 		if (slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		return correction;
 	}
+
+	private async Task<PayslipCorrectionDto> WithApprovalAsync(PayslipCorrection correction) =>
+		ToDto(correction) with { Approval = await approval.DescribeAsync(correction) };
 
 	private static PayslipCorrectionDto ToDto(PayslipCorrection value)
 	{
@@ -114,12 +136,20 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			SourceMonth = value.SourceMonth,
 			AttendanceEvidenceVersion = value.CorrectionBasisVersion,
 			Attendance = ReadAttendance(value),
+			Adjustments = PayslipCorrectionLines.ToDtos(PayslipCorrectionLines.Read(value), value),
+			OriginalAdjustments = PayslipCorrectionLines.ToDtos(PayslipCorrectionLines.ReadOriginal(value), value),
+			OriginalEarningComponents = ReadAmounts(facts, nameof(PayrollRunItemSnapshot.EarningComponentsJson)),
+			OriginalDeductionComponents = ReadAmounts(facts, nameof(PayrollRunItemSnapshot.DeductionComponentsJson)),
 			OriginalNetPay = facts.GetProperty("NetPay").GetDecimal(),
 			OriginalDeductions = facts.GetProperty("TotalDeduction").GetDecimal(),
 			OriginalEarnings = facts.GetProperty("NetPay").GetDecimal() + facts.GetProperty("TotalDeduction").GetDecimal(),
 			OriginalEmployerCost = facts.GetProperty("EmployerCost").GetDecimal()
 		};
 	}
+
+	private static List<PayslipCorrectionAmountDto> ReadAmounts(JsonElement facts, string field) =>
+		(JsonSerializer.Deserialize<List<RunPayrollComponentItem>>(facts.GetProperty(field).GetString() ?? "[]") ?? [])
+			.Select(x => new PayslipCorrectionAmountDto(x.Name, x.Amount)).ToList();
 
 	private static List<PayslipCorrectionAttendanceDto> ReadAttendance(PayslipCorrection value)
 	{

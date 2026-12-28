@@ -5,5 +5,5 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-    public DbSet<SeedExecutionMarker> SeedExecutionMarkers { get; set; }
+    public DbSet<SeedExecutionMarker> SeedExecutionMarkers => Set<SeedExecutionMarker>();
 }

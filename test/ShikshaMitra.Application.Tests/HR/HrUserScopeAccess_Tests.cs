@@ -9,6 +9,22 @@ namespace ShikshaMitra.HR;
 
 public class HrUserScopeAccess_Tests
 {
+	[Fact]
+	public void Stage_access_uses_the_assigned_stage_board_and_academic_year()
+	{
+		var stage = new HrMediumStageScope(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+		var exact = new UserScopeContext { MediumStageIds = [stage.StageId] };
+		var board = new UserScopeContext { WildcardMediumBoardIds = [stage.BoardId] };
+		var year = new UserScopeContext { WildcardBoardAcademicYearIds = [stage.AcademicYearId] };
+
+		HrUserScopeAccess.CanAccessStage(exact, stage).ShouldBeTrue();
+		HrUserScopeAccess.CanAccessStage(exact, stage with { StageId = Guid.NewGuid() }).ShouldBeFalse();
+		HrUserScopeAccess.CanAccessStage(board, stage).ShouldBeTrue();
+		HrUserScopeAccess.CanAccessStage(board, stage with { BoardId = Guid.NewGuid() }).ShouldBeFalse();
+		HrUserScopeAccess.CanAccessStage(year, stage).ShouldBeTrue();
+		HrUserScopeAccess.CanAccessStage(year, stage with { AcademicYearId = Guid.NewGuid() }).ShouldBeFalse();
+	}
+
 	[Theory]
 	[InlineData(true)]
 	[InlineData(false)]

@@ -12,6 +12,8 @@ namespace ShikshaMitra.HR.Policies;
 
 [RemoteService(false)]
 public class HrPolicyEmployeeOverrideDisabler(
+	Payroll.RunPayroll.IPayrollInputRevisionStore payrollFence,
+	HrPolicyEmployeeOverrideReader overrides,
 	IRepository<HrPolicyAssignment, Guid> repository,
 	IRepository<Employee, Guid> employeeRepository,
 	HrPolicyAssignmentAuditWriter auditWriter,
@@ -25,18 +27,12 @@ public class HrPolicyEmployeeOverrideDisabler(
 			throw new BusinessException(HRErrorCodes.PolicyAssignmentRangeInvalid);
 		}
 
+		await payrollFence.LockAsync();
 		await employeeRepository.GetAsync(input.EmployeeId);
 		var targetType = HrPolicyAssignmentTargetType.Employee;
 		var targetKey = HrPolicyAssignment.NormalizeTargetKey(targetType, input.EmployeeId.ToString("D"));
 		var effectiveDate = input.EffectiveDate.Date;
-		var query = await repository.GetQueryableAsync();
-		var activeOverrides = await AsyncExecuter.ToListAsync(query.Where(x =>
-			x.AcademicYearId == input.AcademicYearId &&
-			x.TargetType == targetType &&
-			x.TargetKey == targetKey &&
-			x.IsActive &&
-			x.EffectiveFrom <= effectiveDate &&
-			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= effectiveDate)));
+		var activeOverrides = await overrides.FindActiveAsync(input.AcademicYearId, targetKey, effectiveDate, effectiveDate);
 		if (activeOverrides.Count == 0)
 		{
 			return;

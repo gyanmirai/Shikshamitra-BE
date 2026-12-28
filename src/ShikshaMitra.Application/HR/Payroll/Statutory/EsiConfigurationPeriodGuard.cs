@@ -18,11 +18,19 @@ public class EsiConfigurationPeriodGuard(IRepository<PayrollRunItemSnapshot, Gui
 {
 	public async Task EnsureEditableAsync(DateTime from)
 	{
-		var firstMonth = from.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-		if (await snapshots.AnyAsync(x => x.IsLocked && string.Compare(x.MonthYear, firstMonth) >= 0) ||
-			await slips.AnyAsync(x => (x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid) &&
-				string.Compare(x.MonthYear, firstMonth) >= 0))
+		if (await HasLockedPayrollAsync(from, null))
 			throw new BusinessException(HRErrorCodes.EsiConfigurationLocked);
+	}
+
+	/// <summary>Whether payroll is locked, finalized or paid from this month up to, but not including, <paramref name="until"/>.</summary>
+	public async Task<bool> HasLockedPayrollAsync(DateTime from, DateTime? until)
+	{
+		var firstMonth = from.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+		var endMonth = (until ?? DateTime.MaxValue).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+		return await snapshots.AnyAsync(x => x.IsLocked &&
+				string.Compare(x.MonthYear, firstMonth) >= 0 && string.Compare(x.MonthYear, endMonth) < 0) ||
+			await slips.AnyAsync(x => (x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid) &&
+				string.Compare(x.MonthYear, firstMonth) >= 0 && string.Compare(x.MonthYear, endMonth) < 0);
 	}
 
 	public async Task InvalidateAsync(DateTime from, DateTime? until, IReadOnlyCollection<Guid>? affectedEmployeeIds = null)

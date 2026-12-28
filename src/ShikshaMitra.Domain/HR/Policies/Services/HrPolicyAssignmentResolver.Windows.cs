@@ -20,7 +20,7 @@ public sealed record HrPolicyAssignmentWindow(Guid EmployeeId, DateTime From, Da
 
 public partial class HrPolicyAssignmentResolver
 {
-	// Only an assignment starting or expiring can change the winner within employment.
+	// The winner can change on assignment boundaries and membership changes.
 	// Rank the candidates once per employee with the same cache used by daily attendance.
 	public async Task<List<HrPolicyAssignmentWindow>> ResolveWindowsAsync(
 		IReadOnlyList<HrPolicyImpactEmployee> employees, Guid year, DateTime start, DateTime end, CancellationToken cancellationToken)
@@ -37,8 +37,9 @@ public partial class HrPolicyAssignmentResolver
 				? exit.ToDateTime(TimeOnly.MinValue) : end;
 			if (from > to) continue;
 			var ranked = await GetRankedCandidatesAsync(employee, year, (start, end), cancellationToken);
-			var boundaries = ranked.Select(x => x.EffectiveFrom.Date)
-				.Concat(ranked.Where(x => x.EffectiveTo.HasValue && x.EffectiveTo.Value.Date < to)
+			var boundaries = ranked.Rows.Select(x => x.EffectiveFrom.Date)
+				.Concat(ranked.Membership.ChangeDates)
+				.Concat(ranked.Rows.Where(x => x.EffectiveTo.HasValue && x.EffectiveTo.Value.Date < to)
 					.Select(x => x.EffectiveTo!.Value.Date.AddDays(1)))
 				.Where(date => date > from && date <= to).Distinct().Order();
 			var winner = EffectiveAssignment(ranked, from);

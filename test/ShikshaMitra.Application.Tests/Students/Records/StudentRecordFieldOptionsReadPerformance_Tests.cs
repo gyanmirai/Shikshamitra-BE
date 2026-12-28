@@ -122,7 +122,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		}
 		var registryBoards = await WithUnitOfWorkAsync(() => GetRequiredService<AdmissionFormDataSourceRegistry>().GetOptionsAsync("EducationBoards", null, fixture.YearId));
 		source.OptionsByField["BOARD"].Where(x => x.IsActive).Select(x => x.Value).ShouldBe(registryBoards.Select(x => x.Value));
-		source.OptionsByField["BOARD"].Where(x => x.Label == fixture.BoardLabel && x.IsActive).ShouldHaveSingleItem().Value.ShouldBe(fixture.CanonicalBoardId.ToString());
+		source.OptionsByField["BOARD"].Where(x => x.Label == fixture.BoardLabel && x.IsActive)
+			.Select(x => Guid.Parse(x.Value)).Order().ShouldBe(new[] { fixture.BoardId, fixture.OtherBoardId }.Order());
 		source.OptionsByField["BOARD"].Single(x => x.Value == unavailable.ToString()).Label.ShouldBe("Option unavailable");
 		source.OptionsByField["NO_PARENT"].ShouldAllBe(x => !x.IsActive);
 		source.OptionsByField["NO_PARENT"].Single(x => x.Value == fixture.StandardIds[0].ToString()).Label.ShouldBe("Options duplicate class");

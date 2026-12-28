@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Services;
@@ -10,7 +12,8 @@ using Volo.Abp.Timing;
 
 namespace ShikshaMitra.HR.WorkShifts;
 
-public class EmployeeShiftResolver(IRepository<EmployeeShiftAssignment, Guid> assignments, ISettingProvider settings, IClock clock) : DomainService
+public class EmployeeShiftResolver(IRepository<EmployeeShiftAssignment, Guid> assignments,
+	IEmployeeDirectoryReader<EmployeeShiftAssignment> snapshots, ISettingProvider settings, IClock clock) : DomainService
 {
 	public async Task<DateOnly> TodayAsync()
 	{
@@ -30,19 +33,28 @@ public class EmployeeShiftResolver(IRepository<EmployeeShiftAssignment, Guid> as
 			return [];
 		}
 
-		var tenantId = CurrentTenant.Id;
-		return await assignments.GetListAsync(x => x.TenantId == tenantId &&
-			Enumerable.Contains(ids, x.EmployeeId) && x.EffectiveFrom <= to &&
-			(!x.EffectiveTo.HasValue || x.EffectiveTo > from));
+		return await assignments.GetListAsync(EffectiveDuring(CurrentTenant.Id, ids, from, to));
 	}
+
+	public async Task<IQueryable<EmployeeShiftAssignment>> QueryForDateAsync(Guid[] employeeIds, DateOnly date)
+	{
+		using var tracking = assignments.DisableTracking();
+		return (await assignments.GetQueryableAsync()).Where(EffectiveDuring(CurrentTenant.Id, employeeIds, date, date));
+	}
+
+	private static Expression<Func<EmployeeShiftAssignment, bool>> EffectiveDuring(Guid? tenantId, Guid[] ids, DateOnly from, DateOnly to) =>
+		x => x.TenantId == tenantId && Enumerable.Contains(ids, x.EmployeeId) &&
+			x.EffectiveFrom <= to && (!x.EffectiveTo.HasValue || x.EffectiveTo > from);
+
 	public static EmployeeWorkShift Snapshot(EmployeeShiftAssignment x) => new(x.WorkShiftId, x.TenantId, x.ShiftName, x.StartTime, x.EndTime);
 	public async Task<EmployeeWorkShift?> FindShiftAsync(Guid employeeId, DateOnly date)
 	{ var row = await FindAsync(employeeId, date); return row == null ? null : Snapshot(row); }
 	public async Task<Dictionary<Guid, EmployeeWorkShift>> ForDateAsync(IEnumerable<Guid> employeeIds, DateOnly date)
 	{
-		// Shift snapshots never modify the underlying assignment.
-		using var tracking = assignments.DisableTracking();
-		return (await LoadAsync(employeeIds, date, date)).ToDictionary(x => x.EmployeeId, Snapshot);
+		var ids = employeeIds.Distinct().ToArray();
+		if (ids.Length == 0) return [];
+		return (await snapshots.GetListAsync(EffectiveDuring(CurrentTenant.Id, ids, date, date)))
+			.ToDictionary(x => x.EmployeeId, Snapshot);
 	}
 	public async Task<EmployeeShiftAssignment?> FindAsync(Guid employeeId, DateOnly date) =>
 		   (await LoadAsync([employeeId], date, date)).SingleOrDefault();

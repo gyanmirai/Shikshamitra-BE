@@ -20,14 +20,15 @@ public partial class AcademicReportGenerator
         var source = (await examMarkRepository.GetQueryableAsync()).Where(mark => mark.ExamId == examId);
         if (filters.DivisionIds is { Count: > 0 }) source = source.Where(mark => filters.DivisionIds.Contains(mark.DivisionId));
         long ordinal = 0;
-        await foreach (var mark in ((IAsyncEnumerable<ExamMark>)source).WithCancellation(cancellationToken))
-            yield return new(mark.Id, mark.StudentId, mark.SubjectId, mark.DivisionId, mark.MarksObtained,
-                mark.IsAbsent, mark.Feedback, mark.TenantId, ordinal++);
+        var projected = source.Select(mark => new ExamExportMarkRecord(mark.Id, mark.StudentId, mark.SubjectId,
+            mark.DivisionId, mark.MarksObtained, mark.IsAbsent, mark.Feedback, mark.TenantId, 0, mark.AttendanceStatus));
+        await foreach (var mark in ((IAsyncEnumerable<ExamExportMarkRecord>)projected).WithCancellation(cancellationToken))
+            yield return mark with { Ordinal = ordinal++ };
     }
 
     private async IAsyncEnumerable<ExamExportBatch> ReadExamExportBatchesAsync(Exam exam, ExamReportData metadata,
         AcademicReportFilterDto filters, bool resolveApplicability, int batchSize,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken, bool includeOutcomes = false)
     {
         var batch = new List<ExamExportMarkRecord>();
         Guid? previousStudent = null;
@@ -41,7 +42,7 @@ public partial class AcademicReportGenerator
             {
                 if (studentCount == batchSize)
                 {
-                    yield return await LoadExamExportBatchAsync(exam, metadata, filters, resolveApplicability, batch, cancellationToken);
+                    yield return await LoadExamExportBatchAsync(exam, metadata, filters, resolveApplicability, batch, cancellationToken, includeOutcomes);
                     batch.Clear();
                     studentCount = 0;
                 }
@@ -51,11 +52,11 @@ public partial class AcademicReportGenerator
             batch.Add(mark);
         }
         if (batch.Count > 0)
-            yield return await LoadExamExportBatchAsync(exam, metadata, filters, resolveApplicability, batch, cancellationToken);
+            yield return await LoadExamExportBatchAsync(exam, metadata, filters, resolveApplicability, batch, cancellationToken, includeOutcomes);
     }
 
     private async Task<ExamExportBatch> LoadExamExportBatchAsync(Exam exam, ExamReportData metadata,
-        AcademicReportFilterDto filters, bool resolveApplicability, List<ExamExportMarkRecord> records, CancellationToken cancellationToken)
+        AcademicReportFilterDto filters, bool resolveApplicability, List<ExamExportMarkRecord> records, CancellationToken cancellationToken, bool includeOutcomes = false)
     {
         using var tracking = studentRepository.DisableTracking();
         var ids = records.Select(mark => mark.StudentId).Distinct().ToList();
@@ -67,17 +68,23 @@ public partial class AcademicReportGenerator
             studentQuery = studentQuery.Where(student => student.StandardId.HasValue && filters.ClassIds.Contains(student.StandardId.Value));
         var students = await asyncExecuter.ToListAsync(studentQuery, cancellationToken);
         var studentMap = students.ToDictionary(student => student.Id);
-        var marks = records.Where(mark => studentMap.ContainsKey(mark.StudentId))
-            .Select(mark => new ExamMark(mark.Id, exam.Id, mark.StudentId, mark.SubjectId, mark.DivisionId,
-                mark.MarksObtained, mark.IsAbsent, mark.Feedback, mark.TenantId)).ToList();
-        var applicable = resolveApplicability
+        var marks = records.Where(mark => studentMap.ContainsKey(mark.StudentId)).Select(record =>
+        {
+            var mark = new ExamMark(record.Id, exam.Id, record.StudentId, record.SubjectId, record.DivisionId,
+                record.MarksObtained, record.IsAbsent, record.Feedback, record.TenantId);
+            if (record.AttendanceStatus != ExamAttendanceStatus.Present) mark.UpdateAttendance(record.AttendanceStatus);
+            return mark;
+        }).ToList();
+        var applicable = resolveApplicability || includeOutcomes
             ? await subjectApplicabilityResolver.ResolveAsync(exam, students, readOnly: true)
             : new Dictionary<Guid, HashSet<Guid>>();
-        return new(metadata with { Marks = marks, StudentMap = studentMap, ApplicableSubjectIdsByStudent = applicable },
+        var data = metadata with { Marks = marks, StudentMap = studentMap, ApplicableSubjectIdsByStudent = applicable };
+        if (includeOutcomes) data = data with { Outcomes = await LoadExamOutcomesAsync(exam.Id, data, cancellationToken) };
+        return new(data,
             records.ToDictionary(mark => mark.Id, mark => mark.Ordinal));
     }
 
     private sealed record ExamExportMarkRecord(Guid Id, Guid StudentId, Guid SubjectId, Guid DivisionId,
-        double? MarksObtained, bool IsAbsent, string? Feedback, Guid? TenantId, long Ordinal);
+        double? MarksObtained, bool IsAbsent, string? Feedback, Guid? TenantId, long Ordinal, ExamAttendanceStatus AttendanceStatus = ExamAttendanceStatus.Present);
     private sealed record ExamExportBatch(ExamReportData Data, Dictionary<Guid, long> Ordinals);
 }

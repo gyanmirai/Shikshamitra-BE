@@ -15,8 +15,8 @@ namespace ShikshaMitra.TenantSettings.AcademicYears;
 [Authorize]
 public class AcademicYearAppService(
 	IAcademicYearRepository academicYearRepository,
-	AcademicYearManager academicYearManager,
-	IUserScopeAccessService scopeAccess)
+	Lazy<AcademicYearManager> academicYearManager,
+	Lazy<IUserScopeAccessService> scopeAccess)
 	:
 		CrudAppService<AcademicYear, AcademicYearDto, Guid, PagedAndSortedResultRequestDto,
 			CreateUpdateAcademicYearDto>(academicYearRepository),
@@ -25,7 +25,7 @@ public class AcademicYearAppService(
 	public override async Task<AcademicYearDto> CreateAsync(CreateUpdateAcademicYearDto input)
 	{
 		await AuthorizeYearWriteAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Add);
-		AcademicYear academicYear = await academicYearManager.CreateAsync(
+		AcademicYear academicYear = await academicYearManager.Value.CreateAsync(
 			input.Name,
 			input.StartYear,
 			input.EndYear
@@ -39,7 +39,7 @@ public class AcademicYearAppService(
 	{
 		var tenantId = await AuthorizeYearWriteAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Edit, id);
 		var academicYear = await academicYearRepository.GetAsync(year => year.Id == id && year.TenantId == tenantId);
-		await academicYearManager.UpdateAsync(academicYear, input.Name, input.StartYear, input.EndYear);
+		await academicYearManager.Value.UpdateAsync(academicYear, input.Name, input.StartYear, input.EndYear);
 		return ObjectMapper.Map<AcademicYear, AcademicYearDto>(academicYear);
 	}
 
@@ -54,7 +54,7 @@ public class AcademicYearAppService(
 	{
 		await AuthorizationService.CheckAsync(permission);
 		var tenantId = CurrentTenant.Id ?? throw new AbpAuthorizationException();
-		var scope = await scopeAccess.GetCurrentUserScopeAsync();
+		var scope = await scopeAccess.Value.GetCurrentUserScopeAsync();
 		if (scope.TenantId != tenantId || !scope.HasAcademicYearWideScope(academicYearId))
 			throw new AbpAuthorizationException();
 

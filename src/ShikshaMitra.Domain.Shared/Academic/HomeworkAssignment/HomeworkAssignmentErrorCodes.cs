@@ -38,4 +38,5 @@ public static class HomeworkAssignmentErrorCodes
     public const string UnsupportedEvaluationPersistence = "Academic:HomeworkAssignment:090006";
     public const string IncompatibleEvaluationMarks = "Academic:HomeworkAssignment:090007";
     public const string StudentIdentityMappingUnavailable = "Academic:HomeworkAssignment:090008";
+    public const string StudentJoinedAfterAssignment = "Academic:HomeworkAssignment:090009";
 }

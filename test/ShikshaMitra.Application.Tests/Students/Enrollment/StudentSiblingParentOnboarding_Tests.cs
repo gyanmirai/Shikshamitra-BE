@@ -165,7 +165,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var fixture = await CreateSiblingParentOnboardingFixtureAsync();
 		var service = GetRequiredService<IStudentOnboardingAppService>();
 		var activated = await service.ActivateAsync(fixture.Case.Id, new() { IdempotencyKey = "first-parent-manual", ConcurrencyStamp = fixture.Case.ConcurrencyStamp });
-		activated.StudentEnrollmentId.ShouldNotBeNull(); activated.Status.ShouldBe(StudentOnboardingStatus.NeedsAttention);
+		activated.StudentEnrollmentId.ShouldNotBeNull(); activated.Status.ShouldBe(StudentOnboardingStatus.Completed);
 		(await service.GetPortalAccountsAsync(activated.Id)).ShouldBeEmpty();
 		var requests = GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>();
 		(await WithUnitOfWorkAsync(() => requests.CountAsync(x => x.CaseId == activated.Id))).ShouldBe(0);
@@ -179,7 +179,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	});
 
 	[Fact]
-	public Task Sibling_parent_onboarding_does_not_grant_disabled_parent_access_even_when_a_confirmed_account_exists() => RunCertificationScenarioAsync(async () =>
+	public Task Sibling_parent_onboarding_requires_staff_selection_even_when_a_confirmed_account_exists() => RunCertificationScenarioAsync(async () =>
 	{
 		var fixture = await CreateSiblingParentOnboardingFixtureAsync(parentAccess: "not-needed");
 		var parent = await AddSiblingParentOnboardingSourceAsync(fixture, "father");
@@ -189,9 +189,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		activated.StudentEnrollmentId.ShouldNotBeNull();
 		(await service.GetPortalAccountsAsync(activated.Id)).ShouldBeEmpty();
 		var workspace = await service.GetCredentialsAsync(activated.Id);
-		workspace.ParentSibling!.Status.ShouldBe("NotRequired"); workspace.ParentSibling.Candidates.ShouldBeEmpty();
-		await Should.ThrowAsync<BusinessException>(() => service.LinkParentAsync(activated.Id,
-			new() { ConcurrencyStamp = workspace.ConcurrencyStamp, SiblingParentSelection = ParentSelection(fixture, parent) }));
+		workspace.ParentSibling!.Status.ShouldBe("Available"); workspace.ParentSibling.Candidates.ShouldNotBeEmpty();
+		await service.LinkParentAsync(activated.Id,
+			new() { ConcurrencyStamp = workspace.ConcurrencyStamp, SiblingParentSelection = ParentSelection(fixture, parent) });
+		(await service.GetPortalAccountsAsync(activated.Id)).ShouldHaveSingleItem().UserId.ShouldBe(parent.UserId);
 		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>().CountAsync(x => x.CaseId == activated.Id))).ShouldBe(0);
 	});
 
@@ -219,7 +220,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var parent = await AddSiblingParentOnboardingSourceAsync(fixture, "father", legacySource: true);
 		await ConfirmSiblingParentOnboardingAsync(fixture, parent);
 		var service = GetRequiredService<IStudentOnboardingAppService>();
-		var activated = await service.ActivateAsync(fixture.Case.Id, new() { IdempotencyKey = "legacy-parent-reuse", ConcurrencyStamp = fixture.Case.ConcurrencyStamp });
+		var activated = await service.ActivateAsync(fixture.Case.Id, new() { IdempotencyKey = "legacy-parent-reuse",
+			ConcurrencyStamp = fixture.Case.ConcurrencyStamp, SiblingParentSelection = ParentSelection(fixture, parent) });
 		activated.Status.ShouldBe(StudentOnboardingStatus.Completed);
 		var target = (await service.GetPortalAccountsAsync(activated.Id)).ShouldHaveSingleItem();
 		target.UserId.ShouldBe(parent.UserId); target.Relationship.ShouldBe("father");
@@ -289,7 +291,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		original.Claim(DateTime.UtcNow.AddMinutes(-3)); original.Failed(DateTime.UtcNow.AddMinutes(-3));
 		await WithUnitOfWorkAsync(() => requests.InsertAsync(original, true));
 		var service = GetRequiredService<IStudentOnboardingAppService>();
-		await service.ActivateAsync(fixture.Case.Id, new() { ConcurrencyStamp = fixture.Case.ConcurrencyStamp, IdempotencyKey = "sibling-parent-failed-setup" });
+		await service.ActivateAsync(fixture.Case.Id, new() { ConcurrencyStamp = fixture.Case.ConcurrencyStamp,
+			IdempotencyKey = "sibling-parent-failed-setup", SiblingParentSelection = ParentSelection(fixture, father) });
 		var staffId = Guid.NewGuid();
 		await EnsureTestIdentityUserAsync(staffId, $"sibling-division-staff-{staffId:N}");
 		await WithUnitOfWorkAsync(() => _scopeRepository.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TestTenantId,
@@ -354,7 +357,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var sharedStructureId = await WithUnitOfWorkAsync(async () =>
 			(await _applicationRepository.GetAsync(original.Case.ApplicationId)).GetFeeSelection()!.StructureId);
 		var second = await CreateSiblingParentOnboardingFixtureAsync(existingApplicant: applicant, sharedFatherEmail: original.FatherEmail, sharedStructureId: sharedStructureId);
-		await service.ActivateAsync(second.Case.Id, new() { ConcurrencyStamp = second.Case.ConcurrencyStamp, IdempotencyKey = "second-parent-reuse" });
+		await service.ActivateAsync(second.Case.Id, new() { ConcurrencyStamp = second.Case.ConcurrencyStamp, IdempotencyKey = "second-parent-reuse",
+			SiblingParentSelection = new() { Relationship = "father", ExpectedEmail = original.FatherEmail, ExpectedUserId = parent.UserId } });
 		var secondWorkspace = await service.GetCredentialsAsync(second.Case.Id);
 		secondWorkspace.ParentSibling!.Status.ShouldBe("SetupFailed"); secondWorkspace.ParentSibling.CanRetrySetup.ShouldBeTrue();
 		await service.RetryParentSetupAsync(second.Case.Id, new() { ConcurrencyStamp = secondWorkspace.ConcurrencyStamp });
@@ -371,7 +375,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	});
 
 	[Theory]
-	[InlineData("required", StudentOnboardingStatus.NeedsAttention)]
+	[InlineData("required", StudentOnboardingStatus.Completed)]
 	[InlineData("optional", StudentOnboardingStatus.Completed)]
 	public Task Sibling_parent_onboarding_late_link_reuses_parent_after_required_or_optional_activation(string access, StudentOnboardingStatus beforeStatus) => RunCertificationScenarioAsync(async () =>
 	{
@@ -459,7 +463,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var parent = await AddSiblingParentOnboardingSourceAsync(fixture, "father", withoutPassword: true);
 		await ConfirmSiblingParentOnboardingAsync(fixture, parent);
 		var service = GetRequiredService<IStudentOnboardingAppService>();
-		var activated = await service.ActivateAsync(fixture.Case.Id, new() { ConcurrencyStamp = fixture.Case.ConcurrencyStamp, IdempotencyKey = "queued-sibling-intent" });
+		var activated = await service.ActivateAsync(fixture.Case.Id, new() { ConcurrencyStamp = fixture.Case.ConcurrencyStamp,
+			IdempotencyKey = "queued-sibling-intent", SiblingParentSelection = ParentSelection(fixture, parent) });
 		var links = GetRequiredService<IRepository<StudentPortalAccountLink, Guid>>();
 		var link = await WithUnitOfWorkAsync(() => links.GetAsync(x => x.StudentId == activated.StudentId && x.AccountType == "guardian"));
 		var requests = GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>();

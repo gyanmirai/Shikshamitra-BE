@@ -133,7 +133,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var users = GetRequiredService<IdentityUserManager>();
 			var user = new IdentityUser(Guid.NewGuid(), $"unlinked-{Guid.NewGuid():N}", "unlinked@example.test", TestTenantId);
 			await WithUnitOfWorkAsync(async () => (await users.CreateAsync(user)).Succeeded.ShouldBeTrue());
-			var token = await WithUnitOfWorkAsync(() => users.GeneratePasswordResetTokenAsync(user));
+			var token = await WithUnitOfWorkAsync(async () => await users.GeneratePasswordResetTokenAsync(await users.GetByIdAsync(user.Id)));
 			await GetRequiredService<IAccountAppService>().ResetPasswordAsync(new ResetPasswordDto
 			{
 				UserId = user.Id, ResetToken = token, Password = "Unlinked-Test-Only-29!"

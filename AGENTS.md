@@ -29,7 +29,7 @@ Staging deployment requires a manual run of `.github/workflows/deploy.yml` on `m
 Do not add pull-request, feature-branch, tag, scheduled, or other manual-dispatch triggers.
 Every job, including reusable workflow callers and called jobs, must have `if: github.ref == 'refs/heads/main'` to reject calls from every other ref.
 Keep optional validation workflows reusable-only; do not add standalone triggers.
-Keep security and release gates on `main`, and run relevant checks locally before merging feature work.
+Run the Security Regression and HR release checks locally before merging feature work; the deployment workflow does not run them.
 Do not restore PR build requirements or broaden workflow triggers without explicit user authorization.
 
 ## Start here
@@ -37,7 +37,8 @@ Do not restore PR build requirements or broaden workflow triggers without explic
 Before changing permissions, navigation guards, identity, scope, or security-related seeders, read [the canonical security standard](docs/common/security/permission-consistency.md).
 Follow its mandatory checklist and run security checks locally before merge.
 The reusable Security Regression workflow stays restricted to `main`.
-Routine backend deployment requires the Release build and startup regression tests.
+Routine backend deployment requires the Release build.
+Run the startup regression tests (`OpenIddictCertificateStore_Tests`) locally before merging.
 Never restore revoked grants through reseeding or treat screenshots as security sign-off.
 Use the .NET 10 SDK selected by `global.json` for local, CI, and deployment builds.
 Do not remove the SDK selection to make a missing installation pass; install the matching SDK instead.

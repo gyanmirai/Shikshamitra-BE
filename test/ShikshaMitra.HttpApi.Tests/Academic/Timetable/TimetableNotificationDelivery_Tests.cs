@@ -260,7 +260,30 @@ public sealed class TimetableNotificationDelivery_Tests(ShikshaMitraApiTestFacto
 		await SaveAsync();
 		slot.StartTime = new(15, 15);
 		await SaveAsync();
-		await AssertAudienceAsync(Withdrawn, [new("Student", learnerB), Teacher(1)]);
+		await InSchoolAsync(async services =>
+		{
+			var current = (await services.GetRequiredService<ITimetableRepository>().FindByStandardAndDivisionAsync(classId, divisionId))!;
+			current.Status.ShouldBe(TimetableStatus.Published);
+			current.Slots.Single().Day.ShouldBe(TimetableDayOfWeek.Tuesday);
+			current.GetDraftRevision().ShouldNotBeNull();
+			(await services.GetRequiredService<IRepository<NotificationIntent, Guid>>().GetListAsync(intent =>
+				intent.SourceId == timetableId && intent.EventKey == Withdrawn)).ShouldBeEmpty();
+		});
+		var live = await Client.GetFromJsonAsync<TimetableResponseDto>($"/api/academics/timetable/by-standard/{classId}/division/{divisionId}", JsonOptions);
+		var draft = await Client.GetFromJsonAsync<TimetableResponseDto>($"/api/academics/timetable/by-standard/{classId}/division/{divisionId}?includeDraft=true", JsonOptions);
+		live!.Days["TUESDAY"].ShouldContain(period => period.Subjects.Any(subject => subject.SubjectId == subjectB));
+		draft!.Days["WEDNESDAY"].ShouldContain(period => period.StartTime == "15:15" && period.Subjects.Any(subject => subject.SubjectId == subjectB));
+		input.Status = TimetableStatus.Published;
+		await SaveAsync();
+		await InSchoolAsync(async services =>
+		{
+			var current = (await services.GetRequiredService<ITimetableRepository>().FindByStandardAndDivisionAsync(classId, divisionId))!;
+			current.Status.ShouldBe(TimetableStatus.Published);
+			current.Slots.Single().Day.ShouldBe(TimetableDayOfWeek.Wednesday);
+			current.GetDraftRevision().ShouldBeNull();
+			(await services.GetRequiredService<IRepository<NotificationIntent, Guid>>().GetListAsync(intent =>
+				intent.SourceId == timetableId && intent.EventKey == Withdrawn)).ShouldBeEmpty();
+		});
 
 		NotificationRecipientRefDto Teacher(int index) => new("AssignedTeacher", UserId: teachers[index].UserId, EmployeeId: teachers[index].Id);
 		async Task ScanAtAsync(DateTimeOffset now)

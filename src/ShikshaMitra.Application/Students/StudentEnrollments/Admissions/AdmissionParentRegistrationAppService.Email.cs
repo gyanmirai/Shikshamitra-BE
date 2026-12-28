@@ -69,6 +69,7 @@ public partial class AdmissionParentRegistrationAppService
 				if (grant.CanRead(now) || grant.CanReactivate(now)) { grant.Close("Revoked"); await data.Repo<AdmissionParentRegistration>().UpdateAsync(grant, false); }
 			application.SaveDraft(); form.Instance.MarkSaved();
 			await data.Repo<AdmissionFormInstance>().UpdateAsync(form.Instance, false);
+			application.RecordRelatedChange();
 			await data.Repo<AdmissionApplication>().UpdateAsync(application, false);
 			var metadata = JsonSerializer.Serialize(new EmailChangeAudit(1, input.RecipientRelationship, codes, fingerprint));
 			await data.Repo<AdmissionFormChangeHistory>().InsertAsync(new(eventId, CurrentTenant.Id, form.Instance.Id, application.Id, "ParentEmailChanged", metadata, CurrentUser.Id), false);

@@ -11,6 +11,8 @@ public static class IssueCodes
 {
 	public const string AttendanceCoverageReviewRequired = "ATTENDANCE_COVERAGE_REVIEW_REQUIRED";
 	public const string DuplicateTds = "DUPLICATE_TDS";
+	public const string TdsReviewRequired = "TDS_REVIEW_REQUIRED";
+	public const string TdsRulesUnavailable = "TDS_RULES_UNAVAILABLE";
 	public const string PfRuleReviewRequired = "PF_RULE_REVIEW_REQUIRED";
 	public const string PayrollDayCoverageRequired = "PAYROLL_DAY_COVERAGE_REQUIRED";
 	public const string ProfessionalTaxRuleRequired = "PROFESSIONAL_TAX_RULE_REQUIRED";
@@ -27,8 +29,11 @@ public static class IssueCodes
 	public const string NoWorkingDays = "NO_WORKING_DAYS";
 	public const string EsiEstablishmentInactive = "ESI_ESTABLISHMENT_INACTIVE";
 	public const string EsiWageClassificationRequired = "ESI_WAGE_CLASSIFICATION_REQUIRED";
+	public const string EsiPolicyRequired = "ESI_POLICY_REQUIRED";
 	public const string EsiEnrollmentReviewRequired = "ESI_ENROLLMENT_REVIEW_REQUIRED";
 	public const string EsiInsuranceNumberRequired = "ESI_INSURANCE_NUMBER_REQUIRED";
 	public const string CompensationRevisionRequired = "COMPENSATION_REVISION_REQUIRED";
 	public const string CompensationTargetVariance = "COMPENSATION_TARGET_VARIANCE";
+	public const string PreviousEmploymentPayOverlap = "PREVIOUS_EMPLOYMENT_PAY_OVERLAP";
+	public const string SameMonthRehireReview = "SAME_MONTH_REHIRE_REVIEW";
 }

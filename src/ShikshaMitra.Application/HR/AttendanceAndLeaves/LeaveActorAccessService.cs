@@ -19,7 +19,6 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public partial class LeaveActorAccessService(
 	IEmployeeRepository employeeRepository,
 	EmployeeReportingHierarchyReader reportingHierarchy,
-	LeaveValidationService leaveValidationService,
 	ICurrentUser currentUser,
 	ICurrentTenant currentTenant,
 	IPermissionChecker permissionChecker,
@@ -27,6 +26,7 @@ public partial class LeaveActorAccessService(
 	HrEmployeeScopeQueryService employeeScope,
 	AdminPermissionAccess adminAccess,
 	LeaveReportingChainService reportingChain,
+	EmploymentPersonReader people,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
@@ -61,7 +61,7 @@ public partial class LeaveActorAccessService(
 			return;
 		}
 
-		await leaveValidationService.EnsureActorMayChangeLeaveStatusAsync(
+		await reportingChain.EnsureActorMayChangeLeaveStatusAsync(
 			targetEmployeeId,
 			actorContext.ActorEmployeeId!.Value);
 	}

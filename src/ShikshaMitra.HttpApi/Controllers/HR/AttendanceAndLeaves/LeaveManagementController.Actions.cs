@@ -29,6 +29,27 @@ public partial class LeaveManagementController
 		return LeaveManagementContractMapper.ToActionResponse(result);
 	}
 
+	[HttpPatch("{id:guid}/end-early")]
+	[ProducesResponseType(typeof(LeaveEarlyReturnDto), StatusCodes.Status200OK)]
+	public virtual Task<LeaveEarlyReturnDto> EndEarlyAsync(
+		[FromRoute, Required] Guid id,
+		[FromBody, Required] LeaveEndEarlyRequestDto body) =>
+		_leaveManagementAppService.EndEarlyAsync(id, body);
+
+	[HttpPatch("{id:guid}/credit/approve")]
+	[ProducesResponseType(typeof(LeaveEarlyReturnDto), StatusCodes.Status200OK)]
+	public virtual Task<LeaveEarlyReturnDto> ApproveCreditAsync(
+		[FromRoute, Required] Guid id,
+		[FromBody] LeaveCreditDecisionRequestDto? body) =>
+		_leaveManagementAppService.DecideCreditAsync(id, approve: true, body);
+
+	[HttpPatch("{id:guid}/credit/decline")]
+	[ProducesResponseType(typeof(LeaveEarlyReturnDto), StatusCodes.Status200OK)]
+	public virtual Task<LeaveEarlyReturnDto> DeclineCreditAsync(
+		[FromRoute, Required] Guid id,
+		[FromBody] LeaveCreditDecisionRequestDto? body) =>
+		_leaveManagementAppService.DecideCreditAsync(id, approve: false, body);
+
 	[HttpDelete("{id:guid}")]
 	[ProducesResponseType(typeof(LeaveRequestDeleteResponse), StatusCodes.Status200OK)]
 	public virtual async Task<LeaveRequestDeleteResponse> DeleteAsync([FromRoute, Required] Guid id)

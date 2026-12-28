@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,7 +14,8 @@ public record LeaveManagementListFilters(
 	EmployeeLeaveStatusType? Status,
 	Guid? LeavePolicyId,
 	LeavePaidType? PaidType,
-	Guid? MediumStageId = null);
+	Guid? MediumStageId = null,
+	bool CreditPending = false);
 
 public sealed class LeaveReadTarget
 {
@@ -57,7 +59,8 @@ public record ApprovedAttendanceLeaveRow(
 public record LeavePaidTypeBalanceUnits(
 	LeavePaidType PaidType,
 	decimal ApprovedDays,
-	decimal PendingDays);
+	decimal PendingDays,
+	decimal PendingCreditDays = 0m);
 
 public record LeaveBalanceUnitRow(
 	Guid EmployeeId,
@@ -67,12 +70,18 @@ public record LeaveBalanceUnitRow(
 	DateTimeOffset StartDate,
 	DateTimeOffset EndDate,
 	bool HalfDay,
-	Guid? AcademicYearId);
+	Guid? AcademicYearId,
+	decimal PendingCreditUnits = 0m);
 
 public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 {
 	Task<EmployeeLeave?> FindWithoutDetailsAsync(Guid id, CancellationToken cancellationToken = default);
 	Task<LeaveReadTarget?> FindReadTargetAsync(Guid id, CancellationToken cancellationToken = default);
+
+	/// <summary>Untracked leave of the given staff. A null scope allows everyone and an empty scope allows nobody.</summary>
+	Task<IQueryable<EmployeeLeave>> GetStaffReadQueryAsync(
+		IReadOnlyCollection<Guid>? employeeIds,
+		IReadOnlyCollection<Guid>? markedEmployeeIds);
 
     Task<bool> HasOverlappingLeaveAsync(
         Guid employeeId,

@@ -47,7 +47,7 @@ public partial class PayrollSnapshotRefresher(
 	EsiPayrollConfigurationResolver esiConfigurationResolver,
 	IProfessionalTaxRepository professionalTaxRepository,
 	IRepository<PayslipCorrection, Guid> payslipCorrections,
-	ILogger<PayrollSnapshotRefresher> logger, PfEligibilityResolver pfEligibilityResolver, EmployeeStatutoryProfileResolver statutoryProfiles, PayrollEsiPolicyCompensationRecalculator esiCompensation)
+	RehirePayOverlapService rehirePay, ILogger<PayrollSnapshotRefresher> logger, PfEligibilityResolver pfEligibilityResolver, EmployeeStatutoryProfileResolver statutoryProfiles, PayrollEsiPolicyCompensationRecalculator esiCompensation, SalaryTdsReviewer salaryTds)
 	: ITransientDependency
 {
 	public async Task RefreshForEmployeeIdsAsync(
@@ -83,18 +83,8 @@ public partial class PayrollSnapshotRefresher(
 
 		var monthStart = DateOnly.FromDateTime(new DateTime(year, month, 1));
 		var monthEnd = PayrollRunRules.GetPayrollMonthEndDate(year, month);
-		var joinedEndExclusive = monthEnd.ToDateTime(TimeOnly.MinValue).AddDays(1);
-		var candidates = await employeeRepository.GetListAsync(employee =>
-			requestedSet.Contains(employee.Id) &&
-			((employee.DateOfJoining.HasValue && employee.DateOfJoining.Value <= monthEnd) ||
-			 (!employee.DateOfJoining.HasValue && employee.CreationTime < joinedEndExclusive)) &&
-			((!employee.EmployeeStatusType.HasValue) ||
-			 employee.EmployeeStatusType == EmployeeStatusType.Active ||
-			 (employee.EmployeeStatusType != EmployeeStatusType.Active &&
-			  ((employee.StatusEffectiveDate.HasValue &&
-				employee.StatusEffectiveDate.Value >= monthStart) ||
-			   (!employee.StatusEffectiveDate.HasValue &&
-				employee.StatusLastChangedAt.HasValue)))));
+		var candidates = await queries.ToListAsync(PayrollScopedEmployeeResolver.FilterPayrollCandidates(
+			(await employeeRepository.GetQueryableAsync()).Where(employee => requestedSet.Contains(employee.Id)), monthStart, monthEnd));
 
 		return candidates
 			.Where(employee => EmployeeLifecycleEligibility.IsEligibleForPayrollMonth(employee, monthStart, monthEnd))
@@ -118,24 +108,26 @@ public partial class PayrollSnapshotRefresher(
 
 	internal async Task<RunPayrollItem> CalculateCorrectionAsync(Guid employeeId, string monthYear,
 		Guid? academicYearId, IReadOnlyCollection<EmployeeAttendance> attendance,
-		FrozenCorrectionCalculation? frozen = null)
+		List<PayrollAdjustment> adjustments, FrozenCorrectionCalculation? frozen = null, bool reviewMissingTds = false)
 	{
 		var (year, month, internalMonth) = PayrollRunRules.ParseMonth(monthYear);
 		if (employeeId == Guid.Empty || attendance == null ||
 			attendance.Any(x => x == null || x.EmployeeId != employeeId ||
 				x.AttendanceDate.Year != year || x.AttendanceDate.Month != month || !Enum.IsDefined(x.StatusType)) ||
-			attendance.Select(x => x.AttendanceDate).Distinct().Count() != attendance.Count)
+			attendance.Select(x => x.AttendanceDate).Distinct().Count() != attendance.Count ||
+			adjustments.Any(x => x.EmployeeId != employeeId || x.MonthYear != internalMonth))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		var scoped = frozen is null
-			? await scopedEmployeeResolver.ResolveScopedEmployeesByIdsAsync(year, month, [employeeId], false)
-			: await queries.ToListAsync((await scopedEmployeeResolver.GetScopedEmployeeQueryAsync(includeUnknownStageEmployees: false))
-				.Where(employee => employee.Id == employeeId));
+		// An issued payslip can need correction after an exit is recorded for an earlier month, so month eligibility does not apply.
+		var scoped = await queries.ToListAsync((await scopedEmployeeResolver.GetScopedEmployeeQueryAsync(includeUnknownStageEmployees: false))
+			.Where(employee => employee.Id == employeeId));
 		if (scoped.Count != 1) throw new BusinessException(HRErrorCodes.PayrollPreviewNotFound);
-		if (attendance.Any(x => x.TenantId != scoped[0].TenantId)) throw new BusinessException(HRErrorCodes.PayslipConflict);
+		if (attendance.Any(x => x.TenantId != scoped[0].TenantId) || adjustments.Any(x => x.TenantId != scoped[0].TenantId)) throw new BusinessException(HRErrorCodes.PayslipConflict);
 		if (frozen is null)
 			foreach (var day in attendance) PayslipCorrectionAttendanceRules.EnsureValidPunches(day);
 		var items = await ComputeAsync(internalMonth, year, month, academicYearId, scoped, false,
-			correctionEmployeeId: employeeId, correctionAttendance: attendance, frozen: frozen);
+			correctionEmployeeId: employeeId, correctionAttendance: attendance, correctionAdjustments: adjustments, frozen: frozen);
+		// Months issued without TDS stay correctable. Taking TDS off a payslip needs the same check as Run Payroll.
+		if (reviewMissingTds) await salaryTds.AddIssuesAsync(items, scoped, year, month);
 		var result = items.Single();
 		result.PayrollAttendanceSource = "payslip_correction";
 		return result;

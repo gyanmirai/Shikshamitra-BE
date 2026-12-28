@@ -86,6 +86,7 @@ internal static class PayrollLateArrivalDeductionCalculator
 
 	internal static bool IsLateArrival(EmployeeAttendance row, EmployeeWorkSchedule shift, int graceTime)
 	{
+		if (row.IsHolidayWork) return false;
 		if (row.AcceptedHalfDayLeaveId.HasValue || row.AcceptedHalfDayCaptureMode.HasValue)
 			return row.AcceptedHalfDayCaptureMode == AcceptedHalfDayCaptureMode.Timed &&
 				row.SchoolLocalTimeIn is TimeOnly arrival && row.SchoolLocalTimeOut is TimeOnly departure &&

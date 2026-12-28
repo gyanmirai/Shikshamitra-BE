@@ -18,6 +18,18 @@ public class AdmissionInquiryStudentDuplicateGuard(
 		EnsureDistinctCoreAsync(inquiry.Id, inquiry.AdmissionCycleId, inquiry.FamilyId, name, phone, null, birthDate,
 			AdmissionErrorCodes.InquiryDuplicateStudent);
 
+	internal Task EnsureDistinctUpdateAsync(AdmissionInquiry inquiry, string name, string phone,
+		DateTime? originalBirthDate, DateTime? birthDate)
+	{
+		// Existing separately reviewed or historical inquiries can advance and have their non-identity
+		// details edited. A changed duplicate-matching identity must still pass the full guard.
+		if (Normalize(inquiry.ApplicantName) == Normalize(name) && inquiry.NormalizedPhone == phone &&
+			originalBirthDate?.Date == birthDate?.Date)
+			return Task.CompletedTask;
+
+		return EnsureDistinctAsync(inquiry, name, phone, birthDate);
+	}
+
 	internal Task EnsureDistinctPublicAsync(Guid cycleId, Guid? familyId, string name, string phone, string? email, DateTime? birthDate) =>
 		EnsureDistinctCoreAsync(null, cycleId, familyId, name, phone, email?.Trim().ToLowerInvariant(), birthDate,
 			AdmissionErrorCodes.PublicInquiryDuplicateStudent);

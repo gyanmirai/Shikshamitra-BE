@@ -20,14 +20,19 @@ public partial class PayrollSubmissionWorkflow
 {
 	private async Task<PayrollSubmissionDto?> ReplayAsync(string command, Guid key, string fingerprint)
 	{
-		var receipt = await receipts.FindAsync(x => x.TenantId == access.TenantId && x.ActorId == access.ActorId && x.Command == command && x.Key == key);
+		var receipt = await receipts.Value.FindAsync(x => x.TenantId == access.TenantId && x.ActorId == access.ActorId && x.Command == command && x.Key == key);
 		if (receipt == null) return null;
 		if (receipt.Fingerprint != fingerprint) throw new BusinessException("PAYROLL_COMMAND_KEY_CONFLICT");
 		var batch = await GetBatchAsync(receipt.ResultId);
 		var rows = await ReadRowsAsync(batch);
 		var roles = await ReadRolesAsync(batch, await access.ReadSettingsAsync(), rows);
 		if (!roles.CanRead) throw new AbpAuthorizationException();
-		if (command != "finalize") return JsonSerializer.Deserialize<PayrollSubmissionDto>(receipt.ResultJson);
+		if (command != "finalize")
+		{
+			var saved = JsonSerializer.Deserialize<PayrollSubmissionDto>(receipt.ResultJson)!;
+			return batch.StageId.HasValue && !await access.CanAsync(access.ActorId, Permission.View)
+				? saved with { NetPay = 0m, SalaryVisible = false } : saved;
+		}
 		if (!roles.Approver) throw new AbpAuthorizationException();
 		var result = ReadFinalizeEvidence<PayrollSubmissionDto>(receipt.ResultJson);
 		var employeeIds = rows.Select(row => row.EmployeeId).OrderBy(id => id).ToArray();
@@ -48,7 +53,7 @@ public partial class PayrollSubmissionWorkflow
 				? !binding.Documents.Select(row => row.EmployeeId).OrderBy(id => id).SequenceEqual(employeeIds)
 				: result.State != PayrollSubmission.Returned || binding.Documents.Length != 0))
 			throw PayrollLockReceipts.Invalid();
-		await receiptDocuments.VerifyDocumentsAsync(batch.Month, binding.Documents);
+		await ReceiptDocuments.VerifyDocumentsAsync(batch.Month, binding.Documents);
 		return result;
 	}
 
@@ -61,7 +66,7 @@ public partial class PayrollSubmissionWorkflow
 		var binding = command == "finalize" ? new FinalizeBinding(command, batch.Id, batch.SourceRunId, batch.Month,
 			fingerprint, PayrollSubmissionEvidence.Fingerprint(json), scopedEmployees!.OrderBy(id => id).ToArray(),
 			issued!.OrderBy(row => row.EmployeeId).ToArray()) : null;
-		await receipts.InsertAsync(new PayrollCommandReceipt(GuidGenerator.Create(), access.TenantId, access.ActorId,
+		await receipts.Value.InsertAsync(new PayrollCommandReceipt(GuidGenerator.Create(), access.TenantId, access.ActorId,
 			command, key, fingerprint, batch.Id, json,
 			binding is null ? PayrollCommandReceipt.LegacyBindingVersion : PayrollCommandReceipt.ScopedBindingVersion,
 			binding is null ? null : JsonSerializer.Serialize(binding)));

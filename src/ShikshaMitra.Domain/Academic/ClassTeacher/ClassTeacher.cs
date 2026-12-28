@@ -30,6 +30,8 @@ public class ClassTeacher : FullAuditedAggregateRoot<Guid>, IMultiTenant, IUserS
 	/// Gets the workflow state of the assignment.
 	/// </summary>
 	public ClassTeacherAssignmentStatus Status { get; private set; }
+	public bool HasDraftChange { get; private set; }
+	public Guid? DraftTeacherId { get; private set; }
 
 	/// <summary>
 	/// Gets or sets the identifier of the academic medium (e.g., English, Hindi).
@@ -109,6 +111,14 @@ public class ClassTeacher : FullAuditedAggregateRoot<Guid>, IMultiTenant, IUserS
 	public void Activate()
 	{
 		Status = ClassTeacherAssignmentStatus.Active;
+		HasDraftChange = false;
+		DraftTeacherId = null;
+	}
+
+	public void SaveDraftChange(Guid? teacherId)
+	{
+		HasDraftChange = teacherId != TeacherId;
+		DraftTeacherId = HasDraftChange ? teacherId : null;
 	}
 	#endregion
 }

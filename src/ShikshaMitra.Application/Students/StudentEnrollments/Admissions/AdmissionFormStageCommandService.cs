@@ -42,6 +42,7 @@ public class AdmissionFormStageCommandService(
 				input.Verified,
 				Reason = reason
 			}), CurrentUser.Id), false);
+		context.Application.RecordRelatedChange();
 		await applications.UpdateAsync(context.Application, false);
 		await activities.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity(input.Verified ? "AdmissionFormSectionVerified" : "AdmissionFormSectionVerificationRevoked",
 			input.Verified ? $"Form section verified: {section.Name}" : $"Form section verification revoked: {section.Name}",

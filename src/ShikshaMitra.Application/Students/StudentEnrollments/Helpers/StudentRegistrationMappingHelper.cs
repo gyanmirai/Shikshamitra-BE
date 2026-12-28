@@ -1,5 +1,6 @@
-﻿using ShikshaMitra.Students.Enrollments.Registrations;
+using ShikshaMitra.Students.Enrollments.Registrations;
 using ShikshaMitra.Students.ValueObjects;
+using ShikshaMitra.Students.Compliance;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Helpers;
@@ -26,7 +27,7 @@ public class StudentRegistrationMappingHelper : ITransientDependency
             YearOfPassing = details.YearOfPassing,
             Designation = details.Designation,
             Organization = details.Organization,
-            AadharNo = details.AadharNo,
+            AadharNo = StudentSensitiveValue.Mask(details.AadharNo),
             OfficeAddress = details.OfficeAddress != null ? MapAddressDetailsToDto(details.OfficeAddress) : null,
             LocalAddress = details.LocalAddress != null ? MapAddressDetailsToDto(details.LocalAddress) : null
         };
@@ -46,7 +47,7 @@ public class StudentRegistrationMappingHelper : ITransientDependency
         };
     }
 
-    public ParentGuardianDetails MapDtoToParentGuardianDetails(ParentGuardianDto dto)
+    public ParentGuardianDetails MapDtoToParentGuardianDetails(ParentGuardianDto dto, ParentGuardianDetails? current = null)
     {
         var officeAddress = dto.OfficeAddress != null ? MapDtoToAddressDetails(dto.OfficeAddress) : null;
         var localAddress = dto.LocalAddress != null ? MapDtoToAddressDetails(dto.LocalAddress) : null;
@@ -62,7 +63,7 @@ public class StudentRegistrationMappingHelper : ITransientDependency
             dto.YearOfPassing,
             dto.Designation,
             dto.Organization,
-            dto.AadharNo,
+            StudentSensitiveValue.PreserveMasked(dto.AadharNo, current?.AadharNo),
             officeAddress,
             localAddress
         );

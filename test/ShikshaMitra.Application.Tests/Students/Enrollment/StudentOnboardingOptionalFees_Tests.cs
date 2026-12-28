@@ -17,7 +17,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	[InlineData("completion")]
 	public Task Optional_fees_preserve_manual_student_and_parent_credentials(string timing) => RunCertificationScenarioAsync(async () =>
 	{
-		var fixture = await CreateOneClickCredentialsCaseAsync(timing, emailEnabled: false, confirmFees: false);
+		var fixture = await CreateOneClickCredentialsCaseAsync(timing, emailEnabled: false, confirmFees: false, studentAccess: "optional", guardianAccess: "optional");
 		var service = GetRequiredService<IStudentOnboardingAppService>();
 		fixture.Case.StudentEnrollmentId.ShouldNotBeNull();
 		fixture.Case.FeeStructureConfirmed.ShouldBeFalse();
@@ -39,8 +39,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var current = await service.GetAsync(fixture.Case.Id);
 		current.StudentEnrollmentId.ShouldBe(fixture.Case.StudentEnrollmentId);
 		current.FeeStructureConfirmed.ShouldBeFalse();
-		current.StudentAccountStatus.ShouldBe(StudentOnboardingServiceHandoffStatus.Acknowledged);
-		current.GuardianAccountStatus.ShouldBe(StudentOnboardingServiceHandoffStatus.Acknowledged);
+		current.StudentAccountRequired.ShouldBeFalse();
+		current.GuardianAccountRequired.ShouldBeFalse();
+		current.CredentialsPending.ShouldBeTrue();
+		(await service.GetPortalAccountsAsync(current.Id)).Count.ShouldBe(2);
 	});
 
 	[Fact]

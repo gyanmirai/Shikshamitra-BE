@@ -93,10 +93,12 @@ public partial class ExamResultAppService
             blockers.Add("This result is withheld.");
         if (papers.Count == 0 || papers.Any(row => row.Status == "Missing" || row.Maximum <= 0) || view.Subjects.Any(subject => !subject.IsMarkReleased))
             blockers.Add("All applicable papers need released marks or a recorded attendance status.");
-        if (RoundMarks(papers.Sum(row => row.Maximum)) != maxMarks || RoundMarks(papers.Sum(row => row.Obtained ?? 0)) != marks)
+        var assessedPapers = papers.Where(row => row.Status is not ("Medical leave" or "Exempted")).ToList();
+        if (RoundMarks(assessedPapers.Sum(row => row.Maximum)) != maxMarks || RoundMarks(assessedPapers.Sum(row => row.Obtained ?? 0)) != marks)
             blockers.Add("The paper totals differ from the stored result. Review the result before publishing this card.");
         if (detail.ResultStatus != ExamStudentResultStatus.Withheld &&
-            (view.CurrentReportCardStatus != detail.ResultStatus || !string.Equals(view.CurrentReportCardGrade, detail.Grade, StringComparison.Ordinal)))
+            (view.CurrentReportCardStatus != detail.ResultStatus ||
+                (gradeRanges is { Count: > 0 } && !string.Equals(view.CurrentReportCardGrade, detail.Grade, StringComparison.Ordinal))))
             blockers.Add("The current paper marks or grading rules differ from the stored result. Review the result before publishing this card.");
 
         var revision = await ReadActiveReportCardTemplateAsync(exam);
@@ -127,8 +129,7 @@ public partial class ExamResultAppService
         var status = mark?.AttendanceStatus switch
         {
             ExamAttendanceStatus.Absent => "Absent",
-            ExamAttendanceStatus.MedicalLeave => "Medical",
-            ExamAttendanceStatus.Exempted => "Exempt",
+            ExamAttendanceStatus.MedicalLeave or ExamAttendanceStatus.Exempted => ExcusedPaperLabel(mark!),
             _ when mark is { IsAbsent: true } => "Absent",
             _ when mark?.MarksObtained is null => "Missing",
             _ => passed == true ? "Pass" : passed == false ? "Fail" : "Graded"

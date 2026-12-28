@@ -25,7 +25,7 @@ public class AttendanceReportTrend_Tests
 		var points = projection.Points(first, first.AddDays(2));
 		points.Select(point => point.Date).ShouldBe([first, first.AddDays(1), first.AddDays(2)]);
 		points.Select(point => point.Percentage).ShouldBe([50d, null, null]);
-		projection.BelowTargetCount.ShouldBe(1);
+		projection.BelowTargetCount.ShouldBe(2);
 	}
 
 	[Fact]

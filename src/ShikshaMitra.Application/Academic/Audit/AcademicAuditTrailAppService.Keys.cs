@@ -9,10 +9,11 @@ public partial class AcademicAuditTrailAppService
 {
     private sealed record AuditKey(string Module, Guid SourceId, AcademicAuditEventDto Event);
 
-    private sealed class AuditKeyReadContext(bool descending, int candidateCount)
+    private sealed class AuditKeyReadContext(bool descending, int candidateCount, bool filterInBatches = false)
     {
         public bool Descending { get; } = descending;
         public int CandidateCount { get; } = candidateCount;
+        public bool FilterInBatches { get; } = filterInBatches;
         public long TotalCount { get; set; }
     }
 
@@ -139,6 +140,8 @@ public partial class AcademicAuditTrailAppService
             var correlationId = input.CorrelationId.Trim();
             query = query.Where(row => row.CorrelationId == correlationId);
         }
+        if (readContext?.FilterInBatches == true)
+            return await ReadFilteredKeyBatchesAsync(query, input, module, readContext);
         if (readContext != null)
         {
             var count = await AsyncExecuter.LongCountAsync(query);
@@ -154,6 +157,35 @@ public partial class AcademicAuditTrailAppService
         }
         var rows = await AsyncExecuter.ToListAsync(query.OrderByDescending(row => row.Timestamp));
         return rows.Select(row => MapKey(module, row)).ToList();
+    }
+
+    private async Task<List<AuditKey>> ReadFilteredKeyBatchesAsync(IQueryable<AuditKeyRow> query,
+        AcademicAuditEventListRequestDto input, string module, AuditKeyReadContext readContext)
+    {
+        const int batchSize = 256;
+        var candidates = new List<AuditKey>();
+        var ordered = query.OrderByDescending(row => row.Timestamp).ThenByDescending(row => row.SourceId);
+        if (module == "elective_group_creation") ordered = ordered.ThenBy(row => row.Action);
+        for (var offset = 0; ; offset += batchSize)
+        {
+            var rows = await AsyncExecuter.ToListAsync(ordered.Skip(offset).Take(batchSize));
+            if (rows.Count == 0) break;
+            foreach (var row in rows)
+            {
+                var key = MapKey(module, row);
+                if (!ApplyCommonFilters([key.Event], input).Any()) continue;
+                readContext.TotalCount++;
+                candidates.Add(key);
+            }
+            if (candidates.Count > readContext.CandidateCount)
+            {
+                var byEvent = candidates.ToDictionary(key => (key.Event.Source, key.Event.Id));
+                candidates = ApplySorting(candidates.Select(key => key.Event), input.Sorting)
+                    .Take(readContext.CandidateCount).Select(row => byEvent[(row.Source, row.Id)]).ToList();
+            }
+            if (rows.Count < batchSize) break;
+        }
+        return candidates;
     }
 
     private static AuditKey MapKey(string module, AuditKeyRow row)

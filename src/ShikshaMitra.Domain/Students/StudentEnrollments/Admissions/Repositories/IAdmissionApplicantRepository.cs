@@ -9,9 +9,10 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public interface IAdmissionApplicantRepository : IRepository<AdmissionApplicant, Guid>
 {
-	/// <summary>Returns a composable, tenant-filtered pending-applicant query matching saved Father/Mother contacts.
-	/// The caller must intersect it with current admission scope before materializing any results.</summary>
-	Task<IQueryable<AdmissionApplicant>> GetParentContactMatchesAsync(IReadOnlyCollection<string> emails, IReadOnlyCollection<string> mobiles);
+	/// <summary>Matches saved Father/Mother contacts in the caller's already scoped pending applicants.
+	/// Protected contact values are read in bounded pages; only matched family identifiers are returned.</summary>
+	Task<IReadOnlyList<Guid>> GetParentContactMatchingFamilyIdsAsync(IQueryable<AdmissionApplicant> scopedApplicants,
+		IReadOnlyCollection<string> emails, IReadOnlyCollection<string> mobiles);
 	/// <summary>Locks a deterministic tenant-owned identity set through the caller's transactional commit.</summary>
 	Task LockForSiblingParentSelectionAsync(IReadOnlyCollection<Guid> applicantIds, CancellationToken cancellationToken = default);
 }

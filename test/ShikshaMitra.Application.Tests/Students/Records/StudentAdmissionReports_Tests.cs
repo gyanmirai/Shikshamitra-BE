@@ -41,6 +41,13 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			result.Rows.Single()["Student"].ShouldBe("Direct ReportFixture");
 			result.Rows.Single()["Activation date"].ShouldBe("2026-07-11");
 			result.Rows.Single()["Source"].ShouldBe("Direct registration");
+			input.ListFilters = new() { StandardIds = [offering.StandardId], AdmissionTypes = [offering.Track.ToString()] };
+			var enhanced = await reports.PreviewAsync(input);
+			enhanced.Columns.ShouldBe(["GR Number", "Student", "Board", "Medium", "Class", "Division", "Admission Type", "Activation Date", "Source"]);
+			enhanced.Rows.Single()["Activation Date"].ShouldBe("2026-07-11");
+			enhanced.Summary!["New Students"].ShouldBe(1);
+			await AssertEnhancedStudentListFilesAsync(reports, input);
+			input.ListFilters = null;
 			input.AdmissionFrom = null;
 			(await Should.ThrowAsync<BusinessException>(() => reports.PreviewAsync(input))).Code.ShouldBe("Students:Records:InvalidReport");
 		});
@@ -87,6 +94,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			using (var content = new MemoryStream((await reports.DownloadAsync(job.Id)).Content))
 			using (var workbook = new XLWorkbook(content))
 				workbook.Worksheet(1).Cell("G2").GetString().ShouldBe("RTE");
+
+			var enhancedInput = new StudentRecordReportInput { ReportType = "AdmissionCategoryList", AcademicYearId = recorded.AcademicYearId,
+				ListFilters = new() { StandardIds = [offering.StandardId], AdmissionTypes = ["Rte", "NotRecorded"] } };
+			var enhanced = await reports.PreviewAsync(enhancedInput);
+			enhanced.Columns.ShouldBe(["GR Number", "Student", "Board", "Medium", "Class", "Division", "Admission Type"]);
+			enhanced.TotalCount.ShouldBe(2L);
+			enhanced.Summary!["RTE"].ShouldBe(1);
+			await AssertEnhancedStudentListFilesAsync(reports, enhancedInput);
 
 			var target = await NextRecordYearAsync(recorded.AcademicYearId!.Value);
 			await WithUnitOfWorkAsync(async () =>
@@ -159,9 +174,18 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				await GetRequiredService<IRepository<StudentOnboardingEvent, Guid>>().InsertAsync(activation);
 			}
 			if (reviewedReturn)
-				await GetRequiredService<IRepository<StudentRecordReturnHandoff, Guid>>().InsertAsync(
-					new(Guid.NewGuid(), TestTenantId, student.Id, student.AcademicYearId.Value, application.Id, "FreshApplication",
-						$"report-return-{student.Id:N}", "{}", "{}"));
+			{
+				// Materialize a historical handoff as persisted evidence, without a creation command.
+				var handoff = (StudentRecordReturnHandoff)Activator.CreateInstance(typeof(StudentRecordReturnHandoff), nonPublic: true)!;
+				var properties = new (string Name, object Value)[]
+				{
+					(nameof(handoff.Id), Guid.NewGuid()), (nameof(handoff.TenantId), TestTenantId), (nameof(handoff.StudentId), student.Id),
+					(nameof(handoff.AcademicYearId), student.AcademicYearId!.Value), (nameof(handoff.AdmissionApplicationId), application.Id),
+					(nameof(handoff.Route), "FreshApplication"), (nameof(handoff.IdempotencyKey), $"report-return-{student.Id:N}")
+				};
+				foreach (var (name, value) in properties) typeof(StudentRecordReturnHandoff).GetProperty(name)!.SetValue(handoff, value);
+				await GetRequiredService<IRepository<StudentRecordReturnHandoff, Guid>>().InsertAsync(handoff);
+			}
 		});
 		return student;
 	}

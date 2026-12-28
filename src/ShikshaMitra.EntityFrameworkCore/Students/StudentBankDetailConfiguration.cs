@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using ShikshaMitra.Students;
 using Volo.Abp.EntityFrameworkCore.Modeling;
@@ -15,7 +15,7 @@ public class StudentBankDetailConfiguration : IEntityTypeConfiguration<StudentBa
 
 		// Configure scalar properties
 		builder.Property(x => x.BankName).HasMaxLength(200);
-		builder.Property(x => x.AccountNo).HasMaxLength(50);
+		builder.Property(x => x.AccountNo).HasColumnType("text").HasConversion(StudentFieldProtection.Text("Bank.AccountNo"));
 		builder.Property(x => x.IFSCCode).HasMaxLength(20);
 		builder.Property(x => x.BranchName).HasMaxLength(200);
 		builder.Property(x => x.AccountHolderName).HasMaxLength(200);
@@ -24,8 +24,6 @@ public class StudentBankDetailConfiguration : IEntityTypeConfiguration<StudentBa
 		builder.Property(x => x.MICRCode).HasMaxLength(20);
 		builder.Property(x => x.SwiftCode).HasMaxLength(20);
 
-		// Add index on account number for quick lookups
-		builder.HasIndex(x => x.AccountNo);
 		builder.HasIndex(x => x.IFSCCode);
 	}
 }

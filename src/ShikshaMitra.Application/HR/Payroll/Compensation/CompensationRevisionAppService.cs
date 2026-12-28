@@ -22,19 +22,19 @@ namespace ShikshaMitra.HR.Payroll.Compensation;
 
 [RemoteService(false)]
 public partial class CompensationRevisionAppService(
-	PayrollSelfActionGuard selfActions,
+	Lazy<PayrollSelfActionGuard> selfActions,
 	IRepository<EmployeeCompensationRevision, Guid> revisionRepository,
 	IRepository<EmployeeCompensationRevisionLine, Guid> lineRepository,
-	IRepository<PayrollRunItemSnapshot, Guid> payrollSnapshotRepository,
-	ISalaryTemplateAppService salaryTemplateAppService,
+	Lazy<IRepository<PayrollRunItemSnapshot, Guid>> payrollSnapshotRepository,
+	Lazy<ISalaryTemplateAppService> salaryTemplateAppService,
 	EmployeeActivationReadinessService activationReadinessService,
-	PayrollSnapshotReviewInvalidator payrollSnapshotReviewInvalidator,
-	SalaryTemplatePreviewProofService previewProofService,
+	Lazy<PayrollSnapshotReviewInvalidator> payrollSnapshotReviewInvalidator,
+	Lazy<SalaryTemplatePreviewProofService> previewProofService,
 	IPayrollInputRevisionStore inputRevisionStore,
-	EsiPolicyResolver esiPolicies,
+	Lazy<EsiPolicyResolver> esiPolicies,
 	IAsyncQueryableExecuter asyncExecuter,
-	IClock clock, IEmployeeAuthorizationService employeeAuthorizationService, EmployeeStatutoryProfileAppService profileService,
-	EmployeeStatutoryProfileResolver profileResolver, PfEligibilityResolver pfEligibility) : ApplicationService, ICompensationRevisionAppService
+	IClock clock, IEmployeeAuthorizationService employeeAuthorizationService, Lazy<EmployeeStatutoryProfileAppService> profileService,
+	Lazy<EmployeeStatutoryProfileResolver> profileResolver, Lazy<PfEligibilityResolver> pfEligibility) : ApplicationService, ICompensationRevisionAppService
 {
 	[Volo.Abp.Uow.UnitOfWork(true)]
 	public virtual async Task<CompensationRevisionDto> SaveAsync(Guid employeeId, SaveEmployeeCompensationDto input)
@@ -42,7 +42,7 @@ public partial class CompensationRevisionAppService(
 		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId,
 			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_CompensationRevisions.Manage);
 		await inputRevisionStore.LockAsync();
-		await selfActions.EnsureIndependentAsync(employeeId);
+		await selfActions.Value.EnsureIndependentAsync(employeeId);
 		var replay = await asyncExecuter.FirstOrDefaultAsync(
 			(await revisionRepository.GetQueryableAsync()).Where(x =>
 				x.EmployeeId == employeeId && x.IdempotencyKey == input.IdempotencyKey));
@@ -70,17 +70,17 @@ public partial class CompensationRevisionAppService(
 				(input.StatutoryProfileOverride != null && NormalizeProfile(original.StatutoryApplication?.Profile) != NormalizeProfile(input.StatutoryProfileOverride))))
 				throw new BusinessException("HR:Payroll:CompensationSaveConflict");
 			var replayResult = await MapAsync(replay, await CanViewAuditAsync(), await activationReadinessService.GetAsync(employeeId));
-			replayResult.SavedStatutoryProfile = await profileService.GetAsync(employeeId, replay.EffectiveMonth.ToString("yyyy-MM"));
+			replayResult.SavedStatutoryProfile = await profileService.Value.GetAsync(employeeId, replay.EffectiveMonth.ToString("yyyy-MM"));
 			return replayResult;
 		}
 
 		var effectiveMonth = NormalizeMonth(input.EffectiveMonth);
 		if (input.ExpectedPfHandledExternally is { } expectedPfManagement &&
-			expectedPfManagement != ((await pfEligibility.GetCoverageAsync(effectiveMonth))?.IsHandledExternally == true))
+			expectedPfManagement != ((await pfEligibility.Value.GetCoverageAsync(effectiveMonth))?.IsHandledExternally == true))
 			throw new BusinessException(HRErrorCodes.PfManagementChanged);
 		if (input.EsiManagementMode == EsiManagement.InPlatform)
 		{
-			var policy = await esiPolicies.ResolveAsync(input.EsiPolicyId, effectiveMonth);
+			var policy = await esiPolicies.Value.ResolveAsync(input.EsiPolicyId, effectiveMonth);
 			if (input.ExpectedEsiPolicyVersionId != policy.Rule.Id)
 				throw new BusinessException(HRErrorCodes.CompensationPreviewStale);
 		}
@@ -99,17 +99,17 @@ public partial class CompensationRevisionAppService(
 
 		if (input.StatutoryProfileOverride != null)
 		{
-			var draft = await profileService.ValidateDraftAsync(employeeId, effectiveMonth, input.StatutoryProfileOverride,
+			var draft = await profileService.Value.ValidateDraftAsync(employeeId, effectiveMonth, input.StatutoryProfileOverride,
 				input.StatutoryProfileConcurrencyStamp, input.StatutoryProfileUpdatePf, input.StatutoryProfileUpdateEsic);
-			var previous = await profileResolver.ResolveAsync(employeeId, effectiveMonth);
+			var previous = await profileResolver.Value.ResolveAsync(employeeId, effectiveMonth);
 			if (draft != previous)
 			{
-				await profileService.SaveAsync(employeeId, new SaveEmployeeStatutoryProfileDto
+				await profileService.Value.SaveAsync(employeeId, new SaveEmployeeStatutoryProfileDto
 				{ Profile = draft, EffectiveMonth = effectiveMonth.ToString("yyyy-MM"), ConcurrencyStamp = input.StatutoryProfileConcurrencyStamp,
 					IdempotencyKey = Guid.NewGuid(), UpdatePf = input.StatutoryProfileUpdatePf, UpdateEsic = input.StatutoryProfileUpdateEsic });
 			}
 		}
-		var calculation = await salaryTemplateAppService.CalculateAsync(
+		var calculation = await salaryTemplateAppService.Value.CalculateAsync(
 			input.TemplateVersionId,
 			new CalculateSalaryTemplateRequestDto
 			{
@@ -159,9 +159,9 @@ public partial class CompensationRevisionAppService(
 		await revisionRepository.InsertAsync(revision, autoSave: false);
 		await InsertLinesAsync(revision, calculation);
 		await UnitOfWorkManager.Current!.SaveChangesAsync();
-		await payrollSnapshotReviewInvalidator.InvalidateUnlockedForEmployeesAsync([employeeId]);
+		await payrollSnapshotReviewInvalidator.Value.InvalidateUnlockedForEmployeesAsync([employeeId]);
 		var result = await MapAsync(revision, await CanViewAuditAsync(), await activationReadinessService.GetAsync(employeeId));
-		result.SavedStatutoryProfile = await profileService.GetAsync(employeeId, effectiveMonth.ToString("yyyy-MM"));
+		result.SavedStatutoryProfile = await profileService.Value.GetAsync(employeeId, effectiveMonth.ToString("yyyy-MM"));
 		return result;
 	}
 

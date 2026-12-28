@@ -64,6 +64,20 @@ public partial class HrTableExportSources
 			}
 			return nativePage;
 		}
+		async Task<GroupedAttendanceRegisterResponse> ReadAttendancePageAsync(GetGroupedAttendanceRegisterInput input)
+		{
+			if (_capturedAttendanceRegister == null)
+			{
+				if (!capturePopulation) input.IncludeDays = false;
+				_capturedAttendanceRegister = await Service<AttendanceRegisterReader>().CaptureGroupedPagesAsync(input, HrReportingEngine.MaximumPopulation);
+			}
+			return _capturedAttendanceRegister.Page(input.SkipCount, input.MaxResultCount);
+		}
+		if (!capturePopulation && request.Table == "hr-attendance-register" && !criteria.HasCriteria)
+		{
+			if (offset == 0) _capturedAttendanceRegister = null;
+			return await ReadUnfilteredAsync(request, offset, size, ReadAttendancePageAsync, includeEnvelope: false);
+		}
 		if (request.Table is "hr-generated-report" or "hr-generated-report-history" || (!capturePopulation && !criteria.HasCriteria))
 			return await ReadUnfilteredAsync(request, offset, size, includeEnvelope: request.Table != "employee-table");
 		var key = request.Table + request.Query.GetRawText();
@@ -79,15 +93,6 @@ public partial class HrTableExportSources
 			var next = 0;
 			var capturedCount = 0;
 			_capturedAttendanceRegister = null;
-			async Task<GroupedAttendanceRegisterResponse> ReadAttendancePageAsync(GetGroupedAttendanceRegisterInput input)
-			{
-				if (_capturedAttendanceRegister == null)
-				{
-					await Service<IAuthorizationService>().CheckAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View);
-					_capturedAttendanceRegister = await Service<AttendanceRegisterReader>().CaptureGroupedPagesAsync(input, HrReportingEngine.MaximumPopulation);
-				}
-				return _capturedAttendanceRegister.Page(input.SkipCount, input.MaxResultCount);
-			}
 			Func<int, int, Task<TakeAttendanceDayResponse>>? manualAttendancePage = null;
 			async Task<TakeAttendanceDayResponse> ReadManualAttendancePageAsync(GetTakeAttendanceDayInput input)
 			{

@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using ShikshaMitra.Students.Enrollment;
 using Shouldly;
 using Xunit;
 
@@ -29,5 +30,20 @@ public sealed class EmployeeFixtureIsolation_Tests(ShikshaMitraApiTestFactory fa
 		EmployeeTestHelper.DefaultBoardId.ShouldBe(Factory.SeededBoardId);
 		EmployeeTestHelper.DefaultMediumId.ShouldBe(Factory.SeededMediumId);
 		EmployeeTestHelper.DefaultMediumStageId.ShouldBe(Factory.SeededMediumStageId);
+	}
+
+	[Fact]
+	public async Task Another_fixture_cannot_replace_the_current_enrollment_defaults()
+	{
+		await Task.Run(() =>
+		{
+			StudentEnrollmentTestHelper.DefaultAcademicMediumId = Guid.NewGuid();
+			StudentEnrollmentTestHelper.DefaultStandardId = Guid.NewGuid();
+			StudentEnrollmentTestHelper.DefaultDivisionId = Guid.NewGuid();
+		});
+
+		StudentEnrollmentTestHelper.DefaultAcademicMediumId.ShouldBe(Factory.SeededMediumId);
+		StudentEnrollmentTestHelper.DefaultStandardId.ShouldBe(Factory.SeededStandardId);
+		StudentEnrollmentTestHelper.DefaultDivisionId.ShouldBe(Factory.SeededDivisionId);
 	}
 }

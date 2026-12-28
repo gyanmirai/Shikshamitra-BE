@@ -95,8 +95,8 @@ public partial class SalarySlipManager
 		var allComponents = components
 			.Concat(adjustments.Select(SalarySlipAdjustmentComponentMapper.ToPayrollComponent))
 			.ToList();
-		if (EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month))
-			basis = basis with { EmploymentEndDate = employee.StatusEffectiveDate };
+		if (EmployeeLifecycleEligibility.FindLastPaidDay(employee, year, month) is { } lastDay)
+			basis = basis with { EmploymentEndDate = lastDay };
 		var attendanceSummary = PayrollAttendanceCalculator.CalculatePayableDays(
 			attendance,
 			basis,

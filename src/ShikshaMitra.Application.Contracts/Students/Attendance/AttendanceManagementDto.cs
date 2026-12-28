@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -44,6 +45,7 @@ public class AttendanceSummaryDto
 	public decimal LowAttendanceThreshold { get; set; } = 75m;
 	public bool IsBelowThreshold { get; set; }
 	public List<AttendanceSummaryDayDto> Daily { get; set; } = [];
+	[JsonIgnore] public Guid[] ReportDivisionIds { get; set; } = [];
 }
 public class AttendanceSummaryDayDto
 {
@@ -109,6 +111,7 @@ public class AttendanceCorrectionDto
 	public string? Remarks { get; set; }
 	public string Reason { get; set; } = "";
 	public string Status { get; set; } = "Pending";
+	public bool CanReview { get; set; }
 	public string Revision { get; set; } = "";
 }
 public interface IAttendanceManagementAppService : IApplicationService

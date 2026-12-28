@@ -28,6 +28,9 @@ public interface IStudentRepository : IRepository<Student, Guid>
     /// </summary>
     Task<IQueryable<Student>> GetQueryableWithoutAutoIncludesAsync();
 
+    /// <summary>Apply the provider's supported birth-date filter before paging admission identity candidates.</summary>
+    Task<IQueryable<Student>> FilterAdmissionMatchBirthDateAsync(IQueryable<Student> query, DateTime birthDate);
+
     /// <summary>
     /// Returns an untracked report query with only printed profile, family and academic-year details.
     /// Callers must restrict the query to the report's current student batch before materialization.

@@ -15,6 +15,7 @@ public class EmployeeStatutoryProfileVersion : FullAuditedAggregateRoot<Guid>, I
 	public string? PfNumber { get; private set; }
 	public string? UanNumber { get; private set; }
 	public string? PfDisabledReason { get; private set; }
+	public bool? PensionMember { get; private set; }
 	public bool ApplyEsic { get; private set; }
 	public string? EsicInsuranceNumber { get; private set; }
 	public string? EsicDisabledReason { get; private set; }
@@ -35,6 +36,7 @@ public class EmployeeStatutoryProfileVersion : FullAuditedAggregateRoot<Guid>, I
 		PfNumber = NormalizeNumber(profile.PfNumber);
 		UanNumber = NormalizeNumber(profile.UanNumber);
 		PfDisabledReason = profile.ApplyPf ? null : profile.PfDisabledReason?.Trim();
+		PensionMember = profile.PensionMember;
 		ApplyEsic = profile.ApplyEsic;
 		EsicInsuranceNumber = NormalizeNumber(profile.EsicInsuranceNumber);
 		EsicDisabledReason = profile.ApplyEsic ? null : profile.EsicDisabledReason?.Trim();
@@ -44,7 +46,7 @@ public class EmployeeStatutoryProfileVersion : FullAuditedAggregateRoot<Guid>, I
 	public PayrollStatutoryProfile ToProfile() => new()
 	{
 		VersionId = Id, EffectiveMonth = EffectiveMonth, ApplyPf = ApplyPf, PfNumber = PfNumber,
-		UanNumber = UanNumber, PfDisabledReason = PfDisabledReason, ApplyEsic = ApplyEsic,
+		UanNumber = UanNumber, PfDisabledReason = PfDisabledReason, PensionMember = PensionMember, ApplyEsic = ApplyEsic,
 		EsicInsuranceNumber = EsicInsuranceNumber, EsicDisabledReason = EsicDisabledReason
 	};
 	public void Supersede() => IsSuperseded = true;

@@ -92,12 +92,14 @@ public partial class MobileAcademicAppService_Tests
 			{ AssignedSubjectId = assigned.Id, TenantId = tenantId, PublishStatus = "Published", Visibility = "Parents" });
 		var modern = new LearningResource(Guid.NewGuid(), tenantId, f.Enrollment.StandardId!.Value, f.SubjectId, visibleChapter.Id,
 			null, "Practice booklet", "Fractions", "Document", "booklet.pdf", "booklet.pdf", "application/pdf", 100, LearningResourceVisibility.Students);
+		modern.Submit(Guid.NewGuid());
 		modern.Publish(f.User.Id, null);
 		await Insert(modern);
 		await Insert(new LearningResource(Guid.NewGuid(), tenantId, f.Enrollment.StandardId.Value, f.SubjectId, visibleChapter.Id,
 			null, "Draft booklet", null, "Document", "draft.pdf", "draft.pdf", "application/pdf", 100, LearningResourceVisibility.Students));
 		var hidden = new LearningResource(Guid.NewGuid(), tenantId, f.Enrollment.StandardId.Value, f.SubjectId, visibleChapter.Id,
 			null, "Teacher booklet", null, "Document", "private.pdf", "private.pdf", "application/pdf", 100, LearningResourceVisibility.Teachers);
+		hidden.Submit(Guid.NewGuid());
 		hidden.Publish(f.User.Id, null);
 		await Insert(hidden);
 		var legacy = await Insert(new AssignedSubjectDocument(Guid.NewGuid(), assigned.Id, visibleChapter.Id, "notes.pdf") { TenantId = tenantId });

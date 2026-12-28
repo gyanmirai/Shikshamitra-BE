@@ -87,9 +87,42 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			input.DuplicateOverrideReason = "Verified separate family sharing the mobile number.";
 			var separate = await inquiries.CreateAsync(input);
 			separate.Id.ShouldNotBe(inquiry.Id);
+			separate.FamilyId.ShouldNotBe(inquiry.FamilyId);
+			separate.ApplicantId.ShouldNotBe(inquiry.ApplicantId);
 			inquiry = await inquiries.UpdateAsync(inquiry.Id, InquiryStatusUpdate(inquiry, AdmissionInquiryStatus.Interested));
+			inquiry.Status.ShouldBe(AdmissionInquiryStatus.Interested);
+			separate = await inquiries.UpdateAsync(separate.Id, InquiryStatusUpdate(separate, AdmissionInquiryStatus.Interested));
+			separate.Status.ShouldBe(AdmissionInquiryStatus.Interested);
+			separate.FamilyId.ShouldNotBe(inquiry.FamilyId);
 			var application = await _applicationAppService.StartAsync(inquiry.ApplicantId!.Value, offering.Id, inquiry.Id);
 			(await _applicationRepository.GetAsync(application.Id)).InquiryId.ShouldBe(inquiry.Id);
+		}
+	}
+
+	[Fact]
+	public async Task Inquiry_update_rechecks_changed_birth_date_even_when_name_and_phone_remain_unchanged()
+	{
+		using (_currentTenant.Change(TestTenantId))
+		using (_principalAccessor.Change(BuildAdminPrincipal()))
+		{
+			await _scopeRepository.InsertAsync(new UserScopeAssignment(
+				Guid.NewGuid(), TestTenantId, userId: TestUserId, description: "Inquiry birth-date duplicate regression"), autoSave: true);
+			var offering = await CreateOptionalIntakeOfferingAsync();
+			var inquiries = GetRequiredService<IAdmissionInquiryAppService>();
+			var input = ManagedInquiryInput(offering);
+			var first = await inquiries.CreateAsync(input);
+			input.CreateSeparateFamily = true;
+			input.DuplicateOverrideReason = "Different children sharing their contact details.";
+			input.FormValues!.Single(value => value.FieldCode == "APPLICANT_DOB").ValueJson = "\"2016-05-12T00:00:00+05:30\"";
+			var second = await inquiries.CreateAsync(input);
+			var update = InquiryStatusUpdate(second, AdmissionInquiryStatus.Interested);
+			update.FormValues = ManagedInquiryInput(offering).FormValues;
+			(await Should.ThrowAsync<BusinessException>(() => inquiries.UpdateAsync(second.Id, update)))
+				.Code.ShouldBe(AdmissionErrorCodes.InquiryDuplicateStudent);
+			var unchanged = await inquiries.GetAsync(second.Id);
+			unchanged.FamilyId.ShouldBe(second.FamilyId);
+			unchanged.Status.ShouldBe(second.Status);
+			(await inquiries.GetAsync(first.Id)).Id.ShouldBe(first.Id);
 		}
 	}
 
@@ -250,7 +283,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		FormValues =
 		[
 			new() { FieldCode = "APPLICANT_FIRST_NAME", ValueJson = "\"Aanya\"" },
-			new() { FieldCode = "APPLICANT_DOB", ValueJson = "\"2016-04-12T00:00:00+05:30\"" },
+			new() { FieldCode = "APPLICANT_DOB", ValueJson = "\"2016-03-12T00:00:00+05:30\"" },
 			new() { FieldCode = "APPLICANT_GENDER", ValueJson = "\"Female\"" }
 		]
 	};

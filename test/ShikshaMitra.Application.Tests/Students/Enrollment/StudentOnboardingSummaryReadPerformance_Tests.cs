@@ -51,9 +51,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var all = await Measure(null, skipCount: 4, expectedTotal: 4);
 			var populated = await Measure(null, skipCount: 0, expectedTotal: 4);
 			Console.WriteLine($"SQLite credentials queue applicant reads for one candidate, four candidates, and one returned row: {single}/{all}/{populated}.");
-			single.ShouldBe(1);
-			all.ShouldBe(1, "Read each cohort's parent-flow metadata together before counting and paging.");
-			populated.ShouldBe(2, "The returned onboarding case reads current credential metadata after paging.");
+			single.ShouldBe(0, "A normal staff-requested credential email does not need a sibling parent-flow read.");
+			all.ShouldBe(0, "Normal credential requests should avoid unnecessary sibling parent-flow reads regardless of cohort size.");
+			populated.ShouldBeLessThanOrEqualTo(1, "Mapping the returned row should not introduce repeated parent-flow reads.");
 		});
 
 	[Fact]

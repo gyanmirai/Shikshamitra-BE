@@ -24,6 +24,8 @@ Server commands recheck the current tenant, active actor, exact action grant, sc
 
 ## Resume an End Journey withdrawal
 
+End Journey releases unused assessment bookings and retains assessment attempts with recorded attendance or draft subject marks as historical evidence. Cancelling preactivation onboarding releases the corresponding legacy Admission seat reservation and pool capacity in the same transaction.
+
 1. Staff opens the Withdrawn application in Applications and requests its resume preview under existing scope/permissions.
 2. The preview identifies the original unfinished stage or completed-workflow finalization boundary and any blockers. Staff supplies a required audit reason.
 3. The command revalidates the exact latest closure and concurrency stamp. Application, workflow, closure-cancelled stages, resource owner operations and the new resume audit commit atomically.
@@ -89,12 +91,12 @@ Admission-bound Father/Mother/Guardian emails remain current saved-profile recip
 4. Read the dated roster and its capabilities/revisions; show expected, approved leave and unconfirmed membership distinctly.
 5. Mark Full day, Half day, Absent or Pending, add optional details and save a partial draft if needed. The current school date can be marked while calendar setup is missing; published closures still exclude marking.
 6. Submit only after all expected observations are known; the server pins membership and policy-credit snapshots.
-7. Correct recorded observations with the fixed reason/review flow; independent approval records immutable evidence and preserves day-lock state.
+7. The assigned class teacher or configured admin requests a correction with a reason. Every request, including a same-day correction, remains Pending until an independent active office reviewer or admin with the existing permission and correction scope approves or rejects it. Active class teachers cannot review unless they are configured admins. Ordinary draft edits and initial marks for newly expected students retain their normal workflow. Submitted marks can only be changed through approved corrections. The decision preserves immutable evidence and day-lock state.
 8. Read register, profile and dashboard metrics from the common calculation, including missing observations, provisional state.
 
 A working-day cutoff is a pending-completion reminder, not an automatic observation or lock.
 Approved leave remains visible for explicit teacher marking; the fixed leave rule determines credited denominator treatment.
-Leave approved after submission does not change the stored percentage automatically. The teacher requests a leave correction, retaining Present/Absent if appropriate; the fixed rule determines audited direct application or independent approval. Until application, reports retain the submitted credits and the roster identifies the needed correction. Changed leave facts during review invalidate the request.
+Leave approved after submission does not change the stored percentage automatically. The teacher requests a leave correction, retaining Present/Absent if appropriate; all corrections require independent approval. Until application, reports retain the submitted credits and the roster identifies the needed correction. Changed leave facts during review invalidate the request.
 Records placement and exit/return operations supply dated enrollment membership so a later class change does not alter earlier attendance.
 
 ## Upgrade historical attendance
@@ -115,27 +117,20 @@ The down migration permits an untouched-feature rollback but rejects removal onc
 
 A Student Profile division request moves a current active enrollment within its existing class and academic year, preserving the roll number. The school Placement policy still selects direct application or independent approval. An occupied or reserved roll number or a full target division blocks the move. Previously saved placement requests and roll-number batch history retain their existing review and audit paths.
 
-## Complete year-end and returns
+## School Exit and historical transitions
 
 | Step | Behavior |
 |---|---|
-| Preview | Read the source enrollment, validate target hierarchy/roll/capacity, validate school date range, and obtain selected result/Finance/Library/Transport evidence from owners. Check batch target roll duplicates and aggregate seats. |
-| Submit | Pin policy, source placement/status, idempotency key, and ordered approval rule. ReadyOnly persists ready rows and recorded exceptions; HoldAll rejects a preview with unresolved rows. |
-| Approve/apply | Persist each approval before applying. Recheck all approving actors' active identities, grants and database roles, scope, source evidence and owner checks. HoldAll waits for the batch. Apply/schedule is atomic per student. |
-| Promote/repeat | DirectEnrollment creates the unique target-year enrollment and retires the previous active enrollment. ShortChecklist opens renewal first; old profile visibility remains intact. |
-| Short renewal | Confirm the staff-audited guardian/contact/service review, complete captured Onboarding checks, and activate the target enrollment. Finance assigns the target-year obligations; the real confirmed first installment and required verified portal links permit completion. Portal provisioning follows enrollment and uses the Onboarding-owned renewal account handoff with current central Identity grants. |
-| Exit | Graduate/Withdraw/Transfer retain distinct outcomes and reason/date history while projecting legacy Left and inactive enrollment at the configured roster timing. Hold records the decision without inventing next-year enrollment. |
-| Return | Frozen Records Status approval governs all routes. ReuseProfile opens short renewal. Fresh follows configured Inquiry/DirectRegistration, requiring an explicit choice for Both and configured Inquiry evidence. Resume validates the eligible linked application's current stage. Fresh/Resume wait in AwaitingAdmission; finalization creates a tagged return Onboarding case, and reviewed activation reuses the original same-year enrollment or creates a legitimate later-year row. All routes preserve permanent identity. |
-| Close an unsuccessful Admission return | Admissions rejection, explicit End Journey withdrawal, or preactivation Onboarding cancellation closes only the matching linked return as Cancelled and records the owner's actor and reason atomically. It preserves all prior history and enrollment. A new request goes through the school's Records review again; an old-key retry replays the closed request. Legacy offer decline/withdrawal and reopenable Inquiry outcomes retain their existing lifecycle. |
-| Correct | Preview affected source/target evidence and downstream dependencies; submit a separate governed correction. Original remains Applied. Finance obligations, changed snapshots, dependent attendance or document issuance block reversal. |
+| Preview | School Exit requests read the source enrollment, validate the date range and obtain required Finance, Library, result and Transport evidence. |
+| Submit | Pin policy, source status, idempotency key and the independent approval rule for office staff. Authorized administrators can exit directly. |
+| Approve/apply | Recheck recorded authority, scope, source evidence and owner checks. ReadyOnly applies eligible students independently. HoldAll applies the full approved and due batch in one serializable transaction. |
+| Exit | Graduation, Withdrawal and Transfer retain distinct outcomes and reason/date history while projecting Left and inactive enrollment at the configured roster timing. |
+| Correct | Apply a separate governed correction for an eligible School Exit. Downstream attendance, documents, and conflicting owner evidence can block reversal. |
+| Historical transitions | Legacy pending promotion, repeat, hold, renewal and return requests are closed by migration 20261226130000. Original reasons, policy, audit events, enrollment and Finance references remain. Migration 20261226140000 also cancels provenance-matched unactivated linked Admissions and Onboarding work, releases unused reservations, and records audit history. Activated enrollments retain normal provisioning. |
 
-Annual and returning-student approvals use only the frozen Records Placement/Status rule. Onboarding continues to own target safety, numbering configuration, readiness, portal accounts and Finance handoffs; its initial admission approval chain remains unchanged.
+The closure migration records the prior status and closure timestamp, writes retirement audit events, and preserves existing enrollments and historical owner records. Rerunning it does not duplicate events. Historical issued roll-number evidence continues to inform numbering; retired requests no longer reserve places or roll numbers.
 
-Numbering follows the target-year Onboarding school setting: manual, automatic, or explicit staff choice when both are permitted. Preview proposes automatic roll numbers in the configured incoming-cohort order, accounting for current enrollments and pending Onboarding, Records transitions and renewals. Submission checks the proposal again inside a serializable transaction and freezes the accepted number. It never renumbers the existing roster. Rules requiring roster recalculation, replacement of existing numbers, first-academic-day assignment or a separate manual-bulk numbering workflow block this command explicitly instead of pretending those workflows have run.
-
-The permanent profile stays visible during a pending renewal. Before activation, the requester may cancel a mistaken target with a reason if the case is PendingChecklist and has no new target enrollment or new-year Finance dependency. Cancellation preserves the old case and its linked transition; a replacement receives a new review case. Provisioning cannot be cancelled. School-permitted governed division/roll edits can synchronize the active renewal, but its target class is fixed: there is currently no automated wrong-class recovery while Provisioning. Transition correction becomes available only after Applied and still blocks financial/downstream dependencies; staff must not treat completion as a promise that financial obligations can be reversed. Repeated same-year withdrawals and returns retain every completed review, reopen the same enrollment row, and preserve historical GR, payments, attendance and document relationships.
-
-The schedulers poll every minute. Transition dates use the Admissions institution-date helper; change timestamps use the same application clock as their due selector. A case becomes eligible at its effective date/time and applies on a due worker tick. Failed transitions retain a code and become Exception; staff resolves the source issue and uses Apply to retry. Failed changes become Conflict and require a reviewed replacement request. Policy republishing affects new requests, while live authority and privacy rules are rechecked for existing requests and report download.
+The schedulers poll every minute. A backdated effective roster removal deactivates subsequent attendance placement snapshots, preserving their dates and placement evidence. Transition dates use the Admissions institution-date helper; change timestamps use the same application clock as their due selector. A case becomes eligible at its effective date/time and applies on a due worker tick. Failed transitions retain a code and become Exception; staff resolves the source issue and uses Apply to retry. Approved changes retry transient database concurrency failures up to three times in fresh transactions, rechecking live authority and the expected snapshot. Exhausted retries or business conflicts become Conflict and require a reviewed replacement request. Policy republishing affects new requests, while live authority and privacy rules are rechecked for existing requests and report download.
 
 ## Reserve an identity and finalize admission
 
@@ -151,9 +146,9 @@ GR and Roll assignment are separate commands. GR assignment does not require Rol
 
 With an applicable published GR series, staff can enter a GR number when the school-wide assignment mode permits manual assignment. The stored per-series `manualEntryAllowed` field is retained for configuration compatibility and has no effect on assignment.
 
-Once enrolled, an assigned GR number is permanent. To correct an assigned roll in Student Setup, authorized staff enter an unused number with a reason when manual numbering is enabled and the roll is unlocked. The school Placement policy applies it directly or sends it for Records approval. The completed onboarding case retains the original roll, and Student Setup displays the accessible active enrollment's current roll. Pre-enrollment assignment and the approved division numbering batch keep their own workflows.
+Roll-number locks belong to the academic year and division. Approved division placement changes can assign the target placement's roll without releasing the source division lock. Existing unscoped student roll-lock flags are anchored to the student's current placement before it moves. Once enrolled, an assigned GR number is permanent. To correct an assigned roll in Student Setup, authorized staff enter an unused number with a reason when manual numbering is enabled and the roll is unlocked. The school Placement policy applies it directly or sends it for Records approval. The completed onboarding case retains the original roll, and Student Setup displays the accessible active enrollment's current roll. Pre-enrollment assignment and the approved division numbering batch keep their own workflows.
 
-GR and Roll settings are saved as Draft and then Published. Published edits create a new Draft version, and published and superseded rule contents stay immutable. A replacement must change academic coverage or numbering settings. A same-priority overlap with another published rule also blocks publication and leaves the draft editable. Unassigned numbers use the currently published applicable numbering rule. Requirements snapshots do not freeze an unselected number format, and publication does not renumber existing assignments.
+GR and Roll settings are saved as Draft and then Published. Published edits create a new Draft version, and published and superseded rule contents stay immutable. A replacement must change academic coverage or numbering settings. A same-priority overlap with another published rule also blocks publication and leaves the draft editable. Unassigned numbers use the currently published applicable numbering rule. Automatic GR allocation checks dense occupied ranges in bounded groups under the existing lock and advances the series only through the first free number. Requirements snapshots do not freeze an unselected number format, and publication does not renumber existing assignments.
 
 Staff with delete access can remove an unused GR series or draft from the settings scope where it was saved. Historical allocations, counters from prior assignment, and newer versions that depend on the rule block deletion. Deleting an unused published rule does not republish a previous version. Roll Number settings do not expose this action.
 
@@ -163,9 +158,9 @@ Activation preview evaluates the Finance step against the same current confirmat
 
 Activation commits an enrollment before preparing app access. The active student is visible in Student Records even if account preparation or credential delivery fails. Automatic or staff-operated credentials run after activation; failures retain the enrollment and expose access pending for retry in Credentials. No credential email is sent before activation. A completed case is not reopened by a settings edit.
 
-### Historical route-based onboarding and Records renewal
+### Historical route-based onboarding
 
-The following paragraphs describe retained historical and renewal behavior. They do not add first-payment, service-consent or other legacy gates to the current Offering-linked flow above.
+The following paragraphs describe retained historical route-based onboarding behavior. They do not add first-payment, service-consent or other legacy gates to the current Offering-linked flow above.
 
 Admission finalization links a Student and onboarding case, without operational enrollment.
 Saved year-specific onboarding configuration takes precedence over school configuration; the matching admission route, optional campus, and academic path select readiness and numbering rules. A campus-specific rule matches the campus captured from the finalized Admission Offering; a rule without campus targeting continues to cover all campuses. Older cases without a campus snapshot use their linked Offering when available, without writing a snapshot merely by reading the case; this preserves the returned concurrency stamp. A case with no campus cannot match a campus-specific rule.
@@ -200,7 +195,7 @@ Completed historical cases are not reopened by this process.
    unused Draft; otherwise retain the cycle as history.
 10. Use View details and history to audit actors, timestamps, reasons, schedules, and transitions.
 
-A scheduled publication is also rechecked when it becomes due. If its Academic Year is no longer
+The scheduler processes each due Admission Period in a separate tenant-scoped transaction and rechecks its status and schedule before writing lifecycle history. A failed period remains eligible for retry while other periods continue. A scheduled publication is also rechecked when it becomes due. If its Academic Year is no longer
 available or its application window has ended, the schedule is cancelled and the reason is added to
 history for staff follow-up.
 
@@ -251,7 +246,7 @@ when every row is valid for the requested inactive or active state.
 ## Configure intake and assignment for new Offerings
 
 1. Publish the Inquiry form and Admission Stage workflow, then configure an Offering with its existing academic path and dates. Intake setup and counsellor profiles are no longer part of readiness.
-2. Create a public inquiry link for a published period and a published Inquiry form used by an accessible active Inquiry/Both Offering. Source, optional campaign detail, expiry, consent and token protection remain unchanged. Each accepted submission returns its inquiry number. A receipt email is queued independently through Communication when the submitted contact has a valid email address. The same public link remains available for additional children while the period and offering remain eligible.
+2. Create a public inquiry link for a published period and a published Inquiry form used by an accessible active Inquiry/Both Offering. Source, optional campaign detail, expiry, consent and token protection remain unchanged. Each accepted submission returns its inquiry number. A receipt email is queued independently through Communication when the submitted contact has a valid email address. The same public link remains available for additional children while the period and offering remain eligible. Public link opening and submission use the institution calendar date (Asia/Kolkata), including the final eligibility check after acquiring the submission lock.
    Public capture checks the resolved student name and date of birth against inquiries in the same period with a matching parent mobile, email or verified family. A missing date of birth cannot clear a same-name match. Repeated submissions with the same request ID return the original receipt, and new requests for the same student are rejected without returning existing record details. Different children may use the same parent contact.
 3. Staff create and handle inquiries, follow-ups, applications and Onboarding through their existing action grants and academic scope, without assignment or a case owner. New staff inquiries default to Walk-In when no source is supplied. Explicit configured sources are retained, and public submissions use the link's saved source and campaign detail (or link name).
 4. Review the actual handler on completed steps and the activity/event history. Old assignments remain historical data and cannot reactivate routing.
@@ -261,7 +256,7 @@ when every row is valid for the requested inactive or active state.
 1. Existing published Inquiry-stage policies and stored snapshots retain historical JSON; effective reads normalize retired duplicate, application-start, source-detail, email, and date-of-birth settings to the standard inquiry behavior.
 2. Counsellor routing, assigned-only actions and source restrictions are ignored. Historical deadlines, follow-up defaults and qualification checklist remain readable. The current stage editor does not create new Inquiry stages.
 3. Validate and publish the workflow, then attach it to an offering whose published forms and academic scope are compatible.
-4. Create an inquiry; the server validates the selected source and published form, accepts optional source detail (including QR-code and school-fair sources), stores the preferred language, checks current-cycle duplicates, suggests same-mobile families from other cycles only when their applicant is visible in staff admission scope, snapshots policy and deadlines, records duplicate-override context in audit activity. A separate family on an actual duplicate requires a reason in both basic and managed flows.
+4. Create an inquiry; the server validates the selected source and published form, accepts optional source detail (including QR-code and school-fair sources), stores the preferred language, checks current-cycle duplicates, suggests same-mobile families from other cycles only when their applicant is visible in staff admission scope, snapshots policy and deadlines, records duplicate-override context in audit activity. A separate family on an actual duplicate requires a reason in both basic and managed flows. Existing inquiries with unchanged normalized child name, phone and birth date can advance or update non-identity details. Any change to these identity facts rechecks the current-cycle duplicate guard before saving. Explicit family confirmation always retains its separate identity checks.
 5. Work from All, Overdue, Awaiting first contact, Awaiting qualification, or Open follow-ups. Operational queues are filtered before server paging, URL-backed clients can restore the same view, and each row carries its next-action and SLA summary.
 6. Assign one inquiry or atomically assign up to 100 inquiries. Manual assignment lists only active staff who can access the inquiry's offering and rechecks that scope on save; default and round-robin workflow policies remain available for historical Offerings.
 7. Edit identity, contact, source, source detail, or language before application start. The concurrency stamp rejects stale edits, and the activity timeline preserves the change.
@@ -365,7 +360,7 @@ The frontend presents routes under **What happens next?** on their source stage 
 2. A transition command supplies the expected current stage, application concurrency stamp, and an idempotency key.
 3. The stage handler verifies that the current stage can complete.
 4. Conditional routes are evaluated by priority, followed by the default route.
-5. Completion or an authorized skip updates the current stage and next stage in one unit of work. Required stages reject ordinary skip at runtime; only the separately permissioned emergency override with a reason can bypass them.
+5. Completion or an authorized skip updates the current stage and next stage in one unit of work. Required stages reject ordinary skip at runtime; eligible stages can be bypassed by a separately permissioned emergency override with a reason. The final Admission decision requires an Approved or Rejected status even during an override. A waitlisted application keeps the Decision stage active.
 6. Reaching an explicit terminal stage completes the workflow instance.
 7. Every transition creates immutable history and an Applicant 360 activity entry.
 8. The response derives a deterministic next required action from the active stage type; completed workflows return no next action.
@@ -440,7 +435,7 @@ Eligibility, Review, and Offer are retired Admission Stage types. New drafts can
 
 ## Run a legacy managed Seat stage
 
-Seat is not selectable in new workflow drafts. Published workflow versions and applications already pinned to a Seat stage continue to use the existing capacity, reservation, renewal, waitlist, exception, release, and completion policy without mutation.
+Seat is not selectable in new workflow drafts. Published workflow versions and applications already pinned to a Seat stage continue to use the existing capacity, reservation, renewal, waitlist, exception, release, and completion policy without mutation. An unexpired reserved seat rejects a new reserve command; the original idempotent request can replay and an eligible hold can use the renewal command.
 
 For those historical journeys, capacity, expiry, and waitlist facts remain server-computed. Confirm, renew, release, promote, or adjust capacity only when the returned server capability permits it; every action records immutable history. Staff should refresh and retry after a concurrency conflict instead of overwriting a newer allocation decision.
 

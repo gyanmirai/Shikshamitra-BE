@@ -49,9 +49,10 @@ public static partial class ShikshaMitraSubmodulePermissions
 			public const string Adjustments = $"{SubmoduleName}.Adjustments";
 			public const string Submit = $"{SubmoduleName}.Submit";
 			public const string ManageWorkflow = $"{SubmoduleName}.ManageWorkflow";
+			public const string ReviewSection = $"{SubmoduleName}.ReviewSection";
 			public const string ExportReview = $"{SubmoduleName}.ExportReview";
 
-			public static readonly string[] All = { View, Add, Delete, Lock, ViewAudit, Adjustments, Submit, ManageWorkflow, ExportReview };
+			public static readonly string[] All = { View, Add, Delete, Lock, ViewAudit, Adjustments, Submit, ManageWorkflow, ReviewSection, ExportReview };
 			public static readonly Dictionary<string, string> DisplayNames = new()
 			{
 				{ SubmoduleName, SubmoduleDisplayName },
@@ -63,6 +64,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 				{ Adjustments, $"{SubmoduleDisplayName}.Adjustments" },
 				{ Submit, $"{SubmoduleDisplayName}.Submit" },
 				{ ManageWorkflow, $"{SubmoduleDisplayName}.ManageWorkflow" },
+				{ ReviewSection, $"{SubmoduleDisplayName}.ReviewSection" },
 				{ ExportReview, $"{SubmoduleDisplayName}.ExportReview" }
 			};
 		}

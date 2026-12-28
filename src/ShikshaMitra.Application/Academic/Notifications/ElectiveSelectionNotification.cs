@@ -23,16 +23,18 @@ namespace ShikshaMitra.Academic.Notifications;
 
 internal sealed record ElectiveSelectionNotice(Guid StudentId, Guid GroupId, Guid SubjectId, string Revision, NotificationSourceScopeDto Scope);
 
-[RemoteService(false), ExposeServices(typeof(ElectiveSelectionNotification), typeof(INotificationSourceAdapter), typeof(IAcademicNotificationSourceAuthorizer))]
+[RemoteService(false), ExposeServices(typeof(ElectiveSelectionNotification), typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class ElectiveSelectionNotification(IRepository<StudentElectiveSelection, Guid> selections, IRepository<Student, Guid> students,
 	ElectiveNotificationAudience audience, AcademicNotificationRuleScopeAccess access, IUserScopeService scopes,
 	IPermissionChecker permissions, INotificationPersonalWriteLock locks, IAsyncQueryableExecuter queries,
 	ICurrentTenant tenant, ITenantStore tenants, ICurrentUser actor, ICancellationTokenProvider cancellation)
-	: INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	: INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	internal const string EventKey = AcademicNotificationEventKeys.ElectiveSelectionConfirmed;
 	internal const string Type = ElectiveCorrectionNotificationSource.Type;
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { EventKey });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { EventKey });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal Task LockAsync(Guid divisionId, Guid groupId) => tenant.Id.HasValue
 		? locks.AcquireAsync([$"academic-elective-confirmation:{divisionId:N}:{groupId:N}"], cancellation.Token)

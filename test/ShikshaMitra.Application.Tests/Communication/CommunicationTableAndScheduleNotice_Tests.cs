@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Communication;
 using Volo.Abp;
@@ -8,6 +10,32 @@ namespace ShikshaMitra.Communication;
 
 public class CommunicationTableAndScheduleNotice_Tests
 {
+	[Fact]
+	public void Schedule_delivery_attempts_count_channels_and_preserve_retry_history()
+	{
+		var now = DateTimeOffset.UtcNow;
+		var person = new SchoolScheduleInvitee(Guid.NewGuid(), Guid.NewGuid(), "Parent", false) { Email = "parent@example.test" };
+		var duplicate = person with { Id = Guid.NewGuid() };
+		var notice = new SchoolScheduleNotice("Invited", "Meeting", null, now, now, now.AddHours(1), [person, duplicate],
+			[CommunicationChannelType.InApp, CommunicationChannelType.Email], DirectInbox: true, DirectEmail: true);
+		var attempts = SchoolScheduleDirectDelivery.Create(notice, [person, duplicate]);
+		Assert.Equal(2, attempts.Count);
+		var email = attempts.Single(row => row.Channel == CommunicationChannelType.Email);
+		email.Complete("Failed", "Rejected");
+		Assert.True(email.CanRetry);
+		email.Retry(Guid.NewGuid(), now);
+		Assert.Equal("Sending", email.Status);
+		Assert.Equal(2, email.AttemptNumber);
+		Assert.Single(email.History);
+		email.Complete("Failed", "Unknown acceptance", unknown: true);
+		Assert.False(email.CanRetry);
+		var restored = JsonSerializer.Deserialize<SchoolScheduleNotice>(JsonSerializer.Serialize(notice with { DirectDeliveries = attempts }))!;
+		Assert.Equal(2, restored.DirectDeliveries!.Count);
+		Assert.False(restored.DirectDeliveries.Single(row => row.Id == email.Id).CanRetry);
+		Assert.True(notice.IsCurrent(now.AddDays(1)));
+		Assert.False((notice with { Action = "Reminder" }).IsCurrent(now.AddDays(1)));
+		Assert.False((notice with { Superseded = true }).IsCurrent(now));
+	}
 	[Theory]
 	[InlineData(null, "")]
 	[InlineData("missing-at.example", "")]

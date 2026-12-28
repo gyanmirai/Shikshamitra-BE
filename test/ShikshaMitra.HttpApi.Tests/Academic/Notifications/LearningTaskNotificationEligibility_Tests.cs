@@ -85,8 +85,23 @@ public partial class LearningTaskNotificationEligibility_Tests(ShikshaMitraApiTe
 		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, $"{StaffActions},{SourceView}");
 		using var authorized = await PreviewAsync(seed.TaskId, seed.Active);
 		authorized.StatusCode.ShouldBe(HttpStatusCode.OK, await authorized.Content.ReadAsStringAsync());
+		using var bulk = await Client.PostAsJsonAsync("/api/academic/notifications/manual/preview",
+			new PreviewAcademicNotificationManualDto(EventKey, SourceType, seed.TaskId,
+				[new("Student", seed.Active), new("Student", seed.Legacy)], [CommunicationChannelType.InApp]), JsonOptions);
+		bulk.StatusCode.ShouldBe(HttpStatusCode.OK, await bulk.Content.ReadAsStringAsync());
+
 		using var outside = await PreviewAsync(seed.TaskId, seed.Unselected);
 		outside.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await outside.Content.ReadAsStringAsync());
+		using var lateJoiner = await PreviewAsync(seed.TaskId, seed.LateJoiner);
+		lateJoiner.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await lateJoiner.Content.ReadAsStringAsync());
+
+		Client.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			$"{StaffActions},{SourceView},{ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_LearningTasks.Add}");
+		using var legacy = await Client.PostAsJsonAsync($"/api/academic/homeworks/{seed.TaskId}/reminder",
+			new LearningTaskReminderRequestDto(), JsonOptions);
+		legacy.IsSuccessStatusCode.ShouldBeFalse();
+		(await legacy.Content.ReadAsStringAsync()).ShouldContain("Academic:Notifications:ManualReviewRequired");
 	}
 
 	[Fact]
@@ -249,12 +264,12 @@ public partial class LearningTaskNotificationEligibility_Tests(ShikshaMitraApiTe
 	}
 
 	private sealed record Seed(Guid TaskId, Guid DraftId, Guid PastId, Guid Active, Guid Legacy, Guid Unselected,
-		Guid Submitted, Guid AwaitingReview);
+		Guid Submitted, Guid AwaitingReview, Guid LateJoiner);
 
 	private async Task<Seed> SeedAsync(Guid? divisionId = null)
 	{
 		var seed = new Seed(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-			Guid.NewGuid(), Guid.NewGuid());
+			Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
 		await InSchoolAsync(async services =>
 		{
 			var medium = Factory.SeededMediumId;
@@ -277,13 +292,14 @@ public partial class LearningTaskNotificationEligibility_Tests(ShikshaMitraApiTe
 			var needsReview = seed.AwaitingReview;
 			var unlocked = Guid.NewGuid();
 			var deletedEnrollment = Guid.NewGuid();
-			foreach (var id in new[] { seed.Active, seed.Legacy, seed.Unselected, withdrawn, submitted, needsReview, unlocked, deletedEnrollment })
+			foreach (var id in new[] { seed.Active, seed.Legacy, seed.Unselected, withdrawn, submitted, needsReview, unlocked, deletedEnrollment, seed.LateJoiner })
 			{
 				await InsertAsync(services, new Student(id, TenantId, "Sample", null, "Learner", year, Factory.SeededBoardId,
 					medium, Factory.SeededMediumStageId, standard, division, status: StudentLifeCycleStatusEnum.Enrolled));
 				if (id != seed.Legacy)
 				{
-					var enrollment = StudentEnrollment.Create(Guid.NewGuid(), TenantId, id, year, standard, division);
+					var enrollment = StudentEnrollment.Create(Guid.NewGuid(), TenantId, id, year, standard, division,
+						admissionEffectiveDate: id == seed.LateJoiner ? LearningTaskScheduleTimestamp.ToSchoolDate(DateTime.UtcNow).AddDays(1) : null);
 					if (id == withdrawn) enrollment.Deactivate();
 					if (id == deletedEnrollment) enrollment.IsDeleted = true;
 					await InsertAsync(services, enrollment);
@@ -315,7 +331,7 @@ public partial class LearningTaskNotificationEligibility_Tests(ShikshaMitraApiTe
 		using var scope = Factory.Services.CreateScope();
 		var services = scope.ServiceProvider;
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(TenantId, "Synthetic school");
-		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
 		await action(services);
 		await uow.CompleteAsync();
 	}

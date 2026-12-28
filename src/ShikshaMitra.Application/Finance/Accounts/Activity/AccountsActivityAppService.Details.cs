@@ -18,7 +18,7 @@ public partial class AccountsActivityAppService
     public async Task<AccountsActivityDetailDto> GetDetailAsync(Guid academicYearId, string source, Guid id)
     {
         source = source.Trim().ToLowerInvariant();
-        if (source is not ("income" or "expense" or "collection" or "refund" or "cash deposit"))
+        if (source is not ("income" or "expense" or "collection" or "refund" or "payroll" or "cash deposit"))
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
         var income = source is "income" or "collection" or "cash deposit";
         await CheckWorkspacePermissionAsync(income);
@@ -40,7 +40,7 @@ public partial class AccountsActivityAppService
         {
             if (!await AsyncExecuter.AnyAsync(recognizedTransactions.Where(t => t.Id == id)))
                 throw new AbpAuthorizationException();
-            var expectedSource = transaction.IsAutomatic ? (income ? "collection" : "refund") : (income ? "income" : "expense");
+            var expectedSource = transaction.SourceKey?.StartsWith("payroll:", StringComparison.Ordinal) == true ? "payroll" : transaction.IsAutomatic ? (income ? "collection" : "refund") : (income ? "income" : "expense");
             if (transaction.TenantId != CurrentTenant.Id || transaction.AcademicYearId != academicYearId || !transaction.IsConfirmed ||
                 transaction.TransactionType != (income ? TransactionType.Income : TransactionType.Expense) || source != expectedSource)
                 throw new AbpAuthorizationException();
@@ -52,7 +52,7 @@ public partial class AccountsActivityAppService
             detail.StudentId = source == "expense" ? null : transaction.StudentId;
             detail.FinanceFeeAccountId = source == "expense" ? null : transaction.FinanceFeeAccountId;
             detail.Reference = transaction.Name;
-            detail.Source = source == "income" ? "Income" : source == "expense" ? "Expense" : income ? "Collection" : "Refund";
+            detail.Source = source == "payroll" ? "Payroll" : source == "income" ? "Income" : source == "expense" ? "Expense" : income ? "Collection" : "Refund";
             detail.CategoryId = transaction.CategoryId;
             detail.CategoryName = (transaction.IsConfirmed ? category?.TransactionDisplayNameOverride : null) ??
                 transaction.CategoryNameSnapshot ?? category?.Name ?? "Unavailable category";

@@ -41,9 +41,11 @@ public class SubjectAssignmentScopeAccess(IRepository<Standard, Guid> standards,
 		return query.Where(x => x.TenantId == CurrentTenant.Id && valid.Contains(x.StandardId));
 	}
 
-	public async Task EnsureAsync(AssignedSubject assignment)
+	public Task EnsureAsync(AssignedSubject assignment) => EnsureClassAsync(assignment.StandardId);
+
+	public async Task EnsureClassAsync(Guid classId)
 	{
-		if (!await AsyncExecuter.AnyAsync((await hierarchy.StandardsAsync(await TenantStandardsAsync())).Where(x => x.Id == assignment.StandardId)))
+		if (!await AsyncExecuter.AnyAsync((await hierarchy.StandardsAsync(await TenantStandardsAsync())).Where(x => x.Id == classId)))
 			throw new BusinessException(UserScopeErrorCodes.AccessDenied);
 	}
 }

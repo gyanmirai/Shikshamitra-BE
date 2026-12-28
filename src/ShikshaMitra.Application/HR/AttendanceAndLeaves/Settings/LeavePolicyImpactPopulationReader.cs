@@ -53,7 +53,8 @@ public class LeavePolicyImpactPopulationReader(
 			LeaveImpactResolution? atDate = null;
 			LeaveImpactResolution? afterDate = null;
 			var changed = false;
-			foreach (var date in dates)
+			var membershipDates = await resolver.MembershipDatesAsync(employee, input.AcademicYearId);
+			foreach (var date in dates.Union(membershipDates.Where(d => d > from && d < to)))
 			{
 				var before = await resolver.ResolveAsync(employee, input.AcademicYearId, date, policies);
 				var after = await resolver.ResolveAsync(employee, input.AcademicYearId, date, policies, proposedDefault, targetId, proposedStatus);

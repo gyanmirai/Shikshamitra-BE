@@ -161,7 +161,7 @@ public sealed class SchoolShiftWritePostgresFactory : AcademicSetupValidationFac
 			.UseNpgsql(connection.ConnectionString).Options);
 		database.GetService<IRelationalDatabaseCreator>().CreateTables();
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(Commands)));
+			UseTestPostgres(context, connection.ConnectionString).AddInterceptors(Commands)));
 	}
 }
 

@@ -35,6 +35,17 @@ public class EmployeeAttendance : FullAuditedEntity<Guid>, IMultiTenant, IUserSc
 
 	public string? Remarks { get; set; }
 
+	/// <summary>Why this person worked on their own holiday. The mark is a record only and adds no base pay.</summary>
+	public string? HolidayWorkReason { get; set; }
+
+	/// <summary>
+	/// Not stored. Set while reading when this person's calendar no longer has the day off,
+	/// so the usual shift hours and late rules apply to it again.
+	/// </summary>
+	public bool HolidayWorkEnded { get; set; }
+
+	public bool IsHolidayWork => HolidayWorkReason is not null && !HolidayWorkEnded;
+
 	public double? TotalHoursWorked
 	{
 		get

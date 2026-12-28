@@ -47,9 +47,9 @@ public partial class EmployeeApplicationAppService_Tests
 		invite.Application.WorkAssignment!.Mode.ShouldBe(mode);
 		(await _applications.GetPublicAsync(invite.Token)).WorkAssignment!.Mode.ShouldBe(mode);
 		(await _applications.GetListAsync(new() { Search = invite.Application.Email })).Items[0].WorkAssignment!.Mode.ShouldBe(mode);
-		var submitted = await _applications.SubmitPublicAsync(invite.Token, BuildSubmitDto(invite.Application.Email!),
+		var submitted = await WithTransactionalUnitOfWorkAsync(() => _applications.SubmitPublicAsync(invite.Token, BuildSubmitDto(invite.Application.Email!),
 			new EmployeeApplicationFileInput { FileName = "resume.pdf", ContentType = "application/pdf", Content = BuildMinimalPdf(), Size = BuildMinimalPdf().Length },
-			new EmployeeApplicationFileInput { FileName = "photo.png", ContentType = "image/png", Content = BuildMinimalPng(), Size = BuildMinimalPng().Length });
+			new EmployeeApplicationFileInput { FileName = "photo.png", ContentType = "image/png", Content = BuildMinimalPng(), Size = BuildMinimalPng().Length }));
 		submitted.WorkAssignment!.Mode.ShouldBe(mode);
 		submitted.DepartmentAppliedFor.ShouldBe("CBSE");
 		(await _scopeRepository.GetCountAsync()).ShouldBe(before);

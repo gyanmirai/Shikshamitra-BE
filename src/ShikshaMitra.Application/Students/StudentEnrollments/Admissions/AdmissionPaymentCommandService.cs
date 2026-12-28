@@ -112,6 +112,7 @@ public class AdmissionPaymentCommandService(
 
 	private async Task<AdmissionPaymentStageDto> SaveAsync(AdmissionPaymentContext context, AdmissionPaymentTransaction payment, string action)
 	{
+		context.Application.RecordRelatedChange();
 		await applications.UpdateAsync(context.Application, false);
 		await activities.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity(action,
 			$"{context.Stage.Name}: {payment.Currency} {payment.Amount:0.00}, {payment.Status}.",

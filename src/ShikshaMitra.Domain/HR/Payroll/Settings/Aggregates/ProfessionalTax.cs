@@ -45,6 +45,10 @@ public class ProfessionalTax : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		Version = 1;
 	}
 
+	/// <summary>Keeps an exempt range in place at no tax, so its salaries do not fall into a neighbouring range.</summary>
+	public ProfessionalTax ForMonth(bool isCessationMonth) => !isCessationMonth || DeductInCessationMonth ? this
+		: new(Id, TenantId, JurisdictionCode, EffectiveFrom, EffectiveTo, FromSalary, ToSalary, 0m, IsActive, false);
+
 	public void Update(
 		string jurisdictionCode,
 		DateTime effectiveFrom,

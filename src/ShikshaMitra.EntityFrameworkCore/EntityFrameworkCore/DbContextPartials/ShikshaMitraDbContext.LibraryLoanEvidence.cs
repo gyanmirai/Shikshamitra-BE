@@ -5,6 +5,6 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<LibraryLoanCommand> LibraryLoanCommands { get; set; } = null!;
-	public DbSet<LibraryLoanEvent> LibraryLoanEvents { get; set; } = null!;
+	public DbSet<LibraryLoanCommand> LibraryLoanCommands => Set<LibraryLoanCommand>();
+	public DbSet<LibraryLoanEvent> LibraryLoanEvents => Set<LibraryLoanEvent>();
 }

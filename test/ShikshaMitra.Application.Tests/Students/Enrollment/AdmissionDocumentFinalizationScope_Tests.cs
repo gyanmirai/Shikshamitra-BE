@@ -2,7 +2,10 @@ using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Students.StudentEnrollments.Onboarding;
+using ShikshaMitra.Students.StudentRecords;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Security.Claims;
 using Xunit;
@@ -11,6 +14,51 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Duplicate_identity_with_school_mask_blocks_creation_without_exposing_match() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await CreateCertificationFixtureAsync("MaskedDuplicate");
+		var existing = await CreateExistingStudentAsync(fixture.Offering, fixture.Applicant.FirstName, fixture.Applicant.LastName!);
+		var policy = StudentRecordsPolicy.Starter();
+		policy.Access.Masks.Add(new() { FieldGroup = "Identity", AllowedRoleNames = [] });
+		await PublishDirectoryPolicyAsync(policy);
+		var preview = await _applicationAppService.GetFinalizationPreviewAsync(fixture.Application.Id);
+		preview.PossibleMatches.ShouldBeEmpty(); preview.IsReady.ShouldBeFalse();
+		System.Text.Json.JsonSerializer.Serialize(preview).ShouldNotContain(existing.Id.ToString());
+		(await Should.ThrowAsync<BusinessException>(() => FinalizeAsync(fixture.Application, true, "masked-duplicate")))
+			.Code.ShouldBe(StudentOnboardingErrorCodes.DuplicateResolutionRequired);
+	});
+	[Fact]
+	public Task Duplicate_identity_outside_scope_blocks_new_student_without_disclosing_details() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await CreateCertificationFixtureAsync("RestrictedDuplicate");
+		var year = (await WithUnitOfWorkAsync(() => _cycleRepository.GetAsync(fixture.Offering.AdmissionCycleId))).AcademicYearId;
+		var hiddenId = await WithUnitOfWorkAsync(async () =>
+		{
+			var other = await _standardManager.CreateAsync(fixture.Offering.StageId, $"Hidden {Guid.NewGuid():N}"[..26], 11, null);
+			await _standardRepository.InsertAsync(other, true);
+			var student = Student.CreateDirectRegistration(Guid.NewGuid(), TestTenantId, fixture.Applicant.FirstName, null, fixture.Applicant.LastName,
+				year, fixture.Offering.BoardId, fixture.Offering.MediumId, fixture.Offering.StageId, other.Id, null,
+				new DateTimeOffset(CertificationBirthDate, TimeSpan.Zero), GenderEnum.Male, "9000000001");
+			student.AssignGrNumber("PRIVATE-GR-9876");
+			await _studentRepository.InsertAsync(student, true);
+			return student.Id;
+		});
+		var staffId = Guid.NewGuid();
+		await EnsureTestIdentityUserAsync(staffId, $"duplicate-staff-{staffId:N}");
+		await _scopeRepository.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: staffId,
+			academicYearId: year, educationBoardId: fixture.Offering.BoardId, educationMediumId: fixture.Offering.MediumId,
+			educationMediumStageId: fixture.Offering.StageId, standardId: fixture.Offering.StandardId), autoSave: true);
+		using var staff = _principalAccessor.Change(new ClaimsPrincipal(new ClaimsIdentity(
+			[new Claim(AbpClaimTypes.UserId, staffId.ToString()), new Claim(AbpClaimTypes.UserName, "duplicate-staff")], "Test")));
+		var preview = await _applicationAppService.GetFinalizationPreviewAsync(fixture.Application.Id);
+		preview.PossibleMatches.ShouldBeEmpty();
+		preview.IsReady.ShouldBeFalse();
+		var serialized = System.Text.Json.JsonSerializer.Serialize(preview);
+		serialized.ShouldNotContain(hiddenId.ToString()); serialized.ShouldNotContain("PRIVATE-GR-9876");
+		(await Should.ThrowAsync<BusinessException>(() => FinalizeAsync(fixture.Application, true, "restricted-duplicate")))
+			.Code.ShouldBe(StudentOnboardingErrorCodes.DuplicateResolutionRequired);
+	});
 	[Fact]
 	public Task Document_finalization_scope_allows_assigned_standard_and_denies_another_under_the_same_board() =>
 		RunCertificationScenarioAsync(async () =>

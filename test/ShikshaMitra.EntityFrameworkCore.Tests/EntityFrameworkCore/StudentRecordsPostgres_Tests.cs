@@ -57,14 +57,15 @@ public class StudentRecordsPostgres_Tests
 		var before = await IdentitySnapshotAsync(sql);
 		await migrator.MigrateAsync(LatestRecordsMigration);
 		(await IdentitySnapshotAsync(sql)).ShouldBe(before);
-		(await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
+		(await db.Database.GetAppliedMigrationsAsync()).ShouldContain(LatestRecordsMigration);
+		(await db.Database.GetPendingMigrationsAsync()).ShouldAllBe(id => string.CompareOrdinal(id, LatestRecordsMigration) > 0);
 		// Other work in this shared checkout can have pending models; validate the Records predicate explicitly.
 		db.Model.FindEntityType(typeof(StudentRecordRenewalCase))!.GetIndexes()
 			.Single(x => string.Join(",", x.Properties.Select(p => p.Name)) == "TenantId,StudentId,AcademicYearId")
 			.GetFilter().ShouldBe("\"IsDeleted\" = false AND \"Status\" NOT IN ('Completed','Cancelled')");
 		foreach (var aggregate in new[] { typeof(StudentRecordChange), typeof(StudentRecordTransition), typeof(StudentRecordRenewalCase) })
 			db.Model.FindEntityType(aggregate)!.FindProperty("ConcurrencyStamp")!.IsConcurrencyToken.ShouldBeTrue();
-		await VerifyRenewalHistoryAndSerialAllocationAsync(sql, migrator);
+		await VerifyRenewalHistoryAndSerialAllocationAsync(sql, migrator, connection.ConnectionString);
 
 		// A failed transaction must commit neither the permanent identity change nor its governed request.
 		await using (var transaction = await sql.BeginTransactionAsync(IsolationLevel.Serializable))
@@ -142,7 +143,7 @@ public class StudentRecordsPostgres_Tests
 			 'Synthetic concurrency fixture', '{}', '{}', '{}', '[]', 'Approved', 0, 0, '2026-10-01Z', '{}', 'synthetic-change', '2026-10-01Z');
 			""", transaction);
 
-	private static async Task VerifyRenewalHistoryAndSerialAllocationAsync(NpgsqlConnection sql, IMigrator migrator)
+	private static async Task VerifyRenewalHistoryAndSerialAllocationAsync(NpgsqlConnection sql, IMigrator migrator, string connectionString)
 	{
 		// Closed reviews remain immutable while the active-only index allows another reviewed return.
 		await InsertRenewalAsync(sql, Guid.NewGuid(), StudentId, "Completed", "history-one", 1);
@@ -165,7 +166,7 @@ public class StudentRecordsPostgres_Tests
 			("Id", "TenantId", "FirstName", "LastName", "AcademicMediumId", "Status", "GrNumber", "ExtraProperties", "ConcurrencyStamp", "CreationTime")
 			VALUES ('{{secondStudent}}', '{{TenantId}}', 'Second', 'Synthetic', '{{MediumId}}', 0, 'SYNTHETIC-RECORDS-2', '{}', 'synthetic-second', '2026-09-01Z');
 			""");
-		await using var other = new NpgsqlConnection(sql.ConnectionString);
+		await using var other = new NpgsqlConnection(connectionString);
 		await other.OpenAsync();
 		await using var first = await sql.BeginTransactionAsync(IsolationLevel.Serializable);
 		await using var second = await other.BeginTransactionAsync(IsolationLevel.Serializable);

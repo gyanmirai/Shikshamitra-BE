@@ -23,8 +23,11 @@ public class BankActivityQuery
 	public int PageSize { get; set; } = 25;
 	public string? Panel { get; set; }
 }
+public record BankBalanceSummary(decimal? OpeningBalance, decimal Credits, decimal Debits, decimal? AvailableBalance);
+
 public class BankActivityPage
 {
+	public BankBalanceSummary? BankBalance { get; set; }
 	public BankAccountResponse Account { get; set; } = new();
 	public Guid AcademicYearId { get; set; }
 	public string AcademicYearName { get; set; } = "";

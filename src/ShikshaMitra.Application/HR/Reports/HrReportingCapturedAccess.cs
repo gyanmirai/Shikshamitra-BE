@@ -13,7 +13,7 @@ namespace ShikshaMitra.HR.Reports;
 
 public class HrReportingCapturedAccess(HrReportingAccess access, HrReportExportScopeAuthorizationService scopeAuthorization,
 	HrReportingDataReader reader, IUserScopeService scopes, IAsyncQueryableExecuter executor,
-	ProfessionalManagementReadScopeService reviewScope, IRepository<PerformanceReviewAssignment, Guid> assignments) : ITransientDependency
+	IAbpLazyServiceProvider services) : ITransientDependency
 {
 	public async Task EnsureAsync(HrReportRun run)
 	{
@@ -35,6 +35,8 @@ public class HrReportingCapturedAccess(HrReportingAccess access, HrReportExportS
 		if (captured.AssignmentIds.Count > 0)
 		{
 			var ids = captured.AssignmentIds.ToArray();
+			var reviewScope = services.LazyGetRequiredService<ProfessionalManagementReadScopeService>();
+			var assignments = services.LazyGetRequiredService<IRepository<PerformanceReviewAssignment, Guid>>();
 			var query = await reviewScope.ApplyAsync(await assignments.GetQueryableAsync());
 			if (await executor.CountAsync(query.Where(x => Enumerable.Contains(ids, x.Id))) != ids.Length) throw new AbpAuthorizationException("Current review access does not cover this captured report.");
 		}

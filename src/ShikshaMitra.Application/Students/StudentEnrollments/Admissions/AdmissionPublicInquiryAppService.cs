@@ -370,18 +370,17 @@ public partial class AdmissionPublicInquiryAppService(
 			if (verifiedChild != null)
 				fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"verified-parent:v1:{CurrentUser.Id:N}:{verifiedChild.StudentId:N}:{verifiedChild.FamilyId:N}:{verifiedChild.ApplicantId:N}:{verifiedChild.LinkId:N}:{verifiedChild.Relationship}:{fingerprint}")));
 			var submissionLock = LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquirySubmissionLock>();
-			// Separate public links can submit the same student during the same period.
-			await submissionLock.AcquireCycleAsync(link.TenantId, cycle.Id);
-			await submissionLock.AcquireAsync(link.TenantId, link.Id);
+			await submissionLock.AcquireSubmissionAsync(link.TenantId, cycle.Id, link.Id, input.RequestId, fingerprint);
 			// Re-read scalar eligibility after waiting, including whether this token is still current.
 			var now = Clock.Now;
+			var institutionDate = AdmissionCycleWindowEvaluator.GetInstitutionDate(now);
 			var tokenHash = Hash(token);
 			if (!await AsyncExecuter.AnyAsync((await links.GetQueryableAsync()).Where(item => item.Id == link.Id && item.IsActive &&
 				item.TokenHash == tokenHash &&
 				item.AdmissionCycleId == cycle.Id && item.InquiryFormDefinitionId == link.InquiryFormDefinitionId &&
 				(!item.ExpiresAtUtc.HasValue || item.ExpiresAtUtc > now))) ||
 				!await AsyncExecuter.AnyAsync((await cycles.GetQueryableAsync()).Where(item => item.Id == cycle.Id && item.Status == AdmissionCycleStatus.Published &&
-					item.StartDate.Date <= now.Date && item.EndDate.Date >= now.Date)) ||
+					item.StartDate.Date <= institutionDate && item.EndDate.Date >= institutionDate)) ||
 				!await AsyncExecuter.AnyAsync((await offerings.GetQueryableAsync()).Where(item => item.Id == offering.Id && item.IsActive &&
 					item.AdmissionCycleId == cycle.Id && item.InquiryFormDefinitionId == sourceId && item.EntryMode != AdmissionEntryMode.DirectRegistration)) ||
 				!await AsyncExecuter.AnyAsync((await forms.GetQueryableAsync()).Where(item => item.Id == sourceId && item.Status == AdmissionFormStatus.Published && item.Purpose == AdmissionFormPurpose.Inquiry)))
@@ -483,7 +482,7 @@ public partial class AdmissionPublicInquiryAppService(
 		{
 			var cycle = await cycles.FindAsync(link.AdmissionCycleId);
 			if (cycle?.Status != AdmissionCycleStatus.Published ||
-				Clock.Now.Date < cycle.StartDate.Date || Clock.Now.Date > cycle.EndDate.Date)
+				AdmissionCycleWindowEvaluator.Evaluate(cycle.Status, cycle.StartDate, cycle.EndDate, Clock.Now) != AdmissionCycleWindowStatus.Open)
 				throw new BusinessException(LinkUnavailable);
 			if (link.InquiryFormDefinitionId.HasValue &&
 				await forms.FindAsync(link.InquiryFormDefinitionId.Value) is not

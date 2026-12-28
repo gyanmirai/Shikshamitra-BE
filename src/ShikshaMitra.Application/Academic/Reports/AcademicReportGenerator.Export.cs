@@ -21,7 +21,7 @@ public partial class AcademicReportGenerator
         if (columns == null)
         {
             var examExport = await TryCreateExamExportAsync(request, userId, tenantId, cancellationToken, batchSize);
-            if (examExport != null) return examExport;
+            if (examExport != null) return await AddExamExportPublicationNoticeAsync(request, examExport, cancellationToken);
             var timetableExport = await TryCreateTimetableExportAsync(request, cancellationToken, batchSize);
             if (timetableExport != null) return timetableExport;
             var learningExport = await TryCreateLearningTaskExportAsync(request, cancellationToken, batchSize);

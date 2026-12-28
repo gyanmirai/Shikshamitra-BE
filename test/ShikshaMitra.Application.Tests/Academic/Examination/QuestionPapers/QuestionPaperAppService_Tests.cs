@@ -5,7 +5,9 @@ using System.Threading.Tasks;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using ShikshaMitra.Academic.QuestionBank;
+using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Security.Claims;
 using Volo.Abp.Users;
@@ -15,6 +17,7 @@ namespace ShikshaMitra.Academic.QuestionPapers;
 
 public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
+	private static readonly Guid TestTenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 	private readonly IQuestionPaperAppService _questionPaperAppService;
 	private readonly IQuestionBankAppService _questionBankAppService;
 	private readonly ICurrentTenant _currentTenant;
@@ -33,9 +36,9 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 	}
 
 	[Fact]
-	public async Task SubmitAsync_Should_Allow_An_Empty_Optional_Chapter_Blueprint()
+	public async Task SubmitAsync_Should_Validate_Actual_Blueprint_Distribution_And_Allow_Optional_Rules()
 	{
-		using (_currentTenant.Change(null))
+		using (_currentTenant.Change(TestTenantId))
 		{
 			var academicYearId = Guid.NewGuid();
 			await SeedAcademicYearScopeAsync(GetRequiredService<ICurrentUser>().GetId(), academicYearId);
@@ -55,7 +58,13 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 				Visibility = QuestionVisibility.Department
 			});
 			await _questionBankAppService.SubmitQuestionAsync(question.Id);
-			await _questionBankAppService.ApproveQuestionAsync(question.Id, new QuestionReviewDto { Comment = "Approved" });
+			(await Should.ThrowAsync<BusinessException>(() => _questionBankAppService.ApproveQuestionAsync(
+				question.Id, new QuestionReviewDto { Comment = "Approved" })))
+				.Code.ShouldBe("ShikshaMitra.QuestionBank:CannotApproveOwnQuestion");
+			(await Should.ThrowAsync<BusinessException>(() => _questionBankAppService.BulkApproveAsync(
+				new BulkQuestionReviewDto { QuestionIds = [question.Id] })))
+				.Code.ShouldBe("ShikshaMitra.QuestionBank:CannotApproveOwnQuestion");
+			await ApproveAsReviewerAsync(question.Id, academicYearId);
 
 			var paper = await _questionPaperAppService.CreatePaperAsync(new CreateUpdateQuestionPaperDto
 			{
@@ -82,6 +91,30 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 				TotalMarks = 5
 			});
 
+			(await _questionPaperAppService.ValidateBlueprintAsync(paper.Id)).IsValid.ShouldBeTrue();
+			await _questionPaperAppService.SaveBlueprintAsync(paper.Id, new QuestionPaperBlueprintDto
+			{
+				QuestionPaperId = paper.Id,
+				TotalMarks = 5,
+				ChapterRules = [new BlueprintChapterRuleDto { ChapterId = Guid.NewGuid(), Marks = 5, NumberOfQuestions = 1 }],
+				DifficultyRules = [new BlueprintDifficultyRuleDto { DifficultyLevel = DifficultyLevel.Hard, Percentage = 100 }],
+				BloomRules = [new BlueprintBloomRuleDto { BloomLevel = BloomLevel.Creating, Percentage = 100 }]
+			});
+			var invalid = await _questionPaperAppService.ValidateBlueprintAsync(paper.Id);
+			invalid.IsValid.ShouldBeFalse();
+			invalid.Errors.ShouldContain(error => error.Contains("requires 5 marks"));
+			invalid.Errors.ShouldContain(error => error.Contains("requires 1 question(s)"));
+			invalid.Errors.ShouldContain(error => error.Contains("Difficulty Hard"));
+			invalid.Errors.ShouldContain(error => error.Contains("Bloom level Creating"));
+			(await Should.ThrowAsync<BusinessException>(() => _questionPaperAppService.SubmitAsync(paper.Id)))
+				.Code.ShouldBe("ShikshaMitra.QuestionPapers:InvalidBlueprint");
+
+			await _questionPaperAppService.SaveBlueprintAsync(paper.Id, new QuestionPaperBlueprintDto
+			{
+				QuestionPaperId = paper.Id,
+				TotalMarks = 5
+			});
+
 			var submitted = await _questionPaperAppService.SubmitAsync(paper.Id);
 
 			submitted.Status.ShouldBe(QuestionPaperStatus.Submitted);
@@ -91,7 +124,7 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 	[Fact]
 	public async Task GetPapersAsync_Should_Return_Paginated_Papers_For_Academic_Year()
 	{
-		using (_currentTenant.Change(null))
+		using (_currentTenant.Change(TestTenantId))
 		{
 			var academicYearId = Guid.NewGuid();
 			await SeedAcademicYearScopeAsync(GetRequiredService<ICurrentUser>().GetId(), academicYearId);
@@ -124,7 +157,7 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 	[Fact]
 	public async Task GetPaperAsync_Should_Populate_Question_Text_From_Question_Bank()
 	{
-		using (_currentTenant.Change(null))
+		using (_currentTenant.Change(TestTenantId))
 		{
 			var academicYearId = Guid.NewGuid();
 			await SeedAcademicYearScopeAsync(GetRequiredService<ICurrentUser>().GetId(), academicYearId);
@@ -146,7 +179,7 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 				Visibility = QuestionVisibility.Department
 			});
 			await _questionBankAppService.SubmitQuestionAsync(question.Id);
-			await _questionBankAppService.ApproveQuestionAsync(question.Id, new QuestionReviewDto { Comment = "Approved for paper" });
+			await ApproveAsReviewerAsync(question.Id, academicYearId);
 
 			var paper = await _questionPaperAppService.CreatePaperAsync(new CreateUpdateQuestionPaperDto
 			{
@@ -183,7 +216,7 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 	[Fact]
 	public async Task UpdatePaperAsync_Should_Update_Tracked_Section_In_Place()
 	{
-		using (_currentTenant.Change(null))
+		using (_currentTenant.Change(TestTenantId))
 		{
 			var academicYearId = Guid.NewGuid();
 			var standardId = Guid.NewGuid();
@@ -241,7 +274,7 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 	[Fact]
 	public async Task GetDashboardAsync_Should_Aggregate_Only_Papers_In_The_Users_Academic_Year_Scope()
 	{
-		using (_currentTenant.Change(null))
+		using (_currentTenant.Change(TestTenantId))
 		{
 			var userId = Guid.NewGuid();
 			var academicYearId = Guid.NewGuid();
@@ -252,10 +285,10 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 				var repository = GetRequiredService<IRepository<QuestionPaper, Guid>>();
 				await repository.InsertManyAsync(
 				[
-					new QuestionPaper(Guid.NewGuid(), null, academicYearId, Guid.NewGuid(), Guid.NewGuid(), "Draft", 10, 30, "Manual"),
-					new QuestionPaper(Guid.NewGuid(), null, academicYearId, Guid.NewGuid(), Guid.NewGuid(), "Approved", 10, 30, "Manual")
+					new QuestionPaper(Guid.NewGuid(), TestTenantId, academicYearId, Guid.NewGuid(), Guid.NewGuid(), "Draft", 10, 30, "Manual"),
+					new QuestionPaper(Guid.NewGuid(), TestTenantId, academicYearId, Guid.NewGuid(), Guid.NewGuid(), "Approved", 10, 30, "Manual")
 						{ Status = QuestionPaperStatus.Approved },
-					new QuestionPaper(Guid.NewGuid(), null, hiddenYearId, Guid.NewGuid(), Guid.NewGuid(), "Hidden", 10, 30, "Manual")
+					new QuestionPaper(Guid.NewGuid(), TestTenantId, hiddenYearId, Guid.NewGuid(), Guid.NewGuid(), "Hidden", 10, 30, "Manual")
 				], autoSave: true);
 			});
 
@@ -273,10 +306,26 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 		}
 	}
 
+	private async Task ApproveAsReviewerAsync(Guid questionId, Guid academicYearId)
+	{
+		var reviewer = Guid.NewGuid();
+		await SeedAcademicYearScopeAsync(reviewer, academicYearId);
+		using (_currentPrincipalAccessor.Change(BuildPrincipal(reviewer)))
+		{
+			var approved = await _questionBankAppService.ApproveQuestionAsync(
+				questionId, new QuestionReviewDto { Comment = "Approved for paper" });
+			approved.Status.ShouldBe(QuestionStatus.Approved);
+		}
+	}
+
 	private async Task SeedAcademicYearScopeAsync(Guid userId, Guid academicYearId)
 	{
 		await WithUnitOfWorkAsync(async () =>
 		{
+			var users = GetRequiredService<IIdentityUserRepository>();
+			if (await users.FindAsync(userId) == null)
+				await users.InsertAsync(new IdentityUser(userId, $"review-{userId:N}", $"{userId:N}@test.local", TestTenantId), autoSave: true);
+
 			await _scopeRepository.InsertAsync(
 				new UserScopeAssignment(
 					Guid.NewGuid(),
@@ -296,7 +345,8 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 		{
 			new(AbpClaimTypes.UserId, userId.ToString()),
 			new(AbpClaimTypes.UserName, $"question-paper-{userId:N}"),
-			new(AbpClaimTypes.Email, $"question-paper-{userId:N}@test.local")
+			new(AbpClaimTypes.Email, $"question-paper-{userId:N}@test.local"),
+			new(AbpClaimTypes.TenantId, TestTenantId.ToString())
 		};
 
 		return new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));

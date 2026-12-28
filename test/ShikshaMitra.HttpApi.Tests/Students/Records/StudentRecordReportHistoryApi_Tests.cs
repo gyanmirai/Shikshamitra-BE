@@ -54,7 +54,7 @@ public sealed class StudentRecordReportHistoryApi_Tests(ShikshaMitraApiTestFacto
 		slug.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid().ShouldBe(address.Id);
 		var legacyFilter = await ReadHistoryAsync(client, "?reportType=Documents");
 		legacyFilter.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid().ShouldBe(legacy.Id);
-		var complianceFilter = await ReadHistoryAsync(client, "?search=Aadhaar%2FAPAAR+exception&reportType=IdentityExceptions");
+		var complianceFilter = await ReadHistoryAsync(client, "?search=Aadhaar+%26+APAAR+Issues&reportType=IdentityExceptions");
 		complianceFilter.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid().ShouldBe(compliance.Id);
 
 		var unfiltered = await ReadHistoryAsync(client, "");

@@ -70,6 +70,17 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 			counts[StudentLeaveStatusEnum.Approved].ShouldBe(1);
 			counts[StudentLeaveStatusEnum.Rejected].ShouldBe(1);
 			counts[StudentLeaveStatusEnum.Cancelled].ShouldBe(1);
+			var scopedStudents = (await services.GetRequiredService<IStudentRepository>().GetQueryableWithoutAutoIncludesAsync())
+				.Where(student => student.TenantId == TenantId && student.Id == fixture.OwnerId).Select(student => student.Id);
+			var groupedScoped = await leaves.GetStatusCountsAsync(filterText: "Group parity", scopedStudentIds: scopedStudents,
+				tenantId: TenantId, startDate: fixture.Start, endDate: fixture.Start.AddDays(1), tableFilters: filters);
+			groupedScoped.OrderBy(row => row.Status).ShouldBe(grouped.OrderBy(row => row.Status));
+			var page = await leaves.GetListProjectionAsync(filterText: "Group parity", scopedStudentIds: scopedStudents,
+				tenantId: TenantId, startDate: fixture.Start, endDate: fixture.Start.AddDays(1), tableFilters: filters, maxResultCount: 2);
+			page.Count.ShouldBe(2); page.ShouldAllBe(row => row.StudentId == fixture.OwnerId);
+			(await leaves.GetCountAsync(filterText: "Group parity", scopedStudentIds: scopedStudents, tenantId: TenantId,
+				startDate: fixture.Start, endDate: fixture.Start.AddDays(1), tableFilters: filters)).ShouldBe(counts.Values.Sum());
+			(await leaves.GetStatusCountsAsync(scopedStudentIds: scopedStudents.Where(id => id == Guid.Empty), tenantId: TenantId)).ShouldBeEmpty();
 			foreach (var pair in counts)
 				pair.Value.ShouldBe(await leaves.GetCountAsync(filterText: "Group parity", status: pair.Key,
 					studentIds: [fixture.OwnerId], tenantId: TenantId, startDate: fixture.Start,

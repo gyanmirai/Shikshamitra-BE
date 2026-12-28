@@ -19,7 +19,8 @@ using PolicyPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodu
 namespace ShikshaMitra.HR.Policies;
 
 [Collection(ApiTestCollection.Name), TestModule(TestTraits.Modules.HR)]
-public class HrEffectivePolicyImpactApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
+public class HrEffectivePolicyImpactApi_Tests(IsolatedHrCalendarTestFactory factory)
+	: ShikshaMitraApiTestBase(factory), IClassFixture<IsolatedHrCalendarTestFactory>
 {
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task Preview_without_staff_read_shows_default_counts_and_requires_the_reviewed_request()

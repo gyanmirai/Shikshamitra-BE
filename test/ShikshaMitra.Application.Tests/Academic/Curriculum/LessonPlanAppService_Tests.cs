@@ -8,6 +8,7 @@ using ShikshaMitra.Academic.HomeworkAssignment;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Volo.Abp.Authorization;
@@ -17,6 +18,7 @@ using Volo.Abp.MultiTenancy;
 using Volo.Abp.Security.Claims;
 using Volo.Abp.Users;
 using Xunit;
+using ClassTeacherAssignment = ShikshaMitra.Academic.ClassTeacher.ClassTeacher;
 
 namespace ShikshaMitra.Academic.Curriculum;
 
@@ -73,6 +75,34 @@ public class LessonPlanAppService_Tests : ShikshaMitraApplicationTestBase<Shiksh
 
 					result.Items.ShouldContain(item =>
 						item.Id == reporteePlan.Id && item.Status == LessonPlanStatus.Submitted);
+				}
+			}
+		});
+	}
+
+	[Fact]
+	public async Task ClassTeacher_Should_Only_See_Other_Teachers_Plans_For_The_Assigned_Division()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (_currentTenant.Change(TestTenantId))
+			{
+				var userId = Guid.NewGuid();
+				var classTeacher = await CreateEmployeeAsync(userId, "Class teacher");
+				var teacher = await CreateEmployeeAsync(Guid.NewGuid(), "Subject teacher");
+				var visible = await CreateSubmittedLessonPlanAsync(teacher.Id, "Assigned division");
+				var hidden = await CreateSubmittedLessonPlanAsync(teacher.Id, "Another division", visible.StandardId);
+				var assignments = GetRequiredService<IRepository<ClassTeacherAssignment, Guid>>();
+				await assignments.InsertAsync(new ClassTeacherAssignment(Guid.NewGuid(), TestTenantId, visible.StandardId,
+					visible.DivisionId, classTeacher.Id, Guid.NewGuid(), visible.AcademicYearId), autoSave: true);
+
+				using (_currentPrincipalAccessor.Change(BuildPrincipal(userId, "teacher")))
+				{
+					var result = await _lessonPlanAppService.GetListAsync(new GetLessonPlansInput { MaxResultCount = 100 });
+					result.Items.ShouldContain(plan => plan.Id == visible.Id);
+					result.Items.ShouldNotContain(plan => plan.Id == hidden.Id);
+					(await _lessonPlanAppService.GetAsync(visible.Id)).Id.ShouldBe(visible.Id);
+					await Should.ThrowAsync<Volo.Abp.BusinessException>(() => _lessonPlanAppService.GetAsync(hidden.Id));
 				}
 			}
 		});
@@ -251,10 +281,12 @@ public class LessonPlanAppService_Tests : ShikshaMitraApplicationTestBase<Shiksh
 		{
 			using (_currentTenant.Change(TestTenantId))
 			{
-				var plan = await CreateSubmittedLessonPlanAsync(TeacherEmployeeId, "Algebra Foundations");
+				var stageId = await EmployeeOrganizationTestHelper.EnsureOrganizationExistsAsync(ServiceProvider);
+				var standard = await GetRequiredService<IRepository<Standard, Guid>>().InsertAsync(
+					new Standard(Guid.NewGuid(), TestTenantId, "Homework class", 1, stageId, null), autoSave: true);
+				var plan = await CreateSubmittedLessonPlanAsync(TeacherEmployeeId, "Algebra Foundations", standard.Id);
 				await _lessonPlanAppService.ApproveAsync(plan.Id, new ReviewRemarksDto { Comment = "Approved" });
 
-				var stageId = await EmployeeOrganizationTestHelper.EnsureOrganizationExistsAsync(ServiceProvider);
 				var stageRepository = GetRequiredService<IRepository<EducationMediumStage, Guid>>();
 				var stage = await stageRepository.GetAsync(stageId);
 				var academicMediumId = stage.EducationMediumId;
@@ -281,14 +313,14 @@ public class LessonPlanAppService_Tests : ShikshaMitraApplicationTestBase<Shiksh
 		});
 	}
 
-	private async Task<LessonPlan> CreateSubmittedLessonPlanAsync(Guid teacherId, string topic)
+	private async Task<LessonPlan> CreateSubmittedLessonPlanAsync(Guid teacherId, string topic, Guid? standardId = null)
 	{
 		var plan = new LessonPlan(
 			Guid.NewGuid(),
 			TestTenantId,
 			academicYearId: Guid.NewGuid(),
 			teacherId: teacherId,
-			standardId: Guid.NewGuid(),
+			standardId: standardId ?? Guid.NewGuid(),
 			divisionId: Guid.NewGuid(),
 			subjectId: Guid.NewGuid(),
 			chapterId: Guid.NewGuid(),

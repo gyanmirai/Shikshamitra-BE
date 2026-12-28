@@ -46,11 +46,14 @@ public class TakeAttendanceSummaryDto
 	public int Absent { get; set; }
 	public int OnLeave { get; set; }
 	public int NotMarked { get; set; }
+	public int OnHoliday { get; set; }
 }
 
 public class TakeAttendanceEmployeeRowDto
 {
 	public Guid EmployeeId { get; set; }
+	public bool IsOwnAttendance { get; set; }
+	public bool CanEditOwnAttendance { get; set; }
 	public bool IsTeaching { get; set; }
 	public string FullName { get; set; } = string.Empty;
 	public string EmployeeCode { get; set; } = string.Empty;
@@ -71,6 +74,7 @@ public class TakeAttendanceEmployeeRowDto
 	public bool IsHoliday { get; set; }
 	public string? HolidayName { get; set; }
 	public string? HolidayReason { get; set; }
+	public string? HolidayWorkReason { get; set; }
 	public bool IsApprovedLeave { get; set; }
 	public Guid? ApprovedLeaveId { get; set; }
 	public string? ApprovedLeaveKind { get; set; }
@@ -79,6 +83,8 @@ public class TakeAttendanceEmployeeRowDto
 	public string? ApprovedExpectedWorkEnd { get; set; }
 	public bool HasApprovedShiftRelativeHalfDay { get; set; }
 	public bool HasSavedAttendance { get; set; }
+	/// <summary>The attendance policy does not allow this mark to be entered or changed by hand.</summary>
+	public bool ManualCorrectionBlocked { get; set; }
 	public bool RequiresExplicitPunchEdit { get; set; }
 	public TakeAttendanceStatus Status { get; set; } = TakeAttendanceStatus.NotMarked;
 }
@@ -86,12 +92,15 @@ public class TakeAttendanceEmployeeRowDto
 public class TakeAttendanceSaveInput
 {
 	public string AttendanceDate { get; set; } = string.Empty;
+	public string? SelfEditReason { get; set; }
 	public List<TakeAttendanceSaveEntryDto> Entries { get; set; } = [];
 }
 
 public class TakeAttendanceSaveEntryDto : AttendancePunchCommandDto
 {
 	public Guid EmployeeId { get; set; }
+	/// <summary>Required to record or change work on a day that is a holiday for this person.</summary>
+	public string? HolidayWorkReason { get; set; }
 }
 
 public abstract class AttendancePunchCommandDto
@@ -146,5 +155,6 @@ public class TakeAttendanceSaveEntryDtoValidator : AbstractValidator<TakeAttenda
 		RuleFor(x => x.InTime).MaximumLength(40);
 		RuleFor(x => x.OutTime).MaximumLength(40);
 		RuleFor(x => x.Remarks).MaximumLength(500);
+		RuleFor(x => x.HolidayWorkReason).MaximumLength(256);
 	}
 }

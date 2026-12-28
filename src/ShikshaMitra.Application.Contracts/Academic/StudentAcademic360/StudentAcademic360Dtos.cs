@@ -84,7 +84,7 @@ public class StudentAcademic360AttendanceDto
     public int PresentDays { get; set; }
     public int AbsentDays { get; set; }
     public int PendingDays { get; set; }
-    public double Percentage { get; set; }
+    public double? Percentage { get; set; }
     public List<StudentAttendanceHistoryDto> RecentHistory { get; set; } = [];
 }
 

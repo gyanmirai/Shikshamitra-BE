@@ -56,6 +56,30 @@ public class IdentityCardTextDecoration_Tests
 				if (bitmap.GetPixel(x, y).Red < 200) decorationRight = System.Math.Max(decorationRight, x);
 		System.Math.Abs(decorationRight - right).ShouldBeLessThanOrEqualTo(3, "The native renderer must use the same typeface as the measured decoration.");
 	}
+	[Theory]
+	[InlineData("Meera Shah 12", "left")]
+	[InlineData("મીરા શાહ 12", "center")]
+	[InlineData("मीरा शाह १२", "right")]
+	[InlineData("मीरा Shah 12", "left")]
+	[InlineData("मीरा Shah 12", "center")]
+	[InlineData("Shah मीरा 12", "right")]
+	public void Every_word_is_printed_in_the_measured_width(string text, string align)
+	{
+		QuestPDF.Settings.License = LicenseType.Community;
+		var element = new IdentityCardLayoutElement { Id = "name", Type = "text", X = 20, Y = 20, W = 260, H = 40,
+			Style = new() { FontFamily = "Nirmala UI", FontSize = 20, TextAlign = align } };
+		var layout = new IdentityCardLayout { Width = 300, Height = 75, Front = new() { Elements = [element] } };
+		var svg = IdentityCardSvgRenderer.Render(layout, false, _ => text, _ => true, null, null, "", "");
+		var document = Document.Create(d => d.Page(p => { p.Size(300, 75); p.Margin(0); p.Content().Svg(svg); }));
+		using var bitmap = SKBitmap.Decode(document.GenerateImages(new ImageGenerationSettings { RasterDpi = 72 }).Single());
+		var inked = Enumerable.Range(0, bitmap.Width).Where(x => Enumerable.Range(0, bitmap.Height).Any(y => bitmap.GetPixel(x, y).Red < 200)).ToArray();
+		inked.Zip(inked.Skip(1), (left, right) => right - left).Max().ShouldBeLessThan(15, "A missing word leaves a wide gap.");
+		using var font = new IdentityCardTextFont("Nirmala UI", SKFontStyle.Normal, false, 20, text);
+		var width = font.MeasureText(text);
+		var start = align == "left" ? 20 : align == "right" ? 280 - width : 150 - width / 2;
+		((float)inked[0]).ShouldBe(start, 4);
+		((float)inked[^1]).ShouldBe(start + width, 4);
+	}
 	private static (int Length, int Start, int End) LongestInkRun(SKBitmap bitmap, int top, int bottom)
 	{
 		var longest = (Length: 0, Start: 0, End: 0);

@@ -33,6 +33,7 @@ public class CreateBankAccountRequest
 	public string? UpiId { get; set; }
 	public DateTimeOffset? EffectiveFrom { get; set; }
 	public DateTimeOffset? EffectiveTo { get; set; }
+	public decimal? OpeningBalance { get; set; }
 	public string? ConcurrencyStamp { get; set; }
 }
 

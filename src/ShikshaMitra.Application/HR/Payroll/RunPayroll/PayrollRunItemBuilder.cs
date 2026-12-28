@@ -40,8 +40,7 @@ internal static partial class PayrollRunItemBuilder
 		EmployeeWorkSchedule? shift = null,
 		PayrollStatutoryRuleSet? statutoryRules = null,
 		EmployeeCompensationRevision? compensationRevision = null,
-		FrozenAttendancePolicy? frozenAttendancePolicy = null,
-		IReadOnlyList<Holiday>? schoolHolidays = null)
+		FrozenAttendancePolicy? frozenAttendancePolicy = null)
 	{
 		var resolvedShift = shift;
 		var itemAttendancePolicyWarnings = new List<string>();
@@ -68,8 +67,10 @@ internal static partial class PayrollRunItemBuilder
 		var compensation = BuildCompensationProjection(compensationRevision, components, statutoryRules);
 		var target = !isLocked && compensationRevision is { SalaryBasis: SalaryInputBasis.EmployerCost, ProtectionPolicy: CompensationProtectionPolicy.ProtectEmployerCost } &&
 			compensation?.ExpectedApplicationChange != true ? compensationRevision.ProtectedMonthlyAmount : (decimal?) null;
-		if (frozenAttendancePolicy is null && EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month))
-			basis = basis with { EmploymentEndDate = employee.StatusEffectiveDate };
+		if (frozenAttendancePolicy is null && EmployeeLifecycleEligibility.FindLastPaidDay(employee, year, month) is { } lastDay)
+			basis = basis with { EmploymentEndDate = lastDay };
+		if (EmployeeLifecycleEligibility.IsFinalPayMonthAfterExit(employee, year, month))
+			statutoryRules = statutoryRules == null ? null : statutoryRules with { IsAfterEmployment = true, EmployeeStateInsurance = null };
 		var preview = PayrollRunItemPreview.Prepare(
 			attendanceRecords,
 			components,
@@ -91,12 +92,6 @@ internal static partial class PayrollRunItemBuilder
 		if (preview.AttendanceSummary.MissingDates.Count > 0)
 		{
 			issueCodes.Add(IssueCodes.PayrollDayCoverageRequired);
-			if (schoolHolidays is not null && preview.AttendanceSummary.MissingDates.Any(date =>
-				schoolHolidays.Any(holiday => holiday.StartDate <= date && holiday.EndDate >= date)))
-			{
-				issueCodes.Add(IssueCodes.PayrollPolicyConfiguration);
-				itemAttendancePolicyWarnings.Add("Attendance is closed for a school holiday. Include the holiday in the payroll work calendar or correct the school calendar before recalculating.");
-			}
 			itemAttendancePolicyWarnings.Add("Missing attendance: " + string.Join(", ",
 				preview.AttendanceSummary.MissingDates.Order().Select(date => date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture))));
 		}
@@ -110,6 +105,14 @@ internal static partial class PayrollRunItemBuilder
 			issueCodes.Add(compensation?.ExpectedApplicationChange == true ? "STATUTORY_APPLICATION_COST_VARIANCE" : IssueCodes.CompensationTargetVariance);
 		}
 
+		var monthStart = new DateOnly(year, month, 1);
+		var firstDay = employmentStartDate > monthStart ? employmentStartDate.Value : monthStart;
+		var lastPaidDay = basis.EmploymentEndDate ?? monthStart.AddMonths(1).AddDays(-1);
+		// Nobody has attendance in a month that began after their last working day. Calendar and manual
+		// days also pay staff whose days that month were all holidays, so there is nothing to mark.
+		var needsNoAttendance = basis.EmploymentEndDate < monthStart ||
+			(basis.EffectiveMode != DayCalculationType.WorkingDays && basis.WorkingUnitsByDate is { } scheduled &&
+			 !scheduled.Any(day => day.Value > 0m && day.Key >= firstDay && day.Key <= lastPaidDay));
 		return new RunPayrollItem
 		{
 			EmployeeId = employee.Id,
@@ -141,7 +144,7 @@ internal static partial class PayrollRunItemBuilder
 			NetPayDeltaPercent = preview.NetPayDeltaPercent,
 			IssueCodes = issueCodes
 				.Concat(preview.Computation.StatutoryIssueCodes)
-				.Concat(PayrollIssueCodeBuilder.Build(payrollDetails, components, basis.BasisDays, preview.Computation.PayableDays, preview.Computation.NetPay, previousMonthNetPay, preview.NetPayDeltaPercent, preview.HasAttendanceEvidence))
+				.Concat(PayrollIssueCodeBuilder.Build(payrollDetails, components, basis.BasisDays, preview.Computation.PayableDays, preview.Computation.NetPay, previousMonthNetPay, preview.NetPayDeltaPercent, needsNoAttendance || preview.HasAttendanceEvidence))
 				.Distinct()
 				.ToList(),
 			PresentDays = preview.AttendanceSummary.PresentDays,
@@ -149,6 +152,7 @@ internal static partial class PayrollRunItemBuilder
 			TotalWorkingDays = basis.BasisDays,
 			PayableDays = preview.Computation.PayableDays,
 			ProrationFactor = preview.Computation.ProrationFactor,
+			LastEmploymentDay = basis.EmploymentEndDate ?? PayrollRunRules.GetPayrollMonthEndDate(year, month),
 			DayCalculationMode = PayrollDayCalculationApiLabels.ToApiString(basis.EffectiveMode),
 			UsedDefaultDayCalculation = basis.UsedTenantDefault,
 			PayrollPolicyId = resolvedPolicies.PayrollPolicy.Id,
@@ -172,7 +176,8 @@ internal static partial class PayrollRunItemBuilder
 			EsiCalculationDetailsJson = System.Text.Json.JsonSerializer.Serialize(preview.Computation.EsiCalculation),
 			StatutoryApplicationJson = System.Text.Json.JsonSerializer.Serialize(preview.Computation.StatutoryApplication),
 			LeaveUnitsByTypeJson = JsonSerializer.Serialize((leaveUnitsByDate ?? new Dictionary<DateOnly, PayrollLeaveUnits>())
-				.Where(x => !employmentStartDate.HasValue || x.Key >= employmentStartDate.Value)
+				.Where(x => (!employmentStartDate.HasValue || x.Key >= employmentStartDate.Value) &&
+					(!basis.EmploymentEndDate.HasValue || x.Key <= basis.EmploymentEndDate.Value))
 				.SelectMany(x => x.Value.ByType).GroupBy(x => x.Key).ToDictionary(x => x.Key, x => x.Sum(y => y.Value))),
 			EsiConfigurationId = preview.Computation.EsiConfigurationId,
 			EmployeeStateInsuranceRuleId = preview.Computation.EmployeeStateInsuranceRuleId,
@@ -185,25 +190,5 @@ internal static partial class PayrollRunItemBuilder
 			EmployeeStateInsuranceContributionPeriodEnd = preview.Computation.EmployeeStateInsuranceContributionPeriodEnd,
 			PayrollAdjustments = adjustments.Select(PayrollRunProjection.ToAdjustmentDto).ToList()
 		};
-	}
-
-	public static string BuildHolidayImpactJson(
-		int year,
-		int month,
-		IReadOnlyList<Holiday> holidays,
-		IReadOnlyList<PayrollHolidayOverride> holidayOverrides)
-	{
-		var items = PayrollMonthCalendar.GetResolvedHolidayDaysInMonth(year, month, holidays, holidayOverrides)
-			.Select(x => new
-			{
-				date = x.Date.ToString("yyyy-MM-dd"),
-				calendarHolidayId = x.CalendarHolidayId,
-				holidayName = x.HolidayName,
-				payrollImpact = "excluded",
-				x.IsPayrollOnly
-			})
-			.ToList();
-
-		return JsonSerializer.Serialize(items);
 	}
 }

@@ -55,7 +55,7 @@ public partial class SalaryTemplateCalculationService(
 		}
 		var cessationMonth = input.EmployeeId.HasValue && EmployeeLifecycleEligibility.IsEmploymentCessationMonth(
 			await employees.GetAsync(input.EmployeeId.Value), effectiveMonth.Year, effectiveMonth.Month);
-		var applicableTaxSlabs = professionalTaxSlabs.Where(x => !cessationMonth || x.DeductInCessationMonth).ToList();
+		var applicableTaxSlabs = professionalTaxSlabs.Select(x => x.ForMonth(cessationMonth)).ToList();
 
 		var basis = ParseSalaryBasis(input.SalaryBasis);
 		var protectionPolicy = ParseProtectionPolicy(input.ProtectionPolicy);
@@ -115,7 +115,7 @@ public partial class SalaryTemplateCalculationService(
 		return BuildCalculationResponse(
 			templateId, versionId, versionNumber, input, effectiveMonth, basis, protectionPolicy, evaluation,
 			protectedAmount, achievedTarget, applicationVariance, pfRule, pfEligibility, esiPolicy, esiResolution,
-			rules, applicableTaxSlabs, professionalTaxSlabs, cessationMonth);
+			rules, professionalTaxSlabs, cessationMonth);
 	}
 
 	private sealed record SavedRevision(SalaryInputBasis SalaryBasis, decimal QuotedMonthlyAmount, string EsiManagementMode,

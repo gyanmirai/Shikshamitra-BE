@@ -1,4 +1,5 @@
 using System;
+using Volo.Abp;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 using ShikshaMitra.Security.UserScope;
@@ -131,6 +132,7 @@ public class SubstitutionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant,
         string? conflictReason,
         bool sendNotification)
     {
+        EnsureOpen();
         SubstituteTeacherId = substituteTeacherId;
         SubstituteTeacherName = substituteTeacherName;
         AssignedRoomId = assignedRoomId ?? OriginalRoomId;
@@ -181,6 +183,7 @@ public class SubstitutionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant,
         string? departmentName,
         string? remarks)
     {
+        EnsureOpen();
         AcademicYearId = academicYearId;
         Date = DateTime.SpecifyKind(date.Date, DateTimeKind.Utc);
         Day = date.ToString("dddd");
@@ -221,6 +224,7 @@ public class SubstitutionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant,
 
     public void Acknowledge(string? remarks)
     {
+        EnsureOpen();
         AcknowledgementStatus = SubstitutionAcknowledgementStatus.Accepted;
         Status = SubstitutionStatus.Acknowledged;
         AcknowledgedAt = DateTime.UtcNow;
@@ -229,6 +233,7 @@ public class SubstitutionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant,
 
     public void RequestChange(string reason)
     {
+        EnsureOpen();
         AcknowledgementStatus = SubstitutionAcknowledgementStatus.ChangeRequested;
         Status = SubstitutionStatus.Pending;
         ConflictReason = reason;
@@ -237,6 +242,7 @@ public class SubstitutionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant,
 
     public void Reject(string reason)
     {
+        EnsureOpen();
         AcknowledgementStatus = SubstitutionAcknowledgementStatus.Rejected;
         Status = SubstitutionStatus.Rejected;
         SubstituteTeacherId = null;
@@ -247,6 +253,7 @@ public class SubstitutionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant,
 
     public void Complete()
     {
+        EnsureOpen();
         Status = SubstitutionStatus.Completed;
         CompletedAt = DateTime.UtcNow;
         if (AcknowledgementStatus != SubstitutionAcknowledgementStatus.Accepted)
@@ -257,7 +264,17 @@ public class SubstitutionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant,
 
     public void Cancel(string? reason)
     {
+        if (Status == SubstitutionStatus.Cancelled)
+            return;
+
+        EnsureOpen();
         Status = SubstitutionStatus.Cancelled;
         ConflictReason = reason;
+    }
+
+    public void EnsureOpen()
+    {
+        if (Status is SubstitutionStatus.Completed or SubstitutionStatus.Cancelled)
+            throw new BusinessException("ShikshaMitra.Substitution:DutyClosed");
     }
 }

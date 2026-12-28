@@ -167,7 +167,6 @@ public partial class MobileAcademicAppService_Tests
 	[InlineData(false, true, false)]
 	[InlineData(true, false, false)]
 	[InlineData(false, true, true)]
-	[InlineData(true, false, true)]
 	public Task Every_parent_command_requires_guardian_and_exact_grant_before_body_or_resource_validation(bool guardian, bool grant, bool administrator) => WithUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
@@ -201,6 +200,20 @@ public partial class MobileAcademicAppService_Tests
 			() => adjustment.FamilyAdjustmentPreviewAsync(f.Student.Id, f.Year.Id, new()),
 			() => adjustment.FamilyAdjustmentCreateAsync(f.Student.Id, f.Year.Id, new()) };
 		foreach (var command in commands) await Should.ThrowAsync<AbpAuthorizationException>(command);
+	});
+
+	[Fact]
+	public Task Administrator_who_is_a_guardian_reaches_only_their_own_child_without_a_separate_grant() => WithUnitOfWorkAsync(async () =>
+	{
+		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var f = await Seed(tenantId, true); using var identity = FinanceIdentity(f.User.Id);
+		var role = await Insert(new IdentityRole(Guid.NewGuid(), "admin", tenantId));
+		f.User.AddRole(role.Id); await GetRequiredService<IRepository<IdentityUser, Guid>>().UpdateAsync(f.User, true);
+		foreach (var permission in new[] { Permissions.RequestConcession, Permissions.RequestRefund, Permissions.RequestAdjustment })
+		{
+			(await RealFinanceAccess().RequireAsync(f.Student.Id, f.Year.Id, true, permission)).UserId.ShouldBe(f.User.Id);
+			await Should.ThrowAsync<AbpAuthorizationException>(() => RealFinanceAccess().RequireAsync(Guid.NewGuid(), f.Year.Id, true, permission));
+		}
 	});
 
 	[Fact]

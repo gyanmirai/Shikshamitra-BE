@@ -11,16 +11,25 @@ using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using ShikshaMitra.Common;
 using ShikshaMitra.Groups;
+using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Calendar.Holidays;
+using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationMediums;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Linq;
+using Volo.Abp.Timing;
+using Volo.Abp.MultiTenancy;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -30,6 +39,166 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 // database service. Repository filters model the existing tenant boundary.
 public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 {
+	[Fact]
+	public async Task Monthly_locks_use_one_read_and_locked_snapshots_take_priority_over_issued_slips()
+	{
+		await using var connection = new SqliteConnection("Data Source=:memory:");
+		await connection.OpenAsync();
+		var recorder = new ReadRecorder();
+		await using var db = new LookupDb(new DbContextOptionsBuilder<LookupDb>()
+			.UseSqlite(connection).AddInterceptors(recorder).Options);
+		await db.Database.EnsureCreatedAsync();
+		var date = new DateOnly(2026, 6, 10);
+		var slips = Enumerable.Range(0, 4).Select(_ => new SalarySlip(Guid.NewGuid(), db.TenantId, Guid.NewGuid(),
+			"2026-06", [], [], DateTime.UtcNow)).ToArray();
+		foreach (var slip in slips.Take(3)) slip.FinalizeSlip();
+		slips[1].RecordPayment(DateTimeOffset.UtcNow, "Synthetic", Guid.NewGuid(), Guid.NewGuid());
+		db.AddRange(slips);
+		db.AddRange(
+			new PayrollRunItemSnapshot(Guid.NewGuid(), db.TenantId, "2026-06", slips[2].EmployeeId) { IsLocked = true },
+			new PayrollRunItemSnapshot(Guid.NewGuid(), db.TenantId, "2026-06", slips[3].EmployeeId),
+			new PayrollRunItemSnapshot(Guid.NewGuid(), Guid.NewGuid(), "2026-06", slips[3].EmployeeId) { IsLocked = true });
+		await db.SaveChangesAsync();
+		var reader = new AttendanceLockReader(null!, Repository<SalarySlip>(db),
+			Repository<PayrollRunItemSnapshot>(db),
+			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
+
+		recorder.Commands.Clear();
+		var locks = await reader.BuildLockLookupAsync(slips.Select(slip => (slip.EmployeeId, date)));
+		recorder.Commands.Single().ShouldContain("UNION ALL");
+		locks[(slips[0].EmployeeId, "2026-06")].Reason.ShouldBe("Payroll finalized for 2026-06.");
+		locks[(slips[1].EmployeeId, "2026-06")].Reason.ShouldBe("Payroll finalized for 2026-06.");
+		locks[(slips[2].EmployeeId, "2026-06")].Reason.ShouldBe("Payroll locked for 2026-06.");
+		locks[(slips[3].EmployeeId, "2026-06")].IsLocked.ShouldBeFalse();
+	}
+
+	[Fact]
+	public async Task Attendance_writes_read_month_and_day_locks_once_and_keep_validation_order()
+	{
+		await using var connection = new SqliteConnection("Data Source=:memory:");
+		await connection.OpenAsync();
+		var recorder = new ReadRecorder();
+		await using var db = new LookupDb(new DbContextOptionsBuilder<LookupDb>()
+			.UseSqlite(connection).AddInterceptors(recorder).Options);
+		await db.Database.EnsureCreatedAsync();
+		var today = new DateOnly(2026, 6, 1);
+		var future = today.AddDays(1);
+		var locked = Guid.NewGuid();
+		var open = Guid.NewGuid();
+		db.AddRange(Lock(db.TenantId, today), Lock(db.TenantId, future), Lock(Guid.NewGuid(), today.AddDays(-1)),
+			new PayrollRunItemSnapshot(Guid.NewGuid(), db.TenantId, "2026-06", locked) { IsLocked = true });
+		await db.SaveChangesAsync();
+		var days = Substitute.For<IStaffAttendanceDayLockRepository>();
+		days.GetQueryableAsync().Returns(db.Set<StaffAttendanceDayLock>().AsQueryable());
+		var reader = new AttendanceLockReader(days, Repository<SalarySlip>(db),
+			Repository<PayrollRunItemSnapshot>(db),
+			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
+		var clock = Substitute.For<IClock>();
+		clock.Now.Returns(today.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc));
+		var guard = new AttendancePayrollWriteGuard(null!, null!, clock, reader);
+
+		async Task RejectAsync(Guid employee, DateOnly date, string code)
+		{
+			recorder.Commands.Clear();
+			var failure = await Should.ThrowAsync<BusinessException>(() =>
+				guard.EnsureEditableUnderFenceAsync([(open, today), (employee, date)]));
+			failure.Code.ShouldBe(code);
+			var sql = recorder.Commands.Single();
+			sql.ShouldContain("UNION ALL");
+			sql.ShouldContain("LockDate");
+			sql.ShouldNotContain("LockedByUserId");
+		}
+
+		await RejectAsync(locked, future, HRErrorCodes.AttendancePayrollLocked);
+		await RejectAsync(open, future, HRErrorCodes.TakeAttendanceFutureDateNotAllowed);
+		await RejectAsync(open, today, HRErrorCodes.TakeAttendanceDayLocked);
+		var otherDate = today.AddDays(-1);
+		var state = await reader.ReadWriteLocksAsync([(locked, otherDate)], [otherDate]);
+		state.DayLocked.ShouldBeFalse();
+		state.Payroll.Values.Single().IsLocked.ShouldBeFalse();
+
+		recorder.Commands.Clear();
+		await guard.EnsureLeaveEditableUnderFenceAsync(open, today, future);
+		recorder.Commands.Single().ShouldNotContain("LockDate");
+	}
+
+	[Fact]
+	public async Task A_moved_or_excluded_holiday_hides_the_entire_central_range_in_one_read_per_date()
+	{
+		await using var connection = new SqliteConnection("Data Source=:memory:");
+		await connection.OpenAsync();
+		var recorder = new ReadRecorder();
+		await using var db = new LookupDb(new DbContextOptionsBuilder<LookupDb>()
+			.UseSqlite(connection).AddInterceptors(recorder).Options);
+		await db.Database.EnsureCreatedAsync();
+		var date = new DateOnly(2026, 6, 10);
+		var calendar = new WorkCalendarPolicy(Guid.NewGuid(), db.TenantId, Guid.NewGuid(), "Staff", HrPolicyStatus.Active,
+			date.ToDateTime(TimeOnly.MinValue), null, Settings.AttendanceWeeklyOffPattern.SaturdaySunday, [],
+			WorkCalendarHolidaySyncMode.LinkedWithOverrides);
+		Holiday Central(int offset) => Holiday.Create(db.TenantId, calendar.AcademicYearId, "Central", Guid.NewGuid(),
+			date.AddDays(offset), date.AddDays(offset + 1));
+		var moved = Central(0);
+		var excluded = Central(2);
+		var plain = new WorkCalendarPolicy(Guid.NewGuid(), db.TenantId, calendar.AcademicYearId, "Snapshot", HrPolicyStatus.Active,
+			date.ToDateTime(TimeOnly.MinValue), null, Settings.AttendanceWeeklyOffPattern.SaturdaySunday, [], WorkCalendarHolidaySyncMode.Snapshot);
+		db.AddRange(calendar, plain, moved, excluded, Central(4),
+			new WorkCalendarHoliday(Guid.NewGuid(), db.TenantId, calendar.AcademicYearId, calendar.Id, date.AddDays(8),
+				null, "Moved", WorkCalendarHolidaySource.CentralCalendar, moved.Id, true, null),
+			new WorkCalendarHoliday(Guid.NewGuid(), db.TenantId, calendar.AcademicYearId, calendar.Id, date.AddDays(2),
+				null, "Excluded", WorkCalendarHolidaySource.CentralCalendar, excluded.Id, false, null));
+		await db.SaveChangesAsync();
+		using var services = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(
+			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()])).BuildServiceProvider();
+		var resolver = new WorkCalendarHolidayResolver(null!, Repository<WorkCalendarHoliday>(db), Repository<Holiday>(db))
+			{ LazyServiceProvider = new AbpLazyServiceProvider(services) };
+
+		recorder.Commands.Clear();
+		foreach (var offset in new[] { 0, 1, 2, 3, 4, 5, 8 })
+			(await resolver.IsHolidayAsync(calendar, date.AddDays(offset))).ShouldBe(offset is 4 or 5 or 8);
+		recorder.Commands.Count.ShouldBe(7);
+
+		// The batch read for a whole period follows the same rule. Offsets 3 and 4 are the weekend.
+		recorder.Commands.Clear();
+		var periods = await resolver.GetPeriodsAsync(db.Set<WorkCalendarPolicy>(), date, date.AddDays(8));
+		recorder.Commands.Count.ShouldBe(1);
+		periods.Keys.ShouldBe([calendar.Id, plain.Id], ignoreOrder: true);
+		Enumerable.Range(0, 9).Where(offset => !periods[calendar.Id].IsWorkingDay(date.AddDays(offset))).ShouldBe([3, 4, 5, 8]);
+		Enumerable.Range(0, 9).Where(offset => !periods[plain.Id].IsWorkingDay(date.AddDays(offset))).ShouldBe([3, 4]);
+	}
+
+	[Fact]
+	public async Task Ordinary_workday_checks_both_holiday_sources_once_without_loading_staff_or_policies()
+	{
+		await using var connection = new SqliteConnection("Data Source=:memory:");
+		await connection.OpenAsync();
+		var recorder = new ReadRecorder();
+		await using var db = new LookupDb(new DbContextOptionsBuilder<LookupDb>()
+			.UseSqlite(connection).AddInterceptors(recorder).Options);
+		await db.Database.EnsureCreatedAsync();
+		var date = new DateOnly(2026, 6, 10);
+		db.AddRange(Holiday.Create(Guid.NewGuid(), Guid.NewGuid(), "Other school", Guid.NewGuid(), date, date),
+			new WorkCalendarHoliday(Guid.NewGuid(), db.TenantId, Guid.NewGuid(), Guid.NewGuid(), date,
+				null, "Excluded", WorkCalendarHolidaySource.CentralCalendar, Guid.NewGuid(), false, null));
+		await db.SaveChangesAsync();
+		using var services = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(
+			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()])).BuildServiceProvider();
+		var employees = Substitute.For<IRepository<Employee, Guid>>();
+		var reader = new StaffHolidayReader(Repository<Holiday>(db), Repository<WorkCalendarHoliday>(db), employees)
+			{ LazyServiceProvider = new AbpLazyServiceProvider(services) };
+
+		recorder.Commands.Clear();
+		(await reader.ReadAsync([(Guid.NewGuid(), date)])).ShouldBeEmpty();
+		recorder.Commands.Count.ShouldBe(1);
+		await employees.DidNotReceive().GetQueryableAsync();
+	}
+
+	private static IRepository<T, Guid> Repository<T>(LookupDb db) where T : class, Volo.Abp.Domain.Entities.IEntity<Guid>
+	{
+		var repository = Substitute.For<IRepository<T, Guid>>();
+		repository.GetQueryableAsync().Returns(db.Set<T>().AsQueryable());
+		return repository;
+	}
+
 	[Fact]
 	public void Summary_counts_each_locked_date_once_when_payroll_day_locks_and_holidays_overlap()
 	{
@@ -130,8 +299,21 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		{
 			LazyServiceProvider = provider
 		};
-		var reader = new AttendanceRegisterLookupReader(null!, null!, null!, null!, holidays, calendarHolidays,
-			resolver, employeeRepository, executer);
+		// Reports prepare holidays before opening their calendar batch. The register already has one open.
+		var holidayAssignments = new HrPolicyAssignmentResolver(assignments, groups) { LazyServiceProvider = provider };
+		var holidayCalendars = new HrAttendanceWorkCalendarResolver(employeeRepository, years, attendancePolicies, null!, holidayAssignments)
+		{
+			LazyServiceProvider = provider
+		};
+		using var holidayServices = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(executer)
+			.AddSingleton(holidayCalendars)
+			.AddSingleton(new HrPolicyResolver(null!, null!, null!, null!, null!, null!, holidayAssignments) { LazyServiceProvider = provider })
+			.AddSingleton(new WorkCalendarHolidayResolver(null!, calendarHolidays, holidays)).BuildServiceProvider();
+		var staffHolidays = new StaffHolidayReader(holidays, calendarHolidays, employeeRepository)
+			{ LazyServiceProvider = new AbpLazyServiceProvider(holidayServices) };
+		using var calendars = new ServiceCollection().AddSingleton(resolver).BuildServiceProvider();
+		var reader = new AttendanceRegisterLookupReader(null!,
+			new AbpLazyServiceProvider(calendars), staffHolidays, employeeRepository, executer);
 
 		var lookup = await reader.BuildEmployeeCalendarLookupAsync(employees.Select(employee => employee.Id), dates);
 
@@ -141,16 +323,145 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		holidaysOnly.ShouldAllBe(entry => (entry.Key.Date == dates[10] || entry.Key.Date == dates[11]) &&
 			entry.Value.Holiday!.Name == "Central holiday");
 		lookup.Values.ShouldAllBe(day => day.Policy == null && day.Issue == "attendancePolicyUnavailable");
+		await employeeRepository.Received(1).GetQueryableAsync();
 		await years.Received(1).GetQueryableAsync();
 		await assignments.Received(1).GetQueryableAsync();
 		await attendancePolicies.Received(1).GetQueryableAsync();
 		await groups.Received(1).GetListWithDetailsAsync(year.Id);
-		output.WriteLine("65 staff x 31 dates: one year lookup, one assignment lookup, one missing-policy lookup.");
+		output.WriteLine("65 staff x 31 dates used one year, assignment and missing-policy lookup each.");
 
 		var strict = await Should.ThrowAsync<BusinessException>(() =>
 			reader.BuildEmployeeCalendarLookupAsync([employees[0].Id], dates, includeWeeklyOffs: true));
 		strict.Code.ShouldBe(HRErrorCodes.DefaultAttendancePolicyRequired);
 		await attendancePolicies.Received(2).GetQueryableAsync();
+
+		employeeRepository.ClearReceivedCalls();
+		using var report = await reader.OpenReportCalendarAsync(employees.Select(person => person.Id).ToArray(), dates[0], dates[^1]);
+		report.Holidays.Count.ShouldBe(130);
+		var window = await reader.BuildEmployeeCalendarLookupAsync([employees[0].Id], [dates[10]], report: report);
+		window.Single().Value.Holiday!.Name.ShouldBe("Central holiday");
+		await employeeRepository.Received(1).GetQueryableAsync();
+	}
+
+	[Fact]
+	public async Task Filtered_hierarchy_uses_one_query_and_requires_both_visible_parents_on_each_read()
+	{
+		var tenant = Guid.NewGuid();
+		var board = new EducationBoard(Guid.NewGuid(), tenant, EducationBoardType.CBSE, Guid.NewGuid());
+		var medium = new EducationMedium(Guid.NewGuid(), tenant, "Medium", board.Id);
+		var stage = new EducationMediumStage(Guid.NewGuid(), tenant, "Stage", null, medium.Id);
+		var other = new EducationMediumStage(Guid.NewGuid(), tenant, "Other stage", null, medium.Id);
+		var missing = new EducationMediumStage(Guid.NewGuid(), tenant, "Unlinked", null, Guid.NewGuid());
+		var visible = new List<EducationBoard> { board };
+		using var services = new ServiceCollection()
+			.AddSingleton(DirectoryRows(new[] { stage, other, missing }))
+			.AddSingleton(DirectoryRows(new[] { medium }))
+			.AddSingleton(DirectoryRows(visible)).BuildServiceProvider();
+		var queries = Substitute.For<IAsyncQueryableExecuter>();
+		queries.ToListAsync(Arg.Any<IQueryable<HrMediumStageScope>>(), Arg.Any<CancellationToken>())
+			.Returns(call => Task.FromResult(call.Arg<IQueryable<HrMediumStageScope>>().ToList()));
+		var reader = new HrMediumStageScopeReader(new AbpLazyServiceProvider(services), queries);
+
+		(await reader.GetByStageIdsAsync([])).ShouldBeEmpty();
+		var result = await reader.GetByStageIdsAsync([missing.Id, stage.Id, stage.Id]);
+		result.Values.Single().ShouldBe(new HrMediumStageScope(stage.Id, medium.Id, board.Id, board.AcademicYearId));
+		queries.ReceivedCalls().Count().ShouldBe(1);
+
+		visible.Clear();
+		(await reader.GetByStageIdsAsync([stage.Id])).ShouldBeEmpty();
+		queries.ReceivedCalls().Count().ShouldBe(2);
+
+		static IEmployeeDirectoryReader<T> DirectoryRows<T>(IEnumerable<T> rows) where T : class, Volo.Abp.Domain.Entities.IEntity<Guid>
+		{
+			var repository = Substitute.For<IEmployeeDirectoryReader<T>>();
+			repository.GetQueryableAsync().Returns(rows.AsQueryable());
+			return repository;
+		}
+	}
+
+	[Theory]
+	[InlineData(2)]
+	[InlineData(65)]
+	public async Task Register_reuses_calendar_reads_but_resolves_payroll_at_month_end_and_refreshes_after_a_transfer(int count)
+	{
+		var tenant = Guid.NewGuid();
+		var day = new DateOnly(2026, 6, 10);
+		var start = new DateTime(2026, 6, 1);
+		var year = new AcademicYear(Guid.NewGuid(), tenant, "June", start, start.AddMonths(1));
+		var staff = Enumerable.Range(0, count).Select(i => RegisterEmployee(tenant, day, i)).ToArray();
+		var ids = staff.Select(x => x.Id).ToArray();
+		WorkCalendarPolicy Calendar(string name) => new(Guid.NewGuid(), tenant, year.Id, name, HrPolicyStatus.Active,
+			start, null, AttendanceWeeklyOffPattern.SaturdaySunday, [], WorkCalendarHolidaySyncMode.Snapshot);
+		var closed = Calendar("Holiday");
+		var working = Calendar("Working");
+		var attendance = new AttendancePolicy(Guid.NewGuid(), tenant, year.Id, closed.Id, "Attendance",
+			HrPolicyStatus.Active, true, AttendanceCaptureMode.ManualStatus, 80, 50, 0,
+			AttendanceMissingPunchBehavior.RequiresReview, true, 0, 0, AttendancePenaltyType.None, 0,
+			false, 0, false, null, null, AttendanceHolidayWorkBehavior.CompOff, true);
+		PayrollPolicy Payroll(Guid calendar, bool isDefault) => new(Guid.NewGuid(), tenant, year.Id, calendar, "Payroll",
+			HrPolicyStatus.Active, isDefault, DayCalculationType.WorkingDays, null, [], SaturdayWorkPolicy.FullDay, []);
+		var standard = Payroll(closed.Id, true);
+		var special = Payroll(working.Id, false);
+		var leave = new LeavePolicy(Guid.NewGuid(), tenant, year.Id, "Leave", start, null, HrPolicyStatus.Active, true);
+		var leavePolicies = Substitute.For<ILeavePolicyRepository>();
+		leavePolicies.GetActiveDefaultsAsync(year.Id, includeRules: true).Returns(new List<LeavePolicy> { leave });
+
+		// Only the first employee switches to a working calendar after the requested day.
+		var transfers = new List<HrPolicyAssignment> { new(Guid.NewGuid(), tenant, year.Id,
+			HrPolicyAssignmentTargetType.Employee, ids[0].ToString(), null, attendance.Id, special.Id, null,
+			start.AddDays(29), null, true) };
+		var assignments = Substitute.For<IRepository<HrPolicyAssignment, Guid>>();
+		assignments.GetQueryableAsync().Returns(transfers.AsQueryable());
+		var groups = Substitute.For<IGroupRepository>();
+		groups.GetListWithDetailsAsync(year.Id).Returns(new List<Group>());
+		var years = Rows(year);
+		var work = Rows(closed, working);
+		var rules = Rows(attendance);
+		var employees = Rows(staff);
+		var central = Rows<Holiday>();
+		var dates = Rows(new WorkCalendarHoliday(Guid.NewGuid(), tenant, year.Id, closed.Id, day, null,
+			"School closed", WorkCalendarHolidaySource.CentralCalendar, Guid.NewGuid(), true, null));
+		var executer = new AsyncQueryableExecuter([]);
+		using var core = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(executer)
+			.AddSingleton(Substitute.For<ICurrentTenant>()).BuildServiceProvider();
+		var provider = new AbpLazyServiceProvider(core);
+		var ranking = new HrPolicyAssignmentResolver(assignments, groups) { LazyServiceProvider = provider };
+		var calendars = new HrAttendanceWorkCalendarResolver(employees, years, rules, work, ranking) { LazyServiceProvider = provider };
+		var policies = new HrPolicyResolver(employees, years, Rows(standard, special), rules, leavePolicies, work, ranking)
+			{ LazyServiceProvider = provider };
+		using var services = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(executer)
+			.AddSingleton(calendars).AddSingleton(policies)
+			.AddSingleton(new WorkCalendarHolidayResolver(work, dates, central) { LazyServiceProvider = provider })
+			.BuildServiceProvider();
+		var lazy = new AbpLazyServiceProvider(services);
+		var holidays = new StaffHolidayReader(central, dates, employees) { LazyServiceProvider = lazy };
+		var register = new AttendanceRegisterLookupReader(null!, lazy, holidays, employees, executer);
+
+		var first = await register.BuildEmployeeCalendarLookupAsync(ids, [day, day], holidaysOnly: true);
+		first.Count.ShouldBe(count);
+		first[(ids[0], day)].Holiday.ShouldBeNull();
+		first.Where(pair => pair.Key.EmployeeId != ids[0]).ShouldAllBe(pair => pair.Value.Holiday!.Name == "School closed");
+		await years.Received(1).GetQueryableAsync();
+		await assignments.Received(1).GetQueryableAsync();
+		await groups.Received(1).GetListWithDetailsAsync(year.Id);
+		await central.Received(1).GetQueryableAsync();
+		// One candidate query plus one load per distinct calendar, regardless of roster size.
+		await dates.Received(3).GetQueryableAsync();
+
+		transfers.Clear();
+		var second = await register.BuildEmployeeCalendarLookupAsync(ids, [day]);
+		second.Values.ShouldAllBe(row => row.Holiday!.Name == "School closed");
+		await dates.Received(5).GetQueryableAsync();
+		await assignments.Received(2).GetQueryableAsync();
+	}
+
+	private static IRepository<T, Guid> Rows<T>(params T[] rows) where T : class, Volo.Abp.Domain.Entities.IEntity<Guid>
+	{
+		var repository = Substitute.For<IRepository<T, Guid>>();
+		repository.GetQueryableAsync().Returns(rows.AsQueryable());
+		repository.GetAsync(Arg.Any<Guid>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+			.Returns(call => Task.FromResult(rows.Single(row => row.Id == call.Arg<Guid>())));
+		return repository;
 	}
 
 	[Theory]
@@ -178,7 +489,8 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		repository.GetQueryableAsync().Returns(_ => Task.FromResult(db.Set<StaffAttendanceDayLock>().AsNoTracking().AsQueryable()));
 		repository.FindAsync(Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(call =>
 			db.Set<StaffAttendanceDayLock>().AsNoTracking().FirstOrDefaultAsync(x => x.LockDate == call.Arg<DateOnly>()));
-		var reader = CreateReader(repository, Substitute.For<IRepository<Holiday, Guid>>());
+		var reader = new AttendanceLockReader(repository, null!, null!,
+			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
 		var withDuplicates = dates.Concat(dates.Take(2)).ToArray();
 
 		recorder.Commands.Clear();
@@ -225,17 +537,23 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		await db.SaveChangesAsync();
 		var repository = Substitute.For<IRepository<Holiday, Guid>>();
 		repository.GetQueryableAsync().Returns(_ => Task.FromResult(db.Set<Holiday>().AsNoTracking().AsQueryable()));
-		var reader = CreateReader(Substitute.For<IStaffAttendanceDayLockRepository>(), repository);
+		using var services = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(
+			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()])).BuildServiceProvider();
+		var reader = new StaffHolidayReader(repository, Repository<WorkCalendarHoliday>(db), null!)
+			{ LazyServiceProvider = new AbpLazyServiceProvider(services) };
 		recorder.Commands.Clear();
-		var actual = await reader.BuildHolidayLookupAsync([end, start, start]);
+		var candidates = await reader.ReadDatesAsync(start, end);
+		var actual = candidates.Published;
+		candidates.Possible.Order().ShouldBe([start, end]);
 		actual.Keys.OrderBy(x => x).ShouldBe([start, end]);
-		actual[start].Name.ShouldBe("Ends at start");
-		actual[end].Name.ShouldBe("Starts at end");
+		actual[start].ShouldBe("Ends at start");
+		actual[end].ShouldBe("Starts at end");
 		recorder.Commands.Count.ShouldBe(1);
 		recorder.Commands.Single().ShouldContain("\"StartDate\" <=");
 		recorder.Commands.Single().ShouldContain("\"EndDate\" >=");
 		recorder.Commands.Clear();
-		(await reader.BuildHolidayLookupAsync([])).ShouldBeEmpty();
+		var register = new AttendanceRegisterLookupReader(null!, null!, reader, null!, null!);
+		(await register.BuildEmployeeCalendarLookupAsync([Guid.NewGuid()], [])).ShouldBeEmpty();
 		recorder.Commands.ShouldBeEmpty();
 	}
 
@@ -251,33 +569,32 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			sql.Add(call.Arg<IQueryable<DateOnly>>().ToQueryString());
 			return Task.FromResult(new List<DateOnly>());
 		});
-		executer.ToListAsync(Arg.Any<IQueryable<Holiday>>(), Arg.Any<CancellationToken>()).Returns(call =>
+		executer.ToListAsync(Arg.Any<IQueryable<StaffHolidayReader.CandidateRange>>(), Arg.Any<CancellationToken>()).Returns(call =>
 		{
-			sql.Add(call.Arg<IQueryable<Holiday>>().ToQueryString());
-			return Task.FromResult(new List<Holiday>());
+			sql.Add(call.Arg<IQueryable<StaffHolidayReader.CandidateRange>>().ToQueryString());
+			return Task.FromResult(new List<StaffHolidayReader.CandidateRange>());
 		});
 		var locks = Substitute.For<IStaffAttendanceDayLockRepository>();
 		locks.GetQueryableAsync().Returns(db.Set<StaffAttendanceDayLock>().AsQueryable());
 		var holidays = Substitute.For<IRepository<Holiday, Guid>>();
 		holidays.GetQueryableAsync().Returns(db.Set<Holiday>().AsQueryable());
-		var reader = CreateReader(locks, holidays, executer);
-		await reader.BuildDayLockLookupAsync([new(2026, 6, 1), new(2026, 6, 30)]);
-		await reader.BuildHolidayLookupAsync([new(2026, 6, 1), new(2026, 6, 30)]);
+		var lockReader = new AttendanceLockReader(locks, null!, null!, executer);
+		using var services = new ServiceCollection().AddSingleton(executer).BuildServiceProvider();
+		var reader = new StaffHolidayReader(holidays, Repository<WorkCalendarHoliday>(db), null!)
+			{ LazyServiceProvider = new AbpLazyServiceProvider(services) };
+		await lockReader.BuildDayLockLookupAsync([new(2026, 6, 1), new(2026, 6, 30)]);
+		await reader.ReadDatesAsync(new(2026, 6, 1), new(2026, 6, 30));
 		sql.Count.ShouldBe(2);
 		sql[0].ShouldContain("ANY");
 		sql[0].ShouldNotContain("LockedByUserId");
 		sql.ShouldAllBe(query => query.Contains("TenantId"));
 		sql[1].ShouldContain("IsDeleted");
+		sql[1].ShouldContain("UNION ALL");
+		sql[1].ShouldContain("IsIncluded");
 		sql[1].ShouldContain("\"StartDate\" <=");
 		sql[1].ShouldContain("\"EndDate\" >=");
 		db.Database.GetDbConnection().State.ShouldBe(System.Data.ConnectionState.Closed);
 	}
-
-	private static AttendanceRegisterLookupReader CreateReader(
-		IStaffAttendanceDayLockRepository locks, IRepository<Holiday, Guid> holidays,
-		IAsyncQueryableExecuter? executer = null) =>
-		new(null!, locks, null!, null!, holidays, null!, null!, null!,
-			executer ?? new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
 
 	private static StaffAttendanceDayLock Lock(Guid tenant, DateOnly date) =>
 		new(Guid.NewGuid(), tenant, date, Guid.NewGuid(), DateTime.UtcNow);
@@ -287,6 +604,29 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		public Guid TenantId { get; } = Guid.NewGuid();
 		protected override void OnModelCreating(ModelBuilder model)
 		{
+			model.Entity<SalarySlip>(row =>
+			{
+				row.Ignore(x => x.ExtraProperties);
+				row.Ignore(x => x.Earnings);
+				row.Ignore(x => x.Deductions);
+				row.Ignore(x => x.EmployerContributions);
+				row.HasQueryFilter(x => x.TenantId == TenantId && !x.IsDeleted);
+			});
+			model.Entity<PayrollRunItemSnapshot>(row =>
+			{
+				row.Ignore(x => x.ExtraProperties);
+				row.HasQueryFilter(x => x.TenantId == TenantId && !x.IsDeleted);
+			});
+			model.Entity<WorkCalendarPolicy>(row =>
+			{
+				row.Ignore(x => x.ExtraProperties);
+				row.HasQueryFilter(x => x.TenantId == TenantId && !x.IsDeleted);
+			});
+			model.Entity<WorkCalendarHoliday>(row =>
+			{
+				row.Ignore(x => x.ExtraProperties);
+				row.HasQueryFilter(x => x.TenantId == TenantId && !x.IsDeleted);
+			});
 			model.Entity<StaffAttendanceDayLock>(row =>
 			{
 				row.HasKey(x => x.Id);

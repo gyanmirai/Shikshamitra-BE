@@ -10,7 +10,7 @@ namespace ShikshaMitra.HR;
 public class HrNotificationAccess(ICurrentTenant tenant, ICurrentUser user, HrUserScopeAccessService userScopes)
 	: ITransientDependency
 {
-	// History and delivery settings are school-wide and carry no employee or academic scope key.
+	// Delivery history and settings require school-wide access even when filtered.
 	public async Task<Guid> RequireSchoolAsync()
 	{
 		if (tenant.Id is not Guid tenantId || user.Id is not Guid userId)

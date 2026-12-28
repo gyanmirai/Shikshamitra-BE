@@ -12,13 +12,53 @@ namespace ShikshaMitra.HR.Payroll;
 
 public partial class PayrollPreviewPostgres_Tests
 {
+	private async Task MeasureRecalculationAsync(string month, PayrollPreviewStatusDto previous, RunPayrollItem changed, RunPayrollItem unchanged)
+	{
+		var adjustment = new PayrollAdjustment(Guid.NewGuid(), TenantId, month, changed.EmployeeId, "One-time deduction",
+			125m, false, "Synthetic recalculation");
+		await WithDatabaseAsync(async db =>
+		{
+			db.Add(adjustment);
+			await db.SaveChangesAsync();
+		});
+		var run = await StartAsync(month);
+		run.Id.ShouldNotBe(previous.Id);
+		factory.Barrier.AdjustmentRosterSize = run.EmployeeCount;
+		var before = factory.Barrier.CalculationCommands;
+		var selects = factory.Barrier.ReadCounts.Selects;
+		var started = Stopwatch.GetTimestamp();
+		await ExecuteAsync(run.Id);
+		var elapsed = Stopwatch.GetElapsedTime(started);
+		var after = factory.Barrier.CalculationCommands;
+		var updates = after.RunUpdates - before.RunUpdates;
+		output.WriteLine($"PERFORMANCE: one correction, {run.EmployeeCount} employees, {elapsed.TotalSeconds:F3}s, " +
+			$"SELECTs={factory.Barrier.ReadCounts.Selects - selects}, shifts={after.Shifts - before.Shifts}, " +
+			$"roster adjustment reads={after.Adjustments - before.Adjustments}, run updates={updates}");
+		var status = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}");
+		status.Status.ShouldBe("SUCCEEDED", status.ErrorMessage);
+		status.CompletedEmployees.ShouldBe(previous.EmployeeCount);
+		status.IsCurrent.ShouldBeTrue();
+		(after.Shifts - before.Shifts).ShouldBe(1);
+		(after.Adjustments - before.Adjustments).ShouldBe(2);
+		// Start, final count, completion and at most one intermediate write per second.
+		updates.ShouldBeInRange(3, 3 + (int)elapsed.TotalSeconds);
+		elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(60));
+		await AssertAttendanceEvidenceAsync(month);
+		var page = await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{run.Id}/employees?pageSize=50&search=PayrollPerf");
+		page.Items.Single(x => x.EmployeeId == changed.EmployeeId).PayrollAdjustments
+			.Single(x => x.Id == adjustment.Id).Amount.ShouldBe(125m);
+		page.Items.Single(x => x.EmployeeId == unchanged.EmployeeId).NetPay.ShouldBe(unchanged.NetPay);
+		if (Environment.GetEnvironmentVariable("PAYROLL_DIRECT_LOCK_ROSTER") == "1")
+			await MeasureDirectLockAsync(month);
+	}
+
 	private async Task MeasureInteractiveAsync(string month, PayrollPreviewStatusDto run)
 	{
 		const int concurrency = 4;
 		const int rounds = 25;
 		var register = $"/api/payroll/run/register?month={month}";
 		var preview = $"{Previews}/{run.Id}";
-		foreach (var endpoint in new[] { "start-reuse", "status", "page", "register-rows", "register" })
+		foreach (var endpoint in new[] { "register-compact", "start-reuse", "status", "page", "register-rows", "register" })
 		{
 			async Task<double> SampleAsync(int index)
 			{
@@ -27,6 +67,7 @@ public partial class PayrollPreviewPostgres_Tests
 				{
 					"status" => preview,
 					"page" => $"{preview}/employees?pageSize=25&page={page}",
+					"register-compact" => $"{register}&compact=true&includePreview=true&page={page}",
 					"register-rows" => $"{register}&rowsOnly=true&page={page}",
 					_ => $"{register}&page={page}"
 				};
@@ -50,7 +91,16 @@ public partial class PayrollPreviewPostgres_Tests
 					result.PreviewRunId.ShouldBe(run.Id);
 					result.CurrentPage.ShouldBe(page);
 					if (endpoint != "register-rows") result.TotalCount.ShouldBe(run.EmployeeCount);
-					(endpoint == "register-rows" ? result.RegisterRows!.Count : result.Items.Count).ShouldBe(25);
+					if (endpoint == "register-compact")
+					{
+						result.PreviewLookup!.CurrentRun!.Id.ShouldBe(run.Id);
+						result.IsCurrent.ShouldBeTrue();
+						result.Readiness.EmployeeCount.ShouldBe(run.EmployeeCount);
+						result.RegisterItems!.Count.ShouldBe(25);
+						result.Items.ShouldBeEmpty();
+					}
+					else if (endpoint == "register-rows") result.RegisterRows!.Count.ShouldBe(25);
+					else result.Items.Count.ShouldBe(25);
 				}
 				return elapsed;
 			}

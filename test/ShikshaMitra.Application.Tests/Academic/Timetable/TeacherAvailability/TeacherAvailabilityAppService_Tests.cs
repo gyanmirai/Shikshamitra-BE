@@ -14,6 +14,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.WorkShifts;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.Divisions;
@@ -270,8 +271,8 @@ public partial class TeacherAvailabilityAppService_Tests : ShikshaMitraApplicati
             using (var unitOfWork = GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
             {
                 await _roleRepository.InsertAsync(new IdentityRole(Guid.NewGuid(), "admin", tenantId), autoSave: true);
-                var identityUser = await _identityUserRepository.GetAsync(userId);
-                var roleResult = await GetRequiredService<IdentityUserManager>().AddToRoleAsync(identityUser, "admin");
+                var users = GetRequiredService<IdentityUserManager>();
+                var roleResult = await users.AddToRoleAsync(await users.GetByIdAsync(userId), "admin");
                 roleResult.Succeeded.ShouldBeTrue();
                 await unitOfWork.CompleteAsync();
             }
@@ -302,9 +303,15 @@ public partial class TeacherAvailabilityAppService_Tests : ShikshaMitraApplicati
         var tenantId = Guid.NewGuid();
         var currentTenant = GetRequiredService<ICurrentTenant>();
 
+        var adminUserId = Guid.NewGuid();
+
         using (currentTenant.Change(tenantId))
-        using (_currentPrincipalAccessor.Change(BuildPrincipal(Guid.NewGuid(), "admin")))
+        using (_currentPrincipalAccessor.Change(BuildPrincipal(adminUserId, "admin")))
         {
+            await _identityUserRepository.InsertAsync(
+                new IdentityUser(adminUserId, "allocation-admin", "allocation-admin@test.local", tenantId), autoSave: true);
+            await GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+                new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: adminUserId), autoSave: true);
             var teacher = await CreateEmployeeAsync(Guid.NewGuid(), "Allocation", "Teacher", tenantId: tenantId);
             var context = await SeedTimetableContextAsync(
                 tenantId, teacher.Id, "2026-2027", new DateTime(2026, 6, 1),
@@ -395,17 +402,21 @@ public partial class TeacherAvailabilityAppService_Tests : ShikshaMitraApplicati
     [Fact]
     public async Task GetListAsync_Should_Return_Reportee_Availability_Only()
     {
+        var tenantId = Guid.NewGuid();
+        using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
         var managerUserId = Guid.NewGuid();
-        var manager = await CreateEmployeeAsync(managerUserId, "Jignesh", "Jinjala");
+        var manager = await CreateEmployeeAsync(managerUserId, "Jignesh", "Jinjala", tenantId: tenantId);
         var reportee = await CreateEmployeeAsync(
             Guid.NewGuid(),
             "Akshay",
             "Patel",
-            manager.Id);
+            manager.Id,
+            tenantId);
         var unrelatedEmployee = await CreateEmployeeAsync(
             Guid.NewGuid(),
             "Unrelated",
-            "Teacher");
+            "Teacher",
+            tenantId: tenantId);
         var attendanceDate = new DateOnly(2026, 9, 17);
 
         var availabilityDate = attendanceDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
@@ -413,7 +424,7 @@ public partial class TeacherAvailabilityAppService_Tests : ShikshaMitraApplicati
             [
                 new TeacherAvailability(
                     Guid.NewGuid(),
-                    null,
+                    tenantId,
                     "Akshay Patel",
                     availabilityDate,
                     new TimeOnly(9, 0),
@@ -426,7 +437,7 @@ public partial class TeacherAvailabilityAppService_Tests : ShikshaMitraApplicati
                     teacherId: reportee.Id),
                 new TeacherAvailability(
                     Guid.NewGuid(),
-                    null,
+                    tenantId,
                     "Unrelated Teacher",
                     availabilityDate,
                     new TimeOnly(9, 0),
@@ -515,28 +526,29 @@ public partial class TeacherAvailabilityAppService_Tests : ShikshaMitraApplicati
     }
 
     [Fact]
-    public async Task SyncDateRangeAsync_Should_Deduplicate_Legacy_Attendance_Before_Listing_Availability()
+    public async Task SyncDateRangeAsync_Should_Keep_One_Availability_When_Repeated()
     {
+        var tenantId = Guid.NewGuid();
+        using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
         var teacher = await CreateEmployeeAsync(
             Guid.NewGuid(),
-            "Duplicate",
-            "Attendance");
+            "Repeated",
+            "Attendance",
+            tenantId: tenantId);
         var attendanceDate = new DateOnly(2026, 9, 19);
         var availabilityDate = attendanceDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
 
-        foreach (var remarks in new[] { "First attendance row", "Legacy duplicate attendance row" })
-        {
-            await _employeeAttendanceRepository.InsertAsync(
-                new EmployeeAttendance
-                {
-                    EmployeeId = teacher.Id,
-                    AttendanceDate = attendanceDate,
-                    StatusType = EmployeeAttendanceStatusType.FullDayLeave,
-                    Source = AttendanceRecordSource.Manual,
-                    Remarks = remarks
-                },
-                autoSave: true);
-        }
+        await _employeeAttendanceRepository.InsertAsync(
+            new EmployeeAttendance
+            {
+                TenantId = tenantId,
+                EmployeeId = teacher.Id,
+                AttendanceDate = attendanceDate,
+                StatusType = EmployeeAttendanceStatusType.FullDayLeave,
+                Source = AttendanceRecordSource.Manual,
+                Remarks = "Approved leave"
+            },
+            autoSave: true);
 
         using (_currentPrincipalAccessor.Change(BuildPrincipal(Guid.NewGuid(), "admin")))
         {

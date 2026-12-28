@@ -9,9 +9,9 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 [RemoteService(false)]
 public class AttendanceImportLogAppService(
 	AttendanceImportLogReader reader,
-	AttendanceImportDownloadService downloadService,
-	AttendanceImportRowsSaveWorkflow rowsSaveWorkflow,
-	AttendanceImportBatchStateWorkflow batchStateWorkflow)
+	Lazy<AttendanceImportDownloadService> downloadService,
+	Lazy<AttendanceImportRowsSaveWorkflow> rowsSaveWorkflow,
+	Lazy<AttendanceImportBatchStateWorkflow> batchStateWorkflow)
 	: ApplicationService, IAttendanceImportLogAppService
 {
 	public Task<PagedResultDto<AttendanceImportLogListItemDto>> GetListAsync(GetAttendanceImportLogListInput input) =>
@@ -24,17 +24,17 @@ public class AttendanceImportLogAppService(
 		reader.GetRowsAsync(importId, input);
 
 	public Task<AttendanceImportDownloadDto> DownloadFileAsync(Guid importId) =>
-		downloadService.DownloadFileAsync(importId);
+		downloadService.Value.DownloadFileAsync(importId);
 
 	public Task<AttendanceImportDownloadDto> DownloadErrorReportAsync(Guid importId) =>
-		downloadService.DownloadErrorReportAsync(importId);
+		downloadService.Value.DownloadErrorReportAsync(importId);
 
 	public Task<AttendanceImportRowsSaveOutput> SaveRowsAsync(Guid importId, AttendanceImportRowsSaveInput input) =>
-		rowsSaveWorkflow.SaveRowsAsync(importId, input);
+		rowsSaveWorkflow.Value.SaveRowsAsync(importId, input);
 
 	public Task LockBatchAsync(Guid importId) =>
-		batchStateWorkflow.LockBatchAsync(importId);
+		batchStateWorkflow.Value.LockBatchAsync(importId);
 
 	public Task UnlockBatchAsync(Guid importId) =>
-		batchStateWorkflow.UnlockBatchAsync(importId);
+		batchStateWorkflow.Value.UnlockBatchAsync(importId);
 }

@@ -7,17 +7,22 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Autofac;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
+using ShikshaMitra.Students.StudentDiary;
 using Shouldly;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Security.Claims;
@@ -36,6 +41,62 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 	private const string Password = "New-School-Secret-29!";
 	private static readonly string[] LegacyIdentityAssets = ["Logo", "Banner", "PrincipleSign"];
 	private static readonly byte[] HistoricalAsset = [1, 2, 3];
+
+	[Fact]
+	public async Task Student_diary_category_list_survives_deleted_default_and_preserves_used_history()
+	{
+		using var host = await HostAsync();
+		var tenant = await CreateAsync(host);
+		Guid adminId = default;
+		await InTenantAsync(tenant.Id, async services =>
+		{
+			adminId = (await services.GetRequiredService<IdentityUserManager>().FindByNameAsync("admin"))!.Id;
+			var seeded = await services.GetRequiredService<IRepository<StudentDiaryRemarkCategory, Guid>>().GetListAsync();
+			seeded.OrderBy(item => item.SortOrder).Select(item => item.Name).ToArray()
+				.ShouldBe(new[] { "ID card", "Uniform", "Classroom conduct", "School rules", "Other" });
+		});
+		using var school = Factory.CreateClient();
+		school.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, tenant.Id.ToString());
+		school.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, adminId.ToString());
+		const string categoriesUrl = "/api/app/student-diary/categories";
+		var initial = (await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl))!;
+		initial.Count.ShouldBe(5);
+		var uniform = initial.Single(item => item.Name == "Uniform");
+		(await school.DeleteAsync($"{categoriesUrl}/{uniform.Id}")).IsSuccessStatusCode.ShouldBeTrue();
+		var response = await school.GetAsync(categoriesUrl);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var remaining = (await response.Content.ReadFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>())!;
+		remaining.Count.ShouldBe(4);
+		remaining.ShouldNotContain(item => item.Name == "Uniform");
+		(await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl + "?includeArchived=true"))!.Count.ShouldBe(4);
+
+		var recreated = await school.PostAsJsonAsync(categoriesUrl, new SaveStudentDiaryRemarkCategoryDto { Name = "Uniform", SortOrder = 1 });
+		recreated.StatusCode.ShouldBe(HttpStatusCode.OK, await recreated.Content.ReadAsStringAsync());
+		(await recreated.Content.ReadFromJsonAsync<StudentDiaryRemarkCategoryDto>())!.Id.ShouldNotBe(uniform.Id);
+
+		var active = (await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl))!;
+		foreach (var category in active)
+			(await school.DeleteAsync($"{categoriesUrl}/{category.Id}")).IsSuccessStatusCode.ShouldBeTrue();
+		(await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl))!.ShouldBeEmpty();
+		await InTenantAsync(tenant.Id, services => services.GetRequiredService<StudentDiaryCategoryDataSeedContributor>()
+			.SeedAsync(new DataSeedContext(tenant.Id)));
+		(await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl + "?includeArchived=true"))!.ShouldBeEmpty();
+
+		var newCategory = await school.PostAsJsonAsync(categoriesUrl, new SaveStudentDiaryRemarkCategoryDto { Name = "ID card" });
+		newCategory.EnsureSuccessStatusCode();
+		var used = (await newCategory.Content.ReadFromJsonAsync<StudentDiaryRemarkCategoryDto>())!;
+		var remarkId = Guid.NewGuid();
+		await InTenantAsync(tenant.Id, async services =>
+			await services.GetRequiredService<IRepository<StudentDiaryRemark, Guid>>().InsertAsync(new StudentDiaryRemark(
+				remarkId, tenant.Id, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, null,
+				new DateOnly(2026, 12, 1), used.Id, used.Name, "Test draft", "Local category reference", null, false, null), true));
+		(await school.DeleteAsync($"{categoriesUrl}/{used.Id}")).IsSuccessStatusCode.ShouldBeTrue();
+		(await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl))!.ShouldNotContain(item => item.Id == used.Id);
+		var all = (await school.GetFromJsonAsync<List<StudentDiaryRemarkCategoryDto>>(categoriesUrl + "?includeArchived=true"))!;
+		all.Single(item => item.Id == used.Id).IsArchived.ShouldBeTrue();
+		await InTenantAsync(tenant.Id, async services =>
+			(await services.GetRequiredService<IRepository<StudentDiaryRemark, Guid>>().GetAsync(remarkId)).CategoryLabel.ShouldBe(used.Name));
+	}
 
 	[Fact]
 	public async Task Generic_tenant_reads_omit_legacy_identity_assets()
@@ -140,6 +201,9 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 		using var host = await HostAsync();
 		var context = (await host.GetFromJsonAsync<HostSessionContextDto>("/api/host/session-context"))!;
 		context.AccountMode.ShouldBe("host"); context.TenantId.ShouldBeNull(); context.CanManageTenantStatus.ShouldBeTrue();
+		var requested = (await host.GetFromJsonAsync<HostSessionContextDto>("/api/host/session-context?includePermissions=true"))!;
+		requested.AccountMode.ShouldBe("host");
+		requested.Permissions.ShouldBeNull();
 		var prefix = "search" + Guid.NewGuid().ToString("N");
 		var first = await CreateAsync(host, prefix + "a"); await CreateAsync(host, prefix + "b");
 		var page = (await host.GetFromJsonAsync<Volo.Abp.Application.Dtos.PagedResultDto<HostTenantDto>>(
@@ -305,6 +369,162 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 			firstChange.Reason.ShouldBe(pause.Reason);
 			history.Single(change => change.Revision == resumed.Revision).PreviousRevision.ShouldBe(paused.Revision);
 		});
+	}
+
+	private const string SyntheticRoute = "SyntheticRoute";
+
+	private static async Task<Guid> CreateRoutingSchoolAsync(IServiceProvider services, string value)
+	{
+		using var setup = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
+		var tenant = await services.GetRequiredService<TenantManager>().CreateAsync($"Route{Guid.NewGuid():N}");
+		tenant.SetConnectionString(SyntheticRoute, value);
+		await services.GetRequiredService<ITenantRepository>().InsertAsync(tenant);
+		await setup.CompleteAsync();
+		return tenant.Id;
+	}
+
+	[Fact]
+	public async Task Tenant_lookups_use_a_read_only_context_and_preserve_name_and_id_resolution()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var host = services.GetRequiredService<ICurrentTenant>().Change(null);
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		var name = $"Lookup{Guid.NewGuid():N}";
+		Guid id;
+		using (var setup = units.Begin(requiresNew: true, isTransactional: true))
+		{
+			var school = await services.GetRequiredService<TenantManager>().CreateAsync(name);
+			await services.GetRequiredService<ITenantRepository>().InsertAsync(school);
+			await setup.CompleteAsync();
+			id = school.Id;
+		}
+
+		var store = services.GetRequiredService<ITenantStore>();
+		(await store.FindAsync(name.ToUpperInvariant()))!.Id.ShouldBe(id);
+		(await store.FindAsync(id))!.Name.ShouldBe(name);
+
+		using var read = units.Begin(requiresNew: true, isTransactional: false);
+		var db = await services.GetRequiredService<IDbContextProvider<AccessReadDbContext>>().GetDbContextAsync();
+		var existing = await db.Tenants.SingleAsync(x => x.Id == id);
+		(await db.SaveChangesAsync()).ShouldBe(0);
+		db.Tenants.Remove(existing);
+		Should.Throw<NotSupportedException>(() => db.SaveChanges());
+		await Should.ThrowAsync<NotSupportedException>(() => db.SaveChangesAsync());
+	}
+
+	[Fact]
+	public async Task Cold_routing_reuses_one_store_per_unit_and_restores_the_outer_school()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var current = services.GetRequiredService<ICurrentTenant>();
+		using var host = current.Change(null);
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		var first = await CreateRoutingSchoolAsync(services, "first");
+		var second = await CreateRoutingSchoolAsync(services, "second");
+		var resolver = services.GetRequiredService<IConnectionStringResolver>();
+		var activations = 0;
+		void Observe(IUnitOfWork unit)
+		{
+			// Watch only this unit's lifetime scope, leaving the real registrations and proxies intact.
+			var lifetime = unit.ServiceProvider.GetRequiredService<ILifetimeScope>();
+			lifetime.ResolveOperationBeginning += (_, operation) =>
+				operation.ResolveOperation.ResolveRequestBeginning += (_, request) =>
+					request.RequestContext.RequestCompleting += (_, completed) =>
+					{
+						if (completed.RequestContext.NewInstanceActivated && completed.RequestContext.Instance is TenantActivityStore)
+							activations++;
+					};
+		}
+
+		using var school = current.Change(first);
+		using (var outer = units.Begin(requiresNew: true, isTransactional: false))
+		{
+			Observe(outer);
+			(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+			using (current.Change(second))
+				(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("second");
+			(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+			activations.ShouldBe(1);
+			using (var inner = units.Begin(requiresNew: true, isTransactional: false))
+			{
+				Observe(inner);
+				(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+				(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+				activations.ShouldBe(2);
+				await inner.CompleteAsync();
+			}
+			(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+			activations.ShouldBe(2);
+			await outer.CompleteAsync();
+		}
+
+		units.Current.ShouldBeNull();
+		(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+		units.Current.ShouldBeNull();
+	}
+
+	[Fact]
+	public async Task Routing_sees_a_committed_route_change_in_the_same_unit()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var current = services.GetRequiredService<ICurrentTenant>();
+		using var host = current.Change(null);
+		var id = await CreateRoutingSchoolAsync(services, "original");
+		var resolver = services.GetRequiredService<IConnectionStringResolver>();
+		// Warm ABP's configuration cache outside the reader so it has no tracked tenant entity.
+		await InTenantAsync(id, async _ => (await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("original"));
+		using var school = current.Change(id);
+		using var read = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
+		(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("original");
+		await InTenantAsync(null, async writer =>
+		{
+			var repository = writer.GetRequiredService<ITenantRepository>();
+			var tenant = await repository.GetAsync(id, includeDetails: true);
+			tenant.SetConnectionString(SyntheticRoute, "updated");
+			// Update the aggregate as well as its connection child to trigger normal ABP invalidation.
+			tenant.SetProperty("SyntheticRouteRevision", "updated");
+			await repository.UpdateAsync(tenant);
+		});
+		(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("updated");
+		await read.CompleteAsync();
+	}
+
+	[Fact]
+	public async Task Routing_separates_schools_without_repeating_activity_checks()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var current = services.GetRequiredService<ICurrentTenant>();
+		using var host = current.Change(null);
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		var first = await CreateRoutingSchoolAsync(services, "first");
+		var second = await CreateRoutingSchoolAsync(services, "second");
+		var resolver = services.GetRequiredService<IConnectionStringResolver>();
+		var store = services.GetRequiredService<ITenantStore>();
+		using var read = units.Begin(requiresNew: true, isTransactional: false);
+		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		(await store.FindAsync(first))!.IsActive.ShouldBeTrue();
+		(await store.FindAsync(second))!.IsActive.ShouldBeTrue();
+		(await store.FindAsync(Guid.NewGuid())).ShouldBeNull();
+		using var commands = new SelectCommandCapture("AbpTenants", connection: db.Database.GetDbConnection());
+		using (current.Change(first))
+		{
+			(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+			using (current.Change(second))
+				(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("second");
+			(await resolver.ResolveAsync(SyntheticRoute)).ShouldBe("first");
+			commands.Commands.ShouldBeEmpty();
+
+			// Each independent authorization or worker lookup still checks the live host row.
+			(await store.FindAsync(first))!.IsActive.ShouldBeTrue();
+			(await store.FindAsync(first))!.IsActive.ShouldBeTrue();
+			commands.Commands.Count.ShouldBe(2);
+		}
+		current.Id.ShouldBeNull();
+		await read.CompleteAsync();
 	}
 
 	[Fact]

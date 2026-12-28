@@ -67,7 +67,7 @@ internal static partial class SalaryTemplateCalculator
 						rule, pfRule, gross, basic, orderedRules, values, employerContributions, trace, includeBreakdown);
 					break;
 				case SalaryTemplateFormulaType.ProfessionalTax:
-					var slab = ResolveProfessionalTax(gross, professionalTaxSlabs);
+					var slab = ProfessionalTaxRanges.Find(professionalTaxSlabs, gross);
 					amount = slab?.TaxAmount ?? 0m;
 					if (includeBreakdown)
 						detail = new(gross, SlabFrom: slab?.FromSalary, SlabTo: slab?.ToSalary);

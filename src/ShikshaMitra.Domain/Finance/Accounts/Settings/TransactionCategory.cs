@@ -31,7 +31,8 @@ public class TransactionCategory : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public int Version { get; private set; }
 	public Guid RevisionFamilyId { get; private set; }
 	public DateTimeOffset? SupersededAt { get; private set; }
-	public bool IsSystemCategory => string.Equals(Name.Trim(), "None", StringComparison.OrdinalIgnoreCase);
+	public bool IsPayrollCategory => CategoryType == TransactionType.Expense && string.Equals(Name.Trim(), "Payroll", StringComparison.OrdinalIgnoreCase);
+	public bool IsSystemCategory => IsPayrollCategory || string.Equals(Name.Trim(), "None", StringComparison.OrdinalIgnoreCase);
 	public string? TransactionDisplayNameOverride { get; private set; }
 	public string? RevisionReason => this.GetProperty<string>(RevisionReasonProperty);
 

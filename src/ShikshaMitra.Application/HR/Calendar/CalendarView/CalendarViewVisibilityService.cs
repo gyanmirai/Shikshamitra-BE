@@ -13,9 +13,9 @@ namespace ShikshaMitra.Application.HR.Calendar.CalendarView;
 
 [RemoteService(false)]
 public class CalendarViewVisibilityService(
-	IGroupAppService groupAppService,
+	Lazy<IGroupAppService> groupAppService,
 	IUserScopeService userScopeService,
-	HrUserScopeAccessService hrScopeAccessService)
+	Lazy<HrUserScopeAccessService> hrScopeAccessService)
 	: ApplicationService, ITransientDependency
 {
 	public async Task<CalendarVisibilityContext> ResolveAsync(Guid academicYearId)
@@ -34,11 +34,11 @@ public class CalendarViewVisibilityService(
 
 		if (!HrUserScopeAccess.HasAnyConcreteHrStageAccess(scope))
 		{
-			hrScopeAccessService.LogDeniedAccess(scope, "CalendarView", "CalendarAcademicYear", academicYearId);
+			hrScopeAccessService.Value.LogDeniedAccess(scope, "CalendarView", "CalendarAcademicYear", academicYearId);
 			return CalendarVisibilityContext.Restricted;
 		}
 
-		var userGroupIds = await groupAppService.GetUserGroupIdsAsync(userId.Value, academicYearId);
+		var userGroupIds = await groupAppService.Value.GetUserGroupIdsAsync(userId.Value, academicYearId);
 		return new CalendarVisibilityContext(false, userGroupIds);
 	}
 

@@ -401,7 +401,7 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		using var adminPrincipal = await ChangeToAdminPrincipalAsync();
 		var draft = await CreateDraftFromSnapshotAsync(employee.Id, monthYear);
 		await ReviewForFinalizationAsync(employee.Id, monthYear, context.AcademicYearId);
-		var finalized = await _salarySlipAppService.FinalizeAsync(draft.Id);
+		var finalized = await WithTransactionalUnitOfWorkAsync(() => _salarySlipAppService.FinalizeAsync(draft.Id));
 		finalized.Status.ShouldBe(SalarySlipStatus.Finalized);
 
 		var fetched = await _salarySlipAppService.GetSalarySlipAsync(employee.Id, monthYear);
@@ -583,7 +583,7 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		var payrollRow = refreshedPreview.Items.Single(x => x.EmployeeId == employee.Id);
 
 		await ReviewForFinalizationAsync(employee.Id, monthYear, context.AcademicYearId);
-		var finalized = await _salarySlipAppService.FinalizeAsync(draft.Id);
+		var finalized = await WithTransactionalUnitOfWorkAsync(() => _salarySlipAppService.FinalizeAsync(draft.Id));
 
 		finalized.Status.ShouldBe(SalarySlipStatus.Finalized);
 		finalized.PayrollDayCalculationMode.ShouldBe("working-days");
@@ -608,7 +608,7 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		using var adminPrincipal = await ChangeToAdminPrincipalAsync();
 		var draft = await CreateDraftFromSnapshotAsync(employee.Id, monthYear);
 		await ReviewForFinalizationAsync(employee.Id, monthYear, context.AcademicYearId);
-		await _salarySlipAppService.FinalizeAsync(draft.Id);
+		await WithTransactionalUnitOfWorkAsync(() => _salarySlipAppService.FinalizeAsync(draft.Id));
 		var salarySlip = await _salarySlipRepository.GetAsync(draft.Id);
 		salarySlip.RecordPayment(DateTimeOffset.UtcNow.AddMinutes(-1), "Synthetic payment",
 			Guid.Parse("2e701e62-0953-4dd3-910b-dc6cc93ccb0d"), Guid.NewGuid());

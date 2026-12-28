@@ -1,3 +1,4 @@
+﻿using ShikshaMitra.HR.Employees;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -5,69 +6,43 @@ using System.Threading.Tasks;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR;
 
-public class HrMediumStageScopeReader(
-	IRepository<EducationMediumStage, Guid> stageRepository,
-	IRepository<EducationMedium, Guid> mediumRepository,
-	IRepository<EducationBoard, Guid> boardRepository,
-	IAsyncQueryableExecuter asyncExecuter)
+/// <remarks>
+/// Every staff scope service holds this reader, but only restricted scopes and academic year filters use it,
+/// so the repositories are resolved when they are first needed.
+/// </remarks>
+public class HrMediumStageScopeReader(IAbpLazyServiceProvider services, IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
-	public async Task<List<HrMediumStageScope>> GetAllAsync()
-	{
-		var stageQuery = await stageRepository.GetQueryableAsync();
-		var mediumQuery = await mediumRepository.GetQueryableAsync();
-		var boardQuery = await boardRepository.GetQueryableAsync();
+	private IEmployeeDirectoryReader<EducationMediumStage> StageRepository => services.LazyGetRequiredService<IEmployeeDirectoryReader<EducationMediumStage>>();
+	private IEmployeeDirectoryReader<EducationMedium> MediumRepository => services.LazyGetRequiredService<IEmployeeDirectoryReader<EducationMedium>>();
+	private IEmployeeDirectoryReader<EducationBoard> BoardRepository => services.LazyGetRequiredService<IEmployeeDirectoryReader<EducationBoard>>();
 
-		return await asyncExecuter.ToListAsync(
-			from stage in stageQuery
-			join medium in mediumQuery on stage.EducationMediumId equals medium.Id
-			join board in boardQuery on medium.EducationBoardId equals board.Id
-			select new HrMediumStageScope(
-				stage.Id,
-				medium.Id,
-				board.Id,
-				board.AcademicYearId));
-	}
+	public Task<List<HrMediumStageScope>> GetAllAsync() => ReadAsync(null);
 
 	public async Task<Dictionary<Guid, HrMediumStageScope>> GetByStageIdsAsync(IReadOnlyCollection<Guid> stageIds)
 	{
-		if (stageIds.Count == 0)
-		{
-			return [];
-		}
+		if (stageIds.Count == 0) return [];
+		return (await ReadAsync(stageIds)).ToDictionary(stage => stage.StageId);
+	}
 
-		var stages = await asyncExecuter.ToListAsync(
-			(await stageRepository.GetQueryableAsync()).Where(x => stageIds.Contains(x.Id))
-				.Select(x => new { x.Id, x.EducationMediumId }));
-		var mediumIds = stages.Select(x => x.EducationMediumId).Distinct().ToList();
-		var mediums = await asyncExecuter.ToListAsync(
-			(await mediumRepository.GetQueryableAsync()).Where(x => mediumIds.Contains(x.Id))
-				.Select(x => new { x.Id, x.EducationBoardId }));
-		var mediumById = mediums.ToDictionary(x => x.Id);
-		var boardIds = mediums.Select(x => x.EducationBoardId).Distinct().ToList();
-		var boards = await asyncExecuter.ToListAsync(
-			(await boardRepository.GetQueryableAsync()).Where(x => boardIds.Contains(x.Id))
-				.Select(x => new { x.Id, x.AcademicYearId }));
-		var boardById = boards.ToDictionary(x => x.Id);
+	private async Task<List<HrMediumStageScope>> ReadAsync(IReadOnlyCollection<Guid>? stageIds)
+	{
+		var stages = await StageRepository.GetQueryableAsync();
+		if (stageIds != null)
+			stages = stages.Where(stage => stageIds.Contains(stage.Id));
 
-		var result = new Dictionary<Guid, HrMediumStageScope>();
-		foreach (var stage in stages)
-		{
-			if (!mediumById.TryGetValue(stage.EducationMediumId, out var medium) ||
-			    !boardById.TryGetValue(medium.EducationBoardId, out var board))
-			{
-				continue;
-			}
-
-			result[stage.Id] = new HrMediumStageScope(stage.Id, medium.Id, board.Id, board.AcademicYearId);
-		}
-
-		return result;
+		var mediums = await MediumRepository.GetQueryableAsync();
+		var boards = await BoardRepository.GetQueryableAsync();
+		// Only a complete, visible parent chain can supply a stage's school year.
+		return await asyncExecuter.ToListAsync(
+			from stage in stages
+			join medium in mediums on stage.EducationMediumId equals medium.Id
+			join board in boards on medium.EducationBoardId equals board.Id
+			select new HrMediumStageScope(stage.Id, medium.Id, board.Id, board.AcademicYearId));
 	}
 }
 

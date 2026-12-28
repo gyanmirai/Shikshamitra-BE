@@ -97,12 +97,12 @@ public partial class AcademicReportGenerator
         var records = await asyncExecuter.ToListAsync(marks.Where(mark => ids.Contains(mark.StudentId)).Select(mark => new ExamPreviewMark
         {
             Id = mark.Id, StudentId = mark.StudentId, SubjectId = mark.SubjectId, DivisionId = mark.DivisionId,
-            Obtained = mark.MarksObtained, IsAbsent = mark.IsAbsent, Feedback = mark.Feedback, TenantId = mark.TenantId
+            Obtained = mark.MarksObtained, IsAbsent = mark.IsAbsent, Feedback = mark.Feedback, TenantId = mark.TenantId, AttendanceStatus = mark.AttendanceStatus
         }));
         var exportRecords = records.Select((mark, ordinal) => new ExamExportMarkRecord(mark.Id, mark.StudentId, mark.SubjectId, mark.DivisionId,
-            mark.Obtained, mark.IsAbsent, mark.Feedback, mark.TenantId, ordinal)).ToList();
+            mark.Obtained, mark.IsAbsent, mark.Feedback, mark.TenantId, ordinal, mark.AttendanceStatus)).ToList();
         var pivot = request.ReportType is AcademicReportTypes.DetailedResultSheet or AcademicReportTypes.ResultWithAllSubjectList;
-        var batch = await LoadExamExportBatchAsync(exam, metadata, request.Filters, pivot, exportRecords, CancellationToken.None);
+        var batch = await LoadExamExportBatchAsync(exam, metadata, request.Filters, pivot, exportRecords, CancellationToken.None, RequiresAuthoritativeOutcome(request.ReportType));
         var selectedStudents = selected.Where(item => batch.Data.StudentMap.ContainsKey(item.Id))
             .ToDictionary(item => item.Id, item => batch.Data.StudentMap[item.Id]);
         var pageData = batch.Data with
@@ -140,5 +140,6 @@ public partial class AcademicReportGenerator
         public bool IsAbsent { get; init; }
         public string? Feedback { get; init; }
         public Guid? TenantId { get; init; }
+        public ExamAttendanceStatus AttendanceStatus { get; init; }
     }
 }

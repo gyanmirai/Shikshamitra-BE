@@ -42,7 +42,7 @@ public partial class EmployeePayrollAppService
 		response.SalaryDetails!.EpfNumber = statutory.Profile.PfNumber;
 		response.SalaryDetails.UanNumber = statutory.Profile.UanNumber;
 		if (response.BankDetails != null)
-			response.BankDetails.AccountNumber = await VisibleAccountNumberAsync(response.BankDetails.AccountNumber);
+			response.BankDetails.AccountNumber = await VisibleAccountNumberAsync(employeeId, response.BankDetails.AccountNumber);
 		return response;
 	}
 

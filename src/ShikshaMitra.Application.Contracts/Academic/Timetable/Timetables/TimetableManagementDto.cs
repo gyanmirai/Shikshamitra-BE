@@ -20,6 +20,7 @@ public class DivisionTimetableStatusDto
     public Guid DivisionId { get; set; }
     public string DivisionName { get; set; } = string.Empty;
     public TimetableStatus Status { get; set; }
+    public bool HasDraftRevision { get; set; }
     public int WeeklySlots { get; set; }
     public int FilledSlots { get; set; }
     public int SubjectCompletedCount { get; set; }

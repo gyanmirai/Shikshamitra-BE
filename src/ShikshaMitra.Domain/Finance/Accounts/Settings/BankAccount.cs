@@ -30,6 +30,17 @@ public class BankAccount : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public DateTimeOffset? EffectiveTo { get; private set; }
 	public bool IsActive { get; private set; }
 	public bool IsDefault { get; private set; }
+	public decimal? OpeningBalance { get; private set; }
+	public Guid? PayrollFundingVersion { get; private set; }
+
+	public void SetOpeningBalance(decimal amount)
+	{
+		if (amount < 0 || amount > 9999999999999999.99m || decimal.Round(amount, 2) != amount)
+			throw new BusinessException("Finance:BankOpeningBalanceInvalid");
+		OpeningBalance = amount;
+	}
+
+	public void MarkPayrollFundingChanged() => PayrollFundingVersion = Guid.NewGuid();
 	public string? DeactivationReason { get; private set; }
 	public int Version { get; private set; }
 

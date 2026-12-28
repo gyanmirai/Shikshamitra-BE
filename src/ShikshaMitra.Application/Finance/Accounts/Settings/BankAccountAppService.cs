@@ -41,7 +41,7 @@ public partial class BankAccountAppService(
 		nameof(BankAccount.BranchName), nameof(BankAccount.BranchAddress),
 		nameof(BankAccount.AccountHolderName), nameof(BankAccount.AccountType),
 		nameof(BankAccount.Purpose), nameof(BankAccount.EffectiveFrom), nameof(BankAccount.EffectiveTo),
-		nameof(BankAccount.IsActive), nameof(BankAccount.IsDefault), nameof(BankAccount.DeactivationReason)
+		nameof(BankAccount.OpeningBalance), nameof(BankAccount.IsActive), nameof(BankAccount.IsDefault), nameof(BankAccount.DeactivationReason)
 	};
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Add)]
@@ -56,6 +56,7 @@ public partial class BankAccountAppService(
 			input.AccountNumber, input.Purpose, input.IfscCode, input.UpiId, true, CurrentTenant.Id,
 			code, null, input.EffectiveFrom, input.EffectiveTo,
 			isDefault: await FindDefaultAsync(academicYearId) is null);
+		if (input.OpeningBalance is { } openingBalance) entity.SetOpeningBalance(openingBalance);
 		try
 		{
 			await bankAccountRepository.InsertAsync(entity, autoSave: true);
@@ -139,6 +140,7 @@ public partial class BankAccountAppService(
 		entity.Update(code, entity.AccountHeadId, input.BankName, input.BranchName,
 			input.BranchAddress, input.AccountHolderName, input.AccountType, accountNumber,
 			input.Purpose, ifscCode, upiId, input.EffectiveFrom, input.EffectiveTo);
+		if (input.OpeningBalance is { } openingBalance) entity.SetOpeningBalance(openingBalance);
 		if (plan != null)
 			await ApplyBankLabelUsePlanAsync(entity, plan, previousName, previousVersion, input.ExistingUsesChangeReason!.Trim());
 		try
@@ -294,7 +296,7 @@ public partial class BankAccountAppService(
 			UpiId = includeSensitive ? entity.UpiId : null,
 			MaskedUpiId = MaskUpi(entity.UpiId),
 			EffectiveFrom = entity.EffectiveFrom, EffectiveTo = entity.EffectiveTo,
-			IsActive = entity.IsActive, IsDefault = entity.IsDefault, DeactivationReason = entity.DeactivationReason,
+			OpeningBalance = entity.OpeningBalance, IsActive = entity.IsActive, IsDefault = entity.IsDefault, DeactivationReason = entity.DeactivationReason,
 			Version = entity.Version, ConcurrencyStamp = entity.ConcurrencyStamp,
 			IsUsedInDownstream = used
 		};

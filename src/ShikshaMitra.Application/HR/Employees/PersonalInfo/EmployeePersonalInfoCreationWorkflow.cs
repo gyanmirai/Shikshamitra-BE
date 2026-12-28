@@ -24,6 +24,7 @@ public partial class EmployeePersonalInfoCreationWorkflow(
 	EmployeePersonalInfoPostCommitEffects postCommitEffects,
 	EmployeePersonalInfoPolicyOverrideWriter policyOverrideWriter,
 	EmployeeCreationContactGuard contactGuard,
+	EmployeeRehireCoordinator rehire,
 	WorkShiftReferenceValidator shiftReferenceValidator,
 	EmployeeShiftAssignmentManager shiftAssignments,
 	ICurrentTenant currentTenant,
@@ -42,7 +43,7 @@ public partial class EmployeePersonalInfoCreationWorkflow(
 			input,
 			profilePictureFileName,
 			profilePictureContent,
-			useCurrentUnitOfWork: false);
+			useCurrentUnitOfWork: input.PreviousEmploymentId.HasValue);
 	}
 
 	public async Task<EmployeePersonalInfoDto> CreateInCurrentUnitOfWorkAsync(
@@ -50,6 +51,8 @@ public partial class EmployeePersonalInfoCreationWorkflow(
 		string? profilePictureFileName,
 		byte[]? profilePictureContent)
 	{
+		// Application finalization cannot authorize a change to an earlier employment.
+		if (input.PreviousEmploymentId.HasValue) throw new BusinessException(HRErrorCodes.EmployeeRehireNotAllowed);
 		if (unitOfWorkManager.Current is null)
 		{
 			throw new InvalidOperationException(
@@ -77,7 +80,8 @@ public partial class EmployeePersonalInfoCreationWorkflow(
 		input.Email = contact.Email;
 		input.MobileNo = contact.MobileNo;
 		input.PanNo = EmployeeIdentityUniquenessChecker.NormalizePan(input.PanNo)!;
-		await identityUniquenessChecker.EnsurePanAndAdharAreUniqueAsync(input.PanNo, input.AdharNo);
+		if (!input.PreviousEmploymentId.HasValue)
+			await identityUniquenessChecker.EnsurePanAndAdharAreUniqueAsync(input.PanNo, input.AdharNo);
 		if (input.InitialWorkShiftAssignment == null) throw new BusinessException(HRErrorCodes.WorkShiftInvalid, "An initial work shift assignment is required.");
 		input.ShiftId = input.InitialWorkShiftAssignment.WorkShiftId;
 		await shiftReferenceValidator.EnsureExistsAsync(input.ShiftId);
@@ -88,6 +92,8 @@ public partial class EmployeePersonalInfoCreationWorkflow(
 		await creationLock.WaitAsync();
 		try
 		{
+			if (input.PreviousEmploymentId is Guid previous)
+				await rehire.ReserveAsync(previous, input);
 			userAccount = await userAccountCreator.CreateAsync(input);
 			employee = useCurrentUnitOfWork
 				? await CreateAndInsertEmployeeAsync(userAccount.User.Id, input)
@@ -95,7 +101,7 @@ public partial class EmployeePersonalInfoCreationWorkflow(
 		}
 		catch
 		{
-			if (userAccount != null)
+			if (userAccount != null && !input.PreviousEmploymentId.HasValue)
 			{
 				await userAccountCreator.DeleteAfterEmployeeCreationFailureAsync(userAccount.User);
 			}
@@ -110,6 +116,8 @@ public partial class EmployeePersonalInfoCreationWorkflow(
 		{
 			var employeeDto = await personalInfoProjection.ToPersonalInfoDtoAsync(
 				await employeeRepository.GetAsync(employee.Id));
+			// Only this caller has also been authorized to see the former employment.
+			employeeDto.PreviousEmploymentId = input.PreviousEmploymentId;
 			postCommitEffects.Register(
 				employee,
 				employeeDto,

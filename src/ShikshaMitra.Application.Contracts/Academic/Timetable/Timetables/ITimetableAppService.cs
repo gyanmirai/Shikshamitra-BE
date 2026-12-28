@@ -5,7 +5,7 @@ namespace ShikshaMitra.Academic.Timetable.Timetables;
 
 public interface ITimetableAppService
 {
-    Task<TimetableResponseDto> GetByStandardAndDivisionAsync(Guid standardId, Guid divisionId);
+    Task<TimetableResponseDto> GetByStandardAndDivisionAsync(Guid standardId, Guid divisionId, bool includeDraft = false);
 
     Task<EmployeeTimetableResponseDto> GetByEmployeeAsync(Guid employeeId, Guid? academicYearId = null);
 

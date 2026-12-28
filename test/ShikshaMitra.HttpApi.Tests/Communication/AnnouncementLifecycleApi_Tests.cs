@@ -81,9 +81,12 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 	[InlineData(CommunicationDeliveryStatus.Sent, false, "Delivered", true)]
 	[InlineData(CommunicationDeliveryStatus.Delivered, false, "Delivered", true)]
 	[InlineData(CommunicationDeliveryStatus.Read, false, "Delivered", true)]
-	[InlineData(CommunicationDeliveryStatus.Queued, false, "Sending", false)]
+	[InlineData(CommunicationDeliveryStatus.Queued, false, "Delivered", false)]
+	[InlineData(CommunicationDeliveryStatus.Queued, true, "Completed", true)]
+	[InlineData(CommunicationDeliveryStatus.Failed, false, "Delivered", false)]
+	[InlineData(CommunicationDeliveryStatus.Failed, true, "Completed", false)]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Mixed_Delivery_Uses_The_Sent_Attempt_To_Classify_An_Announcement(
+	public async Task Mixed_Delivery_Uses_Publish_And_Due_Times_To_Classify_An_Announcement(
 		CommunicationDeliveryStatus attemptStatus, bool pastDue, string expectedStatus, bool otherRecipientQueued)
 	{
 		var title = $"Mixed delivery {Guid.NewGuid():N}";
@@ -133,6 +136,64 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 		var row = worklist.Items.Single();
 		row.Id.ShouldBe(id);
 		row.AnnouncementStatus.ShouldBe(expectedStatus);
+		worklist.HasCompletedSending.ShouldBe(pastDue && queuedCount > 0);
+		row.SendingCount.ShouldBe(queuedCount);
+		row.SentCount.ShouldBe(attemptStatus is CommunicationDeliveryStatus.Sent or CommunicationDeliveryStatus.Delivered or CommunicationDeliveryStatus.Read ? 1 : 0);
+		row.AnnouncementFailedCount.ShouldBe(2 - row.SendingCount - row.SentCount);
+		foreach (var (status, count) in new[] { ("Sending", row.SendingCount), ("Sent", row.SentCount), ("Failed", row.AnnouncementFailedCount) })
+		{
+			var deliveries = await GetAndReadAsync<Volo.Abp.Application.Dtos.PagedResultDto<AnnouncementDeliveryRowDto>>(
+				$"{ScopedUrl($"/{id}/deliveries")}&status={status}");
+			deliveries.TotalCount.ShouldBe(count);
+		}
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Retrying_A_Completed_Announcement_Does_Not_Resend_Confirmed_Or_Uncertain_Deliveries()
+	{
+		var id = Guid.NewGuid();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var now = DateTimeOffset.UtcNow;
+		var sentId = Guid.NewGuid();
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			await services.GetRequiredService<IRepository<CommunicationCampaign, Guid>>()
+				.InsertAsync(new CommunicationCampaign(id, tenantId)
+				{
+					AcademicYearId = Factory.SeededAcademicYearId, CampaignType = "Announcement", Title = "Retry protection",
+					Status = CommunicationCampaignStatus.PartiallyFailed, PublishedAt = now.AddHours(-2), DueAt = now.AddHours(-1)
+				});
+			var recipient = new CommunicationRecipientSnapshot(Guid.NewGuid(), tenantId)
+			{
+				CampaignId = id, RecipientType = "Student", DisplayName = "Test recipient"
+			};
+			await services.GetRequiredService<IRepository<CommunicationRecipientSnapshot, Guid>>().InsertAsync(recipient);
+			var attempts = services.GetRequiredService<IRepository<DeliveryAttempt, Guid>>();
+			await attempts.InsertAsync(new DeliveryAttempt(sentId, tenantId)
+			{
+				CampaignId = id, RecipientSnapshotId = recipient.Id, Channel = CommunicationChannelType.InApp,
+				Status = CommunicationDeliveryStatus.Delivered
+			});
+			await attempts.InsertAsync(new DeliveryAttempt(Guid.NewGuid(), tenantId)
+			{
+				CampaignId = id, RecipientSnapshotId = recipient.Id, Channel = CommunicationChannelType.Email,
+				Status = CommunicationDeliveryStatus.UnknownAcceptance
+			});
+			await unit.CompleteAsync();
+		}
+		var failed = await GetAndReadAsync<AnnouncementDeliveryListResult>($"{ScopedUrl($"/{id}/deliveries")}&status=Failed");
+		failed.RetryableCount.ShouldBe(0);
+		failed.Items.Single().CanRetry.ShouldBeFalse();
+		(await PostAndReadAsync<int>(ScopedUrl($"/{id}/deliveries/retry"), new AnnouncementRetryRequest { AttemptId = sentId })).ShouldBe(0);
+		(await PostAndReadAsync<int>(ScopedUrl($"/{id}/deliveries/retry"), new AnnouncementRetryRequest())).ShouldBe(0);
+		var detail = await GetAndReadAsync<CommunicationCampaignDto>(ScopedUrl($"/{id}"));
+		detail.AnnouncementStatus.ShouldBe("Completed");
+		detail.SentCount.ShouldBe(1);
+		detail.AnnouncementFailedCount.ShouldBe(1);
 	}
 
 	[Theory]

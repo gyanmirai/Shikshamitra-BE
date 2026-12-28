@@ -13,9 +13,10 @@ using Volo.Abp.Linq;
 namespace ShikshaMitra.HR.Reports;
 
 public class HrTableExportAccess(HrTableExportSources sources, HrReportExportScopeAuthorizationService scope,
-	HrReportingDataReader reader, IUserScopeService scopes, IAsyncQueryableExecuter executor, LeaveActorAccessService leaveActors,
-	EmployeeSearchVisibilityService directory, IEmployeeRepository staff, IEmployeeAuthorizationService employeeAccess) : ITransientDependency
+	IAbpLazyServiceProvider services, IUserScopeService scopes, IAsyncQueryableExecuter executor) : ITransientDependency
 {
+	private T Service<T>() where T : notnull => services.LazyGetRequiredService<T>();
+
 	public async Task EnsureAsync(HrReportRun run)
 	{
 		var request = HrTableExportAppService.Request(run);
@@ -35,23 +36,25 @@ public class HrTableExportAccess(HrTableExportSources sources, HrReportExportSco
 		var ids = captured.EmployeeIds.ToArray();
 		if (request.Table == "employee-table")
 		{
-			var authorized = await directory.ApplyVisibilityScopeAsync(await staff.GetQueryableAsync());
+			var staff = await Service<IEmployeeRepository>().GetQueryableAsync();
+			var authorized = await Service<EmployeeSearchVisibilityService>().ApplyVisibilityScopeAsync(staff);
 			if (await executor.CountAsync(authorized.Where(x => ids.Contains(x.Id))) != ids.Length) throw new AbpAuthorizationException();
 			return;
 		}
 		if (request.Table == "hr-self-leave-history")
 		{
-			var actorEmployee = await leaveActors.ResolveCurrentActorEmployeeIdStrictAsync();
+			var actorEmployee = await Service<LeaveActorAccessService>().ResolveCurrentActorEmployeeIdStrictAsync();
 			if (ids.Any(x => x != actorEmployee)) throw new AbpAuthorizationException();
 			return;
 		}
 		if (request.Table == "hr-employee-documents")
 		{
+			var employeeAccess = Service<IEmployeeAuthorizationService>();
 			foreach (var id in ids) await employeeAccess.CheckEmployeeAccessAsync(id);
 			return;
 		}
 		var dataset = request.Table == "hr-leave-requests" ? "leave" : request.Table == "hr-attendance-register" ? "attendance" : "employee";
-		var employees = await reader.EmployeesAsync(dataset, new(), await scopes.GetUserScopeAsync(run.OwnerUserId));
+		var employees = await Service<HrReportingDataReader>().EmployeesAsync(dataset, new(), await scopes.GetUserScopeAsync(run.OwnerUserId));
 		if (ids.Length > 0 && await executor.CountAsync(employees.Where(x => Enumerable.Contains(ids, x.Id))) != ids.Length) throw new AbpAuthorizationException("Current staff access does not cover this table export.");
 		var codes = captured.EmployeeCodes.ToArray();
 		if (codes.Length > 0 && await executor.CountAsync(employees.Where(x => x.EmployeeCode != null && Enumerable.Contains(codes, x.EmployeeCode))) != codes.Length) throw new AbpAuthorizationException("Current staff access does not cover this table export.");

@@ -12,6 +12,7 @@ using Volo.Abp.MultiTenancy;
 using Volo.Abp.PermissionManagement;
 using Volo.Abp.Security.Claims;
 using Xunit;
+using Payslips = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip;
 using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll;
 
 namespace ShikshaMitra.HR.Payroll;
@@ -34,6 +35,7 @@ public class PayrollApproverDiscovery_Tests
 		var inactiveAdmin = User("approver-00", admin);
 		inactiveAdmin.SetIsActive(false);
 		var partial = User("approver-05");
+		var withoutPayslips = User("approver-06");
 		var overflow = User("approver-999", admin);
 
 		await WithUnitOfWorkAsync(async () =>
@@ -42,14 +44,18 @@ public class PayrollApproverDiscovery_Tests
 			var users = GetRequiredService<IRepository<IdentityUser, Guid>>();
 			await roles.InsertManyAsync([admin, approver], autoSave: true);
 			var padding = Enumerable.Range(10, 95).Select(number => User($"approver-{number:D3}"));
-			await users.InsertManyAsync(new[] { manager, inherited, direct, denied, activeAdmin, inactiveAdmin, partial, overflow }
+			await users.InsertManyAsync(new[] { manager, inherited, direct, denied, activeAdmin, inactiveAdmin, partial, withoutPayslips, overflow }
 				.Concat(padding), autoSave: true);
 			var grants = GetRequiredService<IPermissionManager>();
 			await grants.SetAsync(Permission.View, "R", approver.Name, true);
 			await grants.SetAsync(Permission.Lock, "R", approver.Name, true);
+			await grants.SetAsync(Payslips.View, "R", approver.Name, true);
 			await grants.SetAsync(Permission.View, "U", direct.Id.ToString(), true);
 			await grants.SetAsync(Permission.Lock, "U", direct.Id.ToString(), true);
+			await grants.SetAsync(Payslips.View, "U", direct.Id.ToString(), true);
 			await grants.SetAsync(Permission.View, "U", partial.Id.ToString(), true);
+			await grants.SetAsync(Permission.View, "U", withoutPayslips.Id.ToString(), true);
+			await grants.SetAsync(Permission.Lock, "U", withoutPayslips.Id.ToString(), true);
 			var denies = GetRequiredService<IUserPermissionDenyStore>();
 			await denies.SetDeniedAsync(denied.Id, Permission.Lock, true);
 			await denies.SetDeniedAsync(activeAdmin.Id, Permission.Lock, true);
@@ -68,6 +74,8 @@ public class PayrollApproverDiscovery_Tests
 				(await access.CanApproveAsync(match.Id, selfFinalize: false)).ShouldBeTrue();
 			foreach (var rejected in new[] { inactiveAdmin, denied, partial })
 				(await access.CanApproveAsync(rejected.Id, selfFinalize: false)).ShouldBeFalse();
+			// Corrections cannot be opened without payslip access, so this person is not offered as the approver.
+			(await access.CanBeDesignatedApproverAsync(withoutPayslips.Id)).ShouldBeFalse();
 			(await access.CanApproveAsync(overflow.Id, selfFinalize: false)).ShouldBeTrue();
 
 			var users = GetRequiredService<IIdentityUserRepository>();

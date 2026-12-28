@@ -41,6 +41,7 @@ public class AdmissionReviewApiContract_Tests
 		typeof(AdmissionApplicationDto).GetProperty("ReviewDecision").ShouldNotBeNull();
 		typeof(AdmissionApplicationStageDto).GetProperty("ReviewEnabled").ShouldNotBeNull();
 		var metadata = AdmissionWorkflowStageTypeRegistry.Find(AdmissionWorkflowStageType.Review)!;
-		metadata.IsRuntimeReady.ShouldBeTrue(); metadata.SupportedConfiguration.ShouldContain("review");
+		metadata.IsRuntimeReady.ShouldBeFalse(); metadata.IsSelectable.ShouldBeFalse(); metadata.IsDeprecated.ShouldBeTrue();
+		metadata.SupportedConfiguration.ShouldContain("review");
 	}
 }

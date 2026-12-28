@@ -9,6 +9,7 @@ public class RunPayrollRequest
 
 	public Guid PreviewRunId { get; set; }
 	public Guid? OperationId { get; set; }
+	public Guid? BankAccountId { get; set; }
 	public string Month { get; set; } = string.Empty;
 
 	public Guid? AcademicYearId { get; set; }
@@ -17,6 +18,9 @@ public class RunPayrollRequest
 
 	public string? SectionReviewOverrideReason { get; set; }
 }
+
+public record PayrollFundingOption(Guid Id, string Name, bool IsDefault, decimal? OpeningBalance,
+	decimal Credits, decimal Debits, decimal? AvailableBalance);
 
 public class PayrollLockResponse
 {

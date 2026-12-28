@@ -26,7 +26,7 @@ public sealed class StudentRecordsMigrationCopyFactAttribute : FactAttribute
 public sealed class StudentRecordsMigrationCopy_Tests(ITestOutputHelper output)
 {
 	public const string ConnectionVariable = "STUDENT_RECORDS_MIGRATION_COPY_POSTGRES";
-	private const string PreviousMigration = "20260928183735_AddStudentPortalAccountLinks";
+	private const string PreviousMigration = "20260930120300_SimplifyFeeRefundPayoutWorkflow";
 	private static readonly string[] RecordsMigrations = ["20260930175531_AddStudentRecordGovernanceAndOperations",
 		"20260930182702_AddStudentRecordTransitionTargetScope", "20261001021100_AddStudentRecordRenewalHistory"];
 

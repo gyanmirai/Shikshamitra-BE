@@ -48,7 +48,7 @@ public sealed class PayslipTimestampMigrationFactory : PayslipPostgresTestFactor
 			throw new InvalidOperationException("Migration tests require a disposable loopback payroll_tests_* database.");
 		connection.Timezone = TimeZoneInfo.Local.GetUtcOffset(DateTime.Now) == TimeSpan.Zero ? "America/New_York" : "UTC";
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(Barrier)));
+			UseTestPostgres(context, connection.ConnectionString).AddInterceptors(Barrier)));
 		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 			.UseNpgsql(connection.ConnectionString).Options);
 		if (db.GetService<IRelationalDatabaseCreator>().HasTables())
@@ -59,7 +59,9 @@ public sealed class PayslipTimestampMigrationFactory : PayslipPostgresTestFactor
 			"20261003081008_AddPayslipDocumentsAndDelivery",
 			"20261003093802_AddPayslipCorrectionDrafts",
 			"20261220193137_AddFrozenPayslipCorrectionBasis",
-			"20261220210859_AddOriginalPayslipAttendanceEvidence"
+			"20261220210859_AddOriginalPayslipAttendanceEvidence",
+			"20261225032040_PayslipCorrectionCalculatedBy",
+			"20261226061441_AddPayslipAmountCorrections"
 		});
 		var operations = migrations.Migrations.Values
 			.SelectMany(type => migrations.CreateMigration(type, db.Database.ProviderName!).UpOperations).ToArray();
@@ -69,6 +71,10 @@ public sealed class PayslipTimestampMigrationFactory : PayslipPostgresTestFactor
 		foreach (var column in new[] { "PaidAt", "PaymentRecordedBy", "PaymentReference", "PaymentRequestId" })
 			operations.OfType<AddColumnOperation>().Count(operation => operation.Table == "HR_SalarySlips" && operation.Name == column)
 				.ShouldBe(1, $"The full compiled migration chain must add {column} exactly once.");
+		var calculatedBy = operations.OfType<AddColumnOperation>()
+			.Where(operation => operation.Table == "HR_PayslipCorrections" && operation.Name == "CalculatedBy").ShouldHaveSingleItem();
+		calculatedBy.ClrType.ShouldBe(typeof(Guid));
+		calculatedBy.IsNullable.ShouldBeTrue();
 		// Apply the real tooling-generated migrations, with the unchanged runtime timestamp switch.
 		// Do not replace this with CreateTables or suppress the pending-model warning.
 		db.Database.Migrate();

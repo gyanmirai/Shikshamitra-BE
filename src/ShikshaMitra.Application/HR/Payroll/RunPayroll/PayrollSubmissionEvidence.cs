@@ -5,9 +5,11 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.DataProtection;
+using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
@@ -15,7 +17,7 @@ using Volo.Abp.Linq;
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 internal record PayrollVerifiedRow(PayrollPreviewEmployee Preview, RunPayrollItem Item,
-	PayrollRunItemSnapshot Snapshot, string Digest);
+	PayrollRunItemSnapshot Snapshot, string Digest, EmployeeGroupType? EmployeeGroup);
 
 public class PayrollSubmissionEvidence(
 	IRepository<PayrollPreviewRun, Guid> runs,
@@ -26,6 +28,7 @@ public class PayrollSubmissionEvidence(
 	IEmployeePayrollDetailsRepository bankDetails,
 	ISalarySlipRepository slips,
 	PayrollPreviewRunAppService previews,
+	SalaryTdsReviewer salaryTds,
 	IDataProtectionProvider protection,
 	IAsyncQueryableExecuter queries) : ITransientDependency
 {
@@ -42,6 +45,8 @@ public class PayrollSubmissionEvidence(
 
 		var saved = await queries.ToListAsync((await previewRows.GetQueryableAsync())
 			.Where(x => x.TenantId == tenantId && x.RunId == runId && ids.Contains(x.EmployeeId)));
+		// Issuance marks these exact snapshots locked and flushes them in the current transaction.
+		using var tracking = snapshots.EnableTracking();
 		var monthly = (await queries.ToListAsync((await snapshots.GetQueryableAsync())
 			.Where(x => x.TenantId == tenantId && x.MonthYear == month && ids.Contains(x.EmployeeId)))).ToDictionary(x => x.EmployeeId);
 		var marks = (await queries.ToListAsync((await reviews.GetQueryableAsync())
@@ -90,9 +95,9 @@ public class PayrollSubmissionEvidence(
 			var digest = row.CorrectionBasisVersion.HasValue
 				? Fingerprint(new { projection, row.CorrectionBasisVersion, row.CorrectionBasisDigest })
 				: Fingerprint(projection);
-			result.Add(new(row, item, snapshot, digest));
+			result.Add(new(row, item, snapshot, digest, employee.EmployeeGroup));
 		}
-		return result;
+		return await salaryTds.BlocksLockAsync(result.Select(x => x.Item).ToList(), staff.Values, year, monthNumber) ? null : result;
 	}
 
 	internal static string Fingerprint<T>(T value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));

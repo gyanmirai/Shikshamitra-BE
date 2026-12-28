@@ -9,6 +9,16 @@ namespace ShikshaMitra.Students;
 public class StudentRecordReportAndDuplicate_Tests
 {
 	[Fact]
+	public void Crashed_report_generation_stops_after_three_leases()
+	{
+		var now = DateTimeOffset.UtcNow;
+		var job = new StudentRecordReportJob(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "request", "Directory", "{}", "hash", now.AddDays(1));
+		for (var attempt = 0; attempt < 3; attempt++)
+			job.TryStart(Guid.NewGuid(), now.AddMinutes(21 * attempt)).ShouldBeTrue();
+		job.TryStart(Guid.NewGuid(), now.AddMinutes(63)).ShouldBeFalse();
+		job.Status.ShouldBe("Failed"); job.ErrorCode.ShouldBe("Students:Records:ReportAttemptsExhausted");
+	}
+	[Fact]
 	public void Cancelled_generation_cannot_publish_a_late_result()
 	{
 		var job = new StudentRecordReportJob(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "request", "Directory", "{}", "hash", DateTimeOffset.UtcNow.AddDays(1));

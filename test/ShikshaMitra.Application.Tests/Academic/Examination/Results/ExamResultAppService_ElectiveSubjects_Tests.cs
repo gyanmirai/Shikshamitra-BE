@@ -104,10 +104,13 @@ public partial class ExamResultAppService_ElectiveSubjects_Tests
                 var dayRepository = GetRequiredService<IAttendanceDayRepository>();
                 var entryRepository = GetRequiredService<IAttendanceEntryRepository>();
                 var date = DateTime.Today.AddDays(-3);
+                var previousDivision = await _divisionManager.CreateAsync(fixture.Exam.StandardId, "Previous Division", 40);
+                await _divisionRepository.InsertAsync(previousDivision, autoSave: true);
                 foreach (var status in new[] { AttendanceStatus.Present, AttendanceStatus.Absent, AttendanceStatus.Pending })
                 {
                     var day = new AttendanceDay(Guid.NewGuid(), TestTenantId, student.AcademicYearId!.Value,
-                        fixture.Exam.StandardId, fixture.Division.Id, date, FakeAdminUserId);
+                        fixture.Exam.StandardId, status == AttendanceStatus.Present ? previousDivision.Id : fixture.Division.Id, date, FakeAdminUserId);
+                    day.SaveRevision(Guid.NewGuid(), "fixture", true, "fixture", "{}");
                     await dayRepository.InsertAsync(day, autoSave: true);
                     await entryRepository.InsertAsync(new AttendanceEntry(Guid.NewGuid(), TestTenantId, day.Id,
                         student.Id, status, FakeAdminUserId), autoSave: true);
@@ -203,6 +206,59 @@ public partial class ExamResultAppService_ElectiveSubjects_Tests
                 computerScienceRow[$"subj_{fixture.English.Id}"].ShouldBe("—");
                 computerScienceRow[$"subj_{fixture.English.Id}_Remarks"].ShouldBe("Not applicable");
                 computerScienceRow[$"subj_{fixture.ComputerScience.Id}"].ShouldBe("88.00");
+            }
+        });
+    }
+
+    [Fact]
+    public async Task GenerateAsync_Should_Reuse_Detail_Ids_When_Regenerating_Draft()
+    {
+        await WithUnitOfWorkAsync(async () =>
+        {
+            using (_currentTenant.Change(TestTenantId))
+            {
+                var fixture = await CreateElectiveExamAsync(74, 88, computerScienceAbsent: false);
+                var request = new GenerateResultRequestDto
+                {
+                    ExamId = fixture.Exam.Id,
+                    DivisionId = fixture.Division.Id
+                };
+                var generated = await _resultAppService.GenerateAsync(request);
+                var original = await _resultDetailRepository.GetListAsync(detail => detail.ResultHeaderId == generated.Id);
+                original.Count.ShouldBe(2);
+                await _resultDetailRepository.DeleteAsync(original[0], autoSave: true);
+
+                request.ForceRegenerate = true;
+                var regenerated = await _resultAppService.GenerateAsync(request);
+
+                regenerated.Id.ShouldBe(generated.Id);
+                var restored = await _resultDetailRepository.GetListAsync(detail => detail.ResultHeaderId == regenerated.Id);
+                restored.Select(detail => detail.Id).OrderBy(id => id)
+                    .ShouldBe(original.Select(detail => detail.Id).OrderBy(id => id));
+            }
+        });
+    }
+
+    [Fact]
+    public async Task PublishAsync_Should_Reject_A_Draft_When_A_Mark_Was_Changed()
+    {
+        await WithUnitOfWorkAsync(async () =>
+        {
+            using (_currentTenant.Change(TestTenantId))
+            {
+                var fixture = await CreateElectiveExamAsync(74, 88, computerScienceAbsent: false);
+                var draft = await _resultAppService.GenerateAsync(new GenerateResultRequestDto
+                {
+                    ExamId = fixture.Exam.Id,
+                    DivisionId = fixture.Division.Id
+                });
+                var mark = await _markRepository.SingleAsync(item =>
+                    item.ExamId == fixture.Exam.Id && item.StudentId == fixture.ComputerScienceStudent.Id);
+                mark.Update(60, false, null);
+                await _markRepository.UpdateAsync(mark, autoSave: true);
+
+                await Should.ThrowAsync<Volo.Abp.UserFriendlyException>(() =>
+                    _resultAppService.PublishAsync(new PublishResultRequestDto { ResultHeaderId = draft.Id }));
             }
         });
     }
@@ -384,12 +440,18 @@ public partial class ExamResultAppService_ElectiveSubjects_Tests
             $"Elective {unique}"[..30],
             description: null,
             medium.Id);
+        var scale = new GradingScale(Guid.NewGuid(), TestTenantId, $"Elective result {unique}"[..30], "100", medium.Id);
+        foreach (var (min, max, grade) in new[] { (0, 49, "D"), (50, 69, "C+"), (70, 79, "B+"), (80, 100, "A") })
+            scale.AddGradeRange(Guid.NewGuid(), min, max, grade, null, null,
+                min == 0 ? GradeResultStatus.Fail : GradeResultStatus.Pass);
+        await GetRequiredService<IRepository<GradingScale, Guid>>().InsertAsync(scale, autoSave: true);
         var exam = _examManager.Create(
             examType.Id,
             $"ENG CS Result {unique}"[..40],
             standard.Id,
             [division.Id],
-            [english.Id, computerScience.Id]);
+            [english.Id, computerScience.Id],
+            scale.Id);
         foreach (var examSubject in exam.ExamSubjects)
         {
             var totalMarks = examSubject.SubjectId == english.Id

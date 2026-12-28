@@ -14,5 +14,4 @@ public interface IReportingManagerAccessService
 
 	Task<IReadOnlyCollection<Guid>> GetReporteeEmployeeIdsAsync(Guid userId);
 
-	Task InvalidateAsync(IEnumerable<Guid> userIds);
 }

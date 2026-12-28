@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -16,6 +17,30 @@ namespace ShikshaMitra.EntityFrameworkCore.Communication.Notifications;
 public sealed class NotificationQueueRepository(IDbContextProvider<ShikshaMitraDbContext> contexts,
 	ICurrentTenant currentTenant) : INotificationQueueRepository, ITransientDependency
 {
+	public async Task<bool> IsIdleAsync(CancellationToken cancellationToken)
+	{
+		var tenantId = RequireTenant();
+		return await IsIdleAsync(await contexts.GetDbContextAsync(), tenantId, cancellationToken);
+	}
+
+	internal static async Task<bool> IsIdleAsync(DbContext db, Guid tenantId, CancellationToken cancellationToken)
+	{
+		// One snapshot per school. Include future work, expired leases and unmatched receipts:
+		// only a definite absence can skip the authoritative recovery, claim and projection checks.
+		var intents = db.Set<NotificationIntent>().Where(i => i.TenantId == tenantId && !i.IsDeleted &&
+			(i.Status == NotificationIntentState.Scheduled || i.Status == NotificationIntentState.Ready ||
+				i.Status == NotificationIntentState.Processing || i.Status == NotificationIntentState.AwaitingDelivery));
+		var dispatches = db.Set<NotificationDispatch>().Where(d => d.TenantId == tenantId && !d.IsDeleted &&
+			(d.Status == NotificationDispatchState.Pending || d.Status == NotificationDispatchState.Processing));
+		var receipts = db.Set<NotificationProviderEvent>().Where(e => e.TenantId == tenantId && !e.IsDeleted && e.ProcessedAt == null);
+		// A campaign can still need projection after all its intents have reached terminal states.
+		var campaigns = db.Set<CommunicationCampaign>().Where(c => c.TenantId == tenantId && !c.IsDeleted &&
+			(c.Status == CommunicationCampaignStatus.Scheduled || c.Status == CommunicationCampaignStatus.Queued ||
+				c.Status == CommunicationCampaignStatus.Sending));
+		return !await intents.Select(i => i.Id).Concat(dispatches.Select(d => d.Id))
+			.Concat(receipts.Select(e => e.Id)).Concat(campaigns.Select(c => c.Id)).AnyAsync(cancellationToken);
+	}
+
 	public async Task<NotificationQueueHealth> ReadHealthAsync(DateTimeOffset now, CancellationToken cancellationToken)
 	{
 		var tenantId = RequireTenant();

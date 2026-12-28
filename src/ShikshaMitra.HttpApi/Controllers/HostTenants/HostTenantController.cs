@@ -45,5 +45,5 @@ public class HostTenantController(IHostTenantAppService service) : AbpController
 public class HostSessionController(IHostSessionAppService service) : AbpController
 {
 	[HttpGet]
-	public Task<HostSessionContextDto> GetAsync() => service.GetAsync();
+	public Task<HostSessionContextDto> GetAsync([FromQuery] bool includePermissions = false) => service.GetAsync(includePermissions);
 }

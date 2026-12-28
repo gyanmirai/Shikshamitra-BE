@@ -81,7 +81,56 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		sheet.Cell("B2").GetString().ShouldBe("0001-B");
 		sheet.Cell("B3").GetString().ShouldBe("0002-A");
 		sheet.LastRowUsed()!.RowNumber().ShouldBe(3);
+
+		await SetPortalFixturePropertyAsync<StudentAdditionalDetail>(firstRoll.Id, nameof(StudentAdditionalDetail.Gender), GenderEnum.Female);
+		await SetPortalFixturePropertyAsync<StudentAdditionalDetail>(secondRoll.Id, nameof(StudentAdditionalDetail.Gender), GenderEnum.Male);
+		input.ReportType = "DivisionStudentList";
+		input.ListFilters = new() { BoardIds = [offering.BoardId], StandardIds = [offering.StandardId], DivisionIds = [division.Id],
+			Genders = ["Female"], RollNumberAvailability = ["Assigned"] };
+		var enhanced = await reports.PreviewAsync(input);
+		enhanced.Columns.ShouldBe(["Sr. No.", "GR Number", "Student", "Gender", "Class", "Division", "Roll Number"]);
+		enhanced.Rows.Single()["Gender"].ShouldBe("Female");
+		enhanced.Rows.Single()["Sr. No."].ShouldBe("1");
+		enhanced.Summary!["Students"].ShouldBe(1);
+		await AssertEnhancedStudentListFilesAsync(reports, input);
+
+		input.ReportType = "GrNumberStudentList";
+		input.ListFilters.Genders = null;
+		input.ListFilters.RollNumberAvailability = null;
+		input.ListFilters.GrNumberAvailability = ["Assigned"];
+		enhanced = await reports.PreviewAsync(input);
+		enhanced.Columns.ShouldBe(["GR Number", "Student", "Board", "Medium", "Class", "Division", "Roll Number"]);
+		enhanced.Rows.First()["GR Number"].ShouldBe("0001-B");
+		enhanced.Summary!["Missing GR Number"].ShouldBe(0);
+		await AssertEnhancedStudentListFilesAsync(reports, input);
 	});
+
+	private async Task AssertEnhancedStudentListFilesAsync(IStudentRecordReportAppService reports, StudentRecordReportInput input)
+	{
+		var preview = await reports.PreviewAsync(input);
+		preview.TotalCount.ShouldBeGreaterThan(0);
+		foreach (var format in new[] { "excel", "pdf" })
+		{
+			var request = JsonSerializer.Deserialize<StudentRecordReportInput>(JsonSerializer.Serialize(input))!;
+			request.Format = format;
+			request.ClientKey = Guid.NewGuid().ToString("N");
+			var job = await reports.CreateAsync(request);
+			await GetRequiredService<StudentRecordReportRunner>().RunAsync(job.Id);
+			var generated = (await reports.GetListAsync(new())).Items.Single(item => item.Id == job.Id);
+			generated.ErrorCode.ShouldBeNull();
+			generated.Status.ShouldBe("Completed");
+			var file = await reports.DownloadAsync(job.Id);
+			if (format == "pdf")
+				file.ContentType.ShouldBe("application/pdf");
+			else
+			{
+				using var content = new MemoryStream(file.Content);
+				using var workbook = new XLWorkbook(content);
+				workbook.Worksheet(1).Row(1).Cells(1, preview.Columns.Count).Select(cell => cell.GetString()).ShouldBe(preview.Columns);
+				workbook.Worksheet(1).LastRowUsed()!.RowNumber().ShouldBe((int)preview.TotalCount + 1 + (preview.GrandTotal.HasValue ? 1 : 0));
+			}
+		}
+	}
 
 	[Fact]
 	public Task Student_age_list_uses_frozen_reference_date_and_never_exposes_raw_birth_dates() => RunCertificationScenarioAsync(async () =>
@@ -105,6 +154,13 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		page.Columns.ShouldBe(["Student", "GR number", "Board", "Medium", "Class", "Division", "Age (years)"]);
 		page.Rows.Select(row => row["Age (years)"]).ShouldBe(["3", "9", "Not recorded"]);
 		JsonSerializer.Serialize(page).ShouldNotContain("2016-02-28");
+		input.ListFilters = new() { StandardIds = [offering.StandardId], MinimumAge = 8, MaximumAge = 10 };
+		var enhanced = await reports.PreviewAsync(input);
+		enhanced.Columns.ShouldBe(["GR Number", "Student", "Class", "Division", "Gender", "Age"]);
+		enhanced.Rows.Single()["Age"].ShouldBe("9y 0m 0d");
+		enhanced.Summary!["Total Students"].ShouldBe(1);
+		await AssertEnhancedStudentListFilesAsync(reports, input);
+		input.ListFilters = null;
 		input.ReportType = "DivisionStudentList";
 		(await Should.ThrowAsync<BusinessException>(() => reports.PreviewAsync(input))).Code.ShouldBe("Students:Records:InvalidReport");
 

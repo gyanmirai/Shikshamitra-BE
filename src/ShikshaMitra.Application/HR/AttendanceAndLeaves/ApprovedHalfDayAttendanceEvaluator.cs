@@ -57,9 +57,7 @@ public class ApprovedHalfDayAttendanceEvaluator(
 			return (EmployeeAttendanceStatusType.FullDayLeave, ApprovedHalfDayAttendanceOutcome.ConfirmedAbsent);
 
 		var percentage = (overlapEnd - overlapStart).TotalMinutes / (end - start).TotalMinutes * 100d;
-		var status = percentage >= policy.FullDayThresholdPercentage ? EmployeeAttendanceStatusType.Present
-			: percentage >= policy.AbsentThresholdPercentage ? EmployeeAttendanceStatusType.HalfDayLeave
-			: EmployeeAttendanceStatusType.FullDayLeave;
+		var status = AttendancePolicyWorkedTimeEvaluator.StatusForPercentage(policy, percentage);
 		var shift = EmployeeShiftResolver.Snapshot(await shifts.RequireAsync(window.EmployeeId, window.Date));
 		status = await lateArrival.EvaluateAsync(window.EmployeeId, window.Date, policy, shift, punchIn.UtcInstant!.Value,
 			status, new List<string>(), earlier, CancellationToken.None, punchIn.SchoolClock, start);

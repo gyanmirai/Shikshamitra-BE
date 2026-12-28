@@ -7,6 +7,8 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public class AdmissionReportReader(AdmissionReportInquiryReader inquiries, AdmissionReportApplicationReader applications,
 	AdmissionReportDocumentReader documents) : ITransientDependency
 {
+	public Task<string[]> ReadDocumentTypesAsync(AdmissionReportInput input) => documents.ReadTypeOptionsAsync(input);
+
 	public Task<AdmissionReportPreviewDto> ReadAsync(AdmissionReportInput input) => input.ReportType switch
 	{
 		"Inquiry" => inquiries.ReadAsync(input),

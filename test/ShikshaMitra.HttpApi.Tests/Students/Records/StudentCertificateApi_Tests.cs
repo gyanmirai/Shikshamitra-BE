@@ -279,22 +279,74 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Generate_Distinct_Certificate_Numbers_For_Repeated_Requests()
+	public async Task Leaving_exit_allows_one_active_original_with_reprint_duplicate_and_void_then_reissue()
 	{
 		var student = await SeedCertificateStudentAsync("CertRepeated");
 		var issueDate = new DateTimeOffset(2026, 6, 20, 0, 0, 0, TimeSpan.Zero);
 		var exitId = await SeedApprovedExitAsync(student.StudentId, student.EnrollmentId, issueDate.UtcDateTime);
-		var certificateNumbers = new List<string>();
-		for (var index = 0; index < 3; index++)
+		var input = new CreateStudentCertificateDto
 		{
-			var issued = await GenerateCertificateAsync(student.StudentId, StudentCertificateType.Leaving, issueDate,
-				$"Leaving certificate request {index + 1}", exitId);
-			issued.TransitionId.ShouldBe(exitId);
-			certificateNumbers.Add(issued.CertificateNo);
+			StudentId = student.StudentId, CertificateType = StudentCertificateType.Leaving,
+			IssueDate = issueDate, TransitionId = exitId, IdempotencyKey = Guid.NewGuid().ToString("N"),
+			CertificateFields = new() { ["Reason"] = "Verified school exit" }
+		};
+		async Task<StudentCertificateResponseDto> IssueAsync()
+		{
+			using var response = await Client.PostAsJsonAsync(BaseUrl, input, JsonOptions);
+			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+			return (await response.Content.ReadFromJsonAsync<Result<StudentCertificateResponseDto>>(JsonOptions))!.Data!;
 		}
+		async Task AssertDuplicateOriginalDeniedAsync()
+		{
+			using var response = await Client.PostAsJsonAsync(BaseUrl, input, JsonOptions);
+			response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
+			(await response.Content.ReadAsStringAsync()).ShouldContain("Students:Records:LeavingOriginalAlreadyIssued");
+		}
+		var original = await IssueAsync();
+		original.TransitionId.ShouldBe(exitId);
+		original.CertificateNo.ShouldStartWith("CERT-LC-2026-");
+		(await IssueAsync()).CertificateId.ShouldBe(original.CertificateId);
+		input.IdempotencyKey = Guid.NewGuid().ToString("N");
+		input.IssueDate = issueDate.AddYears(1); // A different numbering prefix must not allow a second original.
+		await AssertDuplicateOriginalDeniedAsync();
+		using var reprint = await Client.PostAsJsonAsync($"{BaseUrl}/{original.CertificateId}/reprint",
+			new StudentDocumentActionDto { Reason = "Reprint for the family" }, JsonOptions);
+		reprint.StatusCode.ShouldBe(HttpStatusCode.OK, await reprint.Content.ReadAsStringAsync());
+		reprint.Content.Headers.ContentDisposition!.FileName.ShouldNotBeNull().ShouldContain(original.CertificateNo);
+		(await reprint.Content.ReadAsByteArrayAsync()).Take(4).ToArray().ShouldBe(new byte[] { 0x25, 0x50, 0x44, 0x46 });
+		(await GetCertificateAsync(original.CertificateId!.Value)).Status.ShouldBe("Printed");
+		var duplicateInput = new StudentDocumentActionDto { Reason = "Replacement copy requested", IdempotencyKey = Guid.NewGuid().ToString("N") };
+		using var duplicateResponse = await Client.PostAsJsonAsync($"{BaseUrl}/{original.CertificateId}/duplicate", duplicateInput, JsonOptions);
+		duplicateResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await duplicateResponse.Content.ReadAsStringAsync());
+		var copy = (await duplicateResponse.Content.ReadFromJsonAsync<Result<StudentCertificateResponseDto>>(JsonOptions))!.Data!;
+		copy.CertificateNo.ShouldNotBe(original.CertificateNo);
+		copy.CertificateData["_DuplicateReason"].ShouldBe(duplicateInput.Reason);
+		using var duplicateReplay = await Client.PostAsJsonAsync($"{BaseUrl}/{original.CertificateId}/duplicate", duplicateInput, JsonOptions);
+		duplicateReplay.StatusCode.ShouldBe(HttpStatusCode.OK, await duplicateReplay.Content.ReadAsStringAsync());
+		(await duplicateReplay.Content.ReadFromJsonAsync<Result<StudentCertificateResponseDto>>(JsonOptions))!.Data!.CertificateId.ShouldBe(copy.CertificateId);
+		await AssertDuplicateOriginalDeniedAsync();
+		using var voidResponse = await Client.PostAsJsonAsync($"{BaseUrl}/{original.CertificateId}/void",
+			new StudentDocumentActionDto { Reason = "Original voided for corrected issuance" }, JsonOptions);
+		voidResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await voidResponse.Content.ReadAsStringAsync());
+		using var voidedReprint = await Client.PostAsJsonAsync($"{BaseUrl}/{original.CertificateId}/reprint",
+			new StudentDocumentActionDto { Reason = "Attempted reprint of voided original" }, JsonOptions);
+		voidedReprint.IsSuccessStatusCode.ShouldBeFalse();
+		(await GetCertificateAsync(original.CertificateId.Value)).Status.ShouldBe("Cancelled");
+		var reissued = await IssueAsync();
+		reissued.CertificateNo.ShouldNotBe(original.CertificateNo);
+		reissued.TransitionId.ShouldBe(exitId);
+		var history = (await Client.GetFromJsonAsync<Result<List<StudentCertificateHistoryDto>>>(
+			$"{BaseUrl}/students/{student.StudentId}/history", JsonOptions))!.Data!;
+		history.Count.ShouldBe(3);
+		history.Single(row => row.CertificateId == copy.CertificateId).SourceCertificateId.ShouldBe(original.CertificateId);
+		history.Single(row => row.CertificateId == original.CertificateId).Status.ShouldBe("Cancelled");
+		history.Single(row => row.SourceCertificateId == null && row.Status != "Cancelled").CertificateId.ShouldBe(reissued.CertificateId!.Value);
+		input.IdempotencyKey = Guid.NewGuid().ToString("N");
+		await AssertDuplicateOriginalDeniedAsync();
 
-		certificateNumbers.Distinct().Count().ShouldBe(3);
-		certificateNumbers.ShouldAllBe(number => number.StartsWith("CERT-LC-2026-", StringComparison.Ordinal));
+		// A later eligible exit is a separate document lifecycle.
+		input.TransitionId = await SeedApprovedExitAsync(student.StudentId, student.EnrollmentId, issueDate.UtcDateTime.AddYears(1));
+		(await IssueAsync()).TransitionId.ShouldBe(input.TransitionId);
 	}
 
 	private async Task<StudentCertificateResponseDto> GenerateCertificateAsync(

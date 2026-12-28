@@ -10,7 +10,7 @@ namespace ShikshaMitra.HttpApi.Controllers.Student.Enrollment.Admissions;
 
 // Separate from the anonymous controller: AllowAnonymous cannot be overridden by a method's Authorize.
 [ApiController, Authorize, Route("api/public/admission-inquiries")]
-public class VerifiedParentAdmissionInquiriesController(IAdmissionPublicInquiryAppService service) : AbpController
+public class VerifiedParentAdmissionInquiriesController(IAdmissionPublicInquiryAppService service, IPublicInquiryCaptcha captcha) : AbpController
 {
 	[HttpPost("{token}/verified-parent-context"), EnableRateLimiting("public-admission-inquiry")]
 	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
@@ -22,6 +22,7 @@ public class VerifiedParentAdmissionInquiriesController(IAdmissionPublicInquiryA
 	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	public async Task<IActionResult> SubmitAsync(string token, [FromBody] SubmitVerifiedParentAdmissionInquiryDto input)
 	{
+		await captcha.VerifyAsync(HttpContext);
 		return Accepted(await service.SubmitVerifiedParentAsync(token, input));
 	}
 }

@@ -94,29 +94,33 @@ public class StudentAttendanceDynamicReportRowReader(
 		var records = await asyncExecuter.ToListAsync((
 			from entry in entries
 			join day in days on entry.AttendanceDayId equals day.Id
-			group entry by new { day.Date, day.StandardId, day.DivisionId, day.IsLocked } into grouped
+			group entry by new { day.Date, day.StandardId, day.DivisionId, day.IsLocked, day.IsSubmitted } into grouped
 			select new AttendanceDailyProjection
 			{
 				Date = grouped.Key.Date, StandardId = grouped.Key.StandardId,
 				DivisionId = grouped.Key.DivisionId, IsLocked = grouped.Key.IsLocked,
 				MarkedCount = grouped.Count(),
 				PresentCount = grouped.Count(entry => entry.Status == AttendanceStatus.Present),
-				AbsentCount = grouped.Count(entry => entry.Status == AttendanceStatus.Absent)
+				AbsentCount = grouped.Count(entry => entry.Status == AttendanceStatus.Absent),
+				PresentCredit = grouped.Sum(entry => grouped.Key.IsSubmitted && !entry.ExcludedFromPercentage && entry.ExpectedAtSubmission != false
+					&& (entry.Status == AttendanceStatus.Present || entry.Status == AttendanceStatus.Absent)
+					? entry.PresentCredit ?? (entry.Status == AttendanceStatus.Present ? 1d : 0d) : 0d),
+				Denominator = grouped.Sum(entry => grouped.Key.IsSubmitted && !entry.ExcludedFromPercentage && entry.ExpectedAtSubmission != false
+					&& (entry.Status == AttendanceStatus.Present || entry.Status == AttendanceStatus.Absent) ? entry.DenominatorCredit : 0d)
 			}).Take(maximumRows + 1));
 
 		var classNames = snapshot.Classes.ToDictionary(item => item.Id, item => item.Name);
 		var divisionNames = snapshot.Divisions.ToDictionary(item => item.Id, item => item.Name);
 		return records.Select(record =>
 		{
-			var decided = record.PresentCount + record.AbsentCount;
-			var percentage = decided == 0 ? 0 : Math.Round(record.PresentCount * 100m / decided, 2);
+			var percentage = AttendanceCalculation.CalculatePercentage(record.PresentCredit, record.Denominator);
 			return Row(
 				("date", record.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
 				("class", classNames.GetValueOrDefault(record.StandardId)),
 				("division", divisionNames.GetValueOrDefault(record.DivisionId)),
 				("markedCount", Number(record.MarkedCount)), ("presentCount", Number(record.PresentCount)),
 				("absentCount", Number(record.AbsentCount)),
-				("attendancePercentage", percentage.ToString(CultureInfo.InvariantCulture)),
+				("attendancePercentage", percentage?.ToString(CultureInfo.InvariantCulture)),
 				("isLocked", record.IsLocked ? "Yes" : "No"));
 		}).ToList();
 	}
@@ -184,5 +188,7 @@ public class StudentAttendanceDynamicReportRowReader(
 		public int MarkedCount { get; set; }
 		public int PresentCount { get; set; }
 		public int AbsentCount { get; set; }
+		public double PresentCredit { get; set; }
+		public double Denominator { get; set; }
 	}
 }

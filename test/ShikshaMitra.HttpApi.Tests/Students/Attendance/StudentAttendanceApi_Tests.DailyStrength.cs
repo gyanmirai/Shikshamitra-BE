@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -124,7 +125,13 @@ public partial class StudentAttendanceApi_Tests
         {
             sheet.Cell(1, column + 1).GetString().ShouldBe(columns[column]);
             for (var row = 0; row < rows.Count; row++)
-                sheet.Cell(row + 2, column + 1).GetString().ShouldBe(rows[row].GetProperty(columns[column]).GetString() ?? "");
+            {
+                var expected = rows[row].GetProperty(columns[column]).GetString() ?? "";
+                if (columns[column] == "Date" && expected.Length > 0)
+                    expected = DateOnly.ParseExact(expected, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+                        .ToString("dd-MM-yyyy", CultureInfo.InvariantCulture);
+                sheet.Cell(row + 2, column + 1).GetString().ShouldBe(expected);
+            }
         }
     }
 

@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,6 +19,7 @@ using ShikshaMitra.Students.Enrollment;
 using ShikshaMitra.Students.Enrollments.Registrations;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationMediums;
 using ShikshaMitra.TenantSettings.AcademicSetups.Standards;
@@ -25,6 +27,7 @@ using Shouldly;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Security.Claims;
 using Volo.Abp.Uow;
 using Xunit;
 
@@ -54,8 +57,8 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_List_Enrolled_Students_By_Division_With_Search()
     {
-        var included = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "RecordsListIncluded");
-        var excluded = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "RecordsListExcluded");
+        var included = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Factory, "RecordsListIncluded");
+        var excluded = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Factory, "RecordsListExcluded");
 
         await MoveRegistrationToEnrolledAsync(included.StudentId);
         await MoveRegistrationToEnrolledAsync(excluded.StudentId);
@@ -94,7 +97,7 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_List_Inactive_Students_With_Source_Of_Truth_Status()
     {
-        var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "RecordsInactive");
+        var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Factory, "RecordsInactive");
         await MoveRegistrationToEnrolledAsync(student.StudentId);
 
         var statusResponse = await Client.PutAsJsonAsync(
@@ -105,7 +108,9 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
                 Remarks = "Temporary inactive for regression test."
             },
             JsonOptions);
-        statusResponse.StatusCode.ShouldBe(HttpStatusCode.NoContent, await statusResponse.Content.ReadAsStringAsync());
+        statusResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await statusResponse.Content.ReadAsStringAsync());
+        (await statusResponse.Content.ReadAsStringAsync()).ShouldContain("Students:Records:UseChangeRequest");
+        await SeedInactiveStatusAsync(student.StudentId);
 
         var response = await Client.GetAsync(
             $"{BaseUrl}/{Factory.SeededDivisionId}?skipCount=0&maxResultCount=20&searchTerm={Uri.EscapeDataString(student.FirstName)}");
@@ -143,7 +148,7 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Return_Student_Dashboard_Summaries_From_Tenant_Scope()
     {
-        var enrolled = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "RecordsSummary");
+        var enrolled = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Factory, "RecordsSummary");
         await MoveRegistrationToEnrolledAsync(enrolled.StudentId);
 
         var dashboardResponse = await Client.GetAsync("/api/students/records/dashboard-summary");
@@ -154,7 +159,8 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
         dashboard.TotalStudents.ShouldBeGreaterThanOrEqualTo(1);
         dashboard.RecentActivities.ShouldContain(activity => activity.Title.Contains(enrolled.FirstName));
 
-        var attendanceResponse = await Client.GetAsync("/api/students/records/attendance-dashboard-summary");
+        var schoolDate = await FixtureSchoolDateAsync(21);
+        var attendanceResponse = await Client.GetAsync($"/api/students/records/attendance-dashboard-summary?startDate={schoolDate:yyyy-MM-dd}&endDate={schoolDate:yyyy-MM-dd}");
         attendanceResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
         var attendance = await attendanceResponse.Content
             .ReadFromJsonAsync<StudentAttendanceDashboardSummaryDto>(JsonOptions);
@@ -214,11 +220,9 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
             Factory.SeededDivisionId);
         await MoveRegistrationToEnrolledAsync(contextStudentA.StudentId);
         await MoveRegistrationToEnrolledAsync(contextStudentB.StudentId);
-        var attendanceDate = DateTime.Today.AddDays(-3);
+        var attendanceDate = await FixtureSchoolDateAsync(21);
 
-        var markResponse = await Client.PostAsJsonAsync(
-            "/api/students/attendance/mark",
-            new MarkAttendanceInput
+        await SeedSubmittedAttendanceAsync(new MarkAttendanceInput
             {
                 AcademicYearId = Factory.SeededAcademicYearId,
                 StandardId = context.StandardId,
@@ -239,9 +243,7 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
                         Remarks = "Dashboard percentage absent"
                     }
                 }
-            },
-            JsonOptions);
-        markResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await markResponse.Content.ReadAsStringAsync());
+            });
 
         var response = await Client.GetAsync(
             $"/api/students/records/attendance-dashboard-summary?startDate={attendanceDate:yyyy-MM-dd}&endDate={attendanceDate:yyyy-MM-dd}");
@@ -281,12 +283,10 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
             Factory.SeededDivisionId);
         await MoveRegistrationToEnrolledAsync(studentA.StudentId);
         await MoveRegistrationToEnrolledAsync(studentB.StudentId);
-        var includedDate = DateTime.Today.AddDays(-37);
+        var includedDate = await FixtureSchoolDateAsync(14);
         var excludedDate = includedDate.AddDays(-1);
 
-        var includedResponse = await Client.PostAsJsonAsync(
-            "/api/students/attendance/mark",
-            new MarkAttendanceInput
+        await SeedSubmittedAttendanceAsync(new MarkAttendanceInput
             {
                 AcademicYearId = Factory.SeededAcademicYearId,
                 StandardId = context.StandardId,
@@ -307,13 +307,9 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
                         Remarks = "Range included absent"
                     }
                 }
-            },
-            JsonOptions);
-        includedResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await includedResponse.Content.ReadAsStringAsync());
+            });
 
-        var excludedResponse = await Client.PostAsJsonAsync(
-            "/api/students/attendance/mark",
-            new MarkAttendanceInput
+        await SeedSubmittedAttendanceAsync(new MarkAttendanceInput
             {
                 AcademicYearId = Factory.SeededAcademicYearId,
                 StandardId = context.StandardId,
@@ -328,9 +324,7 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
                         Remarks = "Range excluded absent"
                     }
                 }
-            },
-            JsonOptions);
-        excludedResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await excludedResponse.Content.ReadAsStringAsync());
+            });
 
         var response = await Client.GetAsync(
             $"/api/students/records/attendance-dashboard-summary?startDate={includedDate:yyyy-MM-dd}&endDate={includedDate:yyyy-MM-dd}");
@@ -358,11 +352,9 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
             "RecordsMovedDash",
             originalDivisionId);
         await MoveRegistrationToEnrolledAsync(student.StudentId, originalDivisionId);
-        var attendanceDate = DateTime.Today.AddDays(-180);
+        var attendanceDate = await FixtureSchoolDateAsync(7);
 
-        var markResponse = await Client.PostAsJsonAsync(
-            "/api/students/attendance/mark",
-            new MarkAttendanceInput
+        await SeedSubmittedAttendanceAsync(new MarkAttendanceInput
             {
                 AcademicYearId = Factory.SeededAcademicYearId,
                 StandardId = context.StandardId,
@@ -377,9 +369,7 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
                         Remarks = "Moved student original division"
                     }
                 }
-            },
-            JsonOptions);
-        markResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await markResponse.Content.ReadAsStringAsync());
+            });
 
         await MoveStudentToDivisionAsync(student.StudentId, currentDivisionId);
 
@@ -395,17 +385,16 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
         classSummary.Divisions.ShouldContain(division =>
             division.DivisionId == originalDivisionId && division.Percentage == 100);
         classSummary.Divisions.ShouldContain(division =>
-            division.DivisionId == currentDivisionId && division.Percentage == 0);
+            division.DivisionId == currentDivisionId && division.Percentage == null);
     }
 
     [Fact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Upload_And_Report_Student_Photo()
     {
-        var enrolled = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "RecordsPhoto");
-        await MoveRegistrationToEnrolledAsync(enrolled.StudentId);
+        var enrolled = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Factory, "RecordsPhoto");
 
-        using var content = BuildPhotoUpload("student-photo.png", new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+        using var content = BuildPhotoUpload("student-photo.png", StudentPhotoReplacementFixture.Original);
         var uploadResponse = await Client.PostAsync(
             $"/api/students/records/{enrolled.StudentId}/photo",
             content);
@@ -417,6 +406,7 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
         uploadResult.StudentId.ShouldBe(enrolled.StudentId);
         uploadResult.HasPhoto.ShouldBeTrue();
         uploadResult.PhotoUrl.ShouldNotBeNullOrWhiteSpace();
+        await MoveRegistrationToEnrolledAsync(enrolled.StudentId);
 
         var listResponse = await Client.GetAsync(
             $"{BaseUrl}/{Factory.SeededDivisionId}?skipCount=0&maxResultCount=20&searchTerm={Uri.EscapeDataString(enrolled.FirstName)}");
@@ -432,8 +422,7 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Reject_Invalid_Student_Photo_File()
     {
-        var enrolled = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "RecordsBadPhoto");
-        await MoveRegistrationToEnrolledAsync(enrolled.StudentId);
+        var enrolled = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Factory, "RecordsBadPhoto");
 
         using var content = BuildPhotoUpload("student-photo.txt", new byte[] { 0x00, 0x01, 0x02, 0x03 });
         var response = await Client.PostAsync($"/api/students/records/{enrolled.StudentId}/photo", content);
@@ -481,7 +470,7 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Return_Division_Capacity_Distribution_For_Assign_Division_Lookup()
     {
-        var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "DivisionCapacity");
+        var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Factory, "DivisionCapacity");
         await MoveRegistrationToEnrolledAsync(student.StudentId);
 
         var response = await Client.GetAsync(
@@ -500,8 +489,64 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
         division.FemaleCount.ShouldBeGreaterThanOrEqualTo(1);
     }
 
+    private async Task<DateTime> FixtureSchoolDateAsync(int offset)
+    {
+        using var scope = Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+        using var work = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+        var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(Factory.SeededAcademicYearId);
+        return year.StartDate.Date.AddDays(offset);
+    }
+
+    private async Task SeedInactiveStatusAsync(Guid studentId)
+    {
+        using var scope = Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+        using var work = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+        var repository = services.GetRequiredService<IStudentRepository>();
+        var student = await repository.GetInquiryForUpdateAsync(studentId)
+                      ?? throw new InvalidOperationException("Fixture student not found.");
+        student.ChangeOperationalStatus(ShikshaMitra.Students.StudentRecords.StudentStatus.Inactive, "Historical inactive fixture.");
+        await repository.UpdateAsync(student);
+        await work.CompleteAsync();
+    }
+
+    private async Task SeedSubmittedAttendanceAsync(MarkAttendanceInput input)
+    {
+        // Dashboard read tests use submitted attendance snapshots. Marking and correction
+        // permissions, roster revisions and approval are covered by attendance API tests.
+        using var scope = Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+        using var principal = services.GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(AbpClaimTypes.UserId, TestAuthHandler.TestUserId),
+             new Claim(AbpClaimTypes.TenantId, TestAuthHandler.TestTenantId),
+             new Claim(AbpClaimTypes.Role, "admin")], "Test")));
+        using var work = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+        var manager = services.GetRequiredService<AttendanceManager>();
+        var enrollmentRepository = services.GetRequiredService<IRepository<StudentEnrollment, Guid>>();
+        var day = await manager.GetOrCreateAttendanceDayAsync(input.AcademicYearId, input.StandardId, input.DivisionId, input.Date);
+        var entries = new List<AttendanceManager.AttendanceEntryInput>();
+        foreach (var mark in input.Entries)
+        {
+            var member = await enrollmentRepository.GetAsync(value => value.StudentId == mark.StudentId && value.AcademicYearId == input.AcademicYearId);
+            entries.Add(new AttendanceManager.AttendanceEntryInput
+            {
+                StudentId = mark.StudentId, EnrollmentId = member.Id, Status = mark.Status, Date = input.Date,
+                PresentCredit = mark.Status == AttendanceStatus.Present ? 1 : 0,
+                Remarks = mark.Remarks
+            });
+        }
+        await manager.MarkAttendanceAsync(day.Id, entries, approvedCorrection: true);
+        day.SaveRevision(Guid.NewGuid(), "dashboard-test", true, "dashboard-test", "{}");
+        await services.GetRequiredService<IAttendanceDayRepository>().UpdateAsync(day);
+        await work.CompleteAsync();
+    }
     private async Task MoveRegistrationToEnrolledAsync(Guid studentId, Guid? divisionId = null)
     {
+        await EnsureDefaultTestUserHasTenantWideScopeAsync();
         using var scope = Factory.Services.CreateScope();
         var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
         var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
@@ -516,6 +561,16 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
 			student.MoveToAdmission();
 			student.AssignDivision(divisionId ?? Factory.SeededDivisionId);
 			student.ApproveAdmission();
+
+			var year = await scope.ServiceProvider.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(student.AcademicYearId!.Value);
+			var enrollment = StudentEnrollment.Create(Guid.NewGuid(), tenantId, student.Id, year.Id,
+				student.StandardId, student.DivisionId, student.RollNo);
+			enrollment.ConfirmAttendanceStart(year.StartDate.Date);
+			await scope.ServiceProvider.GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(enrollment);
+			var approved = new StudentRecordLegacyOverride(Guid.NewGuid(), tenantId, student.Id,
+				Guid.NewGuid(), "Verified historical enrollment for Records fixture", null);
+			approved.Decide(Guid.NewGuid(), true, "Fixture school register verified", DateTime.UtcNow);
+			await scope.ServiceProvider.GetRequiredService<IRepository<StudentRecordLegacyOverride, Guid>>().InsertAsync(approved);
 
             await studentRepository.UpdateAsync(student);
             await uow.CompleteAsync();
@@ -536,6 +591,10 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
 			var student = await studentRepository.GetInquiryForUpdateAsync(studentId)
 			              ?? throw new InvalidOperationException($"Student not found: {studentId}");
 			student.AssignDivision(divisionId);
+			var enrollmentRepository = scope.ServiceProvider.GetRequiredService<IRepository<StudentEnrollment, Guid>>();
+			var enrollment = await enrollmentRepository.GetAsync(value => value.StudentId == studentId && value.IsActive);
+			enrollment.ChangePlacement(student.StandardId!.Value, divisionId, student.RollNo, DateTime.Today);
+			await enrollmentRepository.UpdateAsync(enrollment);
 
             await studentRepository.UpdateAsync(student);
             await uow.CompleteAsync();
@@ -571,15 +630,7 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
         var dto = StudentEnrollmentTestHelper.BuildDirectRegistrationDto(suffix);
         dto.DateOfBirth = dateOfBirth;
 
-        var response = await Client.PostAsJsonAsync(
-            "/api/student/enrollment/registrations/general-details",
-            dto,
-            JsonOptions);
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        var body = await response.Content.ReadFromJsonAsync<Result<StudentGeneralDetailsDto>>(JsonOptions);
-        body.ShouldNotBeNull();
-        body.Data.ShouldNotBeNull();
-        return body.Data;
+        return await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Factory, dto);
     }
 
     private async Task<StudentGeneralDetailsDto> CreateDirectRegistrationForDivisionAsync(
@@ -592,15 +643,7 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
         dto.StandardId = context.StandardId;
         dto.DivisionId = divisionId;
 
-        var response = await Client.PostAsJsonAsync(
-            "/api/student/enrollment/registrations/general-details",
-            dto,
-            JsonOptions);
-        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        var body = await response.Content.ReadFromJsonAsync<Result<StudentGeneralDetailsDto>>(JsonOptions);
-        body.ShouldNotBeNull();
-        body.Data.ShouldNotBeNull();
-        return body.Data;
+        return await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Factory, dto);
     }
 
     private async Task<SeededDivisionContext> ResolveSeededDivisionContextAsync()

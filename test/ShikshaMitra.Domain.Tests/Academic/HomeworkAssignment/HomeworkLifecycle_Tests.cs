@@ -39,6 +39,50 @@ public class HomeworkLifecycle_Tests
 	}
 
 	[Fact]
+	public void Explicit_division_publication_preserves_legacy_calls_and_future_dates()
+	{
+		var homework = CreateHomework();
+		var now = DateTime.UtcNow;
+		var immediate = new HomeworkDivisionSchedule(Guid.NewGuid(), homework.Id, Guid.NewGuid(), null, now.AddDays(1));
+		var future = new HomeworkDivisionSchedule(Guid.NewGuid(), homework.Id, Guid.NewGuid(), now.AddDays(1), now.AddDays(2));
+		homework.AddDivisionSchedule(immediate);
+		homework.AddDivisionSchedule(future);
+
+		homework.PublishAll();
+
+		Assert.True(immediate.IsPublished);
+		Assert.False(future.IsPublished);
+		Assert.Equal(HomeworkStatus.Draft, homework.Status);
+	}
+
+	[Fact]
+	public void Scheduled_homework_publishes_only_when_due_and_preserves_the_requested_date()
+	{
+		var now = new DateTime(2026, 12, 24, 9, 0, 0, DateTimeKind.Utc);
+		var homework = CreateHomework();
+		var immediate = new HomeworkDivisionSchedule(Guid.NewGuid(), homework.Id, Guid.NewGuid(), null, now.AddDays(1));
+		var scheduled = new HomeworkDivisionSchedule(Guid.NewGuid(), homework.Id, Guid.NewGuid(), now.AddHours(2), now.AddDays(1));
+		homework.AddDivisionSchedule(immediate);
+		homework.AddDivisionSchedule(scheduled);
+		homework.PublishDueSchedules(now);
+		Assert.False(immediate.IsPublished);
+		homework.ChangeStatus(HomeworkStatus.Published);
+		homework.PublishDueSchedules(now);
+		Assert.True(immediate.IsPublished);
+		Assert.False(scheduled.IsPublished);
+		Assert.True(homework.IsPublishedForDivision(immediate.DivisionId, now));
+		Assert.False(homework.IsPublishedForDivision(scheduled.DivisionId, now));
+		Assert.Null(immediate.PublishDate);
+		homework.PublishDueSchedules(now.AddHours(2));
+		Assert.True(scheduled.IsPublished);
+		Assert.True(homework.IsPublishedForDivision(scheduled.DivisionId, now.AddHours(2)));
+		Assert.Equal(now.AddHours(2), scheduled.PublishedAt);
+		Assert.Equal(now.AddHours(2), scheduled.PublishDate);
+		homework.PublishDueSchedules(now.AddHours(3));
+		Assert.Equal(now.AddHours(2), scheduled.PublishedAt);
+	}
+
+	[Fact]
 	public void Published_homework_cannot_be_published_again()
 	{
 		var homework = CreateHomework();

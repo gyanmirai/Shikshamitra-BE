@@ -34,4 +34,7 @@ public class SchoolSchedule : Entity<Guid>, IMultiTenant
 		CoOrganizerIds = coOrganizerIds;
 		Version = Guid.NewGuid().ToString("N");
 	}
+
+	// Delivery workers serialize with schedule mutations and do not change the editable form version.
+	public void SaveDeliveryDetails(string details) => Details = details;
 }

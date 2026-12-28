@@ -5,13 +5,14 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.Academic.HomeworkAssignment;
 using ShikshaMitra.Common.Files;
+using ShikshaMitra.Constants.Permissions;
 using Volo.Abp;
 using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.Academic.HomeworkAssignment;
 
 [ApiController]
-[Authorize]
+[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_AssessmentAndFeedback.Add)]
 [Route("api/academic/homework-submissions")]
 public class HomeworkSubmissionController(
     IStudentSubmissionAppService service,
@@ -20,7 +21,7 @@ public class HomeworkSubmissionController(
 {
     /// <summary>
     /// POST api/academic/homework-submissions
-    /// Student uploads a file submission for a homework. Only valid when homework submissionType is FILE_UPLOAD.
+    /// Staff upload a file response for a student in their assigned scope.
     /// </summary>
     [HttpPost]
     [ProducesResponseType(typeof(SubmissionUploadResponseDto), 201)]

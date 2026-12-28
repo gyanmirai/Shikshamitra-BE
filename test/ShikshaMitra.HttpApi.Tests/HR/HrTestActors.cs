@@ -1,9 +1,12 @@
 using System;
+using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
@@ -36,6 +39,17 @@ internal static class HrTestActors
 		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, tenantId.ToString());
 		client.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, userId.ToString());
 		return client;
+	}
+
+	/// <summary>The year covering today. The default seeded year can already be over.</summary>
+	internal static async Task<Guid> ReadCurrentAcademicYearIdAsync(this ShikshaMitraApiTestFactory factory)
+	{
+		using var scope = factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var today = EmployeeTestHelper.SchoolToday.ToDateTime(TimeOnly.MinValue);
+		return (await scope.ServiceProvider.GetRequiredService<IRepository<AcademicYear, Guid>>()
+			.GetListAsync(year => year.StartDate <= today && year.EndDate >= today)).First().Id;
 	}
 
 	internal static Task<Guid> SeedVerifiedLeaveAdminAsync(this ShikshaMitraApiTestFactory factory)

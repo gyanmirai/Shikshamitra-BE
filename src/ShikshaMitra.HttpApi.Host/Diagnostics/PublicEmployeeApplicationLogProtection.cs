@@ -1,6 +1,4 @@
 using System;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Serilog.Core;
 using Serilog.Events;
 using ShikshaMitra.Controllers.HR.Employees;
@@ -35,14 +33,10 @@ public sealed class PublicEmployeeApplicationLogProtection : AuditLogContributor
 		audit.Url = WithoutToken(audit.Url) ?? audit.Url;
 		foreach (var action in audit.Actions)
 		{
-			if (ContainsSensitiveStaffData(action))
+			if (ContainsSensitiveStaffData(action) || ContainsTokenParameter(action))
 			{
 				// Both controllers and application services can record the same input, including multipart JSON.
 				action.Parameters = "{}";
-			}
-			else if (ContainsTokenParameter(action) && !string.IsNullOrEmpty(action.Parameters))
-			{
-				action.Parameters = RemoveTokenParameter(action.Parameters);
 			}
 		}
 	}
@@ -93,26 +87,8 @@ public sealed class PublicEmployeeApplicationLogProtection : AuditLogContributor
 			 action.ServiceName == typeof(EmployeeApplicationAppService).FullName));
 
 	private static bool ContainsTokenParameter(AuditLogActionInfo action) =>
-		(action.ServiceName == typeof(EmployeeApplicationAppService).FullName &&
+		((action.ServiceName == typeof(EmployeeApplicationAppService).FullName || action.ServiceName == typeof(IEmployeeApplicationAppService).FullName) &&
 			action.MethodName is nameof(EmployeeApplicationAppService.GetPublicAsync) or nameof(EmployeeApplicationAppService.SubmitPublicAsync)) ||
 		(action.ServiceName == typeof(PublicEmployeeApplicationController).FullName &&
 			action.MethodName is nameof(PublicEmployeeApplicationController.GetAsync) or nameof(PublicEmployeeApplicationController.SubmitAsync));
-
-	private static string RemoveTokenParameter(string parametersJson)
-	{
-		try
-		{
-			if (JsonNode.Parse(parametersJson) is JsonObject parameters)
-			{
-				parameters.Remove("token");
-				return parameters.ToJsonString();
-			}
-		}
-		catch (JsonException)
-		{
-			// The public credential must never reach a persisted audit action.
-		}
-
-		return "{}";
-	}
 }

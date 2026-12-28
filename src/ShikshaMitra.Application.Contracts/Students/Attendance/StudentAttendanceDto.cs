@@ -66,6 +66,7 @@ public class StudentAttendanceDto
 	public int MissingDays { get; set; }
 	public bool IsProvisional { get; set; }
 	public string? Remarks { get; set; }
+	public string? GuardianAbsenceReason { get; set; }
 }
 
 /// <summary>

@@ -24,6 +24,9 @@ public interface ILeaveManagementAppService
 
 	Task<LeaveActionResultDto> RejectAsync(Guid leaveRequestId, LeaveRejectionRequestDto input);
 
+	Task<LeaveEarlyReturnDto> EndEarlyAsync(Guid leaveRequestId, LeaveEndEarlyRequestDto input);
+	Task<LeaveEarlyReturnDto> DecideCreditAsync(Guid leaveRequestId, bool approve, LeaveCreditDecisionRequestDto? input);
+
 	Task<LeaveRequestDeleteDto> DeleteAsync(Guid leaveRequestId);
 	Task<LeaveRequestDeleteDto> DeleteMyAsync(Guid leaveRequestId);
 

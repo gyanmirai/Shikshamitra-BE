@@ -7,7 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Security.UserScope;
 using Shouldly;
+using Volo.Abp.Identity;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.TenantManagement;
@@ -24,6 +26,22 @@ internal sealed class EmployeeInvitationConcurrencyScenario(PayrollPostgresTestF
 		var otherTenant = await CreateSchoolAsync();
 		using var other = Factory.CreateClient();
 		other.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, otherTenant.ToString());
+
+		using var foreign = Factory.CreateClient();
+		foreign.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, otherTenant.ToString());
+		(await foreign.GetAsync("/api/employee-applications")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var otherActor = Guid.NewGuid();
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(otherTenant))
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			await scope.ServiceProvider.GetRequiredService<IIdentityUserRepository>().InsertAsync(
+				new IdentityUser(otherActor, $"operator-{otherActor:N}", $"operator-{otherActor:N}@example.test", otherTenant));
+			await scope.ServiceProvider.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+				new UserScopeAssignment(Guid.NewGuid(), otherTenant, userId: otherActor));
+			await unit.CompleteAsync();
+		}
+		other.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, otherActor.ToString());
 
 		factory.Barrier.Arm("INSERT INTO \"AppEmployeeApplications\"");
 		var first = InviteAsync(Client, email);
@@ -44,6 +62,8 @@ internal sealed class EmployeeInvitationConcurrencyScenario(PayrollPostgresTestF
 
 		using var accepted = await first;
 		accepted.StatusCode.ShouldBe(HttpStatusCode.Created);
+		var firstInvitation = (await accepted.Content.ReadFromJsonAsync<EmployeeApplicationInviteDto>(JsonOptions))!;
+		(await other.GetAsync($"/api/employee-applications/{firstInvitation.Application.Id}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
 		using var rejected = await competing;
 		await AssertDuplicateAsync(rejected);
 		using var retry = await InviteAsync(Client, email);

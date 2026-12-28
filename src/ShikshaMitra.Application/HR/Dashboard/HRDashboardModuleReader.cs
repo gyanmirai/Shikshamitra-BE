@@ -13,13 +13,9 @@ using Volo.Abp.Linq;
 namespace ShikshaMitra.HR.Dashboard;
 
 public class HRDashboardModuleReader(
-	HrEmployeeScopeQueryService employeeScope,
 	IRepository<EmployeeApplication, Guid> applicationRepository,
 	IAsyncQueryableExecuter executer) : ITransientDependency
 {
-	internal async Task<List<DashboardEmployee>> ReadEmployeesAsync(UserScopeContext scope) =>
-		await executer.ToListAsync((await employeeScope.BuildScopedEmployeeQueryAsync(scope)).Select(DashboardEmployee.Projection));
-
 	internal static HRDashboardOperationalWorkforceDto CountWorkforce(List<DashboardEmployee> employees, DateOnly today)
 	{
 		var active = employees.Where(x => x.IsEligible(today, today)).ToList();

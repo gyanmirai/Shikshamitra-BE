@@ -61,6 +61,37 @@ public class EfCoreSalarySlipRepository
 			.ToListAsync(cancellationToken);
 	}
 
+	public async Task<Dictionary<Guid, decimal>> GetIssuedEarningsAsync(
+		IReadOnlyCollection<string> months,
+		IReadOnlyCollection<Guid> employeeIds,
+		CancellationToken cancellationToken = default)
+	{
+		if (months.Count == 0 || employeeIds.Count == 0) return [];
+		return await (await GetIssuedQueryAsync(months, employeeIds))
+			.GroupBy(x => x.EmployeeId)
+			.Select(x => new { x.Key, Total = x.Sum(slip => slip.TotalEarning) })
+			.ToDictionaryAsync(x => x.Key, x => x.Total, cancellationToken);
+	}
+
+	public async Task<ILookup<Guid, List<SalarySlipLineItem>>> GetIssuedDeductionsAsync(
+		IReadOnlyCollection<string> months,
+		IReadOnlyCollection<Guid> employeeIds,
+		CancellationToken cancellationToken = default)
+	{
+		if (months.Count == 0 || employeeIds.Count == 0) return Enumerable.Empty<SalarySlip>().ToLookup(x => x.EmployeeId, x => x.Deductions);
+		return (await (await GetIssuedQueryAsync(months, employeeIds))
+			.Select(x => new { x.EmployeeId, x.Deductions })
+			.ToListAsync(cancellationToken)).ToLookup(x => x.EmployeeId, x => x.Deductions);
+	}
+
+	private async Task<IQueryable<SalarySlip>> GetIssuedQueryAsync(IReadOnlyCollection<string> months, IReadOnlyCollection<Guid> employeeIds)
+	{
+		var (monthKeys, ids) = (months.ToArray(), employeeIds.ToArray());
+		return (await GetDbSetAsync()).AsNoTracking()
+			.Where(x => Enumerable.Contains(monthKeys, x.MonthYear) && Enumerable.Contains(ids, x.EmployeeId)
+				&& (x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid));
+	}
+
 	public async Task<(int FinalizedSlipCount, int DraftSlipCount)> GetStatusCountsByEmployeeIdsAsync(
 		IReadOnlyCollection<Guid> employeeIds,
 		string? monthYear = null,

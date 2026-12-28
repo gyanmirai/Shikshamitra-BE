@@ -5,6 +5,6 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<LibraryBorrowingPolicyVersion> LibraryBorrowingPolicyVersions { get; set; } = null!;
-	public DbSet<LibraryCalendarClosure> LibraryCalendarClosures { get; set; } = null!;
+	public DbSet<LibraryBorrowingPolicyVersion> LibraryBorrowingPolicyVersions => Set<LibraryBorrowingPolicyVersion>();
+	public DbSet<LibraryCalendarClosure> LibraryCalendarClosures => Set<LibraryCalendarClosure>();
 }

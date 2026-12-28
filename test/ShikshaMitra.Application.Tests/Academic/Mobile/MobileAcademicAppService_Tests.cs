@@ -64,7 +64,7 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 			{ AssignedSubjectId = assigned.Id, TenantId = tenantId, PublishStatus = "Published", Visibility = "All", ParentSummary = "School family guidance" });
 		var type = await GetRequiredService<AssignmentTypeManager>().CreateAsync(medium.Id, "Practice", defaultMarks: 20, defaultEvaluationMethod: EvaluationMethod.Marks);
 		var assignment = new AssignmentEntity(Guid.NewGuid(), standard.Id, subject.Id, "Practice fractions", "Solve the supplied questions.", type.Id, SubmissionType.OnlineText, 20, tenantId, year.Id);
-		assignment.AddDivisionSchedule(new AssignmentDivisionSchedule(Guid.NewGuid(), assignment.Id, division.Id, today, DateTime.UtcNow.AddDays(3), tenantId));
+		assignment.AddDivisionSchedule(new AssignmentDivisionSchedule(Guid.NewGuid(), assignment.Id, division.Id, DateTime.UtcNow, DateTime.UtcNow.AddDays(3), tenantId));
 		assignment.PublishAll();
 		await Insert(assignment);
 		var examType = await Insert(new ExamType(Guid.NewGuid(), tenantId, "Unit test", null, medium.Id));
@@ -183,7 +183,7 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 	});
 
 	[Fact]
-	public Task Syllabus_progress_uses_planning_for_the_students_year_and_division() => WithUnitOfWorkAsync(async () =>
+	public Task Syllabus_progress_distinguishes_confirmed_and_approved_planning_for_the_students_year_and_division() => WithUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, true); using var identity = SignIn(f.User.Id);
@@ -198,17 +198,24 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 		diary.Update(DateTime.Today, true, null, null, 100, null, null, null, null, false, null, null, null, null, null, null, null, null, null, false, null, null);
 		diary.Submit();
 		await Insert(diary);
-		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today, "Grammar", 45));
+		var approvedPlan = new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today, "Grammar", 45);
+		approvedPlan.Submit();
+		approvedPlan.Approve(Guid.NewGuid(), null);
+		await Insert(approvedPlan);
+		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today.AddDays(3), "Draft grammar", 95));
 		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, Guid.NewGuid(), f.SubjectId, second.Id, DateTime.Today.AddDays(1), "Other division", 90));
 		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, Guid.NewGuid(), teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today.AddDays(2), "Other year", 75));
 		var service = GetRequiredService<IMobileSyllabusAppService>();
 		var input = new MobileListInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
 		var page = await service.GetChaptersAsync(f.SubjectId, input);
-		page.Items.Select(c => c.ProgressPercentage).ShouldBe(new[] { 100, 45 });
-		page.Items.Select(c => c.CoverageStatus).ShouldBe(new[] { "completed", "inProgress" });
-		page.Summary.ShouldBe(new MobileChapterSummaryDto(2, 1, 1, 0, 72));
-		(await service.GetDashboardAsync(input)).Subjects.Single().CoveragePercentage.ShouldBe(72);
-		(await service.GetChapterAsync(second.Id, input)).ProgressPercentage.ShouldBe(45);
+		page.Items.Select(c => c.ProgressPercentage).ShouldBe(new[] { 100, 0 });
+		page.Items.Select(c => c.PlannedProgressPercentage).ShouldBe(new int?[] { null, 45 });
+		page.Items.Select(c => c.CoverageStatus).ShouldBe(new[] { "completed", "notStarted" });
+		page.Summary.ShouldBe(new MobileChapterSummaryDto(2, 1, 0, 1, 50));
+		(await service.GetDashboardAsync(input)).Subjects.Single().CoveragePercentage.ShouldBe(50);
+		var chapter = await service.GetChapterAsync(second.Id, input);
+		chapter.ProgressPercentage.ShouldBe(0);
+		chapter.PlannedProgressPercentage.ShouldBe(45);
 	});
 
 	[Fact]
@@ -368,6 +375,12 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 		await GetRequiredService<IRepository<StudentEnrollment, Guid>>().UpdateAsync(f.Enrollment, true);
 		var paper = f.Exam.ExamSubjects.Single();
 		paper.UpdateSchedule(paper.ExamDate, paper.StartTime, paper.EndTime, total, total * 0.33, paper.Notes);
+		var scale = new GradingScale(Guid.NewGuid(), tenantId, "Result scale", "100", f.Student.AcademicMediumId);
+		scale.AddGradeRange(Guid.NewGuid(), 0, 32, "E", 0, null, GradeResultStatus.Fail);
+		scale.AddGradeRange(Guid.NewGuid(), 33, 89, "D", 4, null, GradeResultStatus.Pass);
+		scale.AddGradeRange(Guid.NewGuid(), 90, 100, "A+", 10, null, GradeResultStatus.Pass);
+		await Insert(scale);
+		f.Exam.UpdateExamDetails(f.Exam.ExamName, f.Exam.ExamTypeId, f.Exam.StandardId, scale.Id);
 		await GetRequiredService<IRepository<Exam, Guid>>().UpdateAsync(f.Exam, true);
 		var header = await Insert(new ExamResultHeader(Guid.NewGuid(), f.Exam.Id, f.Enrollment.DivisionId!.Value, f.User.Id, tenantId));
 		var detail = await Insert(new ExamResultDetail(Guid.NewGuid(), header.Id, f.Exam.Id, f.Student.Id, f.Enrollment.DivisionId.Value, total, obtained, obtained / total * 100, grade, 1, 1, ExamStudentResultStatus.Pass, tenantId));
@@ -378,8 +391,6 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 		mark.Publish();
 		await Insert(mark);
 		header.Publish(f.User.Id); await GetRequiredService<IRepository<ExamResultHeader, Guid>>().UpdateAsync(header, true);
-		(await service.GetAsync(header.Id, input)).OverallObtained.ShouldBe(18);
-		(await service.GetSubjectAsync(header.Id, f.SubjectId, input)).Grade.ShouldBe("A+");
 		var result = await service.GetAsync(header.Id, input);
 		result.OverallObtained.ShouldBe(obtained);
 		result.Subjects.Single().Grade.ShouldBe(grade);

@@ -14,7 +14,12 @@ public record AppraisalAssignmentInput(Guid EmployeeId, Guid ReviewerId, Apprais
 public record AppraisalResultDto(Guid Id);
 public record AppraisalHistoryDto(string Action, DateTimeOffset At);
 
-public class AppraisalCycleInput
+public class AppraisalAssignmentsInput
+{
+	[Required, MinLength(1), MaxLength(100)] public AppraisalAssignmentInput[] Assignments { get; set; } = [];
+}
+
+public class AppraisalCycleInput : AppraisalAssignmentsInput
 {
 	[Range(1, 4)] public int ApprovalLevels { get; set; } = 1;
 	public Guid AcademicYearId { get; set; }
@@ -22,7 +27,6 @@ public class AppraisalCycleInput
 	public DateOnly StartsOn { get; set; }
 	public DateOnly EndsOn { get; set; }
 	[Required, MinLength(1), MaxLength(20)] public AppraisalCriterion[] Criteria { get; set; } = [];
-	[Required, MinLength(1), MaxLength(100)] public AppraisalAssignmentInput[] Assignments { get; set; } = [];
 }
 
 public class AppraisalListInput
@@ -31,6 +35,11 @@ public class AppraisalListInput
 	[StringLength(160)] public string? Search { get; set; }
 	[Range(0, 100000)] public int SkipCount { get; set; }
 	[Range(1, 100)] public int MaxResultCount { get; set; } = 25;
+}
+
+public class AppraisalStaffListInput : AppraisalListInput
+{
+	public Guid? ExcludeCycleId { get; set; }
 }
 
 public class AppraisalColumnFilter
@@ -118,6 +127,8 @@ public class AppraisalSummaryDto
 	public int Revision { get; set; }
 	public int ApprovalLevels { get; set; }
 	public int ApprovalsCompleted { get; set; }
+	public bool IsHistorical { get; set; }
+	public bool CanAddAssignments { get; set; }
 	public bool CanApprove { get; set; }
 	public bool CanContribute { get; set; }
 	public bool CanFollowUp { get; set; }
@@ -152,8 +163,9 @@ public class AppraisalDetailDto : AppraisalSummaryDto
 public partial interface IAppraisalAppService : IApplicationService
 {
 	Task<IReadOnlyList<AppraisalYearDto>> GetYearsAsync();
-	Task<PagedResultDto<AppraisalStaffDto>> GetStaffAsync(AppraisalListInput input);
+	Task<PagedResultDto<AppraisalStaffDto>> GetStaffAsync(AppraisalStaffListInput input);
 	Task<AppraisalResultDto> LaunchAsync(AppraisalCycleInput input);
+	Task<AppraisalResultDto> AddAssignmentsAsync(Guid id, AppraisalAssignmentsInput input);
 	Task<PagedResultDto<AppraisalSummaryDto>> GetReviewsAsync(AppraisalReviewListInput input);
 	Task<AppraisalDetailDto> GetReviewAsync(Guid id);
 	Task<AppraisalResultDto> ReassignAsync(Guid id, AppraisalReassignmentInput input);

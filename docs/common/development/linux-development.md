@@ -45,11 +45,13 @@ dotnet tool install --global dotnet-ef --version 10.0.16
 
 ### Common Commands
 
+Specify `--context ShikshaMitraDbContext` for schema operations because the project also contains a read-only school access context.
+
 **Add migration:**
 
 ```bash
 dotnet ef migrations add v16 \
-  --project src/ShikshaMitra.EntityFrameworkCore \
+  --context ShikshaMitraDbContext --project src/ShikshaMitra.EntityFrameworkCore \
   --startup-project src/ShikshaMitra.HttpApi.Host
 ```
 
@@ -57,7 +59,7 @@ dotnet ef migrations add v16 \
 
 ```bash
 dotnet ef database update \
-  --project src/ShikshaMitra.EntityFrameworkCore \
+  --context ShikshaMitraDbContext --project src/ShikshaMitra.EntityFrameworkCore \
   --startup-project src/ShikshaMitra.HttpApi.Host
 ```
 
@@ -65,7 +67,7 @@ dotnet ef database update \
 
 ```bash
 dotnet ef migrations remove \
-  --project src/ShikshaMitra.EntityFrameworkCore \
+  --context ShikshaMitraDbContext --project src/ShikshaMitra.EntityFrameworkCore \
   --startup-project src/ShikshaMitra.HttpApi.Host
 ```
 
@@ -120,7 +122,7 @@ Skip DbMigrator entirely and apply migrations directly:
 
 ```bash
 dotnet ef database update \
-  --project src/ShikshaMitra.EntityFrameworkCore \
+  --context ShikshaMitraDbContext --project src/ShikshaMitra.EntityFrameworkCore \
   --startup-project src/ShikshaMitra.HttpApi.Host
 ```
 
@@ -254,8 +256,8 @@ The API always runs on `https://localhost:44332` locally. The only thing that ch
 | Task | Command |
 |------|---------|
 | Build | `dotnet build ShikshaMitra.sln` |
-| Add migration | `dotnet ef migrations add vXX --project src/ShikshaMitra.EntityFrameworkCore --startup-project src/ShikshaMitra.HttpApi.Host` |
-| Apply migration | `dotnet ef database update --project src/ShikshaMitra.EntityFrameworkCore --startup-project src/ShikshaMitra.HttpApi.Host` |
+| Add migration | `dotnet ef migrations add vXX --context ShikshaMitraDbContext --project src/ShikshaMitra.EntityFrameworkCore --startup-project src/ShikshaMitra.HttpApi.Host` |
+| Apply migration | `dotnet ef database update --context ShikshaMitraDbContext --project src/ShikshaMitra.EntityFrameworkCore --startup-project src/ShikshaMitra.HttpApi.Host` |
 | Run DbMigrator (local) | `dotnet run --project src/ShikshaMitra.DbMigrator --no-launch-profile` |
 | Run DbMigrator (staging) | `ASPNETCORE_ENVIRONMENT=Staging dotnet run --project src/ShikshaMitra.DbMigrator --no-launch-profile` |
 | Run API server | `ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/ShikshaMitra.HttpApi.Host` |
@@ -272,6 +274,6 @@ Add to your `~/.bashrc` or `~/.zshrc` to avoid typing it every time:
 Then just run commands normally:
 
 ```bash
-dotnet ef migrations add v16 --project src/ShikshaMitra.EntityFrameworkCore --startup-project src/ShikshaMitra.HttpApi.Host
+dotnet ef migrations add v16 --context ShikshaMitraDbContext --project src/ShikshaMitra.EntityFrameworkCore --startup-project src/ShikshaMitra.HttpApi.Host
 dotnet run --project src/ShikshaMitra.DbMigrator --no-launch-profile
 ```

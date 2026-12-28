@@ -57,7 +57,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         var draft = await _feeStructures.CreateAsync(metadata, new() { StandardId = standard, StandardFeeStructures = candidate });
         var request = Patch(draft.ConcurrencyStamp, new { feeHeads = new { update = new[] { new { lineId = draft.FeeHeads.Single().Id, amount = 1250.25m } } } });
         var saved = await _feeStructures.PatchAsync(draft.Id, request);
-        saved.FeeHeads.Single().Amount.ShouldBe(1250.25m);
+        saved.FeeHeads.Single().Amount.ShouldBe(1251m);
         saved.CollectionPolicyVersionId.ShouldBe(draft.CollectionPolicyVersionId);
         saved.FeeHeads.Single().PaymentTermVersionId.ShouldBe(draft.FeeHeads.Single().PaymentTermVersionId);
         var renamed = await _feeStructures.PatchAsync(draft.Id, Patch(saved.ConcurrencyStamp, new { name = "Later edit" }));

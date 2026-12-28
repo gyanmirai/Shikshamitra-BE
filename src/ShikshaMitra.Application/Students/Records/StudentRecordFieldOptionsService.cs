@@ -132,7 +132,8 @@ public class StudentRecordFieldOptionsService(AdmissionFormDataSourceRegistry re
 		// Distinct final selections retain independent DTO instances, as with independent registry reads.
 		var options = catalogues == null ? catalogue.Options : catalogue.Options.Select(option => new AdmissionFormOptionDto
 		{
-			Value = option.Value, Label = option.Label, DisplayOrder = option.DisplayOrder, IsActive = option.IsActive
+			Value = option.Value, Label = option.Label, DisplayOrder = option.DisplayOrder, IsActive = option.IsActive,
+			BoardId = option.BoardId, BoardLabel = option.BoardLabel, MediumId = option.MediumId, MediumLabel = option.MediumLabel
 		}).ToList();
 		// Resolve reviewed proposals even when their parent differs from today's parent.
 		var knownLabels = key switch

@@ -15,8 +15,6 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
-using Volo.Abp.BackgroundJobs;
-using Volo.Abp.BlobStoring;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.SettingManagement;
 
@@ -26,25 +24,30 @@ namespace ShikshaMitra.HR.Reports;
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Reports.View)]
 public partial class HrReportingWorkspaceAppService(
 	IRepository<HrReportRun, Guid> runs, IRepository<HrReportRunPage, Guid> pages,
-	HrReportingTemplateService templates, HrReportingAccess access, HrReportingDataReader reader,
+	HrReportingTemplateService templates, HrReportingAccess access,
 	IUserScopeService scopes, HrReportExportScopeAuthorizationService scopeAuthorization, HrReportingCapturedAccess capturedAccess,
-	IBackgroundJobManager jobs, IBlobContainer blobs, HrAuditWriter audit,
+	HrReportingAdmission admission, HrWorkbookFiles files, HrAuditWriter audit,
 	HrReportingTimeZone reportingTimeZone, IRepository<AcademicYear, Guid> years,
 	IRepository<ProfessionalReviewCycle, Guid> cycles, IRepository<EducationMediumStage, Guid> sections, HrUserScopeAccessService hrScope,
-	ProfessionalManagementReadScopeService reviewScope, IRepository<PerformanceReviewAssignment, Guid> assignments)
+	IRepository<PerformanceReviewAssignment, Guid> assignments)
 	: ApplicationService, IHrReportingWorkspaceAppService
 {
+	private HrReportingDataReader Reader => LazyServiceProvider.LazyGetRequiredService<HrReportingDataReader>();
+
 	public async Task<List<HrReportDatasetDto>> GetCatalogueAsync()
 	{
-		var result = new List<HrReportDatasetDto>();
-		foreach (var d in HrReportingCatalogue.Datasets()) if (await access.CanReadAsync(d.Id, UserId())) { if (d.Id == "performance" && !await access.CanReadConfidentialAsync(UserId())) d.Fields.RemoveAll(x => x.Id is "finalScore" or "finalRating"); result.Add(d); }
+		var datasets = HrReportingCatalogue.Datasets();
+		var (allowed, confidential) = await access.ReadCatalogueAccessAsync(UserId(), datasets);
+		var result = datasets.Where(dataset => allowed.Contains(dataset.Id)).ToList();
+		if (!confidential)
+			result.Find(dataset => dataset.Id == "performance")?.Fields.RemoveAll(field => field.Id is "finalScore" or "finalRating");
 		return result;
 	}
 	public async Task<HrReportWorkspaceOptionsDto> GetOptionsAsync(string dataset, string search = "")
 	{
 		await access.EnsureAsync(dataset, UserId());
 		var scope = await scopes.GetUserScopeAsync(UserId());
-		var staff = await reader.EmployeesAsync(dataset, new HrReportParametersDto(), scope);
+		var staff = await Reader.EmployeesAsync(dataset, new HrReportParametersDto(), scope);
 		var departments = await AsyncExecuter.ToListAsync(staff.Where(x => x.Department != null && x.Department != "").Select(x => x.Department!).Distinct().OrderBy(x => x));
 		var yearQuery = await years.GetQueryableAsync();
 		if (!scope.IsAdmin && !scope.HasWildcardAcademicYear) { var ids = scope.AcademicYearIds.ToArray(); yearQuery = yearQuery.Where(x => Enumerable.Contains(ids, x.Id)); }
@@ -64,8 +67,9 @@ public partial class HrReportingWorkspaceAppService(
 		result.Sections = (await AsyncExecuter.ToListAsync(sectionQuery.Select(x => new { x.Id, x.Name }))).Select(x => new HrReportOptionDto { Id = x.Id.ToString(), Label = x.Name }).ToList();
 		if (dataset == "performance")
 		{
+			var reviewScope = LazyServiceProvider.LazyGetRequiredService<ProfessionalManagementReadScopeService>();
 			var reviews = await reviewScope.ApplyAsync(await assignments.GetQueryableAsync());
-			var scopedStaff = await reader.EmployeesAsync(dataset, new HrReportParametersDto(), scope);
+			var scopedStaff = await Reader.EmployeesAsync(dataset, new HrReportParametersDto(), scope);
 			var cycleIds = reviews.Where(x => scopedStaff.Select(e => e.Id).Contains(x.EmployeeId)).Select(x => x.CycleId);
 			result.Cycles = (await AsyncExecuter.ToListAsync((await cycles.GetQueryableAsync()).Where(x => cycleIds.Contains(x.Id)).Select(x => new { x.Id, x.Name }))).Select(x => new HrReportOptionDto { Id = x.Id.ToString(), Label = x.Name }).ToList();
 		}
@@ -80,7 +84,7 @@ public partial class HrReportingWorkspaceAppService(
 		var timezone = await reportingTimeZone.GetAsync();
 		var p = HrReportingEngine.ResolveParameters(input.Definition, input.Parameters, Clock.Now, timezone);
 		var scope = await scopes.GetUserScopeAsync(UserId());
-		var rows = await reader.ReadAsync(input.Definition, p, scope, Clock.Now, timezone);
+		var rows = await Reader.ReadAsync(input.Definition, p, scope, Clock.Now, timezone);
 		var result = HrReportingEngine.Execute(input.Definition, p, rows.Rows);
 		result.Warnings.AddRange(rows.Warnings);
 		return new() { TimeZone = timezone, Columns = result.Columns, Rows = result.Rows.Take(50).ToList(), TotalCount = result.Rows.Count, Totals = result.Totals, Chart = result.Chart, Warnings = ["Preview uses current data. Generate a report to capture a fixed result.", .. result.Warnings] };
@@ -104,8 +108,8 @@ public partial class HrReportingWorkspaceAppService(
 		var run = new HrReportRun(GuidGenerator.Create(), CurrentTenant.Id, UserId(), name, templateId, revision, definition.DataSource,
 			JsonSerializer.Serialize(definition, HrReportingEngine.Json), JsonSerializer.Serialize(p, HrReportingEngine.Json), JsonSerializer.Serialize(scope), Clock.Now);
 		if (PayrollIssuedReportBoundary.IsSalaryDocument(definition.DataSource)) run.ExtraProperties["issuedSalaryDocumentsOnly"] = true;
+		await admission.EnqueueAsync(run.TenantId);
 		await runs.InsertAsync(run, true);
-		await jobs.EnqueueAsync(new HrReportingRunJobArgs { RunId = run.Id, TenantId = run.TenantId, AttemptId = run.AttemptId });
 		await audit.WriteAsync(null, "hr_report_run", run.Id, "HR report", "report_queued", name);
 		return Map(run);
 	}
@@ -139,19 +143,15 @@ public partial class HrReportingWorkspaceAppService(
 		var run = await AuthorizedAsync(id); EnsureReady(run); EnsureFormat(format);
 		if ((format == "excel" && run.ExcelReady) || (format == "pdf" && run.PdfReady)) return;
 		if (!run.QueueExport(format, Clock.Now)) return;
+		await admission.EnqueueAsync(run.TenantId);
 		await runs.UpdateAsync(run, true);
-		await jobs.EnqueueAsync(new HrReportingRenderJobArgs { RunId = run.Id, TenantId = run.TenantId, Format = format });
 	}
-	public async Task<HrReportDownloadDto> DownloadAsync(Guid id, string format)
+	public async Task<HrReportFile> DownloadAsync(Guid id, string format)
 	{
 		var run = await AuthorizedAsync(id); EnsureReady(run); EnsureFormat(format);
 		if (!(format == "excel" ? run.ExcelReady : run.PdfReady)) throw new BusinessException(HRErrorCodes.ReportExportNotReady);
-		return new()
-		{
-			Bytes = await blobs.GetAllBytesAsync(BlobName(run, format)),
-			ContentType = format == "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-			FileName = $"HR-report-{run.CapturedAt:yyyyMMdd}-{run.Id.ToString()[..8]}.{(format == "pdf" ? "pdf" : "xlsx")}"
-		};
+		return await files.OpenAsync(run, format,
+			$"HR-report-{run.CapturedAt:yyyyMMdd}-{run.Id.ToString()[..8]}.{(format == "pdf" ? "pdf" : "xlsx")}");
 	}
 	internal async Task<HrReportRun> AuthorizedAsync(Guid id)
 	{

@@ -1,6 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
-using ShikshaMitra.HR.AttendanceAndLeaves.NotificationHistories;
 using Volo.Abp.EntityFrameworkCore.Modeling;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.Settings;
@@ -12,5 +11,7 @@ public class AutomatedNotificationsConfiguration : IEntityTypeConfiguration<Auto
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "AutomatedNotificationsSettings",
 			ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(x => new { x.TenantId, x.EmployeeAttendanceStatusType }).IsUnique()
+			.HasDatabaseName("IX_HR_AttendanceMail_Status");
 	}
 }

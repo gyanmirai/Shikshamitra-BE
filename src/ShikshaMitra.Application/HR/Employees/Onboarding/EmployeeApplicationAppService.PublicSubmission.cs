@@ -57,6 +57,7 @@ public partial class EmployeeApplicationAppService
 				photoMetadata);
 
 			application = await applicationRepository.UpdateAsync(application, autoSave: true);
+			await notifications.Value.ApplicationSubmittedAsync(application);
 			return EmployeeApplicationProjection.ToDto(application);
 		}
 	}

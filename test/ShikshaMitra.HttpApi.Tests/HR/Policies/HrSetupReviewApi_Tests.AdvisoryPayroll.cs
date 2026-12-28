@@ -13,6 +13,8 @@ using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Data;
+using Volo.Abp.Identity;
+using ShikshaMitra.Security.UserScope;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Security.Claims;
@@ -26,16 +28,17 @@ public partial class HrSetupReviewApi_Tests
 	[InlineData("calendar"), InlineData("attendance"), InlineData("leave"), InlineData("payroll"), InlineData("sample")]
 	public async Task Recording_advisory_review_preserves_succeeded_preview_and_operational_revision(string section)
 	{
-		var school = await SeedAsync(withStaff: true); using var client = As(school);
+		var (school, employeeId) = await SeedIndependentReviewAsync();
+		using var client = As(school);
 		var snapshot = await GetAsync(client, school, section);
-		var preview = await SeedReviewPreviewAsync(school);
+		var preview = await SeedReviewPreviewAsync(school, employeeId);
 		(await PreviewStatusAsync(client, preview.Id)).IsCurrent.ShouldBeTrue();
-		await AssertPreviewGuardAsync(school, preview.Id, current: true);
+		await AssertPreviewGuardAsync(school, employeeId, preview.Id, current: true);
 		(await client.PostAsJsonAsync(Url(school.YearId, section), Record(snapshot))).EnsureSuccessStatusCode();
 		(await GetAsync(client, school, section)).ReviewState.ShouldBe("reviewed");
 		(await PayrollRevisionAsync(school)).ShouldBe(preview.Revision);
 		(await PreviewStatusAsync(client, preview.Id)).IsCurrent.ShouldBeTrue();
-		await AssertPreviewGuardAsync(school, preview.Id, current: true);
+		await AssertPreviewGuardAsync(school, employeeId, preview.Id, current: true);
 	}
 
 	[Theory]
@@ -45,9 +48,10 @@ public partial class HrSetupReviewApi_Tests
 	[InlineData("policy", false), InlineData("policy", true)]
 	public async Task Review_only_saves_are_advisory_but_mixed_real_input_changes_still_invalidate(string change, bool sync)
 	{
-		var school = await SeedAsync(withStaff: true); using var client = As(school);
+		var (school, employeeId) = await SeedIndependentReviewAsync();
+		using var client = As(school);
 		var snapshot = await GetAsync(client, school, "calendar");
-		var preview = await SeedReviewPreviewAsync(school);
+		var preview = await SeedReviewPreviewAsync(school, employeeId);
 		await InAsync(school.TenantId, async services => {
 			var years = services.GetRequiredService<IRepository<AcademicYear, Guid>>();
 			var year = await years.GetAsync(school.YearId);
@@ -68,22 +72,36 @@ public partial class HrSetupReviewApi_Tests
 		var unchanged = change == "review";
 		((await PayrollRevisionAsync(school)) == preview.Revision).ShouldBe(unchanged);
 		(await PreviewStatusAsync(client, preview.Id)).IsCurrent.ShouldBe(unchanged);
-		await AssertPreviewGuardAsync(school, preview.Id, unchanged);
+		await AssertPreviewGuardAsync(school, employeeId, preview.Id, unchanged);
 	}
 
-	private async Task<(Guid Id, Guid Revision)> SeedReviewPreviewAsync(School school)
+	private async Task<(School School, Guid EmployeeId)> SeedIndependentReviewAsync()
+	{
+		var school = await SeedAsync(withStaff: true);
+		var operatorId = Guid.NewGuid();
+		await InAsync(school.TenantId, async services =>
+		{
+			await services.GetRequiredService<IIdentityUserRepository>().InsertAsync(
+				new IdentityUser(operatorId, "payroll", "payroll@example.test", school.TenantId), true);
+			await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+				new UserScopeAssignment(Guid.NewGuid(), school.TenantId, userId: operatorId, description: "Payroll reviewer"), true);
+		});
+		return (school with { ActorId = operatorId }, school.ActorId);
+	}
+
+	private async Task<(Guid Id, Guid Revision)> SeedReviewPreviewAsync(School school, Guid employeeId)
 	{
 		var id = Guid.NewGuid(); var revision = Guid.Empty;
 		await InAsync(school.TenantId, async services => {
 			revision = await services.GetRequiredService<IPayrollInputRevisionStore>().ReadAsync();
-			var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(school.ActorId.ToString())));
+			var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(employeeId.ToString())));
 			var run = new PayrollPreviewRun(id, school.TenantId, school.ActorId, "2026-06", school.YearId, fingerprint, 1, DateTime.UtcNow);
 			run.Start(revision, DateTime.UtcNow); run.Complete("{}", DateTime.UtcNow);
 			await services.GetRequiredService<IRepository<PayrollPreviewRun, Guid>>().InsertAsync(run, true);
 			await services.GetRequiredService<IRepository<PayrollRunItemSnapshot, Guid>>().InsertAsync(
-				new PayrollRunItemSnapshot(Guid.NewGuid(), school.TenantId, run.Month, school.ActorId), true);
+				new PayrollRunItemSnapshot(Guid.NewGuid(), school.TenantId, run.Month, employeeId), true);
 			await services.GetRequiredService<IRepository<PayrollPreviewEmployee, Guid>>().InsertAsync(
-				new PayrollPreviewEmployee(Guid.NewGuid(), school.TenantId, id, school.ActorId, "Synthetic reviewer", "SYNTHETIC-REVIEW", "{}"), true);
+				new PayrollPreviewEmployee(Guid.NewGuid(), school.TenantId, id, employeeId, "Synthetic reviewer", "SYNTHETIC-REVIEW", "{}"), true);
 		});
 		return (id, revision);
 	}
@@ -95,12 +113,12 @@ public partial class HrSetupReviewApi_Tests
 	}
 	private static async Task<PayrollPreviewStatusDto> PreviewStatusAsync(HttpClient client, Guid id) =>
 		(await client.GetFromJsonAsync<PayrollPreviewStatusDto>($"/api/payroll/run/previews/{id}"))!;
-	private Task AssertPreviewGuardAsync(School school, Guid id, bool current) => InAsync(school.TenantId, async services => {
+	private Task AssertPreviewGuardAsync(School school, Guid employeeId, Guid id, bool current) => InAsync(school.TenantId, async services => {
 		using var actor = services.GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity([
 			new Claim(AbpClaimTypes.UserId, school.ActorId.ToString()), new Claim(AbpClaimTypes.TenantId, school.TenantId.ToString())], "SyntheticReview")));
 		var guard = services.GetRequiredService<PayrollPreviewReviewGuard>();
-		if (current) await guard.EnsureCurrentAsync(id, "2026-06", school.YearId, [school.ActorId]);
-		else (await Should.ThrowAsync<BusinessException>(() => guard.EnsureCurrentAsync(id, "2026-06", school.YearId, [school.ActorId])))
+		if (current) await guard.EnsureCurrentAsync(id, "2026-06", school.YearId, [employeeId]);
+		else (await Should.ThrowAsync<BusinessException>(() => guard.EnsureCurrentAsync(id, "2026-06", school.YearId, [employeeId])))
 			.Code.ShouldBe(HRErrorCodes.PayrollPreviewStale);
 	});
 }

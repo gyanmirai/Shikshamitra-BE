@@ -51,10 +51,14 @@ public class ChargeValidationApi_Tests : ChargeApiTestsBase
 		// Same default test user tries to approve — must be rejected by domain guard
 		var response = await Client.PostAsJsonAsync(
 			$"{BaseUrl}/{chargeId}/approve",
-			new ApproveChargeRequest { ApprovalNotes = "Self-approve attempt" },
+			new ApproveChargeRequest
+			{
+				ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), ApprovalNotes = "Self-approve attempt"
+			},
 			JsonOptions);
 
 		response.IsSuccessStatusCode.ShouldBeFalse();
+		(await response.Content.ReadAsStringAsync()).ShouldContain(FinanceChargeErrorCodes.ChargeApproverCannotBeRequestor);
 	}
 
 	[Fact]
@@ -65,10 +69,14 @@ public class ChargeValidationApi_Tests : ChargeApiTestsBase
 
 		var response = await Client.PostAsJsonAsync(
 			$"{BaseUrl}/{chargeId}/reject",
-			new RejectChargeRequest { RejectionReason = "Self-reject attempt" },
+			new RejectChargeRequest
+			{
+				ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), RejectionReason = "Self-reject attempt"
+			},
 			JsonOptions);
 
 		response.IsSuccessStatusCode.ShouldBeFalse();
+		(await response.Content.ReadAsStringAsync()).ShouldContain(FinanceChargeErrorCodes.ChargeApproverCannotBeRequestor);
 	}
 
 	// ── Reference-data validation ─────────────────────────────────────────────
@@ -169,21 +177,28 @@ public class ChargeValidationApi_Tests : ChargeApiTestsBase
 	public async Task Should_Return_Error_Approve_Already_Approved_Charge()
 	{
 		var (chargeId, _, _) = await CreatePendingChargeAsync();
-		using var approverClient = CreateClientAs(Guid.NewGuid());
+		using var approverClient = await CreateReviewerClientAsync();
 
 		// First approval succeeds
 		(await approverClient.PostAsJsonAsync(
 			$"{BaseUrl}/{chargeId}/approve",
-			new ApproveChargeRequest { ApprovalNotes = "First approve" },
+			new ApproveChargeRequest
+			{
+				ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), ApprovalNotes = "First approve"
+			},
 			JsonOptions)).EnsureSuccessStatusCode();
 
 		// Second approval on now-approved charge must fail
 		var secondAttempt = await approverClient.PostAsJsonAsync(
 			$"{BaseUrl}/{chargeId}/approve",
-			new ApproveChargeRequest { ApprovalNotes = "Second approve" },
+			new ApproveChargeRequest
+			{
+				ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), ApprovalNotes = "Second approve"
+			},
 			JsonOptions);
 
 		secondAttempt.IsSuccessStatusCode.ShouldBeFalse();
+		(await secondAttempt.Content.ReadAsStringAsync()).ShouldContain(FinanceChargeErrorCodes.ChargeNotPending);
 	}
 
 	[Fact]
@@ -191,21 +206,28 @@ public class ChargeValidationApi_Tests : ChargeApiTestsBase
 	public async Task Should_Return_Error_Reject_Already_Rejected_Charge()
 	{
 		var (chargeId, _, _) = await CreatePendingChargeAsync();
-		using var rejectorClient = CreateClientAs(Guid.NewGuid());
+		using var rejectorClient = await CreateReviewerClientAsync();
 
 		// First rejection succeeds
 		(await rejectorClient.PostAsJsonAsync(
 			$"{BaseUrl}/{chargeId}/reject",
-			new RejectChargeRequest { RejectionReason = "First rejection" },
+			new RejectChargeRequest
+			{
+				ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), RejectionReason = "First rejection"
+			},
 			JsonOptions)).EnsureSuccessStatusCode();
 
 		// Second rejection on now-rejected charge must fail
 		var secondAttempt = await rejectorClient.PostAsJsonAsync(
 			$"{BaseUrl}/{chargeId}/reject",
-			new RejectChargeRequest { RejectionReason = "Second rejection" },
+			new RejectChargeRequest
+			{
+				ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), RejectionReason = "Second rejection"
+			},
 			JsonOptions);
 
 		secondAttempt.IsSuccessStatusCode.ShouldBeFalse();
+		(await secondAttempt.Content.ReadAsStringAsync()).ShouldContain(FinanceChargeErrorCodes.ChargeNotPending);
 	}
 
 	[Fact]
@@ -213,11 +235,14 @@ public class ChargeValidationApi_Tests : ChargeApiTestsBase
 	public async Task Should_Return_400_Reject_With_Empty_RejectionReason()
 	{
 		var (chargeId, _, _) = await CreatePendingChargeAsync();
-		using var rejectorClient = CreateClientAs(Guid.NewGuid());
+		using var rejectorClient = await CreateReviewerClientAsync();
 
 		var response = await rejectorClient.PostAsJsonAsync(
 			$"{BaseUrl}/{chargeId}/reject",
-			new RejectChargeRequest { RejectionReason = string.Empty },
+			new RejectChargeRequest
+			{
+				ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), RejectionReason = string.Empty
+			},
 			JsonOptions);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);

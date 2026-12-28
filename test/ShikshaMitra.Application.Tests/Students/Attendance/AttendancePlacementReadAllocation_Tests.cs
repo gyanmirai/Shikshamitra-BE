@@ -26,6 +26,7 @@ public class AttendancePlacementReadAllocation_Tests
 		rows[0]!.DivisionId.ShouldBe(a); rows[1]!.DivisionId.ShouldBe(b); rows[^1]!.DivisionId.ShouldBe(b);
 		allocated.ShouldBeLessThan(4L * 1024 * 1024, "Unchanged dated history must not be deserialized for every school date.");
 		member.ChangePlacement(standard, c, 2, new DateTime(2026, 11, 1));
+		member.AttendancePlacementDivisionIds.Order().ShouldBe(new[] { a, b, c }.Order());
 		member.AttendancePlacementOn(new DateTime(2026, 10, 31))!.DivisionId.ShouldBe(b);
 		member.AttendancePlacementOn(new DateTime(2026, 11, 1))!.DivisionId.ShouldBe(c);
 		member.Deactivate(new DateTime(2026, 11, 2));

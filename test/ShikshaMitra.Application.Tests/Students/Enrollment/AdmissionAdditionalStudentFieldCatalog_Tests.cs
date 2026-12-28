@@ -12,8 +12,8 @@ public class AdmissionAdditionalStudentFieldCatalog_Tests
 	[Fact]
 	public void Catalogue_contains_predefined_profile_fields_without_financial_assistance()
 	{
-		AdmissionFormBindingRegistry.Metadata.Count.ShouldBe(107);
-		AdmissionAdditionalStudentFieldCatalog.Metadata.Count.ShouldBe(92);
+		AdmissionFormBindingRegistry.Metadata.Count.ShouldBe(113);
+		AdmissionAdditionalStudentFieldCatalog.Metadata.Count.ShouldBe(93);
 		AdmissionFormBindingRegistry.Metadata["Applicant.ProfilePhoto"].Destination.ShouldBe("studentProfile");
 		AdmissionFormBindingRegistry.Metadata["Preference.Class"].Destination.ShouldBe("capturedAdmissionDetails");
 		AdmissionFormBindingRegistry.Metadata.Keys.ShouldAllBe(key =>

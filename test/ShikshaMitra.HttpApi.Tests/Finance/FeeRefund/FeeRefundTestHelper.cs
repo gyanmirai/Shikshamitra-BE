@@ -4,6 +4,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Finance.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
@@ -47,12 +48,19 @@ public static class FeeRefundTestHelper
 
     // ── Defaults set by test class ctor ──────────────────────────────────────
 
-    public static Guid DefaultAcademicYearId { get; set; }
-    public static Guid DefaultBoardId { get; set; }
-    public static Guid DefaultMediumId { get; set; }
-    public static Guid DefaultMediumStageId { get; set; }
-    public static Guid DefaultStandardId { get; set; }
-    public static Guid DefaultDivisionId { get; set; }
+    // Collections with different factories run concurrently. Keep each test's IDs in its own execution context.
+    private static readonly AsyncLocal<Guid> defaultAcademicYearId = new();
+    public static Guid DefaultAcademicYearId { get => defaultAcademicYearId.Value; set => defaultAcademicYearId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultBoardId = new();
+    public static Guid DefaultBoardId { get => defaultBoardId.Value; set => defaultBoardId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultMediumId = new();
+    public static Guid DefaultMediumId { get => defaultMediumId.Value; set => defaultMediumId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultMediumStageId = new();
+    public static Guid DefaultMediumStageId { get => defaultMediumStageId.Value; set => defaultMediumStageId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultStandardId = new();
+    public static Guid DefaultStandardId { get => defaultStandardId.Value; set => defaultStandardId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultDivisionId = new();
+    public static Guid DefaultDivisionId { get => defaultDivisionId.Value; set => defaultDivisionId.Value = value; }
 
     public static async Task<Guid> SeedStudentOnlyAsync(IServiceProvider services, string? grNumber = null)
     {
@@ -99,6 +107,16 @@ public static class FeeRefundTestHelper
         if (!resolved.HasAnyAccess)
             throw new InvalidOperationException("Seeded refund checker has no effective student scope.");
         await verificationUow.CompleteAsync();
+    }
+
+    /// <summary>
+    /// Refund decisions are limited to administrators and the requester's reporting managers.
+    /// Seeds a scoped reviewer who manages the default test user.
+    /// </summary>
+    public static async Task SeedReviewerAsync(IServiceProvider services, Guid reviewerId)
+    {
+        await SeedCheckerScopeAsync(services, reviewerId);
+        await FinanceReviewerTestHelper.AssignDefaultRequesterAsync(services, reviewerId);
     }
 
     public static async Task SetAdministratorAsync(IServiceProvider services, Guid userId, bool enabled)
@@ -273,14 +291,15 @@ public static class FeeRefundTestHelper
         IReadOnlyCollection<RefundPayoutMethod>? allowedPayoutMethods = null, bool includePaidCharges = false, bool allowPartialRefund = true, bool includePaidLateFee = false,
         double lateFeeAmount = 0, decimal? maximumPerRequest = null, Guid? expenseCategoryId = null, Guid? payingBankAccountId = null,
         bool splitAcrossReceipts = false, decimal? maximumPerStudentYear = null, bool attachCollectionPolicy = false,
-        string? grNumber = null, bool pendingVerification = false)
+        string? grNumber = null, bool pendingVerification = false,
+        RefundAmountMode? amountMode = null, decimal? percentage = null, decimal? fixedAmount = null)
     {
         var studentId = await SeedStudentOnlyAsync(services, grNumber);
         var feeHeadId = await SeedFeeHeadAsync(services);
 
         // Seed DueFee record first
         var dueFeeId = await FeeCollectionTestHelper.SeedDueFeeAsync(services, studentId, feeHeadId, feeAmount);
-        await AttachRefundPolicyAsync(services, studentId, dueFeeId, allowedPayoutMethods, includePaidCharges, allowPartialRefund, includePaidLateFee, maximumPerRequest, expenseCategoryId, payingBankAccountId, maximumPerStudentYear, attachCollectionPolicy);
+        await AttachRefundPolicyAsync(services, studentId, dueFeeId, allowedPayoutMethods, includePaidCharges, allowPartialRefund, includePaidLateFee, maximumPerRequest, expenseCategoryId, payingBankAccountId, maximumPerStudentYear, attachCollectionPolicy, amountMode, percentage, fixedAmount);
 
         await SeedPrincipalCollectionAsync(services, studentId, dueFeeId,
             splitAcrossReceipts ? feeAmount / 2 : feeAmount, lateFeeAmount, pendingVerification);
@@ -427,7 +446,8 @@ public static class FeeRefundTestHelper
 
     private static async Task AttachRefundPolicyAsync(IServiceProvider services, Guid studentId, Guid dueFeeId,
         IReadOnlyCollection<RefundPayoutMethod>? allowedPayoutMethods, bool includePaidCharges = false, bool allowPartialRefund = true, bool includePaidLateFee = false, decimal? maximumPerRequest = null,
-        Guid? expenseCategoryId = null, Guid? payingBankAccountId = null, decimal? maximumPerStudentYear = null, bool attachCollectionPolicy = false)
+        Guid? expenseCategoryId = null, Guid? payingBankAccountId = null, decimal? maximumPerStudentYear = null, bool attachCollectionPolicy = false,
+        RefundAmountMode? amountMode = null, decimal? percentage = null, decimal? fixedAmount = null)
     {
         var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
         using var scope = services.CreateScope();
@@ -448,7 +468,7 @@ public static class FeeRefundTestHelper
                 $"Refund policy {policyId:N}", ($"RP-{policyId:N}")[..20], "API test policy",
                 RefundPolicyStatus.Active, false, RefundFeeHeadScope.AllFeeHeads,
                 [], includePaidCharges, includePaidLateFee, allowPartialRefund,
-                allowPartialRefund ? RefundAmountMode.ManualUpToEligible : RefundAmountMode.RemainingPaidAmount, null, null, maximumPerRequest, maximumPerStudentYear,
+                amountMode ?? (allowPartialRefund ? RefundAmountMode.ManualUpToEligible : RefundAmountMode.RemainingPaidAmount), percentage, fixedAmount, maximumPerRequest, maximumPerStudentYear,
                 RoundingMethodType.None, RefundDeductionType.None, null, null, null,
                 allowedPayoutMethods ?? [RefundPayoutMethod.Cash, RefundPayoutMethod.BankTransfer], 2, expenseCategoryId, payingBankAccountId));
         var snapshot = JsonSerializer.Serialize(policy.ToSnapshot());

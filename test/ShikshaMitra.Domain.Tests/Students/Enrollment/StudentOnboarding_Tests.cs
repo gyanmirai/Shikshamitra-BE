@@ -343,6 +343,33 @@ public class StudentOnboarding_Tests
 		item.Status.ShouldBe(StudentOnboardingStatus.Completed);
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Approved_provisioning_division_change_uses_target_roll_lock(bool targetLocked)
+	{
+		var now = DateTime.UtcNow;
+		var item = CreateCase(now);
+		var source = Guid.NewGuid();
+		var target = Guid.NewGuid();
+		item.RecordPlacement(source, Guid.NewGuid(), now);
+		item.RecordIdentifier(Guid.NewGuid(), 7, now);
+		item.MarkReady(now);
+		item.BeginProvisioning(Guid.NewGuid());
+		item.SetIdentifierLocked("roll", true);
+		item.SetIdentifierLocked("gr", true);
+
+		item.ChangeProvisioningPlacement(item.IntendedBoardId, item.IntendedMediumId, item.IntendedStageId,
+			item.IntendedStandardId, target, Guid.NewGuid(), 4, targetLocked);
+
+		item.DivisionId.ShouldBe(target);
+		item.RollNumber.ShouldBe(4);
+		item.IsIdentifierLocked("roll").ShouldBe(targetLocked);
+		item.IsIdentifierLocked("gr").ShouldBeTrue();
+		if (targetLocked)
+			Should.Throw<BusinessException>(() => item.SynchronizeProvisioningRoll(item.StudentEnrollmentId!.Value, 5));
+	}
+
 	[Fact]
 	public void Editing_a_GR_rule_never_rewinds_its_counter()
 	{

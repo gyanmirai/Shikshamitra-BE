@@ -26,6 +26,11 @@ public class EmployeeListResponse
 
 public class EmployeeSummary
 {
+    public bool HasSubsequentEmployment { get; set; }
+    public bool IsRehire { get; set; }
+    public bool AwaitingRehireApproval { get; set; }
+    public DateOnly? StatusEffectiveDate { get; set; }
+
     [Required]
     public Guid Id { get; set; }
 

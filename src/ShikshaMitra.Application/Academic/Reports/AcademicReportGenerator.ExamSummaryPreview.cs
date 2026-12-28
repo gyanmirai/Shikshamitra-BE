@@ -11,7 +11,7 @@ namespace ShikshaMitra.Academic.Reports;
 
 public partial class AcademicReportGenerator
 {
-    private async Task<AcademicReportPreviewDto?> TryBuildExamSummaryPreviewAsync(AcademicReportRequestDto request, AcademicReportPreviewDto payload)
+    private async Task<AcademicReportPreviewDto?> TryBuildExamSummaryPreviewAsync(AcademicReportRequestDto request, AcademicReportPreviewDto payload, bool exportAllRows = false)
     {
         if (!IsExamSummaryExport(request.ReportType)) return null;
         using var examTracking = examRepository.DisableTracking();
@@ -46,7 +46,7 @@ public partial class AcademicReportGenerator
         else
         {
             payload.Page = request.Page; payload.PageSize = request.PageSize;
-            payload.Rows = rows.Skip(PreviewSkip(request)).Take(request.PageSize).ToList();
+            payload.Rows = exportAllRows ? rows : rows.Skip(PreviewSkip(request)).Take(request.PageSize).ToList();
         }
         return payload;
     }

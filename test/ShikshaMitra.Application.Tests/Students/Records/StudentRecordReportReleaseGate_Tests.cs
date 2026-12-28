@@ -108,6 +108,16 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var completed = await proof.Reports.CreateAsync(ReportProofInput(proof.StudentId)); await proof.Runner.RunAsync(completed.Id);
 		(await proof.Reports.DownloadAsync(completed.Id)).Content.Length.ShouldBeGreaterThan(1000);
 		await ExpireReportProofJobAsync(completed.Id);
+		var retention = GetRequiredService<StudentRecordReportRetentionService>();
+		var repository = GetRequiredService<IRepository<StudentRecordReportJob, Guid>>();
+		var expiredJob = await WithUnitOfWorkAsync(() => repository.GetAsync(completed.Id));
+		var blobName = expiredJob.BlobName.ShouldNotBeNull();
+		var blobs = GetRequiredService<IBlobContainer>();
+		(await blobs.ExistsAsync(blobName)).ShouldBeTrue();
+		await retention.PurgeAsync(DateTimeOffset.UtcNow);
+		await retention.PurgeAsync(DateTimeOffset.UtcNow);
+		(await blobs.ExistsAsync(blobName)).ShouldBeFalse();
+		(await WithUnitOfWorkAsync(() => repository.GetAsync(completed.Id))).BlobName.ShouldBeNull();
 		(await Should.ThrowAsync<BusinessException>(() => proof.Reports.DownloadAsync(completed.Id))).Code.ShouldBe("Students:Records:ReportNotReady");
 		var expired = (await GetReportProofListAsync(proof)).Items.Single(); expired.Status.ShouldBe("Expired"); expired.CanDownload.ShouldBeFalse();
 		var queued = await proof.Reports.CreateAsync(ReportProofInput(proof.StudentId)); await ExpireReportProofJobAsync(queued.Id);
@@ -118,6 +128,30 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		(await Should.ThrowAsync<BusinessException>(() => proof.Reports.DownloadAsync(queued.Id))).Code.ShouldBe("Students:Records:ReportNotReady");
 	});
 
+	[Fact]
+	public Task Record_report_runner_stops_after_persisted_crash_attempts() => RunCertificationScenarioAsync(async () =>
+	{
+		var proof = await CreateReportReleaseProofAsync();
+		using var actor = _principalAccessor.Change(ProfilePrincipal(proof.ActorId));
+		var report = await proof.Reports.CreateAsync(ReportProofInput(proof.StudentId));
+		var repository = GetRequiredService<IRepository<StudentRecordReportJob, Guid>>();
+		var firstLease = DateTimeOffset.UtcNow.AddHours(-2);
+		for (var attempt = 0; attempt < 3; attempt++)
+		{
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var job = await repository.GetAsync(report.Id);
+				job.TryStart(Guid.NewGuid(), firstLease.AddMinutes(21 * attempt)).ShouldBeTrue();
+				await repository.UpdateAsync(job, true);
+			});
+		}
+		await proof.Runner.RunAsync(report.Id);
+		await proof.Runner.RunAsync(report.Id);
+		var stored = await WithUnitOfWorkAsync(() => repository.GetAsync(report.Id));
+		stored.Status.ShouldBe("Failed");
+		stored.ErrorCode.ShouldBe("Students:Records:ReportAttemptsExhausted");
+		stored.BlobName.ShouldBeNull();
+	});
 	[Fact]
 	public Task Record_report_release_async_runner_rechecks_persisted_generation_grant_before_reading_source() => RunCertificationScenarioAsync(async () =>
 	{

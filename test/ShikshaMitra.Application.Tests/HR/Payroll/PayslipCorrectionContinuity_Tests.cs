@@ -134,12 +134,12 @@ public class PayslipCorrectionContinuity_Tests : ShikshaMitraApplicationTestBase
 		var correction = new PayslipCorrection(Guid.NewGuid(), document, Guid.NewGuid(),
 			"Synthetic contribution-period correction", Guid.NewGuid(), "{}");
 		var revision = Guid.NewGuid();
-		correction.Calculate("[]", JsonSerializer.Serialize(new RunPayrollItem
+		correction.Calculate("[]", "[]", JsonSerializer.Serialize(new RunPayrollItem
 		{
 			EmployeeStateInsuranceRuleId = Guid.NewGuid(),
 			EmployeeStateInsuranceCoverageDecision = correctedDecision,
 			EmployeeStateInsuranceNumber = "CORRECTED-ESI"
-		}), revision);
+		}), revision, Guid.NewGuid());
 		correction.Review(revision, Guid.NewGuid(), completedAt);
 		if (apply) correction.Complete(revision, Guid.NewGuid(), completedAt, null, settlementMonth);
 		await GetRequiredService<IRepository<PayslipCorrection, Guid>>().InsertAsync(correction);

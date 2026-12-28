@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.EntityFrameworkCore.Finance.Fees.Receipts;
 using ShikshaMitra.Finance.ConcessionRequests;
+using ShikshaMitra.Finance.FeeRefunds;
 using ShikshaMitra.Finance.Fees.Receipts;
 using ShikshaMitra.Seeders;
 using ShikshaMitra.Students;
@@ -28,8 +29,6 @@ public class ConcessionAutomaticRefundApiTestCollection : ICollectionFixture<Con
 public class ConcessionAutomaticRefundApiTestFactory : ShikshaMitraApiTestFactory
 {
 	public ConcurrentQueue<string> ServerErrors { get; } = new();
-	private static string ConnectionString => Environment.GetEnvironmentVariable("SHIKSHAMITRA_REFUND_TEST_DB")
-		?? throw new InvalidOperationException("Set SHIKSHAMITRA_REFUND_TEST_DB to a disposable migrated PostgreSQL test database.");
 
 	protected override void ConfigureWebHost(IWebHostBuilder builder)
 	{
@@ -38,7 +37,7 @@ public class ConcessionAutomaticRefundApiTestFactory : ShikshaMitraApiTestFactor
 			new Dictionary<string, string?>
 			{
 				[ShikshaMitraSeederProfile.ContextPropertyName] = ShikshaMitraSeederProfile.Minimal,
-				["ConnectionStrings:Default"] = ConnectionString,
+				["ConnectionStrings:Default"] = FeeRefundTestDatabase.ConnectionString,
 			}));
 		builder.ConfigureTestServices(services =>
 		{
@@ -53,12 +52,9 @@ public class ConcessionAutomaticRefundApiTestFactory : ShikshaMitraApiTestFactor
 
 	protected override void ConfigureTestDatabase(IServiceCollection services)
 	{
-		var connection = new Npgsql.NpgsqlConnectionStringBuilder(ConnectionString);
-		if (connection.Host is not ("127.0.0.1" or "localhost" or "::1") ||
-			connection.Database?.StartsWith("refund_workflow_test_", StringComparison.OrdinalIgnoreCase) != true)
-			throw new InvalidOperationException("Concession refund API tests require a disposable loopback refund_workflow_test_ PostgreSQL database.");
+		var connectionString = FeeRefundTestDatabase.ConnectionString;
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(ConnectionString)));
+			UseTestPostgres(context, connectionString)));
 	}
 
 	private class ExceptionLoggerProvider(ConcurrentQueue<string> errors) : ILoggerProvider

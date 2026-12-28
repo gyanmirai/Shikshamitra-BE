@@ -112,7 +112,9 @@ public class ClassManagementDashboardAppService(
 			ProgressItems = BuildProgressItems(normalizedRole, assignedSubjects, chapterProgress),
 			ClassRisks = BuildClassRisks(divisions, standards, activeStudents, classTeachers, teacherNames, chapterProgress),
 			TeacherWorkload = BuildTeacherWorkload(teacherAllocations, teacherNames),
-			ProgressTrend = BuildProgressTrend(averageProgress)
+			ProgressTrend = chapterProgress.Count == 0
+				? new ClassManagementDashboardTrendDto()
+				: new ClassManagementDashboardTrendDto { Labels = ["Now"], Actual = [averageProgress] }
 		};
 
 		return dto;
@@ -318,25 +320,6 @@ public class ClassManagementDashboardAppService(
 		}
 
 		return rows;
-	}
-
-	private static ClassManagementDashboardTrendDto BuildProgressTrend(int averageProgress)
-	{
-		var actual = new List<int>
-		{
-			ClampPercent((int)Math.Round(averageProgress * 0.25)),
-			ClampPercent((int)Math.Round(averageProgress * 0.45)),
-			ClampPercent((int)Math.Round(averageProgress * 0.65)),
-			ClampPercent((int)Math.Round(averageProgress * 0.82)),
-			ClampPercent(averageProgress)
-		};
-
-		return new ClassManagementDashboardTrendDto
-		{
-			Labels = ["Week 1", "Week 2", "Week 3", "Week 4", "Now"],
-			Planned = [20, 40, 60, 80, 100],
-			Actual = actual
-		};
 	}
 
 	private static int CalculateHealthScore(int missingClassTeachers, int missingSubjectTeachers, int capacityRisk, int averageProgress, int divisionCount, int subjectSlots)

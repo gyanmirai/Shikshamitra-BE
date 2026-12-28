@@ -152,9 +152,7 @@ public class AdmissionDirectFamilyMatchService(
 					.Select(applicant => applicant.FamilyId).Distinct());
 				matchedFamilyIds.UnionWith(linkedFamilyIds);
 			}
-			var pendingMatches = await parentApplicants.GetParentContactMatchesAsync(emails, phones);
-			var pendingFamilyIds = await AsyncExecuter.ToListAsync(pendingMatches.Where(applicant =>
-				visibleApplicants.Any(visible => visible.Id == applicant.Id)).Select(applicant => applicant.FamilyId).Distinct());
+			var pendingFamilyIds = await parentApplicants.GetParentContactMatchingFamilyIdsAsync(visibleApplicants, emails, phones);
 			matchedFamilyIds.UnionWith(pendingFamilyIds);
 		}
 		if (matchedFamilyIds.Count == 0) return ([], []);

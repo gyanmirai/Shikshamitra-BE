@@ -20,7 +20,8 @@ public partial class CommunicationAppService
 			(x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.AcademicNormalized &&
 				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.StudentNormalized &&
 				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.FinanceNormalized &&
-				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.TransportNormalized));
+				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.TransportNormalized &&
+				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.HRNormalized));
 
 	private async Task<GenericPayloadQueries> GetGenericPayloadQueriesAsync(Guid? academicYearId = null, bool requireYearWideScope = false)
 	{

@@ -37,7 +37,8 @@ public partial class LeaveManagementController
 		[FromQuery] string? status = null,
 		[FromQuery] Guid? leavePolicyId = null,
 		[FromQuery] string? paidType = null,
-		[FromQuery] Guid? employeeId = null)
+		[FromQuery] Guid? employeeId = null,
+		[FromQuery] bool creditPending = false)
 	{
 		var input = new LeaveManagementGetListInput
 		{
@@ -49,7 +50,8 @@ public partial class LeaveManagementController
 			Status = ParseStatus(status),
 			EmployeeId = employeeId,
 			LeavePolicyId = leavePolicyId,
-			PaidType = paidType
+			PaidType = paidType,
+			CreditPending = creditPending
 		};
 		var result = await _leaveManagementAppService.GetListAsync(input);
 		return LeaveManagementContractMapper.ToListResponse(result, page, pageSize);

@@ -74,6 +74,7 @@ public class AdmissionReviewCommandService(AdmissionReviewAccessService access, 
 			JsonSerializer.Serialize(checklist, AdmissionReviewEvidenceService.JsonOptions), CurrentUser.Id!.Value, DateTime.UtcNow), false);
 		work.Record(status == "assignment" ? "draft" : status);
 		await workItems.UpdateAsync(work, false);
+		state.Context.Application.RecordRelatedChange();
 		await applications.UpdateAsync(state.Context.Application, false);
 		await activities.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("AdmissionReviewRecorded",
 			$"Review {status} recorded for {state.Context.Stage.Name}.", state.Context.Application.ApplicantId, state.Context.Application.Id), false);

@@ -86,11 +86,7 @@ public partial class StudentAttendanceApi_Tests
 		(await denied.Content.ReadAsStringAsync()).ShouldContain("StudentOutsideDatedRoster");
 		if (offset == 0)
 		{
-			var update = Input(context, division, date, roster, active.StudentId, AttendanceStatus.Absent);
-			update.CorrectionReason = "Verified visible student's absence";
-			update.Submit = true;
-			var saved = await Client.PostAsJsonAsync($"{AttendanceBaseUrl}/mark", update, JsonOptions);
-			saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+			await ApplyVisibleAttendanceCorrectionAsync(context, division, date, active.StudentId, roster, "Verified visible student's absence");
 		}
 		await AssertAttendanceHistoryAndRegisterAsync(context, division, date, hidden.StudentId, AttendanceStatus.Present);
 		(await ReadAttendancePersistenceSnapshotAsync(context, division, date, hidden.StudentId)).ShouldBe(before);
@@ -129,15 +125,30 @@ public partial class StudentAttendanceApi_Tests
 		roster = await ReadRosterAsync(context, division, date);
 		roster.NeedsReview.ShouldBeFalse();
 		await AssertDailyProjectionMatchesRosterAsync(context, division, date, roster);
-		var correction = Input(context, division, date, roster, active.StudentId, AttendanceStatus.Absent);
-		correction.CorrectionReason = "Verified classroom observation";
-		correction.Entries[0].Remarks = "Corrected visible student only";
-		correction.Submit = true;
-		var corrected = await Client.PostAsJsonAsync($"{AttendanceBaseUrl}/mark", correction, JsonOptions);
-		corrected.StatusCode.ShouldBe(HttpStatusCode.OK, await corrected.Content.ReadAsStringAsync());
+		await ApplyVisibleAttendanceCorrectionAsync(context, division, date, active.StudentId, roster, "Verified classroom observation");
 		(await ReadAttendancePersistenceSnapshotAsync(context, division, date, hidden.StudentId)).ShouldBe(afterSubmission);
 		await AssertAttendanceHistoryAndRegisterAsync(context, division, date, hidden.StudentId, hiddenStatus, halfDay: !pending);
 		(await ReadRosterAsync(context, division, date)).Students.Single().Status.ShouldBe(AttendanceStatus.Absent);
+	}
+
+	private async Task ApplyVisibleAttendanceCorrectionAsync(SeededDivisionContext context, Guid division, DateTime date,
+		Guid studentId, StudentAttendanceListDto roster, string reason)
+	{
+		var response = await Client.PostAsJsonAsync($"{AttendanceBaseUrl}/corrections", new AttendanceCorrectionInput
+		{
+			AcademicYearId = context.AcademicYearId, StandardId = context.StandardId, DivisionId = division,
+			Date = DateTime.SpecifyKind(date.Date, DateTimeKind.Local), StudentId = studentId,
+			Status = AttendanceStatus.Absent, Revision = roster.Revision, OperationId = Guid.NewGuid(), Reason = reason
+		}, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var request = (await response.Content.ReadFromJsonAsync<AttendanceCorrectionDto>(JsonOptions))!;
+		request.Status.ShouldBe("Pending");
+		var reviewerId = Guid.NewGuid();
+		await SeedDivisionScopeAsync(reviewerId, division, context.AcademicYearId);
+		using var reviewer = CreateClientAs(reviewerId);
+		var decision = await reviewer.PostAsJsonAsync($"{AttendanceBaseUrl}/corrections/{request.Id}/approve",
+			new AttendanceCorrectionDecisionInput { Revision = request.Revision, Reason = "Verified visible attendance change" }, JsonOptions);
+		decision.StatusCode.ShouldBe(HttpStatusCode.OK, await decision.Content.ReadAsStringAsync());
 	}
 
 	private async Task AssertDailyProjectionMatchesRosterAsync(SeededDivisionContext context, Guid division, DateTime date,

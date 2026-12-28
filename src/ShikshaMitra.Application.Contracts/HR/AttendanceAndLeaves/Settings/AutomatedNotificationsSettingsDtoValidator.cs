@@ -9,11 +9,7 @@ public class AutomatedNotificationsSettingsDtoValidator : AbstractValidator<Auto
 		RuleFor(x => x.EmployeeAttendanceStatusType).IsInEnum();
 
 		RuleFor(x => x.NotificationMethods)
-			.NotNull()
-			.WithMessage("NotificationMethods are required.")
-			.Must(x => x != null && x.Count > 0)
-			.WithMessage("At least one notification method must be selected.");
-
-		RuleForEach(x => x.NotificationMethods).IsInEnum();
+			.Must(methods => methods is { Count: 1 } && methods.Contains(NotificationMethodType.Email))
+			.WithMessage("Attendance notifications support email only.");
 	}
 }

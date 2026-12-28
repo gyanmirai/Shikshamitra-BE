@@ -29,7 +29,7 @@ public partial class MobileAcademicAppService_Tests
 	public Task Charges_page_separates_verified_pending_waived_and_preserves_legacy_paid() => ChargeEquation();
 	[FamilyFinancePostgresFact]
 	public Task PostgreSQL_family_charges_executes_owned_allocation_queries() => ChargeEquation();
-	private Task ChargeEquation() => WithUnitOfWorkAsync(async () =>
+	private Task ChargeEquation() => WithFamilyFinanceUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, true); using var identity = FinanceIdentity(f.User.Id);
@@ -79,7 +79,7 @@ public partial class MobileAcademicAppService_Tests
 	public Task Charges_filters_counts_categories_and_voids_share_one_authorized_set() => ChargeFilters();
 	[FamilyFinancePostgresFact]
 	public Task PostgreSQL_family_charges_filters_counts_and_pages() => ChargeFilters();
-	private Task ChargeFilters() => WithUnitOfWorkAsync(async () =>
+	private Task ChargeFilters() => WithFamilyFinanceUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, false); using var identity = FinanceIdentity(f.User.Id);
@@ -123,7 +123,7 @@ public partial class MobileAcademicAppService_Tests
 	public Task Charges_history_returns_allocations_and_only_owned_charge_receipts_and_outcomes() => ChargeHistory();
 	[FamilyFinancePostgresFact]
 	public Task PostgreSQL_family_charges_history_joins_actual_receipts_and_refunds() => ChargeHistory();
-	private Task ChargeHistory() => WithUnitOfWorkAsync(async () =>
+	private Task ChargeHistory() => WithFamilyFinanceUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, true); using var identity = FinanceIdentity(f.User.Id);
@@ -161,6 +161,9 @@ public partial class MobileAcademicAppService_Tests
 		WriteFamilyChargeWireSample("charge-detail.json", detail);
 		string payable = detail.Charge.OutstandingAmount; payable.ShouldBe("800.00", "Refunds do not reopen the charge.");
 	});
+	// Creating an academic year takes a PostgreSQL transaction lock, so seeding there needs a transactional unit of work.
+	private Task WithFamilyFinanceUnitOfWorkAsync(Func<Task> action) => WithUnitOfWorkAsync(
+		new Volo.Abp.Uow.AbpUnitOfWorkOptions { IsTransactional = FamilyFinancePostgresHarness.IsEnabled }, action);
 	private static void SetHistoricalProperty(object entity, string name, object value) => entity.GetType().GetProperty(name)!.SetValue(entity, value);
 	private static void WriteFamilyChargeWireSample(string fileName, object dto)
 	{

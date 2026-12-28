@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Volo.Abp.Domain.Repositories;
@@ -21,6 +22,17 @@ public interface ISalarySlipRepository : IRepository<SalarySlip, Guid>
 
 	Task<List<IssuedSalarySummary>> GetIssuedSummariesAsync(
 		string monthYear,
+		IReadOnlyCollection<Guid> employeeIds,
+		CancellationToken cancellationToken = default);
+
+	/// <summary>Sums finalized and paid earnings per employee. Employees without an issued payslip are omitted.</summary>
+	Task<Dictionary<Guid, decimal>> GetIssuedEarningsAsync(
+		IReadOnlyCollection<string> months,
+		IReadOnlyCollection<Guid> employeeIds,
+		CancellationToken cancellationToken = default);
+
+	Task<ILookup<Guid, List<SalarySlipLineItem>>> GetIssuedDeductionsAsync(
+		IReadOnlyCollection<string> months,
 		IReadOnlyCollection<Guid> employeeIds,
 		CancellationToken cancellationToken = default);
 

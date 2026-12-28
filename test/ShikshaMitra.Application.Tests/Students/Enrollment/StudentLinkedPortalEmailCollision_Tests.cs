@@ -68,7 +68,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var fixture = await CreateSiblingParentOnboardingFixtureAsync(); var parent = await AddSiblingParentOnboardingSourceAsync(fixture, "father");
 		await ConfirmSiblingParentOnboardingAsync(fixture, parent);
 		var service = GetRequiredService<IStudentOnboardingAppService>();
-		await service.ActivateAsync(fixture.Case.Id, new() { ConcurrencyStamp = fixture.Case.ConcurrencyStamp, IdempotencyKey = "shared-opposite-mailbox" });
+		await service.ActivateAsync(fixture.Case.Id, new() { ConcurrencyStamp = fixture.Case.ConcurrencyStamp,
+			IdempotencyKey = "shared-opposite-mailbox", SiblingParentSelection = ParentSelection(fixture, parent) });
 		var email = $"other-child-{Guid.NewGuid():N}@example.test";
 		await WithUnitOfWorkAsync(async () =>
 		{

@@ -50,7 +50,7 @@ public sealed class PayslipSchoolSettingsAttachFactory : PayslipSchoolSettingsTe
 			connection.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)
 			throw new InvalidOperationException("School settings tests require a disposable loopback payroll_tests_* database.");
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(connection.ConnectionString)));
+			UseTestPostgres(context, connection.ConnectionString)));
 	}
 }
 

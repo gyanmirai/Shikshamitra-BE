@@ -34,10 +34,11 @@ public class ChargeBatchLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) :
 {
 	private const string Url = "/api/charges";
 	private readonly Guid _checkerId = Guid.NewGuid();
+	private readonly Guid _makerId = Guid.NewGuid();
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Every_category_starts_pending_and_rejection_has_its_own_inbox()
+	public async Task Approval_required_staff_charge_starts_pending_and_rejection_has_its_own_inbox()
 	{
 		var chargeId = await CreateBatchAsync();
 		var detail = await ReadAsync(chargeId);
@@ -158,27 +159,45 @@ public class ChargeBatchLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) :
 				$"Charge revenue {categoryId:N}", AccountHeadType.Income, null, null);
 			await provider.GetRequiredService<IRepository<AccountHead, Guid>>().InsertAsync(account);
 			var income = new TransactionCategory(Guid.NewGuid(), tenantId, Factory.SeededAcademicYearId,
-				TransactionType.Income, $"Charge income {categoryId:N}", null, defaultAccountHeadId: account.Id);
+				TransactionType.Income, $"CI {categoryId:N}", null, defaultAccountHeadId: account.Id);
 			await provider.GetRequiredService<IRepository<TransactionCategory, Guid>>().InsertAsync(income);
 			var category = new ChargeCategory(categoryId, tenantId, Factory.SeededAcademicYearId,
-				$"Charge category {categoryId:N}", false, null);
+				$"Charge category {categoryId:N}", true, null);
 			category.SetAccountingMapping(income.Id, account.Id);
 			await provider.GetRequiredService<IRepository<ChargeCategory, Guid>>().InsertAsync(category);
 			var checkerName = $"charge-checker-{_checkerId:N}";
+			var roles = provider.GetRequiredService<IRepository<IdentityRole, Guid>>();
+			var adminRole = await roles.FindAsync(role => role.Name == "admin") ??
+				await roles.InsertAsync(new IdentityRole(Guid.NewGuid(), "admin", tenantId), autoSave: true);
+			var checker = new IdentityUser(_checkerId, checkerName, $"{checkerName}@example.test", tenantId);
+			checker.AddRole(adminRole.Id);
+			var makerRole = await roles.FindAsync(role => role.Name == "charge-maker") ??
+				await roles.InsertAsync(new IdentityRole(Guid.NewGuid(), "charge-maker", tenantId), autoSave: true);
+			var makerName = $"charge-maker-{_makerId:N}";
+			var maker = new IdentityUser(_makerId, makerName, $"{makerName}@example.test", tenantId);
+			maker.AddRole(makerRole.Id);
 			var identityContext = provider.GetRequiredService<ShikshaMitraDbContext>();
-			await identityContext.Set<IdentityUser>().AddAsync(
-				new IdentityUser(_checkerId, checkerName, $"{checkerName}@example.test", tenantId));
+			await identityContext.Set<IdentityUser>().AddAsync(checker);
+			await identityContext.Set<IdentityUser>().AddAsync(maker);
 			await identityContext.SaveChangesAsync();
 			await provider.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
 				new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: _checkerId, description: "Charge test checker scope"));
+			await provider.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+				new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: _makerId, description: "Charge test maker scope"));
 		});
 		await InTenantAsync(async provider =>
 		{
 			var scopes = provider.GetRequiredService<IUserScopeService>();
 			await scopes.InvalidateUserScopeCacheAsync(_checkerId);
 			(await scopes.GetUserScopeAsync(_checkerId)).HasAnyAccess.ShouldBeTrue();
+			await scopes.InvalidateUserScopeCacheAsync(_makerId);
+			(await scopes.GetUserScopeAsync(_makerId)).HasAnyAccess.ShouldBeTrue();
+			(await scopes.IsAdminUserAsync(_makerId)).ShouldBeFalse();
 		});
-		var response = await Client.PostAsJsonAsync($"{Url}?academicYearId={Factory.SeededAcademicYearId}", new CreateChargeRequest
+		using var makerClient = CreateClientAs(_makerId);
+		makerClient.DefaultRequestHeaders.Remove(TestAuthHandler.TestRolesHeader);
+		makerClient.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "charge-maker");
+		var response = await makerClient.PostAsJsonAsync($"{Url}?academicYearId={Factory.SeededAcademicYearId}", new CreateChargeRequest
 		{
 			ChargeName = $"Lifecycle {categoryId:N}", ChargeCategoryId = categoryId, Amount = 500m,
 			PurposeDescription = "Charge lifecycle integration test", DueDate = DateTimeOffset.UtcNow.AddDays(30),

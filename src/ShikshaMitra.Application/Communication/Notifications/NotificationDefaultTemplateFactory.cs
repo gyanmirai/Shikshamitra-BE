@@ -13,6 +13,10 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 		CommunicationChannelType channel, string language)
 	{
 		if (!string.Equals(language, "en", StringComparison.OrdinalIgnoreCase)) throw new BusinessException(NotificationErrorCodes.TemplateInvalid);
+		if (HrNotificationContent.Find(definition.EventKey) is { } hr)
+			return new(hr.Subject, channel == CommunicationChannelType.Email
+				? $"<p>Hello {{{{recipient_name}}}},</p><p>{hr.Message}</p><p><a href=\"{{{{source_link}}}}\">View details</a></p><p>{{{{school_name}}}}</p>"
+				: hr.Message);
 		if (definition.EventKey == SchoolScheduleNotificationSource.Event)
 		{
 			const string scheduleSubject = "School schedule notice";

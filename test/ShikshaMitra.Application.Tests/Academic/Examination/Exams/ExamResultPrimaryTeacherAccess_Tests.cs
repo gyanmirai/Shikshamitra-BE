@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Examination.Results;
 using ShikshaMitra.Academic.Reports;
@@ -16,6 +17,50 @@ namespace ShikshaMitra.Academic.Examination.Exams;
 
 public partial class ExamAppService_ScheduleStatus_Tests
 {
+    [Fact]
+    public async Task Exam_mutations_and_reports_respect_the_requested_division()
+    {
+        await WithUnitOfWorkAsync(async () =>
+        {
+            using var school = _currentTenant.Change(TestTenantId);
+            var (exam, _) = await CreateScheduledExamAsync(ExamStatus.Pending);
+            var first = exam.ExamDivisions.Single().DivisionId;
+            var second = await _divisionManager.CreateAsync(exam.StandardId, $"B-{Guid.NewGuid():N}"[..30], 35);
+            await _divisionRepository.InsertAsync(second, autoSave: true);
+            exam.AddDivision(Guid.NewGuid(), second.Id);
+            await _examRepository.UpdateAsync(exam, autoSave: true);
+
+            var userId = Guid.NewGuid();
+            await CreateTeacherAsync(userId, Guid.NewGuid().ToString("N"));
+            await _scopeRepository.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TestTenantId,
+                userId: userId, standardId: exam.StandardId, divisionId: first), autoSave: true);
+            await _userScopeService.InvalidateUserScopeCacheAsync(userId);
+
+            using var principal = _currentPrincipalAccessor.Change(BuildTeacherPrincipal(userId));
+            await Should.NotThrowAsync(() => _examAppService.GetScheduleAsync(exam.Id));
+            (await Should.ThrowAsync<BusinessException>(() => _examAppService.DeleteAsync(exam.Id)))
+                .Code.ShouldBe(UserScopeErrorCodes.AccessDenied);
+            (await Should.ThrowAsync<BusinessException>(() => _examAppService.PublishMarksAsync(exam.Id, second.Id)))
+                .Code.ShouldBe(UserScopeErrorCodes.AccessDenied);
+            var resultService = GetRequiredService<IExamResultAppService>();
+            (await Should.ThrowAsync<BusinessException>(() => resultService.GetReadinessAsync(exam.Id, second.Id)))
+                .Code.ShouldBe(UserScopeErrorCodes.AccessDenied);
+
+            var reports = GetRequiredService<IAcademicReportAppService>();
+            AcademicReportRequestDto Request(List<Guid>? divisions = null) => new()
+            {
+                ReportType = "result list",
+                Filters = new() { ExamId = exam.Id, DivisionIds = divisions }
+            };
+            var preview = await reports.PreviewAsync(Request());
+            preview.NormalizedFilters.DivisionIds.ShouldBe([first]);
+            (await Should.ThrowAsync<BusinessException>(() => reports.PreviewAsync(Request([second.Id]))))
+                .Code.ShouldBe(UserScopeErrorCodes.AccessDenied);
+            (await Should.ThrowAsync<BusinessException>(() => reports.CreateExportAsync(Request([second.Id]))))
+                .Code.ShouldBe(UserScopeErrorCodes.AccessDenied);
+        });
+    }
+
     [Fact]
     public async Task Result_Preview_Should_Allow_Primary_Teacher_With_Unrelated_ClassTeacher_Scope()
     {

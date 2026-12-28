@@ -33,6 +33,7 @@ internal sealed class LeaveManagementPageRow
 	public TimeOnly? ApprovedExpectedWorkEnd { get; init; }
 	public string? ApprovedSchoolTimeZoneId { get; init; }
 	public required decimal ApprovedLeaveUnits { get; init; }
+	public bool CreditPending { get; init; }
 	public required string? Description { get; init; }
 	public required string? RejectionReason { get; init; }
 	public string? ApprovalRemarks { get; init; }
@@ -40,7 +41,7 @@ internal sealed class LeaveManagementPageRow
 	public required bool HasAttachment { get; init; }
 }
 
-internal static class LeaveManagementProjection
+internal static partial class LeaveManagementProjection
 {
 	public static readonly Expression<Func<EmployeeLeave, LeaveManagementPageRow>> Row = x =>
 		new LeaveManagementPageRow
@@ -66,6 +67,7 @@ internal static class LeaveManagementProjection
 			ApprovedExpectedWorkEnd = x.ApprovedExpectedWorkEnd,
 			ApprovedSchoolTimeZoneId = x.ApprovedSchoolTimeZoneId,
 			ApprovedLeaveUnits = x.ApprovedLeaveUnits,
+			CreditPending = x.PendingCreditUnits > 0m,
 			Description = x.Description,
 			RejectionReason = x.RejectionReason,
 			ApprovalRemarks = x.ApprovalRemarks,
@@ -94,6 +96,7 @@ internal static class LeaveManagementProjection
 			HalfDay = leave.HalfDay,
 			HalfDaySession = leave.HalfDaySession,
 			ApprovedLeaveUnits = units.ApprovedLeaveUnits,
+			CreditPending = leave.CreditPending,
 			MediumStageName = string.Empty,
 			Description = leave.Description ?? "",
 			Remarks = leave.RejectionReason ?? leave.ApprovalRemarks,

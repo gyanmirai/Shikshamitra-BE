@@ -17,7 +17,6 @@ public class TakeAttendanceAppService(
 	TakeAttendanceDayReader dayReader,
 	TakeAttendanceSaveWorkflow saveWorkflow,
 	TakeAttendanceAccessService accessService,
-	TakeAttendanceHolidayReader holidayReader,
 	HrAvailabilityWriteGuard availability)
 	: ApplicationService, ITakeAttendanceAppService
 {
@@ -47,14 +46,6 @@ public class TakeAttendanceAppService(
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
 		TakeAttendanceAccessService.EnsureTenantWideDayLockAllowed(scope);
 		await availability.LockAndEnsureAvailableAsync();
-		var holiday = await holidayReader.FindHolidayAsync(dateOnly);
-		if (holiday != null)
-		{
-			throw new BusinessException(HRErrorCodes.TakeAttendanceHolidayNotAllowed)
-				.WithData("attendanceDate", dateOnly)
-				.WithData("holidayName", holiday.HolidayName);
-		}
-
 		if (await staffAttendanceDayLockRepository.FindAsync(dateOnly) != null)
 		{
 			return;

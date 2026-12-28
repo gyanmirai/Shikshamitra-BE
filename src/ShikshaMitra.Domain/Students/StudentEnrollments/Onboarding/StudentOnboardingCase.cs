@@ -238,13 +238,15 @@ public partial class StudentOnboardingCase : FullAuditedAggregateRoot<Guid>, IMu
 	}
 
 	public void ChangeProvisioningPlacement(Guid boardId, Guid mediumId, Guid stageId, Guid standardId,
-		Guid divisionId, Guid reservationId, int rollNumber)
+		Guid divisionId, Guid reservationId, int rollNumber, bool targetRollLocked)
 	{
 		if (Status is StudentOnboardingStatus.Completed or StudentOnboardingStatus.Cancelled || !StudentEnrollmentId.HasValue)
 			throw new BusinessException(StudentOnboardingErrorCodes.CaseNotEditable);
 		if (rollNumber <= 0) throw new BusinessException(StudentOnboardingErrorCodes.RollNumberInvalid);
-        if (RollNumber.HasValue && RollNumber != rollNumber && IsIdentifierLocked("roll"))
-            throw new BusinessException("Students:Onboarding:IdentifierLocked");
+		var divisionChanged = DivisionId != divisionId;
+		if (!divisionChanged && RollNumber.HasValue && RollNumber != rollNumber && IsIdentifierLocked("roll"))
+			throw new BusinessException("Students:Onboarding:IdentifierLocked");
+		if (divisionChanged) SetIdentifierLocked("roll", targetRollLocked);
 		IntendedBoardId = boardId; IntendedMediumId = mediumId; IntendedStageId = stageId;
 		IntendedStandardId = standardId; DivisionId = divisionId; SeatReservationId = reservationId;
 		RollNumber = rollNumber;

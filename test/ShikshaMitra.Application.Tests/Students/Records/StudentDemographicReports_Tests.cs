@@ -85,6 +85,25 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		worksheet.Cell("B3").GetDouble().ShouldBe(2);
 		worksheet.Cell("A4").GetString().ShouldBe("Grand total");
 		worksheet.Cell("B4").GetDouble().ShouldBe(3);
+
+		var enhancedInput = new StudentRecordReportInput { ReportType = "AgeSummary", AcademicYearId = recorded.AcademicYearId,
+			AgeAsOf = input.AgeAsOf, ListFilters = new() { StandardIds = [offering.StandardId], MinimumAge = 9, MaximumAge = 9 } };
+		var enhancedAge = await reports.PreviewAsync(enhancedInput);
+		enhancedAge.Columns.ShouldBe(["Age (Years)", "Students", "Percentage"]);
+		enhancedAge.Rows.Single()["Percentage"].ShouldBe("100%");
+		await AssertEnhancedStudentListFilesAsync(reports, enhancedInput);
+		enhancedInput.AgeAsOf = null;
+		enhancedInput.ListFilters = new() { StandardIds = [offering.StandardId], Genders = ["Male", "Female"] };
+		enhancedInput.ReportType = "GenderSummary";
+		var distribution = await reports.PreviewAsync(enhancedInput);
+		distribution.Columns.ShouldBe(["Gender", "Students", "Percentage"]);
+		distribution.GrandTotal.ShouldBe(2L);
+		await AssertEnhancedStudentListFilesAsync(reports, enhancedInput);
+		enhancedInput.ReportType = "GenderStrength";
+		var pivot = await reports.PreviewAsync(enhancedInput);
+		pivot.Columns.ShouldBe(["Board", "Medium", "Class", "Division", "Male", "Female", "Other", "Not Recorded", "Total"]);
+		pivot.Rows.Single()["Total"].ShouldBe("2");
+		await AssertEnhancedStudentListFilesAsync(reports, enhancedInput);
 	});
 
 	[Fact]

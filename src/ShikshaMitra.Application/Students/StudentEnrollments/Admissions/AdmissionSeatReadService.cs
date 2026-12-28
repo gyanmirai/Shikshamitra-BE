@@ -49,14 +49,15 @@ public class AdmissionSeatReadService(
 			ConfirmedAt = reservation?.ConfirmedAt, RenewalCount = reservation?.RenewalCount ?? 0,
 			WaitlistPosition = waitlistPosition, ConcurrencyStamp = context.Application.ConcurrencyStamp,
 			PoolConcurrencyStamp = pool?.ConcurrencyStamp, ReservationConcurrencyStamp = reservation?.ConcurrencyStamp,
-			Events = events.Select(Map).ToList(), Blockers = Blockers(policy, status),
-			CanReserve = context.IsActive && policy != null && status is "ready" or "released" or "expired" or "waitlisted" &&
+			Events = events.Select(Map).ToList(), Blockers = context.CanRecoverReservation && policy != null && status != "confirmed"
+				? ["Reserve and confirm the admission seat before finalization."] : Blockers(policy, status),
+			CanReserve = context.CanManageReservation && policy != null && status is "ready" or "released" or "expired" or "waitlisted" &&
 				(remaining > 0 || policy.AllowCapacityOverride),
-			CanConfirm = context.IsActive && policy != null && status == "reserved",
-			CanRenew = context.IsActive && policy?.AllowRenewal == true && status == "reserved" &&
+			CanConfirm = context.CanManageReservation && policy != null && status == "reserved",
+			CanRenew = context.CanManageReservation && policy?.AllowRenewal == true && status == "reserved" &&
 				reservation!.RenewalCount < policy.MaximumRenewals,
 			CanRelease = policy != null && status is "reserved" or "confirmed" or "waitlisted" &&
-				(context.IsActive || status == "confirmed") && context.Application.Status != AdmissionApplicationStatus.AdmissionFinalized,
+				(context.IsActive || status == "confirmed" || context.CanRecoverReservation && status == "reserved") && context.Application.Status != AdmissionApplicationStatus.AdmissionFinalized,
 			CanJoinWaitlist = context.IsActive && policy?.AllowWaitlist == true && remaining == 0 &&
 				status is "ready" or "released" or "expired",
 			CanManageCapacity = context.IsActive && policy?.AllowCapacityOverride == true,

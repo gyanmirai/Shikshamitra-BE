@@ -37,11 +37,118 @@ Run Payroll register and current-preview reads also report `payroll-*` intervals
 These cover routing, authentication and claim resolution, authorization, MVC entry, service entry, academic year, staff scope, and saved preview selection.
 The authorization intervals distinguish policy resolution, the identity and denial check, and the existing permission providers.
 After authorization, the intervals distinguish Swagger middleware, auditing and logging middleware, MVC invoker setup, controller activation, model binding, and the action filters before the body runs.
-The host prepares the Run Payroll service’s dependency graph in a short-lived scope at worker startup.
-The warmup runs no payroll operations and logs its elapsed time.
 Full register reads identify count, page selection, details, and status separately.
 Opening rows omit the full-register phases they skip.
 Action exit and response-header timings show the remaining time after the last recorded read.
+
+## Cold startup
+
+During host construction, ABP generates class proxies for concrete registrations separately from interface interception.
+The [host selector](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ApplicationServiceProxies.cs) skips class generation only for direct application service subclasses in this application with no overridable methods of their own and no use of the inherited policy or localization hooks.
+Interface registrations keep their interceptors.
+Keep the class proxy when adding calls to `CheckPolicyAsync`, `CreateLocalizer` or `L`.
+Run `ApplicationServiceProxy_Tests` after changing service inheritance, these hooks or ABP versions.
+The tests check the compiled application assembly and resolve services through the API host.
+
+When profiling registration, time `builder.Build()` separately from module configuration and application initialization.
+On multicore hosts ABP prepares [default EF repositories](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/DefaultRepositoryRegistration.cs) on a private service collection during module configuration.
+The main thread applies custom repositories first, then adds missing default aliases with their original read-only tracking callbacks.
+Single-processor hosts use ABP's ordinary registration path.
+After ABP upgrades run `RepositoryRegistration_Tests` to compare descriptor order, overrides, lifetimes and callbacks and check both tracking modes on the real host.
+
+During this build the [interceptor cache](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ServiceInterceptorCache.cs) shares ABP's type checks when one implementation backs multiple service registrations.
+Only the built-in authorization, auditing, unit of work, feature and change tracking registrars share results.
+Keyed registrations and custom callbacks keep their original behavior.
+The host restores the callbacks after the build and retains no cache of permissions or service instances.
+After ABP upgrades run `HostStartup_Tests` to compare interceptor order with the original callbacks on every repeated implementation.
+If any registrar starts depending on more than the implementation type, remove it from the cache.
+On multicore hosts [class proxy preparation](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ApplicationServiceProxies.cs) runs alongside module registration.
+Autofac generates the proxy type for concrete application services that still need class interception.
+The same worker prepares the class proxies for ABP's `IdentityUserManager` and `OrganizationUnitManager` because their large virtual APIs otherwise delay container construction.
+The temporary descriptors never enter the container or resolve a service.
+ABP selects the actual interceptors and lifetimes when building the host.
+After Autofac or Castle changes, use `ApplicationServiceProxy_Tests` to check cached type reuse across scopes and independent service instances.
+On multicore hosts [constructor warmup](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/ServiceConstructorWarmup.cs) prepares Autofac constructor invokers on one worker while the host builds its container.
+It reads a snapshot of closed implementation types and never creates a service or calls a factory.
+The host waits for that worker before initialization and uses the ordinary build path on a single processor.
+Run `ServiceConstructorWarmup_Tests` and repeat the paired startup measurements after changing Autofac because reuse of compiled invokers depends on its constructor cache.
+Count generated proxy types in a separate diagnostic run so inspecting the dynamic assembly does not distort first use.
+
+During ABP pre-initialization the API starts one [warmup service](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/HrReadActivationWarmup.cs) using the final container.
+The host monitors that same instance without repeating the work.
+EF can serialize model creation across contexts.
+Prepare the settings model first so startup settings reads can proceed while the main model builds.
+Next prepare the [school access model](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) so the tenant and account checks can run while the main model builds.
+On the same worker, prepare the authentication and directory models and their table mappings in separate scopes.
+Prepare the OpenIddict and audit logging models and their table mappings before resolving the full context.
+This lets the server validate the client and persist the grant audit record while EF builds the full model.
+An audit wait after the grant response can delay a subsequent GET on the same connection.
+Do not request a token or resolve a school during preparation.
+Use `ApiRequestTiming_Tests` to check model order, scope disposal and single execution.
+Compare the end of directory preparation with readiness and the first parsed staff page.
+Check a fresh password grant and its following GET separately because preparing directory metadata first can delay the full model.
+Measure entry to the controller and completion of the first response separately.
+A request can still wait for the main model inside the endpoint.
+Check an inactive school and a disabled login separately and repeat after reactivation to cover both rejection paths.
+Run `AccessReadModel_Tests`, `HostTenantApi_Tests` and `NotificationSelfApi_Tests` for model, routing and account changes.
+The main EF warmup includes the relational model so that a request after warmup can compile without building table mappings.
+A request arriving earlier may still wait for those mappings.
+Keep entity sets on [the main context](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraDbContext.cs) and its partials as getter-only properties backed by `Set<TEntity>()`.
+Adding a setter makes EF initialize that set on every context, including requests that never use it.
+Run `StartupModel_Tests` and `ApiRequestTiming_Tests` after changing set declarations or model preparation.
+The main context batches assembly mappings so EF runs delayed conventions before the remaining provider-specific configuration and query filters.
+Check complex properties, owned JSON and global filters after adding a mapping that depends on discovery order.
+The main context skips unused property attribute conventions for backing fields, length, precision, Unicode, column names and comments.
+Use fluent mappings for those facets or restore the corresponding convention before introducing an attribute on a mapped type.
+After an EF or ABP upgrade, check inherited members and compare runtime and design metadata, filters, converters and schema SQL for PostgreSQL and SQLite.
+Run the [strict snapshot check](../../modules/hr/testing.md#local-payslip-browser-verification) in a separate process from runtime projection tests.
+The [design factory](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraDbContextFactory.cs) and [runtime module](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraEntityFrameworkCoreModule.cs) select different process-wide Npgsql timestamp modes.
+
+In parallel with model preparation, resolve the Run Payroll, attendance register, report workspace, table export and staff search services in that order.
+Then prepare the shared header services for school branding, appraisal deadlines and the inbox in separate disposable scopes.
+These three reads arrived together on HR entry and spent several seconds before their action methods started.
+Keep their preparation sequential and after the primary HR services.
+Check the one-time startup CPU cost separately from steady-state worker CPU.
+No header method runs and no per-user data is cached during preparation.
+The directory endpoints resolve only the service for the current action.
+Run `EmployeeDirectoryActivation_Tests` and the employee HTTP tests after changing that boundary.
+Each step has its own short-lived scope and logs elapsed time.
+
+[Employee session middleware](../../../src/ShikshaMitra.HttpApi.Host/Middleware/EmployeeSessionMiddleware.cs) checks the current school account on each protected API call.
+[AuthenticationDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/AuthenticationDbContext.cs) serves ABP identity stores, current permission denials and portal login eligibility.
+The [request write guard](../../../src/ShikshaMitra.HttpApi.Host/Middleware/RequestWriteGuard.cs) limits password grants to sign-in state, including failed attempts and security logs.
+It rejects identity and business changes during staff list and picker requests.
+[EmployeeDirectoryDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/EmployeeDirectoryDbContext.cs) serves staff, assignment, visibility and shift snapshot queries and rejects tracked changes in every scope.
+The [school session query](../../../src/ShikshaMitra.EntityFrameworkCore/TenantSettings/InitialSetup/EfCoreInitialSetupQuery.cs) uses that same read-only model to read the saved completion flag through the school index without loading the draft.
+Only schools without saved progress need a second statement to check explicit legacy state and then a valid academic structure.
+That statement rechecks progress so a workflow saved between the two reads still takes precedence.
+Check that permission snapshots still reflect deactivation, role removal and explicit denial on the next request.
+Both contexts use the current connection and ABP unit of work.
+Keep migrations and business writes on `ShikshaMitraDbContext`.
+Generic `IdentityUser` and `IdentityRole` repositories use that context and load the same details as ABP's identity repositories.
+`GetAsync` and `FindAsync` include details by default, so pass `includeDetails: false` when only account or role fields are needed.
+Each context type has a fixed model independent of the endpoint, grant type and request order.
+Measure both orders on separate launches and report the password grant and the following page separately.
+In a separate diagnostic run, compare EF context initialization and the first account and directory commands against the end of main model preparation.
+Group commands by context type and confirm neither operation waits for the full application model.
+Compare runtime contention events on the request thread with model initialization and the first account query.
+Keep the PostgreSQL row lock protecting [concurrent sign-ins](../../modules/host-tenants/testing.md#concurrent-sign-ins).
+Run `EmployeeDirectoryModel_Tests` after mapping or provider changes and repeat the [live access checks](../../modules/hr/testing.md#focused-test-map).
+Warmup does not query a school or run a business operation.
+Failures log only the step, elapsed time and exception type.
+Normal requests still resolve their own dependencies and enforce authorization.
+The host can serve requests before warmup completes, so an immediate first request can still wait for model construction.
+
+Measure process entry to host start, first response headers and full body completion separately.
+Compare total time from process entry to a completed first request and repeat with an equal idle interval on both builds.
+Report that interval separately.
+Record context construction, model discovery and configuration, finalization and relational mapping separately.
+Measure their overlap with module initialization and the time until the host starts.
+For the first query on the main context, time `QueryCompilationStarting` through `QueryExecutionPlanned` separately from database execution.
+Avoid logging query expressions, values or tenant details.
+Compare allocations and working set through the first completed request because overlapping work can increase memory at host start.
+Run a fresh process for each first route and compare subsequent requests in the same process.
+The `db` timing omits model discovery, and a successful health check does not establish that the first school request is warm.
 
 ## Slow-request log
 
@@ -49,6 +156,21 @@ Requests taking at least 2,000 ms produce one `SlowApiRequest` warning with:
 `TraceId`, method, parameterized route, status, elapsed time, command count,
 total command time, maximum command time and connection-open time.
 When available, the warning includes the same Run Payroll phase timings as the response.
+
+The [request observer](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/ApiRequestTimingObserver.cs) counts successful EF opens separately from Npgsql connection creation and queue events.
+These fields appear only in the warning.
+
+| Field | Meaning |
+|---|---|
+| `DbOpenCount`, `DbConnectionOpenMs` | Completed EF opens and their total elapsed milliseconds, including checkouts of existing pooled connections |
+| `PgPhysicalOpens`, `PgPhysicalOpenMs` | New physical connections observed on this request and total creation time reported by Npgsql |
+| `PgPoolWaits`, `PgPoolWaitMs` | Requests for a connection that entered the Npgsql queue and total time until leaving that queue |
+
+The counters include Npgsql events on the request's async flow and ignore instrument tags, including pool names.
+Creation and queue intervals can fall inside EF open time, and concurrent waits can overlap.
+Keep the totals separate.
+A fast pooled checkout can increase `DbOpenCount` with zero physical opens or queue waits.
+Check driver instrumentation after upgrades before interpreting missing events as proof of healthy connections.
 
 `PerformanceDiagnostics__SlowRequestMilliseconds` overrides the threshold.
 Zero logs every API request for a short diagnostic run; the default avoids that
@@ -61,7 +183,9 @@ and sensitive-data logging stay disabled.
 |---|---|
 | High `app` and high maximum command time | Database query plan, locks and database resources for that route |
 | High command count and cumulative command time | Repeated reads and avoidable sequential round trips |
-| High `db-open` | Connection-pool saturation and application-to-database connectivity |
+| High `db-open` and `PgPoolWaitMs` | Check concurrent borrowers, transaction lifetimes and cancellation before changing pool capacity |
+| High `db-open` and `PgPhysicalOpenMs` | Compare new connection frequency, connectivity, TLS and database login timings |
+| High `db-open` with little observed queue or creation time | Match runtime queue length, CPU, GC pauses and driver events to the same request interval |
 | High `app` with low recorded database time | Unmeasured processing/dependencies, reader consumption, cold EF initialization or host contention |
 | Low `app` with high browser TTFB | Time before middleware entry, hosting/proxy queues and network path |
 
@@ -70,12 +194,37 @@ request and check cold and warm requests separately before changing hosting,
 pool limits, indexes or caching. Headers and warnings become available only
 after the updated backend is deployed.
 
+## Connection reuse after a quiet period
+
+Six requests for the shared header and Payroll Overview started within 8 ms in a staging trace.
+Two of those calls spent 2.40 and 4.74 seconds respectively creating new physical connections, with no time reported in the driver queue.
+The [API host](../../../src/ShikshaMitra.HttpApi.Host/Settings/DefaultDatabasePool.cs) lets its single-host default pool retain six connections as they are used, capped by the existing maximum.
+The [Npgsql idle pruning rules](https://www.npgsql.org/doc/connection-string-parameters.html#pooling) still apply above this minimum.
+The host does not open six connections at startup.
+Budget for retained sessions per application instance.
+Lifetime expiry, network failure, server-side idle limits and bursts above the retained count can still trigger new connections.
+
+An explicit `Minimum Pool Size`, including zero, overrides the default.
+The policy skips unpooled and multi-host connections and leaves named settings, per-tenant connection strings and the separate migrator unchanged.
+Keep TLS settings, maximum pool size and timeouts intact when comparing traces.
+
+Run [DefaultDatabasePool_Tests](../../../test/ShikshaMitra.HttpApi.Tests/Infrastructure/Safety/DefaultDatabasePool_Tests.cs) to check the registered host options.
+For a local reuse check, use a fresh disposable PostgreSQL pool with six slots, a two-second idle lifetime and one-second pruning interval.
+Hold six connections together, record their `pg_backend_pid()` values, release all six and wait at least five seconds.
+Repeat twice and compare the number of reused processes with the minimum explicitly set to zero and with the host policy.
+Repeat with two slots to verify the maximum wins.
+On staging compare first use and a second pass after the normal idle window, counting physical opens and pool waits separately.
+
 ## Validation
 
 `ApiRequestTiming_Tests` uses an actual SQLite command through EF diagnostics and
 an HTTP test server to check timing headers, unchanged response behavior, absence
 of request/SQL secrets in warnings, non-API bypass, concurrent-request isolation,
 and configured phase timings with normal and short-circuited requests.
+The meter test also checks that physical opens and queue waits are attributed to one request without logging tags.
+When upgrading Npgsql, repeat the check against a disposable local PostgreSQL pool with one slot.
+Hold the first connection, queue a second open, release the first, then repeat with cancellation.
+Verify that both waits have matching queue entry and exit events and a later checkout reuses the connection.
 
 Source: `src/ShikshaMitra.HttpApi.Host/Diagnostics/` and
 `src/ShikshaMitra.HttpApi.Host/Middleware/ApiRequestTimingMiddleware.cs`.

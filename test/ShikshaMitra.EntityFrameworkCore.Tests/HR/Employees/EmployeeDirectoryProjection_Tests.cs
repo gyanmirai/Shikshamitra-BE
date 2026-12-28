@@ -15,10 +15,10 @@ public class EmployeeDirectoryProjection_Tests(ITestOutputHelper output) : Shiks
 	[Fact]
 	public void Directory_page_should_select_display_columns_without_employee_graphs_in_PostgreSQL()
 	{
-		var options = new DbContextOptionsBuilder<ShikshaMitraDbContext>()
+		var options = new DbContextOptionsBuilder<EmployeeDirectoryDbContext>()
 			.UseNpgsql("Host=127.0.0.1;Port=1;Database=translation_only;Username=translation_only;Timeout=1")
 			.Options;
-		using var context = new ShikshaMitraDbContext(options)
+		using var context = new EmployeeDirectoryDbContext(options)
 		{
 			LazyServiceProvider = GetRequiredService<IAbpLazyServiceProvider>()
 		};

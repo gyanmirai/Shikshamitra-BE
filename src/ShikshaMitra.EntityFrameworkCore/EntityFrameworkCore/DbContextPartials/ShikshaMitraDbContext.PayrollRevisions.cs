@@ -10,57 +10,54 @@ using ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Setup;
-using ShikshaMitra.Library.Shared;
 using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<PayrollPreviewRun> PayrollPreviewRuns { get; set; }
-	public DbSet<PayrollPreviewEmployee> PayrollPreviewEmployees { get; set; }
-	public DbSet<PayrollMonthRevision> PayrollMonthRevisions { get; set; }
-	public DbSet<PayrollInputRevision> PayrollInputRevisions { get; set; }
-	public DbSet<PayrollApprovalSettings> PayrollApprovalSettings { get; set; }
-	public DbSet<PayrollSubmission> PayrollSubmissions { get; set; }
-	public DbSet<PayrollSubmissionEmployee> PayrollSubmissionEmployees { get; set; }
-	public DbSet<PayrollEmployeeClaim> PayrollEmployeeClaims { get; set; }
-	public DbSet<PayrollCommandReceipt> PayrollCommandReceipts { get; set; }
+	public DbSet<PayrollPreviewRun> PayrollPreviewRuns => Set<PayrollPreviewRun>();
+	public DbSet<PayrollPreviewEmployee> PayrollPreviewEmployees => Set<PayrollPreviewEmployee>();
+	public DbSet<PayrollMonthRevision> PayrollMonthRevisions => Set<PayrollMonthRevision>();
+	public DbSet<PayrollInputRevision> PayrollInputRevisions => Set<PayrollInputRevision>();
+	public DbSet<PayrollApprovalSettings> PayrollApprovalSettings => Set<PayrollApprovalSettings>();
+	public DbSet<PayrollSubmission> PayrollSubmissions => Set<PayrollSubmission>();
+	public DbSet<PayrollSubmissionEmployee> PayrollSubmissionEmployees => Set<PayrollSubmissionEmployee>();
+	public DbSet<PayrollEmployeeClaim> PayrollEmployeeClaims => Set<PayrollEmployeeClaim>();
+	public DbSet<PayrollCommandReceipt> PayrollCommandReceipts => Set<PayrollCommandReceipt>();
 
 	public override int SaveChanges(bool acceptAllChangesOnSuccess)
 	{
-		ChangeTracker.DetectChanges();
-		LibraryBorrowerScopeEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.Receiving.LibraryReceivingEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.Receiving.LibraryStockImportEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.InventoryVerification.LibraryStockVerificationEvidenceGuard.Validate(this);
-		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
+		LazyServiceProvider?.LazyGetService<IRequestWriteGuard>()?.Validate(ChangeTracker);
+		DetectChangesAndValidateLibraryEvidence();
+		using var authorizationScopeChange = AuthorizationScopeChanges.Invalidate(ChangeTracker, LazyServiceProvider);
 		var changes = ReadInputChanges();
-		if (changes.Length == 0) return SaveGrNumberChanges(acceptAllChangesOnSuccess);
+		if (changes.Length == 0) return SaveEmployeeChanges(acceptAllChangesOnSuccess);
 		using var transaction = Database.CurrentTransaction == null ? Database.BeginTransaction() : null;
 		foreach (var change in changes)
 		{
 			if (change.Payroll) Database.ExecuteSqlInterpolated(InvalidatePayrollInputs(change.Tenant));
 			foreach (var month in change.Months)
 				Database.ExecuteSqlInterpolated(InvalidatePayrollMonth(change.Tenant!.Value, month));
-			if (change.HrSetup) Database.ExecuteSqlInterpolated(InvalidateHrSetup(change.Tenant!.Value));
+			if (change.HrSetup) Database.ExecuteSqlInterpolated(HrSetupRevision.Invalidate(change.Tenant!.Value));
 		}
-		var result = SaveGrNumberChanges(acceptAllChangesOnSuccess);
+		var membership = CaptureGroupsAsync(true, default).GetAwaiter().GetResult();
+		QueueAttendanceMailAsync(true, default).GetAwaiter().GetResult();
+		var result = SaveEmployeeChanges(acceptAllChangesOnSuccess);
+		SaveGroupChangesAsync(membership, true, default).GetAwaiter().GetResult();
 		transaction?.Commit();
 		return result;
 	}
 
 	public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
 	{
-		ChangeTracker.DetectChanges();
-		LibraryBorrowerScopeEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.Receiving.LibraryReceivingEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.Receiving.LibraryStockImportEvidenceGuard.Validate(this);
-		ShikshaMitra.Library.InventoryVerification.LibraryStockVerificationEvidenceGuard.Validate(this);
-		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
+		LazyServiceProvider?.LazyGetService<IRequestWriteGuard>()?.Validate(ChangeTracker);
+		DetectChangesAndValidateLibraryEvidence();
+		using var authorizationScopeChange = AuthorizationScopeChanges.Invalidate(ChangeTracker, LazyServiceProvider);
 		var changes = ReadInputChanges();
-		if (changes.Length == 0) return await SaveGrNumberChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+		if (changes.Length == 0) return await SaveEmployeeChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
 		// The fence and the input write must commit together, including callers without an ABP transaction.
 		await using var transaction = Database.CurrentTransaction == null ? await Database.BeginTransactionAsync(cancellationToken) : null;
 		foreach (var change in changes)
@@ -68,9 +65,12 @@ public partial class ShikshaMitraDbContext
 			if (change.Payroll) await Database.ExecuteSqlInterpolatedAsync(InvalidatePayrollInputs(change.Tenant), cancellationToken);
 			foreach (var month in change.Months)
 				await Database.ExecuteSqlInterpolatedAsync(InvalidatePayrollMonth(change.Tenant!.Value, month), cancellationToken);
-			if (change.HrSetup) await Database.ExecuteSqlInterpolatedAsync(InvalidateHrSetup(change.Tenant!.Value), cancellationToken);
+			if (change.HrSetup) await Database.ExecuteSqlInterpolatedAsync(HrSetupRevision.Invalidate(change.Tenant!.Value), cancellationToken);
 		}
-		var result = await SaveGrNumberChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+		var membership = await CaptureGroupsAsync(false, cancellationToken);
+		await QueueAttendanceMailAsync(false, cancellationToken);
+		var result = await SaveEmployeeChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+		await SaveGroupChangesAsync(membership, false, cancellationToken);
 		if (transaction != null) await transaction.CommitAsync(cancellationToken);
 		return result;
 	}
@@ -111,6 +111,11 @@ public partial class ShikshaMitraDbContext
 		PayrollAdjustment adjustment when entry.State != EntityState.Modified ||
 			Equals(entry.Property(nameof(adjustment.MonthYear)).OriginalValue, adjustment.MonthYear)
 			=> PayrollRunRules.ParseMonth(adjustment.MonthYear).InternalFormat,
+		EmployeeFinalSettlement settlement when entry.State != EntityState.Modified ||
+			Equals(entry.Property(nameof(settlement.PayMonth)).OriginalValue, settlement.PayMonth)
+			=> settlement.PayMonth,
+		// Other months keep their results. Their own calculation reads the decision when it next runs.
+		SalaryTdsDecision decision when entry.State != EntityState.Deleted => decision.RecordedMonth,
 		_ => null
 	};
 
@@ -161,6 +166,9 @@ public partial class ShikshaMitraDbContext
 	internal static bool IsPayrollInput(object entity, Type? entityType = null)
 	{
 		if (entity is PayrollAdjustment adjustment) return !adjustment.IsSystemGenerated;
+		if (entity is EmployeeFinalSettlement) return true;
+		// The leave carries the payroll effect of an early return, and the employee that of an exit correction.
+		if (entity is StaffServiceBookEntry or EmployeeLeaveEarlyReturn or EmployeeExitCorrection) return false;
 		if (entity is EmployeeFamilyMember or NotificationInfo or ShikshaMitra.HR.AttendanceAndLeaves.Settings.AutomatedNotificationsSettings or StaffAttendanceDayLock)
 			return false;
 		if (entity is LeaveYearEndSettlementRun) return false;

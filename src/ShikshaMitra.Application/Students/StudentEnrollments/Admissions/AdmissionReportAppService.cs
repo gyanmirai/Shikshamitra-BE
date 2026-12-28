@@ -29,23 +29,36 @@ public class AdmissionReportAppService(IRepository<StudentRecordReportJob, Guid>
 	private const string AuthorityChanged = "Students:Admissions:ReportAuthorityChanged";
 	private static readonly Dictionary<string, string> ReportTitles = new()
 	{
-		["Overview"] = "Admission Activity Overview",
-		["Inquiry"] = "Inquiry Register and Follow-ups",
-		["Applications"] = "Application Register and Pending Actions",
-		["Documents"] = "Document Verification",
-		["Decisions"] = "Admission Decisions and Finalization"
+		["Overview"] = "Admissions Overview",
+		["Inquiry"] = "Inquiries & Follow-ups",
+		["Applications"] = "Applications & Pending Actions",
+		["Documents"] = "Documents & Verification",
+		["Decisions"] = "Decisions & Finalization"
 	};
 
 	internal static string ReportTitle(string reportType) => ReportTitles[reportType];
 
 	public Task<AdmissionReportOptionsDto> GetOptionsAsync(Guid academicYearId) => options.ReadAsync(academicYearId);
 
+	public async Task<string[]> GetDocumentTypesAsync(Guid academicYearId, string documentSection)
+	{
+		if (documentSection is not ("admissions" or "setup")) throw new BusinessException(AdmissionReportCriteria.InvalidCode);
+		var input = new AdmissionReportInput { ReportType = "Documents", AcademicYearId = academicYearId, DocumentSection = documentSection };
+		AdmissionReportCriteria.Normalize(input);
+		await authority.EnsureReadAsync(input);
+		return await reader.ReadDocumentTypesAsync(input);
+	}
+
 	public async Task<AdmissionReportPreviewDto> PreviewAsync(AdmissionReportInput input)
 	{
 		AdmissionReportCriteria.Normalize(input);
 		await authority.EnsureReadAsync(input);
 		var result = await reader.ReadAsync(input);
-		return new() { Columns = result.Columns, Rows = result.Rows, TotalCount = result.TotalCount, Summary = result.Summary };
+		return new()
+		{
+			Columns = result.Columns, Rows = result.Rows, TotalCount = result.TotalCount,
+			Summary = result.Summary, DecisionQueues = result.DecisionQueues
+		};
 	}
 
 	[Authorize(P.Add)]

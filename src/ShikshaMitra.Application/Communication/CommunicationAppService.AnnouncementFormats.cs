@@ -14,6 +14,23 @@ namespace ShikshaMitra.Application.Communication;
 
 public partial class CommunicationAppService
 {
+	private string AnnouncementDocumentLinks(IReadOnlyList<CommunicationAttachmentDto> attachments)
+	{
+		var configuration = LazyServiceProvider.LazyGetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
+		const string prefix = "/api/files/";
+		var links = new List<string>();
+		foreach (var file in attachments.Where(file => file?.Url?.StartsWith(prefix, StringComparison.Ordinal) == true))
+		{
+			var name = Uri.UnescapeDataString(file.Url[prefix.Length..]);
+			if (string.IsNullOrWhiteSpace(name) || name.Contains("..", StringComparison.Ordinal) ||
+				name.Any(character => character is '/' or '\\' or '?' or '#' || char.IsControl(character))) continue;
+			var link = AnnouncementFormatRenderer.AbsoluteDocumentLink(configuration["App:ClientUrl"],
+				$"/api/communication/documents?file={Uri.EscapeDataString(name)}");
+			if (link != null) links.Add($"{file.Name}: {link}");
+		}
+		return string.Join("\n", links);
+	}
+
 	private const string AnnouncementFormatsKey = "channelFormats";
 
 	public async Task<List<AnnouncementFormatPreviewDto>> PreviewAnnouncementFormatsAsync(Guid academicYearId,

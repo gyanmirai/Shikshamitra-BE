@@ -5,7 +5,7 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<LibraryCustodyHandoff> LibraryCustodyHandoffs { get; set; } = null!;
-	public DbSet<LibraryCustodyItem> LibraryCustodyItems { get; set; } = null!;
-	public DbSet<LibraryCustodyReceipt> LibraryCustodyReceipts { get; set; } = null!;
+	public DbSet<LibraryCustodyHandoff> LibraryCustodyHandoffs => Set<LibraryCustodyHandoff>();
+	public DbSet<LibraryCustodyItem> LibraryCustodyItems => Set<LibraryCustodyItem>();
+	public DbSet<LibraryCustodyReceipt> LibraryCustodyReceipts => Set<LibraryCustodyReceipt>();
 }

@@ -11,6 +11,7 @@ using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
+using Volo.Abp.Users;
 using static ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementRequestRules;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
@@ -22,6 +23,8 @@ public partial class LeaveManagementReader(
 	LeaveSubmitterResolver leaveSubmitterResolver,
 	LeaveMediumStageResolver leaveMediumStageResolver,
 	ReadSafeLeaveUnitResolver readSafeLeaveUnitResolver,
+	IRepository<EmployeeLeaveEarlyReturn, Guid> earlyReturns,
+	ICurrentUser currentUser,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
@@ -53,13 +56,14 @@ public partial class LeaveManagementReader(
 			query.Where(x => x.Id == leaveRequestId).Select(LeaveManagementProjection.Row))
 			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
 		var details = await MapToDetailsDtoAsync(leave);
+		details.EarlyReturn = await FindEarlyReturnAsync(leaveRequestId);
+		if (selfService && details.AttachmentUrl is not null)
+			details.AttachmentUrl = $"/api/leave-management/my/{leave.Id}/attachment";
 		if (target.IsMarked)
 		{
 			details.CanApprove = !selfService &&
 				leave.Status is EmployeeLeaveStatusType.Pending or EmployeeLeaveStatusType.Reviewed &&
 				await leaveActorAccessService.CanApproveMarkedAsync(leave.EmployeeId);
-			if (selfService && details.AttachmentUrl is not null)
-				details.AttachmentUrl = $"/api/leave-management/my/{leave.Id}/attachment";
 		}
 		var academicYearId = leave.AcademicYearId;
 		if (academicYearId.HasValue)
@@ -97,7 +101,8 @@ public partial class LeaveManagementReader(
 			input.AcademicYearId,
 			input.Status,
 			input.LeavePolicyId,
-			ParsePaidType(input.PaidType));
+			ParsePaidType(input.PaidType),
+			CreditPending: input.CreditPending);
 
 		var (totalCount, pageIds) = await employeeLeaveRepository.GetPagedIdsForManagementListAsync(
 			range.Start,

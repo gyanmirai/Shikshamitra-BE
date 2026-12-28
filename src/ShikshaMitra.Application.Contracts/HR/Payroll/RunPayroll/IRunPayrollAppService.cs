@@ -11,6 +11,8 @@ public interface IRunPayrollAppService : IApplicationService
 
 	Task<RunPayrollReadinessSummary> GetReadinessAsync(string month, Guid? academicYearId = null);
 
+	Task<List<PayrollFundingOption>> GetFundingOptionsAsync(Guid academicYearId);
+
 	Task<PayrollLockResponse> LockPayrollAsync(RunPayrollRequest request);
 	Task<PayrollLockResponse?> GetLockResultAsync(Guid operationId);
 
@@ -26,4 +28,6 @@ public interface IRunPayrollAppService : IApplicationService
 	Task<PayrollAdjustmentDto> UpdateAdjustmentAsync(Guid id, PayrollAdjustmentRequest request);
 
 	Task DeleteAdjustmentAsync(Guid id);
+
+	Task RecordNoTdsDueAsync(SalaryTdsDecisionRequest request);
 }

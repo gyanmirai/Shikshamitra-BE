@@ -10,8 +10,8 @@ using P = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions;
 
 namespace ShikshaMitra.Dashboard;
 
-public class DashboardFocusReader(IPermissionChecker permissions, DashboardCollectionsFocusReader collections,
-	DashboardOperationalFocusReader operations, DashboardSavedPayrollReader payroll, ILogger<DashboardFocusReader> logger) : ITransientDependency
+public class DashboardFocusReader(IPermissionChecker permissions, Lazy<DashboardCollectionsFocusReader> collections,
+	Lazy<DashboardOperationalFocusReader> operations, Lazy<DashboardSavedPayrollReader> payroll, ILogger<DashboardFocusReader> logger) : ITransientDependency
 {
 	public async Task<string> ResolvePresentationAsync(string template, string? requested, IEnumerable<string> roles) =>
 		DashboardPresentationPolicy.ResolveStaff(template, requested, roles,
@@ -43,12 +43,12 @@ public class DashboardFocusReader(IPermissionChecker permissions, DashboardColle
 		{
 			switch (focus.Kind)
 			{
-				case "collections": await collections.FillAsync(focus, context, year); break;
-				case "attendance": await operations.FillAttendanceAsync(focus, context, year); break;
-				case "pipeline": await operations.FillAdmissionsAsync(focus, year); break;
-				case "timetable": await operations.FillTimetableAsync(focus, year); break;
+				case "collections": await collections.Value.FillAsync(focus, context, year); break;
+				case "attendance": await operations.Value.FillAttendanceAsync(focus, context, year); break;
+				case "pipeline": await operations.Value.FillAdmissionsAsync(focus, year); break;
+				case "timetable": await operations.Value.FillTimetableAsync(focus, year); break;
 				case "payroll":
-					var saved = await payroll.ReadAsync(summary.DateRange.To![..7], year);
+					var saved = await payroll.Value.ReadAsync(summary.DateRange.To![..7], year);
 					focus.PeriodLabel = saved.Month;
 					focus.AsOfUtc = saved.AsOfUtc;
 					if (saved.Snapshots == 0) { focus.Message = "No saved preview for this month. Calculate readiness in Payroll."; break; }

@@ -80,8 +80,26 @@ public sealed record SchoolScheduleListItem(Guid Id, string Kind, string Title, 
 	SchoolScheduleSlot? Date, bool Recurring, bool CanManage, string Version, int? Invitees, string? Location, string TimeZone, bool AllDay)
 {
 	public List<string> GroupNames { get; init; } = [];
+	public string? DeliveryOccurrenceKey { get; init; }
+	public int? SendingCount { get; init; }
+	public int? SentCount { get; init; }
+	public int? FailedCount { get; init; }
 }
-public sealed record SchoolScheduleWorkspaceResult(List<SchoolScheduleListItem> Items, int TotalCount, Dictionary<string, int> Counts);
+public sealed record SchoolScheduleWorkspaceResult(List<SchoolScheduleListItem> Items, int TotalCount, Dictionary<string, int> Counts)
+{
+	public bool HasSendingDeliveries { get; init; }
+}
+public sealed record SchoolScheduleDeliveryRow(Guid Id, string RecipientName, string RecipientType,
+	CommunicationChannelType Channel, string NotificationType, string Status, DateTimeOffset? SentAt,
+	string? FailureReason, bool CanRetry)
+{
+	public string? GrNumber { get; init; }
+	public string? ClassName { get; init; }
+	public string? DivisionName { get; init; }
+	public DateTimeOffset? LastAttemptAt { get; init; }
+}
+public sealed record SchoolScheduleDeliveryList(int TotalCount, List<SchoolScheduleDeliveryRow> Items, int RetryableCount);
+public sealed record SchoolScheduleDeliveryRetry(Guid AcademicYearId, string? OccurrenceKey, Guid? AttemptId);
 public sealed record SchoolScheduleCalendarItem(Guid Id, string Title, string Kind, bool AllDay, SchoolScheduleSlot Date,
 	string State, bool Recurring, bool CanManage, string Version, int? Invitees, string? Location, string TimeZone)
 {

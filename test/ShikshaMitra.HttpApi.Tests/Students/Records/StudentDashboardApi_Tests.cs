@@ -77,7 +77,7 @@ public class StudentDashboardApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Build_Ready_Reporting_Dashboard_Payload()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var registration = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "ReportingDash");
+		var registration = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Factory, "ReportingDash");
 
 		var response = await Client.PostAsync($"{ReportingPreviewUrl}/refresh", content: null);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
@@ -94,7 +94,8 @@ public class StudentDashboardApi_Tests : ShikshaMitraApiTestBase
 		var payload = JsonSerializer.Deserialize<StudentReportingDashboardDto>(preview.PayloadJson, JsonOptions);
 		payload.ShouldNotBeNull();
 		payload.Kpis.ShouldContain(kpi => kpi.Id == "total-students" && kpi.Value >= 1);
-		payload.Kpis.ShouldContain(kpi => kpi.Id == "registrations" && kpi.Value >= 1);
+		payload.Kpis.ShouldContain(kpi => kpi.Id == "enrolled-students");
+		payload.Kpis.ShouldContain(kpi => kpi.Id == "attendance-rate");
 		payload.Categories.ShouldContain(category => category.Id == "records");
 		payload.Categories.ShouldContain(category => category.Id == "attendance");
 		payload.QuickLinks.ShouldContain(link => link.Id == "student-list");
@@ -102,7 +103,7 @@ public class StudentDashboardApi_Tests : ShikshaMitraApiTestBase
 			point.Registrations >= 1 || point.Enrolled >= 1 || point.Inquiries >= 1);
 		payload.GeneratedAt.ShouldBeGreaterThan(DateTime.MinValue);
 		payload.Kpis.ShouldContain(kpi => kpi.Description != null && kpi.Href != null);
-		payload.Kpis.ShouldContain(kpi => kpi.Label == "Registrations" && kpi.Value >= 1);
+		payload.EnrollmentTrend.ShouldContain(point => point.Registrations >= 1);
 		registration.StudentId.ShouldNotBe(Guid.Empty);
 	}
 

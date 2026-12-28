@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using ShikshaMitra.EntityFrameworkCore;
+using Volo.Abp.EntityFrameworkCore;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms;
@@ -311,7 +313,29 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             var fixture = await CreateCollectibleAdmissionAsync("ExistingFinance");
             await CompleteCollectibleDecisionAsync(fixture.Application.Id);
             var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "legacy-assignment-finalize");
-            await ActivateCollectibleOnboardingAsync(fixture, finalized);
+            // Reproduce pre-admission-account Finance data: activate without the selection,
+            // create the normal assignment, then restore the original captured selection.
+            var legacySelection = await WithUnitOfWorkAsync(async () =>
+            {
+                var application = await _applicationRepository.GetAsync(fixture.Application.Id);
+                var saved = application.ExtraProperties["AdmissionFeeSelection"];
+                application.ExtraProperties.Remove("AdmissionFeeSelection");
+                await _applicationRepository.UpdateAsync(application, true);
+                return saved;
+            });
+            await ActivateCollectibleOnboardingAsync(fixture, finalized, confirmFees: false);
+            (await AccountCountAsync(fixture.Application.Id)).ShouldBe(0);
+            // Legacy school data had an assigned student before Admissions linked the identity.
+            var legacyLink = await WithUnitOfWorkAsync(async () =>
+            {
+                var application = await _applicationRepository.GetAsync(fixture.Application.Id);
+                var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+                var link = (application.StudentId, application.EnrolledStudentId);
+                db.Entry(application).Property(value => value.StudentId).CurrentValue = null;
+                db.Entry(application).Property(value => value.EnrolledStudentId).CurrentValue = null;
+                await db.SaveChangesAsync();
+                return link;
+            });
             var assignments = GetRequiredService<IStudentFeeStructureAppService>();
             var input = new AssignStudentFeeStructureDto
             {
@@ -327,6 +351,15 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
                 StudentId = finalized.StudentId, AcademicYearId = fixture.YearId, IdempotencyKey = "pre-existing-finance-payment",
                 DueFeePayments = [new() { DueFeeId = originalDue.Id, FeeHeadId = originalDue.FeeHeadId, Amount = 300d }],
                 Payments = [new() { PaymentMethod = PaymentMethodEnum.Cash, Amount = 300d }]
+            });
+            await WithUnitOfWorkAsync(async () =>
+            {
+                var application = await _applicationRepository.GetAsync(fixture.Application.Id);
+                application.ExtraProperties["AdmissionFeeSelection"] = legacySelection;
+                var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+                db.Entry(application).Property(value => value.StudentId).CurrentValue = legacyLink.StudentId;
+                db.Entry(application).Property(value => value.EnrolledStudentId).CurrentValue = legacyLink.EnrolledStudentId;
+                await _applicationRepository.UpdateAsync(application, true);
             });
             var admissions = GetRequiredService<IAdmissionFeeCollectionAppService>();
             var first = await admissions.PrepareAsync(fixture.Application.Id, new());
@@ -655,7 +688,6 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             limited.TotalAmount.ShouldBe(30000m);
             limited.Lines.Count.ShouldBe(3);
             (await AccountCountAsync(applicationId)).ShouldBe(0);
-
             var selections = GetRequiredService<IAdmissionFeeSelectionAppService>();
             await selections.SaveAsync(applicationId, new() { StructureId = fixture.StructureId,
                 ConcurrencyStamp = (await selections.GetAsync(applicationId)).ConcurrencyStamp });

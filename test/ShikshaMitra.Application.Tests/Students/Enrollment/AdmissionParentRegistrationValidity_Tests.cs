@@ -56,6 +56,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			staffContext.Request.LastSavedAt.ShouldBe(lastSavedAt);
 			staffContext.Request.DeliveryStatus.ShouldBe("Sent");
 			staffContext.ConcurrencyStamp.ShouldNotBe(reactivation.ConcurrencyStamp);
+			(await _applicationAppService.GetAsync(applicationId)).ConcurrencyStamp.ShouldBe(staffContext.ConcurrencyStamp);
 			staffContext.CanReactivate.ShouldBeFalse();
 			staffContext.CanCopyLink.ShouldBeTrue();
 			(await staff.CopyLinkAsync(applicationId, copy)).ShouldBe(originalLink);
@@ -63,7 +64,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			restored.ExpiresAt.ShouldBe(staffContext.Request.ExpiresAt);
 			restored.Values.ShouldContain(value => value.FieldCode == "NOTE" && value.ValueJson == "\"Saved before expiry\"");
 			restored.SnapshotToken.ShouldNotBe(context.SnapshotToken);
-			(await staff.ReactivateAsync(applicationId, reactivation)).Request!.ExpiresAt.ShouldBe(restored.ExpiresAt);
+			var replay = await staff.ReactivateAsync(applicationId, reactivation);
+			replay.Request!.ExpiresAt.ShouldBe(restored.ExpiresAt);
+			replay.ConcurrencyStamp.ShouldBe(staffContext.ConcurrencyStamp);
 			reactivation.ValidityDays = 14;
 			(await Should.ThrowAsync<BusinessException>(() => staff.ReactivateAsync(applicationId, reactivation))).Code.ShouldBe(AdmissionParentRegistrationErrors.Conflict);
 			var history = (await staff.GetEmailHistoryAsync(applicationId)).Single();

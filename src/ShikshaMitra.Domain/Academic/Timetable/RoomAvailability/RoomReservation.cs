@@ -41,6 +41,10 @@ public class RoomReservation : FullAuditedAggregateRoot<Guid>, IMultiTenant, IUs
     Guid? IUserScopedEntity.StandardId => StandardId;
     Guid? IUserScopedEntity.DivisionId => DivisionId;
 
+    public Guid? GetCalendarMediumId() =>
+        ExtraProperties.TryGetValue("CalendarMediumId", out var value) &&
+        Guid.TryParse(value?.ToString(), out var mediumId) ? mediumId : null;
+
     private RoomReservation()
     {
         // EF materializes these required columns after this ORM constructor.

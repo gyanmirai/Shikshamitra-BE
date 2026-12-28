@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.Calendar.Holidays;
+using ShikshaMitra.HR.Calendar.HolidayTypes;
 using ShikshaMitra.HR.Payroll.Settings;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Policies;
@@ -184,6 +187,51 @@ public class WorkCalendarPolicyApi_Tests : ShikshaMitraApiTestBase
 		range.FromDate.ShouldBe(fromDate);
 		range.ToDate.ShouldBe(toDate);
 		range.DayCount.ShouldBe(5);
+	}
+
+	[Theory]
+	[TestTier(TestTraits.Tiers.Critical)]
+	[InlineData("linked_with_overrides", 1)]
+	[InlineData("snapshot", 0)]
+	public async Task A_holiday_added_to_the_school_calendar_later_reaches_only_linked_calendars(string mode, int added)
+	{
+		var year = await GetAcademicYearDateRangeAsync(Factory.SeededAcademicYearId);
+		using var response = await Client.PostAsJsonAsync(BaseUrl, new CreateUpdateWorkCalendarPolicyDto
+		{
+			AcademicYearId = Factory.SeededAcademicYearId,
+			Name = $"Follows {Guid.NewGuid():N}",
+			Status = "draft",
+			EffectiveFrom = year.StartDate,
+			EffectiveTo = year.EndDate,
+			WeeklyOffPattern = "sunday",
+			CustomWeeklyOffs = [0],
+			HolidaySyncMode = mode
+		}, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var calendar = (await response.Content.ReadFromJsonAsync<WorkCalendarPolicyDto>(JsonOptions))!;
+		calendar.HolidaySyncMode.ShouldBe(mode);
+		var before = await CountAsync();
+
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+		{
+			var type = HolidayType.Create(Guid.NewGuid(), $"School {Guid.NewGuid():N}", "#112233",
+				tenantId: Guid.Parse(TestAuthHandler.TestTenantId));
+			await scope.ServiceProvider.GetRequiredService<IRepository<HolidayType, Guid>>().InsertAsync(type, true);
+			var day = DateOnly.FromDateTime(year.EndDate);
+			await scope.ServiceProvider.GetRequiredService<IRepository<Holiday, Guid>>().InsertAsync(
+				Holiday.Create(Guid.Parse(TestAuthHandler.TestTenantId), Factory.SeededAcademicYearId, "Added later", type.Id, day, day), true);
+		}
+
+		(await CountAsync()).ShouldBe(before + added);
+
+		async Task<int> CountAsync()
+		{
+			var list = await Client.GetFromJsonAsync<JsonElement>(
+				$"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}&search={calendar.Name}&maxResultCount=100", JsonOptions);
+			return list.GetProperty("items").EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == calendar.Id)
+				.GetProperty("holidaySummary").GetProperty("includedCount").GetInt32();
+		}
 	}
 
 	private async Task<(Guid PayrollPolicyId, Guid VersionId)> SeedPayrollVersionWithReferencingAssignmentAsync()

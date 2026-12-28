@@ -21,31 +21,18 @@ namespace ShikshaMitra.Controllers.HR.Employees;
 [Authorize]
 public class EmployeesController : AbpControllerBase
 {
+	private const int MaxEmployeePage = 1_000_000;
 	private const int MaxEmployeePageSize = 500;
 
-	private readonly IEmployeeSearchAppService _searchAppService;
-	private readonly IEmployeeProfileAppService _profileAppService;
-	private readonly ICurrentEmployeeProfileAppService _currentEmployeeProfileAppService;
-	private readonly IEmployeeDashboardAppService _employeeDashboardAppService;
-
-	public EmployeesController(
-		IEmployeeSearchAppService searchAppService,
-		IEmployeeProfileAppService profileAppService,
-		ICurrentEmployeeProfileAppService currentEmployeeProfileAppService,
-		IEmployeeDashboardAppService employeeDashboardAppService)
-	{
-		_searchAppService = searchAppService;
-		_profileAppService = profileAppService;
-		_currentEmployeeProfileAppService = currentEmployeeProfileAppService;
-		_employeeDashboardAppService = employeeDashboardAppService;
-	}
+	private IEmployeeSearchAppService Search => LazyServiceProvider.LazyGetRequiredService<IEmployeeSearchAppService>();
 
 	[HttpGet]
+	[ReadOnlyOperation]
 	[ProducesResponseType(typeof(EmployeeListResponse), StatusCodes.Status200OK)]
 	public virtual async Task<EmployeeListResponse> GetAllEmployeesAsync(
 		[FromQuery] Guid? mediumStageId = null,
 		[FromQuery] string? status = null,
-		[FromQuery, Range(1, int.MaxValue)] int page = 1,
+		[FromQuery, Range(1, MaxEmployeePage)] int page = 1,
 		[FromQuery, Range(1, MaxEmployeePageSize)] int pageSize = 10,
 		[FromQuery] bool? isTeaching = null,
 		[FromQuery] Guid? roleId = null,
@@ -68,18 +55,19 @@ public class EmployeesController : AbpControllerBase
 			Search = search
 		};
 
-		return await _searchAppService.GetFilteredListAsync(input);
+		return await Search.GetFilteredListAsync(input);
 	}
 
 	[HttpGet("options")]
+	[ReadOnlyOperation]
 	[ProducesResponseType(typeof(EmployeeOptionsResponse), StatusCodes.Status200OK)]
 	public Task<EmployeeOptionsResponse> GetEmployeeOptionsAsync(
-		[FromQuery, Range(1, 1000000)] int page = 1,
+		[FromQuery, Range(1, MaxEmployeePage)] int page = 1,
 		[FromQuery, Range(1, 50)] int pageSize = 25,
 		[FromQuery] string? search = null,
 		[FromQuery] string? status = null)
 	{
-		return _searchAppService.GetOptionsAsync(new GetEmployeeListInput
+		return Search.GetOptionsAsync(new GetEmployeeListInput
 		{
 			SkipCount = (page - 1) * pageSize,
 			MaxResultCount = pageSize,
@@ -98,7 +86,7 @@ public class EmployeesController : AbpControllerBase
 			throw new EntityNotFoundException(typeof(EmployeeDetails), Guid.Empty);
 		}
 
-		var employee = await _currentEmployeeProfileAppService.GetCurrentAsync();
+		var employee = await LazyServiceProvider.LazyGetRequiredService<ICurrentEmployeeProfileAppService>().GetCurrentAsync();
 		return MapToEmployeeDetails(employee);
 	}
 
@@ -110,7 +98,7 @@ public class EmployeesController : AbpControllerBase
 		Guid employeeId,
 		[FromQuery] DateTime? date = null)
 	{
-		return await _employeeDashboardAppService.GetAsync(employeeId, date);
+		return await LazyServiceProvider.LazyGetRequiredService<IEmployeeDashboardAppService>().GetAsync(employeeId, date);
 	}
 
 	[HttpGet("{employeeId}")]
@@ -119,7 +107,7 @@ public class EmployeesController : AbpControllerBase
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
 	public virtual async Task<EmployeeDetails> GetEmployeeByIdAsync(Guid employeeId)
 	{
-		return await _profileAppService.GetAsync(employeeId);
+		return await LazyServiceProvider.LazyGetRequiredService<IEmployeeProfileAppService>().GetAsync(employeeId);
 	}
 
 	private static EmployeeDetails MapToEmployeeDetails(EmployeeDto employee)

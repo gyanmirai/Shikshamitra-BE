@@ -22,12 +22,15 @@ namespace ShikshaMitra.Domain.Finance.Policies;
 /// </summary>
 public class CollectionPolicyExceptionWindowAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
+	private static readonly Guid TestTenantId = Guid.Parse("77777777-7777-7777-7777-777777777777");
+
 	private readonly ICollectionPolicyExceptionWindowAppService _windows;
 	private readonly ICollectionPolicyAppService _collectionPolicies;
 	private readonly IGuidGenerator _guidGenerator;
 	private readonly IRepository<AcademicYear, Guid> _academicYearRepository;
 	private readonly IRepository<FeeCategory, Guid> _feeCategoryRepository;
 	private readonly IRepository<FeeHead, Guid> _feeHeadRepository;
+	private readonly IDisposable _tenantScope;
 
 	public CollectionPolicyExceptionWindowAppService_Tests()
 	{
@@ -37,6 +40,14 @@ public class CollectionPolicyExceptionWindowAppService_Tests : ShikshaMitraAppli
 		_academicYearRepository = GetRequiredService<IRepository<AcademicYear, Guid>>();
 		_feeCategoryRepository = GetRequiredService<IRepository<FeeCategory, Guid>>();
 		_feeHeadRepository = GetRequiredService<IRepository<FeeHead, Guid>>();
+		// Finance access requires an active identity in a school, so run as a tenant instead of the host.
+		_tenantScope = GetRequiredService<ICurrentTenant>().Change(TestTenantId);
+	}
+
+	public override void Dispose()
+	{
+		_tenantScope.Dispose();
+		base.Dispose();
 	}
 
 	private static CreateCollectionPolicyExceptionWindowDto SchoolWideWindow(
@@ -56,27 +67,26 @@ public class CollectionPolicyExceptionWindowAppService_Tests : ShikshaMitraAppli
 		// The default fake principal is insufficient for the real Finance scope resolver.
 		// Create explicit synthetic identity/scope evidence, as in the policy fixture.
 		var userId = GetRequiredService<ICurrentUser>().Id!.Value;
-		var tenantId = GetRequiredService<ICurrentTenant>().Id;
 		var users = GetRequiredService<IRepository<IdentityUser, Guid>>();
 		if (await users.FindAsync(userId) == null)
-			await users.InsertAsync(new IdentityUser(userId, "window-editor", "window-editor@example.test", tenantId), true);
+			await users.InsertAsync(new IdentityUser(userId, "window-editor", "window-editor@example.test", TestTenantId), true);
 		var scopes = GetRequiredService<IRepository<UserScopeAssignment, Guid>>();
 		if ((await scopes.GetListAsync(x => x.UserId == userId)).Count == 0)
-			await scopes.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: userId), true);
+			await scopes.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: userId), true);
 		var academicYearId = _guidGenerator.Create();
 		var categoryId = _guidGenerator.Create();
 		var feeHeadId = _guidGenerator.Create();
 		await _academicYearRepository.InsertAsync(new AcademicYear(
-			academicYearId, tenantId, $"Test {academicYearId:N}",
+			academicYearId, TestTenantId, $"Test {academicYearId:N}",
 			new DateTime(2025, 4, 1), new DateTime(2026, 3, 31)), autoSave: true);
 		await _feeCategoryRepository.InsertAsync(new FeeCategory(
-			categoryId, tenantId, academicYearId, $"Category {categoryId:N}", null), autoSave: true);
+			categoryId, TestTenantId, academicYearId, $"Category {categoryId:N}", null), autoSave: true);
 		var incomeCategoryId = await ShikshaMitra.Finance.Fees.FeeHeadAccountingTestData.CreateIncomeCategoryAsync(
 			GetRequiredService<IRepository<ShikshaMitra.Domain.Finance.Accounts.Settings.AccountHead, Guid>>(),
 			GetRequiredService<IRepository<ShikshaMitra.Domain.Finance.Accounts.Settings.TransactionCategory, Guid>>(),
-			academicYearId, tenantId, "Exception Fee");
+			academicYearId, TestTenantId, "Exception Fee");
 		await _feeHeadRepository.InsertAsync(new FeeHead(
-			feeHeadId, tenantId, academicYearId, categoryId, "Tuition Fee",
+			feeHeadId, TestTenantId, academicYearId, categoryId, "Tuition Fee",
 			FeeHeadModule.Finance, false, null, incomeCategoryId), autoSave: true);
 
 		return await _collectionPolicies.CreateAsync(new CreateUpdateCollectionPolicyDto

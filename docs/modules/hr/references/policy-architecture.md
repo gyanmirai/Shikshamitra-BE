@@ -3,7 +3,7 @@ module: hr
 domain: hr-policy-architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-10-27
+updated_on: 2026-12-24
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -15,6 +15,21 @@ TL;DR: use this page for the shared work calendar, attendance policy, payroll po
 ## Purpose
 
 HR uses a shared calendar for dates, but payroll and attendance interpret those dates differently. A calendar holiday is neutral: it says what date is a holiday or event. Attendance policy decides whether attendance is required and how holiday work is handled. Payroll policy decides whether the date affects pay, payroll basis days, or paid/unpaid treatment.
+
+## Effective group membership
+
+Policy selection uses the school date in India when a rule, membership or employee attribute changes.
+Initial group setup provides a baseline for the academic year.
+Under the payroll write lock, compare matching employees before and after edits and store the first prior membership value for each school, year, group, employee and day.
+For an earlier policy date, reverse changes strictly after that date.
+Multiple edits on the same day preserve membership before the first edit and use the latest result for today.
+This history drives policy calculations only.
+Current permissions and staff visibility always use the current access scope.
+
+The assignment impact preview limits the affected employee directory sample to 100.
+Conflicts cover all currently visible affected employees, including those beyond the sample.
+Named details require Staff View and current scope.
+The payroll impact check retains prior employees for affected months even after a permanent exit.
 
 ## Model
 
@@ -121,6 +136,18 @@ Payroll owns paid/unpaid and basis-day behavior. Attendance owns work/non-work, 
 - required attendance with overtime treatment;
 - unpaid or excluded for a part-time employee;
 - overridden for one employee or dynamic employee group through policy assignment.
+
+### Checks before saving
+
+Calendar edits that only change holidays check payroll for months covered by removed and added dates, including linked central dates hidden or restored by an override.
+Unchanged holiday rows retain their identifiers so existing payroll references still resolve.
+Changes to weekly schedules, policy dates, status or sync mode require a full impact check.
+
+When a policy assignment moves, the preview checks both lost and newly covered dates and both groups of staff if the target changes.
+A repair that deactivates competing employee overrides checks each entire displaced period.
+Disabling an override from a specific day checks coverage from that day forward.
+Changing only the leave reference preserves the payroll rules.
+The write transaction checks the proposal and affected overrides again under the school payroll lock.
 
 ## Migration note
 

@@ -199,6 +199,17 @@ public sealed partial class StudentRecordMidnightSchedule_Tests
 		var installment = new PaymentTermInstallment(Guid.NewGuid(), termVersion.Id, 1, "Annual tuition", year.StartDate, year.EndDate, year.StartDate, year.StartDate.AddDays(10), 100m, true, false, allowPartialOverride: true);
 		termVersion.SetInstallments([installment]); termVersion.Publish(year.StartDate, fixture.Actor); term.AddVersion(termVersion);
 		await services.GetRequiredService<IRepository<PaymentTerm, Guid>>().InsertAsync(term, true);
+		var collectionSnapshot = new CollectionPolicySnapshot
+		{
+			PolicyName = "Proration collection " + suffix, PolicyCode = "PRO-COL-" + suffix,
+			Status = CollectionPolicyStatus.Active, AllowOnlineCollection = true
+		};
+		var collectionPolicy = new CollectionPolicy(Guid.NewGuid(), TenantId, fixture.Year, collectionSnapshot.ToUpdateModel());
+		await services.GetRequiredService<IRepository<CollectionPolicy, Guid>>().InsertAsync(collectionPolicy, true);
+		var collectionVersion = new FinancePolicyVersion(Guid.NewGuid(), TenantId, "collection", collectionPolicy.Id, fixture.Year,
+			collectionPolicy.Version, collectionPolicy.PolicyName, "Active", collectionSnapshot.Serialize(), "created");
+		await services.GetRequiredService<IRepository<FinancePolicyVersion, Guid>>().InsertAsync(collectionVersion, true);
+		structure.AttachCollectionPolicy(collectionPolicy.Id, collectionVersion.Id);
 		var detail = new FeeStructureDetail(Guid.NewGuid(), TenantId, structure.Id, head.Id, 12000m, false, false, null, null); detail.AttachPaymentTerm(term.Id, termVersion.Id); structure.AddDetail(detail); structure.Lock();
 		await services.GetRequiredService<IRepository<FeeStructure, Guid>>().UpdateAsync(structure, true);
 		var policy = new ProrationPolicy(Guid.NewGuid(), TenantId, fixture.Year, new("Proration fixture " + suffix, "PRO-" + Guid.NewGuid().ToString("N")[..8], null, ProrationPolicyStatus.Active, false,
@@ -215,6 +226,7 @@ public sealed partial class StudentRecordMidnightSchedule_Tests
 			12000m, policy.Id, version.Id, joining, year.EndDate);
 		due.PreserveAllocation(100m); var paid = Math.Min(6000m, admission.ProratedAmount); due.ApplyPayment(paid);
 		var assignment = new StudentFeeStructure(Guid.NewGuid(), TenantId, fixture.Student, structure.Id, fixture.Year, null, null, ConcessionFeeHeadScope.EntireFeeStructure, [],
+			collectionPolicyId: collectionPolicy.Id, collectionPolicyVersionId: collectionVersion.Id,
 			prorationPolicyId: policy.Id, prorationPolicyVersionId: version.Id, chargeStartDate: joining, chargeEndDate: year.EndDate);
 		assignment.CaptureAssignment(new string('a', 64), JsonSerializer.Serialize(new StudentFeeAssignmentPreviewDto
 		{

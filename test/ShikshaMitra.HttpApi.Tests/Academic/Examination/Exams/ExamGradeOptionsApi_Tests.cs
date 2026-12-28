@@ -50,9 +50,10 @@ public class ExamGradeOptionsApi_Tests : ShikshaMitraApiTestBase
     [Fact]
     public async Task Grade_Options_Should_Include_Grades_After_Row_500_Without_Mark_Or_Student_Detail()
     {
+        await EnsureDefaultTestUserHasTenantWideScopeAsync();
         var fixture = await SeedGradeOptionsAsync();
         using var capture = new GradeOptionQueries();
-        var response = await Client.GetAsync($"{Route}?ExamId={fixture.ExamId}&DivisionId={fixture.DivisionId}&StandardId={fixture.StandardId}");
+        var response = await Client.GetAsync($"{Route}?ExamId={fixture.ExamId}&StandardId={fixture.StandardId}");
         response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         var grades = await response.Content.ReadFromJsonAsync<List<string>>();
         grades.ShouldNotBeNull();
@@ -79,7 +80,9 @@ public class ExamGradeOptionsApi_Tests : ShikshaMitraApiTestBase
         var medium = await db.Set<EducationMedium>().SingleAsync(medium => medium.Id == stage.EducationMediumId);
         var board = await db.Set<EducationBoard>().SingleAsync(board => board.Id == medium.EducationBoardId);
         var tag = Guid.NewGuid().ToString("N")[..8];
-        var division = await services.GetRequiredService<DivisionManager>().CreateAsync(standard.Id, $"Grade lookup {tag}", 600);
+        var divisionManager = services.GetRequiredService<DivisionManager>();
+        var division = await divisionManager.CreateAsync(standard.Id, $"Grade lookup {tag}", 500);
+        var secondDivision = await divisionManager.CreateAsync(standard.Id, $"Grade lookup extra {tag}", 10);
         var scale = new GradingScale(Guid.NewGuid(), tenantId, $"Grade lookup {tag}", "200", medium.Id);
         scale.GradeRanges.Add(new GradeRange(Guid.NewGuid(), scale.Id, 0, 19, "ForeignOnly"));
         scale.GradeRanges.Add(new GradeRange(Guid.NewGuid(), scale.Id, 20, 179, " Z "));
@@ -87,22 +90,24 @@ public class ExamGradeOptionsApi_Tests : ShikshaMitraApiTestBase
         var type = new ExamType(Guid.NewGuid(), tenantId, $"Grade lookup {tag}", null, medium.Id);
         var exam = new Exam(Guid.NewGuid(), type.Id, $"Grade lookup {tag}", standard.Id, tenantId);
         exam.AddDivision(Guid.NewGuid(), division.Id);
+        exam.AddDivision(Guid.NewGuid(), secondDivision.Id);
         var subjects = Enumerable.Range(1, 8).Select(index => new Subject(Guid.NewGuid(), tenantId,
             $"Grade lookup {tag} subject {index}", "#112233", medium.Id)).ToList();
         foreach (var subject in subjects)
             exam.AddSubject(new ExamSubject(Guid.NewGuid(), exam.Id, subject.Id, DateTime.Today, null, null, 100, 35, gradeScalingId: scale.Id));
-        db.AddRange(division, scale, type, exam);
+        db.AddRange(division, secondDivision, scale, type, exam);
         db.AddRange(subjects);
         var students = Enumerable.Range(1, 501).Select(index =>
         {
             var student = new Student(Guid.NewGuid(), tenantId, $"Eligible {index}", null, "Lookup", board.AcademicYearId,
-                board.Id, medium.Id, stage.Id, standard.Id, division.Id, rollNo: index, status: StudentLifeCycleStatusEnum.Admission);
+                board.Id, medium.Id, stage.Id, standard.Id, index == 501 ? secondDivision.Id : division.Id,
+                rollNo: index == 501 ? 1 : index, status: StudentLifeCycleStatusEnum.Admission);
             student.ApproveAdmission();
             return student;
         }).ToList();
         db.AddRange(students);
         db.AddRange(students.Select((student, index) => new ExamMark(Guid.NewGuid(), exam.Id, student.Id, subjects[0].Id,
-            division.Id, index == 500 ? 95 : 40, false, "Not returned", tenantId)));
+            student.DivisionId!.Value, index == 500 ? 95 : 40, false, "Not returned", tenantId)));
         var unapproved = new Student(Guid.NewGuid(), tenantId, "Unapproved", null, "Lookup", board.AcademicYearId,
             board.Id, medium.Id, stage.Id, standard.Id, division.Id, status: StudentLifeCycleStatusEnum.Admission);
         db.Add(unapproved);

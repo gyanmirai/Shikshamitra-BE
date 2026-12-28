@@ -20,17 +20,19 @@ using LessonPlanPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSub
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(IAcademicNotificationSourceAuthorizer))]
+[RemoteService(false), ExposeServices(typeof(TeacherDiaryNotificationSource), typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class TeacherDiaryNotificationSource(IRepository<TeacherDiary, Guid> diaries, IRepository<LessonPlan, Guid> plans,
 	IRepository<Subject, Guid> subjects, AcademicNotificationDivisionReader divisions, TimetableNotificationAudience staff,
 	LessonPlanSubmissionNotification reviewers, AcademicNotificationRuleScopeAccess access, IUserScopeService scopes,
 	IPermissionChecker permissions, IAbpLazyServiceProvider services, IAsyncQueryableExecuter queries,
 	ICurrentTenant tenant, ITenantStore tenants, ICurrentUser current)
-	: INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	: INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	internal const string Type = "Academic.Diary";
 	internal const string EventKey = AcademicNotificationEventKeys.DiaryFollowUpRequested;
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { EventKey });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { EventKey });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken token)
 	{

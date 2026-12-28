@@ -8,7 +8,7 @@ using Permissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePerm
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
 [RemoteService(false)]
-public class SalarySlipAppService(SalarySlipWorkflow workflow, SalarySlipPdfWorkflow pdfWorkflow,
+public class SalarySlipAppService(Lazy<SalarySlipWorkflow> workflow, Lazy<SalarySlipPdfWorkflow> pdfWorkflow,
 	SalarySlipAvailabilityReader availability)
 	: ApplicationService, ISalarySlipAppService
 {
@@ -20,41 +20,41 @@ public class SalarySlipAppService(SalarySlipWorkflow workflow, SalarySlipPdfWork
 	public async Task<SalarySlipDto> GetSalarySlipAsync(Guid employeeId, string monthYear)
 	{
 		await AuthorizationService.CheckAsync(Permissions.View);
-		return await workflow.GetSalarySlipAsync(employeeId, monthYear);
+		return await workflow.Value.GetSalarySlipAsync(employeeId, monthYear);
 	}
 	public async Task<byte[]> GenerateSalarySlipPdfAsync(Guid employeeId, string monthYear)
 	{
 		await AuthorizationService.CheckAsync(Permissions.View);
-		return await pdfWorkflow.GenerateSalarySlipPdfAsync(employeeId, monthYear);
+		return await pdfWorkflow.Value.GenerateSalarySlipPdfAsync(employeeId, monthYear);
 	}
 	public async Task<byte[]> GenerateSalarySlipPreviewPdfAsync(Guid employeeId, string monthYear)
 	{
 		await AuthorizationService.CheckAsync(Permissions.View);
-		return await pdfWorkflow.GenerateSalarySlipPreviewPdfAsync(employeeId, monthYear);
+		return await pdfWorkflow.Value.GenerateSalarySlipPreviewPdfAsync(employeeId, monthYear);
 	}
 	public async Task<SalarySlipDto> GenerateSalarySlipAsync(GenerateSalarySlipInput input)
 	{
 		await AuthorizationService.CheckAsync(Permissions.Add);
-		return await workflow.GenerateSalarySlipAsync(input);
+		return await workflow.Value.GenerateSalarySlipAsync(input);
 	}
 	public async Task<SalarySlipDto> GetAsync(Guid id)
 	{
 		await AuthorizationService.CheckAsync(Permissions.View);
-		return await workflow.GetAsync(id);
+		return await workflow.Value.GetAsync(id);
 	}
 	public async Task<SalarySlipDto> UpdateAsync(Guid id, UpdateSalarySlipInput input)
 	{
 		await AuthorizationService.CheckAsync(Permissions.Add);
-		return await workflow.UpdateAsync(id, input);
+		return await workflow.Value.UpdateAsync(id, input);
 	}
 	public async Task<SalarySlipDto> FinalizeAsync(Guid id)
 	{
 		await AuthorizationService.CheckAsync(Permissions.Add);
-		return await workflow.FinalizeAsync(id);
+		return await workflow.Value.FinalizeAsync(id);
 	}
 	public async Task DeleteAsync(Guid id)
 	{
 		await AuthorizationService.CheckAsync(Permissions.Delete);
-		await workflow.DeleteAsync(id);
+		await workflow.Value.DeleteAsync(id);
 	}
 }

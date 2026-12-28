@@ -14,6 +14,9 @@ public class LeavePolicyImpactResolutionAdapter(HrPolicyAssignmentResolver assig
 {
 	public IDisposable BeginReadBatch() => assignments.BeginReadBatch();
 
+	public Task<IEnumerable<DateTime>> MembershipDatesAsync(Employee employee, Guid year) =>
+		assignments.MembershipDatesAsync(employee, year);
+
 	public async Task<LeaveImpactResolution> ResolveAsync(Employee employee, Guid year, DateTime date,
 		IReadOnlyList<LeavePolicy> policies, Guid? proposedDefaultId = null,
 		Guid? proposedPolicyId = null, HrPolicyStatus? proposedStatus = null)

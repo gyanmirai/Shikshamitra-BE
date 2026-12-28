@@ -24,7 +24,7 @@ public class FinanceRoutingManager(
 			throw new BusinessException(FinanceRoutingErrorCodes.CategoryRequired);
 		var category = await categories.FindAsync(id.Value);
 		if (category == null || category.TenantId != currentTenant.Id ||
-			category.AcademicYearId != academicYearId || category.CategoryType != type ||
+			category.AcademicYearId != academicYearId || category.CategoryType != type || category.IsPayrollCategory ||
 			(!retainingReference && !category.IsActive) ||
             category.EffectiveFrom > clock.Now || category.EffectiveTo < clock.Now)
 			throw new BusinessException(FinanceRoutingErrorCodes.InvalidCategory);

@@ -44,7 +44,10 @@ public class EmployeeDocumentReadService(
 				StatusVal = uploaded == null ? "Not Uploaded" : "Uploaded", UploadedDoc = uploaded == null ? null : EmployeeDocumentProjection.ToListItem(uploaded, names)
 			};
 		}).ToList();
-		var unclassified = documentQuery.Where(document => !document.DocumentNameId.HasValue);
+		// Files whose document type no longer exists stay listed under their own name.
+		var knownTypes = await documentSettingRepository.GetQueryableAsync();
+		var unclassified = documentQuery.Where(document => !document.DocumentNameId.HasValue ||
+			!knownTypes.Any(type => type.Id == document.DocumentNameId));
 		if (!string.IsNullOrWhiteSpace(search))
 		{
 			var term = search.Trim().ToLowerInvariant();

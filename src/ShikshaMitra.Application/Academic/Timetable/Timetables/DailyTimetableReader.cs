@@ -43,7 +43,8 @@ public class DailyTimetableReader(
     IRepository<Subject, Guid> subjects,
     IRepository<Employee, Guid> employees,
     IRepository<Room, Guid> rooms,
-    AttendanceAvailabilityWindowResolver attendanceWindows) : ApplicationService
+    AttendanceAvailabilityWindowResolver attendanceWindows,
+    DailyTimetableLeaveCoverage leaveCoverage) : ApplicationService
 {
     internal async Task<PagedResultDto<DailyTimetableRowDto>> ReadAsync(DailyTimetableInput input, Guid tenantId)
     {
@@ -53,12 +54,12 @@ public class DailyTimetableReader(
         if (input.TeacherId is not Guid teacherId)
         {
             var page = allowed.Skip(skip).Take(pageSize).ToList();
-            return new(allowed.Count, await ReadRowsAsync(input, tenantId, page));
+            return new(allowed.Count, await leaveCoverage.ApplyAsync(await ReadRowsAsync(input, tenantId, page), input.Date));
         }
 
         var matchingRows = await ReadTeacherRowsAsync(input, tenantId, teacherId, allowed,
             period => period.OriginalTeacherId == teacherId || period.EffectiveTeacherId == teacherId);
-        return new(matchingRows.Count, matchingRows.Skip(skip).Take(pageSize).ToList());
+        return new(matchingRows.Count, await leaveCoverage.ApplyAsync(matchingRows.Skip(skip).Take(pageSize).ToList(), input.Date));
     }
 
     internal async Task<List<DailyTimetableRowDto>> ReadResponsibleTeacherAsync(
@@ -269,7 +270,8 @@ public class DailyTimetableReader(
                     subject.RoomId is Guid roomId ? roomNames?.GetValueOrDefault(roomId) : null,
                 CoverageStatus = status, SubstitutionId = (confirmed ?? partial ?? pending ?? changes.FirstOrDefault())?.Id,
                 Cover = changes.Select(duty => new DailyTimetableCoverDto(duty.Id, At(duty.StartTime), At(duty.EndTime),
-                    EffectiveTimetableDay.IsConfirmed(duty) ? "confirmed" : duty.Status.ToString())).ToList()
+                    EffectiveTimetableDay.IsConfirmed(duty) ? "confirmed" : duty.Status.ToString())
+                    { SubstituteTeacherId = duty.SubstituteTeacherId }).ToList()
             };
         }
     }

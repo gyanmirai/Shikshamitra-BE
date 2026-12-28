@@ -29,12 +29,12 @@ public class ConcessionRequestCoreApi_Tests : ConcessionRequestApiTestsBase
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Create_Concession_Request_Returns_Pending()
 	{
-		var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
-		var typeId = await ConcessionRequestTestHelper.CreateConcessionTypeAsync(Client);
-		var feeCategoryId = await ConcessionRequestTestHelper.CreateFeeCategoryAsync(Client);
-		var feeHeadId = await ConcessionRequestTestHelper.CreateFeeHeadAsync(Client, feeCategoryId);
-
-		var input = ConcessionRequestTestHelper.BuildCreateDto(studentId, typeId, feeHeadId);
+		var (seed, feeHeadIds) = await SeedFixedPolicyRequestAsync(Guid.Parse(TestAuthHandler.TestTenantId));
+		var (studentId, typeId) = (seed.StudentId, seed.ConcessionTypeId);
+		var input = ConcessionRequestTestHelper.BuildCreateDto(studentId, typeId, feeHeadIds[0]);
+		input.StudentFeeStructureId = seed.StudentFeeStructureId;
+		input.ConcessionPolicyId = seed.ConcessionPolicyId;
+		input.ConcessionPolicyVersionId = seed.ConcessionPolicyVersionId;
 		await ConcessionRequestTestHelper.PrepareForSubmissionAsync(Client, input);
 		var response = await Client.PostAsJsonAsync(
 			$"{BaseUrl}?academicYearId={ConcessionRequestTestHelper.DefaultAcademicYearId}",
@@ -111,13 +111,8 @@ public class ConcessionRequestCoreApi_Tests : ConcessionRequestApiTestsBase
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Delete_Draft_Request_Returns_204()
 	{
-		var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
-		var typeId = await ConcessionRequestTestHelper.CreateConcessionTypeAsync(Client);
-		var draft = await ConcessionRequestTestHelper.CreateDraftAsync(Client, new CreateConcessionDraftDto
-		{
-			StudentId = studentId,
-			ConcessionTypeId = typeId,
-		});
+		var (input, _) = await SeedFixedPolicyRequestAsync(Guid.Parse(TestAuthHandler.TestTenantId));
+		var draft = await ConcessionRequestTestHelper.CreateDraftAsync(Client, input);
 
 		using var request = new HttpRequestMessage(HttpMethod.Delete, $"{BaseUrl}/{draft.ConcessionRequestId}")
 		{
@@ -155,7 +150,7 @@ public class ConcessionRequestCoreApi_Tests : ConcessionRequestApiTestsBase
 		var mediumId = detail.Data.EducationMediumId;
 
 		var response = await Client.GetAsync(
-			$"{BaseUrl}/concession-applications?boardId={boardId}&educationMediumId={mediumId}&page=1&pageSize=20");
+			$"{BaseUrl}/concession-applications?academicYearId={Factory.SeededAcademicYearId}&boardId={boardId}&educationMediumId={mediumId}&skipCount=0&maxResultCount=100");
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var body = await response.Content.ReadFromJsonAsync<ConcessionApplicationsDto>(JsonOptions);

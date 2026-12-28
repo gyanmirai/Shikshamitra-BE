@@ -28,7 +28,7 @@ public class AttendanceRegisterMissingRowCreator(
 	HrAuditWriter auditWriter)
 	: ApplicationService, ITransientDependency
 {
-	public async Task TryCreateRowAsync(
+	internal async Task TryCreateRowAsync(
 		AttendanceRegisterAdjustmentRequest input,
 		Guid employeeId,
 		DateOnly attendanceDate,
@@ -37,7 +37,7 @@ public class AttendanceRegisterMissingRowCreator(
 		DateTimeOffset? timeOut,
 		string? remarks,
 		List<AttendanceRegisterAdjustmentRowResult> results,
-		HashSet<(Guid EmployeeId, string MonthYear)> changedEmployeeMonths,
+		List<AttendancePunchChange> punches,
 		Security.UserScope.UserScopeContext scope)
 	{
 		var employee = await employeeRepository.GetAsync(employeeId);
@@ -62,10 +62,10 @@ public class AttendanceRegisterMissingRowCreator(
 			return;
 		}
 
-		var holidayLookup = await registerReader.BuildHolidayLookupAsync([attendanceDate]);
-		if (holidayLookup.TryGetValue(attendanceDate, out var holiday))
+		var holidayLookup = await registerReader.BuildHolidayLookupAsync([(employeeId, attendanceDate)]);
+		if (holidayLookup.TryGetValue((employeeId, attendanceDate), out var holiday))
 		{
-			results.Add(ToSkipped(employeeId, attendanceDate, $"Holiday: {holiday.Name}"));
+			results.Add(ToSkipped(employeeId, attendanceDate, $"Holiday: {holiday}. Record holiday work in Take Attendance."));
 			return;
 		}
 
@@ -123,7 +123,7 @@ public class AttendanceRegisterMissingRowCreator(
 
 		await employeeAttendanceRepository.InsertAsync(row, autoSave: false);
 		}
-		changedEmployeeMonths.Add((row.EmployeeId, ToMonthYear(row.AttendanceDate)));
+		punches.Add(new(row, null));
 
 		await auditWriter.WriteAsync(
 			academicYearId: null,

@@ -16,17 +16,17 @@ using static ShikshaMitra.Academic.Notifications.LearningTaskNotificationContent
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(LearningTaskReminderSourceAdapter))]
 public sealed class LearningTaskReminderSourceAdapter(LearningTaskNotificationRecordReader records, LearningTaskNotificationRoster roster,
 	HomeworkNotificationTeachers teachers, ICurrentTenant tenant, ITenantStore tenants, IClock clock)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
 	internal const string HomeworkSourceType = "Academic.Homework";
 	internal const string AssignmentSourceType = "Academic.Assignment";
 	internal const string HomeworkEventKey = AcademicNotificationEventKeys.HomeworkDue;
 	internal const string AssignmentEventKey = AcademicNotificationEventKeys.AssignmentDue;
 	internal static readonly TimeSpan OverdueLifetime = TimeSpan.FromDays(1);
-	internal static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[]
+	public static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[]
 	{
 		HomeworkEventKey, AssignmentEventKey, AcademicNotificationEventKeys.HomeworkOverdue, AcademicNotificationEventKeys.AssignmentOverdue
 	});

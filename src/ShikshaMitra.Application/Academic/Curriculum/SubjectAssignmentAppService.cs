@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Academic.Timetable.Settings.WeeklyLectureSlots;
 using ShikshaMitra.Academic.Timetable.Timetables;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -57,6 +59,10 @@ public partial class SubjectAssignmentAppService(
 	SubjectAllocationNotification subjectNotifications
 ) : ApplicationService, ISubjectAssignmentAppService
 {
+	private const string EditPermission = ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SubjectAssignment.Add;
+	private const string DeletePermission = ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_SubjectAssignment.Delete;
+
+	[Authorize(EditPermission)]
 	[UnitOfWork(true)]
 	public async Task CreateAsync(
 		Guid academicMediumId,
@@ -745,6 +751,7 @@ public partial class SubjectAssignmentAppService(
 	}
 
 	[UnitOfWork(true)]
+	[Authorize(EditPermission)]
 	public virtual async Task<SubjectAssignmentDto?> UpdateAsync(
 		Guid assignmentId,
 		Guid academicMediumId,
@@ -936,6 +943,7 @@ public partial class SubjectAssignmentAppService(
 	}
 
 	[UnitOfWork(true)]
+	[Authorize(EditPermission)]
 	public async Task ChangeStatusAsync(Guid assignmentId, ChangeStatusRequestDto input)
 	{
 		var query = await assignmentRepository.WithDetailsAsync(a => a.Teachers, a => a.Documents, a => a.Chapters, a => a.Subject);
@@ -988,6 +996,7 @@ public partial class SubjectAssignmentAppService(
 	}
 
 	[UnitOfWork(true)]
+	[Authorize(EditPermission)]
 	public async Task<PublishResponseDto> PublishAsync(List<Guid> assignmentIds)
 	{
 		if (assignmentIds == null || assignmentIds.Count == 0)
@@ -1052,6 +1061,7 @@ public partial class SubjectAssignmentAppService(
 	}
 
 	[UnitOfWork(true)]
+	[Authorize(DeletePermission)]
 	public async Task DeleteAsync(Guid assignmentId)
 	{
 		var assignment = await ReadAssignmentWithTeachersAsync(assignmentId);
@@ -1311,19 +1321,16 @@ public partial class SubjectAssignmentAppService(
 	}
 
 	[UnitOfWork(true)]
+	[Authorize(EditPermission)]
 	public async Task ArchiveAsync(Guid assignmentId)
 	{
 		var assignment = await ReadAssignmentWithTeachersAsync(assignmentId);
+		await EnsureCurrentUserCanAccessAssignmentAsync(assignment, operation: "subject-assignment-archive");
 		var groupAssignments = assignment.ElectiveGroupId.HasValue
 			? await ReadGroupWithTeachersAsync(a => a.ElectiveGroupId == assignment.ElectiveGroupId && a.StandardId == assignment.StandardId)
 			: new List<AssignedSubject> { assignment };
 
 		var canNotify = await subjectNotifications.CanRecordAsync(deletion: true);
-		if (canNotify)
-		{
-			try { await assignmentScope.EnsureAsync(assignment); }
-			catch (BusinessException error) when (error.Code == UserScopeErrorCodes.AccessDenied) { canNotify = false; }
-		}
 		await ArchiveAndNotifyAsync(groupAssignments, canNotify);
 	}
 
@@ -1348,9 +1355,11 @@ public partial class SubjectAssignmentAppService(
 		await subjectNotifications.CaptureAsync(notices, CurrentUser.Id);
 	}
 
+	[Authorize(EditPermission)]
 	public async Task RestoreAsync(Guid assignmentId)
 	{
 		var assignment = await assignmentRepository.GetAsync(assignmentId);
+		await EnsureCurrentUserCanAccessAssignmentAsync(assignment, operation: "subject-assignment-restore");
 		if (assignment.Status != SubjectStatus.Archived)
 		{
 			throw new BusinessException("SubjectAssignment:OnlyArchivedAssignmentCanBeRestored")
@@ -1379,6 +1388,8 @@ public partial class SubjectAssignmentAppService(
 		await assignmentRepository.UpdateManyAsync(groupAssignments, autoSave: true);
 	}
 
+	[Authorize(EditPermission)]
+	[UnitOfWork(true)]
 	public async Task<CopySubjectAssignmentsResultDto> CopyAsync(CopySubjectAssignmentsDto input)
 	{
 		if (input.SourceClassId == Guid.Empty || input.TargetClassId == Guid.Empty)
@@ -1390,6 +1401,9 @@ public partial class SubjectAssignmentAppService(
 		{
 			throw new BusinessException("SubjectAssignment:CopySourceAndTargetSame");
 		}
+
+		await assignmentScope.EnsureClassAsync(input.SourceClassId);
+		await assignmentScope.EnsureClassAsync(input.TargetClassId);
 
 		var conflictStrategy = (input.ConflictStrategy ?? "SKIP").Trim().ToUpperInvariant();
 		if (conflictStrategy is not ("SKIP" or "OVERWRITE"))

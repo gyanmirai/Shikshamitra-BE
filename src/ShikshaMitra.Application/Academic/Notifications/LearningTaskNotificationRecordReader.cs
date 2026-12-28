@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Curriculum;
@@ -17,7 +18,7 @@ namespace ShikshaMitra.Academic.Notifications;
 
 internal sealed record LearningTaskNotificationPlacement(Guid YearId, Guid BoardId, Guid MediumId, Guid StageId, string ClassName);
 internal sealed record LearningTaskNotificationSubject(Guid Id, string Name, Guid? ElectiveGroupId);
-internal sealed record LearningTaskNotificationSchedule(Guid DivisionId, DateTimeOffset DueAt, DateTimeOffset? PublishedAt);
+internal sealed record LearningTaskNotificationSchedule(Guid DivisionId, DateTimeOffset DueAt, DateTimeOffset? PublishedAt, [property: JsonIgnore] DateTime AssignedAt);
 internal sealed record LearningTaskNotificationTask(Guid Id, Guid StandardId, Guid SubjectId, string Title, SubmissionType SubmissionType, bool IsAssignment);
 internal sealed record LearningTaskNotificationRecord(LearningTaskNotificationTask Task, LearningTaskNotificationPlacement Placement,
 	LearningTaskNotificationSubject Subject, LearningTaskNotificationSchedule[] Schedules);
@@ -48,7 +49,8 @@ public sealed class LearningTaskNotificationRecordReader(IRepository<HomeworkAss
 		var schedules = task.DivisionSchedules.Where(x => x.TenantId == tenantId && x.IsPublished &&
 			(!x.PublishedAt.HasValue || AsUtc(x.PublishedAt.Value) <= now)).OrderBy(x => x.DivisionId)
 			.Select(x => new LearningTaskNotificationSchedule(x.DivisionId, AsUtc(x.DueDate),
-				x.PublishedAt.HasValue ? AsUtc(x.PublishedAt.Value) : null)).ToArray();
+				x.PublishedAt.HasValue ? AsUtc(x.PublishedAt.Value) : null,
+				x.PublishedAt ?? x.PublishDate ?? task.CreationTime)).ToArray();
 		var input = new LearningTaskNotificationTask(task.Id, task.StandardId, task.SubjectId, task.Title, task.SubmissionType, IsAssignment: true);
 		return await ValidateAsync(tenantId, task, input, schedules, cancellationToken);
 	}
@@ -88,13 +90,14 @@ public sealed class LearningTaskNotificationRecordReader(IRepository<HomeworkAss
 	{
 		if (task.DivisionSchedules.Count == 0)
 			return task.IsPublished && task.DivisionId is Guid id && task.DueDate is DateTime due
-				? [new(id, AsUtc(due), null)] : [];
+				? [new(id, AsUtc(due), null, task.CreationTime)] : [];
 
 		return task.DivisionSchedules.Where(x => x.TenantId == tenantId && x.IsPublished &&
 			(!x.PublishedAt.HasValue || AsUtc(x.PublishedAt.Value) <= now))
 			.OrderBy(x => x.DivisionId)
 			.Select(x => new LearningTaskNotificationSchedule(x.DivisionId, AsUtc(x.DueDate),
-				x.PublishedAt.HasValue ? AsUtc(x.PublishedAt.Value) : null)).ToArray();
+				x.PublishedAt.HasValue ? AsUtc(x.PublishedAt.Value) : null,
+				x.PublishedAt ?? x.PublishDate ?? task.CreationTime)).ToArray();
 	}
 
 	internal static DateTimeOffset AsUtc(DateTime time) => new(DateTime.SpecifyKind(time, DateTimeKind.Utc));

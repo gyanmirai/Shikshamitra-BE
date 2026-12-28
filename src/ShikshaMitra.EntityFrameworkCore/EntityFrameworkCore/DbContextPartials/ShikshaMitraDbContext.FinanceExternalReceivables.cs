@@ -5,9 +5,9 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<FinanceExternalReceivableSourceLink> FinanceExternalReceivableSourceLinks { get; set; } = null!;
-	public DbSet<FinanceExternalReceivableCommand> FinanceExternalReceivableCommands { get; set; } = null!;
-	public DbSet<FinanceExternalSettlementPolicy> FinanceExternalSettlementPolicies { get; set; } = null!;
-	public DbSet<FinanceExternalWaiverRequest> FinanceExternalWaiverRequests { get; set; } = null!;
-	public DbSet<FinanceChargeWaiverReversal> FinanceChargeWaiverReversals { get; set; } = null!;
+	public DbSet<FinanceExternalReceivableSourceLink> FinanceExternalReceivableSourceLinks => Set<FinanceExternalReceivableSourceLink>();
+	public DbSet<FinanceExternalReceivableCommand> FinanceExternalReceivableCommands => Set<FinanceExternalReceivableCommand>();
+	public DbSet<FinanceExternalSettlementPolicy> FinanceExternalSettlementPolicies => Set<FinanceExternalSettlementPolicy>();
+	public DbSet<FinanceExternalWaiverRequest> FinanceExternalWaiverRequests => Set<FinanceExternalWaiverRequest>();
+	public DbSet<FinanceChargeWaiverReversal> FinanceChargeWaiverReversals => Set<FinanceChargeWaiverReversal>();
 }

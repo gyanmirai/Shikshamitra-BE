@@ -44,8 +44,13 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 					NumberSeriesId = series.Id, ConcurrencyStamp = fixture.Cases[0].ConcurrencyStamp
 				});
 				assigned.GrNumber.ShouldBe("3", "Leading-zero reservations consume the same numeric GR values.");
-				var scans = capture.ReadCommands.Count(sql => Regex.IsMatch(sql,
-					"SELECT\\s+\"[^\"]+\"\\.\"Value\"\\s+FROM\\s+\"AppStudentIdentifierAllocations\"", RegexOptions.CultureInvariant));
+				var reservationReads = capture.ReadCommands.Where(sql => Regex.IsMatch(sql,
+					"SELECT\\s+\"[^\"]+\"\\.\"Value\"\\s+FROM\\s+\"AppStudentIdentifierAllocations\"", RegexOptions.CultureInvariant)).ToArray();
+				// Candidate-bounded reads are distinct from a scan for numeric equivalence.
+				var boundedReads = reservationReads.Count(sql => Regex.IsMatch(sql,
+					"\\\"Value\\\"\\s+IN\\s*\\(", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase));
+				var scans = reservationReads.Length - boundedReads;
+				boundedReads.ShouldBe(1, "Dense candidates should use one bounded query.");
 				Console.WriteLine($"SQLite numeric GR allocation: {capture.ReadCount} reads; reserved-value scans={scans}.");
 				scans.ShouldBe(1, "Repeated candidates and the final collision check share the same transaction-local numeric metadata.");
 			});

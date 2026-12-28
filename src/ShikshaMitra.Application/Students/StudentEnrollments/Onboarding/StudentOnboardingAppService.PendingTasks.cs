@@ -39,14 +39,19 @@ public partial class StudentOnboardingAppService
 		{
 			var emails = await LazyServiceProvider.LazyGetRequiredService<IRepository<ShikshaMitra.Students.Portal.StudentCredentialEmailRequest, Guid>>()
 				.GetListAsync(e => Enumerable.Contains(caseIds, e.CaseId));
-			var parentFlows = await SiblingParents.ReadParentFlowsAsync(scoped);
+			var pendingEmails = emails.Where(email => email.Status != "Sent" && email.RequiresSavedOwnerValidation()).ToLookup(email => email.CaseId);
+			var parentFlows = new Lazy<Task<StudentSiblingParentService.ParentFlowReadContext>>(() => SiblingParents.ReadParentFlowsAsync(scoped));
 			foreach (var item in scoped)
 			{
-				var manualParent = parentFlows.IsParentFlow(item);
-				var reusedParent = StudentSiblingParentService.IsReusedCore(SiblingParents.WasReused(item), StudentSiblingParentService.HasOnboardingConfirmation(item), manualParent);
-				var emailPending = emails.Any(email => email.CaseId == item.Id && email.Status != "Sent" &&
-					(email.AccountType != "guardian" || !reusedParent) && email.RequiresSavedOwnerValidation());
-				if (emailPending) pending.Add(item.Id);
+				var requests = pendingEmails[item.Id];
+				if (!requests.Any()) continue;
+				if (requests.Any(email => email.AccountType != "guardian") || !SiblingParents.WasReused(item))
+				{
+					pending.Add(item.Id);
+					continue;
+				}
+				if (!StudentSiblingParentService.HasOnboardingConfirmation(item) && !(await parentFlows.Value).IsParentFlow(item))
+					pending.Add(item.Id);
 			}
 		}
 		var ids = pending.ToArray(); return query.Where(c => Enumerable.Contains(ids, c.Id));
@@ -99,17 +104,14 @@ public partial class StudentOnboardingAppService
 		var metadata = listReadContext != null ? await listReadContext.CredentialMetadata!.Value : null;
 		var requests = metadata != null ? metadata.Requests[item.Id].ToList()
 			: await LazyServiceProvider.LazyGetRequiredService<IRepository<ShikshaMitra.Students.Portal.StudentCredentialEmailRequest, Guid>>().GetListAsync(e => e.CaseId == item.Id);
-		var manualParent = metadata != null ? metadata.ParentFlows.IsParentFlow(item) : await SiblingParents.IsParentFlowAsync(item);
-		bool reusedParent;
-		if (metadata != null)
-		{
-			var wasReused = SiblingParents.WasReused(item);
-			reusedParent = StudentSiblingParentService.IsReusedCore(wasReused,
-				wasReused && StudentSiblingParentService.HasOnboardingConfirmation(item), manualParent);
-		}
-		else reusedParent = await SiblingParents.IsReusedAsync(item.Id, "guardian");
-		var applicableRequests = requests.Where(request => (request.AccountType != "guardian" || !reusedParent) &&
-			request.RequiresSavedOwnerValidation()).ToList();
-		return (applicableRequests.Any(request => request.Status != "Sent"), null);
+		var pendingRequests = requests.Where(request => request.Status != "Sent" && request.RequiresSavedOwnerValidation()).ToList();
+		if (pendingRequests.Count == 0) return (false, null);
+		if (pendingRequests.Any(request => request.AccountType != "guardian")) return (true, null);
+		if (!SiblingParents.WasReused(item)) return (true, null);
+		if (StudentSiblingParentService.HasOnboardingConfirmation(item)) return (false, null);
+		var manualParent = metadata != null
+			? (await metadata.ParentFlows.Value).IsParentFlow(item)
+			: await SiblingParents.IsParentFlowAsync(item);
+		return (!manualParent, null);
 	}
 }

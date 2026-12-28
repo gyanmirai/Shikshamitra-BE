@@ -9,14 +9,19 @@ public partial class AdmissionReportApplicationReader
 {
 	private static readonly string[] ApplicationColumns =
 	[
-		"Application number", "Applicant name", "Class", "Offering", "Current stage", "Application status",
-		"Assigned staff", "Started date", "Submitted date", "Pending with", "Next action"
+		AdmissionReportColumns.StudentNumber, AdmissionReportColumns.Student, "Class", "Offering",
+		"Current stage", AdmissionReportColumns.Status,
+		AdmissionReportColumns.LastHandledBy, "Started date", "Submitted date", "Pending with", "Next action"
 	];
 
 	public async Task<AdmissionReportPreviewDto> ReadApplicationsAsync(AdmissionReportInput input)
 	{
 		var tenantId = CurrentTenant.Id;
+		var filters = input.ApplicationFilters;
 		var userQuery = (await _users.GetQueryableAsync()).Where(row => row.TenantId == tenantId);
+		var staffActions = (await _activities.GetQueryableAsync()).Where(item => item.TenantId == tenantId && item.CreatorId.HasValue &&
+			!item.ActivityType.StartsWith("Inquiry") && !item.ActivityType.EndsWith("Downloaded") &&
+			item.ActivityType != "ParentRegistrationReadyForReview");
 		var applications = await GetApplicationsAsync(input);
 		var rows = await WithApplicantAsync(applications);
 		var currentStages = await GetApplicationStagesAsync();
@@ -27,6 +32,12 @@ public partial class AdmissionReportApplicationReader
 			from stage in matchedStages.DefaultIfEmpty()
 			join owner in userQuery on row.Application.AssignedCounsellorId equals (Guid?)owner.Id into matchedUsers
 			from owner in matchedUsers.DefaultIfEmpty()
+			let handlingId = staffActions.Where(item => item.ApplicationId == row.Application.Id)
+				.OrderByDescending(item => item.OccurredAt).ThenByDescending(item => item.Id)
+				.Select(item => (Guid?)item.Id).FirstOrDefault()
+			let handlerId = staffActions.Where(item => item.Id == handlingId).Select(item => item.CreatorId).FirstOrDefault()
+			let handlerName = userQuery.Where(user => user.Id == handlerId)
+				.Select(user => ((user.Name ?? "") + " " + (user.Surname ?? "")).Trim()).FirstOrDefault()
 			let registrationDraft = row.Application.Status == AdmissionApplicationStatus.Draft &&
 				stage.StageId.HasValue && stage.StageType == AdmissionWorkflowStageType.Form &&
 				stage.StageStatus == AdmissionRuntimeStageStatus.Active && stage.WorkflowStatus == AdmissionWorkflowInstanceStatus.Active
@@ -41,15 +52,26 @@ public partial class AdmissionReportApplicationReader
 				StageName = stage.StageName,
 				StageCode = stage.StageCode,
 				StageType = stage.StageType,
-				AssignedStaff = owner == null ? null : ((owner.Name ?? "") + " " + (owner.Surname ?? "")).Trim(),
+				LegacyAssignedStaff = owner == null ? null : ((owner.Name ?? "") + " " + (owner.Surname ?? "")).Trim(),
+				HandlerId = handlerId,
+				HandlerName = handlerName,
+				HandlerMetadata = handlerName == null || handlerName == ""
+					? staffActions.Where(item => item.Id == handlingId).Select(item => item.MetadataJson).FirstOrDefault()
+					: null,
 				StartedAt = row.Application.CreationTime,
 				SubmittedAt = row.FirstSubmittedAt,
 				IsRegistrationDraft = registrationDraft,
 				CanAwaitParent = registrationDraft && !row.Application.SubmittedAt.HasValue,
 				WithParent = Enumerable.Contains(parentApplicationIds, row.Application.Id)
 			};
-		if (input.ApplicationStatus.HasValue) query = query.Where(row => (int)row.Status == input.ApplicationStatus.Value);
-		if (input.Stage is { } stageFilter)
+		var statuses = AdmissionReportCriteria.Selected(filters?.Statuses, input.ApplicationStatus);
+		if (statuses.Length > 0) query = query.Where(row => Enumerable.Contains(statuses, (int)row.Status));
+		if (filters?.StageNames is { } stageNames)
+		{
+			if (stageNames.Length > 0)
+				query = query.Where(row => row.StageName != null && Enumerable.Contains(stageNames, row.StageName));
+		}
+		else if (input.Stage is { } stageFilter)
 		{
 			stageFilter = stageFilter.ToLowerInvariant();
 			query = query.Where(row => row.StageCode != null && row.StageCode.ToLower().Contains(stageFilter) ||
@@ -60,30 +82,30 @@ public partial class AdmissionReportApplicationReader
 			search = search.ToLowerInvariant();
 			query = query.Where(row => row.Number.ToLower().Contains(search) || row.ApplicantName.ToLower().Contains(search) ||
 				row.ClassName != null && row.ClassName.ToLower().Contains(search) || row.OfferingName.ToLower().Contains(search) ||
-				row.AssignedStaff != null && row.AssignedStaff.ToLower().Contains(search));
+				row.LegacyAssignedStaff != null && row.LegacyAssignedStaff.ToLower().Contains(search));
 		}
 		var (start, end) = AdmissionReportCriteria.LocalWindow(input);
-		if (input.DateBy == "submitted")
+		if (start.HasValue || end.HasValue)
 		{
-			if (start.HasValue) query = query.Where(row => row.SubmittedAt >= start);
-			if (end.HasValue) query = query.Where(row => row.SubmittedAt < end);
-		}
-		else
-		{
-			if (start.HasValue) query = query.Where(row => row.StartedAt >= start);
-			if (end.HasValue) query = query.Where(row => row.StartedAt < end);
+			var dateFields = filters?.DateFields ?? [input.DateBy ?? "started"];
+			var byStarted = dateFields.Length == 0 || dateFields.Contains("started");
+			var bySubmitted = dateFields.Length == 0 || dateFields.Contains("submitted");
+			query = query.Where(row =>
+				byStarted && (!start.HasValue || row.StartedAt >= start) && (!end.HasValue || row.StartedAt < end) ||
+				bySubmitted && row.SubmittedAt.HasValue && (!start.HasValue || row.SubmittedAt >= start) &&
+				(!end.HasValue || row.SubmittedAt < end));
 		}
 		var candidates = query.Where(row => row.CanAwaitParent).Select(row => row.Id);
+		var pending = filters?.PendingWith ?? (input.PendingWith is { } legacyPending ? [legacyPending] : []);
+		var parent = pending.Contains("parent");
+		var staff = pending.Contains("staff");
 		// Capability needs to be known before paging only when it changes membership or ordering.
-		var checkBeforePaging = input.PendingWith != null || SortBy(input.Sorting, "startedat").Column == "pendingwith";
+		var checkBeforePaging = parent != staff || SortBy(input.Sorting, "startedat").Column == "pendingwith";
 		if (checkBeforePaging)
 			parentApplicationIds = await _parentAccess.GetWritableInitialApplicationIdsAsync(candidates);
-		query = input.PendingWith switch
-		{
-			"parent" => query.Where(row => row.WithParent),
-			"staff" => query.Where(row => row.IsRegistrationDraft && !row.WithParent),
-			_ => query
-		};
+		if (parent && staff) query = query.Where(row => row.IsRegistrationDraft);
+		else if (parent) query = query.Where(row => row.WithParent);
+		else if (staff) query = query.Where(row => row.IsRegistrationDraft && !row.WithParent);
 		var (total, page) = await ReadPageAsync(SortApplicationRows(query, input.Sorting), input);
 		if (!checkBeforePaging)
 		{
@@ -102,6 +124,19 @@ public partial class AdmissionReportApplicationReader
 			Rows = page.Select(MapApplicationRow).ToList(),
 			SubjectIds = page.Select(row => row.Id).ToList()
 		};
+	}
+
+	internal async Task<List<AdmissionReportStageOptionDto>> ReadStageOptionsAsync(Guid academicYearId)
+	{
+		var applications = await GetApplicationsAsync(new() { AcademicYearId = academicYearId });
+		var stages = await GetApplicationStagesAsync();
+		var options = from row in applications
+			join stage in stages on new { ApplicationId = row.Application.Id, StageId = row.Application.CurrentStageInstanceId }
+				equals new { stage.ApplicationId, stage.StageId }
+			where stage.StageName != null && stage.StageName != ""
+			select new { OfferingId = row.Application.AdmissionOfferingId, Name = stage.StageName };
+		return (await AsyncExecuter.ToListAsync(options.Distinct().OrderBy(row => row.Name).ThenBy(row => row.OfferingId)))
+			.Select(row => new AdmissionReportStageOptionDto(row.OfferingId, row.Name!)).ToList();
 	}
 
 	private async Task<IQueryable<ReportStage>> GetApplicationStagesAsync()
@@ -129,13 +164,14 @@ public partial class AdmissionReportApplicationReader
 		var (column, descending) = SortBy(sorting, "startedat");
 		var sorted = column switch
 		{
-			"applicationnumber" => descending ? query.OrderByDescending(row => row.Number) : query.OrderBy(row => row.Number),
-			"applicantname" => descending ? query.OrderByDescending(row => row.ApplicantName) : query.OrderBy(row => row.ApplicantName),
+			"studentnumber" or "applicationnumber" => descending ? query.OrderByDescending(row => row.Number) : query.OrderBy(row => row.Number),
+			"student" or "applicantname" => descending ? query.OrderByDescending(row => row.ApplicantName) : query.OrderBy(row => row.ApplicantName),
 			"class" or "standardname" => descending ? query.OrderByDescending(row => row.ClassName) : query.OrderBy(row => row.ClassName),
 			"offering" => descending ? query.OrderByDescending(row => row.OfferingName) : query.OrderBy(row => row.OfferingName),
 			"stage" or "currentstage" => descending ? query.OrderByDescending(row => row.StageName) : query.OrderBy(row => row.StageName),
 			"status" or "applicationstatus" => descending ? query.OrderByDescending(row => row.Status) : query.OrderBy(row => row.Status),
-			"assignedstaff" => descending ? query.OrderByDescending(row => row.AssignedStaff) : query.OrderBy(row => row.AssignedStaff),
+			"lasthandledby" => descending ? query.OrderByDescending(row => row.HandlerName) : query.OrderBy(row => row.HandlerName),
+			"assignedstaff" => descending ? query.OrderByDescending(row => row.LegacyAssignedStaff) : query.OrderBy(row => row.LegacyAssignedStaff),
 			"submittedat" or "submitteddate" => descending ? query.OrderByDescending(row => row.SubmittedAt) : query.OrderBy(row => row.SubmittedAt),
 			"pendingwith" => descending ? query.OrderByDescending(row => !row.IsRegistrationDraft ? 0 : row.WithParent ? 1 : 2)
 				: query.OrderBy(row => !row.IsRegistrationDraft ? 0 : row.WithParent ? 1 : 2),
@@ -147,12 +183,12 @@ public partial class AdmissionReportApplicationReader
 
 	private static Dictionary<string, string?> MapApplicationRow(ApplicationRow row) => new()
 	{
-		["Application number"] = row.Number,
-		["Applicant name"] = row.ApplicantName,
+		[AdmissionReportColumns.StudentNumber] = row.Number,
+		[AdmissionReportColumns.Student] = row.ApplicantName,
 		["Class"] = row.ClassName,
 		["Offering"] = row.OfferingName,
 		["Current stage"] = row.StageName,
-		["Application status"] = row.Status switch
+		[AdmissionReportColumns.Status] = row.Status switch
 		{
 			AdmissionApplicationStatus.InReview => "In review",
 			AdmissionApplicationStatus.OfferAccepted => "Offer accepted",
@@ -160,7 +196,9 @@ public partial class AdmissionReportApplicationReader
 			AdmissionApplicationStatus.AdmissionFinalized => "Admission finalized",
 			_ => row.Status.ToString()
 		},
-		["Assigned staff"] = string.IsNullOrWhiteSpace(row.AssignedStaff) ? null : row.AssignedStaff,
+		[AdmissionReportColumns.LastHandledBy] = string.IsNullOrWhiteSpace(row.HandlerName)
+			? StudentJourneyActorMetadata.Name(row.HandlerMetadata) ?? (row.HandlerId.HasValue ? "Staff name unavailable" : null)
+			: row.HandlerName,
 		["Started date"] = SchoolDate(row.StartedAt),
 		["Submitted date"] = SchoolDate(row.SubmittedAt),
 		["Pending with"] = row.IsRegistrationDraft ? (row.WithParent ? "Parent" : "Staff") : null,
@@ -202,7 +240,10 @@ public partial class AdmissionReportApplicationReader
 		public string? StageName { get; init; }
 		public string? StageCode { get; init; }
 		public AdmissionWorkflowStageType? StageType { get; init; }
-		public string? AssignedStaff { get; init; }
+		public string? LegacyAssignedStaff { get; init; }
+		public Guid? HandlerId { get; init; }
+		public string? HandlerName { get; init; }
+		public string? HandlerMetadata { get; init; }
 		public DateTime StartedAt { get; init; }
 		public DateTime? SubmittedAt { get; init; }
 		public bool IsRegistrationDraft { get; init; }

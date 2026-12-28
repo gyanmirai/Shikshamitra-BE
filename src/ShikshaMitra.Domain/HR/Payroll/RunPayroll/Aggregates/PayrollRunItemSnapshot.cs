@@ -42,6 +42,8 @@ public class PayrollRunItemSnapshot : FullAuditedAggregateRoot<Guid>, IMultiTena
 	public decimal TotalWorkingDays { get; set; }
 	public decimal PayableDays { get; set; }
 	public decimal ProrationFactor { get; set; }
+	/// <summary>Last employed day this pay covers. Null on rows saved before the day was recorded.</summary>
+	public DateOnly? LastEmploymentDay { get; set; }
 	public string DayCalculationMode { get; set; } = string.Empty;
 	public bool UsedDefaultDayCalculation { get; set; }
 	public Guid? PayrollPolicyId { get; set; }

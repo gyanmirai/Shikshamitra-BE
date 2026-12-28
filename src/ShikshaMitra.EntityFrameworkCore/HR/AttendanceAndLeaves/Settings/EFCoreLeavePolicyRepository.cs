@@ -118,6 +118,7 @@ public class EfCoreLeavePolicyRepository : EfCoreRepository<ShikshaMitraDbContex
 	public async Task<List<LeavePolicy>> GetActiveDefaultsAsync(
 		Guid academicYearId,
 		Guid? excludeId = null,
+		bool includeRules = false,
 		CancellationToken cancellationToken = default)
 	{
 		var dbSet = await GetDbSetAsync();
@@ -132,6 +133,7 @@ public class EfCoreLeavePolicyRepository : EfCoreRepository<ShikshaMitraDbContex
 			query = query.Where(x => x.Id != excludeId.Value);
 		}
 
+		if (includeRules) query = IncludeRules(query).AsSingleQuery();
 		return await query.ToListAsync(cancellationToken);
 	}
 

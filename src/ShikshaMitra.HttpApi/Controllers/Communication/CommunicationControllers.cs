@@ -446,6 +446,14 @@ public class NotificationTemplatesController(ICommunicationAppService appService
 [Route("api/announcements")]
 public class AnnouncementsController(ICommunicationAppService appService) : AbpControllerBase
 {
+	[HttpGet("{id}/deliveries")]
+	public Task<AnnouncementDeliveryListResult> GetDeliveriesAsync(Guid id, [FromQuery] AnnouncementDeliveryListRequest input)
+		=> appService.GetAnnouncementDeliveriesAsync(id, input);
+
+	[HttpPost("{id}/deliveries/retry")]
+	public Task<int> RetryDeliveriesAsync(Guid id, [FromQuery] Guid academicYearId, [FromBody] AnnouncementRetryRequest input)
+		=> appService.RetryAnnouncementDeliveriesAsync(id, academicYearId, input);
+
 	[HttpGet("worklist")]
 	public Task<AnnouncementWorklistResult> GetWorklistAsync([FromQuery] AnnouncementWorklistRequest input)
 	{

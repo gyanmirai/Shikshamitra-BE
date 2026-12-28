@@ -48,7 +48,12 @@ public partial class LessonPlanAppService
     private async Task<IQueryable<LessonPlan>> GetWorkspaceCohortAsync(GetLessonPlanWorkspaceInput input)
     {
         if (input.OverdueOnly || input.WeekOf.HasValue)
-            return await GetClassWorkspaceCohortAsync(input);
+        {
+            var cohort = await GetClassWorkspaceCohortAsync(input);
+            return !IsAdminUser() && await HasClassTeacherAccessAsync()
+                ? await FilterClassTeacherPlansAsync(cohort)
+                : cohort;
+        }
 
         var query = await ApplyLessonPlanFiltersAsync(await lessonPlanRepository.GetQueryableAsync(), new GetLessonPlansInput
         {
@@ -57,7 +62,11 @@ public partial class LessonPlanAppService
             SubjectId = input.SubjectId, ChapterId = input.ChapterId, FromDate = input.FromDate, ToDate = input.ToDate
         });
         var unscopedQuery = query;
-        if (!IsAdminUser() && !await HasClassTeacherAccessAsync())
+        if (!IsAdminUser() && await HasClassTeacherAccessAsync())
+        {
+            query = await FilterClassTeacherPlansAsync(query);
+        }
+        else if (!IsAdminUser())
         {
             var teachers = await GetCurrentAccessibleTeacherIdsAsync();
             if (teachers.Count == 0) return query.Where(_ => false);

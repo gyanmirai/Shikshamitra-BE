@@ -84,7 +84,7 @@ public class StudentReportingTrendPointDto
 public class StudentReportingAttendanceTrendPointDto
 {
 	public string Date { get; set; } = string.Empty;
-	public decimal Percentage { get; set; }
+	public decimal? Percentage { get; set; }
 	public int Present { get; set; }
 	public int Absent { get; set; }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,6 +16,18 @@ public class EfCoreAdmissionInquiryRepository(
 	ICurrentTenant currentTenant)
 	: EfCoreRepository<ShikshaMitraDbContext, AdmissionInquiry, Guid>(dbContextProvider), IAdmissionInquiryRepository
 {
+	public async Task<List<AdmissionInquiry>> GetDueEmailBatchAsync(DateTime cutoff, DateTime? afterDueAt, Guid afterId,
+		int maxResultCount, CancellationToken cancellationToken = default)
+	{
+		var query = (await GetQueryableAsync()).AsNoTracking().Where(item =>
+			!item.IsDeleted && item.TenantId.HasValue && item.NextEmailDueAt.HasValue && item.NextEmailDueAt <= cutoff);
+		if (afterDueAt.HasValue)
+			query = query.Where(item => item.NextEmailDueAt > afterDueAt ||
+				(item.NextEmailDueAt == afterDueAt && item.Id.CompareTo(afterId) > 0));
+		return await query.OrderBy(item => item.NextEmailDueAt).ThenBy(item => item.Id)
+			.Take(maxResultCount).ToListAsync(cancellationToken);
+	}
+
 	public async Task<IQueryable<AdmissionInquiryVersionMetadata>> GetVersionMetadataAsync(bool includeHistory = false)
 	{
 		var db = await GetDbContextAsync();

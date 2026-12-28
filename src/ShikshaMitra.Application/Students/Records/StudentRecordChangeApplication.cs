@@ -33,6 +33,20 @@ public class StudentRecordChangeApplication(IRepository<StudentRecordChange, Gui
 {
 	public async Task ApplyOrScheduleAsync(Guid id)
 	{
+		const int maxAttempts = 3;
+		for (var attempt = 1; attempt <= maxAttempts; attempt++)
+		{
+			try { await ApplyAttemptAsync(id); return; }
+			catch (Exception exception) when (exception is AbpDbConcurrencyException || StudentOnboardingRollConflictMapper.IsSerializationConflict(exception))
+			{
+				if (attempt == maxAttempts) await MarkConflictAsync(id, "Students:Records:ConcurrencyConflict");
+				else await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt));
+			}
+		}
+	}
+
+	private async Task ApplyAttemptAsync(Guid id)
+	{
 		var grAssignment = false;
 		var dedicatedPlacement = false;
 		try
@@ -94,9 +108,6 @@ public class StudentRecordChangeApplication(IRepository<StudentRecordChange, Gui
 		}
 		catch (BusinessException exception) { await MarkConflictAsync(id, exception.Code ?? "Students:Records:ValidationConflict"); }
 		catch (AbpAuthorizationException) { await MarkConflictAsync(id, "Students:Records:AuthorityChanged"); }
-		catch (AbpDbConcurrencyException) { await MarkConflictAsync(id, "Students:Records:ConcurrencyConflict"); }
-		catch (Exception exception) when (StudentOnboardingRollConflictMapper.IsSerializationConflict(exception))
-		{ await MarkConflictAsync(id, "Students:Records:ConcurrencyConflict"); }
 		catch (Exception exception) when ((grAssignment || dedicatedPlacement) && IsUniqueConflict(exception))
 		{ await MarkConflictAsync(id, "Students:Records:ConcurrencyConflict"); }
 	}

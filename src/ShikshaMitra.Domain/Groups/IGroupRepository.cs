@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Policies;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Groups;
@@ -11,6 +12,9 @@ namespace ShikshaMitra.Groups;
 /// </summary>
 public interface IGroupRepository : IRepository<Group, Guid>
 {
+    Task<List<HrPolicyGroupChange>> ReadPolicyChangesAsync(Guid year, DateOnly from, Guid[]? employees = null,
+        Guid? group = null, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Gets a group with all related entities (rules and members)
     /// </summary>
@@ -26,6 +30,14 @@ public interface IGroupRepository : IRepository<Group, Guid>
         int maxResultCount = int.MaxValue,
         CancellationToken cancellationToken = default,
         Guid[]? audienceGroupIds = null);
+
+    /// <summary>
+    /// Gets the given groups with only their staff rules and staff members, which is all that staff matching uses
+    /// </summary>
+    Task<List<Group>> GetListForStaffMatchingAsync(
+        Guid academicYearId,
+        Guid[] groupIds,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Gets the total count of groups matching the filter

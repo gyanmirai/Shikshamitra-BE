@@ -31,6 +31,7 @@ public class LeaveManagementItemResponse : LeaveShiftCoverageDto
 	public bool HalfDay { get; set; }
 	public LeaveHalfDaySession? HalfDaySession { get; set; }
 	public decimal ApprovedLeaveUnits { get; set; }
+	public bool CreditPending { get; set; }
 	[Required]
 	public string MediumStageName { get; set; } = string.Empty;
 	[Required]
@@ -98,6 +99,7 @@ public class LeaveRequestDetailsResponse : LeaveShiftCoverageDto
 	public bool HalfDay { get; set; }
 	public LeaveHalfDaySession? HalfDaySession { get; set; }
 	public decimal ApprovedLeaveUnits { get; set; }
+	public LeaveEarlyReturnDto? EarlyReturn { get; set; }
 	[Required]
 	public string Description { get; set; } = string.Empty;
 	public string? AttachmentUrl { get; set; }

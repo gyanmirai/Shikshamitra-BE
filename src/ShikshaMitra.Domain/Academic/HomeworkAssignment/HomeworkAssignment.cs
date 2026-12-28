@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using ShikshaMitra.Academic.Homework;
@@ -253,13 +253,32 @@ public class HomeworkAssignmentEntity : FullAuditedAggregateRoot<Guid>, IMultiTe
 
 	public void PublishAll()
 	{
-		if (DivisionSchedules != null)
+		PublishScheduledDivisions(DateTime.UtcNow);
+	}
+
+	public bool IsPublishedForDivision(Guid divisionId, DateTime now) =>
+		DivisionSchedules.Count == 0
+			? DivisionId == divisionId && (IsPublished || Status == HomeworkStatus.Published)
+			: DivisionSchedules.Any(schedule => schedule.DivisionId == divisionId && schedule.IsPublished &&
+				(!schedule.PublishedAt.HasValue || schedule.PublishedAt.Value <= now));
+
+	public void PublishDueSchedules(DateTime now)
+	{
+		if (Status != HomeworkStatus.Published) return;
+		PublishScheduledDivisions(now);
+	}
+
+	private void PublishScheduledDivisions(DateTime now)
+	{
+		if (Status == HomeworkStatus.Closed || DivisionSchedules == null) return;
+		var due = DivisionSchedules.Where(schedule => !schedule.IsPublished &&
+			(!schedule.PublishDate.HasValue || schedule.PublishDate.Value <= now)).ToList();
+		foreach (var schedule in due)
 		{
-			foreach (var schedule in DivisionSchedules.Where(s => !s.IsPublished))
-			{
-				schedule.Publish();
-			}
+			schedule.Publish(now);
 		}
+		if (due.Count > 0)
+			AddLocalEvent(new HomeworkDivisionsPublished(TenantId, Id, now, due.Select(schedule => schedule.DivisionId).ToArray()));
 	}
 
 	/// <summary>

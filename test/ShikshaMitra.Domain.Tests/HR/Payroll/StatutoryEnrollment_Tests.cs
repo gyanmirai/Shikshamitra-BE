@@ -43,6 +43,18 @@ public class StatutoryEnrollment_Tests
 		version.PfNumber.ShouldBe(normalized); version.EsicInsuranceNumber.ShouldBe(normalized);
 		version.EffectiveMonth.ShouldBe(new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc));
 	}
+	[Theory]
+	[InlineData(null)] [InlineData(true)] [InlineData(false)]
+	public void Pension_membership_is_kept_exactly_as_answered(bool? answer)
+	{
+		var version = new EmployeeStatutoryProfileVersion(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), new(2026, 12, 1),
+			new() { PfNumber = "7", PensionMember = answer }, Guid.NewGuid(), "test");
+		version.ToProfile().PensionMember.ShouldBe(answer);
+		var evidence = JsonSerializer.Serialize(new PayrollStatutoryApplication(version.ToProfile(),
+			PayrollSchemeApplication.Decide("PF", true, "7", true, 1800m, 1800m), PayrollSchemeApplication.Decide("ESI", true, null, false, 0m, 0m)));
+		evidence.Contains("PensionMember").ShouldBe(answer.HasValue);
+		JsonSerializer.Deserialize<PayrollStatutoryApplication>(evidence)!.Profile.PensionMember.ShouldBe(answer);
+	}
 	[Fact]
 	public void Intentional_disabled_flags_require_reasons_and_uan_remains_optional()
 	{

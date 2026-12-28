@@ -20,7 +20,8 @@ namespace ShikshaMitra.Students.Records;
 public class StudentAppService(
 	IRepository<Student, Guid> studentRepository,
 	IAsyncQueryableExecuter asyncExecuter,
-	StudentScopeAccessService studentScopeAccessService
+	StudentScopeAccessService studentScopeAccessService,
+	StudentDivisionListMasking divisionListMasking
 ) : ApplicationService, IStudentAppService
 {
 	public async Task<PagedResultDto<StudentDto>> GetStudentsByDivisionAsync(
@@ -38,14 +39,19 @@ public class StudentAppService(
 
 			// Build the query with filters
 			var queryable = await studentRepository.GetQueryableAsync();
-			var filteredQuery = ApplyFilters(queryable, divisionId, searchTerm);
+			var filteredQuery = ApplyFilters(queryable, divisionId);
 			filteredQuery = await studentScopeAccessService.ApplyCurrentUserScopeAsync(filteredQuery);
+			var visibility = await divisionListMasking.ResolveAsync(filteredQuery);
+			if (!string.IsNullOrWhiteSpace(searchTerm))
+				filteredQuery = ApplySearch(visibility.RestrictIdentitySearch(filteredQuery), searchTerm);
 
 			// Get total count for pagination before applying skip/take
 			var totalCount = await asyncExecuter.CountAsync(filteredQuery);
 
 			// Apply sorting for consistent pagination results
-			var sortedQuery = ApplySorting(filteredQuery);
+			var sortedQuery = visibility.HasMaskedIdentity
+				? filteredQuery.OrderBy(s => s.RollNo ?? int.MaxValue).ThenBy(s => s.Id)
+				: ApplySorting(filteredQuery);
 
 			// Apply pagination
 			var students = await asyncExecuter.ToListAsync(
@@ -56,6 +62,7 @@ public class StudentAppService(
 
 			// Map entities to DTOs
 			var studentDtos = students.Select(MapToDto).ToList();
+			studentDtos.ForEach(visibility.Apply);
 
 			return new PagedResultDto<StudentDto>(totalCount, studentDtos);
 		}
@@ -112,13 +119,12 @@ public class StudentAppService(
 	}
 
 	/// <summary>
-	/// Applies filters to the student query based on division, search term, and tenant
+	/// Applies filters to the student query based on division and tenant
 	/// Following ABP multi-tenancy and soft-delete best practices
 	/// </summary>
 	private IQueryable<Student> ApplyFilters(
 		IQueryable<Student> query,
-		Guid? divisionId,
-		string? searchTerm
+		Guid? divisionId
 	)
 	{
 		// Apply multi-tenant filter (ABP best practice)
@@ -134,25 +140,19 @@ public class StudentAppService(
 			query = query.Where(s => s.DivisionId == divisionId.Value);
 		}
 
-		// Apply search filter across multiple fields: FirstName, MiddleName, LastName, GrNo, RollNo
-		// Using Contains for case-insensitive search (translated to LIKE by EF Core)
-		if (!string.IsNullOrWhiteSpace(searchTerm))
-		{
-			var normalizedSearchTerm = searchTerm.Trim().ToLower();
-			query = query.Where(s =>
-				(s.FirstName != null && s.FirstName.ToLower().Contains(normalizedSearchTerm)) ||
-				(s.MiddleName != null && s.MiddleName.ToLower().Contains(normalizedSearchTerm)) ||
-				(s.LastName != null && s.LastName.ToLower().Contains(normalizedSearchTerm)) ||
-				(s.GrNo.HasValue && s.GrNo.ToString()!.Contains(normalizedSearchTerm)) ||
-				(s.GrNumber != null && s.GrNumber.ToLower().Contains(normalizedSearchTerm)) ||
-				(s.RollNo.HasValue && s.RollNo.ToString()!.Contains(normalizedSearchTerm))
-			);
-		}
+		return query.Where(s => !s.IsDeleted);
+	}
 
-		// Apply soft-delete filter (ABP best practice)
-		query = query.Where(s => !s.IsDeleted);
-
-		return query;
+	private static IQueryable<Student> ApplySearch(IQueryable<Student> query, string searchTerm)
+	{
+		var normalizedSearchTerm = searchTerm.Trim().ToLower();
+		return query.Where(s =>
+			(s.FirstName != null && s.FirstName.ToLower().Contains(normalizedSearchTerm)) ||
+			(s.MiddleName != null && s.MiddleName.ToLower().Contains(normalizedSearchTerm)) ||
+			(s.LastName != null && s.LastName.ToLower().Contains(normalizedSearchTerm)) ||
+			(s.GrNo.HasValue && s.GrNo.ToString()!.Contains(normalizedSearchTerm)) ||
+			(s.GrNumber != null && s.GrNumber.ToLower().Contains(normalizedSearchTerm)) ||
+			(s.RollNo.HasValue && s.RollNo.ToString()!.Contains(normalizedSearchTerm)));
 	}
 
 	/// <summary>

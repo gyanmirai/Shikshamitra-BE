@@ -68,6 +68,9 @@ public partial class StudentDirectoryQueryService(
 		else if (input.AcademicYearId.HasValue)
 		{
 			var enrollmentQuery = await enrollmentScope.FilterHierarchyAsync(await enrollmentScope.GetQueryableAsync(), input.BoardId, input.MediumId, input.AcademicMediumStageId);
+			if (input.RequireEnrollment)
+				enrollmentQuery = await enrollmentScope.FilterEnrollmentSelectionsAsync(enrollmentQuery,
+					[.. input.BoardIds], [.. input.MediumIds], [.. input.StandardIds], [.. input.DivisionIds]);
 			var allEnrollmentQuery = await enrollments.GetQueryableAsync();
 			query = query.Where(s => enrollmentQuery.Any(e => e.TenantId == CurrentTenant.Id && e.StudentId == s.Id && e.AcademicYearId == input.AcademicYearId &&
 				(!input.StandardId.HasValue || e.StandardId == input.StandardId) && (!input.DivisionId.HasValue || e.DivisionId == input.DivisionId)) ||
@@ -88,10 +91,14 @@ public partial class StudentDirectoryQueryService(
 			if (input.BoardId.HasValue) query = query.Where(s => s.AcademicBoardId == input.BoardId);
 			if (input.MediumId.HasValue) query = query.Where(s => s.AcademicMediumId == input.MediumId);
 		}
-		if (input.BoardIds.Count > 0) query = query.Where(s => s.AcademicBoardId.HasValue && input.BoardIds.Contains(s.AcademicBoardId.Value));
-		if (input.MediumIds.Count > 0) query = query.Where(s => input.MediumIds.Contains(s.AcademicMediumId));
-		if (input.StandardIds.Count > 0) query = query.Where(s => s.StandardId.HasValue && input.StandardIds.Contains(s.StandardId.Value));
-		if (input.DivisionIds.Count > 0) query = query.Where(s => s.DivisionId.HasValue && input.DivisionIds.Contains(s.DivisionId.Value));
+		if (!input.RequireEnrollment || !input.AcademicYearId.HasValue || input.ActiveEnrollmentOnly ||
+			input.IncludeActiveStudentList && input.Population == "Active")
+		{
+			if (input.BoardIds.Count > 0) query = query.Where(s => s.AcademicBoardId.HasValue && input.BoardIds.Contains(s.AcademicBoardId.Value));
+			if (input.MediumIds.Count > 0) query = query.Where(s => input.MediumIds.Contains(s.AcademicMediumId));
+			if (input.StandardIds.Count > 0) query = query.Where(s => s.StandardId.HasValue && input.StandardIds.Contains(s.StandardId.Value));
+			if (input.DivisionIds.Count > 0) query = query.Where(s => s.DivisionId.HasValue && input.DivisionIds.Contains(s.DivisionId.Value));
+		}
 		if (permittedDivisionIds != null)
 		{
 			var permittedEnrollments = await enrollmentScope.GetQueryableAsync();

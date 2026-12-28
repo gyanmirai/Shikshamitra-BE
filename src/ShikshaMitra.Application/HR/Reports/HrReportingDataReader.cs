@@ -1,7 +1,5 @@
-using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -16,20 +14,26 @@ using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
-using static ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegisterLockState;
 
 namespace ShikshaMitra.HR.Reports;
 
 public record HrReportingDatasetRows(List<Dictionary<string, object?>> Rows, List<string> Warnings);
 
 public partial class HrReportingDataReader(
-	HrEmployeeScopeQueryService employeeScope, HrReportRowSourceReader sourceReader,
-	AttendanceRegisterRowReader attendanceReader, LeaveActorAccessService leaveAccess,
-	LeaveBalanceReader balances, LeaveWorkCalendarUnitService leaveUnits,
-	IRepository<EmployeeLeave, Guid> leaveRepository, ProfessionalManagementReadScopeService reviewScope,
-	IRepository<PerformanceReviewAssignment, Guid> assignments, IRepository<ProfessionalReviewCycle, Guid> cycles, EmployeeShiftResolver shiftResolver, IAsyncQueryableExecuter executor)
+	HrEmployeeScopeQueryService employeeScope, IAbpLazyServiceProvider services,
+	IRepository<EmployeeLeave, Guid> leaveRepository,
+	IAsyncQueryableExecuter executor)
 	: ITransientDependency
 {
+	// Access checks also use EmployeesAsync. Resolve only the readers for the requested dataset.
+	private T Service<T>() where T : notnull => services.LazyGetRequiredService<T>();
+
+	private async Task<IQueryable<PerformanceReviewAssignment>> ScopedReviewsAsync()
+	{
+		var assignments = await Service<IRepository<PerformanceReviewAssignment, Guid>>().GetQueryableAsync();
+		return await Service<ProfessionalManagementReadScopeService>().ApplyAsync(assignments);
+	}
+
 	internal async Task<IQueryable<Employee>> EmployeesAsync(string dataset, HrReportParametersDto p, UserScopeContext scope)
 	{
 		var employees = await employeeScope.BuildScopedEmployeeQueryAsync(scope, new HrEmployeeScopeOptions
@@ -46,12 +50,13 @@ public partial class HrReportingDataReader(
 		if (p.EmployeeGroup.HasValue) { var group = (EmployeeGroupType) p.EmployeeGroup.Value; employees = employees.Where(x => x.EmployeeGroup == group); }
 		if (dataset is "leave" or "leave_balances")
 		{
+			var leaveAccess = Service<LeaveActorAccessService>();
 			var allowed = await leaveAccess.ResolveScopedEmployeeIdsAsync(await leaveAccess.ResolveContextAsync());
 			if (allowed != null) { var ids = allowed.ToArray(); employees = employees.Where(x => Enumerable.Contains(ids, x.Id)); }
 		}
 		if (dataset == "performance")
 		{
-			var reviews = await reviewScope.ApplyAsync(await assignments.GetQueryableAsync());
+			var reviews = await ScopedReviewsAsync();
 			if (p.CycleId.HasValue) reviews = reviews.Where(x => x.CycleId == p.CycleId.Value);
 			employees = employees.Where(x => reviews.Select(r => r.EmployeeId).Contains(x.Id));
 		}
@@ -65,19 +70,28 @@ public partial class HrReportingDataReader(
 	}
 	private async Task<List<Dictionary<string, object?>>> ReadRowsAsync(HrReportDesignDto d, HrReportParametersDto p, UserScopeContext scope, DateTimeOffset now, string timezone, List<string> warnings, Func<Task>? ensureActive)
 	{
+		if (d.DataSource == "attendance")
+		{
+			var attendance = new List<Dictionary<string, object?>>();
+			await foreach (var batch in AttendanceBatchesAsync(p, scope, now, timezone, ensureActive))
+				attendance.AddRange(batch);
+			return attendance;
+		}
 		var employees = await EmployeesAsync(d.DataSource, p, scope);
 		if (await executor.CountAsync(employees) > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
+		if (PayrollIssuedReportBoundary.IsStatutory(d.DataSource))
+			return await ReadStatutoryAsync(d.DataSource, p, employees, scope, warnings, ensureActive);
 		var staff = await executor.ToListAsync(employees.Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, x.Department, x.Designation, x.EmployeeStatusType, x.StatusEffectiveDate, x.DateOfJoining, x.MobileNo, x.Email, x.DateOfBirth, x.GenderType, x.ShiftId }));
 		if (staff.Count == 0) return [];
 		var staffIds = staff.Select(x => x.Id).ToArray();
 		var staffById = staff.ToDictionary(x => x.Id);
 		if (d.DataSource == "performance")
 		{
-			var query = await reviewScope.ApplyAsync(await assignments.GetQueryableAsync());
+			var query = await ScopedReviewsAsync();
 			query = query.Where(x => Enumerable.Contains(staffIds, x.EmployeeId));
 			if (p.CycleId.HasValue) query = query.Where(x => x.CycleId == p.CycleId.Value);
 			if (await executor.CountAsync(query) > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
-			var cycleNames = (await executor.ToListAsync(await cycles.GetQueryableAsync())).ToDictionary(x => x.Id, x => x.Name);
+			var cycleNames = (await executor.ToListAsync(await Service<IRepository<ProfessionalReviewCycle, Guid>>().GetQueryableAsync())).ToDictionary(x => x.Id, x => x.Name);
 			return (await executor.ToListAsync(query.OrderBy(x => x.CycleId).ThenBy(x => x.Id))).Select(x =>
 			{
 				var e = staffById[x.EmployeeId];
@@ -122,7 +136,7 @@ public partial class HrReportingDataReader(
 		if (d.DataSource == "leave_balances")
 		{
 			var result = new List<Dictionary<string, object?>>();
-			var currentBalances = await balances.GetBalancesForAuthorizedEmployeesAsync(p.AcademicYearId!.Value, await executor.ToListAsync(employees));
+			var currentBalances = await Service<LeaveBalanceReader>().GetBalancesForAuthorizedEmployeesAsync(p.AcademicYearId!.Value, await executor.ToListAsync(employees));
 			foreach (var e in staff)
 			{
 				var balance = currentBalances[e.Id];
@@ -143,8 +157,8 @@ public partial class HrReportingDataReader(
 			}
 			return result;
 		}
-		if (d.DataSource is "attendance" or "leave")
-			return await ReadAttendanceAndLeaveAsync(d.DataSource, p, scope, now, timezone, staffIds, id =>
+		if (d.DataSource == "leave")
+			return await ReadLeaveAsync(p, staffIds, id =>
 			{
 				var employee = staffById[id];
 				return (employee.EmployeeCode, (employee.FirstName + " " + employee.LastName).Trim(), employee.Department);
@@ -165,7 +179,7 @@ public partial class HrReportingDataReader(
 		{
 			if (ensureActive != null && page % 10 == 1) await ensureActive();
 			request.Page = page;
-			var batch = await sourceReader.BuildRowsResultAsync(d.DataSource, request, scope, false);
+			var batch = await Service<HrReportRowSourceReader>().BuildRowsResultAsync(d.DataSource, request, scope, false);
 			warnings.AddRange(batch.Warnings);
 			if (batch.TotalCount > HrReportingEngine.MaximumPopulation || !batch.IsDatabaseBacked) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 			foreach (var row in batch.Rows)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -30,7 +30,7 @@ public static class TestDataHelper
 	/// Returns a unique email address for test data.
 	/// </summary>
 	public static string UniqueEmail(string prefix = "testuser") =>
-		$"{prefix}_{Guid.NewGuid().ToString("N")[..6]}@test.shikshamitra.local";
+		$"{prefix}_{Guid.NewGuid():N}@test.shikshamitra.local";
 
 	/// <summary>
 	/// Returns a unique phone number string for test data.

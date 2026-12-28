@@ -206,7 +206,7 @@ public partial class StudentToStudentDtoMapper : MapperBase<Student, StudentDto>
 	private static GenderEnum? MapGender(Student src) =>
 		src.AdditionalDetail != null && src.AdditionalDetail.Gender.HasValue ? src.AdditionalDetail.Gender : null;
 
-	private static ShikshaMitra.Students.StudentEnrollments.Registration.Category MapCategory(Student src) =>
+	private static ShikshaMitra.Students.StudentEnrollments.Registration.Category? MapCategory(Student src) =>
 		src.AdditionalDetail != null && src.AdditionalDetail.Category != Category.General ? src.AdditionalDetail.Category : Category.General;
 
 	private static bool MapIsLibraryMember(Student src) =>

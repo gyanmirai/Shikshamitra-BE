@@ -28,6 +28,7 @@ public class EmployeeApplicationListQuery_Tests(ITestOutputHelper output)
 		using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		await WithUnitOfWorkAsync(async () =>
 		{
+			await OnboardingOperatorFixture.GrantSchoolScopeAsync(ServiceProvider);
 			var repository = GetRequiredService<IRepository<EmployeeApplication, Guid>>();
 			for (var index = 0; index < population + 2; index++)
 			{
@@ -98,6 +99,7 @@ public class EmployeeApplicationListQuery_Tests(ITestOutputHelper output)
 		var expected = new List<EmployeeApplication>();
 		await WithUnitOfWorkAsync(async () =>
 		{
+			await OnboardingOperatorFixture.GrantSchoolScopeAsync(ServiceProvider);
 			var repository = GetRequiredService<IRepository<EmployeeApplication, Guid>>();
 			for (var index = 0; index < 5; index++)
 			{

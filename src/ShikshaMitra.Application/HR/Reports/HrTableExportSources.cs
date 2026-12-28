@@ -42,8 +42,6 @@ public record HrTableExportPage(List<JsonElement> Rows, long Total, int? NextOff
 
 public partial class HrTableExportSources(IAbpLazyServiceProvider services) : ITransientDependency
 {
-	private List<Dictionary<string, object?>>? _capturedRows;
-	private string? _capturedQuery;
 	private readonly Dictionary<Guid, string?> _calendarNames = [];
 	private readonly Dictionary<Guid, string?> _organizationNames = [];
 	private List<HrOperationalTableRow>? _operationalRows;
@@ -81,7 +79,7 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 		["hr-manual-attendance"] = ["employeeCode", "employeeName", "fullName", "attendanceDate", "attendanceStatus", "status", "inTime", "outTime", "timeIn", "timeOut", "remarks", "errors", "warnings"],
 		["payroll-monthly-workbench-table"] = ["employeeName", "payableDays", "fullGrossSalary", "grossSalary", "additionalEarnings", "totalEarnings", "totalDeduction", "netSalary", "previousMonthNetPay", "netPayDelta", "issueFilter", "status"],
 		[PayrollReviewSheetSource.Table] = PayrollReviewSheetSource.Fields,
-		["hr-payroll-registration-readiness"] = ["employeeCode", "employeeName", "applyPf", "applyEsic", "effectiveMonth"],
+		["hr-payroll-registration-readiness"] = ["employeeCode", "employeeName", "applyPf", "pensionMember", "applyEsic", "effectiveMonth"],
 		["esi-employee-impact"] = ["employeeName", "coverageDecisionLabel", "enrollmentStatus", "statutoryWages", "employeeContribution", "employerContribution", "readiness"],
 		["hr-policy-calendar"] = ["name", "effective", "weeklyRule", "holidayCount", "version", "updatedAt", "status"],
 		["hr-policy-payroll"] = ["name", "calendar", "modeOrThresholds", "integration", "version", "updatedAt", "status"],
@@ -115,7 +113,15 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 			_ = new HrReportingTableQuery(ReportingCriteria(request), run.Columns, run.Parameters.TimeZone);
 			return;
 		}
-		await ReadUnfilteredAsync(request, 0, 1);
+		if (request.Table == "hr-attendance-register")
+		{
+			await CheckScreenAccessAsync(request.Table);
+			GetGroupedAttendanceRegisterInput input;
+			try { input = BuildPageQuery(request, 0, 1).Deserialize<GetGroupedAttendanceRegisterInput>(Json)!; }
+			catch (JsonException) { throw HrReportingEngine.Invalid("One or more table filters have an invalid value."); }
+			await Service<AttendanceRegisterReader>().ValidateScopeAsync(input);
+		}
+		else await ReadUnfilteredAsync(request, 0, 1);
 		if (ReportingCriteria(request).HasCriteria)
 			_ = new HrReportingTableQuery(ReportingCriteria(request), await OperationalColumnsAsync(request), await Service<HrReportingTimeZone>().GetAsync());
 	}

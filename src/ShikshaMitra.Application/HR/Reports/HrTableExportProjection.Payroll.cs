@@ -41,6 +41,8 @@ public static partial class HrTableExportProjection
 		{
 			"applyPf" when Get("pfHandledExternally") is true => "Handled outside ShikshaMitra",
 			"applyPf" => RegistrationStatus(field, "pfNumberPresent"),
+			"pensionMember" when Get("pfHandledExternally") is true || Get("applyPf") is not true => "Not applicable",
+			"pensionMember" => Get(field) switch { true => "Yes", false => "No", _ => "Needs answer" },
 			"applyEsic" => RegistrationStatus(field, "esicNumberPresent"),
 			_ => Get(field)
 		};

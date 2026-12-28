@@ -39,7 +39,7 @@ public partial class AcademicReportGenerator
             query = roots.Select(a => new LearningExportTask
             {
                 Id = a.Id, StandardId = a.StandardId, SubjectId = a.SubjectId, CreatorId = a.CreatorId,
-                CreationTime = a.CreationTime, Title = a.Title, TotalMarks = a.TotalMarks,
+                AcademicYearId = a.AcademicYearId, CreationTime = a.CreationTime, Title = a.Title, TotalMarks = a.TotalMarks,
                 Status = (int)a.Status, AttachmentsJson = a.AttachmentsJson, DocumentUrl = null
             });
         }
@@ -52,7 +52,7 @@ public partial class AcademicReportGenerator
             query = roots.Select(a => new LearningExportTask
             {
                 Id = a.Id, StandardId = a.StandardId, SubjectId = a.SubjectId, CreatorId = a.CreatorId,
-                CreationTime = a.CreationTime, Title = a.Title, TotalMarks = 0,
+                AcademicYearId = a.AcademicYearId, CreationTime = a.CreationTime, Title = a.Title, TotalMarks = 0,
                 Status = (int)a.Status, AttachmentsJson = a.AttachmentsJson, DocumentUrl = a.DocumentUrl
             });
         }
@@ -73,7 +73,7 @@ public partial class AcademicReportGenerator
         AcademicReportFilterDto filters, bool assignments)
     {
         var tasks = await GetLearningExportTasksAsync(filters, assignments);
-        var submissions = await submissionRepository.GetQueryableAsync();
+        var submissions = await GetEligibleLearningSubmissionsAsync(filters, assignments);
         if (filters.DivisionIds is { Count: > 0 }) submissions = submissions.Where(s => filters.DivisionIds.Contains(s.DivisionId));
         if (filters.StudentIds is { Count: > 0 }) submissions = submissions.Where(s => filters.StudentIds.Contains(s.StudentId));
         return from task in tasks
@@ -297,6 +297,7 @@ public partial class AcademicReportGenerator
         public Guid SubjectId { get; set; }
         public Guid? CreatorId { get; set; }
         public DateTime CreationTime { get; set; }
+        public Guid? AcademicYearId { get; set; }
         public string Title { get; set; } = string.Empty;
         public decimal TotalMarks { get; set; }
         public int Status { get; set; }
@@ -318,6 +319,7 @@ public partial class AcademicReportGenerator
         public Guid StudentId { get; set; }
         public Guid DivisionId { get; set; }
         public DateTime DueDate { get; set; }
+        public DateTime AssignedAt { get; set; }
         public DateTimeOffset? SubmissionDate { get; set; }
         public SubmissionStatus Status { get; set; }
         public decimal? Marks { get; set; }

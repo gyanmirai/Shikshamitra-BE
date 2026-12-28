@@ -44,7 +44,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			item.AdmissionConfirmed.ShouldBeTrue();
 			item.FeeStructureConfirmed.ShouldBeTrue();
 			item.StudentAccountRequired.ShouldBeFalse();
-			item.GuardianAccountRequired.ShouldBeTrue();
+			item.GuardianAccountRequired.ShouldBeFalse();
 			var email = $"automatic-guardian-{Guid.NewGuid():N}@example.test";
 			await WithUnitOfWorkAsync(async () =>
 			{
@@ -62,10 +62,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				ConcurrencyStamp = item.ConcurrencyStamp, IdempotencyKey = "automatic-complete-activation"
 			};
 			item = await service.ActivateAsync(item.Id, activation);
-			item.Status.ShouldBe(StudentOnboardingStatus.NeedsAttention);
+			item.Status.ShouldBe(StudentOnboardingStatus.Completed);
 			item.StudentEnrollmentId.ShouldNotBeNull();
-			item.CredentialsPending.ShouldBeTrue();
-			item.GuardianAccountRequired.ShouldBeTrue();
+			item.CredentialsPending.ShouldBeFalse();
+			item.GuardianAccountRequired.ShouldBeFalse();
 			item.StudentAccountRequired.ShouldBeFalse();
 			(await service.GetPortalAccountsAsync(item.Id)).ShouldBeEmpty();
 			var enrollment = await WithUnitOfWorkAsync(() => _studentEnrollmentRepository.GetAsync(item.StudentEnrollmentId!.Value));
@@ -76,7 +76,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			enrollment.RollNumber.ShouldBe(item.RollNumber);
 			var records = GetRequiredService<IStudentRecordProfileAppService>();
 			var activatedRecord = await records.GetAsync(item.StudentId, cycle.AcademicYearId);
-			activatedRecord.EntrySource.ShouldBe("ActivatedOnboarding");
+			activatedRecord.EntrySource.ShouldBe("CompletedOnboarding");
 			activatedRecord.Status.ShouldBe(StudentLifeCycleStatusEnum.Enrolled);
 			activatedRecord.GrNumber.ShouldBe(item.GrNumber);
 			activatedRecord.EnrollmentHistory.ShouldContain(e => e.Id == enrollment.Id && e.OnboardingCaseId == item.Id);
@@ -90,7 +90,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			completed.Status.ShouldBe(StudentOnboardingStatus.Completed);
 			completed.CredentialsPending.ShouldBeFalse();
 			completed.StudentAccountRequired.ShouldBeFalse();
-			completed.GuardianAccountStatus.ShouldBe(StudentOnboardingServiceHandoffStatus.Acknowledged);
+			completed.GuardianAccountRequired.ShouldBeFalse();
 			(await records.GetAsync(item.StudentId, cycle.AcademicYearId)).EntrySource.ShouldBe("CompletedOnboarding");
 			var users = GetRequiredService<IdentityUserManager>();
 			var user = await WithUnitOfWorkAsync(() => users.GetByIdAsync(portal.UserId));
@@ -98,7 +98,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			user.EmailConfirmed.ShouldBeFalse();
 			(await WithUnitOfWorkAsync(() => users.GetRolesAsync(user))).ShouldBe(["Parent"]);
 			// Exercise the existing token-validated owner setup before retrying staff commands.
-			var token = await WithUnitOfWorkAsync(() => users.GeneratePasswordResetTokenAsync(user));
+			var token = await WithUnitOfWorkAsync(async () => await users.GeneratePasswordResetTokenAsync(await users.GetByIdAsync(user.Id)));
 			await GetRequiredService<IAccountAppService>().ResetPasswordAsync(new ResetPasswordDto
 			{
 				UserId = user.Id, ResetToken = token, Password = "Automatic-Owner-Test-29!"
@@ -157,7 +157,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	[InlineData("last-name")]
 	[InlineData("date-of-birth")]
 	[InlineData("gender")]
-	public Task Automatic_onboarding_blocks_activation_when_reused_student_core_identity_is_incomplete(string missing) =>
+	public Task Automatic_onboarding_requires_core_identity_but_accepts_a_single_name(string missing) =>
 		RunCertificationScenarioAsync(async () =>
 		{
 			var fixture = await CreateAutomaticRegressionFixtureAsync("AutomaticIdentity", linkExistingStudent: true);
@@ -183,12 +183,20 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var immediate = await service.GetAsync(finalized.OnboardingCaseId);
 			immediate.StudentId.ShouldBe(fixture.ExistingStudentId!.Value);
 			immediate.Steps.Single(s => s.Key == StudentOnboardingStepKeys.Identity).Required.ShouldBeTrue();
-			immediate.Steps.Single(s => s.Key == StudentOnboardingStepKeys.Identity).Status.ShouldBe(StudentOnboardingStepStatus.Blocked);
+			immediate.Steps.Single(s => s.Key == StudentOnboardingStepKeys.Identity).Status.ShouldBe(missing == "last-name" ? StudentOnboardingStepStatus.Completed : StudentOnboardingStepStatus.Blocked);
 			var item = await PrepareAutomaticRegressionCaseAsync(fixture, createNew: false,
 				$"automatic-identity-{missing}", existingCaseId: finalized.OnboardingCaseId);
 			item = await service.RefreshReadinessAsync(item.Id, item.ConcurrencyStamp);
 			var identity = item.Steps.Single(s => s.Key == StudentOnboardingStepKeys.Identity);
 			identity.Required.ShouldBeTrue();
+			if (missing == "last-name")
+			{
+				identity.Status.ShouldBe(StudentOnboardingStepStatus.Completed);
+				var activated = await service.ActivateAsync(item.Id, new() { ConcurrencyStamp = item.ConcurrencyStamp,
+					IdempotencyKey = "automatic-single-name" });
+				activated.StudentEnrollmentId.ShouldNotBeNull();
+				return;
+			}
 			identity.Status.ShouldBe(StudentOnboardingStepStatus.Blocked);
 			(await Should.ThrowAsync<BusinessException>(() => service.ActivateAsync(item.Id,
 				new() { ConcurrencyStamp = item.ConcurrencyStamp, IdempotencyKey = $"automatic-incomplete-{missing}" })))

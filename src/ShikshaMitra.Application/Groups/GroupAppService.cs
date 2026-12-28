@@ -34,31 +34,31 @@ namespace ShikshaMitra.Application.Groups;
 public partial class GroupAppService : ApplicationService, IGroupAppService
 {
     private readonly IRepository<Group, Guid> _repository;
-    private readonly IGroupRepository _groupRepository;
-    private readonly IRepository<Student, Guid> _studentRepository;
+    private readonly Lazy<IGroupRepository> _groupRepository;
+    private readonly Lazy<IRepository<Student, Guid>> _studentRepository;
     private readonly IEmployeeRepository _employeeRepository;
-    private readonly IRepository<IdentityRole, Guid> _roleRepository;
-    private readonly IRepository<Standard, Guid> _standardRepository;
-    private readonly IRepository<Division, Guid> _divisionRepository;
-    private readonly IRepository<EducationMediumStage, Guid> _stageRepository;
-    private readonly IRepository<EducationMedium, Guid> _mediumRepository;
-    private readonly IRepository<EducationBoard, Guid> _boardRepository;
-    private readonly StudentAudienceRules _studentAudienceRules;
-    private readonly EmployeeAudienceRules _employeeAudienceRules;
+    private readonly Lazy<IRepository<IdentityRole, Guid>> _roleRepository;
+    private readonly Lazy<IRepository<Standard, Guid>> _standardRepository;
+    private readonly Lazy<IRepository<Division, Guid>> _divisionRepository;
+    private readonly Lazy<IRepository<EducationMediumStage, Guid>> _stageRepository;
+    private readonly Lazy<IRepository<EducationMedium, Guid>> _mediumRepository;
+    private readonly Lazy<IRepository<EducationBoard, Guid>> _boardRepository;
+    private readonly Lazy<StudentAudienceRules> _studentAudienceRules;
+    private readonly Lazy<EmployeeAudienceRules> _employeeAudienceRules;
 
     public GroupAppService(
         IRepository<Group, Guid> repository,
-        IGroupRepository groupRepository,
-        IRepository<Student, Guid> studentRepository,
+        Lazy<IGroupRepository> groupRepository,
+        Lazy<IRepository<Student, Guid>> studentRepository,
         IEmployeeRepository employeeRepository,
-        IRepository<IdentityRole, Guid> roleRepository,
-        IRepository<Standard, Guid> standardRepository,
-        IRepository<Division, Guid> divisionRepository,
-        IRepository<EducationMediumStage, Guid> stageRepository,
-        IRepository<EducationMedium, Guid> mediumRepository,
-        IRepository<EducationBoard, Guid> boardRepository,
-        StudentAudienceRules studentAudienceRules,
-        EmployeeAudienceRules employeeAudienceRules)
+        Lazy<IRepository<IdentityRole, Guid>> roleRepository,
+        Lazy<IRepository<Standard, Guid>> standardRepository,
+        Lazy<IRepository<Division, Guid>> divisionRepository,
+        Lazy<IRepository<EducationMediumStage, Guid>> stageRepository,
+        Lazy<IRepository<EducationMedium, Guid>> mediumRepository,
+        Lazy<IRepository<EducationBoard, Guid>> boardRepository,
+        Lazy<StudentAudienceRules> studentAudienceRules,
+        Lazy<EmployeeAudienceRules> employeeAudienceRules)
     {
         _repository = repository;
         _groupRepository = groupRepository;
@@ -81,7 +81,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     public async Task<GroupDto> GetAsync(Guid id)
     {
-        var group = await _groupRepository.GetWithDetailsAsync(id);
+        var group = await _groupRepository.Value.GetWithDetailsAsync(id);
         if (group == null)
             throw new UserFriendlyException($"Group with ID {id} not found.");
 
@@ -115,7 +115,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             return result;
         }
 
-        var totalCount = await _groupRepository.GetCountAsync(
+        var totalCount = await _groupRepository.Value.GetCountAsync(
             input.AcademicYearId,
             input.Filter,
             audienceGroupIds: audienceGroupIds);
@@ -123,7 +123,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         if (!input.IncludeDetails)
         {
             var lightweightDtos = new List<GroupDto>();
-            var groupsWithCounts = await _groupRepository.GetListWithDetailsAsync(
+            var groupsWithCounts = await _groupRepository.Value.GetListWithDetailsAsync(
                 input.AcademicYearId,
                 input.Filter,
                 input.SkipCount,
@@ -141,7 +141,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             return new PagedResultDto<GroupDto>(totalCount, lightweightDtos);
         }
 
-        var groups = await _groupRepository.GetListWithDetailsAsync(
+        var groups = await _groupRepository.Value.GetListWithDetailsAsync(
             input.AcademicYearId,
             input.Filter,
             input.SkipCount,
@@ -185,7 +185,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
     private async Task<PagedResultDto<GroupDto>> GetFilteredListAsync(
         GetGroupListRequestDto input, Guid[]? audienceGroupIds, CommunicationColumnFilter[][] filters)
     {
-        var groups = await _groupRepository.GetListWithDetailsAsync(input.AcademicYearId, input.Filter,
+        var groups = await _groupRepository.Value.GetListWithDetailsAsync(input.AcademicYearId, input.Filter,
             audienceGroupIds: audienceGroupIds);
         var textFilters = filters.Where(group => group[0].Column is "name" or "description").ToArray();
         var countFilters = filters.Except(textFilters).ToArray();
@@ -264,7 +264,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     public async Task<GroupDto> UpdateAsync(Guid id, Guid academicYearId, CreateUpdateGroupDto input)
     {
-        var group = await _groupRepository.GetWithDetailsAsync(id);
+        var group = await _groupRepository.Value.GetWithDetailsAsync(id);
         if (group == null || (academicYearId != Guid.Empty && group.AcademicYearId != academicYearId))
             throw new EntityNotFoundException(typeof(Group), id);
 
@@ -285,7 +285,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     private async Task CheckNameAvailabilityAsync(Guid academicYearId, string name, Guid? groupId = null)
     {
-        if (await _groupRepository.ExistsByNameAsync(academicYearId, name, groupId))
+        if (await _groupRepository.Value.ExistsByNameAsync(academicYearId, name, groupId))
             throw new UserFriendlyException($"A group with name '{name}' already exists.");
     }
 
@@ -306,7 +306,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
         if (studentIds.Length > 0)
         {
-            var students = (await _studentRepository.GetQueryableAsync()).Where(student =>
+            var students = (await _studentRepository.Value.GetQueryableAsync()).Where(student =>
                 student.AcademicYearId == group.AcademicYearId && Enumerable.Contains(studentIds, student.Id));
             if (await AsyncExecuter.CountAsync(students) != studentIds.Length)
                 throw new AbpValidationException("Selected students must belong to the group's academic year.");
@@ -340,11 +340,13 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         if (selection == null)
             return;
 
-        foreach (var rule in selection.StudentFilters)
-            group.AddStudentRule(new GroupStudentRule(GuidGenerator.Create(), group.Id, type, rule.Field, rule.Operator, rule.Value));
+        foreach (var (rule, position) in selection.StudentFilters.Select((rule, position) => (rule, position)))
+            group.AddStudentRule(new GroupStudentRule(GuidGenerator.Create(), group.Id, type, rule.Field, rule.Operator,
+                rule.Value, position == 0 ? RuleConjunction.And : rule.Conjunction, position));
 
-        foreach (var rule in selection.EmployeeFilters)
-            group.AddEmployeeRule(new GroupEmployeeRule(GuidGenerator.Create(), group.Id, type, rule.Field, rule.Operator, rule.Value));
+        foreach (var (rule, position) in selection.EmployeeFilters.Select((rule, position) => (rule, position)))
+            group.AddEmployeeRule(new GroupEmployeeRule(GuidGenerator.Create(), group.Id, type, rule.Field, rule.Operator,
+                rule.Value, position == 0 ? RuleConjunction.And : rule.Conjunction, position));
     }
 
     [UnitOfWork(true)]
@@ -389,7 +391,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     private async Task<PagedResultDto<UserSelectionDto>> GetStudentsForSelectionAsync(GetUsersForSelectionDto input)
     {
-        var query = await _studentRepository.GetQueryableAsync();
+        var query = await _studentRepository.Value.GetQueryableAsync();
 
         // Filter by academic year
         query = query.Where(s => s.AcademicYearId == input.AcademicYearId);
@@ -420,12 +422,16 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             {
                 Field = (StudentRuleField) f.Field,
                 Operator = f.Operator,
+                Conjunction = f.Conjunction,
                 Value = f.Value
             }).ToList();
 
             foreach (var rule in studentRules)
+            {
+                ValidateConjunction(rule.Conjunction);
                 ValidateStudentRule(rule.Field, rule.Operator, rule.Value);
-            query = await _studentAudienceRules.ApplyAsync(query, input.AcademicYearId, studentRules);
+            }
+            query = await _studentAudienceRules.Value.ApplyAsync(query, input.AcademicYearId, studentRules);
         }
 
         var totalCount = await AsyncExecuter.CountAsync(query);
@@ -442,9 +448,9 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         var divisionIds = students.Where(s => s.DivisionId.HasValue).Select(s => s.DivisionId!.Value).Distinct().ToList();
 
         var standards = await AsyncExecuter.ToListAsync(
-            (await _standardRepository.GetQueryableAsync()).Where(s => standardIds.Contains(s.Id)));
+            (await _standardRepository.Value.GetQueryableAsync()).Where(s => standardIds.Contains(s.Id)));
         var divisions = await AsyncExecuter.ToListAsync(
-            (await _divisionRepository.GetQueryableAsync()).Where(d => divisionIds.Contains(d.Id)));
+            (await _divisionRepository.Value.GetQueryableAsync()).Where(d => divisionIds.Contains(d.Id)));
 
         var items = students.Select(s => new UserSelectionDto
         {
@@ -494,13 +500,16 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             {
                 Field = (EmployeeRuleField) f.Field,
                 Operator = f.Operator,
+                Conjunction = f.Conjunction,
                 Value = f.Value
             }).ToList();
 
             foreach (var rule in employeeRules)
+            {
+                ValidateConjunction(rule.Conjunction);
                 ValidateEmployeeRule(rule.Field, rule.Operator, rule.Value);
-            query = RuleQueryBuilder.ApplyEmployeeRules(query, employeeRules, MapEmployeeRuleField);
-            query = await _employeeAudienceRules.ApplyScopeAndAttendanceAsync(query, employeeRules);
+            }
+            query = await _employeeAudienceRules.Value.ApplyAsync(query, employeeRules, MapEmployeeRuleField);
         }
 
         var totalCount = await AsyncExecuter.CountAsync(query);
@@ -515,7 +524,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         // Get role names separately
         var roleIds = employees.Select(e => e.RoleId).Distinct().ToList();
         var roles = await AsyncExecuter.ToListAsync(
-            (await _roleRepository.GetQueryableAsync()).Where(r => roleIds.Contains(r.Id)));
+            (await _roleRepository.Value.GetQueryableAsync()).Where(r => roleIds.Contains(r.Id)));
 
         var items = employees.Select(e => new UserSelectionDto
         {
@@ -542,7 +551,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     public async Task<List<Guid>> GetGroupMembersAsync(Guid groupId)
     {
-        var group = await _groupRepository.GetWithDetailsAsync(groupId);
+        var group = await _groupRepository.Value.GetWithDetailsAsync(groupId);
         if (group == null)
             throw new UserFriendlyException($"Group with ID {groupId} not found.");
 
@@ -551,7 +560,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     public async Task<GroupAudienceMembers> GetGroupAudienceAsync(Guid groupId)
     {
-        var group = await _groupRepository.GetWithDetailsAsync(groupId)
+        var group = await _groupRepository.Value.GetWithDetailsAsync(groupId)
             ?? throw new UserFriendlyException($"Group with ID {groupId} not found.");
         await CheckRuleAccessAsync(group.GetRuleBasedStudentRules().Select(rule => rule.Field),
             group.GetRuleBasedEmployeeRules().Select(rule => rule.Field));
@@ -576,7 +585,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     public async Task<int> GetGroupMemberCountAsync(Guid groupId)
     {
-        var group = await _groupRepository.GetWithDetailsAsync(groupId);
+        var group = await _groupRepository.Value.GetWithDetailsAsync(groupId);
         if (group == null)
             return 0;
 
@@ -693,7 +702,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         if (group.RuleBasedDivisionIds.Count == 0 && ruleBasedStudentRules.Count == 0)
             return studentIds.ToList();
 
-        var query = await _studentRepository.GetQueryableAsync();
+        var query = await _studentRepository.Value.GetQueryableAsync();
 
         // Filter by academic year
         query = query.Where(s => s.AcademicYearId == group.AcademicYearId);
@@ -714,10 +723,11 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             {
                 Field = r.Field,
                 Operator = r.Operator,
+                Conjunction = r.Conjunction,
                 Value = r.Value
             }).ToList();
 
-            query = await _studentAudienceRules.ApplyAsync(query, group.AcademicYearId, rules);
+            query = await _studentAudienceRules.Value.ApplyAsync(query, group.AcademicYearId, rules);
         }
 
         studentIds.UnionWith(await AsyncExecuter.ToListAsync(query.Select(student => student.Id)));
@@ -794,11 +804,11 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             {
                 Field = r.Field,
                 Operator = r.Operator,
+                Conjunction = r.Conjunction,
                 Value = r.Value
             }).ToList();
 
-            ruleQuery = RuleQueryBuilder.ApplyEmployeeRules(ruleQuery, rules, MapEmployeeRuleField);
-            ruleQuery = await _employeeAudienceRules.ApplyScopeAndAttendanceAsync(ruleQuery, rules);
+            ruleQuery = await _employeeAudienceRules.Value.ApplyAsync(ruleQuery, rules, MapEmployeeRuleField);
         }
 
         return ruleQuery;
@@ -833,7 +843,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         var roleMap = new Dictionary<Guid, string>();
         if (allRoleIds.Count > 0)
         {
-            var roleQuery = await _roleRepository.GetQueryableAsync();
+            var roleQuery = await _roleRepository.Value.GetQueryableAsync();
             var roles = await AsyncExecuter.ToListAsync(roleQuery.Where(r => allRoleIds.Contains(r.Id)));
             roleMap = roles.ToDictionary(r => r.Id, r => r.Name);
         }
@@ -863,6 +873,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
                     Id = r.Id,
                     Field = r.Field,
                     Operator = r.Operator,
+                    Conjunction = r.Conjunction,
                     Value = r.Value
                 }).ToList(),
                 EmployeeFilters = nameBasedEmployeeRules.Select(r => new EmployeeRuleDto
@@ -870,6 +881,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
                     Id = r.Id,
                     Field = r.Field,
                     Operator = r.Operator,
+                    Conjunction = r.Conjunction,
                     Value = r.Value
                 }).ToList(),
                 SelectedMembers = group.Members.Select(m => new GroupMemberDto
@@ -909,6 +921,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
                     Id = r.Id,
                     Field = r.Field,
                     Operator = r.Operator,
+                    Conjunction = r.Conjunction,
                     Value = r.Value
                 }).ToList(),
                 EmployeeFilters = ruleBasedEmployeeRules.Select(r => new EmployeeRuleDto
@@ -916,6 +929,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
                     Id = r.Id,
                     Field = r.Field,
                     Operator = r.Operator,
+                    Conjunction = r.Conjunction,
                     Value = r.Value
                 }).ToList()
             } : null,
@@ -951,7 +965,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         // Batch-fetch students
         if (studentMemberIds.Count > 0)
         {
-            var studentQuery = await _studentRepository.GetQueryableAsync();
+            var studentQuery = await _studentRepository.Value.GetQueryableAsync();
             var students = await AsyncExecuter.ToListAsync(
                 studentQuery.Where(s => studentMemberIds.Contains(s.Id)));
 
@@ -968,28 +982,28 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
             if (standardIds.Count > 0)
             {
-                var standardQuery = await _standardRepository.GetQueryableAsync();
+                var standardQuery = await _standardRepository.Value.GetQueryableAsync();
                 var standards = await AsyncExecuter.ToListAsync(standardQuery.Where(s => standardIds.Contains(s.Id)));
                 standardNames = standards.ToDictionary(s => s.Id, s => s.Name);
             }
 
             if (divisionIds.Count > 0)
             {
-                var divisionQuery = await _divisionRepository.GetQueryableAsync();
+                var divisionQuery = await _divisionRepository.Value.GetQueryableAsync();
                 var divisions = await AsyncExecuter.ToListAsync(divisionQuery.Where(d => divisionIds.Contains(d.Id)));
                 divisionNames = divisions.ToDictionary(d => d.Id, d => d.Name);
             }
 
             if (boardIds.Count > 0)
             {
-                var boardQuery = await _boardRepository.GetQueryableAsync();
+                var boardQuery = await _boardRepository.Value.GetQueryableAsync();
                 var boards = await AsyncExecuter.ToListAsync(boardQuery.Where(b => boardIds.Contains(b.Id)));
                 boardNames = boards.ToDictionary(b => b.Id, b => b.Type.ToString());
             }
 
             if (mediumIds.Count > 0)
             {
-                var mediumQuery = await _mediumRepository.GetQueryableAsync();
+                var mediumQuery = await _mediumRepository.Value.GetQueryableAsync();
                 var mediums = await AsyncExecuter.ToListAsync(mediumQuery.Where(m => mediumIds.Contains(m.Id)));
                 mediumNames = mediums.ToDictionary(m => m.Id, m => m.Name);
             }
@@ -1031,7 +1045,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
             if (roleIds.Count > 0)
             {
-                var roleQuery = await _roleRepository.GetQueryableAsync();
+                var roleQuery = await _roleRepository.Value.GetQueryableAsync();
                 var roles = await AsyncExecuter.ToListAsync(roleQuery.Where(r => roleIds.Contains(r.Id)));
                 roleNames = roles.ToDictionary(r => r.Id, r => r.Name);
             }
@@ -1085,7 +1099,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             return new AcademicSelectionDto();
 
         // Get divisions with their Standards
-        var divisionQuery = await _divisionRepository.GetQueryableAsync();
+        var divisionQuery = await _divisionRepository.Value.GetQueryableAsync();
         var divisions = await AsyncExecuter.ToListAsync(
             divisionQuery.Where(d => divisionIds.Contains(d.Id)));
 
@@ -1093,7 +1107,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         var standardIds = divisions.Select(d => d.StandardId).Distinct().ToList();
 
         // Get Standards with their Stages
-        var standardQuery = await _standardRepository.GetQueryableAsync();
+        var standardQuery = await _standardRepository.Value.GetQueryableAsync();
         var standards = await AsyncExecuter.ToListAsync(
             standardQuery.Where(s => standardIds.Contains(s.Id)));
 
@@ -1101,7 +1115,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         var stageIds = standards.Select(s => s.EducationMediumStageId).Distinct().ToList();
 
         // Get Stages with their Mediums
-        var stageQuery = await _stageRepository.GetQueryableAsync();
+        var stageQuery = await _stageRepository.Value.GetQueryableAsync();
         var stages = await AsyncExecuter.ToListAsync(
             stageQuery.Where(s => stageIds.Contains(s.Id)));
 
@@ -1109,7 +1123,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         var mediumIds = stages.Select(s => s.EducationMediumId).Distinct().ToList();
 
         // Get Mediums with their Boards
-        var mediumQuery = await _mediumRepository.GetQueryableAsync();
+        var mediumQuery = await _mediumRepository.Value.GetQueryableAsync();
         var mediums = await AsyncExecuter.ToListAsync(
             mediumQuery.Where(m => mediumIds.Contains(m.Id)));
 
@@ -1156,11 +1170,13 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
         foreach (var rule in students)
         {
+            ValidateConjunction(rule.Conjunction);
             ValidateStudentRule(rule.Field, rule.Operator, rule.Value);
             rule.Value = rule.Value.Trim();
         }
         foreach (var rule in employees)
         {
+            ValidateConjunction(rule.Conjunction);
             ValidateEmployeeRule(rule.Field, rule.Operator, rule.Value);
             rule.Value = rule.Value.Trim();
         }
@@ -1179,6 +1195,12 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             await AuthorizationService.CheckAsync(RuleFieldsAppService.EmployeeAttendanceView);
         if (employeeFields.Any(EmployeeAudienceRules.IsProfileField))
             await AuthorizationService.CheckAsync(RuleFieldsAppService.StaffRecordsView);
+    }
+
+    private static void ValidateConjunction(RuleConjunction conjunction)
+    {
+        if (!Enum.IsDefined(conjunction))
+            throw new AbpValidationException("Invalid audience rule connector.");
     }
 
     private static void ValidateStudentRule(StudentRuleField field, RuleOperator operation, string value) =>

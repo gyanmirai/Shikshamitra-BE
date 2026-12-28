@@ -13,6 +13,8 @@ public interface ICommunicationAppService : IApplicationService
 
 	Task<PagedResultDto<CommunicationCampaignDto>> GetCampaignsAsync(GetCommunicationCampaignListRequestDto input);
 	Task<AnnouncementWorklistResult> GetAnnouncementWorklistAsync(AnnouncementWorklistRequest input);
+	Task<AnnouncementDeliveryListResult> GetAnnouncementDeliveriesAsync(Guid id, AnnouncementDeliveryListRequest input);
+	Task<int> RetryAnnouncementDeliveriesAsync(Guid id, Guid academicYearId, AnnouncementRetryRequest input);
 	Task<CommunicationCampaignDto> GetCampaignAsync(Guid id, Guid? academicYearId = null);
 	Task<CommunicationCampaignDto> CreateCampaignAsync(CreateUpdateCommunicationCampaignDto input);
 	Task<CommunicationCampaignDto> UpdateCampaignAsync(Guid id, CreateUpdateCommunicationCampaignDto input);

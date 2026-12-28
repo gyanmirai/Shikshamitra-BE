@@ -115,12 +115,20 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			fixture.Application.Id,
 			new() { JoiningDate = (oneTime ? year.StartDate.AddMonths(2) : year.StartDate).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) });
 		joiningPreview.Proration.ShouldBeNull();
-		joiningPreview.ProrationPolicy.ShouldNotBeNull().PolicyName.ShouldBe(policy.PolicyName);
-		joiningPreview.ProrationPolicy.PolicyVersion.ShouldBe(policy.Version);
 		var summary = await GetRequiredService<IAdmissionFeeCollectionAppService>().PrepareAsync(fixture.Application.Id, new());
 		summary.TotalAmount.ShouldBe(1000m); summary.Proration.ShouldBeNull();
-		summary.ProrationPolicy.ShouldNotBeNull().PolicyName.ShouldBe(policy.PolicyName);
-		summary.ProrationPolicy.PolicyVersion.ShouldBe(policy.Version);
+		if (oneTime)
+		{
+			joiningPreview.ProrationPolicy.ShouldNotBeNull().PolicyName.ShouldBe(policy.PolicyName);
+			joiningPreview.ProrationPolicy.PolicyVersion.ShouldBe(policy.Version);
+			summary.ProrationPolicy.ShouldNotBeNull().PolicyName.ShouldBe(policy.PolicyName);
+			summary.ProrationPolicy.PolicyVersion.ShouldBe(policy.Version);
+		}
+		else
+		{
+			joiningPreview.ProrationPolicy.ShouldBeNull();
+			summary.ProrationPolicy.ShouldBeNull();
+		}
 	});
 
 	[Fact]

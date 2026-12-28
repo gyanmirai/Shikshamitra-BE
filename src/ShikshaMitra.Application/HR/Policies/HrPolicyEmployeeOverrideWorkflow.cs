@@ -18,6 +18,7 @@ public class HrPolicyEmployeeOverrideWorkflow(
 	HrPolicyAssignmentAuditWriter auditWriter,
 	HrPolicyAssignmentImpactService assignmentImpactService,
 	ILeavePolicyReferenceLock leaveReferenceLock,
+	HrPolicyEmployeeOverrideReader overrides,
 	HrPolicyEmployeeOverrideDisabler employeeOverrideDisabler)
 	: ApplicationService, ITransientDependency
 {
@@ -50,7 +51,7 @@ public class HrPolicyEmployeeOverrideWorkflow(
 			return await CreateAsync(payload, targetType, targetKey);
 		}
 
-		var competing = await FindCompetingAsync(input, targetType, targetKey, effectiveFrom, effectiveTo, existing.Id);
+		var competing = await overrides.FindActiveAsync(input.AcademicYearId, targetKey, effectiveFrom, effectiveTo, existing.Id);
 		await assignmentImpactService.EnsureAssignmentImpactConfirmedAsync(
 			HrPolicyAssignmentImpactService.EmployeeOverrideUpsertAction,
 			existing.Id,
@@ -144,26 +145,6 @@ public class HrPolicyEmployeeOverrideWorkflow(
 			.OrderByDescending(x => x.Priority)
 			.ThenByDescending(x => x.EffectiveFrom)
 			.ThenBy(x => x.Id));
-	}
-
-	private async Task<List<HrPolicyAssignment>> FindCompetingAsync(
-		UpsertEmployeePolicyOverrideDto input,
-		HrPolicyAssignmentTargetType targetType,
-		string targetKey,
-		DateTime effectiveFrom,
-		DateTime? effectiveTo,
-		Guid keepAssignmentId)
-	{
-		var query = await repository.GetQueryableAsync();
-		var effectiveEnd = effectiveTo ?? DateTime.MaxValue.Date;
-		return await AsyncExecuter.ToListAsync(query.Where(x =>
-			x.AcademicYearId == input.AcademicYearId &&
-			x.TargetType == targetType &&
-			x.TargetKey == targetKey &&
-			x.IsActive &&
-			x.Id != keepAssignmentId &&
-			x.EffectiveFrom <= effectiveEnd &&
-			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= effectiveFrom)));
 	}
 
 	private async Task DeactivateCompetingAsync(List<HrPolicyAssignment> competing)

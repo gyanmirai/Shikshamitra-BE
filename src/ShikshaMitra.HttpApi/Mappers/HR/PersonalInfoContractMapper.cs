@@ -11,6 +11,7 @@ public static partial class PersonalInfoContractMapper
 	{
 		return new CreateEmployeePersonalInfoDto
 		{
+			PreviousEmploymentId = request.PreviousEmploymentId,
 			FirstName = request.FirstName,
 			MiddleName = request.MiddleName,
 			LastName = request.LastName,

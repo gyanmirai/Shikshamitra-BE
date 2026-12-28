@@ -3,7 +3,7 @@ module: hr
 domain: product
 content_type: Reference
 status: canonical
-updated_on: 2026-12-22
+updated_on: 2026-12-25
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -20,7 +20,7 @@ New schools created through the host tenant API or the legacy tenant API opt int
 | Setting | Starter value and rationale |
 |---|---|
 | Work calendar | Active for the selected academic year's dates; Monday-Friday work week, Saturday/Sunday off; linked central holidays with overrides, initially empty. Uses existing standard school calendar and API conventions. Schools can change the weekly pattern and add local holidays. |
-| Attendance | Active default, manual status capture (no device setup required), manual corrections allowed, missing punches require review. Existing thresholds 75%/50%/0%, five-minute grace and three late arrivals remain editable; penalties, early-exit rules, overtime and payroll preview are disabled. Holiday work creates no automatic benefit. |
+| Attendance | Active default, manual status capture (no device setup required), manual corrections allowed, missing punches require review. Full-day and half-day thresholds of 75% and 50% (less worked time than the half-day threshold counts as absent), five-minute grace and three late arrivals remain editable; penalties, early-exit rules, overtime and payroll preview are disabled. Holiday work creates no automatic benefit. |
 | Shift | One tenant-wide editable morning shift, 07:00-12:30, grounded in the existing demo catalogue's morning timing. Employee validation requires a shift reference even for manual status capture. Existing shifts are preserved; no employees/classes are automatically assigned. Later academic years neither duplicate the shift nor restore a deleted starter shift. |
 | Payroll | Active default using working days and full working Saturdays when the calendar makes Saturday a workday. Matches the existing standard payroll basis; no manual month overrides, holiday pay overrides, locks, salary values or statutory deductions are configured. Review before payroll. |
 | Leave | Active default with the two required paid/unpaid rules. Both have **zero unconfigured days**, yearly accrual, approval required, no negative balance, carry-forward or encashment. This supplies valid employee policy references without choosing contractual leave entitlements or automatically generating unpaid leave. Administrators must configure leave before requests can be accepted. Request controls start at zero notice days, 30 days per request, half-days allowed, no attachment requirement. |
@@ -35,7 +35,7 @@ HR behavior is split by operational area:
 
 | Area | Status | Behavior owned by backend HR |
 |---|---|---|
-| Dashboard | Implemented | English module overview for workforce, leave approvals, onboarding, appraisals, seven-day attendance, and saved payroll progress |
+| Dashboard | Implemented | English module overview for workforce, leave approvals, onboarding, appraisals, seven-day attendance, and this month's payroll steps |
 | Employees | Implemented | Employee lifecycle, profile data, documents, I-card data, status transitions, payroll details, reporting manager, and academic scope |
 | Attendance | Implemented | Manual attendance, attendance tracking, grouped register, imports, automated runs, locks, and payroll tags |
 | Leave | Implemented | Paid and unpaid leave policies, leave requests, approvals, balances, leave center, and payroll impact |
@@ -44,10 +44,25 @@ HR behavior is split by operational area:
 | Staff appraisals | School permissions | Formal cycles for teaching and support staff with school-defined weights, reflection, evidence, publication and independent dispute resolution |
 | Staff development | School permissions | Personal growth goals, optional mentors, shared observations, follow-up, verified CPD claims and an internal worksheet |
 | Reports | Implemented | Reusable private/school templates, guided generation, captured results, and Excel/PDF downloads |
-| Notifications | Partial | Read-only attendance delivery history requires school-wide access because the records have no employee or academic scope key. See [HR routes](../../../../Shikshamitra-FE/docs/hr/routes.md) for UI availability. |
+| Notifications | In app and email | Approvers and affected staff receive [HR event notices](workflows.md#hr-notifications) in the app, with optional email per event. School-wide operators can enable [attendance emails](api.md#staff-attendance-email) by status and review provider outcomes. Only the marked employee's current active school login can receive the email. |
 | Events and holidays | Partial | Calendar contracts exist, but frontend HR navigation must be verified before treating HR menu access as shipped |
-| TDS | Partial | Reviewed monthly adjustments calculate default-regime salary withholding for eligible residents for tax year 2026-27. |
+| TDS | Partial | Reviewed monthly adjustments calculate default-regime salary withholding for eligible residents for tax year 2026-27. Payroll blocks locking when estimated salary suggests TDS is missing. |
 | Training | Unconfirmed | Treat as product-unconfirmed until the frontend menu and backend ownership are verified |
+
+## Payroll approval choices
+
+A school chooses one [approval workflow](workflows.md#payroll-approval-and-section-review) for future payroll submissions.
+
+| Workflow | Review and issuance |
+|---|---|
+| Direct finalization (default) | Authorized HR staff lock reviewed rows. |
+| Section review | Section heads can check staff assigned to their role and school section before HR locks payroll. |
+| Principal approval | A designated approver finalizes a submitted batch, subject to the school’s explicit self-finalization option. |
+| Section review and principal approval | Applicable sections review in parallel before a single independent approver can issue the consolidated submission. |
+
+Section review alone never issues payslips.
+Finalization issues official payslips, and payment remains a separate action.
+A person cannot act on their own salary in any mode.
 
 ## Business rules that protect data
 
@@ -57,6 +72,7 @@ Treat these rules as critical because HR feeds payroll and staff records:
 |---|---|
 | Employee data is tenant-scoped | Queries and reports must not cross school boundaries |
 | Employee status changes require valid transitions | Left or retired employees cannot silently become active through unrelated updates |
+| Marking a person Inactive turns off their sign-in | Suspended staff cannot sign in or keep an open session, and only a login paused this way returns on activation |
 | Attendance locks protect payroll basis | Locked days or batches must block or control edits |
 | Leave policies separate paid and unpaid rules | Payroll impact depends on paid type and policy resolution |
 | Effective compensation revisions are the recurring salary source of truth | Superseded and legacy non-effective records cannot silently drive payroll |

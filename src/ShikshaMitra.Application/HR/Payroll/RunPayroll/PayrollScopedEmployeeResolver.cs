@@ -62,22 +62,29 @@ public class PayrollScopedEmployeeResolver(
 		var monthEnd = PayrollRunRules.GetPayrollMonthEndDate(year, month);
 		var candidates = await queries.ToListAsync(FilterPayrollCandidates(employeeQuery, monthStart, monthEnd)
 			.Select(x => new { x.Id, x.DateOfJoining, x.CreationTime, x.EmployeeStatusType,
-				x.StatusEffectiveDate, x.StatusLastChangedAt }));
+				x.StatusEffectiveDate, x.StatusLastChangedAt, x.FinalPayMonth }));
 		return candidates.Where(x => EmployeeLifecycleEligibility.IsEligibleForPayrollMonth(
 			x.DateOfJoining, x.CreationTime, x.EmployeeStatusType, x.StatusEffectiveDate,
-			x.StatusLastChangedAt, monthStart, monthEnd))
+			x.StatusLastChangedAt, x.FinalPayMonth, monthStart, monthEnd))
 			.Select(x => x.Id).ToList();
 	}
 
-	private static IQueryable<Employee> FilterPayrollCandidates(IQueryable<Employee> employeeQuery,
+	internal static IQueryable<Employee> FilterPayrollCandidates(IQueryable<Employee> employeeQuery,
 		DateOnly monthStart, DateOnly monthEnd)
 	{
-		var joinedEndExclusive = monthEnd.ToDateTime(TimeOnly.MinValue).AddDays(1);
+		// Every representable joining date is within the upper bound of the final month.
+		if (monthEnd != DateOnly.MaxValue)
+		{
+			var joinedEndExclusive = monthEnd.ToDateTime(TimeOnly.MinValue).AddDays(1);
+			employeeQuery = employeeQuery.Where(employee =>
+				(employee.DateOfJoining.HasValue && employee.DateOfJoining.Value <= monthEnd) ||
+				(!employee.DateOfJoining.HasValue && employee.CreationTime < joinedEndExclusive));
+		}
+
 		return employeeQuery.Where(employee =>
-			((employee.DateOfJoining.HasValue && employee.DateOfJoining.Value <= monthEnd) ||
-			 (!employee.DateOfJoining.HasValue && employee.CreationTime < joinedEndExclusive)) &&
 			((!employee.EmployeeStatusType.HasValue) ||
 			 employee.EmployeeStatusType == EmployeeStatusType.Active ||
+			 employee.FinalPayMonth == monthStart ||
 			 (employee.EmployeeStatusType != EmployeeStatusType.Active &&
 			  ((employee.StatusEffectiveDate.HasValue &&
 			    employee.StatusEffectiveDate.Value >= monthStart) ||

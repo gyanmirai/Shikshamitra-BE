@@ -20,7 +20,8 @@ namespace ShikshaMitra.Students.Attendance;
 
 [RemoteService(false)]
 public class AttendanceCorrectionService(IRepository<StudentAttendanceCorrection, Guid> corrections, AttendanceRosterService rosters,
-	IAttendanceDayRepository days, AttendanceManager manager, IStudentRepository students, StudentScopeAccessService scope, IPermissionChecker permissions, StudentNotificationCapture notifications) : ApplicationService, ITransientDependency
+	IAttendanceDayRepository days, AttendanceManager manager, IStudentRepository students, StudentScopeAccessService scope, IPermissionChecker permissions, StudentNotificationCapture notifications,
+	AttendanceWorkspaceAccessService workspaceAccess) : ApplicationService, ITransientDependency
 {
 	public async Task<PagedResultDto<AttendanceCorrectionDto>> ListAsync(AttendanceCorrectionListInput input)
 	{
@@ -38,7 +39,18 @@ public class AttendanceCorrectionService(IRepository<StudentAttendanceCorrection
 		var studentIds = rows.Select(r => r.StudentId).Distinct().ToArray();
 		var dayRows = await days.GetListAsync(d => d.TenantId == CurrentTenant.Id && Enumerable.Contains(dayIds, d.Id));
 		var studentRows = await AsyncExecuter.ToListAsync((await students.GetQueryableWithoutAutoIncludesAsync()).Where(s => s.TenantId == CurrentTenant.Id && Enumerable.Contains(studentIds, s.Id)));
-		var result = rows.Select(row => Map(row, dayRows.Single(d => d.Id == row.AttendanceDayId), studentRows.Single(s => s.Id == row.StudentId))).ToList();
+		var reviewerYears = new HashSet<Guid>();
+		if (await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.Add))
+		{
+			foreach (var yearId in dayRows.Select(day => day.AcademicYearId).Distinct())
+				if (await workspaceAccess.CanReviewCorrectionsAsync(yearId)) reviewerYears.Add(yearId);
+		}
+		var result = rows.Select(row =>
+		{
+			var day = dayRows.Single(d => d.Id == row.AttendanceDayId);
+			return Map(row, day, studentRows.Single(s => s.Id == row.StudentId),
+				row.Status == "Pending" && row.RequestedBy != CurrentUser.Id && reviewerYears.Contains(day.AcademicYearId));
+		}).ToList();
 		return new(count, result);
 	}
 
@@ -48,6 +60,7 @@ public class AttendanceCorrectionService(IRepository<StudentAttendanceCorrection
 	{
 		await AttendanceActionAuthorization.EnsureAsync(permissions, ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.Add);
 		using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
+		await workspaceAccess.EnsureCanMarkClassAsync(input.AcademicYearId, input.StandardId, input.DivisionId);
 		var roster = await rosters.LoadAsync(input.AcademicYearId, input.StandardId, input.DivisionId, input.Date);
 		var day = roster.Day ?? throw new BusinessException("SM:AttendanceDayNotFound");
 		var requestJson = JsonSerializer.Serialize(input); var actor = CurrentUser.GetId();
@@ -73,17 +86,8 @@ public class AttendanceCorrectionService(IRepository<StudentAttendanceCorrection
 			throw new BusinessException(AttendanceOperationErrorCodes.CorrectionAlreadyPending);
 		var item = new StudentAttendanceCorrection(GuidGenerator.Create(), CurrentTenant.Id, day.Id, input.StudentId, actor, input.OperationId,
 			AttendanceEntryRules.CorrectionSnapshot(member), requestJson, JsonSerializer.Serialize(roster.Options), input.Reason);
-		var requiresApproval = day.IsLocked && roster.Options.LockedCorrectionRequiresApproval ||
-			input.Date.Date < AttendanceSchoolDate.Today(roster.Options, Clock.Now) && roster.Options.PriorDayCorrectionRequiresApproval;
-		(IReadOnlyList<NotificationRecipientRefDto> Absences, IReadOnlyList<NotificationRecipientRefDto> Corrections) notices = ([], []);
-		if (!requiresApproval)
-		{
-			if (day.IsLocked) await AttendanceActionAuthorization.EnsureAsync(permissions, ShikshaMitraSubmodulePermissions.Students.Attendance_MarkAttendance.Add);
-			notices = await PrepareNotificationsAsync(roster, input);
-			await ApplyAsync(item, input, roster, member); item.Apply(actor, input.Reason, reviewed: false, attendanceRevision: day.Revision);
-		}
+		// A request records proposed changes only. The independent reviewer owns application and notifications.
 		await corrections.InsertAsync(item, autoSave: true);
-		await notifications.AttendanceAsync(day, notices, actor);
 		var result = await MapAsync(item); await work.CompleteAsync(); return result;
 	}
 
@@ -95,7 +99,7 @@ public class AttendanceCorrectionService(IRepository<StudentAttendanceCorrection
 		using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
 		var item = await corrections.GetAsync(c => c.Id == id && c.TenantId == CurrentTenant.Id);
 		var day = await days.GetAsync(item.AttendanceDayId);
-		await scope.EnsureCanAccessAttendanceScopeAsync(day.AcademicYearId, day.StandardId, day.DivisionId, "review attendance correction");
+		await workspaceAccess.EnsureCanReviewCorrectionAsync(day.AcademicYearId, day.StandardId, day.DivisionId);
 		if (item.ConcurrencyStamp != input.Revision) throw new BusinessException(AttendanceOperationErrorCodes.ConcurrencyConflict);
 		(IReadOnlyList<NotificationRecipientRefDto> Absences, IReadOnlyList<NotificationRecipientRefDto> Corrections) notices = ([], []);
 		if (approve)
@@ -138,7 +142,7 @@ public class AttendanceCorrectionService(IRepository<StudentAttendanceCorrection
 		var student = await AsyncExecuter.SingleAsync((await students.GetQueryableWithoutAutoIncludesAsync()).Where(s => s.Id == item.StudentId && s.TenantId == CurrentTenant.Id));
 		return Map(item, day, student);
 	}
-	private static AttendanceCorrectionDto Map(StudentAttendanceCorrection item, AttendanceDay day, Student student)
+	private static AttendanceCorrectionDto Map(StudentAttendanceCorrection item, AttendanceDay day, Student student, bool canReview = false)
 	{
 		var requested = JsonSerializer.Deserialize<AttendanceEntryDto>(item.RequestJson)!;
 		var before = JsonSerializer.Deserialize<CorrectionEvidence>(item.BeforeJson)!;
@@ -152,7 +156,7 @@ public class AttendanceCorrectionService(IRepository<StudentAttendanceCorrection
 				before.DenominatorCredit != recordedCredits.Denominator || before.ExcludedFromPercentage != recordedCredits.Excluded),
 			BeforePresentCredit = before.PresentCredit, BeforeDenominatorCredit = before.DenominatorCredit,
 			RequestedPresentCredit = hasCredits ? requestedCredits.Present : null, RequestedDenominatorCredit = hasCredits ? requestedCredits.Denominator : null,
-			RequestedStatus = requested.Status, Late = requested.Late, HalfDay = requested.HalfDay, Remarks = requested.Remarks, Reason = item.Reason, Status = item.Status, Revision = item.ConcurrencyStamp };
+			RequestedStatus = requested.Status, Late = requested.Late, HalfDay = requested.HalfDay, Remarks = requested.Remarks, Reason = item.Reason, Status = item.Status, Revision = item.ConcurrencyStamp, CanReview = canReview };
 	}
 	private sealed class CorrectionEvidence : AttendanceEntryDto
 	{

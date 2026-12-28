@@ -12,6 +12,7 @@ using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
+using Volo.Abp.MultiTenancy;
 using Volo.Abp.Users;
 
 namespace ShikshaMitra.Students;
@@ -41,8 +42,12 @@ public class AdmissionGender_Tests
 		if (invalidOtherField) definitions.Add(new AdmissionFormFieldDefinition(Guid.NewGuid(), form.Id, section.Id, "UNKNOWN", "Unknown",
 			AdmissionFormFieldType.Select, AdmissionFormBindingType.Custom, "UNKNOWN", false, false, 1, null, null, null, null, null, "[]"));
 		fields.GetQueryableAsync().Returns(definitions.AsQueryable());
+		var publicationLock = Substitute.For<IAdmissionWorkflowPublicationLock>();
+		var deployment = new AdmissionVersionDeploymentService(null!, null!, forms, null!, null!, null!, null!, null!);
 		var provider = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(new AsyncQueryableExecuter([]))
-			.AddSingleton(Substitute.For<ICurrentUser>()).BuildServiceProvider();
+			.AddSingleton(Substitute.For<ICurrentUser>()).AddSingleton(Substitute.For<ICurrentTenant>())
+			.AddSingleton(publicationLock).AddSingleton(deployment).BuildServiceProvider();
+		deployment.LazyServiceProvider = new AbpLazyServiceProvider(provider);
 		var service = new AdmissionFormAppService(forms, sections, fields, Substitute.For<IRepository<AdmissionOffering, Guid>>(),
 			Substitute.For<IRepository<AdmissionApplication, Guid>>(), Substitute.For<IRepository<AdmissionPublicInquiryLink, Guid>>(), null!)
 			{ LazyServiceProvider = new AbpLazyServiceProvider(provider) };

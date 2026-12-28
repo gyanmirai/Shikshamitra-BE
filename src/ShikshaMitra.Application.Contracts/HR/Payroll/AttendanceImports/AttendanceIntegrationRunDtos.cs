@@ -44,10 +44,11 @@ public class AttendanceIntegrationRunRequestDtoValidator : AbstractValidator<Att
 	public AttendanceIntegrationRunRequestDtoValidator()
 	{
 		RuleFor(x => x.FileName).NotEmpty().MaximumLength(255);
-		RuleFor(x => x.ExternalCorrelationId).MaximumLength(100);
+		RuleFor(x => x.ExternalCorrelationId).NotEmpty().MaximumLength(100);
+		RuleFor(x => x.RunSource).Must(source => source is AttendanceImportRunSource.Integration or AttendanceImportRunSource.Internal);
 		RuleFor(x => x.IntegrationProvider).MaximumLength(100);
-		RuleFor(x => x.Rows).NotNull().Must(x => x.Count > 0);
-		RuleForEach(x => x.Rows).SetValidator(new AttendanceIntegrationRunRowDtoValidator());
+		RuleFor(x => x.Rows).NotEmpty();
+		RuleForEach(x => x.Rows).NotNull().SetValidator(new AttendanceIntegrationRunRowDtoValidator());
 	}
 }
 
@@ -56,6 +57,7 @@ public class AttendanceIntegrationRunRowDtoValidator : AbstractValidator<Attenda
 	public AttendanceIntegrationRunRowDtoValidator()
 	{
 		RuleFor(x => x.EmployeeId).NotEmpty();
+		RuleFor(x => x.Status).IsInEnum();
 		RuleFor(x => x.AttendanceDate).NotEmpty().MaximumLength(30);
 		RuleFor(x => x.TimeIn).MaximumLength(40);
 		RuleFor(x => x.TimeOut).MaximumLength(40);

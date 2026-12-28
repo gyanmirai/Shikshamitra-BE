@@ -58,8 +58,15 @@ public class CommunicationTemplateRevision : FullAuditedAggregateRoot<Guid>, IMu
 
 	public void Publish(Guid actorId, DateTimeOffset now)
 	{
+		var publisher = NotificationDataGuard.Identifier(actorId, nameof(actorId));
+		PublishDefault(now);
+		PublishedByUserId = publisher;
+	}
+
+	/// <summary>Publishes built-in wording that no person reviewed, so no publisher is recorded.</summary>
+	public void PublishDefault(DateTimeOffset now)
+	{
 		if (IsPublished || IsRetired) throw new BusinessException(NotificationErrorCodes.TemplateImmutable);
-		PublishedByUserId = NotificationDataGuard.Identifier(actorId, nameof(actorId));
 		PublishedAt = now.ToUniversalTime();
 		IsPublished = true;
 	}

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Students.Attendance;
 using ShikshaMitra.Students.StudentEnrollments;
+using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.Students.StudentRecords;
 using ShikshaMitra.TenantSettings.Divisions;
 using Volo.Abp;
@@ -25,6 +26,11 @@ public class StudentRecordTransitionCorrectionService(IRepository<StudentRecordT
 	public async Task<StudentRecordTransitionPreviewRowDto> PreviewAsync(StudentRecordTransition original)
 	{
 		var row = new StudentRecordTransitionPreviewRowDto { StudentId = original.StudentId, Outcome = "Correction" };
+		if (!StudentSchoolExitOutstanding.IsExit(original.Outcome))
+		{
+			StudentRecordTransitionReadinessService.Add(row, "InvalidTransition", "Only School Exit can be corrected.");
+			return row;
+		}
 		if (original.ReturnHandoffId.HasValue)
 		{
 			StudentRecordTransitionReadinessService.Add(row, "DownstreamDependency", "The returning Admission and Onboarding owners must resolve their dependencies before this return can be corrected.");
@@ -60,6 +66,7 @@ public class StudentRecordTransitionCorrectionService(IRepository<StudentRecordT
 	public async Task ApplyAsync(StudentRecordTransition correction)
 	{
 		var original = await transitions.GetAsync(x => x.Id == correction.CorrectionOfId && x.TenantId == CurrentTenant.Id);
+		if (!StudentSchoolExitOutstanding.IsExit(original.Outcome)) throw new BusinessException("Students:Records:InvalidTransition");
 		// The current request is excluded from the duplicate check while revalidating its impact.
 		var student = (await access.EnsureWritableAsync(original.StudentId, placement: true)).Student;
 		var after = JsonSerializer.Deserialize<StudentRecordTransitionSnapshot>(original.AfterJson!)!;
@@ -89,8 +96,13 @@ public class StudentRecordTransitionCorrectionService(IRepository<StudentRecordT
 		else
 			await housePlacement.DeactivateAsync(source, correction.EffectiveDate);
 		await enrollments.UpdateAsync(source);
-		student.UpdateAcademicPlacement(before.AcademicYearId, before.BoardId, before.MediumId, before.StageId, before.StandardId, before.DivisionId);
-		student.AssignRollNo(before.RollNumber);
+		bool? targetRollLocked = null;
+		if (before.DivisionId.HasValue && (student.AcademicYearId != before.AcademicYearId || student.DivisionId != before.DivisionId))
+		{
+			var targetDivision = await divisions.GetAsync(x => x.Id == before.DivisionId && x.TenantId == CurrentTenant.Id);
+			targetRollLocked = StudentOnboardingAppService.IsIdentifierGroupLocked(targetDivision.ExtraProperties, before.AcademicYearId, "roll");
+		}
+		student.UpdateAcademicPlacementAndRoll(before.AcademicYearId, before.BoardId, before.MediumId, before.StageId, before.StandardId, before.DivisionId, before.RollNumber, targetRollLocked);
 		student.ChangeOperationalStatus(before.StudentStatus == StudentLifeCycleStatusEnum.Left ? StudentStatus.Left : before.StudentStatus == StudentLifeCycleStatusEnum.InActive ? StudentStatus.Inactive : StudentStatus.Active, correction.Reason);
 		await students.UpdateAsync(student);
 		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Portal.StudentPortalLifecycleService>().RestoreCorrectionAsync(original, student);

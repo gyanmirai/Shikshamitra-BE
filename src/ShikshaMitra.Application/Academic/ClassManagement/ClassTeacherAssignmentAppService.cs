@@ -154,7 +154,7 @@ public class ClassTeacherAssignmentAppService(
 					ClassName = standard?.Name ?? "Class",
 					DivisionId = assignment.DivisionId,
 					DivisionName = division?.Name ?? "Division",
-					NewTeacherId = assignment.TeacherId,
+					NewTeacherId = assignment.TeacherId == Guid.Empty ? null : assignment.TeacherId,
 					NewTeacherName = teacher?.EmployeeName,
 					ChangedAt = assignment.LastModificationTime ?? assignment.CreationTime,
 					ChangedBy = changedBy == null
@@ -179,7 +179,17 @@ public class ClassTeacherAssignmentAppService(
 		);
 
 		var notices = LazyServiceProvider.LazyGetRequiredService<ClassTeacherNotificationPublication>();
-		await notices.LockAsync(input.OrganizationId);
+		var tenantId = CurrentTenant.Id;
+		var placements = from stage in await educationMediumStageRepository.GetQueryableAsync()
+			let medium = stage.EducationMedium
+			let board = medium.EducationBoard
+			where stage.Id == input.OrganizationId && stage.TenantId == tenantId &&
+				medium.TenantId == tenantId && board.TenantId == tenantId && board.AcademicYear.TenantId == tenantId
+			select new { StageId = stage.Id, MediumId = medium.Id, BoardId = board.Id, YearId = board.AcademicYearId };
+		var placement = await AsyncExecuter.SingleOrDefaultAsync(placements)
+			?? throw new BusinessException("ClassManagement:ClassTeacherAssignmentValidationFailed")
+				.WithData("Message", "The selected organization has no valid academic placement.");
+		await notices.LockAsync(placement.YearId);
 
 		var validation = await ValidateClassTeacherAssignmentsAsync(input);
 		if (!validation.CanConfirm)
@@ -198,17 +208,6 @@ public class ClassTeacherAssignmentAppService(
 
 		try
 		{
-			var tenantId = CurrentTenant.Id;
-			var placements = from stage in await educationMediumStageRepository.GetQueryableAsync()
-				let medium = stage.EducationMedium
-				let board = medium.EducationBoard
-				where stage.Id == input.OrganizationId && stage.TenantId == tenantId &&
-					medium.TenantId == tenantId && board.TenantId == tenantId && board.AcademicYear.TenantId == tenantId
-				select new { StageId = stage.Id, MediumId = medium.Id, BoardId = board.Id, YearId = board.AcademicYearId };
-			var placement = await AsyncExecuter.SingleOrDefaultAsync(placements)
-				?? throw new BusinessException("ClassManagement:ClassTeacherAssignmentValidationFailed")
-					.WithData("Message", "The selected organization has no valid academic placement.");
-
 			var orgStandards = await standardRepository.GetListAsync(
 				standard => standard.EducationMediumStageId == input.OrganizationId
 			);
@@ -217,9 +216,9 @@ public class ClassTeacherAssignmentAppService(
 			var existingAssignments = await classTeacherRepository.GetListAsync(
 				assignment => orgStandardIds.Contains(assignment.StandardId)
 			);
-			var existingAssignmentsByKey = existingAssignments
-				.GroupBy(assignment => (assignment.StandardId, assignment.DivisionId))
-				.ToDictionary(group => group.Key, group => group.Last());
+			var activeAssignments = existingAssignments.Where(assignment =>
+				assignment.Status == ClassTeacherAssignmentStatus.Active).ToList();
+			var activeKeys = activeAssignments.Select(assignment => (assignment.StandardId, assignment.DivisionId)).ToHashSet();
 			var affectedTeacherIds = existingAssignments
 				.Select(assignment => assignment.TeacherId)
 				.Concat(input.Assignments.Select(assignment => assignment.TeacherId))
@@ -232,22 +231,29 @@ public class ClassTeacherAssignmentAppService(
 					.Select(employee => employee.UserId!.Value)
 					.ToList();
 			var notificationChanges = await notices.PrepareAsync(input, orgStandardIds.ToArray(), existingAssignments, CurrentUser.Id);
-			if (existingAssignments.Any())
+			var obsolete = input.SaveAsDraft
+				? existingAssignments.Where(assignment => assignment.Status != ClassTeacherAssignmentStatus.Active).ToList()
+				: existingAssignments;
+			if (obsolete.Count > 0)
 			{
-				await classTeacherRepository.DeleteManyAsync(existingAssignments, autoSave: true);
+				await classTeacherRepository.DeleteManyAsync(obsolete, autoSave: true);
+			}
+
+			if (input.SaveAsDraft)
+			{
+				var proposed = input.Assignments.ToDictionary(assignment => (assignment.ClassId, assignment.DivisionId));
+				foreach (var active in activeAssignments)
+				{
+					active.SaveDraftChange(proposed.GetValueOrDefault((active.StandardId, active.DivisionId))?.TeacherId);
+					await classTeacherRepository.UpdateAsync(active);
+				}
 			}
 
 			foreach (var assignment in input.Assignments)
 			{
-				existingAssignmentsByKey.TryGetValue((assignment.ClassId, assignment.DivisionId), out var existing);
-				var retained = input.SaveAsDraft && existing is { Status: ClassTeacherAssignmentStatus.Active } &&
-					existing.TeacherId == assignment.TeacherId ? existing : null;
-				var status = input.SaveAsDraft && retained == null
-					? ClassTeacherAssignmentStatus.Draft : ClassTeacherAssignmentStatus.Active;
-				// A draft save must not change the effective scope of an already-confirmed teacher.
-				var (yearId, boardId, mediumId, stageId) = retained == null
-					? ((Guid?)placement.YearId, (Guid?)placement.BoardId, (Guid?)placement.MediumId, (Guid?)placement.StageId)
-					: (retained.AcademicYearId, retained.EducationBoardId, retained.EducationMediumId, retained.EducationMediumStageId);
+				if (input.SaveAsDraft && activeKeys.Contains((assignment.ClassId, assignment.DivisionId)))
+					continue;
+				var status = input.SaveAsDraft ? ClassTeacherAssignmentStatus.Draft : ClassTeacherAssignmentStatus.Active;
 
 				var newAssignment = new ClassTeacher.ClassTeacher(
 					guidGenerator.Create(),
@@ -256,10 +262,10 @@ public class ClassTeacherAssignmentAppService(
 					assignment.DivisionId,
 					assignment.TeacherId,
 					placement.MediumId,
-					academicYearId: yearId,
-					educationBoardId: boardId,
-					educationMediumId: mediumId,
-					educationMediumStageId: stageId,
+					academicYearId: placement.YearId,
+					educationBoardId: placement.BoardId,
+					educationMediumId: placement.MediumId,
+					educationMediumStageId: placement.StageId,
 					status: status
 				);
 
@@ -310,13 +316,29 @@ public class ClassTeacherAssignmentAppService(
 				.Where(division => Enumerable.Contains(standardIds, division.StandardId))
 				.Select(division => new DivisionRead(division.Id, division.StandardId, division.Name, division.Strength)))
 			: new List<DivisionRead>();
-		var classTeachers = standardIds.Any()
-			? await AsyncExecuter.ToListAsync((await classTeacherRepository.GetQueryableAsync())
-				.Where(assignment => Enumerable.Contains(standardIds, assignment.StandardId))
-				.Select(assignment => new AssignmentRead(assignment.StandardId, assignment.DivisionId,
-					assignment.TeacherId, assignment.Status, assignment.CreationTime,
-					assignment.LastModificationTime, assignment.CreatorId, assignment.LastModifierId)))
-			: new List<AssignmentRead>();
+		var selectedYears = (await educationMediumStageRepository.GetQueryableAsync())
+			.Where(stage => stage.Id == organizationId)
+			.Select(stage => stage.EducationMedium.EducationBoard.AcademicYearId);
+		var assignmentQuery = from assignment in await classTeacherRepository.GetQueryableAsync()
+			join standard in await standardRepository.GetQueryableAsync() on assignment.StandardId equals standard.Id
+			where standard.EducationMediumStageId == organizationId ||
+				assignment.Status == ClassTeacherAssignmentStatus.Active &&
+				selectedYears.Contains(standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId)
+			select new
+			{
+				standard.EducationMediumStageId, assignment.StandardId, assignment.DivisionId, assignment.TeacherId,
+				assignment.HasDraftChange, assignment.DraftTeacherId, assignment.Status, assignment.CreationTime,
+				assignment.LastModificationTime, assignment.CreatorId, assignment.LastModifierId
+			};
+		var assignments = await AsyncExecuter.ToListAsync(assignmentQuery);
+		var classTeachers = assignments.Where(assignment => assignment.EducationMediumStageId == organizationId)
+			.Select(assignment => new AssignmentRead(assignment.StandardId, assignment.DivisionId,
+				assignment.HasDraftChange ? assignment.DraftTeacherId ?? Guid.Empty : assignment.TeacherId,
+				assignment.HasDraftChange ? ClassTeacherAssignmentStatus.Draft : assignment.Status, assignment.CreationTime,
+				assignment.LastModificationTime, assignment.CreatorId, assignment.LastModifierId)).ToList();
+		var outsideCounts = assignments.Where(assignment => assignment.EducationMediumStageId != organizationId)
+			.GroupBy(assignment => assignment.TeacherId)
+			.ToDictionary(group => group.Key, group => group.Select(item => item.DivisionId).Distinct().Count());
 		var employeeQuery = await employeeRepository.GetQueryableAsync();
 		if (activeTeachingEmployeesOnly)
 			employeeQuery = employeeQuery.Where(employee => employee.EmployeeStatusType == EmployeeStatusType.Active &&
@@ -330,16 +352,14 @@ public class ClassTeacherAssignmentAppService(
 			standards,
 			divisions,
 			classTeachers,
-			employees
+			employees,
+			outsideCounts
 		);
 	}
 
 	private List<ClassTeacherRowDto> BuildRows(ClassTeacherAssignmentContext context)
 	{
-		var classTeachersByKey = context.ClassTeachers.ToDictionary(
-			assignment => (assignment.StandardId, assignment.DivisionId),
-			assignment => assignment
-		);
+		var classTeachersByKey = context.ClassTeachers.ToLookup(assignment => (assignment.StandardId, assignment.DivisionId));
 		var employeesById = context.Employees.ToDictionary(employee => employee.Id);
 
 		return context.Standards
@@ -350,11 +370,29 @@ public class ClassTeacherAssignmentAppService(
 				.OrderBy(division => division.Name)
 				.Select(division =>
 				{
-					classTeachersByKey.TryGetValue((standard.Id, division.Id), out var assignment);
+					var assignments = classTeachersByKey[(standard.Id, division.Id)].ToList();
+					var assignment = assignments.OrderByDescending(item => item.LastModificationTime ?? item.CreationTime)
+						.ThenBy(item => item.TeacherId).FirstOrDefault();
 					AssignedTeacherDto? assignedTeacher = null;
 					var issues = new List<ClassTeacherValidationIssueDto>();
+					if (assignments.Select(item => item.TeacherId).Distinct().Count() > 1)
+						issues.Add(new ClassTeacherValidationIssueDto
+						{
+							Severity = "Critical", Code = "CONFLICTING_ASSIGNMENTS", ClassId = standard.Id, DivisionId = division.Id,
+							Message = "More than one teacher is recorded for this division.",
+							SuggestedFix = "Select and confirm a single teacher for this division."
+						});
 
-					if (assignment != null && employeesById.TryGetValue(assignment.TeacherId, out var employee))
+					if (assignment is { TeacherId: var teacherId, Status: ClassTeacherAssignmentStatus.Draft } && teacherId == Guid.Empty)
+					{
+						issues.Add(new ClassTeacherValidationIssueDto
+						{
+							Severity = "Warning", Code = "DRAFT_ASSIGNMENT", ClassId = standard.Id, DivisionId = division.Id,
+							Message = "A class-teacher removal is awaiting confirmation.",
+							SuggestedFix = "Review and confirm the draft assignment."
+						});
+					}
+					else if (assignment != null && employeesById.TryGetValue(assignment.TeacherId, out var employee))
 					{
 						assignedTeacher = BuildAssignedTeacher(employee, context, standard.Id, division.Id);
 						issues.AddRange(BuildTeacherIssues(employee, context, standard.Id, division.Id));
@@ -392,17 +430,18 @@ public class ClassTeacherAssignmentAppService(
 						DivisionId = division.Id,
 						DivisionName = division.Name,
 						StudentCount = division.Strength,
-						AssignmentStatus = assignedTeacher == null
-							? "Unassigned"
-							: assignment!.Status == ClassTeacherAssignmentStatus.Draft
-								? "Changed"
+						AssignmentStatus = issues.Any(issue => issue.Code == "CONFLICTING_ASSIGNMENTS") ? "Conflict"
+							: assignment?.Status == ClassTeacherAssignmentStatus.Draft
+							? "Changed"
+							: assignedTeacher == null
+								? "Unassigned"
 							: issues.Any(issue => issue.Severity == "Critical")
 								? "Conflict"
 								: "Active",
-						ApprovalStatus = assignedTeacher == null
-							? "Not Submitted"
-							: assignment!.Status == ClassTeacherAssignmentStatus.Draft
-								? "Pending"
+						ApprovalStatus = assignment?.Status == ClassTeacherAssignmentStatus.Draft
+							? "Pending"
+							: assignedTeacher == null
+								? "Not Submitted"
 								: "Approved",
 						AcknowledgmentStatus = assignedTeacher == null ? "Not Sent" : "Pending",
 						HandoverStatus = assignedTeacher == null ? "Not Required" : "Pending",
@@ -600,6 +639,8 @@ public class ClassTeacherAssignmentAppService(
 		var divisionById = context.Divisions.ToDictionary(division => division.Id);
 		var employeesById = context.Employees.ToDictionary(employee => employee.Id);
 		var seenClassDivisions = new HashSet<(Guid ClassId, Guid DivisionId)>();
+		var proposedCounts = input.Assignments.GroupBy(assignment => assignment.TeacherId)
+			.ToDictionary(group => group.Key, group => group.Select(assignment => assignment.DivisionId).Distinct().Count());
 
 		foreach (var assignment in input.Assignments)
 		{
@@ -658,7 +699,8 @@ public class ClassTeacherAssignmentAppService(
 				continue;
 			}
 
-			issues.AddRange(BuildTeacherIssues(employee, context, assignment.ClassId, assignment.DivisionId));
+			var otherAssignments = context.CountOutsideAssignments(employee.Id) + proposedCounts[employee.Id] - 1;
+			issues.AddRange(BuildTeacherIssues(employee, context, assignment.ClassId, assignment.DivisionId, otherAssignments));
 
 			if (assignment.EffectiveFrom.HasValue &&
 				assignment.EffectiveTo.HasValue &&
@@ -707,7 +749,8 @@ public class ClassTeacherAssignmentAppService(
 		TeacherRead employee,
 		ClassTeacherAssignmentContext context,
 		Guid classId,
-		Guid divisionId
+		Guid divisionId,
+		int? otherAssignments = null
 	)
 	{
 		var issues = new List<ClassTeacherValidationIssueDto>();
@@ -715,7 +758,7 @@ public class ClassTeacherAssignmentAppService(
 		var isTeachingStaff = employee.EmployeeGroup == EmployeeGroupType.Teaching;
 		// Exclude the current assignment so a teacher is not flagged for having the
 		// assignment that already belongs to this class-division.
-		var classTeacherCount = context.CountAssignments(employee.Id, classId, divisionId);
+		var classTeacherCount = otherAssignments ?? context.CountAssignments(employee.Id, classId, divisionId);
 
 		if (!isActive)
 		{
@@ -791,7 +834,8 @@ public class ClassTeacherAssignmentAppService(
 		List<StandardRead> standards,
 		List<DivisionRead> divisions,
 		List<AssignmentRead> classTeachers,
-		List<TeacherRead> employees
+		List<TeacherRead> employees,
+		Dictionary<Guid, int> outsideCounts
 	)
 	{
 		public Guid OrganizationId { get; } = organizationId;
@@ -799,12 +843,14 @@ public class ClassTeacherAssignmentAppService(
 		public List<DivisionRead> Divisions { get; } = divisions;
 		public List<AssignmentRead> ClassTeachers { get; } = classTeachers;
 		public List<TeacherRead> Employees { get; } = employees;
-		private readonly Dictionary<Guid, int> _counts = classTeachers.GroupBy(row => row.TeacherId)
-			.ToDictionary(group => group.Key, group => group.Count());
+		private readonly Dictionary<Guid, int> _counts = classTeachers
+			.Select(row => (row.TeacherId, row.StandardId, row.DivisionId)).Distinct()
+			.GroupBy(row => row.TeacherId).ToDictionary(group => group.Key, group => group.Count());
 		private readonly Dictionary<(Guid TeacherId, Guid StandardId, Guid DivisionId), int> _countsByClass = classTeachers
-			.GroupBy(row => (row.TeacherId, row.StandardId, row.DivisionId)).ToDictionary(group => group.Key, group => group.Count());
+			.Select(row => (row.TeacherId, row.StandardId, row.DivisionId)).Distinct().ToDictionary(key => key, _ => 1);
 		public int CountAssignments(Guid teacherId, Guid? classId, Guid? divisionId) =>
-			_counts.GetValueOrDefault(teacherId) - (classId.HasValue && divisionId.HasValue
+			CountOutsideAssignments(teacherId) + _counts.GetValueOrDefault(teacherId) - (classId.HasValue && divisionId.HasValue
 				? _countsByClass.GetValueOrDefault((teacherId, classId.Value, divisionId.Value)) : 0);
+		public int CountOutsideAssignments(Guid teacherId) => outsideCounts.GetValueOrDefault(teacherId);
 	}
 }

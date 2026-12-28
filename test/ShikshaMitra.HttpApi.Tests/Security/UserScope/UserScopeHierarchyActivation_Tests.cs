@@ -1,0 +1,118 @@
+using Autofac;
+using Castle.DynamicProxy;
+using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.TenantSettings.Divisions;
+using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationMediums;
+using ShikshaMitra.TenantSettings.Standards;
+using System;
+using System.Linq;
+using System.Security.Claims;
+using System.Threading;
+using System.Threading.Tasks;
+using Volo.Abp.Domain.Entities;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Security.Claims;
+using Volo.Abp.Uow;
+using Xunit;
+
+namespace ShikshaMitra.Security.UserScope;
+
+[Collection(ApiTestCollection.Name)]
+[TestModule(TestTraits.Modules.Security)]
+public class UserScopeHierarchyActivation_Tests(ShikshaMitraApiTestFactory factory)
+{
+	private static readonly Guid UserId = Guid.Parse(TestAuthHandler.TestUserId);
+	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+
+	[Fact]
+	public async Task Year_picker_and_full_tree_skip_assignment_writes_and_generic_child_repositories()
+	{
+		using var scope = Without(typeof(UserScopeAssignmentManager), typeof(EmployeeOrganizationAssignmentSyncer),
+			typeof(IUserScopeWriteLock), typeof(IRepository<EducationBoard, Guid>), typeof(IRepository<EducationMedium, Guid>),
+			typeof(IRepository<EducationMediumStage, Guid>), typeof(IRepository<Standard, Guid>), typeof(IRepository<Division, Guid>));
+		using var tenant = scope.Resolve<ICurrentTenant>().Change(TenantId);
+		using var principal = SignIn(scope);
+		var service = scope.Resolve<IUserScopeAppService>();
+
+		var picker = await service.GetUserScopeHierarchyAsync(UserId, yearsOnly: true);
+		var tree = await service.GetUserScopeHierarchyAsync(UserId);
+		Assert.NotEmpty(picker.AccessibleHierarchy);
+		Assert.Equal(tree.AccessibleHierarchy.Select(year => (year.AcademicYearId, year.AcademicYearName)),
+			picker.AccessibleHierarchy.Select(year => (year.AcademicYearId, year.AcademicYearName)));
+		Assert.All(picker.AccessibleHierarchy, year =>
+		{
+			Assert.False(year.HasFullBoardAccess);
+			Assert.Empty(year.Boards);
+		});
+	}
+
+	[Fact]
+	public async Task Filtered_year_picker_and_full_board_access_skip_the_child_store_but_return_distinct_flags()
+	{
+		using var scope = Without(typeof(IUserScopeHierarchyReadStore));
+		using var tenant = scope.Resolve<ICurrentTenant>().Change(TenantId);
+		using var principal = SignIn(scope);
+		var service = scope.Resolve<IUserScopeAppService>();
+
+		var picker = await service.GetUserScopeHierarchyAsync(UserId, factory.SeededAcademicYearId, yearsOnly: true);
+		var year = Assert.Single(picker.AccessibleHierarchy);
+		Assert.Equal(factory.SeededAcademicYearId, year.AcademicYearId);
+		Assert.False(year.HasFullBoardAccess);
+		Assert.Empty(year.Boards);
+
+		var full = await service.GetUserScopeHierarchyAsync(UserId, factory.SeededAcademicYearId);
+		var fullYear = Assert.Single(full.AccessibleHierarchy);
+		Assert.Equal(year.AcademicYearId, fullYear.AcademicYearId);
+		Assert.True(fullYear.HasFullBoardAccess);
+		Assert.Empty(fullYear.Boards);
+	}
+
+	[Fact]
+	public async Task Hierarchy_store_keeps_interception_cancellation_and_tenant_filters()
+	{
+		using var scope = Without(typeof(UserScopeAssignmentManager));
+		var currentTenant = scope.Resolve<ICurrentTenant>();
+		using var tenant = currentTenant.Change(TenantId);
+		var store = scope.Resolve<IUserScopeHierarchyReadStore>();
+		var proxy = Assert.IsAssignableFrom<IProxyTargetAccessor>(store);
+		Assert.Contains(typeof(UnitOfWorkInterceptor),
+			proxy.GetInterceptors().SelectMany(interceptor => interceptor.GetType().GetGenericArguments()));
+
+		Guid[] years = [factory.SeededAcademicYearId];
+		var rows = await store.GetBoardsAsync(years, CancellationToken.None);
+		Assert.Contains(rows, row => row.Id == factory.SeededBoardId);
+		using (currentTenant.Change(Guid.NewGuid()))
+			Assert.Empty(await store.GetBoardsAsync(years, CancellationToken.None));
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+			store.GetBoardsAsync(years, new CancellationToken(canceled: true)));
+	}
+
+	[Fact]
+	public async Task Year_picker_preserves_the_target_user_tenant_check()
+	{
+		using var scope = Without(typeof(EmployeeOrganizationAssignmentSyncer));
+		using var tenant = scope.Resolve<ICurrentTenant>().Change(Guid.NewGuid());
+		using var principal = SignIn(scope);
+		var service = scope.Resolve<IUserScopeAppService>();
+		await Assert.ThrowsAsync<EntityNotFoundException>(() => service.GetUserScopeHierarchyAsync(UserId, yearsOnly: true));
+	}
+
+	private static IDisposable SignIn(ILifetimeScope scope) =>
+		scope.Resolve<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity(
+		[
+			new Claim(AbpClaimTypes.UserId, UserId.ToString()),
+			new Claim(AbpClaimTypes.TenantId, TenantId.ToString())
+		], TestAuthHandler.SchemeName)));
+
+	private ILifetimeScope Without(params Type[] dependencies) =>
+		factory.Services.GetRequiredService<ILifetimeScope>().BeginLifetimeScope(builder =>
+		{
+			foreach (var dependency in dependencies)
+				builder.Register<object>(_ => throw new InvalidOperationException($"Unexpected dependency: {dependency}")).As(dependency);
+		});
+}

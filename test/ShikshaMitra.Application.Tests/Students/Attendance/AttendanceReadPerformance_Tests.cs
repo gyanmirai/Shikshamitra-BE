@@ -71,6 +71,7 @@ public partial class AttendanceReadPerformance_Tests(ITestOutputHelper output)
 			var reads = capture.ReadCommands.Where(sql => sql.Contains("AppStudentLeaves", StringComparison.Ordinal)).ToList();
 			output.WriteLine($"Synthetic SQLite leaves/status={perStatus}; date filter={dateFilter}; leave reads={reads.Count}.");
 			reads.Count.ShouldBe(1);
+			reads.ShouldAllBe(sql => sql.Contains("AppStudents", StringComparison.Ordinal));
 			reads.ShouldAllBe(sql => !sql.Contains("Attachment", StringComparison.Ordinal));
 			db.ChangeTracker.Entries<StudentLeave>().ShouldBeEmpty();
 			db.ChangeTracker.Entries<StudentEnrollment>().ShouldBeEmpty();

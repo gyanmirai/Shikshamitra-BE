@@ -37,6 +37,8 @@ internal sealed class SchoolScheduleState
 		entry.Save(JsonSerializer.Serialize(this), scheduled, users, Form.CoOrganizerIds.Distinct().Where(id => id != entry.OrganizerId).ToArray());
 	}
 
+	internal void SaveDeliveryDetails(SchoolSchedule entry) => entry.SaveDeliveryDetails(JsonSerializer.Serialize(this));
+
 	internal IEnumerable<SchoolScheduleSlot> Dates(DateTime through, DateTime? from = null)
 	{
 		if (Cancelled && Cutoff is null) return [];

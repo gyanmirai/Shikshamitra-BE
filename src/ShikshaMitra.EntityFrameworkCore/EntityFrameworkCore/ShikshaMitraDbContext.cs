@@ -1,9 +1,12 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Finance.Accounts.CashManagement;
 using ShikshaMitra.Finance.Fees.FeeRefund;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.BackgroundJobs.EntityFrameworkCore;
 using Volo.Abp.BlobStoring.Database.EntityFrameworkCore;
@@ -27,38 +30,57 @@ namespace ShikshaMitra.EntityFrameworkCore;
 /// Main DbContext. Module-specific DbSet properties are defined in partial class files
 /// under EntityFrameworkCore/DbContextPartials/.
 /// </summary>
-[ReplaceDbContext(typeof(IIdentityDbContext))]
 [ReplaceDbContext(typeof(ITenantManagementDbContext))]
 [ConnectionStringName("Default")]
 public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContext> options)
 	: AbpDbContext<ShikshaMitraDbContext>(options),
-		IIdentityDbContext,
 		ITenantManagementDbContext
 {
 	// ───────────────────────────────────────────────
 	// ABP Identity
 	// ───────────────────────────────────────────────
-	public DbSet<IdentityUser> Users { get; set; }
-	public DbSet<IdentityRole> Roles { get; set; }
-	public DbSet<IdentityClaimType> ClaimTypes { get; set; }
-	public DbSet<OrganizationUnit> OrganizationUnits { get; set; }
-	public DbSet<IdentitySecurityLog> SecurityLogs { get; set; }
-	public DbSet<IdentityLinkUser> LinkUsers { get; set; }
-	public DbSet<IdentityUserDelegation> UserDelegations { get; set; }
-	public DbSet<IdentitySession> Sessions { get; set; }
+	public DbSet<IdentityUser> Users => Set<IdentityUser>();
+	public DbSet<IdentityRole> Roles => Set<IdentityRole>();
+	public DbSet<IdentityClaimType> ClaimTypes => Set<IdentityClaimType>();
+	public DbSet<OrganizationUnit> OrganizationUnits => Set<OrganizationUnit>();
+	public DbSet<IdentitySecurityLog> SecurityLogs => Set<IdentitySecurityLog>();
+	public DbSet<IdentityLinkUser> LinkUsers => Set<IdentityLinkUser>();
+	public DbSet<IdentityUserDelegation> UserDelegations => Set<IdentityUserDelegation>();
+	public DbSet<IdentitySession> Sessions => Set<IdentitySession>();
 
 	// ───────────────────────────────────────────────
 	// ABP Tenant Management
 	// ───────────────────────────────────────────────
-	public DbSet<Tenant> Tenants { get; set; }
-	public DbSet<TenantConnectionString> TenantConnectionStrings { get; set; }
+	public DbSet<Tenant> Tenants => Set<Tenant>();
+	public DbSet<TenantConnectionString> TenantConnectionStrings => Set<TenantConnectionString>();
 
-	public DbSet<StaffServiceBookEntry> StaffServiceBookEntries { get; set; }
-	public DbSet<StaffDocumentVersion> StaffDocumentVersions { get; set; }
+	public DbSet<StaffServiceBookEntry> StaffServiceBookEntries => Set<StaffServiceBookEntry>();
+	public DbSet<EmployeeExitCorrection> EmployeeExitCorrections => Set<EmployeeExitCorrection>();
+	public DbSet<EmployeeFinalSettlement> EmployeeFinalSettlements => Set<EmployeeFinalSettlement>();
+	public DbSet<StaffDocumentVersion> StaffDocumentVersions => Set<StaffDocumentVersion>();
 
 	// ───────────────────────────────────────────────
 	// OnModelCreating
 	// ───────────────────────────────────────────────
+	protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+	{
+		base.ConfigureConventions(configurationBuilder);
+		// ABP explicitly maps ExtraProperties with an entity-specific converter.
+		// Prevent relationship discovery from building temporary keys for the dictionary first.
+		configurationBuilder.IgnoreAny<ExtraPropertyDictionary>();
+
+		// These facets are mapped fluently. Avoid scanning every property for each
+		// unused attribute. StartupModel_Tests checks the application and ABP types.
+		var conventions = configurationBuilder.Conventions;
+		conventions.Remove<BackingFieldAttributeConvention>();
+		conventions.Remove<MaxLengthAttributeConvention>();
+		conventions.Remove<PrecisionAttributeConvention>();
+		conventions.Remove<StringLengthAttributeConvention>();
+		conventions.Remove<UnicodeAttributeConvention>();
+		conventions.Remove<RelationalColumnAttributeConvention>();
+		conventions.Remove<RelationalColumnCommentAttributeConvention>();
+	}
+
 	protected override void OnModelCreating(ModelBuilder builder)
 	{
 		base.OnModelCreating(builder);
@@ -89,7 +111,18 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 		builder.Ignore<CashExpenseRecord>();
 		builder.Ignore<CashCommandRecord>();
 
-		builder.ApplyConfigurationsFromAssembly(typeof(ShikshaMitraDbContext).Assembly);
+		// Apply conventions after all explicit mappings are in place so EF doesn't
+		// rediscover relationships while owned types are still being configured.
+		using (builder.Model.DelayConventions())
+		{
+			builder.ApplyConfigurationsFromAssembly(typeof(ShikshaMitraDbContext).Assembly);
+		}
+
+		// SQLite cannot order DateTimeOffset directly. Keep server-side pagination in chronological order.
+		if (Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")
+			builder.Entity<NotificationInfo>().Property(x => x.NotificationTime)
+				.HasConversion(value => value.UtcTicks, ticks => new System.DateTimeOffset(ticks, System.TimeSpan.Zero));
+
 		// These payroll children carry only EmployeeId. Scope every query through their owning staff record.
 		builder.Entity<EmployeePayrollDetails>().HasQueryFilter(x =>
 			CurrentTenant.Id.HasValue && x.Employee.TenantId == CurrentTenant.Id && !x.Employee.IsDeleted);

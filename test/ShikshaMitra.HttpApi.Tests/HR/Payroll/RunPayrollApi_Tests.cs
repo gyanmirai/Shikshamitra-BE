@@ -219,18 +219,40 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			$"{BaseUrl}?month=2026-05&academicYearId={Factory.SeededAcademicYearId}&page=0&pageSize=100&forceRefresh=true");
 		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
 
-		item.BasisDays.ShouldBe(0);
-		item.PayableDays.ShouldBe(0);
-		item.IssueCodes.ShouldContain("NO_WORKING_DAYS");
+		item.BasisDays.ShouldBe(31);
+		item.PayableDays.ShouldBe(31);
+		item.IssueCodes.ShouldNotContain("NO_WORKING_DAYS");
 		item.IssueCodes.ShouldNotContain("NO_ATTENDANCE");
 		item.IssueCodes.ShouldNotContain("PAYROLL_POLICY_CONFIGURATION");
 		item.IssueCodes.ShouldNotContain("MISSING_SALARY_STRUCTURE");
 		item.FullGrossSalary.ShouldBeGreaterThan(0);
-		item.GrossSalary.ShouldBe(0);
-		item.NetPay.ShouldBe(0);
+		item.GrossSalary.ShouldBe(item.FullGrossSalary);
+		item.NetPay.ShouldBeGreaterThan(0);
 
-		preview.Readiness.CanLock.ShouldBeFalse();
-		preview.Readiness.BlockingIssues.ShouldContain("NO_WORKING_DAYS");
+		preview.Readiness.BlockingIssues.ShouldNotContain("NO_WORKING_DAYS");
+	}
+
+	[PayrollWorkflowPostgresFact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Staff_who_join_during_a_month_of_holidays_are_paid_from_joining_without_attendance()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
+			Client,
+			"PayrollVacationJoin",
+			dateOfJoining: new DateTime(2026, 5, 17, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await AssignSalaryStructureAsync(employee.Id, "PayrollVacationJoin");
+
+		var preview = await GetPreviewFromQueryAsync(
+			$"{BaseUrl}?month=2026-05&academicYearId={Factory.SeededAcademicYearId}&page=0&pageSize=100&forceRefresh=true");
+		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
+
+		item.BasisDays.ShouldBe(31);
+		item.PayableDays.ShouldBe(15);
+		item.IssueCodes.ShouldNotContain("NO_ATTENDANCE");
+		item.IssueCodes.ShouldNotContain("PAYROLL_DAY_COVERAGE_REQUIRED");
+		item.GrossSalary.ShouldBe(item.FullGrossSalary * 15m / 31m, 1m);
 	}
 
 	[PayrollWorkflowPostgresFact]
@@ -264,7 +286,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 		var firstPreview = await GetPreviewFromQueryAsync(
 			$"{BaseUrl}?month=2026-05&academicYearId={Factory.SeededAcademicYearId}&page=0&pageSize=100&forceRefresh=true");
-		firstPreview.Items.Single(x => x.EmployeeId == employee.Id).BasisDays.ShouldBe(0);
+		firstPreview.Items.Single(x => x.EmployeeId == employee.Id).BasisDays.ShouldBe(31);
 
 		await CorruptPayrollSnapshotBasisAsync(employee.Id, "2026-05");
 
@@ -272,9 +294,9 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			$"{BaseUrl}?month=2026-05&academicYearId={Factory.SeededAcademicYearId}&page=0&pageSize=100&forceRefresh=false");
 		var refreshedItem = refreshedPreview.Items.Single(x => x.EmployeeId == employee.Id);
 
-		refreshedItem.BasisDays.ShouldBe(0);
-		refreshedItem.PayableDays.ShouldBe(0);
-		refreshedItem.IssueCodes.ShouldContain("NO_WORKING_DAYS");
+		refreshedItem.BasisDays.ShouldBe(31);
+		refreshedItem.PayableDays.ShouldBe(31);
+		refreshedItem.IssueCodes.ShouldNotContain("NO_WORKING_DAYS");
 		refreshedItem.IssueCodes.ShouldNotContain("NO_ATTENDANCE");
 	}
 
@@ -342,7 +364,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 	[PayrollWorkflowPostgresFact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Payroll_Register_Should_Report_No_Working_Days_For_Final_Month_Inactive_Employee_During_Holiday()
+	public async Task Payroll_Register_Should_Pay_Final_Month_Inactive_Employee_During_Holiday()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
@@ -356,9 +378,9 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		var mayPreview = await GetPreviewFromQueryAsync(
 			$"{BaseUrl}?month=2026-05&page=0&pageSize=100&forceRefresh=true");
 		var item = mayPreview.Items.Single(x => x.EmployeeId == employee.Id);
-		item.BasisDays.ShouldBe(0);
-		item.PayableDays.ShouldBe(0);
-		item.IssueCodes.ShouldContain("NO_WORKING_DAYS");
+		item.BasisDays.ShouldBe(31);
+		item.PayableDays.ShouldBe(31);
+		item.IssueCodes.ShouldNotContain("NO_WORKING_DAYS");
 		item.IssueCodes.ShouldNotContain("NO_ATTENDANCE");
 		item.IssueCodes.ShouldContain("MISSING_SALARY_STRUCTURE");
 	}
@@ -417,15 +439,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		var reviewBody = await reviewResponse.Content.ReadAsStringAsync();
 		reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
 
-		var lockResponse = await Client.PostAsJsonAsync(
-			BaseUrl,
-			new RunPayrollRequest
-			{
-				Month = "2026-03",
-				PreviewRunId = LastPreviewId("2026-03"),
-				EmployeeIds = new List<Guid> { employee.Id }
-			},
-			JsonOptions);
+		using var lockResponse = await LockAsync(employee.Id, "2026-03");
 		var lockBody = await lockResponse.Content.ReadAsStringAsync();
 		lockResponse.StatusCode.ShouldBe(HttpStatusCode.OK, lockBody);
 
@@ -442,6 +456,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		using var integration = await Client.PostAsJsonAsync("/api/hr/attendance/integration-runs",
 			new AttendanceIntegrationRunRequestDto
 			{
+				ExternalCorrelationId = Guid.NewGuid().ToString("N"),
 				FileName = $"integration-{Guid.NewGuid():N}.json",
 				Rows = [new AttendanceIntegrationRunRowDto
 				{
@@ -757,15 +772,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			var reviewBody = await reviewResponse.Content.ReadAsStringAsync();
 			reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
 
-			var lockResponse = await Client.PostAsJsonAsync(
-				BaseUrl,
-				new RunPayrollRequest
-				{
-					Month = month,
-				PreviewRunId = LastPreviewId(month),
-					EmployeeIds = new List<Guid> { employee.Id }
-				},
-				JsonOptions);
+			using var lockResponse = await LockAsync(employee.Id, month);
 			var lockBody = await lockResponse.Content.ReadAsStringAsync();
 			lockResponse.StatusCode.ShouldBe(HttpStatusCode.OK, lockBody);
 
@@ -1196,6 +1203,15 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			var firstItem = firstPreview.Items.Single(x => x.EmployeeId == employee.Id);
 			firstItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250m);
 
+			var firstLine = firstItem.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction");
+			var barrier = ((PayrollWorkflowPostgresTestFactory)Factory).Barrier;
+			barrier.Observe("UPDATE \"HR_PayrollAdjustments\"");
+			var unchanged = await GetPayrollPreviewAsync(month, forceRefresh: true);
+			unchanged.PreviewRunId.ShouldNotBe(firstPreview.PreviewRunId);
+			unchanged.Items.Single(x => x.EmployeeId == employee.Id).PayrollAdjustments
+				.Single(x => x.Name == firstLine.Name).Id.ShouldBe(firstLine.Id);
+			barrier.Observed.IsCompleted.ShouldBeFalse();
+
 			await UpdateDefaultAttendancePolicySalaryDeductionAmountAsync(new DateTime(2026, 6, 1), 300m);
 
 			var refreshedPreview = await GetPayrollPreviewAsync(month, forceRefresh: false);
@@ -1203,6 +1219,21 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			refreshedItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(300m);
 			refreshedItem.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(300m);
 			refreshedItem.ReviewStatus.ShouldBe(ReviewStatuses.Pending);
+
+			await CreatePayrollAdjustmentAsync(employee.Id, month, 500m);
+			await ConfigureDefaultAttendancePolicySalaryDeductionAsync(new DateTime(2026, 6, 1), 300m, graceTime: 31);
+			var onTime = await GetPayrollPreviewAsync(month, forceRefresh: false);
+			var onTimeItem = onTime.Items.Single(x => x.EmployeeId == employee.Id);
+			onTimeItem.DeductionComponents.ShouldNotContain(x => x.Name == firstLine.Name);
+			onTimeItem.PayrollAdjustments.Single().Name.ShouldBe("Freshness adjustment");
+			await AssertSnapshotAdjustmentsMatchAsync(employee.Id, month);
+
+			await ConfigureDefaultAttendancePolicySalaryDeductionAsync(new DateTime(2026, 6, 1), 300m, graceTime: 30);
+			var lateAgain = await GetPayrollPreviewAsync(month, forceRefresh: false);
+			var restored = lateAgain.Items.Single(x => x.EmployeeId == employee.Id).PayrollAdjustments;
+			restored.Single(x => x.Name == firstLine.Name).Id.ShouldBe(firstLine.Id);
+			restored.Single(x => x.Name == firstLine.Name).Amount.ShouldBe(300m);
+			await AssertSnapshotAdjustmentsMatchAsync(employee.Id, month);
 		}
 		finally
 		{
@@ -1925,6 +1956,22 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		return salarySlip;
 	}
 
+	private async Task<RunPayrollRequest> CreateFundedLockAsync(Guid employeeId, string month)
+	{
+		var (year, monthNumber, _) = PayrollRunRules.ParseMonth(month);
+		return new RunPayrollRequest
+		{
+			OperationId = Guid.NewGuid(),
+			Month = month,
+			PreviewRunId = LastPreviewId(month),
+			EmployeeIds = [employeeId],
+			BankAccountId = await PayrollTestHelper.CreatePayrollBankForMonthAsync(Factory, Client, new DateTime(year, monthNumber, 1))
+		};
+	}
+
+	private async Task<HttpResponseMessage> LockAsync(Guid employeeId, string month) =>
+		await Client.PostAsJsonAsync(BaseUrl, await CreateFundedLockAsync(employeeId, month), JsonOptions);
+
 	private async Task ReviewAndLockPayrollAsync(Guid employeeId, string month)
 	{
 		var reviewResponse = await Client.PostAsJsonAsync(
@@ -1940,13 +1987,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
 		await AssertSnapshotAdjustmentsMatchAsync(employeeId, month);
 
-		var request = new RunPayrollRequest
-		{
-			OperationId = Guid.NewGuid(),
-			Month = month,
-			PreviewRunId = LastPreviewId(month),
-			EmployeeIds = new List<Guid> { employeeId }
-		};
+		var request = await CreateFundedLockAsync(employeeId, month);
 		var receiptUrl = $"{BaseUrl}/locks/{request.OperationId}";
 		(await Client.GetAsync(receiptUrl)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
 		var lockResponse = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);

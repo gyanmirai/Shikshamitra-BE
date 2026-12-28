@@ -23,12 +23,12 @@ public class EmployeeRoleDelegation(
 {
 	public async Task<HashSet<Guid>> AllowedIdsAsync(IEnumerable<IdentityRole> roles)
 	{
-		var candidates = roles.Where(x => x.TenantId == CurrentTenant.Id &&
+		var tenantId = CurrentTenant.Id;
+		var candidates = roles.Where(x => x.TenantId == tenantId &&
 			EmployeeRoleEligibility.IsOnboardingAssignable(x) &&
 			!options.Value.AdminRoles.Contains(x.Name.Trim(), StringComparer.OrdinalIgnoreCase)).ToList();
 		var names = candidates.Select(x => x.Name).Distinct().ToArray();
 		if (names.Length == 0) return [];
-		var tenantId = CurrentTenant.Id;
 		var delegated = await grants.GetListAsync(x => x.TenantId == tenantId && x.ProviderName == "R" &&
 			Enumerable.Contains(names, x.ProviderKey), includeDetails: false);
 		var actions = delegated.Select(x => x.Name).Distinct(StringComparer.Ordinal).ToArray();

@@ -55,21 +55,12 @@ public class CommunicationCampaign : FullAuditedAggregateRoot<Guid>, IMultiTenan
 		if (IsDeleted || Status == CommunicationCampaignStatus.Cancelled)
 			return "Deleted";
 
-		if (DeliveredCount > 0 || Status == CommunicationCampaignStatus.Sent ||
-			PublishedAt.HasValue && hasSentAttempt)
+		if (PublishedAt.HasValue || DeliveredCount > 0 || Status == CommunicationCampaignStatus.Sent ||
+			Status == CommunicationCampaignStatus.Failed || Status == CommunicationCampaignStatus.PartiallyFailed ||
+			Status is (CommunicationCampaignStatus.Scheduled or CommunicationCampaignStatus.Queued or CommunicationCampaignStatus.Sending) && ScheduledAt <= now)
 			return DueAt <= now ? "Completed" : "Delivered";
 
-		if (Status == CommunicationCampaignStatus.Failed ||
-			Status == CommunicationCampaignStatus.PartiallyFailed && QueuedCount == 0 ||
-			DueAt <= now && Status is (CommunicationCampaignStatus.Scheduled or CommunicationCampaignStatus.Queued or
-				CommunicationCampaignStatus.Sending or CommunicationCampaignStatus.PartiallyFailed))
-			return "Failed";
-		if (PublishedAt.HasValue && Status is (CommunicationCampaignStatus.Queued or CommunicationCampaignStatus.Sending or
-			CommunicationCampaignStatus.PartiallyFailed))
-			return "Sending";
-
-		return Status is CommunicationCampaignStatus.Scheduled or CommunicationCampaignStatus.Queued
-			or CommunicationCampaignStatus.Sending or CommunicationCampaignStatus.PartiallyFailed
+		return Status is CommunicationCampaignStatus.Scheduled or CommunicationCampaignStatus.Queued or CommunicationCampaignStatus.Sending
 			? "Scheduled" : "Draft";
 	}
 

@@ -19,7 +19,6 @@ public class AdmissionInquiryAcknowledgementEmailDispatcher(
 	private const string RequestedAt = "AcknowledgementEmailRequestedAt";
 	private const string Status = "AcknowledgementEmailStatus";
 	private const string Recipient = "AcknowledgementEmailRecipient";
-	private const string NextAttemptAt = "AcknowledgementEmailNextAttemptAt";
 
 	// Persist the intent with the inquiry and its consent. The worker processes only committed
 	// submissions, so email availability never prevents the parent from submitting an inquiry.
@@ -29,15 +28,12 @@ public class AdmissionInquiryAcknowledgementEmailDispatcher(
 		var email = inquiry.Email;
 		inquiry.SetProperty(RequestedAt, DateTime.UtcNow);
 		inquiry.SetProperty(Recipient, email);
-		SetState(inquiry, MailAddress.TryCreate(email, out var address) &&
+		inquiry.SetAcknowledgementEmailState(MailAddress.TryCreate(email, out var address) &&
 			string.Equals(address.Address, email, StringComparison.OrdinalIgnoreCase) ? "Pending" : "Skipped");
 	}
 
 	public static bool IsDue(AdmissionInquiry inquiry, DateTime now) =>
-		inquiry.GetProperty<DateTime?>(RequestedAt).HasValue &&
-		(inquiry.GetProperty<string>(Status) is "Pending" or "PendingApproval" or "Processing") &&
-		(!inquiry.GetProperty<DateTime?>(NextAttemptAt).HasValue ||
-			inquiry.GetProperty<DateTime?>(NextAttemptAt) <= now);
+		inquiry.GetAcknowledgementEmailDueAt() is { } due && due <= now;
 
 	public async Task DispatchAsync(Guid id)
 	{
@@ -49,14 +45,14 @@ public class AdmissionInquiryAcknowledgementEmailDispatcher(
 			if (inquiry.GetProperty<string>(Status) == "Processing")
 			{
 				// If a process stopped while sending, acceptance may be unknown.
-				SetState(inquiry, "NeedsReview");
+				inquiry.SetAcknowledgementEmailState("NeedsReview");
 				await inquiries.UpdateAsync(inquiry, false);
 				await prepare.CompleteAsync();
 				return;
 			}
 			if (!RecipientUnchanged(inquiry))
 			{
-				SetState(inquiry, "Skipped");
+				inquiry.SetAcknowledgementEmailState("Skipped");
 				await inquiries.UpdateAsync(inquiry, false);
 				await prepare.CompleteAsync();
 				return;
@@ -65,7 +61,7 @@ public class AdmissionInquiryAcknowledgementEmailDispatcher(
 				await cycles.GetAsync(inquiry.AdmissionCycleId), inquiry.GetProperty<string>(Recipient)!);
 			campaignId = campaign.Id;
 			inquiry.SetProperty("AcknowledgementEmailCampaignId", campaignId);
-			SetState(inquiry, "Processing", DateTime.UtcNow.AddMinutes(10));
+			inquiry.SetAcknowledgementEmailState("Processing", DateTime.UtcNow.AddMinutes(10));
 			// Commit the optimistic claim and single campaign before delivery.
 			await inquiries.UpdateAsync(inquiry, false);
 			await prepare.CompleteAsync();
@@ -77,7 +73,7 @@ public class AdmissionInquiryAcknowledgementEmailDispatcher(
 		{
 			if (!RecipientUnchanged(current))
 			{
-				SetState(current, "Skipped");
+				current.SetAcknowledgementEmailState("Skipped");
 			}
 			else
 			{
@@ -90,16 +86,16 @@ public class AdmissionInquiryAcknowledgementEmailDispatcher(
 					CommunicationCampaignStatus.Failed or CommunicationCampaignStatus.PartiallyFailed => "Failed",
 					_ => "Queued"
 				};
-				SetState(current, status, status is "Pending" or "PendingApproval" ? DateTime.UtcNow.AddMinutes(5) : null);
+				current.SetAcknowledgementEmailState(status, status is "Pending" or "PendingApproval" ? DateTime.UtcNow.AddMinutes(5) : null);
 			}
 		}
 		catch (BusinessException error) when (error.Code is "Communication:ProviderMissing" or "Communication:GatewayMissing" or "Communication:ApprovalRequired")
 		{
-			SetState(current, error.Code == "Communication:ApprovalRequired" ? "PendingApproval" : "Pending", DateTime.UtcNow.AddMinutes(5));
+			current.SetAcknowledgementEmailState(error.Code == "Communication:ApprovalRequired" ? "PendingApproval" : "Pending", DateTime.UtcNow.AddMinutes(5));
 		}
 		catch (Exception)
 		{
-			SetState(current, "NeedsReview");
+			current.SetAcknowledgementEmailState("NeedsReview");
 		}
 		await inquiries.UpdateAsync(current, false);
 		await delivery.CompleteAsync();
@@ -108,10 +104,4 @@ public class AdmissionInquiryAcknowledgementEmailDispatcher(
 	private static bool RecipientUnchanged(AdmissionInquiry inquiry) =>
 		!string.IsNullOrWhiteSpace(inquiry.Email) &&
 		string.Equals(inquiry.Email, inquiry.GetProperty<string>(Recipient), StringComparison.OrdinalIgnoreCase);
-
-	private static void SetState(AdmissionInquiry inquiry, string status, DateTime? next = null)
-	{
-		inquiry.SetProperty(Status, status);
-		inquiry.SetProperty(NextAttemptAt, next);
-	}
 }

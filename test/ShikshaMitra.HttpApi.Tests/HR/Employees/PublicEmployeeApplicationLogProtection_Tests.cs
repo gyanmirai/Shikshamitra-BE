@@ -88,7 +88,7 @@ public class PublicEmployeeApplicationLogProtection_Tests
 		audit.Url.ShouldBe("/api/public/employee-applications/{token}/submit");
 		audit.HttpMethod.ShouldBe("POST");
 		audit.Actions.Count.ShouldBe(2);
-		audit.Actions[0].Parameters.ShouldBe("""{"input":{"firstName":"Maya"}}""");
+		audit.Actions[0].Parameters.ShouldBe("{}");
 		audit.Actions[1].Parameters.ShouldBe("{}");
 	}
 

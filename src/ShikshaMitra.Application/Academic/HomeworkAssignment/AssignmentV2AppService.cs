@@ -43,7 +43,8 @@ public partial class AssignmentV2AppService(
     IRepository<EducationMedium, Guid> mediumRepository,
     IRepository<EducationMediumStage, Guid> mediumStageRepository,
     IRepository<AssignedSubject, Guid> assignedSubjectRepository,
-    IRepository<AssignedSubjectChapter, Guid> chapterRepository
+    IRepository<AssignedSubjectChapter, Guid> chapterRepository,
+    LearningTaskEnrollmentEligibility eligibility
 ) : ApplicationService, IAssignmentV2AppService
 {
 
@@ -479,25 +480,9 @@ public partial class AssignmentV2AppService(
                 .WithData("AssignmentId", assignmentId);
         }
 
-        var targetDivisionIds = targetSchedules.Select(s => s.DivisionId).Distinct().ToList();
-        var submissions = await studentSubmissionRepository.GetListAsync(s =>
-            s.AssignmentId == assignmentId &&
-            targetDivisionIds.Contains(s.DivisionId));
-        var pendingSubmissionCount = submissions.Count(s =>
-            s.Status is SubmissionStatus.NotSubmitted or SubmissionStatus.Draft or SubmissionStatus.Submitted or SubmissionStatus.Late or SubmissionStatus.NeedsReview);
-
-        await assignmentRepository.UpdateAsync(assignment, autoSave: true);
-
-        return new LearningTaskReminderResponseDto
+        throw new UserFriendlyException("Open the task submissions and review notification recipients before sending a reminder.")
         {
-            TaskId = assignment.Id,
-            TaskType = "assignment",
-            TargetDivisionCount = targetDivisionIds.Count,
-            PendingSubmissionCount = pendingSubmissionCount,
-            ReminderQueuedAt = DateTime.UtcNow,
-            Message = string.IsNullOrWhiteSpace(input.Message)
-                ? "Assignment reminder queued for published target divisions."
-                : input.Message.Trim()
+            Code = "Academic:Notifications:ManualReviewRequired"
         };
     }
 

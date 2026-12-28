@@ -1,4 +1,6 @@
 using System;
+using System.Text.Json;
+using Volo.Abp;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
@@ -65,6 +67,19 @@ public class TransportMemberRouteAssignment : FullAuditedAggregateRoot<Guid>, IM
 	}
 
 	public bool IsCurrent => EffectiveTo == null;
+
+	public TransportAssignmentDiscontinuation? GetDiscontinuation() => this.GetProperty<string>("TransportDiscontinuation") is { } json
+		? JsonSerializer.Deserialize<TransportAssignmentDiscontinuation>(json) : null;
+
+	public void Discontinue(TransportAssignmentDiscontinuation evidence)
+	{
+		if (!IsCurrent || GetDiscontinuation() != null || evidence.RequestId == Guid.Empty || evidence.ActorId == Guid.Empty ||
+			evidence.LastServiceDate < DateOnly.FromDateTime(EffectiveFrom) || string.IsNullOrWhiteSpace(evidence.Reason) ||
+			evidence.Reason.Length > 500 || evidence.Finance.Status is not ("Ready" or "NoFee" or "ReviewRequired"))
+			throw new BusinessException(TransportErrorCodes.DiscontinuationChanged);
+		EffectiveTo = evidence.LastServiceDate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+		this.SetProperty("TransportDiscontinuation", JsonSerializer.Serialize(evidence));
+	}
 
 	public void ResolvePendingFare(decimal amount, DateTime effectiveFrom, Guid approvalApplicationId)
 	{

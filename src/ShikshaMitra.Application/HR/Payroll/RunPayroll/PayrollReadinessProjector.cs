@@ -17,6 +17,7 @@ internal static class PayrollReadinessProjector
 			x.IssueCodes.Contains(IssueCodes.PayrollDayCoverageRequired));
 		var missingSalaryStructureCount = items.Count(x => x.IssueCodes.Contains(IssueCodes.MissingSalaryStructure));
 		var policyConfigurationIssueCount = items.Count(x =>
+			x.IssueCodes.Contains(IssueCodes.EsiPolicyRequired) ||
 			x.IssueCodes.Contains(IssueCodes.PayrollPolicyConfiguration) ||
 			x.IssueCodes.Contains(IssueCodes.AttendanceSalaryDeductionConfiguration));
 		var reviewedCount = items.Count(x => x.ReviewStatus == ReviewStatuses.Reviewed);
@@ -43,6 +44,11 @@ internal static class PayrollReadinessProjector
 
 		if (policyConfigurationIssueCount > 0)
 		{
+			if (items.Any(x => x.IssueCodes.Contains(IssueCodes.EsiPolicyRequired)))
+			{
+				blockingIssues.Add(IssueCodes.EsiPolicyRequired);
+				recommendedActions.Add("assign-salary-structure");
+			}
 			if (items.Any(x => x.IssueCodes.Contains(IssueCodes.PayrollPolicyConfiguration)))
 			{
 				blockingIssues.Add(IssueCodes.PayrollPolicyConfiguration);

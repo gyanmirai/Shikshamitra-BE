@@ -26,6 +26,17 @@ namespace ShikshaMitra.HR.Reports;
 public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	private const string Root = "/api/hr/reports";
+	[Theory]
+	[InlineData("""{"column":null,"type":"equals","value":"staff"}""", "VALIDATION_ERROR")]
+	[InlineData("""{"column":"name","type":"equals"}""", HRErrorCodes.ReportDesignInvalid)]
+	public async Task History_query_should_reject_incomplete_filters(string filter, string code)
+	{
+		await PrepareAsync();
+		using var payload = System.Text.Json.JsonDocument.Parse(filter);
+		var input = new { criteria = new { filters = new[] { payload.RootElement } } };
+		await Client.PostAsJsonAsync(Root + "/runs/query", input, JsonOptions).ShouldRejectAsync(code);
+	}
+
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task History_Query_Should_Filter_Owned_Runs_And_Reject_Unknown_Columns()
@@ -184,10 +195,24 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Reports.View);
 		var catalogue = await client.GetFromJsonAsync<List<HrReportDatasetDto>>(Root + "/catalogue", JsonOptions);
 		catalogue.ShouldBeEmpty();
+		(await client.GetFromJsonAsync<List<HrReportLibraryTemplateDto>>(Root + "/library", JsonOptions)).ShouldBeEmpty();
+		using var staff = Factory.CreateClient();
+		staff.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, string.Join(',',
+			ShikshaMitraSubmodulePermissions.HR.Reports.View, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View));
+		var staffDatasets = await staff.GetFromJsonAsync<List<HrReportDatasetDto>>(Root + "/catalogue", JsonOptions);
+		staffDatasets!.Single().Id.ShouldBe("employee");
+		var templates = await staff.GetFromJsonAsync<List<HrReportLibraryTemplateDto>>(Root + "/library", JsonOptions);
+		templates.ShouldNotBeEmpty();
+		templates!.All(t => t.Definition.DataSource == "employee").ShouldBeTrue();
+		// A new request from the same user must re-evaluate the grants.
+		(await client.GetFromJsonAsync<List<HrReportDatasetDto>>(Root + "/catalogue", JsonOptions)).ShouldBeEmpty();
 		var options = await client.GetAsync(Root + "/workspace-options?dataset=payroll_register");
 		options.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		var generation = await client.PostAsJsonAsync(Root + "/runs", new HrReportCreateRunDto { TemplateId = "builtin:salary-register", Revision = 1 }, JsonOptions);
-		generation.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		foreach (var template in new[] { "salary-register", "pf-contributions", "esi-contributions", "professional-tax" })
+		{
+			var generation = await client.PostAsJsonAsync(Root + "/runs", new HrReportCreateRunDto { TemplateId = "builtin:" + template, Revision = 1 }, JsonOptions);
+			generation.StatusCode.ShouldBe(HttpStatusCode.Forbidden, template);
+		}
 	}
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
@@ -236,7 +261,7 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 		await PrepareAsync();
 		var response = await Client.GetAsync(Root + "/library"); response.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var templates = (await response.Content.ReadFromJsonAsync<List<HrReportLibraryTemplateDto>>(JsonOptions)).ShouldNotBeNull();
-		templates.Count(x => x.IsBuiltIn).ShouldBe(18);
+		templates.Count(x => x.IsBuiltIn).ShouldBe(21);
 		templates.ShouldNotContain(x => x.Definition.DataSource == "performance");
 		templates.ShouldContain(x => x.Id == "builtin:in-out" && x.Definition.Parameters.Contains("period"));
 	}

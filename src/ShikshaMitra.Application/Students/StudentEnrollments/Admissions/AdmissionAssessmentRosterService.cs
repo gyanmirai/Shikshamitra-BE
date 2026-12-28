@@ -33,9 +33,10 @@ public class AdmissionAssessmentRosterService(
 			input.Status != null && input.Status is not ("pending" or "ongoing" or "complete") ||
 			input.Queue != null && !QueueNames.Contains(input.Queue))
 			throw new BusinessException(AdmissionAssessmentErrorCodes.InvalidState, "Choose a valid assessment scope, queue and page size.");
-		if (input.AdmissionOfferingId != Guid.Empty) await access.GetOfferingAsync(input.AdmissionOfferingId);
 		if (input.AdmissionOfferingId != Guid.Empty && input.WorkflowStageDefinitionId != Guid.Empty)
 			await access.GetManagedDefinitionAsync(input.AdmissionOfferingId, input.WorkflowStageDefinitionId);
+		else if (input.AdmissionOfferingId != Guid.Empty)
+			await access.GetOfferingAsync(input.AdmissionOfferingId);
 		if (input.SessionId.HasValue) await LazyServiceProvider.LazyGetRequiredService<AdmissionAssessmentSessionService>().EnsureAccessibleAsync(input.SessionId.Value);
 
 		var applicationQuery = await LazyServiceProvider.LazyGetRequiredService<AdmissionApplicationScopeAccessService>().GetScopedApplicationsAsync();
@@ -104,13 +105,16 @@ public class AdmissionAssessmentRosterService(
 		var scopedAttempts = attemptQuery.Where(attempt => Enumerable.Contains(applicationIds, attempt.ApplicationId) &&
 			Enumerable.Contains(stageIds, attempt.StageInstanceId) && attempt.Status != "cancelled");
 		// Classification needs one current attempt and a count, not every candidate's entire history.
-		var latestRows = await AsyncExecuter.ToListAsync(scopedAttempts.Where(attempt => !attemptQuery.Any(newer =>
+		var latestQuery = scopedAttempts.Where(attempt => !attemptQuery.Any(newer =>
 			newer.ApplicationId == attempt.ApplicationId && newer.StageInstanceId == attempt.StageInstanceId &&
-			newer.Status != "cancelled" && newer.AttemptNumber > attempt.AttemptNumber)));
-		var latestByStage = latestRows.ToDictionary(attempt => attempt.StageInstanceId);
-		var countRows = await AsyncExecuter.ToListAsync(scopedAttempts.GroupBy(attempt => attempt.StageInstanceId)
-			.Select(group => new { StageId = group.Key, Count = group.Count() }));
-		var countsByStage = countRows.ToDictionary(row => row.StageId, row => row.Count);
+			newer.Status != "cancelled" && newer.AttemptNumber > attempt.AttemptNumber));
+		var countQuery = scopedAttempts.GroupBy(attempt => attempt.StageInstanceId)
+			.Select(group => new { StageId = group.Key, Count = group.Count() });
+		var currentAttempts = await AsyncExecuter.ToListAsync(from latest in latestQuery
+			join count in countQuery on latest.StageInstanceId equals count.StageId
+			select new { Attempt = latest, count.Count });
+		var latestByStage = currentAttempts.ToDictionary(row => row.Attempt.StageInstanceId, row => row.Attempt);
+		var countsByStage = currentAttempts.ToDictionary(row => row.Attempt.StageInstanceId, row => row.Count);
 		var definitionIds = contexts.Select(row => row.Definition.Id).Distinct().ToArray();
 		var routes = await transitions.GetListAsync(transition => Enumerable.Contains(definitionIds, transition.FromStageId));
 		var workflowIds = contexts.Select(row => row.Definition.WorkflowDefinitionId).Distinct().ToArray();
@@ -191,11 +195,14 @@ public class AdmissionAssessmentRosterService(
 		var pageIds = page.Select(row => row.Context.Stage.Id).ToArray();
 		var pageApplicationIds = page.Select(row => row.Context.Application.Id).ToArray();
 		// Queue/route counts use the complete authorized population; only the returned page needs complete action contexts.
-		var pageApplications = page.Count == 0 ? new Dictionary<Guid, AdmissionApplication>() :
-			(await AsyncExecuter.ToListAsync(applicationQuery.Where(application => Enumerable.Contains(pageApplicationIds, application.Id))))
-			.ToDictionary(application => application.Id);
-		var pageStages = page.Count == 0 ? new Dictionary<Guid, AdmissionApplicationStageInstance>() :
-			(await AsyncExecuter.ToListAsync(stageQuery.Where(stage => Enumerable.Contains(pageIds, stage.Id)))).ToDictionary(stage => stage.Id);
+		var pageContexts = page.Count == 0 ? [] : await AsyncExecuter.ToListAsync(
+			from stage in stageQuery
+			join instance in workflowQuery on stage.WorkflowInstanceId equals instance.Id
+			join application in applicationQuery on instance.ApplicationId equals application.Id
+			where Enumerable.Contains(pageIds, stage.Id) && Enumerable.Contains(pageApplicationIds, application.Id)
+			select new { Application = application, Stage = stage });
+		var pageApplications = pageContexts.Select(row => row.Application).DistinctBy(application => application.Id).ToDictionary(application => application.Id);
+		var pageStages = pageContexts.ToDictionary(row => row.Stage.Id, row => row.Stage);
 		var history = pageIds.Length == 0 ? [] : await attempts.GetListAsync(attempt =>
 			Enumerable.Contains(pageApplicationIds, attempt.ApplicationId) && Enumerable.Contains(pageIds, attempt.StageInstanceId));
 		var historyByStage = history.ToLookup(attempt => attempt.StageInstanceId);

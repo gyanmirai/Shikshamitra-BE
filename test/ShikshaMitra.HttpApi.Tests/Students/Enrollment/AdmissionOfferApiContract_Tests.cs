@@ -29,7 +29,7 @@ public class AdmissionOfferApiContract_Tests
 	}
 
 	[Fact]
-	public void Managed_offer_contract_is_additive_and_runtime_ready()
+	public void Retired_offer_contract_remains_available_for_existing_evidence()
 	{
 		typeof(AdmissionOffersController).GetCustomAttribute<RouteAttribute>()!.Template.ShouldBe(
 			"api/student/enrollment/admissions/offers");
@@ -37,7 +37,7 @@ public class AdmissionOfferApiContract_Tests
 		typeof(AdmissionOfferStageDto).GetProperty(nameof(AdmissionOfferStageDto.Events)).ShouldNotBeNull();
 		typeof(RespondAdmissionOfferDto).GetProperty(nameof(RespondAdmissionOfferDto.IdempotencyKey)).ShouldNotBeNull();
 		var metadata = AdmissionWorkflowStageTypeRegistry.Find(AdmissionWorkflowStageType.Offer)!;
-		metadata.IsRuntimeReady.ShouldBeTrue();
+		metadata.IsRuntimeReady.ShouldBeFalse(); metadata.IsSelectable.ShouldBeFalse(); metadata.IsDeprecated.ShouldBeTrue();
 		metadata.SupportedConfiguration.ShouldContain("offer");
 	}
 }

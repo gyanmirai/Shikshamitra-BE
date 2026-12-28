@@ -4,49 +4,106 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 [RemoteService(false)]
-[Authorize(Permission.View)]
-public class PayrollApprovalAppService(PayrollApprovalSettingsWorkflow settings, PayrollSubmissionWorkflow submissions, PayrollApprovalAccess access)
+[Authorize]
+public class PayrollApprovalAppService(PayrollApprovalAccess access)
 	: ApplicationService, IPayrollApprovalAppService
 {
-	public virtual Task<PayrollApprovalSettingsDto> GetSettingsAsync() => settings.GetAsync();
+	// Settings reads do not need the submission, issuance or notification services.
+	private PayrollApprovalSettingsWorkflow Settings => LazyServiceProvider.LazyGetRequiredService<PayrollApprovalSettingsWorkflow>();
+	private PayrollSubmissionWorkflow Submissions => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionWorkflow>();
 
-	[Authorize(Permission.ManageWorkflow)]
+	[Authorize(Permission.View)]
+	public virtual Task<PayrollApprovalSettingsDto> GetSettingsAsync() => Settings.GetAsync();
+
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public virtual Task<List<PayrollApproverDto>> GetApproversAsync(string? search) => access.GetApproversAsync(search);
 
-	[Authorize(Permission.ManageWorkflow)]
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
+	public virtual Task<PayrollApprovalSettingsDto> ConfigureWorkflowAsync(ConfigurePayrollWorkflowCommand command) =>
+		Settings.ConfigureWorkflowAsync(command);
+
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public virtual Task<PayrollApprovalSettingsDto> ConfigureAsync(ConfigurePayrollApprovalCommand command) =>
-		settings.ConfigureAsync(command);
+		Settings.ConfigureAsync(command);
 
-	[Authorize(Permission.ManageWorkflow)]
-	public virtual Task<PayrollSectionOptionsDto> GetSectionOptionsAsync() => settings.GetSectionOptionsAsync();
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
+	public virtual Task<PayrollSectionOptionsDto> GetSectionOptionsAsync() => Settings.GetSectionOptionsAsync();
 
-	[Authorize(Permission.ManageWorkflow)]
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public virtual Task<List<PayrollApproverDto>> GetSectionReviewersAsync(Guid stageId, Guid roleId) =>
 		access.GetSectionReviewersAsync(stageId, roleId);
 
-	[Authorize(Permission.ManageWorkflow)]
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public virtual Task<PayrollApprovalSettingsDto> ConfigureSectionsAsync(ConfigurePayrollSectionsCommand command) =>
-		settings.ConfigureSectionsAsync(command);
+		Settings.ConfigureSectionsAsync(command);
 
-	[Authorize(Permission.ManageWorkflow)]
+	[Authorize(Permission.View), Authorize(Permission.ManageWorkflow)]
 	public virtual Task<PayrollApprovalSettingsDto> ChangeModeAsync(string action, PayrollApprovalSettingsCommand command) =>
-		settings.ChangeModeAsync(action, command);
+		Settings.ChangeModeAsync(action, command);
 
-	public virtual Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input) => submissions.GetListAsync(input);
-	public virtual Task<PayrollSubmissionDetailDto> GetAsync(Guid id) => submissions.GetAsync(id);
+	[Authorize(Permission.View)]
+	public virtual async Task<PayrollSubmissionSummaryDto> GetSummaryAsync(PayrollPreviewMonthInput input)
+	{
+		if (!await access.CanAsync(access.ActorId, Permission.View)) throw new AbpAuthorizationException();
+		return await Submissions.GetSummaryAsync(input);
+	}
 
-	[Authorize(Permission.Submit)]
-	public virtual Task<PayrollSubmissionDto> SubmitAsync(SubmitPayrollCommand command) => submissions.SubmitAsync(command);
+	public virtual async Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await Submissions.GetListAsync(input);
+	}
 
-	[Authorize(Permission.Submit)]
+	public virtual async Task<PayrollSubmissionPageDto> GetPageAsync(PayrollSubmissionPageInput input)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await Submissions.GetPageAsync(input);
+	}
+
+	public virtual async Task<PayrollSubmissionStaffPageDto> GetStaffPageAsync(Guid id, PayrollSubmissionStaffInput input)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await Submissions.GetStaffPageAsync(id, input);
+	}
+
+	public virtual async Task<PayrollSubmissionDetailDto> GetAsync(Guid id)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await Submissions.GetAsync(id);
+	}
+
+	public virtual async Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await Submissions.GetUndecidedLeaveAsync(id);
+	}
+
+	[Authorize(Permission.View), Authorize(Permission.Submit)]
+	public virtual Task<PayrollSubmissionDto> SubmitAsync(SubmitPayrollCommand command) => Submissions.SubmitAsync(command);
+
+	[Authorize(Permission.View), Authorize(Permission.Submit)]
+	public virtual Task<List<PayrollSectionAssignmentOptionDto>> GetSectionAssignmentsAsync(PayrollSectionAssignmentInput input) =>
+		Settings.GetSectionAssignmentsAsync(input);
+
+	[Authorize(Permission.View), Authorize(Permission.Submit)]
 	public virtual Task<List<PayrollSubmissionDto>> SubmitSectionsAsync(SubmitPayrollCommand command) =>
-		submissions.SubmitSectionsAsync(command);
+		Submissions.SubmitSectionsAsync(command);
 
-	public virtual Task<PayrollSubmissionDto> ResolveAsync(Guid id, string action, ResolvePayrollSubmissionCommand command) =>
-		submissions.ResolveAsync(id, action, command);
+	public virtual async Task<PayrollSubmissionDto> ResolveAsync(Guid id, string action, ResolvePayrollSubmissionCommand command)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await Submissions.ResolveAsync(id, action, command);
+	}
+
+	private async Task EnsureSubmissionAccessAsync()
+	{
+		if (!await access.CanAsync(access.ActorId, Permission.View) && !await access.CanAsync(access.ActorId, Permission.ReviewSection))
+			throw new AbpAuthorizationException();
+	}
 }

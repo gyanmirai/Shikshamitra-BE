@@ -1,5 +1,6 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Volo.Abp.Domain.Repositories;
@@ -29,7 +30,7 @@ public interface IStudentLeaveRepository : IRepository<StudentLeave, Guid>
 		DateTimeOffset? startDate = null, DateTimeOffset? endDate = null,
 		IReadOnlyCollection<Guid>? studentIds = null, Guid? tenantId = null,
 		CancellationToken cancellationToken = default, IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null,
-		Guid[]? divisionIds = null);
+		Guid[]? divisionIds = null, IQueryable<Guid>? scopedStudentIds = null);
 
 	Task<List<StudentLeaveListItem>> GetListProjectionAsync(
 		string? filterText = null, Guid? studentId = null, Guid? educationMediumId = null,
@@ -37,7 +38,7 @@ public interface IStudentLeaveRepository : IRepository<StudentLeave, Guid>
 		StudentLeaveStatusEnum? status = null, DateTimeOffset? startDate = null, DateTimeOffset? endDate = null,
 		string? sorting = null, int maxResultCount = int.MaxValue, int skipCount = 0,
 		IReadOnlyCollection<Guid>? studentIds = null, Guid? tenantId = null,
-		CancellationToken cancellationToken = default, IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null);
+		CancellationToken cancellationToken = default, IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null, IQueryable<Guid>? scopedStudentIds = null);
 
 	/// <summary>
 	/// Gets a filtered, sorted, and paginated list of student leaves
@@ -76,7 +77,7 @@ public interface IStudentLeaveRepository : IRepository<StudentLeave, Guid>
 		IReadOnlyCollection<Guid>? studentIds = null,
 		Guid? tenantId = null,
 		CancellationToken cancellationToken = default,
-		IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null);
+		IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null, IQueryable<Guid>? scopedStudentIds = null);
 
 	/// <summary>
 	/// Gets a single student leave with navigation properties included

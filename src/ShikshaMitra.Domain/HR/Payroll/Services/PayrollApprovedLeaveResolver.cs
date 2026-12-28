@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Services;
 
 namespace ShikshaMitra.HR.Payroll.Services;
@@ -12,10 +13,26 @@ namespace ShikshaMitra.HR.Payroll.Services;
 public class PayrollApprovedLeaveResolver : DomainService
 {
 	private readonly IEmployeeLeaveRepository _employeeLeaveRepository;
+	private readonly IRepository<EmployeeLeaveEarlyReturn, Guid> _earlyReturns;
 
-	public PayrollApprovedLeaveResolver(IEmployeeLeaveRepository employeeLeaveRepository)
+	public PayrollApprovedLeaveResolver(IEmployeeLeaveRepository employeeLeaveRepository,
+		IRepository<EmployeeLeaveEarlyReturn, Guid> earlyReturns)
 	{
 		_employeeLeaveRepository = employeeLeaveRepository;
+		_earlyReturns = earlyReturns;
+	}
+
+	/// <summary>
+	/// A locked month keeps leave days after an early return. Once their credit is approved,
+	/// attendance entered in a payslip correction decides the pay for those days instead of the leave.
+	/// </summary>
+	public async Task<IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>> ExcludeReturnedDaysAsync(Guid employeeId,
+		IReadOnlyDictionary<DateOnly, PayrollLeaveUnits> leaveUnits, IReadOnlySet<DateOnly> attendanceDates)
+	{
+		if (!leaveUnits.Keys.Any(attendanceDates.Contains)) return leaveUnits;
+		var returns = await _earlyReturns.GetListAsync(x => x.EmployeeId == employeeId && x.CreditStatus == LeaveCreditStatus.Approved);
+		return returns.Count == 0 ? leaveUnits : leaveUnits.Where(day => !attendanceDates.Contains(day.Key) ||
+			!returns.Any(x => day.Key >= x.ReturnDate && day.Key <= x.PreviousEndDate)).ToDictionary(day => day.Key, day => day.Value);
 	}
 
 	public async Task<Dictionary<Guid, IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>>> ResolveLeaveUnitsByEmployeeAsync(

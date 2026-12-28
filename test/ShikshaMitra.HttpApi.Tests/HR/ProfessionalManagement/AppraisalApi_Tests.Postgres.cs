@@ -114,6 +114,29 @@ public partial class AppraisalApi_Tests
 				response.StatusCode.ShouldBe(HttpStatusCode.OK);
 			});
 		}
+
+		// The report should read each year once regardless of the number of reviews.
+		var (small, _) = await SetupAsync();
+		using var smallManager = AppraisalClient(small, small.Successor.User);
+		await PostAsync(smallManager, "/cycles", Cycle(small));
+		await ReadReportAsync(smallManager, small.Year, 1);
+		var single = await ReadReportAsync(smallManager, small.Year, 1);
+		var large = await ReadReportAsync(manager, school.Year, sequence * 100);
+		output.WriteLine($"Insights SQL commands for one review {single}, {sequence * 100} reviews {large}.");
+		large.ShouldBeLessThanOrEqualTo(single + 1);
+
+		async Task<int> ReadReportAsync(HttpClient client, Guid year, int expected)
+		{
+			var before = factory.WriteProbe.Commands;
+			var reports = await client.GetFromJsonAsync<AppraisalYearReportDto[]>($"{Root}/insights?academicYearId={year}");
+			var commands = factory.WriteProbe.Commands - before;
+			var report = reports!.Single();
+			report.Summary.Total.ShouldBe(expected);
+			report.Summary.Average.ShouldBeNull();
+			report.Cycles.Sum(x => x.Total).ShouldBe(expected);
+			report.Departments.Sum(x => x.Total).ShouldBe(expected);
+			return commands;
+		}
 	}
 
 	private async Task MeasureAsync(string operation, int concurrency, Func<Task> request)

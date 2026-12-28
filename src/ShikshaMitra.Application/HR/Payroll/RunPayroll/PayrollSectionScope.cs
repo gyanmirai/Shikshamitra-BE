@@ -4,8 +4,10 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using Volo.Abp;
+using Volo.Abp.Authorization;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
@@ -14,7 +16,7 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public class PayrollSectionScope(
+public partial class PayrollSectionScope(
 	IRepository<EducationMediumStage, Guid> stages,
 	IRepository<IdentityRole, Guid> roles,
 	IRepository<IdentityUser, Guid> users,
@@ -27,7 +29,20 @@ public class PayrollSectionScope(
 {
 	public async Task<PayrollSectionOptionsDto> GetOptionsAsync()
 	{
-		var stageRows = await queries.ToListAsync((await stages.GetQueryableAsync())
+		var stageOptions = await GetStageOptionsAsync(await stages.GetQueryableAsync());
+		var roleOptions = await queries.ToListAsync((await roles.GetQueryableAsync())
+			.Where(role => role.TenantId == tenant.Id)
+			.OrderBy(role => role.Name).ThenBy(role => role.Id)
+			.Select(role => new PayrollSectionOptionDto(role.Id, role.Name)));
+		return new PayrollSectionOptionsDto(stageOptions, roleOptions);
+	}
+
+	internal async Task<PayrollSectionOptionDto[]> GetReviewSectionsAsync(Guid[] ids) =>
+		await GetStageOptionsAsync((await stages.GetQueryableAsync()).Where(stage => Enumerable.Contains(ids, stage.Id)));
+
+	private async Task<PayrollSectionOptionDto[]> GetStageOptionsAsync(IQueryable<EducationMediumStage> query)
+	{
+		var stageRows = await queries.ToListAsync(query
 			.Where(stage => stage.TenantId == tenant.Id &&
 				stage.EducationMedium.TenantId == tenant.Id &&
 				stage.EducationMedium.EducationBoard.TenantId == tenant.Id &&
@@ -37,29 +52,19 @@ public class PayrollSectionScope(
 				stage.Id,
 				stage.Name,
 				Medium = stage.EducationMedium.Name,
-				Board = stage.EducationMedium.EducationBoard,
+				// The board's display properties are unmapped. Selecting them loads its entire academic hierarchy.
+				stage.EducationMedium.EducationBoard.Type,
+				stage.EducationMedium.EducationBoard.ExtraProperties,
+				stage.EducationMedium.EducationBoard.AcademicYearId,
 				Year = stage.EducationMedium.EducationBoard.AcademicYear.Name
 			}));
-		var stageOptions = stageRows.Select(row => new PayrollSectionOptionDto(
-			row.Id, $"{row.Name} ({row.Medium}, {row.Board.CustomName ?? row.Board.Name}, {row.Year})"))
-			.OrderBy(x => x.Name).ThenBy(x => x.Id).ToArray();
-		var roleOptions = await queries.ToListAsync((await roles.GetQueryableAsync())
-			.Where(role => role.TenantId == tenant.Id)
-			.OrderBy(role => role.Name).ThenBy(role => role.Id)
-			.Select(role => new PayrollSectionOptionDto(role.Id, role.Name)));
-		return new PayrollSectionOptionsDto(stageOptions, roleOptions);
-	}
-
-	public async Task<(string? StageName, string? RoleName)> GetRouteNamesAsync(Guid stageId, Guid roleId) =>
-		((await stages.FindAsync(stage => stage.Id == stageId && stage.TenantId == tenant.Id))?.Name,
-			(await roles.FindAsync(role => role.Id == roleId && role.TenantId == tenant.Id))?.Name);
-
-	public async Task<string?> GetUserNameAsync(Guid userId)
-	{
-		var user = await users.FindAsync(user => user.Id == userId && user.TenantId == tenant.Id);
-		if (user == null) return null;
-		var fullName = $"{user.Name} {user.Surname}".Trim();
-		return fullName.Length > 0 ? fullName : user.UserName;
+		return stageRows.Select(row =>
+		{
+			row.ExtraProperties.TryGetValue("CustomName", out var custom);
+			var board = custom?.ToString() ?? EducationBoardNames.DisplayName(row.Type);
+			return new PayrollSectionOptionDto(row.Id, $"{row.Name} ({row.Medium}, {board}, {row.Year})")
+				{ AcademicYearId = row.AcademicYearId };
+		}).OrderBy(x => x.Name).ThenBy(x => x.Id).ToArray();
 	}
 
 	public async Task<Guid[]> GetRoleIdsAsync(Guid userId)
@@ -81,21 +86,57 @@ public class PayrollSectionScope(
 				user.Roles.Any(link => roleIds.Contains(link.RoleId)));
 	}
 
+	public async Task<List<PayrollSectionAssignmentOptionDto>> GetAssignmentOptionsAsync(Guid actor, IReadOnlyCollection<Guid> employeeIds,
+		Guid academicYearId, IReadOnlyList<PayrollSectionRouteDto> routes)
+	{
+		var assigned = await employees.BuildEmployeeStageLookupAsync(employeeIds, academicYearId);
+		var configured = routes.Select(route => route.StageId).ToHashSet();
+		var ambiguous = assigned.Select(pair => (EmployeeId: pair.Key, Stages: pair.Value.Where(configured.Contains).ToHashSet()))
+			.Where(item => item.Stages.Count > 1).OrderBy(item => item.EmployeeId).ToArray();
+		if (ambiguous.Length == 0) return [];
+
+		var scope = await scopes.GetUserScopeAsync(actor);
+		if (scope.TenantId != tenant.Id) throw new AbpAuthorizationException();
+		var visibleIds = ambiguous.SelectMany(item => item.Stages).ToHashSet();
+		if (!HrUserScopeAccess.HasHrWideAccess(scope))
+			visibleIds.IntersectWith(await stageAccess.ResolveAccessibleStageIdsAsync(scope));
+		var ids = visibleIds.ToArray();
+		var options = await GetStageOptionsAsync((await stages.GetQueryableAsync()).Where(stage => Enumerable.Contains(ids, stage.Id)));
+		var result = new List<PayrollSectionAssignmentOptionDto>();
+		foreach (var item in ambiguous)
+		{
+			var choices = options.Where(stage => item.Stages.Contains(stage.Id)).ToArray();
+			if (choices.Length == 0) throw new AbpAuthorizationException();
+			result.Add(new(item.EmployeeId, choices));
+		}
+		return result;
+	}
+
 	public async Task<Dictionary<Guid, Guid>> ResolveRoutesAsync(IReadOnlyCollection<Guid> employeeIds,
-		Guid? academicYearId, IReadOnlyList<PayrollSectionRouteDto> routes)
+		Guid? academicYearId, IReadOnlyList<PayrollSectionRouteDto> routes,
+		IReadOnlyDictionary<Guid, Guid>? assignments = null, IReadOnlySet<Guid>? nonTeaching = null)
 	{
 		if (!academicYearId.HasValue) throw new BusinessException("PAYROLL_SECTION_ACADEMIC_YEAR_REQUIRED");
-		var routesByStage = routes.ToDictionary(route => route.StageId, route => route.RoleId);
+		var configured = routes.Select(route => route.StageId).ToHashSet();
 		var employeeStages = await employees.BuildEmployeeStageLookupAsync(employeeIds, academicYearId);
 		var result = new Dictionary<Guid, Guid>();
 		foreach (var employeeId in employeeIds)
 		{
-			var matchingStages = employeeStages.GetValueOrDefault(employeeId)?.Where(routesByStage.ContainsKey).ToArray() ?? [];
-			if (matchingStages.Length != 1)
-				throw new BusinessException(matchingStages.Length == 0
-					? "PAYROLL_SECTION_ROUTE_MISSING" : "PAYROLL_SECTION_ROUTE_AMBIGUOUS").WithData("employeeId", employeeId);
-			result.Add(employeeId, matchingStages[0]);
+			var stagesForEmployee = employeeStages.GetValueOrDefault(employeeId) ?? [];
+			var matches = stagesForEmployee.Where(configured.Contains).ToArray();
+			if (assignments != null && assignments.TryGetValue(employeeId, out var chosen))
+			{
+				if (matches.Length < 2 || !Enumerable.Contains(matches, chosen))
+					throw new BusinessException("PAYROLL_SECTION_ROUTE_INVALID").WithData("employeeId", employeeId);
+				result.Add(employeeId, chosen);
+			}
+			else if (matches.Length == 1) result.Add(employeeId, matches[0]);
+			else if (stagesForEmployee.Count == 0 && nonTeaching?.Contains(employeeId) == true) result.Add(employeeId, Guid.Empty);
+			else throw new BusinessException(matches.Length == 0
+				? "PAYROLL_SECTION_ROUTE_MISSING" : "PAYROLL_SECTION_ROUTE_AMBIGUOUS").WithData("employeeId", employeeId);
 		}
+		if (assignments != null && assignments.Keys.Any(id => !result.ContainsKey(id)))
+			throw new BusinessException("PAYROLL_SECTION_ROUTE_INVALID");
 		return result;
 	}
 
@@ -107,10 +148,23 @@ public class PayrollSectionScope(
 		var scope = await scopes.GetUserScopeAsync(userId);
 		if (scope.TenantId != tenant.Id || !await stageAccess.CanAccessEmployeeStageAsync(scope, stage.StageId)) return false;
 		if (employeeIds.Count == 0) return true;
+		var ids = employeeIds.Distinct().ToArray();
+		return await queries.CountAsync(await EmployeeIdsAsync(userId, stage, ids, scope)) == ids.Length;
+	}
+
+	internal async Task<HashSet<Guid>> CoveredEmployeesAsync(Guid userId, HrMediumStageScope stage, Guid[] ids)
+	{
+		var scope = await scopes.GetUserScopeAsync(userId);
+		if (scope.TenantId != tenant.Id || !await stageAccess.CanAccessEmployeeStageAsync(scope, stage.StageId)) return [];
+		return (await queries.ToListAsync(await EmployeeIdsAsync(userId, stage, ids, scope))).ToHashSet();
+	}
+
+	private async Task<IQueryable<Guid>> EmployeeIdsAsync(Guid userId, HrMediumStageScope stage, Guid[] ids, UserScopeContext scope)
+	{
 		var employeesInStage = await employees.BuildScopedEmployeeQueryAsync(scope,
 			new HrEmployeeScopeOptions { EducationMediumStageId = stage.StageId });
-		var ids = employeeIds.Distinct().ToArray();
-		return await queries.CountAsync(employeesInStage.Where(employee =>
-			employee.TenantId == tenant.Id && employee.UserId != userId && Enumerable.Contains(ids, employee.Id))) == ids.Length;
+		return employeesInStage.Where(employee =>
+			employee.TenantId == tenant.Id && employee.UserId != userId && Enumerable.Contains(ids, employee.Id))
+			.Select(employee => employee.Id);
 	}
 }

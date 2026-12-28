@@ -36,6 +36,7 @@ public sealed class GroupAudienceRosterMemberDto
     public string? StandardName { get; init; }
     public string? DivisionName { get; init; }
     public string? Designation { get; init; }
+    public string? RoleName { get; init; }
     public string? MobileNumber { get; set; }
     public string? Email { get; set; }
     public bool IsDirect { get; init; }

@@ -32,6 +32,9 @@ public partial class SalarySlip : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public string? PaymentReference { get; private set; }
 	public Guid? PaymentRecordedBy { get; private set; }
 	public Guid? PaymentRequestId { get; private set; }
+	/// <summary>Source of the payroll expense that includes this payslip. Empty when it was issued without one.</summary>
+	public Guid? PayrollExpenseId { get; private set; }
+	public Guid? PayrollBankAccountId { get; private set; }
 
 	public string? Remarks { get; private set; }
 

@@ -68,6 +68,9 @@ public partial class LeaveYearEndSettlementWorkflow
 				issues.Add(LeaveYearEndSettlementIssueCodes.PendingLeave);
 			}
 
+			if (units?.PendingCreditDays > 0m)
+				issues.Add(LeaveYearEndSettlementIssueCodes.PendingLeaveCredit);
+
 			var carryIn = (await carryForwardBalanceReader.GetPaidSettlementAsync(employee.Id, sourceYear.Id)).CarryIn;
 			var accrued = LeaveAccrualCalculator.CalculateAccruedDays(
 				sourcePolicy,

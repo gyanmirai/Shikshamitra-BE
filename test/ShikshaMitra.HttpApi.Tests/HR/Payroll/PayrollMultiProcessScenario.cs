@@ -22,7 +22,7 @@ public partial class PayrollPreviewPostgres_Tests
 	private const string ScaleMonth = "2026-09";
 	private const int Rounds = 200;
 	private sealed record School(Guid Tenant, string User, HashSet<Guid> Employees);
-	private sealed record Setup(School First, School Second, Guid Employee, DateTime Month);
+	private sealed record Setup(School First, School Second, Guid Employee, DateTime Month, Guid Bank);
 	private sealed record Timing(string Route, double Milliseconds);
 
 	internal async Task ExerciseReplicasAsync(PayrollPeer peer)
@@ -87,7 +87,7 @@ public partial class PayrollPreviewPostgres_Tests
 			return new RunPayrollRequest
 			{
 				Month = setup.Month.ToString("yyyy-MM"), PreviewRunId = preview.Id,
-				EmployeeIds = [setup.Employee], OperationId = Guid.NewGuid()
+				EmployeeIds = [setup.Employee], OperationId = Guid.NewGuid(), BankAccountId = setup.Bank
 			};
 		}
 
@@ -135,7 +135,7 @@ public partial class PayrollPreviewPostgres_Tests
 		using var activation = await scenario.ActivateAsync(employee.Id);
 		await EsiPayrollWorkflowScenario.RequireSuccess(activation);
 		await scenario.SeedAttendanceAsync(employee.Id, month);
-		return new(first, second, employee.Id, month);
+		return new(first, second, employee.Id, month, await PayrollTestHelper.CreatePayrollBankForMonthAsync(Factory, Client, month));
 	}
 
 	private HttpClient Operator(School school)

@@ -1,3 +1,4 @@
+using ShikshaMitra.HR.Notifications;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Services;
@@ -7,17 +8,15 @@ using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public class PayrollLockBatchProcessor(
-	ISalarySlipRepository salarySlipRepository,
-	IRepository<PayrollRunItemSnapshot, Guid> payrollRunItemSnapshotRepository,
-	SalarySlipManager salarySlipManager,
+	SalarySlipSnapshotWriter snapshotWriter,
 	PayslipIssuanceService issuance,
 	IUnitOfWorkManager unitOfWorkManager,
+	HrNotificationCapture notifications,
 	ILogger<PayrollLockBatchProcessor> logger)
 	: ITransientDependency
 {
@@ -28,7 +27,9 @@ public class PayrollLockBatchProcessor(
 		IReadOnlyList<PayrollTargetEmployee> employees,
 		IReadOnlyDictionary<Guid, PayrollRunItemSnapshot> snapshotByEmployee,
 		string month,
-		bool requireAll = false)
+		PayrollExpenseLink expense,
+		bool requireAll = false,
+		PayrollLockReadSet? checkedMonth = null)
 	{
 		logger.LogInformation(
 			"Generating salary slips from reviewed payroll snapshots for {ProcessCount} staff",
@@ -50,20 +51,25 @@ public class PayrollLockBatchProcessor(
 
 			foreach (var employee in batch)
 			{
-				await ProcessEmployeeAsync(employee, snapshotByEmployee[employee.Id], result, requireAll);
+				await ProcessEmployeeAsync(employee, snapshotByEmployee[employee.Id], expense, result, requireAll, checkedMonth);
 			}
 
+			// The writer tracks new slips and drafts. The verified snapshots belong to this same unit of work.
+			// Save both here so change detection runs per batch instead of twice per employee.
 			await SaveBatchAsync(batchNum, totalBatches, month, result);
 		}
 
+		await notifications.PayslipsIssuedAsync(result.Outcomes.Where(x => x.Document != null)
+			.ToDictionary(x => x.EmployeeId, x => x.Document!.Id));
 		return result;
 	}
 
 	private async Task ProcessEmployeeAsync(
 		PayrollTargetEmployee employee,
 		PayrollRunItemSnapshot snapshot,
+		PayrollExpenseLink expense,
 		PayrollLockBatchResult result,
-		bool requireAll)
+		bool requireAll, PayrollLockReadSet? checkedMonth)
 	{
 		var persistenceStarted = false;
 		try
@@ -75,28 +81,29 @@ public class PayrollLockBatchProcessor(
 			var dayCalculationMode = PayrollRunRules.ParseDayCalculationMode(snapshot.DayCalculationMode);
 
 			persistenceStarted = true;
-			var salarySlip = await salarySlipManager.GenerateOrGetSalarySlipFromSnapshotAsync(
+			if (checkedMonth != null && (snapshot.TenantId != checkedMonth.TenantId ||
+				snapshot.MonthYear != checkedMonth.Month || snapshot.EmployeeId != employee.Id))
+				throw new BusinessException(HRErrorCodes.PayslipConflict);
+			var salarySlip = await snapshotWriter.GenerateOrGetSalarySlipFromSnapshotAsync(
 				snapshot,
 				earningLineItems,
 				deductionLineItems,
 				employerContributionLineItems,
-				dayCalculationMode);
+				dayCalculationMode, checkedSlips: checkedMonth?.ExistingSlips);
 
 			if (salarySlip.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 			{
 				if (requireAll) throw new BusinessException(HRErrorCodes.PayrollAlreadyLocked);
 				result.RecordSkipped(employee.Id);
 				snapshot.MarkLocked();
-				await payrollRunItemSnapshotRepository.UpdateAsync(snapshot, autoSave: false);
 				return;
 			}
 
-			var document = await issuance.IssueAsync(salarySlip, fromPayrollLock: true, snapshotEvidence: snapshot);
+			var document = await issuance.IssueFromSnapshotAsync(salarySlip, snapshot, fromPayrollLock: true, checkedMonth: checkedMonth);
+			salarySlip.LinkPayrollExpense(expense.ExpenseId, expense.BankAccountId);
 			salarySlip.FinalizeSlip();
-			await salarySlipRepository.UpdateAsync(salarySlip, autoSave: false);
 			result.RecordGenerated(employee.Id, PayrollReceiptDocument.From(document));
 			snapshot.MarkLocked();
-			await payrollRunItemSnapshotRepository.UpdateAsync(snapshot, autoSave: false);
 		}
 		catch (BusinessException bex)
 		{
@@ -139,3 +146,8 @@ public class PayrollLockBatchProcessor(
 		}
 	}
 }
+
+internal sealed record PayrollExpenseLink(Guid ExpenseId, Guid BankAccountId);
+
+internal sealed record PayrollLockReadSet(Guid TenantId, string Month, Guid InputRevision,
+	IReadOnlyDictionary<Guid, SalarySlip> ExistingSlips);

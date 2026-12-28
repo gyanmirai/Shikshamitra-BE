@@ -53,7 +53,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         ConcessionRequestTestHelper.DefaultDivisionId     = factory.SeededDivisionId;
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     public async Task Refund_list_returns_scoped_tab_counts_with_the_page()
     {
         var grNumber = $"GR-00{Guid.NewGuid():N}";
@@ -73,13 +73,13 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         otherTab.StatusCounts.GetValueOrDefault((int)request.Status).ShouldBe(1);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Partial_Refund_After_A_Prior_Processed_Refund_Subtracts_The_Source_Commitment_Once()
     {
         var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services, 100d);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var routing = new FeeRefundActionDto
         {
@@ -101,7 +101,64 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, next.Id)).Single().Amount.ShouldBe(60m);
     }
 
-    [Fact]
+    [FeeRefundPostgresTheory]
+    [InlineData(RefundAmountMode.Percentage, 2500, 2500)]
+    [InlineData(RefundAmountMode.FixedAmount, 1000, 0)]
+    [TestTier(TestTraits.Tiers.Critical)]
+    public async Task Overlapping_Refund_Requests_Cannot_Consume_The_Same_Policy_Entitlement(
+        RefundAmountMode mode, int firstAmount, int remainingAmount)
+    {
+        var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services, 10000d,
+            splitAcrossReceipts: true, amountMode: mode,
+            percentage: mode == RefundAmountMode.Percentage ? 50m : null,
+            fixedAmount: mode == RefundAmountMode.FixedAmount ? 1000m : null);
+        var url = $"{BaseUrl}/eligibility?studentId={source.StudentId}&academicYearId={FeeRefundTestHelper.DefaultAcademicYearId}";
+        var eligibility = (await Client.GetFromJsonAsync<RefundEligibilityDto>(url, JsonOptions))!;
+        var lines = eligibility.FeeHeads.SelectMany(x => x.Months).ToArray();
+        lines.Length.ShouldBe(2);
+        async Task<FeeRefundRequestDto> PendingAsync(params RefundEligibilityMonthDto[] selected)
+        {
+            var response = await Client.PostAsJsonAsync(BaseUrl, new CreateFeeRefundRequestDto
+            {
+                StudentId = source.StudentId, AcademicYearId = FeeRefundTestHelper.DefaultAcademicYearId,
+                OriginalReceiptId = selected[0].SourceReceiptId, IdempotencyKey = Guid.NewGuid().ToString("N"),
+                RefundMethod = "Cash", PaymentDetails = new() { ["receivedBy"] = "QA Parent" },
+                Lines = selected.Select(line => new CreateFeeRefundLineDto
+                {
+                    DueFeeId = line.DueFeeId, SourceAllocationId = line.SourceAllocationId,
+                    SourceReceiptId = line.SourceReceiptId, Amount = line.Refundable
+                }).ToList()
+            }, JsonOptions);
+            response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+            return (await response.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
+        }
+        var first = await PendingAsync(lines[0]);
+        var overlapping = await PendingAsync(lines);
+        var checkerId = Guid.NewGuid();
+        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, checkerId, true);
+        try
+        {
+            using var checker = CreateClientAs(checkerId);
+            var routing = new FeeRefundActionDto
+            {
+                ExpenseCategoryId = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services),
+                BankAccountId = await FeeRefundTestHelper.SeedSchoolBankAccountAsync(Factory.Services)
+            };
+            var approved = await checker.PostAsJsonAsync($"{BaseUrl}/{first.Id}/approve", routing, JsonOptions);
+            approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
+            (await approved.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!.ProcessedAmount.ShouldBe((decimal)firstAmount);
+            var denied = await checker.PostAsJsonAsync($"{BaseUrl}/{overlapping.Id}/approve", routing, JsonOptions);
+            denied.IsSuccessStatusCode.ShouldBeFalse();
+            (await denied.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.RefundExceedsPolicyAmount);
+            var current = (await Client.GetFromJsonAsync<RefundEligibilityDto>(url, JsonOptions))!;
+            current.TotalRefundable.ShouldBe((decimal)remainingAmount);
+            (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, overlapping.Id)).ShouldBeEmpty();
+        }
+        finally { await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, checkerId, false); }
+    }
+
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Pending_Requests_From_Separate_Sources_Cannot_Exceed_The_Pinned_Annual_Cap_At_Approval()
     {
@@ -127,7 +184,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         var first = await CreatePendingAsync(0);
         var second = await CreatePendingAsync(1);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var routing = new FeeRefundActionDto
         {
@@ -147,7 +204,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, first.Id)).Single().Amount.ShouldBe(100m);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Two_Receipt_Allocations_For_One_Due_Should_Remain_Distinct_And_Not_Double_Refund()
     {
@@ -170,7 +227,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         request.Lines.Select(x => x.DueFeeId).Distinct().Count().ShouldBe(1);
         request.CalculatedAmount.ShouldBe(800m);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var approval = await checker.PostAsJsonAsync($"{BaseUrl}/{request.Id}/approve", new FeeRefundActionDto
         {
@@ -184,7 +241,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await excess.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.InsufficientRefundBalance);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Administrator_Cash_Creation_Should_Complete_And_Replay_One_Payout()
     {
@@ -233,7 +290,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         finally { await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, actor, false); }
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Administrator_Cash_Creation_Without_Bank_Should_Complete_Idempotently()
     {
@@ -274,14 +331,14 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         finally { await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, actor, false); }
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Historical_V0_Cash_Draft_Administrator_Submission_Should_Preserve_Approval_Without_V1_Payout()
     {
         var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services);
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, source.StudentId, source.DueFeeId, 200d);
         var actor = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, actor);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, actor);
         await FeeRefundTestHelper.SeedHistoricalCashDraftAsync(Factory.Services, request.Id, actor);
         await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, actor, true);
         using var administrator = CreateClientAs(actor);
@@ -298,7 +355,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         finally { await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, actor, false); }
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Legacy_Full_Only_Policy_Should_Allow_A_Partial_Selection_And_Amount()
     {
@@ -324,7 +381,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         created.Lines.Count.ShouldBe(1);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Refund_Should_Preview_And_Create_Lines_From_Multiple_Settled_Receipts()
     {
@@ -361,7 +418,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
             $"{BaseUrl}?studentId={student.StudentId}&academicYearId={FeeRefundTestHelper.DefaultAcademicYearId}&filters={Uri.EscapeDataString(filters)}", JsonOptions))!;
         filtered.Items.ShouldContain(x => x.Id == created.Id);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var approval = await checker.PostAsJsonAsync($"{BaseUrl}/{created.Id}/approve", new FeeRefundActionDto
         {
@@ -379,7 +436,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await replay.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!.Id.ShouldBe(created.Id);
     }
 
-    [Theory]
+    [FeeRefundPostgresTheory]
     [InlineData(true)]
     [InlineData(false)]
     [TestTier(TestTraits.Tiers.Critical)]
@@ -407,14 +464,14 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
             ? FeeRefundErrorCodes.SourceReceiptInvalid : FeeRefundErrorCodes.PaymentNotSettled);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Cash_Approval_Requires_Process_Permission_And_Leaves_Pending_When_Denied()
     {
         var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services);
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, source.StudentId, source.DueFeeId, 200d);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         checker.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
             ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve);
@@ -430,14 +487,14 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, request.Id)).ShouldBeEmpty();
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Cash_Approval_Should_Complete_Atomically_And_Replay_Without_Duplicate_Expense()
     {
         var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services);
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, source.StudentId, source.DueFeeId, 200d);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var input = new FeeRefundActionDto
         {
@@ -464,14 +521,14 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         detail.IsRefundSubledgerBalanced.ShouldBe(true);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Cash_Approval_With_Missing_Routing_Should_Leave_Request_Pending_And_Unpaid()
     {
         var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services);
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, source.StudentId, source.DueFeeId, 200d);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var approve = await checker.PostAsJsonAsync($"{BaseUrl}/{request.Id}/approve", new FeeRefundActionDto(), JsonOptions);
         approve.IsSuccessStatusCode.ShouldBeFalse();
@@ -482,7 +539,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, request.Id)).ShouldBeEmpty();
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Cash_Request_Maker_Cannot_Complete_Their_Own_Request_By_Approving()
     {
@@ -501,7 +558,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, request.Id)).ShouldBeEmpty();
     }
 
-    [Theory]
+    [FeeRefundPostgresTheory]
     [InlineData(true, false, ShikshaMitra.Finance.Fees.Collections.FeeCollectionStatus.Paid, 1250)]
     [InlineData(false, true, ShikshaMitra.Finance.Fees.Collections.FeeCollectionStatus.Paid, 1000)]
     [InlineData(true, true, ShikshaMitra.Finance.Fees.Collections.FeeCollectionStatus.InReconciliation, 1000)]
@@ -531,7 +588,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         request.Lines.Single().DueFeeId.ShouldBeNull();
         request.Lines.Single().ChargeId.ShouldBeNull();
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var approve = await checker.PostAsJsonAsync($"{BaseUrl}/{request.Id}/approve", new FeeRefundActionDto
         { ExpenseCategoryId = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services), BankAccountId = await FeeRefundTestHelper.SeedSchoolBankAccountAsync(Factory.Services) }, JsonOptions);
@@ -549,7 +606,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         after.FeeHeads.Where(x => x.FeeHeadId.HasValue).Sum(x => x.TotalRefundable).ShouldBe(1000m);
     }
 
-    [Theory]
+    [FeeRefundPostgresTheory]
     [InlineData(250, 1000, 200)]
     [InlineData(1, 100, 0)]
     [TestTier(TestTraits.Tiers.Critical)]
@@ -578,7 +635,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         replay.StatusCode.ShouldBe(HttpStatusCode.Created, await replay.Content.ReadAsStringAsync());
         (await replay.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!.Id.ShouldBe(request.Id);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var approval = await checker.PostAsJsonAsync($"{BaseUrl}/{request.Id}/approve", new FeeRefundActionDto
         { ExpenseCategoryId = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services), BankAccountId = await FeeRefundTestHelper.SeedSchoolBankAccountAsync(Factory.Services) }, JsonOptions);
@@ -586,7 +643,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await approval.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!.ApprovedAmount.ShouldBe(cap);
     }
 
-    [Theory]
+    [FeeRefundPostgresTheory]
     [InlineData(true, true)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -619,7 +676,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         request.Lines.Single().DueFeeId.ShouldBeNull();
         request.Lines.Single().ChargeId.ShouldBe(charge.ChargeId);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         var categoryId = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services);
         using var checker = CreateClientAs(checkerId);
         var approve = await checker.PostAsJsonAsync($"{BaseUrl}/{request.Id}/approve",
@@ -636,7 +693,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await Client.GetFromJsonAsync<RefundEligibilityDto>(url, JsonOptions))!.TotalRefundable.ShouldBe(1150m);
     }
 
-    [Theory]
+    [FeeRefundPostgresTheory]
     [InlineData(ShikshaMitra.Finance.Fees.Collections.FeeCollectionStatus.InReconciliation)]
     [InlineData(ShikshaMitra.Finance.Fees.Collections.FeeCollectionStatus.Reversed)]
     [TestTier(TestTraits.Tiers.Critical)]
@@ -652,7 +709,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
 
     // ── GET /eligibility ─────────────────────────────────────────────────────
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Legacy_Full_Only_Policy_Should_Not_Require_Unselected_Paid_Charges()
     {
@@ -675,7 +732,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await complete.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!.TotalAmount.ShouldBe(1250m);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Historical_Student_Receipt_Should_Remain_Refundable_After_Account_Adoption()
     {
@@ -703,7 +760,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         details!.FeeHeads.ShouldNotBeEmpty();
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Applicant_Receipt_Refund_Should_Use_Account_Without_Student_And_Replay_Once()
     {
@@ -741,7 +798,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await changedReplay.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.IdempotencyConflict);
 
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         var expenseCategoryId = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services);
         using var checker = CreateClientAs(checkerId);
         var approval = new FeeRefundActionDto { Notes = "Applicant source checked", ExpenseCategoryId = expenseCategoryId, BankAccountId = await FeeRefundTestHelper.SeedSchoolBankAccountAsync(Factory.Services) };
@@ -766,7 +823,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await Client.GetFromJsonAsync<RefundEligibilityDto>(url, JsonOptions))!.TotalRefundable.ShouldBe(800m);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Applicant_Refund_Should_Reject_Unsettled_Receipt_And_Different_Account()
     {
@@ -792,7 +849,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await unsettled.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.SourceReceiptInvalid);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Refund_Request_And_Review_Should_Expose_Only_Policy_Payment_Methods()
     {
@@ -830,7 +887,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
 
         var checkerId = Guid.NewGuid();
         var expenseCategoryId = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services);
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var deniedApproval = await checker.PostAsJsonAsync($"{BaseUrl}/{request.Id}/approve",
             new FeeRefundActionDto { ExpenseCategoryId = expenseCategoryId, Notes = "Attempt unsupported method", Method = "UPI" }, JsonOptions);
@@ -855,7 +912,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await deniedPayout.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.PayoutMethodNotAllowed);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Get_Eligibility_Returns_Error_When_No_Refund_Policy_Is_Assigned()
     {
@@ -867,7 +924,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         response.IsSuccessStatusCode.ShouldBeFalse();
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Get_Eligibility_Returns_Positive_Refundable_After_Payment_With_Allocation()
     {
@@ -884,7 +941,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         body.FeeHeads.ShouldNotBeEmpty();
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Get_Zero_Eligibility_For_Student_With_No_Payments()
     {
@@ -904,7 +961,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
 
     // ── GET /api/fee-refunds ─────────────────────────────────────────────────
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Get_List_Returns_200_With_Paged_Shape()
     {
@@ -917,7 +974,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
 
     // ── POST /api/fee-refunds ────────────────────────────────────────────────
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Preview_Partial_Cash_Refund_And_Create_Pending_Request()
     {
@@ -960,7 +1017,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         replay!.Id.ShouldBe(draft.Id);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Create_Refund_Returns_201_With_Pending_Status()
     {
@@ -998,7 +1055,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         body.Lines.Count.ShouldBe(1);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Create_Refund_Returns_Error_When_Amount_Exceeds_Refundable_Balance()
     {
@@ -1031,7 +1088,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
 
     // ── PATCH /api/fee-refunds/{id}/status ──────────────────────────────────
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Approve_Refund_Reserves_The_Refundable_Balance()
     {
@@ -1047,7 +1104,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
             Notes = "Approved in test",
         };
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var approveResp = await checker.PatchAsJsonAsync($"{BaseUrl}/{refundDto.Id}/status", approveInput, JsonOptions);
         approveResp.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -1066,7 +1123,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         elig.TotalRefundable.ShouldBeLessThanOrEqualTo(1400m);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Reject_Refund_Does_Not_Mutate_DueFee()
     {
@@ -1077,7 +1134,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
 
         var rejectInput = new RejectFeeRefundDto { Notes = "Rejected in test" };
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var rejectResp = await checker.PostAsJsonAsync($"{BaseUrl}/{refundDto.Id}/reject", rejectInput, JsonOptions);
         rejectResp.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -1095,7 +1152,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         elig.TotalRefunded.ShouldBe(0m);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Return_Error_When_Approving_Already_Approved_Refund()
     {
@@ -1108,7 +1165,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
 
         // First approval should succeed
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var firstResp = await checker.PostAsJsonAsync($"{BaseUrl}/{refundDto.Id}/approve", approveInput, JsonOptions);
         firstResp.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -1118,7 +1175,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         secondResp.IsSuccessStatusCode.ShouldBeFalse();
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Return_404_When_Refund_Not_Found()
     {
@@ -1126,7 +1183,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Get_Refund_Request_With_Details()
     {
@@ -1166,7 +1223,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         installment.Status.ShouldBe(2); // Paid status mapping
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Fully_Paid_Fee_Should_Stay_Paid_Through_Refund_Request_Approval_And_Payout()
     {
@@ -1203,7 +1260,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, studentId, dueFeeId, 200d, "Bank Transfer (NEFT/RTGS/IMPS)");
         await AssertPaidAsync(0m);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var approval = await checker.PostAsJsonAsync($"{BaseUrl}/{request.Id}/approve",
             new FeeRefundActionDto { Notes = "Approved refund of settled fees" }, JsonOptions);
@@ -1223,7 +1280,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         eligibility.TotalRefundable.ShouldBe(800m);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Recorded_Cash_Refund_Should_Complete_And_Post_One_Expense_And_Balanced_Subledger_Entry()
     {
@@ -1231,7 +1288,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
             Client, Factory.Services, 1000d);
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, studentId, dueFeeId, 200d);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var checkerView = await checker.GetAsync($"{BaseUrl}/{request.Id}");
         checkerView.StatusCode.ShouldBe(HttpStatusCode.OK, await checkerView.Content.ReadAsStringAsync());
@@ -1274,14 +1331,14 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, request.Id)).Count.ShouldBe(1);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Recording_With_Invalid_Expense_Routing_Should_Leave_Refund_Approved_And_Expenses_Empty()
     {
         var (studentId, dueFeeId) = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services);
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, studentId, dueFeeId, 200d, "Bank Transfer (NEFT/RTGS/IMPS)");
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var approval = await checker.PostAsJsonAsync($"{BaseUrl}/{request.Id}/approve", new FeeRefundActionDto(), JsonOptions);
         approval.StatusCode.ShouldBe(HttpStatusCode.OK, await approval.Content.ReadAsStringAsync());
@@ -1304,7 +1361,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, request.Id)).ShouldBeEmpty();
     }
 
-    [Theory]
+    [FeeRefundPostgresTheory]
     [InlineData("Cash", true)]
     [InlineData("Cash", false)]
     [InlineData("Bank Transfer (NEFT/RTGS/IMPS)", true)]
@@ -1316,7 +1373,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         var (studentId, dueFeeId) = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services);
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, studentId, dueFeeId, 200d, method);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         if (method == "Cash")
             await FeeRefundTestHelper.SeedHistoricalApprovedCashAsync(Factory.Services, request.Id, checkerId);
@@ -1359,7 +1416,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, request.Id)).Count.ShouldBe(1);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Failed_Bank_Transfer_Should_Release_Reservation_And_Allow_Linked_Request()
     {
@@ -1370,7 +1427,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(
             Client, studentId, dueFeeId, 200d, method);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var approved = await checker.PostAsJsonAsync($"{BaseUrl}/{request.Id}/approve",
             new FeeRefundActionDto { Notes = "Approved bank refund" }, JsonOptions);
@@ -1404,7 +1461,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         replacement.ReplacesRefundRequestId.ShouldBe(request.Id);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Returned_Bank_Transfer_Should_Compensate_Subledger_And_Restore_Due()
     {
@@ -1415,7 +1472,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(
             Client, studentId, dueFeeId, 200d, method);
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var approved = await checker.PostAsJsonAsync($"{BaseUrl}/{request.Id}/approve",
             new FeeRefundActionDto { Notes = "Approved bank refund" }, JsonOptions);
@@ -1450,7 +1507,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         detail.IsRefundSubledgerBalanced.ShouldBe(true);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Payout_Reference_Cannot_Be_Reused_On_Another_Request()
     {
@@ -1459,7 +1516,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         var first = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, studentId, dueFeeId, 100d, "Bank Transfer (NEFT/RTGS/IMPS)");
         var second = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, studentId, dueFeeId, 100d, "Bank Transfer (NEFT/RTGS/IMPS)");
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         foreach (var request in new[] { first, second })
         {
@@ -1484,7 +1541,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         duplicate.IsSuccessStatusCode.ShouldBeFalse();
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Competing_Approvals_Cannot_Reserve_More_Than_Paid_Source()
     {
@@ -1493,7 +1550,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         var first = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, studentId, dueFeeId, 700d, "Bank Transfer (NEFT/RTGS/IMPS)");
         var second = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, studentId, dueFeeId, 700d, "Bank Transfer (NEFT/RTGS/IMPS)");
         var checkerId = Guid.NewGuid();
-        await FeeRefundTestHelper.SeedCheckerScopeAsync(Factory.Services, checkerId);
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
         using var checker = CreateClientAs(checkerId);
         var outcomes = await Task.WhenAll(
             checker.PostAsJsonAsync($"{BaseUrl}/{first.Id}/approve",
@@ -1503,7 +1560,7 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         outcomes.Count(x => x.IsSuccessStatusCode).ShouldBe(1);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task User_Outside_Student_Scope_Cannot_Read_Refund()
     {

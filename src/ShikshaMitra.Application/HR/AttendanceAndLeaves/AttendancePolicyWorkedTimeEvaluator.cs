@@ -7,10 +7,8 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
-using ShikshaMitra.TenantSettings;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
@@ -26,6 +24,8 @@ public sealed record AttendancePolicyEvaluationPunchContext(
 {
 	internal static AttendancePolicyEvaluationPunchContext From(EmployeeAttendance row)
 	{
+		// Nobody has an expected start on their holiday, so holiday work never counts as a late arrival.
+		if (row.IsHolidayWork) return new(row.AttendanceDate, null);
 		if (row.AcceptedHalfDayLeaveId is null && row.AcceptedHalfDayCaptureMode is null)
 			return new(row.AttendanceDate, row.TimeIn, row.SchoolLocalTimeIn);
 		return row.AcceptedHalfDayCaptureMode == AcceptedHalfDayCaptureMode.Timed &&
@@ -45,25 +45,39 @@ public sealed record AttendancePolicyEvaluationPunchContext(
 }
 
 public class AttendancePolicyWorkedTimeEvaluator(
-	HrPolicyResolver policyResolver,
-	EmployeeShiftResolver shiftResolver,
-	AttendancePolicyLateArrivalEvaluator lateArrivalEvaluator, IEmployeeShiftWriteFence shiftFence, IPayrollInputRevisionStore payrollFence)
+	IAbpLazyServiceProvider services,
+	AttendancePolicyLateArrivalEvaluator lateArrivalEvaluator)
 	: ITransientDependency
 {
-	public async Task<AttendanceWorkedTimeEvaluation> EvaluateAsync(
+	public Task<AttendanceWorkedTimeEvaluation> EvaluateAsync(
 		Employee employee,
 		DateOnly attendanceDate,
-		DateTimeOffset? timeIn,
-		DateTimeOffset? timeOut,
+		DateTimeOffset? timeIn, DateTimeOffset? timeOut,
 		EmployeeAttendanceStatusType requestedStatus,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext = null,
 		CancellationToken cancellationToken = default,
-		TimeOnly? schoolLocalArrival = null,
-		TimeOnly? schoolLocalDeparture = null,
+		TimeOnly? schoolLocalArrival = null, TimeOnly? schoolLocalDeparture = null,
+		TimeSpan? canonicalElapsed = null) =>
+		EvaluateEntryAsync(null, employee, attendanceDate, timeIn, timeOut, requestedStatus, currentMonthPunchContext,
+			cancellationToken, schoolLocalArrival, schoolLocalDeparture, canonicalElapsed);
+
+	internal async Task<AttendanceWorkedTimeEvaluation> EvaluateEntryAsync(
+		(HrResolvedPolicies Policies, IReadOnlyDictionary<Guid, EmployeeWorkShift> Shifts,
+			Lazy<Task<AttendanceLateReadBatch>> History)? locked,
+		IAttendanceEmployee employee,
+		DateOnly attendanceDate,
+		DateTimeOffset? timeIn, DateTimeOffset? timeOut,
+		EmployeeAttendanceStatusType requestedStatus,
+		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext = null,
+		CancellationToken cancellationToken = default,
+		TimeOnly? schoolLocalArrival = null, TimeOnly? schoolLocalDeparture = null,
 		TimeSpan? canonicalElapsed = null)
 	{
-		await payrollFence.LockAsync();
-		await shiftFence.LockAsync(employee.Id);
+		if (locked is null)
+		{
+			await services.LazyGetRequiredService<IPayrollInputRevisionStore>().LockAsync();
+			await services.LazyGetRequiredService<IEmployeeShiftWriteFence>().LockAsync(employee.Id);
+		}
 		var hasTimeIn = timeIn.HasValue;
 		var hasTimeOut = timeOut.HasValue;
 
@@ -90,7 +104,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 			return new AttendanceWorkedTimeEvaluation(requestedStatus, []);
 		}
 
-		var policies = await policyResolver.ResolveAsync(
+		var policies = locked?.Policies ?? await services.LazyGetRequiredService<HrPolicyResolver>().ResolveAsync(
 			employee.Id,
 			attendanceDate.ToDateTime(TimeOnly.MinValue),
 			cancellationToken: cancellationToken);
@@ -110,7 +124,11 @@ public class AttendancePolicyWorkedTimeEvaluator(
 				"Time Out must be after Time In.");
 		}
 
-		var shift = EmployeeShiftResolver.Snapshot(await shiftResolver.RequireAsync(employee.Id, attendanceDate));
+		var shift = locked is { } day
+			? day.Shifts.GetValueOrDefault(employee.Id)
+				?? throw new BusinessException(HRErrorCodes.ShiftAssignmentMissing, "No employee work shift is assigned for this date.")
+			: EmployeeShiftResolver.Snapshot(await services.LazyGetRequiredService<EmployeeShiftResolver>()
+				.RequireAsync(employee.Id, attendanceDate));
 
 		var shiftMinutes = (shift.EndTime.ToTimeSpan() - shift.StartTime.ToTimeSpan()).TotalMinutes;
 		if (shiftMinutes <= 0)
@@ -130,11 +148,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 
 		var workedMinutes = elapsed.TotalMinutes;
 		var workedPercentage = workedMinutes / shiftMinutes * 100d;
-		var evaluatedStatus = workedPercentage >= policy.FullDayThresholdPercentage
-			? EmployeeAttendanceStatusType.Present
-			: workedPercentage >= policy.AbsentThresholdPercentage
-				? EmployeeAttendanceStatusType.HalfDayLeave
-				: EmployeeAttendanceStatusType.FullDayLeave;
+		var evaluatedStatus = StatusForPercentage(policy, workedPercentage);
 
 		var warnings = new List<string>();
 		if (evaluatedStatus != requestedStatus)
@@ -144,7 +158,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 				workedMinutes,
 				shiftMinutes,
 				workedPercentage,
-				policy.FullDayThresholdPercentage));
+				policy));
 		}
 
 		evaluatedStatus = await lateArrivalEvaluator.EvaluateAsync(
@@ -157,11 +171,16 @@ public class AttendancePolicyWorkedTimeEvaluator(
 			warnings,
 			currentMonthPunchContext,
 			cancellationToken,
-			schoolLocalArrival);
+			schoolLocalArrival, history: locked?.History);
 
 		AttendancePolicyWorkedTimeWarningBuilder.AddEarlyExitWarning(policy, shift, schoolLocalDeparture?.ToTimeSpan() ?? timeOut!.Value.TimeOfDay, warnings);
 		return new AttendanceWorkedTimeEvaluation(evaluatedStatus, warnings);
 	}
+
+	internal static EmployeeAttendanceStatusType StatusForPercentage(AttendancePolicy policy, double percentage) =>
+		percentage >= policy.FullDayThresholdPercentage ? EmployeeAttendanceStatusType.Present
+			: percentage >= policy.HalfDayThresholdPercentage ? EmployeeAttendanceStatusType.HalfDayLeave
+			: EmployeeAttendanceStatusType.FullDayLeave;
 
 	internal static AttendanceWorkedTimeEvaluation EvaluateMissingPunch(AttendancePolicy policy)
 	{

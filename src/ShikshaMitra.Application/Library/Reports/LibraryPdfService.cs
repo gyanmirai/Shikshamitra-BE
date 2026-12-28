@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using System.Linq;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
+using ShikshaMitra.Common;
 using ShikshaMitra.Common.PDF;
 using Volo.Abp.DependencyInjection;
 
@@ -115,7 +116,7 @@ public class LibraryPdfService : ITransientDependency
 						.BorderColor("#CBD5E1")
 						.PaddingHorizontal(6)
 						.PaddingVertical(5)
-						.Text(value ?? string.Empty)
+						.Text(ReportPlainText.Convert(value))
 						.FontSize(7.5f);
 				}
 

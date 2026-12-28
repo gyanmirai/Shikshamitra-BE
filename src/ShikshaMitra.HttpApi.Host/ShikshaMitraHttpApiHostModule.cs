@@ -16,12 +16,16 @@ using OpenIddict.Validation.AspNetCore;
 using QuestPDF.Infrastructure;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Common.Middleware;
+using ShikshaMitra.Diagnostics;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Extensions;
 using ShikshaMitra.HealthChecks;
+using ShikshaMitra.HttpApi.Controllers.Student.Enrollment.Admissions;
 using ShikshaMitra.MultiTenancy;
 using ShikshaMitra.BackgroundWorkers;
 using ShikshaMitra.Security;
+using ShikshaMitra.Settings;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using System;
 using Volo.Abp.BackgroundWorkers;
 using System.Collections.Generic;
@@ -45,11 +49,10 @@ using Volo.Abp.AspNetCore.Mvc.UI.Theme.Shared;
 using Volo.Abp.AspNetCore.Serilog;
 using Volo.Abp.Auditing;
 using Volo.Abp.Autofac;
-using Volo.Abp.Emailing;
+using Volo.Abp.Data;
 using Volo.Abp.Modularity;
 using Volo.Abp.OpenIddict;
 using Volo.Abp.Security.Claims;
-using Volo.Abp.SettingManagement;
 using Volo.Abp.Swashbuckle;
 using Volo.Abp.UI.Navigation.Urls;
 using Volo.Abp.VirtualFileSystem;
@@ -110,6 +113,9 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		var configuration = context.Services.GetConfiguration();
 		var hostingEnvironment = context.Services.GetHostingEnvironment();
 		var services = context.Services;
+		services.PostConfigure<AbpDbConnectionOptions>(DefaultDatabasePool.Configure);
+		services.DisableAbpClassInterceptors(new NamedTypeSelector(
+			"NonVirtualApplicationServices", ApplicationServiceProxies.CanSkipClassProxy));
         Configure<AbpBackgroundWorkerOptions>(options => options.IsEnabled = configuration.GetValue<bool>("BackgroundWorkers:IsEnabled", true));
         Configure<Volo.Abp.BackgroundJobs.AbpBackgroundJobOptions>(options => options.IsJobExecutionEnabled = configuration.GetValue<bool>("BackgroundJobs:IsJobExecutionEnabled", true));
 		Configure<Volo.Abp.BackgroundJobs.AbpBackgroundJobWorkerOptions>(options =>
@@ -119,17 +125,21 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		Configure<Volo.Abp.OpenIddict.AbpOpenIddictClaimsPrincipalOptions>(options =>
 			options.ClaimsPrincipalHandlers.Add<ShikshaMitra.Controllers.StudentPortalSessionClaimsHandler>());
 		services.AddHttpClient();
+		services.AddHttpClient(PublicInquiryTurnstile.ClientName, client => client.Timeout = TimeSpan.FromSeconds(8))
+			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+			.RemoveAllLoggers();
 		services.AddHttpClient(WhatsAppProviderClient.HttpClientName)
 			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
 			.RemoveAllLoggers();
 		services.AddHostedService<ShikshaMitra.Diagnostics.ApiRequestTimingObserver>();
-		services.AddHostedService<ShikshaMitra.Diagnostics.HrReadActivationWarmup>();
+		services.AddSingleton<ShikshaMitra.Middleware.AttendanceDeviceAdmission>();
+		services.AddSingleton<HrReadActivationWarmup>();
+		services.AddHostedService(provider => provider.GetRequiredService<HrReadActivationWarmup>());
+		services.AddHostedService<HrReportingWakeupWorker>();
+		services.AddAttendanceMailQueue(configuration);
 		services.AddRateLimiter(options =>
 		{
 			options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-			options.AddPolicy("public-employee-application", context =>
-				RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-					_ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 			options.AddPolicy("public-admission-registration", context =>
 				RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
 					_ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -142,6 +152,15 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 						Window = TimeSpan.FromMinutes(1),
 						QueueLimit = 0
 					}));
+			options.AddPolicy("public-admission-inquiry-read", context =>
+				RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+					_ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+			// Keep the link-wide submission budget and independently limit each visitor across links.
+			options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+				context.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName == "public-admission-inquiry"
+					? RateLimitPartition.GetFixedWindowLimiter($"visitor:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}",
+						_ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })
+					: RateLimitPartition.GetNoLimiter("other-endpoints"));
 		});
 		services.AddHostedService<StagingDatabaseMigrationHostedService>();
 
@@ -221,6 +240,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		{
 			options.Filters.Add(new IgnoreAntiforgeryTokenAttribute());
 			options.Filters.AddService<ApiProblemDetailsResultFilter>();
+			options.Filters.AddService<ShikshaMitra.Middleware.AttendanceDeviceAdmission>(int.MaxValue);
 		});
 
 		context.Services.Configure<ApiBehaviorOptions>(options =>
@@ -311,7 +331,15 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 	{
 		Configure<AbpAspNetCoreMvcOptions>(options =>
 		{
-			options.ConventionalControllers.Create(typeof(ShikshaMitraApplicationModule).Assembly);
+			var campusService = typeof(AdmissionCampusAppService);
+			var admissionsNamespace = campusService.Namespace!;
+			options.ConventionalControllers.Create(typeof(ShikshaMitraApplicationModule).Assembly, settings =>
+			{
+				// Admissions uses explicit controllers. The current UI also calls the protected campus service.
+				settings.TypePredicate = type => type == campusService ||
+					(type.Namespace != admissionsNamespace &&
+					 type.Namespace?.StartsWith(admissionsNamespace + ".", StringComparison.Ordinal) != true);
+			});
 		});
 	}
 
@@ -523,6 +551,13 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			X509KeyUsageFlags.DigitalSignature);
 	}
 
+	public override Task OnPreApplicationInitializationAsync(ApplicationInitializationContext context)
+	{
+		var services = context.ServiceProvider;
+		return services.GetRequiredService<HrReadActivationWarmup>()
+			.StartAsync(services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
+	}
+
 	public override void OnApplicationInitialization(ApplicationInitializationContext context)
 	{
 		var app = context.GetApplicationBuilder();
@@ -568,6 +603,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		if (timeRequestPhases) ApiRequestTimingCheckpoints.BeforeAuth(app);
 		app.UseAuthentication();
 		app.UseAbpOpenIddictValidation();
+		app.UseMiddleware<ShikshaMitra.Middleware.AttendanceDeviceAdmission>();
 
 		if (MultiTenancyConsts.IsEnabled)
 		{
@@ -633,34 +669,34 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		app.UseConfiguredEndpoints();
 	}
 
-	private async Task ConfigureSmtpPasswordAsync(IServiceProvider serviceProvider)
-	{
-		var configuration = serviceProvider.GetRequiredService<IConfiguration>();
-		var smtpPassword = configuration["Settings:SmtpPassword"];
-		if (!string.IsNullOrEmpty(smtpPassword))
-		{
-			var settingManager = serviceProvider.GetService<SettingManager>();
-			if (settingManager is not null)
-			{
-				await settingManager.SetGlobalAsync(EmailSettingNames.Smtp.Password, smtpPassword);
-			}
-		}
-	}
-
 	public override async Task OnApplicationInitializationAsync(ApplicationInitializationContext context)
 	{
-		OnApplicationInitialization(context);
+		var access = Environment.ProcessorCount > 1
+			? AccessServiceWarmup.StartAsync(context.ServiceProvider)
+			: Task.CompletedTask;
+		try
+		{
+			OnApplicationInitialization(context);
+		}
+		finally
+		{
+			await access;
+		}
+
         if (!context.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>("BackgroundWorkers:IsEnabled", true)) return;
-		await ConfigureSmtpPasswordAsync(context.ServiceProvider);
+		await SmtpPasswordStartupInitializer.ConfigureAsync(context.ServiceProvider);
 		await context.AddBackgroundWorkerAsync<AssignmentScheduledPublicationWorker>();
+		await context.AddBackgroundWorkerAsync<HomeworkScheduledPublicationWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationDispatchWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationReminderWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationHealthWorker>();
 		await context.AddBackgroundWorkerAsync<AdmissionCycleScheduleWorker>();
 		await context.AddBackgroundWorkerAsync<StudentRecordScheduleWorker>();
 		await context.AddBackgroundWorkerAsync<StudentRecordReportWorker>();
+		await context.AddBackgroundWorkerAsync<StudentRecordReportRetentionWorker>();
 		await context.AddBackgroundWorkerAsync<StudentRecordTransitionWorker>();
 		await context.AddBackgroundWorkerAsync<StudentCredentialEmailWorker>();
+		await context.AddBackgroundWorkerAsync<AttendanceMailWorker>();
 		await context.AddBackgroundWorkerAsync<AdmissionInquiryQualificationEmailWorker>();
 		await context.AddBackgroundWorkerAsync<ExamAutoCompleteWorker>();
 		await context.AddBackgroundWorkerAsync<HrDashboardPreviewRefreshWorker>();

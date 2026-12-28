@@ -93,7 +93,7 @@ public partial class FeeRefundAppService
         {
             var receipt = receiptByCollection[allocation.FeeRecordMetadataId];
             var available = Math.Min(dueRemaining.GetValueOrDefault(allocation.DueFeeId),
-                Math.Max(0m, Convert.ToDecimal(allocation.Amount) - committed.GetValueOrDefault(allocation.Id)));
+                RefundPolicyCalculationService.GetAllocationRemaining(policy, Convert.ToDecimal(allocation.Amount), committed.GetValueOrDefault(allocation.Id)));
             if (available <= 0) continue;
             dueRemaining[allocation.DueFeeId] -= available;
             var due = dueMap[allocation.DueFeeId];
@@ -117,13 +117,13 @@ public partial class FeeRefundAppService
             : [];
         if (policy.IncludePaidCharges && payer.FinanceFeeAccountId.HasValue && legacyCompatible)
             chargeSources.AddRange(await paidChargeRefundService.GetSourcesAsync(child, academicYearId));
-        var chargeRows = chargeSources.Where(x => x.Available > 0).Select(x => new RefundEligibilityMonthDto
+        var chargeRows = chargeSources.Select(x => new RefundEligibilityMonthDto
         {
             ChargeId = x.ChargeId, ChargeName = x.ChargeName, SourceAllocationId = x.AllocationId,
             SourceReceiptId = x.ReceiptId, ReceiptNumber = x.ReceiptNumber,
             Month = (MonthEnum)x.ReceiptDate.Month, Year = x.ReceiptDate.Year,
-            Total = x.Total, Paid = x.Paid, Refunded = x.Committed, Refundable = x.Available
-        }).ToList();
+            Total = x.Total, Paid = x.Paid, Refunded = x.Committed, Refundable = RefundPolicyCalculationService.GetAllocationRemaining(policy, x.Paid, x.Committed)
+        }).Where(x => x.Refundable > 0).ToList();
         if (chargeRows.Count > 0)
             grouped.Add(new RefundEligibilityFeeHeadDto
             {
@@ -137,13 +137,13 @@ public partial class FeeRefundAppService
             : [];
         if (policy.IncludePaidLateFee && payer.FinanceFeeAccountId.HasValue && legacyCompatible)
             lateSources.AddRange(await paidLateFeeRefundService.GetSourcesAsync(child, academicYearId, assignmentId: payer.AssignmentId));
-        var lateRows = lateSources.Where(x => x.Available > 0).Select(x => new RefundEligibilityMonthDto
+        var lateRows = lateSources.Select(x => new RefundEligibilityMonthDto
         {
             LateFeeDueFeeId = x.DueFeeId, ChargeName = x.Name, SourceAllocationId = x.AllocationId,
             SourceReceiptId = x.ReceiptId, ReceiptNumber = x.ReceiptNumber,
             Month = (MonthEnum)x.ReceiptDate.Month, Year = x.ReceiptDate.Year,
-            Total = x.Paid, Paid = x.Paid, Refunded = x.Committed, Refundable = x.Available
-        }).ToList();
+            Total = x.Paid, Paid = x.Paid, Refunded = x.Committed, Refundable = RefundPolicyCalculationService.GetAllocationRemaining(policy, x.Paid, x.Committed)
+        }).Where(x => x.Refundable > 0).ToList();
         if (lateRows.Count > 0)
             grouped.Add(new RefundEligibilityFeeHeadDto
             {
@@ -160,7 +160,7 @@ public partial class FeeRefundAppService
         var totalRefundable = refundableFromAllocations > 0m
             ? refundPolicyCalculationService.Calculate(policy, new RefundPolicyCalculationInput(
                 totalPaid, totalCommitted, 0m, studentYearCommitted,
-                policy.AmountMode == RefundAmountMode.ManualUpToEligible ? refundableFromAllocations : null)).FinalRefund
+                refundableFromAllocations)).FinalRefund
             : 0m;
         return new RefundEligibilityDto
         {

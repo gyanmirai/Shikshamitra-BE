@@ -15,14 +15,16 @@ using static ShikshaMitra.Communication.Notifications.TransportNotificationEvent
 
 namespace ShikshaMitra.Transport.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(TransportStaffNotificationSource))]
 public sealed class TransportStaffNotificationSource(ICurrentTenant tenant,
 	IRepository<TransportRouteAssignment, Guid> assignments, IRepository<TransportVehicleMaintenanceRecord, Guid> maintenance,
 	IRepository<TransportRouteStop, Guid> routeStops, IRepository<TransportStaff, Guid> staff,
 	IRepository<Employee, Guid> employees, TransportNotificationEvidence evidence, IAsyncQueryableExecuter queries)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
-	public IReadOnlyCollection<string> EventKeys { get; } = [DriverAssigned, ConductorAssigned, MaintenanceRecorded, StaffAdded, RouteStopAdded];
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { DriverAssigned, ConductorAssigned, MaintenanceRecorded, StaffAdded, RouteStopAdded });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken token)
 	{

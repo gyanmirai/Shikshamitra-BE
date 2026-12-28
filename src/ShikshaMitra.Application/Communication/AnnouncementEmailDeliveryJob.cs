@@ -12,7 +12,7 @@ namespace ShikshaMitra.Application.Communication;
 public sealed record AnnouncementEmailDeliveryArgs(Guid TenantId, Guid AnnouncementId, Guid AttemptId,
 	string? Subject, string Body, string? LinkUrl, string LanguageCode, bool IncludeDocuments);
 
-public sealed record AnnouncementEmailDeliveryReference(Guid TenantId, Guid AnnouncementId, Guid AttemptId);
+public sealed record AnnouncementEmailDeliveryReference(Guid TenantId, Guid AnnouncementId, Guid AttemptId, int AttemptNumber = 1);
 
 public sealed record AnnouncementEmailBatchArgs(AnnouncementEmailDeliveryReference[] Deliveries)
 {

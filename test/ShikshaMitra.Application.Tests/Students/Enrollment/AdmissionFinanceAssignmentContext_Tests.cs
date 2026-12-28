@@ -41,7 +41,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		if (prorated) await ConfigureProrationAsync(fixture);
 		await CompleteCollectibleDecisionAsync(fixture.Application.Id);
 		var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "finance-board-dates");
-		await ActivateCollectibleOnboardingAsync(fixture, finalized);
+		await ActivateHistoricalUnassignedAdmissionAsync(fixture, finalized);
 		var service = GetRequiredService<IStudentFeeStructureAppService>();
 		var candidate = (await service.GetCandidatesAsync(finalized.StudentId, fixture.YearId)).Single();
 		candidate.BoardEndDate?.Date.ShouldBe(boardEnd);
@@ -90,7 +90,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			OptionalHeadIds = [optionalId], ConcurrencyStamp = selection.ConcurrencyStamp });
 		await CompleteCollectibleDecisionAsync(fixture.Application.Id);
 		var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "finance-optional-finalize");
-		await ActivateCollectibleOnboardingAsync(fixture, finalized);
+		await ActivateHistoricalUnassignedAdmissionAsync(fixture, finalized);
 		var service = GetRequiredService<IStudentFeeStructureAppService>();
 		var context = (await service.GetContextsAsync(new() { AcademicYearId = fixture.YearId, StudentIds = [finalized.StudentId] })).Single();
 		context.SelectedOptionalFeeHeadIds.ShouldContain(optionalId);
@@ -129,7 +129,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var expected = await GetRequiredService<IAdmissionFeeCollectionAppService>().GetSummaryAsync(fixture.Application.Id);
 		await CompleteCollectibleDecisionAsync(fixture.Application.Id);
 		var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "finance-joining-finalize");
-		await ActivateCollectibleOnboardingAsync(fixture, finalized);
+		await ActivateHistoricalUnassignedAdmissionAsync(fixture, finalized);
 		var service = GetRequiredService<IStudentFeeStructureAppService>();
 		var input = new AssignStudentFeeStructureDto { StudentId = finalized.StudentId, AcademicYearId = fixture.YearId, StandardFeeStructureId = fixture.StructureId };
 		var context = (await service.GetContextsAsync(new() { AcademicYearId = fixture.YearId, StudentIds = [finalized.StudentId] })).Single();
@@ -148,7 +148,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		{
 			preview.ProrationPolicyVersionId.ShouldBeNull();
 			preview.ReductionTotal.ShouldBe(0m);
-			preview.Heads.Single().ServicePeriod!.Source.ShouldBe("AcademicYear");
+			preview.Heads.Single().ServicePeriod!.Source.ShouldBe("Registration");
+			preview.Heads.Single().ServicePeriod!.SourceReferenceId.ShouldBe(fixture.Application.Id);
 			preview.Heads.Single().ServicePeriod!.StartDate.ShouldBe(year.StartDate.Date);
 		}
 		else
@@ -176,7 +177,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await ConfigureProrationAsync(fixture);
 		await CompleteCollectibleDecisionAsync(fixture.Application.Id);
 		var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "finance-missing-finalize");
-		await ActivateCollectibleOnboardingAsync(fixture, finalized);
+		await ActivateHistoricalUnassignedAdmissionAsync(fixture, finalized);
 		var exception = await Should.ThrowAsync<BusinessException>(() => GetRequiredService<IStudentFeeStructureAppService>().PreviewAsync(new()
 		{ StudentId = finalized.StudentId, AcademicYearId = fixture.YearId, StandardFeeStructureId = fixture.StructureId }));
 		exception.Code.ShouldBe(ProrationPolicyErrorCodes.JoiningDateRequired);
@@ -212,7 +213,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var policy = await ConfigureProrationAsync(fixture);
 		await CompleteCollectibleDecisionAsync(fixture.Application.Id);
 		var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "finance-repair-finalize");
-		await ActivateCollectibleOnboardingAsync(fixture, finalized);
+		await ActivateHistoricalUnassignedAdmissionAsync(fixture, finalized);
 		// A legacy/interrupted handoff can have a valid prepared account but no student assignment.
 		var source = await GetRequiredService<IAdmissionFinanceContextReader>().GetAsync(fixture.Application.Id);
 		var account = new FinanceFeeAccount(Guid.NewGuid(), TestTenantId, source.ApplicationId, source.ApplicantId,
@@ -266,7 +267,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await ConfigureProrationAsync(fixture);
 		await CompleteCollectibleDecisionAsync(fixture.Application.Id);
 		var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "finance-verified-finalize");
-		await ActivateCollectibleOnboardingAsync(fixture, finalized);
+		await ActivateHistoricalUnassignedAdmissionAsync(fixture, finalized);
 		var service = GetRequiredService<IStudentFeeStructureAppService>();
 		var input = new AssignStudentFeeStructureDto { StudentId = finalized.StudentId, AcademicYearId = fixture.YearId, StandardFeeStructureId = fixture.StructureId };
 		var preview = await service.PreviewAsync(input);
@@ -300,7 +301,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		});
 		await CompleteCollectibleDecisionAsync(fixture.Application.Id);
 		var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "finance-full-finalize");
-		await ActivateCollectibleOnboardingAsync(fixture, finalized);
+		await ActivateHistoricalUnassignedAdmissionAsync(fixture, finalized);
 		var service = GetRequiredService<IStudentFeeStructureAppService>();
 		(await service.GetContextsAsync(new() { AcademicYearId = fixture.YearId, StudentIds = [finalized.StudentId] })).Single().Status.ShouldBe("Selected");
 		var preview = await service.PreviewAsync(new() { StudentId = finalized.StudentId, AcademicYearId = fixture.YearId, StandardFeeStructureId = fixture.StructureId });
@@ -308,4 +309,26 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		preview.ReductionTotal.ShouldBe(0m);
 		preview.Heads.Single().ServicePeriod!.Source.ShouldBe("AcademicYear");
 	});
+
+	// Current activation hands confirmed selections to Finance automatically. These
+	// assignment preview regressions need a historically enrolled but unassigned case.
+	private async Task ActivateHistoricalUnassignedAdmissionAsync(CollectibleAdmissionFixture fixture, AdmissionFinalizationResultDto finalized)
+	{
+		var selection = await WithUnitOfWorkAsync(async () =>
+		{
+			var application = await _applicationRepository.GetAsync(fixture.Application.Id);
+			var saved = application.ExtraProperties["AdmissionFeeSelection"];
+			application.ExtraProperties.Remove("AdmissionFeeSelection");
+			await _applicationRepository.UpdateAsync(application, true);
+			return saved;
+		});
+		await ActivateCollectibleOnboardingAsync(fixture, finalized, confirmFees: false);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var application = await _applicationRepository.GetAsync(fixture.Application.Id);
+			application.ExtraProperties["AdmissionFeeSelection"] = selection;
+			await _applicationRepository.UpdateAsync(application, true);
+		});
+		(await AccountCountAsync(fixture.Application.Id)).ShouldBe(0);
+	}
 }

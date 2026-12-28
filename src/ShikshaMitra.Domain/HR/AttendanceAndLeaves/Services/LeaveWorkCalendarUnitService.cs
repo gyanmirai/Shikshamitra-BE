@@ -43,17 +43,32 @@ public class LeaveWorkCalendarUnitService(
 		Guid? academicYearId = null,
 		CancellationToken cancellationToken = default)
 	{
-		if (startDate.Date > endDate.Date)
-		{
-			return 0m;
-		}
-
 		if (halfDay && startDate.Date != endDate.Date)
 		{
 			return 0m;
 		}
 
-		var total = 0m;
+		var scheduled = await GetWorkingUnitsAsync(employeeId, startDate, endDate, academicYearId, cancellationToken);
+		return scheduled.Values.Sum(unit => GetLeaveUnits(unit, halfDay));
+	}
+
+	/// <summary>How much of a working day a leave takes. Half-day leave on a half working day takes all of it.</summary>
+	public static decimal GetLeaveUnits(decimal workingUnit, bool halfDay) => halfDay ? Math.Min(0.5m, workingUnit) : workingUnit;
+
+	/// <summary>The working days payroll schedules for this person in the range, with the size of each day.</summary>
+	public async Task<Dictionary<DateOnly, decimal>> GetWorkingUnitsAsync(
+		Guid employeeId,
+		DateTime startDate,
+		DateTime endDate,
+		Guid? academicYearId = null,
+		CancellationToken cancellationToken = default)
+	{
+		var scheduled = new Dictionary<DateOnly, decimal>();
+		if (startDate.Date > endDate.Date)
+		{
+			return scheduled;
+		}
+
 		var cursor = new DateTime(startDate.Year, startDate.Month, 1);
 		var lastMonth = new DateTime(endDate.Year, endDate.Month, 1);
 		while (cursor <= lastMonth)
@@ -88,15 +103,13 @@ public class LeaveWorkCalendarUnitService(
 					continue;
 				}
 
-				total += halfDay
-					? Math.Min(0.5m, workingUnit)
-					: workingUnit;
+				scheduled[date] = workingUnit;
 			}
 
 			cursor = cursor.AddMonths(1);
 		}
 
-		return total;
+		return scheduled;
 	}
 
 	private Task<List<Holiday>> GetIncludedWorkCalendarHolidaysAsync(

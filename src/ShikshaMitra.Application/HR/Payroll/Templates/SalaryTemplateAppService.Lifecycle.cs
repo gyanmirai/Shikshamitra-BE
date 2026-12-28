@@ -24,7 +24,7 @@ public partial class SalaryTemplateAppService
 	public async Task ArchiveAsync(Guid id, ArchiveSalaryTemplateDto input)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.Archive);
-		var template = await templateRepository.GetAsync(id);
+		var template = await templateRepository.Value.GetAsync(id);
 		if (template.IsDefault)
 		{
 			if (!input.ReplacementDefaultTemplateId.HasValue || input.ReplacementDefaultTemplateId.Value == id)
@@ -32,7 +32,7 @@ public partial class SalaryTemplateAppService
 				throw new BusinessException("HR:Payroll:SalaryTemplateReplacementDefaultRequired");
 			}
 
-			var replacement = await templateRepository.GetAsync(input.ReplacementDefaultTemplateId.Value);
+			var replacement = await templateRepository.Value.GetAsync(input.ReplacementDefaultTemplateId.Value);
 			var replacementVersions = await LoadVersionsAsync(replacement.Id);
 			if (replacement.Status != SalaryTemplateStatus.Published ||
 				!replacement.PublishedVersion.HasValue ||
@@ -42,19 +42,19 @@ public partial class SalaryTemplateAppService
 			}
 
 			template.SetDefault(false);
-			await templateRepository.UpdateAsync(template, autoSave: true);
+			await templateRepository.Value.UpdateAsync(template, autoSave: true);
 			replacement.SetDefault(true);
-			await templateRepository.UpdateAsync(replacement, autoSave: false);
+			await templateRepository.Value.UpdateAsync(replacement, autoSave: false);
 		}
 
 		template.Archive();
-		await templateRepository.UpdateAsync(template, autoSave: true);
+		await templateRepository.Value.UpdateAsync(template, autoSave: true);
 	}
 
 	public async Task<SalaryTemplateDto> SetDefaultAsync(Guid id)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.SetDefault);
-		var template = await templateRepository.GetAsync(id);
+		var template = await templateRepository.Value.GetAsync(id);
 		var versions = await LoadVersionsAsync(id);
 		if (template.Status != SalaryTemplateStatus.Published ||
 			!template.PublishedVersion.HasValue ||
@@ -64,15 +64,15 @@ public partial class SalaryTemplateAppService
 		}
 
 		var existingDefaults = await asyncExecuter.ToListAsync(
-			(await templateRepository.GetQueryableAsync()).Where(x => x.IsDefault && x.Id != id));
+			(await templateRepository.Value.GetQueryableAsync()).Where(x => x.IsDefault && x.Id != id));
 		foreach (var currentDefault in existingDefaults)
 		{
 			currentDefault.SetDefault(false);
-			await templateRepository.UpdateAsync(currentDefault, autoSave: false);
+			await templateRepository.Value.UpdateAsync(currentDefault, autoSave: false);
 		}
 		await UnitOfWorkManager.Current!.SaveChangesAsync();
 		template.SetDefault(true);
-		await templateRepository.UpdateAsync(template, autoSave: true);
+		await templateRepository.Value.UpdateAsync(template, autoSave: true);
 		return await ReadAsync(id);
 	}
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.Security;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Data;
@@ -17,8 +18,10 @@ public class StudentAppAccessEnforcement(
 	IRepository<StudentAppAccessRestriction, Guid> restrictions,
 	IRepository<IdentityUser, Guid> identities,
 	IdentityUserManager users,
-	IRepository<StudentPortalAccountLink, Guid> links,
-	IStudentRepository students,
+	IAuthenticationReader<StudentPortalAccountLink> links,
+	IAuthenticationReader<Student> students,
+	IAuthenticationReader<StudentAppAccessRestriction> eligibility,
+	IAuthenticationReader<IdentityUser> accounts,
 	IDataFilter dataFilter) : ApplicationService, ITransientDependency
 {
 	public const string SessionClaim = "shikshamitra_portal_session";
@@ -50,9 +53,9 @@ public class StudentAppAccessEnforcement(
 		var tenantId = CurrentTenant.Id;
 		if (!tenantId.HasValue || user.TenantId != tenantId || !user.IsActive || string.IsNullOrWhiteSpace(user.Email)) return false;
 
-		var studentQuery = await students.GetQueryableWithoutAutoIncludesAsync();
+		var studentQuery = await students.GetQueryableAsync();
 		var linkQuery = await links.GetQueryableAsync();
-		var off = await GetOffRestrictionsAsync(tenantId);
+		var off = (await eligibility.GetQueryableAsync()).Where(x => x.TenantId == tenantId && x.IsOff);
 		if (await AsyncExecuter.AnyAsync(from link in linkQuery
 			join student in studentQuery on link.StudentId equals student.Id
 			where link.TenantId == tenantId && student.TenantId == tenantId && link.UserId == user.Id &&
@@ -90,17 +93,21 @@ public class StudentAppAccessEnforcement(
 		}
 	}
 
+	private async Task<IdentityUser?> FindAccountAsync(Guid userId) =>
+		await AsyncExecuter.SingleOrDefaultAsync((await accounts.GetQueryableAsync())
+			.Where(x => x.Id == userId && x.TenantId == CurrentTenant.Id));
+
 	public async Task<bool> IsCurrentSessionAsync(Guid userId, string? issuedRevision)
 	{
 		if (!CurrentTenant.Id.HasValue) return true;
-		var user = await identities.FindAsync(x => x.Id == userId && x.TenantId == CurrentTenant.Id);
+		var user = await FindAccountAsync(userId);
 		return user == null || GetSessionRevision(user) == issuedRevision || !await IsPortalUserAsync(user);
 	}
 
 	public async Task<string?> GetSessionRevisionAsync(Guid userId)
 	{
 		if (!CurrentTenant.Id.HasValue) return null;
-		var user = await identities.FindAsync(x => x.Id == userId && x.TenantId == CurrentTenant.Id);
+		var user = await FindAccountAsync(userId);
 		return user == null ? null : GetSessionRevision(user);
 	}
 }

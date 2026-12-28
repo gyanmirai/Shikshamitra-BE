@@ -22,11 +22,10 @@ public interface IHrReportingWorkspaceAppService : IApplicationService
 	Task<HrReportRunHistoryDto> GetRunsAsync(int skip = 0, int take = 50, HrReportTableQueryDto? criteria = null);
 	Task<HrReportRunDto> GetAsync(Guid id);
 	Task<HrReportResultPageDto> GetRowsAsync(Guid id, int page = 1, int pageSize = 50, HrReportTableQueryDto? criteria = null);
-	Task<List<Dictionary<string, object?>>> GetExportRowsAsync(Guid id, HrReportTableQueryDto criteria);
 	Task CancelAsync(Guid id);
 	Task<HrReportRunDto> RetryAsync(Guid id);
 	Task CreateExportAsync(Guid id, string format);
-	Task<HrReportDownloadDto> DownloadAsync(Guid id, string format);
+	Task<HrReportFile> DownloadAsync(Guid id, string format);
 }
 
 public class HrReportingPreviewDto

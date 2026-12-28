@@ -18,7 +18,8 @@ internal static partial class FrozenPayslipAttendanceReplay
 	{
 		if (input.UseOriginalArrivalRoles && !SameEvidence(input.In, root.In))
 			throw Conflict();
-		if (!root.EmploymentEligible || !input.RecordPresent || IsSentinel(input) ||
+		// Nobody has an expected start on their holiday, even when a correction changes the arrival time.
+		if (!root.EmploymentEligible || root.HolidayWork || !input.RecordPresent || IsSentinel(input) ||
 			root.Mode is FrozenAttendanceMode.ApprovedHalfStatusOnly or FrozenAttendanceMode.ApprovedHalfNoAttendance)
 			return EmptyLate(input);
 		if (root.Mode == FrozenAttendanceMode.ApprovedHalfTimed)

@@ -45,7 +45,7 @@ public class ConcessionRefundCreationApi_Tests : ShikshaMitraApiTestBase
 		ConcessionRequestTestHelper.DefaultDivisionId = factory.SeededDivisionId;
 	}
 
-	[Fact]
+	[FeeRefundPostgresFact]
 	public async Task Manual_refunds_are_linked_to_paid_concession_and_retry_does_not_duplicate()
 	{
 		var request = await SeedApprovedAsync(false);
@@ -68,7 +68,7 @@ public class ConcessionRefundCreationApi_Tests : ShikshaMitraApiTestBase
 		await AssertInvalidTransitionAsync(duplicate);
 	}
 
-	[Fact]
+	[FeeRefundPostgresFact]
 	public async Task Automatic_policy_rejects_manual_creation()
 	{
 		var request = await SeedApprovedAsync(true);

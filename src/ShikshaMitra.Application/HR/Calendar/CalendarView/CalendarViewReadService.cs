@@ -21,8 +21,8 @@ namespace ShikshaMitra.Application.HR.Calendar.CalendarView;
 public partial class CalendarViewReadService(
 	IEventRepository eventRepository,
 	IHolidayRepository holidayRepository,
-	IRepository<EventType, Guid> eventTypeRepository,
-	IHolidayTypeRepository holidayTypeRepository,
+	Lazy<IRepository<EventType, Guid>> eventTypeRepository,
+	Lazy<IHolidayTypeRepository> holidayTypeRepository,
 	CalendarViewVisibilityService visibilityService) : ApplicationService, ITransientDependency
 {
 	private sealed record PageKey(Guid Id, bool IsEvent, DateTimeOffset? Meeting = null);
@@ -105,10 +105,10 @@ public partial class CalendarViewReadService(
 		var eventTypes = events.Select(e => e.EventTypeId).Distinct().ToArray();
 		var holidayTypes = holidays.Select(h => h.HolidayTypeId).Distinct().ToArray();
 		Dictionary<Guid, EventType> eventTypeDict = eventTypes.Length == 0 ? [] :
-			(await AsyncExecuter.ToListAsync((await eventTypeRepository.GetQueryableAsync())
+			(await AsyncExecuter.ToListAsync((await eventTypeRepository.Value.GetQueryableAsync())
 				.Where(t => Enumerable.Contains(eventTypes, t.Id)))).ToDictionary(t => t.Id);
 		Dictionary<Guid, HolidayType> holidayTypeDict = holidayTypes.Length == 0 ? [] :
-			(await AsyncExecuter.ToListAsync((await holidayTypeRepository.GetQueryableAsync())
+			(await AsyncExecuter.ToListAsync((await holidayTypeRepository.Value.GetQueryableAsync())
 				.Where(t => Enumerable.Contains(holidayTypes, t.Id)))).ToDictionary(t => t.Id);
 
 		// Recheck visibility in case the audience changed between key selection and the page read.

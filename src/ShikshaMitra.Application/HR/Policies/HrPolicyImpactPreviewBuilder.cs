@@ -35,7 +35,7 @@ public partial class HrPolicyImpactPreviewBuilder(
 		};
 
 		await FillCurrentVersionAsync(preview);
-		await ruleDifferences.FillAsync(preview, input);
+		var changedMonths = await ruleDifferences.FillAsync(preview, input);
 		preview.ProposedVersion = preview.CurrentVersion.HasValue ? preview.CurrentVersion.Value + 1 : 1;
 		var isRestoreDraft = string.Equals(preview.Action, "restore-draft", StringComparison.OrdinalIgnoreCase);
 		var includeDraftReferences = string.Equals(preview.Action, "archive", StringComparison.OrdinalIgnoreCase);
@@ -59,7 +59,7 @@ public partial class HrPolicyImpactPreviewBuilder(
 				preview.AffectedEmployees = impact.Sample.Select(employee =>
 					HrPolicyAssignmentProjection.MapAffectedEmployee(employee, shifts.GetValueOrDefault(employee.Id)?.Id)).ToList();
 			}
-			await payrollRiskReader.FillPayrollRiskAsync(preview, impact);
+			await payrollRiskReader.FillPayrollRiskAsync(preview, impact, workCalendarRefs, changedMonths);
 			HrPolicyImpactWarningBuilder.AddLockedPayrollWarning(preview);
 			// Initial coverage has no prior default to replace. Keep setup available without a token.
 			if (!impact.InitialDefaultOnly) HrPolicyImpactWarningBuilder.AddAffectedEmployeeNotice(preview, warnWhenEmpty: false);

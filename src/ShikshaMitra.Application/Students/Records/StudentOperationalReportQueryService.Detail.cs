@@ -82,12 +82,27 @@ public partial class StudentOperationalReportQueryService
 
 		bool CanRead(string section) => identityVisible && !StudentRecordVisibility.IsMasked(selectedPolicy, section, roles) &&
 			!StudentRecordVisibility.IsMasked(sourcePolicy, section, roles);
-		void Add(string section, string field, string? value) => rows.Add(new()
+		void Add(string section, string field, string? value)
 		{
-			["Section"] = section,
-			["Field"] = field,
-			["Value"] = string.IsNullOrWhiteSpace(value) ? null : value.Trim()
-		});
+			if (input.ListFilters?.Sections is { Length: > 0 } selected && !selected.Contains(section)) return;
+			if (input.ListFilters != null)
+				field = field switch
+				{
+					"GR number" => "GR Number",
+					"Date of birth" => "Date of Birth",
+					"Primary phone" => "Primary Phone",
+					"Secondary phone" => "Alternate Phone",
+					"Local address" => "Local Address",
+					"Permanent address" => "Permanent Address",
+					_ => field
+				};
+			rows.Add(new()
+			{
+				["Section"] = section,
+				["Field"] = field,
+				["Value"] = string.IsNullOrWhiteSpace(value) ? null : value.Trim()
+			});
+		}
 	}
 
 	private Task<StudentRecordReportSubject?> FindDetailSubjectAsync(IQueryable<StudentRecordReportPopulation.ActivePlacement> cohort) =>

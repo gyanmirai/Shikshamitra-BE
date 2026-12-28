@@ -194,7 +194,7 @@ public class AcademicYearWriteApiFactory : AcademicSetupValidationFactory
 			throw new InvalidOperationException("Academic year write tests require a fresh disposable loopback academic_tests_write_* database.");
 
 		services.Configure<AbpDbContextOptions>(options =>
-			options.Configure(context => context.DbContextOptions.UseNpgsql(connection.ConnectionString)));
+			options.Configure(context => UseTestPostgres(context, connection.ConnectionString)));
 		using var database = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 			.UseNpgsql(connection.ConnectionString).Options);
 		// Both the bridge and the HTTP suite require an empty synthetic database.

@@ -12,6 +12,7 @@ public partial class StaffAppraisal
 	public Guid[] ContributorUserIds { get; private set; } = [];
 	public string[] PendingContributorKeys { get; private set; } = [];
 	public DateOnly? NextFollowUp { get; private set; }
+	public bool HasImprovementPlan { get; private set; }
 	public string WorkflowJson { get; private set; } = "{}";
 
 	public AppraisalWorkflow Workflow() => JsonSerializer.Deserialize<AppraisalWorkflow>(WorkflowJson)!;
@@ -72,6 +73,7 @@ public partial class StaffAppraisal
 		var validated = new AppraisalImprovementPlan(Required(plan.Objective), Required(plan.SuccessMeasure),
 			Required(plan.Support), plan.DueDate);
 		WorkflowJson = JsonSerializer.Serialize(Workflow() with { ImprovementPlan = validated });
+		HasImprovementPlan = true;
 		NextFollowUp = validated.DueDate;
 	}
 

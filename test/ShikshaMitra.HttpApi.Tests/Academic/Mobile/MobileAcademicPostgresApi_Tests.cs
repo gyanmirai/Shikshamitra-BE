@@ -99,7 +99,7 @@ public sealed class MobileAcademicPostgresFactory : ShikshaMitraApiTestFactory
 			create.ExecuteNonQuery();
 		}
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(ConnectionString).AddInterceptors(Barrier)));
+			UseTestPostgres(context, ConnectionString).AddInterceptors(Barrier)));
 		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(ConnectionString).Options);
 		db.GetService<IRelationalDatabaseCreator>().CreateTables();
 		// Recreate the predecessor column state in this new test database, then apply the actual migration.

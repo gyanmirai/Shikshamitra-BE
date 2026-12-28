@@ -50,7 +50,7 @@ public class AttendanceDailyRegisterProjection(IRepository<StudentEnrollment, Gu
 		var historicalIds = observations.Where(e => Enumerable.Contains(headerIds, e.AttendanceDayId) && e.EnrollmentId.HasValue).Select(e => e.EnrollmentId!.Value).ToArray();
 		// Include historical placements before evaluating the date; current directory membership alone is insufficient.
 		var candidates = await AsyncExecuter.ToListAsync((await enrollments.GetQueryableAsync()).Where(e => e.TenantId == CurrentTenant.Id && e.AcademicYearId == yearId &&
-			(e.DivisionId.HasValue && Enumerable.Contains(ids, e.DivisionId.Value) || allowed.Any(d => e.AttendancePlacementHistoryJson.Contains(d.Id.ToString().ToLower())) || Enumerable.Contains(historicalIds, e.Id))));
+			(e.DivisionId.HasValue && Enumerable.Contains(ids, e.DivisionId.Value) || e.AttendancePlacementDivisionIds.Any(id => Enumerable.Contains(ids, id)) || Enumerable.Contains(historicalIds, e.Id))));
 		var studentIds = candidates.Select(e => e.StudentId).Distinct().ToArray();
 		var identityIds = (await AsyncExecuter.ToListAsync((await students.GetQueryableWithoutAutoIncludesAsync()).Where(s => s.TenantId == CurrentTenant.Id &&
 			Enumerable.Contains(studentIds, s.Id)).Select(s => s.Id))).ToHashSet();

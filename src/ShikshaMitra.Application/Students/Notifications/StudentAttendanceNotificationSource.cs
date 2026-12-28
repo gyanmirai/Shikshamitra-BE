@@ -17,16 +17,17 @@ using static ShikshaMitra.Communication.Notifications.StudentNotificationEventKe
 
 namespace ShikshaMitra.Students.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(StudentAttendanceNotificationSource))]
 public sealed class StudentAttendanceNotificationSource(ICurrentTenant tenant, ITenantStore tenants,
 	IAttendanceDayRepository days, IAttendanceEntryRepository entries, IStudentLeaveRepository leaves,
 	IRepository<StudentAttendanceCorrection, Guid> corrections, StudentScopeAccessService scope,
-	IAsyncQueryableExecuter queries) : INotificationSourceAdapter, ITransientDependency
+	IAsyncQueryableExecuter queries) : INotificationSourceDefinition, ITransientDependency
 {
 	private const string InboxLink = "/dashboard?openNotifications=1";
-	private static readonly string[] Supported = [AbsenceRecorded, AbsenceUpdated, LeaveApproved, LeaveRejected];
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { AbsenceRecorded, AbsenceUpdated, LeaveApproved, LeaveRejected });
 
-	public IReadOnlyCollection<string> EventKeys => Supported;
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken cancellationToken)
 	{

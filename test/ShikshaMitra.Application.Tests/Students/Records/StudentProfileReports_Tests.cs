@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using ClosedXML.Excel;
 using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentRecords;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.Divisions;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
@@ -44,6 +46,15 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var cell = workbook.Worksheet(1).Cell("E2");
 		cell.DataType.ShouldBe(XLDataType.Text);
 		cell.GetString().ShouldBe(phone);
+
+		await SetPortalFixturePropertyAsync<StudentContactDetail>(active.Id, nameof(StudentContactDetail.SecondaryContactNo), "00987654321");
+		input.ListFilters = new() { BoardIds = [offering.BoardId], StandardIds = [offering.StandardId], ContactAvailability = ["Available"] };
+		var enhanced = await reports.PreviewAsync(input);
+		enhanced.Columns.ShouldBe(["GR Number", "Student", "Class", "Division", "Primary Phone", "Alternate Phone"]);
+		enhanced.Rows.Single()["Alternate Phone"].ShouldBe("00987654321");
+		enhanced.Summary!["Contact Available"].ShouldBe(1);
+		await AssertEnhancedStudentListFilesAsync(reports, input);
+		input.ListFilters = null;
 
 		var policy = StudentRecordsPolicy.Starter();
 		policy.Access.Masks = [new() { FieldGroup = "Contact", AllowedRoleNames = [] }];
@@ -106,17 +117,72 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		worksheet.Cell("A4").GetString().ShouldBe("Grand total");
 		worksheet.Cell("B4").GetDouble().ShouldBe(2);
 
+		var negative = await CreateExistingStudentAsync(offering, "NegativeBloodProfile", "Student");
+		await GrantCompletedRecordAsync(negative);
+		await SetPortalFixturePropertyAsync<StudentAdditionalDetail>(negative.Id, nameof(StudentAdditionalDetail.Religion), ReligionEnum.Islam);
+		await SetPortalFixturePropertyAsync<StudentAdditionalDetail>(negative.Id, nameof(StudentAdditionalDetail.CastCategory), CastCategoryEnum.SC);
+		await SetPortalFixturePropertyAsync<StudentAdditionalDetail>(recorded.Id, nameof(StudentAdditionalDetail.MotherTongue), MotherTongueEnum.Malyalam);
+		await SetPortalFixturePropertyAsync<StudentAdditionalDetail>(missing.Id, nameof(StudentAdditionalDetail.MotherTongue), null!);
+		await SetPortalFixturePropertyAsync<StudentAdditionalDetail>(negative.Id, nameof(StudentAdditionalDetail.MotherTongue), MotherTongueEnum.Other);
+		var placement = await WithUnitOfWorkAsync(async () =>
+		{
+			var repository = GetRequiredService<IRepository<Division, Guid>>();
+			var manager = GetRequiredService<DivisionManager>();
+			var first = await repository.InsertAsync(await manager.CreateAsync(offering.StandardId, "Demographics A", 30), true);
+			var second = await repository.InsertAsync(await manager.CreateAsync(offering.StandardId, "Demographics B", 30), true);
+			foreach (var (studentId, divisionId) in new[] { (recorded.Id, first.Id), (missing.Id, first.Id), (negative.Id, second.Id) })
+			{
+				var enrollment = await _studentEnrollmentRepository.GetAsync(row => row.StudentId == studentId && row.AcademicYearId == year);
+				enrollment.AssignDivision(divisionId);
+				await _studentEnrollmentRepository.UpdateAsync(enrollment, true);
+			}
+			var student = await _studentRepository.GetAsync(negative.Id);
+			student.ApplyVerifiedRegistrationMedical(null, null, null, " a- ", null, null);
+			await _studentRepository.UpdateAsync(student, true);
+			return first.Id;
+		});
+		foreach (var (type, dimension, label) in new[] { ("ReligionSummary", "Religion", "Hinduism"),
+			("CasteCategorySummary", "Caste Category", "OBC"), ("BloodGroupSummary", "Blood Group", "O+"), ("MotherTongueSummary", "Mother Tongue", "Malayalam") })
+		{
+			var enhancedInput = new StudentRecordReportInput { ReportType = type, AcademicYearId = year,
+				ListFilters = new() { StandardIds = [offering.StandardId] } };
+			var distribution = await reports.PreviewAsync(enhancedInput);
+			distribution.Columns.ShouldBe([dimension, "Students", "Percentage"]);
+			distribution.GrandTotal.ShouldBe(3L);
+			distribution.Rows.Single(row => row[dimension] == label)["Percentage"].ShouldBe("33.33%");
+			distribution.Summary!["Recorded"].ShouldBe(2);
+			distribution.Summary["Not Recorded"].ShouldBe(1);
+			if (type == "BloodGroupSummary")
+			{
+				distribution.Summary["Rh Positive"].ShouldBe(1);
+				distribution.Summary["Rh Negative"].ShouldBe(1);
+			}
+			await AssertEnhancedStudentListFilesAsync(reports, enhancedInput);
+			enhancedInput.ListFilters.ShowClassDivisionBreakdown = true;
+			enhancedInput.ListFilters.DemographicValues = [label, "NotRecorded"];
+			var breakdown = await reports.PreviewAsync(enhancedInput);
+			breakdown.Columns.ShouldBe(["Board", "Medium", "Class", "Division", dimension, "Students", "Percentage"]);
+			breakdown.TotalCount.ShouldBe(2L);
+			breakdown.GrandTotal.ShouldBe(2L);
+			breakdown.Rows.ShouldAllBe(row => row["Division"] == "Demographics A" && row["Percentage"] == "50%");
+			await AssertEnhancedStudentListFilesAsync(reports, enhancedInput);
+			enhancedInput.ListFilters.DivisionIds = [placement];
+			enhancedInput.ListFilters.DemographicValues = [label];
+			(await reports.PreviewAsync(enhancedInput)).Rows.Single()["Percentage"].ShouldBe("100%");
+		}
+
 		var sourcePolicy = StudentRecordsPolicy.Starter();
 		sourcePolicy.Access.Masks = [new() { FieldGroup = "Medical", AllowedRoleNames = [] }];
 		await PublishProfileReportYearPolicyAsync(current, sourcePolicy);
+		input.ListFilters = new() { ShowClassDivisionBreakdown = true };
 		(await Should.ThrowAsync<BusinessException>(() => reports.PreviewAsync(input))).Code.ShouldBe("Students:Records:RestrictedFields");
 		input.ReportType = "ReligionSummary";
-		(await reports.PreviewAsync(input)).GrandTotal.ShouldBe(2L);
+		(await reports.PreviewAsync(input)).GrandTotal.ShouldBe(3L);
 
 		var selectedPolicy = StudentRecordsPolicy.Starter();
 		selectedPolicy.Access.Masks = [new() { FieldGroup = "Identity", AllowedRoleNames = [] }];
 		await PublishDirectoryPolicyAsync(selectedPolicy);
-		foreach (var type in new[] { "ReligionSummary", "CasteCategorySummary" })
+		foreach (var type in new[] { "ReligionSummary", "CasteCategorySummary", "MotherTongueSummary" })
 		{
 			input.ReportType = type;
 			(await Should.ThrowAsync<BusinessException>(() => reports.PreviewAsync(input))).Code.ShouldBe("Students:Records:RestrictedFields");

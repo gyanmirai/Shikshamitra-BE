@@ -55,8 +55,8 @@ public partial class StudentRecordChangeAppService
 			result.FamilyEmailRelationships = GetChangedFamilyEmails(item);
 		if (includePayload && !masked)
 		{
-			result.Before = JsonSerializer.Deserialize<JsonElement>(item.BeforeJson);
-			result.Proposed = JsonSerializer.Deserialize<JsonElement>(item.PayloadJson);
+			result.Before = StudentRecordSensitiveJson.Mask(item.BeforeJson);
+			result.Proposed = StudentRecordSensitiveJson.Mask(item.PayloadJson);
 			if (item.Section == "photo" && result.Proposed.Value.TryGetProperty("photoDraftId", out var photoId) && photoId.TryGetGuid(out var draftId))
 				result.PhotoPreviewUrl = $"/api/students/records/changes/students/{item.StudentId}/photo-drafts/{draftId}";
 		}

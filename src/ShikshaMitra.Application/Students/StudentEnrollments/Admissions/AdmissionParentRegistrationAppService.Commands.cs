@@ -27,6 +27,7 @@ public partial class AdmissionParentRegistrationAppService
 			grant.Reactivate(Clock.Now, input.ValidityDays);
 			grant.RecordOperation(input.IdempotencyKey, fingerprint);
 			await data.Repo<AdmissionParentRegistration>().UpdateAsync(grant, false);
+			application.RecordRelatedChange();
 			await data.Repo<AdmissionApplication>().UpdateAsync(application, false);
 		});
 
@@ -41,6 +42,7 @@ public partial class AdmissionParentRegistrationAppService
 			EnsureStamp(application, input);
 			grant.Close(status); grant.RecordOperation(input.IdempotencyKey, fingerprint);
 			await data.Repo<AdmissionParentRegistration>().UpdateAsync(grant, false);
+			application.RecordRelatedChange();
 			await data.Repo<AdmissionApplication>().UpdateAsync(application, false);
 		});
 	public Task<AdmissionParentStaffContextDto> RetryDeliveryAsync(Guid applicationId, AdmissionParentCommand input) =>
@@ -55,6 +57,7 @@ public partial class AdmissionParentRegistrationAppService
 			grant.SetDelivery("Pending"); grant.RecordOperation(input.IdempotencyKey, fingerprint);
 			await data.Repo<AdmissionParentRegistration>().UpdateAsync(grant, false);
 			await jobs.EnqueueAsync(new AdmissionParentRegistrationDeliveryArgs { TenantId = CurrentTenant.Id, RegistrationId = grant.Id });
+			application.RecordRelatedChange();
 			await data.Repo<AdmissionApplication>().UpdateAsync(application, false);
 		});
 	public Task<AdmissionParentStaffContextDto> ApplyAsync(Guid applicationId, AdmissionParentApplyInput input) =>

@@ -50,6 +50,27 @@ public partial class RoomAvailabilityAppService_Tests : ShikshaMitraApplicationT
     }
 
     [Fact]
+    public async Task Room_Usage_Should_Expose_Recorded_Counts_Without_Unmeasured_Statistics()
+    {
+        var (room, reservation) = await SeedRoomAndReservationAsync(Guid.NewGuid());
+        var availability = await _roomAvailabilityAppService.GetAvailabilityAsync(new RoomAvailabilityFilterDto
+        {
+            Date = reservation.Date, StartTime = reservation.StartTime, EndTime = reservation.EndTime
+        });
+        availability.Single(row => row.RoomId == room.Id).UtilizationPercentage.ShouldBeNull();
+
+        var report = (await _roomAvailabilityAppService.GetUsageReportAsync()).Single(row => row.RoomId == room.Id);
+        report.ReservationCount.ShouldBe(1);
+        report.CancellationCount.ShouldBe(0);
+        report.TotalPeriods.ShouldBeNull();
+        report.OccupiedPeriods.ShouldBeNull();
+        report.FreePeriods.ShouldBeNull();
+        report.UtilizationPercentage.ShouldBeNull();
+        report.ConflictCount.ShouldBeNull();
+        report.MainUsageType.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task ApproveReservation_Should_Throw_AuthorizationException_For_Unauthorized_Role()
     {
         // Arrange

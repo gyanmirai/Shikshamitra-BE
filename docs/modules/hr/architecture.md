@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-23
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -16,6 +16,14 @@ Start with `EmployeeBasicInfoInput` and `EmployeeBasicInfoValidator` for shared 
 Contracts define data transfer objects, application services orchestrate workflows, domain objects enforce business rules, and EF Core owns persistence.
 
 Employee directory reads apply visibility and filters, page in the database, then project display scalars through `EmployeeSearchProjection.Summary` before materialization.
+[EmployeeDirectoryDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/EmployeeDirectoryDbContext.cs) owns read-only staff and scope queries.
+Use the same provider for an employee query and its assignment subquery so the database can enforce visibility before paging.
+Business queries such as HR notification recipients join staff to the generic user and role repositories on the main context.
+[AuthenticationDbContext](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/AuthenticationDbContext.cs) serves identity and login checks independently of staff reads.
+Both contexts use the same school connection and unit of work as the main application context, which owns migrations.
+The directory and picker use [EmployeeSearchVisibilityService](../../../src/ShikshaMitra.Application/HR/Employees/Search/EmployeeSearchVisibilityService.cs) after the Staff View check.
+When the signed-in school matches the current school, an active account with a current school-wide user or role assignment can read that school's non-deleted staff without loading the reporting tree.
+All other cases use the existing scope resolver for administrator, inherited, stage and self visibility.
 A short first page or a nonempty short final page determines the exact total without a separate count.
 Full pages and empty pages past the first still query the total.
 The reader resolves effective shifts for the returned staff on the school date without joining the static shift reference.
@@ -30,6 +38,61 @@ Attendance register lock lookup projects requested distinct lock dates in one qu
 
 Attendance import preview and confirmation share the tenant-qualified cache key and staff eligibility projection.
 Confirmation rechecks scope and staleness under the payroll write fence, then loads full attendance entities only for the validated replacement IDs.
+Preview, confirmation and whole-day integrations lock employee rows in one ordered statement under the school fence.
+They load policy inputs and shifts by school date, lazily read earlier late punches and carry earlier rows forward in date order.
+Confirmation rebuilds these inputs independently of preview.
+It synchronizes attendance-owned timetable blocks for every confirmed row, including full-day absences and replacements with Present.
+It leaves blocks from other sources intact.
+
+Device submissions commit raw events before trying to post pairs.
+The pairing transaction checks for existing marks under the school and employee locks and shares its day data and locks with the integration writer.
+Marks, import rows, receipts and event outcomes commit together for each successful posting transaction.
+Retry with the same event IDs after a failure between commits.
+
+For a single valid event, the receipt transaction reads the employee login link, existing provider reference and presence of another punch together under the school lock.
+The peer check uses the stored school date on replay and considers all providers so conflicting punches still reach review.
+After acquiring the school lock again, posting looks up the target event, its peers and the operator's employee link together.
+Three rows are sufficient to rule out a unique pair.
+The employee lock and the later self-action check still guard the actual mark.
+Under that lock, the posting query reads current staff and dated shifts and checks for an existing mark and later complete punches in the same month.
+Only a single-date device insert with no later complete punches can omit the follow-up search for late penalties.
+Attendance pages check assignment candidates with the school year and load unambiguous defaults with their work calendars.
+Missing or duplicate defaults use the normal resolver to preserve validation errors.
+`AttendanceLockReader` serves register and write checks without loading report calendars or stage names.
+The payroll check reads finalized slips, locked snapshots and day locks together, preserving payroll, future-date and day-lock error order.
+The write guard still checks staff holidays on every posting.
+The pair writer checks for a payroll workday exception only when the attendance calendar marks the date off.
+Late history and absence windows load only when needed, while a Present mark still checks for timetable blocks to cancel.
+After commit, a one-event submission can return its terminal applied receipt once the caller's school and access have been rechecked.
+Mutable results and multi-event submissions still read back the ledger.
+
+The host admits authenticated device writes before tenant resolution and reservation of the request unit of work.
+The authenticated school claim selects a queue only.
+Tenant activity, account checks, permissions and HR scope still apply after admission.
+Each API process admits one device write per school, with eight waiting per school, then up to `Attendance:DeviceConcurrency` active writes across schools (default 12), with 64 waiting for host capacity.
+Both queues use oldest-first admission and share a three-second wait budget.
+Waiting consumes no attendance transaction or employee lock.
+These limits apply independently on each host.
+Budget database connections across all hosts, workers and non-device traffic before raising the limit.
+The database fences still serialize competing writers across hosts.
+For device receipts and posting at PostgreSQL Read Committed, the school revision upsert creates a missing row or locks the existing row without replacing it.
+PostgreSQL evaluates the [conflict update condition](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) after locking the row.
+Keep the conflict update for other callers and isolation levels.
+For example, changing payroll approval settings must replace the row so a waiting Repeatable Read submission detects its stale snapshot.
+Posting a mark still advances the corresponding payroll month revision in the same transaction.
+
+For a single valid device punch the school-locked receipt lookup checks for another event on that staff day before insertion.
+The receipt transaction saves its new row at completion.
+Batch receipts flush new rows before querying which days have multiple events.
+Both paths commit raw events before attempting attendance in a separate transaction.
+Device posting passes its locked day to the integration writer.
+The locked employee snapshot keeps the school, login, employment dates, status and all inputs used by employee group rules.
+Keep the required role join scoped to the employee's school and resolve the shift from the dated assignment.
+The device read excludes the optional current shift, documents, bank details and identity numbers.
+The integration writer loads days itself only for file imports.
+It runs late-penalty reconciliation for files and for device days with later punches.
+Resolve editor, stage and leave services when the corresponding checks run.
+Each authorization check still reads current access.
 
 Payroll previews calculate asynchronously and keep versioned results.
 The monthly register, preview start and status resolve current eligibility from the same narrow lifecycle projection.
@@ -49,6 +112,14 @@ This mode uses the same scope, criteria, and pagination and skips the detailed e
 Issued history and salary documents do not recompute payroll.
 A staff salary estimate is a live read of effective compensation and statutory setup, not an issued result.
 
+
+## HR entry and academic selection
+
+The HR header reads academic year metadata alongside the signed-in user's scope hierarchy with `yearsOnly=true`.
+This projection retains the full hierarchy's year IDs after tenant, user and access checks and returns no child grants.
+Board and medium choices still require the full hierarchy.
+The register can return the latest preview and the last completed register from one scoped eligibility calculation.
+See the [HR API contract](api.md) for the distinction between current and completed payroll.
 
 ## Trace changes across workflows
 
@@ -98,13 +169,60 @@ Related partial files keep the same service registration and authorization bound
 Dashboard requests take one timestamp from the application clock for the selected school date and generated timestamp.
 Operational dashboards project only the employee fields needed for workforce counts, group rules, eligibility and staff display.
 The overview can reuse that authorized population for its seven-day window, applying joining and exit dates separately from today's workforce count.
+It also takes the month's payroll staff from that population, because both start from the same scoped staff query and apply the same payroll month rule.
+Without staff access it reads the payroll staff separately.
+The overview's permission and administrator checks share one live role read that ends with the request.
 Attendance-only requests still obtain their own scoped population.
-The dashboard calendar loads group details only for active group assignments that overlap the requested dates, then applies employee membership rules.
-The overview aggregates scoped monthly payroll counts and last-update time in the database.
+The dashboard calendar reads years with their active attendance and payroll policies in one query, and the calendars of those policies with their holidays in another.
+It loads groups only for active group assignments that apply between the first requested date and the end of the last payroll month, with just the staff rules and staff members that decide membership.
+`StaffHolidayReader` holds the rule that payroll can keep a day off open, and the attendance register and the dashboard calendar both use it.
+The dashboard calendar asks it only about people whose own payroll calendar works a day that their attendance calendar has off, so other requests load no payroll rules.
+Those reads depend on the number of payroll policies and months involved, not on the number of staff.
+`PayrollCycleReader` supplies the staff counts of the HR overview and the payroll overview, so both pages place each person in the same step.
+It counts the calculated rows in SQL by issue codes, review and submission, and never loads saved calculation JSON.
+Only `PayrollOverviewAppService` reads amounts, after checking the permission for each one.
+`LeaveTeamOverviewReader` supplies the leave figures of both overviews from the leave list's staff scopes.
+It counts pending and reviewed requests as waiting for a decision, like the undecided leave check before payroll locks.
+Only the team page also reads the waiting list and the staff count.
+Attendance and leave read approved leave separately, because attendance follows the staff scope and leave follows the leave list's scopes.
+The team overview endpoint has its own small service, because building the leave request workflows took longer than the read itself.
+Attendance departments and staff lists come from the rows already classified for the selected date and add no query.
 The request-local attendance assignment index checks direct assignments before eligible groups and resolves ties by priority, latest effective date and then ascending ID.
 The daily staff page reuses the same shift snapshot for filtering and display.
+Name, staff code, teaching and department filters narrow the scoped staff before shift, stage and attendance reads.
+The two dashboards and daily staff page project only the attendance fields used for classification, duplicate resolution and displayed punches.
+They retain the most recently changed mark per employee and day, break ties by ascending ID and flag conflicting statuses.
 Slow overview section warnings record the section name and elapsed milliseconds without staff details or filters.
 Queries that explicitly require a tenant predicate use the tenant ID captured for that operation.
+
+## Staff attendance email queue
+
+The attendance transaction writes eligible messages to `NotificationInfo` through `ShikshaMitraDbContext.AttendanceMail.cs`.
+The caller waits for the database commit only.
+With background workers enabled, `AttendanceMailWorker` rotates through schools and offers bounded batches to `IAttendanceMailQueue`.
+The built-in adapter runs the consumer on the background worker and awaits completion, keeping PostgreSQL as the only durable queue.
+
+| Per worker setting | Default | Range | Controls |
+| --- | ---: | ---: | --- |
+| `AttendanceMail__MaxMessagesPerPass` | 100 | 1 to 100 | Total requested claims across all schools per pass |
+| `AttendanceMail__MaxConcurrency` | 4 | 1 to 4 | Concurrent queue calls and, with the built-in adapter, concurrent deliveries |
+
+Invalid limits fail startup.
+Each batch requests up to ten rows for one school due by a UTC cutoff.
+`AttendanceMailBatchHandler` opens a fresh scope, applies the school and caps the cutoff at the consumer's current time.
+`AttendanceMailDispatcher` owns eligibility, claim and [delivery outcomes](api.md#staff-attendance-email).
+Database claims remain authoritative when two consumers receive the same batch.
+
+### Connecting a broker later
+
+Register a thread-safe `IAttendanceMailQueue` implementation in place of the local adapter and route received batches to `AttendanceMailBatchHandler.HandleAsync`.
+Use a trusted, access-controlled queue and serialize only `SchoolId`, `CutoffUtc` and `Limit`.
+Keep the database poller for recovery and bound or coalesce outstanding requests per school because polling can request the same pending work again.
+Return false when the queue is full so the scheduler stops offering new batches and waits 15 seconds before polling again.
+Already running batches may finish.
+Queue acceptance leaves the delivery status unchanged until a consumer claims the work.
+Limit consumer concurrency separately and acknowledge after the handler completes.
+An expired send with unknown provider acceptance requires manual review.
 
 ## Implementation rules
 
@@ -133,7 +251,30 @@ Shared payroll inputs still require recalculation.
 On successful publication, [review continuity](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollReviewContinuity.cs) checks the source school, academic year, scope and calculation version.
 It compares protected evidence over the employee, register, daily attendance, correction basis and bank details before retaining the reviewer and timestamp.
 Missing or changed evidence requires a fresh review.
-Submissions, approvals and locks never carry forward.
+A new preview alone never submits, approves or locks payroll.
+
+### Monthly register and issuance
+
+Request `compact=true&includePreview=true` for the table and the current scoped calculation in one request.
+An active or failed run can differ from the successful run supplying the rows.
+Progress, command retries and explicit run links still use the status endpoint.
+When a calculation clears a prior review in the same scope and year, it records the affected identities on the published run.
+Only currently visible and pending rows contribute to the review-again count.
+A new review removes that person from the count without changing the stored calculation.
+
+Review commands resolve only their own workflow.
+Direct locking uses the snapshots already checked by the preview guard for initial preconditions.
+It still verifies live submission evidence before requesting [Finance funding](../finance/architecture.md#category-and-bank-routing) and issuing payslips.
+
+### Combined approval cycles
+
+[Approval settings](../../../src/ShikshaMitra.Domain/HR/Payroll/RunPayroll/Aggregates/PayrollApprovalSettings.cs) store the school mode and section routes, with the optional alternate in the existing aggregate extra properties.
+[Routing](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionWorkflow.Routing.cs) creates a consolidated submission and its section submissions under the payroll lock.
+The cycle identifier, selected sections, review evidence and returned employee identifiers use the existing submission extra properties.
+[Review decisions](../../../src/ShikshaMitra.Application/HR/Payroll/RunPayroll/PayrollSubmissionWorkflow.Cycles.cs) move existing employee claims to the consolidated submission as sections clear.
+Resubmission replaces the waiting submission, preserving the cycle history and checking employee evidence and section assignments before reusing completed reviews.
+The final approver must approve current evidence before issuance.
+Upgrade every API and worker reading approval settings before enabling the combined mode, so all instances enforce the new states.
 
 ### Multiple API and worker instances
 
@@ -148,6 +289,11 @@ Without these settings ASP.NET Core uses its normal single-host defaults.
 See [Microsoft key storage guidance](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/overview).
 
 ## Payroll dependency graph
+
+The [salary template read store](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Payroll/Templates/EfCoreSalaryTemplateReadStore.cs) reads the component catalog and template lists in the current ABP unit of work with tenant filters and no tracking.
+The [application service](../../../src/ShikshaMitra.Application/HR/Payroll/Templates/SalaryTemplateAppService.Queries.cs) checks permission before resolving the store and owns the mapping and setup rules.
+Keep tracked template and version repositories available for writes and detailed reads.
+Earning component and Professional Tax lists skip the mutation workflow and payroll invalidation dependencies.
 
 Active earning-component dependencies are a tenant-scoped acyclic graph.
 Create, update, activate, deactivate, and confirmed delete operations serialize graph validation and persistence with one PostgreSQL transaction advisory lock per tenant.

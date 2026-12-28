@@ -60,7 +60,7 @@ public class HrSetupReviewConfigurationReader(
 				Holidays = holidayRows.OrderBy(x => x.Id).Select(HrPolicyMapping.ToDto) };
 			var defaults = rows.Where(x => x.IsDefault && x.Status == HrPolicyStatus.Active).ToList();
 			result.ConfigurationState = defaults.Count == 0 ? "missing" : defaults.Count != 1 || !CalendarUsable(defaults[0].WorkCalendarPolicyId) || !HrSetupReviewValidity.Attendance(defaults[0]) ? "invalid" : "valid";
-			result.Details = defaults.Select(x => FormattableString.Invariant($"{x.Name}: {HrPolicyMapping.MapCaptureMode(x.CaptureMode)}; full day {x.FullDayThresholdPercentage}%, half day {x.HalfDayThresholdPercentage}%, absent {x.AbsentThresholdPercentage}%")).ToList();
+			result.Details = defaults.Select(x => FormattableString.Invariant($"{x.Name}: {HrPolicyMapping.MapCaptureMode(x.CaptureMode)}; full day {x.FullDayThresholdPercentage}%, half day {x.HalfDayThresholdPercentage}%")).ToList();
 		}
 		else if (section == HrSetupReviewSections.Payroll)
 		{

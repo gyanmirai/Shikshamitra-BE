@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Payroll.SalaryPayments;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
@@ -102,6 +103,7 @@ public class PayslipDirectGuard_Tests
 			var corrections = Direct<PayslipCorrectionAppService>();
 			var deliveries = Direct<PayslipDeliveryAppService>();
 			var settings = Direct<PayslipSettingsAppService>();
+			var payments = Direct<SalaryPaymentAppService>();
 			var unknown = Guid.NewGuid();
 			var entries = new Dictionary<string, Func<Task>>
 			{
@@ -119,7 +121,10 @@ public class PayslipDirectGuard_Tests
 				["delivery history"] = async () => { await deliveries.GetAsync(unknown); },
 				["send"] = async () => { await deliveries.SendAsync(new()); },
 				["settings read"] = async () => { await settings.GetAsync(); },
-				["settings save"] = async () => { await settings.SaveAsync(new()); }
+				["settings save"] = async () => { await settings.SaveAsync(new()); },
+				["month payments"] = async () => { await payments.GetMonthAsync("invalid"); },
+				["bank sheet"] = async () => { await payments.CreateBankSheetAsync(new()); },
+				["bulk payment"] = async () => { await payments.RecordAsync(new()); }
 			};
 			void Permissions(params string[] names) => context.Request.Headers[AlwaysGrantPermissionChecker.TestPermissionsHeader]
 				= names.Length == 0 ? "__none__" : string.Join(',', names);
@@ -131,7 +136,7 @@ public class PayslipDirectGuard_Tests
 			Permissions();
 			await DeniedAsync(entries.Keys);
 			Permissions(View, PayrollView);
-			var mutations = entries.Keys.Except(["document history", "PDF", "correction history", "delivery history", "settings read"]).ToArray();
+			var mutations = entries.Keys.Except(["document history", "PDF", "correction history", "delivery history", "settings read", "month payments"]).ToArray();
 			await DeniedAsync(mutations);
 			Permissions(View, PayrollView, Issue, Review, Lock);
 			await DeniedAsync(["start", "calculate", "review", "cancel", "reissue", "settle"]);

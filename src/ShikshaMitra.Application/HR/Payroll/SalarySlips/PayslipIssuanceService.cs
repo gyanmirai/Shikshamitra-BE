@@ -39,17 +39,25 @@ public partial class PayslipIssuanceService(
 		bankBatch = (await AsyncExecuter.ToListAsync((await payrollDetails.GetQueryableAsync()).Where(x => ids.Contains(x.EmployeeId)))).ToDictionary(x => x.EmployeeId);
 		return new Volo.Abp.DisposeAction(() => { employeeBatch = previousEmployees; bankBatch = previousBank; });
 	}
-	public async Task<PayslipDocument> IssueAsync(SalarySlip slip,
-		ShikshaMitra.HR.Payroll.RunPayroll.PayrollRunItemSnapshot snapshotEvidence, bool fromPayrollLock = false)
+	public Task<PayslipDocument> IssueAsync(SalarySlip slip, PayrollRunItemSnapshot snapshotEvidence, bool fromPayrollLock = false) =>
+		IssueFromSnapshotAsync(slip, snapshotEvidence, fromPayrollLock, null);
+
+	internal async Task<PayslipDocument> IssueFromSnapshotAsync(SalarySlip slip, PayrollRunItemSnapshot snapshotEvidence,
+		bool fromPayrollLock, PayrollLockReadSet? checkedMonth)
 	{
-		var existing = await documents.FindAsync(x => x.SalarySlipId == slip.Id && x.Revision == 1);
-		if (existing != null) return existing;
+		// A slip created with a new ID in this transaction cannot have a prior document.
+		// Keep the idempotency lookup for existing drafts and every non-batched call.
+		if (checkedMonth == null || checkedMonth.ExistingSlips.ContainsKey(slip.EmployeeId))
+		{
+			var existing = await documents.FindAsync(x => x.SalarySlipId == slip.Id && x.Revision == 1);
+			if (existing != null) return existing;
+		}
 		var employee = employeeBatch?.GetValueOrDefault(slip.EmployeeId) ?? await employees.GetAsync(slip.EmployeeId, includeDetails: false);
 		var details = bankBatch == null ? await payrollDetails.GetByEmployeeIdAsync(slip.EmployeeId) : bankBatch.GetValueOrDefault(slip.EmployeeId);
 		if (snapshotEvidence.EmployeeId != slip.EmployeeId || snapshotEvidence.MonthYear != slip.MonthYear || snapshotEvidence.TenantId != slip.TenantId)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var basis = FrozenPayrollAttendanceBasis.Read(snapshotEvidence.CorrectionBasisVersion, snapshotEvidence.CorrectionBasisJson);
-		if (basis is not null) await ValidateIssuanceBasisAsync(snapshotEvidence, basis);
+		if (basis is not null) await ValidateIssuanceBasisAsync(snapshotEvidence, basis, checkedMonth?.InputRevision);
 		var earnings = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.EarningComponentsJson);
 		var deductions = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.DeductionComponentsJson);
 		var contributions = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.EmployerContributionsJson);
@@ -77,7 +85,8 @@ public partial class PayslipIssuanceService(
 		return document;
 	}
 
-	private async Task ValidateIssuanceBasisAsync(PayrollRunItemSnapshot snapshot, FrozenPayrollAttendanceBasis basis)
+	private async Task ValidateIssuanceBasisAsync(PayrollRunItemSnapshot snapshot, FrozenPayrollAttendanceBasis basis,
+		Guid? lockedRevision)
 	{
 		if (basis.EmployeeId != snapshot.EmployeeId || basis.TenantId != snapshot.TenantId || basis.Month != snapshot.MonthYear ||
 			basis.BasisDays != snapshot.BasisDays || basis.RootSourceDocumentId.HasValue ||
@@ -94,7 +103,8 @@ public partial class PayslipIssuanceService(
 			if (reviewedFallbackZones.Count != 1 || !string.Equals(reviewedFallbackZones[0], current.Key, StringComparison.Ordinal))
 				throw FrozenPayrollAttendanceBasis.Invalid();
 		}
-		if (await revisions.ReadMonthAsync(basis.Month) != basis.InputRevision) throw FrozenPayrollAttendanceBasis.Invalid();
+		if ((lockedRevision ?? await revisions.ReadMonthAsync(basis.Month)) != basis.InputRevision)
+			throw FrozenPayrollAttendanceBasis.Invalid();
 	}
 
 	public async Task<PayslipDocument> GetCurrentAsync(Guid slipId)
@@ -109,6 +119,7 @@ public partial class PayslipIssuanceService(
 	{
 		if (slip.Status != SalarySlipStatus.Finalized || (await GetCurrentAsync(slip.Id)).Id != previous.Id)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		await deliveryQueue.EnsureDocumentCanChangeAsync(previous.Id);
 		var employee = employeeBatch?.GetValueOrDefault(slip.EmployeeId) ?? await employees.GetAsync(slip.EmployeeId, includeDetails: false);
 		var details = bankBatch == null ? await payrollDetails.GetByEmployeeIdAsync(slip.EmployeeId) : bankBatch.GetValueOrDefault(slip.EmployeeId);
 		var snapshot = await snapshots.GetAsync(slip.EmployeeId, slip.MonthYear);
@@ -124,7 +135,9 @@ public partial class PayslipIssuanceService(
 			JsonSerializer.Serialize(dto), pdfService.Generate(model), previous.Id, reason, requestId,
 			previous.CorrectionBasisVersion, previous.CorrectionBasisJson);
 		await documents.InsertAsync(document);
-		if (school.AutomaticEmail) await deliveryQueue.QueueAsync(document, document.Id, automatic: true);
+		// Whoever completes a correction holds the lock permission, but an approver may not be able to generate payslips.
+		if (school.AutomaticEmail) await deliveryQueue.QueueAsync(document, document.Id, automatic: true,
+			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
 		return document;
 	}
 

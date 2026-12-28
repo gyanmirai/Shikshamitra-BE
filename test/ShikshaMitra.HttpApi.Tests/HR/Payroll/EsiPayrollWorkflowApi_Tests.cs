@@ -211,8 +211,12 @@ internal class EsiPayrollWorkflowScenario(ShikshaMitraApiTestFactory factory) : 
 		(await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{runId}/employees?pageSize=100")).Items.Single(x => x.EmployeeId == id);
 	internal async Task ReviewAsync(Guid runId, Guid id, DateTime month) => await RequireSuccess(await Client.PostAsJsonAsync("/api/payroll/run/reviews",
 		new { month = month.ToString("yyyy-MM"), previewRunId = runId, employeeIds = new[] { id } }));
-	internal Task<HttpResponseMessage> LockAsync(Guid runId, Guid id, DateTime month) => Client.PostAsJsonAsync("/api/payroll/run",
-		new { month = month.ToString("yyyy-MM"), previewRunId = runId, employeeIds = new[] { id } });
+	internal async Task<HttpResponseMessage> LockAsync(Guid runId, Guid id, DateTime month)
+	{
+		var bankAccountId = await PayrollTestHelper.CreatePayrollBankForMonthAsync(Factory, Client, month);
+		return await Client.PostAsJsonAsync("/api/payroll/run",
+			new { month = month.ToString("yyyy-MM"), previewRunId = runId, employeeIds = new[] { id }, bankAccountId });
+	}
 	internal static async Task RequireSuccess(HttpResponseMessage response) =>
 		response.IsSuccessStatusCode.ShouldBeTrue(await response.Content.ReadAsStringAsync());
 

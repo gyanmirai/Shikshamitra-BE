@@ -17,9 +17,9 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
 	[Theory]
-	[InlineData("optional", true)]
-	[InlineData("not-needed", false)]
-	public Task Guardian_access_capability_distinguishes_optional_from_disabled_policy(string access, bool enabled) => RunCertificationScenarioAsync(async () =>
+	[InlineData("optional")]
+	[InlineData("not-needed")]
+	public Task Guardian_access_capability_remains_available_for_explicit_staff_selection(string access) => RunCertificationScenarioAsync(async () =>
 	{
 		var fixture = await CreateOneClickCredentialsCaseAsync("activation", emailEnabled: false,
 			studentAccess: "not-needed", guardianAccess: access);
@@ -27,7 +27,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		using var json = JsonDocument.Parse(JsonSerializer.Serialize(workspace, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
 			DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault }));
 		json.RootElement.TryGetProperty("guardianAccessEnabled", out var capability).ShouldBeTrue();
-		capability.GetBoolean().ShouldBe(enabled);
+		capability.GetBoolean().ShouldBeTrue();
 	});
 
 	[Theory]
@@ -76,7 +76,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			links.ShouldBeEmpty();
 			(await service.GetCredentialsAsync(item.Id)).ParentSibling.ShouldNotBeNull().GuardianAccessSelected.ShouldBeTrue();
 		}
-		else links.ShouldHaveSingleItem().Relationship.ShouldBe("father");
+		else links.ShouldBeEmpty(); // Staff explicitly select an account owner after activation.
 	});
 
 	[Fact]
@@ -156,8 +156,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var guardian = workspace.Recipients.Single(owner => owner.Relationship == "guardian");
 		workspace.ParentSibling.ShouldNotBeNull().GuardianAccessSelected.ShouldBeTrue();
 		guardian.HasLinkedAccount.ShouldBeTrue();
-		guardian.CanEditEmail.ShouldBeFalse();
-		guardian.EmailEditToken.ShouldBeEmpty();
+		guardian.CanEditEmail.ShouldBeTrue("Authorized staff can request a verified login email change.");
+		guardian.EmailEditToken.ShouldNotBeNullOrWhiteSpace();
 		workspace.Recipients.Where(owner => owner.Relationship is "father" or "mother").ShouldAllBe(owner => !owner.HasLinkedAccount && !owner.CanEditEmail);
 		await WithUnitOfWorkAsync(async () =>
 		{
@@ -168,6 +168,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		});
 		workspace = await service.GetCredentialsAsync(workspace.CaseId);
 		workspace.Recipients.Where(owner => owner.AccountType == "guardian").ShouldAllBe(owner => !owner.HasLinkedAccount);
+		workspace.Recipients.Single(owner => owner.Relationship == "guardian").CanEditEmail.ShouldBeFalse();
 		workspace.ParentSibling.ShouldNotBeNull().GuardianAccessSelected.ShouldBeTrue();
 		(await service.GetPortalAccountsAsync(workspace.CaseId)).ShouldHaveSingleItem().UserId.ShouldBe(link.UserId);
 	});

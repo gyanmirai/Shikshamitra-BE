@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees.PersonalInfo;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -11,6 +12,7 @@ using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.BlobStoring;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities;
@@ -23,32 +25,35 @@ namespace ShikshaMitra.HR.Employees.Onboarding;
 [RemoteService(false)]
 public partial class EmployeeApplicationAppService(
 	IRepository<EmployeeApplication, Guid> applicationRepository,
-	IEmployeeRepository employeeRepository,
-	IEmployeeAdditionalDetailsRepository additionalDetailsRepository,
-	EmployeeManager employeeManager,
-	EmployeeDocumentManager employeeDocumentManager,
-	EmployeePersonalInfoCreationWorkflow personalInfoCreationWorkflow,
-	HrPolicyResolver policyResolver,
-	IAcademicYearRepository academicYearRepository,
+	Lazy<IEmployeeRepository> employeeRepository,
+	Lazy<IEmployeeAdditionalDetailsRepository> additionalDetailsRepository,
+	Lazy<EmployeeManager> employeeManager,
+	Lazy<EmployeeDocumentManager> employeeDocumentManager,
+	Lazy<EmployeePersonalInfoCreationWorkflow> personalInfoCreationWorkflow,
+	Lazy<HrPolicyResolver> policyResolver,
+	Lazy<IAcademicYearRepository> academicYearRepository,
 	IBlobContainer blobContainer,
 	IDataFilter dataFilter,
 	IUnitOfWorkManager unitOfWorkManager,
 	IStringEncryptionService stringEncryptionService,
-	IEmployeeOnboardingInvitationEmailService invitationEmailService,
+	Lazy<IEmployeeOnboardingInvitationEmailService> invitationEmailService,
 	IEmployeeInvitationWriteLock invitationWriteLock,
-	EmployeeOnboardingAcademicScopeAssigner academicScopeAssigner,
-	ICompensationRevisionAppService compensationRevisions,
-	IRepository<EmployeeCompensationRevision, Guid> compensationRepository,
+	Lazy<EmployeeOnboardingAcademicScopeAssigner> academicScopeAssigner,
+	Lazy<ICompensationRevisionAppService> compensationRevisions,
+	Lazy<IRepository<EmployeeCompensationRevision, Guid>> compensationRepository,
 	IPayrollInputRevisionStore payrollFence,
-	EmployeePersonalInfoProjection personalInfoProjection,
-	EmployeeActivationReadinessService activationReadiness,
-	EmployeeWorkAssignmentValidator workAssignmentValidator)
+	Lazy<EmployeePersonalInfoProjection> personalInfoProjection,
+	Lazy<EmployeeActivationReadinessService> activationReadiness,
+	Lazy<EmployeeWorkAssignmentValidator> workAssignmentValidator,
+	HrUserScopeAccessService scopes,
+	Lazy<HrNotificationCapture> notifications)
 	: ApplicationService, IEmployeeApplicationAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
 	public async Task<PagedResultDto<EmployeeApplicationListItemDto>> GetListAsync(GetEmployeeApplicationListInput input)
 	{
-		var query = await applicationRepository.GetQueryableAsync();
+		var school = await RequireSchoolScopeAsync();
+		var query = (await applicationRepository.GetQueryableAsync()).Where(x => x.TenantId == school);
 
 		if (input.Status.HasValue)
 		{
@@ -114,9 +119,22 @@ public partial class EmployeeApplicationAppService(
 		await applicationRepository.DeleteAsync(application, autoSave: true);
 	}
 
-	private async Task<EmployeeApplication> GetApplicationAsync(Guid id)
+	// A proposed work assignment cannot establish a candidate's academic access boundary.
+	private async Task<Guid> RequireSchoolScopeAsync()
 	{
-		return await applicationRepository.GetAsync(id)
+		if (CurrentTenant.Id is not Guid school || CurrentUser.Id is not Guid actor)
+			throw new AbpAuthorizationException();
+		var scope = await scopes.GetUserScopeAsync(actor);
+		if (scope.TenantId != school || !HrUserScopeAccess.HasHrWideAccess(scope))
+			throw new AbpAuthorizationException();
+		return school;
+	}
+
+	private async Task<EmployeeApplication> GetApplicationAsync(Guid id, bool forFinalization = false)
+	{
+		var school = await RequireSchoolScopeAsync();
+		if (forFinalization) await payrollFence.LockAsync();
+		return await applicationRepository.GetAsync(x => x.Id == id && x.TenantId == school)
 			?? throw new EntityNotFoundException(typeof(EmployeeApplication), id);
 	}
 }

@@ -206,8 +206,8 @@ public sealed class FeeAssignmentPostgresFactory : FinanceReceiptApiTestFactory
 			using var empty = new NpgsqlCommand("SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')", connection);
 			if ((long)empty.ExecuteScalar()! != 0) throw new InvalidOperationException("Refusing to reuse or reset a populated database.");
 		}
-		services.Configure<AbpDbContextOptions>(options => options.Configure(context => context.DbContextOptions
-			.UseNpgsql(settings.ConnectionString).AddInterceptors(Probe)));
+		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
+			UseTestPostgres(context, settings.ConnectionString).AddInterceptors(Probe)));
 		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(settings.ConnectionString).Options);
 		db.GetService<IRelationalDatabaseCreator>().CreateTables();
 	}

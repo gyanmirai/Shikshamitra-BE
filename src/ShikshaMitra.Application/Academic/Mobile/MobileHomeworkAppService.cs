@@ -82,7 +82,7 @@ public partial class MobileHomeworkAppService(
 		var submitted = s?.SubmissionDate != null;
 		var status = s?.Status switch { SubmissionStatus.Draft => "draft", SubmissionStatus.Reviewed => "checked",
 			SubmissionStatus.Excused => "completed",
-			SubmissionStatus.NeedsReview when s.SubmissionDate.HasValue => "submitted",
+			SubmissionStatus.NeedsReview when s.SubmissionDate.HasValue => editable ? "submittedEditable" : "submitted",
 			SubmissionStatus.Submitted or SubmissionStatus.Late => editable ? "submittedEditable" : "submitted",
 			_ => now > w.Due ? "late" : "pending" };
 		return new() { Id = w.Id, SubjectId = w.SubjectId, SubjectName = subjectName, Title = w.Title, Description = w.Description,

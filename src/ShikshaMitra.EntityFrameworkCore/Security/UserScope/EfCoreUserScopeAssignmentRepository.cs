@@ -24,10 +24,14 @@ public class EfCoreUserScopeAssignmentRepository :
     EfCoreRepository<ShikshaMitraDbContext, UserScopeAssignment, Guid>,
     IUserScopeAssignmentRepository
 {
+	private readonly IDbContextProvider<EmployeeDirectoryDbContext> _directory;
+
     public EfCoreUserScopeAssignmentRepository(
-        IDbContextProvider<ShikshaMitraDbContext> dbContextProvider)
+		IDbContextProvider<ShikshaMitraDbContext> dbContextProvider,
+		IDbContextProvider<EmployeeDirectoryDbContext> directory)
         : base(dbContextProvider)
     {
+		_directory = directory;
     }
 
     public async Task<List<UserScopeAssignment>> GetUserAssignmentsAsync(
@@ -160,8 +164,8 @@ public class EfCoreUserScopeAssignmentRepository :
         Guid standardId,
         CancellationToken cancellationToken = default)
     {
-        var dbContext = await GetDbContextAsync();
-        var baseQuery = await GetQueryableAsync();
+		var dbContext = await _directory.GetDbContextAsync();
+		var baseQuery = dbContext.Set<UserScopeAssignment>().AsNoTracking();
 
         // Resolve the standard's full hierarchy to enforce year/parent constraints for wildcard assignments.
         var standardScope = await (

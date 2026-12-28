@@ -5,9 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Policies;
-using ShikshaMitra.TenantSettings;
 using Volo.Abp;
 using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
@@ -15,6 +13,7 @@ using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
 using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -24,10 +23,11 @@ public class PayrollLateArrivalDeductionAdjustmentService(
 	IGuidGenerator guidGenerator,
 	ICurrentTenant currentTenant,
 	IDataFilter dataFilter,
-	IAsyncQueryableExecuter asyncExecuter, EmployeeShiftResolver shiftResolver)
+	IAsyncQueryableExecuter asyncExecuter,
+	IUnitOfWorkManager unitOfWorkManager)
 	: ITransientDependency
 {
-	public async Task SyncAsync(
+	public async Task<IReadOnlySet<Guid>> SyncAsync(
 		string internalMonthYear,
 		int year,
 		int month,
@@ -36,15 +36,13 @@ public class PayrollLateArrivalDeductionAdjustmentService(
 		IReadOnlyDictionary<Guid, EmployeeWorkSchedule> shiftsById,
 		IReadOnlyDictionary<Guid, HrResolvedPolicies> policiesByEmployee)
 	{
+		var changedEmployees = new HashSet<Guid>();
 		var employeeIds = employees.Select(x => x.Id).Distinct().ToList();
 		if (employeeIds.Count == 0)
 		{
-			return;
+			return changedEmployees;
 		}
 
-		var monthStart = new DateOnly(year, month, 1);
-		var assignmentRows = await shiftResolver.LoadAsync(employeeIds, monthStart, monthStart.AddMonths(1).AddDays(-1));
-		var schedules = assignmentRows.GroupBy(x => x.EmployeeId).ToDictionary(x => x.Key, x => new EmployeeWorkSchedule(x.ToList()));
 		var lockedEmployeeIds = await GetLockedEmployeeIdsAsync(internalMonthYear, employeeIds);
 		var existingAdjustments = await GetExistingAdjustmentsAsync(internalMonthYear, employeeIds);
 		var desiredByEmployee = new Dictionary<Guid, PayrollLateArrivalDeductionCalculation>();
@@ -65,7 +63,7 @@ public class PayrollLateArrivalDeductionAdjustmentService(
 				attendanceByEmployee.TryGetValue(employee.Id, out var attendanceRecords)
 					? attendanceRecords
 					: [],
-				schedules.GetValueOrDefault(employee.Id),
+				shiftsById.GetValueOrDefault(employee.Id),
 				policies.AttendancePolicy);
 
 			if (desired != null)
@@ -84,6 +82,9 @@ public class PayrollLateArrivalDeductionAdjustmentService(
 
 			if (desiredByEmployee.TryGetValue(existing.EmployeeId, out var desired))
 			{
+				updatedSourceIds.Add(desired.SourceId);
+				if (IsCurrent(existing, desired)) continue;
+
 				existing.IsDeleted = false;
 				existing.DeletionTime = null;
 				existing.DeleterId = null;
@@ -98,15 +99,13 @@ public class PayrollLateArrivalDeductionAdjustmentService(
 					isEarning: false,
 					PayrollLateArrivalDeductionCalculator.AdjustmentReason,
 					desired.Description);
-				await payrollAdjustmentRepository.UpdateAsync(existing, autoSave: true);
-				updatedSourceIds.Add(desired.SourceId);
+				await payrollAdjustmentRepository.UpdateAsync(existing);
+				changedEmployees.Add(existing.EmployeeId);
 			}
-			else
+			else if (!existing.IsDeleted)
 			{
-				if (!existing.IsDeleted)
-				{
-					await payrollAdjustmentRepository.DeleteAsync(existing, autoSave: true);
-				}
+				await payrollAdjustmentRepository.DeleteAsync(existing);
+				changedEmployees.Add(existing.EmployeeId);
 			}
 		}
 
@@ -125,9 +124,22 @@ public class PayrollLateArrivalDeductionAdjustmentService(
 				PayrollAdjustmentSourceTypes.LateArrivalSalaryDeduction,
 				desired.SourceId,
 				isSystemGenerated: true);
-			await payrollAdjustmentRepository.InsertAsync(adjustment, autoSave: true);
+			await payrollAdjustmentRepository.InsertAsync(adjustment);
+			changedEmployees.Add(desired.EmployeeId);
 		}
+
+		// Flush the derived lines together inside the preview transaction before rereading changed staff.
+		if (changedEmployees.Count > 0) await unitOfWorkManager.Current!.SaveChangesAsync();
+		return changedEmployees;
 	}
+
+	private static bool IsCurrent(PayrollAdjustment line, PayrollLateArrivalDeductionCalculation desired) =>
+		!line.IsDeleted && line.DeletionTime == null && line.DeleterId == null &&
+		line.IsSystemGenerated && line.SourceId == desired.SourceId &&
+		!line.IsEarning && line.EarningComponentId == null &&
+		line.Amount == desired.Amount && line.Description == desired.Description &&
+		line.Name == PayrollLateArrivalDeductionCalculator.AdjustmentName &&
+		line.Reason == PayrollLateArrivalDeductionCalculator.AdjustmentReason;
 
 	private async Task<HashSet<Guid>> GetLockedEmployeeIdsAsync(
 		string internalMonthYear,
@@ -137,9 +149,9 @@ public class PayrollLateArrivalDeductionAdjustmentService(
 		var rows = await asyncExecuter.ToListAsync(query.Where(x =>
 			x.MonthYear == internalMonthYear &&
 			x.IsLocked &&
-			employeeIds.Contains(x.EmployeeId)));
+			employeeIds.Contains(x.EmployeeId)).Select(x => x.EmployeeId));
 
-		return rows.Select(x => x.EmployeeId).ToHashSet();
+		return rows.ToHashSet();
 	}
 
 	private async Task<List<PayrollAdjustment>> GetExistingAdjustmentsAsync(
@@ -154,12 +166,5 @@ public class PayrollLateArrivalDeductionAdjustmentService(
 				x.SourceType == PayrollAdjustmentSourceTypes.LateArrivalSalaryDeduction &&
 				employeeIds.Contains(x.EmployeeId)));
 		}
-	}
-
-	private static EmployeeWorkSchedule? ResolveShift(
-		Employee employee,
-		IReadOnlyDictionary<Guid, EmployeeWorkSchedule> shiftsById)
-	{
-		return shiftsById.GetValueOrDefault(employee.Id);
 	}
 }

@@ -67,18 +67,17 @@ internal static class HRDashboardDailyStatusProjection
 		return counts;
 	}
 
+	internal static bool MatchesSearch(string name, string? code, string search) =>
+		name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+		code?.Contains(search, StringComparison.OrdinalIgnoreCase) == true;
+
 	internal static HRDashboardStaffPageDto Page(
 		List<HRDashboardStaffDto> rows, HRDashboardStaffInput input, string date, DateTimeOffset generatedAt)
 	{
 		var filtered = rows.AsEnumerable();
-		if (!string.IsNullOrWhiteSpace(input.Search))
-		{
-			var search = input.Search.Trim();
-			filtered = filtered.Where(x =>
-				x.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-				x.EmployeeCode.Contains(search, StringComparison.OrdinalIgnoreCase));
-		}
-		if (!string.IsNullOrWhiteSpace(input.Status))
+		if (input.Status == "Review")
+			filtered = filtered.Where(x => x.ReviewFlags.Count > 0);
+		else if (!string.IsNullOrWhiteSpace(input.Status))
 			filtered = filtered.Where(x => x.Status.ToString() == input.Status);
 		var ordered = input.Sorting switch
 		{

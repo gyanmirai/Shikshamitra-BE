@@ -110,6 +110,7 @@ public partial class AdmissionParentRegistrationPublicAppService(AdmissionParent
 				grant.RecordOperation(input.IdempotencyKey, fingerprint);
 				await data.Repo<AdmissionParentRegistration>().UpdateAsync(grant, false);
 				// Application CAS participates even for proposals/documents; staff can still save normally.
+				application.RecordRelatedChange();
 				await data.Repo<AdmissionApplication>().UpdateAsync(application, false);
 				await work.SaveChangesAsync();
 				if (grant.ProposalBaseline != null)

@@ -5,5 +5,5 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<LibraryCatalogueConfiguration> LibraryCatalogueConfigurations { get; set; } = null!;
+	public DbSet<LibraryCatalogueConfiguration> LibraryCatalogueConfigurations => Set<LibraryCatalogueConfiguration>();
 }

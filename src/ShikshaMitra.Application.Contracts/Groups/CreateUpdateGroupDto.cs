@@ -225,6 +225,9 @@ public class CreateStudentRuleDto
     [Required]
     public RuleOperator Operator { get; set; }
 
+    [EnumDataType(typeof(RuleConjunction))]
+    public RuleConjunction Conjunction { get; set; } = RuleConjunction.And;
+
     [Required]
     [StringLength(500)]
     public string Value { get; set; } = string.Empty;
@@ -240,6 +243,9 @@ public class CreateEmployeeRuleDto
 
     [Required]
     public RuleOperator Operator { get; set; }
+
+    [EnumDataType(typeof(RuleConjunction))]
+    public RuleConjunction Conjunction { get; set; } = RuleConjunction.And;
 
     [Required]
     [StringLength(500)]

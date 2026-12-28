@@ -6,12 +6,16 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees.Documents;
 using ShikshaMitra.HR.Employees.Settings;
+using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Uow;
 using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
@@ -232,6 +236,54 @@ public class EmployeeDocumentApi_Tests : ShikshaMitraApiTestBase
 		page!.TotalCount.ShouldBe(checklist.TotalCount);
 		page.Items.Count.ShouldBe(1);
 	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task A_document_type_with_staff_files_cannot_be_deleted()
+	{
+		var employee = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "DocTypeInUse");
+		var definition = await EmployeeTestHelper.CreateDocumentConfigAsync(Client);
+		using (var upload = BuildDocumentUpload(definition.Id, "kept.pdf"))
+			(await Client.PostAsync(Url(employee), upload)).StatusCode.ShouldBe(HttpStatusCode.Created);
+
+		var refused = await Client.DeleteAsync($"/api/employees/documents/{definition.Id}");
+
+		await refused.ShouldRejectAsync("HR:Employee:010049");
+		(await Client.GetAsync($"/api/employees/documents/{definition.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK);
+		var kept = await ReadChecklistAsync(employee);
+		kept.Items.Single(item => item.Id == definition.Id).UploadedDoc!.FileName.ShouldBe("kept.pdf");
+
+		await Client.DeleteAsync($"{Url(employee)}/{kept.Items.Single(item => item.Id == definition.Id).UploadedDoc!.DocumentId}");
+		(await Client.DeleteAsync($"/api/employees/documents/{definition.Id}")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task A_file_whose_document_type_was_already_deleted_stays_in_the_checklist()
+	{
+		var employee = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "DocTypeGone");
+		var definition = await EmployeeTestHelper.CreateDocumentConfigAsync(Client);
+		using (var upload = BuildDocumentUpload(definition.Id, "orphaned.pdf"))
+			(await Client.PostAsync(Url(employee), upload)).StatusCode.ShouldBe(HttpStatusCode.Created);
+		var before = await ReadChecklistAsync(employee);
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			await scope.ServiceProvider.GetRequiredService<IDocumentSettingRepository>().DeleteAsync(definition.Id);
+			await unit.CompleteAsync();
+		}
+
+		var checklist = await ReadChecklistAsync(employee);
+
+		checklist.TotalCount.ShouldBe(before.TotalCount);
+		var file = checklist.Items.Single(item => item.IsUnclassified);
+		file.UploadedDoc!.FileName.ShouldBe("orphaned.pdf");
+	}
+
+	private async Task<Volo.Abp.Application.Dtos.PagedResultDto<EmployeeDocumentChecklistItemDto>> ReadChecklistAsync(Guid employee) =>
+		(await Client.GetFromJsonAsync<Volo.Abp.Application.Dtos.PagedResultDto<EmployeeDocumentChecklistItemDto>>(
+			Url(employee) + "/checklist?page=1&pageSize=100", JsonOptions))!;
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]

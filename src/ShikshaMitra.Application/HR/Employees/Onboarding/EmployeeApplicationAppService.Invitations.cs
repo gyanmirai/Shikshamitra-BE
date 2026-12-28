@@ -18,15 +18,16 @@ public partial class EmployeeApplicationAppService
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Add)]
 	public async Task<EmployeeApplicationInviteDto> CreateAsync(CreateEmployeeApplicationInviteDto input)
 	{
-		if (!CurrentTenant.Id.HasValue)
-			throw new Volo.Abp.Authorization.AbpAuthorizationException();
-		var workAssignment = input.WorkAssignment == null ? null : await workAssignmentValidator.ValidateAsync(input.WorkAssignment);
+		// Do not hold the request transaction across the independent invite insert.
+		using (unitOfWorkManager.Begin(requiresNew: true, isTransactional: false))
+			await RequireSchoolScopeAsync();
+		var workAssignment = input.WorkAssignment == null ? null : await workAssignmentValidator.Value.ValidateAsync(input.WorkAssignment);
 
 		var token = CreateRawToken();
 		var now = Clock.Now;
 		var publicPath = CreatePublicPath(token);
 		var application = await InsertInvitationWithRetryAsync(input, token, now, workAssignment);
-		var emailResult = await invitationEmailService.SendInvitationAsync(application, publicPath);
+		var emailResult = await invitationEmailService.Value.SendInvitationAsync(application, publicPath);
 		return CreateInviteResponse(application, token, emailResult);
 	}
 
@@ -86,7 +87,7 @@ public partial class EmployeeApplicationAppService
 
 	private async Task EnsureInviteEmailAvailableAsync(string normalizedEmail)
 	{
-		var employeeQuery = await employeeRepository.GetQueryableAsync();
+		var employeeQuery = await employeeRepository.Value.GetQueryableAsync();
 		if (await AsyncExecuter.AnyAsync(employeeQuery.Where(x => x.Email != null && x.Email.ToLower() == normalizedEmail)))
 		{
 			throw new BusinessException(
@@ -131,7 +132,7 @@ public partial class EmployeeApplicationAppService
 			now.AddDays(TokenExpiryDays),
 			now);
 		application = await applicationRepository.UpdateAsync(application, autoSave: true);
-		var emailResult = await invitationEmailService.SendInvitationAsync(application, publicPath);
+		var emailResult = await invitationEmailService.Value.SendInvitationAsync(application, publicPath);
 		return CreateInviteResponse(application, token, emailResult);
 	}
 

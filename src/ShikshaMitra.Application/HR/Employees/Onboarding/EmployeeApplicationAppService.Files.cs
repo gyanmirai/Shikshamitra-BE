@@ -97,7 +97,7 @@ public partial class EmployeeApplicationAppService
 			fileName,
 			content,
 			application.ResumeSize ?? content.Length);
-		await employeeDocumentManager.AddDocumentsAsync(employeeId, [
+		await employeeDocumentManager.Value.AddDocumentsAsync(employeeId, [
 			new EmployeeDocumentData
 			{
 				FileName = fileName,

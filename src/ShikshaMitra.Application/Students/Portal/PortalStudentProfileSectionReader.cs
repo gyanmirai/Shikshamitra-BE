@@ -1,8 +1,10 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using ShikshaMitra.Students.Records;
+using ShikshaMitra.Students.Compliance;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
@@ -31,6 +33,18 @@ public class PortalStudentProfileSectionReader(StudentRecordCurrentRuleReader ge
 			_ => null
 		};
 		// Only schema-bound property paths are projected from this internal object into the response.
-		return value == null ? new() : JsonSerializer.SerializeToNode(value, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
+		var result = value == null ? new JsonObject() : JsonSerializer.SerializeToNode(value, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
+		MaskIdentifiers(result);
+		return result;
+	}
+
+	private static void MaskIdentifiers(JsonObject values)
+	{
+		foreach (var property in values.ToArray())
+		{
+			if (property.Value is JsonObject child) MaskIdentifiers(child);
+			else if (property.Value is JsonValue raw && property.Key is "adharNo" or "aadharNo" or "aadhaarNo" or "panNo" or "accountNo")
+				values[property.Key] = StudentSensitiveValue.Mask(raw.ToString());
+		}
 	}
 }

@@ -53,12 +53,18 @@ public class PayslipCtcSettlement_Tests
 		var sourceMonth = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var targetMonth = sourceMonth.AddMonths(1);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(api, "PaidCtcSettlement_" + monthlyBudget, dateOfJoining: sourceMonth);
+		var colleague = await EmployeeTestHelper.CreateEmployeeAsync(api, "UnlockedColleague", dateOfJoining: sourceMonth);
 		await workflow.EnrollAsync(employee.Id, "1234567890");
+		await workflow.EnrollAsync(colleague.Id, "2345678901");
 		await workflow.SaveCompensationAsync(employee.Id, sourceMonth, "EMPLOYER_COST", monthlyBudget);
-		await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.ActivateAsync(employee.Id));
-		await workflow.SeedAttendanceAsync(employee.Id, sourceMonth);
-		await workflow.SeedAttendanceAsync(employee.Id, targetMonth);
-		await SetTargetAttendanceFixtureAsync(factory, employee.Id, targetMonth, EmployeeAttendanceStatusType.FullDayLeave);
+		await workflow.SaveCompensationAsync(colleague.Id, sourceMonth, "GROSS", 8000m);
+		foreach (var staff in new[] { employee, colleague })
+		{
+			await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.ActivateAsync(staff.Id));
+			await workflow.SeedAttendanceAsync(staff.Id, sourceMonth);
+			await workflow.SeedAttendanceAsync(staff.Id, targetMonth);
+		}
+		await SetAttendanceFixtureAsync(factory, employee.Id, targetMonth, EmployeeAttendanceStatusType.FullDayLeave);
 
 		var source = await workflow.CalculateAsync(sourceMonth);
 		var originalItem = await workflow.EmployeeAsync(source.Id, employee.Id);
@@ -118,15 +124,19 @@ public class PayslipCtcSettlement_Tests
 		(await workflow.EmployeeAsync(zeroTarget.Id, employee.Id)).NetPay.ShouldBe(0);
 		await AssertOriginalAsync();
 
-		await SetTargetAttendanceFixtureAsync(factory, employee.Id, targetMonth, EmployeeAttendanceStatusType.Present);
+		// An unlocked colleague's attendance can change the source month without changing the paid slip.
+		await SetAttendanceFixtureAsync(factory, colleague.Id, sourceMonth, EmployeeAttendanceStatusType.FullDayLeave);
+		(await workflow.StatusAsync(zeroTarget.Id)).IsCurrent.ShouldBeTrue();
 		response = await api.PostAsJsonAsync(settleUrl, Request(zeroTarget.Id), json);
 		await response.ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 		reviewed = await CalculateAndReviewAsync(retained.ConcurrencyStamp);
 		Money(reviewed.Candidate!.NetPay).ShouldBe(Money(candidate.NetPay));
 		Money(reviewed.Candidate.EmployerCost).ShouldBe(Money(candidate.EmployerCost));
+
+		await SetAttendanceFixtureAsync(factory, employee.Id, targetMonth, EmployeeAttendanceStatusType.Present);
+		(await workflow.StatusAsync(zeroTarget.Id)).IsCurrent.ShouldBeFalse();
 		response = await api.PostAsJsonAsync(settleUrl, Request(zeroTarget.Id), json);
-		response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollPreviewStale);
+		await response.ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 
 		var target = await workflow.CalculateAsync(targetMonth);
 		var before = await workflow.EmployeeAsync(target.Id, employee.Id);
@@ -221,7 +231,7 @@ public class PayslipCtcSettlement_Tests
 		if (exempt) amount.ShouldBe(0);
 		else amount.ShouldBeGreaterThan(0);
 	}
-	private static async Task SetTargetAttendanceFixtureAsync(PayslipPostgresTestFactory factory,
+	private static async Task SetAttendanceFixtureAsync(PayslipPostgresTestFactory factory,
 		Guid employeeId, DateTime month, EmployeeAttendanceStatusType status)
 	{
 		using var scope = factory.Services.CreateScope();
@@ -233,7 +243,7 @@ public class PayslipCtcSettlement_Tests
 		foreach (var attendance in await repository.GetListAsync(x => x.EmployeeId == employeeId && x.AttendanceDate >= start && x.AttendanceDate < end))
 		{
 			attendance.StatusType = status;
-			attendance.Remarks = "Owned disposable CTC target attendance fixture";
+			attendance.Remarks = "Owned disposable CTC attendance fixture";
 			await repository.UpdateAsync(attendance);
 		}
 		await unit.CompleteAsync();

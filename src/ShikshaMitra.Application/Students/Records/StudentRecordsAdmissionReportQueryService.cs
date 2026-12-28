@@ -36,17 +36,38 @@ public class StudentRecordsAdmissionReportQueryService(
 	{
 		var cohort = await GetCohortAsync(input);
 		var isNewAdmissions = input.ReportType == StudentOperationalReportTypes.NewAdmissions;
+		var enhanced = input.ListFilters != null;
 		var result = new StudentRecordReportPreviewDto
 		{
 			AsOf = new DateTimeOffset(Clock.Now.ToUniversalTime()),
-			Columns = ["Student", "GR number", "Board", "Medium", "Class", "Division", isNewAdmissions ? ActivationDateColumn : TrackColumn],
+			Columns = enhanced ? (isNewAdmissions ? ["GR Number", "Student", "Board", "Medium", "Class", "Division", "Admission Type", "Activation Date", "Source"] :
+				["GR Number", "Student", "Board", "Medium", "Class", "Division", "Admission Type"]) :
+				["Student", "GR number", "Board", "Medium", "Class", "Division", isNewAdmissions ? ActivationDateColumn : TrackColumn],
 			TotalCount = await AsyncExecuter.LongCountAsync(cohort),
 			ExportSubjects = []
 		};
-		if (isNewAdmissions) result.Columns.Add("Source");
-		if (input.SkipCount >= result.TotalCount) return result;
+		if (isNewAdmissions && !enhanced) result.Columns.Add("Source");
 
 		var people = await WithPlacementAsync(cohort, input.AcademicYearId!.Value);
+		if (enhanced && isNewAdmissions)
+		{
+			result.Summary = new() { ["New Students"] = (int)result.TotalCount };
+			var classTotals = await AsyncExecuter.ToListAsync(people.GroupBy(row => new { row.Board, row.Medium, row.Class })
+				.Select(group => new { group.Key.Board, group.Key.Medium, group.Key.Class, Count = group.Count() }));
+			foreach (var group in classTotals.OrderBy(row => row.Board).ThenBy(row => row.Medium).ThenBy(row => row.Class))
+				result.Summary[string.Join(" · ", new[] { group.Board is { } board ? EducationBoardNames.DisplayName(board) : "Unassigned board",
+					group.Medium ?? "Unassigned medium", group.Class ?? "Unassigned class" })] = group.Count;
+		}
+		else if (enhanced)
+		{
+			var counts = await AsyncExecuter.ToListAsync(cohort.GroupBy(row => row.Track)
+				.Select(group => new { Track = group.Key, Count = group.Count() }));
+			result.Summary = new() { ["Total Students"] = (int)result.TotalCount };
+			foreach (var track in Enum.GetValues<AdmissionTrack>())
+				result.Summary[track == AdmissionTrack.Rte ? "RTE" : track.ToString()] = counts.FirstOrDefault(row => row.Track == track)?.Count ?? 0;
+			result.Summary["Not Recorded"] = counts.FirstOrDefault(row => row.Track == null)?.Count ?? 0;
+		}
+		if (input.SkipCount >= result.TotalCount) return result;
 		var ordered = isNewAdmissions
 			? people.OrderByDescending(row => row.ActivatedAt).ThenBy(row => row.StudentId)
 			: people.OrderBy(row => row.Board == null).ThenBy(row => row.Board).ThenBy(row => row.Medium)
@@ -60,7 +81,7 @@ public class StudentRecordsAdmissionReportQueryService(
 			var row = new Dictionary<string, string?>
 			{
 				["Student"] = student.Name ?? "Restricted student",
-				["GR number"] = student.GrNumber,
+				[enhanced ? "GR Number" : "GR number"] = student.GrNumber,
 				["Board"] = student.Board is { } board ? EducationBoardNames.DisplayName(board) : "Unassigned board",
 				["Medium"] = student.Medium ?? "Unassigned medium",
 				["Class"] = student.Class ?? "Unassigned class",
@@ -68,10 +89,11 @@ public class StudentRecordsAdmissionReportQueryService(
 			};
 			if (isNewAdmissions)
 			{
-				row[ActivationDateColumn] = subject.OccurrenceDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+				row[enhanced ? "Activation Date" : ActivationDateColumn] = subject.OccurrenceDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 				row["Source"] = student.Direct ? "Direct registration" : "Inquiry";
+				if (enhanced) row["Admission Type"] = student.Track == AdmissionTrack.Rte ? "RTE" : student.Track?.ToString() ?? "Not recorded";
 			}
-			else row[TrackColumn] = student.Track == AdmissionTrack.Rte ? "RTE" : student.Track?.ToString() ?? "Not recorded";
+			else row[enhanced ? "Admission Type" : TrackColumn] = student.Track == AdmissionTrack.Rte ? "RTE" : student.Track?.ToString() ?? "Not recorded";
 			result.Rows.Add(row);
 			result.ExportSubjects.Add(subject);
 		}
@@ -99,8 +121,10 @@ public class StudentRecordsAdmissionReportQueryService(
 		var yearId = input.AcademicYearId!.Value;
 		var (start, end) = AdmissionReportCriteria.LocalWindow(new AdmissionReportInput { From = input.AdmissionFrom, To = input.AdmissionTo });
 		var students = await directory.GetPopulationAsync(new() { Population = "All" });
-		var scopedEnrollments = await enrollmentScope.FilterHierarchyAsync(await enrollmentScope.GetQueryableAsync(), input.BoardId, input.MediumId);
+		var scopedEnrollments = await enrollmentScope.FilterReportScopeAsync(await enrollmentScope.GetQueryableAsync(), input);
 		var sources = await FreshApplicationsAsync();
+		var tenantOfferings = (await offerings.GetQueryableAsync()).Where(item => item.TenantId == CurrentTenant.Id);
+		var types = (input.ListFilters?.AdmissionTypes ?? []).Select(Enum.Parse<AdmissionTrack>).ToArray();
 		var scopedApplications = await applicationScope.GetScopedApplicationsAsync();
 		var cases = StudentOnboardingAppService.ApplyCaseScope((await onboardingCases.GetQueryableAsync())
 			.Where(item => item.TenantId == CurrentTenant.Id && item.AcademicYearId == yearId &&
@@ -110,18 +134,18 @@ public class StudentRecordsAdmissionReportQueryService(
 			join student in students on enrollment.StudentId equals student.Id
 			join setup in cases on enrollment.OnboardingCaseId equals (Guid?)setup.Id
 			join application in sources on setup.ApplicationId equals application.Id
+			join offering in tenantOfferings on application.AdmissionOfferingId equals offering.Id
 			let activatedAt = events.Where(item => item.OnboardingCaseId == setup.Id).Select(item => (DateTime?)item.CreationTime).Min()
 			where enrollment.AcademicYearId == yearId && setup.StudentEnrollmentId == enrollment.Id &&
 				setup.StudentId == student.Id && setup.OfferingId == application.AdmissionOfferingId &&
 				application.OnboardingCaseId == setup.Id && application.StudentId == student.Id &&
 				scopedApplications.Any(item => item.Id == application.Id) &&
-				(!input.StandardId.HasValue || enrollment.StandardId == input.StandardId) &&
-				(!input.DivisionId.HasValue || enrollment.DivisionId == input.DivisionId) &&
+				(types.Length == 0 || Enumerable.Contains(types, offering.Track)) &&
 				activatedAt >= start && activatedAt < end
 			select new AdmissionPlacement
 			{
 				Student = student, Enrollment = enrollment, SourceId = enrollment.Id, AdmissionSourceId = setup.Id,
-				ActivatedAt = activatedAt, Direct = application.InquiryId == null
+				ActivatedAt = activatedAt, Direct = application.InquiryId == null, Track = offering.Track
 			};
 	}
 
@@ -170,6 +194,13 @@ public class StudentRecordsAdmissionReportQueryService(
 				Student = member.Student, Enrollment = member.Enrollment, SourceId = member.Enrollment.Id,
 				AdmissionSourceId = originalSourceId, Track = track
 			};
+		if (input.ListFilters?.AdmissionTypes is { } types)
+		{
+			if (types.Length == 0) return matched;
+			var includeMissing = types.Contains("NotRecorded");
+			var selected = types.Where(type => type != "NotRecorded").Select(Enum.Parse<AdmissionTrack>).ToArray();
+			return matched.Where(row => row.Track.HasValue ? Enumerable.Contains(selected, row.Track.Value) : includeMissing);
+		}
 		return input.AdmissionTrack switch
 		{
 			null => matched,

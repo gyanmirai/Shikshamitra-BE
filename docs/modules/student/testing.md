@@ -3,7 +3,7 @@ module: student
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-11-24
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -15,6 +15,15 @@ audience: humans-and-agents
 - `StudentProfileTimetable_Tests` distinguishes two students assigned to different choices in one elective period and blocks unapproved or inconsistent choices.
 - `Academic_profile_HTTP` cases cover the Student and Academic grants, placement scope, and the saved timetable from a prior enrollment year. The Records foreign-tenant case covers the new read boundary.
 - Profile learning-task and exam Application tests cover student-specific submissions, assigned electives, exam date eligibility, released results and withholding. Run the existing mobile cases when shared Academic readers change.
+
+## Student Profile Transport validation
+
+```powershell
+dotnet test test/ShikshaMitra.Application.Tests --filter 'FullyQualifiedName~TransportStudentProfile_Tests'
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Student_transport_profile_requires_both_read_permissions_and_preserves_exact_student_states'
+```
+
+The Application cases verify legacy direction handling, exclusive effective dates, seat labels and recorded rider states. The isolated SQLite HTTP regression verifies both mandatory View permissions, wrong-year denial, empty/pending/active states, independent fare and attendance visibility, actual recorded drop-off, and missing-vehicle attention. The focused local runs passed 4/4 and 1/1 respectively; the HTTP evidence is `student-transport-profile-fixed.trx`. This does not establish deployed authorization, production p95 performance or browser acceptance.
 
 ## Student attendance notifications
 
@@ -37,11 +46,23 @@ Verify that drafting and replay produce no extra notice, correction before dispa
 
 ## Admissions family emails
 
+`AdmissionInquiryQualificationEmail_Tests`, `AdmissionInquiryEmailQueue_Tests` and the runtime qualification and public acknowledgement scenarios cover first intent, both email types, future retries, terminal and interrupted states, tenant filtering, and advancing past a changed due batch. Validate the due-time migration against existing intent metadata in a disposable PostgreSQL database and check that the due-only query uses `IX_AdmissionInquiries_NextEmailDueAt`.
+
 Run the application tests matching `DocumentReminder`, `AdmissionFamilyPrepare` and `AdmissionFamilyPublish`. They cover writable parent requests, stale inputs, draft reuse, approval, private-link delivery through a substitute mail transport, and protection of retired decision email campaigns. Verify the document reminder review dialog with a sample application in Codex Browser. Mailbox arrival requires a separate environment check with a consented test account.
+
+## Admission application concurrency
+
+Run the runtime document replacement, physical receipt, assessment scheduling, parent registration reactivation, parent proposal/draft and seat reservation tests. They check that related writes renew the application stamp, fresh reads return that version, stale commands preserve committed evidence, and accepted retries retain the same version. Retain joining-date and form correction regressions for version checks across Finance and Registration.
+
+## Pre-enrollment compliance preservation
+
+`StudentRecordsAuthorizationApi_Tests.Pending_registration_general_edit_preserves_compliance_and_requires_sensitive_permission_for_identity_changes` covers general edits with omitted identifiers, masked Aadhaar, echoed APAAR/PEN, a caller without compliance View, refused sensitive changes and an authorized partial identity correction. Retain the Admission identifier sync-state and operational Records write-guard regressions.
 
 ## Combined Approval and Finalization
 
 `AdmissionWorkflowRuntimeIntegration_ApproveAndFinalize_Tests.cs` covers read-only readiness, terminal-stage projection, one-click approval/stage completion/Student and case linkage, no fabricated contact verification, successful retry, missing identity or guardian, structured-parent-only contact, stale stamps, duplicate resolution, unfinished preceding stages, retained nonterminal conditional Approval, and explicit database transaction rollback. Its Finance scenario records a real test payment through the Finance owner, proves Student linkage rolls back with approval, then retries with the same due identity and confirmed amount.
+
+`Final_decision_cannot_be_bypassed_and_remains_available_for_an_authorized_decision` checks emergency override with and without skip, historical optional final Approval, waitlisted status, preserved application stamp, active stage and audit history, and subsequent normal approval and finalization.
 
 Run the `Combined_approval` Application filter with `AdmissionApplicationDecisionContract_Tests`, legacy certification/contact and document-finalization cases, and settled Finance handoff coverage. Run `AdmissionApproveAndFinalizeApiContract_Tests` for endpoint/query and authorization metadata. HTTP metadata checks do not establish authenticated network acceptance. Use `.artifacts/approve-finalize` to keep the active local Host outputs independent; a source build does not refresh the running Host.
 
@@ -946,6 +967,9 @@ powershell -ExecutionPolicy Bypass -File scripts/docs/validate-docs.ps1 -Module 
 git diff --check
 ```
 
+Run `StudentRecordMidnightSchedule_Tests` in the HTTP API test project with `STUDENT_RECORDS_APPLICATION_POSTGRES` pointing to a new disposable loopback database named `records_tests_*`.
+The scheduler must skip application activation before a change is due and after completion, and must recheck the actor when applying the change.
+
 ### Final automated evidence (2026-10-01)
 
 | Check | Result and limits |
@@ -1567,7 +1591,9 @@ Local browser verification used this build to create and edit synthetic INQ-2026
 - No migration, live payment or Finance module change is involved. Existing stored workflow JSON/history is retained; only draft normalization strips retired configuration. The existing paymentCompletion API envelope reports operational readiness capabilities, not configurable rules. Rebuild/restart the debugger Host to serve the new implementation locally.
 ## School Exit validation
 
-`StudentSchoolExitOutstanding_Tests` exercises the exact reviewable-owner whitelist, mandatory recorded approval evidence and stale evidence after increased debt/new books. `StudentSchoolExitIntegration_Tests` adds direct-policy pending-book approval enforcement, requester separation, unchanged library/roster state, missing Finance evidence and tenant isolation. Run alongside existing Records transition/proration regressions:
+The `Records_pending_exit_` Application scenarios cover an outdated pending exit after a historical promotion, visible list/detail and unavailable summary with requester cancellation, new and already-scheduled promotions blocked until the exit is cancelled, and an opened renewal checklist blocked from activation by a later exit request.
+
+`StudentSchoolExitOutstanding_Tests` exercises the exact reviewable-owner whitelist, mandatory recorded approval evidence and stale evidence after increased debt/new books. `StudentSchoolExitIntegration_Tests` covers direct administrator execution with recorded outstanding-book evidence, ordinary staff approval even under a Direct policy, requester separation, unchanged library obligations, missing Finance evidence and tenant isolation. Run alongside existing Records transition/proration regressions:
 
 ```powershell
 dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~StudentSchoolExit|FullyQualifiedName~Record_transition|FullyQualifiedName~WithdrawalProration" -p:UseSharedCompilation=false
@@ -1721,6 +1747,14 @@ Run `Certificate_branding_is_opt_in_and_issued_and_duplicate_reads_keep_the_save
 
 The focused branding and governance run passed all 12 cases with no skips on 16 November 2026 (`.artifacts/certificate-branding-be-green.log`). After correcting the signature fixture's required principal details, the red run reproduced absent preview branding before hydration was implemented. This is isolated local integration evidence, not deployed acceptance.
 
+## Held scheduled promotion batches
+
+`Records_held_promotion_resumes_after_the_batch_blocker_is_approved` checks a Scheduled promotion moves to Held without changing its roster, remains stable on retry, and applies after sibling approval. `Record_postgres_held_promotion_backlog_does_not_starve_another_school` uses the disposable PostgreSQL harness to verify fair selection with 102 older scheduled rows, exclusion of blocked Held rows, another school's actual promotion and later eligibility of a released batch.
+
+## Concurrent inquiry and family references
+
+Run `Inquiry_reference_postgres_concurrent_creates_preserve_offering_and_allocate_distinct_numbers` in `ShikshaMitra.HttpApi.Tests` with `STUDENT_RECORDS_APPLICATION_POSTGRES` set to a fresh disposable loopback `records_tests_*` database. Two simultaneous HTTP inquiry captures must both commit with distinct consecutive numbers, matching saved Offering references and distinct families; follow-up captures must continue the existing counters. The test also checks rollback and tenant isolation. Run the existing configured and public inquiry application tests for SQLite compatibility.
+
 ## Admission Reports verification
 
 Run the focused report readers, release and permission checks on the current source.
@@ -1735,6 +1769,12 @@ Verify school-local date boundaries, full export and preview parity, retained fi
 
 ## Student Diary
 
+`HostTenantApi_Tests.Student_diary_category_list_survives_deleted_default_and_preserves_used_history` checks setup-time defaults, unused deletion, list reads after deletion, deliberate name reuse, an empty catalogue across reseeding, and archive history for a used category. Validate the existing-school backfill and filtered name uniqueness against PostgreSQL in a disposable database.
+
 Static and regression validation should cover role-derived capabilities, class/subject/admin assignment boundaries, module action permissions, tenant isolation, guardian eligibility, portal-link checks, shared guardian action state, reply-as-acknowledgement, author-only edits before response, edit lock after response, withdrawal/replacement visibility, legacy behavior, family pagination compatibility, and student read-only behavior. The aggregate unit tests cover send-once drafts and reply-as-acknowledgement. EF migration and authenticated HTTP/application coverage remain required for release sign-off.
 
 Current implementation verification: backend Application and EntityFrameworkCore build results are recorded in the implementation handoff; Flutter analyzer and focused mobile model tests are run separately. A successful local build does not prove stage database migration, delivery, or browser acceptance. Stage verification must use designated test accounts and a test student; avoid real guardian-facing remark writes.
+
+## Retired year-end requests
+
+Retirement migrations 20261226130000 and 20261226140000 close pending legacy transitions, renewal cases and provenance-matched unactivated owner journeys, releasing unused holds while retaining historical data and audit events. Verify repeated execution leaves the same closure history and preserves School Exit requests. Current regression coverage exercises retired outcome denial, School Exit review and execution, historical read-only records, numbering, normal Admissions/Onboarding, and retirement of linked owner journeys. The PostgreSQL owner fixture covers unactivated cancellation, preservation of activated enrollment, unrelated/cross-tenant requests and idempotent audit events. Past renewal and return test outcomes above are historical evidence of their former functionality.

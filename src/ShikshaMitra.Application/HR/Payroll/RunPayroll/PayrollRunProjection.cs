@@ -47,6 +47,7 @@ internal static partial class PayrollRunProjection
 			TotalWorkingDays = row.TotalWorkingDays,
 			PayableDays = row.PayableDays,
 			ProrationFactor = row.ProrationFactor,
+			LastEmploymentDay = row.LastEmploymentDay,
 			DayCalculationMode = row.DayCalculationMode,
 			UsedDefaultDayCalculation = row.UsedDefaultDayCalculation,
 			PayrollPolicyId = row.PayrollPolicyId,

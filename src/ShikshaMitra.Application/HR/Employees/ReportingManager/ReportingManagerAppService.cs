@@ -1,3 +1,4 @@
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -7,7 +8,6 @@ using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Users;
-using ShikshaMitra.Security.UserScope;
 
 namespace ShikshaMitra.HR.Employees.ReportingManager;
 
@@ -18,9 +18,8 @@ public class ReportingManagerAppService(
 	EmployeeReportingManager reportingManager,
 	ICurrentUser currentUser,
 	IEmployeeAuthorizationService employeeAuthorizationService,
-	IUserScopeService userScopeService,
+	IPayrollInputRevisionStore payrollFence,
 	HrUserScopeAccessService hrScope,
-	IReportingManagerAccessService reportingManagerAccessService,
 	TenantAdministratorReportingManagerReader administratorReader,
 	Search.EmployeeSearchReader searchReader)
 	: ApplicationService, IReportingManagerAppService
@@ -45,10 +44,13 @@ public class ReportingManagerAppService(
 		return options;
 	}
 
-	public async Task<EmployeeReportingResponseDto> AssignReportingManagerAsync(
+	[Volo.Abp.Uow.UnitOfWork(true)]
+	public virtual async Task<EmployeeReportingResponseDto> AssignReportingManagerAsync(
 		Guid employeeId,
 		AssignReportingManagerDto input)
 	{
+		// Serialize the hierarchy read and write with status changes for this school.
+		await payrollFence.LockAsync();
 		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
 		if (input.ReportingManagerKind == "TenantAdministrator")
 			await reportingManager.AssignAdministratorAsync(employeeId, input.ReportingManagerId);
@@ -56,15 +58,7 @@ public class ReportingManagerAppService(
 			await reportingManager.AssignReportingManagerAsync(employeeId, input.ReportingManagerId);
 		else
 			throw new BusinessException(HRErrorCodes.ReportingManagerMustBeActive);
-		var affectedUserIds = (await employeeRepository.GetListAsync())
-			.Where(employee => employee.UserId.HasValue)
-			.Select(employee => employee.UserId!.Value)
-			.ToList();
-		foreach (var affectedUserId in affectedUserIds)
-		{
-			await userScopeService.InvalidateUserScopeCacheAsync(affectedUserId);
-		}
-		await reportingManagerAccessService.InvalidateAsync(affectedUserIds);
+		await CurrentUnitOfWork!.SaveChangesAsync();
 		var updatedEmployee = await employeeRepository.GetWithReportingManagerAsync(employeeId);
 
 		return ReportingManagerProjection.ToReportingResponse(updatedEmployee!);

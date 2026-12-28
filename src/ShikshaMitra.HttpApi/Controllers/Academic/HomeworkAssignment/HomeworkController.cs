@@ -157,7 +157,7 @@ public class HomeworkController : AbpControllerBase
 
     /// <summary>
     /// POST api/academic/homeworks/{homeworkId}/reminder
-    /// Queues a reminder for published target divisions and returns the impacted counts.
+    /// Requires the reviewed academic notification workflow for delivery.
     /// </summary>
     [HttpPost("{homeworkId:guid}/reminder")]
     [ProducesResponseType(typeof(LearningTaskReminderResponseDto), 200)]

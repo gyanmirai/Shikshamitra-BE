@@ -15,6 +15,7 @@ namespace ShikshaMitra.HR.Policies;
 public class WorkCalendarHolidaySnapshotService(
 	IRepository<WorkCalendarHoliday, Guid> holidaySnapshotRepository,
 	IRepository<Holiday, Guid> centralHolidayRepository,
+	WorkCalendarHolidayResolver holidayResolver,
 	IRepository<AcademicYear, Guid> academicYearRepository)
 	: ApplicationService, ITransientDependency
 {
@@ -28,16 +29,9 @@ public class WorkCalendarHolidaySnapshotService(
 		return rows.Select(HrPolicyMapping.ToDto).ToList();
 	}
 
-	public async Task<Dictionary<Guid, WorkCalendarHolidaySummaryDto>> GetHolidaySummariesAsync(List<Guid> policyIds)
+	public async Task<Dictionary<Guid, WorkCalendarHolidaySummaryDto>> GetHolidaySummariesAsync(List<WorkCalendarPolicy> calendars)
 	{
-		if (policyIds.Count == 0)
-		{
-			return new Dictionary<Guid, WorkCalendarHolidaySummaryDto>();
-		}
-
-		var query = await holidaySnapshotRepository.GetQueryableAsync();
-		var holidays = await AsyncExecuter.ToListAsync(query.Where(x => policyIds.Contains(x.WorkCalendarPolicyId)));
-		return holidays
+		return (await holidayResolver.GetRowsAsync(calendars))
 			.Select(HrPolicyMapping.ToDto)
 			.GroupBy(x => x.WorkCalendarPolicyId!.Value)
 			.ToDictionary(x => x.Key, x => HrPolicyMapping.BuildHolidaySummary(x));
@@ -87,8 +81,15 @@ public class WorkCalendarHolidaySnapshotService(
 	{
 		var normalizedRows = await NormalizeAndValidateAsync(academicYearId, holidays);
 
-		await holidaySnapshotRepository.DeleteAsync(x => x.WorkCalendarPolicyId == workCalendarPolicyId, autoSave: true);
-		foreach (var row in normalizedRows)
+		var existing = await GetHolidaysAsync(workCalendarPolicyId);
+		var (removed, added) = WorkCalendarPolicyChangeDetector.Changes(existing, normalizedRows, academicYearId);
+		if (removed.Count > 0)
+		{
+			var ids = removed.Select(x => x.Id!.Value).ToList();
+			await holidaySnapshotRepository.DeleteAsync(x => x.WorkCalendarPolicyId == workCalendarPolicyId &&
+				ids.Contains(x.Id), autoSave: true);
+		}
+		foreach (var row in added)
 		{
 			var fromDate = WorkCalendarPolicyChangeDetector.ResolveHolidayFromDate(row);
 			var toDate = WorkCalendarPolicyChangeDetector.ResolveHolidayToDate(row);

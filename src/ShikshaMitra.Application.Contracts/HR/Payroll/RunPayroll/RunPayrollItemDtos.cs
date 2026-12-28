@@ -14,6 +14,14 @@ public class RunPayrollItem
 	public decimal AdditionalEarnings => Math.Round(TotalEarnings - GrossSalary, 2, MidpointRounding.AwayFromZero);
 	public Guid EmployeeId { get; set; }
 
+	// Populated only for consolidated approval details. Keep stored payroll evidence unchanged.
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public Guid? ReviewSectionId { get; set; }
+
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? ReviewSectionName { get; set; }
+	public DateOnly? LastEmploymentDay { get; set; }
+
 	public bool IsLocked { get; set; }
 	public bool IsSubmitted { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

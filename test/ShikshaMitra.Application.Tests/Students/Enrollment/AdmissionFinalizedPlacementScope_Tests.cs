@@ -22,10 +22,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		RunCertificationScenarioAsync(async () =>
 		{
 			var offering = await CreateUserScopeOfferingAsync();
-			var manager = GetRequiredService<DivisionManager>();
-			var divisions = GetRequiredService<IRepository<Division, Guid>>();
-			var assigned = await divisions.InsertAsync(await manager.CreateAsync(offering.StandardId, "Finalized A", 30), true);
-			var outside = await divisions.InsertAsync(await manager.CreateAsync(offering.StandardId, "Finalized B", 30), true);
+			var (assigned, outside) = await WithUnitOfWorkAsync(async () =>
+			{
+				var manager = GetRequiredService<DivisionManager>();
+				var divisions = GetRequiredService<IRepository<Division, Guid>>();
+				var first = await divisions.InsertAsync(await manager.CreateAsync(offering.StandardId, "Finalized A", 30), true);
+				var second = await divisions.InsertAsync(await manager.CreateAsync(offering.StandardId, "Finalized B", 30), true);
+				return (first, second);
+			});
 			var alpha = await CreateFinalizedPlacementFixtureAsync(offering, assigned.Id, activated);
 			var beta = await CreateFinalizedPlacementFixtureAsync(offering, outside.Id, activated, assigned.Id);
 			var unplaced = await _applicationRepository.InsertAsync(new AdmissionApplication(Guid.NewGuid(), TestTenantId,
@@ -69,8 +73,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	public Task Admission_event_instants_keep_utc_kind_after_database_reload() => RunCertificationScenarioAsync(async () =>
 	{
 		var offering = await CreateUserScopeOfferingAsync();
-		var division = await GetRequiredService<IRepository<Division, Guid>>().InsertAsync(
-			await GetRequiredService<DivisionManager>().CreateAsync(offering.StandardId, "UTC fixture", 30), true);
+		var division = await WithUnitOfWorkAsync(async () => await GetRequiredService<IRepository<Division, Guid>>().InsertAsync(
+			await GetRequiredService<DivisionManager>().CreateAsync(offering.StandardId, "UTC fixture", 30), true));
 		var fixture = await CreateFinalizedPlacementFixtureAsync(offering, division.Id, true);
 		var application = await _applicationAppService.GetAsync(fixture.ApplicationId);
 		application.DecisionAt!.Value.Kind.ShouldBe(DateTimeKind.Utc);

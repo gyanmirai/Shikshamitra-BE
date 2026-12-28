@@ -79,6 +79,26 @@ public class LeaveRequestConcurrencyPostgres_Tests
 			balance.PendingDays.ShouldBe(1m);
 			balance.RemainingDays.ShouldBe(0m);
 			await VerifyProposalAsync(proposal, assignment, start);
+			await VerifyEarlyReturnRaceAsync(admin, employee.Id, firstDay.AddDays(7), services);
+		}
+
+		private async Task VerifyEarlyReturnRaceAsync(HttpClient admin, Guid employeeId, DateTime monday, IServiceProvider services)
+		{
+			using var second = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
+			var created = await ReadCreatedAsync(await SubmitAsync(admin, employeeId, monday, paidType: "Unpaid", days: 5));
+			using var approved = await ApproveAsync(admin, created.Id);
+			approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
+
+			var input = new LeaveEndEarlyRequestDto { ReturnDate = DateOnly.FromDateTime(monday.AddDays(2)), Reason = "Returned to work" };
+			var (ended, late) = await RaceAsync("INSERT INTO \"AppEmployeeLeaveEarlyReturns\"",
+				() => admin.PatchAsJsonAsync($"{Leaves}/{created.Id}/end-early", input, JsonOptions),
+				() => second.PatchAsJsonAsync($"{Leaves}/{created.Id}/end-early", input, JsonOptions));
+			ended.StatusCode.ShouldBe(HttpStatusCode.OK, await ended.Content.ReadAsStringAsync());
+			await ExpectErrorAsync(late, HRErrorCodes.LeaveEarlyReturnDateInvalid);
+
+			var records = await services.GetRequiredService<IRepository<EmployeeLeaveEarlyReturn, Guid>>()
+				.GetListAsync(x => x.EmployeeLeaveId == created.Id);
+			records.ShouldHaveSingleItem().RestoredUnits.ShouldBe(3m);
 		}
 
 		private async Task<HttpClient> VerifyScopeAsync(Guid employeeId, string url, IServiceProvider services, HttpClient admin)
@@ -151,13 +171,14 @@ public class LeaveRequestConcurrencyPostgres_Tests
 				throw new InvalidOperationException($"Request exited before the database barrier: {await (await response).Content.ReadAsStringAsync()}");
 		}
 
-		private async Task<HttpResponseMessage> SubmitAsync(HttpClient admin, Guid employeeId, DateTime date, string clock = "")
+		private async Task<HttpResponseMessage> SubmitAsync(HttpClient admin, Guid employeeId, DateTime date, string clock = "",
+			string paidType = "Paid", int days = 1)
 		{
 			using var form = new MultipartFormDataContent();
 			form.Add(new StringContent(employeeId.ToString()), "forEmployeeId");
-			form.Add(new StringContent("Paid"), "paidType");
+			form.Add(new StringContent(paidType), "paidType");
 			form.Add(new StringContent(date.ToString("yyyy-MM-dd") + clock), "startDate");
-			form.Add(new StringContent(date.ToString("yyyy-MM-dd") + clock), "endDate");
+			form.Add(new StringContent(date.AddDays(days - 1).ToString("yyyy-MM-dd") + clock), "endDate");
 			form.Add(new StringContent("Concurrent leave submission"), "reason");
 			return await admin.PostAsync($"{Leaves}?academicYearId={YearId}", form);
 		}

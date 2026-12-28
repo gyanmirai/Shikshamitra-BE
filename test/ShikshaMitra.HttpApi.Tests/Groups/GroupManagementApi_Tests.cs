@@ -32,6 +32,7 @@ using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
@@ -169,6 +170,20 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 		preview.MemberCount.ShouldBe(1);
 		preview.StudentCount.ShouldBe(1);
 		preview.DirectMemberCount.ShouldBe(0);
+        var mixedFinanceRules = new GroupAudienceDto
+        {
+            RuleBased = new RuleBasedSelectionDto
+            {
+                DivisionIds = [Factory.SeededDivisionId],
+                StudentFilters =
+                [
+                    new() { Field = StudentRuleField.Name, Operator = RuleOperator.Equals, Value = "NoMatchingStudent" },
+                    new() { Field = StudentRuleField.PendingFees, Operator = RuleOperator.GreaterThan, Value = "0", Conjunction = RuleConjunction.Or },
+                    new() { Field = StudentRuleField.Name, Operator = RuleOperator.Equals, Value = firstName },
+                ],
+            },
+        };
+        (await PreviewAsync(mixedFinanceRules)).StudentCount.ShouldBe(1);
 		var employee = await CreateActiveEmployeeAsync("GroupFeeDirect");
 		var mixed = await PreviewAsync(new GroupAudienceDto
 		{
@@ -324,6 +339,7 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 			await unit.CompleteAsync();
 		}
 		(await PreviewAsync(input)).StudentCount.ShouldBe(0);
+        (await PreviewAsync(mixedFinanceRules)).StudentCount.ShouldBe(0);
 		(await Client.GetFromJsonAsync<GroupDto>($"{BaseUrl}/{group.Id}", JsonOptions))!.StudentCount.ShouldBe(0);
 		(await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
 			rosterUrl, JsonOptions))!.Items.Single().Id.ShouldBe(employee.Id);
@@ -389,6 +405,119 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 		invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await invalid.Content.ReadAsStringAsync()).ShouldContain("valid operator and value for Name");
 	}
+
+    [Fact]
+    [TestTier(TestTraits.Tiers.Important)]
+    public async Task Mixed_Clauses_Preserve_Order_And_Resolve_Both_Audiences()
+    {
+        await EnsureDefaultTestUserHasTenantWideScopeAsync();
+        ConcessionRequestTestHelper.DefaultAcademicYearId = Factory.SeededAcademicYearId;
+        ConcessionRequestTestHelper.DefaultMediumId = Factory.SeededMediumId;
+        ConcessionRequestTestHelper.DefaultStandardId = Factory.SeededStandardId;
+        ConcessionRequestTestHelper.DefaultDivisionId = Factory.SeededDivisionId;
+
+        var (studentA, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
+        var (studentB, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
+        string studentNameA, studentNameB;
+        using (var scope = Factory.Services.CreateScope())
+        using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+        using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+        {
+            var students = await scope.ServiceProvider.GetRequiredService<IRepository<Student, Guid>>().GetQueryableAsync();
+            var queryRunner = scope.ServiceProvider.GetRequiredService<IAsyncQueryableExecuter>();
+            var names = await queryRunner.ToListAsync(students
+                .Where(student => student.Id == studentA || student.Id == studentB)
+                .Select(student => new { student.Id, student.FirstName }));
+            studentNameA = names.Single(student => student.Id == studentA).FirstName!;
+            studentNameB = names.Single(student => student.Id == studentB).FirstName!;
+            await unit.CompleteAsync();
+        }
+
+        var markerA = TestDataHelper.UniqueName("ClauseA");
+        var markerB = TestDataHelper.UniqueName("ClauseB");
+        var employeeA = await CreateActiveEmployeeAsync(markerA);
+        var employeeB = await CreateActiveEmployeeAsync(markerB);
+        var input = new CreateUpdateGroupDto
+        {
+            Name = TestDataHelper.UniqueName("MixedAudience"),
+            RuleBased = new RuleBasedSelectionDto
+            {
+                DivisionIds = [Factory.SeededDivisionId],
+                RoleIds = [employeeA.RoleId, employeeB.RoleId],
+                StudentFilters =
+                [
+                    new() { Field = StudentRuleField.Name, Operator = RuleOperator.Equals, Value = studentNameA },
+                    new() { Field = StudentRuleField.Name, Operator = RuleOperator.Equals, Value = studentNameB, Conjunction = RuleConjunction.Or },
+                    new() { Field = StudentRuleField.LastName, Operator = RuleOperator.Equals, Value = "NoMatchingLastName" },
+                ],
+                EmployeeFilters =
+                [
+                    new() { Field = EmployeeRuleField.Name, Operator = RuleOperator.Contains, Value = markerA },
+                    new() { Field = EmployeeRuleField.Name, Operator = RuleOperator.Contains, Value = markerB, Conjunction = RuleConjunction.Or },
+                    new() { Field = EmployeeRuleField.Name, Operator = RuleOperator.Contains, Value = "NoMatchingEmployee" },
+                ],
+            },
+        };
+        var preview = await PreviewAsync(input);
+        preview.StudentCount.ShouldBe(1);
+        preview.EmployeeCount.ShouldBe(1);
+
+        using var create = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}", input, JsonOptions);
+        create.EnsureSuccessStatusCode();
+        var group = (await create.Content.ReadFromJsonAsync<GroupDto>(JsonOptions))!;
+        var saved = (await Client.GetFromJsonAsync<GroupDto>($"{BaseUrl}/{group.Id}", JsonOptions))!;
+        saved.StudentCount.ShouldBe(1);
+        saved.EmployeeCount.ShouldBe(1);
+        saved.RuleBased!.StudentFilters.Select(rule => rule.Conjunction).ShouldBe(
+            [RuleConjunction.And, RuleConjunction.Or, RuleConjunction.And]);
+        saved.RuleBased.EmployeeFilters.Select(rule => rule.Conjunction).ShouldBe(
+            [RuleConjunction.And, RuleConjunction.Or, RuleConjunction.And]);
+        saved.RuleBased.StudentFilters.Select(rule => rule.Value).ShouldBe(
+            [studentNameA, studentNameB, "NoMatchingLastName"]);
+
+        input.RuleBased.StudentFilters[2].Value = "Synthetic";
+        input.RuleBased.EmployeeFilters[2].Value = markerB;
+        var updatedPreview = await PreviewAsync(input);
+        updatedPreview.StudentCount.ShouldBe(2);
+        updatedPreview.EmployeeCount.ShouldBe(2);
+
+        using var update = await Client.PutAsJsonAsync($"{BaseUrl}/{group.Id}?academicYearId={Factory.SeededAcademicYearId}", input, JsonOptions);
+        update.EnsureSuccessStatusCode();
+        var updated = (await Client.GetFromJsonAsync<GroupDto>($"{BaseUrl}/{group.Id}", JsonOptions))!;
+        updated.StudentCount.ShouldBe(2);
+        updated.EmployeeCount.ShouldBe(2);
+        var roster = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+            $"{BaseUrl}/{group.Id}/audience?maxResultCount=10", JsonOptions);
+        roster!.TotalCount.ShouldBe(4);
+        roster.Items.Select(member => member.Id).ToHashSet().SetEquals(
+            [studentA, studentB, employeeA.Id, employeeB.Id]).ShouldBeTrue();
+
+        input.ExcludedStudentIds = [studentB];
+        input.ExcludedEmployeeIds = [employeeB.Id];
+        var withExclusions = await PreviewAsync(input);
+        withExclusions.StudentCount.ShouldBe(1);
+        withExclusions.EmployeeCount.ShouldBe(1);
+    }
+
+    [Fact]
+    [TestTier(TestTraits.Tiers.Important)]
+    public async Task Preview_Rejects_Unknown_Clause_Connector()
+    {
+        using var response = await Client.PostAsJsonAsync(
+            $"{BaseUrl}/preview-audience?academicYearId={Factory.SeededAcademicYearId}",
+            new GroupAudienceDto
+            {
+                RuleBased = new RuleBasedSelectionDto
+                {
+                    EmployeeFilters =
+                    [
+                        new() { Field = EmployeeRuleField.Name, Operator = RuleOperator.Equals, Value = "Test" },
+                        new() { Field = EmployeeRuleField.Name, Operator = RuleOperator.Equals, Value = "Other", Conjunction = (RuleConjunction)99 },
+                    ],
+                },
+            }, JsonOptions);
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+    }
 
 	private async Task<GroupAudiencePreviewDto> PreviewAsync(GroupAudienceDto input)
 	{

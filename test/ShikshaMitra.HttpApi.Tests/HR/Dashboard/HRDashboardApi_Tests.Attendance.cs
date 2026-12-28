@@ -41,7 +41,8 @@ public partial class HRDashboardApi_Tests
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, raw);
 		response.Headers.CacheControl!.NoStore.ShouldBeTrue();
 		using var json = JsonDocument.Parse(raw);
-		json.RootElement.TryGetProperty("review", out _).ShouldBeFalse();
+		foreach (var named in new[] { "review", "groups", "absent", "notMarked" })
+			json.RootElement.TryGetProperty(named, out _).ShouldBeFalse(named);
 		raw.ShouldNotContain("employeeId");
 		raw.ShouldNotContain("timeIn");
 		var result = JsonSerializer.Deserialize<HRAttendanceDashboardDto>(raw, JsonOptions)!;
@@ -123,11 +124,17 @@ public partial class HRDashboardApi_Tests
 			row.Flags.Any(flag => flag.Code == HRDashboardReviewFlagCode.IncompletePunch), raw);
 		raw.ShouldNotContain(outside.Id.ToString());
 		raw.ShouldNotContain("timeIn");
+		result.Groups.ShouldNotBeNull().Sum(group => group.StaffCount).ShouldBe(result.Summary.StaffCount);
+		result.Groups.Sum(group => group.NotMarked).ShouldBe(result.Summary.NotMarked);
+		result.Groups.Sum(group => group.Absent).ShouldBe(result.Summary.Absent);
+		result.Absent.ShouldNotBeNull().Count.ShouldBe(Math.Min(5, result.Summary.Absent));
+		result.NotMarked.ShouldNotBeNull().Count.ShouldBe(Math.Min(5, result.Summary.NotMarked));
 
 		client.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
 		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, AttendanceView);
 		var reduced = await client.GetFromJsonAsync<HRAttendanceDashboardDto>(url, JsonOptions);
 		reduced!.Review.ShouldBeNull();
+		(reduced.Groups, reduced.Absent, reduced.NotMarked).ShouldBe((null, null, null));
 		reduced.Summary.StaffCount.ShouldBe(1);
 		reduced.Summary.NeedsReview.ShouldBe(result.Summary.NeedsReview);
 		using (tenant.Change(Guid.Parse(TestAuthHandler.TestTenantId)))

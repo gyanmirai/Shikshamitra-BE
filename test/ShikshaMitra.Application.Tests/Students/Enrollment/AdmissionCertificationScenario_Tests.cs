@@ -548,7 +548,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var decision = Guid.NewGuid();
 		var workflow = await _workflowAppService.CreateAsync(new()
 		{
-			Name = "Current certification journey", Code = $"CURRENT_{Guid.NewGuid():N}"[..24],
+			Name = $"Current certification journey {Guid.NewGuid():N}", Code = $"CURRENT_{Guid.NewGuid():N}"[..24],
 			Stages = [new() { Id = form, Code = "FORM", Name = "Admission form",
 				StageType = AdmissionWorkflowStageType.Form, IsRequired = true, IsEntryStage = true,
 				ConfigurationJson = System.Text.Json.JsonSerializer.Serialize(new
@@ -630,7 +630,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		AdmissionOffering offering,
 		string firstName,
 		string lastName,
-		Guid? studentId = null)
+		Guid? studentId = null, DateTime? birthDate = null)
 	{
 		return await WithUnitOfWorkAsync(async () =>
 		{
@@ -639,7 +639,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				studentId ?? Guid.NewGuid(), TestTenantId, firstName, null, lastName,
 				cycle.AcademicYearId, offering.BoardId, offering.MediumId, offering.StageId,
 				offering.StandardId, null,
-				new DateTimeOffset(CertificationBirthDate, TimeSpan.Zero), GenderEnum.Male,
+				new DateTimeOffset(birthDate ?? CertificationBirthDate, TimeSpan.Zero), GenderEnum.Male,
 				$"8{Random.Shared.NextInt64(100000000, 999999999)}",
 				email: $"{firstName.ToLowerInvariant()}.{Guid.NewGuid():N}@student.example.test");
 			student.MoveToAdmission();

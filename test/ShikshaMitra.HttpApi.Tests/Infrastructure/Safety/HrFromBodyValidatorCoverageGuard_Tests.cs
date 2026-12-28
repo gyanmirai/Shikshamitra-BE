@@ -7,6 +7,7 @@ using FluentValidation;
 using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.Controllers.HR.Dashboard;
 using ShikshaMitra.Controllers.HR.Payroll;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
@@ -32,7 +33,16 @@ public class HrFromBodyValidatorCoverageGuard_Tests
 			typeof(ArchiveEsiPolicyDto),
 			// Preview and apply share service input validation and its typed business error.
 			// Covered by Protection_migration_preview_rejects_invalid_shape_with_business_error.
-			typeof(PreviewProtectionMigrationDto)
+			typeof(PreviewProtectionMigrationDto),
+			// The service rejects missing, empty, repeated or unsupported choices with its typed business error.
+			// Covered by Batch_initializes_once_and_never_applies_part_of_a_stale_or_malformed_request.
+			typeof(SaveHrNotificationSettingsDto),
+			// The service requires a retry token that fits the stored stamp and decides which sources can retry.
+			// Covered by History_combines_only_school_deliveries_and_retries_a_rejection_once.
+			typeof(HrDeliveryRetry),
+			// The service rejects an empty request ID; a missing one fails JSON binding.
+			// Covered by Test_email_uses_only_the_verified_operator_and_never_repeats_a_claim.
+			typeof(HrTestEmailInput)
 		};
 
 		var missing = fromBodyTypes

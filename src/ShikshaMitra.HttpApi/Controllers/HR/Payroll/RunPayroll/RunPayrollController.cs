@@ -58,6 +58,11 @@ public class RunPayrollController : AbpControllerBase
 		});
 	}
 
+	[HttpGet("funding-options")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock)]
+	public Task<List<PayrollFundingOption>> GetFundingOptionsAsync([FromQuery] Guid academicYearId) =>
+		_runPayrollAppService.GetFundingOptionsAsync(academicYearId);
+
 	[HttpPost]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock)]
 	[ProducesResponseType(typeof(PayrollLockResponse), StatusCodes.Status200OK)]
@@ -143,6 +148,17 @@ public class RunPayrollController : AbpControllerBase
 	public virtual async Task<IActionResult> DeleteAdjustmentAsync([FromRoute] Guid id)
 	{
 		await _runPayrollAppService.DeleteAdjustmentAsync(id);
+		return NoContent();
+	}
+
+	[HttpPost("tds-decisions")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
+	[ProducesResponseType(StatusCodes.Status204NoContent)]
+	[ProducesResponseType(StatusCodes.Status400BadRequest)]
+	public virtual async Task<IActionResult> RecordNoTdsDueAsync(
+		[FromBody, Required] SalaryTdsDecisionRequest request)
+	{
+		await _runPayrollAppService.RecordNoTdsDueAsync(request);
 		return NoContent();
 	}
 }

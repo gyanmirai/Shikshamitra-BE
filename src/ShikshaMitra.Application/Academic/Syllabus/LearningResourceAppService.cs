@@ -5,10 +5,13 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Curriculum.Settings;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Academic.Syllabus;
@@ -21,7 +24,8 @@ public class LearningResourceAppService(
 	IRepository<AssignedSubjectChapter, Guid> chapterRepository,
 	IRepository<Standard, Guid> standardRepository,
 	IRepository<Subject, Guid> subjectRepository,
-	IRepository<Division, Guid> divisionRepository
+	IRepository<Division, Guid> divisionRepository,
+	AcademicHierarchyQueryScope hierarchyScope
 ) : ApplicationService, ILearningResourceAppService
 {
 	private static readonly HashSet<string> AllowedContentTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -38,9 +42,11 @@ public class LearningResourceAppService(
 		"video/mp4"
 	};
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Resources.Add)]
 	public async Task<LearningResourceDto> CreateAsync(CreateUpdateLearningResourceDto input)
 	{
 		await EnsureTargetIsValidAsync(input.StandardId, input.SubjectId, input.ChapterId, input.DivisionId);
+		await EnsureCanModifyTargetAsync(input.StandardId, input.DivisionId);
 		var file = ResolveFile(input);
 		EnsureFileIsAllowed(file.ContentType, file.Size);
 
@@ -64,15 +70,10 @@ public class LearningResourceAppService(
 		return await MapAsync(resource);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Resources.View)]
 	public async Task<List<LearningResourceDto>> GetListAsync(GetLearningResourcesInput input)
 	{
-		var resources = await learningResourceRepository.GetListAsync(r =>
-			(!input.StandardId.HasValue || r.StandardId == input.StandardId.Value) &&
-			(!input.SubjectId.HasValue || r.SubjectId == input.SubjectId.Value) &&
-			(!input.ChapterId.HasValue || r.ChapterId == input.ChapterId.Value) &&
-			(!input.DivisionId.HasValue || !r.DivisionId.HasValue || r.DivisionId == input.DivisionId.Value) &&
-			(!input.Status.HasValue || r.Status == input.Status.Value) &&
-			(!input.Visibility.HasValue || r.Visibility == input.Visibility.Value));
+		var resources = await GetListRawAsync(input);
 
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
@@ -88,19 +89,26 @@ public class LearningResourceAppService(
 		return await MapManyAsync(resources.OrderByDescending(r => r.CreationTime).ToList());
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Resources.View)]
 	public async Task<LearningResourceDto> GetAsync(Guid id)
 	{
-		return await MapAsync(await learningResourceRepository.GetAsync(id));
+		return await MapAsync(await GetScopedResourceAsync(id, requireWholeClass: false));
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Resources.Add)]
 	public async Task<LearningResourceDto> UpdateAsync(Guid id, CreateUpdateLearningResourceDto input)
 	{
-		var resource = await learningResourceRepository.GetAsync(id);
+		var resource = await GetScopedResourceAsync(id, requireWholeClass: true);
 		await EnsureTargetIsValidAsync(input.StandardId, input.SubjectId, input.ChapterId, input.DivisionId);
+		await EnsureCanModifyTargetAsync(input.StandardId, input.DivisionId);
 		var file = ResolveFile(input, resource);
 		EnsureFileIsAllowed(file.ContentType, file.Size);
 
 		resource.Update(
+			input.StandardId,
+			input.SubjectId,
+			input.ChapterId,
+			input.DivisionId,
 			input.ResourceTitle,
 			input.Topic,
 			input.ResourceType,
@@ -114,42 +122,51 @@ public class LearningResourceAppService(
 		return await MapAsync(resource);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Resources.Add)]
 	public async Task SubmitAsync(Guid id)
 	{
-		var resource = await learningResourceRepository.GetAsync(id);
+		var resource = await GetScopedResourceAsync(id, requireWholeClass: true);
 		resource.Submit(CurrentUser.Id);
 		await learningResourceRepository.UpdateAsync(resource, autoSave: true);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Resources.Add)]
 	public async Task PublishAsync(Guid id, LearningResourceReviewDto input)
 	{
-		var resource = await learningResourceRepository.GetAsync(id);
+		var resource = await GetScopedResourceAsync(id, requireWholeClass: true);
+		EnsureIndependentReviewer(resource);
+		await EnsureTargetIsValidAsync(resource.StandardId, resource.SubjectId, resource.ChapterId, resource.DivisionId);
 		resource.Publish(CurrentUser.Id, input.Remarks);
 		await learningResourceRepository.UpdateAsync(resource, autoSave: true);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Resources.Add)]
 	public async Task RejectAsync(Guid id, LearningResourceReviewDto input)
 	{
-		var resource = await learningResourceRepository.GetAsync(id);
+		var resource = await GetScopedResourceAsync(id, requireWholeClass: true);
+		EnsureIndependentReviewer(resource);
 		resource.Reject(CurrentUser.Id, input.Remarks ?? string.Empty);
 		await learningResourceRepository.UpdateAsync(resource, autoSave: true);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Resources.Delete)]
 	public async Task ArchiveAsync(Guid id, LearningResourceArchiveDto input)
 	{
-		var resource = await learningResourceRepository.GetAsync(id);
+		var resource = await GetScopedResourceAsync(id, requireWholeClass: true);
 		resource.Archive(input.Reason);
 		await learningResourceRepository.UpdateAsync(resource, autoSave: true);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Resources.Add)]
 	public async Task RestoreAsync(Guid id)
 	{
-		var resource = await learningResourceRepository.GetAsync(id);
+		var resource = await GetScopedResourceAsync(id, requireWholeClass: true);
 		await EnsureTargetIsValidAsync(resource.StandardId, resource.SubjectId, resource.ChapterId, resource.DivisionId);
 		resource.Restore();
 		await learningResourceRepository.UpdateAsync(resource, autoSave: true);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_Resources.View)]
 	public async Task<LearningResourceHealthDto> GetHealthAsync(GetLearningResourcesInput input)
 	{
 		var resources = await GetListRawAsync(input);
@@ -185,13 +202,49 @@ public class LearningResourceAppService(
 
 	private async Task<List<LearningResource>> GetListRawAsync(GetLearningResourcesInput input)
 	{
-		return await learningResourceRepository.GetListAsync(r =>
+		return await AsyncExecuter.ToListAsync((await GetScopedQueryAsync(requireWholeClass: false)).Where(r =>
 			(!input.StandardId.HasValue || r.StandardId == input.StandardId.Value) &&
 			(!input.SubjectId.HasValue || r.SubjectId == input.SubjectId.Value) &&
 			(!input.ChapterId.HasValue || r.ChapterId == input.ChapterId.Value) &&
 			(!input.DivisionId.HasValue || !r.DivisionId.HasValue || r.DivisionId == input.DivisionId.Value) &&
 			(!input.Status.HasValue || r.Status == input.Status.Value) &&
-			(!input.Visibility.HasValue || r.Visibility == input.Visibility.Value));
+			(!input.Visibility.HasValue || r.Visibility == input.Visibility.Value)));
+	}
+
+	private async Task<(IQueryable<Standard> Standards, IQueryable<Division> Divisions)> GetAccessibleTargetsAsync(bool requireWholeClass)
+	{
+		var standards = await hierarchyScope.StandardsAsync(await standardRepository.GetQueryableAsync());
+		var divisions = await hierarchyScope.DivisionsAsync(await divisionRepository.GetQueryableAsync());
+		if (requireWholeClass)
+			standards = standards.Where(standard => !standard.Divisions.Any(division => !divisions.Any(allowed => allowed.Id == division.Id)));
+		return (standards, divisions);
+	}
+
+	private async Task<IQueryable<LearningResource>> GetScopedQueryAsync(bool requireWholeClass)
+	{
+		var (standards, divisions) = await GetAccessibleTargetsAsync(requireWholeClass);
+		return (await learningResourceRepository.GetQueryableAsync()).Where(resource => resource.DivisionId.HasValue
+			? divisions.Any(division => division.Id == resource.DivisionId.Value && division.StandardId == resource.StandardId)
+			: standards.Any(standard => standard.Id == resource.StandardId));
+	}
+
+	private async Task<LearningResource> GetScopedResourceAsync(Guid id, bool requireWholeClass) =>
+		await AsyncExecuter.FirstOrDefaultAsync((await GetScopedQueryAsync(requireWholeClass)).Where(resource => resource.Id == id))
+			?? throw new EntityNotFoundException(typeof(LearningResource), id);
+
+	private async Task EnsureCanModifyTargetAsync(Guid standardId, Guid? divisionId)
+	{
+		var (standards, divisions) = await GetAccessibleTargetsAsync(requireWholeClass: true);
+		var allowed = divisionId.HasValue
+			? await AsyncExecuter.AnyAsync(divisions.Where(division => division.Id == divisionId.Value && division.StandardId == standardId))
+			: await AsyncExecuter.AnyAsync(standards.Where(standard => standard.Id == standardId));
+		if (!allowed) throw new BusinessException("LearningResource:AccessDenied");
+	}
+
+	private void EnsureIndependentReviewer(LearningResource resource)
+	{
+		if (!CurrentUser.Id.HasValue || resource.SubmittedBy == CurrentUser.Id || resource.CreatorId == CurrentUser.Id)
+			throw new BusinessException("LearningResource:IndependentReviewerRequired");
 	}
 
 	private async Task EnsureTargetIsValidAsync(Guid standardId, Guid subjectId, Guid chapterId, Guid? divisionId)
@@ -304,6 +357,9 @@ public class LearningResourceAppService(
 			Size = r.Size,
 			Status = r.Status,
 			Visibility = r.Visibility,
+			CreatorId = r.CreatorId,
+			SubmittedBy = r.SubmittedBy,
+			ReviewedBy = r.ReviewedBy,
 			SubmittedAt = r.SubmittedAt,
 			ReviewedAt = r.ReviewedAt,
 			PublishedAt = r.PublishedAt,

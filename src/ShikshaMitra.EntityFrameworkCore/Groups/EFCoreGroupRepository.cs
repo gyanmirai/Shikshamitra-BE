@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Groups;
+using ShikshaMitra.HR.Policies;
 using Volo.Abp.Domain.Repositories.EntityFrameworkCore;
 using Volo.Abp.EntityFrameworkCore;
 
@@ -16,6 +17,17 @@ namespace ShikshaMitra.EntityFrameworkCore.Groups;
 /// </summary>
 public class EFCoreGroupRepository : EfCoreRepository<ShikshaMitraDbContext, Group, Guid>, IGroupRepository
 {
+    public async Task<List<HrPolicyGroupChange>> ReadPolicyChangesAsync(Guid year, DateOnly from, Guid[]? employees = null,
+        Guid? group = null, CancellationToken cancellationToken = default)
+    {
+        var db = await GetDbContextAsync();
+        var query = db.Set<HrPolicyGroupChange>().AsNoTracking()
+            .Where(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == year && x.EffectiveFrom > from);
+        if (group.HasValue) query = query.Where(x => x.GroupId == group);
+        if (employees != null) query = query.Where(x => Enumerable.Contains(employees, x.EmployeeId));
+        return await query.ToListAsync(cancellationToken);
+    }
+
     public EFCoreGroupRepository(IDbContextProvider<ShikshaMitraDbContext> dbContextProvider)
         : base(dbContextProvider)
     {
@@ -56,6 +68,22 @@ public class EFCoreGroupRepository : EfCoreRepository<ShikshaMitraDbContext, Gro
             .OrderBy(x => x.Name)
             .Skip(skipCount)
             .Take(maxResultCount)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<List<Group>> GetListForStaffMatchingAsync(
+        Guid academicYearId,
+        Guid[] groupIds,
+        CancellationToken cancellationToken = default)
+    {
+        var dbContext = await GetDbContextAsync();
+
+        return await dbContext.Groups
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Include(x => x.EmployeeRules)
+            .Include(x => x.Members.Where(member => member.MemberType == GroupMemberType.Employee))
+            .Where(x => x.AcademicYearId == academicYearId && Enumerable.Contains(groupIds, x.Id))
             .ToListAsync(cancellationToken);
     }
 

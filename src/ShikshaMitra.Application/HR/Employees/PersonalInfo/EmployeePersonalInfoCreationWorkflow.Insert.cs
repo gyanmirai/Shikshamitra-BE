@@ -69,6 +69,8 @@ public partial class EmployeePersonalInfoCreationWorkflow
 			state: input.State, country: input.Country, pinCode: input.Pincode,
 			shiftId: input.ShiftId);
 
+		if (input.PreviousEmploymentId is Guid previous)
+			employee.LinkPreviousEmployment(previous);
 		employee = await employeeRepository.InsertAsync(employee, autoSave: true);
 		await shiftAssignments.InitializeAsync(employee, input.InitialWorkShiftAssignment!.WorkShiftId, input.InitialWorkShiftAssignment.EffectiveFrom);
 		if (input.PolicyOverride != null)
@@ -86,9 +88,7 @@ public partial class EmployeePersonalInfoCreationWorkflow
 			var message = current.Message;
 			if (
 				message.Contains("IX_Employees_TenantId_EmployeeCode_Unique", StringComparison.OrdinalIgnoreCase) ||
-				message.Contains("AppEmployees.TenantId, AppEmployees.EmployeeCode", StringComparison.OrdinalIgnoreCase) ||
-				message.Contains("duplicate key value violates unique constraint", StringComparison.OrdinalIgnoreCase) ||
-				message.Contains("Cannot insert duplicate key row", StringComparison.OrdinalIgnoreCase))
+				message.Contains("AppEmployees.TenantId, AppEmployees.EmployeeCode", StringComparison.OrdinalIgnoreCase))
 			{
 				return true;
 			}

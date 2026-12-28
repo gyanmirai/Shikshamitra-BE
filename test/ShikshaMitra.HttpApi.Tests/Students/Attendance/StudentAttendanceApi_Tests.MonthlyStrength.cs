@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -82,7 +83,13 @@ public partial class StudentAttendanceApi_Tests
             {
                 sheet.Cell(1, index + 1).GetString().ShouldBe(headings[index]);
                 for (var rowIndex = 0; rowIndex < preview.GetProperty("rows").GetArrayLength(); rowIndex++)
-                    sheet.Cell(rowIndex + 2, index + 1).GetString().ShouldBe(preview.GetProperty("rows")[rowIndex].GetProperty(headings[index]).GetString() ?? "");
+                {
+                    var expected = preview.GetProperty("rows")[rowIndex].GetProperty(headings[index]).GetString() ?? "";
+                    if ((headings[index] is "Opening date" or "Closing date") && DateTime.TryParseExact(expected,
+                        "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                        expected = date.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture);
+                    sheet.Cell(rowIndex + 2, index + 1).GetString().ShouldBe(expected);
+                }
             }
         }
         else

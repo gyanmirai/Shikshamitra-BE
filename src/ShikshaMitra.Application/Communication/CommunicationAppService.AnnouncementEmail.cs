@@ -24,7 +24,7 @@ public partial class CommunicationAppService
 		if (campaign.TenantId is not Guid tenantId) throw new BusinessException("Communication:AnnouncementAudienceUnreachable");
 		attempt.SetProperty(AnnouncementEmailPayloadProperty, Serialize(new AnnouncementEmailDeliveryArgs(tenantId,
 			campaign.Id, attempt.Id, request.Subject, request.Body, request.LinkUrl, request.LanguageCode, includeDocuments)));
-		deliveries.Add(new AnnouncementEmailDeliveryReference(tenantId, campaign.Id, attempt.Id));
+		deliveries.Add(new AnnouncementEmailDeliveryReference(tenantId, campaign.Id, attempt.Id, attempt.AttemptNumber));
 		return new CommunicationSendResult { Status = CommunicationDeliveryStatus.Queued, EstimatedCost = 0 };
 	}
 
@@ -71,9 +71,9 @@ public partial class CommunicationAppService
 				return;
 			}
 			if (attempt.Status != CommunicationDeliveryStatus.Queued) return;
-			if (campaign!.Status == CommunicationCampaignStatus.Cancelled || campaign.DueAt <= DateTimeOffset.UtcNow)
+			if (campaign!.Status == CommunicationCampaignStatus.Cancelled)
 			{
-				MarkAttemptSkipped(attempt, "ANNOUNCEMENT_DELIVERY_ENDED", "The announcement was removed or its delivery window ended.");
+				MarkAttemptSkipped(attempt, "ANNOUNCEMENT_DELIVERY_ENDED", "The announcement was removed.");
 				attempt.RemoveProperty(AnnouncementEmailPayloadProperty);
 				await _deliveryAttemptRepository.UpdateAsync(attempt, autoSave: true);
 				await RefreshAnnouncementEmailOutcomeAsync(campaign);
@@ -101,7 +101,7 @@ public partial class CommunicationAppService
 					Channel = CommunicationChannelType.Email, ProviderName = attempt.ProviderName ?? "SMTP",
 					Destination = attempt.Destination, Subject = args.Subject, Body = args.Body, LinkUrl = args.LinkUrl,
 					Attachments = await LoadAnnouncementEmailDocumentsAsync(documents),
-					AnnouncementDueAt = campaign.DueAt ?? DateTimeOffset.MaxValue,
+					AnnouncementDueAt = DateTimeOffset.UtcNow.AddMinutes(5),
 					LanguageCode = args.LanguageCode, AttemptNumber = attempt.AttemptNumber
 				};
 			}
@@ -155,7 +155,7 @@ public partial class CommunicationAppService
 
 	private static bool IsValidAnnouncementEmail(AnnouncementEmailDeliveryReference args, CommunicationCampaign? campaign, DeliveryAttempt? attempt) =>
 		campaign != null && campaign.TenantId == args.TenantId && IsManualAnnouncement(campaign) && campaign.PublishedAt.HasValue &&
-		attempt != null && attempt.TenantId == args.TenantId && attempt.CampaignId == campaign.Id && attempt.Channel == CommunicationChannelType.Email;
+		attempt != null && attempt.TenantId == args.TenantId && attempt.CampaignId == campaign.Id && attempt.Channel == CommunicationChannelType.Email && attempt.AttemptNumber == args.AttemptNumber;
 
 	private async Task RefreshAnnouncementEmailOutcomeAsync(CommunicationCampaign campaign)
 	{

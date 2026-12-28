@@ -17,7 +17,8 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 [RemoteService(false)]
 public class AdmissionReportOptionsReader(AdmissionReportAuthority authority,
 	AdmissionApplicationScopeAccessService applicationScope, AdmissionInquiryScopeAccessService inquiryScope,
-	StudentScopeAccessService studentScope, StudentJourneyActorReader actorReader,
+	StudentScopeAccessService studentScope, StudentJourneyActorReader actorReader, AdmissionReportInquiryReader inquiryReader,
+	AdmissionReportApplicationReader applicationReader,
 	IRepository<AcademicYear, Guid> years, IRepository<AdmissionCycle, Guid> cycles,
 	IRepository<EducationBoard, Guid> boards, IRepository<EducationMedium, Guid> mediums, IRepository<Standard, Guid> standards)
 	: ApplicationService, ITransientDependency
@@ -62,11 +63,14 @@ public class AdmissionReportOptionsReader(AdmissionReportAuthority authority,
 
 		if (scopedInquiries != null)
 		{
+			(result.InquiryHandlers, result.FollowUpActors) = await inquiryReader.ReadActorOptionsAsync(scopedInquiries);
 			var ids = await AsyncExecuter.ToListAsync(scopedInquiries.Where(inquiry => inquiry.AssignedCounsellorId.HasValue)
 				.Select(inquiry => inquiry.AssignedCounsellorId).Distinct());
 			result.Counsellors = (await actorReader.ReadAsync(ids, includeUserNameFallback: false)).Select(actor => new AdmissionReportOptionDto(actor.Key, actor.Value))
 				.OrderBy(actor => actor.Name, StringComparer.OrdinalIgnoreCase).ThenBy(actor => actor.Id).ToList();
 		}
+		if (types.Contains("Applications"))
+			result.ApplicationStages = await applicationReader.ReadStageOptionsAsync(academicYearId);
 		return result;
 	}
 }

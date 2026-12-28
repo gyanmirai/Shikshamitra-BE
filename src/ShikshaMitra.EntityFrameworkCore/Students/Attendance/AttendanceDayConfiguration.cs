@@ -24,6 +24,8 @@ public class AttendanceDayConfiguration : IEntityTypeConfiguration<AttendanceDay
 
 		// Indexes
 		builder.HasIndex(ad => new { ad.AcademicYearId, ad.StandardId, ad.DivisionId, ad.Date });
+		builder.HasIndex(ad => new { ad.TenantId, ad.AcademicYearId, ad.Date, ad.DivisionId })
+			.HasDatabaseName("IX_AttendanceDay_Tenant_Year_Date_Division");
 
 		// Unique constraint: One attendance day per division per date
 		builder.HasIndex(ad => new { ad.AcademicYearId, ad.StandardId, ad.DivisionId, ad.Date })

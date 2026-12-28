@@ -3,7 +3,6 @@ using Shouldly;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Academic.Timetable;
 using ShikshaMitra.Academic.Timetable.Timetables;
 using ShikshaMitra.Common;
@@ -12,7 +11,6 @@ using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Security.Claims;
 using Volo.Abp.Identity;
 using ShikshaMitra.Security.UserScope;
-using Volo.Abp.Uow;
 using SchoolTimetable = ShikshaMitra.Academic.Timetable.Timetables.Timetable;
 
 namespace ShikshaMitra.Academic.Curriculum;
@@ -31,16 +29,6 @@ public abstract class SubjectTeacherReassignmentTestBase : LessonPlanProgressTes
 			new Claim(AbpClaimTypes.UserId, ActorId.ToString()),
 			new Claim(AbpClaimTypes.Role, "admin")], "Test")));
 	protected static DateTimeOffset Today => new(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromMinutes(330)).Date, TimeSpan.FromMinutes(330));
-
-	protected async Task WithTransactionalUnitOfWorkAsync(Func<Task> action)
-	{
-		// The shared application-test module replaces the manager with an always-nontransactional
-		// one. Use ABP's real manager here to test the allocation HTTP request's rollback semantics.
-		var manager = ActivatorUtilities.CreateInstance<UnitOfWorkManager>(ServiceProvider);
-		using var unit = manager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true }, requiresNew: true);
-		await action();
-		await unit.CompleteAsync();
-	}
 
 	protected async Task SeedAllocationAsync()
 	{

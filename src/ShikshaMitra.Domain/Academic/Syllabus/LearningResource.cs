@@ -60,6 +60,10 @@ public class LearningResource : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	}
 
 	public void Update(
+		Guid standardId,
+		Guid subjectId,
+		Guid chapterId,
+		Guid? divisionId,
 		string title,
 		string? topic,
 		string resourceType,
@@ -76,6 +80,16 @@ public class LearningResource : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		}
 
 		SetDetails(title, topic, resourceType, blobName, fileName, contentType, size, visibility);
+		StandardId = standardId;
+		SubjectId = subjectId;
+		ChapterId = chapterId;
+		DivisionId = divisionId;
+		if (Status == LearningResourceStatus.Submitted)
+		{
+			Status = LearningResourceStatus.Draft;
+			SubmittedBy = null;
+			SubmittedAt = null;
+		}
 	}
 
 	public void Submit(Guid? userId)
@@ -94,7 +108,7 @@ public class LearningResource : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public void Publish(Guid? reviewerId, string? remarks)
 	{
-		if (Status != LearningResourceStatus.Submitted && Status != LearningResourceStatus.Draft)
+		if (Status != LearningResourceStatus.Submitted)
 		{
 			throw new BusinessException("LearningResource:InvalidPublishStatus")
 				.WithData("Status", Status);

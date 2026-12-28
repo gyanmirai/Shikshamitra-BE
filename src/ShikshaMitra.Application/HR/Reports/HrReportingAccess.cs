@@ -10,21 +10,27 @@ using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Identity;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Security.Claims;
 
 namespace ShikshaMitra.HR.Reports;
 
-public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepository users, IRepository<IdentityRole, Guid> roles, ICurrentTenant tenant, HrAuditTrailAccessService auditAccess) : ITransientDependency
+public class HrReportingAccess(IPermissionChecker permissions, IRepository<IdentityUser, Guid> users, IAsyncQueryableExecuter executor, IRepository<IdentityRole, Guid> roles, ICurrentTenant tenant, IAbpLazyServiceProvider services) : ITransientDependency
 {
 	public async Task<ClaimsPrincipal> PrincipalAsync(Guid userId)
 	{
 		if (!tenant.Id.HasValue) throw new AbpAuthorizationException("Reports require a school workspace.");
-		var user = await users.FindAsync(userId, includeDetails: true);
-		if (user == null || !user.IsActive || user.TenantId != tenant.Id) throw new AbpAuthorizationException();
-		var roleIds = user.Roles.Select(x => x.RoleId).ToArray();
-		var currentRoles = await roles.GetListAsync(x => Enumerable.Contains(roleIds, x.Id));
-		return CreatePrincipal(userId, user.UserName, tenant.Id, currentRoles.Select(role => role.Name));
+		// Resolve live membership for each decision without loading claims, tokens or other user details.
+		var school = tenant.Id;
+		var user = await executor.FirstOrDefaultAsync((await users.GetQueryableAsync())
+			.Where(x => x.Id == userId && x.TenantId == school && x.IsActive)
+			.Select(x => new { x.UserName, RoleIds = x.Roles.Select(role => role.RoleId).ToArray() }))
+			?? throw new AbpAuthorizationException();
+		var roleIds = user.RoleIds;
+		var names = roleIds.Length == 0 ? [] : await executor.ToListAsync((await roles.GetQueryableAsync())
+			.Where(role => Enumerable.Contains(roleIds, role.Id)).Select(role => role.Name));
+		return CreatePrincipal(userId, user.UserName, school, names);
 	}
 
 	internal static ClaimsPrincipal CreatePrincipal(Guid userId, string userName, Guid? tenantId, IEnumerable<string> roleNames)
@@ -36,6 +42,7 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 	}
 	internal async Task<string[]> ReportAuditTypesAsync(Guid userId, bool schoolWide)
 	{
+		var auditAccess = services.LazyGetRequiredService<HrAuditTrailAccessService>();
 		var allowed = await auditAccess.AllowedTypesAsync(schoolWide, await PrincipalAsync(userId));
 		return schoolWide ? allowed : allowed.Where(type => type == "policy_assignment").ToArray();
 	}
@@ -53,17 +60,36 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 	{
 		var principal = await PrincipalAsync(userId);
 		if (!await permissions.IsGrantedAsync(principal, ShikshaMitraSubmodulePermissions.HR.Reports.View)) return false;
-		var permission = dataset switch
-		{
-			"employee" => ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View,
-			"attendance" => ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View,
-			"leave" or "leave_balances" => ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View,
-			"payroll_statement" or "payroll_register" or "payroll" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View,
-			"policies" => ShikshaMitraSubmodulePermissions.HR.Policies.View,
-			_ => ""
-		};
+		var permission = DatasetPermission(dataset);
 		return !string.IsNullOrEmpty(permission) && await permissions.IsGrantedAsync(principal, permission);
 	}
+
+	private static string DatasetPermission(string dataset) => dataset switch
+	{
+		"employee" => ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View,
+		"attendance" => ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View,
+		"leave" or "leave_balances" => ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View,
+		"payroll_statement" or "payroll_register" or "payroll_pf" or "payroll_esi" or "payroll_pt" or "payroll" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View,
+		"policies" => ShikshaMitraSubmodulePermissions.HR.Policies.View,
+		_ => ""
+	};
+
+	// Resolve live membership once for this catalogue decision only. Downloads and later
+	// requests must still authorize against the then-current school and role assignments.
+	internal async Task<(HashSet<string> Allowed, bool Confidential)> ReadCatalogueAccessAsync(
+		Guid userId, IEnumerable<HrReportDatasetDto> datasets)
+	{
+		var principal = await PrincipalAsync(userId);
+		var byDataset = datasets.ToDictionary(d => d.Id, d => DatasetPermission(d.Id));
+		var view = ShikshaMitraSubmodulePermissions.HR.Reports.View;
+		var confidential = ShikshaMitraSubmodulePermissions.HR.PerformanceManagement.ViewConfidentialOutcome;
+		var names = byDataset.Values.Where(name => name.Length > 0).Append(view).Append(confidential).Distinct().ToArray();
+		var grants = (await permissions.IsGrantedAsync(principal, names)).Result;
+		bool Granted(string name) => grants.TryGetValue(name, out var grant) && grant == PermissionGrantResult.Granted;
+		if (!Granted(view)) return (new(), false);
+		return (byDataset.Where(pair => Granted(pair.Value)).Select(pair => pair.Key).ToHashSet(), Granted(confidential));
+	}
+
 	public async Task EnsureAsync(string dataset, Guid userId)
 	{
 		if (!await CanReadAsync(dataset, userId)) throw new AbpAuthorizationException("Report dataset access denied.");

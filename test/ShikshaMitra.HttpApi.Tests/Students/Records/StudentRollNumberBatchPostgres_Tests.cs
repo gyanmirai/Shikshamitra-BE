@@ -19,7 +19,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 	[StudentRecordsApplicationPostgresFact]
 	public async Task Roll_batch_Postgres_persists_jsonb_preview_and_rejects_a_competing_frozen_roster()
 	{
-		var fixture = await SeedOnboardingWorklistReadModelsAsync();
+		var fixture = await SeedOnboardingWorklistReadModelsAsync(includeCompletedHistory: false);
 		var actor = await InTenantAsync(async services => {
 			var users = services.GetRequiredService<IdentityUserManager>(); var roles = services.GetRequiredService<IdentityRoleManager>();
 			if (!await roles.RoleExistsAsync("admin")) (await roles.CreateAsync(new IdentityRole(Guid.NewGuid(), "admin", TenantId))).Succeeded.ShouldBeTrue();

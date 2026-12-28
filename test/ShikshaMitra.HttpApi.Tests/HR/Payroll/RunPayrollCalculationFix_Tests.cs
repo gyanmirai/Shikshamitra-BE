@@ -183,15 +183,16 @@ public partial class RunPayrollApi_Tests
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var rule = await PayrollTestHelper.CreatePfRuleAsync(Client, "ZeroBasicFix");
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ZeroBasicFix", dateOfJoining: new DateTime(2026, 5, 1));
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ZeroBasicFix", dateOfJoining: new DateTime(2026, 4, 1));
 		await AssignSalaryStructureAsync(employee.Id, "ZeroBasicFix", 10000m, 0m, pfRuleId: rule.Id);
 		await ActivateCalculationFixtureAsync(employee.Id);
-		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 5, 11));
-		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 5, 11));
-		await ChangeCalculationAttendanceAsync(employee.Id, new DateOnly(2026, 5, 11), EmployeeAttendanceStatusType.FullDayLeave);
-		await CreatePayrollAdjustmentAsync(employee.Id, "2026-05", 1000m);
-		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-05&forceRefresh=true&pageSize=100");
+		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 4, 13));
+		await CompleteMonthAsync(employee.Id, new DateOnly(2026, 4, 13));
+		await ChangeCalculationAttendanceAsync(employee.Id, new DateOnly(2026, 4, 13), EmployeeAttendanceStatusType.FullDayLeave);
+		await CreatePayrollAdjustmentAsync(employee.Id, "2026-04", 1000m);
+		var preview = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-04&forceRefresh=true&pageSize=100");
 		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
+		item.BasisDays.ShouldBeGreaterThan(0m);
 		item.BasicSalary.ShouldBe(0m);
 		item.TotalDeduction.ShouldBe(0m);
 		item.EmployerContributionTotal.ShouldBe(0m);

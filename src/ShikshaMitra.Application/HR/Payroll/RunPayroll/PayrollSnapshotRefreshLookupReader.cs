@@ -1,5 +1,6 @@
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Policies;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -13,6 +14,7 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 public class PayrollSnapshotRefreshLookupReader(
 	IRepository<EmployeeAttendance, Guid> attendanceRepository,
 	IRepository<PayrollRunReview, Guid> payrollRunReviewRepository,
+	StaffHolidayReader staffHolidays,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
@@ -32,6 +34,7 @@ public class PayrollSnapshotRefreshLookupReader(
 					a.AttendanceDate <= endDate)
 		);
 
+		await staffHolidays.MarkEndedHolidayWorkAsync(attendanceRecords);
 		return attendanceRecords
 			.GroupBy(a => a.EmployeeId)
 			.ToDictionary(g => g.Key, g => g.ToList());

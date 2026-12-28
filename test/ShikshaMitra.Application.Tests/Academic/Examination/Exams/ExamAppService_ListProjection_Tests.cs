@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Examination.Exams.Dtos;
+using ShikshaMitra.Academic.Mobile;
 using ShikshaMitra.EntityFrameworkCore;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
@@ -20,6 +21,7 @@ public partial class ExamAppService_ScheduleStatus_Tests
 			using (_currentTenant.Change(TestTenantId))
 			{
 				var (template, mediumId) = await CreateScheduledExamAsync(ExamStatus.Pending);
+				var today = MobileAcademicContextAppService.SchoolToday;
 				var createdAt = DateTime.UtcNow.AddHours(-1);
 				typeof(Exam).GetProperty(nameof(Exam.CreationTime))!.SetValue(template, createdAt);
 				await _examRepository.UpdateAsync(template, autoSave: true);
@@ -47,7 +49,7 @@ public partial class ExamAppService_ScheduleStatus_Tests
 				var result = await _examAppService.GetListAsync(new GetExamsInput
 				{
 					AcademicMediumId = mediumId, Status = ExamStatus.Published, SkipCount = 1, MaxResultCount = 2,
-					StartDate = DateTime.Today, EndDate = DateTime.Today.AddDays(7)
+					StartDate = today, EndDate = today.AddDays(7)
 				});
 
 				result.TotalCount.ShouldBe(4);
@@ -57,7 +59,7 @@ public partial class ExamAppService_ScheduleStatus_Tests
 				result.OngoingCount.ShouldBe(0);
 				result.Items.Select(item => item.ExamId).ShouldBe(expectedIds);
 				result.Items.ShouldAllBe(item => item.SubjectCount == 2 && item.MissingRoomAssignmentCount == 2);
-				result.Items.ShouldAllBe(item => item.StartDate == DateTime.Today.AddDays(1) && item.EndDate == DateTime.Today.AddDays(6).AddHours(15));
+				result.Items.ShouldAllBe(item => item.StartDate == today.AddDays(1) && item.EndDate == today.AddDays(6).AddHours(15));
 				db.ChangeTracker.Entries<Exam>().Select(entry => entry.Entity.Id).ShouldBe(expectedIds, ignoreOrder: true);
 				db.ChangeTracker.Entries<ExamSubject>().Count().ShouldBe(4);
 				db.ChangeTracker.Entries().ShouldNotContain(entry =>

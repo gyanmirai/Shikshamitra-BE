@@ -14,134 +14,134 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<AdmissionAssessmentSession> AdmissionAssessmentSessions { get; set; }
-	public DbSet<AdmissionAssessmentSlotTemplate> AdmissionAssessmentSlotTemplates { get; set; }
-	public DbSet<AdmissionApplicationNumberingRule> AdmissionApplicationNumberingRules { get; set; }
-	public DbSet<AdmissionApplicationNumberCounter> AdmissionApplicationNumberCounters { get; set; }
-	public DbSet<AdmissionAssessmentSessionScope> AdmissionAssessmentSessionScopes { get; set; }
-	public DbSet<AdmissionAssessmentBookingBatch> AdmissionAssessmentBookingBatches { get; set; }
-	public DbSet<AdmissionAssessmentAttempt> AdmissionAssessmentAttempts { get; set; }
+	public DbSet<AdmissionAssessmentSession> AdmissionAssessmentSessions => Set<AdmissionAssessmentSession>();
+	public DbSet<AdmissionAssessmentSlotTemplate> AdmissionAssessmentSlotTemplates => Set<AdmissionAssessmentSlotTemplate>();
+	public DbSet<AdmissionApplicationNumberingRule> AdmissionApplicationNumberingRules => Set<AdmissionApplicationNumberingRule>();
+	public DbSet<AdmissionApplicationNumberCounter> AdmissionApplicationNumberCounters => Set<AdmissionApplicationNumberCounter>();
+	public DbSet<AdmissionAssessmentSessionScope> AdmissionAssessmentSessionScopes => Set<AdmissionAssessmentSessionScope>();
+	public DbSet<AdmissionAssessmentBookingBatch> AdmissionAssessmentBookingBatches => Set<AdmissionAssessmentBookingBatch>();
+	public DbSet<AdmissionAssessmentAttempt> AdmissionAssessmentAttempts => Set<AdmissionAssessmentAttempt>();
     // ───────────────────────────────────────────────
     // Students — Core
     // ───────────────────────────────────────────────
-    public DbSet<Student> Students { get; set; }
-    public DbSet<StudentAdditionalDetail> StudentAdditionalDetails { get; set; }
-    public DbSet<StudentContactDetail> StudentContactDetails { get; set; }
-    public DbSet<StudentFamilyDetail> StudentFamilyDetails { get; set; }
-    public DbSet<StudentCommunicationDetail> StudentCommunicationDetails { get; set; }
-    public DbSet<StudentMedicalRecord> StudentMedicalRecords { get; set; }
-    public DbSet<StudentPreviousSchoolDetail> StudentPreviousSchoolDetails { get; set; }
-    public DbSet<StudentBankDetail> StudentBankDetails { get; set; }
-    public DbSet<StudentDocument> StudentDocuments { get; set; }
-    public DbSet<StudentIdentityCompliance> StudentIdentityCompliances { get; set; }
-    public DbSet<StudentDocumentAccessAudit> StudentDocumentAccessAudits { get; set; }
-    public DbSet<StudentNote> StudentNotes { get; set; }
-    public DbSet<StudentMyDayNote> StudentMyDayNotes { get; set; }
-    public DbSet<StudentMyDayAcknowledgement> StudentMyDayAcknowledgements { get; set; }
-    public DbSet<StudentEnrollment> StudentEnrollments { get; set; }
+    public DbSet<Student> Students => Set<Student>();
+    public DbSet<StudentAdditionalDetail> StudentAdditionalDetails => Set<StudentAdditionalDetail>();
+    public DbSet<StudentContactDetail> StudentContactDetails => Set<StudentContactDetail>();
+    public DbSet<StudentFamilyDetail> StudentFamilyDetails => Set<StudentFamilyDetail>();
+    public DbSet<StudentCommunicationDetail> StudentCommunicationDetails => Set<StudentCommunicationDetail>();
+    public DbSet<StudentMedicalRecord> StudentMedicalRecords => Set<StudentMedicalRecord>();
+    public DbSet<StudentPreviousSchoolDetail> StudentPreviousSchoolDetails => Set<StudentPreviousSchoolDetail>();
+    public DbSet<StudentBankDetail> StudentBankDetails => Set<StudentBankDetail>();
+    public DbSet<StudentDocument> StudentDocuments => Set<StudentDocument>();
+    public DbSet<StudentIdentityCompliance> StudentIdentityCompliances => Set<StudentIdentityCompliance>();
+    public DbSet<StudentDocumentAccessAudit> StudentDocumentAccessAudits => Set<StudentDocumentAccessAudit>();
+    public DbSet<StudentNote> StudentNotes => Set<StudentNote>();
+    public DbSet<StudentMyDayNote> StudentMyDayNotes => Set<StudentMyDayNote>();
+    public DbSet<StudentMyDayAcknowledgement> StudentMyDayAcknowledgements => Set<StudentMyDayAcknowledgement>();
+    public DbSet<StudentEnrollment> StudentEnrollments => Set<StudentEnrollment>();
 
     // ───────────────────────────────────────────────
     // Students — Document and admission-support settings
     // ───────────────────────────────────────────────
-    public DbSet<StudentDocumentSetting> StudentDocumentSettings { get; set; }
-    public DbSet<InquiryPreference> InquiryPreferences { get; set; }
-    public DbSet<EntranceExamSlot> EntranceExamSlots { get; set; }
-	public DbSet<DocumentType> DocumentTypes { get; set; }
-	public DbSet<AdmissionCycle> AdmissionCycles { get; set; }
-	public DbSet<AdmissionCycleHistory> AdmissionCycleHistories { get; set; }
-	public DbSet<AdmissionCampus> AdmissionCampuses { get; set; }
-	public DbSet<AdmissionOffering> AdmissionOfferings { get; set; }
-	public DbSet<AdmissionClassRoomAllocation> AdmissionClassRoomAllocations { get; set; }
-	public DbSet<AdmissionReferenceSequence> AdmissionReferenceSequences { get; set; }
-	public DbSet<AdmissionInquiry> AdmissionInquiries { get; set; }
-	public DbSet<AdmissionWorkflowDefinition> AdmissionWorkflowDefinitions { get; set; }
-	public DbSet<AdmissionWorkflowStageDefinition> AdmissionWorkflowStageDefinitions { get; set; }
-	public DbSet<AdmissionWorkflowTransitionDefinition> AdmissionWorkflowTransitionDefinitions { get; set; }
-	public DbSet<AdmissionWorkflowGovernanceSetting> AdmissionWorkflowGovernanceSettings { get; set; }
-	public DbSet<AdmissionWorkflowGovernanceHistory> AdmissionWorkflowGovernanceHistories { get; set; }
-	public DbSet<AdmissionWorkflowNotification> AdmissionWorkflowNotifications { get; set; }
-	public DbSet<AdmissionFormDefinition> AdmissionFormDefinitions { get; set; }
-	public DbSet<AdmissionFormSectionDefinition> AdmissionFormSectionDefinitions { get; set; }
-	public DbSet<AdmissionFormFieldDefinition> AdmissionFormFieldDefinitions { get; set; }
-	public DbSet<AdmissionFamily> AdmissionFamilies { get; set; }
-	public DbSet<AdmissionGuardian> AdmissionGuardians { get; set; }
-	public DbSet<AdmissionApplicant> AdmissionApplicants { get; set; }
-	public DbSet<AdmissionApplication> AdmissionApplications { get; set; }
-	public DbSet<AdmissionApplicationWorkflowInstance> AdmissionApplicationWorkflowInstances { get; set; }
-	public DbSet<AdmissionApplicationStageInstance> AdmissionApplicationStageInstances { get; set; }
-	public DbSet<AdmissionWorkflowTransitionHistory> AdmissionWorkflowTransitionHistory { get; set; }
-	public DbSet<AdmissionFormInstance> AdmissionFormInstances { get; set; }
-	public DbSet<AdmissionFormFieldValue> AdmissionFormFieldValues { get; set; }
-	public DbSet<AdmissionFormSubmission> AdmissionFormSubmissions { get; set; }
-	public DbSet<AdmissionFormChangeHistory> AdmissionFormChangeHistories { get; set; }
-	public DbSet<AdmissionActivity> AdmissionActivities { get; set; }
-	public DbSet<AdmissionInquiryManagement> AdmissionInquiryManagement { get; set; }
-	public DbSet<AdmissionIntakeProfile> AdmissionIntakeProfiles { get; set; }
-	public DbSet<AdmissionIntakeSetup> AdmissionIntakeSetups { get; set; }
-	public DbSet<AdmissionParentRegistration> AdmissionParentRegistrations { get; set; }
-	public DbSet<AdmissionPublicInquiryLink> AdmissionPublicInquiryLinks { get; set; }
-	public DbSet<AdmissionInquiryFollowUp> AdmissionInquiryFollowUps { get; set; }
-	public DbSet<AdmissionDocumentEvidence> AdmissionDocumentEvidence { get; set; }
-	public DbSet<AdmissionDocumentReview> AdmissionDocumentReviews { get; set; }
-	public DbSet<AdmissionNote> AdmissionNotes { get; set; }
-	public DbSet<AdmissionApplicationDecisionHistory> AdmissionApplicationDecisionHistories { get; set; }
-	public DbSet<AdmissionEligibilityEvaluation> AdmissionEligibilityEvaluations { get; set; }
-	public DbSet<AdmissionEligibilityException> AdmissionEligibilityExceptions { get; set; }
-	public DbSet<AdmissionReviewWorkItem> AdmissionReviewWorkItems { get; set; }
-	public DbSet<AdmissionReviewRecord> AdmissionReviewRecords { get; set; }
-	public DbSet<AdmissionReviewDecision> AdmissionReviewDecisions { get; set; }
-	public DbSet<AdmissionSeatPool> AdmissionSeatPools { get; set; }
-	public DbSet<AdmissionSeatReservation> AdmissionSeatReservations { get; set; }
-	public DbSet<StudentOnboardingCase> StudentOnboardingCases { get; set; }
-	public DbSet<StudentOnboardingStep> StudentOnboardingSteps { get; set; }
-	public DbSet<StudentOnboardingEvent> StudentOnboardingEvents { get; set; }
-	public DbSet<StudentOnboardingPolicy> StudentOnboardingPolicies { get; set; }
-	public DbSet<StudentOnboardingSettings> StudentOnboardingSettings { get; set; }
-	public DbSet<StudentRollNumberBatch> StudentRollNumberBatches { get; set; }
-	public DbSet<ShikshaMitra.Students.Portal.StudentPortalAccountLink> StudentPortalAccountLinks { get; set; }
-	public DbSet<ShikshaMitra.Students.Portal.StudentAppAccessRestriction> StudentAppAccessRestrictions { get; set; }
-	public DbSet<ShikshaMitra.Students.Portal.StudentAppAccessEvent> StudentAppAccessEvents { get; set; }
-	public DbSet<StudentSeatReservation> StudentSeatReservations { get; set; }
-	public DbSet<StudentIdentifierSeries> StudentIdentifierSeries { get; set; }
-	public DbSet<StudentIdentifierAllocation> StudentIdentifierAllocations { get; set; }
-	public DbSet<StudentGrUniquenessPolicy> StudentGrUniquenessPolicies { get; set; }
-	public DbSet<StudentOnboardingServiceHandoff> StudentOnboardingServiceHandoffs { get; set; }
+    public DbSet<StudentDocumentSetting> StudentDocumentSettings => Set<StudentDocumentSetting>();
+    public DbSet<InquiryPreference> InquiryPreferences => Set<InquiryPreference>();
+    public DbSet<EntranceExamSlot> EntranceExamSlots => Set<EntranceExamSlot>();
+	public DbSet<DocumentType> DocumentTypes => Set<DocumentType>();
+	public DbSet<AdmissionCycle> AdmissionCycles => Set<AdmissionCycle>();
+	public DbSet<AdmissionCycleHistory> AdmissionCycleHistories => Set<AdmissionCycleHistory>();
+	public DbSet<AdmissionCampus> AdmissionCampuses => Set<AdmissionCampus>();
+	public DbSet<AdmissionOffering> AdmissionOfferings => Set<AdmissionOffering>();
+	public DbSet<AdmissionClassRoomAllocation> AdmissionClassRoomAllocations => Set<AdmissionClassRoomAllocation>();
+	public DbSet<AdmissionReferenceSequence> AdmissionReferenceSequences => Set<AdmissionReferenceSequence>();
+	public DbSet<AdmissionInquiry> AdmissionInquiries => Set<AdmissionInquiry>();
+	public DbSet<AdmissionWorkflowDefinition> AdmissionWorkflowDefinitions => Set<AdmissionWorkflowDefinition>();
+	public DbSet<AdmissionWorkflowStageDefinition> AdmissionWorkflowStageDefinitions => Set<AdmissionWorkflowStageDefinition>();
+	public DbSet<AdmissionWorkflowTransitionDefinition> AdmissionWorkflowTransitionDefinitions => Set<AdmissionWorkflowTransitionDefinition>();
+	public DbSet<AdmissionWorkflowGovernanceSetting> AdmissionWorkflowGovernanceSettings => Set<AdmissionWorkflowGovernanceSetting>();
+	public DbSet<AdmissionWorkflowGovernanceHistory> AdmissionWorkflowGovernanceHistories => Set<AdmissionWorkflowGovernanceHistory>();
+	public DbSet<AdmissionWorkflowNotification> AdmissionWorkflowNotifications => Set<AdmissionWorkflowNotification>();
+	public DbSet<AdmissionFormDefinition> AdmissionFormDefinitions => Set<AdmissionFormDefinition>();
+	public DbSet<AdmissionFormSectionDefinition> AdmissionFormSectionDefinitions => Set<AdmissionFormSectionDefinition>();
+	public DbSet<AdmissionFormFieldDefinition> AdmissionFormFieldDefinitions => Set<AdmissionFormFieldDefinition>();
+	public DbSet<AdmissionFamily> AdmissionFamilies => Set<AdmissionFamily>();
+	public DbSet<AdmissionGuardian> AdmissionGuardians => Set<AdmissionGuardian>();
+	public DbSet<AdmissionApplicant> AdmissionApplicants => Set<AdmissionApplicant>();
+	public DbSet<AdmissionApplication> AdmissionApplications => Set<AdmissionApplication>();
+	public DbSet<AdmissionApplicationWorkflowInstance> AdmissionApplicationWorkflowInstances => Set<AdmissionApplicationWorkflowInstance>();
+	public DbSet<AdmissionApplicationStageInstance> AdmissionApplicationStageInstances => Set<AdmissionApplicationStageInstance>();
+	public DbSet<AdmissionWorkflowTransitionHistory> AdmissionWorkflowTransitionHistory => Set<AdmissionWorkflowTransitionHistory>();
+	public DbSet<AdmissionFormInstance> AdmissionFormInstances => Set<AdmissionFormInstance>();
+	public DbSet<AdmissionFormFieldValue> AdmissionFormFieldValues => Set<AdmissionFormFieldValue>();
+	public DbSet<AdmissionFormSubmission> AdmissionFormSubmissions => Set<AdmissionFormSubmission>();
+	public DbSet<AdmissionFormChangeHistory> AdmissionFormChangeHistories => Set<AdmissionFormChangeHistory>();
+	public DbSet<AdmissionActivity> AdmissionActivities => Set<AdmissionActivity>();
+	public DbSet<AdmissionInquiryManagement> AdmissionInquiryManagement => Set<AdmissionInquiryManagement>();
+	public DbSet<AdmissionIntakeProfile> AdmissionIntakeProfiles => Set<AdmissionIntakeProfile>();
+	public DbSet<AdmissionIntakeSetup> AdmissionIntakeSetups => Set<AdmissionIntakeSetup>();
+	public DbSet<AdmissionParentRegistration> AdmissionParentRegistrations => Set<AdmissionParentRegistration>();
+	public DbSet<AdmissionPublicInquiryLink> AdmissionPublicInquiryLinks => Set<AdmissionPublicInquiryLink>();
+	public DbSet<AdmissionInquiryFollowUp> AdmissionInquiryFollowUps => Set<AdmissionInquiryFollowUp>();
+	public DbSet<AdmissionDocumentEvidence> AdmissionDocumentEvidence => Set<AdmissionDocumentEvidence>();
+	public DbSet<AdmissionDocumentReview> AdmissionDocumentReviews => Set<AdmissionDocumentReview>();
+	public DbSet<AdmissionNote> AdmissionNotes => Set<AdmissionNote>();
+	public DbSet<AdmissionApplicationDecisionHistory> AdmissionApplicationDecisionHistories => Set<AdmissionApplicationDecisionHistory>();
+	public DbSet<AdmissionEligibilityEvaluation> AdmissionEligibilityEvaluations => Set<AdmissionEligibilityEvaluation>();
+	public DbSet<AdmissionEligibilityException> AdmissionEligibilityExceptions => Set<AdmissionEligibilityException>();
+	public DbSet<AdmissionReviewWorkItem> AdmissionReviewWorkItems => Set<AdmissionReviewWorkItem>();
+	public DbSet<AdmissionReviewRecord> AdmissionReviewRecords => Set<AdmissionReviewRecord>();
+	public DbSet<AdmissionReviewDecision> AdmissionReviewDecisions => Set<AdmissionReviewDecision>();
+	public DbSet<AdmissionSeatPool> AdmissionSeatPools => Set<AdmissionSeatPool>();
+	public DbSet<AdmissionSeatReservation> AdmissionSeatReservations => Set<AdmissionSeatReservation>();
+	public DbSet<StudentOnboardingCase> StudentOnboardingCases => Set<StudentOnboardingCase>();
+	public DbSet<StudentOnboardingStep> StudentOnboardingSteps => Set<StudentOnboardingStep>();
+	public DbSet<StudentOnboardingEvent> StudentOnboardingEvents => Set<StudentOnboardingEvent>();
+	public DbSet<StudentOnboardingPolicy> StudentOnboardingPolicies => Set<StudentOnboardingPolicy>();
+	public DbSet<StudentOnboardingSettings> StudentOnboardingSettings => Set<StudentOnboardingSettings>();
+	public DbSet<StudentRollNumberBatch> StudentRollNumberBatches => Set<StudentRollNumberBatch>();
+	public DbSet<ShikshaMitra.Students.Portal.StudentPortalAccountLink> StudentPortalAccountLinks => Set<ShikshaMitra.Students.Portal.StudentPortalAccountLink>();
+	public DbSet<ShikshaMitra.Students.Portal.StudentAppAccessRestriction> StudentAppAccessRestrictions => Set<ShikshaMitra.Students.Portal.StudentAppAccessRestriction>();
+	public DbSet<ShikshaMitra.Students.Portal.StudentAppAccessEvent> StudentAppAccessEvents => Set<ShikshaMitra.Students.Portal.StudentAppAccessEvent>();
+	public DbSet<StudentSeatReservation> StudentSeatReservations => Set<StudentSeatReservation>();
+	public DbSet<StudentIdentifierSeries> StudentIdentifierSeries => Set<StudentIdentifierSeries>();
+	public DbSet<StudentIdentifierAllocation> StudentIdentifierAllocations => Set<StudentIdentifierAllocation>();
+	public DbSet<StudentGrUniquenessPolicy> StudentGrUniquenessPolicies => Set<StudentGrUniquenessPolicy>();
+	public DbSet<StudentOnboardingServiceHandoff> StudentOnboardingServiceHandoffs => Set<StudentOnboardingServiceHandoff>();
 
     // ───────────────────────────────────────────────
     // Students — Records
     // ───────────────────────────────────────────────
-    public DbSet<HouseSettings> HouseSettings { get; set; }
-    public DbSet<StudentStatusHistory> StudentStatusHistories { get; set; }
-    public DbSet<StudentDashboardPreview> StudentDashboardPreviews { get; set; }
-    public DbSet<StudentCertificate> StudentCertificates { get; set; }
-    public DbSet<StudentCertificateTemplate> StudentCertificateTemplates { get; set; }
-	public DbSet<StudentCertificateDesignTemplate> StudentCertificateDesignTemplates { get; set; }
-	public DbSet<StudentCertificateDesignRevision> StudentCertificateDesignRevisions { get; set; }
-	public DbSet<StudentRecordChange> StudentRecordChanges { get; set; }
-	public DbSet<StudentRecordCustomProfile> StudentRecordCustomProfiles { get; set; }
-	public DbSet<StudentRecordChangeDecision> StudentRecordChangeDecisions { get; set; }
-	public DbSet<StudentRecordDocumentEvent> StudentRecordDocumentEvents { get; set; }
-	public DbSet<StudentRecordPhotoDraft> StudentRecordPhotoDrafts { get; set; }
-	public DbSet<StudentRecordReportJob> StudentRecordReportJobs { get; set; }
-	public DbSet<StudentRecordDuplicateReview> StudentRecordDuplicateReviews { get; set; }
-	public DbSet<StudentRecordTransition> StudentRecordTransitions { get; set; }
-	public DbSet<StudentRecordTransitionBatch> StudentRecordTransitionBatches { get; set; }
-	public DbSet<StudentRecordTransitionEvent> StudentRecordTransitionEvents { get; set; }
-	public DbSet<StudentRecordRenewalCase> StudentRecordRenewalCases { get; set; }
-	public DbSet<StudentRecordReturnHandoff> StudentRecordReturnHandoffs { get; set; }
-	public DbSet<StudentGuardianAccessReview> StudentGuardianAccessReviews { get; set; }
-	public DbSet<StudentIdCard> StudentIdCards { get; set; }
-	public DbSet<StudentIdCardTemplate> StudentIdCardTemplates { get; set; }
-	public DbSet<StudentIdCardAssignment> StudentIdCardAssignments { get; set; }
-	public DbSet<StudentRecordLegacyOverride> StudentRecordLegacyOverrides { get; set; }
-	public DbSet<ShikshaMitra.Students.StudentRecords.StudentRecordsConfiguration> StudentRecordsConfigurations { get; set; }
-	public DbSet<ShikshaMitra.Students.StudentRecords.StudentRecordsPolicyVersion> StudentRecordsPolicyVersions { get; set; }
+    public DbSet<HouseSettings> HouseSettings => Set<HouseSettings>();
+    public DbSet<StudentStatusHistory> StudentStatusHistories => Set<StudentStatusHistory>();
+    public DbSet<StudentDashboardPreview> StudentDashboardPreviews => Set<StudentDashboardPreview>();
+    public DbSet<StudentCertificate> StudentCertificates => Set<StudentCertificate>();
+    public DbSet<StudentCertificateTemplate> StudentCertificateTemplates => Set<StudentCertificateTemplate>();
+	public DbSet<StudentCertificateDesignTemplate> StudentCertificateDesignTemplates => Set<StudentCertificateDesignTemplate>();
+	public DbSet<StudentCertificateDesignRevision> StudentCertificateDesignRevisions => Set<StudentCertificateDesignRevision>();
+	public DbSet<StudentRecordChange> StudentRecordChanges => Set<StudentRecordChange>();
+	public DbSet<StudentRecordCustomProfile> StudentRecordCustomProfiles => Set<StudentRecordCustomProfile>();
+	public DbSet<StudentRecordChangeDecision> StudentRecordChangeDecisions => Set<StudentRecordChangeDecision>();
+	public DbSet<StudentRecordDocumentEvent> StudentRecordDocumentEvents => Set<StudentRecordDocumentEvent>();
+	public DbSet<StudentRecordPhotoDraft> StudentRecordPhotoDrafts => Set<StudentRecordPhotoDraft>();
+	public DbSet<StudentRecordReportJob> StudentRecordReportJobs => Set<StudentRecordReportJob>();
+	public DbSet<StudentRecordDuplicateReview> StudentRecordDuplicateReviews => Set<StudentRecordDuplicateReview>();
+	public DbSet<StudentRecordTransition> StudentRecordTransitions => Set<StudentRecordTransition>();
+	public DbSet<StudentRecordTransitionBatch> StudentRecordTransitionBatches => Set<StudentRecordTransitionBatch>();
+	public DbSet<StudentRecordTransitionEvent> StudentRecordTransitionEvents => Set<StudentRecordTransitionEvent>();
+	public DbSet<StudentRecordRenewalCase> StudentRecordRenewalCases => Set<StudentRecordRenewalCase>();
+	public DbSet<StudentRecordReturnHandoff> StudentRecordReturnHandoffs => Set<StudentRecordReturnHandoff>();
+	public DbSet<StudentGuardianAccessReview> StudentGuardianAccessReviews => Set<StudentGuardianAccessReview>();
+	public DbSet<StudentIdCard> StudentIdCards => Set<StudentIdCard>();
+	public DbSet<StudentIdCardTemplate> StudentIdCardTemplates => Set<StudentIdCardTemplate>();
+	public DbSet<StudentIdCardAssignment> StudentIdCardAssignments => Set<StudentIdCardAssignment>();
+	public DbSet<StudentRecordLegacyOverride> StudentRecordLegacyOverrides => Set<StudentRecordLegacyOverride>();
+	public DbSet<ShikshaMitra.Students.StudentRecords.StudentRecordsConfiguration> StudentRecordsConfigurations => Set<ShikshaMitra.Students.StudentRecords.StudentRecordsConfiguration>();
+	public DbSet<ShikshaMitra.Students.StudentRecords.StudentRecordsPolicyVersion> StudentRecordsPolicyVersions => Set<ShikshaMitra.Students.StudentRecords.StudentRecordsPolicyVersion>();
 
     // ───────────────────────────────────────────────
     // Students — Attendance
     // ───────────────────────────────────────────────
-    public DbSet<AttendanceDay> AttendanceDays { get; set; }
-    public DbSet<AttendanceEntry> AttendanceEntries { get; set; }
-    public DbSet<ShikshaMitra.Students.Attendance.Settings.StudentLeaveType> StudentLeaveTypes { get; set; }
-    public DbSet<ShikshaMitra.Students.Attendance.StudentLeave> StudentLeaves { get; set; }
+    public DbSet<AttendanceDay> AttendanceDays => Set<AttendanceDay>();
+    public DbSet<AttendanceEntry> AttendanceEntries => Set<AttendanceEntry>();
+    public DbSet<ShikshaMitra.Students.Attendance.Settings.StudentLeaveType> StudentLeaveTypes => Set<ShikshaMitra.Students.Attendance.Settings.StudentLeaveType>();
+    public DbSet<ShikshaMitra.Students.Attendance.StudentLeave> StudentLeaves => Set<ShikshaMitra.Students.Attendance.StudentLeave>();
 }

@@ -76,11 +76,11 @@ public class HomeworkDivisionSchedule : Entity<Guid>, IMultiTenant
 	/// <summary>
 	/// Publish this division's homework
 	/// </summary>
-	public void Publish()
+	public void Publish(DateTime? publishedAt = null)
 	{
+		if (IsPublished) return;
 		IsPublished = true;
-		PublishedAt = DateTime.UtcNow;
-		PublishDate = DateTime.UtcNow;
+		PublishedAt = publishedAt ?? DateTime.UtcNow;
 	}
 
 	/// <summary>

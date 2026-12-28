@@ -13,6 +13,8 @@ namespace ShikshaMitra.HR.Employees.PersonalInfo;
 /// </summary>
 public class EmployeePersonalInfoDto : EntityDto<Guid>
 {
+	public Guid? PreviousEmploymentId { get; set; }
+
 	#region Auto-generated Fields
 
 	/// <summary>

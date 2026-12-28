@@ -118,15 +118,15 @@ public partial class HrReportExportService
 	{
 		var job = await jobAccessService.GetAuthorizedJobAsync(jobId, GetRequiredUserId());
 		PayrollIssuedReportBoundary.EnsureLegacyExport(DeserializeRequest(job));
+		if (job.Status == HrReportExportStatus.Completed && job.ExpiresAt <= Clock.Now)
+		{
+			throw new BusinessException(HRErrorCodes.ReportExportNotReady)
+				.WithData("status", "Expired");
+		}
 		if (job.Status != HrReportExportStatus.Completed || string.IsNullOrWhiteSpace(job.BlobName))
 		{
 			throw new BusinessException(HRErrorCodes.ReportExportNotReady)
 				.WithData("status", job.Status);
-		}
-		if (job.ExpiresAt <= Clock.Now)
-		{
-			throw new BusinessException(HRErrorCodes.ReportExportNotReady)
-				.WithData("status", "Expired");
 		}
 
 		await using var stream = await blobContainer.GetAsync(job.BlobName);

@@ -7,8 +7,10 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
+using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using Shouldly;
 using Xunit;
@@ -114,9 +116,14 @@ public class PayslipDocumentFactsCorrection_Tests
 				await EsiPayrollWorkflowScenario.RequireSuccess(response);
 				return (await response.Content.ReadFromJsonAsync<PayslipDocumentDto>(json))!;
 			}
+			await using var notices = await factory.UseHrNotificationsAsync();
 			var competing = await Task.WhenAll(ReplaceAsync(), ReplaceAsync());
 			competing[0].Id.ShouldBe(competing[1].Id);
 			var replacement = competing[0];
+			var notice = (await factory.ReadHrCapturesAsync()).ShouldHaveSingleItem();
+			notice.EventKey.ShouldBe(HrNotificationEventKeys.PayslipCorrected);
+			notice.SourceId.ShouldBe(replacement.Id);
+			notice.Recipients.ShouldBe([employee.UserId!.Value]);
 			replacement.Revision.ShouldBe(2);
 			replacement.ReplacesDocumentId.ShouldBe(original.Id);
 			replacement.ReplacementReason.ShouldBe(replacementRequest.Reason);

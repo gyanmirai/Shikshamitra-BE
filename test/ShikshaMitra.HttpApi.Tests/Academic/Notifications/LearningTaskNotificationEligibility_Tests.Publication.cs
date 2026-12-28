@@ -18,6 +18,7 @@ using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.MultiTenancy;
 using Xunit;
 
 namespace ShikshaMitra.Academic.Notifications;
@@ -36,6 +37,9 @@ public partial class LearningTaskNotificationEligibility_Tests
 		var classScope = NotificationRuleScope.Create(Factory.SeededAcademicYearId, Factory.SeededBoardId, Factory.SeededMediumId, classId);
 		var teacherReferences = Array.Empty<NotificationRecipientRefDto>();
 		var allocationId = Guid.NewGuid();
+		var scheduledDivision = Guid.Empty;
+		var scheduledId = Guid.NewGuid();
+		var deadline = DateTime.UtcNow.AddDays(4);
 		await InSchoolAsync(async services =>
 		{
 			var homeworks = services.GetRequiredService<IRepository<HomeworkAssignmentEntity, Guid>>();
@@ -58,6 +62,9 @@ public partial class LearningTaskNotificationEligibility_Tests
 			await InsertAsync(services, allocation);
 			var sibling = await services.GetRequiredService<DivisionManager>().CreateAsync(classId, $"Sibling {Guid.NewGuid():N}"[..20], 32);
 			await InsertAsync(services, sibling);
+			scheduledDivision = sibling.Id;
+			await InsertAsync(services, new HomeworkDivisionSchedule(scheduledId, task.Id, sibling.Id,
+				DateTime.UtcNow.AddHours(1), deadline, TenantId));
 			var outside = new TeacherSubjectAllocation(Guid.NewGuid(), classId, sibling.Id, task.SubjectId);
 			outside.Teachers.Add(new AllocatedTeacher(outside.Id, teachers[2].Id));
 			await InsertAsync(services, outside);
@@ -119,6 +126,32 @@ public partial class LearningTaskNotificationEligibility_Tests
 			await allocations.DeleteAsync(allocationId, autoSave: true);
 			var changed = await reader.LoadAsync(divisionIntent, now, CancellationToken.None);
 			changed.CurrentRecipients.ShouldNotContain(teacherReferences[1]);
+			var schedules = services.GetRequiredService<IRepository<HomeworkDivisionSchedule, Guid>>();
+			var scheduled = await schedules.GetAsync(scheduledId);
+			scheduled.IsPublished.ShouldBeFalse();
+			scheduled.UpdateSchedule(DateTime.UtcNow.AddMinutes(-1), deadline);
+			await schedules.UpdateAsync(scheduled, autoSave: true);
+		});
+
+		using (var scope = Factory.Services.CreateScope())
+		{
+			using var school = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantId, "Synthetic school");
+			var scheduler = scope.ServiceProvider.GetRequiredService<HomeworkScheduledPublicationService>();
+			(await scheduler.PublishDueSchedulesAsync(DateTime.UtcNow)).ShouldBeGreaterThanOrEqualTo(1);
+			(await scheduler.PublishDueSchedulesAsync(DateTime.UtcNow)).ShouldBe(0);
+		}
+		await InSchoolAsync(async services =>
+		{
+			var intents = await services.GetRequiredService<IRepository<NotificationIntent, Guid>>().GetListAsync(x =>
+				x.SourceId == seed.DraftId && x.EventKey == Publication);
+			var reader = services.GetRequiredService<NotificationIntentSourceReader>();
+			var sources = new List<NotificationCurrentSource>();
+			foreach (var intent in intents) sources.Add(await reader.LoadAsync(intent, DateTimeOffset.UtcNow, CancellationToken.None));
+			var later = sources.Single(source => source.Runtime.SourceScope.DivisionId == scheduledDivision);
+			later.CurrentRecipients.ShouldBe([teacherReferences[2]]);
+			var original = sources.Single(source => source.Runtime.SourceScope.DivisionId == divisionId);
+			original.CurrentRecipients.Select(x => x.StudentId).ShouldBe(
+				[seed.Active, seed.Legacy, seed.Submitted, seed.AwaitingReview], ignoreOrder: true);
 		});
 	}
 }

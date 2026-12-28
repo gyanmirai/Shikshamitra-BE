@@ -50,6 +50,21 @@ public sealed class SchoolScheduleEmailDelivery(CommunicationEmailDelivery email
 		return true;
 	}
 
+	internal async Task<bool> CanSendAsync(SchoolScheduleInvitee person) =>
+		(await channels.ReadAsync()).Contains(CommunicationChannelType.Email) &&
+		await GetProviderAsync() is { } provider && (await EligibleRecipientsAsync([person], provider)).Length == 1;
+
+	internal async Task<CommunicationSendResult> SendAsync(Guid scheduleId, SchoolScheduleNotice notice, SchoolScheduleDirectDelivery delivery)
+	{
+		var (subject, body) = Render(notice, delivery.Person);
+		return await new SmtpCommunicationChannelGateway(sender).SendAsync(new CommunicationSendRequest
+		{
+			CampaignId = scheduleId, RecipientSnapshotId = delivery.Id, Channel = CommunicationChannelType.Email,
+			ProviderName = CommunicationEmailDelivery.Smtp, Destination = delivery.Person.Email!, Subject = subject,
+			Body = body, AttemptNumber = delivery.AttemptNumber
+		});
+	}
+
 	internal static (string Subject, string Body) Render(SchoolScheduleNotice notice, SchoolScheduleInvitee person)
 	{
 		var zone = SchoolScheduleRecurrence.GetZone(notice.TimeZone ?? "Asia/Kolkata");
@@ -67,6 +82,6 @@ public sealed class SchoolScheduleEmailDelivery(CommunicationEmailDelivery email
 		if (notice.Action != "Cancelled" && !string.IsNullOrWhiteSpace(notice.ActionLink))
 			body += "\n\n" + notice.ActionLink;
 
-		return (subject, body);
+		return (subject, AnnouncementFormatRenderer.AppendDocumentLinks(body, notice.Action == "Cancelled" ? null : notice.DocumentLinks));
 	}
 }

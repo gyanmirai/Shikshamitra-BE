@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.HR.Dashboard;
@@ -37,7 +40,20 @@ public sealed record HRAttendanceDashboardDto(
 	List<HRDashboardDailyCountsDto> Trend,
 	List<string> UnavailableDates,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	List<HRAttendanceDashboardReviewDto>? Review);
+	List<HRAttendanceDashboardReviewDto>? Review,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	List<HRAttendanceDashboardGroupDto>? Groups,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	List<HRAttendanceDashboardPersonDto>? Absent,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	List<HRAttendanceDashboardPersonDto>? NotMarked);
+
+/// <summary>One department's day. Name is null for staff without a department.</summary>
+public sealed record HRAttendanceDashboardGroupDto(
+	string? Name, int StaffCount, int Present, int Absent, int OnLeave, int HalfDay,
+	int NotMarked, int NotScheduled, int NeedsSetup);
+
+public sealed record HRAttendanceDashboardPersonDto(Guid EmployeeId, string Name, string? Department);
 
 public sealed record HRAttendanceDashboardReviewDto(
 	Guid EmployeeId,
@@ -104,7 +120,9 @@ public class HRDashboardOverviewDto
 }
 
 public sealed record HRDashboardOperationalWorkforceDto(int ActiveStaff, int Teaching, int NonTeaching, int JoinedThisMonth);
-public sealed record HRDashboardOperationalLeaveDto(int PendingRequests);
+public sealed record HRDashboardOperationalLeaveDto(
+	int PendingRequests, int? OldestPendingDays, int PendingStartingSoon, int AwayToday,
+	int UpcomingCount, List<LeaveTeamAbsenceDto> Upcoming);
 public sealed record HRDashboardOnboardingDto(int ReadyCount, int InProgressCount);
 public sealed record HRDashboardAppraisalDto(int PendingCount, int OverdueCount, DateOnly? NextDeadline);
 
@@ -160,12 +178,11 @@ public class HRDashboardOptionDto
 	public string Name { get; set; } = "";
 }
 
-public class HRDashboardPayrollCycleDto
+public sealed record HRDashboardPayrollCycleDto : PayrollCycleDto
 {
-	public string Month { get; set; } = "";
-	public int SavedStaffCount { get; set; }
-	public int ReviewedCount { get; set; }
-	public int LockedCount { get; set; }
-	public int PendingCount { get; set; }
-	public DateTimeOffset? LastUpdatedAt { get; set; }
+	public string Month { get; init; } = "";
+
+	[JsonConstructor]
+	public HRDashboardPayrollCycleDto() { }
+	public HRDashboardPayrollCycleDto(string month, PayrollCycleDto cycle) : base(cycle) => Month = month;
 }

@@ -1,12 +1,14 @@
 ﻿using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Services;
 namespace ShikshaMitra.HR.Policies;
@@ -48,7 +50,7 @@ public partial class HrPolicyResolver(
 	: DomainService
 {
 	private Dictionary<string, object?>? readBatch;
-	public IDisposable BeginReadBatch(IEnumerable<Employee> employees, bool restrictAssignmentsToPage = false)
+	public IDisposable BeginReadBatch(IEnumerable<IEmployeeGroupCandidate> employees, bool restrictAssignmentsToPage = false)
 	{
 		var previous = readBatch;
 		var page = restrictAssignmentsToPage ? employees.ToArray() : null;
@@ -58,10 +60,23 @@ public partial class HrPolicyResolver(
 	}
 	private async Task<T> ReadAsync<T>(string key, Func<Task<T>> load)
 	{
-		if (readBatch?.TryGetValue(key, out var cached) == true) return (T) cached!;
-		var result = await load();
-		if (readBatch != null) readBatch[key] = result;
-		return result;
+		if (readBatch?.TryGetValue(key, out var cached) == true)
+		{
+			if (cached is ExceptionDispatchInfo missing) missing.Throw();
+			return (T) cached!;
+		}
+		try
+		{
+			var result = await load();
+			if (readBatch != null) readBatch[key] = result;
+			return result;
+		}
+		catch (Exception exception) when (readBatch != null && exception is BusinessException or EntityNotFoundException)
+		{
+			// Everyone in the batch shares a missing policy, so look for it once and not once per person.
+			readBatch[key] = ExceptionDispatchInfo.Capture(exception);
+			throw;
+		}
 	}
 	public async Task<HrResolvedPolicies> ResolveAsync(
 		Guid employeeId,
@@ -69,17 +84,45 @@ public partial class HrPolicyResolver(
 		Guid? academicYearId = null,
 		CancellationToken cancellationToken = default,
 		HrPolicyAssignment? proposedAssignment = null,
-		Guid? replacedAssignmentId = null)
+		Guid? replacedAssignmentId = null,
+		bool includeSteps = true)
 	{
-		var resolvedAcademicYearId = academicYearId ?? await ResolveAcademicYearIdAsync(date, cancellationToken);
 		var targetDate = date.Date;
-		var employee = await ReadAsync($"employee:{employeeId}", () => employeeRepository.GetAsync(employeeId, cancellationToken: cancellationToken));
-		var resolution = await assignmentResolver.ResolveForEmployeeAsync(
-			employee,
-			resolvedAcademicYearId,
-			targetDate,
-			cancellationToken, proposedAssignment, replacedAssignmentId);
+		var attendancePage = !includeSteps && proposedAssignment == null && replacedAssignmentId == null &&
+			assignmentResolver.IsPageEmployee(employeeId);
+		var resolvedAcademicYearId = academicYearId ?? await ReadAsync($"date:{targetDate.Ticks}",
+			() => ResolveAcademicYearIdAsync(targetDate, attendancePage, cancellationToken));
+		var employee = await ReadAsync<IEmployeeGroupCandidate>($"employee:{employeeId}",
+			async () => await employeeRepository.GetAsync(employeeId, cancellationToken: cancellationToken));
+		var resolution = await assignmentResolver.ResolveForEmployeeAsync(employee, resolvedAcademicYearId,
+			targetDate, cancellationToken, proposedAssignment, replacedAssignmentId, includeSteps);
+		return await LoadPoliciesAsync(employeeId, targetDate, resolvedAcademicYearId, resolution, attendancePage, cancellationToken);
+	}
+
+	internal IDisposable BeginHolidayReadBatch()
+	{
+		// Attendance owns the employee and assignment batch, including its disposal.
+		var previous = readBatch;
+		readBatch = [];
+		return new DisposeAction(() => readBatch = previous);
+	}
+
+	// A register batch has already ranked dated assignments. Re-evaluate the winner at payroll
+	// month end, then apply the same default, leave and calendar validation as a standalone read.
+	internal async Task<HrResolvedPolicies> ResolveHolidayAsync(
+		HrAttendanceWorkCalendarResolver calendars, Guid employeeId, DateTime monthEnd)
+	{
+		var (year, resolution) = await calendars.ResolveAssignmentAsync(employeeId, monthEnd);
+		return await LoadPoliciesAsync(employeeId, monthEnd, year, resolution, true, default);
+	}
+
+	private async Task<HrResolvedPolicies> LoadPoliciesAsync(Guid employeeId, DateTime targetDate,
+		Guid resolvedAcademicYearId, HrPolicyAssignmentResolution resolution, bool attendancePage,
+		CancellationToken cancellationToken)
+	{
 		var assignment = resolution.Assignment;
+		if (attendancePage && assignment == null)
+			await LoadPageDefaultsAsync(resolvedAcademicYearId, cancellationToken);
 		var payrollPolicy = assignment is null
 			? await ReadAsync($"default-payroll:{resolvedAcademicYearId}", () => ResolveDefaultPayrollPolicyAsync(resolvedAcademicYearId, cancellationToken))
 			: await ReadAsync($"payroll:{assignment.PayrollPolicyId}", () => payrollPolicyRepository.GetAsync(assignment.PayrollPolicyId, cancellationToken: cancellationToken));
@@ -98,18 +141,9 @@ public partial class HrPolicyResolver(
 		EnsureWorkCalendarUsable(payrollWorkCalendar.AcademicYearId, payrollWorkCalendar.Status, resolvedAcademicYearId);
 		EnsureWorkCalendarUsable(attendanceWorkCalendar.AcademicYearId, attendanceWorkCalendar.Status, resolvedAcademicYearId);
 
-		return new HrResolvedPolicies(
-			employeeId,
-			resolvedAcademicYearId,
-			targetDate,
-			assignment,
+		return new HrResolvedPolicies(employeeId, resolvedAcademicYearId, targetDate, assignment,
 			assignment is null ? "default" : assignment.TargetType.ToString().ToLowerInvariant(),
-			payrollWorkCalendar,
-			attendanceWorkCalendar,
-			payrollPolicy,
-			attendancePolicy,
-			leavePolicy,
-			resolution.Steps);
+			payrollWorkCalendar, attendanceWorkCalendar, payrollPolicy, attendancePolicy, leavePolicy, resolution.Steps);
 	}
 
 	public async Task<HrResolvedPolicies> ResolvePreviewAsync(

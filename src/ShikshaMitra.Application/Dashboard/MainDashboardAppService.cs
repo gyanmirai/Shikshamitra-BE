@@ -6,20 +6,24 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.Permissions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Threading;
 
 namespace ShikshaMitra.Dashboard;
 
 [Authorize(ShikshaMitraModulePermissions.Dashboard)]
 [RemoteService(false)]
-public class MainDashboardAppService(DashboardSummaryReader summaryReader, AdminPermissionAccess permissionRoles)
+public class MainDashboardAppService(DashboardSummaryReader summaryReader, AdminPermissionAccess permissionRoles,
+	ICancellationTokenProvider cancellation)
 	: ApplicationService, IMainDashboardAppService
 {
 	public Task<DashboardSummaryDto> GetSummaryAsync(DashboardSummaryRequestDto input)
 	{
+		var token = cancellation.Token;
+		token.ThrowIfCancellationRequested();
 		var now = Clock.Now;
 		return CurrentUser.Id is { } userId
-			? permissionRoles.WithActiveRoleSnapshotAsync([userId], _ => summaryReader.GetSummaryAsync(input, now))
-			: summaryReader.GetSummaryAsync(input, now);
+			? permissionRoles.WithActiveRoleSnapshotAsync([userId], _ => summaryReader.GetSummaryAsync(input, now, token))
+			: summaryReader.GetSummaryAsync(input, now, token);
 	}
 
 	public Task<List<DashboardWidgetMetadataDto>> GetWidgetMetadataAsync() =>

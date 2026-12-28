@@ -763,6 +763,103 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 		}
 	}
 
+	[Fact]
+	public async Task School_schedule_counts_deliveries_for_displayed_occurrence_without_delivery_status_tabs()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		const string schedules = "/api/communication/schedules";
+		var id = Guid.NewGuid();
+		var yearId = Factory.SeededAcademicYearId;
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var userId = Guid.Parse(TestAuthHandler.TestUserId);
+		var now = DateTimeOffset.UtcNow;
+		var start = DateTime.SpecifyKind(now.UtcDateTime.Date.AddDays(-1).AddHours(10), DateTimeKind.Unspecified);
+		var priorKey = SchoolScheduleRecurrence.Key(start);
+		var nextKey = SchoolScheduleRecurrence.Key(start.AddDays(2));
+		var person = new SchoolScheduleInvitee(userId, userId, "Organizer", false) { Email = "organizer@example.test" };
+		using (var serviceScope = Factory.Services.CreateScope())
+		{
+			var services = serviceScope.ServiceProvider;
+			using var tenantScope = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions { IsTransactional = true }, requiresNew: true);
+			var entry = new SchoolSchedule(id, tenantId, yearId, userId, now);
+			var state = new SchoolScheduleState
+			{
+				Form = new SchoolScheduleInput
+				{
+					Id = id, AcademicYearId = yearId, Title = $"Delivery counts {id:N}", Kind = "Event",
+					StartLocal = start, EndLocal = start.AddHours(1), TimeZone = "UTC",
+					Repeat = new SchoolScheduleRepeat { Frequency = "Daily", Interval = 2, EndMode = "After", Count = 2 }
+				},
+				Invitees = [person]
+			};
+			var invitation = new SchoolScheduleNotice("Invited", "Event", null, now.AddDays(-1), now.AddDays(-2), now.AddDays(1), [person],
+				[CommunicationChannelType.InApp, CommunicationChannelType.Email], DirectInbox: true, DirectEmail: true)
+				{ OccurrenceKeys = [priorKey, nextKey] };
+			var attempts = SchoolScheduleDirectDelivery.Create(invitation, [person]);
+			attempts.Single(row => row.Channel == CommunicationChannelType.InApp).Complete("Sent", null, now.AddDays(-2));
+			attempts.Single(row => row.Channel == CommunicationChannelType.Email).Complete("Failed", "Rejected");
+			var secondFailure = new SchoolScheduleDirectDelivery
+			{
+				Person = new(Guid.NewGuid(), null, "Second synthetic recipient", false),
+				Channel = CommunicationChannelType.InApp
+			};
+			secondFailure.Complete("Failed", "No eligible In-App account");
+			attempts.Add(secondFailure);
+			var unknownAcceptance = new SchoolScheduleDirectDelivery
+			{
+				Person = new(Guid.NewGuid(), null, "Synthetic unconfirmed recipient", false),
+				Channel = CommunicationChannelType.Email
+			};
+			unknownAcceptance.Complete("Failed", "Acceptance could not be confirmed", unknown: true);
+			attempts.Add(unknownAcceptance);
+			state.Notices[Guid.NewGuid().ToString("N")] = invitation with { DirectDeliveries = attempts };
+			state.Notices[Guid.NewGuid().ToString("N")] = invitation with
+			{
+				Action = "Reminder", Key = priorKey, OccurrenceKeys = [priorKey], Expires = now.AddDays(-1),
+				DirectDeliveries = SchoolScheduleDirectDelivery.Create(invitation, [person])
+			};
+			state.Save(entry);
+			var db = await services.GetRequiredService<Volo.Abp.EntityFrameworkCore.IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			db.Add(entry);
+			await unit.CompleteAsync();
+		}
+		var page = await Client.GetFromJsonAsync<SchoolScheduleWorkspaceResult>($"{schedules}?academicYearId={yearId}&status=Scheduled&search={id:N}", JsonOptions);
+		var row = Assert.Single(page!.Items);
+		Assert.Equal(nextKey, row.DeliveryOccurrenceKey);
+		Assert.Equal(1, row.SentCount);
+		Assert.Equal(3, row.FailedCount);
+		Assert.Equal(0, row.SendingCount);
+		Assert.False(page.Counts.ContainsKey("Failed"));
+		Assert.False(page.Counts.ContainsKey("Sending"));
+		var details = await Client.GetFromJsonAsync<SchoolScheduleDeliveryList>($"{schedules}/{id}/deliveries?academicYearId={yearId}&occurrenceKey={nextKey}&status=Failed", JsonOptions);
+		Assert.Equal(3, details!.TotalCount);
+		Assert.Equal(2, details.RetryableCount);
+		Assert.All(details.Items, failed => Assert.Equal("Invited", failed.NotificationType));
+		var individual = details.Items.Single(failed => failed.RecipientName == "Organizer");
+		var retryUrl = $"{schedules}/{id}/deliveries/retry";
+		using var individualResponse = await Client.PostAsJsonAsync(retryUrl, new SchoolScheduleDeliveryRetry(yearId, nextKey, individual.Id), JsonOptions);
+		individualResponse.EnsureSuccessStatusCode();
+		Assert.Equal(1, await individualResponse.Content.ReadFromJsonAsync<int>(JsonOptions));
+
+		using var repeatResponse = await Client.PostAsJsonAsync(retryUrl, new SchoolScheduleDeliveryRetry(yearId, nextKey, individual.Id), JsonOptions);
+		repeatResponse.EnsureSuccessStatusCode();
+		Assert.Equal(0, await repeatResponse.Content.ReadFromJsonAsync<int>(JsonOptions));
+
+		using var bulkResponse = await Client.PostAsJsonAsync(retryUrl, new SchoolScheduleDeliveryRetry(yearId, nextKey, null), JsonOptions);
+		bulkResponse.EnsureSuccessStatusCode();
+		Assert.Equal(1, await bulkResponse.Content.ReadFromJsonAsync<int>(JsonOptions));
+
+		var updated = await Client.GetFromJsonAsync<SchoolScheduleWorkspaceResult>($"{schedules}?academicYearId={yearId}&status=Scheduled&search={id:N}", JsonOptions);
+		var updatedRow = Assert.Single(updated!.Items);
+		Assert.Equal(2, updatedRow.SendingCount);
+		Assert.Equal(1, updatedRow.SentCount);
+		Assert.Equal(1, updatedRow.FailedCount);
+		var remaining = await Client.GetFromJsonAsync<SchoolScheduleDeliveryList>($"{schedules}/{id}/deliveries?academicYearId={yearId}&occurrenceKey={nextKey}&status=Failed", JsonOptions);
+		Assert.Equal(0, remaining!.RetryableCount);
+		Assert.False(Assert.Single(remaining.Items).CanRetry);
+	}
+
 	private async Task<(Guid StudentId, Guid AcademicYearId)> CreateStudentWithParentContactAsync(
 		string firstName = "Comm", DateTime? scheduleDate = null)
 	{

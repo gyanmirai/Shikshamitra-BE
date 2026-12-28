@@ -18,6 +18,24 @@ public class AttendancePolicy_Tests
 		policy.Defaults.PriorDayCorrectionRequiresApproval.ShouldBeTrue(); policy.Defaults.LockedCorrectionRequiresApproval.ShouldBeTrue();
 	}
 	[Fact]
+	public void Attendance_correction_cannot_apply_without_independent_review()
+	{
+		var requester = Guid.NewGuid();
+		var correction = new StudentAttendanceCorrection(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+			requester, Guid.NewGuid(), "{}", "{}", "{}", "Correct the submitted observation");
+		Should.Throw<BusinessException>(() => correction.Apply(requester, "Direct correction", reviewed: false))
+			.Code.ShouldBe(AttendanceOperationErrorCodes.CorrectionApprovalRequired);
+		correction.Status.ShouldBe("Pending");
+		correction.ReviewedBy.ShouldBeNull();
+		Should.Throw<BusinessException>(() => correction.Apply(requester, "Self review", reviewed: true))
+			.Code.ShouldBe(AttendanceOperationErrorCodes.SelfApproval);
+		var reviewer = Guid.NewGuid();
+		correction.Apply(reviewer, "Independent review", reviewed: true, attendanceRevision: 2);
+		correction.Status.ShouldBe("Applied");
+		correction.ReviewedBy.ShouldBe(reviewer);
+	}
+
+	[Fact]
 	public void Division_exception_takes_precedence_over_board_and_class()
 	{
 		var board = Guid.NewGuid(); var standard = Guid.NewGuid(); var division = Guid.NewGuid();

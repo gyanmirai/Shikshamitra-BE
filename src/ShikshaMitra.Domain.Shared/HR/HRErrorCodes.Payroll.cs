@@ -2,6 +2,7 @@ namespace ShikshaMitra.HR;
 
 public static partial class HRErrorCodes
 {
+	public const string PfCoverageMonthLocked = "HR:Payroll:PfCoverageMonthLocked";
 	public const string PfManagementChanged = "HR:Payroll:PfManagementChanged";
 	public const string PayslipNotAvailable = "HR:Payroll:PayslipNotAvailable";
 	public const string PayslipReportRequiresIssued = "HR:Payroll:PayslipReportRequiresIssued";
@@ -10,8 +11,20 @@ public static partial class HRErrorCodes
 	public const string PayslipDocumentRequired = "HR:Payroll:030045";
 	public const string PayslipSchoolDetailsRequired = "HR:Payroll:030046";
 	public const string PayslipConflict = "HR:Payroll:030047";
+	public const string PayslipDeliveryInProgress = "HR:Payroll:030051";
 	public const string PayslipCorrectionPending = "HR:Payroll:030048";
+	public const string PayslipCorrectionApprovalPaused = "HR:Payroll:030052";
+	public const string PayslipCorrectionApproverRequired = "HR:Payroll:030053";
+	public const string PayslipCorrectionIndependentApproverRequired = "HR:Payroll:030054";
+	public const string PayslipCorrectionStartedByApprover = "HR:Payroll:030057";
+	public const string SalaryPaymentDateInvalid = "HR:Payroll:030058";
+	public const string SalaryBankSheetChanged = "HR:Payroll:030059";
+	public const string PayslipCorrectionPaidDeduction = "HR:Payroll:030060";
+	public const string PayslipCorrectionPaidTds = "HR:Payroll:030061";
+	public const string PayslipCorrectionInsufficientBalance = "HR:Payroll:030062";
 	public const string SalaryTdsReviewRequired = "HR:Payroll:030050";
+	public const string SalaryTdsDecisionReasonRequired = "HR:Payroll:030055";
+	public const string SalaryTdsDecisionNotNeeded = "HR:Payroll:030056";
 	public const string PayslipSettlementInvalid = "HR:Payroll:030049";
 	public const string EsiConfigurationInvalidMonth = "HR:Payroll:EsiConfigurationInvalidMonth";
 	public const string EsiConfigurationLocked = "HR:Payroll:EsiConfigurationLocked";

@@ -64,6 +64,13 @@ Proration integration uses `AdmissionProrationPolicyResolver` for the Finance ye
 
 ## Category and bank routing
 
+Finance owns payroll funding through [PayrollFundingService](../../../src/ShikshaMitra.Application/Finance/Accounts/PayrollFundingService.cs).
+HR supplies the authorized academic year, selected account, approved total and operation reference.
+Finance checks confirmed balances under the routing lock, advances the concurrency token and supplies a masked funding reference.
+The expense for issued staff and its audit share the payslip and receipt transaction.
+An expense correction keeps the original source and bank, including a return to an inactive bank.
+Audit capture activates notification delivery only for an enabled rule matching the school and event.
+
 See [Income and expense routing](./references/income-expense-routing.md) for the current category selection, school bank, recognition, historical compatibility, and validation contracts.
 
 ## Bank account activity projection

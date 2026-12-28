@@ -1,16 +1,21 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.ActionConstraints;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Controllers.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Xunit;
@@ -21,9 +26,36 @@ namespace ShikshaMitra.Infrastructure.Safety;
 [TestModule(TestTraits.Modules.HR)]
 public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory factory)
 {
-	// Includes multipart personal-info/with-picture, offset-aware leave creation and optional calendar stage filtering.
-	private const int ExpectedEndpointCount = 447;
-	private const string ExpectedSnapshotHash = "21f7361e9deb375fed5954ecaed5431a1559c61eb80d9e6c86ce856ea09c5a6d";
+	// Includes the payroll and leave overviews, HR delivery history, retry and test email,
+	// optional worked dates confirmed with a leave request and payroll approval summary, batch and staff pages.
+	private const int ExpectedEndpointCount = 482;
+	private const string ExpectedSnapshotHash = "c983a9cb295913e856b96c930a6be1e6659398636da50df95fa4d06e31355fa1";
+
+	[Theory]
+	[InlineData(typeof(PayrollApprovalController))]
+	[InlineData(typeof(PayrollApprovalAppService))]
+	[TestTier(TestTraits.Tiers.Important)]
+	public void Approval_summary_requires_payroll_view_permission(Type boundary)
+	{
+		var method = boundary.GetMethod(nameof(IPayrollApprovalAppService.GetSummaryAsync), [typeof(PayrollPreviewMonthInput)])!;
+		boundary.IsDefined(typeof(AllowAnonymousAttribute)).ShouldBeFalse();
+		method.IsDefined(typeof(AllowAnonymousAttribute)).ShouldBeFalse();
+		method.GetCustomAttributes<AuthorizeAttribute>().Select(attribute => attribute.Policy)
+			.ShouldContain(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View);
+	}
+
+	[Theory]
+	[InlineData(typeof(RunPayrollController))]
+	[InlineData(typeof(RunPayrollAppService))]
+	[TestTier(TestTraits.Tiers.Important)]
+	public void Funding_options_require_payroll_lock_permission(Type boundary)
+	{
+		var method = boundary.GetMethod(nameof(IRunPayrollAppService.GetFundingOptionsAsync), [typeof(Guid)])!;
+		boundary.IsDefined(typeof(AllowAnonymousAttribute)).ShouldBeFalse();
+		method.IsDefined(typeof(AllowAnonymousAttribute)).ShouldBeFalse();
+		method.GetCustomAttributes<AuthorizeAttribute>().Select(attribute => attribute.Policy)
+			.ShouldContain(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
+	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
@@ -187,11 +219,11 @@ public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory fa
 			"ShikshaMitraDbContextModelSnapshot.cs");
 
 		foreach (var text in new[]
-		         {
-			         File.ReadAllText(configurationPath),
-			         File.ReadAllText(baselinePath),
-			         File.ReadAllText(snapshotPath)
-		         })
+				 {
+					 File.ReadAllText(configurationPath),
+					 File.ReadAllText(baselinePath),
+					 File.ReadAllText(snapshotPath)
+				 })
 		{
 			text.ShouldContain("OriginalFileBlobName");
 			text.ShouldContain("OriginalFileContentType");

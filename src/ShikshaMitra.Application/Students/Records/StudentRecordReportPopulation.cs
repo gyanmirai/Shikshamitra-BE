@@ -7,7 +7,7 @@ using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.Students.Records;
 
-public class StudentRecordReportPopulation(StudentDirectoryQueryService directory) : ITransientDependency
+public class StudentRecordReportPopulation(StudentDirectoryQueryService directory, StudentRecordsEnrollmentScopeService enrollmentScope) : ITransientDependency
 {
 	internal async Task<IQueryable<StudentEnrollment>> GetActiveAsync(StudentRecordReportInput input) =>
 		(await GetActivePlacementsAsync(input)).Select(placement => placement.Enrollment);
@@ -20,14 +20,8 @@ public class StudentRecordReportPopulation(StudentDirectoryQueryService director
 			throw new BusinessException("Students:Records:InvalidReport");
 
 		var students = await directory.GetPopulationAsync(new() { Population = "Active" });
-		var enrollments = await directory.GetScopedActiveEnrollmentsAsync(new()
-		{
-			AcademicYearId = input.AcademicYearId,
-			BoardId = input.BoardId,
-			MediumId = input.MediumId,
-			StandardId = input.StandardId,
-			DivisionId = input.DivisionId
-		});
+		var enrollments = await enrollmentScope.FilterReportScopeAsync(
+			await directory.GetScopedActiveEnrollmentsAsync(new() { AcademicYearId = input.AcademicYearId }), input);
 		return from enrollment in enrollments
 			join student in students on enrollment.StudentId equals student.Id
 			select new ActivePlacement { Enrollment = enrollment, Student = student };

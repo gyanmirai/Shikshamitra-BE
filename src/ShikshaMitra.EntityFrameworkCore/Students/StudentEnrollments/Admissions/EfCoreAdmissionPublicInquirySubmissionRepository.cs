@@ -22,11 +22,18 @@ public class EfCoreAdmissionPublicInquirySubmissionRepository(IDbContextProvider
 		// Return only the receipt and fingerprint for one matching request.
 		return db.Database.ProviderName switch
 		{
-			"Npgsql.EntityFrameworkCore.PostgreSQL" => await db.Database.SqlQuery<AdmissionPublicInquirySubmissionReplay>($"""
-				SELECT CAST("ExtraProperties" AS jsonb)->>{fingerprintProperty} AS "Fingerprint", "InquiryNumber" FROM "AppAdmissionInquiries"
+			"Npgsql.EntityFrameworkCore.PostgreSQL" when requestId.HasValue => await db.Database.SqlQuery<AdmissionPublicInquirySubmissionReplay>($"""
+				SELECT CAST("ExtraProperties" AS jsonb)->>'AdmissionPublicSubmissionFingerprint' AS "Fingerprint", "InquiryNumber" FROM "AppAdmissionInquiries"
 				WHERE "TenantId" IS NOT DISTINCT FROM {tenantId} AND NOT "IsDeleted" AND "AdmissionCycleId" = {cycleId}
-				AND CAST("ExtraProperties" AS jsonb)->>{linkProperty} = {link}
-				AND CAST("ExtraProperties" AS jsonb)->>{property} = {value}
+				AND CAST("ExtraProperties" AS jsonb)->>'AdmissionPublicSubmissionLinkId' = {link}
+				AND CAST("ExtraProperties" AS jsonb)->>'AdmissionPublicSubmissionRequestId' = {value}
+				ORDER BY "Id" LIMIT 1
+				""").SingleOrDefaultAsync(),
+			"Npgsql.EntityFrameworkCore.PostgreSQL" => await db.Database.SqlQuery<AdmissionPublicInquirySubmissionReplay>($"""
+				SELECT CAST("ExtraProperties" AS jsonb)->>'AdmissionPublicSubmissionFingerprint' AS "Fingerprint", "InquiryNumber" FROM "AppAdmissionInquiries"
+				WHERE "TenantId" IS NOT DISTINCT FROM {tenantId} AND NOT "IsDeleted" AND "AdmissionCycleId" = {cycleId}
+				AND CAST("ExtraProperties" AS jsonb)->>'AdmissionPublicSubmissionLinkId' = {link}
+				AND CAST("ExtraProperties" AS jsonb)->>'AdmissionPublicSubmissionFingerprint' = {fingerprint}
 				ORDER BY "Id" LIMIT 1
 				""").SingleOrDefaultAsync(),
 			"Microsoft.EntityFrameworkCore.Sqlite" => await db.Database.SqlQuery<AdmissionPublicInquirySubmissionReplay>($"""

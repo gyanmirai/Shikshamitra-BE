@@ -100,7 +100,7 @@ public class CommunicationReportApi_Tests(ShikshaMitraApiTestFactory factory) : 
 			await schedules.InsertAsync(MakeSchedule(yearId, Guid.NewGuid(), "Meeting", "Unmanaged meeting"), true);
 			await schedules.InsertAsync(MakeSchedule(yearId, Owner, "Event", "Owned event"), true);
 			await services.GetRequiredService<IRepository<Group, Guid>>()
-				.InsertAsync(Group.Create(Guid.NewGuid(), Tenant, yearId, "School committee", null), true);
+				.InsertAsync(Group.Create(Guid.NewGuid(), Tenant, yearId, "School committee", "<p>Staff &amp; students</p><p>Review meetings</p>"), true);
 			await uow.CompleteAsync();
 		}
 
@@ -124,6 +124,34 @@ public class CommunicationReportApi_Tests(ShikshaMitraApiTestFactory factory) : 
 		});
 		groups.Rows.Single()["GroupName"].ShouldBe("School committee");
 		groups.Rows.Single()["Total"].ShouldBe("0");
+		foreach (var format in new[] { "pdf", "excel" })
+		{
+			using var groupResponse = await Client.PostAsJsonAsync($"{Url}/exports", request with
+			{
+				ReportType = "Communication.GRP-01", Format = format,
+				Filters = new() { AcademicYearId = yearId, Search = "committee" }
+			});
+			groupResponse.EnsureSuccessStatusCode();
+			var groupJob = (await groupResponse.Content.ReadFromJsonAsync<CommunicationReportQueued>(JsonOptions))!;
+			using (var scope = Factory.Services.CreateScope())
+				await scope.ServiceProvider.GetRequiredService<CommunicationReportExportJob>().ExecuteAsync(new(groupJob.JobId, Tenant, Owner));
+			using var download = await Client.GetAsync($"{Url}/exports/{groupJob.JobId}/download?academicYearId={yearId}");
+			download.EnsureSuccessStatusCode();
+			var bytes = await download.Content.ReadAsByteArrayAsync();
+			if (format == "pdf")
+			{
+				var printed = ReceiptPdfTextReader.Read(bytes);
+				printed.ShouldContain("Staff & students");
+				printed.ShouldContain("Review meetings");
+				printed.ShouldNotContain("<p>");
+				printed.ShouldNotContain("&amp;");
+			}
+			else
+			{
+				using var groupWorkbook = new XLWorkbook(new MemoryStream(bytes));
+				groupWorkbook.Worksheet(1).Cell(2, 2).GetString().ShouldBe("Staff & students\nReview meetings");
+			}
+		}
 
 		using var queuedResponse = await Client.PostAsJsonAsync($"{Url}/exports", request);
 		queuedResponse.EnsureSuccessStatusCode();

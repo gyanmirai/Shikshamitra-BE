@@ -1,40 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using ShikshaMitra.Communication;
 
 namespace ShikshaMitra.Application.Communication;
 
 public partial class CommunicationAppService
 {
-	private async Task<IQueryable<DeliveryAttempt>> GetSentCommunicationAttemptsAsync()
-	{
-		var tenantId = CurrentTenant.Id;
-		return (await _deliveryAttemptRepository.GetQueryableAsync())
-			.Where(attempt => attempt.TenantId == tenantId &&
-				(attempt.Status == CommunicationDeliveryStatus.Sent || attempt.Status == CommunicationDeliveryStatus.Delivered ||
-				attempt.Status == CommunicationDeliveryStatus.Read || attempt.Status == CommunicationDeliveryStatus.Replied ||
-				attempt.Status == CommunicationDeliveryStatus.Acknowledged));
-	}
-
-	private async Task<HashSet<Guid>> FindPartiallySentAnnouncementIdsAsync(IReadOnlyList<CommunicationCampaign> campaigns)
-	{
-		// One confirmed delivery is enough to classify a published announcement as delivered.
-		var ids = campaigns.Where(campaign => IsAnnouncementCampaign(campaign.CampaignType) &&
-			!campaign.IsDeleted && campaign.Status is (CommunicationCampaignStatus.PartiallyFailed or
-				CommunicationCampaignStatus.Queued or CommunicationCampaignStatus.Sending or CommunicationCampaignStatus.Failed) &&
-			campaign.PublishedAt.HasValue && campaign.DeliveredCount == 0)
-			.Select(campaign => campaign.Id).ToArray();
-		if (ids.Length == 0) return [];
-
-		var sentAttempts = await GetSentCommunicationAttemptsAsync();
-		var sentIds = await AsyncExecuter.ToListAsync(sentAttempts
-			.Where(attempt => Enumerable.Contains(ids, attempt.CampaignId))
-			.Select(attempt => attempt.CampaignId).Distinct());
-		return sentIds.ToHashSet();
-	}
-
 	private static AnnouncementWorklistResult FilterAnnouncementWorklist(
 		List<CommunicationCampaignDto> rows, AnnouncementWorklistRequest input, CommunicationColumnFilter[][] filters)
 	{
@@ -57,9 +29,10 @@ public partial class CommunicationAppService
 		var counts = matching.GroupBy(row => row.AnnouncementStatus!)
 			.ToDictionary(group => group.Key, group => group.Count());
 		counts["All"] = matching.Count - counts.GetValueOrDefault("Deleted");
+		var hasCompletedSending = matching.Any(row => row.AnnouncementStatus == "Completed" && row.SendingCount > 0);
 		var status = string.IsNullOrEmpty(input.Status) ? "All" : input.Status;
 		var page = matching.Where(row => status == "All" ? row.AnnouncementStatus != "Deleted" : row.AnnouncementStatus == status)
 			.Skip(input.SkipCount).Take(input.MaxResultCount).ToList();
-		return new AnnouncementWorklistResult(page, counts.GetValueOrDefault(status), counts);
+		return new AnnouncementWorklistResult(page, counts.GetValueOrDefault(status), counts, hasCompletedSending);
 	}
 }

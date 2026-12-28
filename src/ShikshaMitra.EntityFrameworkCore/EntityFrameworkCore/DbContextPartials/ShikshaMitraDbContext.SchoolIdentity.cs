@@ -5,7 +5,7 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<SchoolIdentityProfile> SchoolIdentityProfiles { get; set; }
-	public DbSet<SchoolIdentityAsset> SchoolIdentityAssets { get; set; }
-	public DbSet<SchoolIdentityRevision> SchoolIdentityRevisions { get; set; }
+	public DbSet<SchoolIdentityProfile> SchoolIdentityProfiles => Set<SchoolIdentityProfile>();
+	public DbSet<SchoolIdentityAsset> SchoolIdentityAssets => Set<SchoolIdentityAsset>();
+	public DbSet<SchoolIdentityRevision> SchoolIdentityRevisions => Set<SchoolIdentityRevision>();
 }

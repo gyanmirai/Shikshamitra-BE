@@ -40,7 +40,7 @@ public sealed class EmployeeStatusApiTestFactory : ShikshaMitraApiTestFactory
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<EmployeeStatusApiTestFactory>
+public partial class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<EmployeeStatusApiTestFactory>
 {
 	private const string BaseUrl = "/api/employees";
 	private static readonly DateOnly TestEffectiveDate = EmployeeTestHelper.SchoolToday.AddDays(-1);

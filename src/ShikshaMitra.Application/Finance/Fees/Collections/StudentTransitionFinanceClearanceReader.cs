@@ -43,7 +43,7 @@ public class StudentTransitionFinanceClearanceReader(IRepository<StudentFeeStruc
 		var assignment = await assignments.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.AcademicYearId == yearId);
 		if (assignment == null && !requireClearance)
 		{
-			var unassigned = await details.GetCollectFormAsync(studentId, yearId);
+			var unassigned = await details.GetAllocationFormAsync(studentId, yearId);
 			if (unassigned.Ledger.Any(x => x.Items.Count > 0) || unassigned.Charges.Any(x => x.PendingAmount > 0 || x.ReconciliationAmount > 0) ||
 				await collections.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.AcademicYearId == yearId && x.Status == FeeCollectionStatus.InReconciliation))
 				return new(false, "Finance must reconcile source-year obligations without a matching fee assignment.", plan?.Result);
@@ -59,7 +59,7 @@ public class StudentTransitionFinanceClearanceReader(IRepository<StudentFeeStruc
 		var actual = await dues.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentFeeStructureId == assignment.Id && x.StudentId == studentId);
 		if (!AssignmentDueEvidence.Matches(assignment, evidence, actual))
 			return new(false, "Finance must reconcile missing or mismatched obligations before clearance.");
-		var form = await details.GetCollectFormAsync(studentId, yearId);
+		var form = await details.GetAllocationFormAsync(studentId, yearId);
 		var credits = plan?.Lines.ToDictionary(x => x.DueFeeId, x => x.Credit) ?? new();
 		if (form.Ledger.SelectMany(x => x.Items).Any(x => x.ReconciliationAmount > 0) || form.Charges.Any(x => x.ReconciliationAmount > 0) ||
 			await collections.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.AcademicYearId == yearId && x.Status == FeeCollectionStatus.InReconciliation))

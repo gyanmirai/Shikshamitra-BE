@@ -45,18 +45,19 @@ public partial class AcademicReportGenerator
         {
             var stats = (await ReadLearningPreviewStatsAsync(request.Filters, false, taskIds,
                 page.Select(group => group.Source.DivisionId).Distinct().ToArray(), byDivision: true)).ToDictionary(stat => (stat.TaskId, stat.DivisionId));
-            var students = await ReadLearningPreviewStudentCountsAsync(page.Select(group => group.Source.DivisionId));
+            var students = await ReadLearningScheduleStudentCountsAsync(page.SelectMany(group => group.Schedules ?? []));
             foreach (var group in page)
             {
                 var source = group.Source;
                 var submitted = group.Tasks.Sum(task => stats.GetValueOrDefault((task.Id, source.DivisionId))?.Submitted ?? 0);
-                var total = students.GetValueOrDefault(source.DivisionId);
+                var eligible = group.Tasks.Select(task => students.GetValueOrDefault((task.Id, source.DivisionId))).ToList();
+                var total = eligible.DefaultIfEmpty().Max();
                 payload.Rows.Add(new()
                 {
                     ["Teacher"] = source.Task.TeacherName, ["Subject"] = source.Task.SubjectName, ["Class"] = source.Task.StandardName,
                     ["Division"] = source.DivisionName, ["HomeworkAssigned"] = group.Tasks.Count.ToString(),
                     ["TotalStudents"] = total.ToString(),
-                    ["SubmissionRate"] = $"{(total > 0 ? Math.Round((double)submitted / (total * group.Tasks.Count) * 100, 2) : 0)}%"
+                    ["SubmissionRate"] = $"{(eligible.Sum() > 0 ? Math.Round((double)submitted / eligible.Sum() * 100, 2) : 0)}%"
                 });
             }
             return payload;
@@ -64,15 +65,17 @@ public partial class AcademicReportGenerator
         var rootStats = (await ReadLearningPreviewStatsAsync(request.Filters, assignments, taskIds)).ToDictionary(stat => stat.TaskId);
         if (kind == AcademicReportTypes.AssignmentEvaluationReport)
             return await FillLearningEvaluationPageAsync(request, payload, page, rootStats, taskIds);
+        var completionSchedules = await LoadLearningPreviewScheduleKeysAsync(request.Filters, assignments, taskIds);
+        var eligibleCounts = (await ReadLearningScheduleStudentCountsAsync(completionSchedules))
+            .GroupBy(pair => pair.Key.TaskId).ToDictionary(group => group.Key, group => group.Sum(pair => pair.Value));
         foreach (var group in page)
         {
             var source = group.Source;
             var values = group.Tasks.Select(task => rootStats.GetValueOrDefault(task.Id) ?? new LearningPreviewStats()).ToList();
-            var count = values.Sum(stat => stat.Count);
             var submitted = values.Sum(stat => stat.Submitted);
             if (kind == AcademicReportTypes.HomeworkCompletionStatusReport)
             {
-                var distinct = values.Single().DistinctStudents;
+                var distinct = eligibleCounts.GetValueOrDefault(source.Task.Id);
                 payload.Rows.Add(new()
                 {
                     ["HomeworkTitle"] = source.Task.Title, ["Subject"] = source.Task.SubjectName, ["AssignedStudents"] = distinct.ToString(),
@@ -89,7 +92,7 @@ public partial class AcademicReportGenerator
                     ["AverageScore"] = $"{(marked > 0 ? Math.Round(values.Sum(stat => stat.ScoreSum) / marked, 2) : 0)}%",
                     ["HighestScore"] = values.Where(stat => stat.Marked > 0).Select(stat => stat.Highest).DefaultIfEmpty().Max().ToString("F2"),
                     ["LowestScore"] = values.Where(stat => stat.Marked > 0).Select(stat => stat.Lowest).DefaultIfEmpty().Min().ToString("F2"),
-                    ["CompletionRate"] = LearningPercent(submitted, count)
+                    ["CompletionRate"] = LearningPercent(submitted, group.Tasks.Sum(task => eligibleCounts.GetValueOrDefault(task.Id)))
                 });
             }
         }
@@ -102,9 +105,9 @@ public partial class AcademicReportGenerator
         await EnrichLearningExportAsync(page.SelectMany(group => group.Tasks).Select(task => new LearningExportSubmission { Task = task }).ToList(), CancellationToken.None);
         var stats = (await ReadLearningPreviewStatsAsync(request.Filters, false, taskIds)).ToDictionary(stat => stat.TaskId);
         var schedules = await LoadLearningPreviewScheduleKeysAsync(request.Filters, false, taskIds);
-        var students = await ReadLearningPreviewStudentCountsAsync(schedules.Select(schedule => schedule.DivisionId));
+        var students = await ReadLearningScheduleStudentCountsAsync(schedules);
         var assignedStudents = schedules.GroupBy(schedule => schedule.Task.Id)
-            .ToDictionary(group => group.Key, group => group.Sum(schedule => students.GetValueOrDefault(schedule.DivisionId)));
+            .ToDictionary(group => group.Key, group => group.Sum(schedule => students.GetValueOrDefault((schedule.Task.Id, schedule.DivisionId))));
         var subjects = page.Select(group => group.Source.Task.SubjectId).ToArray();
         var submissions = await GetLearningExportSubmissionsAsync(request.Filters, false);
         var distinct = await asyncExecuter.ToListAsync(submissions.Where(source => Enumerable.Contains(subjects, source.Task.SubjectId))

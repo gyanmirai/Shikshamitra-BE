@@ -22,8 +22,7 @@ public partial class PayslipCorrectionAppService
 	[UnitOfWork(true)]
 	public virtual async Task<PayslipCorrectionDto> ApplyAsync(Guid id, PayslipCorrectionActionDto input)
 	{
-		await EnsureEditAsync();
-		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
+		await EnsureCompleteAsync();
 		await fence.LockAsync();
 		var correction = await corrections.GetAsync(id);
 		var revision = await fence.LockMonthAsync(correction.SourceMonth);
@@ -38,6 +37,7 @@ public partial class PayslipCorrectionAppService
 			if (basis is not null || !correction.ResultDocumentId.HasValue) throw new BusinessException(HRErrorCodes.PayslipConflict);
 			return ToDto(correction);
 		}
+		await approval.EnsureCanCompleteAsync(correction);
 		correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
 		if (correction.Status != "REVIEWED" || correction.InputRevision != revision)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
@@ -58,18 +58,22 @@ public partial class PayslipCorrectionAppService
 		PayrollSnapshotTotalGuard.EnsureMatchesLineItems(snapshot, earnings, deductions);
 		snapshot.IsLocked = true;
 		snapshot.MarkReviewed(correction.ReviewedBy!.Value, correction.ReviewedAt!.Value);
-		await writer.ApplyUnpaidCorrectionAsync(slip, snapshot, earnings, deductions,
+		await Funding.RecordCorrectionAsync(slip, correction.Id, earnings.Sum(x => x.Amount) - deductions.Sum(x => x.Amount) - slip.NetSalary);
+		await Writer.ApplyUnpaidCorrectionAsync(slip, snapshot, earnings, deductions,
 			PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshot.EmployerContributionsJson),
 			SalarySlipSnapshotMatcher.ParseDayCalculationMode(snapshot.DayCalculationMode));
 		await snapshots.UpdateAsync(snapshot, autoSave: true);
-		var result = await issuance.IssueCorrectionAsync(slip, source, correction.Id, correction.Reason);
+		var result = await Issuance.IssueCorrectionAsync(slip, source, correction.Id, correction.Reason);
 		correction.Complete(revision, CurrentUser.Id ?? Guid.Empty, Clock.Now, result.Id, null);
 		await corrections.UpdateAsync(correction, autoSave: true);
-		await continuity.InvalidateAsync(correction.SourceMonth, [correction.EmployeeId],
+		await approval.RecordAsync(correction);
+		await Continuity.InvalidateAsync(correction.SourceMonth, [correction.EmployeeId],
 			hadEsiEvidence ? [correction.EmployeeId] : []);
+		await RehirePay.InvalidateReturningPayrollAsync(correction.EmployeeId, correction.SourceMonth);
 		var response = ToDto(correction);
 		if (basis is not null)
 			await commandReceipts.RecordAsync(PayslipCommandReceipts.Apply, id, source, fingerprint, id, response, result, correction);
+		await Notifications.PayslipCorrectedAsync(result);
 		return response;
 	}
 	private async Task<FrozenPayrollAttendanceBasis?> ValidateReplaySourceAsync(PayslipCorrection correction,
@@ -86,8 +90,7 @@ public partial class PayslipCorrectionAppService
 	[UnitOfWork(true)]
 	public virtual async Task<PayslipCorrectionDto> SettleAsync(Guid id, SettlePayslipCorrectionDto input)
 	{
-		await EnsureEditAsync();
-		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock);
+		await EnsureCompleteAsync();
 		await fence.LockAsync();
 		var correction = await corrections.GetAsync(id);
 		var revision = await fence.LockMonthAsync(correction.SourceMonth);
@@ -103,6 +106,7 @@ public partial class PayslipCorrectionAppService
 				throw new BusinessException(HRErrorCodes.PayslipConflict);
 			return ToDto(correction);
 		}
+		await approval.EnsureCanCompleteAsync(correction);
 		correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
 		if (correction.Status != "REVIEWED" || correction.InputRevision != revision ||
 			(await slips.GetAsync(correction.SalarySlipId)).Status != SalarySlipStatus.Paid ||
@@ -110,11 +114,13 @@ public partial class PayslipCorrectionAppService
 				System.Globalization.DateTimeStyles.None, out var targetMonth) ||
 			string.CompareOrdinal(input.TargetMonth, correction.SourceMonth) <= 0)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		var eligible = await employeeScope.ResolveScopedEmployeesByIdsAsync(targetMonth.Year, targetMonth.Month, [correction.EmployeeId], false);
+		var eligible = await EmployeeScope.ResolveScopedTargetIdsAsync(targetMonth.Year, targetMonth.Month, [correction.EmployeeId]);
 		if (eligible.Count != 1) throw new BusinessException(HRErrorCodes.PayrollPreviewNotFound);
+		var targetRevision = await fence.LockMonthAsync(input.TargetMonth);
 		var run = await previewRuns.GetAsync(input.PreviewRunId);
-		var targetRevision = await fence.LockMonthAsync(run.Month);
-		if (run.Month != input.TargetMonth || run.Status != "SUCCEEDED" || run.InputRevision != targetRevision)
+		var previews = LazyServiceProvider.LazyGetRequiredService<PayrollPreviewRunAppService>();
+		if (run.Month != input.TargetMonth || run.Status != "SUCCEEDED" || run.InputRevision != targetRevision ||
+			!run.HasCurrentCalculationVersion || !await previews.IsLatestCompletedRunAsync(run))
 			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		var target = await snapshots.FindAsync(x => x.EmployeeId == correction.EmployeeId && x.MonthYear == input.TargetMonth);
 		if (target == null || target.IsLocked || await slips.AnyAsync(x => x.EmployeeId == correction.EmployeeId &&
@@ -128,6 +134,7 @@ public partial class PayslipCorrectionAppService
 		PayslipSettlementProjection.Apply(targetItem, correction);
 		correction.Complete(revision, CurrentUser.Id ?? Guid.Empty, Clock.Now, null, input.TargetMonth);
 		await corrections.UpdateAsync(correction);
+		await approval.RecordAsync(correction);
 		foreach (var affected in await previewRuns.GetListAsync(x => x.Month == input.TargetMonth &&
 			(x.Status == "QUEUED" || x.Status == "RUNNING" || x.Status == "SUCCEEDED")))
 		{
@@ -137,7 +144,8 @@ public partial class PayslipCorrectionAppService
 		foreach (var review in await payrollReviews.GetListAsync(x => x.EmployeeId == correction.EmployeeId && x.MonthYear == input.TargetMonth))
 			await payrollReviews.DeleteAsync(review);
 		await snapshots.DeleteAsync(target);
-		await continuity.InvalidateAsync(correction.SourceMonth, [correction.EmployeeId], [correction.EmployeeId]);
+		await Continuity.InvalidateAsync(correction.SourceMonth, [correction.EmployeeId], [correction.EmployeeId]);
+		await RehirePay.InvalidateReturningPayrollAsync(correction.EmployeeId, correction.SourceMonth);
 		var response = ToDto(correction);
 		if (basis is not null)
 			await commandReceipts.RecordAsync(PayslipCommandReceipts.Settle, id, source, fingerprint, id, response, correction: correction, settlementPreviewId: run.Id);

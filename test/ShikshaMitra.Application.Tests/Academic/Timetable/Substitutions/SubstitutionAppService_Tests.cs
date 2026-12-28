@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
@@ -64,6 +65,31 @@ public partial class SubstitutionAppService_Tests : ShikshaMitraApplicationTestB
         });
 
         suggestions.ShouldNotContain(x => x.TeacherId == teacher.Id);
+    }
+
+    [Fact]
+    public async Task Suggestions_Include_Teachers_Beyond_The_First_Twenty_And_Use_Actual_Workload_Periods()
+    {
+        var candidates = new List<Employee>();
+        for (var index = 0; index < 22; index++)
+            candidates.Add(await CreateEmployeeAsync(Guid.NewGuid(), $"Candidate{index:D2}", "Teacher"));
+        var teacher = candidates[^1];
+        var date = new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc);
+        await CreateAssignedSubstitutionAsync(teacher, date);
+        await CreateAssignedSubstitutionAsync(teacher, date.AddDays(-1));
+        await CreateAssignedSubstitutionAsync(teacher, date.AddDays(-8));
+        await CreateAssignedSubstitutionAsync(teacher, date.AddDays(10));
+
+        var suggestions = await _substitutionAppService.GetSuggestedTeachersAsync(new SuggestedTeacherInput
+        {
+            Date = new DateTimeOffset(date), StartTime = "16:30", EndTime = "17:30"
+        });
+        suggestions.Select(item => item.TeacherId).ShouldContain(teacher.Id);
+        candidates.ShouldAllBe(candidate => suggestions.Any(item => item.TeacherId == candidate.Id));
+        var workload = suggestions.Single(item => item.TeacherId == teacher.Id);
+        workload.TodaySubstitutionCount.ShouldBe(1);
+        workload.WeekSubstitutionCount.ShouldBe(2);
+        workload.MonthSubstitutionCount.ShouldBe(3);
     }
 
     [Fact]
@@ -424,12 +450,12 @@ public partial class SubstitutionAppService_Tests : ShikshaMitraApplicationTestB
         }
     }
 
-    private async Task<SubstitutionRequest> CreateAssignedSubstitutionAsync(Employee substitute)
+    private async Task<SubstitutionRequest> CreateAssignedSubstitutionAsync(Employee substitute, DateTime? date = null)
     {
         var substitution = new SubstitutionRequest(
             Guid.NewGuid(),
             tenantId: null,
-            date: DateTime.UtcNow.Date.AddDays(1),
+            date: date ?? DateTime.UtcNow.Date.AddDays(1),
             period: "Period 2",
             startTime: new TimeOnly(13, 0),
             endTime: new TimeOnly(13, 30),

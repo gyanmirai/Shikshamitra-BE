@@ -66,6 +66,11 @@ public class StudentSubmissionEntity : FullAuditedEntity<Guid>, IMultiTenant, IH
 		MobileAttachmentsJson = attachmentsJson;
 		SubmittedDocumentUrl = firstBlob;
 		OriginalFileName = firstName;
+		if (!draft && Status == SubmissionStatus.NeedsReview && SubmissionDate.HasValue)
+		{
+			ReviewedAt = null;
+			ReviewedBy = null;
+		}
 		Status = draft ? SubmissionStatus.Draft : now.UtcDateTime > DueDate ? SubmissionStatus.Late : SubmissionStatus.Submitted;
 		if (!draft) SubmissionDate ??= now;
 	}
@@ -147,8 +152,8 @@ public class StudentSubmissionEntity : FullAuditedEntity<Guid>, IMultiTenant, IH
 			throw new ArgumentException("Marks cannot exceed total marks.");
 		}
 
-		Marks = marks;
-		TotalMarks = totalMarks;
+		Marks = marks ?? Marks;
+		TotalMarks = totalMarks ?? TotalMarks;
 		Feedback = feedback;
 		Remarks = remarks;
 		Status = status;

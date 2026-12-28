@@ -3,28 +3,37 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
 using ShikshaMitra.Common.PDF;
+using ShikshaMitra.Common;
 
 namespace ShikshaMitra.HR.Reports;
 
 public static class HrReportingDocumentWriter
 {
-	public static byte[] Excel(HrReportRun run, HrReportingResult result)
+	public static Task<long> ExcelAsync(HrReportRun run, HrReportingResult result, Func<ReadOnlyMemory<byte>, Task> write,
+		IAsyncEnumerable<List<Dictionary<string, object?>>>? pages = null)
 	{
 		var parameters = JsonSerializer.Deserialize<HrReportParametersDto>(run.ParametersJson, HrReportingEngine.Json)!;
 		var context = Context(run);
 		string[] details = [result.SchoolName, result.SchoolAddress, run.Name, context, "Template: " + run.TemplateId + " revision " + run.Revision,
 			"Rules: " + Rules(run), "Parameters: " + run.ParametersJson, "Rows: " + run.RowCount];
-		return HrReportingWorkbook.Write(result, run.Name, context, parameters.TimeZone,
-			run.DataSource == "table:payroll-review-sheet", details.Concat(result.Warnings));
+		return HrReportingWorkbook.WriteAsync(write, result, run.Name, context, parameters.TimeZone,
+			run.DataSource == "table:payroll-review-sheet", details.Concat(result.Warnings), pages);
+	}
+
+	internal static void EnsurePdfSize(int rows, int columns)
+	{
+		if (rows > 10000 || (long)rows * columns > 200000)
+			throw HrReportingEngine.Invalid("PDF supports up to 10,000 rows and 200,000 cells. Use Excel or narrow the report.");
 	}
 
 	public static byte[] Pdf(HrReportRun run, HrReportingResult result)
 	{
-		if (result.Rows.Count > 10000 || (long)result.Rows.Count * result.Columns.Count > 200000) throw HrReportingEngine.Invalid("PDF supports up to 10,000 rows and 200,000 cells. Use Excel or narrow the report.");
+		EnsurePdfSize(result.Rows.Count, result.Columns.Count);
 		QuestPDF.Settings.License = LicenseType.Community;
 		var design = JsonSerializer.Deserialize<HrReportDesignDto>(run.DefinitionJson, HrReportingEngine.Json)!;
 		var parameters = JsonSerializer.Deserialize<HrReportParametersDto>(run.ParametersJson, HrReportingEngine.Json)!;
@@ -49,10 +58,12 @@ public static class HrReportingDocumentWriter
 						if (design.DataSource != HrReportDataSources.PayrollRegister || run.DataSource != "table:hr-salary-documents")
 							column.Item().Text("Staff selection: " + (parameters.EmployeeIds.Count > 0 ? parameters.EmployeeIds.Count + " selected staff" : "All authorized staff") + "; departments: " + (parameters.Departments.Count > 0 ? string.Join(", ", parameters.Departments) : "All"));
 						column.Item().Text("Rules: " + Rules(run));
-						if (run.DataSource == "table:hr-salary-documents")
+						if (run.DataSource == "table:hr-salary-documents" || PayrollIssuedReportBoundary.IsStatutory(design.DataSource))
 							foreach (var warning in result.Warnings) column.Item().Text(warning);
-						if (design.DataSource is HrReportDataSources.PayrollRegister or HrReportDataSources.PayrollStatement)
-							column.Item().Text("Issued payroll only. Unavailable months are not counted as zero pay.");
+						if (design.DataSource == HrReportDataSources.PayrollStatement || PayrollIssuedReportBoundary.IsMonthly(design.DataSource))
+							column.Item().Text(PayrollIssuedReportBoundary.IsStatutory(design.DataSource)
+								? "Issued payroll only. Blank amounts are not known and are left out of totals."
+								: "Issued payroll only. Unavailable months are not counted as zero pay.");
 					});
 					page.Content().Table(table =>
 					{
@@ -104,6 +115,6 @@ public static class HrReportingDocumentWriter
 		if (type == "money" && decimal.TryParse(text, CultureInfo.InvariantCulture, out var money)) return money.ToString("N2", CultureInfo.InvariantCulture);
 		if (type == "date" && DateOnly.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return date.ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
 		if (type == "datetime" && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var timestamp)) return TimeZoneInfo.ConvertTime(timestamp, TimeZoneInfo.FindSystemTimeZoneById(timezone)).ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture);
-		return text;
+		return ReportPlainText.Convert(text);
 	}
 }

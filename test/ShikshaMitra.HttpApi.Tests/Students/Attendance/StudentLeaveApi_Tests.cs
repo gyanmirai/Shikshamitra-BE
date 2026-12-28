@@ -25,6 +25,7 @@ using ShikshaMitra.TenantSettings.Standards;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
@@ -130,20 +131,40 @@ public class StudentLeaveApi_Tests : ShikshaMitraApiTestBase
         updated.HasAttachment.ShouldBeTrue();
         (await Client.GetByteArrayAsync(attachmentUrl)).ShouldBe(new byte[] { 1, 2, 3 });
 
-        var approveResponse = await Client.PostAsJsonAsync(
-            $"{LeaveBaseUrl}/{created.Id}/approve",
-            new ApproveRejectStudentLeaveDto
-            {
-                Status = StudentLeaveStatusEnum.Approved,
-                Remarks = "Approved by API regression"
-            },
-            JsonOptions);
+        created.CreatorId.ShouldBe(Guid.Parse(TestAuthHandler.TestUserId));
+        var approveUrl = $"{LeaveBaseUrl}/{created.Id}/approve";
+        var approvalInput = new ApproveRejectStudentLeaveDto
+        {
+            Status = StudentLeaveStatusEnum.Approved,
+            Remarks = "Approved by API regression"
+        };
+        using var selfApproval = await Client.PostAsJsonAsync(approveUrl, approvalInput, JsonOptions);
+        selfApproval.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await selfApproval.Content.ReadAsStringAsync());
+        using (var problem = JsonDocument.Parse(await selfApproval.Content.ReadAsStringAsync()))
+        {
+            problem.RootElement.GetProperty("errorCode").GetString().ShouldBe(AttendanceOperationErrorCodes.LeaveSelfApproval);
+            problem.RootElement.GetProperty("detail").GetString().ShouldContain("Another authorized staff member must approve");
+        }
+        using var viewOnlyReviewer = await CreateReviewClientAsync(context, ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.View);
+        using var missingPermission = await viewOnlyReviewer.PostAsJsonAsync(approveUrl, approvalInput, JsonOptions);
+        missingPermission.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var outOfScopeReviewer = await CreateReviewClientAsync(null);
+        using var outOfScope = await outOfScopeReviewer.PostAsJsonAsync(approveUrl, approvalInput, JsonOptions);
+        outOfScope.IsSuccessStatusCode.ShouldBeFalse();
+        (await outOfScope.Content.ReadAsStringAsync()).ShouldContain(UserScopeErrorCodes.AccessDenied);
+        var stillPending = await Client.GetFromJsonAsync<StudentLeaveDto>($"{LeaveBaseUrl}/{created.Id}", JsonOptions);
+        stillPending!.Status.ShouldBe(StudentLeaveStatusEnum.Pending);
+        stillPending.Remarks.ShouldBeNull();
+        using var reviewer = await CreateReviewClientAsync(context);
+        var approveResponse = await reviewer.PostAsJsonAsync(approveUrl, approvalInput, JsonOptions);
 
         approveResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await approveResponse.Content.ReadAsStringAsync());
         var approved = await approveResponse.Content.ReadFromJsonAsync<StudentLeaveDto>(JsonOptions);
         approved.ShouldNotBeNull();
         approved.Status.ShouldBe(StudentLeaveStatusEnum.Approved);
         approved.Remarks.ShouldBe("Approved by API regression");
+        approved.CreatorId.ShouldBe(created.CreatorId);
+        approved.LastModifierId.ShouldNotBe(created.CreatorId);
         (await Client.GetByteArrayAsync(attachmentUrl)).ShouldBe(new byte[] { 1, 2, 3 });
 
         var approvedList = await GetLeaveListAsync(student.StudentId, StudentLeaveStatusEnum.Approved);
@@ -243,11 +264,12 @@ public class StudentLeaveApi_Tests : ShikshaMitraApiTestBase
         var schoolAfternoonInUtc = schoolMorning.AddHours(13).ToUniversalTime();
         var first = await CreateLeaveAsync(student.StudentId, type.Id, schoolMorning, "School morning leave");
         var second = await CreateLeaveAsync(student.StudentId, type.Id, schoolAfternoonInUtc, "Same school day leave using UTC");
-        var approved = await Client.PostAsJsonAsync($"{LeaveBaseUrl}/{first.Id}/approve",
+        using var reviewer = await CreateReviewClientAsync(context);
+        var approved = await reviewer.PostAsJsonAsync($"{LeaveBaseUrl}/{first.Id}/approve",
             new ApproveRejectStudentLeaveDto { Status = StudentLeaveStatusEnum.Approved, Remarks = "First leave approval" }, JsonOptions);
         approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
 
-        var conflict = await Client.PostAsJsonAsync($"{LeaveBaseUrl}/{second.Id}/approve",
+        var conflict = await reviewer.PostAsJsonAsync($"{LeaveBaseUrl}/{second.Id}/approve",
             new ApproveRejectStudentLeaveDto { Status = StudentLeaveStatusEnum.Approved, Remarks = "Conflicting leave approval" }, JsonOptions);
         await AssertOverlapAsync(conflict, first, schoolMorning, schoolMorning);
         var pending = await GetLeaveListAsync(student.StudentId, StudentLeaveStatusEnum.Pending);
@@ -272,7 +294,8 @@ public class StudentLeaveApi_Tests : ShikshaMitraApiTestBase
         var creation = await Client.PostAsJsonAsync(LeaveBaseUrl, input, JsonOptions);
         creation.StatusCode.ShouldBe(HttpStatusCode.OK, await creation.Content.ReadAsStringAsync());
         var original = (await creation.Content.ReadFromJsonAsync<StudentLeaveDto>(JsonOptions))!;
-        var approval = await Client.PostAsJsonAsync($"{LeaveBaseUrl}/{original.Id}/approve",
+        using var reviewer = await CreateReviewClientAsync(context);
+        var approval = await reviewer.PostAsJsonAsync($"{LeaveBaseUrl}/{original.Id}/approve",
             new ApproveRejectStudentLeaveDto { Status = StudentLeaveStatusEnum.Approved }, JsonOptions);
         approval.StatusCode.ShouldBe(HttpStatusCode.OK, await approval.Content.ReadAsStringAsync());
 
@@ -405,6 +428,30 @@ public class StudentLeaveApi_Tests : ShikshaMitraApiTestBase
         var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
             permissions.Length == 0 ? "__none__" : string.Join(",", permissions));
+        return client;
+    }
+
+    private async Task<HttpClient> CreateReviewClientAsync(SeededDivisionContext? context,
+        string permission = ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.Add)
+    {
+        var userId = Guid.NewGuid();
+        var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+        using var scope = Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+        using var work = services.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions(), requiresNew: true);
+        var actor = new IdentityUser(userId, $"leave-review-{userId:N}", $"{userId:N}@example.test", tenantId);
+        actor.SetIsActive(true);
+        await services.GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(actor, true);
+        if (context != null)
+            await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(new UserScopeAssignment(
+                Guid.NewGuid(), tenantId, userId: userId, academicYearId: context.AcademicYearId,
+                educationBoardId: context.AcademicBoardId, educationMediumId: context.AcademicMediumId,
+                educationMediumStageId: context.AcademicMediumStageId, standardId: context.StandardId, divisionId: context.DivisionId), true);
+        await work.CompleteAsync();
+        var client = CreateClientAs(userId);
+        client.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "RecordsStaff");
+        client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, permission);
         return client;
     }
 

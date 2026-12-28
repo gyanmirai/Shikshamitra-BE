@@ -84,6 +84,13 @@ public partial class PayrollPreviewRunAppService
 		};
 	}
 
+	public virtual async Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id)
+	{
+		var run = await GetAuthorizedRunAsync(id);
+		return await LazyServiceProvider.LazyGetRequiredService<PayrollUndecidedLeaveReader>()
+			.ReadAsync(run.Month, (await employees.GetQueryableAsync()).Where(x => x.RunId == id));
+	}
+
 	private static void ValidatePage(PayrollPageInput input)
 	{
 		if (input.Page < 0 || input.PageSize is < 1 or > 100 || (long) input.Page * input.PageSize > int.MaxValue)

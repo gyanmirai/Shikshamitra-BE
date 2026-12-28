@@ -65,6 +65,12 @@ Library code is organized by operational responsibility.
 Migration retains old language integers, descriptions, copy/loan identities and receiving evidence. It creates no default rows or permission grants.
 Rollback locks affected tables and refuses to discard configuration, recorded codes or unknown language; it never converts unknown language to Gujarati.
 
+## Checking evidence on save
+
+Both synchronous and asynchronous saves detect tracked changes before running the four read-only Library evidence checks.
+These checks share that scan across borrower, receiving, import and verification records.
+Keep the checks read-only and restore the caller's automatic change detection setting before subsequent save logic, including when a check rejects an edit.
+
 ## Stock import evidence
 
 `Application/Library/Receiving/LibraryStockImportCsv.cs` parses the bounded UTF-8 source and stable row identities. `LibraryStockImportPlanner` validates the school catalogue configuration, assigned destination, existing title evidence, and available accessions and source identifiers. The plan revision covers the submitted data and consulted catalogue, location and stock state.

@@ -85,8 +85,8 @@ internal sealed class LibraryPostgresApiTestFactory : ShikshaMitraApiTestFactory
 	protected override void ConfigureTestDatabase(IServiceCollection services)
 	{
 		// Use the migrated production schema for HTTP workflow tests.
-		services.Configure<AbpDbContextOptions>(options => options.Configure(context => context.DbContextOptions
-			.UseNpgsql(connectionString).AddInterceptors(Transactions)));
+		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
+			UseTestPostgres(context, connectionString).AddInterceptors(Transactions)));
 	}
 
 	protected override IHost CreateHost(IHostBuilder builder)

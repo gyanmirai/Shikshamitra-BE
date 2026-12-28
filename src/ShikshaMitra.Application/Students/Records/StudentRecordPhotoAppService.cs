@@ -61,8 +61,14 @@ public class StudentRecordPhotoAppService(IRepository<StudentRecordPhotoDraft, G
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.View);
 		await readGuard.EnsureAsync(studentId, "photo");
 		var draft = await drafts.GetAsync(x => x.Id == draftId && x.StudentId == studentId && x.TenantId == CurrentTenant.Id);
-		if (draft.UploadedBy != CurrentUser.Id && !await changes.AnyAsync(c => c.TenantId == CurrentTenant.Id && c.StudentId == studentId && c.Section == "photo" && c.PayloadJson.Contains(draftId.ToString())))
-			throw new Volo.Abp.Authorization.AbpAuthorizationException();
+		if (draft.UploadedBy != CurrentUser.Id)
+		{
+			var photoChanges = await AsyncExecuter.ToListAsync((await changes.GetQueryableAsync())
+				.Where(c => c.TenantId == CurrentTenant.Id && c.StudentId == studentId && c.Section == "photo")
+				.Select(c => c.PayloadJson));
+			if (!photoChanges.Any(payload => payload.Contains(draftId.ToString(), StringComparison.Ordinal)))
+				throw new Volo.Abp.Authorization.AbpAuthorizationException();
+		}
 		return new() { FileName = draft.FileName, ContentType = draft.ContentType, Content = await blobs.GetAllBytesAsync(draft.BlobName) };
 	}
 }

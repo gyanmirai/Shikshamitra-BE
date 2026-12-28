@@ -48,6 +48,7 @@ public static class ApiProblemDetailsMapper
 				Transport.TransportPricingModelErrorCodes.UnlockAcknowledgementRequired or Transport.TransportPricingModelErrorCodes.PricingChanged or
 				Transport.TransportErrorCodes.VehicleTypeInUse or Transport.TransportErrorCodes.VehicleDocumentInUse or
 				Transport.TransportErrorCodes.ServiceTypeInUse or Transport.TransportErrorCodes.FuelTypeInUse or
+				Transport.TransportErrorCodes.ZoneAreaInUse or Transport.TransportErrorCodes.SettingDeletionReviewChanged or
 				Transport.TransportErrorCodes.ServiceTypeNotAvailable or Transport.TransportErrorCodes.ServiceTypeUsageUnknown or
 				Transport.TransportErrorCodes.SeatAllocationConflict or Transport.TransportErrorCodes.SeatAllocationInUse => StatusCodes.Status409Conflict,
 			Students.StudentEnrollments.Admissions.AdmissionJourneyResumeErrorCodes.Conflict => StatusCodes.Status409Conflict,
@@ -56,6 +57,9 @@ public static class ApiProblemDetailsMapper
 			Students.StudentRecords.StudentRecordsErrorCodes.AppAccessConflict => StatusCodes.Status409Conflict,
 			Students.StudentRecords.StudentRecordsErrorCodes.AppAccessIdentityRestricted => StatusCodes.Status403Forbidden,
 			Students.StudentEnrollments.Admissions.AdmissionErrorCodes.PublicInquiryLinkNameExists => StatusCodes.Status409Conflict,
+			Students.StudentEnrollments.Admissions.PublicInquiryCaptchaErrorCodes.Required or
+				Students.StudentEnrollments.Admissions.PublicInquiryCaptchaErrorCodes.Invalid => StatusCodes.Status400BadRequest,
+			Students.StudentEnrollments.Admissions.PublicInquiryCaptchaErrorCodes.Unavailable => StatusCodes.Status503ServiceUnavailable,
 			Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Unavailable => StatusCodes.Status404NotFound,
 			Students.StudentErrorCodes.IdAssignmentChanged or Students.StudentErrorCodes.IdAssignmentRosterChanged or
 				Students.StudentErrorCodes.IdAssignmentAlreadyIssued or Students.StudentErrorCodes.IdAssignmentIssueKeyReused or
@@ -112,34 +116,46 @@ public static class ApiProblemDetailsMapper
 			HRErrorCodes.WorkShiftReferenced or HRErrorCodes.ShiftAssignmentProtected => StatusCodes.Status409Conflict,
 			AppraisalErrors.Conflict or TeacherPilotErrors.Conflict or TeacherPilotErrors.Paused => StatusCodes.Status409Conflict,
 			HRErrorCodes.PayrollPreviewStale or HRErrorCodes.PayrollPreviewNotReady => StatusCodes.Status409Conflict,
+			HRErrorCodes.PayslipDeliveryInProgress or HRErrorCodes.PayslipCorrectionApprovalPaused => StatusCodes.Status409Conflict,
+			HRErrorCodes.PayslipCorrectionApproverRequired or HRErrorCodes.PayslipCorrectionIndependentApproverRequired or
+			HRErrorCodes.PayslipCorrectionStartedByApprover => StatusCodes.Status403Forbidden,
 			HRErrorCodes.LeaveYearEndSettlementReviewStale => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeaveYearEndSettlementScopeRequired => StatusCodes.Status403Forbidden,
 			HRErrorCodes.PayrollPreviewNotFound => StatusCodes.Status404NotFound,
 			"PAYROLL_SUBMISSION_VERSION_CONFLICT" or "PAYROLL_SETTINGS_VERSION_CONFLICT" or "PAYROLL_COMMAND_KEY_CONFLICT" or "PAYROLL_COMMAND_RECEIPT_INVALID" or
 			"PAYROLL_EMPLOYEE_ALREADY_SUBMITTED" or "PAYROLL_REVIEW_SHEET_EXPIRED" or "PAYROLL_WORKFLOW_NOT_ACTIVE" or
+			"PAYROLL_WORKFLOW_BATCHES_PENDING" or "PAYROLL_WORKFLOW_PAUSED" or
 			"PAYROLL_SECTION_REVIEW_OVERRIDE_REQUIRED" or "PAYROLL_SECTION_BATCHES_PENDING" or "PAYROLL_LEGACY_BATCHES_PENDING" or
 			"PAYROLL_SUBMISSION_REQUIRED" or "PAYROLL_SUBMISSION_REVIEW_REQUIRED" => StatusCodes.Status409Conflict,
 			"PAYROLL_SUBMISSION_NOT_FOUND" => StatusCodes.Status404NotFound,
 			HRErrorCodes.LeaveEmployeeNotFound => StatusCodes.Status403Forbidden,
 			HRErrorCodes.EmployeePolicyAccessRequired => StatusCodes.Status403Forbidden,
-			HRErrorCodes.TakeAttendanceMediumStageOutOfScope => StatusCodes.Status403Forbidden,
+			HRErrorCodes.TakeAttendanceMediumStageOutOfScope or HRErrorCodes.AttendanceSelfActionForbidden or
+				HRErrorCodes.LeaveCreditSecondPersonRequired or HRErrorCodes.ExitCorrectionSecondPersonRequired or
+				HRErrorCodes.ExitCorrectionOwnRecord or HRErrorCodes.FinalSettlementOwnRecord => StatusCodes.Status403Forbidden,
 			HRErrorCodes.LeaveInsufficientBalance => StatusCodes.Status400BadRequest,
 			HRErrorCodes.LeaveAlreadyCancelled => StatusCodes.Status409Conflict,
-			HRErrorCodes.LeavePayrollLocked or HRErrorCodes.LeaveConflictTerminalState => StatusCodes.Status409Conflict,
+			HRErrorCodes.LeavePayrollLocked or HRErrorCodes.LeaveConflictTerminalState or
+				HRErrorCodes.LeaveCreditAlreadyRecorded or HRErrorCodes.LeaveCreditNotPending or
+				HRErrorCodes.ExitCorrectionAfterRehire or HRErrorCodes.ExitCorrectionPending or
+				HRErrorCodes.ExitCorrectionNotPending or HRErrorCodes.ExitCorrectionOutdated or
+				HRErrorCodes.FinalSettlementChanged or HRErrorCodes.FinalSettlementNoOpenMonth => StatusCodes.Status409Conflict,
 			HRErrorCodes.AttendanceAvailabilityUnavailable => StatusCodes.Status503ServiceUnavailable,
 			HRErrorCodes.AttendanceWritesPaused or HRErrorCodes.AttendanceAvailabilityChanged => StatusCodes.Status409Conflict,
 			HRErrorCodes.AttendanceTimeZoneUnavailable or HRErrorCodes.AttendanceTimeZoneConflict or
 				HRErrorCodes.AttendanceTimeZoneSettingChanged or HRErrorCodes.LeaveHalfDayPreviewStale or
+				HRErrorCodes.LeaveWorkedDaysConfirmationRequired or
 				HRErrorCodes.AttendanceImportEmployeeIdentityUnavailable or
 				HRErrorCodes.TakeAttendanceEditorRefreshRequired or HRErrorCodes.AttendanceImportEditorRefreshRequired => StatusCodes.Status409Conflict,
 			HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed => StatusCodes.Status409Conflict,
-			HRErrorCodes.AttendancePayrollLocked => StatusCodes.Status409Conflict,
+			HRErrorCodes.AttendancePayrollLocked or HRErrorCodes.AttendanceIntegrationConflict or
+				HRErrorCodes.AttendanceManualCorrectionNotAllowed => StatusCodes.Status409Conflict,
 			HRErrorCodes.StatutoryPreviewStale => StatusCodes.Status409Conflict,
 			HRErrorCodes.EsiPolicyInUse => StatusCodes.Status409Conflict,
 			HRErrorCodes.CompensationPreviewStale or HRErrorCodes.PfManagementChanged => StatusCodes.Status409Conflict,
 			"HR:Payroll:StatutoryProfileConflict" or "HR:Payroll:PfCoverageSaveConflict" or "HR:Payroll:CompensationSaveConflict" or
 			"HR:Payroll:SalaryTemplateSaveConflict" => StatusCodes.Status409Conflict,
-			HRErrorCodes.EsiConfigurationLocked or HRErrorCodes.EsiConfigurationCancellationInvalid => StatusCodes.Status409Conflict,
+			HRErrorCodes.EsiConfigurationLocked or HRErrorCodes.EsiConfigurationCancellationInvalid or HRErrorCodes.PfCoverageMonthLocked => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeaveAttachmentNotFound => StatusCodes.Status404NotFound,
 			HRErrorCodes.LeaveFileTooLarge => StatusCodes.Status413PayloadTooLarge,
 			ValidationErrorCode => StatusCodes.Status400BadRequest,

@@ -9,10 +9,24 @@ using Volo.Abp.DependencyInjection;
 namespace ShikshaMitra.Students.Notifications;
 
 [ExposeServices(typeof(StudentNotificationCatalogue), typeof(INotificationEventDefinitionProvider))]
-public sealed class StudentNotificationCatalogue(IEnumerable<INotificationSourceAdapter> adapters,
-	IEnumerable<INotificationDueSource>? dueSources = null)
-	: INotificationEventDefinitionProvider, IScopedDependency
+public sealed class StudentNotificationCatalogue : INotificationEventDefinitionProvider, IScopedDependency
 {
+	private readonly Func<IEnumerable<INotificationSourceAdapter>> _adapters;
+	private readonly Func<IEnumerable<INotificationDueSource>> _dueSources;
+
+	public StudentNotificationCatalogue(IAbpLazyServiceProvider services)
+	{
+		_adapters = services.LazyGetRequiredService<IEnumerable<INotificationSourceAdapter>>;
+		_dueSources = services.LazyGetRequiredService<IEnumerable<INotificationDueSource>>;
+	}
+
+	internal StudentNotificationCatalogue(IEnumerable<INotificationSourceAdapter> adapters,
+		IEnumerable<INotificationDueSource>? dueSources = null)
+	{
+		_adapters = () => adapters;
+		_dueSources = () => dueSources ?? [];
+	}
+
 	private static readonly IReadOnlyList<NotificationEventDefinition> Definitions = Array.AsReadOnly<NotificationEventDefinition>(
 	[
 		Define(StudentNotificationEventKeys.AbsenceRecorded, StudentNotificationEventKeys.AttendanceSource, "attendance_date"),
@@ -34,9 +48,9 @@ public sealed class StudentNotificationCatalogue(IEnumerable<INotificationSource
 	public NotificationSourceAvailability GetAvailability(string eventKey)
 	{
 		var definition = Get(eventKey);
-		var hasAdapter = adapters.Count(x => x.EventKeys.Contains(definition.EventKey)) == 1;
+		var hasAdapter = _adapters().Count(x => x.EventKeys.Contains(definition.EventKey)) == 1;
 		var hasScheduler = definition.TriggerType != NotificationTriggerType.Due ||
-			dueSources?.Count(x => x.SourceType == definition.SourceType && x.ScheduledEventKeys.Contains(eventKey)) == 1;
+			_dueSources().Count(x => x.SourceType == definition.SourceType && x.ScheduledEventKeys.Contains(eventKey)) == 1;
 		return hasAdapter && hasScheduler ? new(true, null) : new(false, NotificationErrorCodes.SourceUnavailable);
 	}
 

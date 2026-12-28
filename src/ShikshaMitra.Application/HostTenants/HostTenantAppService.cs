@@ -18,6 +18,7 @@ using ShikshaMitra.HR;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.Students.StudentDiary;
 using static ShikshaMitra.Settings.ShikshaMitraSettingDefinitionProvider;
 
 namespace ShikshaMitra.HostTenants;
@@ -28,7 +29,7 @@ public class HostTenantAppService(
 	IHostTenantQueryRepository query, TenantIdentityInitializer initializer, TenantStatusManager statusManager,
 	IRepository<InstituteSetupProgress, Guid> setupProgress, ISettingManager settings,
 	IPayrollInputRevisionStore payrollFence, HrAttendanceTimeZoneStore attendanceTimeZone,
-	HostTenantHrAvailabilityService hrAvailability)
+	HostTenantHrAvailabilityService hrAvailability, StudentDiaryCategoryDataSeedContributor diaryCategories)
 	: ShikshaMitraAppService, IHostTenantAppService
 {
 	public async Task<PagedResultDto<HostTenantDto>> GetListAsync(GetHostTenantsInput input)
@@ -60,7 +61,10 @@ public class HostTenantAppService(
 		// Intentionally avoid IDataSeeder: production tenant creation must not import demo school data.
 		await initializer.InitializeAsync(tenant.Id, input.AdminEmailAddress, input.AdminPassword);
 		using (CurrentTenant.Change(tenant.Id))
+		{
 			await setupProgress.InsertAsync(new InstituteSetupProgress(tenant.Id));
+			await diaryCategories.SeedAsync(new DataSeedContext(tenant.Id));
+		}
 		return Map(tenant);
 	}
 

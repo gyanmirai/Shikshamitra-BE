@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
@@ -11,7 +12,13 @@ public partial class AdmissionReportApplicationReader
 {
 	private static readonly string[] DecisionColumns =
 	[
-		"Application number", "Applicant name", "Class", "Offering", "Decision", "Decision date", "Finalization",
+		AdmissionReportColumns.StudentNumber, AdmissionReportColumns.Student, "Class", "Decision",
+		"Days Waiting", "Decision By", "Finalized By"
+	];
+
+	private static readonly string[] LegacyDecisionColumns =
+	[
+		AdmissionReportColumns.StudentNumber, AdmissionReportColumns.Student, "Class", "Offering", "Decision", "Decision date", "Finalization",
 		"Finalized date", "Student Setup", "Student activation", "Activated date"
 	];
 
@@ -25,6 +32,13 @@ public partial class AdmissionReportApplicationReader
 		var pending = await PendingDecisionsAsync(applications);
 		var awaitingFinalization = applications.Select(row => row.Application).Where(AwaitingFinalization);
 		var recorded = await GetRecordedDecisionsAsync();
+		var tenantId = CurrentTenant.Id;
+		var users = (await _users.GetQueryableAsync()).Where(item => item.TenantId == tenantId);
+		var finalizedHistory = (await _decisionHistory.GetQueryableAsync()).Where(item =>
+			item.TenantId == tenantId && item.Status == AdmissionApplicationStatus.AdmissionFinalized && item.Action == null);
+		var currentStages = (await _stages.GetQueryableAsync()).Where(item =>
+			item.TenantId == tenantId && item.StageType == AdmissionWorkflowStageType.Approval &&
+			item.Status == AdmissionRuntimeStageStatus.Active);
 		var setupCases = await GetScopedOnboardingAsync(input.AcademicYearId);
 		var activations = await GetActivationsAsync();
 		var named = await WithApplicantAsync(applications);
@@ -42,6 +56,15 @@ public partial class AdmissionReportApplicationReader
 			from setup in matchingCases.DefaultIfEmpty()
 			let activated = setup != null && setup.Status != StudentOnboardingStatus.Cancelled && setup.StudentEnrollmentId.HasValue ||
 				status == AdmissionApplicationStatus.Enrolled && row.Application.StudentEnrollmentId.HasValue
+			let awaitingFinalizationNow = awaitingFinalization.Any(item => item.Id == row.Application.Id)
+			let finalized = row.Application.FinalizedAt.HasValue || status == AdmissionApplicationStatus.AdmissionFinalized
+			let activationPending = setup != null && setup.Status != StudentOnboardingStatus.Cancelled && !activated
+			let decisionAt = recorded.Where(item => item.ApplicationId == row.Application.Id && item.Status == decision)
+				.Select(item => (DateTime?)item.OccurredAt).Max() ?? (decision.HasValue && status == decision ? row.Application.DecisionAt : null)
+			let decisionActor = recorded.Where(item => item.ApplicationId == row.Application.Id && item.Status == decision)
+				.OrderByDescending(item => item.OccurredAt).ThenByDescending(item => item.Id).Select(item => item.ActorId).FirstOrDefault()
+			let finalizationActor = finalizedHistory.Where(item => item.ApplicationId == row.Application.Id)
+				.OrderByDescending(item => item.OccurredAt).ThenByDescending(item => item.Id).Select(item => item.ActorId).FirstOrDefault()
 			select new DecisionRow
 			{
 				Id = row.Application.Id,
@@ -50,26 +73,48 @@ public partial class AdmissionReportApplicationReader
 				ClassName = row.ClassName,
 				OfferingName = row.OfferingName,
 				Outcome = decision,
-				DecisionAt = recorded.Where(item => item.ApplicationId == row.Application.Id && item.Status == decision)
-					.Select(item => (DateTime?)item.OccurredAt).Max() ??
-					(decision.HasValue && status == decision ? row.Application.DecisionAt : null),
-				AwaitingFinalization = awaitingFinalization.Any(item => item.Id == row.Application.Id),
-				Finalized = row.Application.FinalizedAt.HasValue || status == AdmissionApplicationStatus.AdmissionFinalized,
+				DecisionAt = decisionAt,
+				AwaitingFinalization = awaitingFinalizationNow,
+				Finalized = finalized,
 				FinalizedAt = row.Application.FinalizedAt,
 				SetupId = (Guid?)setup.Id,
 				SetupStatus = setup == null ? null : setup.Status,
-				ActivationPending = setup != null && setup.Status != StudentOnboardingStatus.Cancelled && !activated,
+				ActivationPending = activationPending,
 				Activated = activated,
+				WaitingSince = decision == null
+					? currentStages.Where(item => item.Id == row.Application.CurrentStageInstanceId)
+						.Select(item => item.EnteredAt).FirstOrDefault()
+					: awaitingFinalizationNow ? decisionAt
+					: finalized && activationPending ? row.Application.FinalizedAt : null,
+				DecisionBy = decisionActor.HasValue ? users.Where(item => item.Id == decisionActor)
+					.Select(item => ((item.Name ?? "") + " " + (item.Surname ?? "")).Trim()).FirstOrDefault() : null,
+				FinalizedBy = finalized && finalizationActor.HasValue ? users.Where(item => item.Id == finalizationActor)
+					.Select(item => ((item.Name ?? "") + " " + (item.Surname ?? "")).Trim()).FirstOrDefault() : null,
 				ActivatedAt = setup == null || !activated ? null : activations.Where(item => item.OnboardingCaseId == setup.Id)
 					.Select(item => (DateTime?)item.CreationTime).Min()
 			};
 		query = FilterDecisionRows(input, query);
+		var usesDecisionLayout = input.DecisionFilters != null;
+		var queues = usesDecisionLayout && input.MaxResultCount <= 100
+			? await AsyncExecuter.FirstOrDefaultAsync(query.GroupBy(_ => 1).Select(group => new AdmissionDecisionReportQueueCounts(
+				group.Count(row => row.Outcome == null), group.Count(row => row.AwaitingFinalization),
+				group.Count(row => row.Finalized && row.ActivationPending)))) ?? new(0, 0, 0)
+			: null;
+		query = input.DecisionFilters?.Queue switch
+		{
+			"decision" => query.Where(row => row.Outcome == null),
+			"finalization" => query.Where(row => row.AwaitingFinalization),
+			"activation" => query.Where(row => row.Finalized && row.ActivationPending),
+			_ => query
+		};
 		var (total, page) = await ReadPageAsync(SortDecisionRows(query, input.Sorting), input);
+		var today = AdmissionReportCriteria.LocalDate(Clock.Now.ToUniversalTime());
 		return new AdmissionReportPreviewDto
 		{
-			Columns = [.. DecisionColumns],
+			Columns = [.. (usesDecisionLayout ? DecisionColumns : LegacyDecisionColumns)],
 			TotalCount = total,
-			Rows = page.Select(MapDecisionRow).ToList(),
+			Rows = usesDecisionLayout ? page.Select(row => MapDecisionRow(row, today)).ToList() : page.Select(MapLegacyDecisionRow).ToList(),
+			DecisionQueues = queues,
 			SubjectIds = page.Select(row => row.Id).ToList(),
 			RelatedSetupCaseIds = page.Where(row => row.SetupId.HasValue).Select(row => row.SetupId!.Value).ToList()
 		};
@@ -81,27 +126,29 @@ public partial class AdmissionReportApplicationReader
 
 	private static IQueryable<DecisionRow> FilterDecisionRows(AdmissionReportInput input, IQueryable<DecisionRow> query)
 	{
-		query = input.DecisionStatus switch
+		var filters = input.DecisionFilters;
+		var outcomes = SelectedDecisionValues(filters?.Outcomes, input.DecisionStatus);
+		if (outcomes.Length > 0)
 		{
-			"pending" => query.Where(row => row.Outcome == null),
-			"approved" => query.Where(row => row.Outcome == AdmissionApplicationStatus.Approved),
-			"waitlisted" => query.Where(row => row.Outcome == AdmissionApplicationStatus.Waitlisted),
-			"rejected" => query.Where(row => row.Outcome == AdmissionApplicationStatus.Rejected),
-			"withdrawn" => query.Where(row => row.Outcome == AdmissionApplicationStatus.Withdrawn),
-			_ => query
-		};
-		query = input.FinalizationStatus switch
+			var includePending = outcomes.Contains("pending");
+			var recorded = outcomes.Where(value => value != "pending")
+				.Select(value => Enum.Parse<AdmissionApplicationStatus>(value, ignoreCase: true)).ToArray();
+			query = query.Where(row => row.Outcome.HasValue ? Enumerable.Contains(recorded, row.Outcome.Value) : includePending);
+		}
+		var finalization = SelectedDecisionValues(filters?.FinalizationStatuses, input.FinalizationStatus);
+		if (finalization.Length > 0)
 		{
-			"pending" => query.Where(row => row.AwaitingFinalization),
-			"finalized" => query.Where(row => row.Finalized),
-			_ => query
-		};
-		query = input.ActivationStatus switch
+			var awaiting = finalization.Contains("pending");
+			var finalized = finalization.Contains("finalized");
+			query = query.Where(row => awaiting && row.AwaitingFinalization || finalized && row.Finalized);
+		}
+		var activation = SelectedDecisionValues(filters?.ActivationStatuses, input.ActivationStatus);
+		if (activation.Length > 0)
 		{
-			"pending" => query.Where(row => row.ActivationPending),
-			"activated" => query.Where(row => row.Activated),
-			_ => query
-		};
+			var awaiting = activation.Contains("pending");
+			var activated = activation.Contains("activated");
+			query = query.Where(row => awaiting && row.ActivationPending || activated && row.Activated);
+		}
 		if (input.Search is { } search)
 		{
 			search = search.ToLowerInvariant();
@@ -109,29 +156,38 @@ public partial class AdmissionReportApplicationReader
 				row.ClassName != null && row.ClassName.ToLower().Contains(search) || row.OfferingName.ToLower().Contains(search));
 		}
 		var (start, end) = AdmissionReportCriteria.LocalWindow(input);
-		if (input.DateBy == "finalized")
+		if (start.HasValue || end.HasValue)
 		{
-			if (start.HasValue) query = query.Where(row => row.FinalizedAt >= start);
-			if (end.HasValue) query = query.Where(row => row.FinalizedAt < end);
-		}
-		else
-		{
-			if (start.HasValue) query = query.Where(row => row.DecisionAt >= start);
-			if (end.HasValue) query = query.Where(row => row.DecisionAt < end);
+			var dateFields = filters?.DateFields ?? [input.DateBy ?? "decision"];
+			var byDecision = dateFields.Length == 0 || dateFields.Contains("decision");
+			var byFinalization = dateFields.Length == 0 || dateFields.Contains("finalized");
+			query = query.Where(row =>
+				byDecision && row.DecisionAt.HasValue && (!start.HasValue || row.DecisionAt >= start) &&
+				(!end.HasValue || row.DecisionAt < end) ||
+				byFinalization && row.FinalizedAt.HasValue && (!start.HasValue || row.FinalizedAt >= start) &&
+				(!end.HasValue || row.FinalizedAt < end));
 		}
 		return query;
 	}
+
+	private static string[] SelectedDecisionValues(string[]? values, string? legacy) =>
+		values ?? (legacy == null ? [] : [legacy]);
 
 	private static IOrderedQueryable<DecisionRow> SortDecisionRows(IQueryable<DecisionRow> query, string? sorting)
 	{
 		var (column, descending) = SortBy(sorting, "decisionat");
 		var sorted = column switch
 		{
-			"applicationnumber" => descending ? query.OrderByDescending(row => row.Number) : query.OrderBy(row => row.Number),
-			"applicantname" => descending ? query.OrderByDescending(row => row.ApplicantName) : query.OrderBy(row => row.ApplicantName),
+			"studentnumber" or "applicationnumber" => descending ? query.OrderByDescending(row => row.Number) : query.OrderBy(row => row.Number),
+			"student" or "applicantname" => descending ? query.OrderByDescending(row => row.ApplicantName) : query.OrderBy(row => row.ApplicantName),
 			"class" or "standardname" => descending ? query.OrderByDescending(row => row.ClassName) : query.OrderBy(row => row.ClassName),
 			"offering" => descending ? query.OrderByDescending(row => row.OfferingName) : query.OrderBy(row => row.OfferingName),
 			"decision" => descending ? query.OrderByDescending(row => row.Outcome) : query.OrderBy(row => row.Outcome),
+			"dayswaiting" => descending
+				? query.OrderByDescending(row => row.WaitingSince.HasValue).ThenBy(row => row.WaitingSince)
+				: query.OrderByDescending(row => row.WaitingSince.HasValue).ThenByDescending(row => row.WaitingSince),
+			"decisionby" => descending ? query.OrderByDescending(row => row.DecisionBy) : query.OrderBy(row => row.DecisionBy),
+			"finalizedby" => descending ? query.OrderByDescending(row => row.FinalizedBy) : query.OrderBy(row => row.FinalizedBy),
 			"finalization" => descending ? query.OrderByDescending(row => row.Finalized ? 2 : row.AwaitingFinalization ? 1 : 0)
 				: query.OrderBy(row => row.Finalized ? 2 : row.AwaitingFinalization ? 1 : 0),
 			"studentsetup" => descending ? query.OrderByDescending(row => row.SetupStatus) : query.OrderBy(row => row.SetupStatus),
@@ -145,10 +201,23 @@ public partial class AdmissionReportApplicationReader
 		return sorted.ThenBy(row => row.Id);
 	}
 
-	private static Dictionary<string, string?> MapDecisionRow(DecisionRow row) => new()
+	private static Dictionary<string, string?> MapDecisionRow(DecisionRow row, DateOnly today) => new()
 	{
-		["Application number"] = row.Number,
-		["Applicant name"] = row.ApplicantName,
+		[AdmissionReportColumns.StudentNumber] = row.Number,
+		[AdmissionReportColumns.Student] = row.ApplicantName,
+		["Class"] = row.ClassName,
+		["Decision"] = row.Outcome?.ToString() ?? "Pending",
+		["Days Waiting"] = row.WaitingSince is { } waitedSince
+			? Math.Max(0, today.DayNumber - AdmissionReportCriteria.LocalDate(waitedSince).DayNumber).ToString(CultureInfo.InvariantCulture)
+			: null,
+		["Decision By"] = string.IsNullOrWhiteSpace(row.DecisionBy) ? null : row.DecisionBy,
+		["Finalized By"] = string.IsNullOrWhiteSpace(row.FinalizedBy) ? null : row.FinalizedBy
+	};
+
+	private static Dictionary<string, string?> MapLegacyDecisionRow(DecisionRow row) => new()
+	{
+		[AdmissionReportColumns.StudentNumber] = row.Number,
+		[AdmissionReportColumns.Student] = row.ApplicantName,
 		["Class"] = row.ClassName,
 		["Offering"] = row.OfferingName,
 		["Decision"] = row.Outcome?.ToString() ?? "Pending decision",
@@ -183,5 +252,8 @@ public partial class AdmissionReportApplicationReader
 		public bool ActivationPending { get; init; }
 		public bool Activated { get; init; }
 		public DateTime? ActivatedAt { get; init; }
+		public DateTime? WaitingSince { get; init; }
+		public string? DecisionBy { get; init; }
+		public string? FinalizedBy { get; init; }
 	}
 }

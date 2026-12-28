@@ -58,12 +58,13 @@ public partial class AcademicAuditTrailAppService(
 		var bounded = string.IsNullOrWhiteSpace(input.Search) && string.IsNullOrWhiteSpace(input.Action) &&
 			string.IsNullOrWhiteSpace(input.EntityType) && !sorting.StartsWith("action", StringComparison.OrdinalIgnoreCase) &&
 			!sorting.StartsWith("subModule", StringComparison.OrdinalIgnoreCase);
-		var readContext = bounded ? new AuditKeyReadContext(
+		var readContext = new AuditKeyReadContext(
 			!sorting.EndsWith(" asc", StringComparison.OrdinalIgnoreCase),
-			(int)Math.Min(int.MaxValue, (long)Math.Max(0, input.SkipCount) + NormalizeMaxResultCount(input.MaxResultCount))) : null;
+			(int)Math.Min(int.MaxValue, (long)Math.Max(0, input.SkipCount) + NormalizeMaxResultCount(input.MaxResultCount)),
+			filterInBatches: !bounded);
 		var keys = await LoadKeysAsync(input, scope, readContext);
 		var filtered = ApplyCommonFilters(keys.Select(key => key.Event), input).ToList();
-		var total = readContext?.TotalCount ?? filtered.Count;
+		var total = readContext.TotalCount;
 		var byEvent = keys.ToDictionary(key => (key.Event.Source, key.Event.Id));
 		var selected = ApplySorting(filtered, input.Sorting)
 			.Skip(input.SkipCount)
@@ -475,15 +476,8 @@ public partial class AcademicAuditTrailAppService(
 		}
 	}
 
-	private async Task EnsureCanViewAcademicAuditAsync()
-	{
-		if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Academics.Audits.View)
-			|| await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Academics.Default)
-			|| await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Academics.Dashboard.View))
-			return;
-
-		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.Audits.View);
-	}
+	private Task EnsureCanViewAcademicAuditAsync() =>
+		AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.Audits.View);
 
 	private static IEnumerable<AcademicAuditEventDto> ApplyCommonFilters(
 		IEnumerable<AcademicAuditEventDto> query,

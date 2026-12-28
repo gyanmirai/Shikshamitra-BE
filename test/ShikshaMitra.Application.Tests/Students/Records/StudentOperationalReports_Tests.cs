@@ -40,6 +40,19 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		second.Rows.Single()["Address"].ShouldBe("2 Permanent Road\nGujarat");
 		second.SkippedCount.ShouldBe(1L);
 
+		input.SkipCount = 0;
+		input.ListFilters = new() { StandardIds = [offering.StandardId] };
+		var enhanced = await reports.PreviewAsync(input);
+		enhanced.Columns.ShouldBe(["Student", "Address", "Address Source"]);
+		enhanced.Summary!["Printable Labels"].ShouldBe(2);
+		enhanced.Summary["Missing Addresses"].ShouldBe(1);
+		await AssertEnhancedStudentListFilesAsync(reports, input);
+		input.ListFilters.AddressAvailability = ["Missing"];
+		enhanced = await reports.PreviewAsync(input);
+		enhanced.Rows.Single()["Address Source"].ShouldBe("Missing Address");
+		enhanced.Rows.Single()["Address"].ShouldBeNull();
+		input.ListFilters = null;
+
 		var mask = StudentRecordsPolicy.Starter();
 		mask.Access.Masks = [new() { FieldGroup = "Contact", AllowedRoleNames = [] }];
 		await PublishDirectoryPolicyAsync(mask);
@@ -85,9 +98,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				var batch = await batches.InsertAsync(new(Guid.NewGuid(), TestTenantId, year, Guid.NewGuid().ToString("N"), "{}", "[]"), true);
 				var enrollment = await _studentEnrollmentRepository.GetAsync(item => item.StudentId == studentId);
 				var transition = new StudentRecordTransition(Guid.NewGuid(), TestTenantId, batch.Id, studentId, year, enrollment.Id,
-					outcome, "Fixture status history", DateTime.UtcNow.Date.AddDays(days), "{}", "{}", null,
+					outcome == "Return" ? "Withdraw" : outcome, "Fixture status history", DateTime.UtcNow.Date.AddDays(days), "{}", "{}", null,
 					StudentRecordsPolicy.Starter().ToJson(), "{}", TestUserId, 0);
 				transition.Apply(outcome == "Return" ? enrollment.Id : null, "{}", DateTime.UtcNow);
+				if (outcome == "Return") typeof(StudentRecordTransition).GetProperty(nameof(StudentRecordTransition.Outcome))!.SetValue(transition, outcome);
 				await transitions.InsertAsync(transition, true);
 			}
 		});
@@ -104,6 +118,21 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var activeRow = addressReport.Rows.Single(row => row["GR number"] == "002-A");
 		activeRow["Local address"].ShouldBe("Local Street\nGujarat");
 		activeRow["Permanent address"].ShouldBe("Permanent Street\nGujarat");
+		input.ReportType = "StudentRegister";
+		input.ListFilters = new() { StandardIds = [offering.StandardId], Statuses = ["Enrolled", "Left"] };
+		var enhanced = await reports.PreviewAsync(input);
+		enhanced.Columns.ShouldBe(["GR Number", "Student", "Board", "Medium", "Class", "Division", "Roll Number", "Status"]);
+		enhanced.TotalCount.ShouldBe(2);
+		enhanced.Summary!["Enrolled"].ShouldBe(1);
+		enhanced.Summary["Left"].ShouldBe(1);
+		await AssertEnhancedStudentListFilesAsync(reports, input);
+		input.ReportType = "StudentRegisterWithAddress";
+		input.ListFilters.AddressAvailability = ["Local"];
+		enhanced = await reports.PreviewAsync(input);
+		enhanced.Rows.Single()["Local Address"].ShouldBe("Local Street\nGujarat");
+		enhanced.Rows.Single()["Permanent Address"].ShouldBe("Permanent Street\nGujarat");
+		await AssertEnhancedStudentListFilesAsync(reports, input);
+		input.ListFilters = null;
 		await SetOperationalReportAddressesAsync(historical.Id, "Historical private street", "Historical private permanent street");
 		var mask = StudentRecordsPolicy.Starter();
 		mask.Access.Masks = [new() { FieldGroup = "Contact", AllowedRoleNames = [] }];
@@ -128,6 +157,13 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var input = new StudentRecordReportInput { ReportType = "StudentDataVerification", AcademicYearId = active.AcademicYearId, StandardId = offering.StandardId };
 		var report = await reports.PreviewAsync(input);
 		report.Rows.Single()["Issues"].ShouldBe("Missing GR number, Missing date of birth, Missing division, Missing primary phone");
+		var enhancedInput = new StudentRecordReportInput { ReportType = "StudentDataVerification", AcademicYearId = active.AcademicYearId,
+			ListFilters = new() { StandardIds = [offering.StandardId], VerificationIssues = ["PrimaryPhone", "BirthDate"] } };
+		var enhanced = await reports.PreviewAsync(enhancedInput);
+		enhanced.Columns.ShouldBe(["GR Number", "Student", "Class", "Division", "Missing Details", "Issue Count"]);
+		enhanced.Rows.Single()["Issue Count"].ShouldBe("4");
+		enhanced.Summary!["Total Issues"].ShouldBe(4);
+		await AssertEnhancedStudentListFilesAsync(reports, enhancedInput);
 
 		var mask = StudentRecordsPolicy.Starter();
 		mask.Access.Masks = [new() { FieldGroup = "Identity", AllowedRoleNames = [] }, new() { FieldGroup = "Contact", AllowedRoleNames = [] }];
@@ -158,6 +194,12 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		report.Rows.Single(row => row["Field"] == "GR number")["Value"].ShouldBe("0009-Z");
 		report.Rows.Single(row => row["Field"] == "Permanent address")["Value"].ShouldBe("Permanent Detail Road\nGujarat");
 		JsonSerializer.Serialize(report).ShouldNotContain("Emergency secret");
+		input.ListFilters = new() { StandardIds = [offering.StandardId], Sections = ["Placement", "Address"] };
+		var enhanced = await reports.PreviewAsync(input);
+		enhanced.Rows.ShouldAllBe(row => row["Section"] == "Placement" || row["Section"] == "Address");
+		enhanced.Rows.Single(row => row["Field"] == "GR Number")["Value"].ShouldBe("0009-Z");
+		await AssertEnhancedStudentListFilesAsync(reports, input);
+		input.ListFilters = null;
 
 		var mask = StudentRecordsPolicy.Starter();
 		mask.Access.Masks = [new() { FieldGroup = "Contact", AllowedRoleNames = [] }];

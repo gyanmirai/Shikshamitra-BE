@@ -26,6 +26,19 @@ public class PayslipPostgresTestFactory : PayrollPostgresTestFactory
 	protected override void ConfigureWebHost(IWebHostBuilder builder)
 	{
 		base.ConfigureWebHost(builder);
+		// The base factory verifies the disposable loopback database and initializes random test keys.
+		// Only the explicit browser sequence needs the same pair across the seed, API and verification processes.
+		if (Environment.GetEnvironmentVariable("PAYSLIP_BROWSER_FIXTURE") is "seed-browser" or
+			"prepare-history-employee" or "prepare-settlement-target" or "create-synthetic-identity" or
+			"prepare-synthetic-login-client" or "verify-settlement-result" or "prepare-settlement-attendance")
+		{
+			var key = Environment.GetEnvironmentVariable("PAYSLIP_BROWSER_HR_KEY");
+			var lookup = Environment.GetEnvironmentVariable("PAYSLIP_BROWSER_LOOKUP_KEY");
+			if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(lookup))
+				throw new InvalidOperationException("Supply both disposable payslip browser keys for this database.");
+			Environment.SetEnvironmentVariable("SHIKSHAMITRA_HR_KEY_1", key);
+			Environment.SetEnvironmentVariable("SHIKSHAMITRA_HR_LOOKUP_KEY", lookup);
+		}
 		_sender.SendAsync(Arg.Any<MailMessage>(), Arg.Any<bool>()).Returns(call => CaptureAsync(call.Arg<MailMessage>()));
 		builder.ConfigureTestServices(services =>
 		{

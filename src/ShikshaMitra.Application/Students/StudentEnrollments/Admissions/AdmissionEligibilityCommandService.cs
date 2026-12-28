@@ -53,6 +53,7 @@ public class AdmissionEligibilityCommandService(AdmissionEligibilityAccessServic
 	}
 	private async Task<AdmissionEligibilityDto> SaveAsync(AdmissionEligibilityState state, string action, Guid recordId, string description)
 	{
+		state.Context.Application.RecordRelatedChange();
 		await applications.UpdateAsync(state.Context.Application, false);
 		await activities.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity(action, description,
 			state.Context.Application.ApplicantId, state.Context.Application.Id,

@@ -41,8 +41,18 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var cases = GetRequiredService<IRepository<StudentOnboardingCase, Guid>>();
 			var events = GetRequiredService<IRepository<StudentOnboardingEvent, Guid>>();
 			var requests = GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>();
+			// Exercise the compatibility command against a saved pre-staff-selection snapshot.
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var item = await cases.GetAsync(fixture.Case.Id);
+				var legacy = JsonNode.Parse((string)item.ExtraProperties["ReadinessRulesSnapshot"].ShouldNotBeNull())!;
+				legacy["studentAccountAccess"] = "not-needed";
+				legacy["studentAccount"] = false;
+				item.ExtraProperties["ReadinessRulesSnapshot"] = legacy.ToJsonString();
+				await cases.UpdateAsync(item, true);
+			});
 			var workspace = await service.GetCredentialsAsync(fixture.Case.Id);
-			workspace.StudentAccessEnabled.ShouldBeFalse(); workspace.CanEnableStudentAccess.ShouldBeTrue();
+			workspace.StudentAccessEnabled.ShouldBeTrue(); workspace.CanEnableStudentAccess.ShouldBeFalse();
 			fixture.Case.Status.ShouldBe(StudentOnboardingStatus.Completed);
 			var beforeRules = await WithUnitOfWorkAsync(async () => (string)(await cases.GetAsync(workspace.CaseId)).ExtraProperties["ReadinessRulesSnapshot"].ShouldNotBeNull());
 			var beforeSettings = (await service.GetSettingsAsync(fixture.Case.AcademicYearId)).Single(value => value.AcademicYearId == fixture.Case.AcademicYearId).ConfigurationJson;
@@ -131,7 +141,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			await Should.ThrowAsync<EntityNotFoundException>(() => service.EnableStudentAppAccessAsync(workspace.CaseId, new() { Reason = "Student access", ConcurrencyStamp = workspace.ConcurrencyStamp }));
 		var denied = CreateDeniedCredentialsService(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Configure);
 		await Should.ThrowAsync<AbpAuthorizationException>(() => WithUnitOfWorkAsync(() => denied.EnableStudentAppAccessAsync(workspace.CaseId, new() { Reason = "Student access", ConcurrencyStamp = workspace.ConcurrencyStamp })));
-		(await service.GetCredentialsAsync(workspace.CaseId)).StudentAccessEnabled.ShouldBeFalse();
+		var unchanged = await service.GetCredentialsAsync(workspace.CaseId);
+		unchanged.StudentAccessEnabled.ShouldBeTrue();
+		unchanged.ConcurrencyStamp.ShouldBe(workspace.ConcurrencyStamp);
 		(await service.GetPortalAccountsAsync(workspace.CaseId)).ShouldBeEmpty();
 	});
 

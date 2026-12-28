@@ -30,31 +30,31 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 		["Changes"] = "Record changes",
 		["Documents"] = "Document issuance",
 		["Transitions"] = "Year-end and transitions",
-		[StudentDivisionStrengthReportQueryService.ReportType] = "Student Strength Division Wise Summary",
-		["GenderStrength"] = "Genderwise Student Strength Summary",
-		["GenderSummary"] = "Genderwise Summary",
-		["MotherTongueSummary"] = "Mother Tongue Wise Report",
-		["AgeSummary"] = "Age Wise Summary",
-		[StudentDemographicReportQueryService.ReligionReport] = "Religion Wise Report",
-		[StudentDemographicReportQueryService.CasteCategoryReport] = "Caste Category Wise Report",
-		[StudentDemographicReportQueryService.BloodGroupReport] = "Blood Group Wise Report",
-		[StudentActiveListReportQueryService.DivisionReport] = "Student List – Division Wise Serial No",
-		[StudentActiveListReportQueryService.GrNumberReport] = "Student List – ID No Wise",
-		[StudentActiveListReportQueryService.AgeReport] = "Agewise List",
+		[StudentDivisionStrengthReportQueryService.ReportType] = "Class & Division Strength",
+		["GenderStrength"] = "Gender by Class & Division",
+		["GenderSummary"] = "Gender Distribution",
+		["MotherTongueSummary"] = "Mother Tongue Distribution",
+		["AgeSummary"] = "Age Distribution",
+		[StudentDemographicReportQueryService.ReligionReport] = "Religion Distribution",
+		[StudentDemographicReportQueryService.CasteCategoryReport] = "Caste Category Distribution",
+		[StudentDemographicReportQueryService.BloodGroupReport] = "Blood Group Distribution",
+		[StudentActiveListReportQueryService.DivisionReport] = "Students by Division",
+		[StudentActiveListReportQueryService.GrNumberReport] = "Students by GR Number",
+		[StudentActiveListReportQueryService.AgeReport] = "Student Age List",
 		[StudentActiveListReportQueryService.ContactReport] = "Student Contact List",
-		[StudentBirthdayReportQueryService.ReportType] = "All Birthday Wish List Report",
-		["LeftStudentList"] = "Left Student List",
-		[StudentOperationalReportTypes.AddressLabels] = "Address Label Report",
-		[StudentOperationalReportTypes.DetailForm] = "Student Detail Information Form",
+		[StudentBirthdayReportQueryService.ReportType] = "Student Birthdays",
+		["LeftStudentList"] = "Student Exits",
+		[StudentOperationalReportTypes.AddressLabels] = "Address Labels",
+		[StudentOperationalReportTypes.DetailForm] = "Student Information",
 		[StudentOperationalReportTypes.Register] = "Student Register",
 		[StudentOperationalReportTypes.RegisterWithAddress] = "Student Register with Address",
-		[StudentOperationalReportTypes.NewAdmissions] = "New Student Admission Report",
-		[StudentOperationalReportTypes.AdmissionCategory] = "Admission Categorywise List",
-		[StudentOperationalReportTypes.Verification] = "Verify Student Data",
-		["UdiseBaseline"] = "Generic UDISE+ Student Export",
-		["GujaratCompliance"] = "Gujarat/GSEB Student Compliance Report",
-		["IdentityExceptions"] = "Aadhaar/APAAR Exception Report",
-		["EligibilityTracking"] = "RTE/Scholarship/Caste Certificate Tracking Report"
+		[StudentOperationalReportTypes.NewAdmissions] = "New Student Admissions",
+		[StudentOperationalReportTypes.AdmissionCategory] = "Students by Admission Type",
+		[StudentOperationalReportTypes.Verification] = "Student Data Quality",
+		["UdiseBaseline"] = "UDISE+ Student Status",
+		["GujaratCompliance"] = "GSEB Compliance",
+		["IdentityExceptions"] = "Aadhaar & APAAR Issues",
+		["EligibilityTracking"] = "Benefits & Certificates"
 	};
 
 	public async Task<StudentRecordReportPreviewDto> PreviewAsync(StudentRecordReportInput input)
@@ -70,11 +70,12 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 		await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
 		if (!CurrentTenant.Id.HasValue || string.IsNullOrWhiteSpace(input.ClientKey)) throw new BusinessException("Students:Records:InvalidReport");
 		StudentRecordReportFormats.Validate(input.Format);
+		StudentListReportCriteria.Normalize(input);
 		var firstPage = await generator.Value.GeneratePageAsync(new() { ReportType = input.ReportType, AcademicYearId = input.AcademicYearId, StudentId = input.StudentId,
 			BoardId = input.BoardId, MediumId = input.MediumId, StandardId = input.StandardId, DivisionId = input.DivisionId,
 			Status = input.Status, AgeAsOf = input.AgeAsOf, ExitFrom = input.ExitFrom, ExitTo = input.ExitTo,
 			BirthdayFrom = input.BirthdayFrom, BirthdayTo = input.BirthdayTo, AdmissionFrom = input.AdmissionFrom,
-			AdmissionTo = input.AdmissionTo, AdmissionTrack = input.AdmissionTrack, MaxResultCount = 1 });
+			AdmissionTo = input.AdmissionTo, AdmissionTrack = input.AdmissionTrack, ListFilters = input.ListFilters, MaxResultCount = 1 });
 		if (StudentRecordReportFormats.UsesPrintLayout(input.ReportType) && firstPage.TotalCount == 0)
 			throw new BusinessException("Students:Records:ReportNoRows");
 		input.SkipCount = 0; input.MaxResultCount = 100;
@@ -137,7 +138,7 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 		if (job.Status != "Completed" || job.ExpiresAt <= DateTimeOffset.UtcNow || job.BlobName == null) throw new BusinessException("Students:Records:ReportNotReady");
 		if (job.AuthorityHash != await authority.CaptureAsync(job.ReportType)) throw new BusinessException("Students:Records:ReportAuthorityChanged");
 		var request = ReadRequest(job);
-		if (StudentListReportExportScopeGuard.IsNamedList(job.ReportType))
+		if (StudentListReportExportScopeGuard.IsNamedList(request))
 			await LazyServiceProvider.LazyGetRequiredService<StudentListReportExportScopeGuard>().EnsureDownloadAsync(request, job.BlobName);
 		var format = StudentRecordReportFormats.Resolve(job.ReportType, request.Format);
 		return new() { Content = await blobs.GetAllBytesAsync(job.BlobName), ContentType = StudentRecordReportFormats.ContentType(format),

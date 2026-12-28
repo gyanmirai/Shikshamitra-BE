@@ -81,7 +81,7 @@ internal static class EmployeeLeavePageQuery
 		return ApplySearchFilter(dbContext, query, search);
 	}
 
-	private static IQueryable<EmployeeLeave> ApplyReadScope(
+	internal static IQueryable<EmployeeLeave> ApplyReadScope(
 		IQueryable<EmployeeLeave> query,
 		Guid? employeeId,
 		IReadOnlyCollection<Guid>? legacyEmployeeIds,
@@ -121,6 +121,11 @@ internal static class EmployeeLeavePageQuery
 		if (filters.PaidType.HasValue)
 		{
 			query = query.Where(x => x.PaidType == filters.PaidType.Value);
+		}
+
+		if (filters.CreditPending)
+		{
+			query = query.Where(x => x.PendingCreditUnits > 0m);
 		}
 
 		return query;

@@ -10,6 +10,7 @@ using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.SettingManagement;
@@ -22,6 +23,7 @@ namespace ShikshaMitra.Transport;
 public class TransportStopAppService(
 	IRepository<TransportStop, Guid> stopRepository,
 	IRepository<TransportZoneArea, Guid> zoneAreaRepository,
+	IDataFilter<ISoftDelete> softDeleteFilter,
 	IRepository<TransportRouteStop, Guid> routeStopRepository,
 	IRepository<TransportScheduledTripStop, Guid> scheduledStopRepository,
 	IRepository<TransportScheduledTrip, Guid> scheduledTripRepository,
@@ -106,6 +108,8 @@ public class TransportStopAppService(
 		ValidateStopInput(input, input.GooglePlaceId);
 		await dependencyLock.AcquireAsync();
 		await EnsureStopNameIsUniqueAsync(academicYearId, input.StopName);
+		var zone = NormalizeZone(input);
+		await EnsureZoneSelectionAvailableAsync(academicYearId, zone);
 
 		var stop = new TransportStop(
 			GuidGenerator.Create(),
@@ -113,7 +117,7 @@ public class TransportStopAppService(
 			Guid.Empty,
 			input.StopName,
 			input.Landmark ?? string.Empty,
-			NormalizeZone(input),
+			zone,
 			input.Amount,
 			input.ApproxKmFromSchool,
 			input.PinCode,
@@ -138,11 +142,13 @@ public class TransportStopAppService(
 		ValidateStopInput(input, input.HasGooglePlaceId ? input.GooglePlaceId : stop.GetGooglePlaceId());
 		if (NormalizeName(input.StopName) != NormalizeName(stop.StopName))
 			await EnsureStopNameIsUniqueAsync(academicYearId, input.StopName, stopId);
+		var zone = NormalizeZone(input);
+		await EnsureZoneSelectionAvailableAsync(academicYearId, zone, stop.ZoneId);
 
 		stop.UpdateDetails(
 			input.StopName,
 			input.Landmark ?? string.Empty,
-			NormalizeZone(input),
+			zone,
 			input.HasAmount ? input.Amount : stop.Amount,
 			input.HasApproxKmFromSchool ? input.ApproxKmFromSchool : stop.ApproxKmFromSchool,
 			input.PinCode,
@@ -312,5 +318,21 @@ public class TransportStopAppService(
 		return string.IsNullOrWhiteSpace(input.ZoneId)
 			? input.Zone
 			: input.ZoneId;
+	}
+
+	private async Task EnsureZoneSelectionAvailableAsync(Guid academicYearId, string? selection, string? existing = null)
+	{
+		if (string.IsNullOrWhiteSpace(selection)) return;
+		var normalized = NormalizeName(selection);
+		if (existing != null && normalized == NormalizeName(existing)) return;
+		// Preserve legacy free-text areas, but reject new references to a stale configured zone under the settings lock.
+		using var history = softDeleteFilter.Disable();
+		var zones = await zoneAreaRepository.GetListAsync(zone => zone.AcademicYearId == academicYearId);
+		var isId = Guid.TryParse(selection, out var selectedId);
+		if (zones.Any(zone => !zone.IsDeleted && zone.IsActive &&
+			(isId && zone.Id == selectedId || NormalizeName(zone.Name) == normalized))) return;
+		if (zones.Any(zone => isId && zone.Id == selectedId ||
+			zone.AssignedNames().Any(name => NormalizeName(name) == normalized)))
+			throw new BusinessException(TransportErrorCodes.ZoneAreaUnavailable);
 	}
 }

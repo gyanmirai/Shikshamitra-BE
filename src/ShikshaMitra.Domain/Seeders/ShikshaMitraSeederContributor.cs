@@ -141,6 +141,7 @@ public class ShikshaMitraSeederContributor : IDataSeedContributor, ITransientDep
 	private static IReadOnlyList<Seeders.IShikshaMitraSeederStep> BuildTenantSteps(IServiceProvider serviceProvider) =>
 	[
 		TenantStep<Seeders.EventTypeSeederContributor>(serviceProvider, "EventTypeSeeder", "EventTypeSeeder:v1", 100, Seeders.ShikshaMitraSeederProfile.All),
+		TenantStep<Students.StudentDiary.StudentDiaryCategoryDataSeedContributor>(serviceProvider, "StudentDiaryCategorySeeder", "StudentDiaryCategorySeeder:v1", 105, Seeders.ShikshaMitraSeederProfile.All),
 		TenantStep<Seeders.RolesSeederContributor>(
 			serviceProvider,
 			Seeders.RolesSeederContributor.StepName,

@@ -29,12 +29,19 @@ public sealed class NotificationTemplateSnapshotSelector(ICurrentTenant tenant,
 		var candidates = await executer.ToListAsync((await revisions.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
 			!x.IsDeleted && x.IsPublished && !x.IsRetired && x.EventKey == definition.EventKey && x.SchemaVersion == definition.SchemaVersion &&
 			Enumerable.Contains(headers, x.TemplateId) && Enumerable.Contains(channels, x.Channel) && Enumerable.Contains(kinds, x.RecipientKind)), cancellationToken);
-		if (candidates.GroupBy(x => (x.RecipientKind, x.Channel, x.LanguageCode)).Any(x => x.Count() != 1) ||
-			kinds.Any(kind => channels.Any(channel => !candidates.Any(x => x.RecipientKind == kind && x.Channel == channel && x.LanguageCode == configuration.FallbackLanguage))))
-			throw new BusinessException(NotificationErrorCodes.TemplateInvalid);
+		EnsureCoverage(configuration, kinds, candidates.Select(x => (x.RecipientKind, x.Channel, x.LanguageCode)).ToArray());
 		return candidates.OrderBy(x => x.RecipientKind, StringComparer.Ordinal).ThenBy(x => x.Channel)
 			.ThenBy(x => x.LanguageCode, StringComparer.Ordinal).Select(x => x.Id).ToArray();
 	}
+
+	internal static void EnsureCoverage(NotificationRuleRuntimeConfiguration configuration, string[] kinds,
+		IReadOnlyCollection<(string RecipientKind, CommunicationChannelType Channel, string LanguageCode)> candidates)
+	{
+		if (candidates.Distinct().Count() != candidates.Count ||
+			kinds.Any(kind => configuration.Channels.Any(channel => !candidates.Contains((kind, channel, configuration.FallbackLanguage)))))
+			throw new BusinessException(NotificationErrorCodes.TemplateInvalid);
+	}
+
 	internal static string[] RecipientKinds(NotificationRuleRuntimeConfiguration configuration, NotificationEventDefinition definition)
 	{
 		var kinds = new List<string>(configuration.StaffAudienceSelectors);

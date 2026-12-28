@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -25,7 +23,7 @@ public class HrReportingRenderJobArgs
 
 public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IRepository<HrReportRunPage, Guid> pages,
 	HrReportingAccess access, HrReportingCapturedAccess capturedAccess, IHrReportingRunLock runLock,
-	IBlobContainer blobs, ICurrentTenant tenant, ICurrentPrincipalAccessor principal,
+	IBlobContainer blobs, HrWorkbookFiles files, ICurrentTenant tenant, ICurrentPrincipalAccessor principal,
 	IUnitOfWorkManager uows, IAsyncQueryableExecuter executor, IClock clock, ILogger<HrReportingRenderJob> logger)
 	: AsyncBackgroundJob<HrReportingRenderJobArgs>, ITransientDependency
 {
@@ -34,22 +32,7 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 		using var changeTenant = tenant.Change(args.TenantId);
 		try
 		{
-			using var uow = uows.Begin(requiresNew: true, isTransactional: true);
-			await runLock.LockAsync(args.RunId, args.TenantId);
-			var run = await runs.FindAsync(args.RunId);
-			if (run == null || run.Status != "Completed" || run.ExpiresAt <= clock.Now || args.Format is not ("excel" or "pdf")) return;
-			if (args.Format == "excel" ? run.ExcelReady : run.PdfReady) return;
-			var actorPrincipal = await access.PrincipalAsync(run.OwnerUserId);
-			using var actor = principal.Change(actorPrincipal);
-			await access.EnsureDesignAsync(JsonSerializer.Deserialize<HrReportDesignDto>(run.DefinitionJson, HrReportingEngine.Json)!, run.OwnerUserId);
-			await capturedAccess.EnsureAsync(run);
-			var result = JsonSerializer.Deserialize<HrReportingResult>(run.ResultJson, HrReportingEngine.Json)!;
-			var stored = await executor.ToListAsync((await pages.GetQueryableAsync()).Where(x => x.RunId == run.Id).OrderBy(x => x.PageNumber));
-			result.Rows = stored.SelectMany(x => JsonSerializer.Deserialize<List<Dictionary<string, object?>>>(x.RowsJson, HrReportingEngine.Json)!).ToList();
-			var bytes = args.Format == "excel" ? HrReportingDocumentWriter.Excel(run, result) : HrReportingDocumentWriter.Pdf(run, result);
-			if (run.ExpiresAt <= clock.Now) throw HrReportingEngine.Invalid("This result expired during file preparation. Generate a new report.");
-			await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(run, args.Format), bytes, overrideExisting: true);
-			run.AttachExport(args.Format); await runs.UpdateAsync(run, true); await uow.CompleteAsync();
+			await HrReportingRetry.RunAsync(() => ProcessAsync(args), logger);
 		}
 		catch (Volo.Abp.Data.AbpDbConcurrencyException)
 		{
@@ -65,10 +48,39 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 				var message = exception is Volo.Abp.BusinessException business && business.Code == HRErrorCodes.ReportDesignInvalid
 					? business.Data["errors"]?.ToString() : "The report file could not be prepared. Retry the download.";
 				run.FailExport(args.Format, message);
-				if (run.ExpiresAt <= clock.Now) await blobs.DeleteAsync(HrReportingWorkspaceAppService.BlobName(run, args.Format));
+				if (run.ExpiresAt <= clock.Now)
+				{
+					if (args.Format == "excel") await files.DeleteAsync(run);
+					else await blobs.DeleteAsync(HrReportingWorkspaceAppService.BlobName(run, args.Format));
+				}
 				await runs.UpdateAsync(run, true);
 			}
 			await failed.CompleteAsync();
 		}
+	}
+
+	private async Task ProcessAsync(HrReportingRenderJobArgs args)
+	{
+		using var uow = uows.Begin(requiresNew: true, isTransactional: true);
+		await runLock.LockAsync(args.RunId, args.TenantId);
+		var run = await runs.FindAsync(args.RunId);
+		if (run == null || run.Status != "Completed" || run.ExpiresAt <= clock.Now || args.Format is not ("excel" or "pdf")) return;
+		if (args.Format == "excel" ? run.ExcelReady : run.PdfReady) return;
+		var actorPrincipal = await access.PrincipalAsync(run.OwnerUserId);
+		using var actor = principal.Change(actorPrincipal);
+		await access.EnsureDesignAsync(JsonSerializer.Deserialize<HrReportDesignDto>(run.DefinitionJson, HrReportingEngine.Json)!, run.OwnerUserId);
+		await capturedAccess.EnsureAsync(run);
+		var result = JsonSerializer.Deserialize<HrReportingResult>(run.ResultJson, HrReportingEngine.Json)!;
+		if (args.Format == "excel")
+			await files.SaveAsync(run, result, HrReportingPages.WorkbookPagesAsync(run, pages, executor));
+		else
+		{
+			HrReportingDocumentWriter.EnsurePdfSize(run.RowCount, result.Columns.Count);
+			await foreach (var page in HrReportingPages.ReadAsync(run, pages, executor)) result.Rows.AddRange(page);
+			var bytes = HrReportingDocumentWriter.Pdf(run, result);
+			await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(run, args.Format), bytes, overrideExisting: true);
+		}
+		if (run.ExpiresAt <= clock.Now) throw HrReportingEngine.Invalid("This result expired during file preparation. Generate a new report.");
+		run.AttachExport(args.Format); await runs.UpdateAsync(run, true); await uow.CompleteAsync();
 	}
 }

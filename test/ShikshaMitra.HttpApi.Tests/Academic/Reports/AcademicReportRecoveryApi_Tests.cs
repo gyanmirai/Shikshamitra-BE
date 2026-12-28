@@ -19,6 +19,27 @@ namespace ShikshaMitra.Academic.Reports;
 public sealed class AcademicReportRecoveryApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	[Fact]
+	public async Task Exam_report_permission_allows_exam_options_and_preview_only()
+	{
+		const string root = "/api/app/academic-report";
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.Academics.Examination_Reports.View);
+		var options = await GetAndReadAsync<AcademicReportOptionsDto>(root + "/options");
+		options.ReportTypes.ShouldContain(report => report.Id == AcademicReportTypes.ResultList);
+		options.ReportTypes.ShouldNotContain(report => report.Id == AcademicReportTypes.ChapterDescriptionSummary);
+
+		using var exam = await Client.PostAsJsonAsync(root + "/preview",
+			new AcademicReportRequestDto { ReportType = "result list" }, JsonOptions);
+		exam.StatusCode.ShouldBe(HttpStatusCode.OK);
+		using var curriculum = await Client.PostAsJsonAsync(root + "/preview",
+			new AcademicReportRequestDto { ReportType = AcademicReportTypes.ChapterDescriptionSummary }, JsonOptions);
+		curriculum.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var export = await Client.PostAsJsonAsync(root + "/exports",
+			new AcademicReportRequestDto { ReportType = AcademicReportTypes.ResultList }, JsonOptions);
+		export.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
 	public async Task Expired_report_link_exposes_recovery_to_its_requester_and_checks_export_permission_on_post()
 	{
 		var jobId = Guid.NewGuid();

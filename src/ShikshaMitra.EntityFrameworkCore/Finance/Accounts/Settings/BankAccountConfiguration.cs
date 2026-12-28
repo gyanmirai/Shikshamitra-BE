@@ -11,6 +11,8 @@ public class BankAccountConfiguration : IEntityTypeConfiguration<BankAccount>
 	{
 		builder.ToTable("Finance_BankAccounts", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.Property(x => x.OpeningBalance).HasPrecision(18, 2);
+		builder.Property(x => x.PayrollFundingVersion).IsConcurrencyToken();
 
 		builder.Property(x => x.Code).HasMaxLength(AccountSettingConsts.MaxCodeLength);
 		builder.Property(x => x.NormalizedCode).HasMaxLength(AccountSettingConsts.MaxCodeLength);

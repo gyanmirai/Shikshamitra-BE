@@ -15,6 +15,33 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 public partial class AppraisalApi_Tests
 {
 	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Insights_keep_distinct_cycles_and_aggregate_only_visible_reviews()
+	{
+		var (school, _) = await SetupAsync();
+		using var manager = AppraisalClient(school, school.Successor.User);
+		using var reviewer = AppraisalClient(school, school.Mentor.User);
+		var input = Cycle(school);
+		await PostAsync(manager, "/cycles", input);
+		input.Name = "Earlier cycle";
+		input.EndsOn = school.Today.AddDays(-1);
+		await PostAsync(manager, "/cycles", input);
+		var path = $"{Root}/insights?academicYearId={school.Year}";
+		var report = (await manager.GetFromJsonAsync<AppraisalYearReportDto[]>(path))!.Single();
+		report.Summary.Total.ShouldBe(2);
+		report.Summary.Completed.ShouldBe(0);
+		report.Summary.Overdue.ShouldBe(1);
+		report.Summary.Average.ShouldBeNull();
+		report.Departments.Single().Total.ShouldBe(2);
+		report.Cycles.Select(x => x.Name).ShouldBe(new[] { "Earlier cycle", "Term review" });
+		report.Cycles.Select(x => x.Overdue).ShouldBe(new[] { 1, 0 });
+		var excluded = (await reviewer.GetFromJsonAsync<AppraisalYearReportDto[]>(path))!.Single();
+		excluded.Summary.Total.ShouldBe(0);
+		excluded.Cycles.ShouldBeEmpty();
+		excluded.Departments.ShouldBeEmpty();
+	}
+
+	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Rubrics_are_school_scoped_and_deadlines_follow_the_current_actor()
 	{

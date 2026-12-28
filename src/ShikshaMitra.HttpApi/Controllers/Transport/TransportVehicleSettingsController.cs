@@ -45,9 +45,9 @@ public class TransportVehicleSettingsController(ITransportVehicleSettingsAppServ
 
 	[HttpDelete("api/transport/vehicle-types/{vehicleTypeId}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_VehicleType.Delete)]
-	public async Task<IActionResult> DeleteVehicleType(Guid vehicleTypeId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
+	public async Task<IActionResult> DeleteVehicleType(Guid vehicleTypeId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId, [FromQuery] string? concurrencyStamp = null)
 	{
-		await settingsAppService.DeleteVehicleTypeAsync(vehicleTypeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
+		await settingsAppService.DeleteVehicleTypeAsync(vehicleTypeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), concurrencyStamp);
 		return NoContent();
 	}
 
@@ -90,9 +90,9 @@ public class TransportVehicleSettingsController(ITransportVehicleSettingsAppServ
 
 	[HttpDelete("api/transport/required-vehicle-documents/{documentId}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_VehicleDocument.Delete)]
-	public async Task<IActionResult> DeleteRequiredVehicleDocument(Guid documentId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
+	public async Task<IActionResult> DeleteRequiredVehicleDocument(Guid documentId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId, [FromQuery] string? concurrencyStamp = null)
 	{
-		await settingsAppService.DeleteRequiredVehicleDocumentAsync(documentId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
+		await settingsAppService.DeleteRequiredVehicleDocumentAsync(documentId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), concurrencyStamp);
 		return NoContent();
 	}
 
@@ -127,9 +127,9 @@ public class TransportVehicleSettingsController(ITransportVehicleSettingsAppServ
 
 	[HttpDelete("api/transport/servicing-types/{serviceTypeId}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_ServicingType.Delete)]
-	public async Task<IActionResult> DeleteServicingType(Guid serviceTypeId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
+	public async Task<IActionResult> DeleteServicingType(Guid serviceTypeId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId, [FromQuery] string? concurrencyStamp = null)
 	{
-		await settingsAppService.DeleteServiceTypeAsync(serviceTypeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
+		await settingsAppService.DeleteServiceTypeAsync(serviceTypeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), concurrencyStamp);
 		return NoContent();
 	}
 
@@ -172,9 +172,9 @@ public class TransportVehicleSettingsController(ITransportVehicleSettingsAppServ
 
 	[HttpDelete("api/transport/fuel-types/{fuelTypeId}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_FuelType.Delete)]
-	public async Task<IActionResult> DeleteFuelType(Guid fuelTypeId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
+	public async Task<IActionResult> DeleteFuelType(Guid fuelTypeId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId, [FromQuery] string? concurrencyStamp = null)
 	{
-		await settingsAppService.DeleteFuelTypeAsync(fuelTypeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
+		await settingsAppService.DeleteFuelTypeAsync(fuelTypeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), concurrencyStamp);
 		return NoContent();
 	}
 

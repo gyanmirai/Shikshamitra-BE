@@ -121,4 +121,14 @@ public class AdmissionCycle_Tests
 			new DateTime(2027, 1, 31, 20, 0, 0, DateTimeKind.Utc))
 			.ShouldBe(new DateTime(2027, 2, 1));
 	}
-}
+	[Theory]
+	[InlineData(1, 31, 18, 29, AdmissionCycleWindowStatus.Upcoming)]
+	[InlineData(1, 31, 18, 30, AdmissionCycleWindowStatus.Open)]
+	[InlineData(4, 30, 18, 29, AdmissionCycleWindowStatus.Open)]
+	[InlineData(4, 30, 18, 30, AdmissionCycleWindowStatus.Ended)]
+	public void Cycle_window_opens_and_closes_at_indian_midnight(int month, int day, int hour, int minute, AdmissionCycleWindowStatus expected)
+	{
+		AdmissionCycleWindowEvaluator.Evaluate(AdmissionCycleStatus.Published,
+			new DateTime(2027, 2, 1), new DateTime(2027, 4, 30),
+			new DateTime(2027, month, day, hour, minute, 0, DateTimeKind.Utc)).ShouldBe(expected);
+	}}

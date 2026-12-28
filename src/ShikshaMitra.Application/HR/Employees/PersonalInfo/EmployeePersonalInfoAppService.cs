@@ -116,7 +116,7 @@ public class EmployeePersonalInfoAppService(
 			await documents.ReplaceProfilePictureAsync(employee, picture.FileName, picture.Content);
 		}
 
-		employee = await employeeRepository.UpdateAsync(employee);
+		employee = await employeeRepository.UpdateAsync(employee, autoSave: true);
 
 		return await personalInfoProjection.ToPersonalInfoDtoAsync(await employeeRepository.GetAsync(employee.Id));
 	}

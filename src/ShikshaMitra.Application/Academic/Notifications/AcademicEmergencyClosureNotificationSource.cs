@@ -43,18 +43,20 @@ internal sealed record AcademicEmergencyClosurePlacement(AcademicCalendarEventMa
 	internal static AcademicEmergencyClosurePlacement From(AcademicCalendarDay day) => new(AcademicCalendarEventMaterial.From(day), day.Title);
 }
 
-[RemoteService(false), ExposeServices(typeof(AcademicEmergencyClosureNotificationSource), typeof(INotificationSourceAdapter),
+[RemoteService(false), ExposeServices(typeof(AcademicEmergencyClosureNotificationSource),
 	typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class AcademicEmergencyClosureNotificationSource(AcademicCalendarPublicationSource publication,
 	AcademicCalendarNotificationAudience audience, IRepository<AcademicCalendar, Guid> calendars,
 	IRepository<AcademicCalendarDay, Guid> days, IUserScopeService scopes, AcademicNotificationRuleScopeAccess access,
 	IPermissionChecker permissions, IAsyncQueryableExecuter queries, ICurrentTenant tenant, ICurrentUser current,
 	ITenantStore tenants, NotificationSchoolTimeZone schoolZone)
-	: INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	: INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	internal const string Declared = AcademicNotificationEventKeys.CalendarEmergencyClosureDeclared;
 	internal const string Changed = AcademicNotificationEventKeys.CalendarEmergencyClosureChanged;
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { Declared, Changed });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { Declared, Changed });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	private sealed record ClosureNotice(string Revision, string EventKey, AcademicEmergencyClosurePlacement Current,
 		CalendarDayStatus Status, AcademicEmergencyClosureAudience Audience, AcademicEmergencyClosurePlacement? Previous);

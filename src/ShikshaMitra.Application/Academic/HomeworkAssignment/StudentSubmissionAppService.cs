@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.Divisions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -23,9 +25,13 @@ public class StudentSubmissionAppService(
     StudentSubmissionManager submissionManager,
     IStudentRepository studentRepository,
     IUserScopeService userScopeService,
-    IAsyncQueryableExecuter asyncExecuter
+    IAsyncQueryableExecuter asyncExecuter,
+    AcademicHierarchyQueryScope hierarchyScope,
+    IRepository<Division, Guid> divisionRepository,
+    LearningTaskEnrollmentEligibility eligibility
 ) : ApplicationService, IStudentSubmissionAppService
 {
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_AssessmentAndFeedback.Add)]
     public async Task<SubmissionUploadResponseDto> UploadHomeworkSubmissionAsync(
         UploadHomeworkSubmissionDto input,
         string blobName,
@@ -47,6 +53,9 @@ public class StudentSubmissionAppService(
         var divisionId = student.DivisionId
             ?? throw new BusinessException("ShikshaMitra.Homework:StudentDivisionRequired")
                 .WithData("StudentId", input.StudentId);
+        await EnsureCurrentUserCanAccessHomeworkDivisionAsync(homework, divisionId);
+        await eligibility.EnsureEligibleAsync(homework.AcademicYearId, divisionId,
+            LearningTaskEnrollmentEligibility.AssignedDate(homework, divisionId), input.StudentId);
         var schedule = homework.DivisionSchedules.FirstOrDefault(s => s.DivisionId == divisionId);
         if (homework.DivisionSchedules.Any() && schedule == null)
         {
@@ -54,6 +63,9 @@ public class StudentSubmissionAppService(
                 .WithData("StudentId", input.StudentId)
                 .WithData("DivisionId", divisionId);
         }
+
+        if (!homework.IsPublishedForDivision(divisionId, DateTime.UtcNow))
+            throw new BusinessException("ShikshaMitra.Homework:NotPublished");
 
         var dueDate = schedule?.DueDate ?? homework.DueDate ?? DateTime.UtcNow.AddDays(7);
 
@@ -106,6 +118,8 @@ public class StudentSubmissionAppService(
                 .WithData("DivisionId", divisionId);
         await EnsureCurrentUserCanAccessDivisionAsync(assignment, divisionId, nameof(UploadAssignmentSubmissionAsync));
         EnsureAssignmentOpenForSubmission(assignment, schedule);
+        await eligibility.EnsureEligibleAsync(assignment.AcademicYearId, divisionId,
+            LearningTaskEnrollmentEligibility.AssignedDate(assignment, divisionId), input.StudentId);
         var dueDate = schedule.DueDate;
 
         var submission = await submissionManager.CreateOrGetSubmissionForAssignmentAsync(
@@ -130,6 +144,7 @@ public class StudentSubmissionAppService(
         };
     }
 
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_AssessmentAndFeedback.View)]
     public async Task<AssessmentListDto<HomeworkAssessmentItemDto>> GetHomeworkAssessmentsAsync(
         Guid homeworkId,
         GetAssessmentsInput input)
@@ -139,6 +154,9 @@ public class StudentSubmissionAppService(
             ?? throw new BusinessException("ShikshaMitra.Homework:NotFound")
                 .WithData("HomeworkId", homeworkId);
 
+        if (homework.StandardId != input.StandardId)
+            throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+        await EnsureCurrentUserCanAccessHomeworkDivisionAsync(homework, input.DivisionId);
         var schedule = homework.DivisionSchedules.FirstOrDefault(s => s.DivisionId == input.DivisionId);
         var dueAt = schedule?.DueDate ?? homework.DueDate ?? DateTime.UtcNow;
 
@@ -305,6 +323,18 @@ public class StudentSubmissionAppService(
             TotalPages = (int) Math.Ceiling(totalCount / (double) input.PageSize),
             Items = pagedItems
         };
+    }
+
+    private async Task EnsureCurrentUserCanAccessHomeworkDivisionAsync(HomeworkAssignmentEntity homework, Guid divisionId)
+    {
+        if ((homework.DivisionId.HasValue || homework.DivisionSchedules.Count > 0) &&
+            homework.DivisionId != divisionId && !homework.DivisionSchedules.Any(schedule => schedule.DivisionId == divisionId))
+            throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+
+        var allowedDivisions = await hierarchyScope.DivisionsAsync(await divisionRepository.GetQueryableAsync());
+        if (!await asyncExecuter.AnyAsync(allowedDivisions.Where(division =>
+            division.Id == divisionId && division.StandardId == homework.StandardId)))
+            throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
     }
 
     private async Task EnsureCurrentUserCanAccessDivisionAsync(

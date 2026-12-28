@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ShikshaMitra.Communication;
 using ShikshaMitra.Communication.Notifications;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
@@ -14,19 +15,27 @@ public sealed class AcademicNotificationCatalogue : INotificationEventDefinition
 	internal static readonly IReadOnlyList<NotificationEventDefinition> Definitions = AcademicNotificationDefinitions.Create();
 	private static readonly IReadOnlyDictionary<string, NotificationEventDefinition> ByKey =
 		Definitions.ToDictionary(x => x.EventKey, StringComparer.Ordinal);
-	private readonly HashSet<string> _supportedEvents;
-	private readonly HashSet<(string SourceType, string EventKey)> _scheduledEvents;
+	private readonly Lazy<HashSet<string>> _supportedEvents;
+	private readonly Lazy<HashSet<(string SourceType, string EventKey)>> _scheduledEvents;
 
-	public AcademicNotificationCatalogue(IEnumerable<INotificationSourceAdapter> adapters,
-		IEnumerable<INotificationDueSource>? dueSources = null)
+	// Other modules validate templates from GetAll without needing any delivery sources.
+	public AcademicNotificationCatalogue(IAbpLazyServiceProvider services)
+		: this(services.LazyGetRequiredService<IEnumerable<INotificationSourceAdapter>>,
+			services.LazyGetRequiredService<IEnumerable<INotificationDueSource>>) { }
+
+	internal AcademicNotificationCatalogue(IEnumerable<INotificationSourceAdapter> adapters,
+		IEnumerable<INotificationDueSource>? dueSources = null) : this(() => adapters, () => dueSources ?? []) { }
+
+	private AcademicNotificationCatalogue(Func<IEnumerable<INotificationSourceAdapter>> adapters,
+		Func<IEnumerable<INotificationDueSource>> dueSources)
 	{
-		_supportedEvents = adapters.SelectMany(x => x.EventKeys).ToHashSet(StringComparer.Ordinal);
-		_scheduledEvents = (dueSources ?? []).SelectMany(source =>
+		_supportedEvents = new(() => adapters().SelectMany(x => x.EventKeys).ToHashSet(StringComparer.Ordinal));
+		_scheduledEvents = new(() => dueSources().SelectMany(source =>
 		{
 			var keys = source.ScheduledEventKeys ?? [];
 			return Definitions.Where(x => x.SourceType == source.SourceType && x.TriggerType == NotificationTriggerType.Due &&
 				(keys.Count == 0 || keys.Contains(x.EventKey))).Select(x => (x.SourceType, x.EventKey));
-		}).ToHashSet();
+		}).ToHashSet());
 	}
 
 	public IReadOnlyList<NotificationEventDefinition> GetAll() => Definitions;
@@ -40,8 +49,8 @@ public sealed class AcademicNotificationCatalogue : INotificationEventDefinition
 	public NotificationSourceAvailability GetAvailability(string eventKey)
 	{
 		var definition = Get(eventKey);
-		return _supportedEvents.Contains(eventKey) &&
-			(definition.TriggerType != NotificationTriggerType.Due || _scheduledEvents.Contains((definition.SourceType, eventKey)))
+		return _supportedEvents.Value.Contains(eventKey) &&
+			(definition.TriggerType != NotificationTriggerType.Due || _scheduledEvents.Value.Contains((definition.SourceType, eventKey)))
 			? new(true, null)
 			: new(false, NotificationErrorCodes.SourceUnavailable);
 	}
@@ -82,8 +91,8 @@ public sealed class AcademicNotificationCatalogue : INotificationEventDefinition
 			AcademicNotificationEventKeys.CalendarEventReminder or AcademicNotificationEventKeys.ProgressBehindSchedule or
 			AcademicNotificationEventKeys.ProgressMilestoneReached or AcademicNotificationEventKeys.ReportExportReady or
 			AcademicNotificationEventKeys.ReportExportFailed or AcademicNotificationEventKeys.SummaryWeekly or
-			AcademicNotificationEventKeys.SettingsOperationalImpact) &&
-			_supportedEvents.Contains(eventKey)
+			AcademicNotificationEventKeys.SettingsOperationalImpact or SchoolScheduleNotificationSource.Event) &&
+			_supportedEvents.Value.Contains(eventKey)
 			? new(true, null)
 			: new(false, NotificationErrorCodes.SourceUnavailable);
 	}

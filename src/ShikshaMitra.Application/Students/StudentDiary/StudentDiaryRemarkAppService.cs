@@ -114,6 +114,15 @@ public class StudentDiaryRemarkAppService(
 				(remark.SubjectId.HasValue && subjectAssignments.Any(a => a.StandardId == remark.StandardId &&
 					a.DivisionId == remark.DivisionId && a.SubjectId == remark.SubjectId &&
 					a.Teachers.Any(t => Enumerable.Contains(employeeIds, t.TeacherId)))));
+			// Historical remark assignments and the student's current placement must both allow the row.
+			query = query.Where(remark => allowedStudents.Any(student => student.Id == remark.StudentId &&
+				(!remark.SubjectId.HasValue ||
+				 (student.AcademicYearId.HasValue && student.StandardId.HasValue && student.DivisionId.HasValue &&
+					classAssignments.Any(a => Enumerable.Contains(employeeIds, a.TeacherId) && a.Status == ClassTeacherAssignmentStatus.Active &&
+						a.StandardId == student.StandardId && a.DivisionId == student.DivisionId &&
+						(!a.AcademicYearId.HasValue || a.AcademicYearId == student.AcademicYearId))) ||
+				 subjectAssignments.Any(a => a.StandardId == student.StandardId && a.DivisionId == student.DivisionId &&
+					a.SubjectId == remark.SubjectId && a.Teachers.Any(t => Enumerable.Contains(employeeIds, t.TeacherId))))));
 		}
 		if (input.StudentId.HasValue) query = query.Where(x => x.StudentId == input.StudentId.Value);
 		if (!string.IsNullOrWhiteSpace(input.Filter))
@@ -170,7 +179,7 @@ public class StudentDiaryRemarkAppService(
 			throw new BusinessException("StudentDiary:StructuredFieldsRequired");
 		var legacy = !structured;
 		var category = input.CategoryId.HasValue ? await categories.GetAsync(input.CategoryId.Value) : null;
-		if (category?.TenantId != CurrentTenant.Id || category?.IsArchived == true) throw new EntityNotFoundException(typeof(StudentDiaryRemarkCategory), input.CategoryId);
+		if (category != null && (category.TenantId != CurrentTenant.Id || category.IsArchived)) throw new EntityNotFoundException(typeof(StudentDiaryRemarkCategory), input.CategoryId);
 		if (structured) await EnsureIncidentDateAsync(student.AcademicYearId.Value, input.IncidentDate!.Value);
 		var remark = legacy
 			? new StudentDiaryRemark(GuidGenerator.Create(), CurrentTenant.Id, student.Id, student.AcademicYearId.Value,
@@ -266,20 +275,9 @@ public class StudentDiaryRemarkAppService(
 	public async Task<List<StudentDiaryRemarkCategoryDto>> GetCategoriesAsync(bool includeArchived = false)
 	{
 		await EnsureCapabilityAsync("View");
-		await EnsureDefaultCategoriesAsync();
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.StudentDiary.View);
 		var rows = await categories.GetListAsync(x => includeArchived || !x.IsArchived);
 		return rows.OrderBy(x => x.SortOrder).ThenBy(x => x.Name).Select(x => new StudentDiaryRemarkCategoryDto { Id = x.Id, Name = x.Name, IsArchived = x.IsArchived, SortOrder = x.SortOrder }).ToList();
-	}
-
-	private async Task EnsureDefaultCategoriesAsync()
-	{
-		var defaults = new[] { "ID card", "Uniform", "Classroom conduct", "School rules", "Other" };
-		var existing = await categories.GetListAsync();
-		var names = existing.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-		var missing = defaults.Select((name, index) => (name, index)).Where(x => !names.Contains(x.name)).ToArray();
-		for (var index = 0; index < missing.Length; index++)
-			await categories.InsertAsync(new StudentDiaryRemarkCategory(GuidGenerator.Create(), CurrentTenant.Id, missing[index].name, missing[index].index), autoSave: index == missing.Length - 1);
 	}
 
 	public async Task<StudentDiaryRemarkCategoryDto> CreateCategoryAsync(SaveStudentDiaryRemarkCategoryDto input)

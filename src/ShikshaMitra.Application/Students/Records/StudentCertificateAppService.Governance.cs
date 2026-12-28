@@ -39,7 +39,7 @@ public partial class StudentCertificateAppService
 			throw new BusinessException("Students:Records:LeavingExitNotReady");
 		var permitted = policy.Documents.LeavingCertificateStage switch
 		{
-			"ApprovedExit" => exit.Status is "Approved" or "Scheduled" or "Applied",
+			"ApprovedExit" => exit.Status is "Approved" or "Scheduled" or "Held" or "Applied",
 			"EffectiveExit" => exit.Status == "Applied" && exit.EffectiveDate.Date <= AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now),
 			_ => false
 		};

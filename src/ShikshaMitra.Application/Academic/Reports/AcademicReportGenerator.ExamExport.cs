@@ -50,6 +50,61 @@ public partial class AcademicReportGenerator
         return new AcademicReportExportRows(metadata, ReadExamDetailExportAsync(request, exam!, data, marksQuery, batchSize, cancellationToken));
     }
 
+    private const string MarksPublicationColumn = "MarksPublication";
+    private const string UnpublishedMarksNotice = "Includes unpublished source marks";
+
+    private async Task<bool> HasUnpublishedExamSourceMarksAsync(AcademicReportRequestDto request, CancellationToken cancellationToken = default)
+    {
+        IQueryable<ExamMark> marks;
+        if (IsExamScopedReport(request.ReportType) && request.Filters.ExamId.HasValue)
+        {
+            marks = await GetExamExportMarksAsync(request.Filters.ExamId.Value, request.Filters);
+            var exams = await examRepository.GetQueryableAsync();
+            marks = marks.Where(mark => exams.Any(exam => exam.Id == mark.ExamId));
+        }
+        else if ((request.ReportType is AcademicReportTypes.StudentAllBatchResult or AcademicReportTypes.StudentAllExamResult) &&
+            request.Filters.StudentIds is { Count: > 0 } studentIds)
+        {
+            marks = (await examMarkRepository.GetQueryableAsync()).Where(mark => studentIds.Contains(mark.StudentId));
+            if (request.Filters.DivisionIds is { Count: > 0 } divisions)
+                marks = marks.Where(mark => divisions.Contains(mark.DivisionId));
+            var exams = await examRepository.GetQueryableAsync();
+            if (request.Filters.ClassIds is { Count: > 0 } standards)
+                exams = exams.Where(exam => standards.Contains(exam.StandardId));
+            marks = marks.Where(mark => exams.Any(exam => exam.Id == mark.ExamId));
+        }
+        else
+        {
+            return false;
+        }
+        return await asyncExecuter.AnyAsync(marks.Where(mark => !mark.IsPublished), cancellationToken);
+    }
+
+    private static void AddUnpublishedMarksNotice(AcademicReportPreviewDto report)
+    {
+        report.FilterSummary = string.IsNullOrWhiteSpace(report.FilterSummary)
+            ? UnpublishedMarksNotice : $"{report.FilterSummary} | {UnpublishedMarksNotice}";
+        report.Columns.Add(new AcademicReportColumnDto { Id = MarksPublicationColumn, Label = "Marks publication" });
+    }
+
+    private async Task<AcademicReportExportRows> AddExamExportPublicationNoticeAsync(AcademicReportRequestDto request,
+        AcademicReportExportRows export, CancellationToken cancellationToken)
+    {
+        if (!await HasUnpublishedExamSourceMarksAsync(request, cancellationToken)) return export;
+        AddUnpublishedMarksNotice(export.Metadata);
+        return new AcademicReportExportRows(export.Metadata, LabelUnpublishedExamRowsAsync(export.Rows, cancellationToken));
+    }
+
+    private static async IAsyncEnumerable<Dictionary<string, string?>> LabelUnpublishedExamRowsAsync(
+        IAsyncEnumerable<Dictionary<string, string?>> source, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var row in source.WithCancellation(cancellationToken))
+        {
+            row[MarksPublicationColumn] = UnpublishedMarksNotice;
+            yield return row;
+        }
+    }
+
     private static AcademicReportPreviewDto NewExamExportMetadata(AcademicReportRequestDto request) => new()
     {
         ReportType = request.ReportType, GeneratedAtUtc = DateTime.UtcNow,
@@ -125,7 +180,7 @@ public partial class AcademicReportGenerator
             or AcademicReportTypes.ResultListWithSubject or AcademicReportTypes.ResultListWithSubjectFailedDetails
             or AcademicReportTypes.ResultListWithSubjectGrade or AcademicReportTypes.ResultListWithSubjectWithGrace
             or AcademicReportTypes.BrightStudentListSubjectWise or AcademicReportTypes.WeakStudentAnalysisSubjectWise;
-        await foreach (var sourceBatch in ReadExamExportBatchesAsync(exam, metadata, request.Filters, pivot, batchSize, cancellationToken))
+        await foreach (var sourceBatch in ReadExamExportBatchesAsync(exam, metadata, request.Filters, pivot, batchSize, cancellationToken, RequiresAuthoritativeOutcome(request.ReportType)))
         {
             var batch = sourceBatch.Data;
             foreach (var group in batch.Marks.GroupBy(mark => mark.StudentId))

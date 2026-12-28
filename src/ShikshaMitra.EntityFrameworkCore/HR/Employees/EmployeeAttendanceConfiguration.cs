@@ -50,6 +50,10 @@ public class EmployeeAttendanceConfiguration : IEntityTypeConfiguration<Employee
 		builder.Property(e => e.Remarks)
 			.HasMaxLength(512);
 
+		builder.Ignore(e => e.HolidayWorkEnded);
+		builder.Property(e => e.HolidayWorkReason)
+			.HasMaxLength(256);
+
 		builder.HasIndex(e => new { e.EmployeeId });
 		builder.HasIndex(e => e.EducationMediumStageId);
 

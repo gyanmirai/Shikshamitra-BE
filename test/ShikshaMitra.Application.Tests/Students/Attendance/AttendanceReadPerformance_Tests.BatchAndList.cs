@@ -64,6 +64,7 @@ public partial class AttendanceReadPerformance_Tests
 			page.Items.Single().AttachmentFileName.ShouldBe("note-1.pdf");
 			var reads = capture.ReadCommands.Where(sql => sql.Contains("AppStudentLeaves", StringComparison.Ordinal)).ToList();
 			output.WriteLine($"Synthetic SQLite leave page=1/3; date filter={dateFilter}; leave reads={reads.Count}.");
+			reads.ShouldAllBe(sql => sql.Contains("AppStudents", StringComparison.Ordinal));
 			reads.ShouldAllBe(sql => !sql.Contains("AttachmentContentType", StringComparison.Ordinal) &&
 				!sql.Contains("MobileAttachmentsJson", StringComparison.Ordinal));
 			db.ChangeTracker.Entries<StudentLeave>().ShouldBeEmpty();
@@ -101,6 +102,27 @@ public partial class AttendanceReadPerformance_Tests
 		});
 	}
 
+	[Fact]
+	public async Task Backdated_exit_excludes_moved_student_from_unsubmitted_roster_after_effective_date()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using var tenant = GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid());
+			var fixture = await SeedAsync(1);
+			var nextDivision = await GetRequiredService<DivisionManager>().CreateAsync(fixture.StandardId, "B", 100);
+			await GetRequiredService<IRepository<Division, Guid>>().InsertAsync(nextDivision, true);
+			var member = fixture.Members.Single(); var start = new DateTime(2026, 9, 1);
+			member.ChangePlacement(fixture.StandardId, nextDivision.Id, 8, start.AddDays(10));
+			member.Deactivate(start.AddDays(5));
+			var repository = GetRequiredService<IRepository<StudentEnrollment, Guid>>();
+			await repository.UpdateAsync(member, true);
+			(await DatabaseAsync()).ChangeTracker.Clear();
+			var stored = await repository.GetAsync(member.Id);
+			AttendanceRosterService.IsRosterCandidate(stored, fixture.StandardId, fixture.DivisionId, start.AddDays(4), false).ShouldBeTrue();
+			AttendanceRosterService.IsRosterCandidate(stored, fixture.StandardId, nextDivision.Id, start.AddDays(11), false).ShouldBeFalse();
+			AttendanceRosterService.IsRosterCandidate(stored, fixture.StandardId, nextDivision.Id, start.AddDays(11), true).ShouldBeTrue();
+		});
+	}
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
@@ -126,6 +148,71 @@ public partial class AttendanceReadPerformance_Tests
 			row.Percentage.ShouldBe(partialScope ? 100d : 33.33d); row.IsProvisional.ShouldBe(partialScope);
 			row.Daily[0].Status.ShouldBe(AttendanceStatus.Present); row.Daily[0].HalfDay.ShouldBeTrue();
 			if (!partialScope) row.Daily[1].Status.ShouldBe(AttendanceStatus.Absent);
+		});
+	}
+
+	[Fact]
+	public async Task Submitted_credit_reader_matches_register_for_excluded_leave_and_draft()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using var tenant = GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid());
+			var fixture = await SeedAsync(1);
+			var member = fixture.Members.Single();
+			var start = new DateTime(2026, 9, 1);
+			for (var index = 0; index < 20; index++)
+			{
+				var excluded = index >= 18;
+				await SaveSnapshotAsync(fixture, member, fixture.DivisionId, start.AddDays(index),
+					excluded ? AttendanceStatus.Absent : AttendanceStatus.Present,
+					excluded ? 0 : 1, 1, excluded ? Guid.NewGuid() : null, excluded);
+			}
+			var date = start.AddDays(20);
+			var draft = new AttendanceDay(Guid.NewGuid(), fixture.TenantId, fixture.YearId, fixture.StandardId,
+				fixture.DivisionId, date, Guid.NewGuid());
+			await GetRequiredService<IAttendanceDayRepository>().InsertAsync(draft, true);
+			var mark = new AttendanceEntry(Guid.NewGuid(), fixture.TenantId, draft.Id, member.StudentId,
+				AttendanceStatus.Absent, Guid.NewGuid());
+			mark.SetDailyDetails(member.Id, date, false, false, 0, false, null, "{}");
+			await GetRequiredService<IAttendanceEntryRepository>().InsertAsync(mark, true);
+
+			var row = (await Register(fixture.Scope).BuildRowsAsync(fixture.YearId, start, date,
+				fixture.Members, includeDaily: true)).Single();
+			var days = await GetRequiredService<IAttendanceDayRepository>().GetQueryableAsync();
+			var entries = await GetRequiredService<IAttendanceEntryRepository>().GetQueryableAsync();
+			var credits = await AttendanceCreditRead.Query(entries.Where(entry => entry.StudentId == member.StudentId),
+				days.Where(day => day.AcademicYearId == fixture.YearId && day.Date >= start && day.Date <= date)).ToListAsync();
+			var summary = AttendanceCreditRead.Calculate(credits);
+			row.RecordedDays.ShouldBe(18);
+			row.Percentage.ShouldBe(100);
+			summary.RecordedDays.ShouldBe(row.RecordedDays);
+			summary.Percentage.ShouldBe(row.Percentage);
+			AttendanceCreditRead.CalculateCohort(credits).ShouldBe(row.Percentage);
+		});
+	}
+
+	[Fact]
+	public async Task Reporting_dashboard_uses_submitted_eligible_credit_and_null_for_no_credit()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using var tenant = GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid());
+			var fixture = await SeedAsync(1);
+			var member = fixture.Members.Single();
+			var date = GetRequiredService<Volo.Abp.Timing.IClock>().Now.Date.AddDays(-2);
+			await SaveSnapshotAsync(fixture, member, fixture.DivisionId, date, AttendanceStatus.Present, .5, 1);
+			await SaveSnapshotAsync(fixture, member, fixture.DivisionId, date.AddDays(1), AttendanceStatus.Absent, 0, 1,
+				Guid.NewGuid(), excluded: true);
+
+			var builder = GetRequiredService<StudentDashboardPayloadBuilder>();
+			var json = await builder.BuildAsync(StudentDashboardKeys.Reporting, new UserScopeContext
+				{ TenantId = fixture.TenantId, HasWildcardAcademicYear = true });
+			var payload = JsonSerializer.Deserialize<StudentReportingDashboardDto>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+			var kpi = payload.Kpis.Single(item => item.Id == "attendance-rate");
+			kpi.Value.ShouldBe(50);
+			kpi.DisplayValue.ShouldBe("50%");
+			payload.AttendanceTrend.Single(item => item.Date == date.ToString("yyyy-MM-dd")).Percentage.ShouldBe(50);
+			payload.AttendanceTrend.Single(item => item.Date == date.AddDays(1).ToString("yyyy-MM-dd")).Percentage.ShouldBeNull();
 		});
 	}
 
@@ -178,6 +265,8 @@ public partial class AttendanceReadPerformance_Tests
 				: [new AttendanceEnrollmentPlacement(start, fixture.StandardId, fixture.DivisionId, 1, true),
 					new AttendanceEnrollmentPlacement(start, fixture.StandardId, b.Id, 2, true)];
 			typeof(StudentEnrollment).GetProperty(nameof(StudentEnrollment.AttendancePlacementHistoryJson))!.SetValue(member, JsonSerializer.Serialize(history));
+			typeof(StudentEnrollment).GetProperty(nameof(StudentEnrollment.AttendancePlacementDivisionIds))!.SetValue(member,
+				history.Where(placement => placement.DivisionId.HasValue).Select(placement => placement.DivisionId!.Value).Distinct().ToArray());
 			await GetRequiredService<IRepository<StudentEnrollment, Guid>>().UpdateAsync(member, true);
 			(await DatabaseAsync()).ChangeTracker.Clear();
 			// No attendance entries exist to recover an omitted historical path. This
@@ -239,7 +328,8 @@ public partial class AttendanceReadPerformance_Tests
 	private StudentListAppService Dashboard(StudentScopeAccessService scope) => new(GetRequiredService<IStudentRepository>(), GetRequiredService<IRepository<AttendanceEntry, Guid>>(),
 		GetRequiredService<IAttendanceDayRepository>(), GetRequiredService<IRepository<StudentEnrollment, Guid>>(),
 		GetRequiredService<IRepository<AcademicYear, Guid>>(), Reports(scope), null!, null!, null!, null!,
-		GetRequiredService<IRepository<Standard, Guid>>(), GetRequiredService<IRepository<Division, Guid>>(), null!, null!, scope) {
+		GetRequiredService<IRepository<Standard, Guid>>(), GetRequiredService<IRepository<Division, Guid>>(), null!, null!, scope,
+		GetRequiredService<StudentDivisionListMasking>()) {
 		LazyServiceProvider = GetRequiredService<IAbpLazyServiceProvider>() };
 	private AttendanceRegisterQueryService Register(StudentScopeAccessService scope) => new(GetRequiredService<IRepository<StudentEnrollment, Guid>>(),
 		null!, scope, GetRequiredService<IAttendanceDayRepository>(), GetRequiredService<IAttendanceEntryRepository>(), Reports(scope),

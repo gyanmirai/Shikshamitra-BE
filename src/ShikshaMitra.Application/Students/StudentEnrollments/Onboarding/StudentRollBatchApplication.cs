@@ -48,7 +48,7 @@ public class StudentRollBatchApplication(IStudentRepository students, IRepositor
 				var enrollment = enrolled.Single(x => x.Id == row.EnrollmentId);
 				enrollment.ChangePlacement(batch.StandardId, batch.DivisionId, number, attendanceDate);
 				student.AssignRollNo(number);
-				if (groupLocked) student.SetIdentifierLocked("roll", true);
+				if (groupLocked) student.SetRollNumberLocked(batch.AcademicYearId, batch.DivisionId, true);
 				await enrollments.UpdateAsync(enrollment, false); await students.UpdateAsync(student, false);
 				foreach (var item in await cases.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentEnrollmentId == enrollment.Id && x.Status != StudentOnboardingStatus.Completed && x.Status != StudentOnboardingStatus.Cancelled))
 				{
@@ -60,7 +60,7 @@ public class StudentRollBatchApplication(IStudentRepository students, IRepositor
 			{
 				var item = await cases.GetAsync(x => x.Id == row.CaseId && x.TenantId == CurrentTenant.Id);
 				item.RecordIdentifier(item.IdentifierAllocationId, number, Clock.Now);
-				if (groupLocked) { item.SetIdentifierLocked("roll", true); student.SetIdentifierLocked("roll", true); await students.UpdateAsync(student, false); }
+				if (groupLocked) { item.SetIdentifierLocked("roll", true); student.SetRollNumberLocked(batch.AcademicYearId, batch.DivisionId, true); await students.UpdateAsync(student, false); }
 				var checklist = await steps.GetListAsync(x => x.OnboardingCaseId == item.Id);
 				var review = checklist.FirstOrDefault(x => x.Key == StudentOnboardingStepKeys.ApprovalReview);
 				if (review != null) { review.Reset("Roll numbering changed; review readiness again."); await steps.UpdateAsync(review, false); }

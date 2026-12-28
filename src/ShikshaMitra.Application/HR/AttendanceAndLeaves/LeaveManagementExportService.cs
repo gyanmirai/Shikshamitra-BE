@@ -57,6 +57,7 @@ public class LeaveManagementExportService(
 			Status = input.Status,
 			EmployeeId = input.EmployeeId,
 			LeavePolicyId = input.LeavePolicyId,
-			PaidType = input.PaidType
+			PaidType = input.PaidType,
+			CreditPending = input.CreditPending
 		};
 }

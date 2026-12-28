@@ -18,11 +18,16 @@ public partial class StudentOnboardingAppService
 		public string? LastName { get; set; }
 		public string? GrNumber { get; set; }
 		public int? GrNo { get; set; }
+		public Guid? AcademicYearId { get; set; }
+		public Guid? DivisionId { get; set; }
 		public ExtraPropertyDictionary ExtraProperties { get; set; } = new();
 
 		public bool IsIdentifierLocked(string type) =>
 			ExtraProperties.TryGetValue($"IdentifierLocked:{type}", out var value) &&
 			bool.TryParse(value?.ToString(), out var locked) && locked;
+
+		public bool IsRollNumberLocked(Guid? yearId, Guid? divisionId) =>
+			StudentRollNumberLock.IsLocked(ExtraProperties, AcademicYearId, DivisionId, yearId, divisionId);
 	}
 
 	private sealed class OnboardingListDivisionRead
@@ -58,7 +63,7 @@ public partial class StudentOnboardingAppService
 
 	private sealed record OnboardingListCredentialReadContext(
 		ILookup<Guid, StudentCredentialEmailRequest> Requests,
-		StudentSiblingParentService.ParentFlowReadContext ParentFlows);
+		Lazy<Task<StudentSiblingParentService.ParentFlowReadContext>> ParentFlows);
 
 	private async Task<OnboardingListCredentialReadContext> LoadListCredentialReadContextAsync(
 		IReadOnlyCollection<StudentOnboardingCase> cases)
@@ -66,7 +71,7 @@ public partial class StudentOnboardingAppService
 		var caseIds = cases.Select(item => item.Id).Distinct().ToArray();
 		var requests = await LazyServiceProvider.LazyGetRequiredService<Volo.Abp.Domain.Repositories.IRepository<StudentCredentialEmailRequest, Guid>>()
 			.GetListAsync(item => Enumerable.Contains(caseIds, item.CaseId));
-		var parentFlows = await SiblingParents.ReadParentFlowsAsync(cases);
+		var parentFlows = new Lazy<Task<StudentSiblingParentService.ParentFlowReadContext>>(() => SiblingParents.ReadParentFlowsAsync(cases));
 		return new(requests.ToLookup(item => item.CaseId), parentFlows);
 	}
 
@@ -101,7 +106,7 @@ public partial class StudentOnboardingAppService
 			.Select(item => new OnboardingListStudentRead
 			{
 				Id = item.Id, FirstName = item.FirstName, MiddleName = item.MiddleName, LastName = item.LastName,
-				GrNumber = item.GrNumber, GrNo = item.GrNo, ExtraProperties = item.ExtraProperties
+				GrNumber = item.GrNumber, GrNo = item.GrNo, AcademicYearId = item.AcademicYearId, DivisionId = item.DivisionId, ExtraProperties = item.ExtraProperties
 			}))).ToDictionary(item => item.Id);
 		context.Applications = (await applicationRepository.GetListAsync(item => Enumerable.Contains(applicationIds, item.Id)))
 			.ToDictionary(item => item.Id);

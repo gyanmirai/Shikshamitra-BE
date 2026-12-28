@@ -1,9 +1,10 @@
 using System;
-using System.Collections.Generic;
+using System.Threading.Tasks;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 using System.Xml;
+using ShikshaMitra.Common;
 
 namespace ShikshaMitra.HR.Reports;
 
@@ -26,7 +27,7 @@ internal sealed partial class HrReportingWorkbook
 				Value(flag ? "1" : "0", "0", "b");
 				break;
 			default:
-				Text(value ?? "Unavailable", wrap ? "6" : "0");
+				Text(ReportPlainText.Convert(value ?? "Unavailable"), wrap ? "6" : "0");
 				break;
 		}
 	}
@@ -74,12 +75,12 @@ internal sealed partial class HrReportingWorkbook
 		sheet.WriteEndElement();
 	}
 
-	private static void WriteEscapedStrings(ZipArchive archive, List<string> escaped)
+	private static async Task WriteEscapedStringsAsync(ZipArchive archive, HrWorkbookStrings escaped, HrWorkbookBuffer data)
 	{
 		using var output = archive.CreateEntry("xl/sharedStrings.xml", CompressionLevel.Fastest).Open();
 		using var writer = XmlWriter.Create(output, new XmlWriterSettings { NewLineHandling = NewLineHandling.Entitize });
 		writer.WriteStartElement("sst", Ns);
-		foreach (var text in escaped)
+		foreach (var text in escaped.Read())
 		{
 			writer.WriteStartElement("si", Ns);
 			writer.WriteStartElement("t", Ns);
@@ -87,6 +88,7 @@ internal sealed partial class HrReportingWorkbook
 			writer.WriteString(EscapeSequence().Replace(text, m => $"_x{(int)m.Value[0]:X4}_"));
 			writer.WriteEndElement();
 			writer.WriteEndElement();
+			if (data.HasBlock) await data.DrainAsync();
 		}
 		writer.WriteEndElement();
 	}

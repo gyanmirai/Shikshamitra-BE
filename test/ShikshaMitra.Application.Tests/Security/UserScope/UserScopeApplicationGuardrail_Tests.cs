@@ -16,17 +16,17 @@ public class UserScopeApplicationGuardrail_Tests
 
 	private static readonly HashSet<string> AllowedFiles = new(StringComparer.OrdinalIgnoreCase)
 	{
-		@"Security\UserScope\UserScopeAccessService.cs",
-		@"TenantSettings\AcademicSetups\AcademicOrganizationScopeAccessService.cs",
-		@"TenantSettings\AcademicSetups\EducationBoards\EducationBoardScopeFilter.cs",
-		@"Finance\FinanceScopeAccessService.cs",
-		@"HR\HrUserScopeAccess.cs",
-		@"HR\HrUserScopeAccessService.cs",
-		@"HR\Employees\HrEmployeeScopeQueryService.cs",
-		@"HR\Dashboard\HRDashboardScopeService.cs",
-		@"HR\AttendanceAndLeaves\TakeAttendance\TakeAttendanceAccessService.cs",
-		@"HR\AttendanceAndLeaves\TakeAttendance\TakeAttendanceDayReader.cs",
-		@"Students\StudentScopeAccessService.cs"
+		"Security/UserScope/UserScopeAccessService.cs",
+		"TenantSettings/AcademicSetups/AcademicOrganizationScopeAccessService.cs",
+		"TenantSettings/AcademicSetups/EducationBoards/EducationBoardScopeFilter.cs",
+		"Finance/FinanceScopeAccessService.cs",
+		"HR/HrUserScopeAccess.cs",
+		"HR/HrUserScopeAccessService.cs",
+		"HR/Employees/HrEmployeeScopeQueryService.cs",
+		"HR/Dashboard/HRDashboardScopeService.cs",
+		"HR/AttendanceAndLeaves/TakeAttendance/TakeAttendanceAccessService.cs",
+		"HR/AttendanceAndLeaves/TakeAttendance/TakeAttendanceDayReader.cs",
+		"Students/StudentScopeAccessService.cs"
 	};
 
 	[Fact]
@@ -47,7 +47,7 @@ public class UserScopeApplicationGuardrail_Tests
 			.Select(file => new
 			{
 				File = file,
-				RelativePath = Path.GetRelativePath(applicationRoot, file)
+				RelativePath = Path.GetRelativePath(applicationRoot, file).Replace(Path.DirectorySeparatorChar, '/')
 			})
 			.Where(x => !AllowedFiles.Contains(x.RelativePath))
 			.SelectMany(x => File.ReadLines(x.File)

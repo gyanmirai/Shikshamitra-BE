@@ -5,10 +5,10 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<LibraryStockVerificationSession> LibraryStockVerificationSessions { get; set; } = null!;
-	public DbSet<LibraryStockVerificationBaseline> LibraryStockVerificationBaselines { get; set; } = null!;
-	public DbSet<LibraryStockVerificationObservation> LibraryStockVerificationObservations { get; set; } = null!;
-	public DbSet<LibraryStockVerificationCommand> LibraryStockVerificationCommands { get; set; } = null!;
-	public DbSet<LibraryStockVerificationDecision> LibraryStockVerificationDecisions { get; set; } = null!;
-	public DbSet<LibraryStockVerificationResult> LibraryStockVerificationResults { get; set; } = null!;
+	public DbSet<LibraryStockVerificationSession> LibraryStockVerificationSessions => Set<LibraryStockVerificationSession>();
+	public DbSet<LibraryStockVerificationBaseline> LibraryStockVerificationBaselines => Set<LibraryStockVerificationBaseline>();
+	public DbSet<LibraryStockVerificationObservation> LibraryStockVerificationObservations => Set<LibraryStockVerificationObservation>();
+	public DbSet<LibraryStockVerificationCommand> LibraryStockVerificationCommands => Set<LibraryStockVerificationCommand>();
+	public DbSet<LibraryStockVerificationDecision> LibraryStockVerificationDecisions => Set<LibraryStockVerificationDecision>();
+	public DbSet<LibraryStockVerificationResult> LibraryStockVerificationResults => Set<LibraryStockVerificationResult>();
 }

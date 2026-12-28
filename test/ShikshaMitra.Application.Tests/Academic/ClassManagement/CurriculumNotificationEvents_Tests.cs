@@ -5,11 +5,13 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.ClassTeacher;
 using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Communication;
 using ShikshaMitra.Common;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.Standards;
 using Shouldly;
@@ -62,6 +64,17 @@ public partial class ClassTeacherAssignmentAppService_Tests
 		input.Assignments[0].TeacherId = current.Id;
 		await _service.SaveClassTeacherAssignmentsAsync(input);
 		(await intents.GetListAsync(x => x.EventKey == replaced)).ShouldBeEmpty();
+		var live = await _classTeacherRepository.SingleAsync(row => row.DivisionId == division.Id);
+		live.Status.ShouldBe(ClassTeacherAssignmentStatus.Active);
+		live.TeacherId.ShouldBe(former.Id);
+		live.HasDraftChange.ShouldBeTrue();
+		var access = GetRequiredService<IClassTeacherAccessService>();
+		(await access.HasAssignmentInYearAsync(former.UserId!.Value, live.AcademicYearId!.Value)).ShouldBeTrue();
+		(await access.HasAssignmentInYearAsync(current.UserId!.Value, live.AcademicYearId.Value)).ShouldBeFalse();
+		(await reader.LoadAsync(first, DateTimeOffset.UtcNow, CancellationToken.None)).CurrentRecipients
+			.ShouldBe([new("AssignedTeacher", UserId: former.UserId, EmployeeId: former.Id)]);
+		(await _service.GetClassTeacherAssignmentsAsync(stageId)).Single(row => row.DivisionId == division.Id)
+			.AssignedTeacher!.TeacherId.ShouldBe(current.Id);
 
 		input.SaveAsDraft = false;
 		await _service.SaveClassTeacherAssignmentsAsync(input);
@@ -82,6 +95,13 @@ public partial class ClassTeacherAssignmentAppService_Tests
 		input.Assignments = [new() { ClassId = standard.Id, DivisionId = otherDivision.Id, TeacherId = former.Id }];
 		await _service.SaveClassTeacherAssignmentsAsync(input);
 		(await intents.GetListAsync(x => x.SourceId == division.Id && x.EventKey == removed)).ShouldBeEmpty();
+		var pendingRemoval = await _classTeacherRepository.SingleAsync(row => row.DivisionId == division.Id);
+		pendingRemoval.TeacherId.ShouldBe(current.Id);
+		pendingRemoval.HasDraftChange.ShouldBeTrue();
+		pendingRemoval.DraftTeacherId.ShouldBeNull();
+		var removalRow = (await _service.GetClassTeacherAssignmentsAsync(stageId)).Single(row => row.DivisionId == division.Id);
+		removalRow.AssignmentStatus.ShouldBe("Changed");
+		removalRow.AssignedTeacher.ShouldBeNull();
 
 		input.SaveAsDraft = false;
 		await _service.SaveClassTeacherAssignmentsAsync(input);

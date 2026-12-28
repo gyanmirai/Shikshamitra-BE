@@ -18,6 +18,13 @@ public static class CollectionPolicySlabValidator
 			return;
 		}
 
+		if (validateInputBounds && rules.Count > CollectionPolicyNumericLimits.MaximumSlabs)
+		{
+			throw new BusinessException(CollectionPolicyErrorCodes.InvalidEscalationSlabs)
+				.WithData("reason", "too_many_slabs")
+				.WithData("maximumSlabs", CollectionPolicyNumericLimits.MaximumSlabs);
+		}
+
 		var sorted = rules.OrderBy(r => r.StartDay).ToList();
 		if (validateInputBounds)
 		{

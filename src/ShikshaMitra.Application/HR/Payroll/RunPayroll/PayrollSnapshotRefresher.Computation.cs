@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -18,7 +19,7 @@ public partial class PayrollSnapshotRefresher
 		string internalMonthYear, int year, int month, Guid? academicYearId, List<Employee> scopedEmployees,
 		bool preserveReviewedSnapshots, Func<int, Task>? reportProgress = null, Func<Task>? beforePersist = null,
 		Guid? correctionEmployeeId = null, IReadOnlyCollection<EmployeeAttendance>? correctionAttendance = null,
-		FrozenCorrectionCalculation? frozen = null, PayrollPreviewRun? publishingRun = null)
+		List<PayrollAdjustment>? correctionAdjustments = null, FrozenCorrectionCalculation? frozen = null, PayrollPreviewRun? publishingRun = null)
 	{
 		if (scopedEmployees.Count == 0)
 		{
@@ -37,80 +38,17 @@ public partial class PayrollSnapshotRefresher
 		var immutableCount = originalCount - scopedEmployees.Count;
 		if (scopedEmployees.Count == 0) return [];
 		var inputs = await LoadComputationInputsAsync(
-			internalMonthYear, year, month, academicYearId, scopedEmployees, correctionEmployeeId, correctionAttendance, frozen);
+			internalMonthYear, year, month, academicYearId, scopedEmployees, correctionEmployeeId, correctionAttendance, correctionAdjustments, frozen);
 
 		var computedItems = new List<RunPayrollItem>();
 		using var policyReadBatch = hrPolicyResolver.BeginReadBatch(scopedEmployees);
 		using var pfReadBatch = providentFundComponentBuilder.BeginReadBatch();
-		var calendarHolidays = new Dictionary<Guid, List<ShikshaMitra.HR.Calendar.Holidays.Holiday>>();
-		var payrollContextByEmployee = new Dictionary<Guid, PayrollEmployeeComputationContext>();
-		var policyResolutionDate = PayrollRunRules.GetPayrollPolicyResolutionDate(year, month);
-		foreach (var employee in scopedEmployees)
-		{
-			try
-			{
-				var resolvedPolicies = await hrPolicyResolver.ResolveAsync(
-					employee.Id,
-					policyResolutionDate,
-					inputs.Calendar.AcademicYearId);
-				var holidayOverrides = resolvedPolicies.PayrollPolicy.GetHolidayOverrides();
-				var calendarId = resolvedPolicies.PayrollWorkCalendarPolicy.Id;
-				if (!calendarHolidays.TryGetValue(calendarId, out var workCalendarHolidays))
-				{
-					workCalendarHolidays = await basisPreviewResolver.GetIncludedWorkCalendarHolidaysAsync(calendarId, year, month);
-					calendarHolidays[calendarId] = workCalendarHolidays;
-				}
-				var workingUnitsByDate = PayrollMonthCalendar.BuildWorkingUnitsByDate(
-					year,
-					month,
-					workCalendarHolidays,
-					resolvedPolicies.PayrollPolicy.SaturdayWorkPolicy,
-					holidayOverrides,
-					resolvedPolicies.PayrollWorkCalendarPolicy);
-				var payrollPolicyIssueCodes = new List<string>();
-				var basis = basisPreviewResolver.Resolve(
-					resolvedPolicies.PayrollPolicy,
-					year,
-					month,
-					workingUnitsByDate,
-					payrollPolicyIssueCodes);
-				if (frozen is not null)
-				{
-					if (!frozen.Basis.Days.Any(day => day.EmploymentEligible))
-						throw FrozenPayrollAttendanceBasis.Invalid();
-					workingUnitsByDate = frozen.Basis.Days.ToDictionary(day => day.Date, day => day.MaximumPayableUnits);
-					basis = new PayrollBasisDaysResult(frozen.Basis.BasisDays, frozen.Basis.DayCalculationMode,
-						frozen.Basis.UsedDefaultDayCalculation, WorkingUnitsByDate: workingUnitsByDate)
-					{
-						EmploymentEndDate = frozen.Basis.Days.Where(day => day.EmploymentEligible).Max(day => day.Date)
-					};
-				}
-				payrollContextByEmployee[employee.Id] = new PayrollEmployeeComputationContext(
-					resolvedPolicies,
-					workCalendarHolidays,
-					workingUnitsByDate,
-					basis,
-					frozen?.HolidayImpact ?? PayrollRunItemBuilder.BuildHolidayImpactJson(year, month, workCalendarHolidays, holidayOverrides),
-					payrollPolicyIssueCodes);
-			}
-			catch (BusinessException ex) when (PayrollRunRules.IsPayrollPolicySetupException(ex))
-			{
-				logger.LogWarning(
-					ex,
-					"Payroll preview setup issue for staff {EmployeeId} in {Month}. ErrorCode={ErrorCode}",
-					employee.Id,
-					internalMonthYear,
-					ex.Code);
-				computedItems.Add(await BuildPayrollSetupIssueItemAsync(
-					employee, inputs, year, month, correctionEmployeeId, finalizedEmployeeIds));
-			}
-		}
+		var payrollContextByEmployee = await ResolveEmployeeContextsAsync(internalMonthYear, year, month,
+			scopedEmployees, inputs, correctionEmployeeId, frozen, finalizedEmployeeIds, computedItems);
 
-		var leaveUnitsByEmployee = frozen is null ? await ResolveApprovedLeaveAsync(scopedEmployees, year, month, payrollContextByEmployee) : new()
-		{
-			[frozen.Basis.EmployeeId] = frozen.Basis.Days.Where(day => day.EmploymentEligible && day.LeaveUnits is not null)
-				.ToDictionary(day => day.Date, day => day.LeaveUnits!)
-		};
+		var leaveUnitsByEmployee = correctionEmployeeId is Guid corrected
+			? await ResolveCorrectionLeaveAsync(corrected, inputs.AttendanceByEmployee[corrected], scopedEmployees, year, month, payrollContextByEmployee, frozen)
+			: await ResolveApprovedLeaveAsync(scopedEmployees, year, month, payrollContextByEmployee);
 		var firstDay = new DateOnly(year, month, 1);
 		var approvedCoverage = correctionEmployeeId.HasValue ? null : await attendanceBasisCapture.ReadApprovedAsync(
 			payrollContextByEmployee.Keys.ToList(), firstDay, firstDay.AddMonths(1).AddDays(-1));
@@ -124,6 +62,7 @@ public partial class PayrollSnapshotRefresher
 			? await pfEligibilityResolver.GetMemberHistoryAsync(scopedEmployees.Select(x => x.Id).ToList(), period.Month, priorMonthsOnly: true)
 			: null;
 		using var attendanceBatch = attendanceBasisCapture.BeginBatch(scopedEmployees, firstDay);
+		var lastProgress = Stopwatch.GetTimestamp();
 		foreach (var employee in scopedEmployees)
 		{
 			if (!payrollContextByEmployee.TryGetValue(employee.Id, out var payrollContext))
@@ -192,13 +131,20 @@ public partial class PayrollSnapshotRefresher
 							PfEligibilityResolver.Declaration(revision).Membership == "NOT_MEMBER"
 					}
 				},
-				revision, frozen?.Basis.MonthlyPolicy, inputs.Calendar.Holidays
+				revision, frozen?.Basis.MonthlyPolicy
 			));
-			if (reportProgress != null && (computedItems.Count % 25 == 0 || computedItems.Count == scopedEmployees.Count))
+			// Each progress report owns a separate transaction and locks this school's input revision.
+			if (reportProgress != null && computedItems.Count < scopedEmployees.Count &&
+				Stopwatch.GetElapsedTime(lastProgress) >= TimeSpan.FromSeconds(1))
+			{
 				await reportProgress(computedItems.Count + immutableCount);
+				lastProgress = Stopwatch.GetTimestamp();
+			}
 		}
+		if (reportProgress != null) await reportProgress(computedItems.Count + immutableCount);
 
 		await AddStatutoryAndSettlementEvidenceAsync(computedItems, inputs, internalMonthYear, year, month);
+		if (!correctionEmployeeId.HasValue) await salaryTds.AddIssuesAsync(computedItems, scopedEmployees, year, month);
 		if (beforePersist != null) await beforePersist();
 		if (!correctionEmployeeId.HasValue)
 			await snapshotStore.UpsertWithAttendanceBasisAsync(internalMonthYear, computedItems, preserveReviewedSnapshots,

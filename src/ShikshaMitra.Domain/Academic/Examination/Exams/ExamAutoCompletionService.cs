@@ -16,11 +16,11 @@ public class ExamAutoCompletionService(
 		var timeZone = GetInstitutionTimeZone();
 		var today = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, timeZone).Date;
 		return batchRunner.RunAsync(examRepository,
-			exam => (exam.Status == ExamStatus.Pending || exam.Status == ExamStatus.Published) &&
+			exam => exam.Status == ExamStatus.Published &&
 				exam.ExamSubjects.Any(subject => subject.ExamDate.HasValue && subject.ExamDate.Value.Date <= today),
 			exam =>
 			{
-				if (exam.Status is not (ExamStatus.Pending or ExamStatus.Published) || !HasEnded(exam, nowUtc, timeZone))
+				if (exam.Status != ExamStatus.Published || !HasEnded(exam, nowUtc, timeZone))
 					return 0;
 				exam.ChangeStatus(ExamStatus.Completed);
 				return 1;

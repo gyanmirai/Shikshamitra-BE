@@ -123,11 +123,4 @@ internal static partial class SalaryTemplateCalculator
 
 		return esiResult;
 	}
-
-	private static ProfessionalTax? ResolveProfessionalTax(decimal gross, IReadOnlyList<ProfessionalTax> slabs) =>
-		slabs
-			.Where(x => gross >= x.FromSalary && (!x.ToSalary.HasValue || gross <= x.ToSalary.Value))
-			.OrderByDescending(x => x.EffectiveFrom)
-			.ThenByDescending(x => x.Version)
-			.FirstOrDefault();
 }

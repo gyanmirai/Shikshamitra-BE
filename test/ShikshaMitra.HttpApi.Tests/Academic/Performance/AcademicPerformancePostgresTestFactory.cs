@@ -41,7 +41,7 @@ public class AcademicPerformancePostgresTestFactory : ShikshaMitraApiTestFactory
 			throw new InvalidOperationException("Academic benchmarks require a disposable loopback academic_tests_* database.");
 		ConnectionString = connection.ConnectionString;
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
-			context.DbContextOptions.UseNpgsql(ConnectionString, provider => provider.UseQuerySplittingBehavior(
+			UseTestPostgres(context, ConnectionString, provider => provider.UseQuerySplittingBehavior(
 				_preparingFixture ? QuerySplittingBehavior.SplitQuery : QuerySplittingBehavior.SingleQuery)).AddInterceptors(Metrics)));
 		using var database = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 			.UseNpgsql(ConnectionString).Options);

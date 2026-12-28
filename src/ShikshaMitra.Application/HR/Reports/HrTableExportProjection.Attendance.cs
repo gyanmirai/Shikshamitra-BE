@@ -54,7 +54,7 @@ public static partial class HrTableExportProjection
 
 		private object? ManualStatus()
 		{
-			if (Get("isHoliday") is true) return "Holiday";
+			if (Get("isHoliday") is true) return string.IsNullOrEmpty(Text("holidayWorkReason")) ? "Holiday" : "Worked on holiday";
 			return Text("status") is "NotMarked" or "0" ? "Pending" : Get("status");
 		}
 

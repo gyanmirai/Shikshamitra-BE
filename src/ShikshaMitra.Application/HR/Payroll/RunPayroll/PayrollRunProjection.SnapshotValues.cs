@@ -41,6 +41,7 @@ internal static partial class PayrollRunProjection
 		snapshot.TotalWorkingDays != item.TotalWorkingDays ||
 		snapshot.PayableDays != item.PayableDays ||
 		snapshot.ProrationFactor != item.ProrationFactor ||
+		snapshot.LastEmploymentDay != item.LastEmploymentDay ||
 		snapshot.DayCalculationMode != item.DayCalculationMode ||
 		snapshot.PayrollPolicyId != item.PayrollPolicyId ||
 		snapshot.PayrollPolicyVersion != item.PayrollPolicyVersion ||
@@ -118,6 +119,7 @@ internal static partial class PayrollRunProjection
 		snapshot.TotalWorkingDays = item.TotalWorkingDays;
 		snapshot.PayableDays = item.PayableDays;
 		snapshot.ProrationFactor = item.ProrationFactor;
+		snapshot.LastEmploymentDay = item.LastEmploymentDay;
 		snapshot.DayCalculationMode = item.DayCalculationMode;
 		snapshot.UsedDefaultDayCalculation = item.UsedDefaultDayCalculation;
 		snapshot.PayrollPolicyId = item.PayrollPolicyId;

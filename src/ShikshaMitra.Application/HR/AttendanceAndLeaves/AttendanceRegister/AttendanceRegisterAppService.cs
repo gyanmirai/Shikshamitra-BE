@@ -10,10 +10,12 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View)]
 public class AttendanceRegisterAppService(
-	AttendanceRegisterReader registerReader,
-	AttendanceRegisterAdjustmentWorkflow adjustmentWorkflow)
+	AttendanceRegisterReader registerReader)
 	: ApplicationService, IAttendanceRegisterAppService
 {
+	private AttendanceRegisterAdjustmentWorkflow Adjustments =>
+		LazyServiceProvider.LazyGetRequiredService<AttendanceRegisterAdjustmentWorkflow>();
+
 	public Task<AttendanceRegisterResponse> GetAsync(GetAttendanceRegisterInput input) =>
 		registerReader.GetAsync(input);
 
@@ -22,9 +24,9 @@ public class AttendanceRegisterAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.Add)]
 	public Task<AttendanceRegisterAdjustmentResult> AdjustAsync(AttendanceRegisterAdjustRequest input) =>
-		adjustmentWorkflow.AdjustAsync(input);
+		Adjustments.AdjustAsync(input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.Add)]
 	public Task<AttendanceRegisterAdjustmentResult> BulkAdjustAsync(AttendanceRegisterBulkAdjustRequest input) =>
-		adjustmentWorkflow.BulkAdjustAsync(input);
+		Adjustments.BulkAdjustAsync(input);
 }

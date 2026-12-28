@@ -1,14 +1,21 @@
 ﻿using System;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Infrastructure.Data;
+using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Students.Enrollments.Inquiries;
 using ShikshaMitra.Students.Enrollments.Registrations;
 using ShikshaMitra.Students.StudentEnrollments;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Security.Claims;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Students.Enrollment;
 
@@ -23,9 +30,13 @@ public static class StudentEnrollmentTestHelper
     private const string InquiryBaseUrl = "/api/student/enrollment";
     private const string RegistrationBaseUrl = "/api/student/enrollment/registrations";
 
-    public static Guid DefaultAcademicMediumId { get; set; }
-    public static Guid DefaultStandardId { get; set; }
-    public static Guid DefaultDivisionId { get; set; }
+    // Collections with different factories run concurrently. Keep each test's IDs in its own execution context.
+    private static readonly AsyncLocal<Guid> defaultAcademicMediumId = new();
+    public static Guid DefaultAcademicMediumId { get => defaultAcademicMediumId.Value; set => defaultAcademicMediumId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultStandardId = new();
+    public static Guid DefaultStandardId { get => defaultStandardId.Value; set => defaultStandardId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultDivisionId = new();
+    public static Guid DefaultDivisionId { get => defaultDivisionId.Value; set => defaultDivisionId.Value = value; }
 
     /// <summary>
     /// Creates a student inquiry and returns the student ID.
@@ -65,31 +76,36 @@ public static class StudentEnrollmentTestHelper
     /// Creates a student via direct registration (bypasses Inquiry → Form Issued flow).
     /// Student will be in Registration lifecycle status.
     /// </summary>
+    public static Task<StudentGeneralDetailsDto> CreateDirectRegistrationAsync(
+        ShikshaMitraApiTestFactory factory,
+        string? nameSuffix = null) => CreateDirectRegistrationAsync(factory, BuildDirectRegistrationDto(nameSuffix));
+
     public static async Task<StudentGeneralDetailsDto> CreateDirectRegistrationAsync(
-        HttpClient client,
-        string? nameSuffix = null)
+        ShikshaMitraApiTestFactory factory, CreateDirectRegistrationDto dto)
     {
-        var dto = BuildDirectRegistrationDto(nameSuffix);
-        var response = await client.PostAsJsonAsync(
-            $"{RegistrationBaseUrl}/general-details", dto, JsonOptions);
-        response.EnsureSuccessStatusCode();
-
-        var result = await response.Content
-            .ReadFromJsonAsync<Result<StudentGeneralDetailsDto>>(JsonOptions)
-            ?? throw new InvalidOperationException("Failed to create direct registration");
-
-        return result.Data
-            ?? throw new InvalidOperationException("Null Data in direct registration response");
+        // The legacy registration POST is retired. Seed the registration state through
+        // its internal owner in this isolated test host; the Records assertions still use HTTP.
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+        using var principal = services.GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(AbpClaimTypes.UserId, TestAuthHandler.TestUserId),
+             new Claim(AbpClaimTypes.TenantId, TestAuthHandler.TestTenantId),
+             new Claim(AbpClaimTypes.Role, "admin")], "Test")));
+        using var work = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
+        var result = await services.GetRequiredService<IStudentGeneralInfoAppService>().CreateDirectRegistrationAsync(dto);
+        await work.CompleteAsync();
+        return result;
     }
 
     /// <summary>
     /// Creates a student via direct registration and returns just the student ID.
     /// </summary>
     public static async Task<Guid> CreateRegisteredStudentAndGetIdAsync(
-        HttpClient client,
+        ShikshaMitraApiTestFactory factory,
         string? nameSuffix = null)
     {
-        var details = await CreateDirectRegistrationAsync(client, nameSuffix);
+        var details = await CreateDirectRegistrationAsync(factory, nameSuffix);
         return details.StudentId;
     }
 

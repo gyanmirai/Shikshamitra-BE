@@ -17,6 +17,40 @@ namespace ShikshaMitra.HR.Payroll;
 public partial class PayrollPreviewPostgres_Tests
 {
 	[PayrollPostgresFact]
+	public async Task Ineffective_esi_policy_blocks_only_the_affected_staff_member()
+	{
+		const string month = "2026-09";
+		using var client = Factory.CreateClient();
+		var school = await SeedSchoolAsync(client, 2, 4231);
+		var blocked = school.Employees[0];
+		await WithDatabaseAsync(async db =>
+		{
+			var policy = new Statutory.EsiPolicy(Guid.NewGuid(), school.Tenant, "No effective rule", "NO_RULE", false);
+			db.Add(policy);
+			await db.SaveChangesAsync();
+			await db.Set<Compensation.EmployeeCompensationRevision>().Where(x => x.EmployeeId == blocked)
+				.ExecuteUpdateAsync(set => set.SetProperty(x => x.EsiPolicyId, policy.Id));
+		}, school.Tenant);
+		using var start = await client.PostAsJsonAsync(Previews, new { month });
+		start.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+		var run = (await start.Content.ReadFromJsonAsync<PayrollPreviewStatusDto>(JsonOptions))!;
+		await ExecuteAsync(run.Id, school.Tenant);
+		var rows = await client.GetFromJsonAsync<RunPayrollResponse>($"{Previews}/{run.Id}/employees", JsonOptions);
+		rows!.Items.Single(x => x.EmployeeId == blocked).IssueCodes.ShouldContain("ESI_POLICY_REQUIRED");
+		rows.Items.Single(x => x.EmployeeId != blocked).IssueCodes.ShouldNotContain("ESI_POLICY_REQUIRED");
+		foreach (var id in school.Employees)
+		{
+			using var response = await client.PostAsJsonAsync("/api/payroll/run/reviews", new PayrollRunReviewRequest
+			{
+				Month = month, PreviewRunId = run.Id, AcademicYearId = run.AcademicYearId,
+				EmployeeIds = [id], OperationId = Guid.NewGuid()
+			});
+			if (id == blocked) ((int)response.StatusCode).ShouldBeInRange(400, 499);
+			else response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		}
+	}
+
+	[PayrollPostgresFact]
 	public async Task Two_batches_review_one_thousand_staff_and_one_correction_preserves_the_other_999()
 	{
 		const string month = "2026-09";
@@ -127,5 +161,54 @@ public partial class PayrollPreviewPostgres_Tests
 		unchanged.ReviewStatus.ShouldBe(ReviewStatuses.Reviewed);
 		unchanged.ReviewedAt.ShouldBe(retained.ReviewedAt);
 		unchanged.ReviewedByUserId.ShouldBe(retained.ReviewedByUserId);
+
+		var route = $"/api/payroll/run/register?month={month}&reviewState=RECHECK&includePreview=true";
+		var recheck = await GetAndReadAsync<RunPayrollResponse>(route);
+		recheck.PreviewLookup!.CurrentRun!.Id.ShouldBe(replacement.Id);
+		recheck.PreviewLookup.CurrentRun.IsCurrent.ShouldBeTrue();
+		recheck.Readiness.ReviewResetCount.ShouldBe(1);
+		recheck.TotalCount.ShouldBe(1);
+		recheck.Items.Single().EmployeeId.ShouldBe(employee);
+		foreach (var (filter, expected) in new[]
+		{
+			("READY", recheck.Readiness.ReadyForReviewCount),
+			("BLOCKED", recheck.Readiness.BlockedCount),
+			("SUBMITTED", recheck.Readiness.SubmittedCount)
+		})
+		{
+			var tab = await GetAndReadAsync<RunPayrollResponse>($"/api/payroll/run/register?month={month}&reviewState={filter}&pageSize=1");
+			tab.TotalCount.ShouldBe(expected!.Value);
+			tab.Readiness.ReviewResetCount.ShouldBe(1);
+		}
+		var compact = await GetAndReadAsync<RunPayrollResponse>(route + "&compact=true");
+		compact.Items.ShouldBeEmpty();
+		compact.PreviewLookup.ShouldNotBeNull().CurrentRun.ShouldNotBeNull().Id.ShouldBe(replacement.Id);
+		var cell = compact.RegisterItems!.Single();
+		cell.EmployeeId.ShouldBe(employee);
+		cell.NetPay.ShouldBe(recheck.Items.Single().NetPay);
+		cell.TotalEarnings.ShouldBe(recheck.Items.Single().TotalEarnings);
+		cell.ReviewStatus.ShouldBe(ReviewStatuses.Pending);
+		cell.HasPayrollAdjustments.ShouldBe(recheck.Items.Single().PayrollAdjustments.Count > 0);
+		var detailUrl = $"/api/payroll/run/register?month={month}&pageSize=1&employeeId=";
+		var detail = await GetAndReadAsync<RunPayrollResponse>(detailUrl + employee);
+		detail.RegisterItems.ShouldBeNull();
+		detail.Items.Single().EmployeeId.ShouldBe(employee);
+		detail.PreviewRunId.ShouldBe(compact.PreviewRunId);
+		detail.Readiness.EmployeeCount.ShouldBe(compact.Readiness.EmployeeCount);
+		(await GetAndReadAsync<RunPayrollResponse>(detailUrl + Guid.NewGuid())).Items.ShouldBeEmpty();
+		var hidden = await GetAndReadAsync<RunPayrollResponse>(route + "&search=" + Uri.EscapeDataString(otherCode));
+		hidden.TotalCount.ShouldBe(0);
+		hidden.Readiness.ReviewResetCount.ShouldBe(1);
+		var resetPage = await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true");
+		resetPage.RegisterRows!.Single().EmployeeId.ShouldBe(employee);
+		resetPage.PreviewLookup.ShouldBeNull();
+		using var confirm = await Client.PostAsJsonAsync("/api/payroll/run/reviews", new PayrollRunReviewRequest
+		{
+			Month = month, PreviewRunId = replacement.Id, EmployeeIds = [employee], OperationId = Guid.NewGuid()
+		});
+		confirm.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var finished = await GetAndReadAsync<RunPayrollResponse>(route);
+		finished.Readiness.ReviewResetCount.ShouldBe(0);
+		finished.Items.ShouldBeEmpty();
 	}
 }

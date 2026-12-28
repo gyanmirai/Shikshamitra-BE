@@ -24,7 +24,7 @@ public partial class PayrollLockWorkflow
 		string internalMonthYear,
 		Guid? academicYearId)
 	{
-		await previewGuard.EnsureCurrentAsync(request.PreviewRunId, request.Month, academicYearId, request.EmployeeIds);
+		var snapshotByEmployee = await previewGuard.EnsureCurrentAsync(request.PreviewRunId, request.Month, academicYearId, request.EmployeeIds);
 		var sectionReview = (await approvalAccess.ReadSettingsAsync())?.Mode == PayrollApprovalSettings.SectionReview;
 		if (!sectionReview) await approvalAccess.EnsureLegacyIssuanceAsync();
 		await previewGuard.EnsureReviewedAsync(request.PreviewRunId, request.EmployeeIds!);
@@ -67,12 +67,11 @@ public partial class PayrollLockWorkflow
 
 		var employees = targetEmployees;
 
-		var snapshotByEmployee = (await snapshotStore.GetForEmployeesAsync(internalMonthYear, targetEmployeeIds))
-			.ToDictionary(x => x.EmployeeId, x => x);
 		PayrollLockPreconditionGuard.EnsureReviewed(targetEmployeeIds, snapshotByEmployee, request.Month);
 		PayrollLockPreconditionGuard.EnsureNoBlockingSetupIssues(targetEmployeeIds, snapshotByEmployee, request.Month);
+		var revision = await revisions.ReadMonthAsync(internalMonthYear);
 		var verified = await submissionEvidence.ReadCurrentAsync(approvalAccess.TenantId, request.PreviewRunId,
-			await revisions.ReadMonthAsync(internalMonthYear), internalMonthYear, academicYearId, targetEmployeeIds);
+			revision, internalMonthYear, academicYearId, targetEmployeeIds);
 		if (verified is null) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		snapshotByEmployee = verified.ToDictionary(row => row.Preview.EmployeeId, row => row.Snapshot);
 		var sectionReviewPlan = sectionReview
@@ -83,8 +82,15 @@ public partial class PayrollLockWorkflow
 			"Generating salary slips from reviewed payroll snapshots for {ProcessCount} staff",
 			employees.Count);
 
+		var payingBank = await funding.RequireFundsAsync(lockCalendar.AcademicYearId ?? throw new BusinessException("Finance:PayrollCategoryMissing"),
+			request.BankAccountId, snapshotByEmployee.Values.Sum(x => x.NetPay));
 		await issuance.EnsureSchoolConfiguredAsync();
-		var result = await batchProcessor.ProcessAsync(employees, snapshotByEmployee, request.Month, requireAll: sectionReview);
+		var payrollBatchId = guidGenerator.Create();
+		// EnsureCurrentAsync holds the school and month revision locks through issuance and commit.
+		var checkedMonth = new PayrollLockReadSet(approvalAccess.TenantId, internalMonthYear, revision,
+			existingSlips.ToDictionary(x => x.EmployeeId));
+		var result = await batchProcessor.ProcessAsync(employees, snapshotByEmployee, request.Month,
+			new PayrollExpenseLink(payrollBatchId, payingBank.Id), requireAll: sectionReview, checkedMonth: checkedMonth);
 		if (sectionReviewPlan != null)
 		{
 			var issued = await salarySlipRepository.GetListAsync(x =>
@@ -96,6 +102,10 @@ public partial class PayrollLockWorkflow
 				throw new BusinessException("PAYROLL_SUBMISSION_ISSUANCE_MISMATCH");
 			await sectionReviewLock.RecordOverridesAsync(sectionReviewPlan);
 		}
+		var issuedIds = result.Outcomes.Where(x => x.Kind == PayrollReceiptOutcomeKind.Issued).Select(x => x.EmployeeId).ToArray();
+		if (issuedIds.Length > 0)
+			await funding.RecordAsync(payingBank, payrollBatchId, request.Month,
+				issuedIds.Sum(id => snapshotByEmployee[id].NetPay), issuedIds.Length);
 		await continuityInvalidator.InvalidateAsync(internalMonthYear, targetEmployeeIds);
 
 		if (result.GeneratedCount == 0 && result.FailedCount == employees.Count)
@@ -123,7 +133,7 @@ public partial class PayrollLockWorkflow
 		await auditWriter.WriteAsync(
 			lockCalendar.AcademicYearId,
 			"payroll_run",
-			guidGenerator.Create(),
+			payrollBatchId,
 			internalMonthYear,
 			result.FailedCount > 0 ? HrAuditTrailQuery.PayrollPartiallyLockedAction : HrAuditTrailQuery.PayrollLockedAction,
 			result.FailedCount > 0
@@ -136,6 +146,8 @@ public partial class PayrollLockWorkflow
 				Year = year,
 				MonthNumber = month,
 				previewRunId = request.PreviewRunId,
+				bankAccountId = payingBank.Id,
+				payrollExpenseAmount = issuedIds.Sum(id => snapshotByEmployee[id].NetPay),
 				employeeCount = employees.Count,
 				generatedCount = result.GeneratedCount,
 				skippedCount = result.SkippedCount,

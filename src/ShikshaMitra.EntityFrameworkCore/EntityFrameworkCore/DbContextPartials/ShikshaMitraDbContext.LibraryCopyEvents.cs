@@ -5,5 +5,5 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<LibraryCopyEvent> LibraryCopyEvents { get; set; } = null!;
+	public DbSet<LibraryCopyEvent> LibraryCopyEvents => Set<LibraryCopyEvent>();
 }

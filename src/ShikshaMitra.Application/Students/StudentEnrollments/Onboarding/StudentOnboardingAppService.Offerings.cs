@@ -42,7 +42,8 @@ public partial class StudentOnboardingAppService
                     CoreFieldPolicyVersion = row.CoreFieldPolicyVersion,
                     WorkflowDefinitionId = item.WorkflowDefinitionId,
                     EffectiveOpenDate = row.EffectiveOpenDate, EffectiveCloseDate = row.EffectiveCloseDate,
-                    AvailabilityStatus = row.AvailabilityStatus, ConfigurationStatus = row.ConfigurationStatus, ApplicationCount = row.ApplicationCount
+                    AvailabilityStatus = row.AvailabilityStatus, UnavailableReason = row.UnavailableReason,
+                    ConfigurationStatus = row.ConfigurationStatus, ApplicationCount = row.ApplicationCount
                 });
             }
         }

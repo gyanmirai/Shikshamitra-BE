@@ -85,7 +85,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		await service.CreateAsync(new()
 		{
 			AcademicYearId = year, PolicyName = "Proration read test",
-			FeeHeadRules = [new() { FeeHeadId = head, RuleType = "FullCharge", RoundingMode = "RoundUpRupee" }]
+			FeeHeadRules = [new() { FeeHeadId = head, RuleType = "Daily", RoundingMode = "RoundUpRupee" }]
 		});
 		await WithUnitOfWorkAsync(async () =>
 		{

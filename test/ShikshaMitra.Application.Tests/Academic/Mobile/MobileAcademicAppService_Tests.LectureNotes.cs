@@ -83,6 +83,51 @@ public partial class MobileAcademicAppService_Tests
         });
 
     [Fact]
+    public Task Lecture_note_period_teacher_comes_from_timetable_without_diary_content() => WithUnitOfWorkAsync(async () =>
+    {
+        var tenantId = Guid.NewGuid();
+        using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+        var f = await Seed(tenantId, true);
+        using var identity = SignIn(f.User.Id);
+        var teacher = await TeacherEmployeeAsync();
+        var date = DateOnly.FromDateTime(MobileAcademicContextAppService.SchoolToday);
+        var schedule = new TimetableEntity(Guid.NewGuid(), tenantId, f.Enrollment.StandardId!.Value, f.Enrollment.DivisionId!.Value);
+        var slot = new TimetableSlot(Guid.NewGuid(), schedule.Id, EffectiveTimetableDay.Weekday(date), 1, new(12, 0), new(12, 45), SlotType.Period);
+        var subject = new TimetableSlotSubject(Guid.NewGuid(), slot.Id, f.SubjectId, teacher.Id);
+        slot.AddSubject(subject);
+        schedule.AddSlot(slot);
+        schedule.Publish();
+        await Insert(schedule);
+
+        var input = new MobileListInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id, Date = date };
+        var service = GetRequiredService<IMobileLectureNoteAppService>();
+        var row = (await service.GetListByDateAsync(input)).Items.Single();
+        row.HasContent.ShouldBeFalse();
+        row.DiaryId.ShouldBeNull();
+        row.TeacherName.ShouldBe("Meera Teacher");
+
+        var duty = new SubstitutionRequest(Guid.NewGuid(), tenantId, date.ToDateTime(TimeOnly.MinValue), "1", slot.StartTime, slot.EndTime,
+            "Class 8", "A", "Mathematics", "Meera Teacher", "Room", "Cover", SubstitutionPriority.Normal,
+            SubstitutionSource.Manual, true, academicYearId: f.Year.Id, standardId: schedule.StandardId, divisionId: schedule.DivisionId,
+            timetableId: schedule.Id, timetableSlotId: slot.Id, timetableSlotSubjectId: subject.Id, subjectId: subject.SubjectId, originalTeacherId: teacher.Id);
+        duty.Assign(Guid.NewGuid(), "Substitute Teacher", null, null, null, "Low", SubstitutionConflictStatus.Clear, null, false);
+        await Insert(duty);
+        (await service.GetListByDateAsync(input)).Items.Single().TeacherName.ShouldBe("Meera Teacher");
+
+        duty.Acknowledge(null);
+        var repository = GetRequiredService<IRepository<SubstitutionRequest, Guid>>();
+        await repository.UpdateAsync(duty, true);
+        row = (await service.GetListByDateAsync(input)).Items.Single();
+        row.HasContent.ShouldBeFalse();
+        row.DiaryId.ShouldBeNull();
+        row.TeacherName.ShouldBe("Substitute Teacher");
+
+        duty.Cancel(null);
+        await repository.UpdateAsync(duty, true);
+        (await service.GetListByDateAsync(input)).Items.Single().TeacherName.ShouldBe("Meera Teacher");
+    });
+
+    [Fact]
     public Task Lecture_note_teacher_uses_only_confirmed_full_period_replacement() => WithUnitOfWorkAsync(async () =>
     {
         var tenantId = Guid.NewGuid();

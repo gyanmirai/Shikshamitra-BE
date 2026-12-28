@@ -127,7 +127,8 @@ public class MobileLectureNoteAppService(
                 date,
                 plan == null ? null : chapterNames.GetValueOrDefault(plan.ChapterId),
                 materials.Count,
-                !string.IsNullOrWhiteSpace(summary) || materials.Count > 0);
+                !string.IsNullOrWhiteSpace(summary) || materials.Count > 0,
+                (period.ReplacementTeacher ?? period.Teacher)?.Name);
         }).ToList();
         var count = rows.Count;
         var skip = (int) Math.Min((long) (input.PageNumber - 1) * input.PageSize, int.MaxValue);

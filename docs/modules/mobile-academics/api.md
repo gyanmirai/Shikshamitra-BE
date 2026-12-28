@@ -50,7 +50,7 @@ read. Notes load for the selected school-calendar date across the student's assi
 | Route under `/api/mobile/v1/academics/lecture-notes` | Response |
 | --- | --- |
 | `GET /?subjectId={id}&pageNumber=1&pageSize=20` | Scoped page with the note ID, title, local lesson date, visible chapter name and material count |
-| `GET /by-date?date=YYYY-MM-DD&pageNumber=1&pageSize=20` | Scoped, paginated timetable periods for one school calendar date, in timetable order; each row includes timetable subject, period, optional diary status, topic and visible chapter name |
+| `GET /by-date?date=YYYY-MM-DD&pageNumber=1&pageSize=20` | Scoped, paginated timetable periods for one school calendar date, in timetable order; each row includes timetable subject, period, effective `teacherName`, optional diary status, topic and visible chapter name |
 | `GET /{diaryId}` | Saved actual content summary, optional `teacherName`, and evidence metadata, including category and optional caption |
 | `GET /{diaryId}/materials/{id}/content` | Authorized JPEG, PNG or PDF bytes |
 | `GET /{diaryId}/materials/{id}/thumbnail` | Authorized PNG thumbnail for images |
@@ -71,8 +71,11 @@ is unavailable or ambiguous.
 
 The `/by-date` route requires the ISO school-calendar `date`. It includes all
 class periods from the student's effective timetable, including periods with
-no diary yet. A matching approved daily lesson plan contributes its visible
-chapter; a pending (draft) or submitted teacher diary contributes its actual
+no diary yet. Each period's `teacherName` comes from its effective timetable
+teacher, prioritizing a confirmed full-period substitute when present. This
+field is available independently of diary content or evidence and is nullable
+when the timetable has no teacher assigned. A matching approved daily lesson
+plan contributes its visible chapter; a pending (draft) or submitted teacher diary contributes its actual
 topic, falling back to the lesson-plan topic. Submitted diary content and
 evidence remain available through `GET /{diaryId}` and the material routes.
 
@@ -135,7 +138,7 @@ The syllabus dashboard includes overall counts in `data.totalChapters` and `data
 
 The subject chapters endpoint additionally returns `data.summary` with `totalChapters`, `completedChapters`, `inProgressChapters`, `upcomingChapters`, and `coveragePercentage`. This summary covers all published chapters visible to the current student/guardian for the subject, before search, status filtering, or pagination. `totalCount` remains the count after filtering, before pagination. Completion means division progress is 100; in progress means 1-99; upcoming means 0. Coverage is the rounded mean chapter progress, or 0 for no visible chapters. Draft, in-review, archived, and audience-inaccessible chapters do not contribute to these counts.
 
-`GET /api/mobile/v1/academics/syllabus/subjects/{subjectId}/resources` returns a standard page with `{ id, subjectId, chapterId, chapterName, title, topic, resourceType, fileName, contentType, size, url, publishedAt }` entries. `search` matches titles, chapter names, topics and filenames. Published student/public file resources and legacy documents belonging to published, portal-visible chapters are included. A legacy document retains its ID and upload timestamp, uses resourceType `Document` and reports size 0 when the size was never stored. The page is ordered by chapter number, chapter ID and resource ID. `url` is the existing authenticated chapter-resource download route scoped to the student and academic year. An unavailable subject returns not found. The resource library consists of uploaded files.
+`GET /api/mobile/v1/academics/syllabus/subjects/{subjectId}/resources` returns a standard page with `{ id, subjectId, chapterId, chapterNumber, chapterName, title, topic, resourceType, fileName, contentType, size, url, publishedAt }` entries. `chapterNumber` is the assigned chapter's stored number for both resource sources. `search` matches titles, chapter names, topics and filenames. Published student/public file resources and legacy documents belonging to published, portal-visible chapters are included. A legacy document retains its ID and upload timestamp, uses resourceType `Document` and reports size 0 when the size was never stored. The page is ordered by chapter number, chapter ID and resource ID. `url` is the existing authenticated chapter-resource download route scoped to the student and academic year. An unavailable subject returns not found. The resource library consists of uploaded files.
 
 Chapter list and detail `progressPercentage` represent submitted diary coverage or recorded division coverage. The additive nullable `plannedProgressPercentage` field represents approved lesson planning in the selected academic year and division. Dashboard completion counts and coverage use actual progress.
 

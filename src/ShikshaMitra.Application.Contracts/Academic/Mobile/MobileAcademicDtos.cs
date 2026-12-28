@@ -161,7 +161,10 @@ public class MobileChapterDto
 }
 public record MobileChapterSummaryDto(int TotalChapters, int CompletedChapters, int InProgressChapters, int UpcomingChapters, int CoveragePercentage);
 public record MobileSubjectResourceDto(Guid Id, Guid SubjectId, Guid ChapterId, string ChapterName, string Title,
-	string? Topic, string ResourceType, string FileName, string ContentType, long Size, string Url, DateTimeOffset? PublishedAt);
+	string? Topic, string ResourceType, string FileName, string ContentType, long Size, string Url, DateTimeOffset? PublishedAt)
+{
+	public int ChapterNumber { get; init; }
+}
 public class MobileChapterPageDto : MobilePage<MobileChapterDto>
 {
 	public List<string> TeacherNames { get; set; } = [];

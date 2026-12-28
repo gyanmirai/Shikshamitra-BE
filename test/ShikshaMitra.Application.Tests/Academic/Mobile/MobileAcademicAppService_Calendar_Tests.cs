@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Calendar;
 using Shouldly;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.MultiTenancy;
 using Xunit;
 
@@ -33,6 +34,10 @@ public partial class MobileAcademicAppService_Tests
 			startTime: new TimeSpan(9, 15, 0), endTime: new TimeSpan(10, 45, 0)));
 		var holiday = await Insert(new AcademicCalendarDay(Guid.NewGuid(), tenantId, calendar.Id,
 			DateTime.SpecifyKind(date, kind), DayType.Holiday, "School holiday"));
+		var examId = Guid.NewGuid();
+		var syncedExam = await Insert(new AcademicCalendarDay(Guid.NewGuid(), tenantId, calendar.Id,
+			DateTime.SpecifyKind(date, kind), DayType.Exam, "Weekly exam (Mathematics)",
+			description: $"{AcademicCalendarConsts.ExamSyncDescriptionPrefix}{examId}", linkedExamId: examId));
 		timed.Date.Kind.ShouldBe(kind);
 		var service = GetRequiredService<IMobileCalendarAppService>();
 		var input = new MobileAcademicInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
@@ -57,6 +62,7 @@ public partial class MobileAcademicAppService_Tests
 		untimed.EndAt.ShouldBeNull();
 		untimed.SchoolClosed.ShouldBeTrue();
 		AssertTime(await service.GetMarkerAsync(timed.Id, input));
+		await Assert.ThrowsAsync<EntityNotFoundException>(() => service.GetMarkerAsync(syncedExam.Id, input));
 		var dashboard = await GetRequiredService<IMobileDashboardAppService>().GetAsync(input);
 		AssertTime(dashboard.UpcomingEvents.Single(x => x.Id == timed.Id));
 	});

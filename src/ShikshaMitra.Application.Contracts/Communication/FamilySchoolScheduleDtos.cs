@@ -15,12 +15,14 @@ public sealed record FamilySchoolScheduleItem(Guid Id, string OccurrenceKey, str
 public sealed record FamilySchoolScheduleAttachment(Guid Id, string Name, string ContentType, long Size);
 
 public sealed record FamilySchoolScheduleList(List<FamilySchoolScheduleItem> Items);
+public sealed record FamilySchoolSchedulePage(List<FamilySchoolScheduleItem> Items, int Page, int PageSize, int TotalCount);
 
 public sealed record FamilySchoolScheduleResponse(Guid StudentId, string OccurrenceKey, string Response);
 
 public interface IFamilySchoolScheduleAppService : IApplicationService
 {
 	Task<FamilySchoolScheduleList> GetListAsync(Guid studentId, DateOnly from, DateOnly to);
+	Task<FamilySchoolSchedulePage> GetPastAsync(Guid studentId, DateOnly before, int page, int pageSize);
 	Task<FamilySchoolScheduleItem> GetAsync(Guid id, Guid studentId, string occurrenceKey);
 	Task<FamilySchoolScheduleItem> RespondAsync(Guid id, FamilySchoolScheduleResponse input);
 	Task<(SchoolScheduleAttachment Attachment, Stream Content)> DownloadAsync(Guid id, Guid attachmentId, Guid studentId, string occurrenceKey);

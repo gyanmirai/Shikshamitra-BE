@@ -94,6 +94,7 @@ public class AdmissionEffectiveFormResolver(AdmissionFormInheritanceService inhe
 				visible.UnionWith(validator.GetVisibleFieldCodes(sectionFields, [section], values));
 				continue;
 			}
+			if (!validator.IsSectionVisible(section, values)) continue;
 			var rows = sectionFields.ToDictionary(field => field.Code, field => ReadRepeatedValues(values.GetValueOrDefault(field.Code)), StringComparer.OrdinalIgnoreCase);
 			var count = Math.Max(1, rows.Values.Select(items => items.Count).DefaultIfEmpty(0).Max());
 			for (var index = 0; index < count; index++)

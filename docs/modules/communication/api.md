@@ -33,6 +33,7 @@ All paths below start with `/api/communication`.
 | GET /appointments/assigned/{id} | Assigned teacher detail. |
 | POST /appointments/{id}/decision | Approved or Declined with optional declineReason. |
 | GET /family/schedules | Selected studentId and inclusive from/to dates (at most 93 days); occurrence list including cancelled items. |
+| GET /family/schedules/past | Selected studentId, exclusive local history date `before`, one-based `page` and `pageSize` (1–50); newest-first occurrences including cancelled items, page size, current page and total count. |
 | GET /family/schedules/{id} | Selected studentId and occurrenceKey; attendee-facing details. |
 | POST /family/schedules/{id}/respond | Parent-only studentId, occurrenceKey and Accepted/Declined. |
 | GET /family/schedules/{id}/files/{attachmentId} | Authorized selected child occurrence and attachment download. |

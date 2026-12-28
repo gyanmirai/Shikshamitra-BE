@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-27
+updated_on: 2026-12-28
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -545,6 +545,12 @@ When profiling saves, use `LibraryReceivingEvidenceIntegrity_Tests` to verify de
 Run `Completed_insights_count_corrections_and_plans_without_reading_private_evidence` with a freshly migrated loopback `teacher_pilot_tests_*` database in `TEACHER_PILOT_TEST_POSTGRES`.
 The test covers 2,300 completed appraisals including 1,150 corrected ratings and completed plans.
 Collect cold and warm timings separately and check that the insights queries select no narrative evidence or workflow JSON.
+Run `Onboarding_column_pages_should_bound_application_reads_as_the_school_grows` with an empty disposable loopback `reporting_tests_*` database in `HR_REPORTING_TEST_POSTGRES`.
+The fixture checks 500, 2,000 and 10,000 synthetic applications at two concurrent HTTP requests, including deep pages.
+Use detailed console output to compare elapsed milliseconds, average process allocations and reads touching the applications table.
+The eligible population, filtered count and requested page should take at most three application reads per request.
+Run `HrOperationalTableQuery_UnitTests`, `HrOperationalTableQueryApi_Tests` and `EmployeeOnboardingPermissionApi_Tests` for comparison semantics, workbook parity, tenant isolation and school scope.
+
 Run `Filtered_page_should_bound_allocations_and_preserve_stable_ties_across_batches` with a separate disposable `reporting_tests_*` database in `HR_REPORTING_TEST_POSTGRES`.
 It checks filtered paging over 10,000 rows and compares all 6,666 matching codes in both sorted and source order in the downloaded workbooks.
 It verifies that EF tracks at most ten output pages at a save and that an interruption on the second batch rolls back the first.

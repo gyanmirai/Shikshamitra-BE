@@ -257,6 +257,76 @@ public class HrOperationalTableQuery_UnitTests(ITestOutputHelper output)
 		Table = "employee-onboarding-table", Columns = [new() { Id = "candidate", Label = "Candidate" }],
 		Query = JsonSerializer.SerializeToElement(new { status = 0, search = "owning-reader-scope", criteria }, HrReportingEngine.Json)
 	};
+
+	[Theory]
+	[InlineData("asc", "desc")]
+	[InlineData("desc", "asc")]
+	public async Task Onboarding_plan_preserves_null_order_status_aliases_ties_and_minute_precision(string primary, string secondary)
+	{
+		var (source, _) = Source();
+		var criteria = new HrReportTableQueryDto
+		{
+			Filters = [Filter("status", "equals", "Invitation sent"), Filter("status", "equals", 1),
+				Filter("tokenExpiresAt", "before", "02-12-2026 00:00")],
+			Sorts = [new() { Column = "submittedAt", Direction = primary }, new() { Column = "tokenExpiresAt", Direction = secondary }]
+		};
+		var columns = await source.OperationalColumnsAsync(Request(criteria));
+		var engine = new HrReportingTableQuery(criteria, columns, "Asia/Kolkata");
+		var plan = engine.OnboardingPage().ShouldNotBeNull();
+		plan.Statuses.ShouldBe(new[] { EmployeeApplicationStatus.InvitationSent, EmployeeApplicationStatus.Applied });
+		var start = new DateTime(2026, 12, 1, 18, 30, 0, DateTimeKind.Utc);
+		var rows = Enumerable.Range(0, 20).Select(i =>
+		{
+			var row = new EmployeeApplication(Guid.NewGuid(), Guid.NewGuid(), $"Test{i}", "synthetic", null,
+				start.AddSeconds(i % 4 * 30 - 1), start.AddDays(-1), "Test", null, "Staff", null, null, null, null);
+			if (i % 3 != 0)
+				row.Submit(start.AddHours(-1).AddSeconds(i % 2),
+					new EmployeeApplicationPersonalInfoSnapshot("Test", null, null, "Staff", $"test{i}@example.invalid", "9876543210",
+						null, null, null, null, null, null, null, null, true, null, null, null, null, null, null, null, null, null, null, null),
+					null, null, [], null, null);
+			return row;
+		}).OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id).ToArray();
+		var expected = engine.Apply(rows, row => new Dictionary<string, object?>
+		{
+			["status"] = new HrOperationalEnumValue(row.Status.ToString(), JsonSerializer.SerializeToElement(row.Status)),
+			["tokenExpiresAt"] = row.TokenExpiresAt.ToString("O"),
+			["submittedAt"] = row.SubmittedAt?.ToString("O")
+		}).Select(row => row.Id).ToArray();
+		expected.Length.ShouldBe(15);
+		plan.Order(plan.Filter(rows.AsQueryable())).Select(x => x.Id).ToArray().ShouldBe(expected);
+	}
+
+	[Fact]
+	public async Task Onboarding_uses_full_projection_for_mixed_text_repeated_dates_and_ambiguous_school_times()
+	{
+		var (source, _) = Source();
+		var columns = await source.OperationalColumnsAsync(Request(new()));
+		foreach (var criteria in new HrReportTableQueryDto[] {
+			new() { Search = "candidate" },
+			new() { Filters = [Filter("status", "equals", 0), Filter("candidate", "contains", "example")] },
+			new() { Sorts = [new() { Column = "position" }] },
+			new() { Filters = [Filter("submittedAt", "equals", "01-11-2026 01:15")] },
+			new() { Filters = [Filter("submittedAt", "before", "08-03-2026 02:30")] },
+			new() { Filters = [Filter("submittedAt", "before", "02-12-2026 08:30"), Filter("submittedAt", "after", "03-12-2026 09:30")] }
+		})
+			new HrReportingTableQuery(criteria, columns, "America/New_York").OnboardingPage().ShouldBeNull();
+	}
+
+	[Fact]
+	public async Task Onboarding_timestamp_sort_reads_one_authorized_page_and_keeps_export_capture_separate()
+	{
+		var (source, reader) = Source();
+		var request = Request(new() { Sorts = [new() { Column = "submittedAt", Direction = "asc" }] });
+		var page = await source.ReadAsync(request, 110, 8, capturePopulation: true);
+		await reader.Received(1).GetListAsync(Arg.Any<GetEmployeeApplicationListInput>());
+		await reader.Received(1).GetListAsync(Arg.Is<GetEmployeeApplicationListInput>(input =>
+			input is EmployeeApplicationTableInput && input.Status == EmployeeApplicationStatus.InvitationSent &&
+			input.Search == "owning-reader-scope" && input.SkipCount == 110 && input.MaxResultCount == 8));
+		var export = await source.ReadAsync(request, 0, 150);
+		export.Total.ShouldBe(page.Total);
+		export.Rows.Skip(110).Take(8).Select(row => row.GetRawText()).ShouldBe(page.Rows.Select(row => row.GetRawText()));
+		await reader.Received(3).GetListAsync(Arg.Is<GetEmployeeApplicationListInput>(input => input.MaxResultCount == 100));
+	}
 	[Fact]
 	public async Task Import_Staff_Code_Should_Filter_And_Search_The_Whole_Batch_And_Preserve_Name_Order_For_Export()
 	{

@@ -74,9 +74,21 @@ public partial class EmployeeApplicationAppService(
 		}
 
 		var totalCount = await AsyncExecuter.CountAsync(query);
+		var table = input as EmployeeApplicationTableInput;
+		if (table != null)
+		{
+			// Apply the same population limit as capture before narrowing by column criteria.
+			if (totalCount > ShikshaMitra.HR.Reports.HrReportingEngine.MaximumPopulation)
+				throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
+			if (table.HasFilters)
+			{
+				query = table.Filter(query);
+				totalCount = await AsyncExecuter.CountAsync(query);
+			}
+		}
+		var ordered = table?.Order(query) ?? query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id);
 		var applications = await AsyncExecuter.ToListAsync(
-			query
-				.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id)
+			ordered
 				.Skip(input.SkipCount)
 				.Take(input.MaxResultCount)
 				.Select(EmployeeApplicationListProjection.Item));

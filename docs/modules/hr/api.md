@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-27
+updated_on: 2026-12-28
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -1514,7 +1514,12 @@ No grants, ownership checks, tenant filters, captured data or retention rules ch
 
 POST `/api/hr/table-query` accepts `{ table, query, criteria: { search, filters, sorts }, offset, size }`. Offset is zero-based, size is 1–500, query/criteria are bounded, and source/field/operator/type allowlists are server-owned. This read-only contract preserves each owning reader's response envelope and existing permission, tenant and staff scope. It cannot select arbitrary entities, joins, SQL expressions or hidden staff banking columns. Salary criteria are limited to the explicitly selected salary source columns. Existing authentication-only document-configuration reads retain their existing authorization; no grants are widened here.
 
-The operational endpoint always captures its bounded authorized population, including empty criteria, before slicing the response. Offsets need not align to a source page: `offset=1,size=5` returns rows 1–5, and the response size may exceed a reader's native 100-row page. This uses the same snapshot, cap and incomplete-population checks as active criteria; it never rounds an offset down to the beginning of a source page. Legacy aligned export reads retain their existing streaming path when no criteria are selected.
+The operational endpoint evaluates criteria across the authorized population within a transactional snapshot.
+Staff onboarding can apply status filters, submitted and expiry time filters and timestamp ordering in the database.
+When the database cannot reproduce the display comparison, the complete bounded capture supplies the result.
+Offsets need not align to a source page.
+For example, `offset=1,size=5` returns rows 1 through 5, and the response size may exceed a reader's native 100-row page.
+Aligned exports without criteria retain their existing streaming path.
 
 Operational criteria and complete table exports share `HrTableExportSources` and its projection. Filters/count/order precede response pagination. Equal-column alternatives are OR; different columns are AND. Numeric/date/clock/enum handling is typed on the server. Unbounded amounts sort above finite values and do not match finite numeric criteria. Salary displayed-page totals and full-export available-value totals use their respective matching populations. See [implementation limits](references/hr-table-exports.md#operational-query-population-capture).
 

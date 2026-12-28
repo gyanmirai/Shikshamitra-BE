@@ -76,12 +76,15 @@ public class EmployeeOnboardingPermissionApi_Tests(ShikshaMitraApiTestFactory fa
 		reader.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, userId.ToString());
 		foreach (var route in new[] { url, path, $"{path}/resume", $"{path}/photo" })
 			(await reader.GetAsync(route)).StatusCode.ShouldBe(HttpStatusCode.Forbidden, route);
-		using var table = await reader.PostAsJsonAsync("/api/hr/table-query", new
+		foreach (var column in new[] { "candidate", "submittedAt" })
 		{
-			table = "employee-onboarding-table", query = new { }, size = 5,
-			criteria = new { sorts = new[] { new { column = "candidate", direction = "desc" } } }
-		}, JsonOptions);
-		table.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+			using var table = await reader.PostAsJsonAsync("/api/hr/table-query", new
+			{
+				table = "employee-onboarding-table", query = new { }, size = 5,
+				criteria = new { sorts = new[] { new { column, direction = "desc" } } }
+			}, JsonOptions);
+			table.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		}
 		(await reader.PostAsync($"{path}/regenerate-link", null)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await reader.PutAsJsonAsync($"{path}/status", new { status = 7, reason = "Test" }, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await reader.DeleteAsync(path)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);

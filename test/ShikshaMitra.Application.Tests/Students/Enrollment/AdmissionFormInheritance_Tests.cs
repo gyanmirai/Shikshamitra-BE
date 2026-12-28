@@ -143,6 +143,23 @@ public class AdmissionFormInheritance_Tests
 	}
 
 	[Fact]
+	public void Saved_custom_identity_cannot_be_changed_by_submitting_the_same_code_with_a_new_identity()
+	{
+		var form = Form();
+		var input = new CreateUpdateAdmissionFormDto
+		{
+			Sections = [new() { Code = "DETAILS", Fields = [new() { Code = "QUESTION",
+				Label = "Original", BindingType = AdmissionFormBindingType.Custom, FieldIdentity = "custom:original" }] }]
+		};
+		AdmissionFormInheritanceMetadataStore.Write(form, input);
+		input.Sections[0].Fields[0].FieldIdentity = "custom:replacement";
+
+		Should.Throw<BusinessException>(() => AdmissionFormInheritanceMetadataStore.Write(form, input))
+			.Code.ShouldBe(AdmissionFormInheritanceErrorCodes.InvalidPolicy);
+		AdmissionFormInheritanceMetadataStore.ReadIdentities(form)["QUESTION"].ShouldBe("custom:original");
+	}
+
+	[Fact]
 	public void Preview_keeps_origin_binding_and_source_labels_without_mutating_base_definition()
 	{
 		var registration = Definition(AdmissionFormPurpose.Registration, "Date of birth", "DATE");

@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 using Volo.Abp;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
@@ -124,6 +125,39 @@ public class TransportApplication : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	}
 
 	public string? GetRequestedGooglePlaceId() => this.GetProperty<string>(GooglePlaceIdProperty);
+
+	public string GetRequestSource() => this.GetProperty<string>("FamilyRequestSource") ?? "Staff";
+	public Guid? GetFamilyRequestKey() => Guid.TryParse(this.GetProperty<string>("FamilyRequestKey"), out var id) ? id : null;
+	public string? GetFamilyRequestedFeePeriod() => this.GetProperty<string>("FamilyRequestedFeePeriod");
+	public Guid? GetOriginalRequestedPickupStopId() => ReadFamilyRequestedId("FamilyOriginalPickupStopId");
+	public Guid? GetOriginalRequestedDropStopId() => ReadFamilyRequestedId("FamilyOriginalDropStopId");
+	public Guid? GetOriginalPreferredRouteId() => ReadFamilyRequestedId("FamilyOriginalPreferredRouteId");
+	public TransportRequestedLocation? GetRequestedPickupLocation() => ReadLocation("RequestedPickupLocation");
+	public TransportRequestedLocation? GetRequestedDropLocation() => ReadLocation("RequestedDropLocation");
+
+	public void RecordFamilyRequest(string source, Guid requestKey, TransportRequestedLocation? pickupLocation,
+		TransportRequestedLocation? dropLocation, string? feePeriod = null)
+	{
+		if (source is not ("ParentApp" or "StudentApp") || requestKey == Guid.Empty)
+			throw new BusinessException(TransportErrorCodes.ApplicationLocationInvalid);
+		this.SetProperty("FamilyRequestSource", source);
+		this.SetProperty("FamilyRequestKey", requestKey.ToString("D"));
+		if (feePeriod != null) this.SetProperty("FamilyRequestedFeePeriod", feePeriod);
+		this.SetProperty("FamilyOriginalPickupStopId", RequestedPickupStopId?.ToString("D") ?? string.Empty);
+		this.SetProperty("FamilyOriginalDropStopId", RequestedDropStopId?.ToString("D") ?? string.Empty);
+		this.SetProperty("FamilyOriginalPreferredRouteId", PreferredRouteId?.ToString("D") ?? string.Empty);
+		SaveLocation("RequestedPickupLocation", pickupLocation);
+		SaveLocation("RequestedDropLocation", dropLocation);
+	}
+
+	private TransportRequestedLocation? ReadLocation(string key) => this.GetProperty<string>(key) is { } json
+		? JsonSerializer.Deserialize<TransportRequestedLocation>(json) : null;
+	private Guid? ReadFamilyRequestedId(string key) => Guid.TryParse(this.GetProperty<string>(key), out var value) ? value : null;
+	private void SaveLocation(string key, TransportRequestedLocation? location)
+	{
+		if (location == null) return;
+		this.SetProperty(key, JsonSerializer.Serialize(location.Normalize()));
+	}
 
 	public Guid? GetTransferSourceAssignmentId() =>
 		Guid.TryParse(this.GetProperty<string>("TransferSourceAssignmentId"), out var id) ? id : null;

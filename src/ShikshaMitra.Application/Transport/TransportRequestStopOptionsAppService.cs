@@ -22,7 +22,14 @@ public class TransportRequestStopOptionsAppService(
 	public virtual async Task<PagedResultDto<TransportRequestStopOption>> GetOptionsAsync(TransportPagedRequestDto input)
 	{
 		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
-		var query = await GetActiveStopsAsync(input.AcademicYearId, nameof(GetOptionsAsync));
+		await academicScope.EnsureAsync(input.AcademicYearId, nameof(GetOptionsAsync));
+		return await ReadOptionsAsync(input);
+	}
+
+	// The family facade calls these internal readers after validating the selected student's year.
+	internal async Task<PagedResultDto<TransportRequestStopOption>> ReadOptionsAsync(TransportPagedRequestDto input)
+	{
+		var query = await GetActiveStopsAsync(input.AcademicYearId);
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
 			var search = input.Search.Trim().ToLowerInvariant();
@@ -46,6 +53,12 @@ public class TransportRequestStopOptionsAppService(
 	public virtual async Task<List<TransportRequestNearbyStop>> GetNearbyAsync(TransportRequestNearbyStopsInput input)
 	{
 		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await academicScope.EnsureAsync(input.AcademicYearId, nameof(GetNearbyAsync));
+		return await ReadNearbyAsync(input);
+	}
+
+	internal async Task<List<TransportRequestNearbyStop>> ReadNearbyAsync(TransportRequestNearbyStopsInput input)
+	{
 		var placeId = input.GooglePlaceId?.Trim();
 		var hasCoordinates = input.Latitude.HasValue && input.Longitude.HasValue;
 		if ((!hasCoordinates && string.IsNullOrEmpty(placeId)) ||
@@ -56,7 +69,7 @@ public class TransportRequestStopOptionsAppService(
 		}
 
 		using var tracking = stopRepository.DisableTracking();
-		var query = await GetActiveStopsAsync(input.AcademicYearId, nameof(GetNearbyAsync));
+		var query = await GetActiveStopsAsync(input.AcademicYearId);
 		if (string.IsNullOrEmpty(placeId))
 		{
 			// One degree of latitude spans at least 110 km. Apply this bound before calculating distance.
@@ -84,11 +97,10 @@ public class TransportRequestStopOptionsAppService(
 		return double.PositiveInfinity;
 	}
 
-	private async Task<IQueryable<TransportStop>> GetActiveStopsAsync(Guid academicYearId, string operation)
+	private async Task<IQueryable<TransportStop>> GetActiveStopsAsync(Guid academicYearId)
 	{
-		await academicScope.EnsureAsync(academicYearId, operation);
 		var stops = await stopRepository.GetQueryableAsync();
-		return stops.Where(stop => stop.AcademicYearId == academicYearId &&
+		return stops.Where(stop => stop.TenantId == CurrentTenant.Id && stop.AcademicYearId == academicYearId &&
 			stop.Status == TransportRecordStatus.Active);
 	}
 

@@ -16,6 +16,8 @@ TL;DR: an Admission Offering is the tenant-scoped, auditable configuration that 
 
 Saving an edit updates a successor draft. Applying the reviewed draft switches every linked offering to the new version for future intake. Each offering keeps its active or inactive status. A closed offering retains its workflow and inquiry routing, while a Registration form update advances the layout available to Student Records. Existing applications keep their captured form and workflow. Any incompatible linked offering blocks the entire publication, with the affected rule and offering shown in the review.
 
+Drafts can retain unfinished sections. Publication validates authored visibility and required rules, including their references to answer-bearing questions, stored manual Select or Radio option values, and dependency cycles. Corrections to malformed definitions use the existing validation response. Required multi-select and address-group answers must contain meaningful content at submission. Hidden repeatable sections do not enforce their entry limits, and unanswered numeric controllers do not satisfy numeric comparisons in the Admission form runtime. Retained Student Record layouts keep their established visibility evaluation behavior.
+
 ## Registration print settings and saved answers
 
 Registration forms retain Simple, Boxed Grid or Structured Classic print templates with independent Compact/Spacious spacing and A4/A5/Letter/Legal paper in their existing experience metadata, including school header, photo-space and signature-area flags. Existing definitions without a template retain Simple; new-client forms explicitly choose Boxed Grid.

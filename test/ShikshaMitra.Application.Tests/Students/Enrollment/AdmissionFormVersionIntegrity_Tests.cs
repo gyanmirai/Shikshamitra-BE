@@ -10,6 +10,111 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Theory]
+	[InlineData(AdmissionFormPurpose.Inquiry)]
+	[InlineData(AdmissionFormPurpose.Registration)]
+	public Task Form_replaces_a_saved_custom_question_with_a_new_code_and_preserves_other_identities(AdmissionFormPurpose purpose) =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var draft = await _formAppService.CreateAsync(new() { Name = $"Replace custom question {purpose}", Purpose = purpose });
+			var input = JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(JsonSerializer.Serialize(draft))!;
+			var section = input.Sections[0];
+			section.Fields.Add(new() { Code = "CUSTOM_1", Label = "Transport preference", FieldType = AdmissionFormFieldType.Text,
+				BindingKey = "CUSTOM_1", BindingType = AdmissionFormBindingType.Custom, FieldIdentity = "custom:old" });
+			section.Fields.Add(new() { Code = "CUSTOM_2", Label = "Keep this question", FieldType = AdmissionFormFieldType.Text,
+				BindingKey = "CUSTOM_2", BindingType = AdmissionFormBindingType.Custom, FieldIdentity = "custom:keep" });
+			draft = await _formAppService.UpdateAsync(draft.Id, input);
+			draft = await _formAppService.GetAsync(draft.Id);
+			input = JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(JsonSerializer.Serialize(draft))!;
+			section = input.Sections[0];
+			section.Fields.RemoveAll(field => field.Code == "CUSTOM_1");
+			section.Fields.Add(new() { Code = "CUSTOM_3", Label = "Emergency contact", FieldType = AdmissionFormFieldType.Text,
+				BindingKey = "CUSTOM_3", BindingType = AdmissionFormBindingType.Custom, FieldIdentity = "custom:new" });
+			draft = await _formAppService.UpdateAsync(draft.Id, input);
+			var fields = (await _formAppService.GetAsync(draft.Id)).Sections.SelectMany(item => item.Fields).ToList();
+			fields.ShouldNotContain(field => field.Code == "CUSTOM_1");
+			fields.Single(field => field.Code == "CUSTOM_2").FieldIdentity.ShouldBe("custom:keep");
+			fields.Single(field => field.Code == "CUSTOM_3").FieldIdentity.ShouldBe("custom:new");
+			(await _formAppService.PublishAsync(draft.Id, draft.ConcurrencyStamp)).Status.ShouldBe(AdmissionFormStatus.Published);
+		});
+
+	[Theory]
+	[InlineData(AdmissionFormFieldType.Static, AdmissionFormFieldType.Text)]
+	[InlineData(AdmissionFormFieldType.File, AdmissionFormFieldType.Text)]
+	[InlineData(AdmissionFormFieldType.Static, AdmissionFormFieldType.Static)]
+	public Task Form_publication_rejects_visibility_rules_referencing_non_answer_fields(AdmissionFormFieldType type, AdmissionFormFieldType dependentType) =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var draft = await _formAppService.CreateAsync(new() { Name = $"Rule answer source {type} {dependentType}", Purpose = AdmissionFormPurpose.Registration });
+			var input = JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(JsonSerializer.Serialize(draft))!;
+			var section = input.Sections[0];
+			section.Fields.Add(new() { Code = "NON_ANSWER", Label = "School instructions", FieldType = type,
+				BindingKey = "NON_ANSWER", BindingType = AdmissionFormBindingType.Custom });
+			section.Fields.Add(new() { Code = "DEPENDENT", Label = "Dependent question", FieldType = dependentType,
+				BindingKey = "DEPENDENT", BindingType = AdmissionFormBindingType.Custom,
+				VisibilityRuleJson = "{\"field\":\"NON_ANSWER\",\"operator\":\"Equals\",\"value\":\"Yes\"}" });
+			draft = await _formAppService.UpdateAsync(draft.Id, input);
+			(await _formAppService.ValidateAsync(draft.Id)).Errors.ShouldContain($"{AdmissionFormErrorCodes.InvalidRuleReference}:DEPENDENT");
+			(await Should.ThrowAsync<BusinessException>(() => _formAppService.PublishAsync(draft.Id, draft.ConcurrencyStamp))).Code
+				.ShouldBe(AdmissionFormErrorCodes.InvalidDefinition);
+		});
+
+	[Theory]
+	[InlineData("Equals", "\"Bus service\"", false)]
+	[InlineData("Equals", "\"BUS_SERVICE\"", true)]
+	[InlineData("In", "[\"BUS_SERVICE\",\"WALK\"]", true)]
+	[InlineData("In", "[\"Bus service\",\"WALK\"]", false)]
+	[InlineData("Equals", "\"\"", true)]
+	public Task Form_publication_checks_conditional_choice_values_not_display_labels(string operation, string value, bool valid) =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var draft = await _formAppService.CreateAsync(new() { Name = "Conditional transport choice", Purpose = AdmissionFormPurpose.Registration });
+			var input = JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(JsonSerializer.Serialize(draft))!;
+			var section = input.Sections[0];
+			section.Fields.Add(new() { Code = "TRANSPORT", Label = "Transport preference", FieldType = AdmissionFormFieldType.Select,
+				BindingKey = "TRANSPORT", BindingType = AdmissionFormBindingType.Custom,
+				OptionsJson = "[{\"value\":\"BUS_SERVICE\",\"label\":\"Bus service\"},{\"value\":\"WALK\",\"label\":\"Walk\"}]" });
+			section.Fields.Add(new() { Code = "PICKUP", Label = "Pickup point", FieldType = AdmissionFormFieldType.Text,
+				BindingKey = "PICKUP", BindingType = AdmissionFormBindingType.Custom,
+				VisibilityRuleJson = $"{{\"field\":\"TRANSPORT\",\"operator\":\"{operation}\",\"value\":{value}}}" });
+			draft = await _formAppService.UpdateAsync(draft.Id, input);
+			var validation = await _formAppService.ValidateAsync(draft.Id);
+
+			if (valid) validation.Errors.ShouldBeEmpty();
+			else validation.Errors.ShouldContain("InvalidRuleValue:PICKUP");
+		});
+
+	[Theory]
+	[InlineData(AdmissionFormPurpose.Inquiry)]
+	[InlineData(AdmissionFormPurpose.Registration)]
+	public Task Form_incomplete_empty_section_can_be_saved_and_reopened_as_draft(AdmissionFormPurpose purpose) =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var draft = await _formAppService.CreateAsync(new() { Name = $"Incomplete section {purpose}", Purpose = purpose });
+			var input = JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(JsonSerializer.Serialize(draft))!;
+			input.Sections.Add(new() { Code = "UNFINISHED", Name = "Unfinished section" });
+			draft = await _formAppService.UpdateAsync(draft.Id, input);
+			var reopened = await _formAppService.GetAsync(draft.Id);
+			reopened.Status.ShouldBe(AdmissionFormStatus.Draft);
+			reopened.Sections.Single(section => section.Code == "UNFINISHED").Fields.ShouldBeEmpty();
+		});
+
+	[Fact]
+	public Task Form_publication_still_rejects_student_bindings_in_repeatable_sections() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var draft = await _formAppService.CreateAsync(new() { Name = "Repeatable student binding", Purpose = AdmissionFormPurpose.Registration });
+			var input = JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(JsonSerializer.Serialize(draft))!;
+			input.Sections.Add(new()
+			{
+				Code = "SIBLINGS", Name = "Siblings", IsRepeatable = true, MinEntries = 0, MaxEntries = 5,
+				Fields = [new() { Code = "PLACE_OF_BIRTH", Label = "Place of birth", FieldType = AdmissionFormFieldType.Text,
+					BindingType = AdmissionFormBindingType.System, BindingKey = "Applicant.PlaceOfBirth" }]
+			});
+			draft = await _formAppService.UpdateAsync(draft.Id, input);
+			(await _formAppService.ValidateAsync(draft.Id)).Errors.ShouldContain("Admissions.FormRepeatableSystemBinding:SIBLINGS");
+		});
+
 	[Fact]
 	public Task Registration_field_in_reused_inquiry_section_survives_save_reopen_and_publish() => RunCertificationScenarioAsync(async () =>
 	{

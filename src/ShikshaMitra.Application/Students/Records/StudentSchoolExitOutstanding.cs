@@ -21,6 +21,13 @@ public static class StudentSchoolExitOutstanding
 	public static void RequireApprovedEvidence(StudentRecordTransition item, StudentRecordTransitionPreviewRowDto row, StudentRecordTransitionEvent[] approvals)
 	{
 		if (row.OutstandingItems.Count == 0) return;
+		if (item.GetDirectSchoolExitEvidence() is { } directEvidence)
+		{
+			var authorization = approvals.SingleOrDefault(x => x.Action == "DirectExitAuthorized" && x.Stage == 0);
+			if (authorization?.ActorId != item.RequestedBy || string.IsNullOrWhiteSpace(authorization.Remarks) || !Matches(directEvidence, row.OutstandingEvidence))
+				throw new BusinessException("Students:Records:OutstandingReviewChanged");
+			return;
+		}
 		if (item.ApprovalStageCount == 0) throw new BusinessException("Students:Records:OutstandingReviewRequired");
 		for (var stage = 1; stage <= item.ApprovalStageCount; stage++)
 		{

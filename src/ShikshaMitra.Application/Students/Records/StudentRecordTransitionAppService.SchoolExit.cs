@@ -35,6 +35,7 @@ public partial class StudentRecordTransitionAppService
 			StudentConcurrencyStamp = source.Student.ConcurrencyStamp, EnrollmentConcurrencyStamp = source.Enrollment.ConcurrencyStamp,
 			CanSubmit = source.Student.AcademicYearId == academicYearId && record.Access == "Full" && record.PlacementEditable && source.Enrollment.IsActive && source.Student.Status != StudentLifeCycleStatusEnum.Left && await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)
 		};
+		result.CanExitDirectly = result.CanSubmit && roles.Contains("admin", StringComparer.OrdinalIgnoreCase);
 		var pending = await transitions.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.AcademicYearId == academicYearId &&
 			(x.Outcome == "Withdraw" || x.Outcome == "Transfer" || x.Outcome == "Graduate") && (x.Status == "Submitted" || x.Status == "Approved" || x.Status == "Scheduled" || x.Status == "Held" || x.Status == "Exception"));
 		foreach (var item in pending.OrderByDescending(x => x.CreationTime)) result.PendingTransitions.Add(await MapAsync(await GetScopedAsync(item.Id)));

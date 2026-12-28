@@ -23,12 +23,13 @@ public class EfCoreStudentRecordTransitionDueReader(IDbContextProvider<ShikshaMi
 				SELECT item."Id", item."TenantId", item."EffectiveDate",
 					ROW_NUMBER() OVER (PARTITION BY item."TenantId" ORDER BY item."EffectiveDate", item."Id") AS "TenantRank"
 				FROM "AppStudentRecordTransitions" item
-				WHERE NOT item."IsDeleted" AND item."TenantId" IS NOT NULL AND (
+				WHERE NOT item."IsDeleted" AND item."TenantId" IS NOT NULL AND item."Outcome" IN ('Withdraw', 'Transfer', 'Graduate', 'Correction') AND (
 					item."Status" = 'Approved' OR (item."Status" = 'Scheduled' AND item."EffectiveDate" <= {today})
 					OR (item."Status" = 'Held' AND NOT EXISTS (
 						SELECT 1 FROM "AppStudentRecordTransitions" sibling
 						WHERE sibling."TenantId" = item."TenantId" AND sibling."BatchId" = item."BatchId"
 							AND sibling."Id" <> item."Id" AND NOT sibling."IsDeleted"
+							AND sibling."Outcome" IN ('Withdraw', 'Transfer', 'Graduate', 'Correction')
 							AND (sibling."Status" IN ('Submitted', 'Rejected', 'Cancelled', 'Exception')
 								OR (sibling."Status" = 'Scheduled' AND sibling."EffectiveDate" > {today}))
 					))

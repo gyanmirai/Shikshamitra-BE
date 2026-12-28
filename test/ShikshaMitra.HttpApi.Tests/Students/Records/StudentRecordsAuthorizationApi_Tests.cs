@@ -747,9 +747,11 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		{
 			if (constraint == "reserved-roll")
 			{
-				var renewal = new StudentRecordRenewalCase(Guid.NewGuid(), TenantId, other.StudentId, record.YearId, record.StandardId,
-					targetDivision, 12, null, "{}", "{}", "{}", Guid.NewGuid().ToString("N"));
-				await services.GetRequiredService<IRepository<StudentRecordRenewalCase, Guid>>().InsertAsync(renewal, true);
+				var placement = new StudentRecordPlacementPayload { AcademicYearId = record.YearId, StandardId = record.StandardId, DivisionId = targetDivision, RollNumber = 12 };
+				var reservation = new StudentRecordChange(Guid.NewGuid(), TenantId, other.StudentId, record.YearId, Guid.Parse(TestAuthHandler.TestUserId),
+					"placement", "Placement", Guid.NewGuid().ToString("N"), "Pending roll assignment", "{}", JsonSerializer.Serialize(placement, StudentRecordPayloadService.JsonOptions), StudentRecordsPolicy.Starter().ToJson(), null, "[]", 1, DateTimeOffset.UtcNow);
+				reservation.ExtraProperties["Origin"] = StudentRecordChangeAppService.RollNumberChangeOrigin;
+				await services.GetRequiredService<IRepository<StudentRecordChange, Guid>>().InsertAsync(reservation, true);
 			}
 			else
 			{
@@ -879,6 +881,38 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		}, JsonOptions);
 		cancelled.StatusCode.ShouldBe(HttpStatusCode.OK, await cancelled.Content.ReadAsStringAsync());
 		(await cancelled.Content.ReadFromJsonAsync<Result<StudentRecordTransitionDto>>(JsonOptions))!.Data!.Status.ShouldBe("Cancelled");
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Records_retired_transition_creation_routes_cannot_start_new_work()
+	{
+		const string route = "/api/students/records/transitions";
+		var record = await CreateRecordAsync();
+		var actor = await CreateActorAsync(scopeRecord: record);
+		using var client = AsActor(actor, string.Join(',', DirectoryView,
+			ShikshaMitraSubmodulePermissions.Students.Records_Transitions.View,
+			ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Add));
+		foreach (var outcome in new[] { "Promote", "Repeat", "Hold", "Return" })
+		{
+			var input = new StudentRecordTransitionBatchInput { AcademicYearId = record.YearId, IdempotencyKey = Guid.NewGuid().ToString("N"),
+				Items = [new() { StudentId = record.StudentId, Outcome = outcome, EffectiveDate = DateTime.UtcNow.Date, Reason = "Retired transition check" }] };
+			using var preview = await client.PostAsJsonAsync($"{route}/preview", input, JsonOptions);
+			preview.IsSuccessStatusCode.ShouldBeFalse(await preview.Content.ReadAsStringAsync());
+			using var submitted = await client.PostAsJsonAsync($"{route}/batches", input, JsonOptions);
+			submitted.IsSuccessStatusCode.ShouldBeFalse(await submitted.Content.ReadAsStringAsync());
+		}
+		using var options = await client.GetAsync($"{route}/options");
+		options.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		using var returning = await client.PostAsJsonAsync($"{route}/returns", new { studentId = record.StudentId }, JsonOptions);
+		returning.StatusCode.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed);
+		using var returnPreview = await client.PostAsJsonAsync($"{route}/returns/preview", new { studentId = record.StudentId }, JsonOptions);
+		returnPreview.StatusCode.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed);
+		await InTenantAsync(TenantId, async services =>
+		{
+			var repository = services.GetRequiredService<IRepository<StudentRecordTransition, Guid>>();
+			(await repository.CountAsync(item => item.StudentId == record.StudentId)).ShouldBe(0);
+			return true;
+		});
 	}
 
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
@@ -1059,7 +1093,7 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 	}
 
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
-	public async Task Records_HTTP_promotion_cannot_persist_or_activate_an_out_of_scope_target_class_in_a_permitted_year()
+	public async Task Records_HTTP_retired_promotion_cannot_persist_or_activate_an_out_of_scope_target_class()
 	{
 		var record = await CreateRecordAsync(); var actor = await CreateActorAsync(scopeRecord: record);
 		var target = await InTenantAsync<TargetFixture>(TenantId, async services =>
@@ -1090,13 +1124,10 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 				TargetDivisionId = target.DivisionId, RollNumber = 12, EffectiveDate = AdmissionCycleWindowEvaluator.GetInstitutionDate(DateTime.UtcNow), Reason = "Target class must remain within staff scope" }]
 		};
 		using var previewResponse = await client.PostAsJsonAsync("/api/students/records/transitions/preview", input, JsonOptions);
-		previewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await previewResponse.Content.ReadAsStringAsync());
-		var preview = (await previewResponse.Content.ReadFromJsonAsync<Result<StudentRecordTransitionPreviewDto>>(JsonOptions))!.Data!;
-		preview.CanSubmit.ShouldBeFalse(); preview.Items[0].Ready.ShouldBeFalse(); preview.Items[0].Issues.ShouldContain(i => i.Code == UserScopeErrorCodes.AccessDenied);
-		input.Items[0].StudentConcurrencyStamp = preview.Items[0].StudentConcurrencyStamp; input.Items[0].EnrollmentConcurrencyStamp = preview.Items[0].EnrollmentConcurrencyStamp;
+		previewResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await previewResponse.Content.ReadAsStringAsync());
 		using var rejected = await client.PostAsJsonAsync("/api/students/records/transitions/batches", input, JsonOptions);
 		rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await rejected.Content.ReadAsStringAsync());
-		(await rejected.Content.ReadAsStringAsync()).ShouldContain("Students:Records:BatchHeld");
+		(await rejected.Content.ReadAsStringAsync()).ShouldContain("Students:Records:InvalidTransition");
 		await InTenantAsync(TenantId, async services =>
 		{
 			(await services.GetRequiredService<IRepository<StudentRecordTransitionBatch, Guid>>().CountAsync(b => b.IdempotencyKey == input.IdempotencyKey)).ShouldBe(0);

@@ -60,7 +60,7 @@ public class AdmissionDirectRegistrationService
 	}
 
 	public Task<AdmissionApplicationDto> StartAsync(StartAdmissionDirectRegistrationDto input) =>
-		StartCoreAsync(input, null);
+		StartCoreAsync(input);
 
 	public Task<List<AdmissionDirectFamilyMatchDto>> FindFamiliesAsync(Guid offeringId, string guardianMobile, string? guardianEmail = null) =>
 		familyMatchService.FindForSpecialRegistrationAsync(offeringId, guardianMobile, guardianEmail);
@@ -118,10 +118,7 @@ public class AdmissionDirectRegistrationService
 
 	private static string FullName(params string?[] parts) => string.Join(" ", parts.Where(part => !string.IsNullOrWhiteSpace(part)).Select(part => part!.Trim()));
 
-	internal Task<AdmissionApplicationDto> StartForReturnAsync(StartAdmissionDirectRegistrationDto input, Student student)
-		=> StartCoreAsync(input, student);
-
-	private async Task<AdmissionApplicationDto> StartCoreAsync(StartAdmissionDirectRegistrationDto input, Student? returningStudent)
+	private async Task<AdmissionApplicationDto> StartCoreAsync(StartAdmissionDirectRegistrationDto input)
 	{
 		ArgumentNullException.ThrowIfNull(input);
 		if (input.RequestId == Guid.Empty || input.AdmissionOfferingId == Guid.Empty)
@@ -132,26 +129,17 @@ public class AdmissionDirectRegistrationService
 		var existingApplicant = await applicantRepository.FindAsync(input.RequestId);
 		if (existingApplicant != null)
 		{
-			if (returningStudent == null && existingApplicant.ExistingStudentId.HasValue)
+			if (existingApplicant.ExistingStudentId.HasValue)
 				throw new BusinessException(AdmissionErrorCodes.DirectRegistrationIdempotencyConflict);
-			if (returningStudent != null && existingApplicant.ExistingStudentId != returningStudent.Id)
-				throw new BusinessException(AdmissionErrorCodes.DirectRegistrationIdempotencyConflict);
-			return await ResolveReplayAsync(existingApplicant, input, returningStudent == null);
+			return await ResolveReplayAsync(existingApplicant, input);
 		}
 
 		var offering = (await offeringRuntime.GetAvailableAsync(input.AdmissionOfferingId)).Offering;
-		if (returningStudent == null)
-			AdmissionDirectRegistrationEntryPolicy.EnsureAllowed(offering);
+		AdmissionDirectRegistrationEntryPolicy.EnsureAllowed(offering);
 		if (offering.EntryMode is not (AdmissionEntryMode.DirectRegistration or AdmissionEntryMode.Both))
 			throw new BusinessException(AdmissionErrorCodes.DirectRegistrationEntryNotAllowed,
 				"Choose a direct Registration Offering. This Offering starts with Inquiry.");
-		if (returningStudent == null)
-			AdmissionCoreFieldPolicy.EnsureParentEmail(input.GuardianEmail);
-		else if (offering.ApplicationFormDefinitionId is Guid formId)
-		{
-			var registrationForm = await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionFormDefinition, Guid>>().FindAsync(formId);
-			AdmissionCoreFieldPolicy.EnsureParentEmail(registrationForm == null ? null : AdmissionFormMetadataStore.ReadExperience(registrationForm).CoreFieldPolicyVersion, input.GuardianEmail);
-		}
+		AdmissionCoreFieldPolicy.EnsureParentEmail(input.GuardianEmail);
 		Guid? selectedCounsellorId = null;
 		if (string.IsNullOrWhiteSpace(input.ApplicantFirstName) || !input.ApplicantDateOfBirth.HasValue ||
 			input.ApplicantDateOfBirth.Value.Date > Clock.Now.Date ||
@@ -161,22 +149,19 @@ public class AdmissionDirectRegistrationService
 			throw new BusinessException(AdmissionErrorCodes.InquiryIdentityIncomplete,
 				"Applicant and primary guardian identity is incomplete.");
 		var phone = AdmissionInquiryPhoneValidator.NormalizeAndValidateIndianMobile(input.GuardianMobile);
-		if (returningStudent == null)
+		var intakeLock = LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquirySubmissionLock>();
+		await intakeLock.AcquireDirectRegistrationAsync(CurrentTenant.Id, offering.AdmissionCycleId, input.RequestId);
+		await intakeLock.AcquireIdentityAsync(CurrentTenant.Id, offering.AdmissionCycleId,
+			FullName(input.ApplicantFirstName, input.ApplicantMiddleName, input.ApplicantLastName), phone, input.GuardianEmail, input.ExistingFamilyId);
+		existingApplicant = await applicantRepository.FindAsync(input.RequestId);
+		if (existingApplicant != null)
 		{
-			var intakeLock = LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquirySubmissionLock>();
-			await intakeLock.AcquireDirectRegistrationAsync(CurrentTenant.Id, offering.AdmissionCycleId, input.RequestId);
-			await intakeLock.AcquireIdentityAsync(CurrentTenant.Id, offering.AdmissionCycleId,
-				FullName(input.ApplicantFirstName, input.ApplicantMiddleName, input.ApplicantLastName), phone, input.GuardianEmail, input.ExistingFamilyId);
-			existingApplicant = await applicantRepository.FindAsync(input.RequestId);
-			if (existingApplicant != null)
-			{
-				if (existingApplicant.ExistingStudentId.HasValue) throw new BusinessException(AdmissionErrorCodes.DirectRegistrationIdempotencyConflict);
-				return await ResolveReplayAsync(existingApplicant, input, true);
-			}
-			if (input.CreateSeparateFamily)
-				throw new BusinessException(AdmissionApplicantErrorCodes.DuplicateFamily, "Confirm the matching family or enter different parent contact details.");
+			if (existingApplicant.ExistingStudentId.HasValue) throw new BusinessException(AdmissionErrorCodes.DirectRegistrationIdempotencyConflict);
+			return await ResolveReplayAsync(existingApplicant, input);
 		}
-		if (input.FamilyLinkOnly && (returningStudent != null || !input.ExistingFamilyId.HasValue || !input.ExistingParentApplicantId.HasValue || input.ParentRelationship == null))
+		if (input.CreateSeparateFamily)
+			throw new BusinessException(AdmissionApplicantErrorCodes.DuplicateFamily, "Confirm the matching family or enter different parent contact details.");
+		if (input.FamilyLinkOnly && (!input.ExistingFamilyId.HasValue || !input.ExistingParentApplicantId.HasValue || input.ParentRelationship == null))
 			throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidInput, "Confirm an existing family and keep this child's parent relationship.");
 		if (input.ParentRelationship != null && (!AdmissionSiblingParentSelection.IsRelationship(input.ParentRelationship) || input.GuardianRelationship != AdmissionGuardianRelationship.Parent) ||
 			input.ExistingParentApplicantId.HasValue && (!input.ExistingFamilyId.HasValue || input.ParentRelationship == null) ||
@@ -209,7 +194,7 @@ public class AdmissionDirectRegistrationService
 			if (!CurrentUser.Id.HasValue) throw new BusinessException(AdmissionErrorCodes.DirectRegistrationFamilyMismatch);
 			selectedParent = await familyMatchService.ResolveParentAsync(family.Id, input.ExistingParentApplicantId.Value,
 				input.ParentRelationship, phone, input.GuardianEmail, AdmissionErrorCodes.DirectRegistrationFamilyMismatch,
-				rejectOtherFamilyEmailForMissingParent: returningStudent == null);
+				rejectOtherFamilyEmailForMissingParent: true);
 		}
 		if (family != null && !input.FamilyLinkOnly && selectedParent == null && (guardian == null || guardian.FamilyId != family.Id || guardian.Mobile != phone))
 			throw new BusinessException(AdmissionErrorCodes.DirectRegistrationFamilyMismatch,
@@ -217,7 +202,7 @@ public class AdmissionDirectRegistrationService
 		if (family != null && !input.FamilyLinkOnly && selectedParent == null)
 			await familyMatchService.EnsureCanLinkAsync(family.Id, phone);
 
-		if (returningStudent == null && await HasDuplicateAsync(offering.AdmissionCycleId, FullName(input.ApplicantFirstName, input.ApplicantMiddleName, input.ApplicantLastName),
+		if (await HasDuplicateAsync(offering.AdmissionCycleId, FullName(input.ApplicantFirstName, input.ApplicantMiddleName, input.ApplicantLastName),
 			input.ApplicantDateOfBirth!.Value, phone, input.GuardianEmail, family == null ? [] : [family.Id], scoped: false))
 			throw new BusinessException(AdmissionErrorCodes.DirectRegistrationDuplicateStudent, "An admission record for this student already exists in this admission period. Review the student details before continuing.");
 
@@ -244,7 +229,7 @@ public class AdmissionDirectRegistrationService
 
 		var applicant = new AdmissionApplicant(input.RequestId, CurrentTenant.Id, family.Id,
 			input.ApplicantFirstName, input.ApplicantMiddleName, input.ApplicantLastName,
-			input.ApplicantDateOfBirth, gender.ToString(), existingStudentId: returningStudent?.Id,
+			input.ApplicantDateOfBirth, gender.ToString(), existingStudentId: null,
 			reservedStudentId: GuidGenerator.Create());
 		if (input.FamilyLinkOnly)
 		{
@@ -253,20 +238,18 @@ public class AdmissionDirectRegistrationService
 		}
 		if (selectedParent != null)
 			AdmissionSiblingParentSelection.Confirm(applicant, selectedParent, CurrentUser.Id!.Value, Clock.Now.ToUniversalTime(), phone, input.GuardianEmail,
-				keepSubmittedEmailForApplication: returningStudent == null);
+				keepSubmittedEmailForApplication: true);
 		else if (input.ParentRelationship != null)
 			AdmissionSiblingParentSelection.CaptureParent(applicant, input.ParentRelationship,
 				string.Join(" ", new[] { input.GuardianFirstName, input.GuardianLastName }.Where(value => !string.IsNullOrWhiteSpace(value))), phone, input.GuardianEmail);
-		else if (returningStudent == null && input.GuardianRelationship != AdmissionGuardianRelationship.Parent)
+		else if (input.GuardianRelationship != AdmissionGuardianRelationship.Parent)
 			AdmissionPrimaryContactSelection.Capture(applicant, "guardian",
 				string.Join(" ", new[] { input.GuardianFirstName, input.GuardianLastName }.Where(value => !string.IsNullOrWhiteSpace(value))), phone, input.GuardianEmail,
 				input.GuardianResponsibilityConfirmed, CurrentUser.Id, Clock.Now, false);
 		AdmissionFamilyContactCapture.Capture(applicant, input.FamilyContacts, input.ParentRelationship);
 		AdmissionPrimaryContactSelection.CaptureMainGuardian(applicant, input.FamilyContacts, input.GuardianResponsibilityConfirmed, CurrentUser.Id, Clock.Now, false);
 		await applicantRepository.InsertAsync(applicant, autoSave: true);
-		var application = returningStudent == null
-			? await lifecycleService.StartForSpecialRegistrationAsync(applicant.Id, offering.Id)
-			: await lifecycleService.StartForReturnAsync(applicant.Id, offering.Id);
+		var application = await lifecycleService.StartForSpecialRegistrationAsync(applicant.Id, offering.Id);
 		await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("DirectRegistrationStarted", "Registration started without an inquiry", applicant.Id, application.Id, null,
 			JsonSerializer.Serialize(new
 			{
@@ -278,13 +261,12 @@ public class AdmissionDirectRegistrationService
 	}
 
 	private async Task<AdmissionApplicationDto> ResolveReplayAsync(
-		AdmissionApplicant applicant, StartAdmissionDirectRegistrationDto input, bool requireSpecialTrack)
+		AdmissionApplicant applicant, StartAdmissionDirectRegistrationDto input)
 	{
 		var offering = await offeringRepository.FindAsync(input.AdmissionOfferingId);
 		if (offering == null || offering.EntryMode is not (AdmissionEntryMode.DirectRegistration or AdmissionEntryMode.Both))
 			throw new BusinessException(AdmissionErrorCodes.DirectRegistrationIdempotencyConflict);
-		if (requireSpecialTrack)
-			AdmissionDirectRegistrationEntryPolicy.EnsureAllowed(offering);
+		AdmissionDirectRegistrationEntryPolicy.EnsureAllowed(offering);
 		var query = await applicationRepository.GetQueryableAsync();
 		var application = await AsyncExecuter.FirstOrDefaultAsync(query.Where(item =>
 			item.ApplicantId == applicant.Id && item.AdmissionOfferingId == input.AdmissionOfferingId &&

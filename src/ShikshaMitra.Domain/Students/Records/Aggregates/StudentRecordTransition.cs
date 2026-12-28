@@ -40,20 +40,14 @@ public sealed class StudentRecordTransition : FullAuditedAggregateRoot<Guid>, IM
 	private StudentRecordTransition() { }
 	public StudentRecordTransition(Guid id, Guid tenantId, Guid batchId, Guid studentId, Guid yearId, Guid sourceEnrollmentId,
 		string outcome, string reason, DateTime effectiveDate, string inputJson, string beforeJson,
-		Guid? policyVersionId, string policyJson, string approvalRuleJson, Guid requestedBy, int approvalStageCount, Guid? correctionOfId = null)
-		: this(id, tenantId, batchId, studentId, yearId, sourceEnrollmentId, outcome, reason, effectiveDate, inputJson,
-			beforeJson, policyVersionId, policyJson, approvalRuleJson, requestedBy, approvalStageCount, correctionOfId, false) { }
-	private StudentRecordTransition(Guid id, Guid tenantId, Guid batchId, Guid studentId, Guid yearId, Guid? sourceEnrollmentId,
-		string outcome, string reason, DateTime effectiveDate, string inputJson, string beforeJson,
-		Guid? policyVersionId, string policyJson, string approvalRuleJson, Guid requestedBy, int approvalStageCount,
-		Guid? correctionOfId, bool historicalAdmissionReturn) : base(id)
+		Guid? policyVersionId, string policyJson, string approvalRuleJson, Guid requestedBy, int approvalStageCount, Guid? correctionOfId = null) : base(id)
 	{
 		TenantId = Check.NotDefaultOrNull<Guid>(tenantId, nameof(tenantId));
 		BatchId = Check.NotDefaultOrNull<Guid>(batchId, nameof(batchId));
 		StudentId = Check.NotDefaultOrNull<Guid>(studentId, nameof(studentId));
 		AcademicYearId = Check.NotDefaultOrNull<Guid>(yearId, nameof(yearId));
-		SourceEnrollmentId = historicalAdmissionReturn && !sourceEnrollmentId.HasValue ? null : Check.NotDefaultOrNull<Guid>(sourceEnrollmentId, nameof(sourceEnrollmentId));
-		if (!Array.Exists(StudentRecordsPolicy.Outcomes, x => x == outcome) && !(outcome == "Correction" && correctionOfId.HasValue))
+		SourceEnrollmentId = Check.NotDefaultOrNull<Guid>(sourceEnrollmentId, nameof(sourceEnrollmentId));
+		if (!Array.Exists(StudentRecordsPolicy.SchoolExitOutcomes, x => x == outcome) && !(outcome == "Correction" && correctionOfId.HasValue))
 			throw new BusinessException("Students:Records:InvalidTransition");
 		if (approvalStageCount is < 0 or > 3) throw new BusinessException(StudentRecordsErrorCodes.InvalidPolicy);
 		Outcome = outcome; Reason = Check.NotNullOrWhiteSpace(reason, nameof(reason), 1000).Trim(); EffectiveDate = DateTime.SpecifyKind(effectiveDate.Date, DateTimeKind.Utc);
@@ -84,43 +78,27 @@ public sealed class StudentRecordTransition : FullAuditedAggregateRoot<Guid>, IM
 		ExtraProperties[key] = evidence;
 	}
 	public string? GetOutstandingApproval(int stage) => ExtraProperties.TryGetValue("SchoolExitOutstandingStage" + stage, out var value) ? value?.ToString() : null;
-	public static StudentRecordTransition CreateAdmissionReturn(Guid id, Guid tenantId, Guid batchId, Guid studentId,
-		Guid yearId, Guid? sourceEnrollmentId, string reason, DateTime effectiveDate, string inputJson, string beforeJson,
-		Guid? policyVersionId, string policyJson, string approvalRuleJson, Guid requestedBy, int approvalStageCount, Guid handoffId)
+	public void CaptureDirectSchoolExitEvidence(string evidence)
 	{
-		var item = new StudentRecordTransition(id, tenantId, batchId, studentId, yearId, sourceEnrollmentId,
-			"Return", reason, effectiveDate, inputJson, beforeJson, policyVersionId, policyJson, approvalRuleJson, requestedBy, approvalStageCount, null, true);
-		item.ExtraProperties["ReturnHandoffId"] = Check.NotDefaultOrNull<Guid>(handoffId, nameof(handoffId)).ToString("D");
-		return item;
+		if (Outcome is not ("Withdraw" or "Transfer" or "Graduate") || ApprovalStageCount != 0 || Status != "Approved" || ExtraProperties.ContainsKey("DirectSchoolExitEvidence"))
+			throw new BusinessException("Students:Records:InvalidChangeState");
+		ExtraProperties["DirectSchoolExitEvidence"] = evidence;
 	}
-	public void WaitForAdmission()
-	{
-		EnsureApplicable();
-		if (!ReturnHandoffId.HasValue || Outcome != "Return") throw new BusinessException("Students:Records:InvalidReturnApplication");
-		Status = "AwaitingAdmission"; LastError = null;
-	}
+	public string? GetDirectSchoolExitEvidence() => ExtraProperties.TryGetValue("DirectSchoolExitEvidence", out var value) ? value?.ToString() : null;
 	public void CancelAdmissionReturn(bool activationHasStarted)
 	{
 		if (Status != "AwaitingAdmission" || !ReturnHandoffId.HasValue || activationHasStarted)
 			throw new BusinessException("Students:Records:InvalidChangeState");
 		Status = "Cancelled";
 	}
-	public void CaptureOnboardingRollRule(string json)
-	{
-		if (Status is not ("Submitted" or "Approved") || CurrentApprovalStage != 0 || ExtraProperties.ContainsKey("OnboardingRollRule")) throw new BusinessException("Students:Records:InvalidChangeState");
-		using var document = JsonDocument.Parse(json);
-		if (document.RootElement.ValueKind is not (JsonValueKind.Null or JsonValueKind.Object)) throw new BusinessException("Students:Records:InvalidPayload");
-		ExtraProperties["OnboardingRollRule"] = json;
-	}
 	public string? GetOnboardingRollRule() => ExtraProperties.TryGetValue("OnboardingRollRule", out var value) ? value?.ToString() : null;
 	public void Reject() { EnsureState("Submitted"); Status = "Rejected"; }
-	public void Cancel(bool pendingRenewalCancelled = false) { if (!(pendingRenewalCancelled && Status == "AwaitingRenewal") && Status is not ("Submitted" or "Approved" or "Scheduled" or "Held" or "Exception")) throw new BusinessException("Students:Records:InvalidChangeState"); Status = "Cancelled"; }
+	public void Cancel() { if (Status is not ("Submitted" or "Approved" or "Scheduled" or "Held" or "Exception")) throw new BusinessException("Students:Records:InvalidChangeState"); Status = "Cancelled"; }
 	public void Schedule() { if (Status is not ("Approved" or "Held")) throw new BusinessException("Students:Records:InvalidChangeState"); Status = "Scheduled"; LastError = null; }
 	public void Hold() { EnsureApplicable(); Status = "Held"; LastError = "Students:Records:BatchHeld"; }
-	public void WaitForRenewal(Guid renewalId) { EnsureApplicable(); RenewalCaseId = renewalId; Status = "AwaitingRenewal"; LastError = null; }
 	public void Apply(Guid? targetEnrollmentId, string afterJson, DateTime now)
 	{
-		if (Status != "AwaitingRenewal" && !(Status == "AwaitingAdmission" && ReturnHandoffId.HasValue)) EnsureApplicable();
+		EnsureApplicable();
 		TargetEnrollmentId = targetEnrollmentId; AfterJson = afterJson; AppliedAt = now.ToUniversalTime(); Status = "Applied"; LastError = null;
 	}
 	public void MarkException(string code) { EnsureApplicable(); LastError = code; Status = "Exception"; }

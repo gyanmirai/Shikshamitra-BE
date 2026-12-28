@@ -70,9 +70,6 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentPortalAccountLink, Guid>>().CountAsync(link => link.StudentId == item.StudentId))).ShouldBe(0);
 		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>().CountAsync(row => row.CaseId == item.Id))).ShouldBe(0);
 		(await WithUnitOfWorkAsync(() => GetRequiredService<StudentRecordRegistrationReader>().GetSummaryAsync(item.StudentId, item.AcademicYearId))).Single().CredentialsStatus.ShouldBe("NotRequired");
-		var renewal = System.Text.Json.JsonSerializer.Deserialize<StudentRecordRenewalRequirements>(await WithUnitOfWorkAsync(() => GetRequiredService<StudentRecordRenewalReadinessService>()
-			.CaptureRulesAsync(item.StudentId, item.AcademicYearId, item.IntendedStandardId, item.DivisionId!.Value)))!;
-		renewal.StudentAccount.ShouldBeFalse(); renewal.GuardianAccount.ShouldBeFalse();
 		var workspace = await service.GetCredentialsAsync(item.Id);
 		workspace.StudentAccessEnabled.ShouldBeTrue(); workspace.GuardianAccessEnabled.ShouldBeTrue();
 		workspace.Recipients.Single(owner => owner.AccountType == "student").CanSend.ShouldBeTrue();

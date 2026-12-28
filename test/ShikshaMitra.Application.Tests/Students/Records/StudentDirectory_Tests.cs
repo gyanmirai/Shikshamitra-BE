@@ -105,7 +105,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	});
 
 	[Fact]
-	public Task Directory_options_are_scoped_and_completed_identity_stays_visible_during_renewal_provisioning() => RunCertificationScenarioAsync(async () =>
+	public Task Directory_options_are_scoped_and_completed_identity_remains_visible_and_writable() => RunCertificationScenarioAsync(async () =>
 	{
 		var offering = await CreateAvailableOfferingAsync((await CreateAndPublishWorkflowAsync()).Id);
 		var student = await CreateExistingStudentAsync(offering, "RenewalPermanent", "Student"); await GrantCompletedRecordAsync(student);
@@ -116,17 +116,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		options.Standards.ShouldContain(c => c.Id == offering.StandardId && c.ParentId == offering.MediumId);
 		var noScopeId = Guid.NewGuid(); await EnsureTestIdentityUserAsync(noScopeId, $"directory-options-{noScopeId:N}");
 		using (_principalAccessor.Change(ProfilePrincipal(noScopeId))) (await service.GetOptionsAsync()).AcademicYears.ShouldBeEmpty();
-		await WithUnitOfWorkAsync(async () =>
-		{
-			var enrollment = await GetRequiredService<IRepository<StudentEnrollment, Guid>>().GetAsync(e => e.StudentId == student.Id && e.TenantId == TestTenantId);
-			var renewal = new StudentRecordRenewalCase(Guid.NewGuid(), TestTenantId, student.Id, student.AcademicYearId!.Value,
-				student.StandardId!.Value, student.DivisionId ?? Guid.NewGuid(), student.RollNo, null, StudentRecordsPolicy.Starter().ToJson(), "{}", "{}", "renewal-visibility");
-			renewal.Activate(enrollment.Id); await GetRequiredService<IRepository<StudentRecordRenewalCase, Guid>>().InsertAsync(renewal, true);
-		});
 		(await service.GetListAsync(new() { StudentId = student.Id })).TotalCount.ShouldBe(1);
 		var profile = await GetRequiredService<IStudentRecordProfileAppService>().GetAsync(student.Id);
 		profile.RecordsAccess.ShouldBe("Full"); profile.EntrySource.ShouldBe("CompletedOnboarding");
-		(await Should.ThrowAsync<BusinessException>(() => WithUnitOfWorkAsync(() => GetRequiredService<StudentRecordsAccessService>().EnsureWritableAsync(student.Id, true)))).Code.ShouldBe("Students:Records:ReadOnly");
+		(await WithUnitOfWorkAsync(() => GetRequiredService<StudentRecordsAccessService>().EnsureWritableAsync(student.Id, true))).PlacementEditable.ShouldBeTrue();
 	});
 
 	[Fact]

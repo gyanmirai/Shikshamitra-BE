@@ -203,8 +203,7 @@ public class StudentOnboardingRollRuleReader(OnboardingConfigurationManager conf
 		if (rule.HasValue && OnboardingRuleConfiguration.Boolean(rule.Value, "requireChangeReason") && string.IsNullOrWhiteSpace(reason)) throw new BusinessException(StudentOnboardingErrorCodes.WaiverReasonRequired);
 		var classScope = rule.HasValue && OnboardingRuleConfiguration.Text(rule.Value, "numberingScope") == "class";
 		if (await enrollments.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.IsActive && x.RollNumber == roll && (classScope ? x.StandardId == standardId : x.DivisionId == divisionId)) ||
-			await cases.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.RollNumber == roll && x.Status != StudentOnboardingStatus.Completed && x.Status != StudentOnboardingStatus.Cancelled && (classScope ? x.IntendedStandardId == standardId : x.DivisionId == divisionId)) ||
-			await renewals.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.RollNumber == roll && (x.Status == "PendingChecklist" || x.Status == "Provisioning") && (classScope ? x.StandardId == standardId : x.DivisionId == divisionId)))
+			await cases.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.RollNumber == roll && x.Status != StudentOnboardingStatus.Completed && x.Status != StudentOnboardingStatus.Cancelled && (classScope ? x.IntendedStandardId == standardId : x.DivisionId == divisionId)))
 			throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
 		if ((await GetReservedNumbersAsync(studentId, yearId, standardId, divisionId, ruleJson, includeExistingRecordsPlacement)).Contains(roll.Value))
 			throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
@@ -215,13 +214,6 @@ public class StudentOnboardingRollRuleReader(OnboardingConfigurationManager conf
 		var rule = Parse(ruleJson); var classScope = rule.HasValue && OnboardingRuleConfiguration.Text(rule.Value, "numberingScope") == "class";
 		var numbers = (await enrollments.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.IsActive && (classScope ? x.StandardId == standardId : x.DivisionId == divisionId))).Select(x => x.RollNumber).ToList();
 		numbers.AddRange((await cases.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.Status != StudentOnboardingStatus.Completed && x.Status != StudentOnboardingStatus.Cancelled && (classScope ? x.IntendedStandardId == standardId : x.DivisionId == divisionId))).Select(x => x.RollNumber));
-		numbers.AddRange((await renewals.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && (x.Status == "PendingChecklist" || x.Status == "Provisioning") && (classScope ? x.StandardId == standardId : x.DivisionId == divisionId))).Select(x => x.RollNumber));
-		foreach (var pending in await transitions.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.TargetAcademicYearId == yearId &&
-			(x.Status == "Submitted" || x.Status == "Approved" || x.Status == "Scheduled" || x.Status == "Held" || x.Status == "AwaitingRenewal" || x.Status == "Exception") && (classScope ? x.TargetStandardId == standardId : x.TargetDivisionId == divisionId)))
-		{
-			using var document = JsonDocument.Parse(pending.InputJson);
-			if (document.RootElement.TryGetProperty("RollNumber", out var number) && number.ValueKind == JsonValueKind.Number && number.TryGetInt32(out var value)) numbers.Add(value);
-		}
 		var recordReservations = await AsyncExecuter.ToListAsync((await recordChanges.GetQueryableAsync())
 			.Where(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId &&
 				x.Section == "placement" && (x.Status == "Pending" || x.Status == "Approved" || x.Status == "Scheduled"))

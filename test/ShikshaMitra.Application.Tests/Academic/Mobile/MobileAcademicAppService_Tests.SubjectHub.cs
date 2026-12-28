@@ -114,6 +114,8 @@ public partial class MobileAcademicAppService_Tests
 		input.PageNumber = 2;
 		var second = (await service.GetSubjectResourcesAsync(f.SubjectId, input)).Items.Single();
 		new[] { first.Id, second.Id }.OrderBy(x => x).ShouldBe(new[] { modern.Id, legacy.Id }.OrderBy(x => x));
+		first.ChapterNumber.ShouldBe(visibleChapter.ChapterNumber);
+		second.ChapterNumber.ShouldBe(visibleChapter.ChapterNumber);
 		var chapterDetail = await service.GetChapterAsync(f.ChapterId, input);
 		first.Url.ShouldBe(chapterDetail.Resources.Single(x => x.Id == first.Id).Url);
 		input.PageNumber = 1;
@@ -125,7 +127,11 @@ public partial class MobileAcademicAppService_Tests
 		input.Search = "parents.pdf";
 		var guardianPage = await service.GetSubjectResourcesAsync(f.SubjectId, input);
 		guardianPage.TotalCount.ShouldBe(parent ? 1 : 0);
-		if (parent) guardianPage.Items.Single().Id.ShouldBe(guardian.Id);
+		if (parent)
+		{
+			guardianPage.Items.Single().Id.ShouldBe(guardian.Id);
+			guardianPage.Items.Single().ChapterNumber.ShouldBe(privateChapter.ChapterNumber);
+		}
 		await Should.ThrowAsync<EntityNotFoundException>(() => service.GetSubjectResourcesAsync(Guid.NewGuid(), input));
 		input.StudentId = Guid.NewGuid();
 		await Should.ThrowAsync<AbpAuthorizationException>(() => service.GetSubjectResourcesAsync(f.SubjectId, input));

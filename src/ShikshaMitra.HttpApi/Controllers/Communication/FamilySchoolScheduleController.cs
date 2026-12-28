@@ -17,6 +17,10 @@ public class FamilySchoolScheduleController(IFamilySchoolScheduleAppService serv
 	public Task<FamilySchoolScheduleList> GetListAsync(Guid studentId, DateOnly from, DateOnly to) =>
 		service.GetListAsync(studentId, from, to);
 
+	[HttpGet("past")]
+	public Task<FamilySchoolSchedulePage> GetPastAsync(Guid studentId, DateOnly before, int page = 1, int pageSize = 10) =>
+		service.GetPastAsync(studentId, before, page, pageSize);
+
 	[HttpGet("{id:guid}")]
 	public Task<FamilySchoolScheduleItem> GetAsync(Guid id, Guid studentId, string occurrenceKey) =>
 		service.GetAsync(id, studentId, occurrenceKey);

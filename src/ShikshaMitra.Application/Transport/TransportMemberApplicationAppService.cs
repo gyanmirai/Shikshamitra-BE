@@ -27,7 +27,7 @@ namespace ShikshaMitra.Transport;
 [Authorize(ShikshaMitraSubModulePermissions.ApplicationManagement)]
 [ExposeServices(typeof(ITransportMemberAppService), typeof(ITransportApplicationAppService), typeof(TransportMemberApplicationAppService))]
 [RemoteService(false)]
-public class TransportMemberApplicationAppService(
+public partial class TransportMemberApplicationAppService(
 	IRepository<TransportMember, Guid> memberRepository,
 	IRepository<TransportApplication, Guid> applicationRepository,
 	IRepository<TransportMemberRouteAssignment, Guid> memberAssignmentRepository,
@@ -180,6 +180,7 @@ public class TransportMemberApplicationAppService(
 		await EnsureCanUseYearAsync(academicYearId, nameof(ChangeStatusAsync));
 		await dependencyLock.AcquireAsync();
 		var member = await GetMemberForYearAsync(memberId, academicYearId);
+		EnsureNoScheduledCancellation(member);
 		var previousStatus = member.Status;
 		var effectiveDate = input.EffectiveDate ?? Clock.Now;
 		if (member.MemberType == TransportMemberType.Student)
@@ -338,6 +339,13 @@ public class TransportMemberApplicationAppService(
 		if (input.ApplicationType == TransportApplicationType.RouteTransfer)
 			await ValidateTransferRequestAsync(academicYearId, existingMember!, input, estimate);
 
+		var application = await InsertRequestAsync(academicYearId, input, snapshot, estimate);
+		return (await MapApplicationsAsync([application])).Single();
+	}
+
+	private async Task<TransportApplication> InsertRequestAsync(Guid academicYearId, CreateUpdateTransportApplicationDto input,
+		MemberSourceSnapshot snapshot, decimal? estimate, string? familySource = null, MobileTransportRequestInput? familyRequest = null)
+	{
 		var application = new TransportApplication(
 			GuidGenerator.Create(),
 			CurrentTenant.Id,
@@ -363,11 +371,37 @@ public class TransportMemberApplicationAppService(
 		application.SetAcademicYear(academicYearId);
 
 		RecordRequestPreferences(application, input, estimate);
+		if (familyRequest != null && familySource != null)
+		{
+			application.RecordFamilyRequest(familySource, familyRequest.ClientRequestKey,
+				familyRequest.PickupLocation, familyRequest.DropLocation,
+				estimate.HasValue ? (await pricingModel.ResolveAsync(academicYearId, familyRequest.RequestedStartDate))?.FeePeriod : null);
+			application.SetProperty("FamilyRequestActorId", CurrentUser.Id!.Value.ToString("D"));
+			application.SetProperty("FamilyOriginalService", familyRequest.Service);
+			application.SetProperty("FamilyOriginalStartDate", familyRequest.RequestedStartDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+			application.SetProperty("FamilyOriginalNotes", familyRequest.Notes?.Trim() ?? string.Empty);
+			if (estimate.HasValue) application.SetProperty("FamilyOriginalEstimatedFee", estimate.Value);
+			if (familyRequest.PreferredRouteId is { } preferredId)
+			{
+				var preferred = await routeRepository.FindAsync(row => row.TenantId == CurrentTenant.Id && row.AcademicYearId == academicYearId && row.Id == preferredId);
+				if (preferred != null) application.SetProperty("FamilyOriginalPreferredRouteName", preferred.RouteName);
+			}
+			var requestedIds = new[] { application.RequestedPickupStopId, application.RequestedDropStopId }.OfType<Guid>().Distinct().ToArray();
+			if (requestedIds.Length != 0)
+			{
+				var names = (await stopRepository.GetListAsync(stop => stop.TenantId == CurrentTenant.Id &&
+					stop.AcademicYearId == academicYearId && Enumerable.Contains(requestedIds, stop.Id))).ToDictionary(stop => stop.Id, stop => stop.StopName);
+				if (application.RequestedPickupStopId is { } pickup && names.TryGetValue(pickup, out var pickupName))
+					application.SetProperty("FamilyOriginalPickupStopName", pickupName);
+				if (application.RequestedDropStopId is { } drop && names.TryGetValue(drop, out var dropName))
+					application.SetProperty("FamilyOriginalDropStopName", dropName);
+			}
+		}
 		await applicationRepository.InsertAsync(application, autoSave: true);
 		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>()
 			.CaptureAsync(TransportNotificationEventKeys.ReviewRequested, application.Id);
 		await LazyServiceProvider.LazyGetRequiredService<TransportRequestNotificationCapture>().CaptureAsync(application);
-		return (await MapApplicationsAsync([application])).Single();
+		return application;
 	}
 
 	public async Task<TransportApplicationDto> UpdateAsync(Guid applicationId, Guid academicYearId, CreateUpdateTransportApplicationDto input)
@@ -420,6 +454,11 @@ public class TransportMemberApplicationAppService(
 	{
 		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
 		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetRouteOptionsAsync));
+		return await ReadRouteOptionsAsync(input);
+	}
+
+	private async Task<List<TransportSuggestedRouteDto>> ReadRouteOptionsAsync(TransportApplicationRouteOptionsRequestDto input)
+	{
 		var selection = new RequestStopSelection(input.PickupStopId, input.DropStopId);
 		var ids = selection.StopIds();
 		if (ids.Length == 0 || !selection.IsAllowedBy(input.PickupType))
@@ -1156,7 +1195,8 @@ public class TransportMemberApplicationAppService(
 		Guid academicYearId,
 		CreateUpdateTransportApplicationDto input,
 		Guid sourceId,
-		Guid? existingMemberId)
+		Guid? existingMemberId,
+		bool family = false)
 	{
 		var existingMember = existingMemberId.HasValue
 			? await memberRepository.FindAsync(existingMemberId.Value)
@@ -1383,6 +1423,12 @@ public class TransportMemberApplicationAppService(
 
 	private async Task<TransportMember?> FindMemberBySourceAsync(Guid academicYearId, TransportMemberType memberType, Guid sourceId)
 	{
+		var selected = await FindMemberBySourceCoreAsync(academicYearId, memberType, sourceId);
+		return selected == null ? null : await GetMemberForYearAsync(selected.Id, academicYearId);
+	}
+
+	private async Task<TransportMember?> FindMemberBySourceCoreAsync(Guid academicYearId, TransportMemberType memberType, Guid sourceId)
+	{
 		var query = (await memberRepository.GetQueryableAsync()).Where(member => member.TenantId == CurrentTenant.Id &&
 			member.AcademicYearId == academicYearId && member.MemberType == memberType &&
 			(memberType == TransportMemberType.Student ? member.StudentId == sourceId : member.EmployeeId == sourceId));
@@ -1390,8 +1436,7 @@ public class TransportMemberApplicationAppService(
 			.ThenByDescending(member => member.EffectiveFrom).ThenByDescending(member => member.CreationTime).Take(2));
 		if (matches.Count > 1 && matches.All(member => member.Status == TransportMemberStatus.Active))
 			throw new BusinessException(TransportErrorCodes.MemberAlreadyExists).WithData("SourceId", sourceId);
-		var selected = matches.FirstOrDefault();
-		return selected == null ? null : await GetMemberForYearAsync(selected.Id, academicYearId);
+		return matches.FirstOrDefault();
 	}
 
 	private async Task<IQueryable<Guid>> GetScopedStudentSourcesAsync(Guid academicYearId)

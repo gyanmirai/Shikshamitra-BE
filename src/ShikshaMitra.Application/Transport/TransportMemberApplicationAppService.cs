@@ -1898,6 +1898,12 @@ public class TransportMemberApplicationAppService(
 			return new TransportApplicationDto
 			{
 				Id = application.Id,
+				RequestSource = application.GetRequestSource(),
+				RequestedPickupLocation = application.GetRequestedPickupLocation(),
+				RequestedDropLocation = application.GetRequestedDropLocation(),
+				OriginalRequestedPickupStopId = application.GetOriginalRequestedPickupStopId(),
+				OriginalRequestedDropStopId = application.GetOriginalRequestedDropStopId(),
+				OriginalPreferredRouteId = application.GetOriginalPreferredRouteId(),
 				AcademicYearId = application.AcademicYearId ?? Guid.Empty,
 				AcademicMediumId = application.AcademicMediumId,
 				ApplicationType = application.ApplicationType,

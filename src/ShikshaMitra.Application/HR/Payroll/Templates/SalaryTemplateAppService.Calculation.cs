@@ -28,8 +28,8 @@ public partial class SalaryTemplateAppService
 		if (input.EmployeeId.HasValue)
 			await employeeAuthorizationService.Value.CheckEmployeeScopedPermissionAsync(input.EmployeeId.Value,
 				ShikshaMitraSubmodulePermissions.HR.PayrollManagement_CompensationRevisions.Manage);
-		var version = await versionRepository.GetAsync(templateVersionId);
-		var template = await templateRepository.GetAsync(version.TemplateId);
+		var version = await versionRepository.Value.GetAsync(templateVersionId);
+		var template = await templateRepository.Value.GetAsync(version.TemplateId);
 		EnsureNotArchived(template);
 		if (version.Status != SalaryTemplateStatus.Published)
 		{
@@ -48,7 +48,7 @@ public partial class SalaryTemplateAppService
 		ValidatePreviewInput(input);
 		if (input.TemplateId.HasValue)
 		{
-			var template = await templateRepository.GetAsync(input.TemplateId.Value);
+			var template = await templateRepository.Value.GetAsync(input.TemplateId.Value);
 			EnsureNotArchived(template);
 			var active = FindActive(template, await LoadVersionsAsync(template.Id));
 			if (input.ExpectedActiveVersionId != active?.Id || input.ConcurrencyStamp != template.ConcurrencyStamp)

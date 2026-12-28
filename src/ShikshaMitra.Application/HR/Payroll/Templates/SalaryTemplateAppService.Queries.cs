@@ -35,35 +35,13 @@ public partial class SalaryTemplateAppService
 
 	private async Task<SalaryTemplateListDto> ReadListAsync(bool activeOnly)
 	{
-		using var templateTracking = templateRepository.DisableTracking();
-		using var versionTracking = versionRepository.DisableTracking();
-		var templates = await templateRepository.GetQueryableAsync();
-		var versions = await versionRepository.GetQueryableAsync();
-		if (activeOnly)
-			templates = templates.Where(x => x.Status == SalaryTemplateStatus.Published && x.PublishedVersion.HasValue);
-
-		var rows = await asyncExecuter.ToListAsync(
-			from template in templates
-			join published in versions.Where(x => x.Status == SalaryTemplateStatus.Published)
-				on new { TemplateId = template.Id, Number = template.PublishedVersion }
-				equals new { published.TemplateId, Number = (int?)published.VersionNumber } into publishedVersions
-			from published in publishedVersions.DefaultIfEmpty()
-			join latest in versions
-				on new { TemplateId = template.Id, Number = published == null ? (int?)template.LatestVersion : null }
-				equals new { latest.TemplateId, Number = (int?)latest.VersionNumber } into latestVersions
-			from latest in latestVersions.DefaultIfEmpty()
-			orderby template.IsDefault descending, template.Name
-			select new
-			{
-				Template = template,
-				Published = published,
-				Latest = latest,
-				VersionCount = versions.Count(x => x.TemplateId == template.Id)
-			});
+		var rows = await readStore.Value.GetListAsync(activeOnly);
 		return new SalaryTemplateListDto
 		{
 			Items = rows
-				.Select(row => Map(row.Template, row.Published, row.Published ?? row.Latest, row.VersionCount))
+				.Select(row => Map(row.Template, row.Published,
+					row.Published ?? row.Latest ?? throw new InvalidOperationException("Salary template has no editable version."),
+					row.VersionCount))
 				.Where(x => !activeOnly || x.Status == "ACTIVE")
 				.ToList()
 		};
@@ -72,14 +50,7 @@ public partial class SalaryTemplateAppService
 	public async Task<SalaryTemplateComponentCatalogDto> GetComponentCatalogAsync()
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.View);
-		var earnings = await asyncExecuter.ToListAsync(
-			(await earningComponentRepository.Value.GetQueryableAsync()).Where(x => x.IsActive).OrderBy(x => x.DisplayOrder).ThenBy(x => x.Name));
-		var deductions = await asyncExecuter.ToListAsync(
-			(await deductionComponentRepository.Value.GetQueryableAsync())
-				.Where(x => x.IsActive && x.Name != CanonicalEsiComponentName)
-				.OrderBy(x => x.DisplayOrder)
-				.ThenBy(x => x.Name));
-
+		var (earnings, deductions) = await readStore.Value.GetComponentsAsync(CanonicalEsiComponentName);
 		return new SalaryTemplateComponentCatalogDto
 		{
 			Items = earnings.Select(x => new SalaryTemplateComponentCatalogItemDto
@@ -116,14 +87,14 @@ public partial class SalaryTemplateAppService
 
 	private async Task<SalaryTemplateDto> ReadAsync(Guid id)
 	{
-		var template = await templateRepository.GetAsync(id);
+		var template = await templateRepository.Value.GetAsync(id);
 		return Map(template, await LoadVersionsAsync(id));
 	}
 
 	public async Task<SalaryTemplateVersionListDto> GetVersionsAsync(Guid id)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.View);
-		var template = await templateRepository.GetAsync(id);
+		var template = await templateRepository.Value.GetAsync(id);
 		var versions = await LoadVersionsAsync(id);
 		return new SalaryTemplateVersionListDto
 		{
@@ -132,7 +103,7 @@ public partial class SalaryTemplateAppService
 	}
 
 	private async Task<IReadOnlyList<SalaryStructureTemplateVersion>> LoadVersionsAsync(Guid templateId) =>
-		await asyncExecuter.ToListAsync((await versionRepository.GetQueryableAsync()).Where(x => x.TemplateId == templateId));
+		await asyncExecuter.ToListAsync((await versionRepository.Value.GetQueryableAsync()).Where(x => x.TemplateId == templateId));
 
 	private static SalaryStructureTemplateVersion? FindActive(
 		SalaryStructureTemplate template,

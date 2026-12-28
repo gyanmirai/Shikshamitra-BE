@@ -1,15 +1,19 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Autofac;
 using Castle.DynamicProxy;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Controllers.HR.Payroll;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Dashboard;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Employees.PersonalInfo;
@@ -26,9 +30,13 @@ using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.WorkShifts;
+using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Students.Attendance;
 using ShikshaMitra.Students.Notifications;
+using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Threading;
 using Volo.Abp.Uow;
 using Xunit;
 
@@ -57,6 +65,9 @@ public class HrReadActivation_Tests(ShikshaMitraApiTestFactory factory)
 	[InlineData(typeof(INotificationInboxAppService), typeof(IStudentLeaveRepository))]
 	[InlineData(typeof(INotificationInboxAppService), typeof(StudentNotificationRecordReader))]
 	[InlineData(typeof(IDeductionComponentAppService), typeof(DeductionComponentMutationService))]
+	[InlineData(typeof(IEarningComponentAppService), typeof(EarningComponentMutationService))]
+	[InlineData(typeof(IProfessionalTaxAppService), typeof(PayrollStatutoryRuleInvalidator))]
+	[InlineData(typeof(IProfessionalTaxAppService), typeof(IPayrollInputRevisionStore))]
 	[InlineData(typeof(IEsiConfigurationAppService), typeof(EsiStatutoryAppService))]
 	[InlineData(typeof(IEsiConfigurationAppService), typeof(EsiConfigurationPeriodGuard))]
 	[InlineData(typeof(IEsiStatutoryAppService), typeof(EsiStatutoryPreviewReader))]
@@ -72,6 +83,9 @@ public class HrReadActivation_Tests(ShikshaMitraApiTestFactory factory)
 	[InlineData(typeof(IPayslipDocumentAppService), typeof(PayslipCommandReceipts))]
 	[InlineData(typeof(IPayslipDeliveryAppService), typeof(PayslipIssuanceService))]
 	[InlineData(typeof(ISalaryTemplateAppService), typeof(SalaryTemplateCalculationService))]
+	[InlineData(typeof(ISalaryTemplateAppService), typeof(IRepository<SalaryStructureTemplate, Guid>))]
+	[InlineData(typeof(ISalaryTemplateAppService), typeof(IRepository<SalaryStructureTemplateVersion, Guid>))]
+	[InlineData(typeof(ISalaryTemplateReadStore), typeof(IRepository<SalaryStructureTemplate, Guid>))]
 	[InlineData(typeof(ISalaryPaymentAppService), typeof(EmployeeBankAudit))]
 	[InlineData(typeof(ICompensationRevisionAppService), typeof(PayrollSnapshotReviewInvalidator))]
 	[InlineData(typeof(IEmployeeSalaryStructureAppService), typeof(EmployeeSalaryStructureUpdateWorkflow))]
@@ -82,6 +96,54 @@ public class HrReadActivation_Tests(ShikshaMitraApiTestFactory factory)
 		var proxy = Assert.IsAssignableFrom<IProxyTargetAccessor>(service);
 		Assert.Contains(typeof(UnitOfWorkInterceptor),
 			proxy.GetInterceptors().SelectMany(interceptor => interceptor.GetType().GetGenericArguments()));
+	}
+
+	[Fact]
+	public async Task Template_lists_and_catalog_keep_tenant_filters_without_activating_crud_or_employee_services()
+	{
+		using var scope = Without(typeof(IRepository<SalaryStructureTemplate, Guid>),
+			typeof(IRepository<SalaryStructureTemplateVersion, Guid>), typeof(IEmployeeAuthorizationService),
+			typeof(IPayrollInputRevisionStore), typeof(IEarningComponentRepository), typeof(IDeductionComponentRepository));
+		var tenant = scope.Resolve<ICurrentTenant>();
+		using var school = tenant.Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		var controller = scope.Resolve<SalaryTemplateController>();
+		var catalog = await controller.GetComponentCatalogAsync();
+		Assert.Contains(catalog.Items, item => item.LineKind == "EARNING");
+		Assert.Contains(catalog.Items, item => item.LineKind == "DEDUCTION");
+		Assert.NotEmpty((await controller.GetListAsync()).Items);
+		using (tenant.Change(Guid.NewGuid()))
+		{
+			Assert.Empty((await controller.GetComponentCatalogAsync()).Items);
+			Assert.Empty((await controller.GetListAsync()).Items);
+			Assert.Empty((await controller.GetActiveListAsync()).Items);
+		}
+	}
+
+	[Fact]
+	public async Task Employee_calculation_still_checks_scope_before_calling_the_template_service()
+	{
+		var employeeId = Guid.NewGuid();
+		var access = Substitute.For<IEmployeeAuthorizationService>();
+		access.CheckEmployeeScopeAccessAsync(employeeId).Returns(Task.FromException(new AbpAuthorizationException()));
+		var service = Substitute.For<ISalaryTemplateAppService>();
+		var controller = new SalaryTemplateController(service, new Lazy<IEmployeeAuthorizationService>(() => access));
+
+		await Assert.ThrowsAsync<AbpAuthorizationException>(() =>
+			controller.CalculateAsync(Guid.NewGuid(), new CalculateSalaryTemplateRequestDto { EmployeeId = employeeId }));
+		await access.Received(1).CheckEmployeeScopeAccessAsync(employeeId);
+		Assert.Empty(service.ReceivedCalls());
+	}
+
+	[Fact]
+	public async Task Template_reads_observe_request_cancellation()
+	{
+		var cancellation = Substitute.For<ICancellationTokenProvider>();
+		cancellation.Token.Returns(new CancellationToken(canceled: true));
+		using var scope = factory.Services.GetRequiredService<ILifetimeScope>().BeginLifetimeScope(builder =>
+			builder.RegisterInstance(cancellation).As<ICancellationTokenProvider>());
+		var store = scope.Resolve<ISalaryTemplateReadStore>();
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.GetListAsync(activeOnly: false));
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.GetComponentsAsync("excluded"));
 	}
 
 	[Fact]

@@ -5,6 +5,6 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
-	public DbSet<TransportCancellationRequest> TransportCancellationRequests { get; set; }
-	public DbSet<TransportRequestMessage> TransportRequestMessages { get; set; }
+	public DbSet<TransportCancellationRequest> TransportCancellationRequests => Set<TransportCancellationRequest>();
+	public DbSet<TransportRequestMessage> TransportRequestMessages => Set<TransportRequestMessage>();
 }

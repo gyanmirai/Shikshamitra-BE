@@ -21,6 +21,7 @@ public class AdmissionFormMasterDataValidator(AdmissionFormDataSourceRegistry so
 		{
 			var sectionFields = fields.Where(x => x.SectionId == section.Id).ToList();
 			var repeated = experience.Sections.GetValueOrDefault(section.Code)?.IsRepeatable == true;
+			if (repeated && !validator.IsSectionVisible(section, values)) continue;
 			var count = repeated ? sectionFields.Select(f => ReadMultiple(values.GetValueOrDefault(f.Code)).Count).DefaultIfEmpty(0).Max() : 1;
 			for (var index = 0; index < count; index++)
 			{

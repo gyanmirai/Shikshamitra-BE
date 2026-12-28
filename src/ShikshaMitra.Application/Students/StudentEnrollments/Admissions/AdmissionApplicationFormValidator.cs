@@ -11,6 +11,8 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public class AdmissionApplicationFormValidator(AdmissionWorkflowConditionEvaluator conditionEvaluator)
 	: ITransientDependency
 {
+	private static readonly string[] AddressKeys = ["addressLine1", "addressLine2", "city", "state", "country", "postalCode"];
+
 	public AdmissionFormValidationResult ValidateInquiry(
 		IEnumerable<AdmissionFormFieldDefinition> fields,
 		IEnumerable<AdmissionFormSectionDefinition> sections,
@@ -69,6 +71,7 @@ public class AdmissionApplicationFormValidator(AdmissionWorkflowConditionEvaluat
 		IDictionary<string, string> fieldErrors,
 		IReadOnlySet<string>? validationFieldCodes)
 	{
+		if (!IsSectionVisible(section, values)) return;
 		var rows = fields.ToDictionary(
 			field => field.Code,
 			field => ReadArray(values.GetValueOrDefault(field.Code)),
@@ -110,19 +113,40 @@ public class AdmissionApplicationFormValidator(AdmissionWorkflowConditionEvaluat
 		var visible = IsVisible(field.VisibilityRuleJson, values) && IsVisible(sectionRule, values);
 		var value = values.GetValueOrDefault(field.Code, string.Empty);
 		var conditionallyRequired = visible && !string.IsNullOrWhiteSpace(field.RequiredRuleJson) && IsVisible(field.RequiredRuleJson, values);
+		var missing = IsMissingAnswer(field.FieldType, value);
 		if (visible && !AdmissionSubmissionIdentityValidator.IsOptionalNamePart(field) &&
-			(field.Required || conditionallyRequired) && string.IsNullOrWhiteSpace(value))
+			(field.Required || conditionallyRequired) && missing)
 		{
 			var message = Message(field, "required", $"{field.Code} is required.");
 			errors.Add(message);
 			fieldErrors.TryAdd(errorKey ?? field.Code, message);
 		}
-		if (!visible || string.IsNullOrWhiteSpace(value)) return;
+		if (!visible || missing) return;
 		foreach (var error in ValidateValue(field, value))
 		{
 			errors.Add(error);
 			fieldErrors.TryAdd(errorKey ?? field.Code, error);
 		}
+	}
+
+	private static bool IsMissingAnswer(AdmissionFormFieldType type, string value)
+	{
+		if (string.IsNullOrWhiteSpace(value)) return true;
+		if (type is not (AdmissionFormFieldType.MultiSelect or AdmissionFormFieldType.AddressGroup)) return false;
+		try
+		{
+			using var document = JsonDocument.Parse(value);
+			var root = document.RootElement;
+			if (type == AdmissionFormFieldType.MultiSelect && root.ValueKind == JsonValueKind.Array)
+				return root.EnumerateArray().All(item => item.ValueKind == JsonValueKind.Null ||
+					item.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(item.GetString()));
+			if (type == AdmissionFormFieldType.AddressGroup && root.ValueKind == JsonValueKind.Object)
+				return !AddressKeys.Any(key => root.TryGetProperty(key, out var item) &&
+					item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()));
+		}
+		catch (JsonException) { }
+		// An invalid nonempty payload must still reach the normal field-type validator.
+		return false;
 	}
 
 	private static List<string> ReadArray(string? value)
@@ -150,13 +174,16 @@ public class AdmissionApplicationFormValidator(AdmissionWorkflowConditionEvaluat
 			.ToHashSet(StringComparer.OrdinalIgnoreCase);
 	}
 
+	internal bool IsSectionVisible(AdmissionFormSectionDefinition section, IReadOnlyDictionary<string, string> values) =>
+		IsVisible(section.VisibilityRuleJson, values) && IsVisible(section.StepVisibilityRuleJson, values);
+
 	private bool IsVisible(string? ruleJson, IReadOnlyDictionary<string, string> values)
 	{
 		try
 		{
 			return conditionEvaluator.Evaluate(ruleJson, values);
 		}
-		catch (JsonException)
+		catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException)
 		{
 			return false;
 		}
@@ -273,7 +300,7 @@ public class AdmissionApplicationFormValidator(AdmissionWorkflowConditionEvaluat
 		catch (JsonException) { errors.Add($"{field.Code} must contain multiple options."); }
 	}
 
-	private static List<string> ReadOptions(AdmissionFormFieldDefinition field)
+	internal static List<string> ReadOptions(AdmissionFormFieldDefinition field)
 	{
 		var result = new List<string>();
 		if (string.IsNullOrWhiteSpace(field.OptionsJson)) return result;

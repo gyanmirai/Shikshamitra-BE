@@ -8,7 +8,7 @@ using Volo.Abp.Auditing;
 namespace ShikshaMitra.Communication.Notifications;
 
 [DisableAuditing]
-public sealed record RegisterMobilePushSubscriptionDto(Guid InstallationId, [property: Required, StringLength(4096)] string Token)
+public sealed record RegisterMobilePushSubscriptionDto(Guid InstallationId, [Required, StringLength(4096)] string Token)
 {
 	public override string ToString() => nameof(RegisterMobilePushSubscriptionDto);
 }

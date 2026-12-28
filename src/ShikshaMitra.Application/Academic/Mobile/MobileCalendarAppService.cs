@@ -34,16 +34,19 @@ public class MobileCalendarAppService(MobileAcademicContextAppService context,
 		var start = new DateTime(input.Year, input.Month, 1);
 		var end = start.AddMonths(1).AddDays(-1);
 		return (await ReadDaysAsync(p, start < p.Year.StartDate ? p.Year.StartDate : start, end > p.Year.EndDate ? p.Year.EndDate : end))
-			.Where(x => x.DayType != DayType.WorkingDay).OrderBy(x => x.Date).ThenBy(x => x.Id).Select(Map).ToList();
+			.Where(IsSchoolMarker).OrderBy(x => x.Date).ThenBy(x => x.Id).Select(Map).ToList();
 	}
 
 	public async Task<MobileSchoolMarkerDto> GetMarkerAsync(Guid id, MobileAcademicInput input)
 	{
 		var p = await context.ResolveAsync(input);
-		var day = (await ReadDaysAsync(p, p.Year.StartDate, p.Year.EndDate)).SingleOrDefault(x => x.Id == id && x.DayType != DayType.WorkingDay)
+		var day = (await ReadDaysAsync(p, p.Year.StartDate, p.Year.EndDate)).SingleOrDefault(x => x.Id == id && IsSchoolMarker(x))
 			?? throw new EntityNotFoundException(typeof(AcademicCalendarDay), id);
 		return Map(day);
 	}
+
+	private static bool IsSchoolMarker(AcademicCalendarDay day) =>
+		day.DayType is not (DayType.WorkingDay or DayType.Exam);
 
 	private static MobileSchoolMarkerDto Map(AcademicCalendarDay d)
 	{

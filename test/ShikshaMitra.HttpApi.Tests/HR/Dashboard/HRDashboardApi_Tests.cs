@@ -152,7 +152,7 @@ public partial class HRDashboardApi_Tests : ShikshaMitraApiTestBase
 			var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
 			var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
 			var repository = scope.ServiceProvider.GetRequiredService<IRepository<HrDashboardPreview, Guid>>();
-			var dashboardAppService = scope.ServiceProvider.GetRequiredService<HRDashboardAppService>();
+			var previewService = scope.ServiceProvider.GetRequiredService<HRDashboardPreviewService>();
 
 			using (currentTenant.Change(tenantId))
 			using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
@@ -161,7 +161,7 @@ public partial class HRDashboardApi_Tests : ShikshaMitraApiTestBase
 					new HrDashboardPreview(scopedPreviewId, tenantId, HrDashboardKeys.Attendance, scopedKey),
 					autoSave: true);
 
-				await dashboardAppService.RefreshExistingPreviewsAsync();
+				await previewService.RefreshExistingPreviewsAsync();
 				await uow.CompleteAsync();
 			}
 		}

@@ -7,7 +7,7 @@ using Volo.Abp.Uow;
 namespace ShikshaMitra.HR.Dashboard;
 
 public class HrDashboardPreviewRefreshBackgroundJob(
-	HRDashboardAppService dashboardAppService,
+	HRDashboardPreviewService previewService,
 	ICurrentTenant currentTenant)
 	: AsyncBackgroundJob<HrDashboardPreviewRefreshJobArgs>, ITransientDependency
 {
@@ -16,7 +16,7 @@ public class HrDashboardPreviewRefreshBackgroundJob(
 	{
 		using (currentTenant.Change(args.TenantId))
 		{
-			await dashboardAppService.ExecutePreviewRefreshAsync(args);
+			await previewService.ExecutePreviewRefreshAsync(args);
 		}
 	}
 }

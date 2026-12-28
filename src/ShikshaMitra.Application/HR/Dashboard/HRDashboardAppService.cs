@@ -29,12 +29,4 @@ public class HRDashboardAppService(
 
 	public Task<HRDashboardPreviewDto> RefreshPreviewAsync(string dashboardKey) =>
 		PreviewService.RefreshPreviewAsync(dashboardKey);
-
-	[AllowAnonymous]
-	public Task RefreshExistingPreviewsAsync() =>
-		PreviewService.RefreshExistingPreviewsAsync();
-
-	[AllowAnonymous]
-	public Task ExecutePreviewRefreshAsync(HrDashboardPreviewRefreshJobArgs args) =>
-		PreviewService.ExecutePreviewRefreshAsync(args);
 }

@@ -29,7 +29,7 @@ public class HrDashboardPreviewRefreshWorker : AsyncPeriodicBackgroundWorkerBase
 		Guid? runId = null;
 		try
 		{
-			var dashboardAppService = workerContext.ServiceProvider.GetRequiredService<HRDashboardAppService>();
+			var previewService = workerContext.ServiceProvider.GetRequiredService<HRDashboardPreviewService>();
 			var unitOfWorkManager = workerContext.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
 			var tenantRepository = workerContext.ServiceProvider.GetRequiredService<ITenantRepository>();
 			var currentTenant = workerContext.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -80,7 +80,7 @@ public class HrDashboardPreviewRefreshWorker : AsyncPeriodicBackgroundWorkerBase
 					using (currentTenant.Change(tenant.Id))
 					using (var uow = unitOfWorkManager.Begin(requiresNew: true, isTransactional: false))
 					{
-						await dashboardAppService.RefreshExistingPreviewsAsync();
+						await previewService.RefreshExistingPreviewsAsync();
 						await uow.CompleteAsync();
 					}
 					queuedTenantCount++;

@@ -239,6 +239,9 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 	{
 		ObserveCommand(command);
 		ThrowInjectedFailure(command);
+		if (command.CommandText.Contains("HR_PayrollMonthLocks", StringComparison.Ordinal) &&
+			Interlocked.CompareExchange(ref _failLeaseRead, 0, 1) == 1)
+			throw new NpgsqlException("Synthetic database connection failure");
 		return ValueTask.FromResult(result);
 	}
 }

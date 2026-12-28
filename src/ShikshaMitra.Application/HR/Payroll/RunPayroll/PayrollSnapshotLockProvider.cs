@@ -1,33 +1,27 @@
 using System;
-using System.Linq;
-using System.Threading.Tasks;
+using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Volo.Abp;
-using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
-using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
-using Volo.Abp.Timing;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public class PayrollSnapshotLockProvider(
-	IRepository<PayrollMonthLock, Guid> payrollMonthLockRepository,
+	IPayrollMonthLockStore payrollMonthLockStore,
 	IServiceScopeFactory serviceScopeFactory,
 	ICurrentTenant currentTenant,
-	IDataFilter<IMultiTenant> multiTenantFilter,
 	IGuidGenerator guidGenerator,
-	IClock clock,
-	IAsyncQueryableExecuter asyncExecuter,
 	IUnitOfWorkManager unitOfWorkManager) : ITransientDependency
 {
 	private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(15);
 	private static readonly TimeSpan AcquireTimeout = TimeSpan.FromSeconds(30);
-	private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(250);
+	private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromMilliseconds(100);
+	private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(1);
 
 	public Task<T> WithMonthLockAsync<T>(string monthYear, Func<Task<T>> action) =>
 		WithMonthLockAsync(monthYear, _ => action());
@@ -69,15 +63,31 @@ public class PayrollSnapshotLockProvider(
 
 	private async Task AcquireAsync(string monthYear, Guid? tenantId, Guid ownerId)
 	{
-		var deadline = clock.Now.Add(AcquireTimeout);
-		while (clock.Now <= deadline)
+		var startedAt = Stopwatch.GetTimestamp();
+		var delay = InitialRetryDelay;
+
+		while (true)
 		{
 			if (await TryAcquireOnceAsync(monthYear, tenantId, ownerId))
 			{
 				return;
 			}
 
-			await Task.Delay(RetryDelay);
+			var remaining = AcquireTimeout - Stopwatch.GetElapsedTime(startedAt);
+			if (remaining <= TimeSpan.Zero)
+			{
+				break;
+			}
+
+			var jitterMs = Random.Shared.Next(0, 50);
+			var sleep = delay + TimeSpan.FromMilliseconds(jitterMs);
+			if (sleep > remaining)
+			{
+				sleep = remaining;
+			}
+
+			await Task.Delay(sleep);
+			delay = TimeSpan.FromMilliseconds(Math.Min(delay.TotalMilliseconds * 2, MaxRetryDelay.TotalMilliseconds));
 		}
 
 		throw new BusinessException(HRErrorCodes.PayrollMonthLockBusy)
@@ -86,84 +96,41 @@ public class PayrollSnapshotLockProvider(
 
 	private async Task<bool> TryAcquireOnceAsync(string monthYear, Guid? tenantId, Guid ownerId)
 	{
-		try
-		{
-			using var uow = unitOfWorkManager.Begin(requiresNew: true, isTransactional: true);
-			using var _ = multiTenantFilter.Disable();
-			var now = clock.Now;
-			var query = await payrollMonthLockRepository.GetQueryableAsync();
-			var existing = await asyncExecuter.FirstOrDefaultAsync(query.Where(x =>
-				x.MonthYear == monthYear &&
-				x.TenantId == tenantId));
-
-			if (existing != null)
-			{
-				if (existing.ExpiresAt > now)
-				{
-					return false;
-				}
-
-				await payrollMonthLockRepository.DeleteAsync(existing, autoSave: true);
-			}
-
-			await payrollMonthLockRepository.InsertAsync(
-				new PayrollMonthLock(
-					guidGenerator.Create(),
-					tenantId,
-					monthYear,
-					ownerId,
-					now.Add(LeaseDuration)),
-				autoSave: true);
-			await uow.CompleteAsync();
-			return true;
-		}
-		catch (Exception exception) when (IsDuplicateLease(exception))
+		using var uow = unitOfWorkManager.Begin(requiresNew: true, isTransactional: true);
+		var acquired = await payrollMonthLockStore.TryAcquireAsync(tenantId, monthYear, ownerId, LeaseDuration);
+		if (!acquired)
 		{
 			return false;
 		}
+
+		await uow.CompleteAsync();
+		return true;
 	}
 
 	private async Task ReleaseAsync(string monthYear, Guid? tenantId, Guid ownerId)
 	{
 		using var scope = serviceScopeFactory.CreateScope();
 		var scopedUnitOfWorkManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var scopedMonthLockRepository = scope.ServiceProvider.GetRequiredService<IRepository<PayrollMonthLock, Guid>>();
-		var scopedMultiTenantFilter = scope.ServiceProvider.GetRequiredService<IDataFilter<IMultiTenant>>();
-		var scopedAsyncExecuter = scope.ServiceProvider.GetRequiredService<IAsyncQueryableExecuter>();
+		var scopedLockStore = scope.ServiceProvider.GetRequiredService<IPayrollMonthLockStore>();
 
 		using var uow = scopedUnitOfWorkManager.Begin(requiresNew: true, isTransactional: true);
-		using var _ = scopedMultiTenantFilter.Disable();
-		var query = await scopedMonthLockRepository.GetQueryableAsync();
-		var existing = await scopedAsyncExecuter.FirstOrDefaultAsync(query.Where(x =>
-			x.MonthYear == monthYear &&
-			x.TenantId == tenantId && x.OwnerId == ownerId));
-		if (existing != null)
-		{
-			await scopedMonthLockRepository.DeleteAsync(existing, autoSave: true);
-		}
-
+		await scopedLockStore.ReleaseAsync(tenantId, monthYear, ownerId);
 		await uow.CompleteAsync();
-	}
-
-	private static bool IsDuplicateLease(Exception exception)
-	{
-		var cause = exception.GetBaseException();
-		return cause is System.Data.Common.DbException &&
-			cause.GetType().GetProperty("SqlState")?.GetValue(cause) as string == "23505";
 	}
 
 	private async Task RenewAsync(string monthYear, Guid? tenantId, Guid ownerId)
 	{
 		using var scope = serviceScopeFactory.CreateScope();
 		var manager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var repository = scope.ServiceProvider.GetRequiredService<IRepository<PayrollMonthLock, Guid>>();
-		var filter = scope.ServiceProvider.GetRequiredService<IDataFilter<IMultiTenant>>();
+		var lockStore = scope.ServiceProvider.GetRequiredService<IPayrollMonthLockStore>();
+
 		using var uow = manager.Begin(requiresNew: true, isTransactional: true);
-		using var disabled = filter.Disable();
-		var lease = await repository.FindAsync(x => x.MonthYear == monthYear && x.TenantId == tenantId && x.OwnerId == ownerId);
-		if (lease == null || lease.ExpiresAt <= clock.Now) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
-		lease.Renew(clock.Now.Add(LeaseDuration));
-		await repository.UpdateAsync(lease, autoSave: true);
+		var renewed = await lockStore.TryRenewAsync(tenantId, monthYear, ownerId, LeaseDuration);
+		if (!renewed)
+		{
+			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
+		}
+
 		await uow.CompleteAsync();
 	}
 }

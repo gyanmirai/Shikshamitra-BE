@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.AcademicYears;
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -15,6 +17,7 @@ namespace ShikshaMitra.TenantSettings.AcademicYears;
 [Authorize]
 public class AcademicYearAppService(
 	IAcademicYearRepository academicYearRepository,
+	IEmployeeDirectoryReader<AcademicYear> years,
 	Lazy<AcademicYearManager> academicYearManager,
 	Lazy<IUserScopeAccessService> scopeAccess)
 	:
@@ -22,6 +25,16 @@ public class AcademicYearAppService(
 			CreateUpdateAcademicYearDto>(academicYearRepository),
 		IAcademicYearsAppService
 {
+	// Keep ABP's list policy, paging, sorting and mapping. Details and writes still use the aggregate repository.
+	protected override Task<IQueryable<AcademicYear>> CreateFilteredQueryAsync(PagedAndSortedResultRequestDto input) =>
+		years.GetQueryableAsync();
+
+	// The shared year picker always orders by name. Avoid initializing the dynamic parser on first entry.
+	protected override IQueryable<AcademicYear> ApplySorting(IQueryable<AcademicYear> query, PagedAndSortedResultRequestDto input) =>
+		string.Equals(input.Sorting, nameof(AcademicYear.Name), StringComparison.OrdinalIgnoreCase)
+			? query.OrderBy(year => year.Name)
+			: base.ApplySorting(query, input);
+
 	public override async Task<AcademicYearDto> CreateAsync(CreateUpdateAcademicYearDto input)
 	{
 		await AuthorizeYearWriteAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Add);

@@ -17,6 +17,9 @@ public interface IUserScopeResolutionRepository
     Task<List<string>?> GetRoleNamesAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<Dictionary<Guid, List<string>>> GetRoleNamesByUserIdsAsync(
         IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken = default);
+	/// <summary>Returns null when the user has no unique employee record.</summary>
+	Task<bool?> FindReporteeStatusAsync(Guid userId, CancellationToken cancellationToken = default);
+	Task<bool> HasClassTeacherAssignmentAsync(Guid userId, Guid? academicYearId, CancellationToken cancellationToken = default);
     Task<List<ScopeReportingEmployee>> GetReportingHierarchyAsync(CancellationToken cancellationToken = default);
     Task<List<UserScopeAssignment>> GetAssignmentsAsync(IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken = default);
 }

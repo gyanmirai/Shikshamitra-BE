@@ -22,6 +22,12 @@ public partial class ShikshaMitraDbContext
 	protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
 	{
 		base.OnConfiguring(optionsBuilder);
+		if (_registerRead)
+		{
+			optionsBuilder.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, RegisterModelKeyFactory>();
+			optionsBuilder.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
+			return;
+		}
 		optionsBuilder.AddInterceptors(HrProtectionStorageMigration.Instance, StudentProtectionStorageMigration.Instance,
 			AdmissionApplicantContactLookupMigration.Instance);
 		SavingChanges += (_, _) =>

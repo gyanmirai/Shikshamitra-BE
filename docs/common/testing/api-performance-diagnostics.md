@@ -43,6 +43,33 @@ Action exit and response-header timings show the remaining time after the last r
 
 ## Cold startup
 
+### Comparing a startup-optimized publish
+
+The API host supports an explicit Release option for testing a platform-specific ReadyToRun publish with dynamic profile-guided optimization disabled.
+Tiered compilation remains enabled.
+Use a clean checkout and separate output directories for the control and candidate.
+The example targets Linux x64 and requires the matching runtime.
+
+```sh
+dotnet publish src/ShikshaMitra.HttpApi.Host -c Release -o ../control
+dotnet publish src/ShikshaMitra.HttpApi.Host -c Release -r linux-x64 --no-self-contained -p:StartupOptimizedPublish=true -o ../candidate
+```
+
+Verify the runtime identifier in the published dependency manifest, the native image in the host assembly and `System.Runtime.TieredPGO` in the runtime configuration before comparing builds.
+Use a supported [SDK and target combination](https://learn.microsoft.com/en-us/dotnet/core/deploying/ready-to-run#cross-platformarchitecture-restrictions) and confirm the worker architecture before deploying.
+The ordinary publish and the migration runner keep their existing settings.
+The [staging workflow](../../../.github/workflows/deploy.yml) builds a framework-dependent `win-x86` package on Windows for the 32-bit IIS worker.
+Keep the DLL entry point and use standard per-assembly ReadyToRun.
+Recheck the target and IIS configuration if the App Service platform changes.
+To roll back this build profile, restore the ordinary Release publish step and remove the profile-specific verification step together.
+Measure process launch to readiness separately from a fresh browser navigation immediately after readiness.
+Use another clean process for password sign-in and time the first page after login separately.
+Verify actual authorized data, usable controls, repeat requests and sustained concurrent response times against the ordinary publish.
+Avoid authenticated requests before the measured navigation and keep school and permission checks live throughout.
+Repeat on each target platform before adopting this option because startup and steady-state costs can differ.
+
+### Application startup and metadata
+
 During host construction, ABP generates class proxies for concrete registrations separately from interface interception.
 The [host selector](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ApplicationServiceProxies.cs) skips class generation only for direct application service subclasses in this application with no overridable methods of their own and no use of the inherited policy or localization hooks.
 Interface registrations keep their interceptors.

@@ -105,7 +105,11 @@ public partial class AttendanceRegisterRowReader
 		}
 		employeeQuery = await ApplySearchPrefilterAsync(employeeQuery, input.Search, startDate, endDate);
 
-		var employees = await asyncExecuter.ToListAsync(employeeQuery.Select(x => new EmployeeProjection
+		return await asyncExecuter.ToListAsync(ProjectEmployees(employeeQuery));
+	}
+
+	internal static IQueryable<EmployeeProjection> ProjectEmployees(IQueryable<Employee> employeeQuery) =>
+		employeeQuery.Select(x => new EmployeeProjection
 		{
 			EmployeeId = x.Id,
 			EmployeeName = ((x.FirstName ?? "") + " " + (x.LastName ?? "")).Trim(),
@@ -113,15 +117,14 @@ public partial class AttendanceRegisterRowReader
 			MobileNo = x.MobileNo,
 			Department = x.Department,
 			EmployeeGroup = x.EmployeeGroup,
+			GenderType = x.GenderType,
 			RoleId = x.RoleId,
 			DateOfJoining = x.DateOfJoining,
 			CreationTime = x.CreationTime,
 			EmployeeStatusType = x.EmployeeStatusType,
 			StatusLastChangedAt = x.StatusLastChangedAt,
 			StatusEffectiveDate = x.StatusEffectiveDate
-		}));
-		return employees;
-	}
+		});
 
 	private async Task<IQueryable<Employee>> ApplySearchPrefilterAsync(
 		IQueryable<Employee> employeeQuery,

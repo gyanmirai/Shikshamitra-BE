@@ -50,7 +50,7 @@ public class EmployeeDirectoryModel_Tests
 		Assert.Same(ordinary.Model, nextWrite.Model);
 	}
 
-	private static void VerifyMappings(IModel full, IModel model, string contextName)
+	internal static void VerifyMappings(IModel full, IModel model, string contextName, Type? extraTenantFilter = null)
 	{
 		Assert.NotSame(full, model);
 		Assert.Null(model.FindEntityType(typeof(HrReportRun)));
@@ -66,9 +66,18 @@ public class EmployeeDirectoryModel_Tests
 			Assert.NotNull(expected);
 			Assert.Equal(expected.GetSchema(), entity.GetSchema());
 			Assert.Equal(expected.GetTableName(), entity.GetTableName());
-			Assert.Equal(expected.GetDeclaredQueryFilters().Select(f => f.Expression?.ToString()),
-				entity.GetDeclaredQueryFilters().Select(f => f.Expression?.ToString()
-					.Replace(contextName, nameof(ShikshaMitraDbContext))));
+			if (entity.ClrType == extraTenantFilter && !expected.GetDeclaredQueryFilters().Any())
+			{
+				var filter = Assert.Single(entity.GetDeclaredQueryFilters()).Expression!.ToString();
+				Assert.Contains("IsMultiTenantFilterEnabled", filter);
+				Assert.Contains("CurrentTenantId", filter);
+			}
+			else
+			{
+				Assert.Equal(expected.GetDeclaredQueryFilters().Select(f => f.Expression?.ToString()),
+					entity.GetDeclaredQueryFilters().Select(f => f.Expression?.ToString()
+						.Replace(contextName, nameof(ShikshaMitraDbContext))));
+			}
 			foreach (var column in entity.GetProperties())
 			{
 				var original = expected.FindProperty(column.Name)!;

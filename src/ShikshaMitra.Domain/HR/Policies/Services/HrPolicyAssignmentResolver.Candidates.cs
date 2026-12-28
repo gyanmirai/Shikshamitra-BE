@@ -9,6 +9,13 @@ namespace ShikshaMitra.HR.Policies;
 
 public partial class HrPolicyAssignmentResolver
 {
+	internal async Task<bool> HasNoBatchAssignmentsAsync(Guid year, DateTime from, DateTime through)
+	{
+		if (batchAssignmentsByTarget == null || batchPeriod is not { } period || from < period.Start || through > period.End || through < from)
+			return false;
+		return (await ReadBatchCandidatesAsync(year, period, default)).Count == 0;
+	}
+
 	private async Task<List<HrPolicyAssignment>> ReadCandidatesAsync(
 		Guid year, DateTime date, List<string> targetKeys, CancellationToken cancellationToken)
 	{
@@ -69,8 +76,11 @@ public partial class HrPolicyAssignmentResolver
 		var key = (academicYearId, employee.Id);
 		if (!batchRankedAssignments!.TryGetValue(key, out var ranked))
 		{
-			var batchTargetKeys = await GetTargetKeysAsync(employee, null, academicYearId, cancellationToken);
 			var byTarget = await ReadBatchCandidatesAsync(academicYearId, period, cancellationToken);
+			// No effective assignments means no current or historic membership can change the result.
+			if (byTarget.Count == 0)
+				return batchRankedAssignments[key] = new Ranked([], new DatedPolicyMembership([], []));
+			var batchTargetKeys = await GetTargetKeysAsync(employee, null, academicYearId, cancellationToken);
 			var rows = batchTargetKeys.All.OrderByDescending(target => target.Specificity)
 				.GroupBy(target => target.Specificity)
 				.SelectMany(tier => tier.SelectMany(target => byTarget[target.TargetKey].Where(candidate => candidate.TargetType == target.TargetType))

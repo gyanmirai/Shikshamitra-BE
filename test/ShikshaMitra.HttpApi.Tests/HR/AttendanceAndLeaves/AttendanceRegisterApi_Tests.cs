@@ -40,6 +40,41 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 {
 	private const string RegisterUrl = "/api/hr/attendance/register";
 
+	private sealed class SharedCalendar(AttendanceCaptureMode mode) : IAttendanceSummaryCalendarReader
+	{
+		public Task<AttendanceSummaryCalendar?> TryReadSharedAsync(DateOnly start, DateOnly end) =>
+			Task.FromResult<AttendanceSummaryCalendar?>(new(mode, new Dictionary<DateOnly, string>()));
+	}
+
+	[Fact]
+	public async Task Shared_capture_counts_only_incomplete_present_marks_without_returning_one_row_per_missing_date()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var day = SeededAttendanceCalendar.WorkingDay;
+		var employee = await CreateActiveRegisterEmployeeAsync($"Shared{Guid.NewGuid():N}", day.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+		await SeedAttendanceAsync(employee.Id, day, null);
+		await SeedAttendanceAsync(employee.Id, day.AddDays(1), null, timeIn: new TimeOnly(9, 0));
+		await SeedAttendanceAsync(employee.Id, day.AddDays(2), null, timeIn: new TimeOnly(9, 0), timeOut: new TimeOnly(17, 0));
+		await SeedAttendanceAsync(employee.Id, day.AddDays(3), null, status: EmployeeAttendanceStatusType.HalfDayLeave);
+		await SeedAttendanceAsync(employee.Id, day.AddDays(4), null, status: EmployeeAttendanceStatusType.FullDayLeave);
+
+		using var scope = Factory.Services.CreateScope();
+		using var school = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var input = new GetGroupedAttendanceRegisterInput { IncludeDays = false, EmployeeId = employee.Id };
+		foreach (var mode in Enum.GetValues<AttendanceCaptureMode>())
+		{
+			var reader = ActivatorUtilities.CreateInstance<AttendanceRegisterRowReader>(scope.ServiceProvider, new SharedCalendar(mode));
+			var batches = await reader.LoadBatchesAsync(input, day, day.AddDays(4),
+				new UserScopeContext { HasWildcardAcademicYear = true }, aggregate: true);
+			var summaries = Assert.IsType<RegisterSummaries>(batches.Summaries);
+			summaries.IncompletePunches.ShouldBeEmpty();
+			var totals = summaries.ByEmployee[employee.Id];
+			totals.Present.ShouldBe(3);
+			totals.MissingPunch.ShouldBe(mode == AttendanceCaptureMode.ManualStatus ? 0 : 2);
+		}
+	}
+
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Compact_register_matches_detail_for_mixed_employment_periods_policies_and_filters()
@@ -57,9 +92,17 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		await SeedAttendanceAsync(whole.Id, day.AddDays(1), null, status: EmployeeAttendanceStatusType.HalfDayLeave);
 		await SeedAttendanceAsync(whole.Id, day.AddDays(2), null, status: EmployeeAttendanceStatusType.FullDayLeave);
 		await SeedAttendanceAsync(joining.Id, day.AddDays(2), null, timeIn: new TimeOnly(9, 0), timeOut: new TimeOnly(17, 0));
+		await SeedAttendanceAsync(joining.Id, day.AddDays(3), null, timeIn: new TimeOnly(9, 0));
+		await AssignCapturePolicyAsync(joining.Id, day.AddDays(4), AttendanceCaptureMode.ManualStatus);
+		await SeedAttendanceAsync(joining.Id, day.AddDays(4), null);
 
 		var query = $"{RegisterUrl}/grouped?search={marker}&startDate={day:yyyy-MM-dd}&endDate={day.AddDays(32):yyyy-MM-dd}";
-		foreach (var filter in new[] { "", "&exceptionFilter=Absent", "&status=HalfDayLeave", "&payrollState=Editable", "&skipCount=1&maxResultCount=1" })
+		foreach (var filter in new[]
+		{
+			"", "&exceptionFilter=Absent", "&exceptionFilter=MissingPunch", "&status=HalfDayLeave",
+			"&payrollState=Editable", "&skipCount=1&maxResultCount=1", "&sorting=department%20desc",
+			"&sorting=present%20asc&skipCount=1&maxResultCount=1"
+		})
 		{
 			var detail = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>($"{query}{filter}&includeDays=true", JsonOptions))!;
 			var compact = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>($"{query}{filter}&includeDays=false", JsonOptions))!;
@@ -67,6 +110,7 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 			{
 				compact.TotalCount.ShouldBe(3);
 				compact.Items.Single(x => x.EmployeeId == joining.Id).RecordedDays.ShouldBe(31);
+				compact.Items.Single(x => x.EmployeeId == joining.Id).MissingPunch.ShouldBe(1);
 				compact.Items.Single(x => x.EmployeeId == manual.Id).MissingPunch.ShouldBe(0);
 				compact.Summary.Absent.ShouldBe(1);
 				compact.Summary.HalfDay.ShouldBe(1);
@@ -1026,9 +1070,11 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		payload.Summary.StaffCount.ShouldBe(0);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Grouped_Register_Should_Only_Return_Employees_In_UserScope_Stage()
+	public async Task Grouped_Register_Should_Only_Return_Employees_In_UserScope_Stage(bool includeDays)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
@@ -1051,8 +1097,9 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		scopedClient.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
 			ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View);
 
-		var response = await scopedClient.GetAsync(
-			$"{RegisterUrl}/grouped?startDate={attendanceDate:yyyy-MM-dd}&endDate={attendanceDate:yyyy-MM-dd}&search={Uri.EscapeDataString(marker)}&skipCount=0&maxResultCount=50");
+		var query = $"{RegisterUrl}/grouped?startDate={attendanceDate:yyyy-MM-dd}&endDate={attendanceDate:yyyy-MM-dd}" +
+			$"&search={Uri.EscapeDataString(marker)}&skipCount=0&maxResultCount=50&includeDays={includeDays}";
+		var response = await scopedClient.GetAsync(query);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 
 		var payload = await response.Content.ReadFromJsonAsync<GroupedAttendanceRegisterResponse>(JsonOptions)
@@ -1060,14 +1107,18 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 
 		payload.TotalCount.ShouldBe(1);
 		payload.Items.Single().EmployeeId.ShouldBe(inScopeEmployee.Id);
-		payload.Items.Single().Days.Single().EducationMediumStageId.ShouldBe(seeded.CurrentYearStageId);
+		payload.Items.Single().EducationMediumStageId.ShouldBe(seeded.CurrentYearStageId);
+		if (includeDays) payload.Items.Single().Days.Single().EducationMediumStageId.ShouldBe(seeded.CurrentYearStageId);
+		else payload.Items.Single().Days.ShouldBeEmpty();
 		payload.Items.ShouldNotContain(x => x.EmployeeId == outOfScopeEmployee.Id);
 		payload.Summary.StaffCount.ShouldBe(1);
 		payload.Summary.Present.ShouldBe(1);
 
-		var deniedResponse = await scopedClient.GetAsync(
-			$"{RegisterUrl}/grouped?startDate={attendanceDate:yyyy-MM-dd}&endDate={attendanceDate:yyyy-MM-dd}&educationMediumStageId={seeded.OtherYearStageId:D}&search={Uri.EscapeDataString(marker)}&skipCount=0&maxResultCount=50");
+		var deniedResponse = await scopedClient.GetAsync($"{query}&educationMediumStageId={seeded.OtherYearStageId:D}");
 		await deniedResponse.ShouldRejectAsync("HR:Attendance:020306", HttpStatusCode.Forbidden);
+		var deniedList = await scopedClient.GetAsync(
+			$"{query}&educationMediumStageIds[0]={seeded.CurrentYearStageId:D}&educationMediumStageIds[1]={seeded.OtherYearStageId:D}");
+		await deniedList.ShouldRejectAsync("HR:Attendance:020306", HttpStatusCode.Forbidden);
 	}
 
 	[Fact]

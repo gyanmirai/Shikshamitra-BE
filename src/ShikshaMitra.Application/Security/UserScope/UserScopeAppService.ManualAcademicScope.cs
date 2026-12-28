@@ -53,7 +53,7 @@ public partial class UserScopeAppService
 	private async Task ValidateManualScopeTargetAsync(Guid userId, Guid yearId, CancellationToken cancellation)
 	{
 		var tenantId = CurrentTenant.Id;
-		var user = await _userRepository.FindAsync(userId, includeDetails: false, cancellationToken: cancellation);
+		var user = await _userRepository.Value.FindAsync(userId, includeDetails: false, cancellationToken: cancellation);
 		if (user == null || user.TenantId != tenantId)
 			throw new EntityNotFoundException(typeof(IdentityUser), userId);
 		if (!await AsyncExecuter.AnyAsync((await _academicYearRepository.GetQueryableAsync())
@@ -64,7 +64,7 @@ public partial class UserScopeAppService
 	private async Task<List<UserScopeAssignment>> GetManualAssignmentsAsync(Guid userId, Guid yearId, CancellationToken cancellation)
 	{
 		var tenantId = CurrentTenant.Id;
-		var query = (await _scopeRepository.GetQueryableAsync()).Where(row => row.TenantId == tenantId &&
+		var query = (await _scopeRepository.Value.GetQueryableAsync()).Where(row => row.TenantId == tenantId &&
 			row.UserId == userId && row.RoleName == null && row.AcademicYearId == yearId && row.IsActive && !row.IsDeleted);
 		var assignments = await AsyncExecuter.ToListAsync(query.OrderBy(row => row.Id), cancellation);
 		return assignments.Where(row => !AcademicPermissionUserScopeSyncer.IsDerivedScope(row)).ToList();

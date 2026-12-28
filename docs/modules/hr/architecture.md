@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-27
+updated_on: 2026-12-28
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -58,6 +58,23 @@ Under that lock, the posting query reads current staff and dated shifts and chec
 Only a single-date device insert with no later complete punches can omit the follow-up search for late penalties.
 Attendance pages check assignment candidates with the school year and load unambiguous defaults with their work calendars.
 Missing or duplicate defaults use the normal resolver to preserve validation errors.
+
+For grouped attendance with `includeDays=false`, the first eligible request uses the regular EF model if it is ready or selects the smaller summary model for the lifetime of the host.
+Only the model choice is shared.
+The summary model prepares its mappings independently after startup and runs in a read-only unit of work with the same school and soft-delete filters.
+Each request checks current access and resolves the authorized roster before computing totals or paging.
+Requests for individual days and calls inside a transaction retain the regular context.
+
+The summary checks for one covering school year through payroll month end and unambiguous active defaults for attendance, payroll and leave.
+Attendance and payroll must share an active default calendar without payroll overrides.
+When policies are assigned, the reader checks each distinct policy pair for the whole period through month end.
+Every pair must use the default capture mode, an active calendar shared by its attendance and payroll policies, default leave and no applicable payroll override.
+Only identical holiday names and dates across all those calendars can bypass individual assignment resolution.
+A moved or excluded holiday suppresses the original date only on the calendar that defines the override.
+The comparison runs on each summary request after roster authorization.
+Other configurations use the existing resolver, including its validation of incomplete policy data.
+Missing punch counts require capture rules only for incomplete present marks.
+
 `AttendanceLockReader` serves register and write checks without loading report calendars or stage names.
 The payroll check reads finalized slips, locked snapshots and day locks together, preserving payroll, future-date and day-lock error order.
 The write guard still checks staff holidays on every posting.

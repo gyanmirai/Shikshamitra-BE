@@ -34,6 +34,17 @@ public class HrAttendanceWorkCalendarResolver(
 			assignmentResolver.HasSameBatchAttendancePolicy(employeeId, year.Value, first, last);
 	}
 
+	// Only a single year covering the entire window can use one set of defaults.
+	// Callers include payroll month end, even when the requested register ends earlier.
+	public Task<bool> HasOnlyDefaultPoliciesAsync(DateOnly start, DateOnly end)
+	{
+		var first = start.ToDateTime(TimeOnly.MinValue);
+		var last = end.ToDateTime(TimeOnly.MinValue);
+		return batchYears is [var year] && year.StartDate <= first && year.EndDate >= last
+			? assignmentResolver.HasNoBatchAssignmentsAsync(year.Id, first, last)
+			: Task.FromResult(false);
+	}
+
 	private Guid? BatchYearId(DateTime date)
 	{
 		foreach (var year in batchYears!)

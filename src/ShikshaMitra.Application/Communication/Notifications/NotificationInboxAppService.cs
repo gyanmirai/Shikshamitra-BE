@@ -197,6 +197,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		var isDirectNotice = !row.DispatchId.HasValue && row.SourceType is
 			NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource;
 		var isAppointment = row.SourceType == NotificationInboxItem.AppointmentSource;
+		var isTransportRiderNotice = row.StudentId.HasValue && TransportNotificationEventKeys.IsGuardianSource(row.SourceType);
 		var link = entry.HasAnnouncementDocuments
 			? $"/dashboard?openNotifications=1&announcementDocuments={row.Id:D}"
 			: SafeLink(row.RelativeLink);
@@ -206,10 +207,10 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 			HasAnnouncementDocuments = entry.HasAnnouncementDocuments,
 			Category = isDirectNotice ? row.SourceType : GetCategory(entry.EventKey),
 			AnnouncementPriority = entry.AnnouncementPriority?.ToString(),
-			SourceType = studentSource || isLifecycle || financeSource || isAppointment ? row.SourceType : null,
-			SourceId = studentSource || isLifecycle || financeSource || isAppointment ? row.SourceId : null,
-			StudentId = studentSource || financeSource || isAppointment ? row.StudentId : null,
-			EventKey = hasGuardianRecord || isDigest || isLifecycle || financeSource || financeAuditEvent ? entry.EventKey : null,
+			SourceType = studentSource || isLifecycle || financeSource || isAppointment || isTransportRiderNotice ? row.SourceType : null,
+			SourceId = studentSource || isLifecycle || financeSource || isAppointment || isTransportRiderNotice ? row.SourceId : null,
+			StudentId = studentSource || financeSource || isAppointment || isTransportRiderNotice ? row.StudentId : null,
+			EventKey = hasGuardianRecord || isDigest || isLifecycle || financeSource || financeAuditEvent || isTransportRiderNotice ? entry.EventKey : null,
 			SchoolDate = hasGuardianRecord ? (entry.AttendanceDate, entry.LeaveStart) switch
 			{
 				(DateTime date, _) => DateOnly.FromDateTime(date),
@@ -302,7 +303,9 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 					item.SourceType != FinanceNotificationEventKeys.PaymentSource && item.SourceType != FinanceNotificationEventKeys.FeeSource &&
 					item.SourceType != TransportNotificationEventKeys.Source && item.SourceType != TransportNotificationEventKeys.MemberSource &&
 					item.SourceType != TransportNotificationEventKeys.AttendanceSource && item.SourceType != TransportNotificationEventKeys.FeeSource) ||
-					(owner.IsVerifiedPortalAccount && revision.RecipientKind == "Guardian")) &&
+					(owner.IsVerifiedPortalAccount && (revision.RecipientKind == "Guardian" ||
+					 revision.RecipientKind == "StudentAccount" && (item.SourceType == TransportNotificationEventKeys.Source ||
+						item.SourceType == TransportNotificationEventKeys.MemberSource || item.SourceType == TransportNotificationEventKeys.AttendanceSource)))) &&
 				(item.SourceType != FinanceNotificationEventKeys.PaymentSource ||
 					(revision.EventKey == FinanceNotificationEventKeys.ReceiptIssued ? canViewReceipts : canViewPayments)) &&
 				(item.SourceType != FinanceNotificationEventKeys.FeeSource || canViewPayments) &&

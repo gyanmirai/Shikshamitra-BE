@@ -27,7 +27,7 @@ public interface ITransportNotificationHistoryAppService : IApplicationService
 }
 
 public sealed record SaveTransportNotificationRuleDto(AcademicNotificationScopeDto Scope, bool Enabled,
-	Guid? TemplateId, string? ConcurrencyStamp);
+	Guid? TemplateId, string? ConcurrencyStamp, bool IncludeStudentAccount = false, Guid? StudentTemplateId = null);
 
 public sealed class TransportNotificationHistoryQuery : PagedResultRequestDto
 {

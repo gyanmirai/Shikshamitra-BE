@@ -3,7 +3,7 @@ module: hr
 domain: references
 content_type: Reference
 status: canonical
-updated_on: 2026-12-24
+updated_on: 2026-12-28
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -148,15 +148,26 @@ Preserve deployment files, attendance, employee records, payroll evidence and of
 
 ## Operational-query population capture
 
-The read-only operational endpoint and table export share the owning authorized readers, server field catalog and projection. Legacy endpoint inputs remain compatible. Criteria are applied to a complete bounded server capture, not a loaded browser page and not SQL predicate pushdown. A transactional snapshot covers the capture. Reader ordering has stable ID ties; raw numeric enum/editing envelopes are preserved. ESI calculates one authorized model per capture and slices that model for source batches. Its existing view/configuration-draft permissions still apply.
+The read-only operational endpoint and table export share the owning authorized readers, server field catalog and projection.
+A transactional snapshot covers each interactive query, including the count and page.
+Reader ordering has stable ID ties and preserves numeric enums in the editing response.
+ESI calculates one authorized model per capture and slices that model for source batches.
+Its existing view and configuration draft permissions still apply.
+
+For interactive staff onboarding, `EmployeeApplicationAppService.GetListAsync` checks the school scope and counts the native search and status results before applying any header criteria.
+Within the framework page limit, `EmployeeApplicationTableInput` supports status alternatives, one school-local minute comparison per timestamp and ordering on submission and expiry.
+Both before and after include the selected minute.
+Ascending submission order puts missing times first, and equal keys retain creation time descending and ID ascending.
+Global display search, composite fields, status sorting, repeated timestamp predicates and ambiguous or nonexistent local minutes keep the entire request on the capture path.
+Complete exports keep the same display comparison and full population capture.
 
 The configured cap is 500,000 source rows.
 Staff directory capture uses batches of up to 1,000 rows within the framework paging limit and retains the directory's first name, last name and ID ordering.
 Other sources continue to use batches of 100 rows.
 Interactive directory reads without table criteria still request only the selected page.
 An over-cap population, changing total or incomplete page sequence during criteria capture returns an error with no partial result.
-Header filters apply after capture, so narrow the period, staff, organization or domain search first.
-Every new query request recaptures its population.
+For criteria that require display capture, narrow the period, staff, organization or domain search first.
+Each request rechecks its authorized population.
 The XLSX writer streams worksheet XML into the compressed package, avoiding a second in-memory workbook model.
 Text stays literal, including formula-like values.
 Only strings requiring SpreadsheetML escapes use the shared string part.
@@ -170,4 +181,7 @@ Column criteria retain their displayed meaning: staff names include the identifi
 
 The I-card selection source is query-only: it reuses the authorized staff reader and exposes only name/designation/readiness criteria. Generic table-export creation rejects it, and captured-export access rejects legacy selection artifacts before scope/captured-identity checks, including old artifacts with empty identity lists. The existing selected-card/PDF workflow and its permissions remain authoritative. Adding a query source does not grant export admission.
 
-The latest capture fixture includes a unique visible email per onboarding row and its composite query value. Its allocation totals exceed the earlier name-only fixture (about 37 MB / 99 MB); that comparison includes a payload change and is not an isolated query-engine benchmark. The endpoint still captures every scoped row before global criteria, so source-reader/database latency and large DTOs can dominate. The cap remains a safety limit rather than an interactive-latency guarantee.
+The capture fixture includes a unique visible email per onboarding row and its composite query value.
+Its allocation totals exceed the earlier name-only fixture (about 37 MB / 99 MB) because the payload changed.
+The capture path still reads every scoped row before global criteria, so source-reader latency and large DTOs can dominate.
+The population limit does not guarantee interactive latency.

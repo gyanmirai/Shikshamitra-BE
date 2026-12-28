@@ -6,23 +6,33 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
+using ShikshaMitra.HostTenants;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
+using Volo.Abp.Authorization.Permissions;
+using Volo.Abp.FeatureManagement;
+using Volo.Abp.Features;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Diagnostics;
 
 /// <summary>Prepares process metadata without opening a connection or running a school operation.</summary>
-public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<HrReadActivationWarmup> logger) : BackgroundService
+public sealed class HrReadActivationWarmup(
+	IServiceScopeFactory scopes, ILogger<HrReadActivationWarmup> logger,
+	AttendanceRegisterModelChoice registerModel, IHostApplicationLifetime lifetime) : BackgroundService
 {
 	private readonly Lock _startLock = new();
 
@@ -37,9 +47,38 @@ public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<
 	protected override Task ExecuteAsync(CancellationToken stoppingToken)
 	{
 		// Model construction and service activation are synchronous. Use separate scopes and
-		// let the host track both tasks without delaying unrelated requests or health checks.
+		// let the host track preparation without delaying unrelated requests or health checks.
 		var models = Task.Run(() => PrepareModelsAsync(stoppingToken), stoppingToken);
-		return Task.WhenAll(models, ActivateServicesAsync(stoppingToken));
+		return Task.WhenAll(models, PrepareSummaryAsync(stoppingToken), ActivateServicesAsync(stoppingToken));
+	}
+
+	private async Task PrepareSummaryAsync(CancellationToken token)
+	{
+		// This model has its own EF provider. Build it after startup without competing
+		// for the main model lock or deciding which model a later request should use.
+		var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		using var registration = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
+		await started.Task.WaitAsync(token);
+		if (!registerModel.MayUseSummary) return;
+		await PrepareInScopeAsync("Attendance summary model", token, async services =>
+		{
+			using var read = AttendanceSummaryRead.Begin(services.GetRequiredService<IUnitOfWorkManager>());
+			var context = read.ServiceProvider.GetRequiredService<ShikshaMitraDbContext>();
+			var model = context.Model;
+			token.ThrowIfCancellationRequested();
+			_ = model.GetRelationalModel();
+			// The read-only metadata unit has no writes. Close it even if optional translation fails.
+			try
+			{
+				if (Environment.ProcessorCount > 1) await SchoolReadPlans.PrepareGroupsAsync(context, token);
+				if (Environment.ProcessorCount > 1 && registerModel.MayUseSummary)
+					await AttendanceSummaryPlans.PrepareAsync(context, token);
+			}
+			finally
+			{
+				await read.CompleteAsync(token);
+			}
+		});
 	}
 
 	private async Task PrepareModelsAsync(CancellationToken token)
@@ -48,9 +87,9 @@ public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<
 		// small model priority before building the main model in the background.
 		await PrepareAsync<SettingManagementDbContext>("Settings model", token, static context => _ = context.Model);
 		// School and account checks precede the endpoint and can overlap the main model build.
-		await PrepareAsync<AccessReadDbContext>("Access model", token, static context => _ = context.Model.GetRelationalModel());
-		await PrepareAsync<AuthenticationDbContext>("Authentication model", token, static context => _ = context.Model.GetRelationalModel());
-		await PrepareAsync<EmployeeDirectoryDbContext>("Directory model", token, static context => _ = context.Model.GetRelationalModel());
+		await PrepareEntryModelAsync<AccessReadDbContext>("Access model", token, SchoolReadPlans.PrepareAsync);
+		await PrepareEntryModelAsync<AuthenticationDbContext>("Authentication model", token, SchoolReadPlans.PrepareAsync);
+		await PrepareEntryModelAsync<EmployeeDirectoryDbContext>("Directory model", token, SchoolReadPlans.PrepareAsync);
 		// Client validation and the audit write after a grant both need their own
 		// mappings before the full model takes the shared EF model lock.
 		await PrepareAsync<OpenIddictDbContext>("OpenIddict model", token, static context => _ = context.Model.GetRelationalModel());
@@ -60,13 +99,44 @@ public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<
 			var model = context.Model;
 			token.ThrowIfCancellationRequested();
 			_ = model.GetRelationalModel();
+			registerModel.RegularModelReady();
 		});
 	}
 
+	// Use the same disposable scope as the model. Only prepare asynchronous reads on multi-core hosts.
+	private Task PrepareEntryModelAsync<T>(string name, CancellationToken token, Func<T, CancellationToken, ValueTask> prepare)
+		where T : DbContext => PrepareInScopeAsync(name, token, async services =>
+		{
+			var db = services.GetRequiredService<T>();
+			_ = db.Model.GetRelationalModel();
+			if (Environment.ProcessorCount > 1) await prepare(db, token);
+		});
+
 	private async Task ActivateServicesAsync(CancellationToken token)
 	{
+		// Prepare only the proxies needed for school access. The request still
+		// evaluates the current permissions and feature values in its own scope.
+		if (Environment.ProcessorCount > 1)
+		{
+			await PrepareAsync<IFeatureValueRepository>("Feature values", token);
+			await PrepareAsync<IHostSessionAppService>("Session context", token);
+			// Generate the configured provider proxies in a disposable scope. Leave
+			// the live managers' lazy provider lists and all access reads to requests.
+			await PrepareAsync<IFeatureChecker>("Feature checker", token);
+			await PrepareInScopeAsync("Access providers", token, services =>
+			{
+				foreach (var type in services.GetRequiredService<IOptions<AbpFeatureOptions>>().Value.ValueProviders)
+					_ = services.GetRequiredService(type);
+				foreach (var type in services.GetRequiredService<IOptions<AbpPermissionOptions>>().Value.ValueProviders)
+					_ = services.GetRequiredService(type);
+				return Task.CompletedTask;
+			});
+		}
+
 		await PrepareAsync<IPayrollPreviewRunAppService>("Run Payroll", token);
 		await PrepareAsync<IAttendanceRegisterAppService>("Attendance register", token);
+		// Both the register and staff search resolve this builder lazily on the first scoped roster.
+		if (Environment.ProcessorCount > 1) await PrepareAsync<HrEmployeeScopedQueryBuilder>("Staff scope", token);
 		await PrepareAsync<IHrReportingWorkspaceAppService>("Report workspace", token);
 		await PrepareAsync<IHrTableExportAppService>("Table export", token);
 		await PrepareAsync<IEmployeeSearchAppService>("Staff directory", token);
@@ -78,16 +148,22 @@ public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<
 		await PrepareAsync<INotificationInboxAppService>("Inbox", token);
 	}
 
-	private async Task PrepareAsync<T>(string name, CancellationToken cancellationToken, Action<T>? prepare = null)
-		where T : class
+	private Task PrepareAsync<T>(string name, CancellationToken cancellationToken, Action<T>? prepare = null)
+		where T : class => PrepareInScopeAsync(name, cancellationToken, services =>
+		{
+			var service = services.GetRequiredService<T>();
+			prepare?.Invoke(service);
+			return Task.CompletedTask;
+		});
+
+	private async Task PrepareInScopeAsync(string name, CancellationToken cancellationToken, Func<IServiceProvider, Task> prepare)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 		var timer = Stopwatch.StartNew();
 		try
 		{
 			await using var scope = scopes.CreateAsyncScope();
-			var service = scope.ServiceProvider.GetRequiredService<T>();
-			prepare?.Invoke(service);
+			await prepare(scope.ServiceProvider);
 		}
 		catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
 		{

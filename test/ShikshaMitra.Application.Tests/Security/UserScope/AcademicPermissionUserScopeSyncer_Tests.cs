@@ -339,6 +339,13 @@ public class AcademicPermissionUserScopeSyncer_Tests
 
 			await WithUnitOfWorkAsync(() => _syncer.SyncAsync());
 			(await WithUnitOfWorkAsync(() => _classTeacherAccessService.HasAssignmentAsync(user.Id))).ShouldBeTrue();
+			(await WithUnitOfWorkAsync(() => _classTeacherAccessService.HasAssignmentInYearAsync(user.Id, hierarchy.AcademicYearId))).ShouldBeTrue();
+			(await WithUnitOfWorkAsync(() => _classTeacherAccessService.HasAssignmentInYearAsync(user.Id, Guid.NewGuid()))).ShouldBeFalse();
+			using (_currentTenant.Change(Guid.NewGuid()))
+			{
+				(await WithUnitOfWorkAsync(() => _classTeacherAccessService.HasAssignmentAsync(user.Id))).ShouldBeFalse();
+				(await WithUnitOfWorkAsync(() => _classTeacherAccessService.HasAssignmentInYearAsync(user.Id, hierarchy.AcademicYearId))).ShouldBeFalse();
+			}
 
 			var scope = (await _scopeRepository.GetListAsync(x => x.UserId == user.Id)).Single();
 			scope.AcademicYearId.ShouldBe(hierarchy.AcademicYearId);
@@ -375,6 +382,8 @@ public class AcademicPermissionUserScopeSyncer_Tests
 
 			await WithUnitOfWorkAsync(() => _classTeacherRepository.DeleteAsync(assignment, autoSave: true));
 			await WithUnitOfWorkAsync(() => _syncer.SyncAsync());
+			(await WithUnitOfWorkAsync(() => _classTeacherAccessService.HasAssignmentAsync(user.Id))).ShouldBeFalse();
+			(await WithUnitOfWorkAsync(() => _classTeacherAccessService.HasAssignmentInYearAsync(user.Id, hierarchy.AcademicYearId))).ShouldBeFalse();
 
 			var scope = (await _scopeRepository.GetListAsync(x =>
 				x.UserId == user.Id &&

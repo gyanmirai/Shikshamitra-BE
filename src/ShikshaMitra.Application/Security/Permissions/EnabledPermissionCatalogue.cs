@@ -16,22 +16,30 @@ internal static class EnabledPermissionCatalogue
 		IPermissionDefinitionManager definitions, ISimpleStateCheckerManager<PermissionDefinition> checker, MultiTenancySides side)
 	{
 		var groups = await definitions.GetGroupsAsync();
-		var candidates = groups.Select(group => (Group: group,
-			Permissions: group.GetPermissionsWithChildren().Where(p => p.MultiTenancySide.HasFlag(side)).ToList())).ToList();
+		var candidates = new List<(PermissionGroupDefinition Group, List<PermissionDefinition> Permissions)>();
 		var checks = new HashSet<PermissionDefinition>();
-		foreach (var permission in candidates.SelectMany(group => group.Permissions))
+		foreach (var group in groups)
 		{
-			for (var current = permission; current != null && current.IsEnabled; current = current.Parent)
-				checks.Add(current);
+			var permissions = new List<PermissionDefinition>();
+			foreach (var permission in group.GetPermissionsWithChildren())
+			{
+				if (!permission.MultiTenancySide.HasFlag(side)) continue;
+				permissions.Add(permission);
+				// A previous visit already collected that definition's enabled ancestors for this batch.
+				for (var current = permission; current != null && current.IsEnabled; current = current.Parent)
+					if (!checks.Add(current)) break;
+			}
+			if (permissions.Count != 0) candidates.Add((group, permissions));
 		}
+
 		var states = await checker.IsEnabledAsync(checks.ToArray());
-		bool Enabled(PermissionDefinition permission)
+		bool Disabled(PermissionDefinition permission)
 		{
 			for (var current = permission; current != null; current = current.Parent)
-				if (!current.IsEnabled || !states[current]) return false;
-			return true;
+				if (!current.IsEnabled || !states[current]) return true;
+			return false;
 		}
-		foreach (var group in candidates) group.Permissions.RemoveAll(permission => !Enabled(permission));
+		foreach (var group in candidates) group.Permissions.RemoveAll(Disabled);
 		candidates.RemoveAll(group => group.Permissions.Count == 0);
 		return candidates;
 	}

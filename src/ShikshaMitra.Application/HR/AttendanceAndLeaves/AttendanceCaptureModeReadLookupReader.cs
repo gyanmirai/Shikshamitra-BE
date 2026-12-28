@@ -37,14 +37,30 @@ public class AttendanceCaptureModeReadLookupReader(
 		(await ResolveRulesAsync(employeeIds, dates, new(fallback, ManualCorrectionAllowed: true)))
 			.ToDictionary(x => x.Key, x => x.Value.Mode);
 
+	internal async Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveIncompleteAsync(
+		IReadOnlyList<IEmployeeGroupCandidate> roster, IEnumerable<(Guid EmployeeId, DateOnly Date)> incomplete)
+	{
+		var dates = incomplete.ToLookup(key => key.EmployeeId, key => key.Date);
+		if (dates.Count == 0) return [];
+
+		var candidates = roster.Where(employee => dates.Contains(employee.Id)).ToList();
+		var rules = await ResolveRulesAsync(candidates.Select(employee => employee.Id), dates.SelectMany(group => group),
+			new(AttendanceCaptureMode.Integrated, ManualCorrectionAllowed: true), candidates, dates);
+		return rules.ToDictionary(pair => pair.Key, pair => pair.Value.Mode);
+	}
+
 	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureRule>> ResolveRulesAsync(
 		IEnumerable<Guid> employeeIds,
 		IEnumerable<DateOnly> dates,
-		AttendanceCaptureRule fallback)
+		AttendanceCaptureRule fallback,
+		IReadOnlyList<IEmployeeGroupCandidate>? roster = null,
+		ILookup<Guid, DateOnly>? incomplete = null)
 	{
 		var ids = employeeIds.Distinct().ToList();
 		var days = dates.Distinct().OrderBy(x => x).ToList();
-		var lookup = AttendanceCaptureModeReadLookup.BuildFallbackLookup(ids, days, fallback);
+		// The register defaults missing keys to Integrated. Only dense reads require
+		// a fallback entry for every employee and date.
+		var lookup = incomplete == null ? AttendanceCaptureModeReadLookup.BuildFallbackLookup(ids, days, fallback) : [];
 		if (ids.Count == 0 || days.Count == 0)
 		{
 			return lookup;
@@ -58,7 +74,7 @@ public class AttendanceCaptureModeReadLookupReader(
 			return lookup;
 		}
 
-		var employees = await LoadEmployeesAsync(ids);
+		var employees = roster ?? await LoadEmployeesAsync(ids);
 		if (employees.Count == 0)
 		{
 			return lookup;
@@ -77,7 +93,7 @@ public class AttendanceCaptureModeReadLookupReader(
 
 		foreach (var employee in employees)
 		{
-			foreach (var date in days)
+			foreach (var date in incomplete?[employee.Id] ?? days)
 			{
 				if (!yearByDate.TryGetValue(date, out var academicYearId) || !academicYearId.HasValue)
 				{

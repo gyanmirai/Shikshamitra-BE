@@ -26,24 +26,26 @@ namespace ShikshaMitra.Security.UserScope;
 [Authorize]
 public partial class UserScopeAppService : ApplicationService, IUserScopeAppService
 {
-    private readonly IUserScopeAssignmentRepository _scopeRepository;
+    private readonly Lazy<IUserScopeAssignmentRepository> _scopeRepository;
     private readonly IUserScopeService _userScopeService;
-    private readonly IIdentityUserRepository _userRepository;
-    private readonly IRepository<UserScopeAssignment, Guid> _repository;
+    private readonly Lazy<IIdentityUserRepository> _userRepository;
+    private readonly IAuthenticationReader<IdentityUser> _accounts;
+    private readonly Lazy<IRepository<UserScopeAssignment, Guid>> _repository;
     private readonly ILogger<UserScopeAppService> _logger;
-    private readonly IRepository<AcademicYear, Guid> _academicYearRepository;
+    private readonly IEmployeeDirectoryReader<AcademicYear> _academicYearRepository;
     private readonly Lazy<IUserScopeHierarchyReadStore> _hierarchy;
     private readonly Lazy<UserScopeAssignmentManager> _assignmentManager;
     private readonly Lazy<EmployeeOrganizationAssignmentSyncer> _employeeOrganizationAssignmentSyncer;
     private readonly Lazy<IUserScopeWriteLock> _scopeWriteLock;
 
     public UserScopeAppService(
-        IUserScopeAssignmentRepository scopeRepository,
+        Lazy<IUserScopeAssignmentRepository> scopeRepository,
         IUserScopeService userScopeService,
-        IIdentityUserRepository userRepository,
-        IRepository<UserScopeAssignment, Guid> repository,
+        Lazy<IIdentityUserRepository> userRepository,
+        IAuthenticationReader<IdentityUser> accounts,
+        Lazy<IRepository<UserScopeAssignment, Guid>> repository,
         ILogger<UserScopeAppService> logger,
-        IRepository<AcademicYear, Guid> academicYearRepository,
+        IEmployeeDirectoryReader<AcademicYear> academicYearRepository,
         Lazy<IUserScopeHierarchyReadStore> hierarchy,
         Lazy<UserScopeAssignmentManager> assignmentManager,
         Lazy<EmployeeOrganizationAssignmentSyncer> employeeOrganizationAssignmentSyncer,
@@ -52,6 +54,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
         _scopeRepository = scopeRepository;
         _userScopeService = userScopeService;
         _userRepository = userRepository;
+        _accounts = accounts;
         _repository = repository;
         _logger = logger;
         _academicYearRepository = academicYearRepository;
@@ -86,7 +89,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
                 input.Description
             );
 
-            await _scopeRepository.InsertAsync(assignment);
+            await _scopeRepository.Value.InsertAsync(assignment);
 
             // Invalidate cache for the user or role
             if (input.UserId.HasValue)
@@ -166,7 +169,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
 
             foreach (var userId in distinctUserIds)
             {
-                if (await _userRepository.FindAsync(userId) == null)
+                if (await _userRepository.Value.FindAsync(userId) == null)
                 {
                     missingUserIds.Add(userId);
                 }
@@ -204,7 +207,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
                 List<UserScopeAssignment> existingAssignments;
                 if (expectedManualRevision is null)
                 {
-                    var existingQuery = (await _scopeRepository.GetQueryableAsync())
+                    var existingQuery = (await _scopeRepository.Value.GetQueryableAsync())
                         .Where(x => x.UserId.HasValue &&
                             Enumerable.Contains(distinctUserIds, x.UserId.Value) &&
                             x.AcademicYearId == targetAcademicYearId);
@@ -262,7 +265,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
 
                 if (deletedCount > 0)
                 {
-                    await _scopeRepository.DeleteManyAsync(existingAssignments, autoSave: false);
+                    await _scopeRepository.Value.DeleteManyAsync(existingAssignments, autoSave: false);
                 }
 
                 _logger.LogInformation(
@@ -276,7 +279,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
 
                 if (createdCount > 0)
                 {
-                    await _scopeRepository.InsertManyAsync(newAssignments, autoSave: false);
+                    await _scopeRepository.Value.InsertManyAsync(newAssignments, autoSave: false);
                 }
 
                 // Save all changes at once - this will fail if any constraint is violated
@@ -404,7 +407,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
         {
             _logger.LogInformation("Attempting to revoke scope assignment {AssignmentId}", id);
 
-            var assignment = await _repository.FindAsync(id);
+            var assignment = await _repository.Value.FindAsync(id);
             if (assignment == null)
             {
                 throw new BusinessException(UserScopeErrorCodes.AssignmentNotFound)
@@ -412,7 +415,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
             }
 
             await CheckAssignmentAccessAsync(assignment);
-            await _repository.DeleteAsync(assignment);
+            await _repository.Value.DeleteAsync(assignment);
 
             // Invalidate cache for user or role
             if (assignment.UserId.HasValue)
@@ -446,10 +449,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     {
         var authority = await AcademicScopeDelegation.ResolveAsync(CurrentUser, _userScopeService, [userId]);
         await _scopeWriteLock.Value.AcquireAsync([userId], LazyServiceProvider.LazyGetRequiredService<ICancellationTokenProvider>().Token);
-        var assignments = await _scopeRepository.GetListAsync(x => x.UserId == userId);
+        var assignments = await _scopeRepository.Value.GetListAsync(x => x.UserId == userId);
         foreach (var assignment in assignments)
             AcademicScopeDelegation.RequirePath(authority, assignment);
-        await _scopeRepository.DeleteManyAsync(assignments);
+        await _scopeRepository.Value.DeleteManyAsync(assignments);
         await _userScopeService.InvalidateUserScopeCacheAsync(userId);
     }
 
@@ -461,7 +464,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
             _logger.LogDebug("Getting scope information for user {UserId}", userId);
 
             // Get user info - throw 404 if user doesn't exist
-            var user = await _userRepository.FindAsync(userId);
+            var user = await _userRepository.Value.FindAsync(userId);
             if (user == null)
             {
                 _logger.LogWarning("User {UserId} not found when retrieving scope", userId);
@@ -473,7 +476,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
             var scopeContext = await _userScopeService.GetUserScopeAsync(userId);
 
             // Get all assignments (may be empty for users without assignments)
-            var assignments = await _scopeRepository.GetUserAssignmentsAsync(userId);
+            var assignments = await _scopeRepository.Value.GetUserAssignmentsAsync(userId);
 
             _logger.LogDebug(
                 "Retrieved scope for user {UserId}. IsAdmin: {IsAdmin}, AssignmentCount: {Count}",
@@ -522,22 +525,26 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
         try
         {
             if (!CurrentUser.IsAuthenticated) throw new AbpAuthorizationException();
-            var user = await _userRepository.FindAsync(userId, includeDetails: false, cancellationToken: cancellation);
-            if (user == null || user.TenantId != CurrentTenant.Id)
+            var user = await AsyncExecuter.FirstOrDefaultAsync((await _accounts.GetQueryableAsync())
+                .Where(account => account.Id == userId && account.TenantId == CurrentTenant.Id)
+                .Select(account => new { account.UserName, account.Email }), cancellation);
+            if (user == null)
                 throw new EntityNotFoundException(typeof(IdentityUser), userId);
             if (academicYearId.HasValue && !await AsyncExecuter.AnyAsync(
                 (await _academicYearRepository.GetQueryableAsync()).Where(year => year.Id == academicYearId.Value), cancellation))
                 throw new BusinessException(UserScopeErrorCodes.AcademicYearNotFound);
             var identityMs = timer.Elapsed.TotalMilliseconds;
-            var scopeContext = await _userScopeService.GetUserScopeAsync(userId, cancellation);
+            // Child assignments and reporting relationships affect board access only.
+            var scopeContext = yearsOnly ? null : await _userScopeService.GetUserScopeAsync(userId, cancellation);
+            var isAdmin = scopeContext?.IsAdmin ?? await _userScopeService.IsAdminUserAsync(userId, cancellation);
             var scopeMs = timer.Elapsed.TotalMilliseconds - identityMs;
-            var hierarchy = await BuildHierarchyAsync(scopeContext, academicYearId, cancellation, yearsOnly);
+            var hierarchy = await BuildHierarchyAsync(scopeContext, academicYearId, cancellation);
             _logger.LogInformation("ScopeHierarchy CorrelationId={CorrelationId} IdentityMs={IdentityMs} ScopeMs={ScopeMs} HierarchyMs={HierarchyMs} TotalMs={TotalMs}",
                 correlation, identityMs, scopeMs, timer.Elapsed.TotalMilliseconds - identityMs - scopeMs, timer.Elapsed.TotalMilliseconds);
             return new UserScopeHierarchyDto
             {
                 UserId = userId, UserName = user.UserName ?? string.Empty, Email = user.Email,
-                IsAdmin = scopeContext.IsAdmin, AccessibleHierarchy = hierarchy,
+                IsAdmin = isAdmin, AccessibleHierarchy = hierarchy,
                 FromCache = false, GeneratedAt = DateTime.UtcNow
             };
         }
@@ -558,11 +565,29 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     /// </summary>
     /// <param name="academicYearId">Optional: Filter to specific academic year</param>
     private async Task<List<AcademicYearScopeNode>> BuildHierarchyAsync(
-        UserScopeContext scopeContext,
-        Guid? academicYearId = null,
-        CancellationToken cancellationToken = default,
-        bool yearsOnly = false)
+        UserScopeContext? scopeContext,
+        Guid? academicYearId,
+        CancellationToken cancellationToken)
     {
+        // Load academic years for the tenant (with optional filter)
+        var academicYearsQuery = await _academicYearRepository.GetQueryableAsync();
+
+        if (academicYearId.HasValue)
+        {
+            // Filter to specific academic year
+            academicYearsQuery = academicYearsQuery.Where(ay => ay.Id == academicYearId.Value);
+        }
+
+        var academicYears = await AsyncExecuter.ToListAsync(academicYearsQuery
+            .Select(year => new { year.Id, year.Name, year.StartDate }), cancellationToken);
+
+        // The full tree emits a node for every visible school year, including those
+        // without child grants. A picker needs the same year IDs, never board access.
+        if (scopeContext == null)
+            return academicYears.OrderByDescending(year => year.StartDate)
+                .Select(year => new AcademicYearScopeNode { AcademicYearId = year.Id, AcademicYearName = year.Name })
+                .ToList();
+
         // If admin, user has access to everything
         var isAdmin = scopeContext.IsAdmin;
 
@@ -582,25 +607,6 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
             MediumStageFullStandardAccess = scopeContext.WildcardStandardMediumStageIds.ToHashSet(),
             StandardFullDivisionAccess = scopeContext.WildcardDivisionStandardIds.ToHashSet()
         };
-
-        // Load academic years for the tenant (with optional filter)
-        var academicYearsQuery = await _academicYearRepository.GetQueryableAsync();
-
-        if (academicYearId.HasValue)
-        {
-            // Filter to specific academic year
-            academicYearsQuery = academicYearsQuery.Where(ay => ay.Id == academicYearId.Value);
-        }
-
-        var academicYears = await AsyncExecuter.ToListAsync(academicYearsQuery
-            .Select(year => new { year.Id, year.Name, year.StartDate }), cancellationToken);
-
-        // The full tree emits a node for every visible school year, including those
-        // without child grants. A picker needs the same year IDs, never board access.
-        if (yearsOnly)
-            return academicYears.OrderByDescending(year => year.StartDate)
-                .Select(year => new AcademicYearScopeNode { AcademicYearId = year.Id, AcademicYearName = year.Name })
-                .ToList();
 
         // Wildcard grants have no child rows to display. Resolve the store only for branches that need them.
         var yearIds = academicYears.Where(year => !isAdmin && !scopeContext.HasWildcardAcademicYear &&
@@ -798,19 +804,19 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     [Authorize(ShikshaMitraPermissions.UserScope.View)]
     public async Task<List<Guid>> GetUsersByDivisionAsync(Guid divisionId)
     {
-        return await _scopeRepository.GetUserIdsByDivisionAsync(divisionId);
+        return await _scopeRepository.Value.GetUserIdsByDivisionAsync(divisionId);
     }
 
     [Authorize(ShikshaMitraPermissions.UserScope.View)]
     public async Task<List<Guid>> GetUsersByStandardAsync(Guid standardId)
     {
-        return await _scopeRepository.GetUserIdsByStandardAsync(standardId);
+        return await _scopeRepository.Value.GetUserIdsByStandardAsync(standardId);
     }
 
     [Authorize(ShikshaMitraPermissions.UserScope.Manage)]
     public async Task<List<UserScopeAssignmentDto>> GetAllAssignmentsAsync(Guid? userId = null, string? roleName = null)
     {
-        var query = await _repository.GetQueryableAsync();
+        var query = await _repository.Value.GetQueryableAsync();
 
         if (userId.HasValue)
         {
@@ -829,10 +835,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     [Authorize(ShikshaMitraPermissions.UserScope.Manage)]
     public async Task ActivateScopeAsync(Guid id)
     {
-        var assignment = await _repository.GetAsync(id);
+        var assignment = await _repository.Value.GetAsync(id);
         await CheckAssignmentAccessAsync(assignment);
         assignment.Activate();
-        await _repository.UpdateAsync(assignment);
+        await _repository.Value.UpdateAsync(assignment);
 
         // Invalidate cache for user or role
         if (assignment.UserId.HasValue)
@@ -848,10 +854,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     [Authorize(ShikshaMitraPermissions.UserScope.Manage)]
     public async Task DeactivateScopeAsync(Guid id)
     {
-        var assignment = await _repository.GetAsync(id);
+        var assignment = await _repository.Value.GetAsync(id);
         await CheckAssignmentAccessAsync(assignment);
         assignment.Deactivate();
-        await _repository.UpdateAsync(assignment);
+        await _repository.Value.UpdateAsync(assignment);
 
         // Invalidate cache for user or role
         if (assignment.UserId.HasValue)
@@ -867,14 +873,14 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     [Authorize(ShikshaMitraPermissions.UserScope.Manage)]
     public async Task UpdateDescriptionAsync(Guid id, string description)
     {
-        var assignment = await _repository.GetAsync(id);
+        var assignment = await _repository.Value.GetAsync(id);
         if (AcademicPermissionUserScopeSyncer.IsDerivedScope(assignment))
             throw new BusinessException(UserScopeErrorCodes.AcademicSourceDescriptionManaged);
 
         CheckManualScopeDescription(description);
         await CheckAssignmentAccessAsync(assignment);
         assignment.UpdateDescription(description);
-        await _repository.UpdateAsync(assignment);
+        await _repository.Value.UpdateAsync(assignment);
     }
 
     private async Task CheckAssignmentAccessAsync(UserScopeAssignment assignment)

@@ -5,7 +5,11 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Threading;
+using Volo.Abp.Uow;
 using Volo.Abp.Users;
 using static ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegisterDtoMapper;
 using static ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegisterProjection;
@@ -19,6 +23,11 @@ public partial class AttendanceRegisterReader(
 	AttendanceLockReader lockReader,
 	AttendanceRegisterRowReader rowReader,
 	AttendanceRegisterTimingReader timingReader,
+	IUserScopeResolutionRepository assignments,
+	IUnitOfWorkManager units,
+	ICurrentTenant currentTenant,
+	IDataFilter filters,
+	ICancellationTokenProvider cancellation,
 	ICurrentUser currentUser)
 	: ITransientDependency
 {
@@ -59,7 +68,9 @@ public partial class AttendanceRegisterReader(
 	internal Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> BuildHolidayLookupAsync(
 		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => lookupReader.BuildStaffHolidayLookupAsync(staffDays);
 
-	public async Task<UserScopeContext> EnsureCanUseRegisterAsync()
+	public Task<UserScopeContext> EnsureCanUseRegisterAsync() => EnsureCanUseRegisterAsync(summary: false);
+
+	private async Task<UserScopeContext> EnsureCanUseRegisterAsync(bool summary)
 	{
 		var uid = currentUser.Id;
 		if (!uid.HasValue)
@@ -67,7 +78,13 @@ public partial class AttendanceRegisterReader(
 			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);
 		}
 
-		var scope = await userScopeService.GetUserScopeAsync(uid.Value);
+		// A live, unrestricted assignment already covers every reporting descendant.
+		// Keep this proof local to the authorized summary, never as admin or shared scope.
+		var scope = summary && currentTenant.Id is Guid school && currentUser.TenantId == school &&
+			filters.IsEnabled<IMultiTenant>() && filters.IsEnabled<ISoftDelete>() &&
+			await assignments.HasActiveTenantWideAssignmentAsync(uid.Value, cancellation.Token)
+			? new UserScopeContext { UserId = uid.Value, TenantId = school, HasWildcardAcademicYear = true }
+			: await userScopeService.GetUserScopeAsync(uid.Value);
 		if (HrUserScopeAccess.HasHrWideAccess(scope))
 		{
 			return scope;
@@ -94,7 +111,10 @@ public partial class AttendanceRegisterReader(
 	internal async Task<(DateOnly Start, DateOnly End, UserScopeContext Scope)> ValidateScopeAsync(GetAttendanceRegisterInput input)
 	{
 		var (startDate, endDate) = ParseDateRange(input.StartDate, input.EndDate);
-		var scope = await EnsureCanUseRegisterAsync();
+		// Reports also use grouped inputs, but only the register opens a summary read unit.
+		var summary = input is GetGroupedAttendanceRegisterInput { IncludeDays: false } &&
+			AttendanceSummaryRead.IsActive(units.Current);
+		var scope = await EnsureCanUseRegisterAsync(summary);
 		if (input.EducationMediumStageId.HasValue)
 		{
 			await EnsureStageInScopeAsync(scope, input.EducationMediumStageId);

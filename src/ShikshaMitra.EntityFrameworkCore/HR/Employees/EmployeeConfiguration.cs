@@ -11,8 +11,7 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 {
 	public void Configure(EntityTypeBuilder<Employee> builder)
 	{
-		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "Employees", ShikshaMitraConsts.DbSchema);
-		builder.ConfigureByConvention();
+		ConfigureColumns(builder);
 		builder.HasOne<Employee>().WithMany().HasForeignKey(x => x.PreviousEmploymentId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasIndex(x => x.PreviousEmploymentId).IsUnique();
 
@@ -78,30 +77,6 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 			.OnDelete(DeleteBehavior.Restrict)
 			.IsRequired(false);
 
-		builder.Property(e => e.EmployeeCode)
-			.IsRequired()
-			.HasMaxLength(50);
-
-		builder.Property(e => e.FirstName)
-			.HasMaxLength(256);
-
-		builder.Property(e => e.LastName)
-			.HasMaxLength(256);
-
-		builder.Property(e => e.Email)
-			.HasMaxLength(256);
-
-		builder.Property(e => e.MobileNo)
-			.HasMaxLength(20);
-
-		builder.Property(e => e.PanNo).IsRequired().HasConversion(EmployeeFieldProtection.Text("Employee.PanNo"));
-		builder.Property(e => e.AdharNo).IsRequired().HasConversion(EmployeeFieldProtection.Text("Employee.AdharNo"));
-		builder.Property<string>("PanLookup").HasMaxLength(64).IsRequired();
-		builder.Property<string>("AdharLookup").HasMaxLength(64).IsRequired();
-
-		builder.Property(e => e.ProfilePictureBlobName)
-			.HasMaxLength(512);
-
 		builder.HasIndex(e => e.UserId)
 			.HasDatabaseName("IX_Employees_UserId");
 
@@ -141,5 +116,21 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 		// Note: PayrollStructure is optional and might be large, so we don't auto-include it
 		// It can be included explicitly when needed using .Include() in queries
 		// Note: ReportingManager is not auto-included to avoid deep loading chains
+	}
+
+	internal static void ConfigureColumns(EntityTypeBuilder<Employee> builder)
+	{
+		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "Employees", ShikshaMitraConsts.DbSchema);
+		builder.ConfigureByConvention();
+		builder.Property(e => e.EmployeeCode).IsRequired().HasMaxLength(50);
+		builder.Property(e => e.FirstName).HasMaxLength(256);
+		builder.Property(e => e.LastName).HasMaxLength(256);
+		builder.Property(e => e.Email).HasMaxLength(256);
+		builder.Property(e => e.MobileNo).HasMaxLength(20);
+		builder.Property(e => e.PanNo).IsRequired().HasConversion(EmployeeFieldProtection.Text("Employee.PanNo"));
+		builder.Property(e => e.AdharNo).IsRequired().HasConversion(EmployeeFieldProtection.Text("Employee.AdharNo"));
+		builder.Property<string>("PanLookup").HasMaxLength(64).IsRequired();
+		builder.Property<string>("AdharLookup").HasMaxLength(64).IsRequired();
+		builder.Property(e => e.ProfilePictureBlobName).HasMaxLength(512);
 	}
 }

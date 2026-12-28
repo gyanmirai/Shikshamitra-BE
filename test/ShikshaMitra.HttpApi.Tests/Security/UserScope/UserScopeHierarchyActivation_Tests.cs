@@ -1,8 +1,11 @@
 using Autofac;
 using Castle.DynamicProxy;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.EducationBoards;
@@ -15,6 +18,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Security.Claims;
 using Volo.Abp.Uow;
@@ -30,9 +35,31 @@ public class UserScopeHierarchyActivation_Tests(ShikshaMitraApiTestFactory facto
 	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 
 	[Fact]
+	public async Task Year_picker_reads_identity_without_credentials_or_reporting_and_assignment_rows()
+	{
+		using var scope = Without();
+		using var tenant = scope.Resolve<ICurrentTenant>().Change(TenantId);
+		using var principal = SignIn(scope);
+		using var unit = scope.Resolve<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
+		var db = await scope.Resolve<IDbContextProvider<AuthenticationDbContext>>().GetDbContextAsync();
+		using var reads = new SelectCommandCapture(string.Empty, connection: db.Database.GetDbConnection());
+
+		var picker = await scope.Resolve<IUserScopeAppService>().GetUserScopeHierarchyAsync(UserId, yearsOnly: true);
+
+		Assert.Equal(UserId, picker.UserId);
+		Assert.Contains(reads.Commands, sql => sql.Contains("AbpUsers", StringComparison.Ordinal));
+		Assert.DoesNotContain(reads.Commands, sql =>
+			sql.Contains("AppEmployees", StringComparison.Ordinal) ||
+			sql.Contains("UserScopeAssignments", StringComparison.Ordinal) ||
+			sql.Contains("PasswordHash", StringComparison.Ordinal));
+		await unit.CompleteAsync();
+	}
+
+	[Fact]
 	public async Task Year_picker_and_full_tree_skip_assignment_writes_and_generic_child_repositories()
 	{
 		using var scope = Without(typeof(UserScopeAssignmentManager), typeof(EmployeeOrganizationAssignmentSyncer),
+			typeof(IUserScopeAssignmentRepository), typeof(IRepository<UserScopeAssignment, Guid>), typeof(IIdentityUserRepository),
 			typeof(IUserScopeWriteLock), typeof(IRepository<EducationBoard, Guid>), typeof(IRepository<EducationMedium, Guid>),
 			typeof(IRepository<EducationMediumStage, Guid>), typeof(IRepository<Standard, Guid>), typeof(IRepository<Division, Guid>));
 		using var tenant = scope.Resolve<ICurrentTenant>().Change(TenantId);
@@ -42,6 +69,9 @@ public class UserScopeHierarchyActivation_Tests(ShikshaMitraApiTestFactory facto
 		var picker = await service.GetUserScopeHierarchyAsync(UserId, yearsOnly: true);
 		var tree = await service.GetUserScopeHierarchyAsync(UserId);
 		Assert.NotEmpty(picker.AccessibleHierarchy);
+		Assert.Equal(tree.IsAdmin, picker.IsAdmin);
+		Assert.Equal(tree.UserName, picker.UserName);
+		Assert.Equal(tree.Email, picker.Email);
 		Assert.Equal(tree.AccessibleHierarchy.Select(year => (year.AcademicYearId, year.AcademicYearName)),
 			picker.AccessibleHierarchy.Select(year => (year.AcademicYearId, year.AcademicYearName)));
 		Assert.All(picker.AccessibleHierarchy, year =>

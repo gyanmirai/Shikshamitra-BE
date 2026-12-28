@@ -44,6 +44,12 @@ public class HrEmployeeScopedQueryBuilder(
 		UserScopeContext scope,
 		HrEmployeeScopeOptions options)
 	{
+		// With all staff in scope, the requested year affects display stages only.
+		// A single explicit stage must still pass both access and year validation below.
+		var allStaff = HrUserScopeAccess.HasHrWideAccess(scope);
+		if (allStaff && !options.EducationMediumStageId.HasValue && options.IncludeUnassignedEmployeesWhenAcademicYearScoped)
+			return employeeQuery;
+
 		List<Guid>? academicYearStageIds = null;
 		if (options.AcademicYearId.HasValue)
 		{
@@ -67,18 +73,13 @@ public class HrEmployeeScopedQueryBuilder(
 			return employeeQuery.Where(x => stageEmployeeIds.Contains(x.Id));
 		}
 
-		if (HrUserScopeAccess.HasHrWideAccess(scope))
+		if (allStaff)
 		{
 			if (academicYearStageIds is not null)
 			{
 				var academicYearEmployeeIds = assignmentQuery
 					.Where(x => academicYearStageIds.Contains(x.EducationMediumStageId))
 					.Select(x => x.EmployeeId);
-				if (options.IncludeUnassignedEmployeesWhenAcademicYearScoped)
-				{
-					return employeeQuery;
-				}
-
 				return employeeQuery.Where(x => academicYearEmployeeIds.Contains(x.Id));
 			}
 
@@ -104,7 +105,7 @@ public class HrEmployeeScopedQueryBuilder(
 		return employeeQuery.Where(x => accessibleEmployeeIds.Contains(x.Id));
 	}
 
-	private static IQueryable<Employee> ApplyLifecycleFilter(
+	internal static IQueryable<Employee> ApplyLifecycleFilter(
 		IQueryable<Employee> query,
 		HrEmployeeScopeOptions options)
 	{

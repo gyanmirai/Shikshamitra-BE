@@ -2,6 +2,7 @@
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using ShikshaMitra.Academic.ClassTeacher;
 using ShikshaMitra.Employees;
 using ShikshaMitra.EntityFrameworkCore.Configurations;
 using ShikshaMitra.EntityFrameworkCore.HR.Employees;
@@ -30,11 +31,19 @@ public class EmployeeDirectoryDbContext(DbContextOptions<EmployeeDirectoryDbCont
 {
 	protected override void OnModelCreating(ModelBuilder builder)
 	{
+		ConfigureDirectory(builder);
+		base.OnModelCreating(builder);
+		ScopedModelFilters.Verify(builder);
+	}
+
+	internal static void ConfigureDirectory(ModelBuilder builder)
+	{
 		builder.ConfigureIdentity();
 		builder.Ignore<EmployeeDocument>();
 		using (builder.Model.DelayConventions())
 		{
 			builder.ApplyConfiguration(new UserScopeAssignmentConfiguration());
+			builder.ApplyConfiguration(new ClassTeacherConfiguration());
 			builder.ApplyConfiguration(new EmployeeConfiguration());
 			builder.ApplyConfiguration(new EmployeeFamilyMemberConfiguration());
 			builder.ApplyConfiguration(new EmployeeAdditionalDetailsConfiguration());
@@ -57,10 +66,6 @@ public class EmployeeDirectoryDbContext(DbContextOptions<EmployeeDirectoryDbCont
 			academic.Configure(builder.Entity<EducationBoard>());
 			academic.Configure(builder.Entity<AcademicYear>());
 		}
-
-		// Install ABP tenant and soft-delete filters after all related types are known.
-		base.OnModelCreating(builder);
-		ScopedModelFilters.Verify(builder);
 	}
 
 	// ABP completes read units with an empty save.

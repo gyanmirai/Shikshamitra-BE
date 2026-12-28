@@ -32,7 +32,7 @@ namespace ShikshaMitra.EntityFrameworkCore;
 /// </summary>
 [ReplaceDbContext(typeof(ITenantManagementDbContext))]
 [ConnectionStringName("Default")]
-public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContext> options)
+public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContext> options, Volo.Abp.Uow.IUnitOfWorkManager? units = null)
 	: AbpDbContext<ShikshaMitraDbContext>(options),
 		ITenantManagementDbContext
 {
@@ -65,6 +65,7 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 	protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
 	{
 		base.ConfigureConventions(configurationBuilder);
+		if (_registerRead) configurationBuilder.Conventions.Remove<DbSetFindingConvention>();
 		// ABP explicitly maps ExtraProperties with an entity-specific converter.
 		// Prevent relationship discovery from building temporary keys for the dictionary first.
 		configurationBuilder.IgnoreAny<ExtraPropertyDictionary>();
@@ -83,6 +84,14 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 
 	protected override void OnModelCreating(ModelBuilder builder)
 	{
+		if (_registerRead)
+		{
+			ConfigureRegister(builder);
+			base.OnModelCreating(builder);
+			ScopedModelFilters.Verify(builder);
+			return;
+		}
+
 		base.OnModelCreating(builder);
 
 		// ABP module configurations

@@ -29,7 +29,7 @@ public partial class StaffHolidayReader(
 	private HrPolicyResolver Policies => LazyServiceProvider.LazyGetRequiredService<HrPolicyResolver>();
 	private WorkCalendarHolidayResolver Calendars => LazyServiceProvider.LazyGetRequiredService<WorkCalendarHolidayResolver>();
 
-	private sealed record HolidayRange(DateOnly From, DateOnly To, string Name);
+	public sealed record HolidayRange(DateOnly From, DateOnly To, string Name);
 
 	internal sealed record CandidateRange(DateOnly From, DateOnly To, string Name, bool Published);
 	public sealed record HolidayDates(IReadOnlyDictionary<DateOnly, string> Published, IReadOnlySet<DateOnly> Possible);
@@ -66,7 +66,7 @@ public partial class StaffHolidayReader(
 		foreach (var row in worked) row.HolidayWorkEnded = !holidays.ContainsKey((row.EmployeeId, row.AttendanceDate));
 	}
 
-	/// <returns>The holiday name for each person and date that is a holiday for that person.</returns>
+	/// <summary>Returns the holiday name for each requested staff member and date on which they have a holiday.</summary>
 	public Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> ReadAsync(
 		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => ReadCoreAsync(staffDays, null, null);
 
@@ -154,7 +154,7 @@ public partial class StaffHolidayReader(
 		return result;
 	}
 
-	private static Dictionary<DateOnly, string> NamesByDate(IEnumerable<HolidayRange> ranges, DateOnly first, DateOnly last)
+	public static Dictionary<DateOnly, string> NamesByDate(IEnumerable<HolidayRange> ranges, DateOnly first, DateOnly last)
 	{
 		var names = new Dictionary<DateOnly, string>();
 		foreach (var range in ranges)

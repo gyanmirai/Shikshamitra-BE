@@ -56,12 +56,8 @@ public class HrEmployeeScopeQueryService(
 			return new Dictionary<Guid, List<Guid>>();
 		}
 
-		var assignmentQuery = await employeeOrganizationAssignmentRepository.Value.GetQueryableAsync();
-
-		var rows = await AsyncExecuter.ToListAsync(
-			assignmentQuery
-				.Where(x => ids.Contains(x.EmployeeId))
-				.Select(x => new { x.EmployeeId, x.EducationMediumStageId }));
+		var rows = await AsyncExecuter.ToListAsync(StageRows(
+			await employeeOrganizationAssignmentRepository.Value.GetQueryableAsync(), ids));
 
 		if (academicYearId.HasValue)
 		{
@@ -80,6 +76,11 @@ public class HrEmployeeScopeQueryService(
 				x => x.Key,
 				x => x.Select(y => y.EducationMediumStageId).Distinct().ToList());
 	}
+
+	internal sealed record StageRow(Guid EmployeeId, Guid EducationMediumStageId);
+
+	internal static IQueryable<StageRow> StageRows(IQueryable<EmployeeOrganizationAssignment> query, List<Guid> ids) =>
+		query.Where(x => ids.Contains(x.EmployeeId)).Select(x => new StageRow(x.EmployeeId, x.EducationMediumStageId));
 
 	public async Task<IQueryable<EmployeeAttendance>> BuildScopedAttendanceQueryAsync(
 		UserScopeContext scope,

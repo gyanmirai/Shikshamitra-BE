@@ -10,32 +10,38 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceRegisterRowReader
 {
-	private async Task<RegisterSummaries> LoadSummariesAsync(IQueryable<EmployeeAttendance> query,
-		Dictionary<Guid, EmployeeProjection> employees, List<DateOnly> dates,
-		Dictionary<(Guid, DateOnly), RegisterCalendarDay> calendar)
+	internal sealed record MarkCounts(Guid EmployeeId, Guid? Stage, DateOnly? Missing, int Present, int HalfDay,
+		int Absent, int MissingPunch);
+
+	internal static IQueryable<MarkCounts> Counts(IQueryable<EmployeeAttendance> query, Guid[] ids,
+		DateOnly first, AttendanceCaptureMode? sharedMode)
 	{
-		var ids = employees.Keys.ToArray();
-		var first = dates[0];
+		var resolveByDate = !sharedMode.HasValue;
+		var countMissing = sharedMode.HasValue && sharedMode != AttendanceCaptureMode.ManualStatus;
 		// The unique tenant/employee/day key gives one status per marked day. Keep only
 		// the first day's display stage and the dates that need a capture policy lookup.
-		var counts = await asyncExecuter.ToListAsync(query.Where(p => Enumerable.Contains(ids, p.EmployeeId))
+		return query.Where(p => Enumerable.Contains(ids, p.EmployeeId))
 			.GroupBy(p => new
 			{
 				p.EmployeeId,
 				Stage = p.AttendanceDate == first ? p.EducationMediumStageId : null,
-				Missing = p.StatusType == EmployeeAttendanceStatusType.Present && (p.TimeIn == null || p.TimeOut == null)
+				Missing = resolveByDate && p.StatusType == EmployeeAttendanceStatusType.Present && (p.TimeIn == null || p.TimeOut == null)
 					? p.AttendanceDate : (DateOnly?)null
 			})
-			.Select(g => new
-			{
+			.Select(g => new MarkCounts(
 				g.Key.EmployeeId, g.Key.Stage, g.Key.Missing,
-				Present = g.Count(p => p.StatusType == EmployeeAttendanceStatusType.Present),
-				HalfDay = g.Count(p => p.StatusType == EmployeeAttendanceStatusType.HalfDayLeave),
-				Absent = g.Count(p => p.StatusType == EmployeeAttendanceStatusType.FullDayLeave)
-			}));
-		var incomplete = counts.Where(p => p.Missing.HasValue).ToList();
-		var modes = incomplete.Count == 0 ? [] : await captureModes.ResolveForDatesAsync(
-			incomplete.Select(p => p.EmployeeId), incomplete.Select(p => p.Missing!.Value));
+				g.Count(p => p.StatusType == EmployeeAttendanceStatusType.Present),
+				g.Count(p => p.StatusType == EmployeeAttendanceStatusType.HalfDayLeave),
+				g.Count(p => p.StatusType == EmployeeAttendanceStatusType.FullDayLeave),
+				countMissing ? g.Count(p => p.StatusType == EmployeeAttendanceStatusType.Present &&
+					(p.TimeIn == null || p.TimeOut == null)) : 0));
+	}
+
+	private async Task<RegisterSummaries> LoadSummariesAsync(IQueryable<EmployeeAttendance> query,
+		Dictionary<Guid, EmployeeProjection> employees, List<DateOnly> dates,
+		Dictionary<(Guid, DateOnly), RegisterCalendarDay> calendar, AttendanceCaptureMode? sharedMode)
+	{
+		var counts = await asyncExecuter.ToListAsync(Counts(query, employees.Keys.ToArray(), dates[0], sharedMode));
 		var summaries = new RegisterSummaries(employees, dates, calendar);
 		foreach (var count in counts)
 		{
@@ -43,11 +49,11 @@ public partial class AttendanceRegisterRowReader
 			totals.Present += count.Present;
 			totals.HalfDay += count.HalfDay;
 			totals.Absent += count.Absent;
+			totals.MissingPunch += count.MissingPunch;
 			if (count.Stage is { } stage)
 				summaries.FirstStage[count.EmployeeId] = stage;
-			if (count.Missing is { } day &&
-				modes.GetValueOrDefault((count.EmployeeId, day), AttendanceCaptureMode.Integrated) != AttendanceCaptureMode.ManualStatus)
-				totals.MissingPunch++;
+			if (count.Missing is { } day)
+				summaries.IncompletePunches.Add((count.EmployeeId, day));
 		}
 		return summaries;
 	}
@@ -59,6 +65,7 @@ internal sealed class RegisterSummaries(Dictionary<Guid, EmployeeProjection> emp
 	internal Dictionary<Guid, AttendanceRegisterSummaryDto> ByEmployee { get; } =
 		employees.Keys.ToDictionary(id => id, _ => new AttendanceRegisterSummaryDto());
 	internal Dictionary<Guid, Guid> FirstStage { get; } = [];
+	internal List<(Guid EmployeeId, DateOnly Date)> IncompletePunches { get; } = [];
 
 	internal IEnumerable<GroupedRegisterProjection> Groups(
 		Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> locks, HashSet<DateOnly> dayLocks)

@@ -11,6 +11,7 @@ public class NotificationInboxItem : FullAuditedAggregateRoot<Guid>, IMultiTenan
 	public const string AnnouncementSource = "Communication.Announcement";
 	public const string SchoolScheduleSource = "Academic.SchoolSchedule";
 	public const string AppointmentSource = "Communication.Appointment";
+	public const string TransportRequestMessageSource = "Transport.RequestMessage";
 	public const int MaximumBodyLength = 4000;
 	public const int MaximumLinkLength = 1000;
 	public Guid? TenantId { get; private set; }
@@ -57,6 +58,11 @@ public class NotificationInboxItem : FullAuditedAggregateRoot<Guid>, IMultiTenan
 		Guid appointmentId, string title, string body, string relativeLink) =>
 		new(id, tenantId, userId, (Guid?)null, AppointmentSource, appointmentId, "guardian",
 			$"appointment-decision:{appointmentId:N}", title, body, relativeLink, studentId);
+
+	public static NotificationInboxItem ForTransportRequestMessage(Guid id, Guid tenantId, Guid userId, Guid studentId,
+		Guid messageId, string accountType, string relativeLink) =>
+		new(id, tenantId, userId, (Guid?)null, TransportRequestMessageSource, messageId, accountType,
+			$"transport-message:{messageId:N}", "Transport request update", "A message was sent about your transport request.", relativeLink, studentId);
 
 	private NotificationInboxItem(Guid id, Guid tenantId, Guid userId, Guid? dispatchId, string sourceType,
 		Guid sourceId, string contextKey, string logicalKey, string title, string body, string relativeLink,

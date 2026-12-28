@@ -67,6 +67,7 @@ public class NotificationTestPushDns : IWebPushEndpointDnsResolver
 public class NotificationSelfApi_Tests_Push(NotificationSelfPushApiFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	private const string Route = "/api/communication/notifications/me/push";
+	private const string MobileRoute = "/api/communication/notifications/me/mobile-push/subscriptions";
 	private static readonly ECParameters BrowserKey = NotificationSelfPushApiFactory.CreateParameters();
 	private static readonly string BrowserPublic = NotificationSelfPushApiFactory.PublicKey(BrowserKey);
 	private static readonly string BrowserAuth = NotificationSelfPushApiFactory.Base64(RandomNumberGenerator.GetBytes(16));
@@ -311,10 +312,31 @@ public class NotificationSelfApi_Tests_Push(NotificationSelfPushApiFactory facto
 
 	private static string Endpoint() => "https://push.example.test/private-" + Guid.NewGuid().ToString("N");
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Mobile_push_rejects_empty_or_oversized_tokens_without_echoing_or_storing_them(bool oversized)
+	{
+		var userId = await CreateUserAsync();
+		using var client = CreateClientAs(userId);
+		var installationId = Guid.NewGuid();
+		const string marker = "synthetic-private-push-token";
+		var token = oversized ? marker.PadRight(4097, 'x') : string.Empty;
+		using var response = await client.PostAsJsonAsync(MobileRoute, new { installationId, token });
+
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var body = await response.Content.ReadAsStringAsync();
+		body.ShouldNotContain(marker);
+		body.ShouldNotContain(installationId.ToString());
+		using var problem = JsonDocument.Parse(body);
+		problem.RootElement.GetProperty("errors").EnumerateObject()
+			.ShouldContain(error => error.Name.EndsWith(nameof(RegisterMobilePushSubscriptionDto.Token), StringComparison.OrdinalIgnoreCase));
+		await WithDbAsync(async db => (await db.MobilePushSubscriptions.AnyAsync(x => x.UserId == userId)).ShouldBeFalse());
+	}
+
 	[Fact]
 	public async Task Mobile_push_registration_retains_two_devices_and_two_accounts_on_one_device()
 	{
-		const string route = "/api/communication/notifications/me/mobile-push/subscriptions";
 		var firstUserId = await CreateUserAsync();
 		var secondUserId = await CreateUserAsync();
 		using var firstUser = CreateClientAs(firstUserId);
@@ -322,13 +344,13 @@ public class NotificationSelfApi_Tests_Push(NotificationSelfPushApiFactory facto
 		var sharedDevice = Guid.NewGuid();
 		var otherDevice = Guid.NewGuid();
 		var sharedInput = new { installationId = sharedDevice, token = "test-token-shared" };
-		using var first = await firstUser.PostAsJsonAsync(route, sharedInput);
+		using var first = await firstUser.PostAsJsonAsync(MobileRoute, sharedInput);
 		first.StatusCode.ShouldBe(HttpStatusCode.OK);
-		using var repeated = await firstUser.PostAsJsonAsync(route, sharedInput);
+		using var repeated = await firstUser.PostAsJsonAsync(MobileRoute, sharedInput);
 		repeated.StatusCode.ShouldBe(HttpStatusCode.OK);
-		using var second = await firstUser.PostAsJsonAsync(route, new { installationId = otherDevice, token = "test-token-other" });
+		using var second = await firstUser.PostAsJsonAsync(MobileRoute, new { installationId = otherDevice, token = "test-token-other" });
 		second.StatusCode.ShouldBe(HttpStatusCode.OK);
-		using var shared = await secondUser.PostAsJsonAsync(route, sharedInput);
+		using var shared = await secondUser.PostAsJsonAsync(MobileRoute, sharedInput);
 		shared.StatusCode.ShouldBe(HttpStatusCode.OK);
 		await WithDbAsync(async db => {
 			var rows = await db.MobilePushSubscriptions.Where(x => x.UserId == firstUserId || x.UserId == secondUserId).ToListAsync();

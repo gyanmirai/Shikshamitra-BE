@@ -95,6 +95,9 @@ The activation tests use the host container to catch unrelated workflows and rep
 Resolve optional dependencies through the current scope so writes retain the same permissions, tenant and transaction.
 Time the first request and a repeat on the same host, keeping the page order fixed because services can reuse generated proxy types.
 Compare service construction separately from the complete request to catch work that moved into the read itself.
+On a fresh host, open Professional Tax and the template component catalog together, then load the template list.
+Repeat with the earning and deduction lists visited first.
+Verify the [template read store](architecture.md#payroll-dependency-graph) keeps unit of work interception, tenant isolation and cancellation, and that the following list also skips generic template repositories.
 For ESI and PF, verify that opening configuration and rule lists skips payroll invalidation, archive checks and eligibility history.
 For ESI, check that a disabled preview needs no payroll roster and a configured but empty school still contributes its policies, earnings and treatments to the preview fingerprint.
 Run [CalendarReadActivation_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Calendar/CalendarReadActivation_Tests.cs) alongside calendar audience and group management tests.

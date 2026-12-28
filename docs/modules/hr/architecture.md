@@ -290,6 +290,11 @@ See [Microsoft key storage guidance](https://learn.microsoft.com/en-us/aspnet/co
 
 ## Payroll dependency graph
 
+The [salary template read store](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Payroll/Templates/EfCoreSalaryTemplateReadStore.cs) reads the component catalog and template lists in the current ABP unit of work with tenant filters and no tracking.
+The [application service](../../../src/ShikshaMitra.Application/HR/Payroll/Templates/SalaryTemplateAppService.Queries.cs) checks permission before resolving the store and owns the mapping and setup rules.
+Keep tracked template and version repositories available for writes and detailed reads.
+Earning component and Professional Tax lists skip the mutation workflow and payroll invalidation dependencies.
+
 Active earning-component dependencies are a tenant-scoped acyclic graph.
 Create, update, activate, deactivate, and confirmed delete operations serialize graph validation and persistence with one PostgreSQL transaction advisory lock per tenant.
 Read [ADR-005](../../architecture/decisions/005-earning-component-dependency-serialization.md) before changing earning-component dependency validation or mutation boundaries.

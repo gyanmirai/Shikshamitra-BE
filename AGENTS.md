@@ -2,6 +2,10 @@
 
 **ShikshaMitra** is a multi-tenant **school management / CRM backend** built with **ABP Framework** and **.NET 10**.
 
+## Secure development
+
+Before planning, implementing, or reviewing application code, read and apply the [Shikshamitra secure development skill](.agents/skills/shikshamitra-secure-development/SKILL.md) and follow its verification guidance before handoff. Apply it alongside the applicable repository-local security review skills, canonical module contracts, and existing contributor rules.
+
 ## Superpowers integration
 
 Use the installed Superpowers skills for applicable planning, debugging, implementation, review, and verification.

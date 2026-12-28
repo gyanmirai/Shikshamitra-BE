@@ -8457,6 +8457,10 @@ namespace ShikshaMitra.Migrations
                         .HasColumnType("text")
                         .HasColumnName("ExtraProperties");
 
+                    b.Property<string>("Feedback")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
                     b.Property<bool>("IsDeleted")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -9089,7 +9093,7 @@ namespace ShikshaMitra.Migrations
 
                     b.ToTable("NotificationInboxItems", null, t =>
                         {
-                            t.HasCheckConstraint("CK_NotificationInbox_DispatchOrDirectSource", "\"DispatchId\" IS NOT NULL OR \"SourceType\" IN ('Communication.Announcement', 'Academic.SchoolSchedule', 'Communication.Appointment')");
+                            t.HasCheckConstraint("CK_NotificationInbox_DispatchOrDirectSource", "\"DispatchId\" IS NOT NULL OR \"SourceType\" IN ('Communication.Announcement', 'Academic.SchoolSchedule', 'Communication.Appointment', 'Communication.SuggestionFeedback', 'Transport.RequestMessage')");
                         });
                 });
 

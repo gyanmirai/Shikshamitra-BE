@@ -62,7 +62,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		if (input.UnreadOnly) query = query.Where(x => !x.Item.ReadAt.HasValue);
 		if (!string.IsNullOrWhiteSpace(input.Category))
 		{
-			if (input.Category is NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource or NotificationInboxItem.TransportRequestMessageSource)
+			if (input.Category is NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or
+				NotificationInboxItem.AppointmentSource or NotificationInboxItem.SuggestionFeedbackSource or NotificationInboxItem.TransportRequestMessageSource)
 				query = query.Where(x => x.Item.DispatchId == null && x.Item.SourceType == input.Category);
 			else
 			{
@@ -196,8 +197,10 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 			row.SourceType == StudentNotificationEventKeys.DigestSource;
 		var isLifecycle = StudentLifecycleNotificationRecords.SourceFor(entry.EventKey) == row.SourceType;
 		var isDirectNotice = !row.DispatchId.HasValue && row.SourceType is
-			NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource or NotificationInboxItem.TransportRequestMessageSource;
+			NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource or
+			NotificationInboxItem.SuggestionFeedbackSource or NotificationInboxItem.TransportRequestMessageSource;
 		var isAppointment = row.SourceType == NotificationInboxItem.AppointmentSource;
+		var isSuggestionFeedback = row.SourceType == NotificationInboxItem.SuggestionFeedbackSource;
 		var isTransportRequestMessage = row.SourceType == NotificationInboxItem.TransportRequestMessageSource;
 		var isTransportRiderNotice = row.StudentId.HasValue && TransportNotificationEventKeys.IsGuardianSource(row.SourceType);
 		var link = entry.HasAnnouncementDocuments
@@ -209,8 +212,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 			HasAnnouncementDocuments = entry.HasAnnouncementDocuments,
 			Category = isDirectNotice ? row.SourceType : GetCategory(entry.EventKey),
 			AnnouncementPriority = entry.AnnouncementPriority?.ToString(),
-			SourceType = studentSource || isLifecycle || financeSource || isAppointment || isTransportRequestMessage || isTransportRiderNotice ? row.SourceType : null,
-			SourceId = studentSource || isLifecycle || financeSource || isAppointment || isTransportRequestMessage || isTransportRiderNotice ? row.SourceId : null,
+			SourceType = studentSource || isLifecycle || financeSource || isAppointment || isSuggestionFeedback || isTransportRequestMessage || isTransportRiderNotice ? row.SourceType : null,
+			SourceId = studentSource || isLifecycle || financeSource || isAppointment || isSuggestionFeedback || isTransportRequestMessage || isTransportRiderNotice ? row.SourceId : null,
 			StudentId = studentSource || financeSource || isAppointment || isTransportRequestMessage || isTransportRiderNotice ? row.StudentId : null,
 			EventKey = hasGuardianRecord || isDigest || isLifecycle || financeSource || financeAuditEvent || isTransportRiderNotice ? entry.EventKey : null,
 			SchoolDate = hasGuardianRecord ? (entry.AttendanceDate, entry.LeaveStart) switch
@@ -348,8 +351,19 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 				item.StudentId == appointment.StudentId && owner.IsVerifiedPortalAccount &&
 				item.ContextKey == "guardian" && guardians.Contains(appointment.StudentId)
 			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.AppointmentSource, CampaignId = null, AnnouncementPriority = null };
+		var visibleItems = dispatchedItems.Concat(announcements).Concat(scheduleNotices).Concat(appointmentNotices);
+		if (owner.IsVerifiedPortalAccount)
+		{
+			var suggestions = LazyServiceProvider.LazyGetRequiredService<IRepository<FamilySuggestion, Guid>>();
+			var suggestionNotices = from item in ownerItems
+				join suggestion in await suggestions.GetQueryableAsync() on item.SourceId equals suggestion.Id
+				where item.DispatchId == null && item.SourceType == NotificationInboxItem.SuggestionFeedbackSource &&
+					suggestion.TenantId == owner.TenantId && suggestion.SenderId == owner.UserId
+				select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SuggestionFeedbackSource, CampaignId = null, AnnouncementPriority = null };
+			visibleItems = visibleItems.Concat(suggestionNotices);
+		}
 		if (!await AsyncExecuter.AnyAsync(ownerItems.Where(item => item.SourceType == NotificationInboxItem.TransportRequestMessageSource), cancellationToken))
-			return dispatchedItems.Concat(announcements).Concat(scheduleNotices).Concat(appointmentNotices);
+			return visibleItems;
 		var transportMessages = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportRequestMessage, Guid>>().GetQueryableAsync();
 		var transportApplications = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportApplication, Guid>>().GetQueryableAsync();
 		var transportCancellations = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportCancellationRequest, Guid>>().GetQueryableAsync();
@@ -372,7 +386,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 				 item.ContextKey == "student" && (self.Contains(message.StudentId) || Enumerable.Contains(transportSelfIds, message.StudentId))) ||
 				 item.ContextKey == "staff" && staffMessages.Any(visible => visible.Id == message.Id))
 			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.TransportRequestMessageSource, CampaignId = null, AnnouncementPriority = null };
-		return dispatchedItems.Concat(announcements).Concat(scheduleNotices).Concat(appointmentNotices).Concat(transportMessageNotices);
+		return visibleItems.Concat(transportMessageNotices);
 	}
 
 	private static string? SafeLink(string value) => value.StartsWith('/') && !value.StartsWith("//", StringComparison.Ordinal) &&

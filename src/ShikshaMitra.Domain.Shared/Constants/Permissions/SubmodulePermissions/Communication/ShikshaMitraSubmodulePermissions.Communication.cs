@@ -47,10 +47,12 @@ public static partial class ShikshaMitraSubmodulePermissions
 		public static class FamilySuggestions
 		{
 			public const string View = "Communication.FamilySuggestions.View";
-			public static readonly string[] All = { View };
+			public const string Add = "Communication.FamilySuggestions.Add";
+			public static readonly string[] All = { View, Add };
 			public static readonly Dictionary<string, string> DisplayNames = new()
 			{
-				{ View, "Permission:Communication.FamilySuggestions.View" }
+				{ View, "Permission:Communication.FamilySuggestions.View" },
+				{ Add, "Permission:Communication.FamilySuggestions.Add" }
 			};
 		}
 

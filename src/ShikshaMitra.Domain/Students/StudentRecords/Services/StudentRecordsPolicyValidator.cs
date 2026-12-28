@@ -59,15 +59,12 @@ public static class StudentRecordsPolicyValidator
 		Prefix(documents.CertificateNumberPrefix); Prefix(documents.IdNumberPrefix);
 		Choice(documents.LeavingCertificateStage, "ApprovedExit", "EffectiveExit");
 		var transition = policy.Transitions!;
-		Require(transition.OutcomeChecks != null && transition.OutcomeChecks.Count == StudentRecordsPolicy.Outcomes.Length &&
-			StudentRecordsPolicy.Outcomes.All(transition.OutcomeChecks.ContainsKey) && transition.OutcomeChecks.Values.All(x => x != null), "Configure checks for every transition outcome.");
+		transition.RemoveRetiredChecks();
+		Require(transition.OutcomeChecks != null && transition.OutcomeChecks.Count == StudentRecordsPolicy.SchoolExitOutcomes.Length &&
+			StudentRecordsPolicy.SchoolExitOutcomes.All(transition.OutcomeChecks.ContainsKey) && transition.OutcomeChecks.Values.All(x => x != null), "Configure checks for every School Exit outcome.");
 		Require(transition.MaxPastDays is >= 0 and <= 3650 && transition.MaxFutureDays is >= 0 and <= 3650, "Date limits must be between zero and 3650 days.");
 		Choice(transition.RosterRemovalTiming, "Approval", "EffectiveDate");
-		Choice(transition.AnnualRenewalMode, "DirectEnrollment", "ShortChecklist");
 		Choice(transition.BatchExceptionMode, "ReadyOnly", "HoldAll");
-		Require(transition.AllowedReturnRoutes != null && transition.AllowedReturnRoutes.Count > 0 && transition.AllowedReturnRoutes.Distinct().Count() == transition.AllowedReturnRoutes.Count, "Choose distinct return routes.");
-		foreach (var route in transition.AllowedReturnRoutes!) Choice(route, "ReuseProfile", "FreshApplication", "ResumeStage");
-		Require(transition.AllowedReturnRoutes.Contains(transition.DefaultReturnRoute), "The default return route must be allowed.");
 		Require(policy.ToJson().Length <= 100000, "Student Records policy exceeds the supported size.");
 	}
 

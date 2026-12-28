@@ -18,16 +18,16 @@ using static ShikshaMitra.Academic.Notifications.LearningTaskNotificationContent
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(ExamNotificationSource))]
 public sealed class ExamNotificationSource(IExamRepository exams, ExamNotificationPlacement placements,
 	ExamNotificationAudience audience, AcademicNotificationWorkingDays calendar, ICurrentTenant tenant, ITenantStore tenants,
-	IClock clock, IAsyncQueryableExecuter queries) : INotificationSourceAdapter, ITransientDependency
+	IClock clock, IAsyncQueryableExecuter queries) : INotificationSourceDefinition, ITransientDependency
 {
 	internal const string Type = "Academic.Exam";
 	internal const string PublicationProperty = "AcademicExamPublicationRevision";
 	internal const string Published = AcademicNotificationEventKeys.ExamTimetablePublished;
 	internal const string Reminder = AcademicNotificationEventKeys.ExamReminder;
-	internal static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[] { Published, Reminder });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[] { Published, Reminder });
 	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal static string? PublicationRevision(Exam exam) => exam.GetProperty<string>(PublicationProperty);

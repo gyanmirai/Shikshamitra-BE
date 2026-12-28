@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Castle.DynamicProxy;
@@ -8,12 +9,15 @@ using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.Configurations.Standards;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.TenantSettings.Standards;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Repositories.EntityFrameworkCore;
 using Volo.Abp.EntityFrameworkCore.DependencyInjection;
 using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.Guids;
 using Volo.Abp.Identity;
 using Volo.Abp.Identity.EntityFrameworkCore;
+using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
 
@@ -81,6 +85,50 @@ public class RepositoryRegistration_Tests(ShikshaMitraApiTestFactory factory)
 						   join role in roles on membership.RoleId equals role.Id
 						   select new { employee.Id, role.Name };
 		_ = await staffMembers.Take(1).ToListAsync();
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task Generic_identity_repositories_load_account_roles_and_role_claims(bool readOnly)
+	{
+		var schoolId = Guid.NewGuid();
+		var role = new IdentityRole(Guid.NewGuid(), "Stage Reviewers", schoolId);
+		role.AddClaim(SimpleGuidGenerator.Instance, new Claim("stage", "primary"));
+		var account = new IdentityUser(Guid.NewGuid(), "stage-reviewer", "stage-reviewer@example.test", schoolId);
+		account.AddRole(role.Id);
+		await InSchoolAsync(async services =>
+		{
+			await services.GetRequiredService<IRepository<IdentityRole, Guid>>().InsertAsync(role, autoSave: true);
+			return await services.GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(account, autoSave: true);
+		});
+
+		// Each read has its own context, so an earlier result cannot supply the details.
+		AssertRole(await InSchoolAsync(services => Repository<IdentityUser>(services).FindAsync(account.Id)));
+		AssertRole(await InSchoolAsync(services => Repository<IdentityUser>(services).GetAsync(account.Id)));
+		AssertRole(Assert.Single(await InSchoolAsync(services =>
+			Repository<IdentityUser>(services).GetListAsync(user => user.Id == account.Id, includeDetails: true))));
+		AssertClaim(await InSchoolAsync(services => Repository<IdentityRole>(services).FindAsync(role.Id)));
+		AssertClaim(await InSchoolAsync(services => Repository<IdentityRole>(services).GetAsync(role.Id)));
+		AssertClaim(Assert.Single(await InSchoolAsync(services =>
+			Repository<IdentityRole>(services).GetListAsync(item => item.Id == role.Id, includeDetails: true))));
+
+		void AssertRole(IdentityUser? user) => Assert.Equal(role.Id, Assert.Single(Assert.IsType<IdentityUser>(user).Roles).RoleId);
+		static void AssertClaim(IdentityRole? item) => Assert.Equal("primary", Assert.Single(Assert.IsType<IdentityRole>(item).Claims).ClaimValue);
+
+		IReadOnlyRepository<TEntity, Guid> Repository<TEntity>(IServiceProvider services) where TEntity : class, IEntity<Guid> => readOnly
+			? services.GetRequiredService<IReadOnlyRepository<TEntity, Guid>>()
+			: services.GetRequiredService<IRepository<TEntity, Guid>>();
+
+		async Task<T> InSchoolAsync<T>(Func<IServiceProvider, Task<T>> action)
+		{
+			using var scope = factory.Services.CreateScope();
+			using var school = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(schoolId);
+			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
+			var result = await action(scope.ServiceProvider);
+			await unit.CompleteAsync();
+			return result;
+		}
 	}
 
 	[Fact]

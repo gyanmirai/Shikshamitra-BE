@@ -20,7 +20,7 @@ public partial class PayrollSubmissionWorkflow
 {
 	private async Task<PayrollSubmissionDto?> ReplayAsync(string command, Guid key, string fingerprint)
 	{
-		var receipt = await receipts.FindAsync(x => x.TenantId == access.TenantId && x.ActorId == access.ActorId && x.Command == command && x.Key == key);
+		var receipt = await receipts.Value.FindAsync(x => x.TenantId == access.TenantId && x.ActorId == access.ActorId && x.Command == command && x.Key == key);
 		if (receipt == null) return null;
 		if (receipt.Fingerprint != fingerprint) throw new BusinessException("PAYROLL_COMMAND_KEY_CONFLICT");
 		var batch = await GetBatchAsync(receipt.ResultId);
@@ -66,7 +66,7 @@ public partial class PayrollSubmissionWorkflow
 		var binding = command == "finalize" ? new FinalizeBinding(command, batch.Id, batch.SourceRunId, batch.Month,
 			fingerprint, PayrollSubmissionEvidence.Fingerprint(json), scopedEmployees!.OrderBy(id => id).ToArray(),
 			issued!.OrderBy(row => row.EmployeeId).ToArray()) : null;
-		await receipts.InsertAsync(new PayrollCommandReceipt(GuidGenerator.Create(), access.TenantId, access.ActorId,
+		await receipts.Value.InsertAsync(new PayrollCommandReceipt(GuidGenerator.Create(), access.TenantId, access.ActorId,
 			command, key, fingerprint, batch.Id, json,
 			binding is null ? PayrollCommandReceipt.LegacyBindingVersion : PayrollCommandReceipt.ScopedBindingVersion,
 			binding is null ? null : JsonSerializer.Serialize(binding)));

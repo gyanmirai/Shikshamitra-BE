@@ -94,7 +94,7 @@ public sealed partial class StudentRecordMidnightSchedule_Tests(StudentRecordMid
 		command.Items[0].StudentConcurrencyStamp = row.StudentConcurrencyStamp; command.Items[0].EnrollmentConcurrencyStamp = row.EnrollmentConcurrencyStamp;
 		var transition = (await PostAsync<StudentRecordTransitionBatchResultDto>(actor, Transitions + "/batches", command)).Items.Single(); transition.Status.ShouldBe("Scheduled");
 		var baseline = await ReadAsync(fixture, change.Id, transition.Id);
-		await TickAsync();
+		await TickAsync(hasDueChange: false);
 		(await ReadAsync(fixture, change.Id, transition.Id)).ShouldBe(baseline, "Before 00:00 IST both selectors and real application must leave the student unchanged.");
 		if (revokeActor) await InTenantAsync(async services =>
 		{
@@ -102,7 +102,7 @@ public sealed partial class StudentRecordMidnightSchedule_Tests(StudentRecordMid
 		});
 		factory.UtcNow = factory.UtcNow.AddSeconds(1);
 		AdmissionCycleWindowEvaluator.GetInstitutionDate(factory.UtcNow).ShouldBe(new DateTime(2026, 10, 2));
-		await TickAsync();
+		await TickAsync(hasDueChange: true);
 		var applied = await ReadAsync(fixture, change.Id, transition.Id);
 		applied.ChangeStatus.ShouldBe(revokeActor ? "Conflict" : "Applied"); applied.TransitionStatus.ShouldBe(revokeActor ? "Exception" : "Applied");
 		if (revokeActor)
@@ -117,14 +117,17 @@ public sealed partial class StudentRecordMidnightSchedule_Tests(StudentRecordMid
 			applied.Active.ShouldBeFalse(); applied.StudentStatus.ShouldBe(StudentLifeCycleStatusEnum.Left); applied.AppliedEvents.ShouldBe(1);
 			(await GetAsync<StudentRecordSectionSnapshotDto>(actor, snapshotUrl)).Data.GetProperty("emergencyContactName").GetString().ShouldBe("Verified midnight guardian");
 		}
-		await TickAsync();
+		await TickAsync(hasDueChange: false);
 		(await ReadAsync(fixture, change.Id, transition.Id)).ShouldBe(applied, "Repeated worker ticks must not mutate completed or authority-conflicted cases or duplicate history.");
 	}
 
-	private async Task TickAsync()
+	private async Task TickAsync(bool hasDueChange)
 	{
 		using var scope = factory.Services.CreateScope(); var provider = scope.ServiceProvider;
-		await new ChangeWorker(provider.GetRequiredService<AbpAsyncTimer>(), provider.GetRequiredService<IServiceScopeFactory>()).TickAsync(provider);
+		var observed = Substitute.For<IServiceProvider>();
+		observed.GetService(Arg.Any<Type>()).Returns(call => provider.GetService(call.Arg<Type>()));
+		await new ChangeWorker(provider.GetRequiredService<AbpAsyncTimer>(), provider.GetRequiredService<IServiceScopeFactory>()).TickAsync(observed);
+		observed.Received(hasDueChange ? 1 : 0).GetService(typeof(StudentRecordChangeApplication));
 		await new TransitionWorker(provider.GetRequiredService<AbpAsyncTimer>(), provider.GetRequiredService<IServiceScopeFactory>()).TickAsync(provider);
 	}
 	private sealed class ChangeWorker(AbpAsyncTimer timer, IServiceScopeFactory scopes) : StudentRecordScheduleWorker(timer, scopes)

@@ -1,26 +1,22 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Threading;
-using Volo.Abp.Threading;
-using System.Linq;
-using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Seeders;
 using ShikshaMitra.TenantSettings.AcademicYears;
-using ShikshaMitra.TenantSettings.EducationBoards;
-using ShikshaMitra.TenantSettings.EducationMediums;
-using ShikshaMitra.TenantSettings.Standards;
-using ShikshaMitra.TenantSettings.Divisions;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
+using Volo.Abp.Threading;
 
 namespace ShikshaMitra.Security.UserScope;
 
@@ -36,14 +32,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     private readonly IRepository<UserScopeAssignment, Guid> _repository;
     private readonly ILogger<UserScopeAppService> _logger;
     private readonly IRepository<AcademicYear, Guid> _academicYearRepository;
-    private readonly IRepository<EducationBoard, Guid> _educationBoardRepository;
-    private readonly IRepository<EducationMedium, Guid> _educationMediumRepository;
-    private readonly IRepository<EducationMediumStage, Guid> _educationMediumStageRepository;
-    private readonly IRepository<Standard, Guid> _standardRepository;
-    private readonly IRepository<Division, Guid> _divisionRepository;
-    private readonly UserScopeAssignmentManager _assignmentManager;
-    private readonly EmployeeOrganizationAssignmentSyncer _employeeOrganizationAssignmentSyncer;
-    private readonly IUserScopeWriteLock _scopeWriteLock;
+    private readonly Lazy<IUserScopeHierarchyReadStore> _hierarchy;
+    private readonly Lazy<UserScopeAssignmentManager> _assignmentManager;
+    private readonly Lazy<EmployeeOrganizationAssignmentSyncer> _employeeOrganizationAssignmentSyncer;
+    private readonly Lazy<IUserScopeWriteLock> _scopeWriteLock;
 
     public UserScopeAppService(
         IUserScopeAssignmentRepository scopeRepository,
@@ -52,14 +44,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
         IRepository<UserScopeAssignment, Guid> repository,
         ILogger<UserScopeAppService> logger,
         IRepository<AcademicYear, Guid> academicYearRepository,
-        IRepository<EducationBoard, Guid> educationBoardRepository,
-        IRepository<EducationMedium, Guid> educationMediumRepository,
-        IRepository<EducationMediumStage, Guid> educationMediumStageRepository,
-        IRepository<Standard, Guid> standardRepository,
-        IRepository<Division, Guid> divisionRepository,
-        UserScopeAssignmentManager assignmentManager,
-        EmployeeOrganizationAssignmentSyncer employeeOrganizationAssignmentSyncer,
-        IUserScopeWriteLock scopeWriteLock)
+        Lazy<IUserScopeHierarchyReadStore> hierarchy,
+        Lazy<UserScopeAssignmentManager> assignmentManager,
+        Lazy<EmployeeOrganizationAssignmentSyncer> employeeOrganizationAssignmentSyncer,
+        Lazy<IUserScopeWriteLock> scopeWriteLock)
     {
         _scopeRepository = scopeRepository;
         _userScopeService = userScopeService;
@@ -67,11 +55,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
         _repository = repository;
         _logger = logger;
         _academicYearRepository = academicYearRepository;
-        _educationBoardRepository = educationBoardRepository;
-        _educationMediumRepository = educationMediumRepository;
-        _educationMediumStageRepository = educationMediumStageRepository;
-        _standardRepository = standardRepository;
-        _divisionRepository = divisionRepository;
+        _hierarchy = hierarchy;
         _assignmentManager = assignmentManager;
         _employeeOrganizationAssignmentSyncer = employeeOrganizationAssignmentSyncer;
         _scopeWriteLock = scopeWriteLock;
@@ -90,7 +74,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
             _logger.LogInformation("Attempting to assign scope. UserId: {UserId}, RoleName: {RoleName}",
                 input.UserId, input.RoleName);
 
-            var assignment = await _assignmentManager.CreateAsync(
+            var assignment = await _assignmentManager.Value.CreateAsync(
                 input.UserId,
                 input.RoleName,
                 input.AcademicYearId,
@@ -214,7 +198,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
             try
             {
                 var cancellation = LazyServiceProvider.LazyGetRequiredService<ICancellationTokenProvider>().Token;
-                await _scopeWriteLock.AcquireAsync(distinctUserIds, cancellation);
+                await _scopeWriteLock.Value.AcquireAsync(distinctUserIds, cancellation);
 
                 var scopeRowsToInsert = scopeRows;
                 List<UserScopeAssignment> existingAssignments;
@@ -250,7 +234,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
                 {
                     foreach (var scope in scopeRowsToInsert)
                     {
-                        var assignment = await _assignmentManager.CreateAsync(
+                        var assignment = await _assignmentManager.Value.CreateAsync(
                             userId,
                             null,
                             targetAcademicYearId,
@@ -300,7 +284,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
                 if (expectedManualRevision is null || deletedCount > 0 || createdCount > 0)
                 {
                     await CurrentUnitOfWork!.SaveChangesAsync(cancellation);
-                    await _employeeOrganizationAssignmentSyncer.SyncFromAcademicPermissionsAsync(
+                    await _employeeOrganizationAssignmentSyncer.Value.SyncFromAcademicPermissionsAsync(
                         distinctUserIds,
                         [targetAcademicYearId]);
                     await CurrentUnitOfWork!.SaveChangesAsync(cancellation);
@@ -461,7 +445,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     public async Task RevokeUserScopesAsync(Guid userId)
     {
         var authority = await AcademicScopeDelegation.ResolveAsync(CurrentUser, _userScopeService, [userId]);
-        await _scopeWriteLock.AcquireAsync([userId], LazyServiceProvider.LazyGetRequiredService<ICancellationTokenProvider>().Token);
+        await _scopeWriteLock.Value.AcquireAsync([userId], LazyServiceProvider.LazyGetRequiredService<ICancellationTokenProvider>().Token);
         var assignments = await _scopeRepository.GetListAsync(x => x.UserId == userId);
         foreach (var assignment in assignments)
             AcademicScopeDelegation.RequirePath(authority, assignment);
@@ -618,29 +602,18 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
                 .Select(year => new AcademicYearScopeNode { AcademicYearId = year.Id, AcademicYearName = year.Name })
                 .ToList();
 
-        // Six bounded projections. No navigation entities are materialized and no query runs inside a node loop.
-        // Keep Enumerable.Contains explicit: newer compilers prefer span overloads that EF cannot interpret.
+        // Wildcard grants have no child rows to display. Resolve the store only for branches that need them.
         var yearIds = academicYears.Where(year => !isAdmin && !scopeContext.HasWildcardAcademicYear &&
             !fullAccessAnalysis.AcademicYearFullBoardAccess.Contains(year.Id)).Select(year => year.Id).ToArray();
-        var boardRows = await AsyncExecuter.ToListAsync((await _educationBoardRepository.GetQueryableAsync())
-            .Where(board => Enumerable.Contains(yearIds, board.AcademicYearId))
-            .Select(board => new { board.Id, board.AcademicYearId, board.Type }), cancellationToken);
+        var boardRows = yearIds.Length == 0 ? [] : await _hierarchy.Value.GetBoardsAsync(yearIds, cancellationToken);
         var boardIds = boardRows.Where(board => !fullAccessAnalysis.BoardFullMediumAccess.Contains(board.Id)).Select(board => board.Id).ToArray();
-        var mediumRows = await AsyncExecuter.ToListAsync((await _educationMediumRepository.GetQueryableAsync())
-            .Where(medium => Enumerable.Contains(boardIds, medium.EducationBoardId))
-            .Select(medium => new { medium.Id, medium.EducationBoardId, medium.Name }), cancellationToken);
+        var mediumRows = boardIds.Length == 0 ? [] : await _hierarchy.Value.GetMediumsAsync(boardIds, cancellationToken);
         var mediumIds = mediumRows.Where(medium => !fullAccessAnalysis.MediumFullMediumStageAccess.Contains(medium.Id)).Select(medium => medium.Id).ToArray();
-        var stageRows = await AsyncExecuter.ToListAsync((await _educationMediumStageRepository.GetQueryableAsync())
-            .Where(stage => Enumerable.Contains(mediumIds, stage.EducationMediumId))
-            .Select(stage => new { stage.Id, stage.EducationMediumId, stage.Name, stage.SortOrder }), cancellationToken);
+        var stageRows = mediumIds.Length == 0 ? [] : await _hierarchy.Value.GetStagesAsync(mediumIds, cancellationToken);
         var stageIds = stageRows.Where(stage => !fullAccessAnalysis.MediumStageFullStandardAccess.Contains(stage.Id)).Select(stage => stage.Id).ToArray();
-        var standardRows = await AsyncExecuter.ToListAsync((await _standardRepository.GetQueryableAsync())
-            .Where(standard => Enumerable.Contains(stageIds, standard.EducationMediumStageId))
-            .Select(standard => new { standard.Id, standard.EducationMediumStageId, standard.Name, standard.SortOrder }), cancellationToken);
+        var standardRows = stageIds.Length == 0 ? [] : await _hierarchy.Value.GetStandardsAsync(stageIds, cancellationToken);
         var standardIds = standardRows.Where(standard => !fullAccessAnalysis.StandardFullDivisionAccess.Contains(standard.Id)).Select(standard => standard.Id).ToArray();
-        var divisionRows = await AsyncExecuter.ToListAsync((await _divisionRepository.GetQueryableAsync())
-            .Where(division => Enumerable.Contains(standardIds, division.StandardId))
-            .Select(division => new { division.Id, division.StandardId, division.Name, division.RoomNumber, division.SortOrder }), cancellationToken);
+        var divisionRows = standardIds.Length == 0 ? [] : await _hierarchy.Value.GetDivisionsAsync(standardIds, cancellationToken);
         var boardsByYear = boardRows.ToLookup(board => board.AcademicYearId);
         var mediumsByBoard = mediumRows.ToLookup(medium => medium.EducationBoardId);
         var stagesByMedium = stageRows.ToLookup(stage => stage.EducationMediumId);

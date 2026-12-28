@@ -20,7 +20,6 @@ public partial class StudentRecordPlacementService(
 	IStudentRepository students, IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<Division, Guid> divisions, IRepository<Standard, Guid> standards,
 	IRepository<StudentOnboardingCase, Guid> cases, IRepository<StudentSeatReservation, Guid> reservations,
-	IRepository<StudentRecordRenewalCase, Guid> renewals,
 	StudentScopeAccessService scope, StudentRecordsAccessService access, OnboardingFeeReadinessReader finance, StudentRecordsEnrollmentScopeService recordScope,
 	AttendancePolicyResolver attendancePolicies) : ApplicationService, ITransientDependency
 {
@@ -129,13 +128,6 @@ public partial class StudentRecordPlacementService(
 			await reservations.InsertAsync(seat);
 			item.ChangeProvisioningPlacement(medium.EducationBoardId, medium.Id, stage.Id, standard.Id, division.Id, seat.Id, input.RollNumber.Value, targetRollLocked);
 			await cases.UpdateAsync(item);
-		}
-		var renewal = await renewals.FindAsync(r => r.TenantId == CurrentTenant.Id && r.StudentId == studentId &&
-			r.AcademicYearId == input.AcademicYearId && r.StudentEnrollmentId == enrollment.Id && r.Status == "Provisioning");
-		if (renewal != null)
-		{
-			renewal.ChangeProvisioningPlacement(standard.Id, division.Id, input.RollNumber);
-			await renewals.UpdateAsync(renewal);
 		}
 		var attendanceDate = AttendanceSchoolDate.Today((await attendancePolicies.ResolveAsync(enrollment.AcademicYearId, Clock.Now.Date)).Options, Clock.Now);
 		if (enrollment.StandardId.HasValue && enrollment.DivisionId.HasValue && enrollment.RollNumber.HasValue &&

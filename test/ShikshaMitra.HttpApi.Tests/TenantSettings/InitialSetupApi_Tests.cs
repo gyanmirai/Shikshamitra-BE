@@ -21,6 +21,30 @@ namespace ShikshaMitra.TenantSettings;
 public partial class InitialSetupApi_Tests(InitialSetupTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	private const string Url = "/api/institute-setup/initial";
+
+	[Fact]
+	public async Task Session_setup_read_preserves_school_isolation_and_prefers_saved_progress_over_legacy_completion()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
+		var units = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
+		var query = scope.ServiceProvider.GetRequiredService<IInitialSetupQuery>();
+		var school = Guid.NewGuid();
+		using var current = tenant.Change(school);
+		using var unit = units.Begin(requiresNew: true, isTransactional: true);
+		(await query.IsCompletedAsync(school, default)).ShouldBeFalse();
+
+		var legacy = scope.ServiceProvider.GetRequiredService<IRepository<InstituteSetupExtraProperties, Guid>>();
+		await legacy.InsertAsync(new InstituteSetupExtraProperties(school, InstituteSetupState.SetupCompleted), autoSave: true);
+		(await query.IsCompletedAsync(school, default)).ShouldBeTrue();
+		(await query.IsCompletedAsync(Guid.NewGuid(), default)).ShouldBeFalse();
+
+		var progress = scope.ServiceProvider.GetRequiredService<IRepository<InstituteSetupProgress, Guid>>();
+		await progress.InsertAsync(new InstituteSetupProgress(school), autoSave: true);
+		(await query.IsCompletedAsync(school, default)).ShouldBeFalse();
+		await unit.CompleteAsync();
+	}
+
 	[Fact]
 	public async Task New_school_resumes_drafts_and_validates_atomic_steps_before_completion()
 	{

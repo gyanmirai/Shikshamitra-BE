@@ -133,9 +133,12 @@ public class RubricScoringApi_Tests(RubricScoringApiTestFactory factory) : Shiks
 			{
 				var type = await scope.ServiceProvider.GetRequiredService<HomeworkTypeManager>().CreateAsync(
 					Factory.SeededMediumId, $"Scoring {Guid.NewGuid():N}"[..30]);
-				await scope.ServiceProvider.GetRequiredService<IRepository<HomeworkAssignmentEntity, Guid>>().InsertAsync(
-					new HomeworkAssignmentEntity(taskId, Factory.SeededStandardId, subjectId, "Scoring task", "Test",
-						type.Id, SubmissionType.OnlineText, tenantId, educationMediumId: Factory.SeededMediumId), autoSave: true);
+				var homework = new HomeworkAssignmentEntity(taskId, Factory.SeededStandardId, subjectId, "Scoring task", "Test",
+					type.Id, SubmissionType.OnlineText, tenantId, educationMediumId: Factory.SeededMediumId);
+				// Teachers can only evaluate submissions from the divisions the homework is scheduled for.
+				homework.AddDivisionSchedule(new HomeworkDivisionSchedule(Guid.NewGuid(), taskId, Factory.SeededDivisionId,
+					null, DateTime.UtcNow.AddDays(1), tenantId));
+				await scope.ServiceProvider.GetRequiredService<IRepository<HomeworkAssignmentEntity, Guid>>().InsertAsync(homework, autoSave: true);
 			}
 			var submission = assignment
 				? new StudentSubmissionEntity(submissionId, taskId, studentId, Factory.SeededDivisionId, DateTime.UtcNow, tenantId, true)

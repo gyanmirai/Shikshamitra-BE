@@ -24,15 +24,17 @@ namespace ShikshaMitra.Academic.Notifications;
 
 internal sealed record LessonPlanNoticeRevision(string Revision, Guid TeacherId, Guid ReviewerId, LessonPlanStatus Status);
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter), typeof(IAcademicNotificationSourceAuthorizer))]
+[RemoteService(false), ExposeServices(typeof(LessonPlanNotificationSource), typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class LessonPlanNotificationSource(IRepository<LessonPlan, Guid> plans, IRepository<Subject, Guid> subjects,
 	AcademicNotificationDivisionReader divisions, TimetableNotificationAudience staff, LessonPlanSubmissionNotification submissions, IUserScopeService scopes,
 	AcademicNotificationRuleScopeAccess access, IPermissionChecker permissions, IAsyncQueryableExecuter queries,
-	ICurrentTenant tenant, ICurrentUser actor, ITenantStore tenants) : INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	ICurrentTenant tenant, ICurrentUser actor, ITenantStore tenants) : INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	internal const string Type = "Academic.LessonPlan";
 	private const string RevisionProperty = "AcademicLessonPlanReviewNotice";
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { LessonPlanSubmitted, LessonPlanApproved, LessonPlanChangesRequested, LessonPlanRejected });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { LessonPlanSubmitted, LessonPlanApproved, LessonPlanChangesRequested, LessonPlanRejected });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal static CurriculumNoticeCapture Record(LessonPlan plan, Guid reviewer)
 	{

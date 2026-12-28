@@ -98,9 +98,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				var batch = await batches.InsertAsync(new(Guid.NewGuid(), TestTenantId, year, Guid.NewGuid().ToString("N"), "{}", "[]"), true);
 				var enrollment = await _studentEnrollmentRepository.GetAsync(item => item.StudentId == studentId);
 				var transition = new StudentRecordTransition(Guid.NewGuid(), TestTenantId, batch.Id, studentId, year, enrollment.Id,
-					outcome, "Fixture status history", DateTime.UtcNow.Date.AddDays(days), "{}", "{}", null,
+					outcome == "Return" ? "Withdraw" : outcome, "Fixture status history", DateTime.UtcNow.Date.AddDays(days), "{}", "{}", null,
 					StudentRecordsPolicy.Starter().ToJson(), "{}", TestUserId, 0);
 				transition.Apply(outcome == "Return" ? enrollment.Id : null, "{}", DateTime.UtcNow);
+				if (outcome == "Return") typeof(StudentRecordTransition).GetProperty(nameof(StudentRecordTransition.Outcome))!.SetValue(transition, outcome);
 				await transitions.InsertAsync(transition, true);
 			}
 		});

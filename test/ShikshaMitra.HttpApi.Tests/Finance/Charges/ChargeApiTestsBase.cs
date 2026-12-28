@@ -1,5 +1,14 @@
 using System;
+using System.Net.Http;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Finance.Fees.Charges.Dtos;
+using ShikshaMitra.Infrastructure.Auth;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Finance.Charges;
 
@@ -42,5 +51,38 @@ public abstract class ChargeApiTestsBase : ShikshaMitraApiTestBase
 		var (studentId, _) = await ChargeTestHelper.CreateStudentAsync(Client, Factory);
 		var categoryId = await ChargeTestHelper.CreateChargeCategoryAsync(Client, isApprovalRequired: false);
 		return await ChargeTestHelper.CreateChargeAsync(Client, studentId, categoryId);
+	}
+
+	/// <summary>
+	/// Reads the current stamp, which update, approve and reject commands must send back.
+	/// </summary>
+	protected async Task<string> GetConcurrencyStampAsync(Guid chargeId) =>
+		(await GetAndReadAsync<ChargeDetailResponse>($"{BaseUrl}/{chargeId}")).Data.ConcurrencyStamp;
+
+	/// <summary>
+	/// Charge review is limited to school administrators and the requestor's reporting managers.
+	/// Returns a client for a stored administrator other than the default requestor.
+	/// </summary>
+	protected async Task<HttpClient> CreateReviewerClientAsync()
+	{
+		var reviewerId = Guid.NewGuid();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using (services.GetRequiredService<ICurrentTenant>().Change(tenantId))
+		using (var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			var roles = services.GetRequiredService<IRepository<IdentityRole, Guid>>();
+			var administrator = await roles.FindAsync(role => role.Name == "admin") ??
+				await roles.InsertAsync(new IdentityRole(Guid.NewGuid(), "admin", tenantId), autoSave: true);
+			var name = $"charge-reviewer-{reviewerId:N}";
+			var reviewer = new IdentityUser(reviewerId, name, $"{name}@example.test", tenantId);
+			reviewer.AddRole(administrator.Id);
+			var database = services.GetRequiredService<ShikshaMitraDbContext>();
+			await database.Set<IdentityUser>().AddAsync(reviewer);
+			await database.SaveChangesAsync();
+			await uow.CompleteAsync();
+		}
+		return CreateClientAs(reviewerId);
 	}
 }

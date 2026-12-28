@@ -14,12 +14,16 @@ using static ShikshaMitra.Communication.Notifications.TransportNotificationEvent
 
 namespace ShikshaMitra.Transport.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(TransportRequestNotificationSource))]
 public sealed class TransportRequestNotificationSource(ICurrentTenant tenant, ITenantStore tenants,
-	IRepository<TransportApplication, Guid> applications, IRepository<TransportMemberRouteAssignment, Guid> assignments, IStudentRepository students, IAsyncQueryableExecuter queries)
-	: INotificationSourceAdapter, ITransientDependency
+	IRepository<TransportApplication, Guid> applications, IRepository<TransportMemberRouteAssignment, Guid> assignments,
+	IRepository<TransportCancellationRequest, Guid> cancellations, IStudentRepository students, IAsyncQueryableExecuter queries,
+	TransportNotificationEvidence evidence)
+	: INotificationSourceDefinition, ITransientDependency
 {
-	public IReadOnlyCollection<string> EventKeys { get; } = [Submitted, Approved, Rejected, OnHold, Cancelled, RouteAssigned, StopChanged];
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { Submitted, Approved, Rejected, OnHold, Cancelled, RouteAssigned, StopChanged });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken cancellationToken)
 	{
@@ -27,6 +31,8 @@ public sealed class TransportRequestNotificationSource(ICurrentTenant tenant, IT
 			!EventKeys.Contains(context.EventKey) || context.AffectedRecipients.Count != 1 ||
 			context.AffectedRecipients[0] is not { Kind: "Student", StudentId: Guid studentId })
 			return Unavailable(context);
+		if (context.EventKey is CancellationSubmitted or CancellationApproved or CancellationRejected or CancellationOnHold or CancellationWithdrawn)
+			return await LoadCancellationAsync(context, studentId, cancellationToken);
 
 		var status = context.EventKey switch
 		{
@@ -61,9 +67,29 @@ public sealed class TransportRequestNotificationSource(ICurrentTenant tenant, IT
 		var scope = new NotificationSourceScopeDto(student.AcademicYearId, student.AcademicBoardId,
 			student.AcademicMediumId, student.StandardId, student.StandardId.HasValue ? student.DivisionId : null);
 		var recipient = context.AffectedRecipients[0];
-		return new(true, null, context.SourceRevision, "/dashboard?openNotifications=1",
+		return new(true, null, context.SourceRevision,
+			$"/transport?studentId={studentId:D}&requestId={context.SourceId:D}&academicYearId={student.AcademicYearId.Value:D}",
 			new Dictionary<string, NotificationVariableValueDto> { ["school_name"] = new(NotificationVariableType.Text, school) },
 			[recipient], AudienceSlices: [new(scope, [recipient])]);
+	}
+
+	private async Task<NotificationSourceSnapshot> LoadCancellationAsync(NotificationIntentContext context, Guid studentId, CancellationToken token)
+	{
+		var status = context.EventKey switch
+		{
+			CancellationApproved => TransportApplicationStatus.Approved,
+			CancellationRejected => TransportApplicationStatus.Rejected,
+			CancellationOnHold => TransportApplicationStatus.Hold,
+			CancellationWithdrawn => TransportApplicationStatus.Cancelled,
+			_ => (TransportApplicationStatus?)null
+		};
+		var request = await queries.FirstOrDefaultAsync((await cancellations.GetQueryableAsync()).Where(row =>
+			row.TenantId == context.TenantId && !row.IsDeleted && row.Id == context.SourceId && row.StudentId == studentId &&
+			(!status.HasValue || row.Status == status)), token);
+		if (request == null) return Unavailable(context);
+		var scope = await evidence.StudentScopeAsync(context.TenantId, studentId, request.AcademicMediumId, request.AcademicYearId, token);
+		return await evidence.SnapshotAsync(context, scope, [context.AffectedRecipients[0]], relativeLink:
+			$"/transport?studentId={studentId:D}&requestId={context.SourceId:D}&academicYearId={request.AcademicYearId:D}&kind=cancellation");
 	}
 
 	private static NotificationSourceSnapshot Unavailable(NotificationIntentContext context) =>

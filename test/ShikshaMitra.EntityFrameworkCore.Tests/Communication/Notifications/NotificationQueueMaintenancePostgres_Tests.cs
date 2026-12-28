@@ -21,6 +21,63 @@ public class NotificationQueueMaintenancePostgres_Tests(NotificationPostgresFixt
 	private static readonly DateTimeOffset Now = new(2026, 11, 18, 10, 0, 0, TimeSpan.Zero);
 
 	[NotificationPostgresFact]
+	public async Task Idle_check_includes_recovery_receipts_and_unfinished_projections_only_within_the_school()
+	{
+		var seed = await SeedAsync(queuedExpiry: true);
+		await using var db = fixture.CreateContext();
+		var campaign = await db.Set<CommunicationCampaign>().SingleAsync(x => x.Id == seed.Operation);
+		var intent = await db.Set<NotificationIntent>().SingleAsync(x => x.CampaignId == seed.Operation);
+		var dispatch = await db.Set<NotificationDispatch>().SingleAsync(x => x.CampaignId == seed.Operation);
+		(await NotificationQueueRepository.IsIdleAsync(db, Guid.NewGuid(), default)).ShouldBeTrue();
+
+		// Isolate each reason to run the queue. The pending row is expired and needs recovery.
+		campaign.Status = CommunicationCampaignStatus.Sent;
+		Set(intent, nameof(NotificationIntent.Status), NotificationIntentState.Completed);
+		await AssertIdleAsync(false);
+		Set(dispatch, nameof(NotificationDispatch.Status), NotificationDispatchState.Processing);
+		Set(dispatch, nameof(NotificationDispatch.LeaseExpiresAt), Now.AddMinutes(-1));
+		await AssertIdleAsync(false);
+		Set(dispatch, nameof(NotificationDispatch.Status), NotificationDispatchState.Skipped);
+		await AssertIdleAsync(true);
+
+		foreach (var status in new[] { NotificationIntentState.Scheduled, NotificationIntentState.Ready,
+			NotificationIntentState.Processing, NotificationIntentState.AwaitingDelivery })
+		{
+			Set(intent, nameof(NotificationIntent.Status), status);
+			await AssertIdleAsync(false);
+		}
+		Set(intent, nameof(NotificationIntent.Status), NotificationIntentState.Completed);
+		foreach (var status in new[] { CommunicationCampaignStatus.Scheduled, CommunicationCampaignStatus.Queued,
+			CommunicationCampaignStatus.Sending })
+		{
+			campaign.Status = status;
+			await AssertIdleAsync(false);
+		}
+
+		campaign.Status = CommunicationCampaignStatus.Sent;
+		var provider = new ChannelProviderSetting(Guid.NewGuid(), seed.Tenant) {
+			Channel = CommunicationChannelType.WhatsApp, ProviderName = "Example"
+		};
+		var receipt = new NotificationProviderEvent(Guid.NewGuid(), seed.Tenant, provider.Id, "wa:pending",
+			"protected", Now, "fixture-id");
+		db.AddRange(provider, receipt);
+		await AssertIdleAsync(false);
+		(await NotificationQueueRepository.IsIdleAsync(db, Guid.NewGuid(), default)).ShouldBeTrue();
+		receipt.MarkProcessed(Now.AddMinutes(1));
+		await AssertIdleAsync(true);
+
+		campaign.Status = CommunicationCampaignStatus.Queued;
+		db.Entry(campaign).Property(x => x.IsDeleted).CurrentValue = true;
+		await AssertIdleAsync(true);
+
+		async Task AssertIdleAsync(bool expected)
+		{
+			await db.SaveChangesAsync();
+			(await NotificationQueueRepository.IsIdleAsync(db, seed.Tenant, default)).ShouldBe(expected);
+		}
+	}
+
+	[NotificationPostgresFact]
 	public async Task Concurrent_projectors_serialize_the_same_operation_and_refresh_actual_dispatch_counts_once()
 	{
 		var seed = await SeedAsync(queuedExpiry: false);

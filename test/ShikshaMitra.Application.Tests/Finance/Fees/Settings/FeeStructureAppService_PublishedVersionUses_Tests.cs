@@ -44,6 +44,9 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
             feeHeads = new { update = new[] { new { lineId = manual.FeeHeads.Single().Id, amount = 500m } } }
         }));
         var independent = await _feeStructures.PublishAsync(saved.Id, new() { ConcurrencyStamp = saved.ConcurrencyStamp });
+        // Publishing a revision of the class default selects that revision, so choose the source again before replacing it.
+        await _feeStructures.SetClassDefaultAsync(source.StandardId,
+            new() { StructureId = source.Id, ExpectedStructureId = independent.Id });
 
         var metadata = await _metadataRepo.GetAsync(source.FeeStructureMetadataId);
         var standard = await _standardRepo.GetAsync(source.StandardId);

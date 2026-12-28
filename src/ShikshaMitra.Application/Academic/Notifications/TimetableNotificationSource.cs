@@ -41,14 +41,14 @@ internal sealed class TimetableNotificationScope : IUserScopedEntity
 	Guid? IUserScopedEntity.DivisionId => DivisionId;
 }
 
-[RemoteService(false), ExposeServices(typeof(TimetableNotificationSource), typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(TimetableNotificationSource))]
 public sealed class TimetableNotificationSource(ITimetableRepository timetables, IRepository<Standard, Guid> standards,
 	IRepository<Division, Guid> divisions, TimetableNotificationAudience audience, TimetableDayReminder dayReminder,
 	ICurrentTenant tenant, ITenantStore tenants,
-	NotificationSchoolTimeZone schoolTimeZone, IClock clock, IAsyncQueryableExecuter queries) : INotificationSourceAdapter, ITransientDependency
+	NotificationSchoolTimeZone schoolTimeZone, IClock clock, IAsyncQueryableExecuter queries) : INotificationSourceDefinition, ITransientDependency
 {
 	internal const string Type = "Academic.Timetable";
-	internal static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[]
+	public static IReadOnlyCollection<string> SupportedEvents { get; } = Array.AsReadOnly(new[]
 	{
 		AcademicNotificationEventKeys.TimetablePublished, AcademicNotificationEventKeys.TimetableChanged,
 		AcademicNotificationEventKeys.TimetableWithdrawn, AcademicNotificationEventKeys.TimetableDayReminder

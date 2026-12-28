@@ -21,13 +21,15 @@ using static ShikshaMitra.Communication.Notifications.StudentNotificationEventKe
 
 namespace ShikshaMitra.Students.Notifications;
 
-[RemoteService(false), DisableAuditing, ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), DisableAuditing, ExposeServices(typeof(StudentRegisterReminderSource))]
 public sealed class StudentRegisterReminderSource(ICurrentTenant tenant, ITenantStore tenants, IClock clock,
 	StudentScopeAccessService scopes, StudentAttendanceNotificationTeachers teachers, ICurrentPrincipalAccessor principalAccessor,
 	IAttendanceDayRepository days, AttendanceRosterService rosters, IRepository<Division, Guid> divisions,
-	IAsyncQueryableExecuter queries) : INotificationSourceAdapter, ITransientDependency
+	IAsyncQueryableExecuter queries) : INotificationSourceDefinition, ITransientDependency
 {
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { RegisterUnsubmitted });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { RegisterUnsubmitted });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken token)
 	{

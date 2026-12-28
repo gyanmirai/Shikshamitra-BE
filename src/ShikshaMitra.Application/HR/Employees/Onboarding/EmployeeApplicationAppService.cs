@@ -25,28 +25,28 @@ namespace ShikshaMitra.HR.Employees.Onboarding;
 [RemoteService(false)]
 public partial class EmployeeApplicationAppService(
 	IRepository<EmployeeApplication, Guid> applicationRepository,
-	IEmployeeRepository employeeRepository,
-	IEmployeeAdditionalDetailsRepository additionalDetailsRepository,
-	EmployeeManager employeeManager,
-	EmployeeDocumentManager employeeDocumentManager,
-	EmployeePersonalInfoCreationWorkflow personalInfoCreationWorkflow,
-	HrPolicyResolver policyResolver,
-	IAcademicYearRepository academicYearRepository,
+	Lazy<IEmployeeRepository> employeeRepository,
+	Lazy<IEmployeeAdditionalDetailsRepository> additionalDetailsRepository,
+	Lazy<EmployeeManager> employeeManager,
+	Lazy<EmployeeDocumentManager> employeeDocumentManager,
+	Lazy<EmployeePersonalInfoCreationWorkflow> personalInfoCreationWorkflow,
+	Lazy<HrPolicyResolver> policyResolver,
+	Lazy<IAcademicYearRepository> academicYearRepository,
 	IBlobContainer blobContainer,
 	IDataFilter dataFilter,
 	IUnitOfWorkManager unitOfWorkManager,
 	IStringEncryptionService stringEncryptionService,
-	IEmployeeOnboardingInvitationEmailService invitationEmailService,
+	Lazy<IEmployeeOnboardingInvitationEmailService> invitationEmailService,
 	IEmployeeInvitationWriteLock invitationWriteLock,
-	EmployeeOnboardingAcademicScopeAssigner academicScopeAssigner,
-	ICompensationRevisionAppService compensationRevisions,
-	IRepository<EmployeeCompensationRevision, Guid> compensationRepository,
+	Lazy<EmployeeOnboardingAcademicScopeAssigner> academicScopeAssigner,
+	Lazy<ICompensationRevisionAppService> compensationRevisions,
+	Lazy<IRepository<EmployeeCompensationRevision, Guid>> compensationRepository,
 	IPayrollInputRevisionStore payrollFence,
-	EmployeePersonalInfoProjection personalInfoProjection,
-	EmployeeActivationReadinessService activationReadiness,
-	EmployeeWorkAssignmentValidator workAssignmentValidator,
+	Lazy<EmployeePersonalInfoProjection> personalInfoProjection,
+	Lazy<EmployeeActivationReadinessService> activationReadiness,
+	Lazy<EmployeeWorkAssignmentValidator> workAssignmentValidator,
 	HrUserScopeAccessService scopes,
-	HrNotificationCapture notifications)
+	Lazy<HrNotificationCapture> notifications)
 	: ApplicationService, IEmployeeApplicationAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]

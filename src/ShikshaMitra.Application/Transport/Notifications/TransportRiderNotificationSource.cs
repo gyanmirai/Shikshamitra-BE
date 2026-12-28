@@ -15,13 +15,15 @@ using static ShikshaMitra.Communication.Notifications.TransportNotificationEvent
 
 namespace ShikshaMitra.Transport.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(TransportRiderNotificationSource))]
 public sealed class TransportRiderNotificationSource(ICurrentTenant tenant,
 	IRepository<TransportMember, Guid> members, IRepository<TransportAttendanceRun, Guid> runs,
 	IRepository<FinanceAuditEvent, Guid> audits, IRepository<TransportMemberRouteAssignment, Guid> assignments,
-	TransportNotificationEvidence evidence, IAsyncQueryableExecuter queries) : INotificationSourceAdapter, ITransientDependency
+	TransportNotificationEvidence evidence, IAsyncQueryableExecuter queries) : INotificationSourceDefinition, ITransientDependency
 {
-	public IReadOnlyCollection<string> EventKeys { get; } = [MembershipActivated, MembershipEnded, Boarded, DroppedOff, DidNotRide, AttendanceCorrected, FeeApplied];
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { MembershipActivated, MembershipEnded, Boarded, DroppedOff, DidNotRide, AttendanceCorrected, FeeApplied });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken token)
 	{
@@ -40,7 +42,10 @@ public sealed class TransportRiderNotificationSource(ICurrentTenant tenant,
 		if (context.AffectedRecipients.Count > 0 && (context.AffectedRecipients.Count != 1 || context.AffectedRecipients[0] != recipient))
 			return TransportNotificationEvidence.Unavailable(context);
 		var scope = await evidence.StudentScopeAsync(context.TenantId, rider.StudentId, rider.MediumId, rider.YearId, token);
-		return await evidence.SnapshotAsync(context, scope, [recipient]);
+		var relativeLink = context.SourceType == FeeSource || scope?.AcademicYearId is not Guid yearId ? null :
+			$"/transport?studentId={rider.StudentId:D}&academicYearId={yearId:D}" +
+			(rider.Date.HasValue ? $"&journeyDate={rider.Date.Value:yyyy-MM-dd}" : "");
+		return await evidence.SnapshotAsync(context, scope, [recipient], relativeLink: relativeLink);
 	}
 
 	private async Task<Rider?> ReadMembershipAsync(NotificationIntentContext context, CancellationToken token)
@@ -50,7 +55,7 @@ public sealed class TransportRiderNotificationSource(ICurrentTenant tenant,
 		var status = context.EventKey == MembershipActivated ? TransportMemberStatus.Active : TransportMemberStatus.Inactive;
 		return member?.StudentId is Guid student && member.Status == status &&
 			context.SourceRevision == TransportWorkflowNotificationCapture.MembershipRevision(member)
-			? new(student, member.AcademicMediumId, member.AcademicYearId) : null;
+			? new(student, member.AcademicMediumId, member.AcademicYearId, null) : null;
 	}
 
 	private async Task<Rider?> ReadAttendanceAsync(NotificationIntentContext context, CancellationToken token)
@@ -79,7 +84,7 @@ public sealed class TransportRiderNotificationSource(ICurrentTenant tenant,
 			(x.AcademicYearId.HasValue ? x.AcademicYearId == run.AcademicYearId :
 			 run.AcademicMediumId != Guid.Empty && x.AcademicMediumId == run.AcademicMediumId) &&
 			x.MemberType == TransportMemberType.Student && x.StudentId.HasValue)
-			.Select(x => new Rider(x.StudentId!.Value, x.AcademicMediumId, run.AcademicYearId)), token);
+			.Select(x => new Rider(x.StudentId!.Value, x.AcademicMediumId, run.AcademicYearId, run.ServiceDate)), token);
 	}
 
 	private async Task<Rider?> ReadFeeAsync(NotificationIntentContext context, CancellationToken token)
@@ -93,9 +98,9 @@ public sealed class TransportRiderNotificationSource(ICurrentTenant tenant,
 				assignment.TenantId == context.TenantId && !assignment.IsDeleted && member.TenantId == context.TenantId &&
 				!member.IsDeleted && member.MemberType == TransportMemberType.Student && member.StudentId.HasValue &&
 				member.StudentId == audit.StudentId && member.AcademicMediumId == assignment.AcademicMediumId
-			select new Rider(member.StudentId!.Value, member.AcademicMediumId, audit.AcademicYearId);
+			select new Rider(member.StudentId!.Value, member.AcademicMediumId, audit.AcademicYearId, null);
 		return await queries.FirstOrDefaultAsync(query, token);
 	}
 
-	private sealed record Rider(Guid StudentId, Guid MediumId, Guid? YearId);
+	private sealed record Rider(Guid StudentId, Guid MediumId, Guid? YearId, DateOnly? Date);
 }

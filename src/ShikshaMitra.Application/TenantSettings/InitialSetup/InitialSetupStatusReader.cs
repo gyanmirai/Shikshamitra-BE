@@ -2,12 +2,9 @@
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
 using Volo.Abp.Data;
 using System.Collections.Generic;
-using ShikshaMitra.Constants.Permissions;
 using Volo.Abp;
-using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.TenantManagement;
 
@@ -20,15 +17,8 @@ public class InitialSetupStatusReader(
 	InitialSetupStructureReader structure,
 	ITenantRepository tenants) : ShikshaMitraAppService
 {
-	public Guid RequireTenant()
-	{
-		if (!CurrentUser.IsAuthenticated || CurrentUser.Id == null || CurrentUser.TenantId == null ||
-			CurrentTenant.Id != CurrentUser.TenantId) throw new AbpAuthorizationException();
-		return CurrentUser.TenantId.Value;
-	}
-	public async Task<bool> CanManageAsync() =>
-		await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.BasicInformation.Edit) &&
-		await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Add);
+	public Guid RequireTenant() => structure.RequireTenant();
+	public Task<bool> CanManageAsync() => structure.CanManageAsync();
 
 	public async Task<InstituteSetupProgress> ReadAsync()
 	{

@@ -1242,7 +1242,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				input.ApplicantFirstName, null, input.ApplicantLastName, input.ApplicantDateOfBirth,
 				input.ApplicantGender, null, Guid.NewGuid());
 			await _applicantRepository.InsertAsync(applicant, autoSave: true);
-			var application = await GetRequiredService<AdmissionApplicationLifecycleService>().StartForReturnAsync(applicant.Id, input.AdmissionOfferingId);
+			var application = await GetRequiredService<AdmissionApplicationLifecycleService>().StartLegacyDirectFixtureAsync(applicant.Id, input.AdmissionOfferingId);
 			if (input.CounsellorId.HasValue)
 			{
 				var stored = await _applicationRepository.GetAsync(application.Id);
@@ -1267,7 +1267,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		if (offering.EntryMode != AdmissionEntryMode.Inquiry)
 			// Historical direct applications are seeded through the internal lifecycle;
 			// the public fresh direct admission command is deliberately unavailable.
-			return await WithUnitOfWorkAsync(() => GetRequiredService<AdmissionApplicationLifecycleService>().StartForReturnAsync(applicantId, offeringId));
+			return await WithUnitOfWorkAsync(() => GetRequiredService<AdmissionApplicationLifecycleService>().StartLegacyDirectFixtureAsync(applicantId, offeringId));
 		var applicant = await _applicantRepository.GetAsync(applicantId);
 		var inquiryId = await WithUnitOfWorkAsync(async () =>
 		{

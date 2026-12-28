@@ -42,7 +42,7 @@ public class AdmissionFinanceCollectionPostgres_Tests(FeeRefundApiTestFactory fa
     private static readonly Guid ActorId = Guid.Parse(TestAuthHandler.TestUserId);
     private static string Route(Guid applicationId) => $"/api/fee-collections/admission-applications/{applicationId}";
 
-    [Fact]
+    [FeeRefundPostgresFact]
     public async Task Concurrent_Prepare_Should_Reuse_One_Account_And_Canonical_Due_Schedule()
     {
         var applicationId = await SeedSourceAsync();
@@ -75,7 +75,7 @@ public class AdmissionFinanceCollectionPostgres_Tests(FeeRefundApiTestFactory fa
         finally { foreach (var response in responses) response.Dispose(); }
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     public async Task Concurrent_Same_Key_Collection_And_Retry_Should_Return_One_Payment_And_Receipt()
     {
         var applicationId = await SeedSourceAsync();

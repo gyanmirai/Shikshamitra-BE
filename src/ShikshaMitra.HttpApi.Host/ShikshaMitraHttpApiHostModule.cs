@@ -49,6 +49,7 @@ using Volo.Abp.AspNetCore.Mvc.UI.Theme.Shared;
 using Volo.Abp.AspNetCore.Serilog;
 using Volo.Abp.Auditing;
 using Volo.Abp.Autofac;
+using Volo.Abp.Data;
 using Volo.Abp.Modularity;
 using Volo.Abp.OpenIddict;
 using Volo.Abp.Security.Claims;
@@ -112,6 +113,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		var configuration = context.Services.GetConfiguration();
 		var hostingEnvironment = context.Services.GetHostingEnvironment();
 		var services = context.Services;
+		services.PostConfigure<AbpDbConnectionOptions>(DefaultDatabasePool.Configure);
 		services.DisableAbpClassInterceptors(new NamedTypeSelector(
 			"NonVirtualApplicationServices", ApplicationServiceProxies.CanSkipClassProxy));
         Configure<AbpBackgroundWorkerOptions>(options => options.IsEnabled = configuration.GetValue<bool>("BackgroundWorkers:IsEnabled", true));

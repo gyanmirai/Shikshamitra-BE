@@ -20,12 +20,12 @@ namespace ShikshaMitra.HR.Payroll.SalaryPayments;
 public class SalaryPaymentAppService(
 	SalaryPaymentReader reader,
 	SalarySlipAccessService access,
-	PayrollDocumentSchoolService school,
+	Lazy<PayrollDocumentSchoolService> school,
 	IRepository<PayslipDocument, Guid> documents,
 	ISalarySlipRepository slips,
 	IPayrollInputRevisionStore fence,
-	EmployeeBankAudit bankAudit,
-	HrAuditWriter audit) : ApplicationService, ISalaryPaymentAppService
+	Lazy<EmployeeBankAudit> bankAudit,
+	Lazy<HrAuditWriter> audit) : ApplicationService, ISalaryPaymentAppService
 {
 	public async Task<SalaryPaymentMonthDto> GetMonthAsync(string monthYear)
 	{
@@ -57,8 +57,8 @@ public class SalaryPaymentAppService(
 		if (included.Count != selected.Count) throw new BusinessException(HRErrorCodes.SalaryBankSheetChanged);
 		var preparedAt = Clock.Now;
 		var reference = $"SB-{month.Replace("-", "", StringComparison.Ordinal)}-{GuidGenerator.Create():N}"[..18].ToUpperInvariant();
-		await bankAudit.RecordBankSheetAsync(included.Select(x => x.EmployeeId).ToList(), FormatMonth(month), reference);
-		return SalaryBankSheetWorkbook.Write(new SalaryBankSheetWorkbook.Details((await school.ReadAsync()).Name, FormatMonth(month),
+		await bankAudit.Value.RecordBankSheetAsync(included.Select(x => x.EmployeeId).ToList(), FormatMonth(month), reference);
+		return SalaryBankSheetWorkbook.Write(new SalaryBankSheetWorkbook.Details((await school.Value.ReadAsync()).Name, FormatMonth(month),
 			reference, preparedAt), included, payslips.Where(x => !x.IsPaid && !selected.Contains(x.DocumentId)).ToList());
 	}
 
@@ -100,7 +100,7 @@ public class SalaryPaymentAppService(
 		if (paid.Count > 0)
 		{
 			await slips.UpdateManyAsync(paid);
-			await audit.WriteAsync(null, "salary_payment", input.IdempotencyKey, $"Salary payments for {FormatMonth(month)}", "recorded",
+			await audit.Value.WriteAsync(null, "salary_payment", input.IdempotencyKey, $"Salary payments for {FormatMonth(month)}", "recorded",
 				$"{paid.Count} salary payments recorded as paid.",
 				context: new { month, payslips = paid.Count, netPay = paid.Sum(x => x.NetSalary), paidAt = input.PaidAt });
 			await CurrentUnitOfWork!.SaveChangesAsync();

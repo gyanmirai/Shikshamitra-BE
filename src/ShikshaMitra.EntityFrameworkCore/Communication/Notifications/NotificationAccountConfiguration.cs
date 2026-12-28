@@ -10,7 +10,7 @@ public sealed class NotificationInboxItemConfiguration : IEntityTypeConfiguratio
 	{
 		NotificationMapping.Configure(builder, "NotificationInboxItems");
 		builder.ToTable("NotificationInboxItems", table => table.HasCheckConstraint("CK_NotificationInbox_DispatchOrDirectSource",
-			"\"DispatchId\" IS NOT NULL OR \"SourceType\" IN ('Communication.Announcement', 'Academic.SchoolSchedule', 'Communication.Appointment', 'Communication.SuggestionFeedback')"));
+			"\"DispatchId\" IS NOT NULL OR \"SourceType\" IN ('Communication.Announcement', 'Academic.SchoolSchedule', 'Communication.Appointment', 'Communication.SuggestionFeedback', 'Transport.RequestMessage')"));
 		builder.Property(x => x.SourceType).IsRequired().HasMaxLength(80);
 		builder.Property(x => x.ContextKey).IsRequired().HasMaxLength(192);
 		builder.Property(x => x.LogicalKey).IsRequired().HasMaxLength(128);
@@ -51,5 +51,16 @@ public sealed class WebPushSubscriptionConfiguration : IEntityTypeConfiguration<
 		builder.HasIndex(x => new { x.TenantId, x.UserId, x.IsEnabled });
 		builder.HasIndex(x => new { x.TenantId, x.BrowserInstallationId }).IsUnique()
 			.HasFilter("\"IsEnabled\" = true AND \"IsDeleted\" = false").HasDatabaseName("UX_WebPush_Active_Installation");
+	}
+}
+
+public sealed class MobilePushSubscriptionConfiguration : IEntityTypeConfiguration<MobilePushSubscription>
+{
+	public void Configure(EntityTypeBuilder<MobilePushSubscription> builder)
+	{
+		NotificationMapping.Configure(builder, "MobilePushSubscriptions");
+		builder.Property(x => x.ProtectedToken).IsRequired().HasMaxLength(8192);
+		builder.HasIndex(x => new { x.TenantId, x.UserId, x.InstallationId }).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.UserId, x.IsEnabled });
 	}
 }

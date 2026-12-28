@@ -16,7 +16,7 @@ namespace ShikshaMitra.Controllers.HR.Payroll;
 [Authorize]
 public class SalaryTemplateController(
 	ISalaryTemplateAppService appService,
-	IEmployeeAuthorizationService employeeAuthorizationService) : AbpControllerBase
+	Lazy<IEmployeeAuthorizationService> employeeAuthorizationService) : AbpControllerBase
 {
 	[HttpGet]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.View)]
@@ -71,7 +71,7 @@ public class SalaryTemplateController(
 	{
 		if (input.EmployeeId.HasValue)
 		{
-			await employeeAuthorizationService.CheckEmployeeScopeAccessAsync(input.EmployeeId.Value);
+			await employeeAuthorizationService.Value.CheckEmployeeScopeAccessAsync(input.EmployeeId.Value);
 		}
 
 		return await appService.CalculateAsync(templateVersionId, input);

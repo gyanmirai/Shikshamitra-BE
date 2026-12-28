@@ -11,6 +11,7 @@ public sealed class StudentSchoolExitSummaryDto
 	public string StudentConcurrencyStamp { get; set; } = "";
 	public string EnrollmentConcurrencyStamp { get; set; } = "";
 	public bool CanSubmit { get; set; }
+	public bool CanExitDirectly { get; set; }
 	public StudentSchoolExitSectionDto Fees { get; set; } = new();
 	public StudentSchoolExitSectionDto Library { get; set; } = new();
 	public StudentSchoolExitSectionDto Documents { get; set; } = new();

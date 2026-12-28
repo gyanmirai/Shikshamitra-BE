@@ -22,9 +22,9 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 [Authorize, RemoteService(false), DisableAuditing, UnitOfWork(true)]
 public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAccess access,
 	IRepository<AcademicYear, Guid> years, IRepository<TeacherPilotCohort, Guid> cohorts,
-	IRepository<TeacherPilotMember, Guid> members, IRepository<TeacherGrowthPlan, Guid> plans,
-	IRepository<TeacherCpdClaim, Guid> claims, IRepository<TeacherCpdVerification, Guid> decisions,
-	IRepository<TeacherPilotCommandReceipt, Guid> receipts, HrAuditWriter audit)
+	Lazy<IRepository<TeacherPilotMember, Guid>> members, Lazy<IRepository<TeacherGrowthPlan, Guid>> plans,
+	Lazy<IRepository<TeacherCpdClaim, Guid>> claims, Lazy<IRepository<TeacherCpdVerification, Guid>> decisions,
+	Lazy<IRepository<TeacherPilotCommandReceipt, Guid>> receipts, Lazy<HrAuditWriter> audit)
 	: ApplicationService, ITeacherPerformancePilotAppService
 {
 	public async Task<TeacherPilotContextDto> GetContextAsync()
@@ -36,7 +36,7 @@ public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAc
 		var own = year is not null && actor.EmployeeId.HasValue &&
 			((actor.Coaching && actor.Can(Permissions.GrowthSelf)) || (actor.Cpd && !schoolCpd && actor.Can(Permissions.CpdSelf))) &&
 			await AsyncExecuter.AnyAsync((await access.ScopedEmployeesAsync(actor, year.Id)).Where(x => x.Id == actor.EmployeeId));
-		var member = own && cohort != null ? await members.FindAsync(x => x.TenantId == actor.TenantId &&
+		var member = own && cohort != null ? await members.Value.FindAsync(x => x.TenantId == actor.TenantId &&
 			x.CohortId == cohort.Id && x.TeacherEmployeeId == actor.EmployeeId) : null;
 		return new(actor.Mode == TeacherPilotMode.Paused, actor.Coaching, actor.Cpd, cohort?.Name, member is { Closed: false },
 			own && member is null && actor.Mode != TeacherPilotMode.Paused, schoolCpd,
@@ -122,7 +122,7 @@ public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAc
 	private async Task<IQueryable<TeacherPilotMember>> ScopedMembersAsync(TeacherPilotActor actor, TeacherPilotCohort cohort)
 	{
 		var staff = await access.ScopedEmployeesAsync(actor, cohort.AcademicYearId);
-		return (await members.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId && x.CohortId == cohort.Id &&
+		return (await members.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId && x.CohortId == cohort.Id &&
 			staff.Select(e => e.Id).Contains(x.TeacherEmployeeId));
 	}
 
@@ -131,19 +131,19 @@ public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAc
 			?? throw new EntityNotFoundException(typeof(TeacherPilotMember));
 
 	private Task<TeacherGrowthPlan?> FindPlanAsync(TeacherPilotActor actor, Guid memberId) =>
-		plans.FindAsync(x => x.TenantId == actor.TenantId && x.MemberId == memberId);
+		plans.Value.FindAsync(x => x.TenantId == actor.TenantId && x.MemberId == memberId);
 
 	private async Task LockMembershipAsync(TeacherPilotMember member)
 	{
 		if (member.Closed) throw new BusinessException(TeacherPilotErrors.Conflict);
 		member.RecordActivity();
-		await members.UpdateAsync(member, autoSave: true);
+		await members.Value.UpdateAsync(member, autoSave: true);
 	}
 
 	private async Task<TeacherPilotCommandResult?> ReplayAsync(TeacherPilotActor actor, string operation, Guid? target, TeacherPilotCommand input)
 	{
 		if (input.RequestId == Guid.Empty) throw new BusinessException(TeacherPilotErrors.InvalidInput);
-		var receipt = await receipts.FindAsync(x => x.TenantId == actor.TenantId && x.ActorId == actor.UserId && x.RequestId == input.RequestId);
+		var receipt = await receipts.Value.FindAsync(x => x.TenantId == actor.TenantId && x.ActorId == actor.UserId && x.RequestId == input.RequestId);
 		if (receipt is null) return null;
 		if (!string.Equals(receipt.Digest, Digest(operation, target, input), StringComparison.Ordinal))
 			throw new BusinessException(TeacherPilotErrors.Conflict);
@@ -153,9 +153,9 @@ public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAc
 	private async Task<TeacherPilotCommandResult> RecordAsync(TeacherPilotActor actor, TeacherPilotCohort cohort, TeacherPilotRecord record,
 		string operation, Guid? target, TeacherPilotCommand input)
 	{
-		await receipts.InsertAsync(new TeacherPilotCommandReceipt(GuidGenerator.Create(), actor.TenantId, actor.UserId, input.RequestId,
+		await receipts.Value.InsertAsync(new TeacherPilotCommandReceipt(GuidGenerator.Create(), actor.TenantId, actor.UserId, input.RequestId,
 			Digest(operation, target, input), record.Id, record.Revision, new DateTimeOffset(Clock.Now.ToUniversalTime())));
-		await audit.WriteAsync(cohort.AcademicYearId, "TeacherPerformancePilot", record.Id, "Staff development",
+		await audit.Value.WriteAsync(cohort.AcademicYearId, "TeacherPerformancePilot", record.Id, "Staff development",
 			operation, "Staff development transition.", context: new { record.Revision, input.RequestId });
 		return new(record.Id, record.Revision, false);
 	}

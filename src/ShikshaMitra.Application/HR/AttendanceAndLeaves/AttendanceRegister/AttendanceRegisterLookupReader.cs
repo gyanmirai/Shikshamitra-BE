@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.Calendar.Holidays;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.TenantSettings.EducationBoards;
@@ -14,8 +13,6 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceRegisterLookupReader(
 	IRepository<EducationMediumStage, Guid> mediumStageRepository,
-	IRepository<Holiday, Guid> holidayRepository,
-	IRepository<WorkCalendarHoliday, Guid> workCalendarHolidayRepository,
 	IAbpLazyServiceProvider services,
 	StaffHolidayReader staffHolidays,
 	IRepository<Employee, Guid> employeeRepository,

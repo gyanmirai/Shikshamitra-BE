@@ -263,64 +263,6 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		updated.FamilyDetail.FatherDetails.LocalAddress!.Country!.IsoCode.ShouldBe("IN");
 	});
 
-	[Fact]
-	public Task Returning_profile_opt_in_creates_records_requests_and_retry_does_not_duplicate_them() => RunCertificationScenarioAsync(async () =>
-	{
-		var fixture = await AdmissionReturnFixtureAsync(AdmissionEntryMode.DirectRegistration);
-		var returned = await fixture.Service.ReturnAsync(FreshAdmissionReturn(fixture.Student, fixture.Offering));
-		var application = await ReadyAdmissionReturnApplicationAsync(returned.AdmissionApplicationId!.Value);
-		await WithUnitOfWorkAsync(async () =>
-		{
-			var applicant = await _applicantRepository.GetAsync(application.ApplicantId);
-			AdmissionFormBindingRegistry.ApplyValue("Medical.BloodGroup", "O+", applicant, null);
-			await _applicantRepository.UpdateAsync(applicant, true);
-		});
-		(await _applicationAppService.GetFinalizationPreviewAsync(application.Id)).CanApplyProfileFieldsDirectly.ShouldBeFalse();
-		var input = new FinalizeAdmissionApplicationDto { ConcurrencyStamp = application.ConcurrencyStamp, IdempotencyKey = "return-reviewed-profile", ConfirmGuardianContactVerified = true, ApplyStudentProfileFields = true };
-		var result = await _applicationAppService.FinalizeAsync(application.Id, input);
-		var requests = await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentRecordChange, Guid>>().GetListAsync(change => change.StudentId == fixture.Student.Id && change.Section == "medical"));
-		requests.Count.ShouldBe(1);
-		requests.Single().Status.ShouldBe("Pending");
-		(await WithUnitOfWorkAsync(() => _studentRepository.GetWithDetailsAsync(result.StudentId)))!.MedicalRecord?.BloodGroup.ShouldBeNull();
-		(await _applicationAppService.FinalizeAsync(application.Id, input)).StudentId.ShouldBe(result.StudentId);
-		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentRecordChange, Guid>>().CountAsync(change => change.StudentId == fixture.Student.Id && change.Section == "medical"))).ShouldBe(1);
-	});
-
-	[Fact]
-	public Task Masked_records_section_rejects_opt_in_without_partial_finalization_or_requests() => RunCertificationScenarioAsync(async () =>
-	{
-		var fixture = await AdmissionReturnFixtureAsync(AdmissionEntryMode.DirectRegistration);
-		var returned = await fixture.Service.ReturnAsync(FreshAdmissionReturn(fixture.Student, fixture.Offering));
-		var application = await ReadyAdmissionReturnApplicationAsync(returned.AdmissionApplicationId!.Value);
-		await WithUnitOfWorkAsync(async () =>
-		{
-			var applicant = await _applicantRepository.GetAsync(application.ApplicantId);
-			AdmissionFormBindingRegistry.ApplyValue("Family.IsSingleChild", "true", applicant, null);
-			AdmissionFormBindingRegistry.ApplyValue("Medical.BloodGroup", "O+", applicant, null);
-			await _applicantRepository.UpdateAsync(applicant, true);
-		});
-		var policy = ShikshaMitra.Students.StudentRecords.StudentRecordsPolicy.Starter();
-		policy.Access.Masks.Add(new() { FieldGroup = "Medical", AllowedRoleNames = [] });
-		await WithUnitOfWorkAsync(async () =>
-		{
-			var configurations = GetRequiredService<IRepository<ShikshaMitra.Students.StudentRecords.StudentRecordsConfiguration, Guid>>();
-			var configuration = await configurations.GetAsync(item => item.TenantId == TestTenantId && item.AcademicYearId == null);
-			configuration.SaveDraft(policy.ToJson());
-			var version = new ShikshaMitra.Students.StudentRecords.StudentRecordsPolicyVersion(Guid.NewGuid(), TestTenantId,
-				configuration.Id, null, configuration.PublishedVersionNumber + 1, policy.ToJson());
-			await GetRequiredService<IRepository<ShikshaMitra.Students.StudentRecords.StudentRecordsPolicyVersion, Guid>>().InsertAsync(version, true);
-			configuration.Publish(version.Id);
-			await configurations.UpdateAsync(configuration, true);
-		});
-		using var transactionalDatabase = await UseRealSerializationTransactionsAsync();
-		(await Should.ThrowAsync<BusinessException>(() => RunAdmissionTransactionAsync(async () => await _applicationAppService.FinalizeAsync(application.Id, new()
-		{
-			ConcurrencyStamp = application.ConcurrencyStamp, IdempotencyKey = "return-masked-profile", ConfirmGuardianContactVerified = true, ApplyStudentProfileFields = true
-		})))).Code.ShouldBe("Students:Records:RestrictedFields");
-		(await _applicationAppService.GetAsync(application.Id)).Status.ShouldBe(application.Status);
-		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentRecordChange, Guid>>().CountAsync(change => change.ClientKey.StartsWith($"admission-{application.Id:N}")))).ShouldBe(0);
-	});
-
 	private async Task RunAdmissionTransactionAsync(Func<Task> action)
 	{
 		var manager = ActivatorUtilities.CreateInstance<UnitOfWorkManager>(ServiceProvider);

@@ -17,14 +17,19 @@ public sealed class StudentRecordsPolicy
 	public StudentRecordsDocumentPolicy Documents { get; set; } = new();
 	public StudentRecordsTransitionPolicy Transitions { get; set; } = new();
 	public static readonly string[] Actions = ["Identity", "Contact", "Guardian", "Medical", "Bank", "Additional", "PreviousSchool", "Placement", "Status", "Correction", "LegacyOverride", "Photo"];
-	public static readonly string[] Outcomes = ["Promote", "Repeat", "Hold", "Graduate", "Withdraw", "Transfer", "Return"];
+	public static readonly string[] SchoolExitOutcomes = ["Graduate", "Withdraw", "Transfer"];
 	public static readonly string[] SensitiveGroups = ["Identity", "Contact", "Medical", "Bank", "Guardian"];
 	public static readonly string[] CertificateTypes = ["Bonafide", "Character", "Leaving", "FirstTrial"];
 	private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 	public static StudentRecordsPolicy Starter() => new();
 	public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
-	public static StudentRecordsPolicy FromJson(string json) => JsonSerializer.Deserialize<StudentRecordsPolicy>(json, JsonOptions)
-		?? throw new JsonException("Student Records policy must be an object.");
+	public static StudentRecordsPolicy FromJson(string json)
+	{
+		var policy = JsonSerializer.Deserialize<StudentRecordsPolicy>(json, JsonOptions)
+			?? throw new JsonException("Student Records policy must be an object.");
+		policy.Transitions?.RemoveRetiredChecks();
+		return policy;
+	}
 	public bool IsMasked(string fieldGroup, IEnumerable<string> currentRoleNames) => Access.Masks.Any(mask =>
 		mask.FieldGroup == fieldGroup && !mask.AllowedRoleNames.Intersect(currentRoleNames, StringComparer.OrdinalIgnoreCase).Any());
 }
@@ -87,16 +92,19 @@ public sealed class StudentRecordsDocumentPolicy
 
 public sealed class StudentRecordsTransitionPolicy
 {
-	public Dictionary<string, StudentRecordsOutcomeChecks> OutcomeChecks { get; set; } = StudentRecordsPolicy.Outcomes.ToDictionary(x => x, _ => new StudentRecordsOutcomeChecks());
+	public Dictionary<string, StudentRecordsOutcomeChecks> OutcomeChecks { get; set; } = StudentRecordsPolicy.SchoolExitOutcomes.ToDictionary(x => x, _ => new StudentRecordsOutcomeChecks());
 	public bool AllowPastDates { get; set; }
 	public int MaxPastDays { get; set; } = 30;
 	public bool AllowFutureDates { get; set; } = true;
 	public int MaxFutureDays { get; set; } = 365;
 	public string RosterRemovalTiming { get; set; } = "EffectiveDate";
-	public List<string> AllowedReturnRoutes { get; set; } = ["ReuseProfile", "FreshApplication"];
-	public string DefaultReturnRoute { get; set; } = "ReuseProfile";
-	public string AnnualRenewalMode { get; set; } = "ShortChecklist";
 	public string BatchExceptionMode { get; set; } = "ReadyOnly";
+
+	public void RemoveRetiredChecks()
+	{
+		if (OutcomeChecks == null) return;
+		foreach (var key in new[] { "Promote", "Repeat", "Hold", "Return" }) OutcomeChecks.Remove(key);
+	}
 }
 
 public sealed class StudentRecordsOutcomeChecks

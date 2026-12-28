@@ -26,28 +26,16 @@ public class StudentRecordWorkflowApiContract_Tests
 	}
 
 	[Theory]
-	[InlineData("PreviewAsync", "PreviewAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create, "preview")]
-	[InlineData("SubmitAsync", "SubmitBatchAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create, "batches")]
+	[InlineData("PreviewAsync", "PreviewSchoolExitAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create, "preview")]
+	[InlineData("SubmitAsync", "SubmitSchoolExitBatchAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create, "batches")]
 	[InlineData("ApproveAsync", "ApproveAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Approve, "{id:guid}/approve")]
 	[InlineData("RejectAsync", "RejectAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Approve, "{id:guid}/reject")]
 	[InlineData("CancelAsync", "CancelAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create, "{id:guid}/cancel")]
 	[InlineData("ApplyAsync", "ApplyAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Apply, "{id:guid}/apply")]
 	[InlineData("CorrectAsync", "CorrectAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create, "{id:guid}/correct")]
-	[InlineData("ReturnAsync", "ReturnAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create, "returns")]
-	[InlineData("ConfirmAsync", "ConfirmRenewalAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create, "renewals/{id:guid}/confirm")]
-	[InlineData("ActivateAsync", "ActivateRenewalAsync", ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Apply, "renewals/{id:guid}/activate")]
 	public void Record_transition_commands_preserve_route_and_service_action_grants(string controllerMethod, string serviceMethod, string permission, string route)
 	{
 		AssertAction(typeof(StudentRecordTransitionsController), typeof(StudentRecordTransitionAppService), controllerMethod, serviceMethod, permission, route);
-	}
-
-	[Theory]
-	[InlineData(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
-	[InlineData(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit)]
-	[InlineData(IdentityPermissions.Users.Create)]
-	public void Record_renewal_portal_requires_every_owner_grant_at_both_boundaries(string permission)
-	{
-		AssertAction(typeof(StudentRecordTransitionsController), typeof(StudentRecordTransitionAppService), "ProvisionPortalAsync", "ProvisionRenewalPortalAsync", permission, "renewals/{id:guid}/portal-accounts");
 	}
 
 	[Fact]

@@ -105,7 +105,6 @@ public partial class StudentOnboardingAppService
 		else
 		{
 			item.CompleteProvisioning(now);
-			if (reviewedReturn) await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService>().CompleteAsync(item);
 			await AddEventAsync(item.Id, "Completed", "Onboarding completed after all requested access handoffs were acknowledged.");
 			await distributedEventBus.PublishAsync(new StudentOnboardingCompletedEto(item.Id, item.StudentId,
 				item.StudentEnrollmentId!.Value, item.AcademicYearId, item.IntendedStandardId, item.DivisionId!.Value, CurrentTenant.Id, now));

@@ -18,17 +18,22 @@ namespace ShikshaMitra.Communication.Notifications;
 
 [RemoteService(false), DisableAuditing]
 public sealed class NotificationTenantQueueRunner(ICurrentTenant tenant, IUnitOfWorkManager units, IClock clock,
-	INotificationQueueRepository queue, NotificationDispatchPlanner planner, INotificationDispatcher dispatcher,
+	INotificationQueueRepository queue, IAbpLazyServiceProvider services,
 	NotificationDispatchHeartbeat heartbeat, NotificationLeaseRecoveryService recovery, NotificationOutcomeProjector projector,
 	WhatsAppProviderEventProcessor whatsappReceipts,
 	ILogger<NotificationTenantQueueRunner> logger, IConfiguration configuration) : ITransientDependency
 {
+	// Each school has a fresh scope. Empty polls need neither recipient resolution nor delivery providers.
+	private INotificationDispatcher Dispatcher => services.LazyGetRequiredService<INotificationDispatcher>();
+	private NotificationDispatchPlanner Planner => services.LazyGetRequiredService<NotificationDispatchPlanner>();
+
 	public async Task RunAsync(int batchSize, CancellationToken cancellationToken)
 	{
 		if (tenant.Id is not Guid tenantId || tenantId == Guid.Empty) throw new BusinessException(NotificationErrorCodes.TenantRequired);
 		if (units.Current != null) throw new BusinessException(NotificationErrorCodes.StateConflict);
 		if (batchSize is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(batchSize));
 		if (NotificationQueueWorkerConfiguration.IsPilotConfigured(configuration)) return;
+		if (await IsIdleAsync(tenantId, cancellationToken)) return;
 		var recovered = await recovery.RecoverAsync(Now(), batchSize, cancellationToken);
 		if (recovered.Intents > 0 || recovered.Dispatches > 0)
 			logger.LogInformation("AcademicNotificationQueueRecovery TenantId={TenantId} IntentLeases={IntentLeases} DispatchLeases={DispatchLeases} " +
@@ -38,6 +43,24 @@ public sealed class NotificationTenantQueueRunner(ICurrentTenant tenant, IUnitOf
 		await ProcessAsync(tenantId, batchSize, dispatch: true, cancellationToken);
 		await whatsappReceipts.ProcessBatchAsync(batchSize, cancellationToken);
 		await projector.RefreshBatchAsync(batchSize, cancellationToken);
+	}
+
+	private async Task<bool> IsIdleAsync(Guid tenantId, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+		try
+		{
+			using var read = units.Begin(requiresNew: true, isTransactional: false);
+			var idle = await queue.IsIdleAsync(cancellationToken);
+			await read.CompleteAsync(cancellationToken);
+			return idle;
+		}
+		catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+		{
+			logger.LogWarning("Notification queue check failed for school {TenantId} ({FailureType}). Running full maintenance.",
+				tenantId, error.GetType().Name);
+			return false;
+		}
 	}
 
 	public async Task RunTemplateTestPilotAsync(NotificationTemplateTestPilot pilot, CancellationToken cancellationToken)
@@ -54,7 +77,7 @@ public sealed class NotificationTenantQueueRunner(ICurrentTenant tenant, IUnitOf
 		if (claim != null)
 		{
 			if (claim.TenantId != pilot.TenantId) throw new BusinessException(NotificationErrorCodes.TenantRequired);
-			await heartbeat.RunAsync(claim, dispatcher, cancellationToken, pilot);
+			await heartbeat.RunAsync(claim, Dispatcher, cancellationToken, pilot);
 		}
 		await projector.RefreshTemplateTestPilotAsync(pilot, cancellationToken);
 	}
@@ -70,11 +93,11 @@ public sealed class NotificationTenantQueueRunner(ICurrentTenant tenant, IUnitOf
 			try
 			{
 				if (dispatch)
-					await heartbeat.RunAsync(claim, dispatcher, cancellationToken);
+					await heartbeat.RunAsync(claim, Dispatcher, cancellationToken);
 				else
 				{
 					using var unit = units.Begin(requiresNew: true, isTransactional: true);
-					var exclusions = await planner.PlanAsync(claim, cancellationToken);
+					var exclusions = await Planner.PlanAsync(claim, cancellationToken);
 					await unit.CompleteAsync(cancellationToken);
 					foreach (var item in exclusions)
 						logger.LogInformation("AcademicNotificationPlanningExclusion TenantId={TenantId} Channel={Channel} Reason={Reason} Count={Count}",

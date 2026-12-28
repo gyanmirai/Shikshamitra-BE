@@ -43,19 +43,21 @@ internal sealed record SettingsTimetableImpact(Guid TimetableId, string Revision
 	}
 }
 
-[RemoteService(false), ExposeServices(typeof(AcademicSettingsImpactNotificationSource), typeof(INotificationSourceAdapter),
+[RemoteService(false), ExposeServices(typeof(AcademicSettingsImpactNotificationSource),
 	typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class AcademicSettingsImpactNotificationSource(TimetableNotificationSource timetableSource, ITimetableRepository timetables,
 	IWeeklyLectureSlotRepository weeklyPlans, IRepository<AssignedSubject, Guid> subjects, TimetableNotificationAudience staff,
 	AcademicNotificationStaffAccess staffAccess, IConfiguration configuration, IAsyncQueryableExecuter queries,
 	IUserScopeAccessService scopeAccess, IPermissionChecker permissions, ICurrentTenant tenant, ITenantStore tenants)
-	: INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	: INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	internal const string Event = AcademicNotificationEventKeys.SettingsOperationalImpact;
 	internal const string Type = "Academic.Settings";
 	internal const string View = ShikshaMitraSubmodulePermissions.Academics.Timetable_TimetableManagement.View;
 	private const string TimetableWorkspace = "/academic/newTimetable";
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { Event });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { Event });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken token)
 	{

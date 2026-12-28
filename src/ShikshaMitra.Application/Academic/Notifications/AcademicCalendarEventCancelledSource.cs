@@ -23,16 +23,18 @@ using CalendarPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmo
 
 namespace ShikshaMitra.Academic.Notifications;
 
-[RemoteService(false), ExposeServices(typeof(AcademicCalendarEventCancelledSource), typeof(INotificationSourceAdapter),
+[RemoteService(false), ExposeServices(typeof(AcademicCalendarEventCancelledSource),
 	typeof(IAcademicNotificationSourceAuthorizer))]
 public sealed class AcademicCalendarEventCancelledSource(AcademicCalendarPublicationSource publication,
 	AcademicCalendarNotificationAudience audience, AcademicCalendarEventChangedSource scopeAccess,
 	IRepository<AcademicCalendar, Guid> calendars, IRepository<AcademicCalendarDay, Guid> days, IDataFilter filters,
 	IUserScopeService scopes, IPermissionChecker permissions, IAsyncQueryableExecuter queries, ICurrentTenant tenant, ICurrentUser current,
-	ITenantStore tenants, NotificationSchoolTimeZone schoolZone) : INotificationSourceAdapter, IAcademicNotificationSourceAuthorizer, ITransientDependency
+	ITenantStore tenants, NotificationSchoolTimeZone schoolZone) : INotificationSourceDefinition, IAcademicNotificationSourceAuthorizer, ITransientDependency
 {
 	internal const string EventKey = AcademicNotificationEventKeys.CalendarEventCancelled;
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[] { EventKey });
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[] { EventKey });
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	private sealed record CancellationNotice(string Revision, string? PublicationRevision);
 

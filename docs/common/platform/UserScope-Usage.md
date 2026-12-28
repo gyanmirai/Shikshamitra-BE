@@ -153,6 +153,12 @@ This invalidates cache for **all users** with that role.
 ## Hierarchy API contract
 
 Use `IUserScopeAppService.GetUserScopeHierarchyAsync(userId, academicYearId)` when a client needs a resolved tree for display.
+Pass `yearsOnly: true` for a year picker.
+It performs the same user, tenant and scope checks but returns only the visible years, with empty boards and no full-board access flag set.
+Fetch the full tree before making a board selection.
+The full tree resolves the [hierarchy read store](../../../src/ShikshaMitra.EntityFrameworkCore/Security/UserScope/EfCoreUserScopeHierarchyReadStore.cs) only for parent IDs that need children.
+Neither path needs the assignment manager, synchronization service or write lock.
+The [activation tests](../../../test/ShikshaMitra.HttpApi.Tests/Security/UserScope/UserScopeHierarchyActivation_Tests.cs) cover the distinction between a year-only response and full board access.
 The current DTO is `UserScopeHierarchyDto` in `src/ShikshaMitra.Application.Contracts/Security/UserScope/Dtos/UserScopeHierarchyDto.cs`.
 
 The response includes:

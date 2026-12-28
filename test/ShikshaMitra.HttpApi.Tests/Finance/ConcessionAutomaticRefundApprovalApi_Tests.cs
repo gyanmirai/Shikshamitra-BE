@@ -48,7 +48,7 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		FeeCollectionTestHelper.DefaultDivisionId = factory.SeededDivisionId;
 	}
 
-	[Theory]
+	[FeeRefundPostgresTheory]
 	[InlineData(false, null)]
 	[InlineData(true, "UPI")]
 	[InlineData(true, "Cheque")]
@@ -176,7 +176,7 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		}
 	}
 
-	[Theory]
+	[FeeRefundPostgresTheory]
 	[InlineData(true, false)]
 	[InlineData(false, false)]
 	[InlineData(true, true)]
@@ -237,7 +237,7 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		}
 	}
 
-	[Fact]
+	[FeeRefundPostgresFact]
 	public async Task Automatic_refund_preview_explains_when_payment_is_awaiting_verification()
 	{
 		using var administrator = await CreatePersistedCheckerClientAsync();
@@ -268,7 +268,7 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		return payload;
 	}
 
-	[Fact]
+	[FeeRefundPostgresFact]
 	public async Task Cash_approval_rolls_back_when_short_then_pays_once_from_multiple_sources()
 	{
 		using var administrator = await CreatePersistedCheckerClientAsync();

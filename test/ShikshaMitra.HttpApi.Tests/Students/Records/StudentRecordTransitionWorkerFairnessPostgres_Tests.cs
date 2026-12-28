@@ -5,6 +5,9 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Migrations;
+using Volo.Abp.EntityFrameworkCore;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Students.StudentRecords;
 using ShikshaMitra.TenantSettings.AcademicSetups;
@@ -27,31 +30,28 @@ namespace ShikshaMitra.Students.Records;
 public sealed partial class StudentRecordMidnightSchedule_Tests
 {
 	[StudentRecordsApplicationPostgresFact]
-	public async Task Record_postgres_held_promotion_backlog_does_not_starve_another_school()
+	public async Task Record_postgres_retired_promotion_backlog_does_not_starve_school_exit()
 	{
 		factory.UtcNow = new DateTime(2026, 10, 2, 7, 0, 0, DateTimeKind.Utc);
 		var today = factory.UtcNow.Date;
 		var healthy = await SeedAsync();
-		var healthyPromotion = await InTenantAsync(async services =>
+		var healthyExit = await InTenantAsync(async services =>
 		{
-			var years = services.GetRequiredService<IRepository<AcademicYear, Guid>>();
-			var sourceYear = await years.GetAsync(healthy.Year);
-			var target = await SeedQueuePlacementAsync(services, sourceYear.StartDate.AddYears(1), sourceYear.EndDate.AddYears(1));
-			var legacy = new StudentRecordLegacyOverride(Guid.NewGuid(), TenantId, healthy.Student, healthy.Actor, "Verified school register for promotion worker", null);
+			var legacy = new StudentRecordLegacyOverride(Guid.NewGuid(), TenantId, healthy.Student, healthy.Actor, "Verified school register for exit worker", null);
 			legacy.Decide(healthy.Reviewer, true, "Reviewed original register", factory.UtcNow);
 			await services.GetRequiredService<IRepository<StudentRecordLegacyOverride, Guid>>().InsertAsync(legacy, true);
 			var student = (await services.GetRequiredService<IStudentRepository>().GetRegistrationAggregateAsync(healthy.Student))!;
 			var enrollment = await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().GetAsync(x => x.StudentId == healthy.Student && x.AcademicYearId == healthy.Year);
 			var batch = new StudentRecordTransitionBatch(Guid.NewGuid(), TenantId, healthy.Year, Guid.NewGuid().ToString("N"), "{}", "[]");
 			await services.GetRequiredService<IRepository<StudentRecordTransitionBatch, Guid>>().InsertAsync(batch, true);
-			var policy = StudentRecordsPolicy.Starter(); policy.Changes["Placement"].Mode = "Direct"; policy.Transitions.AnnualRenewalMode = "DirectEnrollment";
-			var command = PromotionCommand(student.Id, target, today, 4);
+			var policy = StudentRecordsPolicy.Starter(); policy.Changes["Status"].Mode = "Direct";
+			var command = new StudentRecordTransitionInput { StudentId = student.Id, Outcome = "Withdraw", Reason = "Verified school withdrawal", EffectiveDate = today };
 			var transition = new StudentRecordTransition(Guid.NewGuid(), TenantId, batch.Id, student.Id, healthy.Year, enrollment.Id,
 				command.Outcome, command.Reason, today, JsonSerializer.Serialize(command), StudentRecordTransitionReadinessService.Capture(student, enrollment),
-				null, policy.ToJson(), JsonSerializer.Serialize(policy.Changes["Placement"]), healthy.Actor, 0);
+				null, policy.ToJson(), JsonSerializer.Serialize(policy.Changes["Status"]), healthy.Actor, 0);
 			transition.Schedule();
 			await services.GetRequiredService<IRepository<StudentRecordTransition, Guid>>().InsertAsync(transition, true);
-			return (transition.Id, target.Year);
+			return transition.Id;
 		});
 
 		var busyTenant = await InQueueTenantAsync(null, async services =>
@@ -83,9 +83,10 @@ public sealed partial class StudentRecordMidnightSchedule_Tests
 				var isBlocker = i == 51 || i == 103;
 				var command = PromotionCommand(student.Id, target, today.AddDays(-2), i + 1);
 				var transition = new StudentRecordTransition(Guid.NewGuid(), busyTenant, batches[i / 52].Id, student.Id, source.Year, enrollments[i].Id,
-					command.Outcome, command.Reason, command.EffectiveDate, JsonSerializer.Serialize(command),
+					"Withdraw", command.Reason, command.EffectiveDate, JsonSerializer.Serialize(command),
 					StudentRecordTransitionReadinessService.Capture(student, enrollments[i]), null, policy.ToJson(), JsonSerializer.Serialize(policy.Changes["Placement"]), actorId, isBlocker ? 1 : 0);
 				if (!isBlocker) transition.Schedule();
+				typeof(StudentRecordTransition).GetProperty(nameof(StudentRecordTransition.Outcome))!.SetValue(transition, command.Outcome);
 				return transition;
 			}).ToArray();
 			await services.GetRequiredService<IRepository<StudentRecordTransition, Guid>>().InsertManyAsync(rows, true);
@@ -93,41 +94,38 @@ public sealed partial class StudentRecordMidnightSchedule_Tests
 		});
 
 		var due = await ReadDuePromotionsAsync(today);
-		due.Count.ShouldBe(100);
-		due.ShouldContain(row => row.Id == healthyPromotion.Id && row.TenantId == TenantId);
-		due.Take(2).Select(row => row.TenantId).Distinct().Count().ShouldBe(2);
-		// Persist the Held state that the application records when its sibling check blocks a row.
-		await InQueueTenantAsync(busyTenant, async services =>
-		{
-			var repo = services.GetRequiredService<IRepository<StudentRecordTransition, Guid>>();
-			var queued = await repo.GetListAsync(x => x.Status == "Scheduled");
-			queued.Count.ShouldBe(102);
-			foreach (var row in queued) row.Hold();
-			await repo.UpdateManyAsync(queued, true);
-			return true;
-		});
-		(await ReadDuePromotionsAsync(today)).Select(row => row.Id).ShouldBe(new[] { healthyPromotion.Id });
+		due.Select(row => row.Id).ShouldBe(new[] { healthyExit });
 		await TickTransitionOnlyAsync();
 		await InTenantAsync(async services =>
 		{
-			var applied = await services.GetRequiredService<IRepository<StudentRecordTransition, Guid>>().GetAsync(healthyPromotion.Id);
-			applied.Status.ShouldBe("Applied", applied.LastError); applied.TargetEnrollmentId.ShouldNotBeNull();
+			var applied = await services.GetRequiredService<IRepository<StudentRecordTransition, Guid>>().GetAsync(healthyExit);
+			applied.Status.ShouldBe("Applied", applied.LastError);
 			var enrollments = services.GetRequiredService<IRepository<StudentEnrollment, Guid>>();
-			(await enrollments.GetAsync(x => x.StudentId == healthy.Student && x.AcademicYearId == healthyPromotion.Year)).IsActive.ShouldBeTrue();
 			(await enrollments.GetAsync(x => x.StudentId == healthy.Student && x.AcademicYearId == healthy.Year)).IsActive.ShouldBeFalse();
 			return true;
 		});
 		await InQueueTenantAsync(busyTenant, async services =>
 		{
 			var repo = services.GetRequiredService<IRepository<StudentRecordTransition, Guid>>();
-			(await repo.CountAsync(x => x.Status == "Held")).ShouldBe(102);
-			var blocker = await repo.GetAsync(busy.Rows[51].Id); blocker.Approve(busy.Reviewer);
-			await repo.UpdateAsync(blocker, true);
+			(await repo.CountAsync(x => x.Status == "Scheduled")).ShouldBe(102);
+			(await repo.CountAsync(x => x.Status == "Applied")).ShouldBe(0);
 			return true;
 		});
-		var resumed = await ReadDuePromotionsAsync(today);
-		resumed.Count.ShouldBe(52);
-		resumed.Select(row => row.Id).Order().ShouldBe(busy.Rows.Take(52).Select(row => row.Id).Order());
+		await InQueueTenantAsync(null, async services =>
+		{
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			await db.Database.ExecuteSqlRawAsync(RetireLegacyStudentRecordRequests.ClosePendingSql.Replace("{", "{{").Replace("}", "}}"));
+			await db.Database.ExecuteSqlRawAsync(RetireLegacyStudentRecordRequests.ClosePendingSql.Replace("{", "{{").Replace("}", "}}"));
+			return true;
+		});
+		await InQueueTenantAsync(busyTenant, async services =>
+		{
+			var repo = services.GetRequiredService<IRepository<StudentRecordTransition, Guid>>();
+			(await repo.CountAsync(x => x.Status == "Cancelled")).ShouldBe(104);
+			var events = services.GetRequiredService<IRepository<StudentRecordTransitionEvent, Guid>>();
+			(await events.CountAsync(x => x.Action == "FeatureRetired")).ShouldBe(104);
+			return true;
+		});
 	}
 
 	private async Task<List<StudentRecordTransitionDueItem>> ReadDuePromotionsAsync(DateTime today) => await InQueueTenantAsync(null, async services =>

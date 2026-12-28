@@ -23,7 +23,6 @@ public class StudentRecordsAccessService(
 	StudentScopeAccessService scope,
 	IStudentRepository students,
 	IRepository<StudentOnboardingCase, Guid> cases,
-	IRepository<StudentRecordRenewalCase, Guid> renewals,
 	IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<StudentRecordLegacyOverride, Guid> overrides,
 	StudentRecordsPolicyResolver policies,
@@ -97,9 +96,6 @@ public class StudentRecordsAccessService(
 		var caseQuery = await cases.GetQueryableAsync();
 		var currentProvisioning = await AsyncExecuter.AnyAsync(caseQuery.Where(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId &&
 			x.AcademicYearId == student.AcademicYearId && x.Status == StudentOnboardingStatus.Provisioning && !x.StudentEnrollmentId.HasValue));
-		var renewalQuery = await renewals.GetQueryableAsync();
-		currentProvisioning = currentProvisioning || await AsyncExecuter.AnyAsync(renewalQuery.Where(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId &&
-			x.AcademicYearId == student.AcademicYearId && x.Status == "Provisioning"));
 		var placementEditable = !currentProvisioning || policy.Provisioning.AllowPlacementEdits;
 		var enrollmentQuery = await enrollments.GetQueryableAsync();
 		var completed = await AsyncExecuter.FirstOrDefaultAsync(FilterOnboardingEligibleCases(caseQuery.Where(x => x.StudentId == studentId), enrollmentQuery)

@@ -21,16 +21,15 @@ namespace ShikshaMitra.Students.Records;
 [Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.View)]
 public partial class StudentRecordTransitionAppService(IRepository<StudentRecordTransition, Guid> transitions,
 	IRepository<StudentRecordTransitionBatch, Guid> batches, IRepository<StudentRecordTransitionEvent, Guid> events,
-	IRepository<StudentRecordRenewalCase, Guid> renewalCases, IRepository<StudentEnrollment, Guid> enrollments,
+	IRepository<StudentEnrollment, Guid> enrollments,
 	IStudentRepository students, StudentScopeAccessService scope, StudentRecordsAccessService access,
 	StudentRecordsPolicyResolver policies, Lazy<StudentRecordTransitionReadinessService> readiness,
 	StudentRecordTransitionOptionsService options, Lazy<StudentRecordTransitionApplication> application,
-	Lazy<StudentRecordRenewalCoordinator> renewals, Lazy<StudentRecordTransitionCorrectionService> corrections,
-	Lazy<StudentRecordReturnCoordinator> returns, StudentRecordsEnrollmentScopeService enrollmentScope,
-	Lazy<StudentRenewalPortalCoordinator> renewalPortals, Lazy<StudentRecordAdmissionReturnService> admissionReturns,
+	Lazy<StudentRecordTransitionCorrectionService> corrections,
+	StudentRecordsEnrollmentScopeService enrollmentScope,
+	Lazy<StudentRecordAdmissionReturnService> admissionReturns,
 	IRepository<StudentRecordReturnHandoff, Guid> returnHandoffs) : ApplicationService, IStudentRecordTransitionAppService
 {
-	public Task<StudentRecordTransitionOptionsDto> GetOptionsAsync(Guid? academicYearId, Guid? studentId, Guid? admissionOfferingId = null) => options.GetAsync(academicYearId, studentId, admissionOfferingId);
 	public async Task<PagedResultDto<StudentRecordTransitionDto>> GetListAsync(StudentRecordTransitionQueryDto input)
 	{
 		var allowed = await enrollmentScope.ApplyStudentScopeAsync((await students.GetQueryableWithoutAutoIncludesAsync()).Where(x => x.TenantId == CurrentTenant.Id));
@@ -140,56 +139,25 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 			CurrentApprovalStage = item.CurrentApprovalStage, ApprovalStageCount = item.ApprovalStageCount, ConcurrencyStamp = item.ConcurrencyStamp,
 			RenewalCaseId = item.RenewalCaseId, CorrectionOfId = item.CorrectionOfId, LastError = exitReadiness?.Issues.FirstOrDefault()?.Code ?? item.LastError,
 			CanApprove = canStage,
-			CanCancel = ((item.Status is "Submitted" or "Approved" or "Scheduled" or "Held" or "Exception") || await renewals.Value.CanCancelAsync(item)) && CurrentUser.Id == item.RequestedBy && (context?.CanAdd ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Add)),
-			CanApply = exitReadiness?.Ready != false && (item.Status is "Approved" or "Scheduled" or "Held" or "Exception") && (context?.CanApply ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Apply)),
-			CanCorrect = item.Status == "Applied" && !item.ReturnHandoffId.HasValue && !item.CorrectionOfId.HasValue && record.Access == "Full" && record.PlacementEditable && (context?.CanCreate ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)) && (await corrections.Value.PreviewAsync(item)).Ready,
+			CanCancel = IsSupportedTransition(item) && (item.Status is "Submitted" or "Approved" or "Scheduled" or "Held" or "Exception") && CurrentUser.Id == item.RequestedBy && (context?.CanAdd ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Add)),
+			CanApply = IsSupportedTransition(item) && exitReadiness?.Ready != false && (item.Status is "Approved" or "Scheduled" or "Held" or "Exception") && (context?.CanApply ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Apply)),
+			CanCorrect = StudentSchoolExitOutstanding.IsExit(item.Outcome) && item.Status == "Applied" && !item.ReturnHandoffId.HasValue && !item.CorrectionOfId.HasValue && record.Access == "Full" && record.PlacementEditable && (context?.CanCreate ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)) && (await corrections.Value.PreviewAsync(item)).Ready,
 			History = history.OrderBy(x => x.CreationTime).Select(x => new StudentRecordTransitionEventDto { Action = x.Action, ActorId = x.ActorId, Stage = x.Stage, Remarks = privateText ? "" : x.Remarks, OccurredAt = x.CreationTime }).ToList()
 		};
 	}
 	private async Task<bool> IsStageApproverAsync(StudentRecordTransition item, TransitionListReadContext? context = null)
 	{
-		if (item.Status != "Submitted" || CurrentUser.Id == item.RequestedBy || !(context?.CanApprove ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Approve))) return false;
+		if (!IsSupportedTransition(item) || item.Status != "Submitted" || CurrentUser.Id == item.RequestedBy || !(context?.CanApprove ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Approve))) return false;
 		var rule = JsonSerializer.Deserialize<StudentRecordsChangeRule>(item.ApprovalRuleJson)!;
 		return rule.Stages[item.CurrentApprovalStage].RoleNames.Intersect(context?.Roles ?? await access.GetDatabaseRoleNamesAsync(), StringComparer.OrdinalIgnoreCase).Any();
+	}
+	private static bool IsSupportedTransition(StudentRecordTransition item) => StudentSchoolExitOutstanding.IsExit(item.Outcome) || item.Outcome == "Correction";
+	private static void EnsureSupportedTransition(StudentRecordTransition item)
+	{
+		if (!IsSupportedTransition(item)) throw new BusinessException("Students:Records:InvalidTransition");
 	}
 	private static void Match(StudentRecordTransition item, string stamp)
 	{
 		if (string.IsNullOrWhiteSpace(stamp) || item.ConcurrencyStamp != stamp) throw new BusinessException("Students:Records:ConcurrencyConflict");
 	}
-	public async Task<PagedResultDto<StudentRecordRenewalDto>> GetRenewalsAsync(StudentRecordTransitionQueryDto input)
-	{
-		var allowed = await enrollmentScope.ApplyStudentScopeAsync((await students.GetQueryableWithoutAutoIncludesAsync()).Where(x => x.TenantId == CurrentTenant.Id));
-		var query = (await renewalCases.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && allowed.Any(s => s.Id == x.StudentId));
-		if (input.AcademicYearId.HasValue) query = query.Where(x => x.AcademicYearId == input.AcademicYearId);
-		if (input.StudentId.HasValue) query = query.Where(x => x.StudentId == input.StudentId);
-		if (!string.IsNullOrWhiteSpace(input.Status)) query = query.Where(x => x.Status == input.Status);
-		var targetIds = await options.GetVisiblePlacementIdsAsync();
-		query = query.Where(x => Enumerable.Contains(targetIds.Standards, x.StandardId) && Enumerable.Contains(targetIds.Divisions, x.DivisionId));
-		var count = await AsyncExecuter.CountAsync(query); var rows = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreationTime).Skip(input.SkipCount).Take(Math.Clamp(input.MaxResultCount, 1, 100)));
-		return rows.Count == 0 ? new(count, []) : new(count, await renewals.Value.GetManyAsync(rows));
-	}
-	public Task<StudentRecordRenewalDto> GetRenewalAsync(Guid id) => renewals.Value.GetAsync(id);
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
-	public async Task<StudentRecordRenewalDto> ConfirmRenewalAsync(Guid id, StudentRecordRenewalDecisionDto input)
-	{
-		await renewals.Value.ConfirmAsync(id, input); return await renewals.Value.GetAsync(id);
-	}
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Apply)]
-	public async Task<StudentRecordRenewalDto> ActivateRenewalAsync(Guid id, StudentRecordRenewalDecisionDto input)
-	{
-		try
-		{
-			using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
-			await renewals.Value.ActivateAsync(id, input); await work.CompleteAsync();
-		}
-		catch (Exception exception) when (StudentOnboardingRollConflictMapper.IsSerializationConflict(exception))
-		{
-			throw new BusinessException("Students:Records:ConcurrencyConflict");
-		}
-		return await renewals.Value.GetAsync(id);
-	}
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
-	public Task<StudentRecordReturnDto> ReturnAsync(StudentRecordReturnInput input) => returns.Value.ReturnAsync(input, SubmitBatchAsync);
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
-	public Task<StudentRecordTransitionPreviewRowDto> PreviewReturnAsync(StudentRecordReturnInput input) => returns.Value.PreviewAsync(input);
 }

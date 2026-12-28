@@ -22,18 +22,20 @@ namespace ShikshaMitra.Academic.Notifications;
 
 internal sealed record ClassTeacherNoticePlacement(Division Division, NotificationSourceScopeDto Scope, string ClassName);
 
-[RemoteService(false), ExposeServices(typeof(ClassTeacherNotificationSource), typeof(INotificationSourceAdapter))]
+[RemoteService(false), ExposeServices(typeof(ClassTeacherNotificationSource))]
 public sealed class ClassTeacherNotificationSource(IRepository<Division, Guid> divisions, IRepository<Standard, Guid> standards,
 	IRepository<ClassTeacherRecord, Guid> assignments, IRepository<Employee, Guid> employees, IRepository<IdentityUser, Guid> users,
 	ClassTeacherNotificationAccess access, IAsyncQueryableExecuter queries, ICurrentTenant tenant, ITenantStore tenants)
-	: INotificationSourceAdapter, ITransientDependency
+	: INotificationSourceDefinition, ITransientDependency
 {
 	internal const string Type = "Academic.ClassTeacher";
-	public IReadOnlyCollection<string> EventKeys { get; } = Array.AsReadOnly(new[]
+	public static IReadOnlyCollection<string> SupportedEvents { get; } =
+		Array.AsReadOnly(new[]
 	{
 		AcademicNotificationEventKeys.ClassTeacherAssigned, AcademicNotificationEventKeys.ClassTeacherReplaced,
 		AcademicNotificationEventKeys.ClassTeacherRemoved
 	});
+	public IReadOnlyCollection<string> EventKeys => SupportedEvents;
 
 	internal async Task<ClassTeacherNoticePlacement?> FindPlacementAsync(Guid school, Guid divisionId, CancellationToken token)
 	{

@@ -19,8 +19,8 @@ public class HRDashboardOperationalStaffReader(
 	HrEmployeeScopeQueryService scopeQuery,
 	IEmployeeAttendanceRepository attendanceRepository,
 	IEmployeeLeaveRepository leaveRepository,
-	EmployeeShiftResolver shiftResolver,
-	IRepository<EducationMediumStage, Guid> stageRepository,
+	Lazy<EmployeeShiftResolver> shiftResolver,
+	Lazy<IRepository<EducationMediumStage, Guid>> stageRepository,
 	HRDashboardCalendarReader calendarReader,
 	IAsyncQueryableExecuter executer) : ITransientDependency
 {
@@ -41,7 +41,7 @@ public class HRDashboardOperationalStaffReader(
 			(string.IsNullOrEmpty(department) || string.Equals(x.Department, department, StringComparison.OrdinalIgnoreCase)) &&
 			(string.IsNullOrEmpty(search) || HRDashboardDailyStatusProjection.MatchesSearch(StaffName(x), x.EmployeeCode, search))).ToList();
 		if (candidates.Count == 0) return new([], [], [], []);
-		var effectiveShifts = await shiftResolver.ForDateAsync(candidates.Select(x => x.Id), date);
+		var effectiveShifts = await shiftResolver.Value.ForDateAsync(candidates.Select(x => x.Id), date);
 		var employees = input.ShiftId.HasValue
 			? candidates.Where(x => effectiveShifts.GetValueOrDefault(x.Id)?.Id == input.ShiftId).ToList()
 			: candidates;
@@ -52,7 +52,7 @@ public class HRDashboardOperationalStaffReader(
 			.Where(id => allowedStages == null || allowedStages.Contains(id)).Distinct().ToList();
 		var shiftNames = effectiveShifts.ToDictionary(x => x.Key, x => x.Value.ShiftName);
 		if (displayStageIds.Count == 0) return new(employees, stageIdsByEmployee, [], shiftNames);
-		var stageQuery = await stageRepository.GetQueryableAsync();
+		var stageQuery = await stageRepository.Value.GetQueryableAsync();
 		var selectedDay = date.ToDateTime(TimeOnly.MinValue);
 		var stageRows = await executer.ToListAsync(stageQuery.Where(x => displayStageIds.Contains(x.Id) &&
 			x.EducationMedium.EducationBoard.AcademicYear.StartDate <= selectedDay &&

@@ -66,10 +66,12 @@ public sealed class ApiRequestTimingMiddleware(RequestDelegate next,
 			{
 				// Route templates exclude query strings and applicant/document identifiers.
 				var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "/api (unmatched)";
-				logger.LogWarning("SlowApiRequest TraceId={TraceId} Method={Method} Route={Route} StatusCode={StatusCode} ElapsedMs={ElapsedMs} DbCommandCount={DbCommandCount} DbCommandMs={DbCommandMs} MaxDbCommandMs={MaxDbCommandMs} DbConnectionOpenMs={DbConnectionOpenMs} PayrollPhases={PayrollPhases}",
+				logger.LogWarning("SlowApiRequest TraceId={TraceId} Method={Method} Route={Route} StatusCode={StatusCode} ElapsedMs={ElapsedMs} DbCommandCount={DbCommandCount} DbCommandMs={DbCommandMs} MaxDbCommandMs={MaxDbCommandMs} DbConnectionOpenMs={DbConnectionOpenMs} DbOpenCount={DbOpenCount} PgPhysicalOpens={PgPhysicalOpens} PgPhysicalOpenMs={PgPhysicalOpenMs} PgPoolWaits={PgPoolWaits} PgPoolWaitMs={PgPoolWaitMs} PayrollPhases={PayrollPhases}",
 					context.TraceIdentifier, context.Request.Method, route, context.Response.StatusCode,
 					timing.ElapsedMilliseconds, timing.CommandCount, timing.CommandMilliseconds,
-					timing.MaxCommandMilliseconds, timing.ConnectionMilliseconds, payrollPhases);
+					timing.MaxCommandMilliseconds, timing.ConnectionMilliseconds, timing.ConnectionCount,
+					timing.PhysicalOpenCount, timing.PhysicalOpenMilliseconds, timing.PoolWaitCount,
+					timing.PoolWaitMilliseconds, payrollPhases);
 			}
 		}
 	}

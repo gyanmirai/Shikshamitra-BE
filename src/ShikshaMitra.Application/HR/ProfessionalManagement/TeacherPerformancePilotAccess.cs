@@ -44,8 +44,8 @@ public record TeacherPilotActor(Guid TenantId, Guid UserId, Guid? EmployeeId, Te
 
 public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEnvironment environment,
 	ICurrentUser currentUser, ICurrentTenant currentTenant, HrReportingAccess identities, IPermissionChecker permissions,
-	HrUserScopeAccessService scopes, HrEmployeeScopeQueryService employeeScope, IRepository<Employee, Guid> employees,
-	IRepository<SchoolCpdPeriod, Guid> cpdPeriods,
+	HrUserScopeAccessService scopes, Lazy<HrEmployeeScopeQueryService> employeeScope, IRepository<Employee, Guid> employees,
+	Lazy<IRepository<SchoolCpdPeriod, Guid>> cpdPeriods,
 	IAsyncQueryableExecuter queryer, ITeacherPilotWriteLock writeLock) : ITransientDependency
 {
 	public async Task<TeacherPilotActor> GetActorAsync(bool writing = false)
@@ -70,7 +70,7 @@ public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEn
 		if (grants.Count == 0) throw new AbpAuthorizationException();
 
 		var scope = await scopes.GetUserScopeAsync(userId);
-		employeeScope.EnsureHasConcreteHrAccess(scope, "teacher performance");
+		employeeScope.Value.EnsureHasConcreteHrAccess(scope, "teacher performance");
 		var activeEmployeeIds = await queryer.ToListAsync(
 			(await employees.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
 				x.UserId == userId && x.EmployeeStatusType == EmployeeStatusType.Active)
@@ -84,7 +84,7 @@ public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEn
 		configuration.GetValue($"SchoolCpd:Tenants:{tenantId:D}:Enabled", true);
 
 	public Task<bool> HasSchoolCpdPeriodsAsync(Guid tenantId) =>
-		cpdPeriods.AnyAsync(x => x.TenantId == tenantId);
+		cpdPeriods.Value.AnyAsync(x => x.TenantId == tenantId);
 
 	private TeacherPilotMode RequireEnabledMode(IConfiguration setting, Guid tenantId)
 	{
@@ -105,7 +105,7 @@ public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEn
 		 stagingTenantId == tenantId);
 
 	public async Task<IQueryable<Employee>> ScopedEmployeesAsync(TeacherPilotActor actor, Guid yearId) =>
-		(await employeeScope.BuildScopedEmployeeQueryAsync(actor.Scope, new HrEmployeeScopeOptions { AcademicYearId = yearId }))
+		(await employeeScope.Value.BuildScopedEmployeeQueryAsync(actor.Scope, new HrEmployeeScopeOptions { AcademicYearId = yearId }))
 			.Where(x => x.TenantId == actor.TenantId && x.EmployeeStatusType == EmployeeStatusType.Active && x.UserId.HasValue);
 
 	public async Task<Guid> RequireStaffAsync(TeacherPilotActor actor, Guid yearId, Guid employeeId)

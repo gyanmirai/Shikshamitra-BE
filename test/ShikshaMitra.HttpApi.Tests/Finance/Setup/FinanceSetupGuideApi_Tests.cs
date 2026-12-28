@@ -124,8 +124,8 @@ public partial class FinanceSetupGuideApi_Tests(InitialSetupTestFactory factory)
 			var users = services.GetRequiredService<IIdentityUserRepository>(); var actor = await users.GetAsync(school.ActorId);
 			actor.SetIsActive(false); await users.UpdateAsync(actor, true);
 		});
-		(await client.GetAsync(StateUrl(school))).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		(await client.PutAsJsonAsync(StateUrl(school) + "/progress", Progress(state, "review", null))).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await client.GetAsync(StateUrl(school))).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		(await client.PutAsJsonAsync(StateUrl(school) + "/progress", Progress(state, "review", null))).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 		using var anonymous = factory.CreateClient(); anonymous.DefaultRequestHeaders.Add("X-Skip-Auth", "true");
 		(await anonymous.GetAsync(StateUrl(school))).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 	}

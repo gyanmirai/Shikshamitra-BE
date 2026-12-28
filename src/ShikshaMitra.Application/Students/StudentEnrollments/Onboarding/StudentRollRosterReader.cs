@@ -22,8 +22,8 @@ public sealed record StudentRollRoster(string RuleJson, string PolicyJson, strin
 /// <summary>Reads the complete division for reservations and freshness; optional validated case IDs bound assign-missing targets.</summary>
 [RemoteService(false)]
 public class StudentRollRosterReader(IStudentRepository students, IRepository<StudentOnboardingCase, Guid> cases,
-	IRepository<StudentEnrollment, Guid> enrollments, IRepository<StudentRecordRenewalCase, Guid> renewals,
-	IRepository<StudentRecordTransition, Guid> transitions, IRepository<Division, Guid> divisions,
+	IRepository<StudentEnrollment, Guid> enrollments,
+	IRepository<Division, Guid> divisions,
 	IRepository<Standard, Guid> standards, OnboardingConfigurationManager configuration,
 	StudentRollSourceReader sources, StudentOnboardingRollRuleReader rollRules,
 	StudentRecordsPolicyResolver policies) : ApplicationService, ITransientDependency
@@ -68,8 +68,6 @@ public class StudentRollRosterReader(IStudentRepository students, IRepository<St
 		var policy = policySnapshot.Policy.ToJson();
 		var reserved = (await rollRules.GetReservedNumbersAsync(Guid.Empty, input.AcademicYearId, input.StandardId, input.DivisionId, json)).OrderBy(x => x).ToArray();
 		var last = await rollRules.LastIssuedAsync(input.AcademicYearId, input.StandardId, input.DivisionId);
-		var renewalsPending = await renewals.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == input.AcademicYearId && x.DivisionId == input.DivisionId && (x.Status == "PendingChecklist" || x.Status == "Provisioning"));
-		var transitionsPending = await transitions.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.TargetAcademicYearId == input.AcademicYearId && x.TargetDivisionId == input.DivisionId && (x.Status == "Submitted" || x.Status == "Approved" || x.Status == "Scheduled" || x.Status == "Held" || x.Status == "AwaitingRenewal" || x.Status == "Exception"));
 		string? global = !rule.HasValue ? "Publish a roll-number rule for this class before automatic batch assignment." :
 			OnboardingRuleConfiguration.Text(ParseElement(json), "assignmentMode") == "manual" ? "The school requires manual roll assignment." : null;
 		Guid?[] academicPath = [path.BoardId, path.MediumId, path.StageId, input.StandardId, input.DivisionId];
@@ -78,7 +76,6 @@ public class StudentRollRosterReader(IStudentRepository students, IRepository<St
 			global = "Campus-specific roll rules require review before a full-division batch can be assigned.";
 		if (await cases.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == input.AcademicYearId && x.DivisionId == input.DivisionId && x.Status == StudentOnboardingStatus.Provisioning && !x.StudentEnrollmentId.HasValue))
 			global = "Wait for the in-progress student activation to finish before numbering this division.";
-		if (input.Operation == "renumber" && (renewalsPending || transitionsPending)) global = "Resolve pending promotion or return reservations before renumbering this division.";
 		if (input.Operation == "renumber" && Locked(division.ExtraProperties, $"IdentifierGroupLocked:{input.AcademicYearId:N}:roll")) global = "Unlock this division's roll numbers before renumbering.";
 		var rows = new List<StudentRollBatchRow>();
 		foreach (var id in studentIds)

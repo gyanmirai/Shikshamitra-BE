@@ -14,8 +14,8 @@ namespace ShikshaMitra.HR.Payroll.Settings;
 [RemoteService(false)]
 public class ProfessionalTaxAppService(
 	IProfessionalTaxRepository professionalTaxRepository,
-	PayrollStatutoryRuleInvalidator statutoryRuleInvalidator,
-	IPayrollInputRevisionStore inputRevisions)
+	Lazy<PayrollStatutoryRuleInvalidator> statutoryRuleInvalidator,
+	Lazy<IPayrollInputRevisionStore> inputRevisions)
 	: CrudAppService<ProfessionalTax, ProfessionalTaxDto, Guid, PagedAndSortedResultRequestDto, CreateUpdateProfessionalTaxDto>(professionalTaxRepository),
 		IProfessionalTaxAppService
 {
@@ -30,14 +30,14 @@ public class ProfessionalTaxAppService(
 	{
 		await CheckCreatePolicyAsync();
 		ArgumentNullException.ThrowIfNull(input);
-		await inputRevisions.LockAsync();
+		await inputRevisions.Value.LockAsync();
 		await EnsureNoOverlapAsync(input);
 		var entity = new ProfessionalTax(
 			GuidGenerator.Create(), CurrentTenant.Id, input.JurisdictionCode, input.EffectiveFrom,
 			input.EffectiveTo, input.FromSalary, input.ToSalary, input.TaxAmount, input.IsActive,
 			input.DeductInCessationMonth);
 		await Repository.InsertAsync(entity, autoSave: true);
-		await statutoryRuleInvalidator.InvalidateProfessionalTaxAsync();
+		await statutoryRuleInvalidator.Value.InvalidateProfessionalTaxAsync();
 		return ObjectMapper.Map<ProfessionalTax, ProfessionalTaxDto>(entity);
 	}
 
@@ -46,21 +46,21 @@ public class ProfessionalTaxAppService(
 	{
 		await CheckUpdatePolicyAsync();
 		ArgumentNullException.ThrowIfNull(input);
-		await inputRevisions.LockAsync();
+		await inputRevisions.Value.LockAsync();
 		await EnsureNoOverlapAsync(input, id);
 		var entity = await Repository.GetAsync(id);
 		entity.Update(
 			input.JurisdictionCode, input.EffectiveFrom, input.EffectiveTo, input.FromSalary,
 			input.ToSalary, input.TaxAmount, input.IsActive, input.DeductInCessationMonth);
 		await Repository.UpdateAsync(entity, autoSave: true);
-		await statutoryRuleInvalidator.InvalidateProfessionalTaxAsync();
+		await statutoryRuleInvalidator.Value.InvalidateProfessionalTaxAsync();
 		return ObjectMapper.Map<ProfessionalTax, ProfessionalTaxDto>(entity);
 	}
 
 	public override async Task DeleteAsync(Guid id)
 	{
 		await base.DeleteAsync(id);
-		await statutoryRuleInvalidator.InvalidateProfessionalTaxAsync();
+		await statutoryRuleInvalidator.Value.InvalidateProfessionalTaxAsync();
 	}
 
 	private async Task EnsureNoOverlapAsync(CreateUpdateProfessionalTaxDto input, Guid? excludedId = null)

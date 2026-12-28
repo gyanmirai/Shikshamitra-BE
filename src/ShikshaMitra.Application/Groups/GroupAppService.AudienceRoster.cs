@@ -23,7 +23,7 @@ public partial class GroupAppService
     public async Task<PagedResultDto<GroupAudienceRosterMemberDto>> GetAudienceRosterAsync(
         Guid groupId, GetGroupAudienceRosterDto input)
     {
-        var group = await _groupRepository.GetWithDetailsAsync(groupId)
+        var group = await _groupRepository.Value.GetWithDetailsAsync(groupId)
             ?? throw new EntityNotFoundException(typeof(Group), groupId);
 
         await CheckRuleAccessAsync(group.GetRuleBasedStudentRules().Select(rule => rule.Field),
@@ -107,7 +107,7 @@ public partial class GroupAppService
         if (policy.Policy.IsMasked("Identity", roles))
             return null;
 
-        var students = (await _studentRepository.GetQueryableAsync())
+        var students = (await _studentRepository.Value.GetQueryableAsync())
             .Where(student => student.AcademicYearId == academicYearId);
         var scoped = await LazyServiceProvider.LazyGetRequiredService<StudentScopeAccessService>()
             .ApplyCurrentUserScopeAsync(students);
@@ -177,7 +177,7 @@ public partial class GroupAppService
     {
         var ids = (await ResolveStudentMemberIdsAsync(group)).ToArray();
         var directIds = GetDirectRosterIds(group, GroupMemberType.Student);
-        var students = await _studentRepository.GetQueryableAsync();
+        var students = await _studentRepository.Value.GetQueryableAsync();
         return ProjectStudentRoster(students.Where(student => Enumerable.Contains(ids, student.Id)), directIds);
     }
 
@@ -242,7 +242,7 @@ public partial class GroupAppService
             return;
 
         var ids = roster.Keys.ToArray();
-        var students = (await _studentRepository.GetQueryableAsync())
+        var students = (await _studentRepository.Value.GetQueryableAsync())
             .Where(student => Enumerable.Contains(ids, student.Id) && student.ContactDetail != null);
         var scoped = await LazyServiceProvider.LazyGetRequiredService<StudentScopeAccessService>()
             .ApplyCurrentUserScopeAsync(students);

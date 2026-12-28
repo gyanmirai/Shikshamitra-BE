@@ -18,7 +18,7 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 [RemoteService(false)]
 public class AttendanceImportLogAccessService(
 	IRepository<AttendanceImportBatch, Guid> batches,
-	IRepository<AttendanceImportRow, Guid> rows,
+	Lazy<IRepository<AttendanceImportRow, Guid>> rows,
 	HrUserScopeAccessService scopes,
 	HrEmployeeScopeQueryService staffScopes,
 	IPayrollInputRevisionStore payrollFence,
@@ -35,7 +35,7 @@ public class AttendanceImportLogAccessService(
 				Batch = batch, HasFullBatchScope = true, SchoolWide = true
 			});
 
-		var importRows = (await rows.GetQueryableAsync()).Where(row => row.TenantId == scope.TenantId);
+		var importRows = (await rows.Value.GetQueryableAsync()).Where(row => row.TenantId == scope.TenantId);
 		var employees = await staffScopes.BuildScopedEmployeeQueryAsync(scope);
 		var fileRows = RestrictFileRows(importRows, employees);
 		var integrationRows = RestrictIntegrationRows(importRows, employees);
@@ -81,7 +81,7 @@ public class AttendanceImportLogAccessService(
 	internal async Task<IQueryable<AttendanceImportRow>> GetVisibleRowsAsync(AttendanceImportBatch batch)
 	{
 		var scope = await GetScopeAsync();
-		var query = (await rows.GetQueryableAsync()).Where(row => row.BatchId == batch.Id && row.TenantId == scope.TenantId);
+		var query = (await rows.Value.GetQueryableAsync()).Where(row => row.BatchId == batch.Id && row.TenantId == scope.TenantId);
 		if (HrUserScopeAccess.HasHrWideAccess(scope))
 			return query;
 
@@ -101,7 +101,7 @@ public class AttendanceImportLogAccessService(
 		var ids = partialBatches.Select(item => item.Batch.Id).ToArray();
 		var scope = await GetScopeAsync();
 		var employees = await staffScopes.BuildScopedEmployeeQueryAsync(scope);
-		var candidates = (await rows.GetQueryableAsync()).Where(row => row.TenantId == scope.TenantId &&
+		var candidates = (await rows.Value.GetQueryableAsync()).Where(row => row.TenantId == scope.TenantId &&
 			Enumerable.Contains(ids, row.BatchId));
 		var counted = await AsyncExecuter.ToListAsync(RestrictIntegrationRows(candidates, employees)
 			.GroupBy(row => row.BatchId)

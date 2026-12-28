@@ -310,6 +310,35 @@ public class NotificationSelfApi_Tests_Push(NotificationSelfPushApiFactory facto
 	}
 
 	private static string Endpoint() => "https://push.example.test/private-" + Guid.NewGuid().ToString("N");
+
+	[Fact]
+	public async Task Mobile_push_registration_retains_two_devices_and_two_accounts_on_one_device()
+	{
+		const string route = "/api/communication/notifications/me/mobile-push/subscriptions";
+		var firstUserId = await CreateUserAsync();
+		var secondUserId = await CreateUserAsync();
+		using var firstUser = CreateClientAs(firstUserId);
+		using var secondUser = CreateClientAs(secondUserId);
+		var sharedDevice = Guid.NewGuid();
+		var otherDevice = Guid.NewGuid();
+		var sharedInput = new { installationId = sharedDevice, token = "test-token-shared" };
+		using var first = await firstUser.PostAsJsonAsync(route, sharedInput);
+		first.StatusCode.ShouldBe(HttpStatusCode.OK);
+		using var repeated = await firstUser.PostAsJsonAsync(route, sharedInput);
+		repeated.StatusCode.ShouldBe(HttpStatusCode.OK);
+		using var second = await firstUser.PostAsJsonAsync(route, new { installationId = otherDevice, token = "test-token-other" });
+		second.StatusCode.ShouldBe(HttpStatusCode.OK);
+		using var shared = await secondUser.PostAsJsonAsync(route, sharedInput);
+		shared.StatusCode.ShouldBe(HttpStatusCode.OK);
+		await WithDbAsync(async db => {
+			var rows = await db.MobilePushSubscriptions.Where(x => x.UserId == firstUserId || x.UserId == secondUserId).ToListAsync();
+			rows.Count.ShouldBe(3);
+			rows.Count(x => x.UserId == firstUserId && x.IsEnabled).ShouldBe(2);
+			rows.Count(x => x.InstallationId == sharedDevice && x.IsEnabled).ShouldBe(2);
+			rows.ShouldAllBe(x => !x.ProtectedToken.Contains("test-token"));
+		});
+	}
+
 	private static object Input(Guid installation, string endpoint, string keyVersion = "test-v1", string? publicKey = null, string? auth = null) => new {
 		browserInstallationId = installation, endpoint, keys = new { p256dh = publicKey ?? BrowserPublic, auth = auth ?? BrowserAuth }, vapidKeyVersion = keyVersion
 	};

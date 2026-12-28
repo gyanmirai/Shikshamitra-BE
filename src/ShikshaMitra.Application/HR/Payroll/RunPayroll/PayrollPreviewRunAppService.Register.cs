@@ -17,7 +17,6 @@ public partial class PayrollPreviewRunAppService
 		var academicYear = await academicYearResolver.ResolveAsync(input.AcademicYearId, year, month);
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.AcademicYearResolved);
 		var scopedStaff = await scopeResolver.GetScopedEmployeeQueryAsync(false);
-		var scopedIds = scopedStaff.Select(x => x.Id);
 		var eligibleIds = await PayrollScopedEmployeeResolver.ReadEligibleIdsAsync(scopedStaff, year, month, AsyncExecuter);
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.StaffScopeResolved);
 		var scopedRuns = await GetScopedRunsAsync(canonicalMonth, academicYear, ScopeFingerprint(eligibleIds));
@@ -49,8 +48,9 @@ public partial class PayrollPreviewRunAppService
 				slip.Id, slip.EmployeeId, EmployeeName = ((staff.FirstName ?? "") + " " + (staff.LastName ?? "")).Trim(),
 				Code = staff.EmployeeCode ?? "", slip.PayableDays, slip.NetSalary, slip.TotalDeduction, slip.Status
 			};
+		// Reuse the authorized roster to avoid a staff table rescan per row before PostgreSQL has fresh statistics.
 		var working = (await employees.GetQueryableAsync()).Where(x => workingRun != null && x.RunId == workingRun.Id
-			&& scopedIds.Contains(x.EmployeeId) && !issuedIdsQuery.Contains(x.EmployeeId));
+			&& Enumerable.Contains(eligibleIds, x.EmployeeId) && !issuedIdsQuery.Contains(x.EmployeeId));
 		var allWorking = working;
 		var issueCode = input.IssueCode?.Trim();
 		if (!string.IsNullOrEmpty(issueCode))

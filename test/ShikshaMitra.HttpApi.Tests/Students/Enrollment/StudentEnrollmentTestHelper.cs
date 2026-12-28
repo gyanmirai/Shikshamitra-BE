@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common;
@@ -29,9 +30,13 @@ public static class StudentEnrollmentTestHelper
     private const string InquiryBaseUrl = "/api/student/enrollment";
     private const string RegistrationBaseUrl = "/api/student/enrollment/registrations";
 
-    public static Guid DefaultAcademicMediumId { get; set; }
-    public static Guid DefaultStandardId { get; set; }
-    public static Guid DefaultDivisionId { get; set; }
+    // Collections with different factories run concurrently. Keep each test's IDs in its own execution context.
+    private static readonly AsyncLocal<Guid> defaultAcademicMediumId = new();
+    public static Guid DefaultAcademicMediumId { get => defaultAcademicMediumId.Value; set => defaultAcademicMediumId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultStandardId = new();
+    public static Guid DefaultStandardId { get => defaultStandardId.Value; set => defaultStandardId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultDivisionId = new();
+    public static Guid DefaultDivisionId { get => defaultDivisionId.Value; set => defaultDivisionId.Value = value; }
 
     /// <summary>
     /// Creates a student inquiry and returns the student ID.

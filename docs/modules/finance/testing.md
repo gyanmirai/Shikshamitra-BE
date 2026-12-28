@@ -404,6 +404,8 @@ Finance table query regressions: `ReceiptReconciliationHeaderFilterApi_Tests` an
  The focused external runner excludes one unrelated pre-existing invalid Domain test only for verification; normal full-suite compilation still requires that existing error to be resolved.
 
 Adjustment table lookup regression: the unchanged 103-student HTTP fact passed after replacing entity lookups with scalar projections. Keep student, class, division and requester display formatting and the tenant/student/context intersections intact. Entity AutoInclude graphs must not be reintroduced into table label lookup queries. The nine distinct direct-table cases have passing evidence across separate recorded runs; this does not establish live DDVS browser acceptance.
+`FeeAdjustmentAdministratorCreationApi_Tests` also covers apply, replace, delete and reject audit entries.
+These writes must read the student through `GetForFinanceContextAsync`: `GetAsync` loads the whole school setup, which SQLite runs as one 44-join query that does not finish on the seeded school.
 
 ## Pending refund editing
 
@@ -412,6 +414,8 @@ Adjustment table lookup regression: the unchanged 103-student HTTP fact passed a
 `FeeRefundRequestLifecycle_Tests` covers Pending mutation, preserved identity, policy and submission metadata, recalculated amounts, unchanged status and protection after approval.
 `FeeRefundApi.EditTests.cs` covers same-request editing, stale-stamp conflicts, reviewer approval and rejection after editing, requester readback, owner-only editing for staff without decision rights, and compatibility with previously edited requests.
 HTTP workflow tests require `SHIKSHAMITRA_REFUND_TEST_DB` pointing to a migrated disposable loopback PostgreSQL database accepted by `FeeRefundApiTestFactory`.
+Without that variable, `FeeRefundApi_Tests`, `ConcessionAutomaticRefundApprovalApi_Tests`, `ConcessionRefundCreationApi_Tests` and `AdmissionFinanceCollectionPostgres_Tests` are reported as skipped.
+Check that a release run reports none of them as skipped.
 Do not treat an absent database or a host compilation failure as passing API coverage.
 
 `FeeRefundLineTracking_Tests` exercises the production refund EF configuration without opening a database connection.

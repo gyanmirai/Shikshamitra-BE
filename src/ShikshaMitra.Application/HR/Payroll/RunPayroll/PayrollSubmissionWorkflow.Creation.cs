@@ -84,7 +84,7 @@ public partial class PayrollSubmissionWorkflow
 				period, academicYear, ids, command.PreviewRunId, command.ExpectedSettingsVersion,
 				Assignments = command.SectionAssignments?.OrderBy(x => x.Key)
 			});
-			var receipt = await receipts.FindAsync(x => x.ActorId == actor && x.Command == operation && x.Key == command.CommandKey);
+			var receipt = await receipts.Value.FindAsync(x => x.ActorId == actor && x.Command == operation && x.Key == command.CommandKey);
 			if (receipt != null)
 			{
 				if (receipt.Fingerprint != fingerprint) throw new BusinessException("PAYROLL_COMMAND_KEY_CONFLICT");
@@ -103,7 +103,7 @@ public partial class PayrollSubmissionWorkflow
 				throw new BusinessException("PAYROLL_WORKFLOW_NOT_ACTIVE");
 			if (setting.Version != command.ExpectedSettingsVersion) throw new BusinessException("PAYROLL_SETTINGS_VERSION_CONFLICT");
 			var results = await CreateReviewsAsync(command, period, academicYear, revision, ids, setting);
-			await receipts.InsertAsync(new PayrollCommandReceipt(GuidGenerator.Create(), access.TenantId, actor,
+			await receipts.Value.InsertAsync(new PayrollCommandReceipt(GuidGenerator.Create(), access.TenantId, actor,
 				operation, command.CommandKey, fingerprint, results[0].Id, JsonSerializer.Serialize(results)));
 			return results;
 		});

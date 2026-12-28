@@ -8,6 +8,12 @@ public static class TransportNotificationEventKeys
 	public const string Rejected = "Transport.Request.Rejected";
 	public const string OnHold = "Transport.Request.OnHold";
 	public const string Cancelled = "Transport.Request.Cancelled";
+	public const string CancellationSubmitted = "Transport.Cancellation.Submitted";
+	public const string CancellationReviewRequested = "Transport.Cancellation.ReviewRequested";
+	public const string CancellationApproved = "Transport.Cancellation.Approved";
+	public const string CancellationRejected = "Transport.Cancellation.Rejected";
+	public const string CancellationOnHold = "Transport.Cancellation.OnHold";
+	public const string CancellationWithdrawn = "Transport.Cancellation.Withdrawn";
 	public const string RouteAssigned = "Transport.Member.RouteAssigned";
 	public const string StopChanged = "Transport.Member.StopChanged";
 	public const string MembershipActivated = "Transport.Member.Activated";
@@ -51,8 +57,9 @@ public static class TransportNotificationEventKeys
 
 	public static string? SourceFor(string? key) => key switch
 	{
-		Submitted or Approved or Rejected or OnHold or Cancelled or RouteAssigned or StopChanged => Source,
-		ReviewRequested => RequestReviewSource,
+		Submitted or Approved or Rejected or OnHold or Cancelled or RouteAssigned or StopChanged or
+			CancellationSubmitted or CancellationApproved or CancellationRejected or CancellationOnHold or CancellationWithdrawn => Source,
+		ReviewRequested or CancellationReviewRequested => RequestReviewSource,
 		MembershipActivated or MembershipEnded => MemberSource,
 		RouteCreated or RoutePublished => RouteSource,
 		StopCreated => StopSource,
@@ -73,13 +80,14 @@ public static class TransportNotificationEventKeys
 		DriverAssigned or MaintenanceRecorded or RouteStopAdded => Driver,
 		ConductorAssigned => Conductor,
 		StaffAdded => Staff,
-		ReviewRequested or RouteCreated or RoutePublished or StopCreated or VehicleRegistered or ComplianceExpiring or ComplianceExpired or FeeActionRequired => Office,
+		ReviewRequested or CancellationReviewRequested or RouteCreated or RoutePublished or StopCreated or VehicleRegistered or ComplianceExpiring or ComplianceExpired or FeeActionRequired => Office,
 		_ => null
 	};
 
 	public static bool Contains(string? key) => SourceFor(key) != null;
 	public static bool IsStaffEvent(string? key) => StaffSelector(key) != null;
 	public static bool IsGuardianSource(string? source) => source is Source or MemberSource or AttendanceSource or FeeSource;
+	public static bool SupportsStudentAccount(string? key) => SourceFor(key) is Source or MemberSource or AttendanceSource;
 	public static bool IsStaffSource(string? source) => source is AssignmentSource or MaintenanceSource or RouteSource or StopSource or
 		RouteStopSource or StaffSource or VehicleSource or ComplianceSource or FeeReviewSource or RequestReviewSource;
 }

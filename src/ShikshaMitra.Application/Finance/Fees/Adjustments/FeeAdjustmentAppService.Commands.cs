@@ -10,9 +10,7 @@ using ShikshaMitra.Finance.Events;
 using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Finance.Fees.FeeAdjustment.Aggregates;
 using ShikshaMitra.Finance.Fees.FeeCollection;
-using ShikshaMitra.Students;
 using Volo.Abp;
-using Volo.Abp.Domain.Entities;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Finance.Fees.FeeAdjustment;
@@ -58,8 +56,7 @@ public partial class FeeAdjustmentAppService
         await feeAdjustmentCommandStore.RecordAsync("create", input.IdempotencyKey, payload,
             request.Id, request.StudentId, academicYearId);
 
-        var student = await studentRepository.GetForFinanceContextAsync(input.StudentId)
-            ?? throw new EntityNotFoundException(typeof(Student), input.StudentId);
+        var student = await GetStudentForAuditAsync(input.StudentId);
         var studentContext = BuildStudentContext(student, request.VoucherNumber);
         await financeAuditWriter.WriteAsync(
             academicYearId, FinanceAuditEntityTypes.FeeAdjustment, request.Id, request.VoucherNumber,
@@ -119,7 +116,7 @@ public partial class FeeAdjustmentAppService
         await feeAdjustmentRepository.InsertAsync(replacement, autoSave: false);
         await feeAdjustmentCommandStore.RecordAsync($"update:{id}", input.IdempotencyKey, payload,
             replacement.Id, replacement.StudentId, academicYearId);
-        var student = await studentRepository.GetAsync(input.StudentId);
+        var student = await GetStudentForAuditAsync(input.StudentId);
         await financeAuditWriter.WriteAsync(
             academicYearId, FinanceAuditEntityTypes.FeeAdjustment, replacement.Id, replacement.VoucherNumber,
             FinanceAuditActions.Adjustment, $"Fee adjustment request {existing.VoucherNumber} replaced by {replacement.VoucherNumber}.",
@@ -139,7 +136,7 @@ public partial class FeeAdjustmentAppService
         request.EnsurePending();
         await feeAdjustmentManager.ReleasePendingReservationAsync(request);
         await feeAdjustmentRepository.DeleteAsync(request);
-        var student = await studentRepository.GetAsync(request.StudentId);
+        var student = await GetStudentForAuditAsync(request.StudentId);
         await financeAuditWriter.WriteAsync(request.AcademicYearId, FinanceAuditEntityTypes.FeeAdjustment,
             request.Id, request.VoucherNumber, FinanceAuditActions.Delete, "Pending fee adjustment deleted.",
             BuildStudentContext(student, request.VoucherNumber));
@@ -232,7 +229,7 @@ public partial class FeeAdjustmentAppService
         await feeAdjustmentCommandStore.RecordAsync($"apply:{id}", key, payload,
             request.Id, request.StudentId, request.AcademicYearId);
 
-        var student = await studentRepository.GetAsync(request.StudentId);
+        var student = await GetStudentForAuditAsync(request.StudentId);
         await financeAuditWriter.WriteAsync(
             request.AcademicYearId, FinanceAuditEntityTypes.FeeAdjustment, request.Id, request.VoucherNumber,
             FinanceAuditActions.Approve, $"Applied {request.AppliedAmount - batchBefore:F2} from adjustment {request.VoucherNumber}.",
@@ -275,7 +272,7 @@ public partial class FeeAdjustmentAppService
         feeAdjustmentManager.Reject(request, reviewerId, input.Message);
         await feeAdjustmentRepository.UpdateAsync(request, autoSave: true);
 
-        var student = await studentRepository.GetAsync(request.StudentId);
+        var student = await GetStudentForAuditAsync(request.StudentId);
         await financeAuditWriter.WriteAsync(
             request.AcademicYearId, FinanceAuditEntityTypes.FeeAdjustment, request.Id, request.VoucherNumber,
             FinanceAuditActions.Reject, $"Adjustment {request.VoucherNumber} rejected.",

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc.Diagnostics;
@@ -21,16 +22,30 @@ public sealed class ApiRequestTimingObserver : IHostedService, IObserver<Diagnos
 	private const string Executed = "Microsoft.EntityFrameworkCore.Database.Command.CommandExecuted";
 	private const string Failed = "Microsoft.EntityFrameworkCore.Database.Command.CommandError";
 	private const string Opened = "Microsoft.EntityFrameworkCore.Database.Connection.ConnectionOpened";
+	private readonly MeterListener _pool = new();
 
 	public Task StartAsync(CancellationToken cancellationToken)
 	{
 		_listeners = DiagnosticListener.AllListeners.Subscribe(this);
+		// These events run on the caller's async flow. Never inspect tags such as the pool name.
+		_pool.InstrumentPublished = static (instrument, listener) =>
+		{
+			if (instrument.Meter.Name == "Npgsql" &&
+				instrument.Name is "db.client.connection.npgsql.create_time" or "db.client.connection.npgsql.pending_requests")
+				listener.EnableMeasurementEvents(instrument);
+		};
+		_pool.SetMeasurementEventCallback<double>(static (_, seconds, _, _) =>
+			ApiRequestTimingScope.Current?.RecordPhysicalOpen(TimeSpan.FromSeconds(seconds)));
+		_pool.SetMeasurementEventCallback<int>(static (_, delta, _, _) =>
+			ApiRequestTimingScope.Current?.RecordPoolQueueChange(delta));
+		_pool.Start();
 		return Task.CompletedTask;
 	}
 
 	public Task StopAsync(CancellationToken cancellationToken)
 	{
 		_listeners?.Dispose();
+		_pool.Dispose();
 		lock (_gate)
 		{
 			_stopped = true;

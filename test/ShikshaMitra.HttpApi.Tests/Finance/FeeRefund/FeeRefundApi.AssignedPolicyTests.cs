@@ -24,7 +24,7 @@ namespace ShikshaMitra.Finance.FeeRefunds;
 
 public partial class FeeRefundApi_Tests
 {
-    [Fact]
+    [FeeRefundPostgresFact]
     public async Task Student_eligibility_filters_inaccessible_linked_account_sources_and_preserves_legacy_receipts()
     {
         var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services, includePaidCharges: true);
@@ -76,7 +76,7 @@ public partial class FeeRefundApi_Tests
         legacy.FeeHeads.SelectMany(x => x.Months).ShouldNotContain(x => x.ChargeId.HasValue);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     public async Task Student_eligibility_excludes_an_account_that_only_claims_the_assignment()
     {
         var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services,
@@ -117,7 +117,7 @@ public partial class FeeRefundApi_Tests
         eligibility.FeeHeads.SelectMany(x => x.Months).ShouldNotContain(x => x.ChargeId.HasValue || x.LateFeeDueFeeId.HasValue);
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     public async Task Mixed_legacy_and_account_sources_expose_original_payers_and_require_separate_refunds()
     {
         var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services,
@@ -182,7 +182,7 @@ public partial class FeeRefundApi_Tests
         }
     }
 
-    [Fact]
+    [FeeRefundPostgresFact]
     public async Task Student_eligibility_preserves_legacy_paid_extras_after_assignment_account_adoption()
     {
         var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services,
@@ -195,7 +195,7 @@ public partial class FeeRefundApi_Tests
         eligibility.FeeHeads.SelectMany(x => x.Months).Count().ShouldBe(3);
     }
 
-    [Theory]
+    [FeeRefundPostgresTheory]
     [InlineData(true, true)]
     [InlineData(false, true)]
     [InlineData(true, false)]

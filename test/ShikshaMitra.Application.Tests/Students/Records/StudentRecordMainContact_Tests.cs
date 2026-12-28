@@ -66,8 +66,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		string? originalPasswordHash = null;
 		await WithUnitOfWorkAsync(async () =>
 		{
-			var parent = await GetRequiredService<IRepository<IdentityUser, Guid>>().GetAsync(parentId);
-			(await GetRequiredService<IdentityUserManager>().AddPasswordAsync(parent, "PreservedParent1!")).Succeeded.ShouldBeTrue();
+			var users = GetRequiredService<IdentityUserManager>();
+			var parent = await users.GetByIdAsync(parentId);
+			(await users.AddPasswordAsync(parent, "PreservedParent1!")).Succeeded.ShouldBeTrue();
 			originalPasswordHash = parent.PasswordHash.ShouldNotBeNull();
 			var current = (await _studentRepository.GetWithDetailsAsync(student.Id))!;
 			current.UpdateFamilyInfo(new ParentGuardianDetails("Rajesh Sharma", null, "Teacher", parent.Email, "9876543210", null, null, null, null, null, null, null, null), null, null, [sibling.Id]);

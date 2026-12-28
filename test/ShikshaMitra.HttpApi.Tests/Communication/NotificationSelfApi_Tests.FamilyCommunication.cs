@@ -51,6 +51,27 @@ public partial class NotificationSelfApi_Tests
 		Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
 		using var queue = await parent.GetAsync("/api/communication/suggestions/queue");
 		Assert.Equal(HttpStatusCode.Forbidden, queue.StatusCode);
+
+		const string route = "/api/communication/suggestions/queue";
+		var feedback = new FamilySuggestionFeedbackInput { Feedback = "Thank you for your suggestion." };
+		using var deniedReply = await parent.PostAsJsonAsync($"{route}/{result.Id}/feedback", feedback);
+		Assert.Equal(HttpStatusCode.Forbidden, deniedReply.StatusCode);
+		using var staff = CreateClientAs(Guid.Parse(TestAuthHandler.TestUserId));
+		var suggestions = await staff.GetFromJsonAsync<PagedResultDto<FamilySuggestionDto>>(
+			$"{route}?scope=School&search=Anonymous%20feedback", JsonOptions);
+		Assert.Null(Assert.Single(suggestions!.Items.Where(x => x.Id == result.Id)).SenderName);
+		using var sent = await staff.PostAsJsonAsync($"{route}/{result.Id}/feedback", feedback);
+		sent.EnsureSuccessStatusCode();
+		using var retried = await staff.PostAsJsonAsync($"{route}/{result.Id}/feedback", feedback);
+		retried.EnsureSuccessStatusCode();
+		var returned = await parent.GetFromJsonAsync<FamilySuggestionDto>($"/api/communication/suggestions/me/{result.Id}", JsonOptions);
+		Assert.Equal(feedback.Feedback, returned!.Feedback);
+		var inbox = await parent.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(
+			$"{Route}/inbox?category={NotificationInboxItem.SuggestionFeedbackSource}", JsonOptions);
+		Assert.Equal(feedback.Feedback, Assert.Single(inbox!.Items.Where(x => x.Title == "Feedback: Anonymous feedback")).Body);
+		var otherInbox = await unrelated.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(
+			$"{Route}/inbox?category={NotificationInboxItem.SuggestionFeedbackSource}", JsonOptions);
+		Assert.Empty(otherInbox!.Items);
 	}
 
 	[Fact]

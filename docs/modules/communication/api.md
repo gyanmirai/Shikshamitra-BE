@@ -20,8 +20,9 @@ All paths below start with `/api/communication`.
 | POST /suggestions | Submit `studentId`, scope, title, description, visibility, optional requestId. Class scope resolves the current placement. |
 | GET /suggestions/me | Paged personal submissions. |
 | GET /suggestions/me/{id} | Personal submission detail. |
-| GET /suggestions/queue | Active school staff or administrator with `Communication.FamilySuggestions.View`; school-wide queue with anonymous private projection. |
+| GET /suggestions/queue | Active school staff or administrator with `Communication.FamilySuggestions.View`; school-wide queue with anonymous private projection and optional boardId, mediumId, classId, divisionId, scope and search filters. |
 | GET /suggestions/queue/{id} | Authorized staff detail with the same projection. |
+| POST /suggestions/queue/{id}/feedback | Requires suggestion View and Add permissions. Sends one private feedback message (up to 4000 characters) to the original sender's personal inbox and stores it on the suggestion. Replaying the same message is idempotent. |
 | GET /appointments/teachers | Select a linked student and receive eligible assigned teacher candidates. |
 | POST /appointments | Submit studentId, teacherId, reason, startAt, durationMinutes, optional requestId. |
 | GET /appointments/me | Paged parent-owned requests for currently linked children. |
@@ -44,6 +45,7 @@ All paths below start with `/api/communication`.
 | GET /notifications/me/inbox/{id}/announcement-documents/{index} | Download the specified authorized attachment. |
 
 Suggestion and appointment list routes use `skipCount` and `maxResultCount` (1–100) and return `items` and `totalCount`.
+Suggestion history and queue rows include the optional `feedback` text. The notification inbox category for feedback is `Communication.SuggestionFeedback`. Private submissions remain anonymous to staff.
 Appointment startAt is a DateTimeOffset-compatible ISO 8601 value and durationMinutes is positive, up to 120.
 Family schedule list returns `items`; item status is Upcoming, Ongoing, Past, or Cancelled, with response and canRespond for the parent.
 Schedule dates use the schedule's time zone.

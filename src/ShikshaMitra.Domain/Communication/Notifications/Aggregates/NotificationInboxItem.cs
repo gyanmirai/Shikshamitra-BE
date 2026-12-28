@@ -11,6 +11,7 @@ public class NotificationInboxItem : FullAuditedAggregateRoot<Guid>, IMultiTenan
 	public const string AnnouncementSource = "Communication.Announcement";
 	public const string SchoolScheduleSource = "Academic.SchoolSchedule";
 	public const string AppointmentSource = "Communication.Appointment";
+	public const string SuggestionFeedbackSource = "Communication.SuggestionFeedback";
 	public const int MaximumBodyLength = 4000;
 	public const int MaximumLinkLength = 1000;
 	public Guid? TenantId { get; private set; }
@@ -57,6 +58,11 @@ public class NotificationInboxItem : FullAuditedAggregateRoot<Guid>, IMultiTenan
 		Guid appointmentId, string title, string body, string relativeLink) =>
 		new(id, tenantId, userId, (Guid?)null, AppointmentSource, appointmentId, "guardian",
 			$"appointment-decision:{appointmentId:N}", title, body, relativeLink, studentId);
+
+	public static NotificationInboxItem ForSuggestionFeedback(Guid id, Guid tenantId, Guid userId,
+		Guid suggestionId, string title, string body) =>
+		new(id, tenantId, userId, (Guid?)null, SuggestionFeedbackSource, suggestionId, "user",
+			$"suggestion-feedback:{suggestionId:N}", title, body, string.Empty, null);
 
 	private NotificationInboxItem(Guid id, Guid tenantId, Guid userId, Guid? dispatchId, string sourceType,
 		Guid sourceId, string contextKey, string logicalKey, string title, string body, string relativeLink,

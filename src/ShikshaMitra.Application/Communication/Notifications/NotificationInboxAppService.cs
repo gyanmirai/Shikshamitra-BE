@@ -60,7 +60,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		if (input.UnreadOnly) query = query.Where(x => !x.Item.ReadAt.HasValue);
 		if (!string.IsNullOrWhiteSpace(input.Category))
 		{
-			if (input.Category is NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource)
+			if (input.Category is NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource or NotificationInboxItem.SuggestionFeedbackSource)
 				query = query.Where(x => x.Item.DispatchId == null && x.Item.SourceType == input.Category);
 			else
 			{
@@ -183,8 +183,9 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 			row.SourceType == StudentNotificationEventKeys.DigestSource;
 		var isLifecycle = StudentLifecycleNotificationRecords.SourceFor(entry.EventKey) == row.SourceType;
 		var isDirectNotice = !row.DispatchId.HasValue && row.SourceType is
-			NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource;
+			NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource or NotificationInboxItem.SuggestionFeedbackSource;
 		var isAppointment = row.SourceType == NotificationInboxItem.AppointmentSource;
+		var isSuggestionFeedback = row.SourceType == NotificationInboxItem.SuggestionFeedbackSource;
 		var link = entry.HasAnnouncementDocuments
 			? $"/dashboard?openNotifications=1&announcementDocuments={row.Id:D}"
 			: SafeLink(row.RelativeLink);
@@ -194,8 +195,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 			HasAnnouncementDocuments = entry.HasAnnouncementDocuments,
 			Category = isDirectNotice ? row.SourceType : GetCategory(entry.EventKey),
 			AnnouncementPriority = entry.AnnouncementPriority?.ToString(),
-			SourceType = studentSource || isLifecycle || financeSource || isAppointment ? row.SourceType : null,
-			SourceId = studentSource || isLifecycle || financeSource || isAppointment ? row.SourceId : null,
+			SourceType = studentSource || isLifecycle || financeSource || isAppointment || isSuggestionFeedback ? row.SourceType : null,
+			SourceId = studentSource || isLifecycle || financeSource || isAppointment || isSuggestionFeedback ? row.SourceId : null,
 			StudentId = studentSource || financeSource || isAppointment ? row.StudentId : null,
 			EventKey = hasGuardianRecord || isDigest || isLifecycle || financeSource || financeAuditEvent ? entry.EventKey : null,
 			SchoolDate = hasGuardianRecord ? (entry.AttendanceDate, entry.LeaveStart) switch
@@ -317,7 +318,14 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 				item.StudentId == appointment.StudentId && owner.IsVerifiedPortalAccount &&
 				item.ContextKey == "guardian" && guardians.Contains(appointment.StudentId)
 			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.AppointmentSource, CampaignId = null, AnnouncementPriority = null };
-		return dispatchedItems.Concat(announcements).Concat(scheduleNotices).Concat(appointmentNotices);
+		var suggestions = LazyServiceProvider.LazyGetRequiredService<IRepository<FamilySuggestion, Guid>>();
+		var suggestionNotices = from item in ownerItems
+			join suggestion in await suggestions.GetQueryableAsync() on item.SourceId equals suggestion.Id
+			where item.DispatchId == null && item.SourceType == NotificationInboxItem.SuggestionFeedbackSource &&
+				suggestion.TenantId == owner.TenantId && suggestion.SenderId == owner.UserId &&
+				owner.IsVerifiedPortalAccount
+			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SuggestionFeedbackSource, CampaignId = null, AnnouncementPriority = null };
+		return dispatchedItems.Concat(announcements).Concat(scheduleNotices).Concat(appointmentNotices).Concat(suggestionNotices);
 	}
 
 	private static string? SafeLink(string value) => value.StartsWith('/') && !value.StartsWith("//", StringComparison.Ordinal) &&

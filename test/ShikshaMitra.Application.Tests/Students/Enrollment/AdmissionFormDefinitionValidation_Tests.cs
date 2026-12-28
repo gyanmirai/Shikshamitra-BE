@@ -99,4 +99,37 @@ public class AdmissionFormDefinitionValidation_Tests
 		if (invalid) result.Errors.ShouldContain("Admissions.FormInvalidOptions:CUSTOM_RADIO");
 		else result.Errors.ShouldBeEmpty();
 	}
+
+	[Theory]
+	[InlineData("[]")]
+	[InlineData("{\"operator\":\"ALL\",\"conditions\":[null]}")]
+	[InlineData("{\"field\":123,\"operator\":\"Equals\",\"value\":\"Yes\"}")]
+	[InlineData("{\"field\":\"OTHER\",\"operator\":\"Equals\",\"value\":\"Yes\",\"conditions\":{}}")]
+	public void Malformed_rules_report_validation_errors_without_crashing_dependency_checks(string rule)
+	{
+		var field = new AdmissionFormFieldDefinition(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+			"QUESTION", "Question", AdmissionFormFieldType.Text, AdmissionFormBindingType.Custom, "QUESTION", false,
+			false, 0, null, null, null, null, rule);
+		var result = new AdmissionFormValidationResultDto();
+
+		AdmissionFormAppService.ValidateRule(rule, new(StringComparer.OrdinalIgnoreCase) { "OTHER", "QUESTION" }, field.Code, result);
+		AdmissionFormAppService.ValidateDependencyCycles([field], result);
+
+		result.Errors.ShouldContain("InvalidRuleJson:QUESTION");
+	}
+
+	[Fact]
+	public void Circular_visibility_and_required_dependencies_remain_blocked()
+	{
+		AdmissionFormFieldDefinition Field(string code, string? visibility, string? required) =>
+			new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), code, code, AdmissionFormFieldType.Text,
+				AdmissionFormBindingType.Custom, code, false, false, 0, null, null, null, null, visibility, null, required);
+		var first = Field("FIRST", "{\"field\":\"SECOND\",\"operator\":\"IsNotEmpty\"}", null);
+		var second = Field("SECOND", null, "{\"field\":\"FIRST\",\"operator\":\"IsNotEmpty\"}");
+		var result = new AdmissionFormValidationResultDto();
+
+		AdmissionFormAppService.ValidateDependencyCycles([first, second], result);
+
+		result.Errors.ShouldContain(AdmissionFormErrorCodes.DependencyCycle);
+	}
 }

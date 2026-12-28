@@ -94,9 +94,14 @@ public class WorkCalendarHolidayResolver(
 		CancellationToken cancellationToken = default)
 	{
 		var calendar = await calendars.GetAsync(calendarId, includeDetails: false, cancellationToken: cancellationToken);
+		var rows = await GetAsync(calendar.AcademicYearId, calendar, cancellationToken);
+		return IncludedInMonth(rows, year, month);
+	}
+
+	internal List<Holiday> IncludedInMonth(IEnumerable<WorkCalendarHoliday> rows, int year, int month)
+	{
 		var first = new DateOnly(year, month, 1);
 		var last = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
-		var rows = await GetAsync(calendar.AcademicYearId, calendar, cancellationToken);
 		return rows.Where(x => x.IsIncluded && x.ToDate >= first && x.FromDate <= last)
 			.OrderBy(x => x.FromDate)
 			.ThenBy(x => x.HolidayName)

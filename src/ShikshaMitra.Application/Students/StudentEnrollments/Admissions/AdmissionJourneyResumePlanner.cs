@@ -41,7 +41,7 @@ public class AdmissionJourneyResumePlanner(
 			application.OnboardingCaseId.HasValue || application.StudentEnrollmentId.HasValue || application.EnrolledStudentId.HasValue)
 			preview.Blockers.Add("Only an admission ended before finalization can be resumed here.");
 		if (await returns.FindAsync(x => x.AdmissionApplicationId == application.Id && x.TransitionId.HasValue) != null)
-			preview.Blockers.Add("This admission belongs to a cancelled Student Records return. Recover the return through Student Records.");
+			preview.Blockers.Add("This admission belongs to a retired Student Return journey. Its history is retained and the journey cannot be reopened.");
 		AdmissionJourneyClosureSnapshot? snapshot = null;
 		if (closure != null && workflow != null)
 		{

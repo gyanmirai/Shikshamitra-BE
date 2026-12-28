@@ -82,9 +82,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			(await roles.CreateAsync(new IdentityRole(Guid.NewGuid(), reviewerRole, TestTenantId))).Succeeded.ShouldBeTrue();
 			var users = GetRequiredService<IdentityUserManager>();
 			(await users.AddToRoleAsync((await users.FindByIdAsync(reviewerId.ToString()))!, reviewerRole)).Succeeded.ShouldBeTrue();
-			await GetRequiredService<IRepository<StudentRecordRenewalCase, Guid>>().InsertAsync(new StudentRecordRenewalCase(
-				Guid.NewGuid(), TestTenantId, other.Id, pending.AcademicYearId, fixture.Student.StandardId!.Value,
-				fixture.Input.DivisionId!.Value, 17, null, "{}", "{}", "{}", Guid.NewGuid().ToString("N")), true);
+			await _studentEnrollmentRepository.InsertAsync(StudentEnrollment.Create(
+				Guid.NewGuid(), TestTenantId, other.Id, pending.AcademicYearId, fixture.Student.StandardId!.Value, fixture.Input.DivisionId!.Value, 17), true);
 		});
 		using (_principalAccessor.Change(ProfilePrincipal(reviewerId)))
 		{

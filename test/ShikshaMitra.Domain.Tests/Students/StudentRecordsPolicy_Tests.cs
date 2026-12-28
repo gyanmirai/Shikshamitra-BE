@@ -79,12 +79,12 @@ public class StudentRecordsPolicy_Tests
 		Should.Throw<BusinessException>(() => StudentRecordsPolicyValidator.Validate(policy));
 	}
 	[Fact]
-	public void Invalid_routes_groups_or_provisioning_placement_are_rejected()
+	public void Invalid_exit_checks_groups_or_provisioning_placement_are_rejected()
 	{
 		var policy = StudentRecordsPolicy.Starter();
-		policy.Transitions.DefaultReturnRoute = "ResumeStage";
+		policy.Transitions.OutcomeChecks.Remove("Withdraw");
 		Should.Throw<BusinessException>(() => StudentRecordsPolicyValidator.Validate(policy));
-		policy.Transitions.DefaultReturnRoute = "ReuseProfile";
+		policy.Transitions.OutcomeChecks["Withdraw"] = new();
 		policy.Provisioning.AllowPlacementEdits = true;
 		Should.Throw<BusinessException>(() => StudentRecordsPolicyValidator.Validate(policy));
 		policy.Provisioning.Mode = "Full";
@@ -100,5 +100,20 @@ public class StudentRecordsPolicy_Tests
 		var reloaded = StudentRecordsPolicy.FromJson(policy.ToJson());
 		reloaded.Transitions.BatchExceptionMode.ShouldBe("HoldAll");
 		reloaded.Transitions.OutcomeChecks["Graduate"].RequireAcademicResult.ShouldBeTrue();
+	}
+	[Fact]
+	public void Historical_policy_ignores_retired_transition_settings_and_preserves_exit_checks()
+	{
+		var original = System.Text.Json.Nodes.JsonNode.Parse(StudentRecordsPolicy.Starter().ToJson())!.AsObject();
+		var transitions = original["transitions"]!.AsObject();
+		transitions["annualRenewalMode"] = "Old";
+		transitions["allowedReturnRoutes"] = new System.Text.Json.Nodes.JsonArray();
+		transitions["outcomeChecks"]!["Promote"] = new System.Text.Json.Nodes.JsonObject();
+		transitions["outcomeChecks"]!["Withdraw"]!["requireFinanceClearance"] = true;
+		var policy = StudentRecordsPolicyValidator.ParseAndValidate(original.ToJsonString());
+		policy.Transitions.OutcomeChecks.Count.ShouldBe(3);
+		policy.Transitions.OutcomeChecks["Withdraw"].RequireFinanceClearance.ShouldBeTrue();
+		policy.ToJson().ShouldNotContain("annualRenewalMode");
+		policy.ToJson().ShouldNotContain("Promote");
 	}
 }

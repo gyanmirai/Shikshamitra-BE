@@ -38,7 +38,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests(StudentRecor
 	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 
 	[StudentRecordsApplicationPostgresFact]
-	public async Task Record_postgres_real_commands_resolve_concurrent_roll_and_capacity_without_loser_mutation_and_replay_once()
+	public async Task Record_postgres_retired_promotions_reject_concurrent_new_requests_without_mutating_enrollments()
 	{
 		Client.DefaultRequestHeaders.Add("__tenant", TenantId.ToString());
 		var fixture = await SeedHistoricalStudentsAndTargetAsync();
@@ -51,7 +51,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests(StudentRecor
 				new DecideStudentLegacyOverrideDto { ConcurrencyStamp = requested.ConcurrencyStamp, Remarks = "Reviewed historical enrollment evidence" });
 			approved.Status.ShouldBe("Approved");
 		}
-		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Placement"].Mode = "Direct"; policy.Transitions.AnnualRenewalMode = "DirectEnrollment";
+		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Placement"].Mode = "Direct";
 		using var save = await Client.PutAsJsonAsync("/api/students/records/settings/draft", new SaveStudentRecordsSettingsDto { Policy = policy }, JsonOptions);
 		save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
 		var draft = (await save.Content.ReadFromJsonAsync<Result<StudentRecordsSettingsDto>>(JsonOptions))!.Data!;
@@ -93,53 +93,28 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests(StudentRecor
 			Items = [new() { StudentId = id, Outcome = "Promote", TargetAcademicYearId = fixture.TargetYear, TargetStandardId = fixture.TargetStandard,
 				TargetDivisionId = fixture.TargetDivision, RollAssignmentMode = "automatic", EffectiveDate = AdmissionCycleWindowEvaluator.GetInstitutionDate(DateTime.UtcNow), Reason = "Reviewed annual target placement" }]
 		}).ToArray();
-		foreach (var command in commands)
-		{
-			var row = (await PostResultAsync<StudentRecordTransitionPreviewDto>(Client, Transitions + "/preview", command)).Items.Single();
-			row.Ready.ShouldBeTrue(string.Join("; ", row.Issues.Select(x => x.Code))); row.ProposedRollNumber.ShouldBe(1);
-			command.Items[0].RollNumber = row.ProposedRollNumber; command.Items[0].StudentConcurrencyStamp = row.StudentConcurrencyStamp; command.Items[0].EnrollmentConcurrencyStamp = row.EnrollmentConcurrencyStamp;
-		}
 		var before = await InTenantAsync(async services =>
 		{
 			var students = await services.GetRequiredService<IStudentRepository>().GetListAsync(s => Enumerable.Contains(fixture.Students, s.Id));
 			return students.ToDictionary(s => s.Id, s => (s.AcademicYearId, s.GrNumber, s.ConcurrencyStamp));
 		});
-		factory.Barrier.Arm();
-		var requests = commands.Select(command => Client.PostAsJsonAsync(Transitions + "/batches", command, JsonOptions)).ToArray();
-		try { await factory.Barrier.Reached.WaitAsync(TimeSpan.FromSeconds(30)); }
-		finally { factory.Barrier.Release(); }
-		var responses = await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(60));
+		var responses = await Task.WhenAll(commands.Select(command => Client.PostAsJsonAsync(Transitions + "/batches", command, JsonOptions)));
 		try
 		{
-			factory.Barrier.Connections.Count.ShouldBe(2, "Concurrent real SERIALIZABLE commands must use distinct PostgreSQL connections.");
-			factory.Barrier.ProviderFailures.Keys.ShouldContain("40001", "PostgreSQL must naturally report a serialization conflict; no exception is injected.");
-			responses.Count(x => x.StatusCode == HttpStatusCode.OK).ShouldBe(1);
-			var winner = Array.FindIndex(responses, x => x.StatusCode == HttpStatusCode.OK); var loser = 1 - winner;
-			responses[loser].StatusCode.ShouldBe(HttpStatusCode.BadRequest, await responses[loser].Content.ReadAsStringAsync());
-			(await responses[loser].Content.ReadAsStringAsync()).ShouldContain("Students:Records:RollProposalChanged");
-			var result = (await responses[winner].Content.ReadFromJsonAsync<Result<StudentRecordTransitionBatchResultDto>>(JsonOptions))!.Data!;
-			result.Items.Single().Status.ShouldBe("Applied"); result.Items.Single().RollNumber.ShouldBe(1);
-			var replay = await PostResultAsync<StudentRecordTransitionBatchResultDto>(Client, Transitions + "/batches", commands[winner]);
-			replay.BatchId.ShouldBe(result.BatchId); replay.Items.Single().Id.ShouldBe(result.Items.Single().Id);
+			foreach (var response in responses)
+			{
+				response.IsSuccessStatusCode.ShouldBeFalse(await response.Content.ReadAsStringAsync());
+				(await response.Content.ReadAsStringAsync()).ShouldContain("Students:Records:InvalidTransition");
+			}
 			await InTenantAsync(async services =>
 			{
-				var enrollments = services.GetRequiredService<IRepository<StudentEnrollment, Guid>>();
-				var target = await enrollments.GetListAsync(e => e.AcademicYearId == fixture.TargetYear && e.DivisionId == fixture.TargetDivision && e.IsActive);
-				target.Count.ShouldBe(1); target.Single().StudentId.ShouldBe(commands[winner].Items[0].StudentId); target.Single().RollNumber.ShouldBe(1);
-				var students = services.GetRequiredService<IStudentRepository>();
-				foreach (var studentId in fixture.Students) (await students.GetAsync(studentId)).GrNumber.ShouldBe(before[studentId].GrNumber);
-				var losingStudent = await students.GetAsync(commands[loser].Items[0].StudentId);
-				losingStudent.AcademicYearId.ShouldBe(before[losingStudent.Id].AcademicYearId); losingStudent.ConcurrencyStamp.ShouldBe(before[losingStudent.Id].ConcurrencyStamp);
-				(await enrollments.GetAsync(e => e.StudentId == losingStudent.Id && e.AcademicYearId == fixture.SourceYear)).IsActive.ShouldBeTrue();
-				(await enrollments.CountAsync(e => e.StudentId == losingStudent.Id && e.AcademicYearId == fixture.TargetYear)).ShouldBe(0);
-				(await services.GetRequiredService<IRepository<StudentRecordTransitionBatch, Guid>>().CountAsync(b => b.IdempotencyKey == commands[loser].IdempotencyKey)).ShouldBe(0);
-				(await services.GetRequiredService<IRepository<StudentRecordTransition, Guid>>().CountAsync(t => Enumerable.Contains(fixture.Students, t.StudentId))).ShouldBe(1);
+				var students = await services.GetRequiredService<IStudentRepository>().GetListAsync(s => Enumerable.Contains(fixture.Students, s.Id));
+				foreach (var student in students) (student.AcademicYearId, student.GrNumber, student.ConcurrencyStamp).ShouldBe(before[student.Id]);
+				(await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().CountAsync(e => Enumerable.Contains(fixture.Students, e.StudentId) && e.AcademicYearId == fixture.TargetYear)).ShouldBe(0);
+				var keys = commands.Select(command => command.IdempotencyKey).ToArray();
+				(await services.GetRequiredService<IRepository<StudentRecordTransitionBatch, Guid>>().CountAsync(b => Enumerable.Contains(keys, b.IdempotencyKey))).ShouldBe(0);
 				return true;
 			});
-			var retryPreview = await PostResultAsync<StudentRecordTransitionPreviewDto>(Client, Transitions + "/preview", commands[loser]);
-			retryPreview.CanSubmit.ShouldBeFalse(); retryPreview.Items.Single().Issues.ShouldContain(x => x.Code == StudentOnboardingErrorCodes.DivisionFull,
-				"Capacity preview must preserve the owning error code. Actual codes: " + string.Join(", ", retryPreview.Items.Single().Issues.Select(x => x.Code)));
-			output.WriteLine("Natural PostgreSQL 40001 through two real HTTP Records submissions: one permanent roll/seat assignment, loser rolled back, winning request replayed once.");
 		}
 		finally { foreach (var response in responses) response.Dispose(); }
 	}

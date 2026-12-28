@@ -73,7 +73,7 @@ public class AdmissionApplicationDecisionService(
 		var returns = LazyServiceProvider.LazyGetRequiredService<IRepository<ShikshaMitra.Students.Records.StudentRecordReturnHandoff, Guid>>();
 		if (await returns.AnyAsync(x => x.AdmissionApplicationId == application.Id && x.TransitionId.HasValue))
 			throw new BusinessException(AdmissionErrorCodes.ApplicationDecisionInvalidState,
-				"This admission belongs to a cancelled Student Records return. Recover the return through Student Records.");
+				"This admission belongs to a retired Student Return journey. Its history is retained and the journey cannot be reopened.");
 		var offering = await LazyServiceProvider.LazyGetRequiredService<AdmissionOfferingRuntimeService>().GetAvailableAsync(application.AdmissionOfferingId);
 		if (offering.Cycle.Id != application.AdmissionCycleId)
 			throw new BusinessException(AdmissionApplicationErrorCodes.OfferingNotAvailable);
@@ -255,7 +255,7 @@ public class AdmissionApplicationDecisionService(
 		var context = loadedContext ?? await LoadFinalizationContextAsync(id);
 		if (loadedContext == null) await EnsureFinalizationAuthorityAsync(context.Application);
 		var returnService = LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService>();
-		var reviewedReturn = context.Application.Status == AdmissionApplicationStatus.AdmissionFinalized ? null : await returnService.ValidateFinalizationAsync(context.Application, context.Applicant);
+		if (context.Application.Status != AdmissionApplicationStatus.AdmissionFinalized) await returnService.ValidateFinalizationAsync(context.Application, context.Applicant);
 
 		if (context.Application.Status == AdmissionApplicationStatus.AdmissionFinalized &&
 		    context.Application.StudentId.HasValue && context.Application.OnboardingCaseId.HasValue)
@@ -324,13 +324,10 @@ public class AdmissionApplicationDecisionService(
 			student = await studentRepository.FindAsync(selectedStudentId.Value) ??
 				throw new BusinessException(StudentOnboardingErrorCodes.ExistingStudentInvalid);
 			await LazyServiceProvider.LazyGetRequiredService<StudentScopeAccessService>().EnsureCanAccessStudentAsync(student, nameof(FinalizeAsync));
-			if (student.Status == StudentLifeCycleStatusEnum.Left && reviewedReturn == null)
+			if (student.Status == StudentLifeCycleStatusEnum.Left)
 				throw new BusinessException("Students:Records:InvalidReturnApplication");
-			if (reviewedReturn == null)
-			{
-				AdmissionAdditionalStudentFieldCatalog.CopyToStudent(context.Applicant, student);
-				await studentRepository.UpdateAsync(student, false);
-			}
+			AdmissionAdditionalStudentFieldCatalog.CopyToStudent(context.Applicant, student);
+			await studentRepository.UpdateAsync(student, false);
 			if (input.ApplyStudentProfileFields)
 			{
 				await ValidateCapturedSiblingsAsync(context.Applicant, student);
@@ -360,7 +357,7 @@ public class AdmissionApplicationDecisionService(
 			throw new BusinessException(StudentOnboardingErrorCodes.EnrollmentAlreadyExists);
 		if (await onboardingRepository.AnyAsync(item =>
 			item.StudentId == student.Id && item.AcademicYearId == context.Cycle.AcademicYearId &&
-			item.Status != StudentOnboardingStatus.Cancelled && (reviewedReturn == null || item.Status != StudentOnboardingStatus.Completed)))
+			item.Status != StudentOnboardingStatus.Cancelled))
 			throw new BusinessException(StudentOnboardingErrorCodes.OnboardingAlreadyExists);
 
 		var now = DateTime.UtcNow;
@@ -373,12 +370,6 @@ public class AdmissionApplicationDecisionService(
 		onboardingCase.SetCampusId(context.Offering.CampusId);
 		onboardingCase.ExtraProperties["DocumentPoliciesSnapshot"] = documentPolicies;
 		await requirementSnapshots.CaptureAsync(onboardingCase);
-		if (reviewedReturn != null)
-		{
-			onboardingCase.SetAdmissionRoute("Returning student");
-			onboardingCase.ExtraProperties["RecordReturnTransitionId"] = reviewedReturn.TransitionId!.Value.ToString("D");
-			onboardingCase.ExtraProperties["RecordReturnHandoffId"] = reviewedReturn.Id.ToString("D");
-		}
 		await onboardingRepository.InsertAsync(onboardingCase, false);
 		await CreateDefaultStepsAsync(onboardingCase, policy, student, now);
 

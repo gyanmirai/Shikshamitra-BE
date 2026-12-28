@@ -14,6 +14,9 @@ public sealed class TransportNotificationCatalogue : INotificationEventDefinitio
 	private static readonly IReadOnlyList<NotificationEventDefinition> Definitions =
 		[Define(Submitted, "Transport requests"), Define(ReviewRequested, "Transport requests"), Define(Approved, "Transport requests"), Define(Rejected, "Transport requests"),
 		 Define(OnHold, "Transport requests"), Define(Cancelled, "Transport requests"),
+		 Define(CancellationSubmitted, "Transport requests"), Define(CancellationReviewRequested, "Transport requests"),
+		 Define(CancellationApproved, "Transport requests"), Define(CancellationRejected, "Transport requests"),
+		 Define(CancellationOnHold, "Transport requests"), Define(CancellationWithdrawn, "Transport requests"),
 		 Define(RouteAssigned, "Transport members"), Define(StopChanged, "Transport members"),
 		 Define(MembershipActivated, "Transport members"), Define(MembershipEnded, "Transport members"),
 		 Define(RouteCreated, "Routes & stops"), Define(RoutePublished, "Routes & stops"),
@@ -34,7 +37,8 @@ public sealed class TransportNotificationCatalogue : INotificationEventDefinitio
 
 	private static NotificationEventDefinition Define(string eventKey, string category, NotificationTriggerType trigger = NotificationTriggerType.Change) =>
 		new(eventKey, category, SourceFor(eventKey)!, SourceFor(eventKey)!, 1, trigger,
-			NotificationDeliveryProfile.Private, [StaffSelector(eventKey) ?? "PrimaryGuardian"], [CommunicationChannelType.InApp],
+			NotificationDeliveryProfile.Private, SupportsStudentAccount(eventKey)
+				? ["PrimaryGuardian", "StudentAccount"] : [StaffSelector(eventKey) ?? "PrimaryGuardian"], [CommunicationChannelType.InApp],
 			Variables(eventKey), []);
 
 	private static IReadOnlyList<NotificationVariableDefinition> Variables(string eventKey) =>

@@ -647,6 +647,8 @@ public class TransportMemberApplicationAppService(
 		}
 
 		EnsureApplicationEditable(application);
+		var previousStatus = application.Status;
+		var previousRemarks = application.StatusRemarks;
 		switch (input.Status)
 		{
 			case TransportApplicationStatus.Approved:
@@ -667,6 +669,11 @@ public class TransportMemberApplicationAppService(
 
 		await applicationRepository.UpdateAsync(application, autoSave: true);
 		await LazyServiceProvider.LazyGetRequiredService<TransportRequestNotificationCapture>().CaptureAsync(application);
+		if (application.StudentId.HasValue && CurrentUser.Id.HasValue &&
+			(previousStatus != application.Status || previousRemarks != application.StatusRemarks))
+			await LazyServiceProvider.LazyGetRequiredService<TransportRequestDiscussionAppService>().AddDecisionAsync(
+				new RequestSubject(application.Id, application.StudentId.Value, academicYearId, application.AcademicMediumId,
+					false, CurrentUser.Id), $"Request status: {application.Status}.");
 		return (await MapApplicationsAsync([application])).Single();
 	}
 

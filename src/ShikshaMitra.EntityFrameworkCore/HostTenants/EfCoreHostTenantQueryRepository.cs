@@ -6,16 +6,39 @@ using ShikshaMitra.HostTenants;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.MultiTenancy;
 using Volo.Abp.TenantManagement;
+using Volo.Abp.Threading;
 
 namespace ShikshaMitra.EntityFrameworkCore.HostTenants;
 
 public class EfCoreHostTenantQueryRepository(IDbContextProvider<ShikshaMitraDbContext> provider,
-	IDbContextProvider<AccessReadDbContext> access)
+	IDbContextProvider<AccessReadDbContext> access, ICancellationTokenProvider cancellation)
 	: IHostTenantQueryRepository, ITransientDependency
 {
 	public async Task<bool> IsActiveAsync(Guid id) => await (await access.GetDbContextAsync()).Tenants.AsNoTracking()
-		.Where(x => x.Id == id).Select(x => EF.Property<bool>(x, HostTenantConsts.IsActiveProperty)).SingleOrDefaultAsync();
+		.Where(x => x.Id == id).Select(x => EF.Property<bool>(x, HostTenantConsts.IsActiveProperty)).SingleOrDefaultAsync(cancellation.Token);
+
+	public async Task<TenantConfiguration?> FindConfigurationAsync(Guid id)
+	{
+		var db = await access.GetDbContextAsync();
+		// A school on the default connection has no connection string rows.
+		var rows = await (from school in db.Tenants.AsNoTracking()
+			where school.Id == id
+			from route in school.ConnectionStrings.DefaultIfEmpty()
+			select new
+			{
+				school.Name, school.NormalizedName,
+				Active = EF.Property<bool>(school, HostTenantConsts.IsActiveProperty),
+				Connection = route.Name, route.Value
+			}).ToListAsync(cancellation.Token);
+
+		if (rows.Count == 0) return null;
+		var result = new TenantConfiguration(id, rows[0].Name, rows[0].NormalizedName) { IsActive = rows[0].Active };
+		foreach (var row in rows)
+			if (row.Connection != null) result.ConnectionStrings![row.Connection] = row.Value;
+		return result;
+	}
 
 	public async Task<(long Count, System.Collections.Generic.List<Tenant> Items)> GetPageAsync(
 		string? filter, bool? isActive, string? sorting, int skip, int take)

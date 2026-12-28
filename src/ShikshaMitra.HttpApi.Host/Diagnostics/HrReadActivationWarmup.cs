@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
+using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -16,6 +17,7 @@ using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
+using Volo.Abp.FeatureManagement;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
 
@@ -65,6 +67,14 @@ public sealed class HrReadActivationWarmup(IServiceScopeFactory scopes, ILogger<
 
 	private async Task ActivateServicesAsync(CancellationToken token)
 	{
+		// The signed-in session needs these proxies before any page-specific read.
+		// Use the existing sequential worker. Never invoke a service or load school data.
+		if (Environment.ProcessorCount > 1)
+		{
+			await PrepareAsync<IFeatureValueRepository>("Feature values", token);
+			await PrepareAsync<IHostSessionAppService>("Session context", token);
+		}
+
 		await PrepareAsync<IPayrollPreviewRunAppService>("Run Payroll", token);
 		await PrepareAsync<IAttendanceRegisterAppService>("Attendance register", token);
 		await PrepareAsync<IHrReportingWorkspaceAppService>("Report workspace", token);

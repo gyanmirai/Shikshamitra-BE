@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using ShikshaMitra.Academic.ClassTeacher;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp.DependencyInjection;
@@ -58,11 +59,11 @@ public sealed class EfCoreUserScopeResolutionRepository(
 	private async Task<Dictionary<Guid, List<string>>> ReadRoleNamesAsync(EmployeeDirectoryDbContext db,
         IQueryable<IdentityUser> users, CancellationToken cancellationToken)
     {
-        var memberships = from user in users
-                          from membership in user.Roles
+        // The outer query already filters the actors. Keep users without roles in the result.
+        var memberships = from membership in db.Set<IdentityUserRole>()
                           join role in db.Set<IdentityRole>() on membership.RoleId equals role.Id
-                          where role.TenantId == tenant.Id
-                          select new { UserId = user.Id, RoleName = role.Name };
+                          where membership.TenantId == tenant.Id && role.TenantId == tenant.Id
+                          select new { membership.UserId, RoleName = role.Name };
         var rows = await (from user in users
                           join membership in memberships on user.Id equals membership.UserId into userRoles
                           from membership in userRoles.DefaultIfEmpty()
@@ -71,6 +72,38 @@ public sealed class EfCoreUserScopeResolutionRepository(
         return rows.GroupBy(row => row.Id).ToDictionary(group => group.Key,
             group => group.Select(row => row.RoleName).OfType<string>().Distinct(StringComparer.Ordinal).ToList());
     }
+
+	public async Task<bool> HasClassTeacherAssignmentAsync(Guid userId, Guid? academicYearId, CancellationToken cancellationToken = default)
+	{
+		if (tenant.Id is not Guid school) return false;
+		var db = await contexts.GetDbContextAsync();
+		var assignments = db.Set<ClassTeacher>().Where(assignment => assignment.TenantId == school &&
+			assignment.Status == ClassTeacherAssignmentStatus.Active);
+		if (academicYearId is Guid year)
+			assignments = assignments.Where(assignment => assignment.AcademicYearId == year);
+
+		// Keep the indexed account lookup independent of assignment rows and inside the same statement.
+		var teacherIds = db.Set<Employee>()
+			.Where(employee => employee.TenantId == school && employee.UserId == userId)
+			.Select(employee => employee.Id);
+		return await assignments.AnyAsync(assignment => teacherIds.Contains(assignment.TeacherId), cancellationToken);
+	}
+
+	public async Task<bool?> FindReporteeStatusAsync(Guid userId, CancellationToken cancellationToken = default)
+	{
+		if (tenant.Id is not Guid school || userId == Guid.Empty) return null;
+		var db = await contexts.GetDbContextAsync();
+		var employees = db.Set<Employee>().IgnoreAutoIncludes().AsNoTracking()
+			.Where(employee => employee.TenantId == school);
+
+		// Every path to another employee starts with a direct report distinct from the manager.
+		// Keep both candidate managers even if only one has reports, so duplicates never grant access.
+		var statuses = await employees.Where(manager => manager.UserId == userId)
+			.OrderBy(manager => manager.Id).Take(2)
+			.Select(manager => employees.Any(report => report.ReportingManagerId == manager.Id && report.Id != manager.Id))
+			.ToListAsync(cancellationToken);
+		return statuses.Count == 1 ? statuses[0] : null;
+	}
 
     public async Task<List<ScopeReportingEmployee>> GetReportingHierarchyAsync(CancellationToken cancellationToken = default)
     {

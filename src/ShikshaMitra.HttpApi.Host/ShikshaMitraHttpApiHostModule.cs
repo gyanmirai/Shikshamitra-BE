@@ -629,7 +629,9 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 				HR.Payroll.RunPayroll.PayrollReadCheckpoint.AuthorizationCompleted);
 			return next(httpContext);
 		});
-		app.UseSwagger();
+		// Swashbuckle resolves the document generator before checking the request path.
+		// Keep the UI (including its redirects) and the rest of the pipeline unchanged.
+		app.UseWhen(http => http.Request.Path.StartsWithSegments("/swagger"), docs => docs.UseSwagger());
 		app.UseAbpSwaggerUI(c =>
 		{
 			c.SwaggerEndpoint("/swagger/v1-hr/swagger.json", "HR Module APIs");

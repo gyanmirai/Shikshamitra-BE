@@ -15,7 +15,24 @@ public class TenantActivityStore(
 	ICurrentTenant currentTenant, IDistributedCache<TenantConfigurationCacheItem> cache,
 	TenantActivityChecker checker) : TenantStore(repository, mapper, currentTenant, cache)
 {
-	public override async Task<TenantConfiguration> FindAsync(Guid id) => await WithStatusAsync(await base.FindAsync(id));
+	public override async Task<TenantConfiguration> FindAsync(Guid id)
+	{
+		var key = CalculateCacheKey(id, null!);
+		var cached = await Cache.GetAsync(key, considerUow: true);
+		if (cached?.Value != null) return await WithStatusAsync(cached.Value);
+
+		// One live host statement can supply status and routing on a miss. Only cache the route.
+		var school = await checker.FindConfigurationAsync(id);
+		if (school == null) return null!;
+		var route = new TenantConfiguration(id, school.Name, school.NormalizedName)
+		{
+			ConnectionStrings = school.ConnectionStrings
+		};
+		using (CurrentTenant.Change(null))
+			await Cache.SetAsync(key, new TenantConfigurationCacheItem(route), considerUow: true);
+		return school;
+	}
+
 	public override async Task<TenantConfiguration> FindAsync(string normalizedName) => await WithStatusAsync(await base.FindAsync(normalizedName));
 
 	// Only database routing may use the cached configuration without refreshing activity.

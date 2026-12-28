@@ -22,6 +22,7 @@ using ShikshaMitra.Common.Middleware;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
+using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Diagnostics;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
@@ -31,6 +32,7 @@ using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
+using Volo.Abp.FeatureManagement;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
 using Xunit;
@@ -42,6 +44,8 @@ public class ApiRequestTiming_Tests
 	[Fact]
 	public async Task Hr_warmup_prepares_settings_first_and_runs_once_across_module_and_host_start()
 	{
+		var features = Substitute.For<IFeatureValueRepository, IDisposable>();
+		var session = Substitute.For<IHostSessionAppService, IDisposable>();
 		var payroll = Substitute.For<IPayrollPreviewRunAppService, IDisposable>();
 		var register = Substitute.For<IAttendanceRegisterAppService, IDisposable>();
 		var reports = Substitute.For<IHrReportingWorkspaceAppService, IDisposable>();
@@ -80,6 +84,8 @@ public class ApiRequestTiming_Tests
 		logs.Model.Returns(audit.Model);
 		var activations = 0;
 		await using var provider = new ServiceCollection()
+			.AddScoped(_ => features)
+			.AddScoped(_ => session)
 			.AddScoped(_ => settings)
 			.AddScoped(_ => access)
 			.AddScoped(_ => clients)
@@ -139,6 +145,16 @@ public class ApiRequestTiming_Tests
 		_ = database.Received(1).Model;
 		model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await database.Received(1).DisposeAsync();
+		if (Environment.ProcessorCount > 1)
+		{
+			features.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+			session.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		}
+		else
+		{
+			features.ReceivedCalls().ShouldBeEmpty();
+			session.ReceivedCalls().ShouldBeEmpty();
+		}
 		reports.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		tables.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		search.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));

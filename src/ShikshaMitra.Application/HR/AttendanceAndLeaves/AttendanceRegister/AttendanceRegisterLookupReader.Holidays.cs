@@ -2,17 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
-using ShikshaMitra.HR.Calendar.Holidays;
-using ShikshaMitra.HR.Payroll.RunPayroll;
-using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.Common;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.TenantSettings.EducationBoards;
 using Volo.Abp;
-using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
@@ -21,35 +14,17 @@ public partial class AttendanceRegisterLookupReader
 	internal Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> BuildStaffHolidayLookupAsync(
 		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => staffHolidays.ReadAsync(staffDays);
 
-	internal async Task<Dictionary<DateOnly, HolidayInfo>> BuildHolidayLookupAsync(IEnumerable<DateOnly> dates)
+	private sealed record CalendarStaff(Guid Id, Guid RoleId, string? Department, EmployeeGroupType? EmployeeGroup,
+		string? FirstName, string? LastName, GenderType? GenderType) : IEmployeeGroupCandidate
 	{
-		var dateList = dates.Distinct().OrderBy(x => x).ToList();
-		if (dateList.Count == 0)
-		{
-			return new Dictionary<DateOnly, HolidayInfo>();
-		}
+		public string EmployeeName => string.Join(" ", new[] { FirstName, LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
+	}
 
-		var start = dateList.First();
-		var end = dateList.Last();
-		var query = await holidayRepository.GetQueryableAsync();
-		var holidays = await asyncExecuter.ToListAsync(query
-			.Where(x => x.StartDate <= end && x.EndDate >= start));
-		var lookup = new Dictionary<DateOnly, HolidayInfo>();
-		var requestedDates = dateList.ToHashSet();
-
-		foreach (var holiday in holidays.OrderBy(x => x.StartDate))
-		{
-			var first = Math.Max(start.DayNumber, holiday.StartDate.DayNumber);
-			var last = Math.Min(end.DayNumber, holiday.EndDate.DayNumber);
-			for (var day = first; day <= last; day++)
-			{
-				var date = DateOnly.FromDayNumber(day);
-				if (requestedDates.Contains(date))
-					lookup.TryAdd(date, new HolidayInfo(holiday.HolidayName));
-			}
-		}
-
-		return lookup;
+	private async Task<List<CalendarStaff>> ReadCalendarStaffAsync(Guid[] ids)
+	{
+		var query = await employeeRepository.GetQueryableAsync();
+		return await asyncExecuter.ToListAsync(query.Where(x => Enumerable.Contains(ids, x.Id))
+			.Select(x => new CalendarStaff(x.Id, x.RoleId, x.Department, x.EmployeeGroup, x.FirstName, x.LastName, x.GenderType)));
 	}
 
 	// Reuse policy assignments and holiday intervals while building bounded windows of staff-days.
@@ -62,9 +37,7 @@ public partial class AttendanceRegisterLookupReader
 
 	internal async Task<ReportCalendar> OpenReportCalendarAsync(Guid[] ids, DateOnly start, DateOnly end)
 	{
-		using var tracking = employeeRepository.DisableTracking();
-		var staff = await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync())
-			.Where(x => Enumerable.Contains(ids, x.Id)));
+		var staff = await ReadCalendarStaffAsync(ids);
 		var dates = Enumerable.Range(start.DayNumber, end.DayNumber - start.DayNumber + 1).Select(DateOnly.FromDayNumber).ToList();
 		var holidays = await staffHolidays.ReadBatchAsync(staff, dates);
 		return new(await Calendars.BeginReadBatchAsync(staff, start, end), holidays);
@@ -85,36 +58,21 @@ public partial class AttendanceRegisterLookupReader
 		var result = new Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>();
 		var start = dateList.First();
 		var end = dateList.Last();
-		// When weekly offs are requested an unresolved policy is an error, so there is no fallback.
-		var centralHolidayLookup = includeWeeklyOffs ? new Dictionary<DateOnly, HolidayInfo>() : await BuildHolidayLookupAsync(dateList);
-		var query = await workCalendarHolidayRepository.GetQueryableAsync();
-		if (holidaysOnly && !includeWeeklyOffs)
+		// A preloaded report can skip this read only when a missing policy must throw.
+		var candidates = report == null || !includeWeeklyOffs ? await staffHolidays.ReadDatesAsync(start, end) : null;
+		if (holidaysOnly && !includeWeeklyOffs && candidates != null)
 		{
-			// Summary rows only need the calendar on dates that can produce a holiday.
-			var intervals = await asyncExecuter.ToListAsync(query
-				.Where(holiday => holiday.IsIncluded && holiday.ToDate >= start && holiday.FromDate <= end)
-				.Select(holiday => new { holiday.FromDate, holiday.ToDate }).Distinct());
-			var possibleHolidays = centralHolidayLookup.Keys.ToHashSet();
-			foreach (var interval in intervals)
-			{
-				var first = Math.Max(start.DayNumber, interval.FromDate.DayNumber);
-				var last = Math.Min(end.DayNumber, interval.ToDate.DayNumber);
-				for (var day = first; day <= last; day++)
-					possibleHolidays.Add(DateOnly.FromDayNumber(day));
-			}
-			dateList.RemoveAll(date => !possibleHolidays.Contains(date));
+			dateList.RemoveAll(date => !candidates.Possible.Contains(date));
 			if (dateList.Count == 0) return result;
 		}
-		// The calendar only reads staff to resolve policies. Tracking the entire school
-		// adds repeated change detection to the remaining register queries.
-		using var tracking = employeeRepository.DisableTracking();
+
 		var calendars = Calendars;
-		var staff = report == null
-			? await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id)))
-			: null;
-		using var batch = staff == null ? null : await calendars.BeginReadBatchAsync(staff, start, end);
+		var staff = report == null ? await ReadCalendarStaffAsync([.. distinctEmployeeIds]) : null;
+		// A holiday in a partial month still depends on the assignment in effect on its last day.
+		var monthEnd = new DateOnly(end.Year, end.Month, DateTime.DaysInMonth(end.Year, end.Month));
+		using var batch = staff == null ? null : await calendars.BeginReadBatchAsync(staff, start, monthEnd);
 		var weeklyOffsByCalendar = report?.WeeklyOffs ?? [];
-		var holidays = report?.Holidays ?? await staffHolidays.ReadBatchAsync(staff!, dateList, calendars);
+		var holidays = report?.Holidays ?? await staffHolidays.ReadBatchAsync(staff!, dateList, calendars, candidates);
 
 		foreach (var employeeId in distinctEmployeeIds)
 		{
@@ -142,7 +100,8 @@ public partial class AttendanceRegisterLookupReader
 						Volo.Abp.Domain.Entities.EntityNotFoundException error when error.EntityType == typeof(WorkCalendarPolicy) => "calendarUnavailable",
 						_ => "attendancePolicyUnavailable"
 					};
-					result.Add((employeeId, date), new(centralHolidayLookup.GetValueOrDefault(date), null, false, issue));
+					var fallback = candidates!.Published.TryGetValue(date, out var name) ? new HolidayInfo(name) : null;
+					result.Add((employeeId, date), new(fallback, null, false, issue));
 					continue;
 				}
 

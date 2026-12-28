@@ -42,13 +42,31 @@ public partial class StaffHolidayReader
 		internal bool IsWorkingDay(DateOnly date) => WorkingUnits.GetValueOrDefault(date) > 0m;
 	}
 
+	// A calendar can serve both attendance and payroll, even across several months.
+	// Keep the resolved rows inside this register read only.
+	private sealed class RegisterHolidays(HrAttendanceWorkCalendarResolver attendance, WorkCalendarHolidayResolver holidays)
+	{
+		private readonly Dictionary<Guid, List<WorkCalendarHoliday>> rows = [];
+		public HrAttendanceWorkCalendarResolver Attendance { get; } = attendance;
+
+		public async Task<List<WorkCalendarHoliday>> RowsAsync(WorkCalendarPolicy calendar)
+		{
+			if (!rows.TryGetValue(calendar.Id, out var value))
+				rows.Add(calendar.Id, value = await holidays.GetAsync(calendar.AcademicYearId, calendar));
+			return value;
+		}
+	}
+
 	private async Task<PayrollMonth?> ReadPayrollMonthAsync(Guid employeeId, int year, int month,
-		Dictionary<(Guid Calendar, Guid Policy, int Year, int Month), PayrollMonth> cache)
+		Dictionary<(Guid Calendar, Guid Policy, int Year, int Month), PayrollMonth> cache, RegisterHolidays? register = null)
 	{
 		HrResolvedPolicies resolved;
 		try
 		{
-			resolved = await Policies.ResolveAsync(employeeId, PayrollRunRules.GetPayrollPolicyResolutionDate(year, month), includeSteps: false);
+			var monthEnd = PayrollRunRules.GetPayrollPolicyResolutionDate(year, month);
+			resolved = register == null
+				? await Policies.ResolveAsync(employeeId, monthEnd, includeSteps: false)
+				: await Policies.ResolveHolidayAsync(register.Attendance, employeeId, monthEnd);
 		}
 		catch (Exception exception) when (exception is BusinessException or EntityNotFoundException)
 		{
@@ -58,7 +76,9 @@ public partial class StaffHolidayReader
 		var calendar = resolved.PayrollWorkCalendarPolicy;
 		var key = (calendar.Id, resolved.PayrollPolicy.Id, year, month);
 		if (cache.TryGetValue(key, out var cached)) return cached;
-		var included = await Calendars.GetIncludedAsync(calendar.Id, year, month);
+		var included = register == null
+			? await Calendars.GetIncludedAsync(calendar.Id, year, month)
+			: Calendars.IncludedInMonth(await register.RowsAsync(calendar), year, month);
 		var overrides = resolved.PayrollPolicy.GetHolidayOverrides();
 		var units = PayrollMonthCalendar.BuildWorkingUnitsByDate(year, month, included,
 			resolved.PayrollPolicy.SaturdayWorkPolicy, overrides, calendar);

@@ -93,7 +93,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		if (kinds.Count == 0) return new(0);
 
 		cancellationToken.ThrowIfCancellationRequested();
-		var visible = await ApplyVisibilityAsync(owner, unread, kinds.Contains(true));
+		var visible = await ApplyVisibilityAsync(owner, unread, kinds.Contains(true), cancellationToken);
 		return new(await AsyncExecuter.LongCountAsync(visible, cancellationToken));
 	}
 
@@ -274,11 +274,11 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		var items = await GetOwnerItemsAsync(owner);
 		var hasAudit = await AsyncExecuter.AnyAsync(items.Where(item =>
 			item.SourceType == FinanceAuditNotificationEvents.Source), cancellationToken);
-		return await ApplyVisibilityAsync(owner, items, hasAudit);
+		return await ApplyVisibilityAsync(owner, items, hasAudit, cancellationToken);
 	}
 
 	private async Task<IQueryable<OwnedItem>> ApplyVisibilityAsync(NotificationSelfContext owner,
-		IQueryable<NotificationInboxItem> ownerItems, bool hasAudit)
+		IQueryable<NotificationInboxItem> ownerItems, bool hasAudit, CancellationToken cancellationToken)
 	{
 		var guardians = await students.Value.GetStudentIdsQueryAsync(owner, "guardian");
 		var self = await students.Value.GetStudentIdsQueryAsync(owner, "student");

@@ -759,6 +759,7 @@ public class TransportMemberApplicationAppService(
 			if (member == null || member.Status != TransportMemberStatus.Active)
 				throw new BusinessException(TransportErrorCodes.MemberNotFound).WithData("SourceId", application.SourceId);
 		}
+		if (member != null) EnsureNoScheduledCancellation(member);
 
 		var yearId = yearScopeId;
 		var schoolToday = await pricingModel.GetSchoolDateAsync(Clock.Now);
@@ -1174,6 +1175,7 @@ public class TransportMemberApplicationAppService(
 			throw new BusinessException(TransportErrorCodes.MemberAlreadyExists)
 				.WithData("SourceId", sourceId);
 		}
+		if (existingMember != null) EnsureNoScheduledCancellation(existingMember);
 
 		var query = await applicationRepository.GetQueryableAsync();
 		var hasOpenApplication = await AsyncExecuter.AnyAsync(query.Where(application =>
@@ -1191,6 +1193,13 @@ public class TransportMemberApplicationAppService(
 			throw new BusinessException(TransportErrorCodes.ApplicationDuplicate)
 				.WithData("SourceId", sourceId);
 		}
+	}
+
+	private static void EnsureNoScheduledCancellation(TransportMember member)
+	{
+		if (member.GetProperty<DateTime?>("TransportCancellationEndDate").HasValue)
+			throw new BusinessException(TransportErrorCodes.ApplicationInvalidStatus)
+				.WithData("Reason", "Transport service is scheduled to end.");
 	}
 
 	private async Task<RouteStopValidation> ValidateRouteStopAssignmentAsync(

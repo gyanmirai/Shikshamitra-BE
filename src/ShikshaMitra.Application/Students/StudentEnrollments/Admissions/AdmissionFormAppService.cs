@@ -486,10 +486,14 @@ public class AdmissionFormAppService(
 		if (fields.GroupBy(field => field.Code, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1)) result.Errors.Add(AdmissionFormErrorCodes.DuplicateFieldCode);
 		if (fields.Any(field => !Regex.IsMatch(field.Code, "^[A-Z][A-Z0-9_-]*$", RegexOptions.CultureInvariant))) result.Errors.Add("Admissions.FormInvalidFieldCode");
 		var fieldCodes = fields.Select(field => field.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		var ruleFieldCodes = form.Status == AdmissionFormStatus.Draft
+			? fields.Where(field => IsRuleAnswerFieldType(field.FieldType)).Select(field => field.Code).ToHashSet(StringComparer.OrdinalIgnoreCase)
+			: fieldCodes;
+		var choiceRuleOptions = form.Status == AdmissionFormStatus.Draft ? ManualChoiceRuleOptions(fields) : null;
 		var boundKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var section in sections)
 		{
-			ValidateRule(section.VisibilityRuleJson, fieldCodes, $"Section:{section.Code}", result);
+			ValidateRule(section.VisibilityRuleJson, ruleFieldCodes, $"Section:{section.Code}", result, choiceRuleOptions: choiceRuleOptions);
 			if (experience.Sections.TryGetValue(section.Code, out var sectionExperience) && sectionExperience.IsRepeatable)
 			{
 				if (sectionExperience.MinEntries < 0 || sectionExperience.MaxEntries < Math.Max(1, sectionExperience.MinEntries) || sectionExperience.MaxEntries > 25)
@@ -499,7 +503,7 @@ public class AdmissionFormAppService(
 			}
 		}
 		foreach (var step in sections.GroupBy(section => section.StepId ?? section.Id).Select(group => group.First()))
-			ValidateRule(step.StepVisibilityRuleJson, fieldCodes, $"Step:{step.StepCode ?? step.Code}", result);
+			ValidateRule(step.StepVisibilityRuleJson, ruleFieldCodes, $"Step:{step.StepCode ?? step.Code}", result, choiceRuleOptions: choiceRuleOptions);
 		foreach (var field in fields)
 		{
 			if (form.Purpose != AdmissionFormPurpose.Inquiry && field.BindingKey?.StartsWith("Inquiry.", StringComparison.OrdinalIgnoreCase) == true)
@@ -507,7 +511,15 @@ public class AdmissionFormAppService(
 			var fieldMetadata = FieldTypes.FirstOrDefault(metadata => metadata.FieldType == field.FieldType);
 			if (fieldMetadata is null) result.Errors.Add($"{AdmissionFormErrorCodes.InvalidFieldType}:{field.Code}");
 			else if (!fieldMetadata.IsRuntimeReady) result.Errors.Add($"UnsupportedRuntimeField:{field.Code}");
-			if (field.FieldType == AdmissionFormFieldType.Static) continue;
+			if (field.FieldType == AdmissionFormFieldType.Static)
+			{
+				if (form.Status == AdmissionFormStatus.Draft)
+				{
+					ValidateRule(field.VisibilityRuleJson, ruleFieldCodes, field.Code, result, choiceRuleOptions: choiceRuleOptions);
+					ValidateRule(field.RequiredRuleJson, ruleFieldCodes, $"Required:{field.Code}", result, choiceRuleOptions: choiceRuleOptions);
+				}
+				continue;
+			}
 			if (field.BindingType == AdmissionFormBindingType.System)
 			{
 				if (string.IsNullOrWhiteSpace(field.BindingKey) || !AdmissionFormBindingRegistry.Metadata.TryGetValue(field.BindingKey, out var metadata)) result.Errors.Add($"{AdmissionFormErrorCodes.InvalidSystemBinding}:{field.Code}");
@@ -516,8 +528,8 @@ public class AdmissionFormAppService(
 			}
 			else if (field.BindingType != AdmissionFormBindingType.Custom || string.IsNullOrWhiteSpace(field.BindingKey)) result.Errors.Add($"{AdmissionFormErrorCodes.InvalidBinding}:{field.Code}");
 			if (field.FieldType is AdmissionFormFieldType.Select or AdmissionFormFieldType.MultiSelect or AdmissionFormFieldType.Radio) ValidateOptions(field, fieldCodes, result);
-			ValidateRule(field.VisibilityRuleJson, fieldCodes, field.Code, result);
-			ValidateRule(field.RequiredRuleJson, fieldCodes, $"Required:{field.Code}", result);
+			ValidateRule(field.VisibilityRuleJson, ruleFieldCodes, field.Code, result, choiceRuleOptions: choiceRuleOptions);
+			ValidateRule(field.RequiredRuleJson, ruleFieldCodes, $"Required:{field.Code}", result, choiceRuleOptions: choiceRuleOptions);
 			ValidateValidationJson(field.ValidationJson, field.Code, fieldCodes, result, validateAddressReferences: !validateAddresses);
 		}
 		ValidateDependencyCycles(fields, result);
@@ -617,24 +629,48 @@ public class AdmissionFormAppService(
 		catch (JsonException) { result.Errors.Add($"{AdmissionFormErrorCodes.InvalidOptions}:{field.Code}"); }
 	}
 
-	internal static void ValidateRule(string? rule, HashSet<string> knownFields, string owner, AdmissionFormValidationResultDto result)
+	internal static bool IsRuleAnswerFieldType(AdmissionFormFieldType type) =>
+		type != AdmissionFormFieldType.Static && FieldTypes.Any(field => field.FieldType == type && field.IsRuntimeReady);
+
+	internal static Dictionary<string, HashSet<string>> ManualChoiceRuleOptions(IEnumerable<AdmissionFormFieldDefinition> fields)
+	{
+		var result = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+		foreach (var field in fields.Where(field => field.FieldType is AdmissionFormFieldType.Select or AdmissionFormFieldType.Radio))
+		{
+			// Dynamic sources have no inline options to validate against.
+			if (AdmissionFormMasterDataValidator.TrySource(AdmissionAcademicFormOptions.OptionsJson(field.Code, field.FieldType, field.OptionsJson), out _, out _)) continue;
+			var options = AdmissionApplicationFormValidator.ReadOptions(field);
+			if (options.Count > 0) result.TryAdd(field.Code, options.ToHashSet(StringComparer.OrdinalIgnoreCase));
+		}
+		return result;
+	}
+
+	internal static void ValidateRule(string? rule, HashSet<string> knownFields, string owner, AdmissionFormValidationResultDto result,
+		bool allowRuntimeConstants = false, IReadOnlyDictionary<string, HashSet<string>>? choiceRuleOptions = null)
 	{
 		if (string.IsNullOrWhiteSpace(rule)) return;
-		try { using var document = JsonDocument.Parse(rule); ValidateRuleNode(document.RootElement, knownFields, owner, result); }
+		try { using var document = JsonDocument.Parse(rule); ValidateRuleNode(document.RootElement, knownFields, owner, result, allowRuntimeConstants, choiceRuleOptions); }
 		catch (Exception exception) when (exception is JsonException or InvalidOperationException) { result.Errors.Add($"InvalidRuleJson:{owner}"); }
 	}
 
-	private static void ValidateRuleNode(JsonElement node, HashSet<string> knownFields, string owner, AdmissionFormValidationResultDto result)
+	private static void ValidateRuleNode(JsonElement node, HashSet<string> knownFields, string owner, AdmissionFormValidationResultDto result,
+		bool allowRuntimeConstants, IReadOnlyDictionary<string, HashSet<string>>? choiceRuleOptions)
 	{
 		if (node.ValueKind != JsonValueKind.Object)
 		{
 			result.Errors.Add($"InvalidRuleJson:{owner}");
 			return;
 		}
-		if (node.TryGetProperty("conditions", out var conditions) && conditions.ValueKind == JsonValueKind.Array)
+		if (node.TryGetProperty("conditions", out var conditions))
 		{
-			if (!node.TryGetProperty("operator", out var groupOperator) || !new[] { "ALL", "ANY" }.Contains(groupOperator.GetString(), StringComparer.OrdinalIgnoreCase) || conditions.GetArrayLength() == 0) result.Errors.Add($"InvalidRuleOperator:{owner}");
-			foreach (var condition in conditions.EnumerateArray()) ValidateRuleNode(condition, knownFields, owner, result);
+			if (conditions.ValueKind != JsonValueKind.Array)
+			{
+				result.Errors.Add($"InvalidRuleJson:{owner}");
+				return;
+			}
+			if (!node.TryGetProperty("operator", out var groupOperator) || !new[] { "ALL", "ANY" }.Contains(groupOperator.GetString(), StringComparer.OrdinalIgnoreCase) ||
+				(!allowRuntimeConstants && conditions.GetArrayLength() == 0)) result.Errors.Add($"InvalidRuleOperator:{owner}");
+			foreach (var condition in conditions.EnumerateArray()) ValidateRuleNode(condition, knownFields, owner, result, allowRuntimeConstants, choiceRuleOptions);
 			return;
 		}
 		var field = node.TryGetProperty("field", out var fieldProperty) ? fieldProperty.GetString() : null;
@@ -642,6 +678,22 @@ public class AdmissionFormAppService(
 		if (string.IsNullOrWhiteSpace(field) || !knownFields.Contains(field)) result.Errors.Add($"{AdmissionFormErrorCodes.InvalidRuleReference}:{owner}");
 		if (string.IsNullOrWhiteSpace(operatorName) || !RuleOperators.Contains(operatorName, StringComparer.OrdinalIgnoreCase)) result.Errors.Add($"InvalidRuleOperator:{owner}");
 		if (!string.Equals(operatorName, "IsEmpty", StringComparison.OrdinalIgnoreCase) && !string.Equals(operatorName, "IsNotEmpty", StringComparison.OrdinalIgnoreCase) && !node.TryGetProperty("value", out _)) result.Errors.Add($"InvalidRuleValue:{owner}");
+		else if (field != null && choiceRuleOptions?.TryGetValue(field, out var options) == true &&
+			node.TryGetProperty("value", out var value) && !IsValidChoiceRuleValue(operatorName, value, options))
+			result.Errors.Add($"InvalidRuleValue:{owner}");
+	}
+
+	private static bool IsValidChoiceRuleValue(string? operation, JsonElement value, HashSet<string> options)
+	{
+		var text = value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.ToString();
+		if (string.Equals(operation, "Equals", StringComparison.OrdinalIgnoreCase) || string.Equals(operation, "NotEquals", StringComparison.OrdinalIgnoreCase))
+			return string.IsNullOrWhiteSpace(text) || options.Contains(text);
+		if (!string.Equals(operation, "In", StringComparison.OrdinalIgnoreCase) && !string.Equals(operation, "NotIn", StringComparison.OrdinalIgnoreCase))
+			return true;
+		var values = value.ValueKind == JsonValueKind.Array
+			? value.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.String ? item.GetString() ?? string.Empty : item.ToString())
+			: text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+		return values.All(option => options.Contains(option));
 	}
 
 	private static void ValidateJsonObject(string? json, string owner, AdmissionFormValidationResultDto result)
@@ -702,7 +754,8 @@ public class AdmissionFormAppService(
 
 	internal static void ValidateDependencyCycles(IEnumerable<AdmissionFormFieldDefinition> fields, AdmissionFormValidationResultDto result)
 	{
-		var graph = fields.ToDictionary(field => field.Code, _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
+		var graph = fields.Select(field => field.Code).Distinct(StringComparer.OrdinalIgnoreCase)
+			.ToDictionary(code => code, _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
 		foreach (var field in fields)
 		{
 			CollectDependencies(field.VisibilityRuleJson, field.Code, graph);
@@ -727,6 +780,7 @@ public class AdmissionFormAppService(
 
 	private static void CollectDependencyNode(JsonElement node, string owner, Dictionary<string, HashSet<string>> graph)
 	{
+		if (node.ValueKind != JsonValueKind.Object) return;
 		if (node.TryGetProperty("field", out var field) && field.ValueKind == JsonValueKind.String && graph.ContainsKey(field.GetString() ?? string.Empty)) graph[owner].Add(field.GetString()!);
 		if (node.TryGetProperty("conditions", out var conditions) && conditions.ValueKind == JsonValueKind.Array)
 			foreach (var condition in conditions.EnumerateArray()) CollectDependencyNode(condition, owner, graph);

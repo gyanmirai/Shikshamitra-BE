@@ -29,7 +29,28 @@ public partial class StaffHolidayReader(
 	private HrPolicyResolver Policies => LazyServiceProvider.LazyGetRequiredService<HrPolicyResolver>();
 	private WorkCalendarHolidayResolver Calendars => LazyServiceProvider.LazyGetRequiredService<WorkCalendarHolidayResolver>();
 
-	private sealed record HolidayRange(DateOnly From, DateOnly To, string Name);
+	public sealed record HolidayRange(DateOnly From, DateOnly To, string Name);
+
+	internal sealed record CandidateRange(DateOnly From, DateOnly To, string Name, bool Published);
+	public sealed record HolidayDates(IReadOnlyDictionary<DateOnly, string> Published, IReadOnlySet<DateOnly> Possible);
+
+	public async Task<HolidayDates> ReadDatesAsync(DateOnly first, DateOnly last)
+	{
+		// A calendar override is only a candidate. Only published school holidays supply fallback names.
+		var published = (await schoolHolidays.GetQueryableAsync())
+			.Where(x => x.StartDate <= last && x.EndDate >= first)
+			.Select(x => new { From = x.StartDate, To = x.EndDate, Name = x.HolidayName, Published = true });
+		var included = (await calendarHolidays.GetQueryableAsync())
+			.Where(x => x.IsIncluded && x.FromDate <= last && x.ToDate >= first)
+			.Select(x => new { From = x.FromDate, To = x.ToDate, Name = string.Empty, Published = false }).Distinct();
+		var ranges = await AsyncExecuter.ToListAsync(published.Concat(included)
+			.Select(x => new CandidateRange(x.From, x.To, x.Name, x.Published)));
+		var schoolNames = NamesByDate(ranges.Where(x => x.Published).OrderBy(x => x.From)
+			.Select(x => new HolidayRange(x.From, x.To, x.Name)), first, last);
+		var possible = NamesByDate(ranges.Where(x => !x.Published).Select(x => new HolidayRange(x.From, x.To, string.Empty)), first, last)
+			.Keys.Concat(schoolNames.Keys).ToHashSet();
+		return new(schoolNames, possible);
+	}
 
 	/// <summary>Whether any calendar in the school has a holiday on this date.</summary>
 	public async Task<bool> AnyOnAsync(DateOnly date) =>
@@ -45,20 +66,20 @@ public partial class StaffHolidayReader(
 		foreach (var row in worked) row.HolidayWorkEnded = !holidays.ContainsKey((row.EmployeeId, row.AttendanceDate));
 	}
 
-	/// <returns>The holiday name for each person and date that is a holiday for that person.</returns>
+	/// <summary>Returns the holiday name for each requested staff member and date on which they have a holiday.</summary>
 	public Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> ReadAsync(
 		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => ReadCoreAsync(staffDays, null, null);
 
 	// Register summaries and exports have already selected staff in the current school.
 	// Reuse those same rows without loading a second, tracked copy through this repository.
 	public Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> ReadBatchAsync(
-		IReadOnlyCollection<Employee> staff, IReadOnlyCollection<DateOnly> dates,
-		HrAttendanceWorkCalendarResolver? activeCalendars = null) =>
-		ReadCoreAsync(staff.SelectMany(person => dates.Select(day => (person.Id, day))), staff, activeCalendars);
+		IReadOnlyCollection<IEmployeeGroupCandidate> staff, IReadOnlyCollection<DateOnly> dates,
+		HrAttendanceWorkCalendarResolver? activeCalendars = null, HolidayDates? candidates = null) =>
+		ReadCoreAsync(staff.SelectMany(person => dates.Select(day => (person.Id, day))), staff, activeCalendars, candidates);
 
 	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> ReadCoreAsync(
-		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays, IReadOnlyCollection<Employee>? staff,
-		HrAttendanceWorkCalendarResolver? activeCalendars)
+		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays, IReadOnlyCollection<IEmployeeGroupCandidate>? staff,
+		HrAttendanceWorkCalendarResolver? activeCalendars, HolidayDates? candidates = null)
 	{
 		var result = new Dictionary<(Guid EmployeeId, DateOnly Date), string>();
 		var days = staffDays.ToHashSet();
@@ -66,19 +87,9 @@ public partial class StaffHolidayReader(
 
 		var first = days.Min(day => day.Date);
 		var last = days.Max(day => day.Date);
-		// A calendar override is only a candidate. Only published school holidays supply fallback names.
-		var published = (await schoolHolidays.GetQueryableAsync())
-			.Where(x => x.StartDate <= last && x.EndDate >= first)
-			.Select(x => new { From = x.StartDate, To = x.EndDate, Name = x.HolidayName, Published = true });
-		var included = (await calendarHolidays.GetQueryableAsync())
-			.Where(x => x.IsIncluded && x.FromDate <= last && x.ToDate >= first)
-			.Select(x => new { From = x.FromDate, To = x.ToDate, Name = string.Empty, Published = false }).Distinct();
-		var ranges = await AsyncExecuter.ToListAsync(published.Concat(included));
-		if (ranges.Count == 0) return result;
-		var schoolNames = NamesByDate(ranges.Where(x => x.Published).OrderBy(x => x.From)
-			.Select(x => new HolidayRange(x.From, x.To, x.Name)), first, last);
-		var possible = NamesByDate(ranges.Where(x => !x.Published).Select(x => new HolidayRange(x.From, x.To, string.Empty)), first, last)
-			.Keys.Concat(schoolNames.Keys).ToHashSet();
+		candidates ??= await ReadDatesAsync(first, last);
+		var schoolNames = candidates.Published;
+		var possible = candidates.Possible;
 		days.RemoveWhere(day => !possible.Contains(day.Date));
 		if (days.Count == 0) return result;
 
@@ -90,7 +101,10 @@ public partial class StaffHolidayReader(
 		// The register owns its open batch for the full requested date range. Other callers open their own.
 		var attendanceCalendars = activeCalendars ?? AttendanceCalendars;
 		using var attendanceReads = activeCalendars == null ? await attendanceCalendars.BeginReadBatchAsync(staff, first, last) : null;
-		using var policyReads = Policies.BeginReadBatch(staff, restrictAssignmentsToPage: true);
+		using var policyReads = activeCalendars == null
+			? Policies.BeginReadBatch(staff, restrictAssignmentsToPage: true)
+			: Policies.BeginHolidayReadBatch();
+		var register = activeCalendars == null ? null : new RegisterHolidays(activeCalendars, Calendars);
 		var attendanceNames = new Dictionary<Guid, Dictionary<DateOnly, string>>();
 		var payrollMonths = new Dictionary<(Guid Calendar, Guid Policy, int Year, int Month), PayrollMonth>();
 		foreach (var person in days.GroupBy(day => day.EmployeeId))
@@ -116,9 +130,12 @@ public partial class StaffHolidayReader(
 				}
 				previous = (date, calendar);
 				if (!attendanceNames.TryGetValue(calendar.Id, out var names))
-					attendanceNames.Add(calendar.Id, names = NamesByDate((await Calendars.GetAsync(calendar.AcademicYearId, calendar))
-						.Where(x => x.IsIncluded).OrderBy(x => x.FromDate).ThenBy(x => x.HolidayName)
-						.Select(x => new HolidayRange(x.FromDate, x.ToDate, x.HolidayName)), first, last));
+				{
+					var rows = await (register?.RowsAsync(calendar) ?? Calendars.GetAsync(calendar.AcademicYearId, calendar));
+					names = NamesByDate(rows.Where(x => x.IsIncluded).OrderBy(x => x.FromDate).ThenBy(x => x.HolidayName)
+						.Select(x => new HolidayRange(x.FromDate, x.ToDate, x.HolidayName)), first, last);
+					attendanceNames.Add(calendar.Id, names);
+				}
 				var name = names.GetValueOrDefault(date);
 				if (name is null && !PayrollMonthCalendar.IsWeeklyOff(date.DayOfWeek, calendar.WeeklyOffPattern, calendar.GetCustomWeeklyOffs()))
 					continue;
@@ -126,7 +143,7 @@ public partial class StaffHolidayReader(
 				if (payrollMonth != (date.Year, date.Month))
 				{
 					payrollMonth = (date.Year, date.Month);
-					payroll = await ReadPayrollMonthAsync(person.Key, date.Year, date.Month, payrollMonths);
+					payroll = await ReadPayrollMonthAsync(person.Key, date.Year, date.Month, payrollMonths, register);
 				}
 				if (payroll?.IsWorkingDay(date) == true) continue;
 				name ??= payroll?.HolidayNames.GetValueOrDefault(date);
@@ -137,7 +154,7 @@ public partial class StaffHolidayReader(
 		return result;
 	}
 
-	private static Dictionary<DateOnly, string> NamesByDate(IEnumerable<HolidayRange> ranges, DateOnly first, DateOnly last)
+	public static Dictionary<DateOnly, string> NamesByDate(IEnumerable<HolidayRange> ranges, DateOnly first, DateOnly last)
 	{
 		var names = new Dictionary<DateOnly, string>();
 		foreach (var range in ranges)

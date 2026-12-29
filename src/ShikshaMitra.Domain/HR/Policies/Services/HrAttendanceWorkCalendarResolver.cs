@@ -34,6 +34,17 @@ public class HrAttendanceWorkCalendarResolver(
 			assignmentResolver.HasSameBatchAttendancePolicy(employeeId, year.Value, first, last);
 	}
 
+	// Only a single year covering the entire window can use one set of defaults.
+	// Callers include payroll month end, even when the requested register ends earlier.
+	public Task<bool> HasOnlyDefaultPoliciesAsync(DateOnly start, DateOnly end)
+	{
+		var first = start.ToDateTime(TimeOnly.MinValue);
+		var last = end.ToDateTime(TimeOnly.MinValue);
+		return batchYears is [var year] && year.StartDate <= first && year.EndDate >= last
+			? assignmentResolver.HasNoBatchAssignmentsAsync(year.Id, first, last)
+			: Task.FromResult(false);
+	}
+
 	private Guid? BatchYearId(DateTime date)
 	{
 		foreach (var year in batchYears!)
@@ -42,7 +53,7 @@ public class HrAttendanceWorkCalendarResolver(
 	}
 
 	public async Task<IDisposable> BeginReadBatchAsync(
-		IEnumerable<Employee> employees, DateOnly start, DateOnly end)
+		IEnumerable<IEmployeeGroupCandidate> employees, DateOnly start, DateOnly end)
 	{
 		var previous = readBatch;
 		var previousYears = batchYears;
@@ -85,15 +96,7 @@ public class HrAttendanceWorkCalendarResolver(
 		Guid? academicYearId = null,
 		CancellationToken cancellationToken = default)
 	{
-		var resolvedAcademicYearId = academicYearId ??
-			await ReadAsync("year:" + date.Date.ToString("yyyy-MM-dd"), () => ResolveAcademicYearIdAsync(date, cancellationToken));
-		var employee = await ReadAsync("employee:" + employeeId, () => employeeRepository.GetAsync(employeeId, cancellationToken: cancellationToken));
-		var resolution = await assignmentResolver.ResolveForEmployeeAsync(
-			employee,
-			resolvedAcademicYearId,
-			date.Date,
-			cancellationToken,
-			includeSteps: false);
+		var (resolvedAcademicYearId, resolution) = await ResolveAssignmentAsync(employeeId, date, academicYearId, cancellationToken);
 		var attendancePolicy = resolution.Assignment is null
 			? await ReadAsync("default:" + resolvedAcademicYearId, () => ResolveDefaultAttendancePolicyAsync(resolvedAcademicYearId, cancellationToken))
 			: await ReadAsync("policy:" + resolution.Assignment.AttendancePolicyId, () => attendancePolicyRepository.GetAsync(resolution.Assignment.AttendancePolicyId, cancellationToken: cancellationToken));
@@ -102,6 +105,22 @@ public class HrAttendanceWorkCalendarResolver(
 		var workCalendar = await ReadAsync("calendar:" + attendancePolicy.WorkCalendarPolicyId, () => workCalendarPolicyRepository.GetAsync(attendancePolicy.WorkCalendarPolicyId, cancellationToken: cancellationToken));
 		EnsureWorkCalendarUsable(workCalendar, resolvedAcademicYearId);
 		return (attendancePolicy, workCalendar);
+	}
+
+	internal async Task<(Guid Year, HrPolicyAssignmentResolution Resolution)> ResolveAssignmentAsync(
+		Guid employeeId, DateTime date, Guid? academicYearId = null, CancellationToken cancellationToken = default)
+	{
+		var resolvedAcademicYearId = academicYearId ??
+			await ReadAsync("year:" + date.Date.ToString("yyyy-MM-dd"), () => ResolveAcademicYearIdAsync(date, cancellationToken));
+		var employee = await ReadAsync<IEmployeeGroupCandidate>("employee:" + employeeId,
+			async () => await employeeRepository.GetAsync(employeeId, cancellationToken: cancellationToken));
+		var resolution = await assignmentResolver.ResolveForEmployeeAsync(
+			employee,
+			resolvedAcademicYearId,
+			date.Date,
+			cancellationToken,
+			includeSteps: false);
+		return (resolvedAcademicYearId, resolution);
 	}
 
 	private async Task<Guid> ResolveAcademicYearIdAsync(

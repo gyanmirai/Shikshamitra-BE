@@ -21,14 +21,14 @@ public partial class SalaryPaymentAppService(
 	SalaryPaymentReader reader,
 	ISalaryPaymentStateQuery states,
 	SalarySlipAccessService access,
-	PayrollDocumentSchoolService school,
+	Lazy<PayrollDocumentSchoolService> school,
 	IRepository<PayslipDocument, Guid> documents,
 	ISalarySlipRepository slips,
 	ISalaryPaymentProtection protection,
 	SalaryPaymentBatchReceipts receipts,
 	IPayrollInputRevisionStore fence,
-	EmployeeBankAudit bankAudit,
-	HrAuditWriter audit) : ApplicationService, ISalaryPaymentAppService
+	Lazy<EmployeeBankAudit> bankAudit,
+	Lazy<HrAuditWriter> audit) : ApplicationService, ISalaryPaymentAppService
 {
 	private SalaryPaymentPageReader Pages() =>
 		new(reader, states, AsyncExecuter, UnitOfWorkManager, CurrentTenant.Id, CurrentUser.Id);
@@ -92,9 +92,9 @@ public partial class SalaryPaymentAppService(
 		SalaryBankReview.EnsureReviewed(input, included);
 		var preparedAt = Clock.Now;
 		var reference = $"SB-{month.Replace("-", "", StringComparison.Ordinal)}-{GuidGenerator.Create():N}"[..18].ToUpperInvariant();
-		await bankAudit.RecordBankSheetAsync(included.Select(x => (x.EmployeeId, x.DocumentId, x.BankDetailsChanged)).ToList(),
+		await bankAudit.Value.RecordBankSheetAsync(included.Select(x => (x.EmployeeId, x.DocumentId, x.BankDetailsChanged)).ToList(),
 			FormatMonth(month), reference);
-		return SalaryBankSheetWorkbook.Write(new SalaryBankSheetWorkbook.Details((await school.ReadAsync()).Name, FormatMonth(month),
+		return SalaryBankSheetWorkbook.Write(new SalaryBankSheetWorkbook.Details((await school.Value.ReadAsync()).Name, FormatMonth(month),
 			reference, preparedAt), included, payslips.Where(x => !x.IsPaid && !selected.Contains(x.DocumentId)).ToList());
 	}
 
@@ -139,7 +139,7 @@ public partial class SalaryPaymentAppService(
 		if (paid.Count > 0)
 		{
 			await slips.UpdateManyAsync(paid);
-			await audit.WriteAsync(null, "salary_payment", input.IdempotencyKey, $"Salary payments for {FormatMonth(month)}", "recorded",
+			await audit.Value.WriteAsync(null, "salary_payment", input.IdempotencyKey, $"Salary payments for {FormatMonth(month)}", "recorded",
 				$"{paid.Count} salary payments recorded as paid.",
 				context: new { month, payslips = paid.Count, netPay = paid.Sum(x => x.NetSalary), paidAt = input.PaidAt });
 		}

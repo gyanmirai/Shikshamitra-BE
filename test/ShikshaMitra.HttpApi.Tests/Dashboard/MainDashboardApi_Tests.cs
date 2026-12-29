@@ -58,6 +58,21 @@ namespace ShikshaMitra.Dashboard;
 public class MainDashboardApi_Tests : ShikshaMitraApiTestBase
 {
 	private const string BaseUrl = "/api/dashboard/summary";
+
+	[Theory]
+	[TestTier(TestTraits.Tiers.Important)]
+	[InlineData("leadership", "student-records-snapshot,student-attendance,action-queue,finance-hr-snapshot,calendar,academic-curriculum,compliance-readiness")]
+	[InlineData("principalAdmin", "student-attendance,action-queue,finance-hr-snapshot,calendar,academic-curriculum,academic-exam-workflow")]
+	[InlineData("financeHr", "action-queue,finance-hr-snapshot,calendar")]
+	[InlineData("teacher", "calendar,personalization,teacher-exam-evaluation,teacher-learning-task-workload")]
+	public void Staff_templates_select_only_their_ordered_providers(string template, string expected)
+	{
+		using var scope = Factory.Services.CreateScope();
+		var pipeline = scope.ServiceProvider.GetRequiredService<DashboardSummarySlicePipeline>();
+
+		string.Join(",", pipeline.Registrations.Where(slice => slice.AppliesTo(template)).Select(slice => slice.Name))
+			.ShouldBe(expected);
+	}
 	private const string WidgetMetadataUrl = "/api/dashboard/widgets";
 	private const string CalendarEventsUrl = "/api/calendar/events";
 
@@ -271,7 +286,7 @@ public class MainDashboardApi_Tests : ShikshaMitraApiTestBase
 				10,
 				"kpis",
 				"KPI slice could not be loaded.",
-				new FailingAfterMutationSliceProvider()));
+				() => new FailingAfterMutationSliceProvider()));
 
 		var summary = await reader.GetSummaryAsync(
 			new DashboardSummaryRequestDto { DashboardTemplate = "principalAdmin" },
@@ -295,7 +310,7 @@ public class MainDashboardApi_Tests : ShikshaMitraApiTestBase
 				10,
 				"kpis",
 				"KPI slice could not be loaded.",
-				new FailingAfterMutationSliceProvider()),
+				() => new FailingAfterMutationSliceProvider()),
 			new FixedPermissionChecker(
 				ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View));
 
@@ -321,7 +336,7 @@ public class MainDashboardApi_Tests : ShikshaMitraApiTestBase
 				10,
 				"kpis",
 				"KPI slice could not be loaded.",
-				new UnknownWidgetSliceProvider()));
+				() => new UnknownWidgetSliceProvider()));
 
 		var summary = await reader.GetSummaryAsync(
 			new DashboardSummaryRequestDto { DashboardTemplate = "principalAdmin" },
@@ -1533,7 +1548,7 @@ public class MainDashboardApi_Tests : ShikshaMitraApiTestBase
 			permissionChecker ?? FixedPermissionChecker.GrantAll(),
 			NullLogger<DashboardSummaryReader>.Instance,
 			Factory.Services.GetRequiredService<DashboardFocusReader>(),
-			Factory.Services.GetRequiredService<DashboardPersonalFocusReader>(),
+			Factory.Services.GetRequiredService<Lazy<DashboardPersonalFocusReader>>(),
 			Factory.Services.GetRequiredService<Volo.Abp.Users.ICurrentUser>());
 
 	private HttpClient CreateClientAs(Guid userId, string email)

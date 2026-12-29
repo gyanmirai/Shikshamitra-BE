@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -16,6 +17,38 @@ namespace ShikshaMitra.Application.Tests.Dashboard;
 
 public class DashboardReadinessProjection_Tests
 {
+	[Fact]
+	public async Task Leaving_leadership_stops_before_the_next_provider_and_skips_other_templates()
+	{
+		using var cancellation = new CancellationTokenSource();
+		var resolved = new List<string>();
+		var first = Substitute.For<IDashboardSummarySliceProvider>();
+		first.ApplyAsync(Arg.Any<DashboardSummarySliceContext>()).Returns(_ =>
+		{
+			cancellation.Cancel();
+			return Task.CompletedTask;
+		});
+		IDashboardSummarySliceProvider Resolve(string name)
+		{
+			resolved.Add(name);
+			return first;
+		}
+		var pipeline = DashboardSummarySlicePipeline.CreateForTesting([
+			new("teacher", 10, "kpis", "Unavailable.", () => Resolve("teacher"), "teacher"),
+			new("staff", 20, "kpis", "Unavailable.", () => Resolve("staff"), "leadership", "financeHr"),
+			new("calendar", 30, "calendar", "Unavailable.", () => Resolve("calendar"))
+		]);
+		var permissions = Substitute.For<IPermissionChecker>();
+		var focus = new DashboardFocusReader(permissions, null!, null!, null!, NullLogger<DashboardFocusReader>.Instance);
+		var reader = new DashboardSummaryReader(pipeline, permissions,
+			NullLogger<DashboardSummaryReader>.Instance, focus, null!, Substitute.For<ICurrentUser>());
+
+		await Should.ThrowAsync<OperationCanceledException>(() =>
+			reader.GetSummaryAsync(new() { DashboardTemplate = "leadership" }, new DateTime(2026, 12, 1), cancellation.Token));
+
+		resolved.ShouldHaveSingleItem().ShouldBe("staff");
+	}
+
 	[Fact]
 	public async Task Leadership_widgets_check_distinct_permissions_once_and_observe_new_grants_on_the_next_read()
 	{
@@ -85,8 +118,8 @@ public class DashboardReadinessProjection_Tests
 		user.Roles.Returns(Array.Empty<string>());
 		var attendance = new DashboardStudentAttendanceSliceProvider(reports, permissions);
 		var operations = new DashboardOperationalFocusReader(reports, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
-		var focus = new DashboardFocusReader(permissions, null!, operations, null!, NullLogger<DashboardFocusReader>.Instance);
-		var pipeline = DashboardSummarySlicePipeline.CreateForTesting([new("attendance", 20, "kpis", "Attendance unavailable.", attendance)]);
+		var focus = new DashboardFocusReader(permissions, null!, new(() => operations), null!, NullLogger<DashboardFocusReader>.Instance);
+		var pipeline = DashboardSummarySlicePipeline.CreateForTesting([new("attendance", 20, "kpis", "Attendance unavailable.", () => attendance)]);
 		var reader = new DashboardSummaryReader(pipeline, permissions, NullLogger<DashboardSummaryReader>.Instance, focus, null!, user);
 		var year = Guid.NewGuid();
 		var date = new DateTime(2026, 12, 9);

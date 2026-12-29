@@ -16,17 +16,17 @@ public partial class SchoolCpdAppService
 	public async Task CorrectRecordedEvidenceAsync(Guid id, SchoolCpdCorrectionInput input)
 	{
 		var actor = await RequireAsync(Permissions.CpdRecord, writing: true);
-		var claim = await claims.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id && x.PeriodId.HasValue &&
+		var claim = await claims.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id && x.PeriodId.HasValue &&
 			x.RecordedBy == actor.User) ?? throw new EntityNotFoundException(typeof(TeacherCpdClaim));
 		var operation = $"school-cpd-correct-evidence:{id:N}";
 		if (await FindReceiptAsync(actor, input.RequestId, operation, input) is not null) return;
 		claim.Expect(input.ExpectedRevision);
-		var previous = await sessions.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.SessionId);
+		var previous = await sessions.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.SessionId);
 		var session = new SchoolCpdSession(GuidGenerator.Create(), actor.Tenant, actor.User, new DateTimeOffset(Clock.Now.ToUniversalTime()),
 			input.EvidenceReference, previous?.NominationReference, previous?.DutyStartsAt, previous?.DutyEndsAt);
 		claim.CorrectRecordedEvidence(session, actor.User);
-		await sessions.InsertAsync(session);
-		await claims.UpdateAsync(claim);
+		await sessions.Value.InsertAsync(session);
+		await claims.Value.UpdateAsync(claim);
 		await SaveReceiptAsync(actor, input.RequestId, operation, input, claim);
 	}
 
@@ -44,14 +44,14 @@ public partial class SchoolCpdAppService
 		var session = new SchoolCpdSession(GuidGenerator.Create(), actor.Tenant, actor.User, new DateTimeOffset(Clock.Now.ToUniversalTime()),
 			input.EvidenceReference, null, null, null);
 		var claim = id.HasValue
-			? await claims.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id && x.EmployeeId == employee &&
+			? await claims.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id && x.EmployeeId == employee &&
 				x.PeriodId == period.Id) ?? throw new EntityNotFoundException(typeof(TeacherCpdClaim))
 			: new TeacherCpdClaim(GuidGenerator.Create(), actor.Tenant, employee, period, session,
 				actor.User, SchoolCpdEntryOrigin.StaffExternal, false, false, null, null);
 		claim.Expect(input.ExpectedRevision);
 		if (id.HasValue)
 		{
-			var previous = await sessions.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.SessionId);
+			var previous = await sessions.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.SessionId);
 			if (previous?.SchoolRun == true) throw new AbpAuthorizationException();
 			claim.ReplaceOwnEvidence(session, actor.User);
 		}
@@ -60,9 +60,9 @@ public partial class SchoolCpdAppService
 		if (candidates.Any(x => x.ClaimId != claim.Id && HasSameIdentity(x, claim)))
 			throw new BusinessException(TeacherPilotErrors.Conflict, message: "A training record already matches this activity.");
 		claim.Submit();
-		await sessions.InsertAsync(session);
-		if (id.HasValue) await claims.UpdateAsync(claim);
-		else await claims.InsertAsync(claim);
+		await sessions.Value.InsertAsync(session);
+		if (id.HasValue) await claims.Value.UpdateAsync(claim);
+		else await claims.Value.InsertAsync(claim);
 		await SaveReceiptAsync(actor, input.RequestId, operation, input, claim);
 		return claim.Id;
 	}
@@ -71,14 +71,14 @@ public partial class SchoolCpdAppService
 	public async Task ReviewAsync(Guid id, SchoolCpdReviewInput input)
 	{
 		var actor = await RequireAsync(Permissions.CpdVerify, writing: true);
-		var claim = await claims.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id &&
+		var claim = await claims.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id &&
 			x.Status != TeacherCpdStatus.Draft) ??
 			throw new EntityNotFoundException(typeof(TeacherCpdClaim));
 		var legacy = !claim.PeriodId.HasValue;
 		if (legacy && (!actor.Has(Permissions.CpdSetup) || !claim.MemberId.HasValue ||
 			input.Decision != TeacherCpdStatus.Reversed))
 			throw new AbpAuthorizationException();
-		var employeeId = claim.EmployeeId ?? (await legacyMembers.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.MemberId))?.TeacherEmployeeId;
+		var employeeId = claim.EmployeeId ?? (await legacyMembers.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.MemberId))?.TeacherEmployeeId;
 		var period = legacy ? null : await GetPeriodAsync(actor, claim.PeriodId!.Value);
 		var beneficiary = await employees.FindAsync(x => x.TenantId == actor.Tenant && x.Id == employeeId) ??
 			throw new EntityNotFoundException();
@@ -89,11 +89,11 @@ public partial class SchoolCpdAppService
 		var evidence = SchoolCpdSession.ValidateReference(input.EvidenceReference);
 		if (input.Decision == TeacherCpdStatus.Verified && period is not null)
 		{
-			var source = await sessions.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.SessionId);
+			var source = await sessions.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.SessionId);
 			var hasSessionEvidence = source is not null && source.EvidenceReference.Length > 0 &&
 				(!source.SchoolRun || (period.AcceptSignedRoster && claim.RosterEvidenceCoversAttendee));
 			var prior = claim.CurrentDecisionId.HasValue
-				? await decisions.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.CurrentDecisionId && x.ClaimId == id)
+				? await decisions.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.CurrentDecisionId && x.ClaimId == id)
 				: null;
 			if (evidence.Length == 0 && !hasSessionEvidence) evidence = prior?.EvidenceReference ?? "";
 			claim.SetClassification(input.SubjectSpecific ?? claim.SubjectSpecific,
@@ -110,8 +110,8 @@ public partial class SchoolCpdAppService
 			input.VerifiedAttendanceMinutes, input.CreditedMinutes,
 			verified && period?.IsCbse == false ? TeacherCpdChannel.LocalOnly : input.Channel,
 			verified && period?.IsCbse == false ? null : input.Domain, period?.PolicyReference, input.Note, evidence);
-		await decisions.InsertAsync(choice);
-		await claims.UpdateAsync(claim);
+		await decisions.Value.InsertAsync(choice);
+		await claims.Value.UpdateAsync(claim);
 		await SaveReceiptAsync(actor, input.RequestId, operation, input, claim);
 	}
 
@@ -120,14 +120,14 @@ public partial class SchoolCpdAppService
 	{
 		var actor = await RequireAsync(Permissions.CpdSetup, writing: true);
 		var period = await GetPeriodAsync(actor, input.PeriodId);
-		var claim = await claims.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id && x.MemberId.HasValue &&
+		var claim = await claims.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id && x.MemberId.HasValue &&
 			x.Status != TeacherCpdStatus.Draft) ??
 			throw new EntityNotFoundException(typeof(TeacherCpdClaim));
 		if (claim.PeriodId == period.Id) return;
 		claim.Expect(input.ExpectedRevision);
-		var member = await legacyMembers.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.MemberId) ??
+		var member = await legacyMembers.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.MemberId) ??
 			throw new EntityNotFoundException(typeof(TeacherPilotMember));
-		var sameYear = await legacyCohorts.AnyAsync(x => x.TenantId == actor.Tenant && x.Id == member.CohortId &&
+		var sameYear = await legacyCohorts.Value.AnyAsync(x => x.TenantId == actor.Tenant && x.Id == member.CohortId &&
 			x.AcademicYearId == period.AcademicYearId);
 		if (!sameYear || !period.Contains(claim.CompletedOn) ||
 			!await HasParticipationAsync(actor, period.Id, member.TeacherEmployeeId, claim.CompletedOn))
@@ -137,10 +137,10 @@ public partial class SchoolCpdAppService
 			candidates.Any(x => x.ClaimId != id && x.Status == TeacherCpdStatus.Verified && HasSameIdentity(x, claim)))
 			throw new BusinessException(TeacherPilotErrors.Conflict, message: "Resolve the verified duplicate before attributing this legacy record.");
 		claim.AttributeLegacy(member.TeacherEmployeeId, period);
-		await claims.UpdateAsync(claim);
+		await claims.Value.UpdateAsync(claim);
 	}
 
 	private Task<bool> HasParticipationAsync(Actor actor, Guid periodId, Guid employeeId, DateOnly date) =>
-		participants.AnyAsync(x => x.TenantId == actor.Tenant && x.PeriodId == periodId && x.EmployeeId == employeeId &&
+		participants.Value.AnyAsync(x => x.TenantId == actor.Tenant && x.PeriodId == periodId && x.EmployeeId == employeeId &&
 			x.StartsOn <= date && x.EndsOn >= date);
 }

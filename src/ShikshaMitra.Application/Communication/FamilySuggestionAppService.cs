@@ -7,6 +7,7 @@ using ShikshaMitra.Academic.Mobile;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.Common;
 using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Students.Portal;
@@ -25,6 +26,8 @@ namespace ShikshaMitra.Communication;
 [Authorize, RemoteService(false), DisableAuditing]
 public class FamilySuggestionAppService(
 	IRepository<FamilySuggestion, Guid> suggestions,
+	IRepository<Standard, Guid> standards,
+	IRepository<NotificationInboxItem, Guid> inbox,
 	IRepository<IdentityUser, Guid> users,
 	IRepository<Employee, Guid> employees,
 	AdminPermissionAccess admins,
@@ -81,11 +84,51 @@ public class FamilySuggestionAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Communication.FamilySuggestions.View)]
-	public virtual async Task<PagedResultDto<FamilySuggestionDto>> GetQueueAsync(int skipCount, int maxResultCount)
+	public virtual async Task<PagedResultDto<FamilySuggestionDto>> GetQueueAsync(FamilySuggestionQueueInput input)
 	{
 		await RequireStaffAsync();
-		return await PageAsync((await suggestions.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id),
-			skipCount, maxResultCount, true);
+		var query = (await suggestions.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
+		if (input.BoardId.HasValue || input.MediumId.HasValue)
+		{
+			var classes = (await standards.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
+			if (input.BoardId.HasValue)
+				classes = classes.Where(x => x.EducationMediumStage.EducationMedium.EducationBoardId == input.BoardId);
+			if (input.MediumId.HasValue)
+				classes = classes.Where(x => x.EducationMediumStage.EducationMediumId == input.MediumId);
+			query = query.Where(x => x.StandardId.HasValue && classes.Any(c => c.Id == x.StandardId));
+		}
+		if (input.ClassId.HasValue) query = query.Where(x => x.StandardId == input.ClassId);
+		if (input.DivisionId.HasValue) query = query.Where(x => x.DivisionId == input.DivisionId);
+		if (!string.IsNullOrWhiteSpace(input.Scope))
+			query = query.Where(x => x.Scope == input.Scope);
+		if (!string.IsNullOrWhiteSpace(input.Search))
+		{
+			var search = input.Search.Trim().ToLowerInvariant();
+			var matchesAnonymous = "anonymous".Contains(search, StringComparison.Ordinal);
+			query = query.Where(x => x.Title.ToLower().Contains(search) || x.Description.ToLower().Contains(search) ||
+				(x.Visibility == "Public" && x.SenderName.ToLower().Contains(search)) ||
+				(x.Visibility == "Private" && matchesAnonymous) ||
+				(x.Feedback != null && x.Feedback.ToLower().Contains(search)));
+		}
+		return await PageAsync(query, input.SkipCount, input.MaxResultCount, true);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Communication.FamilySuggestions.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Communication.FamilySuggestions.Add)]
+	[UnitOfWork(true)]
+	public virtual async Task<FamilySuggestionDto> SendFeedbackAsync(Guid id, FamilySuggestionFeedbackInput input)
+	{
+		await RequireStaffAsync();
+		await writeLock.AcquireAsync([$"family-suggestion:feedback:{CurrentTenant.Id:N}:{id:N}"], CancellationToken.None);
+		var row = await suggestions.FindAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id)
+			?? throw new EntityNotFoundException(typeof(FamilySuggestion), id);
+		if (row.SendFeedback(input.Feedback))
+		{
+			await suggestions.UpdateAsync(row, autoSave: true);
+			await inbox.InsertAsync(NotificationInboxItem.ForSuggestionFeedback(GuidGenerator.Create(),
+				row.TenantId!.Value, row.SenderId, row.Id, $"Feedback: {row.Title}", row.Feedback!), autoSave: true);
+		}
+		return Map(row, staff: true);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Communication.FamilySuggestions.View)]
@@ -126,7 +169,7 @@ public class FamilySuggestionAppService(
 
 	private static FamilySuggestionDto Map(FamilySuggestion row, bool staff = false) =>
 		new(row.Id, row.Title, row.Description, row.Scope, row.Visibility, row.CreatedAt,
-			row.StandardId, row.DivisionId, staff && row.Visibility == "Public" ? row.SenderName : null);
+			row.StandardId, row.DivisionId, staff && row.Visibility == "Public" ? row.SenderName : null, row.Feedback);
 }
 
 internal static class FamilyCommunicationPaging

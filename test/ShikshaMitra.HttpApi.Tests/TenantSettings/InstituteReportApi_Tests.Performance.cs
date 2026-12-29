@@ -291,7 +291,10 @@ public partial class InstituteReportApi_Tests
 		factory.Commands.Clear();
 		var response = await client.GetAsync(Url + "/options");
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-		factory.Commands.Count(command => command.Contains("\"AbpUsers\"", StringComparison.Ordinal)).ShouldBeLessThanOrEqualTo(1);
+		var accountReads = factory.Commands.Where(command => command.Contains("\"AbpUsers\"", StringComparison.Ordinal)).ToList();
+		// Every signed-in API request first checks that the account is still enabled. The report itself reads the user once.
+		accountReads.RemoveAll(command => command.Contains("EXISTS", StringComparison.Ordinal)).ShouldBe(1);
+		accountReads.Count.ShouldBeLessThanOrEqualTo(1, string.Join("\n\n", accountReads));
 	}
 
 	[Fact]

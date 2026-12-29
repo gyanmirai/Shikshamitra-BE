@@ -4,6 +4,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Finance.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
@@ -47,12 +48,19 @@ public static class FeeRefundTestHelper
 
     // ── Defaults set by test class ctor ──────────────────────────────────────
 
-    public static Guid DefaultAcademicYearId { get; set; }
-    public static Guid DefaultBoardId { get; set; }
-    public static Guid DefaultMediumId { get; set; }
-    public static Guid DefaultMediumStageId { get; set; }
-    public static Guid DefaultStandardId { get; set; }
-    public static Guid DefaultDivisionId { get; set; }
+    // Collections with different factories run concurrently. Keep each test's IDs in its own execution context.
+    private static readonly AsyncLocal<Guid> defaultAcademicYearId = new();
+    public static Guid DefaultAcademicYearId { get => defaultAcademicYearId.Value; set => defaultAcademicYearId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultBoardId = new();
+    public static Guid DefaultBoardId { get => defaultBoardId.Value; set => defaultBoardId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultMediumId = new();
+    public static Guid DefaultMediumId { get => defaultMediumId.Value; set => defaultMediumId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultMediumStageId = new();
+    public static Guid DefaultMediumStageId { get => defaultMediumStageId.Value; set => defaultMediumStageId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultStandardId = new();
+    public static Guid DefaultStandardId { get => defaultStandardId.Value; set => defaultStandardId.Value = value; }
+    private static readonly AsyncLocal<Guid> defaultDivisionId = new();
+    public static Guid DefaultDivisionId { get => defaultDivisionId.Value; set => defaultDivisionId.Value = value; }
 
     public static async Task<Guid> SeedStudentOnlyAsync(IServiceProvider services, string? grNumber = null)
     {
@@ -99,6 +107,16 @@ public static class FeeRefundTestHelper
         if (!resolved.HasAnyAccess)
             throw new InvalidOperationException("Seeded refund checker has no effective student scope.");
         await verificationUow.CompleteAsync();
+    }
+
+    /// <summary>
+    /// Refund decisions are limited to administrators and the requester's reporting managers.
+    /// Seeds a scoped reviewer who manages the default test user.
+    /// </summary>
+    public static async Task SeedReviewerAsync(IServiceProvider services, Guid reviewerId)
+    {
+        await SeedCheckerScopeAsync(services, reviewerId);
+        await FinanceReviewerTestHelper.AssignDefaultRequesterAsync(services, reviewerId);
     }
 
     public static async Task SetAdministratorAsync(IServiceProvider services, Guid userId, bool enabled)

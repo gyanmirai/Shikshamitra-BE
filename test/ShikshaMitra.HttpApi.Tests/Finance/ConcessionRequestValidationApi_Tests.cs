@@ -2,6 +2,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Common;
 using ShikshaMitra.Finance.Fees.Concessions.Dtos;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
@@ -41,12 +42,21 @@ public class ConcessionRequestValidationApi_Tests : ConcessionRequestApiTestsBas
 	public async Task Should_Return_400_When_Reject_Without_Message()
 	{
 		var pendingId = await CreatePendingRequestWithFeeHeadAsync();
+		var detail = await Client.GetFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(
+			$"{BaseUrl}/{pendingId}", JsonOptions);
+		using var checker = await CreateScopedCheckerClientAsync(managesRequester: true);
 
-		var response = await Client.PostAsJsonAsync(
-			$"{BaseUrl}/{pendingId}/reject",
-			new RejectConcessionRequestDto { Message = "" },
+		var response = await checker.PostAsJsonAsync(
+			$"{ConcessionRequestsBaseUrl}/{pendingId}/reject",
+			new RejectConcessionRequestDto
+			{
+				Message = "",
+				RequestConcurrencyStamp = detail!.Data!.ConcurrencyStamp,
+				IdempotencyKey = Guid.NewGuid().ToString("N"),
+			},
 			JsonOptions);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await response.Content.ReadAsStringAsync()).ShouldContain(nameof(RejectConcessionRequestDto.Message));
 	}
 }

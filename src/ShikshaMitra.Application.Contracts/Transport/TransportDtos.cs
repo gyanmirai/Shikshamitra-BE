@@ -811,6 +811,12 @@ public class ChangeTransportApplicationStatusDto
 
 public class TransportApplicationDto : AuditedEntityDto<Guid>
 {
+	public string RequestSource { get; set; } = "Staff";
+	public TransportRequestedLocation? RequestedPickupLocation { get; set; }
+	public TransportRequestedLocation? RequestedDropLocation { get; set; }
+	public Guid? OriginalRequestedPickupStopId { get; set; }
+	public Guid? OriginalRequestedDropStopId { get; set; }
+	public Guid? OriginalPreferredRouteId { get; set; }
 	public Guid? TransferSourceAssignmentId { get; set; }
 	public string? ParentConfirmationMethod { get; set; }
 	public string? TransferConfirmedFeePeriod { get; set; }
@@ -878,6 +884,8 @@ public class TransportApplicationDto : AuditedEntityDto<Guid>
 
 public class TransportSuggestedRouteDto
 {
+	public TimeOnly? PickupTime { get; set; }
+	public TimeOnly? DropTime { get; set; }
 	public int? PickupRemainingSeats { get; set; }
 	public int? DropRemainingSeats { get; set; }
 	public bool? CanAssign { get; set; }

@@ -16,8 +16,8 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 [RemoteService(false)]
 public class PayslipDeliveryAppService(IRepository<PayslipDocument, Guid> documents,
 	IRepository<PayslipDelivery, Guid> deliveries, ISalarySlipRepository slips,
-	PayslipIssuanceService issuance, SalarySlipAccessService access,
-	IPayrollInputRevisionStore fence, PayslipDeliveryQueue queue,
+	Lazy<PayslipIssuanceService> issuance, SalarySlipAccessService access,
+	IPayrollInputRevisionStore fence, Lazy<PayslipDeliveryQueue> queue,
 	IRepository<IdentityUser, Guid> identityUsers) : ApplicationService, IPayslipDeliveryAppService
 {
 	[UnitOfWork(true)]
@@ -29,9 +29,9 @@ public class PayslipDeliveryAppService(IRepository<PayslipDocument, Guid> docume
 		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
 		var slip = await slips.GetAsync(document.SalarySlipId);
 		if (slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid) ||
-			(await issuance.GetCurrentAsync(slip.Id)).Id != document.Id)
+			(await issuance.Value.GetCurrentAsync(slip.Id)).Id != document.Id)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		var delivery = await queue.QueueAsync(document, input.IdempotencyKey, automatic: false);
+		var delivery = await queue.Value.QueueAsync(document, input.IdempotencyKey, automatic: false);
 		var requesterNames = await GetRequesterNamesAsync([delivery]);
 		return ToDto(delivery, document.Revision, requesterNames.GetValueOrDefault(delivery.RequestedBy ?? Guid.Empty));
 	}

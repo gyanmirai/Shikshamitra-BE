@@ -11,7 +11,12 @@ public sealed record DashboardSummarySliceRegistration(
 	int Order,
 	string AffectedZone,
 	string FailureMessage,
-	IDashboardSummarySliceProvider Provider);
+	Func<IDashboardSummarySliceProvider> Resolve,
+	params string[] Templates)
+{
+	public bool AppliesTo(string template) =>
+		Templates.Length == 0 || Array.IndexOf(Templates, template) >= 0;
+}
 
 public sealed class DashboardSummarySliceContext(
 	DashboardSummaryDto summary,

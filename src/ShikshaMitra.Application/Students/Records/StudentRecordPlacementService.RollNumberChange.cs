@@ -49,14 +49,7 @@ public partial class StudentRecordPlacementService
 			linked.SynchronizeProvisioningRoll(enrollment.Id, number);
 			await cases.UpdateAsync(linked);
 		}
-		var renewal = await renewals.FindAsync(r => r.TenantId == CurrentTenant.Id && r.StudentId == studentId &&
-			r.AcademicYearId == current.AcademicYearId && r.StandardId == current.StandardId && r.DivisionId == current.DivisionId &&
-			r.StudentEnrollmentId == enrollment.Id && r.Status == "Provisioning");
-		if (renewal != null)
-		{
-			renewal.ChangeProvisioningPlacement(current.StandardId, current.DivisionId, number);
-			await renewals.UpdateAsync(renewal);
-		}
+
 	}
 
 	private static StudentRecordPlacementPayload EnsureAssignedRollSource(Student student, StudentEnrollment? enrollment)

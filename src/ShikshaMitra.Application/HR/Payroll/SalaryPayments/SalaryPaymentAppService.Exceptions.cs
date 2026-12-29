@@ -60,7 +60,7 @@ public partial class SalaryPaymentAppService
 	private async Task SaveSettlementAsync(SalarySlip slip, SalaryPaymentException item, Guid key, string action)
 	{
 		await slips.UpdateAsync(slip);
-		await audit.WriteAsync(null, "salary_payment_exception", item.Id, slip.MonthYear, action,
+		await audit.Value.WriteAsync(null, "salary_payment_exception", item.Id, slip.MonthYear, action,
 			$"Salary payment exception {action}.", context: new
 			{
 				slip.Id, slip.PayrollExpenseId, item.DocumentId, item.Kind, item.Resolution

@@ -15,7 +15,7 @@ using Volo.Abp.MultiTenancy;
 namespace ShikshaMitra.Academic.Notifications;
 
 [RemoteService(false), ExposeServices(typeof(INotificationDueSource))]
-public sealed class TimetableDayReminderDueSource(ICurrentTenant tenant, ITimetableRepository timetables, TimetableNotificationSource source,
+public sealed class TimetableDayReminderDueSource(ICurrentTenant tenant, ITimetableRepository timetables, IAbpLazyServiceProvider services,
 	IRepository<NotificationRule, Guid> rules, NotificationEffectiveRuleResolver resolver, NotificationRuleConfigurationCodec configuration,
 	NotificationSchoolTimeZone schoolZone, TimetableDayReminder reminder, IAsyncQueryableExecuter queries)
 	: INotificationDueSource, ITransientDependency
@@ -41,6 +41,7 @@ public sealed class TimetableDayReminderDueSource(ICurrentTenant tenant, ITimeta
 				throw new BusinessException(NotificationErrorCodes.StateConflict);
 			published = published.Where(x => x.Id.CompareTo(lastId) > 0);
 		}
+		var source = services.LazyGetRequiredService<TimetableNotificationSource>();
 		var scoped = (await source.ScopedRowsAsync(request.TenantId, published)).Where(row =>
 			row.AcademicYearEnd >= date && row.AcademicYearStart < date.AddDays(1) &&
 			enabled.Any(rule => (!rule.AcademicYearId.HasValue || rule.AcademicYearId == row.YearId) &&

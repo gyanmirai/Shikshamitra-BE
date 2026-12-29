@@ -16,6 +16,7 @@ using ShikshaMitra.TenantSettings.AcademicSetups.AcademicYears;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
+using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
@@ -30,6 +31,28 @@ namespace ShikshaMitra.TenantSettings;
 public class AcademicYearWriteApi_Tests(AcademicYearWriteApiFactory factory) : IClassFixture<AcademicYearWriteApiFactory>
 {
 	private const string Route = "/api/app/academic-year";
+
+	[Fact]
+	public async Task Picker_name_sort_and_paging_match_explicit_ascending_order()
+	{
+		await factory.SeedBoardAsync();
+		await SetScopeAsync();
+		using var client = factory.CreateClient();
+		Grant(client, AcademicPermissions.Add);
+		await CreateYearAsync(client);
+		await CreateYearAsync(client);
+
+		var ordered = await client.GetFromJsonAsync<PagedResultDto<AcademicYearDto>>(
+			$"{Route}?Sorting=Name%20asc&MaxResultCount=2");
+		ordered!.Items.Count.ShouldBe(2);
+		for (var skip = 0; skip < 2; skip++)
+		{
+			var page = await client.GetFromJsonAsync<PagedResultDto<AcademicYearDto>>(
+				$"{Route}?Sorting=name&SkipCount={skip}&MaxResultCount=1");
+			page!.TotalCount.ShouldBe(ordered.TotalCount);
+			page.Items.ShouldHaveSingleItem().Id.ShouldBe(ordered.Items[skip].Id);
+		}
+	}
 
 	[Fact]
 	public async Task Exact_actions_allow_managing_years_with_the_required_scope()

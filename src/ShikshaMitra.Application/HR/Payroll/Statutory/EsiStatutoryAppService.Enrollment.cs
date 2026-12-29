@@ -24,8 +24,8 @@ public partial class EsiStatutoryAppService
 	public async Task<EmployeeStatutoryEnrollmentDto> GetEnrollmentAsync(Guid employeeId)
 	{
 		await AuthorizationService.CheckAsync(EsiPermissions.View);
-		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.View);
-		await employeeRepository.GetAsync(employeeId);
+		await employeeAuthorizationService.Value.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.View);
+		await employeeRepository.Value.GetAsync(employeeId);
 		return await ReadEnrollmentAsync(employeeId);
 	}
 
@@ -35,10 +35,10 @@ public partial class EsiStatutoryAppService
 		UpdateEmployeeStatutoryEnrollmentDto input)
 	{
 		await AuthorizationService.CheckAsync(EsiPermissions.ManageEnrollment);
-		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.ManageEnrollment);
+		await employeeAuthorizationService.Value.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.ManageEnrollment);
 		ArgumentNullException.ThrowIfNull(input);
-		await selfActions.EnsureIndependentAsync(employeeId);
-		await employeeRepository.GetAsync(employeeId);
+		await selfActions.Value.EnsureIndependentAsync(employeeId);
+		await employeeRepository.Value.GetAsync(employeeId);
 		if (!Enum.TryParse<EmployeeStatutoryEnrollmentStatus>(input.Status, true, out var status) ||
 			!Enum.TryParse<StatutoryWageCeilingCategory>(input.WageCeilingCategory, true, out var ceilingCategory))
 		{
@@ -50,7 +50,7 @@ public partial class EsiStatutoryAppService
 		{
 			enrollment = new EmployeeStatutoryEnrollment(
 				GuidGenerator.Create(), CurrentTenant.Id, employeeId, StatutorySchemeCodes.EmployeeStateInsurance);
-			await enrollmentRepository.InsertAsync(enrollment);
+			await enrollmentRepository.Value.InsertAsync(enrollment);
 		}
 		// Coverage and contribution-period facts are resolved from payroll history, never manual form dates.
 		enrollment.Update(status == EmployeeStatutoryEnrollmentStatus.RegistrationPending
@@ -58,7 +58,7 @@ public partial class EsiStatutoryAppService
 			enrollment.CoveredTo, enrollment.ContributionPeriodEnd, input.StatusReason,
 			input.EmployerShareReliefEligible, input.EmployerShareReliefFrom,
 			input.EmployerShareReliefTo, input.DisabilityEvidenceReference);
-		await enrollmentRepository.UpdateAsync(enrollment, autoSave: true);
+		await enrollmentRepository.Value.UpdateAsync(enrollment, autoSave: true);
 		return await ReadEnrollmentAsync(employeeId);
 	}
 
@@ -67,7 +67,7 @@ public partial class EsiStatutoryAppService
 		var enrollment = await FindEnrollmentAsync(employeeId);
 		var dto = enrollment is null ? new EmployeeStatutoryEnrollmentDto { EmployeeId = employeeId } : MapEnrollment(enrollment);
 		var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(Clock.Now, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
-		dto.InsuranceNumber = (await profileResolver.ResolveAsync(employeeId, new DateTime(local.Year, local.Month, 1))).EsicInsuranceNumber;
+		dto.InsuranceNumber = (await profileResolver.Value.ResolveAsync(employeeId, new DateTime(local.Year, local.Month, 1))).EsicInsuranceNumber;
 		return dto;
 	}
 
@@ -75,10 +75,10 @@ public partial class EsiStatutoryAppService
 	public async Task CreateOverrideAsync(Guid employeeId, CreateStatutoryOverrideDto input)
 	{
 		await AuthorizationService.CheckAsync(EsiPermissions.ApproveOverride);
-		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.ApproveOverride);
+		await employeeAuthorizationService.Value.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.ApproveOverride);
 		ArgumentNullException.ThrowIfNull(input);
-		await selfActions.EnsureIndependentAsync(employeeId);
-		await employeeRepository.GetAsync(employeeId);
+		await selfActions.Value.EnsureIndependentAsync(employeeId);
+		await employeeRepository.Value.GetAsync(employeeId);
 		if (!Enum.TryParse<StatutoryOverrideType>(input.OverrideType, true, out var overrideType) ||
 			(overrideType is StatutoryOverrideType.EmployeeAmount or StatutoryOverrideType.EmployerAmount && !input.Amount.HasValue))
 		{
@@ -89,16 +89,16 @@ public partial class EsiStatutoryAppService
 			GuidGenerator.Create(), CurrentTenant.Id, employeeId, StatutorySchemeCodes.EmployeeStateInsurance,
 			overrideType, input.Amount, input.Reason, input.EvidenceReference,
 			input.EffectiveFrom, input.EffectiveTo, CurrentUser.Id);
-		await overrideRepository.InsertAsync(statutoryOverride, autoSave: true);
+		await overrideRepository.Value.InsertAsync(statutoryOverride, autoSave: true);
 	}
 
 	[Authorize(EsiPermissions.View)]
 	public async Task<List<StatutoryOverrideDto>> GetOverridesAsync(Guid employeeId)
 	{
 		await AuthorizationService.CheckAsync(EsiPermissions.View);
-		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.View);
-		await employeeRepository.GetAsync(employeeId);
-		return (await overrideRepository.GetListAsync(x =>
+		await employeeAuthorizationService.Value.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.View);
+		await employeeRepository.Value.GetAsync(employeeId);
+		return (await overrideRepository.Value.GetListAsync(x =>
 				x.EmployeeId == employeeId && x.SchemeCode == StatutorySchemeCodes.EmployeeStateInsurance))
 			.OrderByDescending(x => x.EffectiveFrom)
 			.ThenByDescending(x => x.CreationTime)
@@ -120,7 +120,7 @@ public partial class EsiStatutoryAppService
 	}
 
 	private async Task<EmployeeStatutoryEnrollment?> FindEnrollmentAsync(Guid employeeId) =>
-		await enrollmentRepository.FindAsync(x =>
+		await enrollmentRepository.Value.FindAsync(x =>
 			x.EmployeeId == employeeId && x.SchemeCode == StatutorySchemeCodes.EmployeeStateInsurance);
 
 	private static EmployeeStatutoryEnrollmentDto MapEnrollment(EmployeeStatutoryEnrollment value) => new()

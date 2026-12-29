@@ -45,7 +45,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				if (formerStudent)
 					(await Should.ThrowAsync<BusinessException>(() => returns.ValidateFinalizationAsync(application, applicant)))
 						.Code.ShouldBe("Students:Records:InvalidReturnApplication");
-				else (await returns.ValidateFinalizationAsync(application, applicant)).ShouldBeNull();
+				else await returns.ValidateFinalizationAsync(application, applicant);
 			});
 		});
 

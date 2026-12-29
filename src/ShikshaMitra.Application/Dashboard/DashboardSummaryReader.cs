@@ -4,6 +4,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Volo.Abp.Authorization.Permissions;
@@ -22,44 +23,51 @@ public class DashboardSummaryReader(
 	IPermissionChecker permissionChecker,
 	ILogger<DashboardSummaryReader> logger,
 	DashboardFocusReader focusReader,
-	DashboardPersonalFocusReader personalReader,
+	Lazy<DashboardPersonalFocusReader> personalReader,
 	ICurrentUser currentUser)
 	: ITransientDependency
 {
-	public async Task<DashboardSummaryDto> GetSummaryAsync(DashboardSummaryRequestDto? input, DateTime now)
+	public async Task<DashboardSummaryDto> GetSummaryAsync(
+		DashboardSummaryRequestDto? input, DateTime now, CancellationToken cancellationToken = default)
 	{
+		cancellationToken.ThrowIfCancellationRequested();
 		input ??= new DashboardSummaryRequestDto();
 		var template = NormalizeTemplate(input.DashboardTemplate);
 		DashboardPresentationPolicy.Validate(template, input.PresentationRole);
 		var range = NormalizeDateRange(input.From, input.To, now.Date);
 		if (template == StudentParent)
-			return await personalReader.ReadAsync(input, range, now);
+			return await personalReader.Value.ReadAsync(input, range, now);
 		var summary = BuildBaseSummary(template, input.AcademicYearId, range, now);
 		summary.PresentationRole = await focusReader.ResolvePresentationAsync(template, input.PresentationRole, currentUser.Roles);
 		var sliceContext = new DashboardSummarySliceContext(summary, range);
 
 		foreach (var registration in slicePipeline.Registrations)
 		{
-			await ApplySliceAsync(registration, sliceContext);
+			cancellationToken.ThrowIfCancellationRequested();
+			if (registration.AppliesTo(template))
+				await ApplySliceAsync(registration, sliceContext, cancellationToken);
 		}
 
+		cancellationToken.ThrowIfCancellationRequested();
 		await FilterByPermissionsAsync(summary);
+		cancellationToken.ThrowIfCancellationRequested();
 		await focusReader.ApplyAsync(sliceContext);
 		ApplySemanticMetadata(summary);
 
 		return summary;
 	}
 
-	private async Task ApplySliceAsync(DashboardSummarySliceRegistration registration, DashboardSummarySliceContext context)
+	private async Task ApplySliceAsync(DashboardSummarySliceRegistration registration,
+		DashboardSummarySliceContext context, CancellationToken cancellationToken)
 	{
 		var existingZoneErrors = context.Summary.ZoneErrors.Keys.ToHashSet(StringComparer.Ordinal);
 		var zoneSnapshot = DashboardSummarySnapshot.Capture(context.Summary);
 		var stopwatch = Stopwatch.StartNew();
 		try
 		{
-			await registration.Provider.ApplyAsync(context);
+			await registration.Resolve().ApplyAsync(context);
 		}
-		catch (Exception exception)
+		catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
 		{
 			stopwatch.Stop();
 			zoneSnapshot.Restore(context.Summary);

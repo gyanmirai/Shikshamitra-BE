@@ -30,7 +30,7 @@ public partial class SchoolCpdAppService
 		var replay = await FindReceiptAsync(actor, input.RequestId, "school-cpd-roster", input);
 		if (replay is not null)
 		{
-			var saved = await sessions.FindAsync(x => x.TenantId == actor.Tenant && x.Id == replay.ResourceId) ??
+			var saved = await sessions.Value.FindAsync(x => x.TenantId == actor.Tenant && x.Id == replay.ResourceId) ??
 				throw new EntityNotFoundException(typeof(SchoolCpdSession));
 			return JsonSerializer.Deserialize<SchoolCpdRosterResult>(saved.RosterOutcomeJson)
 				?? throw new BusinessException(TeacherPilotErrors.Conflict);
@@ -51,14 +51,14 @@ public partial class SchoolCpdAppService
 				var decision = claim.Decide(GuidGenerator.Create(), actor.User, new DateTimeOffset(Clock.Now.ToUniversalTime()), TeacherCpdStatus.Verified,
 					actualMinutes, actualMinutes, period.IsCbse ? TeacherCpdChannel.SchoolComplex : TeacherCpdChannel.LocalOnly,
 					period.IsCbse ? row.Attendee.Domain : null, period.PolicyReference, "Signed roster confirmed by the school.", null);
-				await decisions.InsertAsync(decision);
+				await decisions.Value.InsertAsync(decision);
 			}
-			await claims.InsertAsync(claim);
+			await claims.Value.InsertAsync(claim);
 			outcomes.Add(Outcome(row.Attendee, row.Status == "ReadyToAttest" ? "Attested" : "PendingReview", claim.Id));
 		}
 		var result = new SchoolCpdRosterResult(prepared.Session.Id, outcomes);
 		prepared.Session.RecordRosterOutcome(JsonSerializer.Serialize(result));
-		await sessions.InsertAsync(prepared.Session);
+		await sessions.Value.InsertAsync(prepared.Session);
 		await SaveReceiptAsync(actor, input.RequestId, "school-cpd-roster", input, prepared.Session);
 		return result;
 	}
@@ -74,11 +74,11 @@ public partial class SchoolCpdAppService
 			input.EvidenceReference, input.NominationReference, input.DutyStartsAt, input.DutyEndsAt, input.SchoolRun);
 		var ids = input.Attendees.Select(x => x.EmployeeId).ToArray();
 		var periodIds = input.Attendees.Select(x => x.PeriodId).Distinct().ToArray();
-		var selectedPeriods = (await periods.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant &&
+		var selectedPeriods = (await periods.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant &&
 			Enumerable.Contains(periodIds, x.Id));
 		var contexts = (await AsyncExecuter.ToListAsync(selectedPeriods)).ToDictionary(x => x.Id);
 		if (contexts.Count != periodIds.Length) throw new EntityNotFoundException(typeof(SchoolCpdPeriod));
-		var eligible = from row in await participants.GetQueryableAsync()
+		var eligible = from row in await participants.Value.GetQueryableAsync()
 			join employee in await employees.GetQueryableAsync() on row.EmployeeId equals employee.Id
 			where row.TenantId == actor.Tenant && employee.TenantId == actor.Tenant &&
 				Enumerable.Contains(ids, employee.Id) && Enumerable.Contains(periodIds, row.PeriodId) &&
@@ -125,8 +125,8 @@ public partial class SchoolCpdAppService
 
 	private async Task<List<ActivityCandidate>> GetActivityCandidatesAsync(Actor actor, Guid[] ids, DateOnly date)
 	{
-		var query = from claim in await claims.GetQueryableAsync()
-			join member in await legacyMembers.GetQueryableAsync() on claim.MemberId equals (Guid?)member.Id into legacy
+		var query = from claim in await claims.Value.GetQueryableAsync()
+			join member in await legacyMembers.Value.GetQueryableAsync() on claim.MemberId equals (Guid?)member.Id into legacy
 			from member in legacy.DefaultIfEmpty()
 			let employee = claim.EmployeeId ?? (member == null ? Guid.Empty : member.TeacherEmployeeId)
 			where claim.TenantId == actor.Tenant && (member == null || member.TenantId == actor.Tenant) &&
@@ -162,14 +162,14 @@ public partial class SchoolCpdAppService
 	private async Task<TeacherPilotCommandReceipt?> FindReceiptAsync(Actor actor, Guid key, string operation, object input)
 	{
 		if (key == Guid.Empty) throw new BusinessException(TeacherPilotErrors.InvalidInput);
-		var receipt = await receipts.FindAsync(x => x.TenantId == actor.Tenant && x.ActorId == actor.User && x.RequestId == key);
+		var receipt = await receipts.Value.FindAsync(x => x.TenantId == actor.Tenant && x.ActorId == actor.User && x.RequestId == key);
 		if (receipt is not null && !string.Equals(receipt.Digest, Digest(operation, input), StringComparison.Ordinal))
 			throw new BusinessException(TeacherPilotErrors.Conflict);
 		return receipt;
 	}
 
 	private Task SaveReceiptAsync(Actor actor, Guid key, string operation, object input, TeacherPilotRecord record) =>
-		receipts.InsertAsync(new TeacherPilotCommandReceipt(GuidGenerator.Create(), actor.Tenant, actor.User, key,
+		receipts.Value.InsertAsync(new TeacherPilotCommandReceipt(GuidGenerator.Create(), actor.Tenant, actor.User, key,
 			Digest(operation, input), record.Id, record.Revision, new DateTimeOffset(Clock.Now.ToUniversalTime())));
 
 	private static string Digest(string operation, object input) =>

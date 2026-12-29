@@ -21,10 +21,10 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> documents,
 	ISalarySlipRepository slips, SalarySlipAccessService access, IPayrollInputRevisionStore fence,
 	ISalaryPaymentProtection protection,
-	PayslipIssuanceService issuance, IEmployeeRepository employees,
-	PayslipCommandReceipts commandReceipts,
-	HrNotificationCapture notifications,
-	IRepository<PayslipCorrection, Guid> corrections) : ApplicationService, IPayslipDocumentAppService
+	Lazy<PayslipIssuanceService> issuance, Lazy<IEmployeeRepository> employees,
+	Lazy<PayslipCommandReceipts> commandReceipts,
+	Lazy<HrNotificationCapture> notifications,
+	Lazy<IRepository<PayslipCorrection, Guid>> corrections) : ApplicationService, IPayslipDocumentAppService
 {
 	public async Task<PagedResultDto<IssuedPayslipListItem>> GetIssuedAsync(IssuedPayslipListInput input)
 	{
@@ -83,7 +83,7 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 			.OrderByDescending(x => x.Revision).Select(x => new PayslipDocumentDto(x.Id, x.SalarySlipId,
 				x.Revision, x.IssuedAt, x.IssuedBy, x.Sha256, false, x.ReplacesDocumentId, x.ReplacementReason)));
 		if (records.Count == 0) return records;
-		var employee = await employees.GetAsync(employeeId, includeDetails: false);
+		var employee = await employees.Value.GetAsync(employeeId, includeDetails: false);
 		var (settlement, confirmed) = SalarySlip.Settlement(slip.ExtraProperties);
 		var reference = confirmed?.DisplayReference(tenantId!.Value, protection) ?? SalaryPaymentException.MaskReference(slip.PaymentReference);
 		return records.Select((x, i) => x with
@@ -120,7 +120,7 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 		await access.EnsureEmployeeWriteAllowedAsync(document.EmployeeId);
 		var slip = await slips.GetAsync(document.SalarySlipId);
 		if (slip.Status == SalarySlipStatus.Finalized) await EnsureNoPendingCorrectionAsync(slip.Id);
-		if ((await issuance.GetCurrentAsync(slip.Id)).Id != document.Id || input.PaidAt == default || input.PaidAt.UtcDateTime > Clock.Now.ToUniversalTime())
+		if ((await issuance.Value.GetCurrentAsync(slip.Id)).Id != document.Id || input.PaidAt == default || input.PaidAt.UtcDateTime > Clock.Now.ToUniversalTime())
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		slip.RecordPayment(input.PaidAt, input.Reference, CurrentUser.Id ?? Guid.Empty, input.IdempotencyKey);
 		await slips.UpdateAsync(slip, autoSave: true);
@@ -135,10 +135,10 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 		await access.EnsureEmployeeWriteAllowedAsync(document.EmployeeId);
 		var reason = input.Reason?.Trim() ?? throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { document.Id, Reason = reason });
-		var replay = await commandReceipts.ReplayAsync<PayslipDocumentDto>(PayslipCommandReceipts.Replace,
+		var replay = await commandReceipts.Value.ReplayAsync<PayslipDocumentDto>(PayslipCommandReceipts.Replace,
 			input.IdempotencyKey, document, fingerprint);
 		var historical = replay is null
-			? await issuance.FindHistoricalReplacementAsync(document, input.IdempotencyKey, reason)
+			? await issuance.Value.FindHistoricalReplacementAsync(document, input.IdempotencyKey, reason)
 			: null;
 		try { await ValidateReplacementSourceAsync(document); }
 		catch (Exception error) when (replay is not null && error is (BusinessException or EntityNotFoundException))
@@ -147,14 +147,14 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 		}
 		if (replay is not null) return replay;
 		var slip = await slips.GetAsync(document.SalarySlipId);
-		var replacement = await issuance.ReplaceFactsAsync(slip, document, input.IdempotencyKey, reason,
+		var replacement = await issuance.Value.ReplaceFactsAsync(slip, document, input.IdempotencyKey, reason,
 			historical, () => EnsureNoPendingCorrectionAsync(slip.Id));
 		var result = new PayslipDocumentDto(replacement.Id, slip.Id, replacement.Revision, replacement.IssuedAt,
 			replacement.IssuedBy, replacement.Sha256, true, replacement.ReplacesDocumentId, replacement.ReplacementReason);
 		if (replacement.GetProperty<bool>(PayslipCommandReceipts.RequiredReceiptProperty))
-			await commandReceipts.RecordAsync(PayslipCommandReceipts.Replace, input.IdempotencyKey, document,
+			await commandReceipts.Value.RecordAsync(PayslipCommandReceipts.Replace, input.IdempotencyKey, document,
 				fingerprint, replacement.Id, result, replacement);
-		if (historical is null) await notifications.PayslipCorrectedAsync(replacement);
+		if (historical is null) await notifications.Value.PayslipCorrectedAsync(replacement);
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		return result;
 	}
@@ -171,7 +171,7 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 
 	private async Task EnsureNoPendingCorrectionAsync(Guid slipId)
 	{
-		if (await corrections.AnyAsync(x => x.SalarySlipId == slipId &&
+		if (await corrections.Value.AnyAsync(x => x.SalarySlipId == slipId &&
 			(x.Status == "DRAFT" || x.Status == "CALCULATED" || x.Status == "REVIEWED")))
 			throw new BusinessException(HRErrorCodes.PayslipCorrectionPending);
 	}

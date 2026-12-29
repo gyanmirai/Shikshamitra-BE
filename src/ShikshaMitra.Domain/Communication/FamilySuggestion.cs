@@ -19,6 +19,16 @@ public sealed class FamilySuggestion : FullAuditedAggregateRoot<Guid>, IMultiTen
 	public string Description { get; private set; } = string.Empty;
 	public string Visibility { get; private set; } = string.Empty;
 	public DateTimeOffset CreatedAt { get; private set; }
+	public string? Feedback { get; private set; }
+
+	public bool SendFeedback(string message)
+	{
+		var feedback = FamilyCommunicationValues.Text(message, 4000);
+		if (Feedback == feedback) return false;
+		if (Feedback != null) throw new BusinessException(FamilyCommunicationErrorCodes.SuggestionFeedbackAlreadySent);
+		Feedback = feedback;
+		return true;
+	}
 
 	private FamilySuggestion() { }
 

@@ -34,12 +34,17 @@ public class ReportingManagerApi_Tests : ShikshaMitraApiTestBase
 		await AssignManagerAsync(employee, manager.Id);
 		using var scope = Factory.Services.CreateScope();
 		var services = scope.ServiceProvider;
-		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		var currentTenant = services.GetRequiredService<ICurrentTenant>();
+		using var tenant = currentTenant.Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		var units = services.GetRequiredService<IUnitOfWorkManager>();
 		var access = services.GetRequiredService<IReportingManagerAccessService>();
+		var actor = manager.UserId!.Value;
 		using (var read = units.Begin(requiresNew: true))
 		{
-			(await access.GetReporteeEmployeeIdsAsync(manager.UserId!.Value)).ShouldContain(employee);
+			(await access.HasReporteesAsync(actor)).ShouldBeTrue();
+			using (currentTenant.Change(Guid.NewGuid()))
+				(await access.HasReporteesAsync(actor)).ShouldBeFalse();
+			(await access.GetReporteeEmployeeIdsAsync(actor)).ShouldContain(employee);
 			await read.CompleteAsync();
 		}
 		// Exercise the shared employee persistence path independently of the HTTP cache hook.
@@ -52,7 +57,8 @@ public class ReportingManagerApi_Tests : ShikshaMitraApiTestBase
 			await write.CompleteAsync();
 		}
 		using var next = units.Begin(requiresNew: true);
-		(await access.GetReporteeEmployeeIdsAsync(manager.UserId!.Value)).ShouldNotContain(employee);
+		(await access.HasReporteesAsync(actor)).ShouldBeFalse();
+		(await access.GetReporteeEmployeeIdsAsync(actor)).ShouldNotContain(employee);
 		await next.CompleteAsync();
 	}
 

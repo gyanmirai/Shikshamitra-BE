@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-12-24
+updated_on: 2026-12-28
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -44,11 +44,20 @@ Query errors are never converted into active status.
 ### School access before the endpoint
 
 The [access context](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) uses the same default connection selection as the main context.
-[Configuration lookups](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/EfCoreTenantLookupRepository.cs) reuse ABP tenant mapping and connection-string loading.
-The host checks current school status separately on every explicit lookup.
+On an ID cache miss, the [host query](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/EfCoreHostTenantQueryRepository.cs) reads current status, school names and named connections together.
+The left join keeps schools on the default connection even when they have no named connections.
+Only the routing configuration enters the ABP cache.
+ID cache hits and name lookups check status in a separate live host query.
+[Name and routing lookups](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/EfCoreTenantLookupRepository.cs) retain ABP tenant mapping and connection-string loading.
 After resolution the [account check](../../../src/ShikshaMitra.HttpApi.Host/Middleware/EmployeeSessionMiddleware.cs) opens its own read on the selected school connection.
 The account projection includes disabled and soft-deleted rows and matches both school and user.
-Missing accounts still go through the endpoint's existing access checks.
+For authenticated school API calls the [dynamic claims contributor](../../../src/ShikshaMitra.HttpApi.Host/OpenIddict/SchoolDynamicClaimsContributor.cs) checks the resolved school against the signed identity.
+The [identity reader](../../../src/ShikshaMitra.EntityFrameworkCore/Security/SchoolIdentityReader.cs) projects active account fields and current direct roles in one independent read.
+A missing active account or mismatched school clears the principal on this path.
+Removing the last role clears stale role claims on the next request.
+Organization memberships, custom claims and unsupported claim configurations use the native ABP contributor.
+Host requests and sign-in retain ABP behavior.
+The session service still evaluates the current permission catalogue, grants, denials and assignment rules separately.
 Do not reuse a context across the host and school reads.
 An empty unit of work can complete, but the access context rejects tracked changes.
 Tenant writes, audit history and migrations stay on `ShikshaMitraDbContext`.

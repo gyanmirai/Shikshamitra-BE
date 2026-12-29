@@ -37,50 +37,52 @@ public class AttendanceLockReader(
 		IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance) =>
 		(await ReadWriteLocksAsync(attendance, [])).Payroll;
 
-	internal Task<(Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> Payroll, bool DayLocked)>
-		ReadWriteLocksAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance, DateOnly[] dates) =>
-		ReadLocksAsync(attendance.Select(x => (x.EmployeeId, AttendanceRegisterProjection.ToMonthYear(x.AttendanceDate))), dates);
+	internal async Task<(Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> Payroll, bool DayLocked)>
+		ReadWriteLocksAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance, DateOnly[] dates)
+	{
+		var locks = await ReadLocksAsync(attendance.Select(x =>
+			(x.EmployeeId, AttendanceRegisterProjection.ToMonthYear(x.AttendanceDate))), dates, firstDayOnly: true);
+		return (locks.Payroll, locks.Days.Count != 0);
+	}
 
-	private enum LockSource { Slip, Snapshot, Day }
+	internal Task<(Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> Payroll, HashSet<DateOnly> Days)>
+		ReadRegisterLocksAsync(List<Guid> employeeIds, List<DateOnly> dates)
+	{
+		var months = dates.DistinctBy(date => (date.Year, date.Month)).Select(AttendanceRegisterProjection.ToMonthYear).ToArray();
+		return ReadLocksAsync(employeeIds.SelectMany(id => months.Select(month => (id, month))), [.. dates]);
+	}
 
-	private async Task<(Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> Payroll, bool DayLocked)>
-		ReadLocksAsync(IEnumerable<(Guid EmployeeId, string MonthYear)> attendance, DateOnly[]? dates = null)
+	internal enum LockSource { Slip, Snapshot, Day }
+
+	internal sealed class LockRow
+	{
+		public required Guid Key { get; init; }
+		public required string MonthYear { get; init; }
+		public required LockSource Source { get; init; }
+		public DateOnly? Day { get; init; }
+	}
+
+	private async Task<(Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> Payroll, HashSet<DateOnly> Days)>
+		ReadLocksAsync(IEnumerable<(Guid EmployeeId, string MonthYear)> attendance, DateOnly[]? dates = null, bool firstDayOnly = false)
 	{
 		var keys = attendance.Distinct().ToList();
 		var result = keys.ToDictionary(x => x, _ => new PayrollLockInfo(false, null));
-		if (keys.Count == 0) return (result, false);
+		var lockedDates = new HashSet<DateOnly>();
+		if (keys.Count == 0) return (result, lockedDates);
 
 		var employeeIds = keys.Select(x => x.EmployeeId).Distinct().ToList();
 		var months = keys.Select(x => x.MonthYear).Distinct().ToList();
 		var slipQuery = await salarySlipRepository.GetQueryableAsync();
 		var snapshotQuery = await payrollRunItemSnapshotRepository.GetQueryableAsync();
 
-		var finalizedSlips = slipQuery.Where(x =>
-				employeeIds.Contains(x.EmployeeId) &&
-				months.Contains(x.MonthYear) &&
-				(x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid))
-			.Select(x => new { Key = x.EmployeeId, x.MonthYear, Source = LockSource.Slip });
-		var lockedSnapshots = snapshotQuery.Where(x =>
-				employeeIds.Contains(x.EmployeeId) &&
-				months.Contains(x.MonthYear) &&
-				x.IsLocked)
-			.Select(x => new { Key = x.EmployeeId, x.MonthYear, Source = LockSource.Snapshot });
-		var query = finalizedSlips.Concat(lockedSnapshots);
-		if (dates is { Length: > 0 })
-		{
-			// A day lock blocks the entire submission, independently of employee and payroll month.
-			var days = await staffAttendanceDayLockRepository.GetQueryableAsync();
-			query = query.Concat(days.Where(x => Enumerable.Contains(dates, x.LockDate))
-				.OrderBy(x => x.LockDate).Take(1)
-				.Select(x => new { Key = x.Id, MonthYear = string.Empty, Source = LockSource.Day }));
-		}
+		var dayQuery = dates is { Length: > 0 } ? await staffAttendanceDayLockRepository.GetQueryableAsync() : null;
+		var query = LockRows(slipQuery, snapshotQuery, dayQuery, employeeIds, months, dates, firstDayOnly);
 
-		var dayLocked = false;
 		foreach (var row in await asyncExecuter.ToListAsync(query))
 		{
 			if (row.Source == LockSource.Day)
 			{
-				dayLocked = true;
+				lockedDates.Add(row.Day!.Value);
 				continue;
 			}
 			var key = (row.Key, row.MonthYear);
@@ -91,7 +93,33 @@ public class AttendanceLockReader(
 					: $"Payroll finalized for {row.MonthYear}.");
 		}
 
-		return (result, dayLocked);
+		return (result, lockedDates);
+	}
+
+	internal static IQueryable<LockRow> LockRows(IQueryable<SalarySlip> slipQuery,
+		IQueryable<PayrollRunItemSnapshot> snapshotQuery, IQueryable<StaffAttendanceDayLock>? dayQuery,
+		List<Guid> employeeIds, List<string> months, DateOnly[]? dates, bool firstDayOnly)
+	{
+		var finalizedSlips = slipQuery.Where(x =>
+				employeeIds.Contains(x.EmployeeId) &&
+				months.Contains(x.MonthYear) &&
+				(x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid))
+			.Select(x => new LockRow { Key = x.EmployeeId, MonthYear = x.MonthYear, Source = LockSource.Slip, Day = null });
+		var lockedSnapshots = snapshotQuery.Where(x =>
+				employeeIds.Contains(x.EmployeeId) &&
+				months.Contains(x.MonthYear) &&
+				x.IsLocked)
+			.Select(x => new LockRow { Key = x.EmployeeId, MonthYear = x.MonthYear, Source = LockSource.Snapshot, Day = null });
+		var query = finalizedSlips.Concat(lockedSnapshots);
+		if (dayQuery != null && dates is { Length: > 0 })
+		{
+			// Any locked date blocks the entire submission. Register totals need every locked date.
+			var days = dayQuery.Where(x => Enumerable.Contains(dates, x.LockDate));
+			if (firstDayOnly) days = days.OrderBy(x => x.LockDate).Take(1);
+			query = query.Concat(days.Select(x => new LockRow
+				{ Key = x.Id, MonthYear = string.Empty, Source = LockSource.Day, Day = x.LockDate }));
+		}
+		return query;
 	}
 
 	internal async Task<HashSet<DateOnly>> BuildDayLockLookupAsync(IEnumerable<DateOnly> dates)

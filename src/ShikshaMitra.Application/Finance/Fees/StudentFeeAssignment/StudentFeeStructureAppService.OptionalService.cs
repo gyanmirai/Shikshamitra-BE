@@ -15,6 +15,7 @@ using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.FeeRefund;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos;
 using Volo.Abp;
+using Volo.Abp.Authorization;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
@@ -46,6 +47,21 @@ public partial class StudentFeeStructureAppService
 		var acceptedAt = Clock.Now;
 		using var uow = unitOfWorkManager.Begin(new AbpUnitOfWorkOptions
 			{ IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
+		var result = await StopOptionalServiceCoreAsync(studentId, input, acceptedAt);
+		await uow.CompleteAsync();
+		return result;
+	}
+
+	// Transport approval owns the transaction that closes assignment, seats, and Finance together.
+	internal async Task<OptionalServiceStopResult> StopOptionalServiceForTransportAsync(Guid studentId, OptionalServiceStopInput input)
+	{
+		await AuthorizationService.CheckAsync(ViewPermission);
+		await AuthorizationService.CheckAsync(StopOptionalServicePermission);
+		return await StopOptionalServiceCoreAsync(studentId, input, Clock.Now);
+	}
+
+	private async Task<OptionalServiceStopResult> StopOptionalServiceCoreAsync(Guid studentId, OptionalServiceStopInput input, DateTime acceptedAt)
+	{
 		var command = await ValidateOptionalServiceStopAsync(studentId, input);
 		var history = LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceAuditEvent, Guid>>();
 		var replay = await history.FindAsync(x => x.Id == input.RequestId && x.TenantId == CurrentTenant.Id);
@@ -88,7 +104,6 @@ public partial class StudentFeeStructureAppService
 			new() { StudentId = studentId }, input.Reason.Trim(),
 			context: new OptionalServiceStopEvidence(command, result, input.FeeHeadId, input.LastServiceDate, before),
 			eventId: input.RequestId);
-		await uow.CompleteAsync();
 		return result;
 	}
 

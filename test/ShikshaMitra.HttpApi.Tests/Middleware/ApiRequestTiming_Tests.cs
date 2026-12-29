@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,21 +15,27 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using ShikshaMitra.Common.Middleware;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Diagnostics;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.ProfessionalManagement;
+using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
+using Volo.Abp.Uow;
 using Xunit;
 
 namespace ShikshaMitra.Middleware;
@@ -43,9 +50,12 @@ public class ApiRequestTiming_Tests
 		var reports = Substitute.For<IHrReportingWorkspaceAppService, IDisposable>();
 		var tables = Substitute.For<IHrTableExportAppService, IDisposable>();
 		var search = Substitute.For<IEmployeeSearchAppService, IDisposable>();
+		var branding = Substitute.For<ISchoolIdentityAppService, IDisposable>();
+		var deadlines = Substitute.For<IAppraisalAppService, IDisposable>();
+		var inbox = Substitute.For<INotificationInboxAppService, IDisposable>();
 		var settings = Substitute.For<SettingManagementDbContext>(new DbContextOptionsBuilder<SettingManagementDbContext>().UseNpgsql().Options);
 		var access = Substitute.For<AccessReadDbContext>(new DbContextOptionsBuilder<AccessReadDbContext>().UseNpgsql().Options);
-		var database = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options);
+		var database = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options, null);
 		// Use an isolated, empty relational model so another test cannot have warmed it already.
 		await using var metadata = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
@@ -83,6 +93,9 @@ public class ApiRequestTiming_Tests
 			.AddScoped(_ => reports)
 			.AddScoped(_ => tables)
 			.AddScoped(_ => search)
+			.AddScoped(_ => branding)
+			.AddScoped(_ => deadlines)
+			.AddScoped(_ => inbox)
 			.AddScoped<IAttendanceRegisterAppService>(_ => register)
 			.AddScoped<IPayrollPreviewRunAppService>(_ =>
 			{
@@ -90,14 +103,18 @@ public class ApiRequestTiming_Tests
 				return payroll;
 			})
 			.BuildServiceProvider();
+		var registerModel = new AttendanceRegisterModelChoice();
+		var lifetime = Substitute.For<IHostApplicationLifetime>();
+		lifetime.ApplicationStarted.Returns(new CancellationToken(true));
 		using var warmup = new HrReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
-			NullLogger<HrReadActivationWarmup>.Instance);
+			NullLogger<HrReadActivationWarmup>.Instance, registerModel, lifetime);
 
 		await warmup.StartAsync(CancellationToken.None);
 		var preparation = warmup.ExecuteTask!;
 		await preparation.WaitAsync(TimeSpan.FromSeconds(10));
 		await warmup.StartAsync(CancellationToken.None);
 		warmup.ExecuteTask.ShouldBeSameAs(preparation);
+		registerModel.UseSummary().ShouldBeFalse();
 
 		Received.InOrder(() =>
 		{
@@ -132,10 +149,57 @@ public class ApiRequestTiming_Tests
 		reports.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		tables.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		search.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		branding.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		deadlines.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		inbox.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 
 		activations.ShouldBe(1);
 		payroll.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		register.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Summary_preparation_waits_for_start_and_skips_a_selected_regular_model(bool regularReady)
+	{
+		using var started = new CancellationTokenSource();
+		var lifetime = Substitute.For<IHostApplicationLifetime>();
+		lifetime.ApplicationStarted.Returns(started.Token);
+		var units = Substitute.For<IUnitOfWorkManager>();
+		var read = Substitute.For<IUnitOfWork>();
+		read.Items.Returns(new System.Collections.Generic.Dictionary<string, object>());
+		read.Options.Returns(new AbpUnitOfWorkOptions { IsTransactional = false });
+		units.Begin(Arg.Any<AbpUnitOfWorkOptions>(), true).Returns(read);
+		await using var metadata = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
+			.UseNpgsql().EnableServiceProviderCaching(false).Options);
+		var db = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options, null);
+		db.Model.Returns(metadata.Model);
+		await using var scope = new ServiceCollection().AddSingleton(db).BuildServiceProvider();
+		read.ServiceProvider.Returns(scope);
+		await using var provider = new ServiceCollection().AddSingleton(units).BuildServiceProvider();
+		var choice = new AttendanceRegisterModelChoice();
+		using var warmup = new HrReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
+			NullLogger<HrReadActivationWarmup>.Instance, choice, lifetime);
+		await warmup.StartAsync(CancellationToken.None);
+		_ = db.DidNotReceive().Model;
+		if (regularReady) choice.RegularModelReady();
+		await started.CancelAsync();
+		await warmup.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+		if (regularReady)
+		{
+			units.DidNotReceive().Begin(Arg.Any<AbpUnitOfWorkOptions>(), true);
+			_ = db.DidNotReceive().Model;
+			choice.UseSummary().ShouldBeFalse();
+			return;
+		}
+		_ = db.Received(1).Model;
+		metadata.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
+		AttendanceSummaryRead.IsActive(read).ShouldBeTrue();
+		await read.Received(1).CompleteAsync(Arg.Any<CancellationToken>());
+		read.Received(1).Dispose();
+		choice.RegularModelReady();
+		choice.UseSummary().ShouldBeFalse();
 	}
 
 	[Fact]
@@ -168,6 +232,8 @@ public class ApiRequestTiming_Tests
 			logger.Messages.Count.ShouldBe(1);
 			var message = logger.Messages[0];
 			message.ShouldContain("DbCommandCount=1");
+			message.ShouldContain("DbOpenCount=1");
+			message.ShouldContain("PgPhysicalOpens=0");
 			message.ShouldContain("Route=/api/test/{id}");
 			message.ShouldNotContain("private-");
 			message.ShouldNotContain("SELECT");
@@ -212,6 +278,42 @@ public class ApiRequestTiming_Tests
 		{
 			timing.ShouldNotContain(", pre-auth;dur=");
 			timing.ShouldNotContain(", endpoint;dur=");
+		}
+	}
+
+	[Fact]
+	public async Task Should_Separate_Physical_Opens_From_Queued_Checkouts_Without_Recording_Tags()
+	{
+		using var meter = new Meter("Npgsql");
+		var opens = meter.CreateHistogram<double>("db.client.connection.npgsql.create_time", "s");
+		var queue = meter.CreateUpDownCounter<int>("db.client.connection.npgsql.pending_requests");
+		var pool = new KeyValuePair<string, object?>("db.client.connection.pool.name", "private-pool");
+		var observer = new ApiRequestTimingObserver();
+		await observer.StartAsync(CancellationToken.None);
+		try
+		{
+			var logger = new RecordingLogger();
+			using var server = CreateServer(logger, async context =>
+			{
+				if (context.Request.Path == "/api/test")
+				{
+					opens.Record(0.125, pool);
+					queue.Add(1, pool);
+					await Task.Yield();
+					queue.Add(-1, pool);
+				}
+				await context.Response.WriteAsync("ok");
+			});
+			using var client = server.CreateClient();
+			using var first = await client.GetAsync("/api/test");
+			logger.Messages[0].ShouldContain("PgPhysicalOpens=1 PgPhysicalOpenMs=125 PgPoolWaits=1");
+			logger.Messages[0].ShouldNotContain("private-");
+			using var second = await client.GetAsync("/api/other");
+			logger.Messages[1].ShouldContain("PgPhysicalOpens=0 PgPhysicalOpenMs=0 PgPoolWaits=0 PgPoolWaitMs=0");
+		}
+		finally
+		{
+			await observer.StopAsync(CancellationToken.None);
 		}
 	}
 

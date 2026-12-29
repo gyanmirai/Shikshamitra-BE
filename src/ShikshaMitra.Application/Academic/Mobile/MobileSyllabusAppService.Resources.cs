@@ -85,7 +85,8 @@ public partial class MobileSyllabusAppService
 			var fileName = x.IsLegacy ? System.IO.Path.GetFileName(x.FileName) : x.FileName;
 			return new MobileSubjectResourceDto(x.Id, subjectId, x.ChapterId, x.ChapterName, x.IsLegacy ? fileName : x.Title,
 				x.Topic, x.ResourceType, fileName, x.ContentType ?? DocumentContentType(fileName), x.Size,
-				ResourceDownloadRoute(p, x.ChapterId, x.Id), x.UploadedAt ?? (x.PublishedAt.HasValue ? new DateTimeOffset(x.PublishedAt.Value.ToUniversalTime()) : null));
+				ResourceDownloadRoute(p, x.ChapterId, x.Id), x.UploadedAt ?? (x.PublishedAt.HasValue ? new DateTimeOffset(x.PublishedAt.Value.ToUniversalTime()) : null))
+				{ ChapterNumber = x.ChapterNumber };
 		}).ToList();
 		return page;
 	}

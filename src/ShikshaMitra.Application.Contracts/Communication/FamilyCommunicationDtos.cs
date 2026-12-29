@@ -18,7 +18,25 @@ public sealed class FamilySuggestionInput
 }
 
 public sealed record FamilySuggestionDto(Guid Id, string Title, string Description, string Scope,
-	string Visibility, DateTimeOffset CreatedAt, Guid? StandardId, Guid? DivisionId, string? SenderName = null);
+	string Visibility, DateTimeOffset CreatedAt, Guid? StandardId, Guid? DivisionId, string? SenderName = null,
+	string? Feedback = null);
+
+public sealed class FamilySuggestionQueueInput
+{
+	public Guid? BoardId { get; set; }
+	public Guid? MediumId { get; set; }
+	public Guid? ClassId { get; set; }
+	public Guid? DivisionId { get; set; }
+	public string? Scope { get; set; }
+	public string? Search { get; set; }
+	public int SkipCount { get; set; }
+	public int MaxResultCount { get; set; } = 100;
+}
+
+public sealed class FamilySuggestionFeedbackInput
+{
+	[Required, MaxLength(4000)] public string Feedback { get; set; } = string.Empty;
+}
 
 public sealed class FamilyAppointmentInput
 {
@@ -67,7 +85,8 @@ public interface IFamilySuggestionAppService : IApplicationService
 	Task<FamilySuggestionDto> CreateAsync(FamilySuggestionInput input);
 	Task<PagedResultDto<FamilySuggestionDto>> GetMineAsync(int skipCount, int maxResultCount);
 	Task<FamilySuggestionDto> GetMineAsync(Guid id);
-	Task<PagedResultDto<FamilySuggestionDto>> GetQueueAsync(int skipCount, int maxResultCount);
+	Task<PagedResultDto<FamilySuggestionDto>> GetQueueAsync(FamilySuggestionQueueInput input);
+	Task<FamilySuggestionDto> SendFeedbackAsync(Guid id, FamilySuggestionFeedbackInput input);
 	Task<FamilySuggestionDto> GetQueueAsync(Guid id);
 }
 

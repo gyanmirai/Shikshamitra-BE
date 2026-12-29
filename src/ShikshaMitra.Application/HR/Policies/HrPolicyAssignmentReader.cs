@@ -16,9 +16,9 @@ namespace ShikshaMitra.HR.Policies;
 [RemoteService(false)]
 public class HrPolicyAssignmentReader(
 	IRepository<HrPolicyAssignment, Guid> repository,
-	HrPolicyResolver policyResolver,
+	Lazy<HrPolicyResolver> policyResolver,
 	HrPolicyAssignmentEnricher assignmentEnricher,
-	IEmployeeAuthorizationService employeeAuthorization)
+	Lazy<IEmployeeAuthorizationService> employeeAuthorization)
 	: ApplicationService, ITransientDependency
 {
 	public async Task<PagedResultDto<HrPolicyAssignmentDto>> GetListAsync(PolicyListRequestDto input)
@@ -87,8 +87,8 @@ public class HrPolicyAssignmentReader(
 
 	public async Task<EffectiveEmployeePoliciesDto> GetEffectivePoliciesAsync(Guid employeeId, DateTime date)
 	{
-		await employeeAuthorization.CheckEmployeeScopeAccessAsync(employeeId);
-		var resolved = await policyResolver.ResolveAsync(employeeId, date);
+		await employeeAuthorization.Value.CheckEmployeeScopeAccessAsync(employeeId);
+		var resolved = await policyResolver.Value.ResolveAsync(employeeId, date);
 		var dto = ToEffectivePoliciesDto(resolved);
 		await assignmentEnricher.EnrichEffectiveTargetDisplayNamesAsync(dto);
 		return dto;
@@ -97,9 +97,9 @@ public class HrPolicyAssignmentReader(
 	public async Task<EffectiveEmployeePoliciesDto> GetPreviewAsync(PolicyAssignmentPreviewRequestDto input)
 	{
 		if (input.EmployeeId is Guid employeeId)
-			await employeeAuthorization.CheckEmployeeScopeAccessAsync(employeeId);
+			await employeeAuthorization.Value.CheckEmployeeScopeAccessAsync(employeeId);
 
-		var resolved = await policyResolver.ResolvePreviewAsync(
+		var resolved = await policyResolver.Value.ResolvePreviewAsync(
 			input.EmployeeId,
 			input.GroupId,
 			input.Date,
@@ -127,14 +127,14 @@ public class HrPolicyAssignmentReader(
 		if (targetType == HrPolicyAssignmentTargetType.Employee && input.SampleEmployeeId.HasValue && input.SampleEmployeeId != employeeId)
 			throw new BusinessException(HRErrorCodes.HrPolicyAssignmentTargetInvalid);
 		if (employeeId.HasValue)
-			await employeeAuthorization.CheckEmployeeScopeAccessAsync(employeeId.Value);
+			await employeeAuthorization.Value.CheckEmployeeScopeAccessAsync(employeeId.Value);
 		Guid? groupId = targetType == HrPolicyAssignmentTargetType.Group ? Guid.Parse(proposal.TargetKey) : null;
-		var current = await policyResolver.ResolvePreviewAsync(employeeId, groupId, input.Date, proposal.AcademicYearId);
+		var current = await policyResolver.Value.ResolvePreviewAsync(employeeId, groupId, input.Date, proposal.AcademicYearId);
 		var draft = new HrPolicyAssignment(input.AssignmentId ?? Guid.Empty, CurrentTenant.Id, proposal.AcademicYearId,
 			targetType, proposal.TargetKey, proposal.TargetDisplayName, proposal.AttendancePolicyId,
 			proposal.PayrollPolicyId, proposal.LeavePolicyId, proposal.EffectiveFrom, proposal.EffectiveTo,
 			proposal.IsActive, proposal.Priority, proposal.AssignmentReason);
-		var proposed = await policyResolver.ResolvePreviewAsync(employeeId, groupId, input.Date, proposal.AcademicYearId,
+		var proposed = await policyResolver.Value.ResolvePreviewAsync(employeeId, groupId, input.Date, proposal.AcademicYearId,
 			proposedAssignment: draft, replacedAssignmentId: input.AssignmentId);
 		// New IDs are allocated only by the real write. Never pretend a temporary
 		// ID can resolve the final deterministic-ID tie breaker.

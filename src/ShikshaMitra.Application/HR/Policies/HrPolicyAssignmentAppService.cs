@@ -12,7 +12,7 @@ namespace ShikshaMitra.HR.Policies;
 [Authorize]
 public class HrPolicyAssignmentAppService(
 	HrPolicyAssignmentReader reader,
-	HrPolicyAssignmentWorkflow workflow)
+	Lazy<HrPolicyAssignmentWorkflow> workflow)
 	: ApplicationService, IHrPolicyAssignmentAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.View)]
@@ -25,27 +25,27 @@ public class HrPolicyAssignmentAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Assign)]
 	public Task<HrPolicyAssignmentDto> CreateAsync(CreateUpdateHrPolicyAssignmentDto input) =>
-		workflow.CreateAsync(input);
+		workflow.Value.CreateAsync(input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Assign)]
 	public Task<HrPolicyAssignmentDto> UpdateAsync(Guid id, CreateUpdateHrPolicyAssignmentDto input) =>
-		workflow.UpdateAsync(id, input);
+		workflow.Value.UpdateAsync(id, input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Assign)]
 	public Task<HrPolicyAssignmentDto> UpsertEmployeeOverrideAsync(UpsertEmployeePolicyOverrideDto input) =>
-		workflow.UpsertEmployeeOverrideAsync(input);
+		workflow.Value.UpsertEmployeeOverrideAsync(input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Assign)]
 	public Task DisableEmployeeOverrideAsync(DisableEmployeePolicyOverrideDto input) =>
-		workflow.DisableEmployeeOverrideAsync(input);
+		workflow.Value.DisableEmployeeOverrideAsync(input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.PreviewImpact)]
 	public Task<HrPolicyImpactPreviewDto> PreviewImpactAsync(HrPolicyAssignmentImpactPreviewRequestDto input) =>
-		workflow.PreviewImpactAsync(input);
+		workflow.Value.PreviewImpactAsync(input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.Assign)]
 	public Task DeleteAsync(Guid id) =>
-		workflow.DeleteAsync(id);
+		workflow.Value.DeleteAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.View)]
 	public Task<EffectiveEmployeePoliciesDto> GetEffectivePoliciesAsync(Guid employeeId, DateTime date) =>

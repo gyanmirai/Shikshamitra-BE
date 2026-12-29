@@ -21,15 +21,14 @@ namespace ShikshaMitra.HR.Payroll.Templates;
 
 [RemoteService(false)]
 public partial class SalaryTemplateAppService(
-	IRepository<SalaryStructureTemplate, Guid> templateRepository,
-	IRepository<SalaryStructureTemplateVersion, Guid> versionRepository,
-	IEarningComponentRepository earningComponentRepository,
-	IDeductionComponentRepository deductionComponentRepository,
-	SalaryTemplateCalculationService calculationService,
-	SalaryTemplatePreviewProofService previewProofService,
+	Lazy<IRepository<SalaryStructureTemplate, Guid>> templateRepository,
+	Lazy<IRepository<SalaryStructureTemplateVersion, Guid>> versionRepository,
+	Lazy<ISalaryTemplateReadStore> readStore,
+	Lazy<SalaryTemplateCalculationService> calculationService,
+	Lazy<SalaryTemplatePreviewProofService> previewProofService,
 	IAsyncQueryableExecuter asyncExecuter,
-	IClock clock, IEmployeeAuthorizationService employeeAuthorizationService,
-	IPayrollInputRevisionStore fence) : ApplicationService, ISalaryTemplateAppService
+	IClock clock, Lazy<IEmployeeAuthorizationService> employeeAuthorizationService,
+	Lazy<IPayrollInputRevisionStore> fence) : ApplicationService, ISalaryTemplateAppService
 {
 	private const string CanonicalEsiComponentName = "Employee State Insurance (ESI) - Auto";
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.Add)]
@@ -37,12 +36,12 @@ public partial class SalaryTemplateAppService(
 	public virtual async Task<SalaryTemplateDto> CreateAsync(SaveSalaryTemplateDto input)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.Add);
-		await fence.LockAsync();
+		await fence.Value.LockAsync();
 		var replay = await FindIdempotentSaveAsync(input.IdempotencyKey);
 		if (replay != null)
 		{
 			EnsureEsiAssignmentMatchesReplay(replay, input);
-			previewProofService.Validate(input.PreviewToken, PreviewBinding(ToPreview(input)), replay: true);
+			previewProofService.Value.Validate(input.PreviewToken, PreviewBinding(ToPreview(input)), replay: true);
 			return await ReadAsync(replay.TemplateId);
 		}
 
@@ -54,14 +53,14 @@ public partial class SalaryTemplateAppService(
 		var version = NewVersion(template, 1, rules, input);
 		version.Publish(clock.Now);
 		template.MarkPublished(1);
-		var hasDefault = await asyncExecuter.AnyAsync((await templateRepository.GetQueryableAsync()).Where(x => x.IsDefault));
+		var hasDefault = await asyncExecuter.AnyAsync((await templateRepository.Value.GetQueryableAsync()).Where(x => x.IsDefault));
 		if (!hasDefault)
 		{
 			template.SetDefault(true);
 		}
 
-		await templateRepository.InsertAsync(template, autoSave: false);
-		await versionRepository.InsertAsync(version, autoSave: false);
+		await templateRepository.Value.InsertAsync(template, autoSave: false);
+		await versionRepository.Value.InsertAsync(version, autoSave: false);
 		await UnitOfWorkManager.Current!.SaveChangesAsync();
 		return Map(template, [version]);
 	}
@@ -71,14 +70,14 @@ public partial class SalaryTemplateAppService(
 	public virtual async Task<SalaryTemplateDto> UpdateAsync(Guid id, SaveSalaryTemplateDto input)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.Edit);
-		await fence.LockAsync();
-		var template = await templateRepository.GetAsync(id);
+		await fence.Value.LockAsync();
+		var template = await templateRepository.Value.GetAsync(id);
 		EnsureNotArchived(template);
 		var replay = await FindIdempotentSaveAsync(input.IdempotencyKey, id);
 		if (replay != null)
 		{
 			EnsureEsiAssignmentMatchesReplay(replay, input);
-			previewProofService.Validate(input.PreviewToken, PreviewBinding(ToPreview(input, id)), replay: true);
+			previewProofService.Value.Validate(input.PreviewToken, PreviewBinding(ToPreview(input, id)), replay: true);
 			return await ReadAsync(id);
 		}
 
@@ -114,12 +113,12 @@ public partial class SalaryTemplateAppService(
 		{
 			version = NewVersion(template, template.ReserveNextVersion(), rules, input);
 			version.Publish(clock.Now);
-			await versionRepository.InsertAsync(version, autoSave: false);
+			await versionRepository.Value.InsertAsync(version, autoSave: false);
 		}
 
 		template.MarkPublished(version.VersionNumber);
-		await templateRepository.UpdateAsync(template, autoSave: false);
-		await versionRepository.UpdateAsync(version, autoSave: false);
+		await templateRepository.Value.UpdateAsync(template, autoSave: false);
+		await versionRepository.Value.UpdateAsync(version, autoSave: false);
 		await UnitOfWorkManager.Current!.SaveChangesAsync();
 		return await ReadAsync(id);
 	}
@@ -143,10 +142,10 @@ public partial class SalaryTemplateAppService(
 		var preview = ToPreview(input, templateId);
 		ValidatePreviewInput(preview);
 		SalaryTemplateCalculator.ValidateRules(MapRules(preview.Rules));
-		previewProofService.Validate(input.PreviewToken, PreviewBinding(preview));
+		previewProofService.Value.Validate(input.PreviewToken, PreviewBinding(preview));
 		var result = await CalculatePreviewAsync(preview);
 		EnsureSampleCanActivate(result);
-		previewProofService.Validate(input.PreviewToken, PreviewBinding(preview), result);
+		previewProofService.Value.Validate(input.PreviewToken, PreviewBinding(preview), result);
 	}
 
 	private static void EnsureSampleCanActivate(SalaryTemplateCalculationDto result)
@@ -172,7 +171,7 @@ public partial class SalaryTemplateAppService(
 	private async Task EnsureNameAvailableAsync(string name, Guid? excludedId = null)
 	{
 		var normalized = name.Trim().ToLower();
-		if (await asyncExecuter.AnyAsync((await templateRepository.GetQueryableAsync()).Where(x =>
+		if (await asyncExecuter.AnyAsync((await templateRepository.Value.GetQueryableAsync()).Where(x =>
 			x.Id != excludedId && x.Name.ToLower() == normalized)))
 		{
 			throw new BusinessException("HR:Payroll:SalaryTemplateNameExists").WithData("name", name);
@@ -180,7 +179,7 @@ public partial class SalaryTemplateAppService(
 	}
 
 	private async Task<SalaryStructureTemplateVersion?> FindIdempotentSaveAsync(string key, Guid? templateId = null) =>
-		await asyncExecuter.FirstOrDefaultAsync((await versionRepository.GetQueryableAsync()).Where(x =>
+		await asyncExecuter.FirstOrDefaultAsync((await versionRepository.Value.GetQueryableAsync()).Where(x =>
 			x.SaveOperationKey == key && (!templateId.HasValue || x.TemplateId == templateId.Value)));
 
 	private static void EnsureNotArchived(SalaryStructureTemplate template)

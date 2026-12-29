@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-27
+updated_on: 2026-12-28
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -89,6 +89,21 @@ On a disposable PostgreSQL school, use a real bearer token to check both endpoin
 Expect HTTP 403 while denied and the original authorized rows after removal.
 Use the same token to verify account deactivation, school suspension, an unrelated school header, and a second school's employee excluded from both the count and the page.
 For [cold startup](../../common/testing/api-performance-diagnostics.md#cold-startup), measure the immediate authenticated page separately from a fresh password grant.
+
+Run [HrReadActivation_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/HrReadActivation_Tests.cs) with `ApplicationServiceProxy_Tests` and `RepositoryRegistration_Tests` after changing HR service dependencies.
+The activation tests use the host container to catch unrelated workflows and repositories constructed before a read starts, and check that the service interface retains ABP unit of work interception.
+Resolve optional dependencies through the current scope so writes retain the same permissions, tenant and transaction.
+Time the first request and a repeat on the same host, keeping the page order fixed because services can reuse generated proxy types.
+Compare service construction separately from the complete request to catch work that moved into the read itself.
+On a fresh host, open Professional Tax and the template component catalog together, then load the template list.
+Repeat with the earning and deduction lists visited first.
+Verify the [template read store](architecture.md#payroll-dependency-graph) keeps unit of work interception, tenant isolation and cancellation, and that the following list also skips generic template repositories.
+For ESI and PF, verify that opening configuration and rule lists skips payroll invalidation, archive checks and eligibility history.
+For ESI, check that a disabled preview needs no payroll roster and a configured but empty school still contributes its policies, earnings and treatments to the preview fingerprint.
+Run [CalendarReadActivation_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Calendar/CalendarReadActivation_Tests.cs) alongside calendar audience and group management tests.
+School-wide readers skip group resolution, while scoped readers still need the same employee membership rules and exclusions.
+Check both the calendar list and item details with scoped access.
+Keep the ESI default configuration check on first read and verify that saving settings still protects locked payroll periods.
 
 Use `SeededAttendanceCalendar.WorkingDay` for ordinary attendance tracking scenarios.
 Run tests that change school holidays or create overlapping academic years with `IClassFixture<IsolatedHrCalendarTestFactory>` in the API collection.
@@ -568,6 +583,12 @@ When profiling saves, use `LibraryReceivingEvidenceIntegrity_Tests` to verify de
 Run `Completed_insights_count_corrections_and_plans_without_reading_private_evidence` with a freshly migrated loopback `teacher_pilot_tests_*` database in `TEACHER_PILOT_TEST_POSTGRES`.
 The test covers 2,300 completed appraisals including 1,150 corrected ratings and completed plans.
 Collect cold and warm timings separately and check that the insights queries select no narrative evidence or workflow JSON.
+Run `Onboarding_column_pages_should_bound_application_reads_as_the_school_grows` with an empty disposable loopback `reporting_tests_*` database in `HR_REPORTING_TEST_POSTGRES`.
+The fixture checks 500, 2,000 and 10,000 synthetic applications at two concurrent HTTP requests, including deep pages.
+Use detailed console output to compare elapsed milliseconds, average process allocations and reads touching the applications table.
+The eligible population, filtered count and requested page should take at most three application reads per request.
+Run `HrOperationalTableQuery_UnitTests`, `HrOperationalTableQueryApi_Tests` and `EmployeeOnboardingPermissionApi_Tests` for comparison semantics, workbook parity, tenant isolation and school scope.
+
 Run `Filtered_page_should_bound_allocations_and_preserve_stable_ties_across_batches` with a separate disposable `reporting_tests_*` database in `HR_REPORTING_TEST_POSTGRES`.
 It checks filtered paging over 10,000 rows and compares all 6,666 matching codes in both sorted and source order in the downloaded workbooks.
 It verifies that EF tracks at most ten output pages at a save and that an interruption on the second batch rolls back the first.

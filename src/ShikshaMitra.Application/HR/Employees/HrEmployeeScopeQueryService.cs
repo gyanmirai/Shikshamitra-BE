@@ -13,11 +13,11 @@ namespace ShikshaMitra.HR.Employees;
 
 [RemoteService(false)]
 public class HrEmployeeScopeQueryService(
-	IRepository<EmployeeOrganizationAssignment, Guid> employeeOrganizationAssignmentRepository,
-	IEmployeeAttendanceRepository employeeAttendanceRepository,
+	Lazy<IRepository<EmployeeOrganizationAssignment, Guid>> employeeOrganizationAssignmentRepository,
+	Lazy<IEmployeeAttendanceRepository> employeeAttendanceRepository,
 	HrUserScopeAccessService hrScopeAccessService,
 	HrMediumStageScopeReader stageScopeReader,
-	HrEmployeeScopedQueryBuilder scopedQueryBuilder)
+	Lazy<HrEmployeeScopedQueryBuilder> scopedQueryBuilder)
 	: ApplicationService, ITransientDependency
 {
 	public async Task<List<Guid>> GetAccessibleStageIdsAsync(UserScopeContext scope)
@@ -31,7 +31,7 @@ public class HrEmployeeScopeQueryService(
 		// Removing an assignment must not reopen completed onboarding as a creator-owned draft.
 		using (DataFilter.Disable<ISoftDelete>())
 		{
-			return await employeeOrganizationAssignmentRepository.AnyAsync(x =>
+			return await employeeOrganizationAssignmentRepository.Value.AnyAsync(x =>
 				x.TenantId == tenantId && x.EmployeeId == employeeId);
 		}
 	}
@@ -44,7 +44,7 @@ public class HrEmployeeScopeQueryService(
 	public async Task<IQueryable<Employee>> BuildScopedEmployeeQueryAsync(
 		UserScopeContext scope,
 		HrEmployeeScopeOptions? options = null)
-		=> await scopedQueryBuilder.BuildAsync(scope, options);
+		=> await scopedQueryBuilder.Value.BuildAsync(scope, options);
 
 	public async Task<Dictionary<Guid, List<Guid>>> BuildEmployeeStageLookupAsync(
 		IEnumerable<Guid> employeeIds,
@@ -56,12 +56,8 @@ public class HrEmployeeScopeQueryService(
 			return new Dictionary<Guid, List<Guid>>();
 		}
 
-		var assignmentQuery = await employeeOrganizationAssignmentRepository.GetQueryableAsync();
-
-		var rows = await AsyncExecuter.ToListAsync(
-			assignmentQuery
-				.Where(x => ids.Contains(x.EmployeeId))
-				.Select(x => new { x.EmployeeId, x.EducationMediumStageId }));
+		var rows = await AsyncExecuter.ToListAsync(StageRows(
+			await employeeOrganizationAssignmentRepository.Value.GetQueryableAsync(), ids));
 
 		if (academicYearId.HasValue)
 		{
@@ -81,11 +77,16 @@ public class HrEmployeeScopeQueryService(
 				x => x.Select(y => y.EducationMediumStageId).Distinct().ToList());
 	}
 
+	internal sealed record StageRow(Guid EmployeeId, Guid EducationMediumStageId);
+
+	internal static IQueryable<StageRow> StageRows(IQueryable<EmployeeOrganizationAssignment> query, List<Guid> ids) =>
+		query.Where(x => ids.Contains(x.EmployeeId)).Select(x => new StageRow(x.EmployeeId, x.EducationMediumStageId));
+
 	public async Task<IQueryable<EmployeeAttendance>> BuildScopedAttendanceQueryAsync(
 		UserScopeContext scope,
 		Guid? educationMediumStageId = null)
 	{
-		var attendanceQuery = await employeeAttendanceRepository.GetQueryableAsync();
+		var attendanceQuery = await employeeAttendanceRepository.Value.GetQueryableAsync();
 		return await ApplyScopedAttendanceFilterAsync(attendanceQuery, scope, educationMediumStageId);
 	}
 

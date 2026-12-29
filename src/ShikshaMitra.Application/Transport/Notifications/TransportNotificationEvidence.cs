@@ -54,14 +54,14 @@ public sealed class TransportNotificationEvidence(ICurrentTenant tenant, ITenant
 
 	internal async Task<NotificationSourceSnapshot> SnapshotAsync(NotificationIntentContext context,
 		NotificationSourceScopeDto? scope, IReadOnlyList<NotificationRecipientRefDto> recipients, DateTimeOffset? expires = null,
-		Dictionary<string, NotificationVariableValueDto>? variables = null)
+		Dictionary<string, NotificationVariableValueDto>? variables = null, string? relativeLink = null)
 	{
 		if (scope == null || recipients.Count == 0) return Unavailable(context);
 		var school = tenant.Name ?? (await tenants.FindAsync(context.TenantId))?.Name;
 		if (string.IsNullOrWhiteSpace(school)) return Unavailable(context);
 		variables ??= new();
 		variables["school_name"] = new(NotificationVariableType.Text, school);
-		return new(true, null, context.SourceRevision, "/dashboard?openNotifications=1",
+		return new(true, null, context.SourceRevision, relativeLink ?? "/dashboard?openNotifications=1",
 			variables, recipients, expires, [new(scope, recipients)]);
 	}
 

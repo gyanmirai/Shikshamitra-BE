@@ -323,6 +323,72 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
         await verify.CompleteAsync();
     }
 
+    [Theory]
+    [InlineData(FinanceAuditActions.Adjustment)]
+    [InlineData(FinanceAuditActions.Delete)]
+    [InlineData(FinanceAuditActions.Reject)]
+    public async Task Pending_adjustment_can_be_replaced_deleted_or_rejected_with_an_audit_entry(string action)
+    {
+        const string grNumber = "GR-QA-PENDING";
+        var (maker, student, source, _, _) = await SeedAsync(administrator: false, grNumber: grNumber, grNo: 4817);
+        var (checker, _, _, _, _) = await SeedAsync(administrator: true);
+        using var creator = CreateClientAs(maker);
+        creator.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+            $"{Add},{View},{ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Delete}");
+        using var created = await creator.PostAsJsonAsync(CreateUrl, new CreateFeeAdjustmentDto
+        {
+            IdempotencyKey = Guid.NewGuid().ToString("N"), StudentId = student,
+            Reason = "Request awaiting a decision",
+            SourceLines = [new() { DueFeeId = source, Amount = 10 }],
+        }, JsonOptions);
+        created.StatusCode.ShouldBe(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        var requestId = (await created.Content.ReadFromJsonAsync<FeeAdjustmentDetailDto>(JsonOptions))!.Id;
+        var path = $"/api/fee-adjustments/{requestId}";
+        var auditedId = requestId;
+
+        if (action == FinanceAuditActions.Reject)
+        {
+            using var reviewer = CreateClientAs(checker);
+            reviewer.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "admin");
+            reviewer.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+                $"{View},{ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Reject}");
+            using var rejected = await reviewer.PostAsJsonAsync($"{path}/reject",
+                new RejectFeeAdjustmentDto { Message = "Not supported by the request" }, JsonOptions);
+            rejected.StatusCode.ShouldBe(HttpStatusCode.OK, await rejected.Content.ReadAsStringAsync());
+        }
+        else if (action == FinanceAuditActions.Delete)
+        {
+            using var deleted = await creator.DeleteAsync(path);
+            deleted.StatusCode.ShouldBe(HttpStatusCode.NoContent, await deleted.Content.ReadAsStringAsync());
+        }
+        else
+        {
+            using var replaced = await creator.PutAsJsonAsync(
+                $"{path}?academicYearId={Factory.SeededAcademicYearId}", new UpdateFeeAdjustmentDto
+                {
+                    IdempotencyKey = Guid.NewGuid().ToString("N"), StudentId = student,
+                    Reason = "Corrected request amount",
+                    SourceLines = [new() { DueFeeId = source, Amount = 20 }],
+                }, JsonOptions);
+            replaced.StatusCode.ShouldBe(HttpStatusCode.OK, await replaced.Content.ReadAsStringAsync());
+            auditedId = (await replaced.Content.ReadFromJsonAsync<FeeAdjustmentDetailDto>(JsonOptions))!.Id;
+            auditedId.ShouldNotBe(requestId);
+        }
+
+        using var scope = Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        using var tenant = services.GetRequiredService<ICurrentTenant>().Change(TenantId);
+        using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+        var entry = (await services.GetRequiredService<IRepository<FinanceAuditEvent, Guid>>().GetListAsync(item =>
+            item.EntityId == auditedId && item.EntityType == FinanceAuditEntityTypes.FeeAdjustment &&
+            item.Action == action)).ShouldHaveSingleItem();
+        entry.StudentId.ShouldBe(student);
+        entry.StudentNameSnapshot.ShouldBe("Adjustment Student");
+        entry.StudentGrNoSnapshot.ShouldBe("4817");
+        (await services.GetRequiredService<IDueFeeRepository>().GetAsync(source)).OutstandingAmount.ShouldBe(500m);
+        await uow.CompleteAsync();
+    }
+
     private async Task<(Guid Actor, Guid Student, Guid Source, Guid Destination, Guid LaterDestination)> SeedAsync(
         bool administrator, string? grNumber = null, int? grNo = null)
     {

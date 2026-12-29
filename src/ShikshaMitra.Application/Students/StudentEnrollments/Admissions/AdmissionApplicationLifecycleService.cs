@@ -35,15 +35,16 @@ public class AdmissionApplicationLifecycleService(
 	: ApplicationService, ITransientDependency
 {
 	public Task<AdmissionApplicationDto> StartAsync(Guid applicantId, Guid offeringId, Guid? inquiryId) =>
-		StartCoreAsync(applicantId, offeringId, inquiryId, allowRecordsReturn: false, allowSpecialRegistration: false);
+		StartCoreAsync(applicantId, offeringId, inquiryId, allowLegacyFixture: false, allowSpecialRegistration: false);
 
-	internal Task<AdmissionApplicationDto> StartForReturnAsync(Guid applicantId, Guid offeringId) =>
-		StartCoreAsync(applicantId, offeringId, null, allowRecordsReturn: true, allowSpecialRegistration: false);
+	// Used only by integration fixtures to seed historical direct applications.
+	internal Task<AdmissionApplicationDto> StartLegacyDirectFixtureAsync(Guid applicantId, Guid offeringId) =>
+		StartCoreAsync(applicantId, offeringId, null, allowLegacyFixture: true, allowSpecialRegistration: false);
 
 	internal Task<AdmissionApplicationDto> StartForSpecialRegistrationAsync(Guid applicantId, Guid offeringId) =>
-		StartCoreAsync(applicantId, offeringId, null, allowRecordsReturn: false, allowSpecialRegistration: true);
+		StartCoreAsync(applicantId, offeringId, null, allowLegacyFixture: false, allowSpecialRegistration: true);
 
-	private async Task<AdmissionApplicationDto> StartCoreAsync(Guid applicantId, Guid offeringId, Guid? inquiryId, bool allowRecordsReturn, bool allowSpecialRegistration)
+	private async Task<AdmissionApplicationDto> StartCoreAsync(Guid applicantId, Guid offeringId, Guid? inquiryId, bool allowLegacyFixture, bool allowSpecialRegistration)
 	{
 		var requestedInquiryId = inquiryId;
 		var existing = await FindExistingAsync(applicantId, offeringId);
@@ -63,7 +64,7 @@ public class AdmissionApplicationLifecycleService(
 			existing = await FindExistingAsync(applicantId, offeringId);
 			if (existing != null) return await MapExistingAsync(existing, requestedInquiryId);
 		}
-		if (inquiry == null && !allowRecordsReturn && !allowSpecialRegistration)
+		if (inquiry == null && !allowLegacyFixture && !allowSpecialRegistration)
 			throw new BusinessException(AdmissionErrorCodes.DirectRegistrationEntryNotAllowed,
 				"Start with an Inquiry, or use the Registration entry for a configured RTE, Management, or Staff Offering.");
 		if (offering.EntryMode == AdmissionEntryMode.Inquiry && inquiry == null)
@@ -107,7 +108,7 @@ public class AdmissionApplicationLifecycleService(
 		await LazyServiceProvider.LazyGetRequiredService<AdmissionEffectiveFormResolver>().FreezeAsync(application, formInstance, inquiry, form, applicant);
 		await PersistAsync(application, workflowInstance, stages, formInstance,
 			await CreateInitialValuesAsync(applicant, formInstance, inquiry), inquiryId, workflow, entryInstance);
-		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService>().GetForApplicationAsync(application);
+		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService>().EnsureNoReturnHandoffAsync(application);
 		return AdmissionApplicationMapper.ToDto(application);
 	}
 

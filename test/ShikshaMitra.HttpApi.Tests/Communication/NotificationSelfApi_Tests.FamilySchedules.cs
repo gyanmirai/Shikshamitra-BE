@@ -29,6 +29,7 @@ public partial class NotificationSelfApi_Tests
 		var id = Guid.NewGuid();
 		var registrationId = Guid.NewGuid();
 		var start = DateTime.UtcNow.Date.AddDays(2).AddHours(10);
+		var historyStart = start.AddDays(-5);
 		var key = SchoolScheduleRecurrence.Key(start);
 		var cancelledKey = SchoolScheduleRecurrence.Key(start.AddDays(1));
 		using (var scope = Factory.Services.CreateScope())
@@ -76,6 +77,24 @@ public partial class NotificationSelfApi_Tests
 			};
 			registration.Save(registrationEntry);
 			db.Add(registrationEntry);
+			foreach (var kind in new[] { "Meeting", "Event" })
+			{
+				var historyId = Guid.NewGuid();
+				var historyEntry = new SchoolSchedule(historyId, tenantId, Factory.SeededAcademicYearId,
+					Guid.Parse(TestAuthHandler.TestUserId), DateTimeOffset.UtcNow);
+				var historyState = new SchoolScheduleState
+				{
+					Form = new SchoolScheduleInput
+					{
+						Id = historyId, Kind = kind, Title = "Past " + kind, TimeZone = "Asia/Kolkata",
+						StartLocal = historyStart, EndLocal = historyStart.AddHours(1),
+						Repeat = kind == "Meeting" ? new SchoolScheduleRepeat { Frequency = "Daily", Count = 2, EndMode = "After" } : null
+					},
+					Invitees = state.Invitees
+				};
+				historyState.Save(historyEntry);
+				db.Add(historyEntry);
+			}
 			await uow.CompleteAsync();
 		}
 
@@ -96,6 +115,21 @@ public partial class NotificationSelfApi_Tests
 		Assert.Null(cancelled.Description);
 		var other = await parent.GetFromJsonAsync<FamilySchoolScheduleList>(Window(uninvitedChild), JsonOptions);
 		Assert.DoesNotContain(other!.Items, item => item.Id == id);
+		var before = DateTime.UtcNow.Date;
+		var history = await parent.GetFromJsonAsync<FamilySchoolSchedulePage>(
+			$"{route}/past?studentId={secondChild}&before={before:yyyy-MM-dd}&page=1&pageSize=1", JsonOptions);
+		Assert.Equal(3, history!.TotalCount);
+		Assert.Equal(SchoolScheduleRecurrence.Key(historyStart.AddDays(1)), Assert.Single(history.Items).OccurrenceKey);
+		var previous = await parent.GetFromJsonAsync<FamilySchoolSchedulePage>(
+			$"{route}/past?studentId={secondChild}&before={before:yyyy-MM-dd}&page=2&pageSize=1", JsonOptions);
+		Assert.Equal(SchoolScheduleRecurrence.Key(historyStart), Assert.Single(previous!.Items).OccurrenceKey);
+		var last = await parent.GetFromJsonAsync<FamilySchoolSchedulePage>(
+			$"{route}/past?studentId={secondChild}&before={before:yyyy-MM-dd}&page=9&pageSize=1", JsonOptions);
+		Assert.Equal(3, last!.Page);
+		Assert.NotEqual(previous.Items[0].Id, Assert.Single(last.Items).Id);
+		var emptyHistory = await parent.GetFromJsonAsync<FamilySchoolSchedulePage>(
+			$"{route}/past?studentId={uninvitedChild}&before={before:yyyy-MM-dd}", JsonOptions);
+		Assert.Equal(0, emptyHistory!.TotalCount);
 		using var denied = await parent.GetAsync(Detail(uninvitedChild));
 		Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
 

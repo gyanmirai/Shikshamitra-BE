@@ -19,31 +19,42 @@ namespace ShikshaMitra.Students.Records;
 public partial class StudentRecordTransitionAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
+	public Task<StudentRecordTransitionPreviewDto> PreviewSchoolExitAsync(StudentRecordTransitionBatchInput input)
+	{
+		EnsureSchoolExitBatch(input);
+		return PreviewAsync(input);
+	}
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
+	public Task<StudentRecordTransitionBatchResultDto> SubmitSchoolExitBatchAsync(StudentRecordTransitionBatchInput input)
+	{
+		EnsureSchoolExitBatch(input);
+		return SubmitBatchAsync(input);
+	}
+	private static void EnsureSchoolExitBatch(StudentRecordTransitionBatchInput input)
+	{
+		if (input.Items?.Any(item => !StudentSchoolExitOutstanding.IsExit(item.Outcome)) == true)
+			throw new BusinessException("Students:Records:InvalidTransition").WithData("Reason", "School Exit is the supported transition for new requests.");
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
 	public async Task<StudentRecordTransitionPreviewDto> PreviewAsync(StudentRecordTransitionBatchInput input)
 	{
 		ValidateBatch(input, requireKey: false);
+		EnsureSchoolExitBatch(input);
 		var policy = await policies.ResolveAsync(input.AcademicYearId);
 		var result = new StudentRecordTransitionPreviewDto { PolicyVersionId = policy.VersionId, BatchExceptionMode = policy.Policy.Transitions.BatchExceptionMode };
-		var proposed = new List<StudentRecordTransitionInput>();
-		foreach (var command in await readiness.Value.OrderCohortAsync(input.Items))
+		var directSchoolExit = (await access.GetDatabaseRoleNamesAsync()).Contains("admin", StringComparer.OrdinalIgnoreCase);
+		var changeRule = policy.Policy.Changes["Status"];
+		foreach (var command in input.Items)
 		{
-			var ruleJson = command.TargetAcademicYearId.HasValue && command.TargetStandardId.HasValue && command.TargetDivisionId.HasValue ? await readiness.Value.CaptureRollRuleAsync(command) : "null";
-			var classScope = ShikshaMitra.Students.StudentEnrollments.Onboarding.StudentOnboardingRollRuleReader.Parse(ruleJson) is { } rule && ShikshaMitra.Students.StudentEnrollments.Onboarding.OnboardingRuleConfiguration.Text(rule, "numberingScope") == "class";
-			var reserved = proposed.Where(x => x.TargetAcademicYearId == command.TargetAcademicYearId && x.TargetStandardId == command.TargetStandardId && (classScope || x.TargetDivisionId == command.TargetDivisionId)).Where(x => x.RollNumber.HasValue).Select(x => x.RollNumber!.Value);
-			var row = await readiness.Value.PreviewAsync(input.AcademicYearId, command, policy.Policy, false, cohortReservations: reserved);
-			var changeRule = policy.Policy.Changes[command.Outcome is "Promote" or "Repeat" ? "Placement" : "Status"];
-			var effectiveDays = (command.EffectiveDate.Date - AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now)).TotalDays;
-			row.ApprovalRequired = row.OutstandingItems.Count > 0 || changeRule.RequiresApproval(effectiveDays < 0, effectiveDays > 0, command.Outcome == "Return");
-			if (row.OutstandingItems.Count > 0 && (changeRule.Stages.Count == 0 || changeRule.Stages.Any(x => x.RoleNames.Count == 0)))
+			var row = await readiness.Value.PreviewAsync(input.AcademicYearId, command, policy.Policy, false);
+			row.ApprovalRequired = !directSchoolExit;
+			if (row.ApprovalRequired && (changeRule.Stages.Count == 0 || changeRule.Stages.Any(x => x.RoleNames.Count == 0)))
 			{
-				StudentRecordTransitionReadinessService.Add(row, "OutstandingApprovalNotConfigured", "Configure an authorized approval stage before requesting exit with outstanding items."); row.Ready = false;
+				StudentRecordTransitionReadinessService.Add(row, "OutstandingApprovalNotConfigured", "Configure an authorized approval stage before requesting school exit."); row.Ready = false;
 			}
 			result.Items.Add(row);
-			var accepted = JsonSerializer.Deserialize<StudentRecordTransitionInput>(JsonSerializer.Serialize(command))!;
-			accepted.RollNumber = row.ProposedRollNumber ?? command.RollNumber;
-			if (row.Ready) proposed.Add(accepted);
 		}
-		await readiness.Value.ValidateBatchCapacityAsync(proposed, result.Items);
 		result.ReadyCount = result.Items.Count(x => x.Ready); result.ExceptionCount = result.Items.Count - result.ReadyCount;
 		result.CanSubmit = result.ReadyCount > 0 && (result.BatchExceptionMode == "ReadyOnly" || result.ExceptionCount == 0);
 		return result;
@@ -54,12 +65,13 @@ public partial class StudentRecordTransitionAppService
 		try { return await SubmitBatchCoreAsync(input); }
 		catch (Exception exception) when (StudentOnboardingRollConflictMapper.IsSerializationConflict(exception))
 		{
-			throw new BusinessException(input.Items?.Any(x => x.TargetAcademicYearId.HasValue) == true ? "Students:Records:RollProposalChanged" : "Students:Records:ConcurrencyConflict");
+			throw new BusinessException("Students:Records:ConcurrencyConflict");
 		}
 	}
 	private async Task<StudentRecordTransitionBatchResultDto> SubmitBatchCoreAsync(StudentRecordTransitionBatchInput input)
 	{
 		ValidateBatch(input, requireKey: true);
+		EnsureSchoolExitBatch(input);
 		using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
 		var json = JsonSerializer.Serialize(input);
 		var batch = await batches.FindAsync(x => x.TenantId == CurrentTenant.Id && x.IdempotencyKey == input.IdempotencyKey.Trim());
@@ -73,8 +85,6 @@ public partial class StudentRecordTransitionAppService
 		foreach (var inputRow in input.Items)
 		{
 			var row = preview.Items.Single(x => x.StudentId == inputRow.StudentId);
-			if (row.Ready && row.RollAssignmentMode == "automatic" && inputRow.RollNumber != row.ProposedRollNumber)
-				throw new BusinessException("Students:Records:RollProposalChanged").WithData("StudentId", inputRow.StudentId).WithData("ProposedRollNumber", row.ProposedRollNumber!);
 			if (inputRow.StudentConcurrencyStamp != row.StudentConcurrencyStamp || inputRow.EnrollmentConcurrencyStamp != row.EnrollmentConcurrencyStamp)
 			{
 				StudentRecordTransitionReadinessService.Add(row, "StaleSnapshot", "Refresh the student preview before submitting."); row.Ready = false;
@@ -88,21 +98,19 @@ public partial class StudentRecordTransitionAppService
 			var source = await readiness.Value.GetSourceAsync(command.StudentId, input.AcademicYearId);
 			if (StudentSchoolExitOutstanding.IsExit(command.Outcome) && await readiness.Value.HasPendingSchoolExitAsync(command.StudentId, input.AcademicYearId))
 				throw new BusinessException("Students:Records:ExitAlreadyPending");
-			var rule = policy.Policy.Changes[command.Outcome is "Promote" or "Repeat" ? "Placement" : "Status"];
-			var days = (command.EffectiveDate.Date - AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now)).TotalDays;
-			var outstanding = preview.Items.Single(x => x.StudentId == command.StudentId).OutstandingItems.Count > 0;
-			var stages = outstanding || rule.RequiresApproval(days < 0, days > 0, command.Outcome == "Return") ? rule.Stages.Count : 0;
-			if (outstanding && (stages == 0 || rule.Stages.Any(x => x.RoleNames.Count == 0))) throw new BusinessException("Students:Records:OutstandingApprovalNotConfigured");
+			var rule = policy.Policy.Changes["Status"];
+			var row = preview.Items.Single(x => x.StudentId == command.StudentId);
+			var stages = row.ApprovalRequired ? rule.Stages.Count : 0;
 			var item = new StudentRecordTransition(GuidGenerator.Create(), CurrentTenant.Id.Value, batch.Id, source.Student.Id, input.AcademicYearId,
 				source.Enrollment.Id, command.Outcome, command.Reason, command.EffectiveDate, JsonSerializer.Serialize(command),
 				StudentRecordTransitionReadinessService.Capture(source.Student, source.Enrollment), policy.VersionId, policy.Policy.ToJson(), JsonSerializer.Serialize(rule),
 				CurrentUser.Id ?? throw new BusinessException("Students:Records:UserRequired"), stages);
-			if (command.TargetAcademicYearId.HasValue) item.CaptureOnboardingRollRule(await readiness.Value.CaptureRollRuleAsync(command));
+			if (StudentSchoolExitOutstanding.IsExit(command.Outcome) && !row.ApprovalRequired)
+				item.CaptureDirectSchoolExitEvidence(row.OutstandingEvidence);
 			await transitions.InsertAsync(item);
-			if (command.TargetAcademicYearId.HasValue && command.TargetStandardId.HasValue && command.TargetDivisionId.HasValue && command.RollNumber.HasValue)
-				await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.StudentEnrollments.Onboarding.StudentOnboardingRollRuleReader>()
-					.RecordIssuedAsync(command.TargetAcademicYearId.Value, command.TargetStandardId.Value, command.TargetDivisionId.Value, command.RollNumber.Value);
 			await events.InsertAsync(new(GuidGenerator.Create(), CurrentTenant.Id.Value, item.Id, CurrentUser.Id.Value, "Submitted", 0, command.Reason));
+			if (StudentSchoolExitOutstanding.IsExit(command.Outcome) && !row.ApprovalRequired)
+				await events.InsertAsync(new(GuidGenerator.Create(), CurrentTenant.Id.Value, item.Id, CurrentUser.Id.Value, "DirectExitAuthorized", 0, command.Reason));
 		}
 		await work.CompleteAsync();
 		await ApplyBatchAsync(batch.Id);
@@ -134,7 +142,7 @@ public partial class StudentRecordTransitionAppService
 		try
 		{
 			using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
-			var item = await GetScopedAsync(id); Match(item, input.ConcurrencyStamp);
+			var item = await GetScopedAsync(id); EnsureSupportedTransition(item); Match(item, input.ConcurrencyStamp);
 			if (!await IsStageApproverAsync(item)) throw new AbpAuthorizationException();
 			StudentRecordTransitionPreviewRowDto? outstanding = null;
 			if (StudentSchoolExitOutstanding.IsExit(item.Outcome))
@@ -162,7 +170,7 @@ public partial class StudentRecordTransitionAppService
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Approve)]
 	public async Task<StudentRecordTransitionDto> RejectAsync(Guid id, StudentRecordTransitionDecisionDto input)
 	{
-		var item = await GetScopedAsync(id); Match(item, input.ConcurrencyStamp);
+		var item = await GetScopedAsync(id); EnsureSupportedTransition(item); Match(item, input.ConcurrencyStamp);
 		if (!await IsStageApproverAsync(item)) throw new AbpAuthorizationException();
 		if (string.IsNullOrWhiteSpace(input.Remarks)) throw new BusinessException("Students:Records:ReasonRequired");
 		item.Reject(); await transitions.UpdateAsync(item, true);
@@ -173,19 +181,17 @@ public partial class StudentRecordTransitionAppService
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Add);
 		using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
-		var item = await GetScopedAsync(id); Match(item, input.ConcurrencyStamp);
+		var item = await GetScopedAsync(id); EnsureSupportedTransition(item); Match(item, input.ConcurrencyStamp);
 		if (item.RequestedBy != CurrentUser.Id) throw new AbpAuthorizationException();
 		if (string.IsNullOrWhiteSpace(input.Remarks)) throw new BusinessException("Students:Records:ReasonRequired");
-		var pendingRenewal = item.Status == "AwaitingRenewal";
-		if (pendingRenewal) await renewals.Value.CancelAsync(item);
-		item.Cancel(pendingRenewal); await transitions.UpdateAsync(item, true);
+		item.Cancel(); await transitions.UpdateAsync(item, true);
 		await events.InsertAsync(new(GuidGenerator.Create(), CurrentTenant.Id!.Value, id, CurrentUser.Id!.Value, "Cancelled", item.CurrentApprovalStage, input.Remarks));
 		await work.CompleteAsync(); return await ReadCommittedAsync(id);
 	}
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Apply)]
 	public async Task<StudentRecordTransitionDto> ApplyAsync(Guid id, StudentRecordTransitionDecisionDto input)
 	{
-		var item = await GetScopedAsync(id); Match(item, input.ConcurrencyStamp);
+		var item = await GetScopedAsync(id); EnsureSupportedTransition(item); Match(item, input.ConcurrencyStamp);
 		await application.Value.ApplyAsRecordedActorAsync(id); return await ReadCommittedAsync(id);
 	}
 	private async Task<StudentRecordTransitionDto> ReadCommittedAsync(Guid id)
@@ -207,7 +213,9 @@ public partial class StudentRecordTransitionAppService
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
 	public async Task<StudentRecordTransitionPreviewRowDto> CorrectAsync(Guid id, StudentRecordTransitionCorrectionDto input)
 	{
-		var original = await GetScopedAsync(id); Match(original, input.ConcurrencyStamp);
+		var original = await GetScopedAsync(id);
+		if (!StudentSchoolExitOutstanding.IsExit(original.Outcome)) throw new BusinessException("Students:Records:InvalidTransition");
+		Match(original, input.ConcurrencyStamp);
 		if (!input.PreviewOnly)
 		{
 			var replay = await batches.FindAsync(x => x.TenantId == CurrentTenant.Id && x.IdempotencyKey == input.IdempotencyKey);

@@ -20,7 +20,7 @@ namespace ShikshaMitra.Finance.FeeRefunds;
 
 public partial class FeeRefundApi_Tests
 {
-    [Fact]
+    [FeeRefundPostgresFact]
     public async Task Pending_edit_should_preserve_identity_and_reject_a_stale_retry()
     {
         var student = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services);
@@ -47,7 +47,7 @@ public partial class FeeRefundApi_Tests
         stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
     }
 
-    [Theory]
+    [FeeRefundPostgresTheory]
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(true, true)]

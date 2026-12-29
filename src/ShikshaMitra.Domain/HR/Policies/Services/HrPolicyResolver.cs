@@ -94,11 +94,32 @@ public partial class HrPolicyResolver(
 			() => ResolveAcademicYearIdAsync(targetDate, attendancePage, cancellationToken));
 		var employee = await ReadAsync<IEmployeeGroupCandidate>($"employee:{employeeId}",
 			async () => await employeeRepository.GetAsync(employeeId, cancellationToken: cancellationToken));
-		var resolution = await assignmentResolver.ResolveForEmployeeAsync(
-			employee,
-			resolvedAcademicYearId,
-			targetDate,
-			cancellationToken, proposedAssignment, replacedAssignmentId, includeSteps);
+		var resolution = await assignmentResolver.ResolveForEmployeeAsync(employee, resolvedAcademicYearId,
+			targetDate, cancellationToken, proposedAssignment, replacedAssignmentId, includeSteps);
+		return await LoadPoliciesAsync(employeeId, targetDate, resolvedAcademicYearId, resolution, attendancePage, cancellationToken);
+	}
+
+	internal IDisposable BeginHolidayReadBatch()
+	{
+		// Attendance owns the employee and assignment batch, including its disposal.
+		var previous = readBatch;
+		readBatch = [];
+		return new DisposeAction(() => readBatch = previous);
+	}
+
+	// A register batch has already ranked dated assignments. Re-evaluate the winner at payroll
+	// month end, then apply the same default, leave and calendar validation as a standalone read.
+	internal async Task<HrResolvedPolicies> ResolveHolidayAsync(
+		HrAttendanceWorkCalendarResolver calendars, Guid employeeId, DateTime monthEnd)
+	{
+		var (year, resolution) = await calendars.ResolveAssignmentAsync(employeeId, monthEnd);
+		return await LoadPoliciesAsync(employeeId, monthEnd, year, resolution, true, default);
+	}
+
+	private async Task<HrResolvedPolicies> LoadPoliciesAsync(Guid employeeId, DateTime targetDate,
+		Guid resolvedAcademicYearId, HrPolicyAssignmentResolution resolution, bool attendancePage,
+		CancellationToken cancellationToken)
+	{
 		var assignment = resolution.Assignment;
 		if (attendancePage && assignment == null)
 			await LoadPageDefaultsAsync(resolvedAcademicYearId, cancellationToken);
@@ -120,18 +141,9 @@ public partial class HrPolicyResolver(
 		EnsureWorkCalendarUsable(payrollWorkCalendar.AcademicYearId, payrollWorkCalendar.Status, resolvedAcademicYearId);
 		EnsureWorkCalendarUsable(attendanceWorkCalendar.AcademicYearId, attendanceWorkCalendar.Status, resolvedAcademicYearId);
 
-		return new HrResolvedPolicies(
-			employeeId,
-			resolvedAcademicYearId,
-			targetDate,
-			assignment,
+		return new HrResolvedPolicies(employeeId, resolvedAcademicYearId, targetDate, assignment,
 			assignment is null ? "default" : assignment.TargetType.ToString().ToLowerInvariant(),
-			payrollWorkCalendar,
-			attendanceWorkCalendar,
-			payrollPolicy,
-			attendancePolicy,
-			leavePolicy,
-			resolution.Steps);
+			payrollWorkCalendar, attendanceWorkCalendar, payrollPolicy, attendancePolicy, leavePolicy, resolution.Steps);
 	}
 
 	public async Task<HrResolvedPolicies> ResolvePreviewAsync(

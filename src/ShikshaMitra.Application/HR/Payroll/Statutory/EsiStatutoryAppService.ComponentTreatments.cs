@@ -31,7 +31,7 @@ public partial class EsiStatutoryAppService
 	{
 		var componentCatalog = await GetWageComponentCatalogAsync(effectiveDate);
 		var componentIds = componentCatalog.Select(x => x.Id).ToList();
-		var treatments = await treatmentRepository.GetListAsync(x =>
+		var treatments = await treatmentRepository.Value.GetListAsync(x =>
 			x.SchemeCode == StatutorySchemeCodes.EmployeeStateInsurance &&
 			componentIds.Contains(x.ComponentId) &&
 			x.EffectiveFrom <= effectiveDate &&
@@ -41,7 +41,7 @@ public partial class EsiStatutoryAppService
 			.GroupBy(x => x.ComponentId)
 			.ToDictionary(x => x.Key, x => x.First());
 
-		var configured = (await configurationResolver.ResolveAsync(effectiveDate))?.GetTreatments();
+		var configured = (await configurationResolver.Value.ResolveAsync(effectiveDate))?.GetTreatments();
 		return componentCatalog.Select(component =>
 		{
 			var treatment = byComponent.GetValueOrDefault(component.Id);
@@ -59,17 +59,17 @@ public partial class EsiStatutoryAppService
 
 	private async Task<List<WageComponentCatalogItem>> GetWageComponentCatalogAsync(DateTime effectiveDate)
 	{
-		var catalog = (await earningComponentRepository.GetListAsync(x => x.IsActive))
+		var catalog = (await earningComponentRepository.Value.GetListAsync(x => x.IsActive))
 			.OrderBy(x => x.DisplayOrder)
 			.ThenBy(x => x.Name)
 			.Select(x => new WageComponentCatalogItem(x.Id, x.Name))
 			.ToList();
-		var employees = await scopedEmployeeResolver.GetScopedPayrollEmployeesAsync(
+		var employees = await scopedEmployeeResolver.Value.GetScopedPayrollEmployeesAsync(
 			effectiveDate.Year, effectiveDate.Month, includeUnknownStageEmployees: true);
 		var employeeIds = employees.Select(x => x.Id).ToList();
 		var employeeNames = employees.ToDictionary(x => x.Id, x => x.EmployeeName);
-		var components = await componentVersionResolver.ResolveByEmployeeAsync(
-			await payrollComponentRepository.GetByEmployeeIdsAsync(employeeIds),
+		var components = await componentVersionResolver.Value.ResolveByEmployeeAsync(
+			await payrollComponentRepository.Value.GetByEmployeeIdsAsync(employeeIds),
 			effectiveDate.ToString("yyyy-MM", CultureInfo.InvariantCulture));
 		var customComponents = employeeIds
 			.SelectMany(employeeId => PayrollComponentMonthScope.FilterForMonth(
@@ -80,7 +80,7 @@ public partial class EsiStatutoryAppService
 				$"{x.Name} - {employeeNames.GetValueOrDefault(x.EmployeeId, "Employee-specific")}"));
 		catalog.AddRange(customComponents);
 		var month = effectiveDate.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-		var adjustments = await adjustmentRepository.GetListAsync(x =>
+		var adjustments = await adjustmentRepository.Value.GetListAsync(x =>
 			x.IsEarning && x.MonthYear == month && employeeIds.Contains(x.EmployeeId));
 		catalog.AddRange(adjustments.Select(x => new WageComponentCatalogItem(
 			x.Id, $"{x.Name} - {employeeNames.GetValueOrDefault(x.EmployeeId, "Employee-specific")}")));

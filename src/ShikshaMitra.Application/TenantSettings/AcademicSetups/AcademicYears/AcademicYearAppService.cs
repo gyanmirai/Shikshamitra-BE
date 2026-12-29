@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.AcademicYears;
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -15,17 +17,28 @@ namespace ShikshaMitra.TenantSettings.AcademicYears;
 [Authorize]
 public class AcademicYearAppService(
 	IAcademicYearRepository academicYearRepository,
-	AcademicYearManager academicYearManager,
-	IUserScopeAccessService scopeAccess)
+	IEmployeeDirectoryReader<AcademicYear> years,
+	Lazy<AcademicYearManager> academicYearManager,
+	Lazy<IUserScopeAccessService> scopeAccess)
 	:
 		CrudAppService<AcademicYear, AcademicYearDto, Guid, PagedAndSortedResultRequestDto,
 			CreateUpdateAcademicYearDto>(academicYearRepository),
 		IAcademicYearsAppService
 {
+	// Keep ABP's list policy, paging, sorting and mapping. Details and writes still use the aggregate repository.
+	protected override Task<IQueryable<AcademicYear>> CreateFilteredQueryAsync(PagedAndSortedResultRequestDto input) =>
+		years.GetQueryableAsync();
+
+	// The shared year picker always orders by name. Avoid initializing the dynamic parser on first entry.
+	protected override IQueryable<AcademicYear> ApplySorting(IQueryable<AcademicYear> query, PagedAndSortedResultRequestDto input) =>
+		string.Equals(input.Sorting, nameof(AcademicYear.Name), StringComparison.OrdinalIgnoreCase)
+			? query.OrderBy(year => year.Name)
+			: base.ApplySorting(query, input);
+
 	public override async Task<AcademicYearDto> CreateAsync(CreateUpdateAcademicYearDto input)
 	{
 		await AuthorizeYearWriteAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Add);
-		AcademicYear academicYear = await academicYearManager.CreateAsync(
+		AcademicYear academicYear = await academicYearManager.Value.CreateAsync(
 			input.Name,
 			input.StartYear,
 			input.EndYear
@@ -39,7 +52,7 @@ public class AcademicYearAppService(
 	{
 		var tenantId = await AuthorizeYearWriteAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Edit, id);
 		var academicYear = await academicYearRepository.GetAsync(year => year.Id == id && year.TenantId == tenantId);
-		await academicYearManager.UpdateAsync(academicYear, input.Name, input.StartYear, input.EndYear);
+		await academicYearManager.Value.UpdateAsync(academicYear, input.Name, input.StartYear, input.EndYear);
 		return ObjectMapper.Map<AcademicYear, AcademicYearDto>(academicYear);
 	}
 
@@ -54,7 +67,7 @@ public class AcademicYearAppService(
 	{
 		await AuthorizationService.CheckAsync(permission);
 		var tenantId = CurrentTenant.Id ?? throw new AbpAuthorizationException();
-		var scope = await scopeAccess.GetCurrentUserScopeAsync();
+		var scope = await scopeAccess.Value.GetCurrentUserScopeAsync();
 		if (scope.TenantId != tenantId || !scope.HasAcademicYearWideScope(academicYearId))
 			throw new AbpAuthorizationException();
 

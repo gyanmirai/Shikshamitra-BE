@@ -237,39 +237,19 @@ public class ShikshaMitraPermissionChecker : PermissionChecker, IPermissionCheck
 		var denied = userId.HasValue && !await _admins.IsAdminAsync(userId.Value)
 			? await _denies.GetDeniedAsync(userId.Value) : new HashSet<string>();
 		var distinctNames = names.Distinct(StringComparer.Ordinal).ToArray();
-		var aliases = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-		var aliasNames = new HashSet<string>(StringComparer.Ordinal);
+		var aliases = new Dictionary<string, string[]>(StringComparer.Ordinal);
+		var checkNames = new HashSet<string>(distinctNames, StringComparer.Ordinal);
 		foreach (var name in distinctNames)
 		{
-			var candidates = new List<string>();
-			if (IsStudentPermission(name))
-			{
-				aliases[name] = candidates;
-				continue;
-			}
-			if (name.EndsWith(".Create", StringComparison.Ordinal)) candidates.Add(name[..^7] + ".Add");
-			if (name.EndsWith(".Add", StringComparison.Ordinal)) candidates.Add(name[..^4] + ".Create");
-			if (TryGetOperationAddPermission(name, out var operationAdd)) candidates.Add(operationAdd);
-			if (name.EndsWith(".View", StringComparison.Ordinal))
-			{
-				var parent = name[..^5];
-				if (IsViewAliasRoot(parent)) candidates.Add(parent);
-			}
-			if (IsViewAliasRoot(name))
-			{
-				candidates.Add(name + ".View");
-				candidates.Add(name + ".Add");
-				candidates.Add(name + ".Delete");
-			}
+			var candidates = GetBatchAliases(name);
+			if (candidates == null) continue;
 			aliases[name] = candidates;
-			foreach (var candidate in candidates) aliasNames.Add(candidate);
+			checkNames.UnionWith(candidates);
 		}
 
-		var baseGrants = (await checkBasePermissions(
-			distinctNames.Concat(aliasNames).Distinct(StringComparer.Ordinal).ToArray())).Result;
+		var baseGrants = (await checkBasePermissions(checkNames.ToArray())).Result;
 		var result = new MultiplePermissionGrantResult();
-		var needsClassTeacher = false;
-		var needsReportingManager = false;
+		var academicCandidates = new List<string>();
 		foreach (var name in distinctNames)
 		{
 			if (denied.Contains(name))
@@ -278,30 +258,37 @@ public class ShikshaMitraPermissionChecker : PermissionChecker, IPermissionCheck
 				continue;
 			}
 			var granted = baseGrants[name] == PermissionGrantResult.Granted ||
-				aliases[name].Any(alias => baseGrants[alias] == PermissionGrantResult.Granted);
+				(aliases.TryGetValue(name, out var candidates) &&
+				 candidates.Any(alias => baseGrants[alias] == PermissionGrantResult.Granted));
 			result.Result[name] = granted ? PermissionGrantResult.Granted : PermissionGrantResult.Prohibited;
 			if (!granted && userId.HasValue && IsClassTeacherOperationalAcademicPermission(name))
-			{
-				needsClassTeacher = true;
-				needsReportingManager |= name.EndsWith(".View", StringComparison.Ordinal);
-			}
+				academicCandidates.Add(name);
 		}
 
-		if (!userId.HasValue || !needsClassTeacher) return result;
-		var hasAssignment = await _classTeacherAccessService.HasAssignmentAsync(userId.Value);
-		if (hasAssignment)
+		// Only unresolved, non-denied academic actions can derive access from a staff assignment.
+		if (!userId.HasValue || academicCandidates.Count == 0) return result;
+		if (!await _classTeacherAccessService.HasAssignmentAsync(userId.Value))
 		{
-			foreach (var name in distinctNames.Where(name => !denied.Contains(name) && IsClassTeacherOperationalAcademicPermission(name)))
-				result.Result[name] = PermissionGrantResult.Granted;
-			return result;
+			academicCandidates.RemoveAll(static name => !name.EndsWith(".View", StringComparison.Ordinal));
+			if (academicCandidates.Count == 0 || !await _reportingManagerAccessService.HasReporteesAsync(userId.Value))
+				return result;
 		}
-		if (needsReportingManager && await _reportingManagerAccessService.HasReporteesAsync(userId.Value))
-		{
-			foreach (var name in distinctNames.Where(name =>
-				!denied.Contains(name) && name.EndsWith(".View", StringComparison.Ordinal) && IsClassTeacherOperationalAcademicPermission(name)))
-				result.Result[name] = PermissionGrantResult.Granted;
-		}
+		foreach (var name in academicCandidates) result.Result[name] = PermissionGrantResult.Granted;
 		return result;
+	}
+
+	private static string[]? GetBatchAliases(string name)
+	{
+		if (IsStudentPermission(name)) return null;
+		if (IsViewAliasRoot(name)) return [name + ".View", name + ".Add", name + ".Delete"];
+		if (name.EndsWith(".View", StringComparison.Ordinal))
+		{
+			var parent = name[..^5];
+			return IsViewAliasRoot(parent) ? [parent] : null;
+		}
+		if (name.EndsWith(".Create", StringComparison.Ordinal)) return [name[..^7] + ".Add"];
+		if (name.EndsWith(".Add", StringComparison.Ordinal)) return [name[..^4] + ".Create"];
+		return TryGetOperationAddPermission(name, out var operationAdd) ? [operationAdd] : null;
 	}
 
 	private static bool IsViewAliasRoot(string name) =>

@@ -1,11 +1,10 @@
 using System;
-using Volo.Abp;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.Students.Records;
 
-/// <summary>Short year-specific onboarding, without invented Admission identifiers.</summary>
+/// <summary>Read-only historical year-specific onboarding evidence.</summary>
 public sealed class StudentRecordRenewalCase : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; private set; }
@@ -26,38 +25,4 @@ public sealed class StudentRecordRenewalCase : FullAuditedAggregateRoot<Guid>, I
 	public string SourceSnapshotJson { get; private set; } = "{}";
 	public string IdempotencyKey { get; private set; } = "";
 	private StudentRecordRenewalCase() { }
-	public StudentRecordRenewalCase(Guid id, Guid tenantId, Guid studentId, Guid yearId, Guid standardId, Guid divisionId,
-		int? roll, Guid? transitionId, string policyJson, string onboardingRulesJson, string sourceSnapshotJson, string key) : base(id)
-	{
-		TenantId = tenantId; StudentId = studentId; AcademicYearId = yearId; StandardId = standardId; DivisionId = divisionId;
-		RollNumber = roll; TransitionId = transitionId; PolicyJson = policyJson; OnboardingRulesJson = onboardingRulesJson;
-		SourceSnapshotJson = sourceSnapshotJson; IdempotencyKey = Check.NotNullOrWhiteSpace(key, nameof(key), 128);
-	}
-	public void ConfirmGuardianReview(Guid actorId, DateTime now, string remarks)
-	{
-		if (Status != "PendingChecklist") throw new BusinessException("Students:Records:InvalidRenewalState");
-		GuardianReviewConfirmed = true; GuardianReviewedBy = actorId; GuardianReviewedAt = now.ToUniversalTime();
-		ReviewRemarks = Check.NotNullOrWhiteSpace(remarks, nameof(remarks), 1000);
-	}
-	public void Activate(Guid enrollmentId)
-	{
-		if (Status != "PendingChecklist") throw new BusinessException("Students:Records:InvalidRenewalState");
-		StudentEnrollmentId = enrollmentId; Status = "Provisioning";
-	}
-	public void Complete()
-	{
-		if (Status != "Provisioning") throw new BusinessException("Students:Records:InvalidRenewalState");
-		Status = "Completed";
-	}
-	public void Cancel()
-	{
-		if (Status != "PendingChecklist" || StudentEnrollmentId.HasValue) throw new BusinessException("Students:Records:InvalidRenewalState");
-		Status = "Cancelled";
-	}
-	public void ChangeProvisioningPlacement(Guid standardId, Guid divisionId, int? rollNumber)
-	{
-		if (Status != "Provisioning" || standardId != StandardId || divisionId == Guid.Empty || rollNumber is <= 0)
-			throw new BusinessException("Students:Records:InvalidRenewalState");
-		DivisionId = divisionId; RollNumber = rollNumber;
-	}
 }

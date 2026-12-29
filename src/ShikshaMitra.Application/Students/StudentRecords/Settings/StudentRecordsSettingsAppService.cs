@@ -76,7 +76,7 @@ public class StudentRecordsSettingsAppService(IRepository<StudentRecordsConfigur
 			Summary = [$"Provisioning access: {policy.Provisioning.Mode}.",
 				$"{policy.Changes.Count(x => x.Value.Mode == "Approval")} change actions require approval; requesters cannot approve their own requests.",
 				$"{policy.Access.Masks.Count} sensitive field groups are restricted.",
-				$"Batch exceptions: {policy.Transitions.BatchExceptionMode}. Annual renewal: {policy.Transitions.AnnualRenewalMode}.",
+				$"School Exit batch exceptions: {policy.Transitions.BatchExceptionMode}.",
 				"Publication affects new requests; submitted requests retain their original policy version."]
 		};
 	}

@@ -569,9 +569,9 @@ public partial class PortalTimetableAppService_Tests : ShikshaMitraApplicationTe
 		var roles = GetRequiredService<IdentityRoleManager>();
 		(await roles.CreateAsync(new IdentityRole(Guid.NewGuid(), "Parent", id))).Succeeded.ShouldBeTrue();
 		var manager = GetRequiredService<IdentityUserManager>();
-		(await manager.AddToRoleAsync(f.User, "Parent")).Succeeded.ShouldBeTrue();
-		f.User.SetPhoneNumber("9988776655", false);
-		await GetRequiredService<IRepository<IdentityUser, Guid>>().UpdateAsync(f.User, true);
+		var account = await manager.GetByIdAsync(f.User.Id);
+		(await manager.AddToRoleAsync(account, "Parent")).Succeeded.ShouldBeTrue();
+		(await manager.SetPhoneNumberAsync(account, "9988776655")).Succeeded.ShouldBeTrue();
 		var login = GetRequiredService<StudentPortalLoginService>();
 		(await login.FindMobileUsernameAsync("9988776655")).ShouldBe(f.User.UserName);
 		using (GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid()))

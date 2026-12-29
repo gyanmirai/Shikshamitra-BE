@@ -17,7 +17,8 @@ namespace ShikshaMitra.Transport.Notifications;
 
 [RemoteService(false), ExposeServices(typeof(TransportOfficeNotificationSource))]
 public sealed class TransportOfficeNotificationSource(ICurrentTenant tenant,
-	IRepository<TransportApplication, Guid> applications, IRepository<TransportRoute, Guid> routes, IRepository<TransportStop, Guid> stops, IRepository<TransportVehicle, Guid> vehicles,
+	IRepository<TransportApplication, Guid> applications, IRepository<TransportCancellationRequest, Guid> cancellations,
+	IRepository<TransportRoute, Guid> routes, IRepository<TransportStop, Guid> stops, IRepository<TransportVehicle, Guid> vehicles,
 	IRepository<FinanceAuditEvent, Guid> audits, IRepository<TransportMemberRouteAssignment, Guid> assignments,
 	IRepository<TransportMember, Guid> members,
 	TransportOfficeRecipients office, TransportNotificationEvidence evidence, IAsyncQueryableExecuter queries)
@@ -34,6 +35,19 @@ public sealed class TransportOfficeNotificationSource(ICurrentTenant tenant,
 			return TransportNotificationEvidence.Unavailable(context);
 		var tenantId = context.TenantId;
 		var id = context.SourceId;
+		if (context.EventKey == CancellationReviewRequested)
+		{
+			var request = await queries.FirstOrDefaultAsync((await cancellations.GetQueryableAsync()).Where(row =>
+				row.TenantId == tenantId && !row.IsDeleted && row.Id == id &&
+				(row.Status == TransportApplicationStatus.Pending || row.Status == TransportApplicationStatus.Hold)), token);
+			if (request == null) return TransportNotificationEvidence.Unavailable(context);
+			var childScope = await evidence.StudentScopeAsync(tenantId, request.StudentId, request.AcademicMediumId, request.AcademicYearId, token);
+			if (childScope == null) return TransportNotificationEvidence.Unavailable(context);
+			var officeScope = new NotificationSourceScopeDto(childScope.AcademicYearId, childScope.BoardId, childScope.MediumId);
+			var offices = await office.ReadAsync(tenantId, officeScope, context.AffectedRecipients, token);
+			return await evidence.SnapshotAsync(context, officeScope, offices, relativeLink:
+				$"/transport/application-management?view=cancellations&requestId={id:D}");
+		}
 		var scopes = context.EventKey switch
 		{
 			ReviewRequested => (await applications.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&

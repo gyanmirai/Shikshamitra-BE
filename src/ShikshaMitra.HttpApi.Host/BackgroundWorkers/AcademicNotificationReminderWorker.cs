@@ -18,14 +18,14 @@ public sealed class AcademicNotificationReminderWorker(AbpAsyncTimer timer, ISer
 {
 	protected override async Task RunSchoolAsync(IServiceProvider services, CancellationToken cancellationToken)
 	{
-		var now = new DateTimeOffset(services.GetRequiredService<IClock>().Now.ToUniversalTime());
-		var scheduler = services.GetRequiredService<INotificationDueScheduler>();
 		var configuration = services.GetRequiredService<IConfiguration>();
 		var tenantId = services.GetRequiredService<ICurrentTenant>().Id;
+		if (NotificationQueueWorkerConfiguration.IsSchoolPaused(configuration, tenantId)) return;
+		var now = new DateTimeOffset(services.GetRequiredService<IClock>().Now.ToUniversalTime());
 		var budget = SchoolTurnBudget(configuration);
 		var elapsed = Stopwatch.StartNew();
-		if (!NotificationQueueWorkerConfiguration.IsSchoolPaused(configuration, tenantId))
-			await ProvisionHrDefaultsAsync(services, cancellationToken);
+		await ProvisionHrDefaultsAsync(services, cancellationToken);
+		var scheduler = services.GetRequiredService<INotificationDueScheduler>();
 		for (var page = 0; page < 4; page++)
 		{
 			if (NotificationQueueWorkerConfiguration.IsSchoolPaused(configuration, tenantId)) return;

@@ -58,7 +58,8 @@ jobs:
     build-and-deploy:
         if: github.ref == 'refs/heads/main'
         # needs: [security, hr-release]
-        runs-on: ubuntu-latest
+        # Staging uses 32-bit in-process IIS. Windows x64 can compile ReadyToRun for win-x86.
+        runs-on: windows-latest
 
         steps:
             - uses: actions/checkout@v4
@@ -85,6 +86,7 @@ jobs:
                   dotnet-version: ${{ env.DOTNET_VERSION }}
 
             - name: Verify selected .NET SDK
+              shell: bash
               run: |
                   sdk_version=$(dotnet --version)
                   echo "Selected .NET SDK: $sdk_version"
@@ -114,7 +116,29 @@ jobs:
 
             # ⭐ Publish Host App
             - name: Publish
-              run: dotnet publish src/ShikshaMitra.HttpApi.Host -c Release -o ./publish
+              run: dotnet publish src/ShikshaMitra.HttpApi.Host -c Release -o ./publish -r win-x86 --no-self-contained -p:UseAppHost=false -p:StartupOptimizedPublish=true
+
+            - name: Verify staging package before migration
+              shell: pwsh
+              run: |
+                  $hostName = 'ShikshaMitra.HttpApi.Host'
+                  $deps = Get-Content "./publish/$hostName.deps.json" -Raw | ConvertFrom-Json -AsHashtable
+                  $config = Get-Content "./publish/$hostName.runtimeconfig.json" -Raw | ConvertFrom-Json
+                  $iis = ([xml](Get-Content ./publish/web.config -Raw)).configuration.location.'system.webServer'.aspNetCore
+                  if ($deps.runtimeTarget.name -notlike '*/win-x86' -or
+                      $config.runtimeOptions.configProperties.'System.Runtime.TieredPGO' -ne $false -or
+                      $iis.processPath -ne 'dotnet' -or $iis.arguments -ne ".\$hostName.dll" -or
+                      $iis.hostingModel -ne 'inprocess') {
+                    throw 'Unexpected staging runtime or IIS configuration.'
+                  }
+                  $image = [System.Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead("$PWD/publish/$hostName.dll"))
+                  try {
+                    if ($image.PEHeaders.CorHeader.ManagedNativeHeaderDirectory.Size -le 0) {
+                      throw 'The API host is missing its ReadyToRun image.'
+                    }
+                  } finally {
+                    $image.Dispose()
+                  }
 
             - name: Run DbMigrator
               if: github.event_name == 'workflow_dispatch'

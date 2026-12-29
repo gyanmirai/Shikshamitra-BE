@@ -4,12 +4,17 @@ using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
+using Autofac;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.BackgroundWorkers;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Controllers.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.HR.Notifications;
+using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
@@ -24,6 +29,38 @@ namespace ShikshaMitra.Communication;
 public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	private const string Route = "/api/communication/notifications/me";
+
+	[Fact]
+	public async Task Unread_count_checks_the_active_owner_even_when_the_inbox_is_empty()
+	{
+		using var active = CreateClientAs(await CreatePersonalUserAsync());
+		using var inactive = CreateClientAs(await CreatePersonalUserAsync(active: false));
+
+		(await active.GetFromJsonAsync<JsonElement>($"{Route}/unread-count")).GetProperty("unreadCount").GetInt64().ShouldBe(0);
+		using var response = await inactive.GetAsync($"{Route}/unread-count");
+		response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+	}
+
+	[Fact]
+	public void Cancelled_count_does_not_construct_inbox_preference_or_push_services()
+	{
+		var inbox = new Lazy<INotificationInboxAppService>(() => throw new InvalidOperationException());
+		var controller = new NotificationSelfController(inbox, null!, null!);
+		Should.Throw<OperationCanceledException>(() => { _ = controller.GetUnreadCountAsync(new CancellationToken(true)); });
+		inbox.IsValueCreated.ShouldBeFalse();
+	}
+
+	[Fact]
+	public void Header_read_services_do_not_construct_student_visibility_or_appraisal_delivery()
+	{
+		using var scope = Factory.Services.GetRequiredService<ILifetimeScope>().BeginLifetimeScope(builder =>
+		{
+			builder.Register<NotificationPersonalStudentAccess>(_ => throw new InvalidOperationException());
+			builder.Register<HrNotificationCapture>(_ => throw new InvalidOperationException());
+		});
+		scope.Resolve<INotificationInboxAppService>().ShouldNotBeNull();
+		scope.Resolve<IAppraisalAppService>().ShouldNotBeNull();
+	}
 
 	[Fact]
 	public void The_host_container_resolves_academic_workers_and_their_tenant_services()

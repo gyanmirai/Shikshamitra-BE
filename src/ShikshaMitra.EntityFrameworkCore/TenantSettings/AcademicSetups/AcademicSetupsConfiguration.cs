@@ -104,6 +104,16 @@ public class AcademicSetupsConfiguration
 	// Configure the EducationBoardStage entity
 	public void Configure(EntityTypeBuilder<EducationMediumStage> builder)
 	{
+		ConfigureStageColumns(builder);
+		builder.HasOne(x => x.EducationMedium)
+			.WithMany(x => x.EducationMediumStages)
+			.HasForeignKey(x => x.EducationMediumId);
+		builder.Navigation(x => x.Standards).AutoInclude();
+		builder.Navigation(x => x.EducationMedium).AutoInclude();
+	}
+
+	internal static void ConfigureStageColumns(EntityTypeBuilder<EducationMediumStage> builder)
+	{
 		builder.ToTable(
 			ShikshaMitraConsts.AcademicDbTablePrefix + "EducationMediumStages",
 			ShikshaMitraConsts.DbSchema
@@ -117,17 +127,6 @@ public class AcademicSetupsConfiguration
 			.HasMaxLength(EducationMediumStageConsts.MaxNameLength);
 		builder.Property(x => x.SortOrder).HasDefaultValue(0);
 		builder.HasIndex(x => new { x.TenantId, x.EducationMediumId, x.SortOrder });
-
-		// Define one-to-many relationship:
-		// One EducationMedium can have many EducationMediumStages
-		builder
-			.HasOne(x => x.EducationMedium)
-			.WithMany(x => x.EducationMediumStages)
-			.HasForeignKey(x => x.EducationMediumId);
-
-		builder.Navigation(x => x.Standards).AutoInclude();
-
-		builder.Navigation(x => x.EducationMedium).AutoInclude();
 	}
 
 	// Configure the Standard entity

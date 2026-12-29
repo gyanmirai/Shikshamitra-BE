@@ -49,6 +49,7 @@ using Volo.Abp.AspNetCore.Mvc.UI.Theme.Shared;
 using Volo.Abp.AspNetCore.Serilog;
 using Volo.Abp.Auditing;
 using Volo.Abp.Autofac;
+using Volo.Abp.Data;
 using Volo.Abp.Modularity;
 using Volo.Abp.OpenIddict;
 using Volo.Abp.Security.Claims;
@@ -112,6 +113,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		var configuration = context.Services.GetConfiguration();
 		var hostingEnvironment = context.Services.GetHostingEnvironment();
 		var services = context.Services;
+		services.PostConfigure<AbpDbConnectionOptions>(DefaultDatabasePool.Configure);
 		services.DisableAbpClassInterceptors(new NamedTypeSelector(
 			"NonVirtualApplicationServices", ApplicationServiceProxies.CanSkipClassProxy));
         Configure<AbpBackgroundWorkerOptions>(options => options.IsEnabled = configuration.GetValue<bool>("BackgroundWorkers:IsEnabled", true));
@@ -133,6 +135,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		services.AddSingleton<ShikshaMitra.Middleware.AttendanceDeviceAdmission>();
 		services.AddSingleton<HrReadActivationWarmup>();
 		services.AddHostedService(provider => provider.GetRequiredService<HrReadActivationWarmup>());
+		services.AddSingleton<HttpPipelinePreparation>();
+		services.AddHostedService(provider => provider.GetRequiredService<HttpPipelinePreparation>());
 		services.AddHostedService<HrReportingWakeupWorker>();
 		services.AddAttendanceMailQueue(configuration);
 		services.AddRateLimiter(options =>
@@ -233,6 +237,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		{
 			options.IsDynamicClaimsEnabled = true;
 		});
+		context.Services.PostConfigure<AbpClaimsPrincipalFactoryOptions>(
+			ShikshaMitra.OpenIddict.SchoolDynamicClaimsContributor.Configure);
 
 		context.Services.AddControllers(options =>
 		{
@@ -582,7 +588,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 
 		app.UseCorrelationId();
 		app.UseStaticFiles();
-		app.UseRouting();
+		context.ServiceProvider.GetRequiredService<HttpPipelinePreparation>().UseRouting(app);
 		app.UseRateLimiter();
 		app.UseCors();
 		app.Use(next => httpContext =>
@@ -627,7 +633,9 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 				HR.Payroll.RunPayroll.PayrollReadCheckpoint.AuthorizationCompleted);
 			return next(httpContext);
 		});
-		app.UseSwagger();
+		// Swashbuckle resolves the document generator before checking the request path.
+		// Keep the UI (including its redirects) and the rest of the pipeline unchanged.
+		app.UseWhen(http => http.Request.Path.StartsWithSegments("/swagger"), docs => docs.UseSwagger());
 		app.UseAbpSwaggerUI(c =>
 		{
 			c.SwaggerEndpoint("/swagger/v1-hr/swagger.json", "HR Module APIs");

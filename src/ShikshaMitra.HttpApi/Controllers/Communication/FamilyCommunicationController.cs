@@ -24,8 +24,12 @@ public class FamilySuggestionController(IFamilySuggestionAppService service) : A
 	public Task<FamilySuggestionDto> GetMineAsync(Guid id) => service.GetMineAsync(id);
 
 	[HttpGet("queue")]
-	public Task<PagedResultDto<FamilySuggestionDto>> GetQueueAsync(int skipCount = 0, int maxResultCount = 100) =>
-		service.GetQueueAsync(skipCount, maxResultCount);
+	public Task<PagedResultDto<FamilySuggestionDto>> GetQueueAsync([FromQuery] FamilySuggestionQueueInput input) =>
+		service.GetQueueAsync(input);
+
+	[HttpPost("queue/{id:guid}/feedback")]
+	public Task<FamilySuggestionDto> SendFeedbackAsync(Guid id, [FromBody] FamilySuggestionFeedbackInput input) =>
+		service.SendFeedbackAsync(id, input);
 
 	[HttpGet("queue/{id:guid}")]
 	public Task<FamilySuggestionDto> GetQueueAsync(Guid id) => service.GetQueueAsync(id);

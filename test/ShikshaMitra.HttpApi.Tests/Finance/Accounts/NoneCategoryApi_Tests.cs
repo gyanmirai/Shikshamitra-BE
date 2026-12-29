@@ -106,13 +106,17 @@ public class NoneCategoryApi_Tests(FinanceRoutingApiTestFactory factory) : Shiks
 			var year = await services.GetRequiredService<IAcademicYearRepository>().GetAsync(newYearId);
 			var categories = services.GetRequiredService<IRepository<TransactionCategory, Guid>>();
 			var original = await categories.GetListAsync(x => x.AcademicYearId == newYearId);
-			original.Count.ShouldBe(2);
+			var none = original.Where(x => x.Name == "None").ToList();
+			none.Select(x => x.CategoryType).ShouldBe([TransactionType.Income, TransactionType.Expense], ignoreOrder: true);
+			original.Except(none).ShouldHaveSingleItem().ShouldSatisfyAllConditions(
+				payroll => payroll.Name.ShouldBe("Payroll"),
+				payroll => payroll.CategoryType.ShouldBe(TransactionType.Expense));
 			await services.GetRequiredService<NoneCategoryInitializer>().InitializeAsync(year);
 			await services.GetRequiredService<NoneCategoryInitializer>().InitializeAsync(year);
 			var repeated = await categories.GetListAsync(x => x.AcademicYearId == newYearId);
 			repeated.Select(x => x.Id).OrderBy(x => x).ShouldBe(original.Select(x => x.Id).OrderBy(x => x));
-			original.All(x => x.Name == "None" && x.IsActive && x.TenantId == year.TenantId).ShouldBeTrue();
-			var income = original.Single(x => x.CategoryType == TransactionType.Income);
+			original.All(x => x.IsActive && x.TenantId == year.TenantId).ShouldBeTrue();
+			var income = none.Single(x => x.CategoryType == TransactionType.Income);
 			var invalid = await Should.ThrowAsync<BusinessException>(() => services.GetRequiredService<FinanceRoutingManager>()
 				.RequireCategoryAsync(Factory.SeededAcademicYearId, income.Id, TransactionType.Income));
 			invalid.Code.ShouldBe("Finance:Routing:InvalidCategory");

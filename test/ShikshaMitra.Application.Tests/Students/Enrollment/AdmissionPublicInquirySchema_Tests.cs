@@ -33,12 +33,12 @@ public class AdmissionPublicInquirySchema_Tests
 	}
 
 	[Fact]
-	public void Omitted_list_numeric_rule_uses_the_frontend_empty_string_zero_policy()
+	public void Omitted_list_numeric_rule_does_not_treat_an_unanswered_value_as_zero()
 	{
 		var source = Form(Field("IDS", "Family.SiblingStudentIds"), Field("DETAIL", null));
 		source.Sections[0].Fields.Last().RequiredRuleJson = "{\"field\":\"IDS\",\"operator\":\"GreaterThanOrEqual\",\"value\":0}";
 		var projected = AdmissionPublicInquirySchema.Project(source);
-		new AdmissionWorkflowConditionEvaluator().Evaluate(projected.Sections[0].Fields.Single().RequiredRuleJson, new Dictionary<string, string>()).ShouldBeTrue();
+		new AdmissionWorkflowConditionEvaluator().Evaluate(projected.Sections[0].Fields.Single().RequiredRuleJson, new Dictionary<string, string>()).ShouldBeFalse();
 	}
 
 	[Fact]

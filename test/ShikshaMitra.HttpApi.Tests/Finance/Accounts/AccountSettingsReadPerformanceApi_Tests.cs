@@ -1,16 +1,18 @@
 using System;
-using System.Diagnostics;
-using System.Threading;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using Shouldly;
 using Volo.Abp.Auditing;
 using Volo.Abp.AuditLogging;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Volo.Abp.Timing;
@@ -73,38 +75,24 @@ public partial class AccountSettingsQaRegressionApi_Tests
             });
         }
         var url = $"/api/{route}?academicYearId={Factory.SeededAcademicYearId}&search={Uri.EscapeDataString(prefix)}";
+        // Other collections run in this process, so count only this host's connection.
+        await using var scope = Factory.Services.CreateAsyncScope();
+        using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+        var connection = (await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>()
+            .GetDbContextAsync()).Database.GetDbConnection();
         int small;
-        using (var counter = new ReadCommandCounter())
+        using (var reads = new SelectCommandCapture(string.Empty, connection: connection))
         {
             (await GetAndReadAsync<JsonElement>(url + "&pageSize=1")).GetProperty("items").GetArrayLength().ShouldBe(1);
-            small = counter.Count;
+            small = reads.Commands.Count;
+            small.ShouldBeGreaterThan(0);
         }
-        using (var counter = new ReadCommandCounter())
+        using (var reads = new SelectCommandCapture(string.Empty, connection: connection))
         {
             var result = await GetAndReadAsync<JsonElement>(url + "&pageSize=6");
             result.GetProperty("items").GetArrayLength().ShouldBe(6);
             result.GetProperty("items").EnumerateArray().ShouldAllBe(x => !x.GetProperty("isUsedInDownstream").GetBoolean());
-            counter.Count.ShouldBeLessThanOrEqualTo(small + 2, "Increasing a settings page must not issue per-row dependency reads.");
+            reads.Commands.Count.ShouldBeLessThanOrEqualTo(small + 2, "Increasing a settings page must not issue per-row dependency reads.");
         }
-    }
-
-    private sealed class ReadCommandCounter : IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>, IDisposable
-    {
-        private readonly List<IDisposable> subscriptions = [];
-        private readonly IDisposable all;
-        private int count;
-        public int Count => count;
-        public ReadCommandCounter() => all = DiagnosticListener.AllListeners.Subscribe(this);
-        public void OnNext(DiagnosticListener listener)
-        {
-            if (listener.Name == "Microsoft.EntityFrameworkCore") subscriptions.Add(listener.Subscribe(this));
-        }
-        public void OnNext(KeyValuePair<string, object?> item)
-        {
-            if (item.Key == "Microsoft.EntityFrameworkCore.Database.Command.CommandExecuted") Interlocked.Increment(ref count);
-        }
-        public void OnCompleted() { }
-        public void OnError(Exception error) { }
-        public void Dispose() { all.Dispose(); foreach (var subscription in subscriptions) subscription.Dispose(); }
     }
 }

@@ -88,7 +88,7 @@ public partial class FeeAdjustmentAppService : IFamilyAdjustmentService
 		var request = await feeAdjustmentManager.CreatePaidCreditAsync(year, child, input.Reason, prepared.Lines);
 		await feeAdjustmentRepository.InsertAsync(request, autoSave: false);
 		await store.RecordAsync("adjustment_create", input.IdempotencyKey, payload, request.Id, child, year);
-		var student = await studentRepository.GetAsync(child);
+		var student = await GetStudentForAuditAsync(child);
 		await financeAuditWriter.WriteAsync(year, FinanceAuditEntityTypes.FeeAdjustment, request.Id, request.VoucherNumber,
 			FinanceAuditActions.Adjustment, "Family noncash adjustment submitted for staff review.", BuildStudentContext(student, request.VoucherNumber));
 		await uow.CompleteAsync();

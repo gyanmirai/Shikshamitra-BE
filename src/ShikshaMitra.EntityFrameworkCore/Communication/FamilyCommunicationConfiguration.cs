@@ -16,6 +16,7 @@ public sealed class FamilySuggestionConfiguration : IEntityTypeConfiguration<Fam
 		builder.Property(x => x.SenderName).HasMaxLength(256).IsRequired();
 		builder.Property(x => x.Title).HasMaxLength(200).IsRequired();
 		builder.Property(x => x.Description).HasMaxLength(4000).IsRequired();
+		builder.Property(x => x.Feedback).HasMaxLength(4000);
 		builder.HasIndex(x => new { x.TenantId, x.SenderId, x.CreatedAt });
 		builder.HasIndex(x => new { x.TenantId, x.CreatedAt });
 	}

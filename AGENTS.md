@@ -2,6 +2,10 @@
 
 **ShikshaMitra** is a multi-tenant **school management / CRM backend** built with **ABP Framework** and **.NET 10**.
 
+## Secure development
+
+Before planning, implementing, or reviewing application code, read and apply the [Shikshamitra secure development skill](.agents/skills/shikshamitra-secure-development/SKILL.md) and follow its verification guidance before handoff. Apply it alongside the applicable repository-local security review skills, canonical module contracts, and existing contributor rules.
+
 ## Superpowers integration
 
 Use the installed Superpowers skills for applicable planning, debugging, implementation, review, and verification.
@@ -14,12 +18,48 @@ Within project guidance, this guide, applicable nested `AGENTS.md` files, and th
 - Preserve unrelated local changes and existing implementation. Do not delete existing code to retrofit a test-first workflow. Follow the existing Git hygiene, worktree tooling, publishing approval, and main-only GitHub Actions rules.
 - Verify changes using the pinned SDK and relevant local builds, focused tests, and documentation checks. Report source checks, automated tests, local runtime results, and unverified states separately; Superpowers review alone is not proof of completion.
 
+## ECC integration
+
+Use these repository-local adaptations of ECC (Everything Claude Code) as supplemental guidance for the relevant task. Existing ShikshaMitra rules, nested `AGENTS.md` files, canonical engineering and module documentation, and installed Superpowers and backend skills take precedence. The ECC review and verification checklist fits within the existing Superpowers workflow.
+
+| Task | Local ECC skill |
+| --- | --- |
+| HTTP API and ABP contract review | [ECC API design](.agents/skills/ecc-be-api-design/SKILL.md) |
+| EF Core and PostgreSQL migration review | [ECC database migrations](.agents/skills/ecc-be-database-migrations/SKILL.md) |
+| xUnit, ABP, and API test quality | [ECC C# testing](.agents/skills/ecc-be-csharp-testing/SKILL.md) |
+| Backend security and tenant/UserScope review | [ECC security review](.agents/skills/ecc-be-security-review/SKILL.md) |
+| Code review and verification | [ECC review and verification](.agents/skills/ecc-be-review-verification/SKILL.md) |
+
+These skills contain reviewed local adaptations with pinned upstream sources. Keep automatic hooks, external MCP servers, and global ECC configuration outside this integration.
+
 ## Publishing approval
 
 Commits and feature-branch pushes for authorized work do not require a separate permission request.
 Always obtain explicit user approval before merging a pull request into `main`.
 Approval to push is not approval to merge; do not bypass this requirement with a direct push to `main`.
 Approval applies only to the specific pull requests and scope the user approved.
+
+## Pull request titles
+
+Use `[Module] [Type] Short action summary` for every PR, including drafts.
+Check the title against the final diff before opening the PR and again if the scope changes.
+
+- Use the owning module, such as `[HR]`, `[Finance]` or `[Transport]`, based on the behavior changed.
+- Name both modules when they share the change, as in `[HR + Finance]`.
+- Use `[All]` for product changes shared across the application and `[General]` for repository-wide tooling, CI or maintenance.
+- Choose one primary type.
+  Use `[Feature]` to add a capability, `[Fix]` to correct a defect or `[Enhancement]` to improve existing behavior, performance or maintainability.
+- Start the summary with a verb and replace any old prefix instead of stacking labels.
+
+Examples include `[HR] [Fix] Keep leave tabs visible`, `[Finance] [Feature] Add fee refunds` and `[All] [Enhancement] Speed up school sign-in`.
+
+### GitHub Actions run titles
+
+For an approved merge to `main`, use the final PR title as the merge or squash commit subject and retain the PR number once, as in `[HR] [Fix] Keep leave tabs visible (#1892)`.
+If the merge tool takes a commit title, set it explicitly.
+Where rebase merging is enabled, check the final commit subject before merging.
+The [Actions run name](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#run-name) for a push comes from the commit on `main`.
+Renaming the PR later leaves existing runs unchanged.
 
 ## GitHub Actions policy
 

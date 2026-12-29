@@ -629,7 +629,7 @@ public partial class StudentOnboardingAppService
 		if (string.IsNullOrWhiteSpace(student.GrNumber) && !student.GrNo.HasValue)
 		{
 			if (ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService.ReturnTransitionId(onboardingCase).HasValue)
-				throw new BusinessException("Students:Records:RenewalChecklistRequired").WithData("Reason", "Verify the permanent GR number through Student Records before preparing a return.");
+				throw new BusinessException("Students:Records:InvalidReturnApplication").WithData("Reason", "This Student Return journey has been retired.");
 			var existing = await allocationRepository.FindAsync(item => item.OnboardingCaseId == id &&
 				item.Status == StudentIdentifierAllocationStatus.Reserved);
 			if (existing != null)
@@ -856,8 +856,8 @@ public partial class StudentOnboardingAppService
 			await CurrentUnitOfWork!.SaveChangesAsync();
 			return await MapCaseAsync(onboardingCase, true);
 		}
-		var reviewedReturn = ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService.ReturnTransitionId(onboardingCase).HasValue;
-		if (reviewedReturn) await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService>().ValidateOnboardingAsync(onboardingCase);
+		if (ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService.ReturnTransitionId(onboardingCase).HasValue)
+			throw new BusinessException("Students:Records:InvalidReturnApplication");
 		EnsureConcurrency(onboardingCase, input.ConcurrencyStamp);
 		var placement = await GetActivationPlacementBlockerAsync(onboardingCase);
 		if (placement.FullDivision != null) throw DivisionFull(placement.FullDivision);
@@ -888,8 +888,6 @@ public partial class StudentOnboardingAppService
 			throw new EntityNotFoundException(typeof(Student), onboardingCase.StudentId);
 		if (string.IsNullOrWhiteSpace(student.GrNumber) && !student.GrNo.HasValue && allocation == null)
 			throw new BusinessException(StudentOnboardingErrorCodes.IdentifierAlreadyAllocated);
-		if (reviewedReturn && (allocation != null || string.IsNullOrWhiteSpace(student.GrNumber) && !student.GrNo.HasValue))
-			throw new BusinessException("Students:Records:RenewalChecklistRequired");
 		if (await enrollmentRepository.AnyAsync(item => item.StudentId == student.Id &&
 			item.AcademicYearId == onboardingCase.AcademicYearId && item.IsActive))
 			throw new BusinessException(StudentOnboardingErrorCodes.EnrollmentAlreadyExists);
@@ -897,17 +895,15 @@ public partial class StudentOnboardingAppService
 			item.DivisionId == onboardingCase.DivisionId && item.RollNumber == onboardingCase.RollNumber && item.IsActive))
 			throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
 
-		var application = reviewedReturn ? null : await applicationRepository.GetAsync(onboardingCase.ApplicationId);
+		var application = await applicationRepository.GetAsync(onboardingCase.ApplicationId);
 		var admissionEffectiveDate = application == null ? (DateTime?)null :
 			application.GetJoiningDate() ?? ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionCycleWindowEvaluator.GetInstitutionDate(now);
 		var prepareDeferredSelection = application != null && application.GetFeeCollectionDeferral() != null &&
 			application.GetFeeSelection() is { } feeSelection && feeSelection.OwnerStageId != onboardingCase.Id;
-		var enrollment = reviewedReturn
-			? await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService>().ActivateEnrollmentAsync(onboardingCase)
-			: StudentEnrollment.Create(GuidGenerator.Create(), CurrentTenant.Id, student.Id, onboardingCase.AcademicYearId,
+		var enrollment = StudentEnrollment.Create(GuidGenerator.Create(), CurrentTenant.Id, student.Id, onboardingCase.AcademicYearId,
 				onboardingCase.IntendedStandardId, onboardingCase.DivisionId, onboardingCase.RollNumber, onboardingCase.Id, admissionEffectiveDate);
-		if (!reviewedReturn) await enrollmentRepository.InsertAsync(enrollment, false);
-		if (allocation != null && !reviewedReturn)
+		await enrollmentRepository.InsertAsync(enrollment, false);
+		if (allocation != null)
 		{
 			var legacyGrNo = int.TryParse(allocation.Value, out var parsed) ? parsed : (int?)null;
 			student.AssignGrNumber(allocation.Value, legacyGrNo);
@@ -917,8 +913,7 @@ public partial class StudentOnboardingAppService
 			onboardingCase.IntendedMediumId, onboardingCase.IntendedStageId, onboardingCase.IntendedStandardId,
 			onboardingCase.DivisionId, onboardingCase.RollNumber,
 			onboardingCase.IsIdentifierLocked("roll") || await IsDivisionIdentifierGroupLockedAsync(onboardingCase.DivisionId, onboardingCase.AcademicYearId, "roll"));
-		if (reviewedReturn) student.ChangeOperationalStatus(StudentStatus.Active, "Reviewed Records return activated through Student Onboarding.");
-		else student.ChangeStatus(StudentLifeCycleStatusEnum.Enrolled);
+		student.ChangeStatus(StudentLifeCycleStatusEnum.Enrolled);
 		await studentRepository.UpdateAsync(student, false);
 		await ReleaseLegacySeatHoldAsync(onboardingCase, "Enrollment activated", now);
 		onboardingCase.BeginProvisioning(enrollment.Id);

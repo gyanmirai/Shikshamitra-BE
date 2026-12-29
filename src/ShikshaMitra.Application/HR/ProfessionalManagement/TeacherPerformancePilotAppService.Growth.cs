@@ -28,7 +28,7 @@ public partial class TeacherPerformancePilotAppService
 					where (canSelf && member.TeacherEmployeeId == actorId) ||
 						(canMentor && !member.Closed && member.MentorEmployeeId == actorId)
 					join teacher in staff on member.TeacherEmployeeId equals teacher.Id
-					join goal in (await plans.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId)
+					join goal in (await plans.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId)
 						on member.Id equals goal.MemberId into goals
 					from goal in goals.DefaultIfEmpty()
 					let own = member.TeacherEmployeeId == actorId
@@ -104,8 +104,8 @@ public partial class TeacherPerformancePilotAppService
 		}
 
 		await LockMembershipAsync(member);
-		if (creating) await plans.InsertAsync(goal);
-		else await plans.UpdateAsync(goal);
+		if (creating) await plans.Value.InsertAsync(goal);
+		else await plans.Value.UpdateAsync(goal);
 		return await RecordAsync(actor, cohort, goal, "growth", memberId, input);
 	}
 

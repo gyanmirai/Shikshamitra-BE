@@ -271,8 +271,8 @@ public partial class TeacherAvailabilityAppService_Tests : ShikshaMitraApplicati
             using (var unitOfWork = GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
             {
                 await _roleRepository.InsertAsync(new IdentityRole(Guid.NewGuid(), "admin", tenantId), autoSave: true);
-                var identityUser = await _identityUserRepository.GetAsync(userId);
-                var roleResult = await GetRequiredService<IdentityUserManager>().AddToRoleAsync(identityUser, "admin");
+                var users = GetRequiredService<IdentityUserManager>();
+                var roleResult = await users.AddToRoleAsync(await users.GetByIdAsync(userId), "admin");
                 roleResult.Succeeded.ShouldBeTrue();
                 await unitOfWork.CompleteAsync();
             }

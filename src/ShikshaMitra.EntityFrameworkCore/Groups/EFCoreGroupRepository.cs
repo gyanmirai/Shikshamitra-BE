@@ -78,14 +78,16 @@ public class EFCoreGroupRepository : EfCoreRepository<ShikshaMitraDbContext, Gro
     {
         var dbContext = await GetDbContextAsync();
 
-        return await dbContext.Groups
+        return await StaffGroups(dbContext, academicYearId, groupIds).ToListAsync(cancellationToken);
+    }
+
+    internal static IQueryable<Group> StaffGroups(ShikshaMitraDbContext dbContext, Guid academicYearId, Guid[] groupIds) =>
+        dbContext.Groups
             .AsNoTracking()
             .AsSplitQuery()
             .Include(x => x.EmployeeRules)
             .Include(x => x.Members.Where(member => member.MemberType == GroupMemberType.Employee))
-            .Where(x => x.AcademicYearId == academicYearId && Enumerable.Contains(groupIds, x.Id))
-            .ToListAsync(cancellationToken);
-    }
+            .Where(x => x.AcademicYearId == academicYearId && Enumerable.Contains(groupIds, x.Id));
 
     public async Task<long> GetCountAsync(
         Guid academicYearId,

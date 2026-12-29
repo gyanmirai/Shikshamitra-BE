@@ -22,37 +22,37 @@ namespace ShikshaMitra.HR.Reports;
 
 public partial class HrReportingDataReader
 {
-	private async Task<List<Dictionary<string, object?>>> ReadLeaveAsync(
+	private async IAsyncEnumerable<Dictionary<string, object?>> ReadLeaveAsync(
 		HrReportParametersDto p,
-		Guid[] staffIds, Func<Guid, (string EmployeeCode, string EmployeeName, string? Department)> getStaffIdentity)
+		Guid[] staffIds, Func<Guid, (string EmployeeCode, string EmployeeName, string? Department)> getStaffIdentity, Func<Task>? ensureActive)
 	{
 		var from = p.FromDate ?? throw HrReportingEngine.Invalid("Choose a date range."); var to = p.ToDate!.Value;
 		var leaveQuery = (await leaveRepository.GetQueryableAsync()).Where(x => Enumerable.Contains(staffIds, x.EmployeeId) && x.EndDateOnly >= from && x.StartDateOnly <= to);
 		if (await executor.CountAsync(leaveQuery) > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
-		var leaves = await executor.ToListAsync(leaveQuery);
-		var result = new List<Dictionary<string, object?>>();
-		foreach (var leave in leaves)
+		await foreach (var leaves in BatchesAsync(leaveQuery.OrderBy(x => x.Id), ensureActive))
 		{
-			var employee = getStaffIdentity(leave.EmployeeId);
-			var units = leave.ApprovedLeaveUnits;
-			if (leave.Status == EmployeeLeaveStatusType.Approved && (leave.StartDateOnly < from || leave.EndDateOnly > to))
-				units = Math.Min(units, await Service<LeaveWorkCalendarUnitService>().CalculateUnitsAsync(leave.EmployeeId, (leave.StartDateOnly < from ? from : leave.StartDateOnly).ToDateTime(TimeOnly.MinValue), (leave.EndDateOnly > to ? to : leave.EndDateOnly).ToDateTime(TimeOnly.MinValue), leave.HalfDay, p.AcademicYearId));
-			result.Add(new()
+			foreach (var leave in leaves)
 			{
-				["requestNo"] = leave.PublicId,
-				["__employeeId"] = leave.EmployeeId,
-				["employeeCode"] = employee.EmployeeCode,
-				["employeeName"] = employee.EmployeeName,
-				["department"] = employee.Department,
-				["leaveType"] = (leave.ApprovedPaidType ?? leave.PaidType).ToString(),
-				["startDate"] = leave.StartDateOnly,
-				["endDate"] = leave.EndDateOnly,
-				["status"] = leave.Status.ToString(),
-				["approvedUnits"] = units,
-				["description"] = leave.Description
-			});
+				var employee = getStaffIdentity(leave.EmployeeId);
+				var units = leave.ApprovedLeaveUnits;
+				if (leave.Status == EmployeeLeaveStatusType.Approved && (leave.StartDateOnly < from || leave.EndDateOnly > to))
+					units = Math.Min(units, await Service<LeaveWorkCalendarUnitService>().CalculateUnitsAsync(leave.EmployeeId, (leave.StartDateOnly < from ? from : leave.StartDateOnly).ToDateTime(TimeOnly.MinValue), (leave.EndDateOnly > to ? to : leave.EndDateOnly).ToDateTime(TimeOnly.MinValue), leave.HalfDay, p.AcademicYearId));
+				yield return new()
+				{
+					["requestNo"] = leave.PublicId,
+					["__employeeId"] = leave.EmployeeId,
+					["employeeCode"] = employee.EmployeeCode,
+					["employeeName"] = employee.EmployeeName,
+					["department"] = employee.Department,
+					["leaveType"] = (leave.ApprovedPaidType ?? leave.PaidType).ToString(),
+					["startDate"] = leave.StartDateOnly,
+					["endDate"] = leave.EndDateOnly,
+					["status"] = leave.Status.ToString(),
+					["approvedUnits"] = units,
+					["description"] = leave.Description
+				};
+			}
 		}
-		return result;
 	}
 
 	internal async IAsyncEnumerable<List<Dictionary<string, object?>>> AttendanceBatchesAsync(

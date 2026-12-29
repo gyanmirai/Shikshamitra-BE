@@ -20,14 +20,14 @@ public static class SalaryTdsReview
 	}
 
 	/// <returns>The payroll issue for a row that has no income tax deduction, or null when no tax is due.</returns>
-	public static string? FindIssue(int year, int month, decimal annualSalary, decimal withheld)
+	public static string? FindIssue(SalaryTdsPolicy? policy, int year, int month, decimal annualSalary, decimal withheld)
 	{
 		if (annualSalary <= 0m) return null;
-		if (!SalaryTdsCalculator.Covers(year, month)) return IssueCodes.TdsRulesUnavailable;
-		if (annualSalary > SalaryTdsCalculator.MaximumAnnualSalary) return IssueCodes.TdsReviewRequired;
+		if (policy?.Covers(year, month) != true) return IssueCodes.TdsRulesUnavailable;
+		if (annualSalary > policy.Schedule.MaximumAnnualSalary) return IssueCodes.TdsReviewRequired;
 		var prior = Math.Round(withheld, 0, MidpointRounding.AwayFromZero);
-		if (SalaryTdsCalculator.Calculate(year, month, annualSalary, 0m).AnnualTax <= prior) return null;
-		return SalaryTdsCalculator.Calculate(year, month, annualSalary, prior).MonthlyTax > 0m ? IssueCodes.TdsReviewRequired : null;
+		if (SalaryTdsCalculator.Calculate(policy, year, month, annualSalary, 0m).AnnualTax <= prior) return null;
+		return SalaryTdsCalculator.Calculate(policy, year, month, annualSalary, prior).MonthlyTax > 0m ? IssueCodes.TdsReviewRequired : null;
 	}
 
 	/// <summary>Returns the April to March tax year, identified by its first calendar year.</summary>

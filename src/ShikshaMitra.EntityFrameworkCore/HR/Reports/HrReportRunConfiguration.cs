@@ -1,3 +1,4 @@
+using ShikshaMitra.Employees;
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Volo.Abp.EntityFrameworkCore.Modeling;
@@ -19,7 +20,7 @@ public class HrReportRunConfiguration : IEntityTypeConfiguration<HrReportRun>
 		b.Property(x => x.DefinitionJson).HasColumnType("jsonb").IsRequired();
 		b.Property(x => x.ParametersJson).HasColumnType("jsonb").IsRequired();
 		b.Property(x => x.ScopeJson).HasColumnType("jsonb").IsRequired();
-		b.Property(x => x.ResultJson).HasColumnType("jsonb").IsRequired();
+		b.Property(x => x.ResultJson).HasConversion(EmployeeFieldProtection.Text("Report.ResultJson")).IsRequired();
 		b.HasIndex(x => new { x.TenantId, x.OwnerUserId, x.CreationTime });
 	}
 }
@@ -29,7 +30,7 @@ public class HrReportRunPageConfiguration : IEntityTypeConfiguration<HrReportRun
 	public void Configure(EntityTypeBuilder<HrReportRunPage> b)
 	{
 		b.ToTable("HR_ReportRunPages"); b.ConfigureByConvention();
-		b.Property(x => x.RowsJson).HasColumnType("jsonb").IsRequired();
+		b.Property(x => x.RowsJson).HasConversion(EmployeeFieldProtection.Text("Report.RowsJson")).IsRequired();
 		b.HasIndex(x => new { x.TenantId, x.RunId, x.PageNumber }).IsUnique();
 		b.HasIndex(x => x.ExpiresAt);
 		b.HasOne<HrReportRun>().WithMany().HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Cascade);

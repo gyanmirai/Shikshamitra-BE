@@ -65,7 +65,7 @@ public partial class TeacherPerformancePilotAppService
 			throw new AbpAuthorizationException();
 		var replay = await ReplayAsync(actor, "growth", memberId, input);
 		if (replay is not null) return replay;
-		var today = Today();
+		var today = await schoolClock.TodayAsync();
 		if (today < cohort.StartsOn || today > cohort.EndsOn)
 			throw new BusinessException(TeacherPilotErrors.Conflict);
 		if ((mentor || input.Operation == TeacherGrowthOperation.Handover) && input.MentorRevision != member.MentorRevision)

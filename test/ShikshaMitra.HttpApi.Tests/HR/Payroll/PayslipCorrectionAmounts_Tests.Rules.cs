@@ -132,7 +132,7 @@ public partial class PayslipCorrectionAmounts_Tests
 
 		var removed = await CalculateAsync(draft, []);
 		// The yearly check covers tax year 2026-27.
-		if (Statutory.SalaryTdsCalculator.Covers(Month.Year, Month.Month) && Month.Month != 3)
+		if (Statutory.SalaryTdsReview.TaxYear(Month.Year, Month.Month) == 2026 && Month.Month != 3)
 		{
 			removed.Candidate!.IssueCodes.ShouldContain("TDS_REVIEW_REQUIRED");
 			(await Api.PostAsJsonAsync($"{Corrections}/{removed.Id}/review", Action(removed), Json)).IsSuccessStatusCode.ShouldBeFalse();

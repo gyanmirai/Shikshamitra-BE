@@ -19,6 +19,7 @@ namespace ShikshaMitra.Application.HR.Calendar.CalendarView;
 
 [RemoteService(false)]
 public class CalendarItemDetailsService(
+	ShikshaMitra.HR.HrSchoolClock schoolClock,
 	IEventRepository eventRepository,
 	IHolidayRepository holidayRepository,
 	IRepository<EventType, Guid> eventTypeRepository,
@@ -98,7 +99,7 @@ public class CalendarItemDetailsService(
 		{
 			Id = holiday.Id,
 			CalendarItemType = CalendarItemType.Holiday,
-			Status = (int)holiday.GetStatus(CurrentBusinessDate()),
+			Status = (int)holiday.GetStatus(await schoolClock.TodayAsync()),
 			Title = holiday.HolidayName,
 			Date = ToDateTimeOffset(holiday.StartDate),
 			Time = null,
@@ -118,9 +119,6 @@ public class CalendarItemDetailsService(
 
 	private DateTimeOffset CurrentInstant() =>
 		new(Clock.Now.ToUniversalTime(), TimeSpan.Zero);
-
-	private DateOnly CurrentBusinessDate() =>
-		DateOnly.FromDateTime(Clock.Now);
 
 	private static DateTimeOffset ToDateTimeOffset(DateOnly date) =>
 		new(date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);

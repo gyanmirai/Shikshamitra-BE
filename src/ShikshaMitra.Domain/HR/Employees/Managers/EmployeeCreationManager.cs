@@ -8,6 +8,7 @@ using Volo.Abp.Domain.Services;
 namespace ShikshaMitra.HR.Employees;
 
 public class EmployeeCreationManager(
+	HrSchoolClock schoolClock,
 	EmployeeCodeGenerator employeeCodeGenerator,
 	EmployeeUserRoleManager userRoleManager,
 	ILogger<EmployeeCreationManager> logger
@@ -68,7 +69,7 @@ public class EmployeeCreationManager(
 		logger.LogDebug("[EmployeeManager] User validated: UserId={UserId}", userId);
 
 		var employeeCode = await employeeCodeGenerator.GenerateAsync(
-			dateOfJoining ?? DateOnly.FromDateTime(Clock.Now),
+			dateOfJoining ?? await schoolClock.TodayAsync(),
 			role
 		);
 

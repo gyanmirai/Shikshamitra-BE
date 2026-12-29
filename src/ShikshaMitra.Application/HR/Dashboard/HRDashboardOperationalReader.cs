@@ -22,6 +22,7 @@ namespace ShikshaMitra.HR.Dashboard;
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Dashboard.View)]
 public class HRDashboardOperationalReader(
+	HrSchoolClock schoolClock,
 	HRDashboardScopeService scopeService,
 	HRDashboardOperationalStaffReader staffReader,
 	LeaveTeamOverviewReader leaveReader,
@@ -30,8 +31,9 @@ public class HRDashboardOperationalReader(
 {
 	public async Task<HRDashboardOverviewDto> GetOverviewAsync(HRDashboardOverviewInput input)
 	{
-		var now = new DateTimeOffset(Clock.Now.ToUniversalTime());
-		var today = SchoolDate(now);
+		var time = await schoolClock.ReadAsync();
+		var now = time.Instant;
+		var today = time.Today;
 		var date = ParseDate(input.Date, today);
 		var scope = await scopeService.EnsureCanReadScopedEmployeesAsync();
 		var capabilities = await ReadCapabilitiesAsync();
@@ -101,8 +103,9 @@ public class HRDashboardOperationalReader(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View)]
 	public async Task<HRDashboardStaffPageDto> GetStaffAsync(HRDashboardStaffInput input)
 	{
-		var now = new DateTimeOffset(Clock.Now.ToUniversalTime());
-		var date = ParseDate(input.Date, SchoolDate(now));
+		var time = await schoolClock.ReadAsync();
+		var now = time.Instant;
+		var date = ParseDate(input.Date, time.Today);
 		if (input.MaxResultCount is < 1 or > 100 || input.SkipCount < 0 ||
 			(input.Status != null && input.Status != "" && !HRDashboardDailyStatusProjection.Statuses.Contains(input.Status) && input.Status != "Review") ||
 			!new[] { "name", "name desc", "status", "status desc" }.Contains(input.Sorting) || input.Search?.Length > 150)
@@ -173,8 +176,6 @@ public class HRDashboardOperationalReader(
 	};
 
 	private Task<bool> IsGrantedAsync(string permission) => AuthorizationService.IsGrantedAsync(permission);
-	internal static DateOnly SchoolDate(DateTimeOffset now) =>
-		DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromMinutes(330)).DateTime);
 
 	private static DateOnly ParseDate(string? input, DateOnly today)
 	{

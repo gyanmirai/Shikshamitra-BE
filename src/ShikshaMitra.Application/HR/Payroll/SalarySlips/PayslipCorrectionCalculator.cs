@@ -18,6 +18,7 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 public class PayslipCorrectionCalculator(
 	PayrollSnapshotRefresher payroll,
 	PayrollAdjustmentReader adjustmentRules,
+	SalaryTdsRuleReader tdsRules,
 	IGuidGenerator ids,
 	ICurrentUser user,
 	IClock clock) : ITransientDependency
@@ -64,7 +65,9 @@ public class PayslipCorrectionCalculator(
 	{
 		var current = PayslipCorrectionLines.Read(correction);
 		if (edits == null) return current;
-		var proposed = PayslipCorrectionLines.Edit(current, edits, correction.SourceMonth, clock.Now, user.Id, ids.Create);
+		var (year, month, _) = PayrollRunRules.ParseMonth(correction.SourceMonth);
+		var policy = edits.Any(x => x?.SalaryTds != null) ? await tdsRules.ReadAsync(year, month) : null;
+		var proposed = PayslipCorrectionLines.Edit(current, edits, correction.SourceMonth, clock.Now, user.Id, ids.Create, policy);
 		// An issued line can keep a component the school has since retired.
 		var components = current.Select(x => x.EarningComponentId).ToHashSet();
 		foreach (var line in proposed.Where(x => !components.Contains(x.EarningComponentId)))

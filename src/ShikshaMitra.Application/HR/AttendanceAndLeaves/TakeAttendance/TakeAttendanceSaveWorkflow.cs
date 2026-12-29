@@ -33,7 +33,7 @@ public class TakeAttendanceSaveWorkflow(
 	{
 		if (input.Entries == null || input.Entries.Count == 0)
 			throw new BusinessException(HRErrorCodes.TakeAttendanceEmptyEntries);
-		var date = DateOnly.FromDateTime(TakeAttendanceDateParser.ParseNonFutureDate(input.AttendanceDate, Clock.Now));
+		var date = DateOnly.FromDateTime(TakeAttendanceDateParser.ParseDate(input.AttendanceDate));
 		var prepared = await PrepareWritesAsync(input.Entries.Select(entry => (date, TakeAttendanceSaveEntryParser.Parse(entry))).ToList());
 		await ApplyWritesAsync(prepared, input.SelfEditReason, manualSave: true);
 		return new TakeAttendanceSaveOutput { UpsertedCount = prepared.Count };
@@ -51,7 +51,6 @@ public class TakeAttendanceSaveWorkflow(
 		var stages = await employeeStageResolver.ResolveEmployeeStagesAsync(employees, scope);
 		foreach (var group in datedEntries)
 		{
-			TakeAttendanceDateParser.ParseNonFutureDate(group.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), Clock.Now);
 			await EnsureRequestedEmployeesAreInScopeAsync(group.Select(item => item.Entry.EmployeeId).ToList(), group.Key, scope, stages);
 		}
 		await payrollWriteGuard.EnsureEditableAsync(targets, entries.Where(item => item.Entry.HolidayWorkReason != null)

@@ -75,7 +75,7 @@ internal static class PayslipCorrectionLines
 
 	/// <summary>Replaces the editable lines. Lines posted by other HR features stay as they are.</summary>
 	internal static List<PayslipCorrectionLine> Edit(IReadOnlyCollection<PayslipCorrectionLine> current,
-		IReadOnlyCollection<PayslipCorrectionLineDto> edits, string monthYear, DateTime now, Guid? actor, Func<Guid> newId)
+		IReadOnlyCollection<PayslipCorrectionLineDto> edits, string monthYear, DateTime now, Guid? actor, Func<Guid> newId, SalaryTdsPolicy? policy = null)
 	{
 		if (edits.Count > MaximumLines || edits.Any(x => x is null) ||
 			edits.Where(x => x.Id.HasValue).GroupBy(x => x.Id).Any(x => x.Count() > 1))
@@ -89,7 +89,7 @@ internal static class PayslipCorrectionLines
 				throw new BusinessException(HRErrorCodes.PayslipConflict);
 			if (saved?.IsSystemGenerated == true)
 				throw new BusinessException(HRErrorCodes.PayrollAdjustmentSystemGeneratedReadOnly);
-			var line = Apply(saved, edit, monthYear, now, actor, newId);
+			var line = Apply(saved, edit, monthYear, now, actor, newId, policy);
 			edited.Add(line.Id, line);
 		}
 		var result = current.Where(x => x.IsSystemGenerated || edited.ContainsKey(x.Id))
@@ -100,7 +100,7 @@ internal static class PayslipCorrectionLines
 	}
 
 	private static PayslipCorrectionLine Apply(PayslipCorrectionLine? saved, PayslipCorrectionLineDto edit, string monthYear,
-		DateTime now, Guid? actor, Func<Guid> newId)
+		DateTime now, Guid? actor, Func<Guid> newId, SalaryTdsPolicy? policy = null)
 	{
 		var name = edit.Name?.Trim() ?? string.Empty;
 		var reason = edit.Reason?.Trim() ?? string.Empty;
@@ -126,7 +126,7 @@ internal static class PayslipCorrectionLines
 		{
 			if (edit.IsEarning) throw new BusinessException(HRErrorCodes.SalaryTdsReviewRequired);
 			var (year, month, _) = PayrollRunRules.ParseMonth(monthYear);
-			evidence = ReviewedSalaryTds.Verify(input, name, edit.Amount, edit.EarningComponentId, year, month);
+			evidence = ReviewedSalaryTds.Verify(policy, input, name, edit.Amount, edit.EarningComponentId, year, month);
 		}
 		return new PayslipCorrectionLine(saved?.Id ?? newId(), name, edit.Amount, edit.IsEarning, reason)
 		{

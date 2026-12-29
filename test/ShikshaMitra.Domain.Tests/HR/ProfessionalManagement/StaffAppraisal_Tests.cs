@@ -43,15 +43,15 @@ public class StaffAppraisal_Tests
 		Should.Throw<BusinessException>(() => review.Publish(Now, _manager, 6));
 		review.Publish(Now, Guid.NewGuid(), 6);
 		review.Respond(Now, _staff, 7, true, "Clarification");
-		Should.Throw<BusinessException>(() => review.FollowUp(Now, _reviewer, 8, "Disputed", true, null));
+		Should.Throw<BusinessException>(() => review.FollowUp(new HrSchoolTime(Now, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")), _reviewer, 8, "Disputed", true, null));
 		Should.Throw<BusinessException>(() => review.Resolve(Now, _manager, 8, cycle, "Earlier approver", null));
 		review.Resolve(Now, Guid.NewGuid(), 8, cycle, "Resolved", null);
-		Should.Throw<BusinessException>(() => review.FollowUp(Now, _reviewer, 9, "Missing date", false, null));
-		Should.Throw<BusinessException>(() => review.FollowUp(Now, _reviewer, 9, "Today in India", false, new DateOnly(2026, 10, 2)));
+		Should.Throw<BusinessException>(() => review.FollowUp(new HrSchoolTime(Now, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")), _reviewer, 9, "Missing date", false, null));
+		Should.Throw<BusinessException>(() => review.FollowUp(new HrSchoolTime(Now, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")), _reviewer, 9, "Today in India", false, new DateOnly(2026, 10, 2)));
 		var completedAt = Now.AddHours(1);
-		review.FollowUp(completedAt, _reviewer, 9, "Complete", true, null);
+		review.FollowUp(new HrSchoolTime(completedAt, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")), _reviewer, 9, "Complete", true, null);
 		review.History()[^1].At.ShouldBe(completedAt);
-		Should.Throw<BusinessException>(() => review.FollowUp(Now, _reviewer, 10, "Reopen", false, DateOnly.MaxValue));
+		Should.Throw<BusinessException>(() => review.FollowUp(new HrSchoolTime(Now, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")), _reviewer, 10, "Reopen", false, DateOnly.MaxValue));
 		review.NextFollowUp.ShouldBeNull();
 		review.Revision.ShouldBe(10);
 	}

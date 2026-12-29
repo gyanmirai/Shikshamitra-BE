@@ -1,3 +1,4 @@
+using ShikshaMitra.Employees;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Volo.Abp.EntityFrameworkCore.Modeling;
@@ -55,7 +56,7 @@ public class EmployeeStatutoryEnrollmentConfiguration : IEntityTypeConfiguration
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "EmployeeStatutoryEnrollments", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
 		builder.Property(x => x.SchemeCode).IsRequired().HasMaxLength(20);
-		builder.Property(x => x.InsuranceNumber).HasMaxLength(100);
+		builder.Property(x => x.InsuranceNumber).HasConversion(EmployeeFieldProtection.Text("Enrollment.InsuranceNumber"));
 		builder.Property(x => x.CoveredFrom).HasColumnType("date");
 		builder.Property(x => x.CoveredTo).HasColumnType("date");
 		builder.Property(x => x.ContributionPeriodEnd).HasColumnType("date");

@@ -127,7 +127,9 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			new AsyncQueryableExecuter([new EfCoreAsyncQueryableProvider()]));
 		var clock = Substitute.For<IClock>();
 		clock.Now.Returns(today.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc));
-		var guard = new AttendancePayrollWriteGuard(null!, null!, clock, reader);
+		var settings = Substitute.For<Volo.Abp.Settings.ISettingProvider>();
+		settings.GetOrNullAsync("ShikshaMitra.HR.Reporting.TimeZone").Returns("Asia/Kolkata");
+		var guard = new AttendancePayrollWriteGuard(null!, null!, new HrSchoolClock(clock, settings), reader);
 
 		async Task RejectAsync(Guid employee, DateOnly date, string code)
 		{

@@ -13,7 +13,8 @@ using Volo.Abp.Domain.Repositories;
 namespace ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 
 [RemoteService(false)]
-public class LeavePolicyMutationReview(LeavePolicyImpactPreviewReader reader,
+public class LeavePolicyMutationReview(
+	HrSchoolClock schoolClock, LeavePolicyImpactPreviewReader reader,
 	HrPolicyImpactConfirmationService confirmation, IHttpContextAccessor http,
 	IRepository<AcademicYear, Guid> years) : ApplicationService, ITransientDependency
 {
@@ -30,7 +31,7 @@ public class LeavePolicyMutationReview(LeavePolicyImpactPreviewReader reader,
 			try { scope = JsonSerializer.Deserialize<LeavePolicyReviewScope>(raw, new JsonSerializerOptions(JsonSerializerDefaults.Web)); }
 			catch (JsonException) { throw new BusinessException(HRErrorCodes.HrPolicyImpactConfirmationInvalid); }
 		}
-		var today = Clock.Now.Date;
+		var today = (await schoolClock.ReadAsync()).LocalDate;
 		var date = today < year.StartDate.Date ? year.StartDate.Date : today > year.EndDate.Date ? year.EndDate.Date : today;
 		var request = new LeavePolicyImpactRequest { AcademicYearId = yearId, PolicyId = policy?.Id, Action = action,
 			AsOfDate = scope?.AsOfDate ?? date, FromDate = scope?.FromDate, ToDate = scope?.ToDate,

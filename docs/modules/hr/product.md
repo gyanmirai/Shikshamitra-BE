@@ -47,7 +47,7 @@ HR behavior is split by operational area:
 | Notifications | In app and email | Approvers and affected staff receive [HR event notices](workflows.md#hr-notifications) in the app, with optional email per event. School-wide operators can enable [attendance emails](api.md#staff-attendance-email) by status and review provider outcomes. Only the marked employee's current active school login can receive the email. |
 | Events and holidays | Calendar | [Calendar reads](api.md#calendar-and-reports-api-families) apply school and audience visibility |
 | Professional tax | Implemented | [Payroll settings](api.md#payroll-api-families) manage school-specific slabs for the compensation jurisdiction and payroll month |
-| TDS | Partial | Reviewed monthly adjustments calculate default-regime salary withholding for eligible residents for tax year 2026-27 |
+| TDS | Partial | Reviewed monthly adjustments calculate default-regime salary withholding for eligible residents when the month has published rules |
 | Training | School CPD | [School CPD records](api.md#school-cpd-and-personal-staff-records) cover school training, personal claims and independent verification |
 
 ## Payroll approval choices

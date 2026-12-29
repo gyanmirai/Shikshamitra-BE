@@ -50,7 +50,7 @@ public partial class TeacherPerformancePilotAppService
 		if (replay is not null) return replay;
 		var claim = new TeacherCpdClaim(GuidGenerator.Create(), actor.TenantId, member.Id);
 		claim.Expect(input.ExpectedRevision);
-		EditClaim(claim, input);
+		EditClaim(claim, input, await schoolClock.TodayAsync());
 		await LockMembershipAsync(member);
 		await claims.Value.InsertAsync(claim);
 		return await RecordAsync(actor, cohort, claim, "create-claim", member.Id, input);
@@ -62,7 +62,7 @@ public partial class TeacherPerformancePilotAppService
 		var replay = await ReplayAsync(actor, "save-claim", id, input);
 		if (replay is not null) return replay;
 		claim.Expect(input.ExpectedRevision);
-		EditClaim(claim, input);
+		EditClaim(claim, input, await schoolClock.TodayAsync());
 		await LockMembershipAsync(member);
 		await claims.Value.UpdateAsync(claim);
 		return await RecordAsync(actor, cohort, claim, "save-claim", id, input);
@@ -167,9 +167,9 @@ public partial class TeacherPerformancePilotAppService
 		(await claims.Value.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId && x.MemberId.HasValue &&
 			!x.PeriodId.HasValue);
 
-	private void EditClaim(TeacherCpdClaim claim, TeacherCpdClaimInput input)
+	private static void EditClaim(TeacherCpdClaim claim, TeacherCpdClaimInput input, DateOnly today)
 	{
-		if (input.CompletedOn > Today()) throw new BusinessException(TeacherPilotErrors.InvalidInput);
+		if (input.CompletedOn > today) throw new BusinessException(TeacherPilotErrors.InvalidInput);
 		claim.Edit(input.Activity, input.Provider, input.SessionReference, input.CompletedOn, input.Kind, input.Mode, input.ClaimedAttendanceMinutes);
 	}
 }

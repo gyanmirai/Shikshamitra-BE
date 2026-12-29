@@ -161,7 +161,7 @@ Attendance workflows create payroll-relevant facts:
 | Attendance import | Preview file, classify rows, confirm rows, and create batch audit records | Header parsing, employee matching, single payroll month, warnings, and batch status |
 | Automated attendance run | Read automated run rows, update row state, and lock or unlock batch | Device-run audit, row replacement, batch lock, and payroll log mirror |
 
-Manual attendance reads, saves and new day locks reject dates after today in Asia/Kolkata with `HR:Attendance:020305`.
+Manual attendance reads, saves and new day locks reject dates after today in the school time zone (default Asia/Kolkata) with `HR:Attendance:020305`.
 Authorized operators can still unlock a previously locked future day.
 
 Manual attendance saves synchronize attendance-owned teacher unavailability inside the authorized, employee-scoped save workflow. The synchronization service uses a unit of work and preserves overlapping records from other sources. An authorized HR operator does not need the administrator role to persist this derived fact. Present cancels only attendance-owned unavailability; it does not cancel substitution duties.

@@ -13,7 +13,6 @@ using ShikshaMitra.HR.Payroll.SalarySlips;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Timing;
 using Volo.Abp.Uow;
 using PfPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_CompensationRevisions;
 using EsiPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes;
@@ -24,7 +23,7 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryProfileVersion, Guid> versions,
 	EmployeeStatutoryProfileResolver resolver, IEmployeeAuthorizationService access,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots, IRepository<PayrollRunReview, Guid> reviews,
-	IRepository<SalarySlip, Guid> slips, IPayrollInputRevisionStore fence, IClock clock, PayrollScopedEmployeeResolver employeeScope,
+	IRepository<SalarySlip, Guid> slips, IPayrollInputRevisionStore fence, HrSchoolClock schoolClock, PayrollScopedEmployeeResolver employeeScope,
 	PfEligibilityResolver pfEligibility, PayrollSelfActionGuard selfActions)
 	: ApplicationService, IEmployeeStatutoryProfileAppService
 {
@@ -32,7 +31,7 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View);
 		if (!CurrentUser.Id.HasValue) throw new BusinessException("HR:Payroll:StatutoryProfileInvalid");
-		var effective = ParseMonth(month); var monthKey = effective.ToString("yyyy-MM");
+		var effective = month == null ? await CurrentMonthAsync() : ParseMonth(month); var monthKey = effective.ToString("yyyy-MM");
 		var locked = await snapshots.GetQueryableAsync(); var issued = await slips.GetQueryableAsync();
 		var query = (await employeeScope.GetScopedEmployeeQueryAsync(includeUnknownStageEmployees: true)).Where(employee =>
 			!locked.Any(snapshot => snapshot.EmployeeId == employee.Id && snapshot.MonthYear == monthKey && snapshot.IsLocked) &&
@@ -61,7 +60,7 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 	public async Task<EmployeeStatutoryProfileDto> GetAsync(Guid employeeId, string? month = null)
 	{
 		await access.CheckEmployeeScopeAccessAsync(employeeId);
-		var requested = ParseMonth(month);
+		var requested = month == null ? await CurrentMonthAsync() : ParseMonth(month);
 		var effective = month == null ? await EditableMonthAsync(employeeId, requested) : requested;
 		return await ProjectAsync(employeeId, effective);
 	}
@@ -72,8 +71,9 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 		if (input.Profile == null || input.IdempotencyKey == Guid.Empty || (!input.UpdatePf && !input.UpdateEsic)) throw new BusinessException("HR:Payroll:StatutoryProfileInvalid");
 		if (input.UpdatePf) await access.CheckEmployeeScopedPermissionAsync(employeeId, PfPermissions.Manage);
 		if (input.UpdateEsic) await access.CheckEmployeeScopedPermissionAsync(employeeId, EsiPermissions.ManageEnrollment);
-		var requested = ParseMonth(input.EffectiveMonth);
-		if (requested < CurrentMonth()) throw new BusinessException("HR:Payroll:StatutoryProfilePastMonth");
+		var currentMonth = await CurrentMonthAsync();
+		var requested = input.EffectiveMonth == null ? currentMonth : ParseMonth(input.EffectiveMonth);
+		if (requested < currentMonth) throw new BusinessException("HR:Payroll:StatutoryProfilePastMonth");
 		await fence.LockAsync();
 		await selfActions.EnsureIndependentAsync(employeeId);
 		var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(input))));
@@ -146,7 +146,7 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 	internal async Task<EmployeeStatutoryProfileDto> GetProjectionAsync(Guid employeeId)
 	{
 		await access.CheckEmployeeScopeAccessAsync(employeeId);
-		return await ProjectAsync(employeeId, CurrentMonth(), requireSchemeAccess: false);
+		return await ProjectAsync(employeeId, await CurrentMonthAsync(), requireSchemeAccess: false);
 	}
 	private async Task<EmployeeStatutoryProfileDto> ProjectAsync(Guid employeeId, DateTime month, bool requireSchemeAccess = true, EmployeeStatutoryProfileVersion? savedVersion = null)
 	{
@@ -186,14 +186,9 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 		}
 		return requested;
 	}
-	private DateTime CurrentMonth()
+	private async Task<DateTime> CurrentMonthAsync() => DateTime.SpecifyKind((await schoolClock.ReadAsync()).Month, DateTimeKind.Utc);
+	private static DateTime ParseMonth(string? month)
 	{
-		var date = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(clock.Now, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
-		return new DateTime(date.Year, date.Month, 1, 0, 0, 0, DateTimeKind.Utc);
-	}
-	private DateTime ParseMonth(string? month)
-	{
-		if (month == null) return CurrentMonth();
 		if (!DateTime.TryParseExact(month, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)) throw new BusinessException("HR:Payroll:StatutoryProfileInvalid");
 		return DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
 	}

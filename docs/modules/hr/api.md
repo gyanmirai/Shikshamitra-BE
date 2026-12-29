@@ -47,7 +47,7 @@ The application service requires an active current-tenant identity and at least 
 The response contains configuration status and academic-year choices, without employee records, compensation amounts, or protected configuration details.
 Omitting the academic year reports year-specific checks as unknown and offers existing tenant years; a foreign or nonexistent year returns 404.
 Checks cover usable shifts, explicitly approved employee roles for both staff groups, unique active default policies and referenced calendars, valid active earnings, and at least one usable active salary template with its required dependencies.
-The `pf-coverage` check in the `salary` step also requires a non-cancelled current-tenant PF coverage record effective by the current school month in Asia/Kolkata.
+The `pf-coverage` check in the `salary` step also requires a non-cancelled current-tenant PF coverage record effective by the current school month in the configured time zone (default Asia/Kolkata).
 Either Covered or Not covered satisfies this configuration check; it does not require PF enrollment or change PF calculations.
 If the school is covered, the salary step also requires an active PF rule effective on the first day of the current school month.
 Missing coverage keeps `isReady=false`, even when the salary template is usable.
@@ -240,7 +240,7 @@ Onboarding finalization validates the selected family and additional details, in
 Work experience PUT replaces the full list, with `[]` clearing history.
 Each row requires organization (`mediumStageName`), designation and a start date.
 An optional end date can equal the start date and cannot precede it (`HR:Employee:010046`).
-Both dates use the written calendar day and cannot exceed today's date in Asia/Kolkata.
+Both dates use the written calendar day and cannot exceed today's date in the school time zone.
 One invalid row rejects the entire list.
 Onboarding submission and finalization use the same work history rules.
 New entries store optional city, state and country separately, including their punctuation and ISO codes.
@@ -753,7 +753,7 @@ Unknown school registration facts remain empty and do not block salary calculati
 PUT /api/payroll/statutory-schemes/esi/configuration saves enabled status, registration facts, and earning-treatment changes with a concurrency stamp and idempotency key.
 Saving requires Edit, Activate and ConfigureCalculation permissions plus HR-wide scope.
 There are no draft-preview, schedule, or cancellation commands in this configuration flow.
-The effective month defaults to the current Asia/Kolkata payroll month. Initial setup and subsequent changes can use an older month only when no locked payroll snapshot or finalized/paid payslip exists from that month onward. The full later horizon is protected because contribution-period continuity can depend on earlier months; a later configuration version does not remove that safeguard. Rejection returns `HR:Payroll:EsiConfigurationLocked` (409) before configuration history changes.
+The effective month defaults to the current school payroll month. Initial setup and subsequent changes can use an older month only when no locked payroll snapshot or finalized/paid payslip exists from that month onward. The full later horizon is protected because contribution-period continuity can depend on earlier months; a later configuration version does not remove that safeguard. Rejection returns `HR:Payroll:EsiConfigurationLocked` (409) before configuration history changes.
 Save shares the payroll input-revision transaction fence with payroll locking.
 Identical retries are idempotent; stale edits and changed retry payloads are rejected.
 Unlocked snapshots and reviews from the effective month onward are invalidated. Earlier periods retain their configuration and figures. Current/future changes retain the existing preservation of locked and finalized payroll; historical changes are rejected when they overlap any protected later period. Same-month changes supersede the prior version without deleting its audit history; later saved versions remain effective from their existing dates.
@@ -1013,7 +1013,7 @@ PostgreSQL serializes writes per school, including first saves that have no coho
 Concurrent identical retries return the first committed result, and stale revisions or reused request IDs with changed payloads return a conflict.
 The command receipt and operational audit event commit with the record change.
 List responses use `skipCount` and `maxResultCount` up to 100.
-Dates are ISO calendar dates and cohort operations use the school's India Standard Time date.
+Dates are ISO calendar dates and cohort operations use the school's configured local date.
 CPD verified attendance and credited minutes are separate fields.
 The approved worksheet is manually reconciled by the school, with no automatic compliance determination.
 
@@ -1814,9 +1814,14 @@ See the [versioned JSON example](../../../test/ShikshaMitra.HttpApi.Tests/HR/Pay
 
 ## Reviewed payroll adjustments and statutory checks
 
+`GET /api/payroll/run/tds-availability?month=yyyy-MM` checks whether the month has a usable rule.
+`POST /api/payroll/run/tds-preview` accepts `month`, `annualSalary` and `priorWithholding` without employee details.
+Both endpoints require a school and Run Payroll Adjustments permission.
+`CALCULATED` returns `ruleId`, `annualTax`, `remainingMonths` and `monthlyTax`.
+`RULES_UNAVAILABLE`, `MANUAL_REVIEW` and `EXCESS_WITHHELD` require manual review.
 For calculated salary tax, submit a deduction named `TDS` through the reviewed-row adjustment API.
-Supply `salaryTds.annualSalary`, `salaryTds.priorWithholding` and `salaryTds.confirmedResidentSalaryOnly` with the amount shown in the preview.
-The server recomputes the installment under the month lock and rejects mismatches or duplicate tax lines with `HR:Payroll:030050`.
+Supply the preview’s `salaryTds.ruleId`, `salaryTds.annualSalary`, `salaryTds.priorWithholding` and `salaryTds.confirmedResidentSalaryOnly` with the amount shown in the preview.
+The server recomputes the installment under the month lock and rejects stale rule IDs, mismatches or duplicate tax lines with `HR:Payroll:030050`.
 A verified manual withholding uses `isManualSalaryTds: true` and omits `salaryTds` in both adjustments and corrections.
 The two classifications are mutually exclusive and both require a deduction.
 The source types are `MANUAL_SALARY_TDS` and `SALARY_TDS` with the same `SalaryTds` semantics.

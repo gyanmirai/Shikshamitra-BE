@@ -24,7 +24,7 @@ public partial class EsiStatutoryAppService
 	public async Task<List<PayrollComponentStatutoryTreatmentDto>> GetComponentTreatmentsAsync(DateTime? effectiveOn = null)
 	{
 		await AuthorizationService.CheckAsync(EsiPermissions.View);
-		return await ReadComponentTreatmentsAsync((effectiveOn ?? Clock.Now).Date);
+		return await ReadComponentTreatmentsAsync((effectiveOn ?? (await schoolClock.ReadAsync()).LocalDate).Date);
 	}
 
 	internal async Task<List<PayrollComponentStatutoryTreatmentDto>> ReadComponentTreatmentsAsync(DateTime effectiveDate)

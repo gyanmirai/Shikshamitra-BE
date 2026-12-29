@@ -51,7 +51,7 @@ public partial class AppraisalApi_Tests
 					if (corrected)
 					{
 						review.Resolve(now, resolver, review.Revision, cycle, evidence, [new(5, evidence), new(4, evidence)]);
-						review.FollowUp(now, reviewer, review.Revision, evidence, true, null);
+						review.FollowUp(new HrSchoolTime(now, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")), reviewer, review.Revision, evidence, true, null);
 					}
 					rows.Add(review);
 				}

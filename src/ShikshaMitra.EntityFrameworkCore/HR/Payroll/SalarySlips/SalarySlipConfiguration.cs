@@ -1,3 +1,4 @@
+using ShikshaMitra.Employees;
 ﻿using System;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -58,7 +59,8 @@ public class SalarySlipConfiguration : IEntityTypeConfiguration<SalarySlip>
 		builder.Property(x => x.EmployeeStateInsuranceWages).HasPrecision(18, 2);
 		builder.Property(x => x.EmployeeStateInsuranceGovernmentContribution).HasPrecision(18, 2);
 		builder.Property(x => x.EmployeeStateInsuranceCoverageDecision).HasMaxLength(64);
-		builder.Property(x => x.EmployeeStateInsuranceNumber).HasMaxLength(100);
+		builder.Property(x => x.StatutoryApplicationJson).HasConversion(EmployeeFieldProtection.Text("Slip.StatutoryApplicationJson"));
+		builder.Property(x => x.EmployeeStateInsuranceNumber).HasConversion(EmployeeFieldProtection.Text("Slip.EmployeeStateInsuranceNumber"));
 		builder.Property(x => x.CompensationSalaryBasis).HasMaxLength(32);
 		builder.Property(x => x.CompensationProtectionPolicy).HasMaxLength(32);
 		builder.Property(x => x.CompensationQuotedAmount).HasPrecision(18, 2);

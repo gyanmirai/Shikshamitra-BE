@@ -1263,11 +1263,13 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 	public void Attendance_Date_Changes_At_India_Midnight()
 	{
 		var midnight = new DateTime(2026, 12, 13, 18, 30, 0, DateTimeKind.Utc);
+		var zone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
+		DateOnly Today(DateTime now) => new HrSchoolTime(new DateTimeOffset(now), zone).Today;
 		Should.Throw<Volo.Abp.BusinessException>(() =>
-			TakeAttendanceDateParser.ParseNonFutureDate("14-12-2026", midnight.AddSeconds(-1)))
+			TakeAttendanceDateParser.ParseNonFutureDate("14-12-2026", Today(midnight.AddSeconds(-1))))
 			.Code.ShouldBe(HRErrorCodes.TakeAttendanceFutureDateNotAllowed);
-		TakeAttendanceDateParser.ParseNonFutureDate("14-12-2026", midnight).ShouldBe(new DateTime(2026, 12, 14));
-		TakeAttendanceDateParser.ParseNonFutureDate("2026-12-14", midnight.ToLocalTime()).ShouldBe(new DateTime(2026, 12, 14));
+		TakeAttendanceDateParser.ParseNonFutureDate("14-12-2026", Today(midnight)).ShouldBe(new DateTime(2026, 12, 14));
+		TakeAttendanceDateParser.ParseNonFutureDate("2026-12-14", Today(midnight.ToLocalTime())).ShouldBe(new DateTime(2026, 12, 14));
 	}
 
 	[Fact]

@@ -69,5 +69,28 @@ public class RunPayrollAppService : ApplicationService, IRunPayrollAppService
 		AdjustmentWorkflow.DeleteAdjustmentAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
+	public async Task<bool> HasTdsRulesAsync(string month)
+	{
+		if (!CurrentTenant.Id.HasValue) throw new Volo.Abp.Authorization.AbpAuthorizationException();
+		var (year, monthNumber, _) = PayrollRunRules.ParseMonth(month);
+		return await LazyServiceProvider.LazyGetRequiredService<Statutory.SalaryTdsRuleReader>().ReadAsync(year, monthNumber) != null;
+	}
+
+	[Volo.Abp.Auditing.DisableAuditing]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
+	public async Task<SalaryTdsPreview> PreviewTdsAsync(SalaryTdsPreviewRequest request)
+	{
+		if (!CurrentTenant.Id.HasValue) throw new Volo.Abp.Authorization.AbpAuthorizationException();
+		var (year, month, _) = PayrollRunRules.ParseMonth(request.Month);
+		var policy = await LazyServiceProvider.LazyGetRequiredService<Statutory.SalaryTdsRuleReader>().ReadAsync(year, month);
+		if (policy == null) return new("RULES_UNAVAILABLE");
+		if (request.AnnualSalary > policy.Schedule.MaximumAnnualSalary) return new("MANUAL_REVIEW");
+		var annual = Statutory.SalaryTdsCalculator.Calculate(policy, year, month, request.AnnualSalary, 0m);
+		if (request.PriorWithholding > annual.AnnualTax) return new("EXCESS_WITHHELD");
+		var tax = Statutory.SalaryTdsCalculator.Calculate(policy, year, month, request.AnnualSalary, request.PriorWithholding);
+		return new("CALCULATED", policy.Id, tax.AnnualTax, tax.RemainingMonths, tax.MonthlyTax);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
 	public Task RecordNoTdsDueAsync(SalaryTdsDecisionRequest request) => TdsDecisions.RecordAsync(request);
 }

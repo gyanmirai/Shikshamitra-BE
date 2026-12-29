@@ -97,7 +97,7 @@ public partial class EmployeeManager
 			Country: country,
 			PinCode: pinCode,
 			ShiftId: shiftId));
-		EmployeeRuleValidator.Validate(employee, DateOnly.FromDateTime(Clock.Now));
+		EmployeeRuleValidator.Validate(employee, await schoolClock.TodayAsync());
 
 		return employee;
 	}

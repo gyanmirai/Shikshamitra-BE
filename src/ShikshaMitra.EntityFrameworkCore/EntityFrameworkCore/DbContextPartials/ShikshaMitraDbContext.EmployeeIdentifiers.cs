@@ -16,6 +16,7 @@ namespace ShikshaMitra.EntityFrameworkCore;
 public partial class ShikshaMitraDbContext
 {
 	internal bool HrProtectionMaintenanceConfirmed { get; set; }
+	internal bool HrStatutoryProtectionMaintenanceConfirmed { get; set; }
 	internal bool StudentProtectionMaintenanceConfirmed { get; set; }
 	internal IStringEncryptionService? LegacyStudentEncryption { get; set; }
 
@@ -28,8 +29,8 @@ public partial class ShikshaMitraDbContext
 			optionsBuilder.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
 			return;
 		}
-		optionsBuilder.AddInterceptors(HrProtectionStorageMigration.Instance, StudentProtectionStorageMigration.Instance,
-			AdmissionApplicantContactLookupMigration.Instance);
+		optionsBuilder.AddInterceptors(HrProtectionStorageMigration.Instance, HrStatutoryProtectionStorageMigration.Instance,
+			StudentProtectionStorageMigration.Instance, AdmissionApplicantContactLookupMigration.Instance);
 		SavingChanges += (_, _) =>
 		{
 			foreach (var entry in ChangeTracker.Entries<Employee>())

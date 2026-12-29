@@ -11,7 +11,7 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public partial class PayrollAdjustmentWorkflow
 {
-	private const string SalaryTdsEvidence = "SalaryTds2026";
+	private const string SalaryTdsEvidence = "SalaryTdsEvidence";
 
 	// Runs inside the existing employee scope and payroll month write lock.
 	private async Task VerifySalaryTdsAsync(PayrollAdjustment adjustment, PayrollAdjustmentRequest request, string month)
@@ -35,7 +35,7 @@ public partial class PayrollAdjustmentWorkflow
 		adjustment.SetSource(source, null, false);
 		if (request.SalaryTds is not { } input) return;
 		var (year, monthNumber, _) = PayrollRunRules.ParseMonth(request.Month);
-		adjustment.SetProperty(SalaryTdsEvidence, ReviewedSalaryTds.Verify(input, adjustment.Name, adjustment.Amount,
+		adjustment.SetProperty(SalaryTdsEvidence, ReviewedSalaryTds.Verify(await tdsRules.ReadAsync(year, monthNumber), input, adjustment.Name, adjustment.Amount,
 			request.EarningComponentId, year, monthNumber));
 	}
 }

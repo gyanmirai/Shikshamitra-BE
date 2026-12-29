@@ -9,7 +9,7 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 
 [Authorize]
 [RemoteService(false)]
-public partial class ProfessionalManagementAppService(
+public partial class ProfessionalManagementAppService(HrSchoolClock schoolClock,
 	ProfessionalManagementAuthorizationService authorization,
 	ProfessionalManagementDashboardReader dashboardReader,
 	ProfessionalManagementReviewReader reviewReader,

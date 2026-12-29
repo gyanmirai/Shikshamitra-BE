@@ -26,7 +26,7 @@ public class HrReportingRunJobArgs
 	public Guid AttemptId { get; set; }
 }
 
-public class HrReportingRunJob(IRepository<HrReportRun, Guid> runs, IRepository<HrReportRunPage, Guid> pages,
+public class HrReportingRunJob(IRepository<HrReportRun, Guid> runs,
 	HrReportingAccess access, HrReportingDataReader reader, IHrReportingRunLock runLock,
 	HrReportExportScopeAuthorizationService scopeAuthorization, ICurrentTenant tenant, ICurrentPrincipalAccessor principal,
 	IUnitOfWorkManager uows, IClock clock, IRepository<PayslipSettings, Guid> settings, ITenantRepository tenants,
@@ -83,44 +83,12 @@ public class HrReportingRunJob(IRepository<HrReportRun, Guid> runs, IRepository<
 		await scopeAuthorization.EnsureRecipientCoversSnapshotAsync(capturedScope, current.OwnerUserId);
 		await access.EnsureAuditScopeAsync(current, capturedScope, generating: true);
 		var generationScope = new UserScopeContext { UserId = current.OwnerUserId, TenantId = current.TenantId, IsAdmin = capturedScope.HasTenantWideAccess, HasWildcardAcademicYear = capturedScope.HasTenantWideAccess, MediumStageIds = [.. capturedScope.MediumStageIds] };
-		HrReportingResult result;
-		int count;
-		if (d.DataSource == "attendance" && d.Layout == "detail" && d.Sorts.Count == 0 && d.Chart is null or { Type: "none" })
-		{
-			// Each window is independent. Global sorts, charts and matrices still need the complete population.
-			result = HrReportingEngine.Execute(d, p, []);
-			var staff = new HashSet<Guid>();
-			Task CheckAsync() => cancellation.EnsureActiveAsync(current);
-			async IAsyncEnumerable<Dictionary<string, object?>> RowsAsync()
-			{
-				await foreach (var batch in reader.AttendanceBatchesAsync(p, generationScope, current.CapturedAt, p.TimeZone, CheckAsync))
-				{
-					if (batch.Count == 0) continue;
-					result.Warnings.Clear();
-					var part = HrReportingEngine.Execute(d, p, batch);
-					foreach (var id in part.EmployeeIds)
-						if (staff.Add(id)) result.EmployeeIds.Add(id);
-					foreach (var (key, value) in part.Totals)
-						if (value.HasValue) result.Totals[key] = (result.Totals[key] ?? 0) + value.Value;
-					foreach (var row in part.Rows) yield return row;
-				}
-			}
-			count = await HrReportingPages.StageAsync(current, RowsAsync(), pageWriter, CheckAsync);
-		}
-		else
-		{
-			var dataset = await reader.ReadAsync(d, p, generationScope, current.CapturedAt, p.TimeZone, () => cancellation.EnsureActiveAsync(current));
-			await cancellation.EnsureActiveAsync(current);
-			result = HrReportingEngine.Execute(d, p, dataset.Rows);
-			result.Warnings.AddRange(dataset.Warnings);
-			count = result.Rows.Count;
-			foreach (var page in HrReportingEngine.CreatePages(current, result))
-			{
-				if (page.PageNumber % 25 == 0) await cancellation.EnsureActiveAsync(current);
-				await pages.InsertAsync(page);
-			}
-			result.Rows = [];
-		}
+		var result = new HrReportingResult();
+		var warnings = new List<string>();
+		Task CheckAsync() => cancellation.EnsureActiveAsync(current);
+		var rows = reader.ReadAsync(d, p, generationScope, current.CapturedAt, p.TimeZone, warnings, CheckAsync);
+		var count = await HrReportingPages.StageAsync(current, HrReportingEngine.Stream(d, p, rows, result), pageWriter, CheckAsync);
+		result.Warnings.AddRange(warnings.Distinct());
 		await cancellation.EnsureActiveAsync(current);
 		var presentation = await executor.FirstOrDefaultAsync(await settings.GetQueryableAsync());
 		result.SchoolName = presentation?.SchoolName ?? (current.TenantId.HasValue ? (await tenants.GetAsync(current.TenantId.Value)).Name : "School");

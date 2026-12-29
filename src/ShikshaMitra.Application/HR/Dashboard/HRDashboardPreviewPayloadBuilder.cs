@@ -9,6 +9,7 @@ namespace ShikshaMitra.HR.Dashboard;
 
 [RemoteService(false)]
 public class HRDashboardPreviewPayloadBuilder(
+	HrSchoolClock schoolClock,
 	HRDashboardAttendancePreviewReader attendanceReader,
 	HRDashboardPayrollReader payrollReader) : ApplicationService
 {
@@ -16,7 +17,7 @@ public class HRDashboardPreviewPayloadBuilder(
 
 	public async Task<string> BuildAsync(string dashboardKey, UserScopeContext scope)
 	{
-		var date = HRDashboardOperationalReader.SchoolDate(new DateTimeOffset(Clock.Now.ToUniversalTime()));
+		var date = await schoolClock.TodayAsync();
 		return dashboardKey switch
 		{
 			HrDashboardKeys.Attendance => JsonSerializer.Serialize(await attendanceReader.BuildAsync(date, scope), JsonOptions),

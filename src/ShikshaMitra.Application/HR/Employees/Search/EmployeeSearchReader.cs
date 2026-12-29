@@ -13,6 +13,7 @@ namespace ShikshaMitra.HR.Employees.Search;
 
 [RemoteService(false)]
 public class EmployeeSearchReader(
+	HrSchoolClock schoolClock,
 	EmployeeOrganizationScopeResolver organizationScopeResolver,
 	EmployeeSearchVisibilityService visibilityService,
 	IUserScopeAssignmentRepository scopeAssignmentRepository, EmployeeShiftResolver shiftResolver)
@@ -88,7 +89,7 @@ public class EmployeeSearchReader(
 	{
 		var visible = await visibilityService.GetDirectoryQueryAsync();
 		var query = await EmployeeSearchQuery.ApplyFiltersAsync(visible, input, organizationScopeResolver,
-			DateOnly.FromDateTime(Clock.Now.ToUniversalTime()));
+			await schoolClock.TodayAsync());
 		if (!input.StandardId.HasValue) return query;
 		var userIds = await scopeAssignmentRepository.GetUserIdsByStandardAsync(input.StandardId.Value);
 		return query.Where(employee => employee.UserId.HasValue && Enumerable.Contains(userIds, employee.UserId.Value));

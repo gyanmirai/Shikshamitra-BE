@@ -954,3 +954,13 @@ Run `PublicEmployeeApplicationLogProtection_Tests` to check adjustment audit red
 Change an account through the payroll contract, details and profile routes.
 Verify one employee_bank event per actual change, with no full account, routing, holder, branch or bank values in the audit.
 Only a school-wide payroll auditor with salary structure read access should retrieve the event.
+
+## Payroll protection, school dates and report streaming
+
+Run `HrStatutoryProtectionMigration_Tests` with `HR_STATUTORY_MIGRATION_TEST_POSTGRES` set to a new disposable loopback database named `payroll_tests_*`.
+Verify rejection without maintenance confirmation, rollback of a failed conversion and tenant-bound round trips before enabling the upgrade.
+Use separate disposable databases for `RunPayrollApi_Tests` with `PAYROLL_WORKFLOW_TEST_POSTGRES` and `HrReportingPostgres_Tests` with `HR_REPORTING_TEST_POSTGRES`.
+The former exercises a synthetic revision and year rollover.
+The latter checks stable results, paging, exports and retention.
+`HrReportingStream_Tests` covers the population ceiling, stable external merges and cancellation.
+`HrSchoolClock_Tests` checks two school time zones at one UTC instant and rejection of invalid settings.

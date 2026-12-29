@@ -344,8 +344,8 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 		await InAsync(school.Tenant, async services => {
 			await services.GetRequiredService<IRepository<PfCoverageConfiguration, Guid>>().InsertAsync(new PfCoverageConfiguration(Guid.NewGuid(), school.Tenant, new(2026, 11, 1), false, "Boundary evidence", Guid.NewGuid().ToString("N")), true);
 			var reader = services.GetRequiredService<HrSetupPayrollReadinessReader>();
-			(await reader.ReadAsync(school.Tenant, new DateTime(2026, 10, 31, 18, 29, 0, DateTimeKind.Utc))).Single(x => x.Code == "pf-coverage").State.ShouldBe("missing");
-			(await reader.ReadAsync(school.Tenant, new DateTime(2026, 10, 31, 18, 30, 0, DateTimeKind.Utc))).Single(x => x.Code == "pf-coverage").State.ShouldBe("ready");
+			(await reader.ReadAsync(school.Tenant, new HrSchoolTime(new DateTime(2026, 10, 31, 18, 29, 0, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")))).Single(x => x.Code == "pf-coverage").State.ShouldBe("missing");
+			(await reader.ReadAsync(school.Tenant, new HrSchoolTime(new DateTime(2026, 10, 31, 18, 30, 0, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")))).Single(x => x.Code == "pf-coverage").State.ShouldBe("ready");
 		});
 	}
 

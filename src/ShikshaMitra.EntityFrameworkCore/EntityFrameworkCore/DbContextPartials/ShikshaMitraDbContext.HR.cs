@@ -59,6 +59,7 @@ public partial class ShikshaMitraDbContext
     public DbSet<EarningComponent> EarningComponents => Set<EarningComponent>();
     public DbSet<DeductionComponent> DeductionComponents => Set<DeductionComponent>();
     public DbSet<PayrollComponentVersion> PayrollComponentVersions => Set<PayrollComponentVersion>();
+    public DbSet<SalaryTdsRule> SalaryTdsRules => Set<SalaryTdsRule>();
     public DbSet<SalarySlip> SalarySlips => Set<SalarySlip>();
     public DbSet<PayslipDocument> PayslipDocuments => Set<PayslipDocument>();
     public DbSet<PayslipSettings> PayslipSettings => Set<PayslipSettings>();

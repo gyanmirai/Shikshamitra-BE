@@ -23,7 +23,7 @@ using Permissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePerm
 namespace ShikshaMitra.HR.ProfessionalManagement;
 
 [Authorize, RemoteService(false), DisableAuditing]
-public partial class SchoolCpdAppService(
+public partial class SchoolCpdAppService(HrSchoolClock schoolClock,
 	TeacherPerformancePilotAccess rollout, ITeacherPilotWriteLock writeLock, HrReportingAccess identities,
 	IPermissionChecker permissionChecker, HrUserScopeAccessService scopes,
 	IRepository<Employee, Guid> employees, Lazy<IRepository<EducationBoard, Guid>> boards,

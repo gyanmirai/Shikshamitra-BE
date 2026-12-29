@@ -84,7 +84,7 @@ public partial class LeaveValidationService
 			academicYear.StartDate,
 			academicYear.EndDate,
 			employee.DateOfJoining,
-			Clock.Now.Date);
+			(await _schoolClock.ReadAsync()).LocalDate);
 		var carryIn = settlement.CarryIn;
 
 		return (accrued ?? 0m) + carryIn - approvedDays;

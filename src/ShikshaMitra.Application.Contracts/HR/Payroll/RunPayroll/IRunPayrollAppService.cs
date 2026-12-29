@@ -29,5 +29,9 @@ public interface IRunPayrollAppService : IApplicationService
 
 	Task DeleteAdjustmentAsync(Guid id);
 
+	Task<bool> HasTdsRulesAsync(string month);
+
+	Task<SalaryTdsPreview> PreviewTdsAsync(SalaryTdsPreviewRequest request);
+
 	Task RecordNoTdsDueAsync(SalaryTdsDecisionRequest request);
 }

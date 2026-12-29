@@ -77,12 +77,13 @@ public partial class StaffAppraisal
 		NextFollowUp = validated.DueDate;
 	}
 
-	public void FollowUp(DateTimeOffset now, Guid userId, int revision, string note, bool completed, DateOnly? nextDate)
+	public void FollowUp(HrSchoolTime school, Guid userId, int revision, string note, bool completed, DateOnly? nextDate)
 	{
 		if (Revision != revision || NextFollowUp == null ||
 			Status is not (AppraisalStatus.Published or AppraisalStatus.Acknowledged or AppraisalStatus.Resolved))
 			throw new BusinessException(AppraisalErrors.Conflict);
-		var today = DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromMinutes(330)).DateTime);
+		var now = school.Instant;
+		var today = school.Today;
 		if (completed == nextDate.HasValue || nextDate <= today)
 			throw new BusinessException(AppraisalErrors.InvalidInput);
 		var workflow = Workflow();

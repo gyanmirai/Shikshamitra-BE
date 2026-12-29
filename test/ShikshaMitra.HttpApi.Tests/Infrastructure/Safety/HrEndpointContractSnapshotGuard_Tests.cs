@@ -28,8 +28,9 @@ public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory fa
 {
 	// Includes the payroll and leave overviews, HR delivery history, retry and test email,
 	// optional worked dates confirmed with a leave request payroll approval pages and payment exception decisions.
-	private const int ExpectedEndpointCount = 486;
-	private const string ExpectedSnapshotHash = "4d6ba2620ba68c86f17e5a86e363ca3d2a00975c98daa9149a1768363fc9c14f";
+	// Salary TDS adds availability and preview under Run Payroll Adjustments.
+	private const int ExpectedEndpointCount = 488;
+	private const string ExpectedSnapshotHash = "46cd58b626acae2acbcda4fa247d644b3d20d88b9a723d5adcff5824c6aecb67";
 
 	[Theory]
 	[InlineData(typeof(PayrollApprovalController))]

@@ -22,8 +22,8 @@ public class PayrollStatutoryReportReader(IRepository<PayslipDocument, Guid> doc
 {
 	private const int BatchSize = 200;
 
-	public async Task<HrReportingDatasetRows> ReadAsync(string source, string month, IQueryable<Employee> staff,
-		UserScopeContext scope, Func<Task>? ensureActive = null)
+	public async IAsyncEnumerable<Dictionary<string, object?>> ReadAsync(string source, string month, IQueryable<Employee> staff,
+		UserScopeContext scope, List<string> warnings, Func<Task>? ensureActive = null)
 	{
 		var documentQuery = await documents.GetQueryableAsync();
 		var issued = from slip in await slips.GetQueryableAsync()
@@ -41,7 +41,9 @@ public class PayrollStatutoryReportReader(IRepository<PayslipDocument, Guid> doc
 							 ? employee.StatusEffectiveDate : null
 					 };
 
-		var rows = new List<Dictionary<string, object?>>();
+		var count = 0;
+		var checks = 0;
+		var unknownPension = 0;
 		var issuedCount = 0;
 		while (true)
 		{
@@ -58,11 +60,14 @@ public class PayrollStatutoryReportReader(IRepository<PayslipDocument, Guid> doc
 				if (row == null) continue;
 				row["__employeeId"] = payslip.EmployeeId;
 				row["department"] = payslip.Department;
-				rows.Add(row);
+				count++;
+				if (row["needsCheck"] is true) checks++;
+				if (source == HrReportDataSources.PayrollProvidentFund && row["schoolPfShare"] == null) unknownPension++;
+				yield return row;
 			}
 			if (batch.Count < BatchSize) break;
 		}
-		return new(rows, await WarningsAsync(source, month, scope, rows, issuedCount));
+		warnings.AddRange(await WarningsAsync(source, month, scope, count, issuedCount, checks, unknownPension));
 	}
 
 	// The compensation revision keeps the state that payroll used, even after a tax rule is edited.
@@ -71,7 +76,7 @@ public class PayrollStatutoryReportReader(IRepository<PayslipDocument, Guid> doc
 			.Select(x => new { x.Id, x.StatutoryProfile }))).ToDictionary(x => x.Id, x => x.StatutoryProfile);
 
 	private async Task<List<string>> WarningsAsync(string source, string month, UserScopeContext scope,
-		List<Dictionary<string, object?>> rows, int issuedCount)
+		int count, int issuedCount, int checks, int unknownPension)
 	{
 		var monthCoverage = await coverage.ReadAsync(month, await payrollScope.GetEmployeeQueryForUserAsync(scope.UserId));
 		var scheme = source switch
@@ -83,11 +88,9 @@ public class PayrollStatutoryReportReader(IRepository<PayslipDocument, Guid> doc
 		var warnings = new List<string>
 		{
 			$"{monthCoverage.Issued} of {monthCoverage.EligibleOrIssued} staff finalized {(HrUserScopeAccess.HasHrWideAccess(scope) ? "across the school" : "within your staff access")}.",
-			$"{rows.Count} of {issuedCount} issued payslips in this selection include {scheme}."
+			$"{count} of {issuedCount} issued payslips in this selection include {scheme}."
 		};
-		var checks = rows.Count(x => x["needsCheck"] is true);
 		if (checks > 0) warnings.Add($"Staff to check before filing: {checks}.");
-		var unknownPension = source == HrReportDataSources.PayrollProvidentFund ? rows.Count(x => x["schoolPfShare"] == null) : 0;
 		if (unknownPension > 0) warnings.Add($"Pension totals are incomplete. Staff left out because their pension share is unknown: {unknownPension}.");
 		return warnings;
 	}

@@ -103,8 +103,15 @@ Interrupted Running work becomes retryable after 30 minutes when read again.
 The complete matching population is filtered and aggregated before output pagination.
 Readers page database-backed sources rather than using the legacy capped extract.
 The explicit source limit is 500,000 rows and reporting periods are limited by dataset.
+The reader streams bounded batches into the same calculations for previews and generated reports.
+Previews retain the first 50 output rows and count all matches.
+Generated reports write pages as results arrive.
+Totals and summaries accumulate by typed group key.
+Memory still depends on the number of distinct groups, distinct values and staff identities.
+Sorted results and dynamic salary columns use a stable merge with encrypted temporary runs and an ephemeral per-operation key.
+Keep local temporary storage available to the API and workers.
 Exceeding a limit fails the run rather than truncating it.
-Captured rows are tenant-owned JSONB chunks of 200 rows.
+Captured rows are stored as encrypted, tenant-owned pages of 200 rows.
 Result pagination and both file formats read only those chunks.
 Changing source records cannot change a completed result.
 

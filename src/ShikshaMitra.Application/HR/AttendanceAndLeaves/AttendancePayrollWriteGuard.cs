@@ -14,7 +14,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public class AttendancePayrollWriteGuard(
 	HrAvailabilityWriteGuard availability,
 	StaffHolidayReader staffHolidays,
-	IClock clock,
+	HrSchoolClock schoolClock,
 	AttendanceLockReader lockReader) : ITransientDependency
 {
 	/// <param name="holidayWork">People recorded as working on their own holiday, with a reason already supplied.</param>
@@ -70,8 +70,7 @@ public class AttendancePayrollWriteGuard(
 		var dates = rows.Select(row => row.AttendanceDate).Distinct().Order().ToArray();
 		var (payroll, dayLocked) = await lockReader.ReadWriteLocksAsync(rows, dates);
 		EnsurePayrollEditable(payroll, HRErrorCodes.AttendancePayrollLocked);
-		foreach (var date in dates)
-			TakeAttendanceDateParser.EnsureNonFuture(date, clock.Now);
+		TakeAttendanceDateParser.EnsureNonFuture(dates[^1], await schoolClock.TodayAsync());
 
 		if (dayLocked)
 			throw new BusinessException(HRErrorCodes.TakeAttendanceDayLocked);

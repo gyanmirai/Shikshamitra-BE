@@ -87,6 +87,7 @@ public partial class SchoolCpdAppService
 		var population = (await AsyncExecuter.ToListAsync(eligible)).ToDictionary(x => (x.PeriodId, x.EmployeeId));
 		var candidates = await GetActivityCandidatesAsync(actor, ids, input.CompletedOn);
 		var rows = new List<PreparedRow>();
+		var today = await schoolClock.TodayAsync();
 		foreach (var attendee in input.Attendees)
 		{
 			var period = contexts[attendee.PeriodId];
@@ -101,7 +102,7 @@ public partial class SchoolCpdAppService
 				attendee.SubjectSpecific, attendee.ClassificationReference);
 			if (attendee.ActualMinutes.HasValue && (!input.SchoolRun || attendee.ActualMinutes > input.Minutes))
 				throw new BusinessException(TeacherPilotErrors.InvalidInput, message: "Attendee minutes cannot exceed the session duration.");
-			SetActivity(claim, input, attendee.ActualMinutes);
+			SetActivity(claim, input, today, attendee.ActualMinutes);
 			claim.Submit();
 			var matches = candidates.Where(x => x.EmployeeId == attendee.EmployeeId).ToList();
 			if (matches.Any(x => HasSameIdentity(x, claim)))
@@ -152,9 +153,8 @@ public partial class SchoolCpdAppService
 	private static SchoolCpdRosterOutcome Outcome(SchoolCpdAttendeeInput attendee, string status, Guid? claimId = null) =>
 		new(attendee.EmployeeId, attendee.PeriodId, status, claimId);
 
-	private void SetActivity(TeacherCpdClaim claim, SchoolCpdActivityInput input, int? actualMinutes = null)
+	private static void SetActivity(TeacherCpdClaim claim, SchoolCpdActivityInput input, DateOnly today, int? actualMinutes = null)
 	{
-		var today = DateOnly.FromDateTime(new DateTimeOffset(Clock.Now.ToUniversalTime()).ToOffset(TimeSpan.FromMinutes(330)).DateTime);
 		if (input.CompletedOn > today) throw new BusinessException(TeacherPilotErrors.InvalidInput);
 		claim.Edit(input.Activity, input.Provider, input.SessionReference, input.CompletedOn, input.Kind, input.Mode, actualMinutes ?? input.Minutes);
 	}

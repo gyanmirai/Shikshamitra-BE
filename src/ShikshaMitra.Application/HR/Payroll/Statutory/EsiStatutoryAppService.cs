@@ -20,6 +20,7 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 
 [RemoteService(false)]
 public partial class EsiStatutoryAppService(
+	HrSchoolClock schoolClock,
 	Lazy<PayrollSelfActionGuard> selfActions,
 	Lazy<IRepository<StatutoryEstablishment, Guid>> establishmentRepository,
 	Lazy<IRepository<EmployeeStatutoryEnrollment, Guid>> enrollmentRepository,
@@ -43,7 +44,7 @@ public partial class EsiStatutoryAppService(
 	public async Task<StatutoryRuleVersionDto> GetCurrentRuleAsync(DateTime? effectiveOn = null)
 	{
 		await AuthorizationService.CheckAsync(EsiPermissions.View);
-		var rule = await ResolveRuleAsync(effectiveOn ?? Clock.Now);
+		var rule = await ResolveRuleAsync(effectiveOn ?? (await schoolClock.ReadAsync()).LocalDate);
 		return MapRule(rule);
 	}
 

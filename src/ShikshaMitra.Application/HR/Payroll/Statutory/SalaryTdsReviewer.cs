@@ -13,7 +13,7 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 
 /// <summary>Finds payroll rows that may need TDS, using salary already issued in the tax year.</summary>
 public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTdsDecision, Guid> decisions,
-	IEmployeeRepository employmentRecords, IAsyncQueryableExecuter queries) : ITransientDependency
+	SalaryTdsRuleReader rules, IEmployeeRepository employmentRecords, IAsyncQueryableExecuter queries) : ITransientDependency
 {
 	// Corrections recheck increases and removals while leaving historical untaxed months correctable.
 	internal async Task AddIssuesAsync(List<RunPayrollItem> items, IReadOnlyCollection<Employee> employees, int year, int month)
@@ -80,11 +80,12 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 	private async Task<Dictionary<Guid, string>> FindIssuesAsync(Dictionary<Guid, decimal> estimates,
 		IReadOnlyCollection<Employee> employees, int year, int month)
 	{
-		var issues = estimates.Select(x => (x.Key, Issue: SalaryTdsReview.FindIssue(year, month, x.Value, 0m)))
+		var policy = await rules.ReadAsync(year, month);
+		var issues = estimates.Select(x => (x.Key, Issue: SalaryTdsReview.FindIssue(policy, year, month, x.Value, 0m)))
 			.Where(x => x.Issue != null).ToDictionary(x => x.Key, x => x.Issue!);
 		// Read deduction lines only for staff who may owe tax.
 		var taxable = issues.Where(x => x.Value == IssueCodes.TdsReviewRequired &&
-			estimates[x.Key] <= SalaryTdsCalculator.MaximumAnnualSalary).Select(x => x.Key).ToArray();
+			estimates[x.Key] <= policy?.Schedule.MaximumAnnualSalary).Select(x => x.Key).ToArray();
 		if (taxable.Length == 0) return issues;
 		var owners = await ReadEmploymentRecordsAsync(taxable, employees);
 		var withheld = (await slips.GetIssuedDeductionsAsync(EarlierMonths(year, month), owners.Keys.ToArray()))
@@ -93,7 +94,7 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 				.Where(line => ReviewedSalaryTds.WasWithheld(line.SemanticType, line.ClassificationVersion, line.Name))
 				.Sum(line => line.Amount));
 		foreach (var id in taxable)
-			if (SalaryTdsReview.FindIssue(year, month, estimates[id], withheld[id].Sum()) == null) issues.Remove(id);
+			if (SalaryTdsReview.FindIssue(policy, year, month, estimates[id], withheld[id].Sum()) == null) issues.Remove(id);
 		return issues;
 	}
 

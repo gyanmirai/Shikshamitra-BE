@@ -27,7 +27,24 @@ public class PayrollAdjustmentDto
 public sealed record SalaryTdsInput(
 	[property: JsonRequired] decimal AnnualSalary,
 	[property: JsonRequired] decimal PriorWithholding,
-	[property: JsonRequired] bool ConfirmedResidentSalaryOnly);
+	[property: JsonRequired] bool ConfirmedResidentSalaryOnly,
+	[property: JsonRequired] Guid RuleId);
+
+public sealed record SalaryTdsPreviewRequest(string Month,
+	[property: JsonRequired] decimal AnnualSalary, [property: JsonRequired] decimal PriorWithholding);
+
+public sealed class SalaryTdsPreviewRequestValidator : AbstractValidator<SalaryTdsPreviewRequest>
+{
+	public SalaryTdsPreviewRequestValidator()
+	{
+		RuleFor(x => x.Month).NotEmpty().MaximumLength(7);
+		RuleFor(x => x.AnnualSalary).GreaterThan(0);
+		RuleFor(x => x.PriorWithholding).GreaterThanOrEqualTo(0);
+	}
+}
+
+public sealed record SalaryTdsPreview(string Status, Guid? RuleId = null, decimal? AnnualTax = null,
+	int? RemainingMonths = null, decimal? MonthlyTax = null);
 
 public class PayrollAdjustmentRequest
 {

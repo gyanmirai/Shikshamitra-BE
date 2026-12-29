@@ -16,12 +16,16 @@ public partial class LeavePolicyManager : DomainService
 	private readonly IRepository<HrPolicyAssignment, Guid> _assignmentRepository;
 	private readonly ILeavePolicyReferenceLock _referenceLock;
 
+	private readonly HrSchoolClock _schoolClock;
+
 	public LeavePolicyManager(
+		HrSchoolClock schoolClock,
 		ILeavePolicyRepository leavePolicyRepository,
 		IEmployeeLeaveRepository employeeLeaveRepository,
 		IRepository<HrPolicyAssignment, Guid> assignmentRepository,
 		ILeavePolicyReferenceLock referenceLock)
 	{
+		_schoolClock = schoolClock;
 		_leavePolicyRepository = leavePolicyRepository;
 		_employeeLeaveRepository = employeeLeaveRepository;
 		_assignmentRepository = assignmentRepository;
@@ -100,7 +104,7 @@ public partial class LeavePolicyManager : DomainService
 	{
 		await _referenceLock.AcquireAsync(leavePolicy.Id, CurrentTenant.Id);
 		await EnsureDefaultCanChangeAsync(leavePolicy, isDefaultAfterUpdate: false, HrPolicyStatus.Archived);
-		var today = Clock.Now.Date;
+		var today = (await _schoolClock.ReadAsync()).LocalDate;
 		var tenantId = CurrentTenant.Id;
 		var assignments = await _assignmentRepository.GetQueryableAsync();
 		var referenceCount = await AsyncExecuter.CountAsync(assignments.Where(assignment =>

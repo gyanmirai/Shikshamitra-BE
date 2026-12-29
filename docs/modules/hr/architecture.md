@@ -455,3 +455,25 @@ Migration mapping is explicit through LegacySchoolShiftId; identical UUID values
 ## Identity-card rendering
 
 `src/ShikshaMitra.Application/Common/IdentityCards/` owns neutral canvas models, JSON schema validation, physical A4/card geometry, SVG media/text and page composition. `HR/Employees/ICards/` retains employee field/flag policy, selection and asset authorization; its PDF composer supplies authorized values to the shared renderer. The Student Records adapter uses the same physical geometry without importing HR field policy. Shared error codes live in `src/ShikshaMitra.Domain.Shared/Common/IdentityCards/`.
+
+## School dates and salary tax schedules
+
+`HrSchoolClock` resolves `ShikshaMitra.HR.Reporting.TimeZone` in the active school for each operation.
+The default is Asia/Kolkata.
+Invalid configured zones stop date-sensitive work.
+Store audit timestamps as instants and compare business dates using the school calendar.
+
+`HR_SalaryTdsRules` contains national schedules for the resident, salary-only default regime.
+The initial migration carries forward the approved 2026-27 calculator parameters.
+A payroll owner must review each new schedule and its boundary examples before publication.
+Publish a new row through controlled database change management with a new UUID, the April start year in `TaxYear`, a positive unique `Version` for that year and a first-of-month `EffectiveFrom`.
+Preserve existing rows.
+The latest applicable start month wins, then the highest version.
+Use `ScheduleJson` with numeric `StandardDeduction`, `RebateThreshold`, `MaximumAnnualSalary`, `CessRate` and ordered `Bands` of `From` and `Rate`.
+Amounts are rupees and rates are fractions.
+Start at zero and increase each lower bound strictly.
+Missing or malformed schedules require manual review.
+Verify the first and last month, band edges, rebate and upper limit through the preview API before authorizing payroll.
+Recheck open drafts and existing manual decisions when publishing a revision.
+Calculated adjustments and corrections retain the selected schedule and calculation evidence.
+Other regimes, declarations and surcharge cases still require verified manual decisions.

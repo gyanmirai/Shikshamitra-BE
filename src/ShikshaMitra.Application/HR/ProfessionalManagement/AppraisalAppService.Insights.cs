@@ -64,7 +64,7 @@ public partial class AppraisalAppService
 		comparison.Insert(0, new { year.Id, year.Name });
 		var cpd = await LazyServiceProvider.LazyGetRequiredService<ISchoolCpdAppService>().GetAccessAsync();
 		var result = new List<AppraisalYearReportDto>();
-		var today = Today;
+		var today = await schoolClock.TodayAsync();
 		var cancellation = LazyServiceProvider.LazyGetRequiredService<ICancellationTokenProvider>().Token;
 		foreach (var period in comparison)
 		{

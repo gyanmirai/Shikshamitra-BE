@@ -17,6 +17,7 @@ namespace ShikshaMitra.Application.HR.Calendar.Holidays;
 
 [RemoteService(false)]
 public class HolidayReadService(
+	ShikshaMitra.HR.HrSchoolClock schoolClock,
 	IHolidayRepository holidayRepository,
 	CalendarViewVisibilityService visibility,
 	IHolidayTypeRepository holidayTypeRepository)
@@ -25,7 +26,7 @@ public class HolidayReadService(
 	public async Task<PagedResultDto<HolidayDto>> GetListAsync(GetHolidayListRequestDto input)
 	{
 		var search = input.Search;
-		var today = CurrentBusinessDate();
+		var today = await schoolClock.TodayAsync();
 		var query = (await holidayRepository.GetQueryableAsync())
 			.WhereIf(!search.IsNullOrWhiteSpace(), x => x.HolidayName.Contains(search!))
 			.WhereIf(input.AcademicYearId.HasValue, x => x.AcademicYearId == input.AcademicYearId)
@@ -86,7 +87,7 @@ public class HolidayReadService(
 	{
 		var entity = await GetVisibleEntityAsync(id);
 		var holidayDto = ObjectMapper.Map<Holiday, HolidayDto>(entity);
-		holidayDto.Status = (int)entity.GetStatus(CurrentBusinessDate());
+		holidayDto.Status = (int)entity.GetStatus(await schoolClock.TodayAsync());
 		await PopulateHolidayTypeAsync(holidayDto);
 		return holidayDto;
 	}
@@ -101,7 +102,7 @@ public class HolidayReadService(
 		var holidays = await AsyncExecuter.ToListAsync(query);
 		holidays.RemoveAll(h => !audience.CanView(h.AcademicYearId, h.AudienceIds));
 		var holidayDtos = ObjectMapper.Map<List<Holiday>, List<HolidayDto>>(holidays);
-		ApplyStatuses(holidays, holidayDtos);
+		ApplyStatuses(holidays, holidayDtos, await schoolClock.TodayAsync());
 		return holidayDtos;
 	}
 
@@ -158,15 +159,12 @@ public class HolidayReadService(
 		};
 	}
 
-	private void ApplyStatuses(IReadOnlyList<Holiday> holidays, IReadOnlyList<HolidayDto> holidayDtos, DateOnly? today = null)
+	private static void ApplyStatuses(IReadOnlyList<Holiday> holidays, IReadOnlyList<HolidayDto> holidayDtos, DateOnly today)
 	{
-		var effectiveToday = today ?? CurrentBusinessDate();
 		for (var i = 0; i < holidays.Count && i < holidayDtos.Count; i++)
 		{
-			holidayDtos[i].Status = (int)holidays[i].GetStatus(effectiveToday);
+			holidayDtos[i].Status = (int)holidays[i].GetStatus(today);
 		}
 	}
 
-	private DateOnly CurrentBusinessDate() =>
-		DateOnly.FromDateTime(Clock.Now);
 }

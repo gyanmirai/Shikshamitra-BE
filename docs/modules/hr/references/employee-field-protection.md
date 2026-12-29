@@ -38,6 +38,25 @@ Before an upgrade of populated storage, arrange a coordinated maintenance window
 
 Rehearse the upgrade on representative populated test storage and verify staff identity matching, nullable bank fields and existing issued document checksums before reopening the school. Retain the backup and matching keys. A populated protected database cannot be downgraded through the schema migration; recovery after a committed upgrade requires the coordinated backup restoration procedure.
 
+## Upgrade statutory identifiers and payroll evidence
+
+`ProtectHrStatutoryIdentifiers` covers payroll EPF and UAN plus historical PF, UAN and ESI profile values.
+`ProtectHrPayrollEvidence` covers ESI enrollment, payroll items and slips, including the complete statutory application payload.
+It also converts saved preview rows, both sides of payslip corrections and saved reporting results and pages.
+This includes earlier JSON with embedded PF or UAN even where the current writer omits those keys.
+Each conversion uses the existing HR keys and authenticates the tenant and field.
+
+For populated data follow the same offline procedure above.
+Verify a recoverable backup and the key set, then stop every writer and reader before starting DbMigrator.
+Set `ShikshaMitra:Deployment:HrStatutoryProtectionMaintenanceConfirmed` only for this invocation.
+If the earlier employee protection migration is also pending, confirm that maintenance step separately.
+The checkpoints validate the converted values and row counts in their migration transactions.
+A failure stops the upgrade.
+Keep traffic stopped, inspect migration history and resolve the cause before retrying.
+Never mark a migration applied by hand or restore an old binary against converted storage.
+After success remove the confirmation, deploy matching workers and API, and verify historical payroll, correction and report reads before reopening.
+Previously downloaded exports and backups remain subject to their original retention and access controls.
+
 ## Rotate encryption keys
 
 1. Add a new, unused key ID and secret to every process while keeping the old ID active.

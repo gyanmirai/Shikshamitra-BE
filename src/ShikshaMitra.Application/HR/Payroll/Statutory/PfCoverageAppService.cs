@@ -15,7 +15,7 @@ using CompensationPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraS
 namespace ShikshaMitra.HR.Payroll.Statutory;
 
 [RemoteService(false), Authorize]
-public class PfCoverageAppService(IRepository<PfCoverageConfiguration, Guid> configurations,
+public class PfCoverageAppService(HrSchoolClock schoolClock, IRepository<PfCoverageConfiguration, Guid> configurations,
 	IUserScopeService scope, Lazy<IPayrollInputRevisionStore> inputRevisions,
 	Lazy<EsiConfigurationPeriodGuard> periods, Lazy<PfEligibilityResolver> eligibility) : ApplicationService, IPfCoverageAppService
 {
@@ -60,7 +60,7 @@ public class PfCoverageAppService(IRepository<PfCoverageConfiguration, Guid> con
 		// This setting applies only until the next saved one, so later locked months stay as they were.
 		var next = (await configurations.GetListAsync(x => !x.IsCancelled && x.EffectiveMonth > input.EffectiveMonth))
 			.OrderBy(x => x.EffectiveMonth).FirstOrDefault();
-		var localNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(Clock.Now, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+		var localNow = await schoolClock.TodayAsync();
 		if (input.EffectiveMonth.Date < new DateTime(localNow.Year, localNow.Month, 1) &&
 			await periods.Value.HasLockedPayrollAsync(input.EffectiveMonth, next?.EffectiveMonth))
 			throw new BusinessException(HRErrorCodes.PfCoverageMonthLocked);

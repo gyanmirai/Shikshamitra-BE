@@ -84,10 +84,11 @@ public partial class HrReportingWorkspaceAppService(
 		var timezone = await reportingTimeZone.GetAsync();
 		var p = HrReportingEngine.ResolveParameters(input.Definition, input.Parameters, Clock.Now, timezone);
 		var scope = await scopes.GetUserScopeAsync(UserId());
-		var rows = await Reader.ReadAsync(input.Definition, p, scope, Clock.Now, timezone);
-		var result = HrReportingEngine.Execute(input.Definition, p, rows.Rows);
-		result.Warnings.AddRange(rows.Warnings);
-		return new() { TimeZone = timezone, Columns = result.Columns, Rows = result.Rows.Take(50).ToList(), TotalCount = result.Rows.Count, Totals = result.Totals, Chart = result.Chart, Warnings = ["Preview uses current data. Generate a report to capture a fixed result.", .. result.Warnings] };
+		var warnings = new List<string>();
+		var rows = Reader.ReadAsync(input.Definition, p, scope, Clock.Now, timezone, warnings);
+		var (result, count) = await HrReportingEngine.PreviewAsync(input.Definition, p, rows, LazyServiceProvider.LazyGetRequiredService<Volo.Abp.Threading.ICancellationTokenProvider>().Token);
+		result.Warnings.AddRange(warnings.Distinct());
+		return new() { TimeZone = timezone, Columns = result.Columns, Rows = result.Rows, TotalCount = count, Totals = result.Totals, Chart = result.Chart, Warnings = ["Preview uses current data. Generate a report to capture a fixed result.", .. result.Warnings] };
 	}
 	public async Task<HrReportRunDto> CreateAsync(HrReportCreateRunDto input)
 	{

@@ -20,6 +20,7 @@ namespace ShikshaMitra.HR.Employees;
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
 public class EmployeeExitCorrectionAppService(
+	HrSchoolClock schoolClock,
 	IRepository<EmployeeExitCorrection, Guid> corrections,
 	IEmployeeRepository employees,
 	IEmployeeAuthorizationService authorization,
@@ -70,7 +71,7 @@ public class EmployeeExitCorrectionAppService(
 		if (input.Type != EmployeeExitCorrectionType.UndoExit)
 		{
 			lastDay = input.LastDay ?? throw new BusinessException(HRErrorCodes.EmployeeStatusEffectiveDateRequired);
-			EnsureLastDayAllowed(employee, lastDay.Value);
+			await EnsureLastDayAllowedAsync(employee, lastDay.Value);
 		}
 
 		var correction = new EmployeeExitCorrection(GuidGenerator.Create(), employee, lastDay, input.Reason, UserId());
@@ -103,7 +104,7 @@ public class EmployeeExitCorrectionAppService(
 
 		if (await people.IsSamePersonAsync(correction.RequestedBy, UserId()))
 			throw new BusinessException(HRErrorCodes.ExitCorrectionSecondPersonRequired);
-		if (correction.NewLastDay is { } lastDay) EnsureLastDayAllowed(employee, lastDay);
+		if (correction.NewLastDay is { } lastDay) await EnsureLastDayAllowedAsync(employee, lastDay);
 		var previousStatus = employee.EmployeeStatusType;
 		correction.Approve(employee, UserId(), Clock.Now, input.Remarks);
 		await corrections.UpdateAsync(correction);
@@ -151,10 +152,9 @@ public class EmployeeExitCorrectionAppService(
 		return employee;
 	}
 
-	private void EnsureLastDayAllowed(Employee employee, DateOnly lastDay)
+	private async Task EnsureLastDayAllowedAsync(Employee employee, DateOnly lastDay)
 	{
-		var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(Clock.Now.ToUniversalTime(),
-			TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
+		var today = await schoolClock.TodayAsync();
 		if (lastDay > today) throw new BusinessException(HRErrorCodes.EmployeeStatusFutureEffectiveDate);
 		if (lastDay < EmployeeLifecycleEligibility.GetEffectiveEmploymentStartDate(employee))
 			throw new BusinessException(HRErrorCodes.EmployeeStatusEffectiveDateBeforeJoining);

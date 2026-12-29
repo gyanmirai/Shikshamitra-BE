@@ -21,7 +21,7 @@ using H = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR
 namespace ShikshaMitra.HR.Setup;
 
 [Authorize, RemoteService(false)]
-public class HrSetupReadinessAppService(
+public class HrSetupReadinessAppService(HrSchoolClock schoolClock,
 	IPermissionChecker permissions, IIdentityUserRepository users, IIdentityRoleRepository roles,
 	IRepository<AcademicYear, Guid> years, IRepository<EmployeeWorkShift, Guid> shifts,
 	HrSetupPolicyReadinessReader policies, HrSetupPayrollReadinessReader payroll,
@@ -32,7 +32,8 @@ public class HrSetupReadinessAppService(
 		if (CurrentTenant.Id is not Guid tenantId || !await CanCheckAsync(tenantId))
 			throw new AbpAuthorizationException();
 
-		var checkedAt = DateTime.SpecifyKind(Clock.Now, DateTimeKind.Utc);
+		var school = await schoolClock.ReadAsync();
+		var checkedAt = school.Instant.UtcDateTime;
 		var revision = academicYearId.HasValue ? await store.ReadRevisionAsync() : Guid.Empty;
 		var yearRows = await years.GetListAsync(x => x.TenantId == tenantId);
 		var year = academicYearId.HasValue ? yearRows.SingleOrDefault(x => x.Id == academicYearId.Value) : null;
@@ -76,10 +77,10 @@ public class HrSetupReadinessAppService(
 			});
 		}
 		result.Checks.AddRange(await policies.ReadAsync(year, tenantId));
-		result.Checks.AddRange(await payroll.ReadAsync(tenantId, checkedAt));
+		result.Checks.AddRange(await payroll.ReadAsync(tenantId, school));
 		result.IsReady = result.Checks.All(x => x.State == "ready");
 		if (year != null)
-			await store.RecordAsync(year.Id, revision, result.IsReady, checkedAt, ValidUntil(checkedAt));
+			await store.RecordAsync(year.Id, revision, result.IsReady, checkedAt, TimeZoneInfo.ConvertTimeToUtc(school.Month.AddMonths(1), school.Zone));
 		return result;
 	}
 
@@ -97,16 +98,5 @@ public class HrSetupReadinessAppService(
 		foreach (var action in HrSetupPermissions.Operators)
 			if (await permissions.IsGrantedAsync(action)) return true;
 		return false;
-	}
-
-	private static DateTime ValidUntil(DateTime checkedAt)
-	{
-		// Existing checks use UTC months for statutory rules and Indian months for PF coverage.
-		var schoolZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
-		var schoolTime = TimeZoneInfo.ConvertTimeFromUtc(checkedAt, schoolZone);
-		var nextSchoolMonth = TimeZoneInfo.ConvertTimeToUtc(
-			new DateTime(schoolTime.Year, schoolTime.Month, 1).AddMonths(1), schoolZone);
-		var nextUtcMonth = new DateTime(checkedAt.Year, checkedAt.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1);
-		return nextSchoolMonth < nextUtcMonth ? nextSchoolMonth : nextUtcMonth;
 	}
 }

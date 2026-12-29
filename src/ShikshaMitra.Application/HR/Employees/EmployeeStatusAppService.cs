@@ -18,6 +18,7 @@ namespace ShikshaMitra.HR.Employees;
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 public class EmployeeStatusAppService(
+	HrSchoolClock schoolClock,
 	EmployeeLifecycleLock lifecycleLock,
 	IEmployeeRepository employeeRepository,
 	IEmployeeAuthorizationService employeeAuthorizationService,
@@ -77,8 +78,7 @@ public class EmployeeStatusAppService(
 		EmployeeLifecycleLock.CheckLink(employee, login);
 
 		var effectiveDate = NormalizeStatusEffectiveDate(input.EmployeeStatusType, input.EffectiveDate);
-		var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(Clock.Now.ToUniversalTime(),
-			TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
+		var today = await schoolClock.TodayAsync();
 		if (effectiveDate > today)
 			throw new BusinessException(HRErrorCodes.EmployeeStatusFutureEffectiveDate);
 		if (effectiveDate < EmployeeLifecycleEligibility.GetEffectiveEmploymentStartDate(employee))

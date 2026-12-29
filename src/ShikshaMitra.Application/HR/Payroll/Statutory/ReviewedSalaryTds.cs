@@ -32,13 +32,13 @@ internal static class ReviewedSalaryTds
 			SalaryTdsCalculator.IsWithheldIncomeTax(name));
 
 	/// <returns>Evidence to keep with the line. Leave it off the payslip, exports and public responses.</returns>
-	internal static string Verify(SalaryTdsInput input, string name, decimal amount, Guid? earningComponentId, int year, int month)
+	internal static string Verify(SalaryTdsPolicy? policy, SalaryTdsInput input, string name, decimal amount, Guid? earningComponentId, int year, int month)
 	{
-		if (!input.ConfirmedResidentSalaryOnly || name != "TDS" || earningComponentId.HasValue)
+		if (policy == null || input.RuleId != policy.Id || !input.ConfirmedResidentSalaryOnly || name != "TDS" || earningComponentId.HasValue)
 			throw new BusinessException(HRErrorCodes.SalaryTdsReviewRequired);
-		var result = SalaryTdsCalculator.Calculate(year, month, input.AnnualSalary, input.PriorWithholding);
+		var result = SalaryTdsCalculator.Calculate(policy, year, month, input.AnnualSalary, input.PriorWithholding);
 		if (result.MonthlyTax <= 0m || result.MonthlyTax != amount)
 			throw new BusinessException(HRErrorCodes.SalaryTdsReviewRequired);
-		return JsonSerializer.Serialize(new { input, result });
+		return JsonSerializer.Serialize(new { input, result, policy });
 	}
 }

@@ -202,7 +202,7 @@ internal class EsiPayrollWorkflowScenario(ShikshaMitraApiTestFactory factory) : 
 	internal async Task<PayrollPreviewStatusDto> CalculateWithTdsReviewAsync(DateTime month, params Guid[] employeeIds)
 	{
 		var run = await CalculateAsync(month);
-		if (SalaryTdsCalculator.Covers(month.Year, month.Month)) return run;
+		if (SalaryTdsReview.TaxYear(month.Year, month.Month) == 2026) return run;
 		var changed = false;
 		foreach (var id in employeeIds)
 		{

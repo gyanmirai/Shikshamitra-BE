@@ -1,6 +1,7 @@
 using System;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using ShikshaMitra.Employees;
 using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp.EntityFrameworkCore.Modeling;
 
@@ -17,9 +18,9 @@ public class EmployeeStatutoryProfileVersionConfiguration : IEntityTypeConfigura
 			.HasColumnType("timestamp with time zone")
 			.HasConversion(value => value, value => value.Kind == DateTimeKind.Local
 				? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc));
-		builder.Property(x => x.PfNumber).HasMaxLength(50);
-		builder.Property(x => x.UanNumber).HasMaxLength(50);
-		builder.Property(x => x.EsicInsuranceNumber).HasMaxLength(100);
+		builder.Property(x => x.PfNumber).HasConversion(EmployeeFieldProtection.Text("Statutory.PfNumber"));
+		builder.Property(x => x.UanNumber).HasConversion(EmployeeFieldProtection.Text("Statutory.UanNumber"));
+		builder.Property(x => x.EsicInsuranceNumber).HasConversion(EmployeeFieldProtection.Text("Statutory.EsicInsuranceNumber"));
 		builder.Property(x => x.PfDisabledReason).HasMaxLength(500);
 		builder.Property(x => x.EsicDisabledReason).HasMaxLength(500);
 		builder.Property(x => x.RequestFingerprint).HasMaxLength(64).IsRequired();

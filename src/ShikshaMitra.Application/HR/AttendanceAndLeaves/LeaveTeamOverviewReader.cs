@@ -19,12 +19,11 @@ public class LeaveTeamOverviewReader(
 	LeaveActorAccessService access,
 	EmploymentPersonReader people,
 	ICurrentUser currentUser,
-	IClock clock,
+	HrSchoolClock schoolClock,
 	IAsyncQueryableExecuter queries) : ITransientDependency
 {
 	private const int SoonDays = 2;
 	private const int PendingLimit = 5;
-	private static readonly TimeSpan SchoolOffset = TimeSpan.FromMinutes(330);
 
 	public async Task<LeaveTeamOverviewDto> ReadAsync(int windowDays, int upcomingLimit)
 	{
@@ -45,8 +44,9 @@ public class LeaveTeamOverviewReader(
 
 	private async Task<Figures> ReadFiguresAsync(int windowDays, int upcomingLimit)
 	{
-		var now = new DateTimeOffset(clock.Now.ToUniversalTime());
-		var today = SchoolDate(now);
+		var time = await schoolClock.ReadAsync();
+		var now = time.Instant;
+		var today = time.Today;
 		var soon = today.AddDays(SoonDays);
 		var lastDay = today.AddDays(windowDays - 1);
 		var (legacy, marked) = await access.ResolveStaffReadScopesAsync();
@@ -67,7 +67,7 @@ public class LeaveTeamOverviewReader(
 			.OrderBy(x => x.StartDateOnly).ThenBy(x => x.EndDateOnly).ThenBy(x => x.Id)
 			.Select(LeaveRow.Projection));
 		return new(now, today, legacy, marked, pending, approved, new(totals?.Count ?? 0,
-			totals is null ? null : Math.Max(0, today.DayNumber - SchoolDate(new DateTimeOffset(totals.Oldest)).DayNumber),
+			totals is null ? null : Math.Max(0, today.DayNumber - time.DateAt(new DateTimeOffset(totals.Oldest.ToUniversalTime())).DayNumber),
 			totals?.StartingSoon ?? 0, CountDay(approved, today).Away,
 			approved.Count, approved.Take(upcomingLimit).Select(ToAbsence).ToList()));
 	}
@@ -94,8 +94,6 @@ public class LeaveTeamOverviewReader(
 		row.Id, row.EmployeeId,
 		string.Join(" ", new[] { row.FirstName, row.MiddleName, row.LastName }.Where(x => !string.IsNullOrWhiteSpace(x))),
 		row.Department, row.From, row.To, row.HalfDay);
-
-	private static DateOnly SchoolDate(DateTimeOffset time) => DateOnly.FromDateTime(time.ToOffset(SchoolOffset).DateTime);
 
 	private sealed record Figures(
 		DateTimeOffset Now, DateOnly Today, IReadOnlyCollection<Guid>? Legacy, IReadOnlyCollection<Guid>? Marked,

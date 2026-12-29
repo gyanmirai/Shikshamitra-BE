@@ -95,9 +95,10 @@ public partial class AdmissionPipelineReadService : ApplicationService, ITransie
 		query = AdmissionQueueColumnFilters.Pipeline(query, input.ColumnFilters);
 		var count = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(Sort(query, input.Sorting).Skip(input.SkipCount).Take(input.MaxResultCount));
+		if (rows.Count == 0) return new(count, []);
 		var ownerNames = await people.GetNamesAsync(rows.Where(row => row.AssignedCounsellorId.HasValue).Select(row => row.AssignedCounsellorId!.Value));
 		var inquiryIds = rows.Where(row => row.InquiryId.HasValue).Select(row => row.InquiryId!.Value).ToArray();
-		var pending = await followUps.GetListAsync(item => Enumerable.Contains(inquiryIds, item.InquiryId) && item.Status == AdmissionInquiryFollowUpStatus.Scheduled);
+		var pending = inquiryIds.Length == 0 ? [] : await followUps.GetListAsync(item => Enumerable.Contains(inquiryIds, item.InquiryId) && item.Status == AdmissionInquiryFollowUpStatus.Scheduled);
 		var stageIds = rows.Where(row => row.CurrentStageInstanceId.HasValue).Select(row => row.CurrentStageInstanceId!.Value).ToArray();
 		var applicationIds = rows.Select(row => row.Id).ToArray();
 		var stageQuery = await stages.GetQueryableAsync();
@@ -111,7 +112,8 @@ public partial class AdmissionPipelineReadService : ApplicationService, ITransie
 		var stageRows = progressRows.Where(item => Enumerable.Contains(stageIds, item.Stage.Id)).Select(item => item.Stage).ToList();
 		var progressByApplication = progressRows.ToLookup(item => item.ApplicationId);
 		var definitionIds = stageRows.Select(row => row.DefinitionStageId).ToArray();
-		var stageDefinitions = (await definitions.GetListAsync(item => Enumerable.Contains(definitionIds, item.Id))).ToDictionary(row => row.Id);
+		var stageDefinitions = definitionIds.Length == 0 ? new Dictionary<Guid, AdmissionWorkflowStageDefinition>() :
+			(await definitions.GetListAsync(item => Enumerable.Contains(definitionIds, item.Id))).ToDictionary(row => row.Id);
 		var activeAssessmentStages = progressRows
 			.Where(item => item.WorkflowStatus == AdmissionWorkflowInstanceStatus.Active &&
 				item.Stage.Status == AdmissionRuntimeStageStatus.Active && item.Stage.StageType == AdmissionWorkflowStageType.Assessment)

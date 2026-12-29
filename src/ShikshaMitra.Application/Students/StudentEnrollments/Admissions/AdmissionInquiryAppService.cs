@@ -27,26 +27,28 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 	private readonly IRepository<AdmissionCycle, Guid> cycleRepository;
 	private readonly IRepository<AdmissionOffering, Guid> offeringRepository;
 	private readonly IRepository<Standard, Guid> standardRepository;
-	private readonly IRepository<AdmissionFamily, Guid> familyRepository;
-	private readonly IRepository<AdmissionGuardian, Guid> guardianRepository;
-	private readonly IRepository<AdmissionApplicant, Guid> applicantRepository;
-	private readonly AdmissionOfferingRuntimeService offeringRuntimeService;
-	private readonly IRepository<AdmissionFormDefinition, Guid> formRepository;
-	private readonly IRepository<AdmissionFormFieldDefinition, Guid> formFieldRepository;
-	private readonly IRepository<AdmissionFormSectionDefinition, Guid> formSectionRepository;
-	private readonly AdmissionApplicationFormValidator formValidator;
-	private readonly IRepository<AdmissionActivity, Guid> activityRepository;
 	private readonly IRepository<AdmissionInquiryManagement, Guid> managementRepository;
 	private readonly IRepository<AdmissionInquiryFollowUp, Guid> followUpRepository;
-	private readonly IAdmissionReferenceSequenceRepository referenceSequenceRepository;
 	private readonly AdmissionInquiryScopeAccessService scopeAccess;
 	private readonly AdmissionApplicationScopeAccessService applicationScope;
-	private readonly AdmissionDirectFamilyMatchService familyMatchService;
-	private readonly AdmissionInquiryPolicyResolver policyResolver;
-	private readonly AdmissionInquiryRuntimeService inquiryRuntime;
-	private readonly AdmissionInquiryFormEditService formEditService;
-	private readonly AdmissionInquiryAvailabilityService inquiryAvailability;
-	private readonly ICommunicationAppService communicationService;
+
+	// Resolve operation-specific dependencies only when the operation needs them.
+	private IRepository<AdmissionFamily, Guid> FamilyRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionFamily, Guid>>();
+	private IRepository<AdmissionGuardian, Guid> GuardianRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionGuardian, Guid>>();
+	private IRepository<AdmissionApplicant, Guid> ApplicantRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionApplicant, Guid>>();
+	private AdmissionOfferingRuntimeService OfferingRuntimeService => LazyServiceProvider.LazyGetRequiredService<AdmissionOfferingRuntimeService>();
+	private IRepository<AdmissionFormDefinition, Guid> FormRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionFormDefinition, Guid>>();
+	private IRepository<AdmissionFormFieldDefinition, Guid> FormFieldRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionFormFieldDefinition, Guid>>();
+	private IRepository<AdmissionFormSectionDefinition, Guid> FormSectionRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionFormSectionDefinition, Guid>>();
+	private AdmissionApplicationFormValidator FormValidator => LazyServiceProvider.LazyGetRequiredService<AdmissionApplicationFormValidator>();
+	private IRepository<AdmissionActivity, Guid> ActivityRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionActivity, Guid>>();
+	private IAdmissionReferenceSequenceRepository ReferenceSequenceRepository => LazyServiceProvider.LazyGetRequiredService<IAdmissionReferenceSequenceRepository>();
+	private AdmissionDirectFamilyMatchService FamilyMatchService => LazyServiceProvider.LazyGetRequiredService<AdmissionDirectFamilyMatchService>();
+	private AdmissionInquiryPolicyResolver PolicyResolver => LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryPolicyResolver>();
+	private AdmissionInquiryRuntimeService InquiryRuntime => LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryRuntimeService>();
+	private AdmissionInquiryFormEditService FormEditService => LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryFormEditService>();
+	private AdmissionInquiryAvailabilityService InquiryAvailability => LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryAvailabilityService>();
+	private ICommunicationAppService CommunicationService => LazyServiceProvider.LazyGetRequiredService<ICommunicationAppService>();
 
 	public AdmissionInquiryAppService(
 		IRepository<AdmissionInquiry, Guid> inquiryRepository,
@@ -54,29 +56,10 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		IRepository<AdmissionCycle, Guid> cycleRepository,
 		IRepository<AdmissionOffering, Guid> offeringRepository,
 		IRepository<Standard, Guid> standardRepository,
-		IRepository<AdmissionFamily, Guid> familyRepository,
-		IRepository<AdmissionGuardian, Guid> guardianRepository,
-		IRepository<AdmissionApplicant, Guid> applicantRepository,
-		AdmissionOfferingRuntimeService offeringRuntimeService,
-		IRepository<AdmissionFormDefinition, Guid> formRepository,
-		IRepository<AdmissionFormFieldDefinition, Guid> formFieldRepository,
-		IRepository<AdmissionFormSectionDefinition, Guid> formSectionRepository,
-		AdmissionApplicationFormValidator formValidator,
-		IRepository<AdmissionActivity, Guid> activityRepository,
 		IRepository<AdmissionInquiryManagement, Guid> managementRepository,
 		IRepository<AdmissionInquiryFollowUp, Guid> followUpRepository,
-		IAdmissionReferenceSequenceRepository referenceSequenceRepository,
 		AdmissionInquiryScopeAccessService scopeAccess,
-		AdmissionApplicationScopeAccessService applicationScope,
-		AdmissionDirectFamilyMatchService familyMatchService,
-		AdmissionInquiryPolicyResolver policyResolver,
-		AdmissionInquiryRuntimeService inquiryRuntime,
-		AdmissionInquiryAssignmentService assignmentService,
-		AdmissionIntakeAssignmentService intakeAssignmentService,
-		AdmissionInquiryPeopleService peopleService,
-		AdmissionInquiryFormEditService formEditService,
-		AdmissionInquiryAvailabilityService inquiryAvailability,
-		ICommunicationAppService communicationService
+		AdmissionApplicationScopeAccessService applicationScope
 	)
 	{
 		this.inquiryRepository = inquiryRepository;
@@ -84,29 +67,10 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		this.cycleRepository = cycleRepository;
 		this.offeringRepository = offeringRepository;
 		this.standardRepository = standardRepository;
-		this.familyRepository = familyRepository;
-		this.guardianRepository = guardianRepository;
-		this.applicantRepository = applicantRepository;
-		this.offeringRuntimeService = offeringRuntimeService;
-		this.formRepository = formRepository;
-		this.formFieldRepository = formFieldRepository;
-		this.formSectionRepository = formSectionRepository;
-		this.formValidator = formValidator;
-		this.activityRepository = activityRepository;
 		this.managementRepository = managementRepository;
 		this.followUpRepository = followUpRepository;
-		this.referenceSequenceRepository = referenceSequenceRepository;
 		this.scopeAccess = scopeAccess;
 		this.applicationScope = applicationScope;
-		this.familyMatchService = familyMatchService;
-		this.policyResolver = policyResolver;
-		this.inquiryRuntime = inquiryRuntime;
-		_ = assignmentService;
-		_ = intakeAssignmentService;
-		_ = peopleService;
-		this.formEditService = formEditService;
-		this.inquiryAvailability = inquiryAvailability;
-		this.communicationService = communicationService;
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.View)]
@@ -124,6 +88,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.View)]
 	public async Task<PagedResultDto<AdmissionInquiryDto>> GetListAsync(AdmissionInquiryListInput input)
 	{
+		using var tracking = inquiryRepository.DisableTracking();
 		var query = await BuildFilteredQueryAsync(input);
 		var now = Clock.Now.ToUniversalTime();
 		var count = await AsyncExecuter.CountAsync(query);
@@ -215,9 +180,9 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			result.StandardName = await AsyncExecuter.FirstOrDefaultAsync(AdmissionStandardLabelQuery.ForDetail(await standardRepository.GetQueryableAsync(), boardQuery)
 				.Where(standard => standard.Id == offering.StandardId).Select(standard => standard.Name));
 		}
-		var applicant = loaded != null ? loaded.Applicant : inquiry.ApplicantId.HasValue ? await applicantRepository.FindAsync(inquiry.ApplicantId.Value) : null;
-		var family = loaded != null ? loaded.Family : inquiry.FamilyId.HasValue ? await familyRepository.FindAsync(inquiry.FamilyId.Value) : null;
-		var guardian = loaded != null ? loaded.Guardian : family?.PrimaryGuardianId is Guid guardianId ? await guardianRepository.FindAsync(guardianId) : null;
+		var applicant = loaded != null ? loaded.Applicant : inquiry.ApplicantId.HasValue ? await ApplicantRepository.FindAsync(inquiry.ApplicantId.Value) : null;
+		var family = loaded != null ? loaded.Family : inquiry.FamilyId.HasValue ? await FamilyRepository.FindAsync(inquiry.FamilyId.Value) : null;
+		var guardian = loaded != null ? loaded.Guardian : family?.PrimaryGuardianId is Guid guardianId ? await GuardianRepository.FindAsync(guardianId) : null;
 		if (applicant != null && AdmissionSiblingFamilyLink.HasOwnContact(applicant))
 		{
 			guardian = AdmissionSiblingFamilyLink.OwnGuardian(applicant);
@@ -262,8 +227,8 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		if (snapshot == null) return result;
 		var answers = new Dictionary<string, string>(snapshot, StringComparer.OrdinalIgnoreCase);
 		var sameForm = loaded?.FormId == formId;
-		var fields = sameForm ? loaded!.Fields : await formFieldRepository.GetListAsync(field => field.FormDefinitionId == formId);
-		var sections = sameForm && loaded!.Sections != null ? loaded.Sections : await formSectionRepository.GetListAsync(section => section.FormDefinitionId == formId);
+		var fields = sameForm ? loaded!.Fields : await FormFieldRepository.GetListAsync(field => field.FormDefinitionId == formId);
+		var sections = sameForm && loaded!.Sections != null ? loaded.Sections : await FormSectionRepository.GetListAsync(section => section.FormDefinitionId == formId);
 		if (useInquiryEmail)
 		{
 			// Old snapshots copied the saved parent's email over the selected role's authored answer.
@@ -271,7 +236,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			foreach (var field in fields)
 				if (answers.TryGetValue(string.IsNullOrWhiteSpace(field.BindingKey) ? field.Code : field.BindingKey!, out var raw))
 					values[field.Code] = AdmissionApplicationValueConverter.Unwrap(raw);
-			var visible = formValidator.GetVisibleInquiryFieldCodes(fields, sections, values);
+			var visible = FormValidator.GetVisibleInquiryFieldCodes(fields, sections, values);
 			var contact = AdmissionInquiryConfiguredFields.ResolveContact(fields, values, siblingProof!.Relationship, activeFieldCodes: visible);
 			if (contact.EmailField is { } emailField)
 			{
@@ -298,7 +263,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			if (!answers.ContainsKey(field.BindingKey!) && applicant != null)
 				answers[field.BindingKey!] = JsonSerializer.Serialize(AdmissionFormBindingRegistry.GetValue(field.BindingKey!, applicant, guardian));
 		}
-		if ((sameForm ? loaded!.Form : await formRepository.FindAsync(formId)) is { } formDefinition)
+		if ((sameForm ? loaded!.Form : await FormRepository.FindAsync(formId)) is { } formDefinition)
 			result.FormDefinition = AdmissionApplicationFormService.MapDefinition(formDefinition, sections, fields);
 		var sectionOrder = sections.ToDictionary(section => section.Id, section => section.DisplayOrder);
 		result.FormResponseDefinitionId = formId;
@@ -328,7 +293,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 	public async Task<List<AdmissionInquiryTimelineItemDto>> GetTimelineAsync(Guid id)
 	{
 		await GetInquiryAsync(id);
-		var rows = await activityRepository.GetListAsync(activity => activity.InquiryId == id);
+		var rows = await ActivityRepository.GetListAsync(activity => activity.InquiryId == id);
 		var actors = await LazyServiceProvider.LazyGetRequiredService<StudentJourneyActorReader>().ReadAsync(rows.Select(item => item.CreatorId));
 		return rows
 			.OrderByDescending(activity => activity.OccurredAt)
@@ -353,7 +318,13 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		if (count > 50000)
 			throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidInput,
 				"Narrow the filters before exporting more than 50,000 inquiries.");
-		var rows = await AsyncExecuter.ToListAsync(query);
+		// Export only the scalar columns used by the CSV, including on historical form-heavy inquiries.
+		var rows = await AsyncExecuter.ToListAsync(query.Select(row => new
+		{
+			row.InquiryNumber, row.ApplicantName, row.NormalizedPhone, row.Email,
+			row.PreferredLanguageCode, row.Source, row.SourceDetail, row.Status,
+			row.CreatorId, row.CreationTime
+		}));
 		var counsellorNames = await LazyServiceProvider.LazyGetRequiredService<StudentJourneyActorReader>().ReadAsync(rows.Select(row => row.CreatorId));
 		var builder = new StringBuilder("Inquiry number,Applicant,Phone,Email,Language,Source,Source details,Status,Captured by,Created at\r\n");
 		foreach (var row in rows)
@@ -401,15 +372,15 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			throw new BusinessException(AdmissionErrorCodes.InquiryOfferingRequired,
 				"Select a class with an open admission offering before capturing an inquiry.");
 		var runtime = isPublic
-			? await offeringRuntimeService.GetAvailableForPublicAsync(input.AdmissionOfferingId.Value, input.AdmissionCycleId)
-			: await offeringRuntimeService.GetAvailableAsync(input.AdmissionOfferingId.Value);
+			? await OfferingRuntimeService.GetAvailableForPublicAsync(input.AdmissionOfferingId.Value, input.AdmissionCycleId)
+			: await OfferingRuntimeService.GetAvailableAsync(input.AdmissionOfferingId.Value);
 		var offering = runtime.Offering;
 		var cycle = runtime.Cycle;
 		if (offering.EntryMode is not (AdmissionEntryMode.Inquiry or AdmissionEntryMode.Both))
 			throw new BusinessException(AdmissionErrorCodes.InquiryEntryNotAllowed,
 				"This Admission Offering starts directly with Registration.");
-		if (isPublic) await inquiryAvailability.EnsureAvailableForPublicAsync(offering);
-		else await inquiryAvailability.EnsureAvailableAsync(offering);
+		if (isPublic) await InquiryAvailability.EnsureAvailableForPublicAsync(offering);
+		else await InquiryAvailability.EnsureAvailableAsync(offering);
 		if (!isPublic) await scopeAccess.EnsureOfferingAccessAsync(offering.Id);
 		AdmissionInquiryAcademicSelectionValidator.EnsureMatches(input, offering);
 		if (isPublic && (publicAssignmentProfileId.HasValue && offering.CounsellorAssignmentProfileId != publicAssignmentProfileId ||
@@ -427,16 +398,16 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var inquiryFields = new List<AdmissionFormFieldDefinition>();
 		IReadOnlySet<string>? inquiryVisibleFieldCodes = null;
 		int? coreFieldPolicyVersion = null;
-		var managedPolicy = await policyResolver.ResolveAsync(offering?.Id);
+		var managedPolicy = await PolicyResolver.ResolveAsync(offering?.Id);
 		var inquiryFormId = offering?.InquiryFormDefinitionId ?? publicFormDefinitionId;
 		if (input.ExpectedInquiryFormId.HasValue && input.ExpectedInquiryFormId != inquiryFormId)
 			throw new BusinessException(AdmissionErrorCodes.OfferingConcurrencyConflict,
 				"The Inquiry form was updated. Reload the form before saving.");
 		if (inquiryFormId.HasValue)
 		{
-			var form = await formRepository.FindAsync(inquiryFormId.Value);
-			var fields = await formFieldRepository.GetListAsync(x => x.FormDefinitionId == inquiryFormId.Value);
-			var sections = await formSectionRepository.GetListAsync(section => section.FormDefinitionId == inquiryFormId.Value);
+			var form = await FormRepository.FindAsync(inquiryFormId.Value);
+			var fields = await FormFieldRepository.GetListAsync(x => x.FormDefinitionId == inquiryFormId.Value);
+			var sections = await FormSectionRepository.GetListAsync(section => section.FormDefinitionId == inquiryFormId.Value);
 			if (isPublic && form != null)
 			{
 				publicSource = AdmissionPublicInquirySchema.Project(AdmissionFormAppService.Map(form, sections, fields));
@@ -466,8 +437,8 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 				if (values.Keys.Any(code => !fieldCodes.Contains(code)))
 					throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidInput,
 						"The inquiry contains a field outside its published form.");
-				var validation = formValidator.ValidateInquiry(fields, sections, values);
-				var visibleFields = formValidator.GetVisibleInquiryFieldCodes(fields, sections, values);
+				var validation = FormValidator.ValidateInquiry(fields, sections, values);
+				var visibleFields = FormValidator.GetVisibleInquiryFieldCodes(fields, sections, values);
 				inquiryVisibleFieldCodes = visibleFields;
 				await LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryAcademicOptionsService>()
 					.ValidateAsync(fields.Where(field => visibleFields.Contains(field.Code)).ToList(), values, offering!, cycle.AcademicYearId, isPublic);
@@ -565,11 +536,11 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		AdmissionSiblingParentCandidateDto? selectedParent = null;
 		if (input.ExistingFamilyId.HasValue)
 		{
-			existingFamily = await familyRepository.FindAsync(input.ExistingFamilyId.Value);
+			existingFamily = await FamilyRepository.FindAsync(input.ExistingFamilyId.Value);
 			if (existingFamily is not { Status: AdmissionFamilyStatus.Active })
 				throw new BusinessException(AdmissionApplicantErrorCodes.ApplicantFamilyNotFound);
 			var primaryGuardian = existingFamily.PrimaryGuardianId.HasValue
-				? await guardianRepository.FindAsync(existingFamily.PrimaryGuardianId.Value)
+				? await GuardianRepository.FindAsync(existingFamily.PrimaryGuardianId.Value)
 				: null;
 			if (input.FamilyLinkOnly)
 			{
@@ -589,7 +560,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 						var contact = contacts.FirstOrDefault(item => item.Relationship == other.Relationship);
 						if (contact != null) { contact.Mobile = other.Mobile; contact.Email = other.Email; }
 					}
-					await familyMatchService.ResolveFamilyLinkAsync(existingFamily.Id, input.ExistingParentApplicantId!.Value,
+					await FamilyMatchService.ResolveFamilyLinkAsync(existingFamily.Id, input.ExistingParentApplicantId!.Value,
 						phone, input.GuardianEmail, contacts, AdmissionErrorCodes.InquiryFamilyMismatch);
 					await LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryFamilyConfirmationService>()
 						.ReadSourceAsync(input.ExistingParentApplicantId.Value, existingFamily.Id);
@@ -598,7 +569,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			else if (input.ExistingParentApplicantId.HasValue)
 			{
 				if (!CurrentUser.Id.HasValue) throw new BusinessException(AdmissionErrorCodes.InquiryFamilyMismatch);
-				selectedParent = await familyMatchService.ResolveParentAsync(existingFamily.Id, input.ExistingParentApplicantId.Value,
+				selectedParent = await FamilyMatchService.ResolveParentAsync(existingFamily.Id, input.ExistingParentApplicantId.Value,
 					input.ParentRelationship, phone, input.GuardianEmail, AdmissionErrorCodes.InquiryFamilyMismatch);
 				// Only the verified saved parent may supply contact data absent from the configured form.
 				if (!configuredContact.NameIsConfigured)
@@ -613,12 +584,12 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 				primaryGuardian.Mobile != phone))
 				throw new BusinessException(AdmissionErrorCodes.InquiryFamilyMismatch,
 					"The selected family's primary guardian does not match this mobile number.");
-			if (!input.FamilyLinkOnly && selectedParent == null) await familyMatchService.EnsureCanLinkAsync(existingFamily.Id, phone,
+			if (!input.FamilyLinkOnly && selectedParent == null) await FamilyMatchService.EnsureCanLinkAsync(existingFamily.Id, phone,
 				AdmissionErrorCodes.InquiryFamilyMismatch);
 		}
 		if (input.ParentRelationship != null && existingFamily == null && !isPublic)
 		{
-			var matches = await familyMatchService.FindAccessibleMatchesAsync(phone, input.GuardianEmail);
+			var matches = await FamilyMatchService.FindAccessibleMatchesAsync(phone, input.GuardianEmail);
 			if (matches.Count > 0 && !input.CreateSeparateFamily) throw new BusinessException(AdmissionErrorCodes.InquiryDuplicate);
 			if (matches.Count > 0 && string.IsNullOrWhiteSpace(input.DuplicateOverrideReason))
 				throw new BusinessException(AdmissionInquiryManagementErrorCodes.DuplicateReasonRequired);
@@ -630,17 +601,17 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var inquiryNumber = AdmissionReferenceNumber.Format(
 			AdmissionReferenceKind.Inquiry,
 			referenceYear,
-			await referenceSequenceRepository.IncrementAndGetAsync(referenceYear, AdmissionReferenceKind.Inquiry));
+			await ReferenceSequenceRepository.IncrementAndGetAsync(referenceYear, AdmissionReferenceKind.Inquiry));
 		var familyNumber = input.ExistingFamilyId.HasValue
 			? null
 			: AdmissionReferenceNumber.Format(
 				AdmissionReferenceKind.Family,
 				referenceYear,
-				await referenceSequenceRepository.IncrementAndGetAsync(referenceYear, AdmissionReferenceKind.Family));
+				await ReferenceSequenceRepository.IncrementAndGetAsync(referenceYear, AdmissionReferenceKind.Family));
 		var family = existingFamily;
 		family ??= new AdmissionFamily(GuidGenerator.Create(), CurrentTenant.Id, familyNumber!);
 		if (isPublic && existingFamily == null) family.SetProperty("AdmissionPublicCaptureTrust", "unconfirmed");
-		var guardian = family.PrimaryGuardianId.HasValue ? await guardianRepository.FindAsync(family.PrimaryGuardianId.Value) : null;
+		var guardian = family.PrimaryGuardianId.HasValue ? await GuardianRepository.FindAsync(family.PrimaryGuardianId.Value) : null;
 		var newGuardian = guardian == null;
 		if (newGuardian && !input.FamilyLinkOnly) { guardian = new AdmissionGuardian(GuidGenerator.Create(), CurrentTenant.Id, family.Id, input.GuardianFirstName, input.GuardianLastName, input.GuardianPhone, input.GuardianEmail, AdmissionGuardianRelationship.Parent, true); family.SetPrimaryGuardian(guardian.Id); }
 		var applicant = new AdmissionApplicant(GuidGenerator.Create(), CurrentTenant.Id, family.Id, input.ApplicantFirstName, null, input.ApplicantLastName, input.ApplicantDateOfBirth, null, null, GuidGenerator.Create());
@@ -697,9 +668,9 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 				phone, input.GuardianEmail, input.GuardianResponsibilityConfirmed, CurrentUser.Id, Clock.Now, isPublic);
 		AdmissionFamilyContactCapture.Capture(applicant, input.FamilyContacts, input.ParentRelationship);
 		AdmissionPrimaryContactSelection.CaptureMainGuardian(applicant, input.FamilyContacts, input.GuardianResponsibilityConfirmed, CurrentUser.Id, Clock.Now, isPublic);
-		if (!input.ExistingFamilyId.HasValue) await familyRepository.InsertAsync(family, autoSave: false);
-		if (newGuardian && !input.FamilyLinkOnly) await guardianRepository.InsertAsync(guardian!, autoSave: false);
-		await applicantRepository.InsertAsync(applicant, autoSave: false);
+		if (!input.ExistingFamilyId.HasValue) await FamilyRepository.InsertAsync(family, autoSave: false);
+		if (newGuardian && !input.FamilyLinkOnly) await GuardianRepository.InsertAsync(guardian!, autoSave: false);
+		await ApplicantRepository.InsertAsync(applicant, autoSave: false);
 		var inquiry = new AdmissionInquiry(GuidGenerator.Create(), CurrentTenant.Id, inquiryNumber, cycle.Id, offering?.Id,
 			input.ApplicantName, phone, input.Email, input.Source, input.SourceDetail);
 		inquiry.SetPreferredLanguage(input.PreferredLanguageCode);
@@ -727,8 +698,8 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		await LazyServiceProvider.LazyGetRequiredService<AdmissionOfferingConfigurationUsageService>().RecordAsync(offering);
 		if (offering != null) inquiry.PinIntakeVersions(offering);
 		await inquiryRepository.InsertAsync(inquiry, autoSave: false);
-		await inquiryRuntime.EnsureManagementAsync(inquiry);
-		await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryCreated", "Inquiry created", applicant.Id, null, inquiry.Id,
+		await InquiryRuntime.EnsureManagementAsync(inquiry);
+		await ActivityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryCreated", "Inquiry created", applicant.Id, null, inquiry.Id,
 			JsonSerializer.Serialize(new { Managed = managedPolicy != null, IsPublic = isPublic, input.DuplicateOverrideReason, input.ExistingParentApplicantId, input.ParentRelationship })), autoSave: true);
 		var createdResult = Map(inquiry);
 		if (!isPublic && input.ExistingFamilyId.HasValue)
@@ -746,7 +717,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var scopedInquiries = await scopeAccess.GetScopedQueryAsync();
 		var scopedApplications = await applicationScope.GetScopedApplicationsAsync();
 		if (!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)) scopedApplications = scopedApplications.Where(_ => false);
-		var applicants = await applicantRepository.GetQueryableAsync();
+		var applicants = await ApplicantRepository.GetQueryableAsync();
 		applicants = await LazyServiceProvider.LazyGetRequiredService<AdmissionSiblingSourceVisibilityService>().ApplyAsync(applicants);
 		var visible = await AsyncExecuter.ToListAsync(applicants.Where(applicant => applicant.TenantId == CurrentTenant.Id &&
 			applicant.Status == AdmissionApplicantStatus.Active && Enumerable.Contains(ids, applicant.FamilyId) &&
@@ -773,13 +744,13 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		if (inquiry.AdmissionOfferingId.HasValue)
 			throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidState,
 				"This inquiry already has a confirmed offering.");
-		var offering = (await offeringRuntimeService.GetAvailableAsync(input.OfferingId)).Offering;
-		await inquiryAvailability.EnsureAvailableAsync(offering);
+		var offering = (await OfferingRuntimeService.GetAvailableAsync(input.OfferingId)).Offering;
+		await InquiryAvailability.EnsureAvailableAsync(offering);
 		await scopeAccess.EnsureOfferingAccessAsync(offering.Id);
 		if (offering.AdmissionCycleId != inquiry.AdmissionCycleId ||
 			offering.EntryMode is not (AdmissionEntryMode.Inquiry or AdmissionEntryMode.Both))
 			throw new BusinessException(AdmissionErrorCodes.InquiryEntryNotAllowed);
-		var policyContext = await policyResolver.ResolveAsync(offering.Id);
+		var policyContext = await PolicyResolver.ResolveAsync(offering.Id);
 		if (policyContext != null)
 		{
 			var policy = policyContext.Policy;
@@ -792,8 +763,8 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		inquiry.PinIntakeVersions(offering);
 
 		await inquiryRepository.UpdateAsync(inquiry, false);
-		await inquiryRuntime.EnsureManagementAsync(inquiry);
-		await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryOfferingConfirmed", "Admission offering confirmed after inquiry capture",
+		await InquiryRuntime.EnsureManagementAsync(inquiry);
+		await ActivityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryOfferingConfirmed", "Admission offering confirmed after inquiry capture",
 			inquiry.ApplicantId, null, inquiry.Id,
 			JsonSerializer.Serialize(new { OfferingId = offering.Id, PreviousCounsellorId = previousCounsellorId,
 				inquiry.AssignedCounsellorId,
@@ -819,7 +790,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var offeringId = input.AdmissionOfferingId ?? inquiry.AdmissionOfferingId ?? throw new BusinessException(AdmissionErrorCodes.InquiryOfferingRequired);
 		if (input.Status.HasValue) AdmissionInquiryRuntimeService.EnsureValidStatusChange(inquiry, input.Status.Value, input.StatusReason);
 		var offering = offeringId != inquiry.AdmissionOfferingId
-			? (await offeringRuntimeService.GetAvailableAsync(offeringId)).Offering : await offeringRepository.GetAsync(offeringId);
+			? (await OfferingRuntimeService.GetAvailableAsync(offeringId)).Offering : await offeringRepository.GetAsync(offeringId);
 		if (offeringId == inquiry.AdmissionOfferingId && (input.BoardId.HasValue || input.MediumId.HasValue || input.StandardId.HasValue))
 			AdmissionInquiryAcademicSelectionValidator.EnsureMatches(new CreateAdmissionInquiryDto
 			{
@@ -828,11 +799,11 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			}, offering);
 		if (offeringId != inquiry.AdmissionOfferingId)
 		{
-			await inquiryAvailability.EnsureAvailableAsync(offering);
+			await InquiryAvailability.EnsureAvailableAsync(offering);
 			await scopeAccess.EnsureOfferingAccessAsync(offering.Id);
 			if (offering.AdmissionCycleId != inquiry.AdmissionCycleId || offering.EntryMode == AdmissionEntryMode.DirectRegistration)
 				throw new BusinessException(AdmissionErrorCodes.InquiryEntryNotAllowed);
-			var newPolicy = await policyResolver.ResolveAsync(offering.Id);
+			var newPolicy = await PolicyResolver.ResolveAsync(offering.Id);
 			if (newPolicy?.Policy.AllowedSources.Count > 0 && !newPolicy.Policy.AllowedSources.Contains(input.Source))
 				throw new BusinessException(AdmissionInquiryManagementErrorCodes.SourceNotAllowed);
 			AdmissionInquiryAcademicSelectionValidator.EnsureMatches(new CreateAdmissionInquiryDto
@@ -843,7 +814,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		}
 		if (offeringId != inquiry.AdmissionOfferingId && inquiry.AdmissionOfferingId is Guid previousOfferingId)
 			inquiry.PreservePriorIntakeUsage(await offeringRepository.FindAsync(previousOfferingId));
-		var edited = await formEditService.ApplyAsync(inquiry, input, offering);
+		var edited = await FormEditService.ApplyAsync(inquiry, input, offering);
 		var normalizedPhone = AdmissionInquiryPhoneValidator.NormalizeAndValidateIndianMobile(input.Phone);
 		await LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryStudentDuplicateGuard>()
 			.EnsureDistinctUpdateAsync(inquiry, input.ApplicantName, normalizedPhone, edited.OriginalApplicantDateOfBirth, edited.Applicant?.DateOfBirth);
@@ -864,18 +835,18 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			await configurationUsage.RecordTransferAsync(inquiry.AdmissionOfferingId, offering);
 			inquiry.ConfirmOffering(offering.Id);
 			inquiry.PinIntakeVersions(offering);
-			await inquiryRuntime.RefreshPolicyAsync(inquiry);
+			await InquiryRuntime.RefreshPolicyAsync(inquiry);
 		}
 		if (input.Status.HasValue)
 		{
 			var previousStatus = inquiry.Status;
-			await inquiryRuntime.UpdateStatusAsync(inquiry, input.Status.Value, input.StatusReason);
+			await InquiryRuntime.UpdateStatusAsync(inquiry, input.Status.Value, input.StatusReason);
 			if (previousStatus != inquiry.Status)
-				await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryStatusChanged", $"Inquiry status changed to {(input.Status == AdmissionInquiryStatus.New ? "Pending" : input.Status == AdmissionInquiryStatus.Interested ? "Interested" : "Not interested")}", inquiry.ApplicantId, null, inquiry.Id,
+				await ActivityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryStatusChanged", $"Inquiry status changed to {(input.Status == AdmissionInquiryStatus.New ? "Pending" : input.Status == AdmissionInquiryStatus.Interested ? "Interested" : "Not interested")}", inquiry.ApplicantId, null, inquiry.Id,
 					JsonSerializer.Serialize(new { PreviousStatus = previousStatus, Status = input.Status, input.StatusReason, Actor = CurrentUser.Id })), false);
 		}
 		await inquiryRepository.UpdateAsync(inquiry, autoSave: false);
-		await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryDetailsUpdated", "Inquiry details updated", inquiry.ApplicantId, null, inquiry.Id,
+		await ActivityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryDetailsUpdated", "Inquiry details updated", inquiry.ApplicantId, null, inquiry.Id,
 			JsonSerializer.Serialize(new { Before = before, After = input, Actor = CurrentUser.Id })), autoSave: true);
 		// Preserve the post-save live scope check before returning the validated data.
 		return await ReadDetailAsync(await GetInquiryAsync(inquiry.Id), edited);
@@ -887,9 +858,9 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var inquiry = await GetInquiryAsync(id);
 		if (await applicationRepository.AnyAsync(application => application.InquiryId == inquiry.Id))
 			throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidState);
-		await inquiryRuntime.UpdateStatusAsync(inquiry, status, null);
+		await InquiryRuntime.UpdateStatusAsync(inquiry, status, null);
 		await inquiryRepository.UpdateAsync(inquiry, autoSave: true);
-		await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryStatusChanged", $"Inquiry status changed to {status}", inquiry.ApplicantId, null, inquiry.Id), autoSave: true);
+		await ActivityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryStatusChanged", $"Inquiry status changed to {status}", inquiry.ApplicantId, null, inquiry.Id), autoSave: true);
 		return Map(inquiry);
 	}
 
@@ -899,12 +870,12 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var inquiry = await GetInquiryAsync(id);
 		var contactedAt = Clock.Now;
 		inquiry.MarkContacted(contactedAt);
-		if (await inquiryRuntime.EnsureManagementAsync(inquiry) is { } state)
+		if (await InquiryRuntime.EnsureManagementAsync(inquiry) is { } state)
 		{
 			state.RecordContact(contactedAt);
 		}
 		await inquiryRepository.UpdateAsync(inquiry, autoSave: true);
-		await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryContacted", "Inquiry marked as contacted", inquiry.ApplicantId, null, inquiry.Id), autoSave: true);
+		await ActivityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryContacted", "Inquiry marked as contacted", inquiry.ApplicantId, null, inquiry.Id), autoSave: true);
 		return Map(inquiry);
 	}
 
@@ -917,10 +888,10 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			(offering.EntryMode == AdmissionEntryMode.Inquiry || offering.EntryMode == AdmissionEntryMode.Both))))
 			throw new EntityNotFoundException(typeof(AdmissionCycle), input.AdmissionCycleId);
 		var phone = string.Concat((input.GuardianPhone ?? string.Empty).Where(char.IsDigit));
-		var parentMatches = await familyMatchService.FindAccessibleMatchesAsync(phone, input.GuardianEmail, input.ParentContacts);
-		var guardians = await guardianRepository.GetListAsync(x => x.Mobile == phone || (!string.IsNullOrWhiteSpace(input.GuardianEmail) && x.Email == input.GuardianEmail!.Trim().ToLowerInvariant()));
+		var parentMatches = await FamilyMatchService.FindAccessibleMatchesAsync(phone, input.GuardianEmail, input.ParentContacts);
+		var guardians = await GuardianRepository.GetListAsync(x => x.Mobile == phone || (!string.IsNullOrWhiteSpace(input.GuardianEmail) && x.Email == input.GuardianEmail!.Trim().ToLowerInvariant()));
 		var scopedInquiryQuery = await scopeAccess.GetScopedQueryAsync();
-		var applicantQuery = await applicantRepository.GetQueryableAsync();
+		var applicantQuery = await ApplicantRepository.GetQueryableAsync();
 		var normalizedName = NormalizeDuplicateName(input.ApplicantName);
 		var birthDate = input.ApplicantDateOfBirth?.Date;
 		// Name suggestions are bounded within the visible cycle. Exact phone and date-of-birth identity matches below remain independent.
@@ -944,7 +915,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			.Concat(parentMatches.Select(match => match.FamilyId))
 			.Concat(identityMatches.Select(inquiry => inquiry.FamilyId!.Value)).Distinct().ToList();
 		if (familyIds.Count == 0) return [];
-		var familyApplicants = await applicantRepository.GetListAsync(x => familyIds.Contains(x.FamilyId));
+		var familyApplicants = await ApplicantRepository.GetListAsync(x => familyIds.Contains(x.FamilyId));
 		if (familyApplicants.Count == 0) return [];
 		var applicantIds = familyApplicants.Select(x => x.Id).ToList();
 		var scopedInquiries = await AsyncExecuter.ToListAsync(scopedInquiryQuery
@@ -970,8 +941,8 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			.Select(x => x.FamilyId).Concat(parentMatches.Select(match => match.FamilyId)).ToHashSet();
 		var allApplicants = familyApplicants.Where(x => visibleApplicantIds.Contains(x.Id) &&
 			(currentCycleApplicantIds.Contains(x.Id) || matchingPhoneFamilyIds.Contains(x.FamilyId))).ToList();
-		var familyGuardians = await guardianRepository.GetListAsync(x => familyIds.Contains(x.FamilyId) && x.IsPrimaryContact);
-		var activeFamilies = (await familyRepository.GetListAsync(x =>
+		var familyGuardians = await GuardianRepository.GetListAsync(x => familyIds.Contains(x.FamilyId) && x.IsPrimaryContact);
+		var activeFamilies = (await FamilyRepository.GetListAsync(x =>
 			familyIds.Contains(x.Id) && x.Status == AdmissionFamilyStatus.Active))
 			.ToDictionary(x => x.Id);
 		return allApplicants.Select(x =>
@@ -1061,7 +1032,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Communication.Campaigns.Send);
 
 		var cycle = await cycleRepository.GetAsync(inquiry.AdmissionCycleId);
-		var campaign = await communicationService.CreateCampaignAsync(new CreateUpdateCommunicationCampaignDto
+		var campaign = await CommunicationService.CreateCampaignAsync(new CreateUpdateCommunicationCampaignDto
 		{
 			AcademicYearId = cycle.AcademicYearId,
 			SourceModule = CommunicationSourceModule.Student,
@@ -1103,7 +1074,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		{
 			try
 			{
-				campaign = await communicationService.PublishCampaignAsync(campaign.Id);
+				campaign = await CommunicationService.PublishCampaignAsync(campaign.Id);
 				(message, deliveryErrorCode) = campaign.Status switch
 				{
 					CommunicationCampaignStatus.PartiallyFailed =>
@@ -1128,7 +1099,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			CommunicationCampaignStatus.Sent or
 			CommunicationCampaignStatus.PartiallyFailed or
 			CommunicationCampaignStatus.Failed;
-		await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity(deliveryStarted ? "InquiryCommunicationPublished" : "InquiryCommunicationDraftCreated",
+		await ActivityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity(deliveryStarted ? "InquiryCommunicationPublished" : "InquiryCommunicationDraftCreated",
 			message,
 			inquiry.ApplicantId,
 			null,

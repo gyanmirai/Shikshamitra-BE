@@ -32,7 +32,7 @@
         "Permission:Transport.Attendance.Add": "Record transport attendance",
         "Permission:Transport.Attendance.OfficeScope.View": "Transport attendance office scope",
         "TR:Attendance:110001": "This attendance action is unavailable. Refresh the trip and check the current status.",
-        "TR:Attendance:110002": "Resolve all attendance exceptions and confirm the bus is empty before closing the trip.",
+        "TR:Attendance:110002": "Resolve unmarked attendance and missing drop-offs, then confirm the bus is empty before closing the trip.",
         "TR:Attendance:110003": "Check the published trip times and stops. The trip needs at least one active rider stop and all scheduled stops must be active.",
         "TR:Attendance:110004": "Select an academic medium that belongs to the selected academic year.",
         "Permission:Transport.TransportStaffManagement.UploadDocuments": "Upload transport staff documents",

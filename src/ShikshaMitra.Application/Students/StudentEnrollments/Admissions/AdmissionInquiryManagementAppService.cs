@@ -20,7 +20,6 @@ public class AdmissionInquiryManagementAppService : ApplicationService, IAdmissi
 	private readonly AdmissionInquiryScopeAccessService access;
 	private readonly AdmissionInquiryRuntimeService runtime;
 	private readonly AdmissionOfferingRuntimeService offeringRuntime;
-	private readonly AdmissionInquiryAvailabilityService availability;
 	private readonly IRepository<AdmissionInquiry, Guid> inquiries;
 	private readonly IRepository<AdmissionInquiryManagement, Guid> management;
 	private readonly IRepository<AdmissionInquiryFollowUp, Guid> followUps;
@@ -31,7 +30,6 @@ public class AdmissionInquiryManagementAppService : ApplicationService, IAdmissi
 		AdmissionInquiryRuntimeService runtime,
 		AdmissionInquiryAssignmentService assignments,
 		AdmissionOfferingRuntimeService offeringRuntime,
-		AdmissionInquiryAvailabilityService availability,
 		IRepository<AdmissionInquiry, Guid> inquiries,
 		IRepository<AdmissionInquiryManagement, Guid> management,
 		IRepository<AdmissionInquiryFollowUp, Guid> followUps,
@@ -42,7 +40,6 @@ public class AdmissionInquiryManagementAppService : ApplicationService, IAdmissi
 		this.runtime = runtime;
 		_ = assignments;
 		this.offeringRuntime = offeringRuntime;
-		this.availability = availability;
 		this.inquiries = inquiries;
 		this.management = management;
 		this.followUps = followUps;
@@ -390,7 +387,12 @@ public class AdmissionInquiryManagementAppService : ApplicationService, IAdmissi
 		if (!inquiry.AdmissionOfferingId.HasValue) blockers.Add("Resolve the admission offering before moving this legacy inquiry.");
 		if (!isLocked && inquiry.AdmissionOfferingId.HasValue)
 		{
-			try { offering = (await offeringRuntime.GetAvailableAsync(inquiry.AdmissionOfferingId.Value)).Offering; await availability.EnsureAvailableAsync(offering); }
+			try
+			{
+				var context = await offeringRuntime.GetAvailableAsync(inquiry.AdmissionOfferingId.Value);
+				offering = context.Offering;
+				AdmissionInquiryAvailabilityService.EnsureAvailable(AdmissionInquiryAvailabilityService.ReadEvaluated(offering, context.Availability));
+			}
 			catch (BusinessException exception) { blockers.Add(exception.Message); }
 		}
 		if (!isLocked && offering == null && inquiry.AdmissionOfferingId.HasValue)

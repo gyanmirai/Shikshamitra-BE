@@ -110,7 +110,7 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 			if (!identities.TryGetValue(member.StudentId, out var student)) continue;
 			var memberRecords = recordsByStudent[member.StudentId].Where(r => !r.Entry.EnrollmentId.HasValue || r.Entry.EnrollmentId == member.Id)
 				.GroupBy(r => r.Date.Date).ToDictionary(g => g.Key, g => g.ToList());
-			List<AttendanceSummaryDayDto>? daily = strengthFacts == null ? [] : null;
+			List<AttendanceSummaryDayDto>? daily = strengthFacts == null || includeDaily ? [] : null;
 			for (var date = start; date <= end; date = date.AddDays(1))
 			{
 				var placement = member.AttendancePlacementOn(date);
@@ -132,18 +132,20 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 				{
 					// The strength exports still consume only applicable facts. Analytics can also detect dates
 					// with confirmed membership but unknown applicability instead of inventing missing registers.
-					if (!eligible && !(includeUnresolvedStrengthFacts && memberExpected && !recordedApplicability && date <= currentSchoolDate && applicable.IsProvisional)) continue;
-					var submitted = record?.Submitted == true;
-					var hasCredit = submitted && expected && entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent;
-					strengthFacts.Add(new(student.Id, member.Id, standardId, divisionId, date, memberExpected, submitted, ambiguous,
-						submitted ? entry?.Status ?? AttendanceStatus.Pending : AttendanceStatus.Pending,
-						submitted && entry?.HasApprovedLeave == true,
-						hasCredit ? entry!.PresentCredit ?? (entry.Status == AttendanceStatus.Present ? 1 : 0) : 0,
-						hasCredit ? entry!.DenominatorCredit : 0) { ExpectedForPercentage = expected,
-						RecordedForPercentage = recorded, ProvisionalForPercentage = provisional, RegisterExpected = eligible });
-					continue;
+					if (eligible || includeUnresolvedStrengthFacts && memberExpected && !recordedApplicability && date <= currentSchoolDate && applicable.IsProvisional)
+					{
+						var submitted = record?.Submitted == true;
+						var hasCredit = submitted && expected && entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent;
+						strengthFacts.Add(new(student.Id, member.Id, standardId, divisionId, date, memberExpected, submitted, ambiguous,
+							submitted ? entry?.Status ?? AttendanceStatus.Pending : AttendanceStatus.Pending,
+							submitted && entry?.HasApprovedLeave == true,
+							hasCredit ? entry!.PresentCredit ?? (entry.Status == AttendanceStatus.Present ? 1 : 0) : 0,
+							hasCredit ? entry!.DenominatorCredit : 0) { ExpectedForPercentage = expected,
+							RecordedForPercentage = recorded, ProvisionalForPercentage = provisional, RegisterExpected = eligible });
+					}
 				}
-				daily!.Add(new() { Date = date, Status = entry?.Status ?? AttendanceStatus.Pending, Late = entry?.Late ?? false,
+				if (daily == null) continue;
+				daily.Add(new() { Date = date, Status = entry?.Status ?? AttendanceStatus.Pending, Late = entry?.Late ?? false,
 					HalfDay = entry?.HalfDay ?? false, HasApprovedLeave = entry?.HasApprovedLeave ?? false, Remarks = entry?.Remarks, Expected = expected,
 					Recorded = recorded,
 					PresentCredit = entry?.PresentCredit ?? (entry?.Status == AttendanceStatus.Present ? 1 : 0), DenominatorCredit = entry?.DenominatorCredit ?? 1,

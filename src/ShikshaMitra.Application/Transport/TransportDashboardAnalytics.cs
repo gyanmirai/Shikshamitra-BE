@@ -10,6 +10,8 @@ internal static class TransportDashboardAnalytics
 {
 	internal sealed record Allocation(Guid MemberId, Guid RouteId, Guid? StudentId, Guid? PickupStopId, Guid? DropStopId);
 	internal sealed record RunCount(DateOnly Date, int Started, int Completed);
+	internal sealed record MembershipInterval(Guid MemberId, TransportMemberType MemberType, Guid SourceId,
+		Guid RouteId, Guid? PickupStopId, Guid? DropStopId, DateTime From, DateTime? To, Guid Id);
 
 	internal static string? ResolveDriverName(Guid? driverStaffId,
 		IReadOnlyDictionary<Guid, TransportStaff> staffById, IReadOnlyDictionary<Guid, Employee> employeeById)
@@ -114,6 +116,84 @@ internal static class TransportDashboardAnalytics
 		}
 		return new(daily, weekly, monthly.ToArray());
 	}
+
+	internal static TransportDashboardAttendanceDto BuildAttendanceRange(DateOnly from, DateOnly to, DateOnly schoolToday,
+		IReadOnlyCollection<RunCount> counts)
+	{
+		var end = to < schoolToday ? to : schoolToday;
+		if (end < from) return new([], [], []);
+		var byDay = counts.ToDictionary(row => row.Date);
+		TransportDashboardAttendancePointDto Bucket(DateOnly first, DateOnly last, string label)
+		{
+			var rows = Days(first, last).Select(day => byDay.GetValueOrDefault(day)).OfType<RunCount>();
+			var started = 0;
+			var completed = 0;
+			foreach (var row in rows)
+			{
+				started += row.Started;
+				completed += row.Completed;
+			}
+			return new(label, started, completed);
+		}
+		var daily = Days(from, end).Select(day => Bucket(day, day, day.ToString("dd MMM", CultureInfo.InvariantCulture))).ToArray();
+		var weekly = new List<TransportDashboardAttendancePointDto>();
+		for (var first = from; first <= end; first = first.AddDays(7))
+		{
+			var last = first.AddDays(6) < end ? first.AddDays(6) : end;
+			weekly.Add(Bucket(first, last, $"{first:dd MMM} – {last:dd MMM}"));
+		}
+		var monthly = new List<TransportDashboardAttendancePointDto>();
+		for (var month = new DateOnly(from.Year, from.Month, 1); month <= end; month = month.AddMonths(1))
+		{
+			var first = month < from ? from : month;
+			var last = month.AddMonths(1).AddDays(-1);
+			monthly.Add(Bucket(first, last < end ? last : end, month.ToString("MMM yyyy", CultureInfo.InvariantCulture)));
+		}
+		return new(daily, weekly.ToArray(), monthly.ToArray());
+	}
+
+	internal static bool MatchesDirection(Allocation allocation, string direction) => direction switch
+	{
+		"Pickup" => allocation.PickupStopId.HasValue,
+		"Drop" => allocation.DropStopId.HasValue,
+		_ => true
+	};
+
+	internal static Allocation SelectDirection(Allocation allocation, string direction) => direction switch
+	{
+		"Pickup" => allocation with { DropStopId = null },
+		"Drop" => allocation with { PickupStopId = null },
+		_ => allocation
+	};
+
+	internal static TransportMemberRouteAssignment[] EffectiveAssignments(IEnumerable<TransportMemberRouteAssignment> rows, DateTime snapshot) =>
+		rows.Where(row => row.EffectiveFrom <= snapshot && (row.EffectiveTo == null || row.EffectiveTo > snapshot))
+			.OrderByDescending(row => row.EffectiveFrom).ThenBy(row => row.Id).DistinctBy(row => row.MemberId).ToArray();
+
+	internal static TransportDashboardMembershipPointDto[] BuildMembershipGrowth(DateOnly from, DateOnly to, DateOnly schoolToday,
+		IReadOnlyCollection<MembershipInterval> intervals, Guid? routeId, string direction)
+	{
+		var end = to < schoolToday ? to : schoolToday;
+		if (end < from) return [];
+		var days = end.DayNumber - from.DayNumber + 1;
+		var step = days <= 14 ? 1 : Math.Max(7, (int)Math.Ceiling(days / 12.0));
+		var points = new List<TransportDashboardMembershipPointDto>();
+		for (var first = from; first <= end; first = first.AddDays(step))
+		{
+			var day = first.AddDays(step - 1) < end ? first.AddDays(step - 1) : end;
+			var date = day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+			var count = intervals.Where(row => row.From <= date && (row.To == null || row.To > date))
+				.OrderByDescending(row => row.From).ThenBy(row => row.Id).DistinctBy(row => row.MemberId)
+				.Where(row => (!routeId.HasValue || row.RouteId == routeId) &&
+					(direction == "Both" || (direction == "Pickup" ? row.PickupStopId : row.DropStopId).HasValue))
+				.Select(row => (row.MemberType, row.SourceId)).Distinct().Count();
+			points.Add(new(day.ToString("dd MMM", CultureInfo.InvariantCulture), count));
+		}
+		return points.ToArray();
+	}
+
+	private static IEnumerable<DateOnly> Days(DateOnly from, DateOnly to) =>
+		Enumerable.Range(0, to.DayNumber - from.DayNumber + 1).Select(index => from.AddDays(index));
 
 	private static string ResolveZone(TransportStop stop, IReadOnlyDictionary<Guid, TransportZoneArea> zones) =>
 		Guid.TryParse(stop.ZoneId, out var id) ? zones.GetValueOrDefault(id)?.Name ?? "Unassigned zone" :

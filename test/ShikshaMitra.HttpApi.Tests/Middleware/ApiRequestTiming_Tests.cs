@@ -30,6 +30,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.ProfessionalManagement;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
@@ -53,6 +54,8 @@ public class ApiRequestTiming_Tests
 		var branding = Substitute.For<ISchoolIdentityAppService, IDisposable>();
 		var deadlines = Substitute.For<IAppraisalAppService, IDisposable>();
 		var inbox = Substitute.For<INotificationInboxAppService, IDisposable>();
+		var inquiries = Substitute.For<IAdmissionInquiryAppService, IDisposable>();
+		var applications = Substitute.For<IAdmissionApplicationAppService, IDisposable>();
 		var settings = Substitute.For<SettingManagementDbContext>(new DbContextOptionsBuilder<SettingManagementDbContext>().UseNpgsql().Options);
 		var access = Substitute.For<AccessReadDbContext>(new DbContextOptionsBuilder<AccessReadDbContext>().UseNpgsql().Options);
 		var database = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options, null);
@@ -96,6 +99,8 @@ public class ApiRequestTiming_Tests
 			.AddScoped(_ => branding)
 			.AddScoped(_ => deadlines)
 			.AddScoped(_ => inbox)
+			.AddScoped(_ => inquiries)
+			.AddScoped(_ => applications)
 			.AddScoped<IAttendanceRegisterAppService>(_ => register)
 			.AddScoped<IPayrollPreviewRunAppService>(_ =>
 			{
@@ -111,6 +116,7 @@ public class ApiRequestTiming_Tests
 
 		await warmup.StartAsync(CancellationToken.None);
 		var preparation = warmup.ExecuteTask!;
+		await warmup.AdmissionMetadataReady.WaitAsync(TimeSpan.FromSeconds(10));
 		await preparation.WaitAsync(TimeSpan.FromSeconds(10));
 		await warmup.StartAsync(CancellationToken.None);
 		warmup.ExecuteTask.ShouldBeSameAs(preparation);
@@ -152,6 +158,8 @@ public class ApiRequestTiming_Tests
 		branding.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		deadlines.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		inbox.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		inquiries.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		applications.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 
 		activations.ShouldBe(1);
 		payroll.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
@@ -182,6 +190,8 @@ public class ApiRequestTiming_Tests
 		using var warmup = new HrReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
 			NullLogger<HrReadActivationWarmup>.Instance, choice, lifetime);
 		await warmup.StartAsync(CancellationToken.None);
+		await warmup.AdmissionMetadataReady.WaitAsync(TimeSpan.FromSeconds(10));
+		warmup.ExecuteTask!.IsCompleted.ShouldBeFalse();
 		_ = db.DidNotReceive().Model;
 		if (regularReady) choice.RegularModelReady();
 		await started.CancelAsync();

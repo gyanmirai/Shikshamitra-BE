@@ -18,6 +18,8 @@ using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Reports;
+using ShikshaMitra.Students.Records;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.Authorization.Permissions;
@@ -35,6 +37,9 @@ public sealed class HrReadActivationWarmup(
 	AttendanceRegisterModelChoice registerModel, IHostApplicationLifetime lifetime) : BackgroundService
 {
 	private readonly Lock _startLock = new();
+	private readonly TaskCompletionSource _admissionMetadataReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+	public Task AdmissionMetadataReady => _admissionMetadataReady.Task;
 
 	// ABP starts preparation before module initialization. The host later starts and
 	// monitors the same singleton, including when preparation has already finished.
@@ -49,7 +54,30 @@ public sealed class HrReadActivationWarmup(
 		// Model construction and service activation are synchronous. Use separate scopes and
 		// let the host track preparation without delaying unrelated requests or health checks.
 		var models = Task.Run(() => PrepareModelsAsync(stoppingToken), stoppingToken);
-		return Task.WhenAll(models, PrepareSummaryAsync(stoppingToken), ActivateServicesAsync(stoppingToken));
+		var admissions = Task.Run(() => PrepareAdmissionMetadataAsync(models, stoppingToken));
+		return Task.WhenAll(models, admissions, PrepareSummaryAsync(stoppingToken), ActivateServicesAsync(stoppingToken));
+	}
+
+	private async Task PrepareAdmissionMetadataAsync(Task models, CancellationToken token)
+	{
+		try
+		{
+			// Prepare only metadata and scoped dependency activation. No admission operation,
+			// tenant lookup or permission check runs in the startup scope.
+			await PrepareAsync<IAdmissionInquiryAppService>("Admission inquiry service", token);
+			await PrepareAsync<AdmissionInquirySiblingMatchService>("Admission sibling matching", token);
+			await PrepareAsync<IAdmissionApplicationAppService>("Admission application service", token);
+			await PrepareAsync<AdmissionPipelineReadService>("Admission pipeline service", token);
+			await PrepareAsync<AdmissionApplicationLifecycleService>("Admission application start", token);
+			await PrepareAsync<AdmissionOfferingConfigurationUsageService>("Admission offering usage", token);
+			await PrepareAsync<AdmissionEffectiveFormResolver>("Admission form snapshot", token);
+			await PrepareAsync<StudentRecordAdmissionReturnService>("Admission return handoff", token);
+			await models;
+		}
+		finally
+		{
+			_admissionMetadataReady.TrySetResult();
+		}
 	}
 
 	private async Task PrepareSummaryAsync(CancellationToken token)

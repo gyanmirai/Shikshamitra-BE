@@ -549,6 +549,10 @@ The Admin workspace uses the open untransferred Inquiry and pre-decision Pipelin
 
 The Principal workspace shares these scoped Inquiry, Pipeline and class-strength populations. It summarizes unfinished and ready setup counts, flags unfinished cases past their due date, and links authorized decision makers to the scoped active Approval-stage application list. The class-strength header counts the same active-enrollment population as its Directory link.
 
+The Common staff and other leadership workspace has Today, Analytics and Tasks with capability-dependent cards. Current inquiry, pipeline, onboarding and active-student metrics use their owning populations. Register snapshots and pending register work use assigned class/division paths; attendance analytics require report access and preserve the report population. Leave analytics counts requests overlapping the selected period in the school timezone, with status-specific links to the owning list. No new permissions are granted by the dashboard.
+
+The HOD workspace follows the active employees reporting directly or indirectly to the signed-in HOD, intersected with their subject/class/division allocations and the caller's authorized academic scope. Teacher counts deduplicate employees and attendance counts deduplicate divisions. The attendance date range uses the same daily roster calendar and register status as each dated snapshot. Delayed chapter and pending evaluation counts come from current authorized chapter progress and pending submission records; each total has matching task details. The attendance range does not change the current academic-work population.
+
 The Class Teacher workspace uses active employee-linked class and division assignments for the selected academic year. Attendance shows dated register status and student counts from submitted registers. Named absence follow-up honors Records visibility and identity masking. Pending leave uses the owning Leave population, and Attendance Trend uses the owning report's credit, completeness and threshold rules. Birthdays reuse the assigned-class view of the active roster. The signed-in role's permissions govern every destination and action.
 
 ## Inquiry-to-Registration field inheritance
@@ -583,7 +587,7 @@ Deferred; not implemented. A future read-only class capacity view may derive the
 
 ## Student setup guide
 
-The six-stage guide helps staff configure Admissions, Student Numbering, Records and Houses, then review Student workflows.
+The six-stage guide helps staff configure Admissions (including school-wide Assessment Slots), Student Numbering and Student Records Settings, then review Student workflows.
 It reuses existing configuration owners and saves only navigation, deferrals and review metadata.
 The first authorized guide or configuration entry is recorded once per school, independently of academic-year progress.
 Completion does not create students, enrollments, credentials, payments, finance records or attendance operations.

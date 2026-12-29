@@ -26,11 +26,11 @@ public partial class TransportOperationalReportReader
 			.ThenBy(row => row.Rider.Name).ToArray();
 		var stopsByRun = selected.ToDictionary(run => run.Id, run => run.GetStops().GroupBy(stop => stop.Id).ToDictionary(group => group.Key, group => group.First().Name));
 		return Report(["Service date", "Route", "Schedule", "Direction", "Vehicle", "Student", "Class", "Division", "Boarding stop", "Drop-off stop",
-			"Boarded at", "Dropped off at", "Status", "Non-rider reason", "Flag reason"], rows.Select(row => new object?[]
+			"Boarded at", "Dropped off at", "Status", "Non-rider reason"], rows.Select(row => new object?[]
 		{
 			row.Run.ServiceDate, row.Run.RouteName, row.Run.TripName, row.Run.Direction, row.Run.Vehicle, row.Rider.Name, row.Rider.ClassName,
 			row.Rider.DivisionName, stopsByRun[row.Run.Id].GetValueOrDefault(row.Rider.BoardingStopId), stopsByRun[row.Run.Id].GetValueOrDefault(row.Rider.DropStopId),
-			LocalMark(row.Rider.BoardedAt, period), LocalMark(row.Rider.DroppedAt, period), row.Status, row.Rider.DidNotRideReason, row.Rider.FlagReason
+			LocalMark(row.Rider.BoardedAt, period), LocalMark(row.Rider.DroppedAt, period), row.Status, row.Rider.DidNotRideReason
 		}), rows.Select(row => memberIds[row.Rider.MemberId]), new() { [exceptions ? "Exception rows" : "Attendance rows"] = rows.Length,
 			["Students"] = rows.Select(row => memberIds[row.Rider.MemberId]).Distinct().Count() });
 	}
@@ -47,7 +47,6 @@ public partial class TransportOperationalReportReader
 
 	internal static IEnumerable<string> ExceptionsFor(TransportAttendanceRider rider)
 	{
-		if (rider.FlagReason != null) yield return "Flagged";
 		if (!rider.BoardedAt.HasValue && rider.DidNotRideReason == null) yield return "Unmarked";
 		if (rider.BoardedAt.HasValue && !rider.DroppedAt.HasValue) yield return "Incomplete drop-off";
 	}

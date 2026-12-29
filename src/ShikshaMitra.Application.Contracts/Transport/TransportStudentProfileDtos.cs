@@ -33,4 +33,4 @@ public sealed record TransportStudentProfileRequestHistoryDto(Guid Id, string St
 	DateTime? ReviewedAt);
 
 public sealed record TransportStudentProfileAttendanceDto(Guid RunId, Guid MemberId, Guid ScheduledTripId, DateOnly Date, string Direction, string Status,
-	DateTimeOffset? BoardedAt, DateTimeOffset? DroppedAt, bool Flagged);
+	DateTimeOffset? BoardedAt, DateTimeOffset? DroppedAt);

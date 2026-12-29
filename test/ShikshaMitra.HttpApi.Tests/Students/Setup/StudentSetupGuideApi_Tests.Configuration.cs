@@ -21,6 +21,41 @@ namespace ShikshaMitra.Students.Setup;
 public partial class StudentSetupGuideApi_Tests
 {
 	[Fact]
+	public async Task Assessment_slots_use_existing_school_wide_catalogue_and_exact_permissions()
+	{
+		var school = await SeedAsync(); var foreign = await SeedAsync();
+		const string key = "assessment-slots";
+		using var view = As(school, "Students.Admissions.Assessments.View");
+		using var manager = As(school);
+		using var unrelated = As(school, HouseView);
+		await InAsync(foreign.TenantId, async services => {
+			await services.GetRequiredService<IRepository<AdmissionAssessmentSlotTemplate, Guid>>()
+				.InsertAsync(new(Guid.NewGuid(), foreign.TenantId, "Foreign slot", "exam", new(9, 0), new(10, 0)), true);
+		});
+		var initial = Setting(await ReadAsync(view, StateUrl(school)), key);
+		initial.GetProperty("canView").GetBoolean().ShouldBeTrue();
+		initial.GetProperty("canManage").GetBoolean().ShouldBeFalse();
+		initial.GetProperty("configurationState").GetString().ShouldBe("empty");
+		var hidden = Setting(await ReadAsync(unrelated, StateUrl(school)), key);
+		hidden.GetProperty("canView").GetBoolean().ShouldBeFalse();
+		hidden.GetProperty("configurationState").GetString().ShouldBe("unavailable");
+		var slotId = Guid.NewGuid();
+		await InAsync(school.TenantId, async services => {
+			await services.GetRequiredService<IRepository<AdmissionAssessmentSlotTemplate, Guid>>()
+				.InsertAsync(new(slotId, school.TenantId, "Morning exam", "exam", new(9, 0), new(10, 0)), true);
+		});
+		var configured = await ReadAsync(manager, StateUrl(school));
+		Setting(configured, key).GetProperty("canManage").GetBoolean().ShouldBeTrue();
+		Setting(configured, key).GetProperty("configurationState").GetString().ShouldBe("configured");
+		var progress = await SendAsync(manager, System.Net.Http.HttpMethod.Put, StateUrl(school) + "/progress", Progress(configured, "admissions", key));
+		progress.GetProperty("currentSettingKey").GetString().ShouldBe(key);
+		await InAsync(school.TenantId, async services => {
+			await services.GetRequiredService<IRepository<AdmissionAssessmentSlotTemplate, Guid>>().DeleteAsync(slotId, true);
+		});
+		Setting(await ReadAsync(view, StateUrl(school)), key).GetProperty("configurationState").GetString().ShouldBe("empty");
+	}
+
+	[Fact]
 	public async Task Published_stages_and_active_links_follow_real_selected_class_offerings()
 	{
 		var school = await SeedAsync(); var classes = await AddClassesAsync(school); using var client = As(school);

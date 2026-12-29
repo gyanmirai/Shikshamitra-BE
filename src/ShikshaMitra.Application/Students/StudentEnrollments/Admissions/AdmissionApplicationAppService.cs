@@ -10,14 +10,14 @@ using Volo.Abp.Uow;
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 [Authorize]
-public class AdmissionApplicationAppService(
-	AdmissionApplicationReadService readService,
-	AdmissionPipelineReadService pipelineService,
-	AdmissionApplicationWorkflowReadService workflowReadService)
+public class AdmissionApplicationAppService
 	: ApplicationService, IAdmissionApplicationAppService
 {
-	// Opening an application/workflow must not construct unrelated write graphs.
+	// Each operation activates only the services it uses.
 	// ABP's request-local lazy provider retains the existing service lifetimes and interceptors.
+	private AdmissionApplicationReadService ReadService => LazyServiceProvider.LazyGetRequiredService<AdmissionApplicationReadService>();
+	private AdmissionPipelineReadService PipelineService => LazyServiceProvider.LazyGetRequiredService<AdmissionPipelineReadService>();
+	private AdmissionApplicationWorkflowReadService WorkflowReadService => LazyServiceProvider.LazyGetRequiredService<AdmissionApplicationWorkflowReadService>();
 	private AdmissionInquiryManagementAppService InquiryManagement => LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryManagementAppService>();
 	private AdmissionApplicationLifecycleService LifecycleService => LazyServiceProvider.LazyGetRequiredService<AdmissionApplicationLifecycleService>();
 	private AdmissionDirectRegistrationService DirectRegistrationService => LazyServiceProvider.LazyGetRequiredService<AdmissionDirectRegistrationService>();
@@ -30,13 +30,13 @@ public class AdmissionApplicationAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
 	public Task<PagedResultDto<AdmissionApplicationDto>> GetListAsync(AdmissionApplicationListInput input) =>
-		readService.GetListAsync(input);
+		ReadService.GetListAsync(input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
-	public Task<PagedResultDto<AdmissionPipelineItemDto>> GetPipelineAsync(AdmissionPipelineListInput input) => pipelineService.GetListAsync(input);
+	public Task<PagedResultDto<AdmissionPipelineItemDto>> GetPipelineAsync(AdmissionPipelineListInput input) => PipelineService.GetListAsync(input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
-	public Task<AdmissionPipelineOptionsDto> GetPipelineOptionsAsync(AdmissionPipelineListInput input) => pipelineService.GetOptionsAsync(input);
+	public Task<AdmissionPipelineOptionsDto> GetPipelineOptionsAsync(AdmissionPipelineListInput input) => PipelineService.GetOptionsAsync(input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
 	public Task<AdmissionInquiryManagementDto> GetFollowUpsAsync(Guid id) => InquiryManagement.GetApplicationFollowUpsAsync(id);
@@ -54,10 +54,10 @@ public class AdmissionApplicationAppService(
 	public Task<AdmissionInquiryManagementDto> CancelFollowUpAsync(Guid id, Guid followUpId, CancelAdmissionInquiryFollowUpDto input) => InquiryManagement.CancelApplicationFollowUpAsync(id, followUpId, input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
-	public Task<AdmissionApplicationDto> GetAsync(Guid id) => readService.GetAsync(id);
+	public Task<AdmissionApplicationDto> GetAsync(Guid id) => ReadService.GetAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
-	public Task<AdmissionApplicationDto?> FindAsync(Guid id) => readService.FindAsync(id);
+	public Task<AdmissionApplicationDto?> FindAsync(Guid id) => ReadService.FindAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Start)]
 	[UnitOfWork(true)]
@@ -93,7 +93,7 @@ public class AdmissionApplicationAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
 	public Task<AdmissionApplicationWorkflowDto> GetWorkflowAsync(Guid id) =>
-		workflowReadService.GetAsync(id);
+		WorkflowReadService.GetAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Advance)]
 	public async Task<AdmissionApplicationWorkflowDto> AdvanceWorkflowAsync(

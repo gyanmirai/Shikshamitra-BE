@@ -84,10 +84,10 @@ public partial class StudentAdminDashboardTasksAppService
 		}
 		if (id.StartsWith("registers-", StringComparison.Ordinal))
 		{
-			registers ??= await admin.ReadTaskRegistersAsync(f, scope.Date, principal: scope.Principal);
+			registers ??= await admin.ReadTaskRegistersAsync(f, scope.Date, principal: scope.Principal, assignedOnly: scope.Staff);
 			var matching = registers.Where(row => id switch {
 				"registers-not-submitted" => row.Status is "missing" or "draft",
-				"registers-pending" => row.Status is "missing" or "draft" or "review",
+				"registers-pending" => row.Status is "missing" or "draft" || !scope.Staff && row.Status == "review",
 				"registers-submitted" => row.Status is "submitted" or "review",
 				"registers-all" => true, _ => id == "registers-" + row.Status })
 				.Where(row => string.IsNullOrWhiteSpace(search) || (row.ClassName + " " + row.DivisionName).Contains(search, StringComparison.OrdinalIgnoreCase))
@@ -103,7 +103,8 @@ public partial class StudentAdminDashboardTasksAppService
 			var service = LazyServiceProvider.LazyGetRequiredService<StudentLeaveAppService>();
 			if (countOnly) return new((await service.GetStatusCountsAsync(input)).PendingCount, []);
 			return Map(await service.GetListAsync(input), row => new(row.Id, row.StudentName, null, row.ClassName, row.DivisionName,
-				"Leave request", row.Status.ToString(), null, null, null));
+				"Leave request", row.Status.ToString(), null, null, scope.Staff
+					? f.Link($"/student/attendance/leave-absent?leaveStatus=pending&leaveStudent={row.StudentId:D}&leaveRequest={row.Id:D}", "pending") : null));
 		}
 		if (id is "snapshot-active-students" or "details-pending")
 		{
@@ -111,7 +112,7 @@ public partial class StudentAdminDashboardTasksAppService
 			var page = await LazyServiceProvider.LazyGetRequiredService<StudentDirectoryAppService>().GetListAsync(new() {
 				AcademicYearId = f.YearId, BoardId = f.BoardId, MediumId = f.MediumId, StandardId = f.StandardId,
 				DivisionId = f.DivisionId, Population = "Active", Search = search, SkipCount = skip, MaxResultCount = take, IncludePendingDetails = pending,
-				ActiveEnrollmentOnly = scope.Principal,
+				ActiveEnrollmentOnly = scope.Principal || scope.Staff,
 				ColumnFilters = pending ? [new() { Column = "status", Operator = "equals", Value = "detailsPending" }] : [] });
 			return Map(page, row => new(row.StudentId, string.Join(" ", new[] { row.FirstName, row.MiddleName, row.LastName }.Where(n => !string.IsNullOrWhiteSpace(n))),
 				row.GrNumber ?? row.GrNo?.ToString(), row.StandardName, row.DivisionName, queue.Label, row.Status.ToString(), null, null,

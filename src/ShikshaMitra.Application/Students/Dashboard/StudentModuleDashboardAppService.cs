@@ -57,18 +57,41 @@ public class StudentModuleDashboardAppService(StudentRecordsActorService actors,
 	[Authorize(ShikshaMitraModulePermissions.Students)]
 	[Authorize(ShikshaMitraSubModulePermissions.StudentDashboard)]
 	public async Task<StudentStaffDashboardDto> GetStaffAsync(Guid academicYearId, Guid? boardId = null, Guid? mediumId = null,
-		Guid? standardId = null, Guid? divisionId = null, DateOnly? date = null)
+		Guid? standardId = null, Guid? divisionId = null, DateOnly? date = null, bool includeAdmissions = false,
+		DateOnly? from = null, DateOnly? to = null)
 	{
 		var context = await GetContextAsync();
 		if (!context.IsCommonStaff || !CurrentTenant.Id.HasValue) throw new AbpAuthorizationException();
 		var year = await years.FindAsync(item => item.Id == academicYearId && item.TenantId == CurrentTenant.Id);
 		if (year == null) throw new AbpAuthorizationException();
 		return await LazyServiceProvider.LazyGetRequiredService<StudentStaffDashboardReader>()
-			.ReadAsync(context, year, new(academicYearId, boardId, mediumId, standardId, divisionId), date);
+			.ReadAsync(context, year, new(academicYearId, boardId, mediumId, standardId, divisionId), date, includeAdmissions, from, to);
+	}
+
+	[Authorize(ShikshaMitraModulePermissions.Students)]
+	[Authorize(ShikshaMitraSubModulePermissions.StudentDashboard)]
+	public async Task<StudentModuleDashboardFiltersDto> GetStaffFiltersAsync(Guid academicYearId)
+	{
+		var context = await GetContextAsync();
+		if (!context.IsCommonStaff || !CurrentTenant.Id.HasValue || context.Links.Count == 0) throw new AbpAuthorizationException();
+		await EnsureYearAsync(academicYearId);
+		return await LazyServiceProvider.LazyGetRequiredService<StudentStaffDashboardReader>().ReadFiltersAsync(context, academicYearId);
+	}
+
+	[Authorize(ShikshaMitraModulePermissions.Students)]
+	[Authorize(ShikshaMitraSubModulePermissions.StudentDashboard)]
+	public async Task<PagedResultDto<StudentModuleDashboardRegisterDto>> GetStaffAttendanceRegistersAsync(Guid academicYearId,
+		Guid? boardId = null, Guid? mediumId = null, Guid? standardId = null, Guid? divisionId = null, int skipCount = 0,
+		int maxResultCount = 20, string? status = null, DateOnly? date = null)
+	{
+		await EnsureYearAsync(academicYearId);
+		var context = await GetContextAsync();
+		if (!context.IsCommonStaff || !context.Links.Any(link => link.Id == "attendance")) throw new AbpAuthorizationException();
+		return await admin.RegistersAsync(new(academicYearId, boardId, mediumId, standardId, divisionId), skipCount, maxResultCount, status, date, staff: true);
 	}
 
 	public async Task<StudentHodDashboardDto> GetHodAsync(Guid academicYearId, Guid? subjectId = null, Guid? standardId = null,
-		Guid? divisionId = null, DateOnly? date = null)
+		Guid? divisionId = null, DateOnly? date = null, DateOnly? from = null, DateOnly? to = null)
 	{
 		await actors.EnsureActiveAsync();
 		if (StudentModuleDashboardCatalog.ResolveMode(await access.GetDatabaseRoleNamesAsync()) != "hod")
@@ -76,7 +99,7 @@ public class StudentModuleDashboardAppService(StudentRecordsActorService actors,
 		var year = await years.FindAsync(item => item.Id == academicYearId && item.TenantId == CurrentTenant.Id);
 		if (year == null) throw new AbpAuthorizationException();
 		return await LazyServiceProvider.LazyGetRequiredService<StudentHodDashboardReader>()
-			.ReadAsync(year, subjectId, standardId, divisionId, date);
+			.ReadAsync(year, subjectId, standardId, divisionId, date, from, to);
 	}
 
 	public async Task<StudentTeacherDashboardDto> GetTeacherAsync(Guid academicYearId, Guid? divisionId = null,
@@ -96,6 +119,15 @@ public class StudentModuleDashboardAppService(StudentRecordsActorService actors,
 		if (!context.Links.Any(link => link.Id == "attendance-reports")) throw new AbpAuthorizationException();
 		return await LazyServiceProvider.LazyGetRequiredService<StudentTeacherDashboardTrendReader>()
 			.ReadAsync(academicYearId, divisionId, from, to);
+	}
+
+	public async Task<StudentTeacherDashboardFollowUpsDto> GetTeacherFollowUpsAsync(Guid academicYearId, Guid? divisionId = null,
+		DateOnly? schoolDate = null, DateOnly? from = null)
+	{
+		var context = await ReadTeacherContextAsync(academicYearId);
+		if (!context.Links.Any(link => link.Id == "attendance-reports")) throw new AbpAuthorizationException();
+		return await LazyServiceProvider.LazyGetRequiredService<StudentTeacherDashboardFollowUpsReader>()
+			.ReadAsync(academicYearId, divisionId, schoolDate, from);
 	}
 
 	private async Task<StudentModuleDashboardContextDto> ReadTeacherContextAsync(Guid academicYearId)

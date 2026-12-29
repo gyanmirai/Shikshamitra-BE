@@ -10,6 +10,19 @@ namespace ShikshaMitra.Students.Attendance;
 public class AttendanceReportTrend_Tests
 {
 	[Fact]
+	public void Below_target_details_use_only_the_last_recorded_absence_without_approved_leave()
+	{
+		var date = new DateTime(2026, 11, 30);
+		var projection = new AttendanceReportTrend(collectBelowTarget: true);
+		projection.Add([new() { Percentage = 25d, IsBelowThreshold = true, Daily = [
+			new() { Date = date, Status = AttendanceStatus.Absent, Expected = true, Recorded = true },
+			new() { Date = date.AddDays(1), Status = AttendanceStatus.Absent, Expected = true, Recorded = true, HasApprovedLeave = true },
+			new() { Date = date.AddDays(2), Status = AttendanceStatus.Absent, Expected = true, Recorded = false }
+		] }]);
+		projection.BelowTargetEntries.Single().LastAbsentDate.ShouldBe(DateOnly.FromDateTime(date));
+	}
+
+	[Fact]
 	public void Chart_weights_recorded_credits_and_does_not_plot_incomplete_or_unscheduled_days()
 	{
 		var monday = new DateTime(2026, 11, 30);

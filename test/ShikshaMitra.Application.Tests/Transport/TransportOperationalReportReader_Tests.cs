@@ -31,16 +31,16 @@ public class TransportOperationalReportReader_Tests
 	}
 
 	[Fact]
-	public void Attendance_exceptions_preserve_flags_and_incomplete_drop_offs()
+	public void Attendance_exceptions_include_unmarked_and_incomplete_drop_offs()
 	{
 		var rider = new TransportAttendanceRider(Guid.NewGuid(), "Test", "Class 1", "A", Guid.NewGuid(), Guid.NewGuid());
-		var boarded = rider with { BoardedAt = DateTimeOffset.UtcNow, FlagReason = "Follow up" };
-		var completed = boarded with { DroppedAt = DateTimeOffset.UtcNow, FlagReason = null };
+		var boarded = rider with { BoardedAt = DateTimeOffset.UtcNow };
+		var completed = boarded with { DroppedAt = DateTimeOffset.UtcNow };
 		var didNotRide = rider with { DidNotRideReason = "Absent" };
 		TransportOperationalReportReader.AttendanceStatus(rider).ShouldBe("Unmarked");
 		TransportOperationalReportReader.ExceptionsFor(rider).ShouldBe(new[] { "Unmarked" });
 		TransportOperationalReportReader.AttendanceStatus(boarded).ShouldBe("Boarded");
-		TransportOperationalReportReader.ExceptionsFor(boarded).ShouldBe(new[] { "Flagged", "Incomplete drop-off" });
+		TransportOperationalReportReader.ExceptionsFor(boarded).ShouldBe(new[] { "Incomplete drop-off" });
 		TransportOperationalReportReader.AttendanceStatus(completed).ShouldBe("Dropped off");
 		TransportOperationalReportReader.ExceptionsFor(completed).ShouldBeEmpty();
 		TransportOperationalReportReader.AttendanceStatus(didNotRide).ShouldBe("Did not ride");

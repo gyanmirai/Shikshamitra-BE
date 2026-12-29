@@ -123,7 +123,7 @@ public partial class StudentSetupGuideApi_Tests(InitialSetupTestFactory factory)
 		Setting(empty, "houses").GetProperty("configurationState").GetString().ShouldBe("empty");
 		Setting(empty, "admission-forms").GetProperty("canView").GetBoolean().ShouldBeFalse();
 		Setting(empty, "admission-forms").GetProperty("configurationState").GetString().ShouldBe("unavailable");
-		empty.GetProperty("settings").GetArrayLength().ShouldBe(10);
+		empty.GetProperty("settings").GetArrayLength().ShouldBe(StudentSetupKeys.SettingCount);
 		await InAsync(school.TenantId, async services => {
 			await services.GetRequiredService<IRepository<HouseSettings, Guid>>().InsertAsync(new HouseSettings(Guid.NewGuid(), "Red house", "#123456", school.MediumId) { TenantId = school.TenantId }, true);
 		});

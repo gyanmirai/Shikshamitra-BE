@@ -119,13 +119,12 @@ public class TransportStudentProfileAppService(
 			attention.Add("ScheduleUnavailable");
 		if (journeys.Any(journey => journey.ScheduledTripId.HasValue && journey.VehicleRegistration == null))
 			attention.Add("VehicleUnassigned");
-		if (attendance.Any(row => row.Date == today && row.Rider.FlagReason != null)) attention.Add("AttendanceFlagged");
 		return new(studentId, academicYearId, today, timeZone, yearStart, yearEnd, current?.MemberId, described,
 			active != null && upcoming != null ? Describe(upcoming) : null, journeys, request, fee,
 			new(assignmentHistory.Select(Describe).ToArray(), requestHistory.Select(a =>
 				new TransportStudentProfileRequestHistoryDto(a.Id, a.Status.ToString(), a.ApplicationType.ToString(), a.CreationTime, a.ReviewedAt)).ToArray(),
 				attendance.Select(a => new TransportStudentProfileAttendanceDto(a.RunId, a.Rider.MemberId, a.TripId, a.Date, a.Direction, a.Status,
-					a.Rider.BoardedAt, a.Rider.DroppedAt, a.Rider.FlagReason != null)).ToArray()),
+					a.Rider.BoardedAt, a.Rider.DroppedAt)).ToArray()),
 			canViewAttendance, canViewFinance, attention.ToArray());
 	}
 

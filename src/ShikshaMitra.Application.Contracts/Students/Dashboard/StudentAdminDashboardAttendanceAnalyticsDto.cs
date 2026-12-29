@@ -10,6 +10,8 @@ public interface IStudentAdminDashboardAttendanceAnalyticsService : IApplication
 {
 	Task<StudentAdminDashboardAttendanceAnalyticsDto> ReadAsync(Guid academicYearId, Guid? boardId, Guid? mediumId,
 		Guid? standardId, Guid? divisionId, DateOnly? from, DateOnly? to, string groupBy);
+	Task<StudentAdminDashboardAttendanceAnalyticsDto> ReadStaffAsync(Guid academicYearId, Guid? boardId, Guid? mediumId,
+		Guid? standardId, Guid? divisionId, DateOnly? from, DateOnly? to, string groupBy);
 	Task<StudentPrincipalDashboardAttendanceInsightsDto> ReadPrincipalInsightsAsync(Guid academicYearId, Guid? boardId, Guid? mediumId,
 		Guid? standardId, Guid? divisionId, DateOnly? from, DateOnly? schoolDate);
 }

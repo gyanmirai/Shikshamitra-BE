@@ -16,16 +16,32 @@ namespace ShikshaMitra.Students.Dashboard;
 [RemoteService(false)]
 public class StudentStaffDashboardReader(StudentDirectoryOptionsService directoryOptions,
 	StudentDirectoryQueryService directory, StudentLeaveAppService leave, AttendanceWorkspaceAccessService attendanceAccess,
-	AttendanceDailyRegisterProjection registers, AttendancePolicyResolver attendancePolicies) : ApplicationService
+	AttendanceDailyRegisterProjection registers, AttendancePolicyResolver attendancePolicies,
+	StudentModuleDashboardAdminReader admissions) : ApplicationService
 {
-	public async Task<StudentStaffDashboardDto> ReadAsync(StudentModuleDashboardContextDto context, AcademicYear year,
-		StudentModuleDashboardFilter filter, DateOnly? date)
+	private static bool Has(StudentModuleDashboardContextDto context, string id) => context.Links.Any(link => link.Id == id);
+	private static bool HasAdmissions(StudentModuleDashboardContextDto context) => context.Links.Any(link => link.Id is "inquiries" or "applications" or "onboarding");
+	private static bool AttendanceOnly(StudentModuleDashboardContextDto context) => Has(context, "attendance") &&
+		!Has(context, "directory") && !Has(context, "leave") && !Has(context, "attendance-reports") && !HasAdmissions(context);
+
+	public async Task<StudentModuleDashboardFiltersDto> ReadFiltersAsync(StudentModuleDashboardContextDto context, Guid yearId)
 	{
-		bool Has(string id) => context.Links.Any(link => link.Id == id);
-		var canReadDirectory = Has("directory");
-		var canReadLeave = Has("leave");
-		var canReadAttendance = Has("attendance");
-		if (!canReadDirectory && !canReadLeave && !canReadAttendance) return new();
+		var hierarchy = await directoryOptions.GetAsync(yearId);
+		if (!hierarchy.AcademicYears.Any(option => option.Id == yearId)) return new();
+		var options = ToFilters(hierarchy);
+		if (AttendanceOnly(context))
+			RestrictToAttendanceAssignments(options, (await attendanceAccess.AssignedClassesAsync(yearId)).Select(item => (item.StandardId, item.DivisionId)).ToHashSet());
+		return options;
+	}
+
+	public async Task<StudentStaffDashboardDto> ReadAsync(StudentModuleDashboardContextDto context, AcademicYear year,
+		StudentModuleDashboardFilter filter, DateOnly? date, bool includeAdmissions = false, DateOnly? from = null, DateOnly? to = null)
+	{
+		var canReadDirectory = Has(context, "directory");
+		var canReadLeave = Has(context, "leave");
+		var canReadAttendance = Has(context, "attendance");
+		var canReadAdmissions = includeAdmissions && HasAdmissions(context);
+		if (!canReadDirectory && !canReadLeave && !canReadAttendance && !canReadAdmissions && !Has(context, "attendance-reports")) return new();
 
 		var directoryHierarchy = await directoryOptions.GetAsync(year.Id);
 		if (!directoryHierarchy.AcademicYears.Any(option => option.Id == year.Id)) return new();
@@ -33,7 +49,7 @@ public class StudentStaffDashboardReader(StudentDirectoryOptionsService director
 			? (await attendanceAccess.AssignedClassesAsync(year.Id)).Select(item => (item.StandardId, item.DivisionId)).ToHashSet()
 			: [];
 		var options = ToFilters(directoryHierarchy);
-		if (!canReadDirectory && !canReadLeave) RestrictToAttendanceAssignments(options, attendancePaths);
+		if (AttendanceOnly(context)) RestrictToAttendanceAssignments(options, attendancePaths);
 
 		var boards = options.Boards.Where(item => !filter.BoardId.HasValue || item.Id == filter.BoardId).ToDictionary(item => item.Id);
 		var mediums = options.Mediums.Where(item => item.ParentId.HasValue && boards.ContainsKey(item.ParentId.Value)
@@ -46,7 +62,7 @@ public class StudentStaffDashboardReader(StudentDirectoryOptionsService director
 		// Keep the authorized selectors available if a saved selection was removed or an incompatible filter was supplied.
 		if (filter.BoardId.HasValue && boards.Count == 0 || filter.MediumId.HasValue && mediums.Count == 0 ||
 			filter.StandardId.HasValue && standards.Count == 0 || filter.DivisionId.HasValue && divisions.Count == 0)
-			return new() { Options = options };
+			return new() { Options = options, GeneratedAt = Clock.Now };
 
 		// The owning screens need the full hierarchy to restore the selected class and division.
 		var selectedStandardId = filter.StandardId ?? (filter.DivisionId.HasValue ? divisions.Single().Key : (Guid?)null);
@@ -63,8 +79,9 @@ public class StudentStaffDashboardReader(StudentDirectoryOptionsService director
 
 		var result = new StudentStaffDashboardDto
 		{
+			GeneratedAt = Clock.Now,
 			Options = options,
-			Rows = listedStandards.SelectMany(standard =>
+			Rows = !canReadDirectory && !canReadAttendance ? [] : listedStandards.SelectMany(standard =>
 			{
 				var medium = mediums[standard.ParentId!.Value];
 				var board = boards[medium.ParentId!.Value];
@@ -92,7 +109,33 @@ public class StudentStaffDashboardReader(StudentDirectoryOptionsService director
 		}
 		if (canReadAttendance)
 			await ReadAttendanceAsync(result, year, attendancePaths, date);
+		if (canReadAdmissions)
+		{
+			result.Admissions = new() { Key = "admissions", AcademicYearId = year.Id, GeneratedAt = Clock.Now };
+			await admissions.FillAsync(result.Admissions, context, filter);
+		}
+		if (canReadLeave && (from.HasValue || to.HasValue))
+			result.LeaveAnalytics = await ReadLeaveAnalyticsAsync(year, filter, from, to);
 		return result;
+	}
+
+	private async Task<StudentStaffLeaveAnalyticsDto> ReadLeaveAnalyticsAsync(AcademicYear year, StudentModuleDashboardFilter filter,
+		DateOnly? from, DateOnly? to)
+	{
+		var now = Clock.Now;
+		var policy = await attendancePolicies.ResolveAsync(year.Id, now.Date);
+		var today = DateOnly.FromDateTime(AttendanceSchoolDate.Today(policy.Options, now));
+		if (from is not { } start || to is not { } end || start < DateOnly.FromDateTime(year.StartDate) ||
+			end > DateOnly.FromDateTime(year.EndDate) || end > today || start > end || end.DayNumber - start.DayNumber > 366)
+			throw new AbpValidationException("Choose a valid date range within the selected academic year.");
+		var zone = TimeZoneInfo.FindSystemTimeZoneById(policy.Options.SchoolTimeZone);
+		var first = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(start.ToDateTime(TimeOnly.MinValue), zone));
+		var last = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(end.AddDays(1).ToDateTime(TimeOnly.MinValue), zone)).AddTicks(-1);
+		var counts = await leave.GetStatusCountsAsync(new() { AcademicYearId = year.Id, BoardId = filter.BoardId,
+			EducationMediumId = filter.MediumId, StandardId = filter.StandardId, DivisionId = filter.DivisionId, StartDate = first, EndDate = last });
+		var href = filter.Link($"/student/attendance/leave-absent?leaveStart={Uri.EscapeDataString(first.ToString("O", CultureInfo.InvariantCulture))}" +
+			$"&leaveEnd={Uri.EscapeDataString(last.ToString("O", CultureInfo.InvariantCulture))}&leaveFrom={start:yyyy-MM-dd}&leaveTo={end:yyyy-MM-dd}", "pending");
+		return new(start, end, counts.PendingCount, counts.ApprovedCount, counts.RejectedCount, href);
 	}
 
 	private async Task ReadDirectoryAsync(StudentStaffDashboardDto result, StudentModuleDashboardFilter filter)
@@ -115,6 +158,16 @@ public class StudentStaffDashboardReader(StudentDirectoryOptionsService director
 		var byDivision = counts.ToDictionary(item => (item.StandardId!.Value, item.DivisionId!.Value), item => item.Count);
 		foreach (var row in result.Rows)
 			row.StudentCount = byDivision.GetValueOrDefault((row.StandardId, row.DivisionId));
+		var classCounts = await AsyncExecuter.ToListAsync(enrollments
+			.Where(item => item.StandardId.HasValue && item.DivisionId.HasValue && active.Any(student => student.Id == item.StudentId))
+			.GroupBy(item => item.StandardId).Select(group => new { StandardId = group.Key, Count = group.Select(item => item.StudentId).Distinct().Count() }));
+		var byClass = classCounts.ToDictionary(item => item.StandardId!.Value, item => item.Count);
+		result.Classes = result.Rows.GroupBy(row => row.StandardId).Select(group =>
+		{
+			var row = group.First();
+			return new StudentStaffDashboardClassDto(row.StandardId, row.ClassName, group.Count(), byClass.GetValueOrDefault(group.Key),
+				(filter with { BoardId = row.BoardId, MediumId = row.MediumId, StandardId = row.StandardId }).Link("/student/records/directory?population=Active", "class-strength"));
+		}).ToList();
 	}
 
 	private async Task ReadAttendanceAsync(StudentStaffDashboardDto result, AcademicYear year,

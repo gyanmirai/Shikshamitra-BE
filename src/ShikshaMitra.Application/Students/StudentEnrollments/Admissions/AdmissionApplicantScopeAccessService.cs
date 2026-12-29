@@ -37,6 +37,13 @@ public class AdmissionApplicantScopeAccessService(
 		IQueryable<AdmissionActivity> query, Guid applicantId)
 	{
 		await GetAsync(applicantId);
+		return await ApplyAuthorizedActivityScopeAsync(query, applicantId);
+	}
+
+	// The Applicant 360 aggregate already authorized this applicant in the same unit of work.
+	internal async Task<IQueryable<AdmissionActivity>> ApplyAuthorizedActivityScopeAsync(
+		IQueryable<AdmissionActivity> query, Guid applicantId)
+	{
 		var scopedApplications = await GetApplicationsAsync(applicantId);
 		var inquiries = await inquiryScope.GetScopedQueryAsync();
 		return query.Where(activity => activity.TenantId == CurrentTenant.Id && activity.ApplicantId == applicantId &&

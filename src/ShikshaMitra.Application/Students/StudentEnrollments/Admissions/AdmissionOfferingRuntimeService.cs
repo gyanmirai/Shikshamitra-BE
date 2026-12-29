@@ -8,7 +8,10 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
-public sealed record AdmissionOfferingRuntimeContext(AdmissionOffering Offering, AdmissionCycle Cycle);
+public sealed record AdmissionOfferingRuntimeContext(AdmissionOffering Offering, AdmissionCycle Cycle)
+{
+	internal AdmissionOfferingAvailability Availability { get; init; } = null!;
+}
 
 public class AdmissionOfferingRuntimeService(
 	IRepository<AdmissionOffering, Guid> offeringRepository,
@@ -35,7 +38,7 @@ public class AdmissionOfferingRuntimeService(
 				availability.ReasonCode ?? AdmissionApplicationErrorCodes.OfferingNotAvailable,
 				availability.ReasonMessage ?? "This Admission Offering is not available.");
 		}
-		return new AdmissionOfferingRuntimeContext(offering, cycle);
+		return new AdmissionOfferingRuntimeContext(offering, cycle) { Availability = availability };
 	}
 
 	// Only called by the token-validated public inquiry capture path in the current tenant.
@@ -54,6 +57,6 @@ public class AdmissionOfferingRuntimeService(
 					? "Admission setup for this class needs attention. Contact the school for help."
 					: availability.ReasonMessage ?? "Admission is not open for this class.");
 		}
-		return new(offering, cycle);
+		return new(offering, cycle) { Availability = availability };
 	}
 }

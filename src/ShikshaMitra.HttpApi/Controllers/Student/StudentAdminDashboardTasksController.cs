@@ -22,4 +22,10 @@ public class StudentAdminDashboardTasksController(IStudentAdminDashboardTasksApp
 	[HttpGet("{queue}")]
 	public Task<StudentAdminDashboardTaskPageDto> GetQueueAsync(string queue, [FromQuery] StudentAdminDashboardTaskPageInput input) =>
 		service.GetQueueAsync(queue, input);
+
+	[HttpGet("/api/students/dashboard/staff/tasks")]
+	public Task<StudentAdminDashboardTasksDto> GetStaffAsync([FromQuery] StudentAdminDashboardTasksInput input) => service.GetStaffAsync(input);
+
+	[HttpGet("/api/students/dashboard/staff/tasks/{queue}")]
+	public Task<StudentAdminDashboardTaskPageDto> GetStaffQueueAsync(string queue, [FromQuery] StudentAdminDashboardTaskPageInput input) => service.GetStaffQueueAsync(queue, input);
 }

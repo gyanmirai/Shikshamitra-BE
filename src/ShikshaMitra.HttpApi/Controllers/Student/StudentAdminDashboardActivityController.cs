@@ -24,4 +24,10 @@ public class StudentAdminDashboardActivityController(IStudentAdminDashboardActiv
 	[HttpGet("{metric}")]
 	public Task<PagedResultDto<StudentAdminDashboardActivityRowDto>> GetMetricAsync(string metric, [FromQuery] StudentAdminDashboardActivityInput input) =>
 		service.GetMetricAsync(metric, input);
+
+	[HttpGet("/api/students/dashboard/staff/activity")]
+	public Task<StudentAdminDashboardActivityDto> GetStaffAsync([FromQuery] StudentAdminDashboardActivityInput input) => service.GetStaffAsync(input);
+
+	[HttpGet("/api/students/dashboard/staff/activity/{metric}")]
+	public Task<PagedResultDto<StudentAdminDashboardActivityRowDto>> GetStaffMetricAsync(string metric, [FromQuery] StudentAdminDashboardActivityInput input) => service.GetStaffMetricAsync(metric, input);
 }

@@ -1,0 +1,17 @@
+{
+    "name": "shikshamitra-student-migration",
+    "version": "1.0.0",
+    "private": true,
+    "type": "module",
+    "engines": {
+        "node": ">=22"
+    },
+    "scripts": {
+        "start": "node --env-file=.env migrate.mjs",
+        "test": "node --test"
+    },
+    "dependencies": {
+        "csv-parse": "^6.1.0",
+        "pg": "^8.16.3"
+    }
+}

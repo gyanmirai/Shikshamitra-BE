@@ -33254,6 +33254,11 @@ namespace ShikshaMitra.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("TenantId", "StudentId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_AppStudentRecordLegacyOverrides_MigrationVerified")
+                        .HasFilter("\"Status\" = 'MigrationVerified' AND \"IsDeleted\" = false");
+
                     b.HasIndex("TenantId", "StudentId", "Status")
                         .IsUnique()
                         .HasFilter("\"Status\" IN ('Pending', 'Approved') AND \"IsDeleted\" = false");

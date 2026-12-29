@@ -29,7 +29,7 @@ public partial class SalarySlip : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public DateTime ProcessedDate { get; private set; }
 	public DateTimeOffset? PaidAt { get; private set; }
-	public string? PaymentReference { get; private set; }
+	[Volo.Abp.Auditing.DisableAuditing] public string? PaymentReference { get; private set; }
 	public Guid? PaymentRecordedBy { get; private set; }
 	public Guid? PaymentRequestId { get; private set; }
 	/// <summary>Source of the payroll expense that includes this payslip. Empty when it was issued without one.</summary>

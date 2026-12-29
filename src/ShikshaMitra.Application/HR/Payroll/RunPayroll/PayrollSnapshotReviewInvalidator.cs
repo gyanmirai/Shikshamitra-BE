@@ -75,4 +75,22 @@ public class PayrollSnapshotReviewInvalidator(
 			await unitOfWorkManager.Current.SaveChangesAsync();
 		}
 	}
+
+	internal async Task ClearStaleReviewsAsync(PayrollSubmission batch, IReadOnlyCollection<Guid> ids)
+	{
+		var stale = await asyncExecuter.ToListAsync((await payrollRunReviewRepository.GetQueryableAsync())
+			.Where(x => x.PreviewRunId == batch.SourceRunId && ids.Contains(x.EmployeeId)));
+		var current = (await asyncExecuter.ToListAsync((await payrollRunItemSnapshotRepository.GetQueryableAsync())
+			.Where(x => x.MonthYear == batch.Month && ids.Contains(x.EmployeeId) && !x.IsLocked))).ToDictionary(x => x.EmployeeId);
+		foreach (var mark in stale)
+		{
+			if (current.TryGetValue(mark.EmployeeId, out var snapshot) && snapshot.ReviewedAt == mark.ReviewedAt &&
+				snapshot.ReviewedByUserId == mark.ReviewedByUserId)
+			{
+				snapshot.MarkPending();
+				await payrollRunItemSnapshotRepository.UpdateAsync(snapshot);
+			}
+			await payrollRunReviewRepository.DeleteAsync(mark);
+		}
+	}
 }

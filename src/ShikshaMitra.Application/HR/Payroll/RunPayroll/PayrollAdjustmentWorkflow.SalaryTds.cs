@@ -16,21 +16,26 @@ public partial class PayrollAdjustmentWorkflow
 	// Runs inside the existing employee scope and payroll month write lock.
 	private async Task VerifySalaryTdsAsync(PayrollAdjustment adjustment, PayrollAdjustmentRequest request, string month)
 	{
-		var incomeTax = !request.IsEarning && SalaryTdsCalculator.IsIncomeTax(adjustment.Name);
+		var source = ReviewedSalaryTds.Classify(adjustment.Name, request.IsEarning, request.IsManualSalaryTds, request.SalaryTds);
 		if (adjustment.HasProperty(SalaryTdsEvidence) && request.SalaryTds == null)
 			throw new BusinessException(HRErrorCodes.SalaryTdsReviewRequired);
-		if (!incomeTax && request.SalaryTds == null) return;
+		if (source == null)
+		{
+			if (ReviewedSalaryTds.IsWithholding(adjustment.SourceType))
+				throw new BusinessException(HRErrorCodes.SalaryTdsReviewRequired);
+			return;
+		}
 
 		var snapshot = await GetSnapshotAsync(month, adjustment.EmployeeId);
-		if (snapshot == null || !incomeTax ||
+		if (snapshot == null ||
 			(JsonSerializer.Deserialize<List<RunPayrollComponentItem>>(snapshot.DeductionComponentsJson) ?? [])
-				.Any(line => line.SourceLineId != adjustment.Id && SalaryTdsCalculator.IsIncomeTax(line.Name)))
+				.Any(line => line.SourceLineId != adjustment.Id && SalaryTdsReviewer.IsWithholding(line)))
 			throw new BusinessException(HRErrorCodes.SalaryTdsReviewRequired);
 
-		if (request.SalaryTds is not { } input) return; // Manually verified exception.
+		adjustment.SetSource(source, null, false);
+		if (request.SalaryTds is not { } input) return;
 		var (year, monthNumber, _) = PayrollRunRules.ParseMonth(request.Month);
 		adjustment.SetProperty(SalaryTdsEvidence, ReviewedSalaryTds.Verify(input, adjustment.Name, adjustment.Amount,
 			request.EarningComponentId, year, monthNumber));
-		adjustment.SetSource(ReviewedSalaryTds.SourceType, null, false);
 	}
 }

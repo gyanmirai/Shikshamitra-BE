@@ -20,6 +20,7 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 [RemoteService(false)]
 public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> documents,
 	ISalarySlipRepository slips, SalarySlipAccessService access, IPayrollInputRevisionStore fence,
+	ISalaryPaymentProtection protection,
 	Lazy<PayslipIssuanceService> issuance, Lazy<IEmployeeRepository> employees,
 	Lazy<PayslipCommandReceipts> commandReceipts,
 	Lazy<HrNotificationCapture> notifications,
@@ -50,7 +51,7 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 			join employee in staff on document.EmployeeId equals employee.Id
 			where document.EmployeeId == slip.EmployeeId && document.MonthYear == slip.MonthYear &&
 				!issued.Any(newer => newer.SalarySlipId == document.SalarySlipId && newer.Revision > document.Revision)
-			select new { document, slip.Status, employee.FirstName, employee.LastName, employee.EmployeeCode };
+			select new { document, slip.Status, slip.ExtraProperties, employee.FirstName, employee.LastName, employee.EmployeeCode };
 		var total = await AsyncExecuter.LongCountAsync(query);
 		if (input.SkipCount >= total)
 			return new PagedResultDto<IssuedPayslipListItem>(total, []);
@@ -59,7 +60,10 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 			.Skip(input.SkipCount).Take(input.MaxResultCount)
 			.Select(row => new IssuedPayslipListItem(row.document.Id, row.document.EmployeeId,
 				((row.FirstName ?? "") + " " + (row.LastName ?? "")).Trim(), row.EmployeeCode,
-				row.document.MonthYear, row.document.Revision, row.document.IssuedAt, row.Status == SalarySlipStatus.Paid)));
+				row.document.MonthYear, row.document.Revision, row.document.IssuedAt, row.Status == SalarySlipStatus.Paid)
+			{
+				PaymentExceptionPending = SalarySlip.HasPendingPaymentException(row.ExtraProperties)
+			}));
 		return new PagedResultDto<IssuedPayslipListItem>(total, rows);
 	}
 
@@ -80,13 +84,16 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 				x.Revision, x.IssuedAt, x.IssuedBy, x.Sha256, false, x.ReplacesDocumentId, x.ReplacementReason)));
 		if (records.Count == 0) return records;
 		var employee = await employees.Value.GetAsync(employeeId, includeDetails: false);
+		var (settlement, confirmed) = SalarySlip.Settlement(slip.ExtraProperties);
+		var reference = confirmed?.DisplayReference(tenantId!.Value, protection) ?? SalaryPaymentException.MaskReference(slip.PaymentReference);
 		return records.Select((x, i) => x with
 		{
 			IsCurrent = i == 0,
 			RecipientEmail = employee.Email,
 			PaymentStatus = slip.Status.ToString(),
-			PaidAt = slip.PaidAt,
-			PaymentReference = slip.PaymentReference
+			PaymentExceptionPending = settlement is { Resolution: null },
+			PaidAt = confirmed?.PaidAt ?? slip.PaidAt,
+			PaymentReference = reference
 		}).ToList();
 	}
 
@@ -106,6 +113,7 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 	[UnitOfWork(true)]
 	public virtual async Task RecordPaymentAsync(RecordPayslipPaymentDto input)
 	{
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.Add);
 		await fence.LockAsync();
 		var document = await documents.GetAsync(input.DocumentId);

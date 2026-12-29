@@ -60,12 +60,9 @@ public class LeaveRequestConcurrencyPostgres_Tests
 			var firstDay = Enumerable.Range(0, 7).Select(i => start.AddDays(i)).First(x => x.DayOfWeek == DayOfWeek.Monday);
 			// The seeded academic year can be historical. A verified administrator can record backdated leave.
 			using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
-			var (created, duplicate) = await RaceAsync("INSERT INTO \"AppEmployeeLeaves\"",
-				() => SubmitAsync(admin, employee.Id, firstDay),
-				() => SubmitAsync(admin, employee.Id, firstDay, "T13:00:00"));
-			var first = await ReadCreatedAsync(created);
-			await ExpectErrorAsync(duplicate, HRErrorCodes.LeaveOverlap);
-			var second = await ReadCreatedAsync(await SubmitAsync(admin, employee.Id, firstDay.AddDays(1)));
+			// Exercise both first-use notification setup and the warm path with existing defaults.
+			var first = await SubmitOnceAsync(admin, employee.Id, firstDay);
+			var second = await SubmitOnceAsync(admin, employee.Id, firstDay.AddDays(1));
 			var url = $"{Leaves}/balances?academicYearId={YearId}&employeeId={employee.Id}";
 			using var manager = await VerifyScopeAsync(employee.Id, url, services, admin);
 			var (approved, competing) = await RaceAsync("UPDATE \"AppEmployeeLeaves\"",
@@ -80,6 +77,16 @@ public class LeaveRequestConcurrencyPostgres_Tests
 			balance.RemainingDays.ShouldBe(0m);
 			await VerifyProposalAsync(proposal, assignment, start);
 			await VerifyEarlyReturnRaceAsync(admin, employee.Id, firstDay.AddDays(7), services);
+		}
+
+		private async Task<LeaveRequestCreatedResponse> SubmitOnceAsync(HttpClient admin, Guid employeeId, DateTime day)
+		{
+			var (created, duplicate) = await RaceAsync("INSERT INTO \"AppEmployeeLeaves\"",
+				() => SubmitAsync(admin, employeeId, day),
+				() => SubmitAsync(admin, employeeId, day, "T13:00:00"));
+			var saved = await ReadCreatedAsync(created);
+			await ExpectErrorAsync(duplicate, HRErrorCodes.LeaveOverlap);
+			return saved;
 		}
 
 		private async Task VerifyEarlyReturnRaceAsync(HttpClient admin, Guid employeeId, DateTime monday, IServiceProvider services)

@@ -123,6 +123,15 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		using (var denied = await firstClient.GetAsync($"{url}/{two.Id}/staff"))
 			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var returnUrl = $"{url}/{one.Id}/return-roster?version={one.Version}";
+		var attendanceRoster = await firstClient.GetFromJsonAsync<PayrollReturnRosterDto>(returnUrl, JsonOptions);
+		attendanceRoster!.Items.Single().EmployeeId.ShouldBe(privateStaff.Items.Single().EmployeeId);
+		attendanceRoster.Submission.AllowedActions.ShouldContain("return");
+		(await firstClient.GetStringAsync(returnUrl)).ShouldNotContain("netPay", Case.Insensitive);
+		using (var denied = await firstClient.GetAsync($"{url}/{two.Id}/return-roster?version={two.Version}"))
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using (var denied = await Client.GetAsync(returnUrl))
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		var counts = await Client.GetFromJsonAsync<PayrollSubmissionSummaryDto>(summaryUrl, JsonOptions);
 		counts!.PendingSections.ShouldBe(2);
 		counts.PendingApprovals.ShouldBe(0);
@@ -169,6 +178,16 @@ public class PayrollCombinedPostgres_Tests(PayrollCombinedFactory server)
 		var principalDetail = await manager.GetFromJsonAsync<PayrollSubmissionDetailDto>($"{url}/{parent.Id}", JsonOptions);
 		principalDetail!.Items.Single(x => x.EmployeeId == staff[0]).ReviewSectionId.ShouldBe(first);
 		principalDetail.Items.Single(x => x.EmployeeId == staff[1]).ReviewSectionId.ShouldBe(second);
+		var roster = await manager.GetFromJsonAsync<PayrollReturnRosterDto>($"{url}/{parent.Id}/return-roster?version={ready.Version}", JsonOptions);
+		roster!.Submission.Version.ShouldBe(ready.Version);
+		roster.TotalCount.ShouldBe(2);
+		roster.Items.Single(x => x.EmployeeId == staff[0]).ReviewSectionId.ShouldBe(first);
+		roster.Items.Single(x => x.EmployeeId == staff[1]).ReviewSectionId.ShouldBe(second);
+		using (var stale = await manager.GetAsync($"{url}/{parent.Id}/return-roster?version={ready.Version - 1}"))
+		{
+			stale.IsSuccessStatusCode.ShouldBeFalse();
+			(await stale.Content.ReadAsStringAsync()).ShouldContain("PAYROLL_SUBMISSION_VERSION_CONFLICT");
+		}
 		var invalid = Command(ready);
 		invalid.EmployeeIds = [Guid.NewGuid()];
 		invalid.Reason = "Not a member";

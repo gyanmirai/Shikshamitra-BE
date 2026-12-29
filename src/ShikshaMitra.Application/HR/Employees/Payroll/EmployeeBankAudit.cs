@@ -2,12 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Audit;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.HR.Employees.Payroll;
 
-public class EmployeeBankAudit(HrAuditWriter audit) : ITransientDependency
+public class EmployeeBankAudit(HrAuditWriter audit, IPayrollInputRevisionStore fence) : ITransientDependency
 {
 	internal sealed class Before(EmployeePayrollDetails? details)
 	{
@@ -22,14 +23,16 @@ public class EmployeeBankAudit(HrAuditWriter audit) : ITransientDependency
 		audit.WriteAsync(null, "employee_bank", employeeId, "Staff bank account", "revealed",
 			"Staff bank account number viewed.");
 
-	internal async Task RecordBankSheetAsync(IReadOnlyList<Guid> employeeIds, string month, string reference)
+	internal async Task RecordBankSheetAsync(IReadOnlyList<(Guid EmployeeId, Guid DocumentId, bool Changed)> rows,
+		string month, string reference)
 	{
-		foreach (var employeeId in employeeIds)
-			await audit.WriteAsync(null, "employee_bank", employeeId, "Staff bank account", "revealed",
-				$"Staff bank account number included in the {month} salary bank sheet.", correlationId: reference);
+		foreach (var row in rows)
+			await audit.WriteAsync(null, "employee_bank", row.EmployeeId, "Staff bank account", "revealed",
+				$"Staff bank account number included in the {month} salary bank sheet.",
+				context: new { row.DocumentId, changedDetailsConfirmed = row.Changed }, correlationId: reference);
 	}
 
-	internal Task RecordAsync(Guid employeeId, Before before, EmployeePayrollDetails after)
+	internal async Task RecordAsync(Guid employeeId, Before before, EmployeePayrollDetails after)
 	{
 		var changes = new List<HrAuditChangedFieldDto>();
 		if (before.AccountNumber != after.AccountNumber)
@@ -45,7 +48,10 @@ public class EmployeeBankAudit(HrAuditWriter audit) : ITransientDependency
 		if (before.Bank != after.BankName) changes.Add(new() { Field = "bankName" });
 		if (before.Branch != after.BranchName) changes.Add(new() { Field = "branchName" });
 		if (before.RoutingCode != after.IfscCode) changes.Add(new() { Field = "ifscCode" });
-		return changes.Count == 0 ? Task.CompletedTask : audit.WriteAsync(null, "employee_bank", employeeId,
+		if (changes.Count == 0) return;
+		// Bank edits and sheet exports must agree on which destination was current at handoff.
+		await fence.LockSchoolAsync();
+		await audit.WriteAsync(null, "employee_bank", employeeId,
 			"Staff bank account", "updated", "Staff bank details changed.", changedFields: changes);
 	}
 }

@@ -45,9 +45,20 @@ public static partial class PayrollComputation
 				.CalculateEarnings().ToDictionary(x => x.Source.Id, x => x.Amount);
 			earnings = earnings.Select(x => x with { FullMonthAmount = x.Source.IsTemp ? null : monthly[x.Source.Id] }).ToList();
 		}
+		var esiContext = statutoryRules?.EmployeeStateInsurance;
+		var treatments = esiContext?.ComponentTreatments ?? statutoryRules?.WageTreatments;
+		for (var index = 0; index < earnings.Count; index++)
+		{
+			var line = earnings[index];
+			earnings[index] = line with
+			{
+				WageTreatment = line.Source.Id == esiContext?.SystemOvertimeComponentId
+					? StatutoryWageTreatment.SpecifiedExclusion
+					: PayrollWageTreatment.Resolve(treatments, line.Source.ComponentId ?? line.Source.Id, line.Source.SemanticType)
+			};
+		}
 		var totalEarnings = earnings.Sum(x => x.Amount);
-		var basicSalary = earnings.Where(x => !x.Source.IsTemp &&
-			(x.Source.SemanticType == Templates.PayrollComponentSemanticType.Basic || IsBasicSalaryComponentName(x.Source.Name)))
+		var basicSalary = earnings.Where(x => !x.Source.IsTemp && x.Source.SemanticType == Templates.PayrollComponentSemanticType.Basic)
 			.Sum(x => x.Amount);
 
 		foreach (var component in components.Where(x => !x.IsEarning &&
@@ -76,7 +87,6 @@ public static partial class PayrollComputation
 		DateTime? esiContributionPeriodStart = null;
 		DateTime? esiContributionPeriodEnd = null;
 		EsiStatutoryCalculationResult? esiCalculation = null;
-		var esiContext = statutoryRules?.EmployeeStateInsurance;
 		if (esiContext != null)
 		{
 			var wageLines = earnings
@@ -84,11 +94,7 @@ public static partial class PayrollComputation
 					x.Source.ComponentId ?? x.Source.Id,
 					x.Source.Name,
 					x.Amount,
-					x.Source.Id == esiContext.SystemOvertimeComponentId
-						? StatutoryWageTreatment.SpecifiedExclusion
-						: esiContext.ComponentTreatments.TryGetValue(x.Source.ComponentId ?? x.Source.Id, out var treatment)
-						? treatment
-						: StatutoryWageTreatment.Unclassified, x.Source.IsTemp, x.Source.SemanticType == Templates.PayrollComponentSemanticType.Basic))
+					x.WageTreatment!.Value, x.Source.IsTemp, x.Source.SemanticType == Templates.PayrollComponentSemanticType.Basic))
 				.ToList();
 			var monthlyWageLines = wageLines.Select((line, index) =>
 				line with
@@ -130,7 +136,7 @@ public static partial class PayrollComputation
 						"Employer State Insurance (ESI)",
 						esiResult.EmployerContribution,
 						esiContext.Rule.Id,
-						esiContext.Rule.Version));
+						esiContext.Rule.Version, "EmployerStateInsurance"));
 				}
 			}
 		}
@@ -179,17 +185,6 @@ public static partial class PayrollComputation
 			StatutoryApplication = statutoryApplication,
 			EsiConfigurationId = statutoryRules?.EsiConfigurationId ?? statutoryRules?.EmployeeStateInsurance?.Establishment.Id
 		};
-	}
-
-	private static bool IsBasicSalaryComponentName(string? name)
-	{
-		if (string.IsNullOrWhiteSpace(name))
-		{
-			return false;
-		}
-
-		return string.Equals(name, "Basic", StringComparison.OrdinalIgnoreCase)
-			|| name.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase);
 	}
 
 	private static decimal Round(decimal value) =>

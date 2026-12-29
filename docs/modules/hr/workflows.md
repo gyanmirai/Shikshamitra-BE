@@ -620,10 +620,28 @@ This label applies to newly issued documents without rewriting earlier stored PD
 Payment status, date/reference and actor are recorded separately and never regenerate the issued artifact.
 Payment timestamps use PostgreSQL microsecond precision so identical retries remain idempotent after a reload.
 For a whole month, Salary Payments lists the current payslips, prepares a bank sheet and records many payments under the school payroll lock.
-The bank sheet uses current bank details and flags staff whose details changed after their payslip was issued.
+Check the month totals separately from the filtered count.
+Selecting all unpaid results includes matching people on other pages.
+Narrow a selection above 1,000 and verify the number of staff and net amount before continuing.
+If a reviewed payslip or payee changes, load the list again and repeat the review.
+Review the current bank details before preparing the sheet.
+Confirm changed destinations with the staff member, including older payslips without a verifiable original destination.
+If a destination changes after review, refresh and review the selection again before preparing a new sheet.
 Staff without usable bank details stay off the sheet but can still be recorded as paid by another method.
 Nobody can record their own salary payment.
 A recorded payment is final, so later corrections use the paid settlement path.
+If a transfer is returned, incorrect or uncertain, report a payment exception with a reason on the current payslip.
+Use an uncertain result for a transfer the school has yet to record.
+An open exception holds bank export, payment recording, document replacement and payslip correction for that employee and month.
+Payroll Overview counts the staff member and amount under review while keeping the full issued amount visible.
+An independent Finance reviewer with payslip view access verifies the external outcome and records a reference and review note.
+The payee, the reporter and the original payment recorder cannot resolve the case.
+Confirm the actual settlement time only after verifying delivery, including any replacement payment made outside ShikshaMitra.
+Release a previously unpaid slip only after confirming no transfer settled.
+Review the released slip and record a separate new payment only after the bank confirms it.
+Retrying a previous batch keeps each skipped row skipped, including after a release.
+The original payment and expense remain intact and the payment list shows the latest confirmed time and masked reference.
+Neither action initiates a bank transfer or posts another expense.
 Reasoned document-detail replacement retains monetary/attendance/statutory evidence and creates another immutable revision.
 Older revisions remain readable, but manual sending and mutating actions target only the current revision.
 
@@ -672,8 +690,10 @@ PF, ESI and Professional Tax are always recalculated and cannot be typed.
 
 A renamed deduction counts as a new one because settlement matches lines by name.
 Choose a configured earning component when ESI applies, because an unclassified custom earning blocks review.
-Removing TDS repeats the yearly TDS check, so it needs another TDS line or a recorded reason when tax is still due.
-Record that reason from a month in the same tax year that is not locked.
+Removing TDS or increasing corrected earnings on an unpaid slip repeats the yearly withholding check.
+If the locked slip needs more tax evidence, stop before review and reissue.
+Enter a supported TDS adjustment or document why no further TDS is due from an unlocked month in the same tax year.
+Recalculate the correction and confirm that all blocking issues have cleared.
 Reissuing changes the month's PF, ESI, Professional Tax and TDS reports, so check whether returns already filed need revising.
 Draft calculation reuses PayrollSnapshotRefresher without overwriting the issued snapshot or derived system adjustments.
 HR can correct clock-in and clock-out alongside attendance status to recalculate overtime and lateness through the same payroll services.
@@ -798,16 +818,21 @@ Payroll checks every unlocked row that has no income tax deduction.
 It estimates the April to March salary from finalized and paid payslips, this month's earnings and a full month's pay for each month left to March.
 No later months are projected for an employee who leaves this month.
 If tax would still be due after earlier TDS, the row shows TDS_REVIEW_REQUIRED and cannot be locked.
-Clear it by adding a TDS deduction, or by recording why no TDS is due.
+Clear it with a calculated deduction, a verified manual salary TDS deduction or a recorded reason why no TDS is due.
+For a manual deduction or correction, choose the explicit salary TDS option and check the amount and reason.
+The deduction name alone is insufficient.
 For returning staff, the estimate includes pay, TDS and any decision from their earlier employment in the same tax year.
 A month without earnings needs no review.
 Locking repeats this check, so issuing an earlier month can require the later month to be recalculated.
 A recorded reason lasts for the tax year and stops applying if the estimated salary rises.
 A row without TDS always needs review when the estimate is above INR 5,075,000.
-Months outside the supported tax year show TDS_RULES_UNAVAILABLE as a warning that does not block locking.
+Months outside the supported tax year block locking with `TDS_RULES_UNAVAILABLE` until manual TDS or a valid no-TDS-due reason covers that tax year.
+For an unsupported year or an estimate above the maximum, a recurring line label alone cannot establish review.
+Match a positive TDS adjustment by source and reason or document why no additional TDS is due.
 The check does not judge the amount of a manually entered deduction.
 It cannot see salary from a previous employer or months paid outside this system, so include those in the manual review.
-Payslip corrections skip the check unless they remove an income tax line, so earlier payslips issued without TDS remain correctable.
+Unpaid payslip corrections repeat the check when earnings increase or the correction removes an income tax line.
+Paid settlements recheck pay in the target month.
 TDS withheld through a settled correction counts towards the same tax year.
 
 For regular cash earnings the configured PF components are subject to the half-pay wage floor from the first full month under the new definition.
@@ -838,5 +863,6 @@ Direct payroll locking and approval finalization require an active school bank a
 Reissuing an unpaid payslip records the change in net salary as a second Payroll expense on the same bank account.
 An increase needs enough balance in that account, and a decrease is recorded as money returned to it.
 The payslip, its expense and the correction are saved together, so a failure or retry never records the difference twice.
-Payslips issued before this link existed keep their original expense, so adjust Accounts separately when reissuing one of those.
+If the original payroll expense or bank account is missing, stop and ask Finance to reconcile the original posting before changing net pay.
+A correction that leaves net pay unchanged requires no additional posting.
 A paid settlement records no separate expense because the later payroll includes the difference.

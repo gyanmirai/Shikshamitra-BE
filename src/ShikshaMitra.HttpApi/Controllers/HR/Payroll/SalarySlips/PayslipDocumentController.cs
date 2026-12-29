@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using Payslips = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.AspNetCore.Mvc;
@@ -19,6 +20,7 @@ public class PayslipDocumentController(IPayslipDocumentAppService documents) : A
 		documents.GetIssuedAsync(input);
 	[HttpGet("{id}/pdf")]
 	public async Task<IActionResult> GetPdfAsync(Guid id) => File(await documents.GetPdfAsync(id), "application/pdf", $"Payslip_{id:N}.pdf");
-	[HttpPost("payment")] public Task RecordPaymentAsync(RecordPayslipPaymentDto input) => documents.RecordPaymentAsync(input);
+	[HttpPost("payment"), Authorize(Payslips.View), Authorize(Payslips.Add)]
+	public Task RecordPaymentAsync(RecordPayslipPaymentDto input) => documents.RecordPaymentAsync(input);
 	[HttpPost("replace-facts")] public Task<PayslipDocumentDto> ReplaceFactsAsync(ReplacePayslipFactsDto input) => documents.ReplaceFactsAsync(input);
 }

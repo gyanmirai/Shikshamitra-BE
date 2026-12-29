@@ -5,6 +5,10 @@ public class SalarySlipLineItemDto
 	public System.Guid? ComponentId { get; set; }
 	public System.Guid? SourceLineId { get; set; }
 	public string? SemanticType { get; set; }
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public int? ClassificationVersion { get; set; }
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string? WageTreatment { get; set; }
 	public decimal? FullMonthAmount { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public decimal Amount { get; set; }

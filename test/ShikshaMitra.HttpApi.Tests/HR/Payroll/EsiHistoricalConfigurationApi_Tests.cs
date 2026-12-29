@@ -122,6 +122,18 @@ public class EsiHistoricalConfigurationApi_Tests : ShikshaMitraApiTestBase, ICla
 		var classifications = await GetAndReadAsync<System.Collections.Generic.List<PayrollComponentStatutoryTreatmentDto>>(
 			"/api/payroll/statutory-schemes/esi/component-treatments?effectiveOn=2026-06-01");
 		classifications.Single(x => x.ComponentId == component.Id).Treatment.ShouldBe("Included");
+		var next = await DraftAsync("2026-12");
+		next.Treatments = [new EsiTreatmentDraftDto { ComponentId = component.Id, Treatment = "SpecifiedExclusion" }];
+		(await Client.PutAsJsonAsync(Url, next)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		await InTenantAsync(async services =>
+		{
+			var reader = services.GetRequiredService<PayrollWageTreatmentReader>();
+			var resolver = services.GetRequiredService<EsiPayrollConfigurationResolver>();
+			var lateNovember = new DateTime(2026, 11, 30);
+			var december = lateNovember.AddDays(1);
+			(await reader.ReadAsync(december, await resolver.ResolveAsync(december)))[component.Id].ShouldBe(StatutoryWageTreatment.SpecifiedExclusion);
+			(await reader.ReadAsync(lateNovember, await resolver.ResolveAsync(lateNovember)))[component.Id].ShouldBe(StatutoryWageTreatment.Included);
+		});
 	}
 
 	[Theory]

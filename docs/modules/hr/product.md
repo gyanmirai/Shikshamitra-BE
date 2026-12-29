@@ -3,7 +3,7 @@ module: hr
 domain: product
 content_type: Reference
 status: canonical
-updated_on: 2026-12-25
+updated_on: 2026-12-27
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -45,9 +45,10 @@ HR behavior is split by operational area:
 | Staff development | School permissions | Personal growth goals, optional mentors, shared observations, follow-up, verified CPD claims and an internal worksheet |
 | Reports | Implemented | Reusable private/school templates, guided generation, captured results, and Excel/PDF downloads |
 | Notifications | In app and email | Approvers and affected staff receive [HR event notices](workflows.md#hr-notifications) in the app, with optional email per event. School-wide operators can enable [attendance emails](api.md#staff-attendance-email) by status and review provider outcomes. Only the marked employee's current active school login can receive the email. |
-| Events and holidays | Partial | Calendar contracts exist, but frontend HR navigation must be verified before treating HR menu access as shipped |
-| TDS | Partial | Reviewed monthly adjustments calculate default-regime salary withholding for eligible residents for tax year 2026-27. Payroll blocks locking when estimated salary suggests TDS is missing. |
-| Training | Unconfirmed | Treat as product-unconfirmed until the frontend menu and backend ownership are verified |
+| Events and holidays | Calendar | [Calendar reads](api.md#calendar-and-reports-api-families) apply school and audience visibility |
+| Professional tax | Implemented | [Payroll settings](api.md#payroll-api-families) manage school-specific slabs for the compensation jurisdiction and payroll month |
+| TDS | Partial | Reviewed monthly adjustments calculate default-regime salary withholding for eligible residents for tax year 2026-27 |
+| Training | School CPD | [School CPD records](api.md#school-cpd-and-personal-staff-records) cover school training, personal claims and independent verification |
 
 ## Payroll approval choices
 
@@ -97,6 +98,14 @@ A compensation manager can preview and apply a new CTC revision using the approv
 The signed preview binds the employee, source revision, effective month, and current calculation.
 Applying it creates an effective revision through the existing save workflow while retaining the source in history.
 
+## Unpaid payslip funding
+
+Reissuing an unpaid payslip with a different net amount requires links to the original payroll expense and bank account.
+If either link is missing, `HR:Payroll:030064` stops the reissue before any expense or replacement document is recorded.
+Finance must reconcile the original funding before the reviewed correction can proceed.
+A correction that leaves net pay unchanged needs no additional posting.
+See [payroll funding and expense recording](workflows.md#payroll-funding-and-expense-recording) for the bank checks and retry behavior.
+
 ## Product behavior by area
 
 Use this map to choose the right API and source path:
@@ -110,17 +119,22 @@ Use this map to choose the right API and source path:
 | Policies | Manage calendars, payroll policies, attendance policies, assignments, impact previews, versions, and audit | [references/policy-architecture.md](./references/policy-architecture.md) |
 | Reports | Build report definitions, preview, export, and track history | [api.md](./api.md#reports-api-families) |
 
-## Partial surfaces
+## Salary withholding review
 
-Do not treat these as fully shipped without checking frontend navigation and backend contracts:
+An unpaid month needs no TDS review.
+Payroll blocks issuance when withholding appears due and a paid month has no positive income tax deduction.
+An unsupported tax year or an annual estimate above the calculator's limit requires explicit review even if a recurring component is named TDS.
+An authorized reviewer must mark a verified deduction as manual salary TDS with a reason or document why no additional TDS is due for the April to March tax year.
+Changing the name of an ordinary adjustment cannot meet this requirement.
+A higher salary estimate or a new tax year requires a fresh assessment.
+Locking rechecks the estimate against issued pay, including prior employment at the same school.
+An unpaid payslip correction rechecks withholding if earnings increase or the deduction is removed.
+An unrelated correction to a historical untaxed payslip preserves the original treatment.
+Paid slips retain their deductions and any settlement earnings are checked in the target month.
 
-| Surface | Current rule |
-|---|---|
-| HR events and holidays | Pages and contracts exist, but active navigation may belong to Calendar instead of HR |
-| TDS | Use payroll adjustments for supported salary cases and manual review for exceptions. There is no general tax declaration or filing workflow. |
-| Professional tax | Domain and data transfer objects exist, but no canonical HTTP controller is documented |
-| Training | Pages exist outside the main HR menu model, so confirm ownership before extending |
-| Older performance routes | Prefer professional-management routes and verify `/hr/performance` before reuse |
+The school verifies manual deductions, outside earnings, exemptions and eligibility for the supported calculator.
+Payroll does not prepare tax declarations or file returns.
+See the [payroll workflow](workflows.md#payroll-workflows) for the supported calculation and exceptions.
 
 ## Canonical contract rule
 

@@ -2,28 +2,42 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.Finance.Accounts;
+using ShikshaMitra.Finance.Accounts.Payroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using Volo.Abp;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-/// <summary>Maps scoped payroll commands to Finance in the caller's unit of work.</summary>
-public sealed class PayrollFinanceFunding(PayrollFundingService finance) : ITransientDependency
+/// <summary>Maps the HR public contract and historical payslip links to Finance.</summary>
+public class PayrollFinanceFunding(IPayrollFundingV1 finance, ICurrentTenant tenant) : ITransientDependency
 {
-    public async Task<List<PayrollFundingOption>> GetOptionsAsync(Guid academicYearId) =>
-        (await finance.GetOptionsAsync(academicYearId)).Select(bank => new PayrollFundingOption(
-            bank.Id, bank.Name, bank.IsDefault, bank.OpeningBalance, bank.Credits, bank.Debits, bank.AvailableBalance)).ToList();
+    public async Task<List<PayrollFundingOption>> GetOptionsAsync(Guid academicYearId)
+    {
+        var options = await finance.GetOptionsAsync(tenant.GetId(), academicYearId);
+        return options.Select(x => new PayrollFundingOption(x.Id, x.Label, x.IsDefault, x.OpeningBalance,
+            x.Credits, x.Debits, x.AvailableBalance)).ToList();
+    }
 
-    internal Task<PayrollFundingAccount> RequireFundsAsync(Guid academicYearId, Guid? bankId, decimal amount) =>
-        finance.RequireFundsAsync(academicYearId, bankId, amount);
+    internal Task<IAuthorizedPayrollFunding> RequireFundsAsync(Guid academicYearId, Guid? bankId, decimal amount) =>
+        finance.AuthorizeAsync(tenant.GetId(), academicYearId, bankId, amount);
 
-    internal Task RecordAsync(PayrollFundingAccount account, Guid operationId, string month, decimal amount, int count) =>
-        finance.RecordAsync(account, operationId, month, amount, count);
-
-    internal Task RecordCorrectionAsync(SalarySlip slip, Guid correctionId, decimal difference) =>
-        difference == 0 || slip.PayrollExpenseId is not { } expenseId || slip.PayrollBankAccountId is not { } bankId
-            ? Task.CompletedTask
-            : finance.RecordCorrectionAsync(expenseId, bankId, slip.MonthYear, correctionId, difference,
-                HRErrorCodes.PayslipCorrectionInsufficientBalance);
+    internal async Task RecordCorrectionAsync(SalarySlip slip, Guid correctionId, decimal difference)
+    {
+        if (difference == 0m) return;
+        if (slip.PayrollExpenseId is not { } expenseId || expenseId == Guid.Empty ||
+            slip.PayrollBankAccountId is not { } bankId || bankId == Guid.Empty)
+            throw new BusinessException(HRErrorCodes.PayslipCorrectionFundingReviewRequired);
+        try
+        {
+            await finance.AdjustAsync(tenant.GetId(), bankId, expenseId, correctionId, slip.MonthYear, difference);
+        }
+        catch (BusinessException error) when (error.Code == "Finance:PayrollInsufficientBalance")
+        {
+            throw new BusinessException(HRErrorCodes.PayslipCorrectionInsufficientBalance, innerException: error)
+                .WithData("requiredAmount", difference)
+                .WithData("availableBalance", error.Data["availableBalance"]!);
+        }
+    }
 }

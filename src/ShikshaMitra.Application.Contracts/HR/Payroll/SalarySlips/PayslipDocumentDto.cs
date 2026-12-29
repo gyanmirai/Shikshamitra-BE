@@ -14,6 +14,7 @@ public record PayslipDocumentDto(Guid Id, Guid SalarySlipId, int Revision, DateT
 	public string PaymentStatus { get; init; } = string.Empty;
 	public DateTimeOffset? PaidAt { get; init; }
 	public string? PaymentReference { get; init; }
+	public bool PaymentExceptionPending { get; init; }
 }
 
 public class RecordPayslipPaymentDto
@@ -21,7 +22,7 @@ public class RecordPayslipPaymentDto
 	public Guid DocumentId { get; set; }
 	public Guid IdempotencyKey { get; set; }
 	public DateTimeOffset PaidAt { get; set; }
-	[Required, StringLength(200)] public string Reference { get; set; } = string.Empty;
+	[Required, StringLength(200), Volo.Abp.Auditing.DisableAuditing] public string Reference { get; set; } = string.Empty;
 }
 
 public class ReplacePayslipFactsDto
@@ -38,7 +39,10 @@ public class IssuedPayslipListInput : PagedResultRequestDto
 }
 
 public record IssuedPayslipListItem(Guid Id, Guid EmployeeId, string EmployeeName, string? EmployeeCode,
-	string MonthYear, int Revision, DateTime IssuedAt, bool IsPaid);
+	string MonthYear, int Revision, DateTime IssuedAt, bool IsPaid)
+{
+	public bool PaymentExceptionPending { get; init; }
+}
 
 public interface IPayslipDocumentAppService : IApplicationService
 {

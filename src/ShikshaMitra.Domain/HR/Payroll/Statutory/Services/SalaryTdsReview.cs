@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 
 namespace ShikshaMitra.HR.Payroll.Statutory;
@@ -6,6 +7,10 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 /// <summary>Flags payroll without an income tax deduction when the estimated salary suggests tax is due.</summary>
 public static class SalaryTdsReview
 {
+	/// <summary>Both a possible shortfall and missing rules need a decision before payroll can be issued.</summary>
+	public static IReadOnlyList<string> DecisionIssues { get; } =
+		Array.AsReadOnly<string>([IssueCodes.TdsReviewRequired, IssueCodes.TdsRulesUnavailable]);
+
 	/// <summary>Adds issued earnings, this month's earnings and a full month's pay for each month left to March.</summary>
 	public static decimal EstimateAnnualSalary(int month, decimal issuedEarnings, decimal currentEarnings,
 		decimal fullMonthSalary, bool isFinalMonth)

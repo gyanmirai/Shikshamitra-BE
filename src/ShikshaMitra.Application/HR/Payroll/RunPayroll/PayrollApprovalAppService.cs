@@ -16,6 +16,10 @@ public class PayrollApprovalAppService(PayrollApprovalAccess access)
 {
 	// Settings reads do not need the submission, issuance or notification services.
 	private PayrollApprovalSettingsWorkflow Settings => LazyServiceProvider.LazyGetRequiredService<PayrollApprovalSettingsWorkflow>();
+	private PayrollSubmissionReader Reader => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionReader>();
+	private PayrollReturnRosterReader ReturnRoster => LazyServiceProvider.LazyGetRequiredService<PayrollReturnRosterReader>();
+	private PayrollSubmissionHistory History => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionHistory>();
+	private PayrollSubmissionCreator Creator => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionCreator>();
 	private PayrollSubmissionWorkflow Submissions => LazyServiceProvider.LazyGetRequiredService<PayrollSubmissionWorkflow>();
 
 	[Authorize(Permission.View)]
@@ -51,41 +55,47 @@ public class PayrollApprovalAppService(PayrollApprovalAccess access)
 	public virtual async Task<PayrollSubmissionSummaryDto> GetSummaryAsync(PayrollPreviewMonthInput input)
 	{
 		if (!await access.CanAsync(access.ActorId, Permission.View)) throw new AbpAuthorizationException();
-		return await Submissions.GetSummaryAsync(input);
+		return await History.GetSummaryAsync(input);
 	}
 
 	public virtual async Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input)
 	{
 		await EnsureSubmissionAccessAsync();
-		return await Submissions.GetListAsync(input);
+		return await History.GetListAsync(input);
 	}
 
 	public virtual async Task<PayrollSubmissionPageDto> GetPageAsync(PayrollSubmissionPageInput input)
 	{
 		await EnsureSubmissionAccessAsync();
-		return await Submissions.GetPageAsync(input);
+		return await History.GetPageAsync(input);
+	}
+
+	public virtual async Task<PayrollReturnRosterDto> GetReturnRosterAsync(Guid id, int version)
+	{
+		await EnsureSubmissionAccessAsync();
+		return await ReturnRoster.GetAsync(id, version);
 	}
 
 	public virtual async Task<PayrollSubmissionStaffPageDto> GetStaffPageAsync(Guid id, PayrollSubmissionStaffInput input)
 	{
 		await EnsureSubmissionAccessAsync();
-		return await Submissions.GetStaffPageAsync(id, input);
+		return await Reader.GetStaffPageAsync(id, input);
 	}
 
 	public virtual async Task<PayrollSubmissionDetailDto> GetAsync(Guid id)
 	{
 		await EnsureSubmissionAccessAsync();
-		return await Submissions.GetAsync(id);
+		return await Reader.GetAsync(id);
 	}
 
 	public virtual async Task<List<PayrollUndecidedLeaveDto>> GetUndecidedLeaveAsync(Guid id)
 	{
 		await EnsureSubmissionAccessAsync();
-		return await Submissions.GetUndecidedLeaveAsync(id);
+		return await Reader.GetUndecidedLeaveAsync(id);
 	}
 
 	[Authorize(Permission.View), Authorize(Permission.Submit)]
-	public virtual Task<PayrollSubmissionDto> SubmitAsync(SubmitPayrollCommand command) => Submissions.SubmitAsync(command);
+	public virtual Task<PayrollSubmissionDto> SubmitAsync(SubmitPayrollCommand command) => Creator.SubmitAsync(command);
 
 	[Authorize(Permission.View), Authorize(Permission.Submit)]
 	public virtual Task<List<PayrollSectionAssignmentOptionDto>> GetSectionAssignmentsAsync(PayrollSectionAssignmentInput input) =>
@@ -93,7 +103,7 @@ public class PayrollApprovalAppService(PayrollApprovalAccess access)
 
 	[Authorize(Permission.View), Authorize(Permission.Submit)]
 	public virtual Task<List<PayrollSubmissionDto>> SubmitSectionsAsync(SubmitPayrollCommand command) =>
-		Submissions.SubmitSectionsAsync(command);
+		Creator.SubmitSectionsAsync(command);
 
 	public virtual async Task<PayrollSubmissionDto> ResolveAsync(Guid id, string action, ResolvePayrollSubmissionCommand command)
 	{

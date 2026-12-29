@@ -77,6 +77,8 @@ public static partial class HrTableExportProjection
 	}
 	public static HrReportFieldDto Field(HrTableExportColumn column)
 	{
+		if (column.Id is "netPay" or "paidAt")
+			return new() { Id = column.Id, Label = column.Label, Type = column.Id == "paidAt" ? "datetime" : "money" };
 		var money = new[] { "fullGrossSalary", "grossSalary", "additionalEarnings", "totalEarnings", "totalDeduction", "netSalary", "previousMonthNetPay", "netPayDelta", "statutoryWages", "employeeContribution", "employerContribution", "wageCeiling", "fromSalary", "toSalary", "taxAmount" };
 		var number = new[] { "rowNumber", "employeePercentage", "employerPercentage", "present", "payableDays", "holidayCount", "version", "versionNumber", "ruleCount", "totalDays", "rowCount", "assignedCount", "finalizedCount", "weight", "priority", "documentSize", "totalRows", "validRows", "invalidRows", "amount" };
 		return new() { Id = column.Id, Label = column.Label, Type = money.Contains(column.Id) ? "money" : number.Contains(column.Id) ? "number" : column.Id is "dob" or "doi" or "startDate" or "endDate" or "attendanceDate" or "periodStart" or "periodEnd" or "effectiveFrom" ? "date" : column.Id is "submittedAt" or "tokenExpiresAt" or "updatedAt" or "appliedOn" or "creationTime" or "capturedAt" or "importedAt" or "appliedDate" ? "datetime" : "string" };

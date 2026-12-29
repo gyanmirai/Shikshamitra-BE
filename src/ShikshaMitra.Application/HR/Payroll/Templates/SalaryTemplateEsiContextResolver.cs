@@ -19,14 +19,13 @@ public class SalaryTemplateEsiContextResolver(
 	EsiPolicyResolver policyResolver,
 	EsiPayrollConfigurationResolver configurationResolver,
 	EsiEnrollmentResolver enrollmentResolver,
-	IRepository<PayrollComponentStatutoryTreatment, Guid> treatmentRepository,
+	PayrollWageTreatmentReader treatmentReader,
 	IRepository<StatutoryOverride, Guid> overrideRepository,
 	IEarningComponentRepository earningComponentRepository,
-	IDeductionComponentRepository deductionComponentRepository, EmployeeStatutoryProfileResolver profileResolver)
+	EmployeeStatutoryProfileResolver profileResolver)
 	: ITransientDependency
 {
 	private const string SchemeCode = StatutorySchemeCodes.EmployeeStateInsurance;
-	private const string CanonicalEsiComponentName = "Employee State Insurance (ESI) - Auto";
 
 	internal async Task<SalaryTemplateEsiResolution> ResolveAsync(
 		DateTime effectiveMonth,
@@ -44,19 +43,9 @@ public class SalaryTemplateEsiContextResolver(
 		var policy = await policyResolver.ResolveAsync(policyId, monthStart, allowArchived);
 		var rule = policy.Rule;
 
-		var treatments = (await treatmentRepository.GetListAsync(x =>
-			x.SchemeCode == SchemeCode &&
-			x.EffectiveFrom <= monthEnd &&
-			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= monthStart)))
-			.GroupBy(x => x.ComponentId)
-			.ToDictionary(
-				x => x.Key,
-				x => x.OrderByDescending(item => item.EffectiveFrom).First().Treatment);
+		var treatments = await treatmentReader.ReadAsync(monthStart, configuration);
 		EmployeeStatutoryEnrollment? enrollment = null;
 		var activeEarnings = await earningComponentRepository.GetListAsync(x => x.IsActive);
-		foreach (var earning in activeEarnings)
-			treatments.TryAdd(earning.Id, EsiWageDefaults.ByName.GetValueOrDefault(earning.Name, StatutoryWageTreatment.Unclassified));
-		foreach (var treatment in configuration!.GetTreatments()) treatments[treatment.Key] = treatment.Value;
 		IReadOnlyList<StatutoryOverride> overrides = [];
 		if (employeeId.HasValue)
 		{
@@ -68,8 +57,7 @@ public class SalaryTemplateEsiContextResolver(
 				x.EffectiveTo >= monthStart);
 		}
 
-		var canonicalDeduction = await deductionComponentRepository.FindByNameAsync(CanonicalEsiComponentName);
-		var calculationSettings = rule.GetPolicySettings() ?? configuration.GetCalculationSettings();
+		var calculationSettings = rule.GetPolicySettings() ?? configuration!.GetCalculationSettings();
 		calculationSettings = calculationSettings with
 		{
 			EligibilityComponentIsActive = calculationSettings.EligibilityComponentId == null ||
@@ -84,8 +72,8 @@ public class SalaryTemplateEsiContextResolver(
 			enrollment,
 			treatments,
 			overrides,
-			canonicalDeduction?.Id ?? Guid.Empty,
-			canonicalDeduction?.Name ?? CanonicalEsiComponentName)
+			rule.Id,
+			RunPayroll.PayrollEsiContextResolver.CanonicalEsiComponentName)
 		{ CalculationSettings = calculationSettings, PayrollProfile = employeeId.HasValue ? await profileResolver.ResolveAsync(employeeId.Value, monthStart) : null };
 		return new SalaryTemplateEsiResolution(
 			context,

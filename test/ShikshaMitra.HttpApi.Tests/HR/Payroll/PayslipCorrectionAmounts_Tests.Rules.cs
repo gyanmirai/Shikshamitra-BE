@@ -98,6 +98,30 @@ public partial class PayslipCorrectionAmounts_Tests
 	}
 
 	[PayslipCorrectionAmountsFact]
+	public async Task Increasing_unpaid_earnings_reopens_a_tax_decision_while_unchanged_earnings_keep_it()
+	{
+		var issued = await IssueAsync("TdsCeiling", openingBalance: 3000000m, recordNoTds: true,
+			lines: [("Synthetic arrears", 1300000m, true)]);
+		var draft = await StartAsync(issued);
+		var unchanged = await CalculateAsync(draft);
+		unchanged.Candidate!.IssueCodes.Intersect(Statutory.SalaryTdsReview.DecisionIssues).ShouldBeEmpty();
+
+		var lines = Editable(unchanged);
+		lines.Single(x => x.IsEarning).Amount += 50000m;
+		var increased = await CalculateAsync(unchanged, lines);
+		increased.Candidate!.TotalEarnings.ShouldBe(increased.OriginalEarnings + 50000m);
+		increased.Candidate.IssueCodes.Intersect(Statutory.SalaryTdsReview.DecisionIssues).ShouldHaveSingleItem();
+		await Api.PostAsJsonAsync($"{Corrections}/{increased.Id}/review", Action(increased), Json)
+			.ShouldRejectAsync(HRErrorCodes.PayrollBlockingIssuesBeforeLock, HttpStatusCode.BadRequest);
+		(await PayrollExpenseAsync(issued.BankId)).ShouldBe(issued.NetPay);
+
+		var corrected = await CalculateAsync(increased, [.. lines, Line("TDS", 10000m, false)]);
+		corrected.Candidate!.IssueCodes.Intersect(Statutory.SalaryTdsReview.DecisionIssues).ShouldBeEmpty();
+		var applied = await ApplyAsync(await ReviewAsync(corrected));
+		applied.Candidate!.NetPay.ShouldBe(issued.NetPay + 40000m);
+	}
+
+	[PayslipCorrectionAmountsFact]
 	public async Task Unpaid_tds_can_change_but_removing_due_tds_needs_a_decision()
 	{
 		// The staff member joined this month, so the salary is high enough to be taxable for the months left in the tax year.
@@ -115,10 +139,14 @@ public partial class PayslipCorrectionAmounts_Tests
 		}
 
 		// The draft now has no lines, so the replacement is a new one.
-		var changed = await CalculateAsync(removed, [Line("TDS", 7000m, false)]);
+		var replacement = Line("TDS", 7000m, false);
+		replacement.Name = "Reviewed withholding";
+		var changed = await CalculateAsync(removed, [replacement]);
 		changed.Candidate!.NetPay.ShouldBe(issued.NetPay - 2000m);
+		changed.Candidate.DeductionComponents.Single(x => x.Name == replacement.Name).SemanticType.ShouldBe("SalaryTds");
 		var applied = await ApplyAsync(await ReviewAsync(changed));
 		(await PayrollExpenseAsync(issued.BankId)).ShouldBe(applied.Candidate!.NetPay);
+		(await StartAsync(issued)).OriginalAdjustments.Single(x => x.Name == replacement.Name).SourceType.ShouldBe("MANUAL_SALARY_TDS");
 	}
 
 	[PayslipCorrectionAmountsFact]

@@ -1,42 +1,23 @@
-using Microsoft.Extensions.Logging;
-using ShikshaMitra.Common;
-using ShikshaMitra.HR.Audit;
-using ShikshaMitra.HR.Payroll.SalarySlips;
-using ShikshaMitra.HR.Payroll.Services;
-using ShikshaMitra.HR.Payroll.Statutory;
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
-using Volo.Abp;
+using Microsoft.Extensions.Logging;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Guids;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public partial class PayrollLockWorkflow(
+/// <summary>Own the direct close lease, review checks, receipt and transaction boundary.</summary>
+public class PayrollLockWorkflow(
 	PayrollPreviewReviewGuard previewGuard,
 	PayrollApprovalAccess approvalAccess,
-	PayrollSectionReviewLockGuard sectionReviewLock,
-	ISalarySlipRepository salarySlipRepository,
-	PayrollCalendarResolver payrollCalendarResolver,
-	HrAuditWriter auditWriter,
-	PayrollIneligibleRowCleaner ineligibleRowCleaner,
-	PayrollScopedEmployeeResolver scopedEmployeeResolver,
 	IUnitOfWorkManager uows,
 	PayrollSnapshotLockProvider snapshotLockProvider,
-	PayrollLockBatchProcessor batchProcessor,
-	PayslipIssuanceService issuance,
-	EsiContinuityInvalidator continuityInvalidator,
 	PayrollAcademicYearScopeResolver academicYearScopeResolver,
 	PayrollLockReceipts lockReceipts,
-	PayrollSubmissionEvidence submissionEvidence,
-	PayrollFinanceFunding funding,
-	IPayrollInputRevisionStore revisions,
-	IGuidGenerator guidGenerator,
-	ILogger<PayrollLockWorkflow> logger)
-	: ITransientDependency
+	PayrollLockPreparation preparation,
+	PayrollLockIssuance issuance,
+	ILogger<PayrollLockWorkflow> logger) : ITransientDependency
 {
 	public async Task<PayrollLockResponse> LockAsync(RunPayrollRequest request)
 	{
@@ -73,4 +54,28 @@ public partial class PayrollLockWorkflow(
 		return result;
 	}
 
+	private async Task<(PayrollLockResponse Response, IReadOnlyList<PayrollReceiptOutcome> Outcomes)> LockCoreAsync(
+		RunPayrollRequest request,
+		int year,
+		int month,
+		string internalMonthYear,
+		Guid? academicYearId)
+	{
+		var snapshotByEmployee = await previewGuard.EnsureCurrentAsync(request.PreviewRunId, request.Month, academicYearId, request.EmployeeIds);
+		var sectionReview = (await approvalAccess.ReadSettingsAsync())?.Mode == PayrollApprovalSettings.SectionReview;
+		if (!sectionReview) await approvalAccess.EnsureLegacyIssuanceAsync();
+		await previewGuard.EnsureReviewedAsync(request.PreviewRunId, request.EmployeeIds!);
+		using var scope = logger.BeginScope(new Dictionary<string, object>
+		{
+			["Month"] = request.Month,
+			["Year"] = year,
+			["MonthNum"] = month,
+			["OperationType"] = "PayrollLock",
+			["PreviewRunId"] = request.PreviewRunId
+		});
+
+		logger.LogInformation("Starting payroll lock operation for {Month}", request.Month);
+		var plan = await preparation.PrepareAsync(request, year, month, internalMonthYear, academicYearId, snapshotByEmployee);
+		return await issuance.IssueAsync(request, year, month, internalMonthYear, plan, sectionReview);
+	}
 }

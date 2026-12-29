@@ -64,7 +64,7 @@ Proration integration uses `AdmissionProrationPolicyResolver` for the Finance ye
 
 ## Category and bank routing
 
-Finance owns payroll funding through [PayrollFundingService](../../../src/ShikshaMitra.Application/Finance/Accounts/PayrollFundingService.cs).
+Finance owns payroll funding through [the versioned contract](#payroll-funding).
 HR supplies the authorized academic year, selected account, approved total and operation reference.
 Finance checks confirmed balances under the routing lock, advances the concurrency token and supplies a masked funding reference.
 The expense for issued staff and its audit share the payslip and receipt transaction.
@@ -72,6 +72,21 @@ An expense correction keeps the original source and bank, including a return to 
 Audit capture activates notification delivery only for an enabled rule matching the school and event.
 
 See [Income and expense routing](./references/income-expense-routing.md) for the current category selection, school bank, recognition, historical compatibility, and validation contracts.
+
+## Payroll funding
+
+[IPayrollFundingV1](../../../src/ShikshaMitra.Application/Finance/Accounts/Payroll/IPayrollFundingV1.cs) is the in-process payroll boundary.
+[Finance](../../../src/ShikshaMitra.Application/Finance/Accounts/Payroll/PayrollFundingV1.cs) checks the current school and funding year, bank routing, opening balance and available funds.
+The options read checks academic scope and exposes only a masked account label.
+Balance options aggregate up to eight banks per database round trip using the same movement rules as the final single-bank check.
+An authorization belongs to one transaction and can post once up to the authorized net.
+Posting records a PAYROLL expense with a payroll operation source key and audit entry in the issuance transaction.
+An unpaid reissue uses a separate correction source key and records only the signed difference.
+A positive difference needs available funds, while a return can still credit a retired account.
+A net-changing reissue stops for Finance review if either the original payroll expense or funding bank link is missing.
+A correction with no net difference needs no posting.
+External transfer status and transfer exceptions never create another automatic expense.
+See [the HR release checks](../hr/testing.md#hr-release-checks) for reconciliation and replay.
 
 ## Bank account activity projection
 

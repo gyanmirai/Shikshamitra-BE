@@ -113,7 +113,7 @@ internal static class SalaryStructureComponentRules
 		return new PayrollComponentAmountLine<EarningComponent>(
 			line.Id,
 			line.ComponentId,
-			resolved.Master?.Name ?? line.Name,
+			ParseSemanticType(line.SemanticType),
 			line.Amount,
 			line.IsTemp,
 			line.UsesMasterValue,
@@ -127,7 +127,7 @@ internal static class SalaryStructureComponentRules
 		return new PayrollComponentAmountLine<DeductionComponent>(
 			line.Id,
 			line.ComponentId,
-			resolved.Master?.Name ?? line.Name,
+			ParseSemanticType(line.SemanticType),
 			line.Amount,
 			line.IsTemp,
 			line.UsesMasterValue,

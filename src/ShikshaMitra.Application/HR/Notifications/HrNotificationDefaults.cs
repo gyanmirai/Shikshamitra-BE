@@ -48,8 +48,8 @@ public class HrNotificationDefaults(ICurrentTenant tenant, IUnitOfWorkManager un
 		await writeLock.AcquireAsync(["hr-notification-defaults"], cancellationToken);
 		var missing = await FindMissingAsync(cancellationToken);
 		if (missing.Count == 0) return [];
-		var templates = services.LazyGetRequiredService<NotificationTemplateRevisionService>();
-		await templates.PublishDefaultsAsync(missing, new DateTimeOffset(clock.Now.ToUniversalTime()), cancellationToken);
+		var runtime = services.LazyGetRequiredService<HrNotificationRuntime>();
+		await runtime.PublishDefaultsAsync(missing, new DateTimeOffset(clock.Now.ToUniversalTime()), cancellationToken);
 		var added = missing.Select(definition =>
 		{
 			var rule = new NotificationRule(guids.Create(), tenantId, definition.EventKey, NotificationRuleScope.Create());

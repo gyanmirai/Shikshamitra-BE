@@ -50,7 +50,7 @@ public partial class EsiStatutoryAppService
 				ComponentId = component.Id,
 				ComponentName = component.Name,
 				Treatment = (configured != null && configured.TryGetValue(component.Id, out var configuredTreatment)
-					? configuredTreatment : treatment?.Treatment ?? EsiWageDefaults.ByName.GetValueOrDefault(component.Name, StatutoryWageTreatment.Unclassified)).ToString(),
+					? configuredTreatment : treatment?.Treatment ?? StatutoryWageTreatment.Unclassified).ToString(),
 				EffectiveFrom = treatment?.EffectiveFrom ?? effectiveDate,
 				EffectiveTo = treatment?.EffectiveTo
 			};

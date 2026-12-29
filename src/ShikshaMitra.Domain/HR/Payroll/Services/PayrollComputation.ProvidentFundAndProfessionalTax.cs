@@ -48,7 +48,7 @@ public static partial class PayrollComputation
 			if (employerPf > 0m)
 			{
 				employerContributions.Add(new PayrollComputedEmployerContribution(
-					$"Employer Provident Fund - {pfRule.Name}", employerPf, pfRule.Id, pfRule.Version));
+					$"Employer Provident Fund - {pfRule.Name}", employerPf, pfRule.Id, pfRule.Version, "EmployerProvidentFund"));
 			}
 
 			pfRuleId = pfRule.Id;

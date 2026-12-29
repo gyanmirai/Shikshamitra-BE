@@ -126,7 +126,7 @@ public partial class RunPayrollApi_Tests
 		await ReviewAsync(taxed, "2026-07");
 		using (var added = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
 		{
-			Month = "2026-07", EmployeeId = taxed, Name = "TDS", Amount = 500m, IsEarning = false, Reason = "Verified manually"
+			Month = "2026-07", EmployeeId = taxed, Name = "TDS", IsManualSalaryTds = true, Amount = 500m, IsEarning = false, Reason = "Verified manually"
 		}, JsonOptions))
 			added.StatusCode.ShouldBe(HttpStatusCode.OK, await added.Content.ReadAsStringAsync());
 		(await IssuesAsync(taxed, "2026-07")).Where(PayrollLockPreconditionGuard.IsBlockingLockIssue).ShouldBeEmpty();
@@ -151,7 +151,7 @@ public partial class RunPayrollApi_Tests
 		await ReviewAsync(employee, "2026-06");
 		using (var added = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
 		{
-			Month = "2026-06", EmployeeId = employee, Name = "TDS", Amount = 1000m, IsEarning = false, Reason = "Verified manually"
+			Month = "2026-06", EmployeeId = employee, Name = "TDS", IsManualSalaryTds = true, Amount = 1000m, IsEarning = false, Reason = "Verified manually"
 		}, JsonOptions))
 			added.StatusCode.ShouldBe(HttpStatusCode.OK, await added.Content.ReadAsStringAsync());
 		await GetPayrollPreviewAsync("2026-06", forceRefresh: true);
@@ -215,10 +215,13 @@ public partial class RunPayrollApi_Tests
 		await ReviewAsync(employee, "2026-06");
 		using (var added = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
 		{
-			Month = "2026-06", EmployeeId = employee, Name = "TDS", Amount = tds, IsEarning = false, Reason = "Verified manually"
+			Month = "2026-06", EmployeeId = employee, Name = "Withheld on salary", Amount = tds,
+			IsEarning = false, IsManualSalaryTds = true, Reason = "Verified manually"
 		}, JsonOptions))
 			added.StatusCode.ShouldBe(HttpStatusCode.OK, await added.Content.ReadAsStringAsync());
-		await GetPayrollPreviewAsync("2026-06", forceRefresh: true);
+		var refreshed = await GetPayrollPreviewAsync("2026-06", forceRefresh: true);
+		refreshed.Items.Single(x => x.EmployeeId == employee).DeductionComponents.Single(x => x.SemanticType == "SalaryTds")
+			.Amount.ShouldBe(tds);
 		await ReviewAsync(employee, "2026-06");
 		using var locked = await LockAsync(employee, "2026-06");
 		locked.StatusCode.ShouldBe(HttpStatusCode.OK, await locked.Content.ReadAsStringAsync());

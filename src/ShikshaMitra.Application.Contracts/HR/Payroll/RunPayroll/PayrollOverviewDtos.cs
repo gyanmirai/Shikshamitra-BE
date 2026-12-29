@@ -10,7 +10,7 @@ public enum PayrollCycleRunState { NotStarted, Calculating, Current, OutOfDate, 
 
 public sealed record PayrollIssueCountDto(string Code, int Count);
 
-/// <summary>Staff counts for one payroll month. The six steps are exclusive and add up to StaffCount.</summary>
+/// <summary>Staff counts for one payroll month. The seven steps are exclusive and add up to StaffCount.</summary>
 public record PayrollCycleDto
 {
 	public int StaffCount { get; init; }
@@ -20,6 +20,7 @@ public record PayrollCycleDto
 	public int Submitted { get; init; }
 	public int Issued { get; init; }
 	public int Paid { get; init; }
+	public int UnderReview { get; init; }
 	public int BlockedCount { get; init; }
 	public int MissingAttendanceCount { get; init; }
 	public int MissingSalaryStructureCount { get; init; }
@@ -34,7 +35,11 @@ public sealed record PayrollOverviewCapabilitiesDto(bool CanViewCycle, bool CanV
 /// <param name="WorkingNetPay">Everyone in the last completed calculation. Null without one or without Run Payroll View.</param>
 /// <param name="IssuedNetPay">Every issued payslip of the month, including those already paid.</param>
 /// <param name="PaidNetPay">The part of IssuedNetPay already paid.</param>
-public sealed record PayrollOverviewAmountsDto(decimal? WorkingNetPay, decimal IssuedNetPay, decimal PaidNetPay);
+public sealed record PayrollOverviewAmountsDto(decimal? WorkingNetPay, decimal IssuedNetPay, decimal PaidNetPay)
+{
+	/// <summary>Issued net on hold for independent review, excluded from settled and payable totals.</summary>
+	public decimal UnderReviewNetPay { get; init; }
+}
 
 public sealed record PayrollTrendPointDto(string Month, int StaffCount, decimal NetPay);
 

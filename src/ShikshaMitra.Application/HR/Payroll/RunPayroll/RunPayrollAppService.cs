@@ -19,7 +19,6 @@ public class RunPayrollAppService : ApplicationService, IRunPayrollAppService
 	private PayrollAdjustmentAppWorkflow AdjustmentWorkflow => LazyServiceProvider.LazyGetRequiredService<PayrollAdjustmentAppWorkflow>();
 	private SalaryTdsDecisionWorkflow TdsDecisions => LazyServiceProvider.LazyGetRequiredService<SalaryTdsDecisionWorkflow>();
 	private PayrollFinanceFunding Funding => LazyServiceProvider.LazyGetRequiredService<PayrollFinanceFunding>();
-	private ShikshaMitra.Finance.FinanceScopeAccessService FinanceScope => LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Finance.FinanceScopeAccessService>();
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View)]
 	public Task<RunPayrollResponse> GetPreviewAsync(GetRunPayrollInput input) =>
@@ -30,11 +29,8 @@ public class RunPayrollAppService : ApplicationService, IRunPayrollAppService
 		PreviewWorkflow.GetReadinessAsync(month, academicYearId);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock)]
-	public async Task<List<PayrollFundingOption>> GetFundingOptionsAsync(Guid academicYearId)
-	{
-		await FinanceScope.EnsureAcademicContextAccessibleAsync(academicYearId, null, null, null, null);
-		return await Funding.GetOptionsAsync(academicYearId);
-	}
+	public Task<List<PayrollFundingOption>> GetFundingOptionsAsync(Guid academicYearId) =>
+		Funding.GetOptionsAsync(academicYearId);
 
 	[UnitOfWork]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock)]

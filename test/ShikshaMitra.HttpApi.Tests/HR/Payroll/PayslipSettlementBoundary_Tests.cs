@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
@@ -59,7 +60,7 @@ public class PayslipSettlementBoundary_Tests
 		await workflow.SaveCompensationAsync(employee.Id, sourceMonth, "GROSS", 10000m);
 		await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.ActivateAsync(employee.Id));
 		await workflow.SeedAttendanceAsync(employee.Id, sourceMonth);
-		var source = await workflow.CalculateAsync(sourceMonth);
+		var source = await workflow.CalculateWithTdsReviewAsync(sourceMonth, employee.Id);
 		var sourceItem = await workflow.EmployeeAsync(source.Id, employee.Id);
 		sourceItem.EmployeeStateInsuranceCoverageDecision.ShouldBe("WITHIN_WAGE_CEILING");
 		await workflow.ReviewAsync(source.Id, employee.Id, sourceMonth);
@@ -77,7 +78,7 @@ public class PayslipSettlementBoundary_Tests
 
 		await workflow.SaveCompensationAsync(employee.Id, targetMonth, "GROSS", 23000m);
 		await workflow.SeedAttendanceAsync(employee.Id, targetMonth);
-		var target = await workflow.CalculateAsync(targetMonth);
+		var target = await workflow.CalculateWithTdsReviewAsync(targetMonth, employee.Id);
 		var before = await workflow.EmployeeAsync(target.Id, employee.Id);
 		AssertCurrentCoverage(before, coverageContinues);
 		await workflow.ReviewAsync(target.Id, employee.Id, targetMonth);
@@ -119,7 +120,7 @@ public class PayslipSettlementBoundary_Tests
 			employeeIds = new[] { employee.Id }
 		}, json).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 
-		var regenerated = await workflow.CalculateAsync(targetMonth);
+		var regenerated = await workflow.CalculateWithTdsReviewAsync(targetMonth, employee.Id);
 		var after = await workflow.EmployeeAsync(regenerated.Id, employee.Id);
 		AssertCurrentCoverage(after, coverageContinues);
 		after.EmployeeStateInsuranceWages.ShouldBe(before.EmployeeStateInsuranceWages);
@@ -159,6 +160,8 @@ public class PayslipSettlementBoundary_Tests
 		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
 		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
 		var configurations = scope.ServiceProvider.GetRequiredService<IRepository<EsiPayrollConfiguration, Guid>>();
+		var earnings = await scope.ServiceProvider.GetRequiredService<IEarningComponentRepository>().GetListAsync(x => x.IsActive);
+		var treatments = earnings.ToDictionary(x => x.Id, _ => StatutoryWageTreatment.Included);
 		foreach (var month in new[] { sourceMonth, targetMonth })
 		{
 			foreach (var existing in await configurations.GetListAsync(x => x.EffectiveMonth == month && !x.IsCancelled))
@@ -167,7 +170,7 @@ public class PayslipSettlementBoundary_Tests
 				await configurations.UpdateAsync(existing, autoSave: true);
 			}
 			await configurations.InsertAsync(new EsiPayrollConfiguration(Guid.NewGuid(), tenantId, month, true,
-				null, null, $"SYNTHETIC_PAYSLIP_BOUNDARY_{month:yyyyMM}"), autoSave: true);
+				null, null, $"SYNTHETIC_PAYSLIP_BOUNDARY_{month:yyyyMM}", treatments: treatments), autoSave: true);
 		}
 		await unit.CompleteAsync();
 	}

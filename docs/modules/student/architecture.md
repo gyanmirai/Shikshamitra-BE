@@ -3,7 +3,7 @@ module: student
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-07
+updated_on: 2026-12-29
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -433,6 +433,8 @@ Finance mappings and commands are not modified.
 | Contract/errors | `src/ShikshaMitra.Application.Contracts/Students/Dashboard/`, `src/ShikshaMitra.Domain.Shared/Students/Dashboard/` |
 
 Readers reuse Records enrollment scope, Admission inquiry/application scope, exact division scope and Portal association services. Counts/grouping/projections execute in SQL; full populations are not materialized. Queries run sequentially on the request DbContext. The frontend independently loads authorized sections, so one failed section can be retried alone. There is no server aggregate cache that could cross identity/scope boundaries and no new persistence schema. Existing Reporting dashboard providers remain separate for compatible consumers.
+
+The Reporting dashboard's hourly `StudentDashboardPreviewRefreshWorker` checks the daily refresh window before reading tenants. `StudentDashboardPreviewBatch` processes schools sequentially, each in its own tenant scope and new nontransactional unit of work. A failed refresh or completion records the tenant ID and allows the next school to run. Worker cancellation stops the batch. The summary counts completed and failed school attempts, including successful checks that found no stale previews. The next eligible run reuses the existing freshness checks. There is no immediate retry or exactly-once guarantee.
 
 ## Parent Registration capability ownership
 

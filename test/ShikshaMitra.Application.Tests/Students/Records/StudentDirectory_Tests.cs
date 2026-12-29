@@ -52,18 +52,21 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		});
 	}
 
-	private async Task PublishDirectoryPolicyAsync(StudentRecordsPolicy policy)
-	{
-		await WithUnitOfWorkAsync(async () =>
+	private Task<Guid> PublishDirectoryPolicyAsync(StudentRecordsPolicy policy) =>
+		WithUnitOfWorkAsync(async () =>
 		{
-			var config = new StudentRecordsConfiguration(Guid.NewGuid(), TestTenantId, null, policy.ToJson());
-			await GetRequiredService<IRepository<StudentRecordsConfiguration, Guid>>().InsertAsync(config, autoSave: true);
-			var version = new StudentRecordsPolicyVersion(Guid.NewGuid(), TestTenantId, config.Id, null, 1, policy.ToJson());
+			var configurations = GetRequiredService<IRepository<StudentRecordsConfiguration, Guid>>();
+			var config = await configurations.FindAsync(row => row.TenantId == TestTenantId && row.AcademicYearId == null);
+			if (config == null)
+				config = await configurations.InsertAsync(new StudentRecordsConfiguration(Guid.NewGuid(), TestTenantId, null, policy.ToJson()), autoSave: true);
+			else
+				config.SaveDraft(policy.ToJson());
+			var version = new StudentRecordsPolicyVersion(Guid.NewGuid(), TestTenantId, config.Id, null, config.PublishedVersionNumber + 1, policy.ToJson());
 			await GetRequiredService<IRepository<StudentRecordsPolicyVersion, Guid>>().InsertAsync(version, autoSave: true);
 			config.Publish(version.Id);
-			await GetRequiredService<IRepository<StudentRecordsConfiguration, Guid>>().UpdateAsync(config, autoSave: true);
+			await configurations.UpdateAsync(config, autoSave: true);
+			return version.Id;
 		});
-	}
 
 	[Theory]
 	[InlineData("OnboardingOnly")]

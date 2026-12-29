@@ -111,6 +111,31 @@ public partial class StudentSetupGuideApi_Tests
 	}
 
 	[Fact]
+	public async Task Saved_retired_policy_progress_preserves_live_deferred_settings_and_review()
+	{
+		var school = await SeedAsync(); using var client = As(school);
+		await InAsync(school.TenantId, async services => {
+			var years = services.GetRequiredService<IRepository<AcademicYear, Guid>>();
+			var year = await years.GetAsync(school.YearId);
+			year.SetProperty(StudentSetupProgress.Property, System.Text.Json.JsonSerializer.Serialize(new StudentSetupProgress.Document {
+				CurrentStageKey = "records", CurrentSettingKey = "records-policy",
+				DeferredSettingKeys = ["admission-forms", "records-policy", "houses"],
+				ReviewedAt = DateTime.UtcNow, ReviewedBy = school.ActorId
+			}));
+			await years.UpdateAsync(year, true);
+		});
+		var current = await ReadAsync(client, StateUrl(school));
+		current.GetProperty("currentStageKey").GetString().ShouldBe("records");
+		current.GetProperty("currentSettingKey").ValueKind.ShouldBe(System.Text.Json.JsonValueKind.Null);
+		current.GetProperty("deferredSettingKeys").EnumerateArray().Select(row => row.GetString()).ShouldBe(["admission-forms", "houses"]);
+		current.GetProperty("reviewedAt").ValueKind.ShouldBe(System.Text.Json.JsonValueKind.String);
+		(await client.PutAsJsonAsync(StateUrl(school) + "/progress", Progress(current, "records", "records-policy"))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var saved = await SendAsync(client, HttpMethod.Put, StateUrl(school) + "/progress", Progress(current, "records", "certificate-settings", ["admission-forms", "houses"]));
+		saved.GetProperty("currentSettingKey").GetString().ShouldBe("certificate-settings");
+		saved.GetProperty("deferredSettingKeys").EnumerateArray().Select(row => row.GetString()).ShouldBe(["admission-forms", "houses"]);
+	}
+
+	[Fact]
 	public async Task Direct_application_service_calls_require_authorized_school_identity()
 	{
 		using var scope = factory.Services.CreateScope();

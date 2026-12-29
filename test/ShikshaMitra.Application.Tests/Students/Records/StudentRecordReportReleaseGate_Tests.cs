@@ -226,12 +226,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			excel, GetRequiredService<IBlobContainer>()) { LazyServiceProvider = new AbpLazyServiceProvider(ServiceProvider) };
 	private Task SetReportProofGrantAsync(Guid actor, string permission, bool granted) => WithUnitOfWorkAsync(() =>
 		GetRequiredService<IPermissionManager>().SetAsync(permission, "U", actor.ToString(), granted));
-	private async Task PublishReportProofPolicyAsync(StudentRecordsPolicy policy)
-	{
-		var settings = GetRequiredService<IStudentRecordsSettingsAppService>(); var current = await settings.GetAsync(null);
-		current = await settings.SaveDraftAsync(new() { ConcurrencyStamp = current.ConcurrencyStamp, Policy = policy });
-		await settings.PublishAsync(new() { ConcurrencyStamp = current.ConcurrencyStamp! });
-	}
+	private Task PublishReportProofPolicyAsync(StudentRecordsPolicy policy) => PublishDirectoryPolicyAsync(policy);
 	private Task ExpireReportProofJobAsync(Guid id) => WithUnitOfWorkAsync(async () =>
 	{
 		var job = await GetRequiredService<IRepository<StudentRecordReportJob, Guid>>().GetAsync(id);

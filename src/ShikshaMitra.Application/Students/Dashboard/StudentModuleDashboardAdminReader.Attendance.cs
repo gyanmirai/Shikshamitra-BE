@@ -21,7 +21,8 @@ public partial class StudentModuleDashboardAdminReader
 	{
 		result.Description = "Expected registers and pending leave in the selected academic scope.";
 		if (context.Links.Any(l => l.Id == "attendance"))
-			result.AttendanceToday = (await EvaluateRegistersAsync(filter, date, includeStudentMarks: context.Mode == "principal")).Summary;
+			result.AttendanceToday = (await EvaluateRegistersAsync(filter, date, includeStudentMarks: context.Mode is "principal" or "admin",
+				includeAdminCoverage: context.Mode == "admin")).Summary;
 		if (context.Links.Any(l => l.Id == "leave"))
 		{
 			var count = await LazyServiceProvider.LazyGetRequiredService<StudentLeaveAppService>().GetStatusCountsAsync(new GetStudentLeaveListInput {
@@ -34,33 +35,48 @@ public partial class StudentModuleDashboardAdminReader
 	public async Task<PagedResultDto<StudentModuleDashboardRegisterDto>> RegistersAsync(
 		StudentModuleDashboardFilter filter, int skipCount, int maxResultCount, string? status, DateOnly? date, bool principal = false)
 	{
-		if (skipCount < 0 || maxResultCount is < 1 or > 100 || status is not (null or "missing") && !(principal && status == "all"))
+		if (skipCount < 0 || maxResultCount is < 1 or > 100 || status is not (null or "missing") &&
+			!(principal && status is "all" or "not-submitted") && !(!principal && status is "admin-all" or "not-submitted" or "review" or "submitted" or "draft" or "pending"))
 			throw new BusinessException("Students:Records:InvalidDirectoryQuery");
 		var evaluated = await EvaluateRegistersAsync(filter, date);
 		var matching = evaluated.Registers.Where(r => status switch
 			{
 				"all" => true,
+				"admin-all" => true,
 				"missing" => r.Status == "missing",
+				"not-submitted" => r.Status is "missing" or "draft",
+				"review" => r.Status == "review",
+				"submitted" => r.Status is "submitted" or "review",
+				"draft" => r.Status == "draft",
+				"pending" => r.Status is "missing" or "draft" or "review",
 				_ => r.Status != "submitted"
 			})
 			.OrderBy(r => r.Status == "review" ? 0 : r.Status == "missing" ? 1 : 2)
 			.ThenBy(r => r.ClassName).ThenBy(r => r.DivisionName).ThenBy(r => r.DivisionId).ToList();
 		var page = matching.Skip(skipCount).Take(maxResultCount).ToList();
-		if (principal && page.Count > 0)
-		{
-			var access = LazyServiceProvider.LazyGetRequiredService<AttendanceWorkspaceAccessService>();
-			if (!await access.IsAdminAsync())
-			{
-				var assigned = (await access.AssignedClassesAsync(filter.YearId)).Select(item => (item.StandardId, item.DivisionId)).ToHashSet();
-				foreach (var register in page.Where(row => !assigned.Contains((row.StandardId, row.DivisionId))))
-					register.Href = "";
-			}
-		}
+		if (principal) await RestrictPrincipalRegisterLinksAsync(filter.YearId, page);
 		return new(matching.Count, page);
 	}
 
+	internal async Task<IReadOnlyList<StudentModuleDashboardRegisterDto>> ReadTaskRegistersAsync(StudentModuleDashboardFilter filter, DateOnly date, bool principal = false)
+	{
+		var registers = (await EvaluateRegistersAsync(filter, date)).Registers;
+		if (principal) await RestrictPrincipalRegisterLinksAsync(filter.YearId, registers);
+		return registers;
+	}
+
+	private async Task RestrictPrincipalRegisterLinksAsync(Guid yearId, IReadOnlyCollection<StudentModuleDashboardRegisterDto> registers)
+	{
+		if (registers.Count == 0) return;
+		var access = LazyServiceProvider.LazyGetRequiredService<AttendanceWorkspaceAccessService>();
+		if (await access.IsAdminAsync()) return;
+		var assigned = (await access.AssignedClassesAsync(yearId)).Select(item => (item.StandardId, item.DivisionId)).ToHashSet();
+		foreach (var register in registers.Where(row => !assigned.Contains((row.StandardId, row.DivisionId))))
+			register.Href = "";
+	}
+
 	private async Task<(StudentModuleDashboardAttendanceTodayDto Summary, List<StudentModuleDashboardRegisterDto> Registers)> EvaluateRegistersAsync(
-		StudentModuleDashboardFilter filter, DateOnly? requestedDate, bool includeStudentMarks = false)
+		StudentModuleDashboardFilter filter, DateOnly? requestedDate, bool includeStudentMarks = false, bool includeAdminCoverage = false)
 	{
 		const string attendancePath = "/student/attendance/take-attendance";
 		var now = Clock.Now;
@@ -74,7 +90,7 @@ public partial class StudentModuleDashboardAdminReader
 		var date = schoolDate.ToDateTime(TimeOnly.MinValue);
 		var datePath = $"{attendancePath}?date={schoolDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
 		var summary = new StudentModuleDashboardAttendanceTodayDto { SchoolDate = date, SchoolToday = today, TimeZone = policy.Options.SchoolTimeZone,
-			Href = filter.Link(includeStudentMarks ? datePath + "&status=all" : datePath, "pending-registers"),
+			Href = filter.Link(includeStudentMarks && !includeAdminCoverage ? datePath + "&status=all" : datePath, "pending-registers"),
 			MissingHref = filter.Link(datePath + "&status=missing", "pending-registers") };
 		var year = await LazyServiceProvider.LazyGetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(y => y.Id == filter.YearId && y.TenantId == CurrentTenant.Id);
 		var registers = new List<StudentModuleDashboardRegisterDto>();
@@ -101,11 +117,19 @@ public partial class StudentModuleDashboardAdminReader
 		else if (includeStudentMarks)
 		{
 			// Identical saved marks count once. Conflicts need review before they can be summarized.
-			var marks = states.Where(state => state.ExpectedStudents > 0).SelectMany(state => state.StudentMarks).Distinct()
+			var expectedStudents = states.SelectMany(state => state.ExpectedStudentIds).ToHashSet();
+			var marks = states.Where(state => state.ExpectedStudents > 0).SelectMany(state => state.StudentMarks)
+				.Where(mark => !includeAdminCoverage || expectedStudents.Contains(mark.StudentId)).Distinct()
 				.GroupBy(mark => mark.StudentId).Where(group => group.Count() == 1).Select(group => group.Single()).ToList();
 			summary.StudentAttendance = new(marks.Count(mark => mark.Status == AttendanceStatus.Present),
 				marks.Count(mark => mark.Status == AttendanceStatus.Absent && !mark.OnApprovedLeave),
 				marks.Count(mark => mark.OnApprovedLeave));
+			if (includeAdminCoverage)
+			{
+				var marked = summary.StudentAttendance.Present + summary.StudentAttendance.Absent + summary.StudentAttendance.OnApprovedLeave;
+				summary.StudentAttendance = summary.StudentAttendance with { ExpectedStudents = expectedStudents.Count,
+					MarkedStudents = marked, NotMarkedStudents = expectedStudents.Count - marked };
+			}
 		}
 		return (summary, registers);
 	}

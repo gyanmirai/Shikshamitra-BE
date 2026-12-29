@@ -46,11 +46,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		var policy = StudentRecordsPolicy.Starter();
 		policy.Changes["Status"].Mode = "Direct";
 		policy.Transitions.RosterRemovalTiming = "EffectiveDate";
-		using var save = await Client.PutAsJsonAsync("/api/students/records/settings/draft", new SaveStudentRecordsSettingsDto { Policy = policy }, JsonOptions);
-		save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
-		var draft = (await save.Content.ReadFromJsonAsync<Result<StudentRecordsSettingsDto>>(JsonOptions))!.Data!;
-		await PostResultAsync<StudentRecordsSettingsDto>(Client, "/api/students/records/settings/publish",
-			new PublishStudentRecordsSettingsDto { ConcurrencyStamp = draft.ConcurrencyStamp! });
+		await PublishPolicyFixtureAsync(policy);
 		using var exitAdmin = CreateClientAs(await CreateRetiredReturnExitAdminAsync());
 		exitAdmin.DefaultRequestHeaders.Add("__tenant", TenantId.ToString());
 		exitAdmin.Timeout = TimeSpan.FromMinutes(4);

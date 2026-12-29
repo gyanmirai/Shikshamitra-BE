@@ -149,27 +149,5 @@ public static partial class ShikshaMitraSubmodulePermissions
 			};
 		}
 
-		/// <summary>
-		/// Student Records - Settings permissions
-		/// </summary>
-		public static class Records_Settings
-		{
-			private const string SubmoduleName = $"{ModuleName}.Records.Settings";
-			private const string SubmoduleDisplayName = $"{DisplayName}.Records.Settings";
-
-			public const string View = $"{SubmoduleName}.View";
-			public const string Add = $"{SubmoduleName}.Add";
-			public const string Delete = $"{SubmoduleName}.Delete";
-			public const string Publish = Add;
-
-			public static readonly string[] All = { View, Add, Delete };
-
-			public static readonly Dictionary<string, string> DisplayNames = new()
-			{
-				{ View, $"{SubmoduleDisplayName}.View" },
-				{ Add, $"{SubmoduleDisplayName}.Add" },
-				{ Delete, $"{SubmoduleDisplayName}.Delete" }
-			};
-		}
 	}
 }

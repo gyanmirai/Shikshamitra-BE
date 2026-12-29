@@ -113,7 +113,7 @@ For `GET students`, `filter` matches the visible student name or GR number using
 
 Apply `20261119190000_RestoreHouseScopedLeadership` before starting this API version. Databases that still store appointments on houses keep their existing House and Division leaders. Databases that already applied the division-based migration transfer each eligible House leader back to their house. The migration stops if an appointment has no eligible house or multiple appointments map to one house. Authorized staff must review those appointments before retrying. A downgrade requires a reviewed database restore.
 
-All endpoints below use the authenticated `/api/students/records/house-management` root and existing Result envelope. Controller and application boundaries use exact `Students.Records.HouseManagement.View`, `.Add` and `.Delete` permissions. Positive permission assignments require the existing Student and Student Records visibility flags; adding the feature does not grant roles/users access. This is the only supported house catalogue API; legacy House Settings routes are retired. The separate Student Records policy settings API and permissions remain unchanged.
+All endpoints below use the authenticated `/api/students/records/house-management` root and existing Result envelope. Controller and application boundaries use exact `Students.Records.HouseManagement.View`, `.Add` and `.Delete` permissions. Positive permission assignments require the existing Student and Student Records visibility flags; adding the feature does not grant roles/users access. This is the only supported house catalogue API; legacy House Settings routes are retired.
 
 | Method and suffix | Authority | Contract |
 | --- | --- | --- |
@@ -140,7 +140,7 @@ The additional `Students.Records.Birthdays.OfficeScope.View` grant lets a caller
 
 ## Student action permissions
 
-The Student registry exposes 36 feature groups with 119 distinct `View`, `Add` and supported `Delete` action leaves, including the two Birthday read grants and the two Certificate Templates grants.
+The Student registry exposes 35 feature groups with 116 distinct `View`, `Add` and supported `Delete` action leaves, including the two Birthday read grants and the two Certificate Templates grants.
 Student List groups the Changes, Transitions, Overrides, Guardian Access, App Access and Identity Compliance permission identifiers in one feature bundle. Endpoints enforce their exact permissions and record scope. Explicit edits to a Student List action manage the matching workflow actions together.
 The permission editor labels `Add` as **Add/Update**.
 Approve, reject, publish, rollback, waive, finalize, activate, identifier unlock and attendance lock/unlock use the owning feature's `Add` permission.
@@ -162,7 +162,7 @@ Selected-year reads require academic scope; class-specific configuration is limi
 Configuration writes require the whole affected year or class; division-only scope cannot change shared class settings. School-default writes require tenant-wide scope.
 Historical reconciliation and placement options use scoped application/division queries; applying a backfill still requires Add.
 
-Existing canonical grants retain their identifiers.
+Existing canonical grants retain their identifiers. Records Policy settings View/Add/Delete and the retired Publish alias are no longer catalogue actions; those saved grants and denials do not transfer to other features.
 Retired specialized positive grants do not automatically grant broader Add/Update access; administrators must review and explicitly assign canonical actions.
 Retired explicit user denials conservatively deny their canonical replacement, including both Add and Delete for the old Transitions.Create denial.
 Changing an override replaces that legacy denial while retaining any other affected canonical denial.
@@ -546,7 +546,9 @@ The history returns up to 50 assignments and 50 applications in the selected yea
 
 For a pre-enrollment Student, `PUT /api/students/records/{studentId}/information/general` retains saved RTE, scholarship, caste-certificate, APAAR consent and UDISE evidence. Omitted, blank and masked identity inputs preserve saved identifiers. A new or changed sensitive identifier requires `Students.IdentityCompliance.Add`; a read-authorized caller can echo unchanged APAAR/PEN values. Without Identity Compliance View, ordinary Registration reads and save responses omit the protected numbers and evidence. The dedicated identity-compliance commands retain their own permission and explicit update contract. Operational Student edits still use the Records write guard.
 
-Directory/Profile, Settings, Transitions, Guardian Access, App Access and certificate/ID metadata use the shared `Result<T>` envelope. Changes, Duplicates, Reports and photo-upload metadata return their DTO or paged DTO directly. PDF, photo and Excel downloads return file responses. Permission names use the central `Students.Records.*` catalogue. Profile requires `Students.Records.StudentList.View`. Directory search and academic options accept Student List, Student I-Card or Certificates View. Scope and policy masking still apply.
+Directory/Profile, Transitions, Guardian Access, App Access and certificate/ID metadata use the shared `Result<T>` envelope. Changes, Duplicates, Reports and photo-upload metadata return their DTO or paged DTO directly. PDF, photo and Excel downloads return file responses. Permission names use the central `Students.Records.*` catalogue. Profile requires `Students.Records.StudentList.View`. Directory search and academic options accept Student List, Student I-Card or Certificates View. Scope and policy masking still apply.
+
+The former Records policy settings GET, roles, draft, preview and publish endpoints are retired. Existing policy storage, effective resolution and frozen request snapshots remain valid. The old certificate editor template GET/PUT and placeholders endpoints are also retired; the versioned certificate-design API owns configuration, and legacy issuance can still read historical saved templates.
 
 The scoped direct multipart `POST /api/students/records/{studentId}/photo` retains the existing Student List Add action and operational Records write guard. It validates the upload, saves a new immutable blob and persists the Student's current photo reference in the upload transaction. Failed storage or reference persistence leaves the previous photo available. Previously saved photo assets remain available to frozen ID-card snapshots and Records photo history; successful replacements change the current reference.
 
@@ -562,7 +564,6 @@ GR requests require independent approval through the existing Records change wor
 
 | API family | Commands and permissions |
 |---|---|
-| `/api/students/records/settings` | GET effective/draft context and `/roles` under Settings.View; PUT `/draft` and POST `/preview` under Settings.Add; POST `/publish` under Settings.Add. Nullable `academicYearId` selects school defaults. |
 | `/api/students/records/{studentId}/profile` and `/details` | Records.StudentList.View plus tenant/student and historical enrollment scope. Optional `academicYearId` contextualizes placement and visible journey evidence. Profile adds admission/onboarding milestones and actual credential readiness; Details returns structured availability/current section data and frozen submitted Registration sources, original/current typed values, captured/editable field codes and returning differences. Reads never create custom storage. |
 | GET `/api/students/records/{studentId}/details/options` | Record-bound dynamic options query: `submissionId`, `fieldCode`, optional `parentId`, `searchTerm`, `skipCount`, `maxResultCount` (1–21), `selectedIds` (up to 20) and `selectedOnly`. The frozen source determines source kind and academic year. Available choices require Changes.View/Add and an editable field; selected-only labels require Records read and reject search/pagination. All reads enforce source masks, school hierarchy and target sibling Records eligibility/scope/Identity visibility. No Admission.Forms.View grant is required. |
 | `/api/students/records/changes/students/{studentId}/snapshot/custom-details` | Existing Changes.View snapshot contract. A `custom-details` request submits `{sources:[{applicationId,formInstanceId,submissionId,values:{FIELD_CODE:typedValue}}]}` with the existing reason, client key and expected snapshot; Changes.Add and the school's Correction approval policy govern application. Unknown/mismatched sources, fields, types, changed hidden fields, stale snapshots and conflicting compatible values fail closed. |
@@ -1414,6 +1415,30 @@ Omit `date` to use school today. Both reads reject a future date with HTTP 400. 
 Review is a subset of submitted. Zero eligible students or holidays do not create pending registers.
 Other role modes retain their existing section projections.
 
+### Dashboard Phase 2 reads
+
+These read-only endpoints enforce the persisted dashboard mode, tenant, academic year, selected Board/Medium/Class/Division and owning feature access. The selected scope and queue/date predicates are applied before paging. Activity and its owning-list presets admit Admin and Principal mode, using the same permission and scope checks for each operation.
+
+| Endpoint relative to `/api/students/dashboard` | Response and filters |
+|---|---|
+| GET `/admin/activity` | Dated milestone counts, grouped activity buckets, recent milestones, inquiry cohort conversion, configured workflow stages and current stage age. Accepts `from`, `to`, `groupBy=day\|week\|month`, `module=all\|admissions\|onboarding`, and `includeWorkflows`. |
+| GET `/admin/activity/{metric}` | Exact paged milestone, cohort or combined recent activity records. Accepts the same dates and scope, `search`, `skipCount`, and `maxResultCount`. |
+| GET `/principal/enrollment-growth` | Principal mode and Records Student List View/visibility. Accepts the same academic scope, `from`, `to`, and `groupBy=day\|week\|month`. Returns dated `points` (`newEnrollments`, nullable `activeStudents`), `verifiedEnrollmentCount`, `unknownEnrollmentDates`, `currentActiveStudents`, nullable `netGrowth`, `headcountHistoryComplete`, and the exact current active directory `href`. |
+| GET `/admin/analytics/attendance` | Persisted Admin or Principal mode, Attendance Reports View and navigation visibility. Accepts `from`, `to` and `groupBy=day\|week\|month`. Returns weighted register completion and attendance rates across date buckets, with class rows for Admin and class/division rows (`divisionId`, `divisionName`) for Principal. Percentages are 0–100 and unknown coverage/rates are null. Report links preserve the academic scope and date window. |
+| GET `/principal/attendance-insights` | Persisted Principal mode with the same Attendance Reports authority and scope. Accepts `schoolDate` as the end/as-of date and optional `from`. The default window is 30 calendar days clipped to the selected year and school date. Returns `schoolDate`, `from`, `to`, `timeZone`, `generatedAt`, `reportHref`, `lowAttendanceClasses`, `lowAttendanceClassCount`, `repeatedAbsences`, `repeatedAbsenceStudentCount`, and `repeatedAbsenceDetailsVisible`. |
+| GET `/admin/tasks` | Admin and Principal authorized task queues with priority (`overdue`, `dueToday`, `pending`), count and canonical owning list link. `date` controls the evaluated register day. |
+| GET `/admin/tasks/{queue}` | Exact paged queue population and detail rows with optional search. Snapshot and onboarding-requirement detail queues reuse their owning predicates. |
+
+Admin's `attendanceToday.studentAttendance` also includes student marks and, when coverage is known, expected, marked and not-marked counts. The default register queue remains pending. Admin status presets include `not-submitted`, `review`, `draft`, `submitted`, `pending`, and `admin-all`; existing `status=all` remains Principal-only.
+
+Principal low-attendance rows require all expected division registers submitted, complete valid recorded credits and a weighted attendance rate below 90%. Repeated absence rows identify an uninterrupted run of at least three verified scheduled school days ending at the latest scheduled day in the selected window. Approved leave, including leave approved after submission, present marks, drafts, missing data, unresolved schedules and conflicting records break the run. Confirmed nonworking days are skipped. Rows identify the student, enrollment, class/division, consecutive day count, first/last absence date and scoped Attendance Reports link. Identity policy and current student scope restrict the named list, and the returned count is the number of permitted rows. When the selected year masks Identity, `repeatedAbsenceDetailsVisible` is false and the named list and count are empty and zero respectively. Class aggregates remain available with the Attendance Reports grant.
+
+Principal Tasks exposes only the permitted `setup-overdue`, `admission-decisions`, `onboarding-ready`, `registers-not-submitted` and `leave-requests` categories. The four Principal dashboard summaries use the same scoped inquiry, pipeline, unfinished setup and ready-activation populations for their detail previews. The register queue is the exact missing plus draft population for the selected date. Register links preserve the owning assignment access checks.
+
+Owning list filters for Phase 2 include `dashboardActivity`, `activityFrom` and `activityTo` for Admissions Inquiries, Applications and Student Setup, `dashboardFollowUpPriority` for Inquiries, `dashboardWorkflowId`, repeated `dashboardStageDefinitionIds` and `dashboardUnassignedStage` for Pipeline, and additional `due-today` and `blockers` dashboard queues for Onboarding. Overdue and due-today tasks use the school-local due boundary. Current stage age and onboarding requirements remain current-scope metrics. House assignments require a selected configured Board, Medium, Class and Division.
+
+Principal enrollment growth counts official, stored `AdmissionEffectiveDate` starts for the selected current enrollment scope. Undated imported enrollments are surfaced by `unknownEnrollmentDates`. Historical headcount uses dated active placement evidence, is nullable where evidence or full academic-year current scope is incomplete, and uses the canonical active directory for the current school date. Net growth compares the last in-range snapshot with the day before the selected range only when both counts are verified. The directory link is a current snapshot drill-down.
+
 Owning list additions keep dashboard counts and filtered worklists aligned before pagination:
 
 | Owning list | Additive read input |
@@ -1777,14 +1802,14 @@ No new permission, schema, migration, or configuration-write endpoint is introdu
 | `PUT {academicYearId}/progress` | Saves guide metadata with required `concurrencyStamp`, `currentStageKey`, optional `currentSettingKey`, `deferredSettingKeys`, and `finishReview`; stale writes return 409. |
 
 Stages are `welcome`, `admissions`, `numbering`, `records`, `workflows`, and `review`.
-Settings are `admission-periods`, `admission-forms`, `admission-stages`, `admission-offerings`, `public-inquiry-links`, `gr-number`, `roll-number`, `houses`, and `records-policy`.
+Settings are `admission-periods`, `admission-forms`, `admission-stages`, `admission-offerings`, `public-inquiry-links`, `gr-number`, `roll-number`, `i-card-templates`, `houses`, and `certificate-settings`.
 `canManage` requires both View and Add plus the owning configuration's data scope.
-Periods use Admissions; Forms use Admission Forms; Stages use Admission Workflows; Offerings and Public Inquiry Links use Admission Offerings; numbering uses Onboarding; Houses and Records Policy use their corresponding Records actions.
+Periods use Admissions; Forms use Admission Forms; Stages use Admission Workflows; Offerings and Public Inquiry Links use Admission Offerings; numbering uses Onboarding; I-Card Templates use Student I-Card, Houses use House Management, and Certificate Settings use Certificate Templates View/Add.
 Hidden settings remain `unavailable`, are not queried for configuration, and cannot be submitted as current/deferred settings.
 Hidden saved deferrals are preserved and omitted from the caller's response.
 States are `configured`, `empty`, `context-required`, or `unavailable`; presence is advisory and never certifies complete class coverage.
 Numbering requires medium and class context and an applicable effective published rule; `configurationSource` identifies `school` or `academic-year` inheritance.
-Records policy always resolves the effective published policy or safe starter (`school-default`); an unpublished draft does not replace that effective policy.
+I-Card Templates are configured when the school has a usable non-deleted saved design. Certificate Settings are configured when an unarchived template has a published current revision. Houses use the selected medium catalogue and medium management scope. Saved progress referencing the retired `records-policy` key keeps its stage, other deferrals and review metadata; new progress writes accept only current keys.
 Invalid input returns `ShikshaMitra:StudentSetup:Invalid`; malformed persisted guide metadata returns `ShikshaMitra:StudentSetup:InvalidStoredState` without resetting data.
 
 ## Certificate selection context

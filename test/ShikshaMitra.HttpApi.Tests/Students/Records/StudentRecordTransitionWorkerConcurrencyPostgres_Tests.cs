@@ -29,12 +29,7 @@ public sealed partial class StudentRecordMidnightSchedule_Tests
 		await PostAsync<StudentLegacyOverrideDto>(reviewer, $"/api/students/records/directory/legacy-overrides/{legacy.Id}/approve",
 			new DecideStudentLegacyOverrideDto { ConcurrencyStamp = legacy.ConcurrencyStamp, Remarks = "Independent historical entry review" });
 		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Status"].Mode = "Direct"; policy.Transitions.RosterRemovalTiming = "EffectiveDate";
-		var settings = await GetAsync<StudentRecordsSettingsDto>(actor, "/api/students/records/settings");
-		using var save = await actor.PutAsJsonAsync("/api/students/records/settings/draft",
-			new SaveStudentRecordsSettingsDto { Policy = policy, ConcurrencyStamp = settings.ConcurrencyStamp }, JsonOptions);
-		save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
-		var draft = (await save.Content.ReadFromJsonAsync<Result<StudentRecordsSettingsDto>>(JsonOptions))!.Data!;
-		await PostAsync<StudentRecordsSettingsDto>(actor, "/api/students/records/settings/publish", new PublishStudentRecordsSettingsDto { ConcurrencyStamp = draft.ConcurrencyStamp! });
+		await PublishPolicyFixtureAsync(policy);
 		var command = new StudentRecordTransitionBatchInput
 		{
 			AcademicYearId = fixture.Year, IdempotencyKey = Guid.NewGuid().ToString("N"),

@@ -50,7 +50,7 @@ The Records implementation connects completed onboarding to a permanent profile,
 |---|---|
 | Runtime contracts and controllers | `Application.Contracts/Students/Records/`, `HttpApi/Controllers/Student/Records/` |
 | Governance, scope, transitions, renewal, documents, reports | `Application/Students/Records/` |
-| Published school policy | `Domain.Shared/Students/StudentRecords/StudentRecordsPolicy.cs`, `Domain/Students/StudentRecords/`, `Application/Students/StudentRecords/Settings/` |
+| Published school policy | `Domain.Shared/Students/StudentRecords/StudentRecordsPolicy.cs`, `Domain/Students/StudentRecords/` |
 | Records persistence | `EntityFrameworkCore/Students/Records/` |
 | Focused scenarios | `test/ShikshaMitra.Application.Tests/Students/Records/`, Domain policy/transition tests |
 

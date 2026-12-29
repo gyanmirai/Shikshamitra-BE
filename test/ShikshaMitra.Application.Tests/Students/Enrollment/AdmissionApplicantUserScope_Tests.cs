@@ -149,7 +149,6 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				else await Should.ThrowAsync<BusinessException>(() => service.EnsureSettingsScopeAsync(year, true, "test"));
 				if (level == "tenant") await service.EnsureSettingsScopeAsync(null, true, "test");
 				else await Should.ThrowAsync<BusinessException>(() => service.EnsureSettingsScopeAsync(null, true, "test"));
-				(await GetRequiredService<ShikshaMitra.Students.StudentRecords.IStudentRecordsSettingsAppService>().GetRoleNamesAsync()).ShouldNotBeNull();
 			});
 		});
 

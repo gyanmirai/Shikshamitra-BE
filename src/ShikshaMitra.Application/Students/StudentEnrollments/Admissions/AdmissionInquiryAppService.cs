@@ -118,6 +118,10 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		}));
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.View)]
+	internal async Task<int> CountDashboardQueueAsync(AdmissionInquiryListInput input, ShikshaMitra.Students.Dashboard.StudentDashboardTaskDates dates) =>
+		await AsyncExecuter.CountAsync(await BuildFilteredQueryAsync(input, dates));
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.View)]
 	public async Task<PagedResultDto<AdmissionInquiryDto>> GetListAsync(AdmissionInquiryListInput input)
 	{
 		var query = await BuildFilteredQueryAsync(input);
@@ -1151,7 +1155,8 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 	}
 
 	private Task<AdmissionInquiry> GetInquiryAsync(Guid id) => scopeAccess.GetAsync(id);
-	private async Task<IQueryable<AdmissionInquiry>> BuildFilteredQueryAsync(AdmissionInquiryListInput input)
+	private async Task<IQueryable<AdmissionInquiry>> BuildFilteredQueryAsync(AdmissionInquiryListInput input,
+		ShikshaMitra.Students.Dashboard.StudentDashboardTaskDates? taskDates = null)
 	{
 		var creationTimeFrom = input.CreationTimeFrom.HasValue ? AdmissionOfferUtcTime.Normalize(input.CreationTimeFrom.Value) : (DateTime?)null;
 		var creationTimeBefore = input.CreationTimeBefore.HasValue ? AdmissionOfferUtcTime.Normalize(input.CreationTimeBefore.Value) : (DateTime?)null;
@@ -1159,6 +1164,18 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidInput,
 				"The Inquiry date range must end after it starts.");
 		var query = await scopeAccess.GetScopedQueryAsync();
+		if (input.DashboardActivity != null)
+		{
+			if (input.DashboardActivity is not ("newInquiries" or "cohortInquiries" or "cohortSubmitted" or "cohortFinalized") || !input.AcademicYearId.HasValue)
+				throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidInput);
+			var ids = await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Dashboard.StudentAdminDashboardActivityAppService>()
+				.GetMetricIdsAsync(input.DashboardActivity, new ShikshaMitra.Students.Dashboard.StudentAdminDashboardActivityInput
+				{
+					AcademicYearId = input.AcademicYearId.Value, BoardId = input.BoardId, MediumId = input.MediumId,
+					StandardId = input.StandardId, DivisionId = input.DivisionId, From = input.ActivityFrom, To = input.ActivityTo
+				});
+			query = query.Where(row => ids.Contains(row.Id));
+		}
 		if (creationTimeFrom.HasValue) query = query.Where(inquiry => inquiry.CreationTime >= creationTimeFrom.Value);
 		if (creationTimeBefore.HasValue) query = query.Where(inquiry => inquiry.CreationTime < creationTimeBefore.Value);
 		if (input.AcademicYearId.HasValue)
@@ -1189,14 +1206,14 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var normalizedSearch = input.Search?.Trim().ToUpperInvariant();
 		var pipelineGroup = NormalizePipelineGroup(input.PipelineGroup);
 		var applications = await applicationRepository.GetQueryableAsync();
-		if (input.DashboardOpenOnly || input.IsTransferred.HasValue || input.ExcludePostApplication || pipelineGroup != null)
+		if (input.DashboardActivity == null && (input.DashboardOpenOnly || input.IsTransferred.HasValue || input.ExcludePostApplication || pipelineGroup != null))
 		{
 			var transferred = !input.DashboardOpenOnly && (input.IsTransferred ?? (!input.ExcludePostApplication && pipelineGroup == "handoff"));
 			query = transferred
 				? query.Where(inquiry => inquiry.Status == AdmissionInquiryStatus.ApplicationStarted || inquiry.Status == AdmissionInquiryStatus.Converted || applications.Any(application => application.InquiryId == inquiry.Id))
 				: query.Where(inquiry => inquiry.Status != AdmissionInquiryStatus.ApplicationStarted && inquiry.Status != AdmissionInquiryStatus.Converted && !applications.Any(application => application.InquiryId == inquiry.Id));
 		}
-		if (input.DashboardOpenOnly)
+		if (input.DashboardActivity == null && input.DashboardOpenOnly)
 			query = query.Where(inquiry => inquiry.Status == AdmissionInquiryStatus.New || inquiry.Status == AdmissionInquiryStatus.Contacted ||
 				inquiry.Status == AdmissionInquiryStatus.Interested || inquiry.Status == AdmissionInquiryStatus.FollowUp);
 		if (input.Status.HasValue)
@@ -1211,12 +1228,12 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		}
 		query = query.Where(x => (!input.AdmissionCycleId.HasValue || x.AdmissionCycleId == input.AdmissionCycleId) &&
 			(!input.AdmissionOfferingId.HasValue || x.AdmissionOfferingId == input.AdmissionOfferingId) &&
-			(!input.ExcludePostApplication ||
+			(input.DashboardActivity != null || !input.ExcludePostApplication ||
 				(x.Status != AdmissionInquiryStatus.ApplicationStarted && x.Status != AdmissionInquiryStatus.Converted)) &&
 			(!input.Source.HasValue || x.Source == input.Source) &&
 			(string.IsNullOrWhiteSpace(normalizedSearch) || x.ApplicantName.ToUpper().Contains(normalizedSearch) ||
-				x.NormalizedPhone.Contains(normalizedSearch) || x.InquiryNumber.ToUpper().Contains(normalizedSearch) ||
-				(x.Email != null && x.Email.ToUpper().Contains(normalizedSearch))));
+				x.InquiryNumber.ToUpper().Contains(normalizedSearch) || input.DashboardActivity == null &&
+				(x.NormalizedPhone.Contains(normalizedSearch) || (x.Email != null && x.Email.ToUpper().Contains(normalizedSearch)))));
 		var inquiryNumber = input.InquiryNumber?.Trim().ToUpperInvariant();
 		if (!string.IsNullOrWhiteSpace(inquiryNumber))
 		{
@@ -1262,6 +1279,18 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			};
 		}
 		if (input.DashboardFollowUpsDue) query = query.Where(inquiry => followUpQuery.Any(f => f.InquiryId == inquiry.Id && f.Status == AdmissionInquiryFollowUpStatus.Scheduled && f.ScheduledAt <= now));
+		if (input.DashboardFollowUpPriority != null)
+		{
+			if (input.DashboardFollowUpPriority is not ("overdue" or "dueToday") || !input.AcademicYearId.HasValue)
+				throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidInput, "Choose a valid inquiry follow-up priority and academic year.");
+			var dates = taskDates ?? await ShikshaMitra.Students.Dashboard.StudentDashboardTaskDates.ResolveAsync(
+				LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Attendance.AttendancePolicyResolver>(), input.AcademicYearId.Value, Clock.Now);
+			var pending = followUpQuery.Where(f => f.Status == AdmissionInquiryFollowUpStatus.Scheduled);
+			query = input.DashboardFollowUpPriority == "overdue"
+				? query.Where(inquiry => pending.Any(f => f.InquiryId == inquiry.Id && f.ScheduledAt < dates.Now))
+				: query.Where(inquiry => pending.Any(f => f.InquiryId == inquiry.Id && f.ScheduledAt >= dates.Now && f.ScheduledAt < dates.NextSchoolDay) &&
+					!pending.Any(f => f.InquiryId == inquiry.Id && f.ScheduledAt < dates.Now));
+		}
 		if (input.DivisionId.HasValue)
 		{
 			var cases = await LazyServiceProvider.LazyGetRequiredService<IRepository<ShikshaMitra.Students.StudentEnrollments.Onboarding.StudentOnboardingCase, Guid>>().GetQueryableAsync();

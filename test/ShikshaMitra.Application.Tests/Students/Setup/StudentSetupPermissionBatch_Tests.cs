@@ -29,14 +29,14 @@ public class StudentSetupPermissionBatch_Tests
 	{
 		using var fixture = new Fixture(HouseView, HouseManage, FormManage);
 		var rows = await fixture.Access.ReadPermissionsAsync();
-		rows.Count.ShouldBe(9);
+		rows.Count.ShouldBe(10);
 		rows.Single(row => row.Key == "houses").CanView.ShouldBeTrue();
 		rows.Single(row => row.Key == "houses").CanManage.ShouldBeTrue();
 		rows.Single(row => row.Key == "admission-forms").CanView.ShouldBeFalse();
 		rows.Single(row => row.Key == "admission-forms").CanManage.ShouldBeFalse();
 		fixture.Batches.Count.ShouldBe(1);
-		fixture.Batches[0].Length.ShouldBe(14);
-		fixture.Batches[0].Distinct(StringComparer.Ordinal).Count().ShouldBe(14);
+		fixture.Batches[0].Length.ShouldBe(16);
+		fixture.Batches[0].Distinct(StringComparer.Ordinal).Count().ShouldBe(16);
 		fixture.SingleChecks.ShouldBeEmpty();
 	}
 
@@ -53,8 +53,8 @@ public class StudentSetupPermissionBatch_Tests
 		result.HasVisitedConfiguration.ShouldBe(visited);
 		result.FirstVisitedAt.ShouldBe(visited ? savedAt : null);
 		fixture.Batches.Count.ShouldBe(1);
-		fixture.Batches[0].Length.ShouldBe(7);
-		fixture.Batches[0].Distinct(StringComparer.Ordinal).Count().ShouldBe(7);
+		fixture.Batches[0].Length.ShouldBe(8);
+		fixture.Batches[0].Distinct(StringComparer.Ordinal).Count().ShouldBe(8);
 		fixture.Batches[0].ShouldNotContain(FormManage);
 		fixture.Batches[0].ShouldNotContain(HouseManage);
 		fixture.SingleChecks.ShouldBeEmpty();

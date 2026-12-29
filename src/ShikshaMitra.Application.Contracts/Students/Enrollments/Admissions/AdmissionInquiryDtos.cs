@@ -124,6 +124,9 @@ public class CreateAdmissionInquiryDto
 
 public class AdmissionInquiryListInput : PagedAndSortedResultRequestDto
 {
+	[StringLength(32)] public string? DashboardActivity { get; set; }
+	public DateOnly? ActivityFrom { get; set; }
+	public DateOnly? ActivityTo { get; set; }
 	/// <summary>Inclusive UTC creation timestamp; omitted to leave the lower bound open.</summary>
 	public DateTime? CreationTimeFrom { get; set; }
 	/// <summary>Exclusive UTC creation timestamp; omitted to leave the upper bound open.</summary>
@@ -131,6 +134,7 @@ public class AdmissionInquiryListInput : PagedAndSortedResultRequestDto
 	[System.ComponentModel.DataAnnotations.MaxLength(250)] public string? StandardName { get; set; }
 	public string? StandardNameFilterType { get; set; }
 	public bool DashboardFollowUpsDue { get; set; }
+	[StringLength(16)] public string? DashboardFollowUpPriority { get; set; }
 	/// <summary>Open, untransferred inquiries shown in the Admin Student dashboard.</summary>
 	public bool DashboardOpenOnly { get; set; }
 	public Guid? DivisionId { get; set; }

@@ -12,15 +12,29 @@ public class StudentModuleVisibilityPermissionContract_Tests
 	[Fact]
 	public void House_management_registers_exactly_three_canonical_actions()
 	{
-		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(36);
+		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(35);
 		var actions = ShikshaMitraSubmodulePermissions.Students.Submodules.Values.SelectMany(item => item.Permissions).ToArray();
-		actions.Length.ShouldBe(119);
+		actions.Length.ShouldBe(116);
 		actions.Distinct().Count().ShouldBe(actions.Length);
 		const string feature = "Students.Records.HouseManagement";
 		ShikshaMitraSubmodulePermissions.Students.Submodules.ShouldContainKey(feature);
 		var submodule = ShikshaMitraSubmodulePermissions.Students.Submodules[feature];
 		submodule.Permissions.ShouldBe(new[] { feature + ".View", feature + ".Add", feature + ".Delete" });
 		submodule.DisplayNames.Keys.ShouldBe(submodule.Permissions);
+	}
+
+	[Fact]
+	public void Retired_records_policy_settings_have_no_action_visibility_or_denial_mapping()
+	{
+		const string oldFeature = "Students.Records.Settings";
+		ShikshaMitraSubmodulePermissions.Students.Submodules.ShouldNotContainKey(oldFeature);
+		ShikshaMitraSubModulePermissions.All.ShouldNotContain("ShikshaMitra.Module.Students.Records.Settings");
+		foreach (var action in new[] { "View", "Add", "Delete", "Publish" })
+		{
+			var name = oldFeature + "." + action;
+			NavigationVisibilityPrerequisites.GetPaths(name).ShouldBeEmpty();
+			StudentPermissionCompatibility.GetCanonicalDenialNames(name).ShouldBeEmpty();
+		}
 	}
 
 	[Fact]
@@ -86,8 +100,8 @@ public class StudentModuleVisibilityPermissionContract_Tests
 	[Fact]
 	public void Portal_Photo_Adds_One_Feature_And_Two_Leaves_Without_Staff_Visibility()
 	{
-		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(36);
-		ShikshaMitraSubmodulePermissions.Students.Submodules.Values.Sum(item => item.Permissions.Length).ShouldBe(119);
+		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(35);
+		ShikshaMitraSubmodulePermissions.Students.Submodules.Values.Sum(item => item.Permissions.Length).ShouldBe(116);
 		ShikshaMitraSubmodulePermissions.Students.Portal_ProfilePhoto.All.ShouldBe(new[] {
 			"Students.Portal.ProfilePhoto.View", "Students.Portal.ProfilePhoto.Add" });
 		// Mobile Student profile is association-based; it has no configurable staff navigation flag.
@@ -144,7 +158,6 @@ public class StudentModuleVisibilityPermissionContract_Tests
 		ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Rollback.ShouldBe(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Add);
 		ShikshaMitraSubmodulePermissions.Students.AdmissionAssessments.Waive.ShouldBe(ShikshaMitraSubmodulePermissions.Students.AdmissionAssessments.Add);
 		ShikshaMitraSubmodulePermissions.Students.AdmissionDocuments.Waive.ShouldBe(ShikshaMitraSubmodulePermissions.Students.AdmissionDocuments.Add);
-		ShikshaMitraSubmodulePermissions.Students.Records_Settings.Publish.ShouldBe(ShikshaMitraSubmodulePermissions.Students.Records_Settings.Add);
 		ShikshaMitraSubmodulePermissions.Students.Records_Changes.Approve.ShouldBe(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Add);
 		ShikshaMitraSubmodulePermissions.Students.Records_Changes.Cancel.ShouldBe(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Add);
 		ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Apply.ShouldBe(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Add);

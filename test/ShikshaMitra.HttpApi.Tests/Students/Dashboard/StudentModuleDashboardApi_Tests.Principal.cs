@@ -5,11 +5,14 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.Calendar;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
@@ -39,10 +42,11 @@ public partial class StudentModuleDashboardApi_Tests
 		DashboardAcademicPath path = null!;
 		Guid unrelatedYear = default;
 		Guid activeDivision = default;
+		var attendanceDate = DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(-2), DateTimeKind.Unspecified);
 		await WithTenantAsync(async services =>
 		{
 			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-			path = await CreateDashboardAcademicPathAsync(services);
+			path = await CreateDashboardAcademicPathAsync(services, attendanceDate);
 			activeDivision = (await CreateDashboardDivisionAsync(services, path.StandardId, "A")).Id;
 			var outside = await CreateDashboardAcademicPathAsync(services);
 			unrelatedYear = outside.YearId;
@@ -65,10 +69,22 @@ public partial class StudentModuleDashboardApi_Tests
 			ready.MarkReady(DateTime.UtcNow);
 			var snapshots = services.GetRequiredService<OnboardingRequirementSnapshotService>();
 			await snapshots.CaptureAsync(overdue);
+			await snapshots.CaptureAsync(future);
 			await snapshots.CaptureAsync(ready);
 			await cases.UpdateAsync(overdue, true);
+			await cases.UpdateAsync(future, true);
 			await cases.UpdateAsync(ready, true);
-			await SeedCaseAsync(services, userId, activeDivision, path);
+			var activeCase = await SeedCaseAsync(services, userId, activeDivision, path);
+			var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(path.YearId);
+			var calendar = new AcademicCalendar(Guid.NewGuid(), tenantId, path.MediumId, path.YearId, "Principal task attendance", year.StartDate, year.EndDate, isDefault: true);
+			calendar.Publish(userId);
+			await services.GetRequiredService<IRepository<AcademicCalendar, Guid>>().InsertAsync(calendar, true);
+			await services.GetRequiredService<IRepository<AcademicCalendarDay, Guid>>().InsertAsync(
+				new AcademicCalendarDay(Guid.NewGuid(), tenantId, calendar.Id, attendanceDate, DayType.WorkingDay, "Principal register fixture"), true);
+			var enrollments = services.GetRequiredService<IRepository<StudentEnrollment, Guid>>();
+			var enrollment = await enrollments.GetAsync(activeCase.StudentEnrollmentId!.Value);
+			enrollment.ConfirmAttendanceStart(attendanceDate);
+			await enrollments.UpdateAsync(enrollment, true);
 			await SeedCaseAsync(services, userId, academicPath: outside, dueAt: DateTime.UtcNow.AddDays(-2));
 			var applications = services.GetRequiredService<IRepository<AdmissionApplication, Guid>>();
 			var application = await applications.GetAsync(overdue.ApplicationId);
@@ -85,6 +101,8 @@ public partial class StudentModuleDashboardApi_Tests
 			var inquiries = services.GetRequiredService<IRepository<AdmissionInquiry, Guid>>();
 			var pipelineInquiry = await inquiries.InsertAsync(new AdmissionInquiry(Guid.NewGuid(), tenantId, Guid.NewGuid().ToString("N"),
 				application.AdmissionCycleId, overdue.OfferingId, "Pipeline fixture", "9898989898", null, AdmissionInquirySource.WalkIn, null), true);
+			await inquiries.InsertAsync(new AdmissionInquiry(Guid.NewGuid(), tenantId, Guid.NewGuid().ToString("N"),
+				application.AdmissionCycleId, overdue.OfferingId, "Open inquiry fixture", "9898989899", null, AdmissionInquirySource.WalkIn, null), true);
 			var applicants = services.GetRequiredService<IRepository<AdmissionApplicant, Guid>>();
 			var familyId = (await applicants.GetAsync(overdue.ApplicantId)).FamilyId;
 			var pipelineApplicant = await applicants.InsertAsync(new AdmissionApplicant(Guid.NewGuid(), tenantId, familyId,
@@ -95,12 +113,17 @@ public partial class StudentModuleDashboardApi_Tests
 		});
 
 		var grants = new[] { P.StudentOnboarding.View, ShikshaMitraSubModulePermissions.StudentOnboarding,
-			P.Records_StudentList.View, ShikshaMitraSubModulePermissions.Records, P.AdmissionApplications.View,
-			ShikshaMitraSubModulePermissions.Enrollment };
-		using var authorized = AdminClient(userId, [.. grants, P.AdmissionApplications.Decide]);
+			P.Records_StudentList.View, ShikshaMitraSubModulePermissions.Records, P.AdmissionApplications.View, P.AdmissionInquiries.View,
+			ShikshaMitraSubModulePermissions.Enrollment, P.Attendance_MarkAttendance.View, P.Attendance_LeaveAndAbsent.View,
+			ShikshaMitraSubModulePermissions.Attendance, ShikshaMitraModulePermissions.Students, ShikshaMitraSubModulePermissions.StudentDashboard };
+		using var authorized = AdminClient(userId, [.. grants, P.AdmissionApplications.Decide, P.Records_Birthdays.View]);
 		using var readOnly = AdminClient(userId, grants);
+		authorized.Timeout = TimeSpan.FromMinutes(4);
+		readOnly.Timeout = TimeSpan.FromMinutes(4);
 		var context = await ReadContextAsync(authorized);
 		context.Mode.ShouldBe("principal");
+		context.Links.ShouldContain(link => link.Id == "birthdays");
+		(await ReadContextAsync(readOnly)).Links.ShouldNotContain(link => link.Id == "birthdays");
 		var scope = $"academicYearId={path.YearId}&boardId={path.BoardId}&mediumId={path.MediumId}&standardId={path.StandardId}";
 		var filter = await authorized.GetFromJsonAsync<StudentModuleDashboardFiltersDto>($"{Root}/filters?academicYearId={path.YearId}", JsonOptions);
 		filter!.Boards.Select(item => item.Id).ShouldBe([path.BoardId]);
@@ -143,5 +166,43 @@ public partial class StudentModuleDashboardApi_Tests
 		active.Value.ShouldBe(1);
 		active.Value.ShouldBe(directory.GetProperty("data").GetProperty("totalCount").GetInt32());
 		active.Value.ShouldBe(classStrength.GetProperty("items")[0].GetProperty("totalStudents").GetInt32());
+
+		var taskSummary = await authorized.GetFromJsonAsync<StudentAdminDashboardTasksDto>($"{Root}/admin/tasks?{scope}", JsonOptions);
+		taskSummary!.Queues.Select(queue => queue.Id).OrderBy(id => id).ShouldBe(new[] {
+			"admission-decisions", "leave-requests", "onboarding-ready", "registers-not-submitted", "setup-overdue" });
+		foreach (var (id, expected) in new[] { ("admission-decisions", 1), ("setup-overdue", 1), ("onboarding-ready", 1) })
+		{
+			taskSummary.Queues.Single(queue => queue.Id == id).Count.ShouldBe(expected);
+			var task = await authorized.GetFromJsonAsync<StudentAdminDashboardTaskPageDto>($"{Root}/admin/tasks/{id}?{scope}&maxResultCount=1", JsonOptions);
+			task!.TotalCount.ShouldBe(expected);
+			task.Items.Count.ShouldBe(1);
+		}
+		foreach (var (id, expected) in new[] { ("snapshot-open-inquiries", 1), ("snapshot-pipeline", 1), ("snapshot-setup", 3) })
+		{
+			var preview = await authorized.GetFromJsonAsync<StudentAdminDashboardTaskPageDto>($"{Root}/admin/tasks/{id}?{scope}&maxResultCount=1", JsonOptions);
+			preview!.TotalCount.ShouldBe(expected);
+		}
+		var studentPreview = await authorized.GetFromJsonAsync<StudentAdminDashboardTaskPageDto>($"{Root}/admin/tasks/snapshot-active-students?{divisionScope}", JsonOptions);
+		studentPreview!.TotalCount.ShouldBe(active.Value);
+		studentPreview.Queue.Href.ShouldContain("dashboard=class-strength");
+		var registerScope = $"{divisionScope}&date={attendanceDate:yyyy-MM-dd}";
+		foreach (var (id, status) in new[] { ("registers-all", "all"), ("registers-not-submitted", "not-submitted") })
+		{
+			var preview = await authorized.GetFromJsonAsync<StudentAdminDashboardTaskPageDto>($"{Root}/admin/tasks/{id}?{registerScope}", JsonOptions);
+			var owning = await authorized.GetFromJsonAsync<JsonElement>($"{Root}/attendance-registers?{registerScope}&status={status}");
+			preview!.TotalCount.ShouldBe(1);
+			preview.TotalCount.ShouldBe(owning.GetProperty("totalCount").GetInt64());
+			preview.Queue.Href.ShouldContain("status=" + status);
+			preview.Items.Single().Status.ShouldBe("missing");
+			string.IsNullOrEmpty(preview.Items.Single().Href).ShouldBeTrue();
+		}
+		var restricted = await readOnly.GetFromJsonAsync<StudentAdminDashboardTasksDto>($"{Root}/admin/tasks?{scope}", JsonOptions);
+		restricted!.Queues.ShouldNotContain(queue => queue.Id == "admission-decisions");
+		(await readOnly.GetAsync($"{Root}/admin/tasks/admission-decisions?{scope}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await authorized.GetAsync($"{Root}/admin/tasks/setup-blockers?{scope}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await authorized.GetAsync($"{Root}/admin/tasks/inquiry-followups-overdue?{scope}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await authorized.GetAsync($"{Root}/admin/tasks?academicYearId={unrelatedYear}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var unrelatedStaff = AdminClient(await SeedUserAsync(), grants);
+		(await unrelatedStaff.GetAsync($"{Root}/admin/tasks?{scope}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 }

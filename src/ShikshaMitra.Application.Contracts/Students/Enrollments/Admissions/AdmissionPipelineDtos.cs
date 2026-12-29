@@ -9,6 +9,9 @@ public class AdmissionPipelineListInput : AdmissionApplicationListInput
 {
 	public bool? MyCases { get; set; }
 	[MaxLength(64)] public string? CurrentStageCode { get; set; }
+	public Guid? DashboardWorkflowId { get; set; }
+	[MaxLength(100)] public List<Guid> DashboardStageDefinitionIds { get; set; } = [];
+	public bool DashboardUnassignedStage { get; set; }
 }
 
 public class AdmissionPipelineItemDto

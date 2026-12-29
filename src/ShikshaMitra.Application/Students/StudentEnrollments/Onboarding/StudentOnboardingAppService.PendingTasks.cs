@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Volo.Abp.Domain.Repositories;
+using ShikshaMitra.Students.Dashboard;
+using ShikshaMitra.Students.Attendance;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Onboarding;
 
@@ -57,13 +59,20 @@ public partial class StudentOnboardingAppService
 		var ids = pending.ToArray(); return query.Where(c => Enumerable.Contains(ids, c.Id));
 	}
 
-	internal async Task<IQueryable<StudentOnboardingCase>> FilterDashboardQueueAsync(IQueryable<StudentOnboardingCase> query, string? queue, DateTime? asOf = null)
+	internal async Task<IQueryable<StudentOnboardingCase>> FilterDashboardQueueAsync(IQueryable<StudentOnboardingCase> query, string? queue, DateTime? asOf = null, Guid? academicYearId = null)
 	{
 		if (string.IsNullOrWhiteSpace(queue)) return query;
 		query = query.Where(c => c.Status != StudentOnboardingStatus.Completed && c.Status != StudentOnboardingStatus.Cancelled);
 		if (queue == "unfinished") return query;
-		if (queue == "overdue") { var now = asOf ?? Clock.Now; return query.Where(c => c.DueAt < now); }
-		if (queue == "attention") { var now = asOf ?? Clock.Now; return query.Where(c => c.Status == StudentOnboardingStatus.NeedsAttention || c.DueAt < now); }
+		if (queue == "overdue") { var now = (asOf ?? Clock.Now).ToUniversalTime(); return query.Where(c => c.DueAt < now); }
+		if (queue is "due-today" or "blockers")
+		{
+			if (!academicYearId.HasValue) throw OnboardingRuleConfiguration.Invalid("Choose an academic year.");
+			var dates = await StudentDashboardTaskDates.ResolveAsync(LazyServiceProvider.LazyGetRequiredService<AttendancePolicyResolver>(), academicYearId.Value, asOf ?? Clock.Now);
+			return queue == "due-today" ? query.Where(c => c.DueAt >= dates.Now && c.DueAt < dates.NextSchoolDay) :
+				query.Where(c => c.Status == StudentOnboardingStatus.NeedsAttention && c.DueAt >= dates.NextSchoolDay);
+		}
+		if (queue == "attention") { var now = (asOf ?? Clock.Now).ToUniversalTime(); return query.Where(c => c.Status == StudentOnboardingStatus.NeedsAttention || c.DueAt < now); }
 		if (queue == "ready") return query.Where(c => c.Status == StudentOnboardingStatus.ReadyForActivation && !c.StudentEnrollmentId.HasValue);
 		if (queue == "documents")
 		{
@@ -72,6 +81,14 @@ public partial class StudentOnboardingAppService
 				(s.Status == StudentOnboardingStepStatus.Pending || s.Status == StudentOnboardingStepStatus.Blocked || s.Status == StudentOnboardingStepStatus.InProgress)));
 		}
 		return await FilterPendingTaskAsync(query, queue);
+	}
+
+	internal async Task<int> CountDashboardTaskAsync(StudentModuleDashboardFilter filter, string queue, StudentDashboardTaskDates dates)
+	{
+		var query = (await GetScopedCasesAsync()).Where(c => c.AcademicYearId == filter.YearId &&
+			(!filter.BoardId.HasValue || c.IntendedBoardId == filter.BoardId) && (!filter.MediumId.HasValue || c.IntendedMediumId == filter.MediumId) &&
+			(!filter.StandardId.HasValue || c.IntendedStandardId == filter.StandardId) && (!filter.DivisionId.HasValue || c.DivisionId == filter.DivisionId));
+		return await AsyncExecuter.CountAsync(await FilterDashboardQueueAsync(query, queue, dates.Now, filter.YearId));
 	}
 
 	private async Task<JsonElement?> ReadSavedRulesAsync(StudentOnboardingCase item,

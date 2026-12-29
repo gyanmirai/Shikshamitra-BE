@@ -2,6 +2,9 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
+using System.Text.Json;
+using ShikshaMitra.Students.Records;
+using ShikshaMitra.Students.StudentRecords;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
@@ -73,30 +76,60 @@ public partial class StudentSetupGuideApi_Tests
 	}
 
 	[Fact]
-	public async Task Effective_records_policy_reports_published_school_and_year_inheritance()
+	public async Task Records_settings_report_only_saved_usable_templates_and_active_published_certificate_revisions()
 	{
 		var school = await SeedAsync(); using var client = As(school);
-		async Task PublishAsync(Guid? yearId) => await InAsync(school.TenantId, async services => {
-			var policy = ShikshaMitra.Students.StudentRecords.StudentRecordsPolicy.Starter().ToJson();
-			var configuration = new ShikshaMitra.Students.StudentRecords.StudentRecordsConfiguration(Guid.NewGuid(), school.TenantId, yearId, policy);
-			var version = new ShikshaMitra.Students.StudentRecords.StudentRecordsPolicyVersion(Guid.NewGuid(), school.TenantId, configuration.Id, yearId, 1, policy);
-			configuration.Publish(version.Id);
-			await services.GetRequiredService<IRepository<ShikshaMitra.Students.StudentRecords.StudentRecordsConfiguration, Guid>>().InsertAsync(configuration, true);
-			await services.GetRequiredService<IRepository<ShikshaMitra.Students.StudentRecords.StudentRecordsPolicyVersion, Guid>>().InsertAsync(version, true);
+		var foreign = await SeedAsync();
+		var initial = await ReadAsync(client, StateUrl(school));
+		initial.GetProperty("settings").EnumerateArray().Select(row => row.GetProperty("key").GetString()).TakeLast(3)
+			.ShouldBe(["i-card-templates", "houses", "certificate-settings"]);
+		Setting(initial, "i-card-templates").GetProperty("configurationState").GetString().ShouldBe("empty");
+		Setting(initial, "certificate-settings").GetProperty("configurationState").GetString().ShouldBe("empty");
+		await InAsync(foreign.TenantId, async services => {
+			await services.GetRequiredService<IRepository<StudentIdCardTemplate, Guid>>().InsertAsync(
+				new(Guid.NewGuid(), foreign.TenantId, JsonSerializer.Serialize(new StudentIdCardTemplateDto())), true);
 		});
-		await PublishAsync(null);
-		Setting(await ReadAsync(client, StateUrl(school)), "records-policy").GetProperty("configurationSource").GetString().ShouldBe("school");
-		await PublishAsync(school.YearId);
-		Setting(await ReadAsync(client, StateUrl(school)), "records-policy").GetProperty("configurationSource").GetString().ShouldBe("academic-year");
+		var cardId = Guid.NewGuid(); var designId = Guid.NewGuid();
+		await InAsync(school.TenantId, async services => {
+			await services.GetRequiredService<IRepository<StudentIdCardTemplate, Guid>>().InsertAsync(new(Guid.NewGuid(), school.TenantId, JsonSerializer.Serialize(new StudentIdCardTemplateDto { Name = "" })), true);
+			await services.GetRequiredService<IRepository<StudentCertificateDesignTemplate, Guid>>().InsertAsync(
+				new(designId, school.TenantId, StudentCertificateType.Bonafide, Guid.NewGuid(), "School certificate", JsonSerializer.Serialize(StudentCertificateDesign.Starter(StudentCertificateType.Bonafide))), true);
+		});
+		var draft = await ReadAsync(client, StateUrl(school));
+		Setting(draft, "i-card-templates").GetProperty("configurationState").GetString().ShouldBe("empty");
+		Setting(draft, "certificate-settings").GetProperty("configurationState").GetString().ShouldBe("empty");
+		await InAsync(school.TenantId, async services => {
+			await services.GetRequiredService<IRepository<StudentIdCardTemplate, Guid>>().InsertAsync(
+				new(cardId, school.TenantId, JsonSerializer.Serialize(new StudentIdCardTemplateDto())), true);
+			var templates = services.GetRequiredService<IRepository<StudentCertificateDesignTemplate, Guid>>();
+			var template = await templates.GetAsync(designId);
+			await services.GetRequiredService<IRepository<StudentCertificateDesignRevision, Guid>>().InsertAsync(template.Publish(), true);
+			await templates.UpdateAsync(template, true);
+		});
+		var configured = await ReadAsync(client, StateUrl(school));
+		Setting(configured, "i-card-templates").GetProperty("configurationState").GetString().ShouldBe("configured");
+		Setting(configured, "certificate-settings").GetProperty("configurationState").GetString().ShouldBe("configured");
+		using var viewOnly = As(school, "Students.Records.CertificateTemplates.View");
+		var partial = await ReadAsync(viewOnly, StateUrl(school));
+		Setting(partial, "certificate-settings").GetProperty("configurationState").GetString().ShouldBe("configured");
+		Setting(partial, "certificate-settings").GetProperty("canManage").GetBoolean().ShouldBeFalse();
+		Setting(partial, "i-card-templates").GetProperty("configurationState").GetString().ShouldBe("unavailable");
+		Setting(partial, "i-card-templates").GetProperty("canView").GetBoolean().ShouldBeFalse();
+		await InAsync(school.TenantId, async services => {
+			await services.GetRequiredService<IRepository<StudentIdCardTemplate, Guid>>().DeleteAsync(cardId, true);
+			var templates = services.GetRequiredService<IRepository<StudentCertificateDesignTemplate, Guid>>();
+			var template = await templates.GetAsync(designId); template.Archive(); await templates.UpdateAsync(template, true);
+		});
+		var retired = await ReadAsync(client, StateUrl(school));
+		Setting(retired, "i-card-templates").GetProperty("configurationState").GetString().ShouldBe("empty");
+		Setting(retired, "certificate-settings").GetProperty("configurationState").GetString().ShouldBe("empty");
 	}
 
 	[Fact]
-	public async Task Starter_policy_is_configured_and_numbering_requires_published_selected_class_coverage()
+	public async Task Numbering_requires_published_selected_class_coverage()
 	{
 		var school = await SeedAsync(); var classes = await AddClassesAsync(school); using var client = As(school);
 		var initial = await ReadAsync(client, StateUrl(school));
-		Setting(initial, "records-policy").GetProperty("configurationState").GetString().ShouldBe("configured");
-		Setting(initial, "records-policy").GetProperty("configurationSource").GetString().ShouldBe("school-default");
 		Setting(initial, "gr-number").GetProperty("configurationState").GetString().ShouldBe("context-required");
 		var url = StateUrl(school) + $"?academicMediumId={school.MediumId}&standardId={classes.First}";
 		Setting(await ReadAsync(client, url), "gr-number").GetProperty("configurationState").GetString().ShouldBe("empty");

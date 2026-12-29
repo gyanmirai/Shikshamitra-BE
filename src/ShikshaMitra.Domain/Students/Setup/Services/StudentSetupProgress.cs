@@ -34,8 +34,17 @@ public static class StudentSetupProgress
 		try
 		{
 			var document = JsonSerializer.Deserialize<Document>(json);
-			if (document != null && document.Version == 1 && IsValid(document.CurrentStageKey, document.CurrentSettingKey, document.DeferredSettingKeys) &&
-				document.ReviewedAt.HasValue == document.ReviewedBy.HasValue && document.ReviewedBy != Guid.Empty) return document;
+			if (document != null && document.Version == 1 &&
+				document.ReviewedAt.HasValue == document.ReviewedBy.HasValue && document.ReviewedBy != Guid.Empty)
+			{
+				// Older saved guides may point to the retired Records Policy setting.
+				// Preserve their stage, unrelated deferred keys and completed review.
+				if (document.CurrentStageKey == "records" && document.CurrentSettingKey == "records-policy")
+					document.CurrentSettingKey = null;
+				if (document.DeferredSettingKeys != null && document.DeferredSettingKeys.Count(key => key == "records-policy") == 1)
+					document.DeferredSettingKeys = document.DeferredSettingKeys.Where(key => key != "records-policy").ToArray();
+				if (IsValid(document.CurrentStageKey, document.CurrentSettingKey, document.DeferredSettingKeys)) return document;
+			}
 		}
 		catch (JsonException) { }
 		throw new BusinessException(StudentSetupKeys.InvalidStoredState);
@@ -43,7 +52,7 @@ public static class StudentSetupProgress
 
 	public static bool IsValid(string? stage, string? setting, string[]? deferred) =>
 		StudentSetupKeys.IsStage(stage) && (setting == null || StudentSetupKeys.SettingStages.TryGetValue(setting, out var owner) && owner == stage) &&
-		deferred != null && deferred.Length <= 9 && deferred.Distinct(StringComparer.Ordinal).Count() == deferred.Length &&
+		deferred != null && deferred.Length <= StudentSetupKeys.SettingCount && deferred.Distinct(StringComparer.Ordinal).Count() == deferred.Length &&
 		deferred.All(key => key != null && StudentSetupKeys.SettingStages.ContainsKey(key));
 
 	public static void Save(AcademicYear year, string stage, string? setting, string[] deferred, bool finishReview, Guid actorId, DateTime now)

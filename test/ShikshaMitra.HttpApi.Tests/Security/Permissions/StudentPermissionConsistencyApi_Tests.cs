@@ -58,7 +58,9 @@ public partial class PermissionConsistencyApi_Tests
 		studentActions.ShouldContain(ShikshaMitraSubmodulePermissions.Students.Records_AppAccess.View);
 		studentActions.ShouldContain(ShikshaMitraSubmodulePermissions.Students.Records_AppAccess.Add);
 		studentActions.ShouldNotContain("Students.Records.AppAccess.Delete");
-		studentActions.Length.ShouldBe(119);
+		studentActions.Length.ShouldBe(116);
+		studentActions.ShouldAllBe(name => !name.StartsWith("Students.Records.Settings.", StringComparison.Ordinal));
+		permissions.Select(item => item.Name).ShouldNotContain("ShikshaMitra.Module.Students.Records.Settings");
 		studentActions.Where(name => name.StartsWith("Students.Admissions.Reports.", StringComparison.Ordinal))
 			.OrderBy(name => name).ShouldBe(new[] { "Students.Admissions.Reports.Add", "Students.Admissions.Reports.View" });
 		studentActions.Where(name => name.StartsWith("Students.Records.CertificateTemplates.", StringComparison.Ordinal))
@@ -193,7 +195,6 @@ public partial class PermissionConsistencyApi_Tests
 
 	[Theory]
 	[InlineData("Students.Admissions.Workflows.Approve", "Students.Admissions.Workflows.Add")]
-	[InlineData("Students.Records.Settings.Publish", "Students.Records.Settings.Add")]
 	[InlineData("Students.Records.Changes.Cancel", "Students.Records.Changes.Add")]
 	[InlineData("Students.Records.Changes.Cancel", "Students.Records.Changes.Delete")]
 	public async Task Retired_Student_denials_remain_effective_and_are_editable_through_canonical_overrides(string retired, string canonical)

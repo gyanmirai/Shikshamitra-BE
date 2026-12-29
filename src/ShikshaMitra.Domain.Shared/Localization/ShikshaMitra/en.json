@@ -654,7 +654,6 @@
         "Permission:Students.Records.Overrides.Add": "Add or update historical directory access requests",
         "Permission:Students.Records.Overrides.Request": "Request historical directory access",
         "Permission:Students.Records.Overrides.Approve": "Approve historical directory access",
-        "Permission:Students.Records.Settings.Publish": "Publish Student Records settings",
         "Students:Records:ApprovalMissing": "Complete the required record approval stages before applying this change.",
         "Students:Records:ApproverRequired": "Choose a valid approval role before continuing.",
         "Students:Records:AuthorityChanged": "Your access or approval authority changed. Refresh before continuing.",

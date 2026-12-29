@@ -111,7 +111,7 @@ public partial class StudentModuleDashboardAdminReader
 			return;
 		}
 		var unfinished = await onboarding.FilterDashboardQueueAsync(query, "unfinished");
-		var now = Clock.Now;
+		var now = Clock.Now.ToUniversalTime();
 		var attention = await onboarding.FilterDashboardQueueAsync(query, "attention", now);
 		var studentQuery = await students.GetQueryableWithoutAutoIncludesAsync();
 		var stepQuery = await LazyServiceProvider.LazyGetRequiredService<IRepository<StudentOnboardingStep, Guid>>().GetQueryableAsync();
@@ -122,7 +122,7 @@ public partial class StudentModuleDashboardAdminReader
 			Attention = group.Count(item => item.Status == StudentOnboardingStatus.NeedsAttention || item.DueAt < now),
 			Division = group.Count(item => !item.DivisionId.HasValue),
 			Roll = group.Count(item => !item.RollNumber.HasValue),
-			Gr = group.Count(item => !item.IdentifierAllocationId.HasValue && studentQuery.Any(student =>
+			Gr = group.Count(item => !item.StudentEnrollmentId.HasValue && !item.IdentifierAllocationId.HasValue && studentQuery.Any(student =>
 				student.Id == item.StudentId && student.GrNumber == null && !student.GrNo.HasValue)),
 			Documents = group.Count(item => stepQuery.Any(step => step.OnboardingCaseId == item.Id && step.Required &&
 				step.Key == StudentOnboardingStepKeys.Documents && (step.Status == StudentOnboardingStepStatus.Pending ||

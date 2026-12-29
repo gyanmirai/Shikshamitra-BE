@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.Records.HouseManagement;
 using ShikshaMitra.Students.Records.Settings;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
@@ -19,7 +20,9 @@ public class StudentSetupConfigurationReader(
 	IRepository<AdmissionCycle, Guid> periods, IRepository<AdmissionFormDefinition, Guid> forms,
 	IRepository<AdmissionWorkflowDefinition, Guid> workflows, IRepository<AdmissionPublicInquiryLink, Guid> links,
 	AdmissionApplicationScopeAccessService admissionScope, HouseManagementAccessService houseAccess,
-	IRepository<HouseSettings, Guid> houses, StudentRecordsPolicyResolver recordsPolicy,
+	IRepository<HouseSettings, Guid> houses, IRepository<StudentIdCardTemplate, Guid> idCardTemplates,
+	IRepository<StudentCertificateDesignTemplate, Guid> certificateTemplates,
+	IRepository<StudentCertificateDesignRevision, Guid> certificateRevisions,
 	StudentScopeAccessService studentScope, IRepository<StudentOnboardingSettings, Guid> onboardingSettings)
 	: ApplicationService
 {
@@ -28,7 +31,7 @@ public class StudentSetupConfigurationReader(
 		foreach (var setting in settings)
 		{
 			if (!setting.CanView) continue;
-			if (setting.Key is "admission-periods" or "gr-number" or "roll-number" or "records-policy")
+			if (setting.Key is "admission-periods" or "gr-number" or "roll-number")
 				setting.CanManage &= context.CanManageYear;
 			if (setting.Key is "houses" or "admission-offerings" or "public-inquiry-links" && !context.MediumId.HasValue ||
 				setting.Key is "gr-number" or "roll-number" && !context.StandardId.HasValue)
@@ -44,8 +47,9 @@ public class StudentSetupConfigurationReader(
 				"admission-stages" => await workflows.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.Status == AdmissionWorkflowStatus.Published),
 				"admission-offerings" => await OfferingAsync(context),
 				"public-inquiry-links" => await PublicLinkAsync(context),
+				"i-card-templates" => await IdCardTemplateAsync(),
 				"houses" => await HouseAsync(context, setting),
-				"records-policy" => await PolicyAsync(context, setting),
+				"certificate-settings" => await CertificateTemplateAsync(),
 				"gr-number" or "roll-number" => await NumberingAsync(context, setting),
 				_ => false
 			};
@@ -85,12 +89,22 @@ public class StudentSetupConfigurationReader(
 		return await houses.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.AcademicMediumId == context.MediumId);
 	}
 
-	private async Task<bool> PolicyAsync(StudentSetupAccess.Context context, StudentSetupSettingStateDto setting)
+	private async Task<bool> IdCardTemplateAsync()
 	{
-		await studentScope.EnsureSettingsScopeAsync(context.Year.Id, false, "StudentSetupRecordsPolicy");
-		var snapshot = await recordsPolicy.ResolveAsync(context.Year.Id);
-		setting.ConfigurationSource = snapshot.IsStarter ? "school-default" : snapshot.ScopeAcademicYearId.HasValue ? "academic-year" : "school";
-		return true;
+		var saved = await AsyncExecuter.ToListAsync((await idCardTemplates.GetQueryableAsync())
+			.Where(row => row.TenantId == CurrentTenant.Id && !row.IsDeleted)
+			.Select(row => row.ConfigurationJson));
+		return saved.Any(StudentIdCardAppService.IsUsableSavedTemplate);
+	}
+
+	private async Task<bool> CertificateTemplateAsync()
+	{
+		var templates = (await certificateTemplates.GetQueryableAsync()).Where(row => row.TenantId == CurrentTenant.Id && !row.IsArchived);
+		var revisions = (await certificateRevisions.GetQueryableAsync()).Where(row => row.TenantId == CurrentTenant.Id);
+		return await AsyncExecuter.AnyAsync(from template in templates
+			join revision in revisions on template.PublishedRevisionId equals (Guid?)revision.Id
+			where revision.TemplateId == template.Id
+			select revision.Id);
 	}
 
 	private async Task<bool> NumberingAsync(StudentSetupAccess.Context context, StudentSetupSettingStateDto setting)

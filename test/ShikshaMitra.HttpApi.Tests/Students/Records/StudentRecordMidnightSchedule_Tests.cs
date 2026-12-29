@@ -73,11 +73,7 @@ public sealed partial class StudentRecordMidnightSchedule_Tests(StudentRecordMid
 		(await PostAsync<StudentLegacyOverrideDto>(reviewer, $"/api/students/records/directory/legacy-overrides/{legacy.Id}/approve",
 			new DecideStudentLegacyOverrideDto { ConcurrencyStamp = legacy.ConcurrencyStamp, Remarks = "Reviewed original historical school register" })).Status.ShouldBe("Approved");
 		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Status"].Mode = "Direct"; policy.Transitions.RosterRemovalTiming = "EffectiveDate";
-		var settings = await GetAsync<StudentRecordsSettingsDto>(actor, "/api/students/records/settings");
-		using var save = await actor.PutAsJsonAsync("/api/students/records/settings/draft", new SaveStudentRecordsSettingsDto { Policy = policy, ConcurrencyStamp = settings.ConcurrencyStamp }, JsonOptions);
-		save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
-		var draft = (await save.Content.ReadFromJsonAsync<Result<StudentRecordsSettingsDto>>(JsonOptions))!.Data!;
-		await PostAsync<StudentRecordsSettingsDto>(actor, "/api/students/records/settings/publish", new PublishStudentRecordsSettingsDto { ConcurrencyStamp = draft.ConcurrencyStamp! });
+		await PublishPolicyFixtureAsync(policy);
 		var snapshotUrl = Changes + $"/students/{fixture.Student}/snapshot/communication";
 		var before = await GetAsync<StudentRecordSectionSnapshotDto>(actor, snapshotUrl);
 		var payload = JsonNode.Parse(before.Data.GetRawText())!.AsObject(); payload["emergencyContactName"] = "Verified midnight guardian";
@@ -169,6 +165,21 @@ public sealed partial class StudentRecordMidnightSchedule_Tests(StudentRecordMid
 		return new State(change.Status, transition.Status, change.ExceptionCode, transition.LastError, student.ConcurrencyStamp, enrollment.ConcurrencyStamp,
 			change.ConcurrencyStamp, transition.ConcurrencyStamp, enrollment.IsActive, student.Status, history);
 	});
+	private Task<Guid> PublishPolicyFixtureAsync(StudentRecordsPolicy policy) => InTenantAsync(async services =>
+	{
+		var configurations = services.GetRequiredService<IRepository<StudentRecordsConfiguration, Guid>>();
+		var configuration = await configurations.FindAsync(row => row.TenantId == TenantId && row.AcademicYearId == null);
+		if (configuration == null)
+			configuration = await configurations.InsertAsync(new StudentRecordsConfiguration(Guid.NewGuid(), TenantId, null, policy.ToJson()), true);
+		else
+			configuration.SaveDraft(policy.ToJson());
+		var version = new StudentRecordsPolicyVersion(Guid.NewGuid(), TenantId, configuration.Id, null, configuration.PublishedVersionNumber + 1, policy.ToJson());
+		await services.GetRequiredService<IRepository<StudentRecordsPolicyVersion, Guid>>().InsertAsync(version, true);
+		configuration.Publish(version.Id);
+		await configurations.UpdateAsync(configuration, true);
+		return version.Id;
+	});
+
 	private async Task<T> InTenantAsync<T>(Func<IServiceProvider, Task<T>> action)
 	{
 		using var scope = factory.Services.CreateScope(); using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantId);

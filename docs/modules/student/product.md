@@ -144,7 +144,7 @@ The browser Student module uses the authenticated staff member's existing Academ
 | Offerings | Lists, details and existing-offering commands share the canonical class-level offering scope. A division grant makes its class offering accessible because pre-enrollment admissions have no division placement. |
 | Linked applications | Offering access governs pre-placement applications. Saved Onboarding placement and current cycle-year enrollment add the student division boundary. Current enrollment overrides completed Onboarding snapshots after a Records move. Converted inquiry/identity reads cannot bypass an outside placed application. |
 | Admission cycles | List/detail counts include only scoped offerings/applications. Whole-cycle lifecycle, history, validation, impact and capacity operations require year-wide scope. |
-| Shared settings | Records policy changes require year-wide scope, or tenant-wide scope for school policy. Academic-term changes require year-wide scope. House configuration changes require medium-wide or broader scope; scoped staff may read their medium's catalogue. |
+| Shared settings | Academic-term changes require year-wide scope. House configuration changes require medium-wide or broader scope; scoped staff may read their medium's catalogue. |
 
 Existing student/guardian portal association and credential provisioning remain separate from staff browser scope. Manual Academic assignments are retained.
 
@@ -247,7 +247,7 @@ The server resolves Today and other date presets in Asia/Kolkata. Next 7 days st
 | Historical return closure | The retirement migrations close pending Records returns and provenance-matched unactivated linked Admissions and Onboarding work, releasing unused holds and retaining audit history. Activated enrollments and Finance history remain intact. Existing activated enrollments retain normal owner provisioning. |
 | Corrections | A correction retains the applied original and records its own school-governed request. Changed placement/status evidence, downstream attendance/documents, or new-year Finance assignment block reversal. Records never reverses money. |
 
-Settings are school defaults with optional academic-year overrides. Only published immutable versions affect runtime; saving a draft does not alter pending or future execution. Approver roles must exist in the current tenant's central Security catalogue. The safe starter requests approval for identity, guardian, placement, status, medical, bank, corrections, and historical overrides.
+Retained Records policies are school defaults with optional academic-year overrides. Only published immutable versions affect runtime. The former policy administration surface is retired; existing versions, drafts, and request snapshots remain stored. Current approval stages still require eligible roles in the tenant's central Security catalogue. The safe starter requests approval for identity, guardian, placement, status, medical, bank, corrections, and historical overrides.
 
 Transition dates use the same institution calendar as Admissions (`Asia/Kolkata`). Exit roster removal follows Approval or EffectiveDate. Scheduled apply rechecks current permission, active identity, every recorded approval's database role, scope, placement snapshot, capacity, roll uniqueness, and owner checks. Failed apply becomes an explicit Exception requiring staff retry.
 
@@ -586,8 +586,7 @@ It reuses existing configuration owners and saves only navigation, deferrals and
 The first authorized guide or configuration entry is recorded once per school, independently of academic-year progress.
 Completion does not create students, enrollments, credentials, payments, finance records or attendance operations.
 Published configuration presence is advisory for the selected context; a matching numbering rule does not establish readiness for all classes.
-The effective starter Records policy is already configured and is identified as a school default.
-Documents, I-Cards and Attendance do not have separate setup stages.
+Records settings cover I-Card Templates, House settings and Certificate Settings. A saved usable I-Card design and an unarchived published certificate design count as configured; houses require selected medium context. Attendance has no separate setup stage.
 
 ## Admission Reports
 

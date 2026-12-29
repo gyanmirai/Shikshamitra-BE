@@ -34,7 +34,7 @@ public class StudentSetupProgressInput : StudentSetupContextInput
 	[Required, StringLength(64)] public string ConcurrencyStamp { get; set; } = "";
 	[Required, StringLength(24)] public string CurrentStageKey { get; set; } = "welcome";
 	[StringLength(32)] public string? CurrentSettingKey { get; set; }
-	[Required, MaxLength(9)] public string[] DeferredSettingKeys { get; set; } = [];
+	[Required, MaxLength(StudentSetupKeys.SettingCount)] public string[] DeferredSettingKeys { get; set; } = [];
 	public bool FinishReview { get; set; }
 }
 

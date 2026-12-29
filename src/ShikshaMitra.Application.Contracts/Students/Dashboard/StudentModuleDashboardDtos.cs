@@ -164,7 +164,15 @@ public class StudentModuleDashboardAttendanceTodayDto
 	public string MissingHref { get; set; } = "";
 }
 
-public sealed record StudentModuleDashboardStudentAttendanceDto(int Present, int Absent, int OnApprovedLeave);
+public sealed record StudentModuleDashboardStudentAttendanceDto(int Present, int Absent, int OnApprovedLeave)
+{
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public int? ExpectedStudents { get; init; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public int? MarkedStudents { get; init; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public int? NotMarkedStudents { get; init; }
+}
 
 public class StudentModuleDashboardRegisterDto
 {

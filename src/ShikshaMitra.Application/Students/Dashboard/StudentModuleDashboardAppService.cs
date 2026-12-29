@@ -44,11 +44,11 @@ public class StudentModuleDashboardAppService(StudentRecordsActorService actors,
 		var scope = await scopes.GetCurrentUserScopeAsync();
 		context.ScopeLabel = !scope.HasAnyAccess ? "No academic scope is assigned" : scope.HasTenantWideScope() ? "School-wide access · permissions apply" : "Your assigned academic scope";
 		foreach (var link in StudentModuleDashboardCatalog.Links)
-			if ((link.Id != "birthdays" || context.Mode == "admin") &&
+			if ((link.Id != "birthdays" || context.Mode is "admin" or "principal") &&
 				await AuthorizationService.IsGrantedAsync(link.Permission) && await AuthorizationService.IsGrantedAsync(link.VisibilityPermission))
 				context.Links.Add(link);
 		if (!scope.HasAnyAccess) return context;
-		if (context.Links.Any(link => link.Id == "directory" || context.Mode == "admin" && link.Id == "birthdays")) context.Sections.Add("records");
+		if (context.Links.Any(link => link.Id is "directory" or "birthdays")) context.Sections.Add("records");
 		if (context.Links.Any(link => link.Id is "inquiries" or "applications" or "onboarding")) context.Sections.Add("admissions");
 		if (context.Links.Any(link => link.Id is "attendance" or "leave")) context.Sections.Add("attendance");
 		return context;

@@ -11,7 +11,8 @@ public partial class AttendanceReportService
 {
 	internal async Task<AttendanceReportBatch> BuildManyAsync(Guid yearId, DateTime start, DateTime end,
 		IReadOnlyCollection<AttendanceReportSliceRequest> requests, bool includeDaily, bool includeStrengthFacts = false,
-		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? strengthContexts = null, AttendanceReportIdentity? knownIdentity = null)
+		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? strengthContexts = null, AttendanceReportIdentity? knownIdentity = null,
+		bool includeUnresolvedStrengthFacts = false)
 	{
 		var allowedPaths = await scope.GetAllowedAttendancePathsAsync(yearId,
 			requests.Select(request => (request.StandardId, request.DivisionId)).Distinct().ToArray());
@@ -29,7 +30,7 @@ public partial class AttendanceReportService
 			}
 		}
 		return new(allowed.Count == 0 ? [] : await BuildAuthorizedAsync(yearId, start, end, allowed, includeDaily,
-			includeStrengthFacts, strengthContexts, knownIdentity), partial);
+			includeStrengthFacts, strengthContexts, knownIdentity, includeUnresolvedStrengthFacts), partial);
 	}
 
 	internal async Task<AttendanceStrengthCalendar> ReadStrengthCalendarAsync(Guid yearId, DateTime start, DateTime end,
@@ -81,6 +82,12 @@ internal sealed record AttendanceReportSliceRequest(Guid StandardId, Guid Divisi
 internal sealed record AttendanceReportSlice(Guid StandardId, Guid DivisionId, List<AttendanceSummaryDto> Rows, List<AttendanceDatedStrengthFact>? StrengthFacts);
 internal sealed record AttendanceReportBatch(List<AttendanceReportSlice> Slices, HashSet<Guid> PartialEnrollmentIds);
 internal sealed record AttendanceDatedStrengthFact(Guid StudentId, Guid EnrollmentId, Guid StandardId, Guid DivisionId, DateTime Date,
-	bool DatedPlacement, bool Submitted, bool MarkConflict, AttendanceStatus Status, bool ApprovedLeave, double PresentCredit, double DenominatorCredit);
+	bool DatedPlacement, bool Submitted, bool MarkConflict, AttendanceStatus Status, bool ApprovedLeave, double PresentCredit, double DenominatorCredit)
+{
+	public bool ExpectedForPercentage { get; init; }
+	public bool RecordedForPercentage { get; init; }
+	public bool ProvisionalForPercentage { get; init; }
+	public bool RegisterExpected { get; init; } = true;
+}
 internal sealed record AttendanceStrengthCalendar(IReadOnlyDictionary<Guid, AttendanceApplicabilityContext> Contexts,
 	IReadOnlyDictionary<Guid, HashSet<DateTime>> ApplicableDays);

@@ -33,8 +33,9 @@ public class StudentSetupAccess(
 		["public-inquiry-links"] = (ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.View, ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add),
 		["gr-number"] = (ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View, ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Add),
 		["roll-number"] = (ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View, ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Add),
+		["i-card-templates"] = (ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.View, ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.Add),
 		["houses"] = (ShikshaMitraSubmodulePermissions.Students.Records_HouseManagement.View, ShikshaMitraSubmodulePermissions.Students.Records_HouseManagement.Add),
-		["records-policy"] = (ShikshaMitraSubmodulePermissions.Students.Records_Settings.View, ShikshaMitraSubmodulePermissions.Students.Records_Settings.Add)
+		["certificate-settings"] = (ShikshaMitraSubmodulePermissions.Students.Records_CertificateTemplates.View, ShikshaMitraSubmodulePermissions.Students.Records_CertificateTemplates.Add)
 	};
 	public sealed record Context(AcademicYear Year, Guid? MediumId, Guid? StandardId,
 		Guid? BoardId = null, Guid? StageId = null, bool CanManageYear = false);

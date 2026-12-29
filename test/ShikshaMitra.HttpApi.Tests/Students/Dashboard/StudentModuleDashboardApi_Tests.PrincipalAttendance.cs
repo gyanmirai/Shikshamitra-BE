@@ -124,7 +124,14 @@ public partial class StudentModuleDashboardApi_Tests
 			outOfScope.Availability.ShouldBe("noExpected");
 			outOfScope.StudentAttendance.ShouldBeNull();
 			var admin = JsonSerializer.SerializeToElement(await ReadAsync("admin"), JsonOptions);
-			(admin.TryGetProperty("studentAttendance", out var adminTotals) && adminTotals.ValueKind != JsonValueKind.Null).ShouldBeFalse();
+			admin.TryGetProperty("studentAttendance", out var adminTotals).ShouldBeTrue();
+			adminTotals.GetProperty("present").GetInt32().ShouldBe(1);
+			adminTotals.GetProperty("absent").GetInt32().ShouldBe(2);
+			adminTotals.GetProperty("onApprovedLeave").GetInt32().ShouldBe(1);
+			adminTotals.GetProperty("expectedStudents").GetInt32().ShouldBe(6);
+			adminTotals.GetProperty("markedStudents").GetInt32().ShouldBe(4);
+			adminTotals.GetProperty("notMarkedStudents").GetInt32().ShouldBe(2);
+			admin.GetProperty("href").GetString()!.ShouldNotContain("status=");
 		});
 	}
 }

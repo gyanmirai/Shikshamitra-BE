@@ -333,8 +333,20 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		(await denied.Content.ReadAsStringAsync()).ShouldContain(UserScopeErrorCodes.AccessDenied);
 	}
 
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Retired_records_policy_settings_routes_are_unavailable()
+	{
+		var actor = await CreateActorAsync(tenantWide: true);
+		using var client = AsActor(actor, "Students.Records.Settings.View,Students.Records.Settings.Add");
+		const string root = "/api/students/records/settings";
+		(await client.GetAsync(root)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await client.GetAsync(root + "/roles")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await client.PutAsJsonAsync(root + "/draft", new { })).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await client.PostAsJsonAsync(root + "/preview", new { })).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await client.PostAsJsonAsync(root + "/publish", new { })).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+	}
+
 	[Theory, TestTier(TestTraits.Tiers.Critical)]
-	[InlineData("settings/publish", "Students.Records.Settings.View")]
 	[InlineData("changes/{id}/approve", "Students.Records.Changes.View")]
 	[InlineData("transitions/{id}/apply", "Students.Records.Transitions.View")]
 	[InlineData("guardian-access/reviews/{id}/resolve", "Students.Records.GuardianAccess.View")]

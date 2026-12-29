@@ -25,7 +25,8 @@ public class StudentRecordsPermissionMenu_Tests
 		bundle.Permissions.ShouldBe(expected);
 		bundle.DisplayNames.Keys.ShouldBe(expected);
 		var all = registry.Values.SelectMany(item => item.Permissions).ToArray();
-		all.Length.ShouldBe(119);
+		all.Length.ShouldBe(116);
+		registry.ShouldNotContainKey("Students.Records.Settings");
 		all.Distinct().Count().ShouldBe(all.Length);
 	}
 }

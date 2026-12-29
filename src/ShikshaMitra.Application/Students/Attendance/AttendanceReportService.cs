@@ -67,7 +67,8 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 
 	private async Task<List<AttendanceReportSlice>> BuildAuthorizedAsync(Guid yearId, DateTime start, DateTime end,
 		IReadOnlyCollection<AttendanceReportSliceRequest> requests, bool includeDaily, bool includeStrengthFacts = false,
-		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? strengthContexts = null, AttendanceReportIdentity? knownIdentity = null)
+		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? strengthContexts = null, AttendanceReportIdentity? knownIdentity = null,
+		bool includeUnresolvedStrengthFacts = false)
 	{
 		var contexts = strengthContexts ?? await applicability.LoadManyAsync(yearId, requests.Select(request => (request.StandardId, request.DivisionId)).Distinct().ToArray(), start, end);
 		var ids = requests.SelectMany(request => request.Members).Select(member => member.StudentId).Distinct().ToArray();
@@ -90,7 +91,7 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 		{
 			List<AttendanceDatedStrengthFact>? strengthFacts = includeStrengthFacts ? [] : null;
 			var rows = BuildRows(yearId, request.StandardId, request.DivisionId, start, end, request.Members, includeDaily,
-				contexts[request.DivisionId], identities, recordsByPath[(request.StandardId, request.DivisionId)], strengthFacts);
+				contexts[request.DivisionId], identities, recordsByPath[(request.StandardId, request.DivisionId)], strengthFacts, includeUnresolvedStrengthFacts);
 			return new AttendanceReportSlice(request.StandardId, request.DivisionId, rows, strengthFacts);
 		}).ToList();
 	}
@@ -98,7 +99,7 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 	private List<AttendanceSummaryDto> BuildRows(Guid yearId, Guid standardId, Guid divisionId, DateTime start, DateTime end,
 		IReadOnlyCollection<StudentEnrollment> members, bool includeDaily, AttendanceApplicabilityContext context,
 		IReadOnlyDictionary<Guid, AttendanceReportIdentity> identities, IEnumerable<AttendanceReportRecord> records,
-		List<AttendanceDatedStrengthFact>? strengthFacts)
+		List<AttendanceDatedStrengthFact>? strengthFacts, bool includeUnresolvedStrengthFacts)
 	{
 		var options = new AttendancePolicyOptions();
 		var currentSchoolDate = AttendanceSchoolDate.Today(options, Clock.Now);
@@ -124,24 +125,29 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 				var recordedApplicability = record?.Submitted == true && entry?.ExpectedAtSubmission.HasValue == true;
 				var eligible = recordedApplicability ? entry!.ExpectedAtSubmission!.Value : memberExpected && applicable.IsExpected && date <= currentSchoolDate;
 				var expected = eligible && !(record?.Submitted == true && entry?.ExcludedFromPercentage == true);
+				var recorded = !ambiguous && record?.Submitted == true && expected && entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent;
+				var provisional = ambiguous || expected && (record?.Submitted != true || entry?.HasPolicySnapshot != true) || !member.AttendanceStartDate.HasValue ||
+					!recordedApplicability && memberExpected && date <= currentSchoolDate && applicable.IsProvisional;
 				if (strengthFacts != null)
 				{
-					if (!eligible) continue;
+					// The strength exports still consume only applicable facts. Analytics can also detect dates
+					// with confirmed membership but unknown applicability instead of inventing missing registers.
+					if (!eligible && !(includeUnresolvedStrengthFacts && memberExpected && !recordedApplicability && date <= currentSchoolDate && applicable.IsProvisional)) continue;
 					var submitted = record?.Submitted == true;
 					var hasCredit = submitted && expected && entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent;
 					strengthFacts.Add(new(student.Id, member.Id, standardId, divisionId, date, memberExpected, submitted, ambiguous,
 						submitted ? entry?.Status ?? AttendanceStatus.Pending : AttendanceStatus.Pending,
 						submitted && entry?.HasApprovedLeave == true,
 						hasCredit ? entry!.PresentCredit ?? (entry.Status == AttendanceStatus.Present ? 1 : 0) : 0,
-						hasCredit ? entry!.DenominatorCredit : 0));
+						hasCredit ? entry!.DenominatorCredit : 0) { ExpectedForPercentage = expected,
+						RecordedForPercentage = recorded, ProvisionalForPercentage = provisional, RegisterExpected = eligible });
 					continue;
 				}
 				daily!.Add(new() { Date = date, Status = entry?.Status ?? AttendanceStatus.Pending, Late = entry?.Late ?? false,
 					HalfDay = entry?.HalfDay ?? false, HasApprovedLeave = entry?.HasApprovedLeave ?? false, Remarks = entry?.Remarks, Expected = expected,
-					Recorded = !ambiguous && record?.Submitted == true && expected && entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent,
+					Recorded = recorded,
 					PresentCredit = entry?.PresentCredit ?? (entry?.Status == AttendanceStatus.Present ? 1 : 0), DenominatorCredit = entry?.DenominatorCredit ?? 1,
-					IsProvisional = ambiguous || expected && (record?.Submitted != true || entry?.HasPolicySnapshot != true) || !member.AttendanceStartDate.HasValue ||
-						!recordedApplicability && memberExpected && date <= currentSchoolDate && applicable.IsProvisional,
+					IsProvisional = provisional,
 					ExclusionReason = ambiguous ? "Conflicting historical attendance records require review" : expected ? null : record?.Submitted == true && entry?.ExcludedFromPercentage == true ? "Approved leave excluded by recorded policy" : !memberExpected ? "No confirmed attendance membership" : date > currentSchoolDate ? "Future date" : applicable.Reason });
 			}
 			if (daily == null) continue;

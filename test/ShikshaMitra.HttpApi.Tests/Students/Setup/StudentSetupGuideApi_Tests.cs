@@ -52,7 +52,6 @@ public partial class StudentSetupGuideApi_Tests(InitialSetupTestFactory factory)
 		repeated.GetProperty("firstVisit").GetBoolean().ShouldBeFalse();
 		repeated.GetProperty("firstVisitedAt").GetString().ShouldBe(firstVisitedAt);
 		(await ReadAsync(first, StateUrl(school))).GetProperty("settings").EnumerateArray()
-			.Where(x => x.GetProperty("key").GetString() != "records-policy")
 			.ShouldAllBe(x => x.GetProperty("configurationState").GetString() != "configured");
 		(await ReadAsync(second, Base + "/visit-status")).GetProperty("hasVisitedConfiguration").GetBoolean().ShouldBeTrue();
 	}
@@ -98,9 +97,9 @@ public partial class StudentSetupGuideApi_Tests(InitialSetupTestFactory factory)
 		var school = await SeedAsync(); var otherYear = await AddYearAsync(school); using var client = As(school);
 		var initial = await ReadAsync(client, StateUrl(school));
 		var saved = await SendAsync(client, HttpMethod.Put, StateUrl(school) + "/progress",
-			Progress(initial, "records", "houses", ["records-policy"]));
+			Progress(initial, "records", "houses", ["certificate-settings"]));
 		saved.GetProperty("currentSettingKey").GetString().ShouldBe("houses");
-		saved.GetProperty("deferredSettingKeys").EnumerateArray().Single().GetString().ShouldBe("records-policy");
+		saved.GetProperty("deferredSettingKeys").EnumerateArray().Single().GetString().ShouldBe("certificate-settings");
 		(await client.PutAsJsonAsync(StateUrl(school) + "/progress", Progress(initial, "review", null))).StatusCode.ShouldBe(HttpStatusCode.Conflict);
 		var review = await SendAsync(client, HttpMethod.Put, StateUrl(school) + "/progress", Progress(saved, "review", null, finish: true));
 		review.GetProperty("reviewedAt").ValueKind.ShouldBe(JsonValueKind.String);
@@ -124,7 +123,7 @@ public partial class StudentSetupGuideApi_Tests(InitialSetupTestFactory factory)
 		Setting(empty, "houses").GetProperty("configurationState").GetString().ShouldBe("empty");
 		Setting(empty, "admission-forms").GetProperty("canView").GetBoolean().ShouldBeFalse();
 		Setting(empty, "admission-forms").GetProperty("configurationState").GetString().ShouldBe("unavailable");
-		empty.GetProperty("settings").GetArrayLength().ShouldBe(9);
+		empty.GetProperty("settings").GetArrayLength().ShouldBe(10);
 		await InAsync(school.TenantId, async services => {
 			await services.GetRequiredService<IRepository<HouseSettings, Guid>>().InsertAsync(new HouseSettings(Guid.NewGuid(), "Red house", "#123456", school.MediumId) { TenantId = school.TenantId }, true);
 		});
@@ -143,6 +142,10 @@ public partial class StudentSetupGuideApi_Tests(InitialSetupTestFactory factory)
 		var initial = await ReadAsync(client, StateUrl(school));
 		(await client.PutAsJsonAsync(StateUrl(school) + "/progress", Progress(initial, "records", "admission-forms"))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await client.PutAsJsonAsync(StateUrl(school) + "/progress", Progress(initial, "welcome", null, finish: true))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var allKeys = StudentSetupKeys.SettingStages.Keys.ToArray();
+		(await client.PutAsJsonAsync(StateUrl(school) + "/progress", Progress(initial, "review", null, [.. allKeys, "unknown"]))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var completeDeferrals = await SendAsync(client, HttpMethod.Put, StateUrl(school) + "/progress", Progress(initial, "review", null, allKeys));
+		completeDeferrals.GetProperty("deferredSettingKeys").GetArrayLength().ShouldBe(StudentSetupKeys.SettingCount);
 		var noScope = await SeedAsync(withScope: false); using var restricted = As(noScope);
 		(await restricted.GetAsync(StateUrl(noScope))).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}

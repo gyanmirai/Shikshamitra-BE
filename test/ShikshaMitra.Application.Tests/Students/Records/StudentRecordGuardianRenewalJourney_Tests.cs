@@ -73,14 +73,11 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		previousLink.UserId.ShouldBe(parentId); siblingLink.UserId.ShouldBe(parentId);
 		(await guardians.GetReviewsAsync(studentId)).ShouldBeEmpty();
 
-		// Use the real settings owner to update the existing school configuration, rather than inserting a second school row.
-		var settings = GetRequiredService<IStudentRecordsSettingsAppService>();
-		var configuration = await settings.GetAsync(null);
-		var policy = StudentRecordsPolicy.FromJson(configuration.EffectivePolicy.ToJson());
+		// Seed the existing policy storage, including a new immutable version for the fixture.
+		var policy = (await WithUnitOfWorkAsync(() => GetRequiredService<StudentRecordsPolicyResolver>().ResolveAsync(null))).Policy;
 		policy.GuardianAccess.OnApprovedChange = mode;
 		policy.Changes["Guardian"].Mode = "Approval"; policy.Changes["Guardian"].Stages = [new() { RoleNames = ["admin"] }];
-		configuration = await settings.SaveDraftAsync(new() { ConcurrencyStamp = configuration.ConcurrencyStamp, Policy = policy });
-		configuration = await settings.PublishAsync(new() { ConcurrencyStamp = configuration.ConcurrencyStamp! });
+		var publishedVersionId = await PublishDirectoryPolicyAsync(policy);
 
 		var changes = GetRequiredService<IStudentRecordChangeAppService>();
 		var before = await changes.GetSnapshotAsync(studentId, "family");
@@ -91,15 +88,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			StudentId = studentId, Section = "family", ClientKey = Guid.NewGuid().ToString("N"),
 			Reason = "Verified guardian phone correction requires an access review", ExpectedSnapshot = before.Snapshot, Payload = JsonSerializer.SerializeToElement(payload)
 		});
-		request.Status.ShouldBe("Pending"); request.PolicyVersionId.ShouldBe(configuration.PublishedVersionId);
+		request.Status.ShouldBe("Pending"); request.PolicyVersionId.ShouldBe(publishedVersionId);
 		(await changes.GetSnapshotAsync(studentId, "family")).Snapshot.ShouldBe(before.Snapshot);
 		(await guardians.GetReviewsAsync(studentId)).ShouldBeEmpty();
 		(await guardians.GetLinksAsync(studentId)).Single().LinkId.ShouldBe(previousLink.LinkId);
 
 		// A later school setting cannot change the access action already captured by the submitted request.
 		policy.GuardianAccess.OnApprovedChange = mode == "SuspendUntilReview" ? "KeepUntilReview" : "SuspendUntilReview";
-		configuration = await settings.SaveDraftAsync(new() { ConcurrencyStamp = configuration.ConcurrencyStamp, Policy = policy });
-		await settings.PublishAsync(new() { ConcurrencyStamp = configuration.ConcurrencyStamp! });
+		await PublishDirectoryPolicyAsync(policy);
 		var reviewerId = Guid.NewGuid();
 		await EnsureTestIdentityUserAsync(reviewerId, $"guardian-journey-reviewer-{reviewerId:N}");
 		await WithUnitOfWorkAsync(async () =>

@@ -16,7 +16,6 @@ public static class StudentPermissionCompatibility
 			["Students.Admissions.Workflows.Approve"] = [ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Add],
 			["Students.Admissions.Workflows.ManageGovernance"] = [ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Add],
 			["Students.Admissions.Workflows.Rollback"] = [ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Add],
-			["Students.Records.Settings.Publish"] = [ShikshaMitraSubmodulePermissions.Students.Records_Settings.Add],
 			["Students.Records.Changes.Create"] = [ShikshaMitraSubmodulePermissions.Students.Records_Changes.Add],
 			["Students.Records.Changes.Approve"] = [ShikshaMitraSubmodulePermissions.Students.Records_Changes.Add],
 			["Students.Records.Changes.Cancel"] = [ShikshaMitraSubmodulePermissions.Students.Records_Changes.Add, ShikshaMitraSubmodulePermissions.Students.Records_Changes.Delete],

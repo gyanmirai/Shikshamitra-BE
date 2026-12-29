@@ -20,7 +20,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 /// <summary>Batch projection of existing admission progress; never mutates workflow state.</summary>
 [RemoteService(false)]
-public class AdmissionPipelineReadService : ApplicationService, ITransientDependency
+public partial class AdmissionPipelineReadService : ApplicationService, ITransientDependency
 {
 	private readonly IRepository<AdmissionApplicant, Guid> applicants;
 	private readonly IRepository<AdmissionInquiry, Guid> inquiries;
@@ -311,6 +311,22 @@ public class AdmissionPipelineReadService : ApplicationService, ITransientDepend
 	{
 		var applicationQuery = await access.GetScopedApplicationsAsync();
 		applicationQuery = (await workspace.ProjectAsync(applicationQuery)).Where(row => !row.HasReachedDecision).Select(row => row.Application);
+		if (input.DashboardWorkflowId.HasValue)
+			applicationQuery = applicationQuery.Where(row => row.WorkflowDefinitionId == input.DashboardWorkflowId);
+		if (input.DashboardStageDefinitionIds.Count > 0 && input.DashboardUnassignedStage)
+			throw new BusinessException(AdmissionApplicationErrorCodes.InvalidCurrentStage);
+		if (input.DashboardStageDefinitionIds.Count > 0)
+		{
+			var selectedStages = await stages.GetQueryableAsync();
+			var selectedIds = input.DashboardStageDefinitionIds.ToArray();
+			applicationQuery = applicationQuery.Where(row => selectedStages.Any(stage => stage.Id == row.CurrentStageInstanceId &&
+				Enumerable.Contains(selectedIds, stage.DefinitionStageId)));
+		}
+		if (input.DashboardUnassignedStage)
+		{
+			var currentStages = await stages.GetQueryableAsync();
+			applicationQuery = applicationQuery.Where(row => !currentStages.Any(stage => stage.Id == row.CurrentStageInstanceId));
+		}
 		if (input.DivisionId.HasValue)
 			applicationQuery = await LazyServiceProvider.LazyGetRequiredService<AdmissionDashboardQueryService>()
 				.ApplyAsync(applicationQuery, activeOnly: false, pendingDecisionOnly: false, divisionId: input.DivisionId);

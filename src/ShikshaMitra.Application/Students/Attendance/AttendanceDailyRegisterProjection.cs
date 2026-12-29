@@ -16,6 +16,7 @@ namespace ShikshaMitra.Students.Attendance;
 public sealed record AttendanceDailyRegisterState(Guid StandardId, Guid DivisionId, int ExpectedStudents, string Status, bool Provisional)
 {
 	internal IReadOnlyList<AttendanceDailyStudentMark> StudentMarks { get; init; } = [];
+	internal IReadOnlyList<Guid> ExpectedStudentIds { get; init; } = [];
 	internal bool IsMarkable { get; init; }
 }
 
@@ -92,6 +93,7 @@ public class AttendanceDailyRegisterProjection(IRepository<StudentEnrollment, Gu
 			var options = policyByDivision[path.DivisionId]; var schoolToday = AttendanceSchoolDate.Today(options, Clock.Now);
 			var calendar = contexts[path.DivisionId]; var rows = new List<AttendanceRosterRevisionRow>(); var review = false; var visibleExpected = 0;
 			var studentMarks = includeStudentMarks && day?.IsSubmitted == true ? new List<AttendanceDailyStudentMark>() : null;
+			var expectedStudentIds = includeStudentMarks ? new List<Guid>() : null;
 			foreach (var enrollment in memberIds[path.DivisionId].Select(id => candidateById[id]))
 			{
 				var submittedMember = day?.IsSubmitted == true && recorded.Any(e => e.EnrollmentId == enrollment.Id && e.ExpectedAtSubmission == true);
@@ -108,7 +110,11 @@ public class AttendanceDailyRegisterProjection(IRepository<StudentEnrollment, Gu
 					submittedMember || !visible && savedMember,
 					observationsByEnrollment[enrollment.Id].Any(e => e.SchoolDate == date && e.AttendanceDayId != day?.Id), calendar.For(enrollment.Id, date, schoolToday).IsExpected);
 				rows.Add(new(enrollment, expected, calendar.For(enrollment.Id, date, schoolToday).ScheduleLabel, leave));
-				if (visible && expected) visibleExpected++;
+				if (visible && expected)
+				{
+					visibleExpected++;
+					expectedStudentIds?.Add(enrollment.StudentId);
+				}
 				if (day?.IsSubmitted == true && entry != null) review |= AttendanceEntryRules.NeedsCreditCorrection(entry, leave, options);
 				if (studentMarks != null && entry != null && entry.EnrollmentId == enrollment.Id && AttendanceRosterService.HasRecordedAttendance(entry))
 					studentMarks.Add(new(enrollment.StudentId, entry.Status, entry.Status == AttendanceStatus.Absent && leave != null));
@@ -118,7 +124,8 @@ public class AttendanceDailyRegisterProjection(IRepository<StudentEnrollment, Gu
 			var schoolDay = calendar.For(Guid.Empty, date, schoolToday);
 			result.Add(new(path.StandardId, path.DivisionId, visibleExpected, day?.IsSubmitted == true ? review ? "review" : "submitted" : day == null ? "missing" : "draft",
 				day?.IsSubmitted != true && schoolDay.IsProvisional) {
-				StudentMarks = studentMarks ?? [], IsMarkable = date <= schoolToday && schoolDay.IsExpected && day?.IsLocked != true
+				StudentMarks = studentMarks ?? [], ExpectedStudentIds = expectedStudentIds ?? [],
+				IsMarkable = date <= schoolToday && schoolDay.IsExpected && day?.IsLocked != true
 			});
 		}
 		return result;

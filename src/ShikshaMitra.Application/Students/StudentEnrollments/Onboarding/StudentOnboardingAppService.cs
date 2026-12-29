@@ -137,6 +137,18 @@ public partial class StudentOnboardingAppService
 	public async Task<PagedResultDto<StudentOnboardingCaseDto>> GetListAsync(StudentOnboardingListInput input)
 	{
 		var query = await GetScopedCasesAsync();
+		if (input.DashboardActivity != null)
+		{
+			if (input.DashboardActivity != "setupCompleted" || !input.AcademicYearId.HasValue)
+				throw new BusinessException("Students:Admissions:InvalidReport");
+			var ids = await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Dashboard.StudentAdminDashboardActivityAppService>()
+				.GetMetricIdsAsync(input.DashboardActivity, new ShikshaMitra.Students.Dashboard.StudentAdminDashboardActivityInput
+				{
+					AcademicYearId = input.AcademicYearId.Value, BoardId = input.BoardId, MediumId = input.MediumId,
+					StandardId = input.StandardId, DivisionId = input.DivisionId, From = input.ActivityFrom, To = input.ActivityTo
+				});
+			query = query.Where(row => ids.Contains(row.Id));
+		}
 		if (input.EnteredToday == true)
 		{
 			var fromUtc = DateTime.SpecifyKind(
@@ -167,12 +179,14 @@ public partial class StudentOnboardingAppService
 				join application in applications on onboarding.ApplicationId equals application.Id
 				join student in students on onboarding.StudentId equals student.Id
 				where application.ApplicationNumber.ToLower().Contains(search) ||
-				      (student.FirstName != null && student.FirstName.ToLower().Contains(search)) ||
-				      (student.LastName != null && student.LastName.ToLower().Contains(search))
+				      (input.DashboardActivity == null
+					      ? (student.FirstName != null && student.FirstName.ToLower().Contains(search)) ||
+					        (student.LastName != null && student.LastName.ToLower().Contains(search))
+					      : ((student.FirstName ?? "") + " " + (student.LastName ?? "")).Trim().ToLower().Contains(search))
 				select onboarding;
 		}
 
-		query = await FilterDashboardQueueAsync(query, input.DashboardQueue);
+		query = await FilterDashboardQueueAsync(query, input.DashboardQueue, academicYearId: input.AcademicYearId);
 		query = await FilterPendingTaskAsync(query, input.PendingTask);
 		var worklist = await GetWorklistQueryAsync(query, input);
 		var originals = LazyServiceProvider.LazyGetRequiredService<StudentOnboardingPhysicalOriginals>();

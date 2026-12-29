@@ -170,11 +170,7 @@ public sealed partial class StudentRecordMidnightSchedule_Tests
 		await PostAsync<StudentLegacyOverrideDto>(reviewer, $"/api/students/records/directory/legacy-overrides/{legacy.Id}/approve", new DecideStudentLegacyOverrideDto { ConcurrencyStamp = legacy.ConcurrencyStamp, Remarks = "Synthetic source register reviewed" });
 		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Status"].Mode = "Direct"; policy.Changes["Correction"].Mode = "Direct";
 		policy.Transitions.OutcomeChecks["Withdraw"].RequireFinanceClearance = false;
-		var settings = await GetAsync<StudentRecordsSettingsDto>(actor, "/api/students/records/settings");
-		using var save = await actor.PutAsJsonAsync("/api/students/records/settings/draft", new SaveStudentRecordsSettingsDto { Policy = policy, ConcurrencyStamp = settings.ConcurrencyStamp }, JsonOptions);
-		save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
-		var draft = (await save.Content.ReadFromJsonAsync<ShikshaMitra.Common.Responses.Result<StudentRecordsSettingsDto>>(JsonOptions))!.Data!;
-		await PostAsync<StudentRecordsSettingsDto>(actor, "/api/students/records/settings/publish", new PublishStudentRecordsSettingsDto { ConcurrencyStamp = draft.ConcurrencyStamp! });
+		await PublishPolicyFixtureAsync(policy);
 	}
 
 	private static StudentRecordTransitionBatchInput WithdrawalCommand(Fixture fixture, DateTime leaving) => new()

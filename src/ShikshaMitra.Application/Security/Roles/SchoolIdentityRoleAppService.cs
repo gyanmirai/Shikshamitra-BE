@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.Permissions;
 using Volo.Abp;
+using Volo.Abp.Application.Dtos;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
@@ -34,6 +35,14 @@ public class SchoolIdentityRoleAppService : IdentityRoleAppService
 		this.employees = employees;
 		this.deletionLock = deletionLock;
 		this.dataFilter = dataFilter;
+	}
+
+	public override Task<PagedResultDto<IdentityRoleDto>> GetListAsync(GetIdentityRolesInput input)
+	{
+		if (!string.IsNullOrWhiteSpace(input.Filter))
+			input.Filter = RoleManager.NormalizeKey(input.Filter);
+
+		return base.GetListAsync(input);
 	}
 
 	[Authorize(IdentityPermissions.Roles.Create)]

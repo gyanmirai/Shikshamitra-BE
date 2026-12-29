@@ -78,11 +78,11 @@ public class StudentRecordsAccessService(
 	private async Task<IQueryable<Student>> FilterProfileEligibleStudentsAsync(IQueryable<Student> query, bool allowProvisioning)
 	{
 		var eligibleIds = await GetOnboardingEligibleStudentIdsAsync();
-		var overrideQuery = await overrides.GetQueryableAsync();
+		var overrideQuery = StudentRecordLegacyOverride.ForRecordAccess(await overrides.GetQueryableAsync());
 		var caseQuery = await cases.GetQueryableAsync();
 		var enrollmentQuery = await enrollments.GetQueryableAsync();
 		return query.Where(student => eligibleIds.Contains(student.Id) ||
-			overrideQuery.Any(item => item.TenantId == CurrentTenant.Id && item.StudentId == student.Id && item.Status == "Approved") ||
+			overrideQuery.Any(item => item.TenantId == CurrentTenant.Id && item.StudentId == student.Id) ||
 			allowProvisioning && caseQuery.Any(item => item.TenantId == CurrentTenant.Id && item.StudentId == student.Id &&
 				item.Status == StudentOnboardingStatus.Provisioning && item.StudentEnrollmentId.HasValue && enrollmentQuery.Any(enrollment =>
 					enrollment.TenantId == CurrentTenant.Id && enrollment.Id == item.StudentEnrollmentId && enrollment.StudentId == student.Id && enrollment.IsActive)));
@@ -102,8 +102,8 @@ public class StudentRecordsAccessService(
 			.Select(x => (bool?)(x.Status == StudentOnboardingStatus.Completed)).OrderByDescending(x => x));
 		if (completed.HasValue)
 			return new(student, "Full", completed.Value ? "CompletedOnboarding" : "ActivatedOnboarding", placementEditable, policy);
-		var overrideQuery = await overrides.GetQueryableAsync();
-		if (await AsyncExecuter.AnyAsync(overrideQuery.Where(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.Status == "Approved")))
+		var overrideQuery = StudentRecordLegacyOverride.ForRecordAccess(await overrides.GetQueryableAsync());
+		if (await AsyncExecuter.AnyAsync(overrideQuery.Where(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId)))
 			return new(student, "Full", "LegacyOverride", placementEditable, policy);
 		var provisioning = await AsyncExecuter.AnyAsync(caseQuery.Where(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId &&
 			x.Status == StudentOnboardingStatus.Provisioning && x.StudentEnrollmentId.HasValue && enrollmentQuery.Any(e =>

@@ -16,5 +16,8 @@ public class StudentRecordLegacyOverrideConfiguration : IEntityTypeConfiguration
 		builder.Property(x => x.DecisionRemarks).HasMaxLength(2000);
 		builder.Property(x => x.Status).HasMaxLength(20).IsRequired();
 		builder.HasIndex(x => new { x.TenantId, x.StudentId, x.Status }).IsUnique().HasFilter("\"Status\" IN ('Pending', 'Approved') AND \"IsDeleted\" = false");
+		builder.HasIndex(x => new { x.TenantId, x.StudentId }).IsUnique()
+			.HasDatabaseName("IX_AppStudentRecordLegacyOverrides_MigrationVerified")
+			.HasFilter("\"Status\" = 'MigrationVerified' AND \"IsDeleted\" = false");
 	}
 }

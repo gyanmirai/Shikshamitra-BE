@@ -28,7 +28,7 @@ public sealed record SalaryTdsInput(
 	[property: JsonRequired] decimal AnnualSalary,
 	[property: JsonRequired] decimal PriorWithholding,
 	[property: JsonRequired] bool ConfirmedResidentSalaryOnly,
-	Guid? RuleId = null);
+	[property: JsonRequired] Guid RuleId);
 
 public sealed record SalaryTdsPreviewRequest(string Month,
 	[property: JsonRequired] decimal AnnualSalary, [property: JsonRequired] decimal PriorWithholding);

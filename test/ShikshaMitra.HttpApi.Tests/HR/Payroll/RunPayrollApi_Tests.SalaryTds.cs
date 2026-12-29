@@ -68,9 +68,16 @@ public partial class RunPayrollApi_Tests
 		{
 			Month = "2026-06", EmployeeId = employee.Id, Name = "TDS", Amount = 12480m,
 			IsEarning = false, Reason = "Salary income",
-			SalaryTds = new { AnnualSalary = 1675000m, ConfirmedResidentSalaryOnly = true }
+			SalaryTds = new { AnnualSalary = 1675000m, ConfirmedResidentSalaryOnly = true, RuleId = preview.RuleId }
 		}, JsonOptions);
 		omitted.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		using var noRevision = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
+		{
+			Month = "2026-06", EmployeeId = employee.Id, Name = "TDS", Amount = 10000m,
+			IsEarning = false, Reason = "Salary income",
+			SalaryTds = new { AnnualSalary = 1675000m, PriorWithholding = 24800m, ConfirmedResidentSalaryOnly = true }
+		}, JsonOptions);
+		noRevision.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		using var tampered = await PostAsync(1m);
 		tampered.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		// Annual liability 124800 less 24800 already withheld, across June through March.

@@ -34,7 +34,7 @@ internal static class ReviewedSalaryTds
 	/// <returns>Evidence to keep with the line. Leave it off the payslip, exports and public responses.</returns>
 	internal static string Verify(SalaryTdsPolicy? policy, SalaryTdsInput input, string name, decimal amount, Guid? earningComponentId, int year, int month)
 	{
-		if (policy == null || (input.RuleId.HasValue && input.RuleId != policy.Id) || !input.ConfirmedResidentSalaryOnly || name != "TDS" || earningComponentId.HasValue)
+		if (policy == null || input.RuleId != policy.Id || !input.ConfirmedResidentSalaryOnly || name != "TDS" || earningComponentId.HasValue)
 			throw new BusinessException(HRErrorCodes.SalaryTdsReviewRequired);
 		var result = SalaryTdsCalculator.Calculate(policy, year, month, input.AnnualSalary, input.PriorWithholding);
 		if (result.MonthlyTax <= 0m || result.MonthlyTax != amount)

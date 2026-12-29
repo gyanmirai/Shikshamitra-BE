@@ -75,7 +75,7 @@ internal static class PayslipCorrectionLines
 
 	/// <summary>Replaces the editable lines. Lines posted by other HR features stay as they are.</summary>
 	internal static List<PayslipCorrectionLine> Edit(IReadOnlyCollection<PayslipCorrectionLine> current,
-		IReadOnlyCollection<PayslipCorrectionLineDto> edits, string monthYear, DateTime now, Guid? actor, Func<Guid> newId, SalaryTdsPolicy? policy = null)
+		IReadOnlyCollection<PayslipCorrectionLineDto> edits, string monthYear, DateTime now, Guid? actor, Func<Guid> newId, SalaryTdsPolicy? policy)
 	{
 		if (edits.Count > MaximumLines || edits.Any(x => x is null) ||
 			edits.Where(x => x.Id.HasValue).GroupBy(x => x.Id).Any(x => x.Count() > 1))
@@ -100,7 +100,7 @@ internal static class PayslipCorrectionLines
 	}
 
 	private static PayslipCorrectionLine Apply(PayslipCorrectionLine? saved, PayslipCorrectionLineDto edit, string monthYear,
-		DateTime now, Guid? actor, Func<Guid> newId, SalaryTdsPolicy? policy = null)
+		DateTime now, Guid? actor, Func<Guid> newId, SalaryTdsPolicy? policy)
 	{
 		var name = edit.Name?.Trim() ?? string.Empty;
 		var reason = edit.Reason?.Trim() ?? string.Empty;

@@ -39,10 +39,18 @@ Read [api.md](./api.md) before modifying a Flutter request. Keep persisted porta
 
 ## Validation
 
+The backend owns the synthetic [pending elective submission](../../../test/ShikshaMitra.HttpApi.Tests/Academic/Timetable/PortalElectiveContract.json).
+The contract test validates its request and round-trips both DTOs through the web JSON serializer.
+Flutter exercises the same example through its HTTP adapter. For intentional contract changes, review compatibility with installed clients,
+update the example in both repositories and run the comparison below with the two checkouts side by side.
+Run `flutter test test/features/subject_preferences/portal_elective_contract_test.dart` from the mobile root as well.
+
 Run from the backend repository:
 
 ```powershell
 dotnet build src/ShikshaMitra.HttpApi.Host/ShikshaMitra.HttpApi.Host.csproj
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~PortalElectiveContract
+powershell -ExecutionPolicy Bypass -File scripts/testing/verify-mobile-elective-contract.ps1
 dotnet test test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.csproj --filter FullyQualifiedName~MobileAcademicAppService_Tests
 powershell -ExecutionPolicy Bypass -File scripts/docs/validate-docs.ps1 -Module mobile-academics
 git diff --check

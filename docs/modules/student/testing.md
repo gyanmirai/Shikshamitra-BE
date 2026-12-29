@@ -1435,8 +1435,10 @@ Tests use real application services, scope resolution, active database identitie
 Admin regression cases add scoped filter authority without Directory permission, a bounded four-case setup preview, recorded task counts, primary-blocker precedence, and Records dashboard/list reconciliation excluding the requester, wrong stage roles and a prior approver.
 
 Teacher API cases exercise active class assignments, persisted role checks, selected-division results, wrong-division rejection, omitted permission-dependent data, and the Attendance Trend and owning report drill-down scope. Run them with `--filter FullyQualifiedName~StudentModuleDashboardApi_Tests.Teacher`.
+HOD API cases exercise the persisted direct and indirect HR reporting relationships, deduplicate class-wide and division-specific teaching allocations, restrict teacher names and attendance to the selected scope, compare delayed chapter and pending-evaluation totals with their item lists, and enforce date-range validation and feature permissions. Run them with `--filter FullyQualifiedName~StudentModuleDashboardApi_Tests.Hod_dashboard`.
+Common staff API cases compare scoped directory, assigned attendance register, task preview, milestone, and leave-range totals against their owning reads and check dedicated role and destination permission boundaries. Run them with `--filter FullyQualifiedName~StudentModuleDashboardApi_Tests.Common_staff`.
 Attendance parity compares the batched owning projection with individual rosters for missing calendar, working/holiday dates, draft, clean submission and approved-leave/revision changes.
-The scale fixture seeds 50 divisions and checks a constant SQL read count for 1, 10 and 50 requested registers.
+The scale fixture seeds 50 divisions and checks a constant SQL read count for 1, 10 and 50 requested registers. Range register coverage compares results across multiple dates to individual daily snapshots, including the same SQL read count for one day and a date range.
 Option A fixtures compare open Inquiry and Pipeline totals with paginated owning reads, reconcile pipeline stages, and distinguish the not-started subset from the complete pending-register queue. Class tests cover paged totals, active-enrollment Directory parity, duplicate class names, missing and Other gender values, masking and scope.
 Run the owning Attendance API regressions alongside dashboard tests after changing these shared evaluators:
 
@@ -1752,6 +1754,18 @@ The focused branding and governance run passed all 12 cases with no skips on 16 
 `Records_held_promotion_resumes_after_the_batch_blocker_is_approved` checks a Scheduled promotion moves to Held without changing its roster, remains stable on retry, and applies after sibling approval. `Record_postgres_held_promotion_backlog_does_not_starve_another_school` uses the disposable PostgreSQL harness to verify fair selection with 102 older scheduled rows, exclusion of blocked Held rows, another school's actual promotion and later eligibility of a released batch.
 
 ## Concurrent inquiry and family references
+
+For the Admissions worklist and Applicant 360 performance benchmark, run `AdmissionWorklistPerformancePostgres_Tests` from the backend repository. Set `ADMISSION_WORKLIST_TEST_POSTGRES` to a local PostgreSQL connection string with a **fresh** database name beginning with `admission_worklist_tests_`. The benchmark creates that database and refuses existing databases or non-loopback hosts. Use the local test PostgreSQL role with database-create permission. The database contains synthetic school fixtures only and is retained for diagnosis.
+
+```powershell
+# Set ADMISSION_WORKLIST_TEST_POSTGRES to your local test connection string first.
+# A new database name is required for every run.
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~AdmissionWorklistPerformancePostgres_Tests --logger 'console;verbosity=detailed' -m:1
+```
+
+The benchmark uses the HTTP host with test authentication, 240 inquiries and 120 transferred applications, and measures the complete HTTP response body. Each scenario reports its first invocation, 20 subsequent samples, nearest-rank p50/p95/p99, database command duration from `Server-Timing`, command count and HTTP status codes. Four concurrent inquiry reads are measured in five batches. The first invocation per route shares the host with earlier scenarios, so it is not a separate process-cold measurement. Set `ADMISSION_WORKLIST_REQUIRE_TARGET=1` to enforce a p95 below 1,000 ms for each measured scenario after the baseline is established. Run under comparable CPU, memory, logging and database conditions. Normal regression runs skip the PostgreSQL benchmark when the connection environment variable is absent.
+
+Set `ADMISSION_WORKLIST_EXTENDED_ONLY=1` and use a new database name to exercise additional staff mutation routes. The extended fixture adds independent pending sibling and legacy inquiries, plus scheduled follow-ups. It measures each mutation after reading its current concurrency stamp outside the timed request. Retired staff-assignment commands are measured as expected denials. Communications use drafts addressed only to synthetic `example.invalid` contacts, with immediate publishing disabled. Clear the extended-mode variable to return to the core worklist benchmark.
 
 Run `Inquiry_reference_postgres_concurrent_creates_preserve_offering_and_allocate_distinct_numbers` in `ShikshaMitra.HttpApi.Tests` with `STUDENT_RECORDS_APPLICATION_POSTGRES` set to a fresh disposable loopback `records_tests_*` database. Two simultaneous HTTP inquiry captures must both commit with distinct consecutive numbers, matching saved Offering references and distinct families; follow-up captures must continue the existing counters. The test also checks rollback and tenant isolation. Run the existing configured and public inquiry application tests for SQLite compatibility.
 

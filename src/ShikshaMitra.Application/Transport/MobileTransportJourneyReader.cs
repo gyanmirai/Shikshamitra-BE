@@ -110,7 +110,7 @@ public sealed class MobileTransportJourneyReader(
 			var boarding = routeStops.FirstOrDefault(row => row.Id == rider.BoardingStopId);
 			var drop = routeStops.FirstOrDefault(row => row.Id == rider.DropStopId);
 			legs.Add(new(run.Direction, run.RouteName, run.TripName, run.Vehicle, boarding?.Name, drop?.Name,
-				boarding?.Time, drop?.Time, rider.BoardedAt, rider.DroppedAt, RiderStatus(rider), null, null));
+				boarding?.Time, drop?.Time, rider.BoardedAt, rider.DroppedAt, RiderStatus(rider), null));
 		}
 		foreach (var planned in applicable.SelectMany(row => GetAssignedLegs(data, row, date, requireOperatingDay: true))
 			.Where(row => row.Trip != null && !recorded.Any(run => run.ScheduledTripId == row.Trip.Id)))
@@ -128,20 +128,20 @@ public sealed class MobileTransportJourneyReader(
 			legs.Add(new(trip.Direction, route?.RouteName ?? string.Empty, trip.Name, vehicle,
 				pickup ? neighborhood : terminal?.Label ?? "School bus gate", pickup ? terminal?.Label ?? "School bus gate" : neighborhood,
 				pickup ? neighborhoodTime : terminalTime, pickup ? terminalTime : neighborhoodTime, null, null,
-				date < schoolDate ? "NotMarked" : "Scheduled", null, null));
+				date < schoolDate ? "NotMarked" : "Scheduled", null));
 		}
 		return new(date, legs.Count == 0 ? "NoService" : "Active", legs.OrderBy(leg => leg.Direction == "Pickup" ? 0 : 1)
 			.ThenBy(leg => leg.PlannedBoardingTime).ToList());
 	}
 
-	internal static string RiderStatus(TransportAttendanceRider rider) => rider.FlagReason != null ? "Flagged" :
+	internal static string RiderStatus(TransportAttendanceRider rider) =>
 		rider.DidNotRideReason != null ? "DidNotRide" : rider.DroppedAt.HasValue ? "DroppedOff" :
 		rider.BoardedAt.HasValue ? "OnBoard" : "NotMarked";
 
 	private static string CalendarStatus(IReadOnlyList<MobileTransportJourneyLegDto> legs, string direction)
 	{
 		var states = legs.Where(row => row.Direction == direction).Select(row => row.Status).ToHashSet();
-		return new[] { "Flagged", "DidNotRide", "OnBoard", "NotMarked", "Scheduled", "DroppedOff" }.FirstOrDefault(states.Contains) ?? "NoService";
+		return new[] { "DidNotRide", "OnBoard", "NotMarked", "Scheduled", "DroppedOff" }.FirstOrDefault(states.Contains) ?? "NoService";
 	}
 
 	private static IEnumerable<PlannedLeg> GetAssignedLegs(ScopedData data, TransportMemberRouteAssignment assignment,

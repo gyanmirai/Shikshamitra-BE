@@ -31,6 +31,7 @@ public class StudentSetupAccess(
 		["admission-stages"] = (ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.View, ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Add),
 		["admission-offerings"] = (ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.View, ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add),
 		["public-inquiry-links"] = (ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.View, ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add),
+		["assessment-slots"] = (ShikshaMitraSubmodulePermissions.Students.AdmissionAssessments.View, ShikshaMitraSubmodulePermissions.Students.AdmissionAssessments.ManageSessions),
 		["gr-number"] = (ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View, ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Add),
 		["roll-number"] = (ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View, ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Add),
 		["i-card-templates"] = (ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.View, ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.Add),

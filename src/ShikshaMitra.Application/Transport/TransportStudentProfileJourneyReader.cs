@@ -18,7 +18,7 @@ public class TransportStudentProfileJourneyReader(
 {
 	internal sealed record AttendanceRow(Guid RunId, DateOnly Date, Guid TripId, string Direction, TransportAttendanceRider Rider)
 	{
-		internal string Status => Rider.FlagReason != null ? "Flagged" : Rider.DroppedAt.HasValue ? "DroppedOff" :
+		internal string Status => Rider.DroppedAt.HasValue ? "DroppedOff" :
 			Rider.BoardedAt.HasValue ? "Boarded" : Rider.DidNotRideReason != null ? "DidNotRide" : "NotRecorded";
 	}
 
@@ -102,7 +102,7 @@ public class TransportStudentProfileJourneyReader(
 			{
 				"DroppedOff" => actual.Rider.DroppedAt,
 				"Boarded" => actual.Rider.BoardedAt,
-				"Flagged" or "DidNotRide" => actual.Rider.LastMarkedAt,
+				"DidNotRide" => actual.Rider.LastMarkedAt,
 				_ => null
 			};
 			result.Add(new(direction, serviceDate, trip?.Id, pickup ? stopName : terminalName, pickup ? terminalName : stopName,

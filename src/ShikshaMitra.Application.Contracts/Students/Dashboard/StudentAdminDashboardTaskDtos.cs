@@ -10,6 +10,8 @@ public interface IStudentAdminDashboardTasksAppService : IApplicationService
 {
 	Task<StudentAdminDashboardTasksDto> GetAsync(StudentAdminDashboardTasksInput input);
 	Task<StudentAdminDashboardTaskPageDto> GetQueueAsync(string queue, StudentAdminDashboardTaskPageInput input);
+	Task<StudentAdminDashboardTasksDto> GetStaffAsync(StudentAdminDashboardTasksInput input);
+	Task<StudentAdminDashboardTaskPageDto> GetStaffQueueAsync(string queue, StudentAdminDashboardTaskPageInput input);
 }
 
 public class StudentAdminDashboardTasksInput

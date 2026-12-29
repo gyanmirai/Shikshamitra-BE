@@ -31,7 +31,8 @@ public class StudentHodDashboardReader(IUserScopeResolutionRepository scopeRepos
 {
 	private sealed record Path(StudentHodDashboardPathDto Display, Guid BoardId, Guid AssignedSubjectId);
 
-	public async Task<StudentHodDashboardDto> ReadAsync(AcademicYear year, Guid? subjectId, Guid? standardId, Guid? divisionId, DateOnly? requestedDate)
+	public async Task<StudentHodDashboardDto> ReadAsync(AcademicYear year, Guid? subjectId, Guid? standardId, Guid? divisionId,
+		DateOnly? requestedDate, DateOnly? from = null, DateOnly? to = null)
 	{
 		var canViewAttendance = await AuthorizationService.IsGrantedAsync(P.Attendance_MarkAttendance.View) &&
 			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubModulePermissions.Attendance);
@@ -50,10 +51,16 @@ public class StudentHodDashboardReader(IUserScopeResolutionRepository scopeRepos
 		if (date > today)
 			throw new AbpValidationException("Choose today or an earlier attendance date.",
 				[new ValidationResult("Choose today or an earlier attendance date.", ["date"])]);
-		var insideYear = date >= DateOnly.FromDateTime(year.StartDate) && date <= DateOnly.FromDateTime(year.EndDate);
+		var yearStart = DateOnly.FromDateTime(year.StartDate);
+		var yearEnd = DateOnly.FromDateTime(year.EndDate);
+		var insideYear = date >= yearStart && date <= yearEnd;
+		if ((from.HasValue || to.HasValue) && (from is not { } first || to is not { } last ||
+			first < yearStart || last > yearEnd || last > today || last < first || last.DayNumber - first.DayNumber >= 31))
+			throw new AbpValidationException("Choose both dates within the academic year and school date, for up to 31 days.",
+				[new ValidationResult("Choose a valid attendance date range of up to 31 days.", ["from", "to"])]);
 
 		var (department, reportees) = await ReadTeamAsync();
-		var paths = await ReadPathsAsync(year.Id, reportees);
+		var paths = await ReadPathsAsync(year.Id, reportees.Select(teacher => teacher.Id).ToArray());
 		var selected = paths.Where(path =>
 			(!subjectId.HasValue || path.Display.SubjectId == subjectId) &&
 			(!standardId.HasValue || path.Display.StandardId == standardId) &&
@@ -65,6 +72,7 @@ public class StudentHodDashboardReader(IUserScopeResolutionRepository scopeRepos
 			AttendanceAvailability = insideYear ? "available" : "outsideYear",
 			Options = paths.Select(path => path.Display).ToArray()
 		};
+		var teachers = await ReadSelectedTeachersAsync(selected, reportees);
 		var academic = await progress.ReadAsync(year.Id, selected.Select(path => new StudentHodAcademicPath(path.Display.StandardId,
 			path.Display.DivisionId, path.Display.SubjectId, path.Display.MediumId, path.AssignedSubjectId)).ToArray(),
 			canViewProgress, canViewEvaluations);
@@ -75,14 +83,37 @@ public class StudentHodDashboardReader(IUserScopeResolutionRepository scopeRepos
 			return new StudentHodDashboardRowDto(row.StandardId, row.StandardName, row.DivisionId, row.DivisionName, row.SubjectId,
 				row.SubjectName, row.MediumId, row.MediumName, row.BoardName, metrics?.CompletedChapters, metrics?.TotalChapters,
 				metrics?.PendingEvaluations, metrics?.BehindChapters, metrics?.PendingTasks?.Select(task =>
-					new StudentHodDashboardTaskDto(task.Id, task.Title, task.Kind, task.PendingCount)).ToArray());
+					new StudentHodDashboardTaskDto(task.Id, task.Title, task.Kind, task.PendingCount)).ToArray())
+			{
+				Teachers = teachers[path], BehindChapterItems = metrics?.BehindChapterItems
+			};
 		}).ToArray();
-		if (canViewAttendance && insideYear && selected.Length != 0)
-			result.Registers = await ReadRegistersAsync(year.Id, date, selected);
+		result.ReportingTeachers = result.Rows.SelectMany(row => row.Teachers).DistinctBy(teacher => teacher.Id)
+			.OrderBy(teacher => teacher.Name).ThenBy(teacher => teacher.Id).ToArray();
+		if (canViewAttendance && selected.Length != 0)
+		{
+			var registerPaths = selected.Select(path => (path.Display.StandardId, path.Display.DivisionId)).Distinct().ToArray();
+			var snapshots = from.HasValue && to.HasValue
+				? await attendance.ReadRangeAsync(year.Id, registerPaths, from.Value.ToDateTime(TimeOnly.MinValue), to.Value.ToDateTime(TimeOnly.MinValue))
+				: [];
+			result.AttendanceTrend = snapshots.Select(snapshot =>
+			{
+				var unresolved = snapshot.Registers.Any(register => register.Provisional);
+				return new StudentHodDashboardAttendancePointDto(DateOnly.FromDateTime(snapshot.Date),
+					unresolved ? null : snapshot.Registers.Count(register => register.ExpectedStudents > 0 || register.Status is "submitted" or "review"),
+					unresolved ? null : snapshot.Registers.Count(register => register.Status is "submitted" or "review"));
+			}).ToArray();
+			if (insideYear)
+			{
+				var states = snapshots.SingleOrDefault(snapshot => snapshot.Date == date.ToDateTime(TimeOnly.MinValue))?.Registers
+					?? await attendance.ReadAsync(year.Id, registerPaths, date.ToDateTime(TimeOnly.MinValue));
+				result.Registers = await ReadRegistersAsync(year.Id, date, selected, states);
+			}
+		}
 		return result;
 	}
 
-	private async Task<(string? Department, Guid[] Reportees)> ReadTeamAsync()
+	private async Task<(string? Department, StudentHodDashboardTeacherDto[] Reportees)> ReadTeamAsync()
 	{
 		var userId = CurrentUser.Id!.Value;
 		var tenantId = CurrentTenant.Id;
@@ -103,9 +134,35 @@ public class StudentHodDashboardReader(IUserScopeResolutionRepository scopeRepos
 		visited.Remove(manager.Id);
 		if (visited.Count == 0) return (manager.Department?.Trim(), []);
 		var reportees = await AsyncExecuter.ToListAsync(activeEmployees
-			.Where(employee => visited.Contains(employee.Id))
-			.Select(employee => employee.Id));
-		return (manager.Department?.Trim(), reportees.ToArray());
+			.Where(employee => Enumerable.Contains(visited, employee.Id))
+			.Select(employee => new { employee.Id, employee.FirstName, employee.LastName }));
+		return (manager.Department?.Trim(), reportees.Select(employee => new StudentHodDashboardTeacherDto(employee.Id,
+			string.Join(" ", new[] { employee.FirstName, employee.LastName }.Where(name => !string.IsNullOrWhiteSpace(name)))))
+			.ToArray());
+	}
+
+	private async Task<Dictionary<Path, StudentHodDashboardTeacherDto[]>> ReadSelectedTeachersAsync(Path[] selected,
+		StudentHodDashboardTeacherDto[] reportees)
+	{
+		if (selected.Length == 0) return [];
+		var teacherIds = reportees.Select(teacher => teacher.Id).ToArray();
+		var byId = reportees.ToDictionary(teacher => teacher.Id);
+		var subjectAssignments = selected.Select(path => path.AssignedSubjectId).Distinct().ToArray();
+		var divisionIds = selected.Select(path => path.Display.DivisionId).Distinct().ToArray();
+		var subjectIds = selected.Select(path => path.Display.SubjectId).Distinct().ToArray();
+		var classWide = await AsyncExecuter.ToListAsync((await assignedSubjects.GetQueryableAsync())
+			.Where(assigned => assigned.TenantId == CurrentTenant.Id && Enumerable.Contains(subjectAssignments, assigned.Id))
+			.SelectMany(assigned => assigned.Teachers, (assigned, teacher) => new { AssignedSubjectId = assigned.Id, teacher.TeacherId, teacher.TenantId })
+			.Where(teacher => teacher.TenantId == CurrentTenant.Id && Enumerable.Contains(teacherIds, teacher.TeacherId)));
+		var allocated = await AsyncExecuter.ToListAsync((await allocations.GetQueryableAsync())
+			.Where(allocation => !allocation.IsDeleted && Enumerable.Contains(divisionIds, allocation.DivisionId) && Enumerable.Contains(subjectIds, allocation.SubjectId))
+			.SelectMany(allocation => allocation.Teachers, (allocation, teacher) => new { allocation.StandardId, allocation.DivisionId, allocation.SubjectId, teacher.TeacherId, teacher.IsDeleted })
+			.Where(teacher => !teacher.IsDeleted && Enumerable.Contains(teacherIds, teacher.TeacherId)));
+		var bySubject = classWide.ToLookup(teacher => teacher.AssignedSubjectId, teacher => teacher.TeacherId);
+		var byPath = allocated.ToLookup(teacher => (teacher.StandardId, teacher.DivisionId, teacher.SubjectId), teacher => teacher.TeacherId);
+		return selected.ToDictionary(path => path, path => bySubject[path.AssignedSubjectId]
+			.Concat(byPath[(path.Display.StandardId, path.Display.DivisionId, path.Display.SubjectId)])
+			.Distinct().Select(id => byId[id]).OrderBy(teacher => teacher.Name).ThenBy(teacher => teacher.Id).ToArray());
 	}
 
 	private async Task<Path[]> ReadPathsAsync(Guid yearId, Guid[] reportees)
@@ -114,7 +171,7 @@ public class StudentHodDashboardReader(IUserScopeResolutionRepository scopeRepos
 		var tenantId = CurrentTenant.Id;
 		var allowed = await scope.ApplyCurrentUserDivisionScopeAsync(await divisions.GetQueryableAsync(), yearId);
 		var teamAllocations = (await allocations.GetQueryableAsync())
-			.Where(allocation => allocation.Teachers.Any(teacher => reportees.Contains(teacher.TeacherId)));
+			.Where(allocation => !allocation.IsDeleted && allocation.Teachers.Any(teacher => !teacher.IsDeleted && Enumerable.Contains(reportees, teacher.TeacherId)));
 		var query = from division in allowed
 			join assigned in await assignedSubjects.GetQueryableAsync() on division.StandardId equals assigned.StandardId
 			let standard = division.Standard
@@ -122,7 +179,7 @@ public class StudentHodDashboardReader(IUserScopeResolutionRepository scopeRepos
 			where assigned.TenantId == tenantId && assigned.Subject.TenantId == tenantId &&
 				assigned.Subject.EducationMediumId == medium.Id &&
 				assigned.Status != SubjectStatus.Archived && assigned.Status != SubjectStatus.Inactive &&
-				(assigned.Teachers.Any(teacher => reportees.Contains(teacher.TeacherId)) ||
+				(assigned.Teachers.Any(teacher => teacher.TenantId == tenantId && Enumerable.Contains(reportees, teacher.TeacherId)) ||
 					teamAllocations.Any(allocation => allocation.StandardId == assigned.StandardId &&
 						allocation.SubjectId == assigned.SubjectId && allocation.DivisionId == division.Id))
 			orderby standard.SortOrder, standard.Name, division.SortOrder, division.Name, assigned.Subject.Name, assigned.Id
@@ -137,11 +194,10 @@ public class StudentHodDashboardReader(IUserScopeResolutionRepository scopeRepos
 				item.SubjectName, item.MediumId, item.MediumName, item.Board.ToString()), item.BoardId, item.AssignedSubjectId)).ToArray();
 	}
 
-	private async Task<List<StudentHodDashboardRegisterDto>> ReadRegistersAsync(Guid yearId, DateOnly date, Path[] selected)
+	private async Task<List<StudentHodDashboardRegisterDto>> ReadRegistersAsync(Guid yearId, DateOnly date, Path[] selected,
+		IReadOnlyList<AttendanceDailyRegisterState> states)
 	{
 		var paths = selected.DistinctBy(path => path.Display.DivisionId).ToDictionary(path => path.Display.DivisionId);
-		var states = await attendance.ReadAsync(yearId, paths.Values.Select(path => (path.Display.StandardId, path.Display.DivisionId)).ToArray(),
-			date.ToDateTime(TimeOnly.MinValue));
 		// Reporting access is for summaries. The existing register page requires a personal class assignment.
 		var readable = (await workspace.AssignedClassesAsync(yearId)).Select(item => item.DivisionId).ToHashSet();
 		var datedPath = $"/student/attendance/take-attendance?date={date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";

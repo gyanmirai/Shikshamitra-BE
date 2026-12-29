@@ -31,15 +31,19 @@ public class StudentAdminDashboardAttendanceAnalyticsService(IStudentModuleDashb
 		Guid? standardId, Guid? divisionId, DateOnly? from, DateOnly? to, string groupBy) =>
 		(await ReadScopedAsync(academicYearId, boardId, mediumId, standardId, divisionId, from, to, groupBy, false)).Analytics;
 
+	public async Task<StudentAdminDashboardAttendanceAnalyticsDto> ReadStaffAsync(Guid academicYearId, Guid? boardId, Guid? mediumId,
+		Guid? standardId, Guid? divisionId, DateOnly? from, DateOnly? to, string groupBy) =>
+		(await ReadScopedAsync(academicYearId, boardId, mediumId, standardId, divisionId, from, to, groupBy, false, true)).Analytics;
+
 	public async Task<StudentPrincipalDashboardAttendanceInsightsDto> ReadPrincipalInsightsAsync(Guid academicYearId, Guid? boardId, Guid? mediumId,
 		Guid? standardId, Guid? divisionId, DateOnly? from, DateOnly? schoolDate) =>
 		(await ReadScopedAsync(academicYearId, boardId, mediumId, standardId, divisionId, from, schoolDate, "week", true)).Insights!;
 
 	private async Task<(StudentAdminDashboardAttendanceAnalyticsDto Analytics, StudentPrincipalDashboardAttendanceInsightsDto? Insights)> ReadScopedAsync(
-		Guid academicYearId, Guid? boardId, Guid? mediumId, Guid? standardId, Guid? divisionId, DateOnly? from, DateOnly? to, string groupBy, bool insights)
+		Guid academicYearId, Guid? boardId, Guid? mediumId, Guid? standardId, Guid? divisionId, DateOnly? from, DateOnly? to, string groupBy, bool insights, bool staff = false)
 	{
 		var context = await dashboard.GetContextAsync();
-		if (context.Mode is not ("admin" or "principal") || insights && context.Mode != "principal" ||
+		if ((staff ? !context.IsCommonStaff : context.Mode is not ("admin" or "principal")) || insights && context.Mode != "principal" ||
 			!context.Links.Any(link => link.Id == "attendance-reports") || !CurrentTenant.Id.HasValue)
 			throw new AbpAuthorizationException();
 		var scope = await scopes.GetCurrentUserScopeAsync();

@@ -217,7 +217,20 @@ public class ShikshaMitraSeederContributor : IDataSeedContributor, ITransientDep
 		IReadOnlySet<string> profiles,
 		Func<DataSeedContext, Guid?, string, Task<bool>>? canSkipAsync = null,
 		bool useCompletionMarker = true)
-		where TSeeder : class
+		where TSeeder : class =>
+		CreateTenantStep(serviceProvider, typeof(TSeeder), name, version, order, profiles, canSkipAsync, useCompletionMarker);
+
+	// Keep the async delegate non-generic. Native ReadyToRun code for the previous
+	// generic closure failed while dispatching IServiceProvider.GetService.
+	private static Seeders.IShikshaMitraSeederStep CreateTenantStep(
+		IServiceProvider serviceProvider,
+		Type seederType,
+		string name,
+		string version,
+		int order,
+		IReadOnlySet<string> profiles,
+		Func<DataSeedContext, Guid?, string, Task<bool>>? canSkipAsync,
+		bool useCompletionMarker)
 	{
 		return new Seeders.DelegateShikshaMitraSeederStep(
 			name,
@@ -226,7 +239,7 @@ public class ShikshaMitraSeederContributor : IDataSeedContributor, ITransientDep
 			Seeders.ShikshaMitraSeederTenantMode.Tenant,
 			async (context, _, _) =>
 			{
-				var seeder = serviceProvider.GetRequiredService<TSeeder>();
+				var seeder = serviceProvider.GetRequiredService(seederType);
 				switch (seeder)
 				{
 					case IDataSeedContributor dataSeedContributor:
@@ -236,7 +249,7 @@ public class ShikshaMitraSeederContributor : IDataSeedContributor, ITransientDep
 						await baseSeederContributor.SeedAsync(context);
 						break;
 					default:
-						throw new InvalidOperationException($"Seeder '{typeof(TSeeder).Name}' does not expose a supported SeedAsync method.");
+						throw new InvalidOperationException($"Seeder '{seederType.Name}' does not expose a supported SeedAsync method.");
 				}
 			},
 			canSkipAsync: canSkipAsync,

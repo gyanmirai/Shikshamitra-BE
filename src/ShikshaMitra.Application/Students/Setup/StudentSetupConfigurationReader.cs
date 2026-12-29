@@ -19,6 +19,7 @@ namespace ShikshaMitra.Students.Setup;
 public class StudentSetupConfigurationReader(
 	IRepository<AdmissionCycle, Guid> periods, IRepository<AdmissionFormDefinition, Guid> forms,
 	IRepository<AdmissionWorkflowDefinition, Guid> workflows, IRepository<AdmissionPublicInquiryLink, Guid> links,
+	IRepository<AdmissionAssessmentSlotTemplate, Guid> assessmentSlots,
 	AdmissionApplicationScopeAccessService admissionScope, HouseManagementAccessService houseAccess,
 	IRepository<HouseSettings, Guid> houses, IRepository<StudentIdCardTemplate, Guid> idCardTemplates,
 	IRepository<StudentCertificateDesignTemplate, Guid> certificateTemplates,
@@ -47,6 +48,7 @@ public class StudentSetupConfigurationReader(
 				"admission-stages" => await workflows.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.Status == AdmissionWorkflowStatus.Published),
 				"admission-offerings" => await OfferingAsync(context),
 				"public-inquiry-links" => await PublicLinkAsync(context),
+				"assessment-slots" => await assessmentSlots.AnyAsync(x => x.TenantId == CurrentTenant.Id),
 				"i-card-templates" => await IdCardTemplateAsync(),
 				"houses" => await HouseAsync(context, setting),
 				"certificate-settings" => await CertificateTemplateAsync(),

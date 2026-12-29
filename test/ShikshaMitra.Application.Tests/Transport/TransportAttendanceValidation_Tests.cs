@@ -24,8 +24,6 @@ public class TransportAttendanceValidation_Tests
 	}
 
 	[Theory]
-	[InlineData(TransportAttendanceActions.Flag)]
-	[InlineData(TransportAttendanceActions.ClearFlag)]
 	[InlineData(TransportAttendanceActions.DidNotRide)]
 	[InlineData(TransportAttendanceActions.UndoDidNotRide)]
 	[InlineData(TransportAttendanceActions.UndoBoarding)]
@@ -65,15 +63,19 @@ public class TransportAttendanceValidation_Tests
 		validator.Validate(scope).IsValid.ShouldBeFalse();
 	}
 
-	[Fact]
-	public void Rejects_unsupported_actions_and_unconfirmed_closure()
+	[Theory]
+	[InlineData("Unknown")]
+	[InlineData("Flag")]
+	[InlineData("ClearFlag")]
+	public void Rejects_unsupported_actions_and_unconfirmed_closure(string action)
 	{
 		var mark = new MarkTransportAttendanceDto
 		{
 			Version = "version",
 			MemberId = Guid.NewGuid(),
 			StopId = Guid.NewGuid(),
-			Action = "Unknown"
+			Action = action,
+			Reason = "Review"
 		};
 		new MarkTransportAttendanceDtoValidator().Validate(mark).Errors
 			.Select(error => error.PropertyName).ShouldContain(nameof(mark.Action));

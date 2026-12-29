@@ -33,12 +33,14 @@ public partial class StudentModuleDashboardAdminReader
 	}
 
 	public async Task<PagedResultDto<StudentModuleDashboardRegisterDto>> RegistersAsync(
-		StudentModuleDashboardFilter filter, int skipCount, int maxResultCount, string? status, DateOnly? date, bool principal = false)
+		StudentModuleDashboardFilter filter, int skipCount, int maxResultCount, string? status, DateOnly? date, bool principal = false, bool staff = false)
 	{
-		if (skipCount < 0 || maxResultCount is < 1 or > 100 || status is not (null or "missing") &&
-			!(principal && status is "all" or "not-submitted") && !(!principal && status is "admin-all" or "not-submitted" or "review" or "submitted" or "draft" or "pending"))
+		var allowedStatus = staff ? status is (null or "all" or "missing" or "not-submitted" or "submitted" or "draft" or "pending") :
+			status is (null or "missing") || (principal && status is ("all" or "not-submitted")) ||
+			(!principal && status is ("admin-all" or "not-submitted" or "review" or "submitted" or "draft" or "pending"));
+		if (skipCount < 0 || maxResultCount is < 1 or > 100 || !allowedStatus)
 			throw new BusinessException("Students:Records:InvalidDirectoryQuery");
-		var evaluated = await EvaluateRegistersAsync(filter, date);
+		var evaluated = await EvaluateRegistersAsync(filter, date, assignedOnly: staff);
 		var matching = evaluated.Registers.Where(r => status switch
 			{
 				"all" => true,
@@ -48,8 +50,8 @@ public partial class StudentModuleDashboardAdminReader
 				"review" => r.Status == "review",
 				"submitted" => r.Status is "submitted" or "review",
 				"draft" => r.Status == "draft",
-				"pending" => r.Status is "missing" or "draft" or "review",
-				_ => r.Status != "submitted"
+				"pending" => r.Status is "missing" or "draft" || !staff && r.Status == "review",
+				_ => staff ? r.Status is "missing" or "draft" : r.Status != "submitted"
 			})
 			.OrderBy(r => r.Status == "review" ? 0 : r.Status == "missing" ? 1 : 2)
 			.ThenBy(r => r.ClassName).ThenBy(r => r.DivisionName).ThenBy(r => r.DivisionId).ToList();
@@ -58,9 +60,9 @@ public partial class StudentModuleDashboardAdminReader
 		return new(matching.Count, page);
 	}
 
-	internal async Task<IReadOnlyList<StudentModuleDashboardRegisterDto>> ReadTaskRegistersAsync(StudentModuleDashboardFilter filter, DateOnly date, bool principal = false)
+	internal async Task<IReadOnlyList<StudentModuleDashboardRegisterDto>> ReadTaskRegistersAsync(StudentModuleDashboardFilter filter, DateOnly date, bool principal = false, bool assignedOnly = false)
 	{
-		var registers = (await EvaluateRegistersAsync(filter, date)).Registers;
+		var registers = (await EvaluateRegistersAsync(filter, date, assignedOnly: assignedOnly)).Registers;
 		if (principal) await RestrictPrincipalRegisterLinksAsync(filter.YearId, registers);
 		return registers;
 	}
@@ -76,7 +78,7 @@ public partial class StudentModuleDashboardAdminReader
 	}
 
 	private async Task<(StudentModuleDashboardAttendanceTodayDto Summary, List<StudentModuleDashboardRegisterDto> Registers)> EvaluateRegistersAsync(
-		StudentModuleDashboardFilter filter, DateOnly? requestedDate, bool includeStudentMarks = false, bool includeAdminCoverage = false)
+		StudentModuleDashboardFilter filter, DateOnly? requestedDate, bool includeStudentMarks = false, bool includeAdminCoverage = false, bool assignedOnly = false)
 	{
 		const string attendancePath = "/student/attendance/take-attendance";
 		var now = Clock.Now;
@@ -100,13 +102,19 @@ public partial class StudentModuleDashboardAdminReader
 		var standards = hierarchy.Standards.Where(s => mediumIds.Contains(s.ParentId!.Value) && (!filter.MediumId.HasValue || s.ParentId == filter.MediumId) &&
 			(!filter.StandardId.HasValue || s.Id == filter.StandardId)).ToDictionary(s => s.Id);
 		var divisions = hierarchy.Divisions.Where(d => d.ParentId.HasValue && standards.ContainsKey(d.ParentId.Value) && (!filter.DivisionId.HasValue || d.Id == filter.DivisionId));
+		if (assignedOnly)
+		{
+			var access = LazyServiceProvider.LazyGetRequiredService<AttendanceWorkspaceAccessService>();
+			var assigned = (await access.AssignedClassesAsync(filter.YearId)).Select(item => (item.StandardId, item.DivisionId)).ToHashSet();
+			divisions = divisions.Where(d => assigned.Contains((d.ParentId!.Value, d.Id)));
+		}
 		var divisionList = divisions.ToDictionary(d => d.Id);
 		var states = await LazyServiceProvider.LazyGetRequiredService<AttendanceDailyRegisterProjection>().ReadAsync(filter.YearId,
 			divisionList.Values.Select(d => (d.ParentId!.Value, d.Id)).ToArray(), date, includeStudentMarks);
 		foreach (var state in states)
 		{
 			summary.Provisional |= state.Provisional;
-			if (state.ExpectedStudents == 0) continue;
+			if (state.ExpectedStudents == 0 && !(assignedOnly && state.Status is ("submitted" or "review"))) continue;
 			registers.Add(new() { StandardId = state.StandardId, DivisionId = state.DivisionId, ClassName = standards[state.StandardId].Name,
 				DivisionName = divisionList[state.DivisionId].Name, Date = date, Status = state.Status,
 				Href = (filter with { StandardId = state.StandardId, DivisionId = state.DivisionId }).Link(datePath) });

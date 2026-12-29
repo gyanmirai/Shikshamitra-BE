@@ -21,7 +21,8 @@ public sealed record StudentHodAcademicPath(Guid StandardId, Guid DivisionId, Gu
 public sealed record StudentHodPendingTask(Guid Id, string Title, string Kind, int PendingCount);
 
 public sealed record StudentHodAcademicProgress(int? CompletedChapters, int? TotalChapters, int? PendingEvaluations,
-	int? BehindChapters, IReadOnlyList<StudentHodPendingTask>? PendingTasks);
+	int? BehindChapters, IReadOnlyList<StudentHodPendingTask>? PendingTasks,
+	IReadOnlyList<StudentHodDashboardChapterDto>? BehindChapterItems);
 
 [RemoteService(false)]
 public class StudentHodAcademicProgressReader(IRepository<AssignedSubjectChapter, Guid> chapters,
@@ -42,7 +43,7 @@ public class StudentHodAcademicProgressReader(IRepository<AssignedSubjectChapter
 			var chapterCounts = syllabus?.GetValueOrDefault(path.Key);
 			var pending = evaluations?[path.Key].ToArray();
 			return new StudentHodAcademicProgress(chapterCounts?.Completed, chapterCounts?.Total,
-				pending?.Sum(task => task.PendingCount), chapterCounts?.Behind, pending);
+				pending?.Sum(task => task.PendingCount), chapterCounts?.Behind.Count, pending, chapterCounts?.Behind);
 		});
 	}
 
@@ -53,7 +54,7 @@ public class StudentHodAcademicProgressReader(IRepository<AssignedSubjectChapter
 		var chapterQuery = (await chapters.GetQueryableAsync()).Where(chapter => chapter.TenantId == CurrentTenant.Id &&
 			Enumerable.Contains(assignedSubjectIds, chapter.AssignedSubjectId));
 		var chapterRows = await AsyncExecuter.ToListAsync(chapterQuery.Select(chapter => new
-			{ chapter.Id, chapter.AssignedSubjectId, chapter.ChapterStartTime, chapter.ChapterEndTime }));
+			{ chapter.Id, chapter.AssignedSubjectId, chapter.ChapterName, chapter.ChapterNumber, chapter.ChapterStartTime, chapter.ChapterEndTime }));
 		var bySubject = chapterRows.ToLookup(chapter => chapter.AssignedSubjectId);
 		var allProgress = await AsyncExecuter.ToListAsync((await progress.GetQueryableAsync()).Where(row =>
 			Enumerable.Contains(divisionIds, row.DivisionId) && chapterQuery.Any(chapter => chapter.Id == row.ChapterId))
@@ -63,12 +64,14 @@ public class StudentHodAcademicProgressReader(IRepository<AssignedSubjectChapter
 
 		return paths.ToDictionary(path => path.Key, path =>
 		{
-			var statuses = bySubject[path.AssignedSubjectId].Select(chapter => ChapterProgressAppService.CalculateChapterStatus(
-				latest.GetValueOrDefault((chapter.Id, path.DivisionId)),
-				chapter.ChapterStartTime == default ? null : chapter.ChapterStartTime.UtcDateTime,
-				chapter.ChapterEndTime == default ? null : chapter.ChapterEndTime.UtcDateTime)).ToList();
-			return new ChapterCounts(statuses.Count, statuses.Count(status => status == "Completed"),
-				statuses.Count(status => status == "Delayed"));
+			var statuses = bySubject[path.AssignedSubjectId].Select(chapter => (Chapter: chapter,
+				Status: ChapterProgressAppService.CalculateChapterStatus(latest.GetValueOrDefault((chapter.Id, path.DivisionId)),
+					chapter.ChapterStartTime == default ? null : chapter.ChapterStartTime.UtcDateTime,
+					chapter.ChapterEndTime == default ? null : chapter.ChapterEndTime.UtcDateTime))).ToList();
+			var behind = statuses.Where(item => item.Status == "Delayed").OrderBy(item => item.Chapter.ChapterNumber)
+				.ThenBy(item => item.Chapter.Id).Select(item => new StudentHodDashboardChapterDto(item.Chapter.Id,
+					item.Chapter.ChapterName, item.Chapter.ChapterEndTime == default ? null : item.Chapter.ChapterEndTime)).ToList();
+			return new ChapterCounts(statuses.Count, statuses.Count(item => item.Status == "Completed"), behind);
 		});
 	}
 
@@ -152,7 +155,7 @@ public class StudentHodAcademicProgressReader(IRepository<AssignedSubjectChapter
 			.ThenBy(result => result.Pending.Id).ToLookup(result => result.Task.Key, result => result.Pending);
 	}
 
-	private sealed record ChapterCounts(int Total, int Completed, int Behind);
+	private sealed record ChapterCounts(int Total, int Completed, IReadOnlyList<StudentHodDashboardChapterDto> Behind);
 
 	private sealed record EvaluationTask(Guid Id, string Title, Guid StandardId, Guid DivisionId, Guid SubjectId, Guid MediumId,
 		bool IsAssignment, bool PendingWithoutSubmission)

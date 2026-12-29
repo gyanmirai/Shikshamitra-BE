@@ -26,6 +26,8 @@ public interface IStudentAdminDashboardActivityAppService : IApplicationService
 {
 	Task<StudentAdminDashboardActivityDto> GetAsync(StudentAdminDashboardActivityInput input);
 	Task<PagedResultDto<StudentAdminDashboardActivityRowDto>> GetMetricAsync(string metric, StudentAdminDashboardActivityInput input);
+	Task<StudentAdminDashboardActivityDto> GetStaffAsync(StudentAdminDashboardActivityInput input);
+	Task<PagedResultDto<StudentAdminDashboardActivityRowDto>> GetStaffMetricAsync(string metric, StudentAdminDashboardActivityInput input);
 	Task<StudentPrincipalEnrollmentGrowthDto> GetPrincipalEnrollmentGrowthAsync(StudentAdminDashboardActivityInput input);
 }
 

@@ -90,8 +90,6 @@ public class TransportAttendanceRun : AuditedAggregateRoot<Guid>, IMultiTenant
 				=> rider with { DidNotRideReason = reason },
 			TransportAttendanceActions.UndoDidNotRide when stopId == rider.BoardingStopId && rider.DidNotRideReason != null && hasReason
 				=> rider with { DidNotRideReason = null },
-			TransportAttendanceActions.Flag when hasReason => rider with { FlagReason = reason },
-			TransportAttendanceActions.ClearFlag when rider.FlagReason != null && hasReason => rider with { FlagReason = null },
 			_ => throw Invalid("InvalidTransition")
 		}) with { LastMarkedAt = now };
 		RidersJson = JsonSerializer.Serialize(riders);
@@ -101,8 +99,8 @@ public class TransportAttendanceRun : AuditedAggregateRoot<Guid>, IMultiTenant
 	public void Close(bool busChecked, Guid userId, DateTimeOffset now)
 	{
 		EnsureOpen();
-		if (!busChecked || GetRiders().Any(rider => rider.FlagReason != null ||
-			(rider.BoardedAt == null ? rider.DidNotRideReason == null : rider.DroppedAt == null)))
+		if (!busChecked || GetRiders().Any(rider =>
+			rider.BoardedAt == null ? rider.DidNotRideReason == null : rider.DroppedAt == null))
 			throw new BusinessException(TransportErrorCodes.AttendanceIncomplete);
 
 		ClosedAt = now;

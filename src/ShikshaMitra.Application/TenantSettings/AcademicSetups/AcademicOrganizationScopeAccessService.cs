@@ -193,6 +193,23 @@ public class AcademicOrganizationScopeAccessService(
 		Guid BoardId,
 		Guid AcademicYearId);
 
+	/// <summary>Checks the same stage and standard scope as FilterStandardsAsync for an already validated hierarchy.</summary>
+	internal async Task<bool> CanAccessValidatedStandardHierarchyAsync(Guid standardId, Guid stageId,
+		Guid mediumId, Guid boardId, Guid academicYearId)
+	{
+		var scope = await userScopeAccessService.GetCurrentUserScopeAsync();
+		if (!scope.CanAccessMediumStage(stageId, mediumId, boardId, academicYearId)) return false;
+		if (scope.IsAdmin || scope.HasTenantWideScope() ||
+			scope.WildcardStandardMediumStageIds.Contains(stageId) ||
+			scope.WildcardMediumStageMediumIds.Contains(mediumId) ||
+			scope.WildcardMediumBoardIds.Contains(boardId) ||
+			scope.WildcardBoardAcademicYearIds.Contains(academicYearId) ||
+			scope.WildcardDivisionStandardIds.Contains(standardId) || scope.StandardIds.Contains(standardId)) return true;
+		if (scope.DivisionIds.Count == 0) return false;
+		return await AsyncExecuter.AnyAsync((await standardRepository.GetQueryableAsync()).Where(standard =>
+			standard.Id == standardId && standard.Divisions!.Any(division => scope.DivisionIds.Contains(division.Id))));
+	}
+
 	public async Task<bool> CanAccessMediumStageAsync(
 		Guid stageId,
 		Guid mediumId,

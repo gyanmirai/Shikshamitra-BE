@@ -75,7 +75,7 @@ public sealed record MobileTransportJourneyDto(DateOnly Date, string ServiceStat
 
 public sealed record MobileTransportJourneyLegDto(string Direction, string RouteName, string TripName, string? Vehicle,
 	string? BoardingStop, string? DropStop, TimeOnly? PlannedBoardingTime, TimeOnly? PlannedDropTime,
-	DateTimeOffset? BoardedAt, DateTimeOffset? DroppedAt, string Status, string? DidNotRideReason, string? FlagReason);
+	DateTimeOffset? BoardedAt, DateTimeOffset? DroppedAt, string Status, string? DidNotRideReason);
 
 public sealed record MobileTransportCalendarDto(string Month, IReadOnlyList<MobileTransportCalendarDayDto> Days);
 

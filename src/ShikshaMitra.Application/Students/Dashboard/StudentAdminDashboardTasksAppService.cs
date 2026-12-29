@@ -26,26 +26,30 @@ public partial class StudentAdminDashboardTasksAppService(IStudentModuleDashboar
 {
 	private sealed record Queue(string Id, string Module, string Priority, string Label, string Href, bool PreviewOnly = false);
 	private sealed record Page(long Total, IReadOnlyList<StudentAdminDashboardTaskRowDto> Rows);
-	private sealed record Scope(StudentModuleDashboardFilter Filter, StudentDashboardTaskDates Dates, DateOnly Date, bool Principal, IReadOnlyList<Queue> Queues);
+	private sealed record Scope(StudentModuleDashboardFilter Filter, StudentDashboardTaskDates Dates, DateOnly Date, bool Principal, bool Staff, IReadOnlyList<Queue> Queues);
 
-	public async Task<StudentAdminDashboardTasksDto> GetAsync(StudentAdminDashboardTasksInput input)
+	public Task<StudentAdminDashboardTasksDto> GetAsync(StudentAdminDashboardTasksInput input) => ReadQueuesAsync(input, false);
+	public Task<StudentAdminDashboardTasksDto> GetStaffAsync(StudentAdminDashboardTasksInput input) => ReadQueuesAsync(input, true);
+	private async Task<StudentAdminDashboardTasksDto> ReadQueuesAsync(StudentAdminDashboardTasksInput input, bool staff)
 	{
-		var scope = await ResolveScopeAsync(input);
+		var scope = await ResolveScopeAsync(input, staff);
 		var queues = new List<StudentAdminDashboardTaskQueueDto>();
 		IReadOnlyList<StudentModuleDashboardRegisterDto>? registers = null;
 		foreach (var queue in scope.Queues.Where(q => !q.PreviewOnly))
 		{
 			if (queue.Id.StartsWith("registers-", StringComparison.Ordinal))
-				registers ??= await admin.ReadTaskRegistersAsync(scope.Filter, scope.Date);
+				registers ??= await admin.ReadTaskRegistersAsync(scope.Filter, scope.Date, assignedOnly: scope.Staff);
 			var page = await ReadAsync(queue, scope, null, 0, 1, registers, countOnly: true);
 			queues.Add(Describe(queue, page.Total));
 		}
 		return new(scope.Dates.Now, scope.Dates.SchoolDate, queues);
 	}
 
-	public async Task<StudentAdminDashboardTaskPageDto> GetQueueAsync(string queue, StudentAdminDashboardTaskPageInput input)
+	public Task<StudentAdminDashboardTaskPageDto> GetQueueAsync(string queue, StudentAdminDashboardTaskPageInput input) => ReadQueueAsync(queue, input, false);
+	public Task<StudentAdminDashboardTaskPageDto> GetStaffQueueAsync(string queue, StudentAdminDashboardTaskPageInput input) => ReadQueueAsync(queue, input, true);
+	private async Task<StudentAdminDashboardTaskPageDto> ReadQueueAsync(string queue, StudentAdminDashboardTaskPageInput input, bool staff)
 	{
-		var scope = await ResolveScopeAsync(input);
+		var scope = await ResolveScopeAsync(input, staff);
 		var definition = scope.Queues.SingleOrDefault(q => q.Id == queue) ?? throw new AbpAuthorizationException();
 		var page = await ReadAsync(definition, scope, input.Search?.Trim(), input.SkipCount, input.MaxResultCount, null);
 		return new(page.Total, page.Rows, Describe(definition, page.Total));
@@ -54,12 +58,12 @@ public partial class StudentAdminDashboardTasksAppService(IStudentModuleDashboar
 	private static StudentAdminDashboardTaskQueueDto Describe(Queue queue, long count) =>
 		new(queue.Id, queue.Module, queue.Priority, queue.Label, count, queue.Href);
 
-	private async Task<Scope> ResolveScopeAsync(StudentAdminDashboardTasksInput input)
+	private async Task<Scope> ResolveScopeAsync(StudentAdminDashboardTasksInput input, bool staff)
 	{
 		var context = await dashboard.GetContextAsync();
-		if (context.Mode is not ("admin" or "principal") || !CurrentTenant.Id.HasValue) throw new AbpAuthorizationException();
+		if (!CurrentTenant.Id.HasValue || (staff ? !context.IsCommonStaff : context.Mode is not ("admin" or "principal"))) throw new AbpAuthorizationException();
 		var principal = context.Mode == "principal";
-		var options = await dashboard.GetFiltersAsync(input.AcademicYearId);
+		var options = staff ? await dashboard.GetStaffFiltersAsync(input.AcademicYearId) : await dashboard.GetFiltersAsync(input.AcademicYearId);
 		var boards = options.Boards.Where(b => !input.BoardId.HasValue || b.Id == input.BoardId).Select(b => b.Id).ToHashSet();
 		var mediums = options.Mediums.Where(m => m.ParentId.HasValue && boards.Contains(m.ParentId.Value) && (!input.MediumId.HasValue || m.Id == input.MediumId)).Select(m => m.Id).ToHashSet();
 		var standards = options.Standards.Where(s => s.ParentId.HasValue && mediums.Contains(s.ParentId.Value) && (!input.StandardId.HasValue || s.Id == input.StandardId)).Select(s => s.Id).ToHashSet();
@@ -110,10 +114,15 @@ public partial class StudentAdminDashboardTasksAppService(IStudentModuleDashboar
 		}
 		if (HasLink("attendance"))
 		{
-			string Path(string status) => $"/student/attendance/take-attendance?date={date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}&status={status}";
+			string Path(string status) => $"/student/attendance/take-attendance?date={date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}&status={status}" + (staff ? "&workspace=staff" : "");
 			Add("registers-not-submitted", "attendance", "pending", "Registers not submitted", Path("not-submitted"), "pending-registers");
 			if (principal)
 				Add("registers-all", "attendance", "pending", "All registers", Path("all"), "pending-registers", true);
+			else if (staff)
+			{
+				Add("registers-pending", "attendance", "pending", "Pending registers", Path("not-submitted"), "pending-registers", true);
+				Add("registers-all", "attendance", "pending", "All registers", Path("all"), "pending-registers", true);
+			}
 			else
 			{
 				Add("registers-review", "attendance", "pending", "Registers need review", Path("review"), "pending-registers");
@@ -122,20 +131,20 @@ public partial class StudentAdminDashboardTasksAppService(IStudentModuleDashboar
 			}
 		}
 		if (HasLink("leave"))
-			Add("leave-requests", "attendance", "pending", "Leave requests", "/student/attendance/leave-absent", "pending");
+			Add("leave-requests", "attendance", "pending", "Leave requests", staff ? "/student/attendance/leave-absent?leaveStatus=pending" : "/student/attendance/leave-absent", "pending");
 		if (HasLink("directory"))
 		{
 			const string path = "/student/records/directory?population=Active";
-			Add("snapshot-active-students", "records", "pending", "Active students", path, principal ? "class-strength" : "directory", true);
-			if (!principal && await AuthorizationService.IsGrantedAsync(P.Records_Changes.View) && await AuthorizationService.IsGrantedAsync(P.Records_Changes.Create))
+			Add("snapshot-active-students", "records", "pending", "Active students", path, principal || staff ? "class-strength" : "directory", true);
+			if (!staff && !principal && await AuthorizationService.IsGrantedAsync(P.Records_Changes.View) && await AuthorizationService.IsGrantedAsync(P.Records_Changes.Create))
 				Add("details-pending", "records", "pending", "Details pending", path + "&columnFilters=" + Uri.EscapeDataString("[{\"column\":\"status\",\"operator\":\"equals\",\"value\":\"detailsPending\"}]"), "directory");
 		}
 		// The owning assignment screen requires a concrete board, class and division.
-		if (!principal && filter.BoardId.HasValue && filter.MediumId.HasValue && filter.StandardId.HasValue && filter.DivisionId.HasValue &&
+		if (!staff && !principal && filter.BoardId.HasValue && filter.MediumId.HasValue && filter.StandardId.HasValue && filter.DivisionId.HasValue &&
 			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubModulePermissions.Records) &&
 			await AuthorizationService.IsGrantedAsync(P.Records_HouseManagement.View) &&
 			(await LazyServiceProvider.LazyGetRequiredService<HouseManagementAppService>().GetHousesAsync(new() { AcademicMediumId = filter.MediumId.Value, MaxResultCount = 1 })).TotalCount > 0)
 			Add("house-unassigned", "records", "pending", "House unassigned", "/student/records/houses?tab=assign&assignment=unassigned");
-		return new(filter, dates, date, principal, queues);
+		return new(filter, dates, date, principal, staff, queues);
 	}
 }

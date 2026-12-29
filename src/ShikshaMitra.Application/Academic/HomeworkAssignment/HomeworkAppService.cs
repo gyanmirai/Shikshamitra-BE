@@ -827,11 +827,12 @@ public partial class HomeworkAppService(
         }
 
         teacherIds.Add(CurrentUser.Id.Value);
-        var employee = await employeeRepository.FirstOrDefaultAsync(
-            candidate => candidate.UserId == CurrentUser.Id.Value);
-        if (employee != null)
+        var employeeId = await asyncExecuter.FirstOrDefaultAsync((await employeeRepository.GetQueryableAsync())
+            .Where(candidate => candidate.UserId == CurrentUser.Id.Value)
+            .Select(candidate => (Guid?)candidate.Id));
+        if (employeeId.HasValue)
         {
-            teacherIds.Add(employee.Id);
+            teacherIds.Add(employeeId.Value);
         }
 
         teacherIds.UnionWith(await reportingManagerAccessService

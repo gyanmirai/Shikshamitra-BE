@@ -68,6 +68,11 @@ Verify actual authorized data, usable controls, repeat requests and sustained co
 Avoid authenticated requests before the measured navigation and keep school and permission checks live throughout.
 Repeat on each target platform before adopting this option because startup and steady-state costs can differ.
 
+Verify tenant seeding with native code enabled as well as requests against an existing seeded database.
+If a ReadyToRun-only dispatch error occurs, reproduce the smallest affected call and compare it with `DOTNET_ReadyToRun=0` in an isolated process.
+The tenant seeder step keeps the asynchronous dispatch delegate non-generic while resolving the original concrete seeder type from the same service scope.
+This avoids the generic async delegate failure observed in the local native assembly experiment. Keep tenant selection, seed ordering, completion markers, and permission grants covered by the existing seeder regressions.
+
 ### Application startup and metadata
 
 During host construction, ABP generates class proxies for concrete registrations separately from interface interception.
@@ -166,6 +171,13 @@ Failures log only the step, elapsed time and exception type.
 Normal requests still resolve their own dependencies and enforce authorization.
 The host can serve requests before warmup completes, so an immediate first request can still wait for model construction.
 
+Admission preparation activates the Inquiry list, Pipeline, and application start dependencies in disposable scopes while the shared model is prepared.
+Preparation is limited to metadata and service construction in short-lived scopes.
+`HrReadActivationWarmup.AdmissionMetadataReady` identifies when this metadata preparation has finished for diagnostic tests.
+The host begins accepting requests when its existing startup sequence completes.
+Measure an immediate first admission response on a fresh process and a separate first response after metadata preparation, including process-to-readiness time for both.
+Keep the same PostgreSQL pooling and timestamp configuration across the comparison.
+
 Measure process entry to host start, first response headers and full body completion separately.
 Compare total time from process entry to a completed first request and repeat with an equal idle interval on both builds.
 Report that interval separately.
@@ -174,6 +186,9 @@ Measure their overlap with module initialization and the time until the host sta
 For the first query on the main context, time `QueryCompilationStarting` through `QueryExecutionPlanned` separately from database execution.
 Avoid logging query expressions, values or tenant details.
 Compare allocations and working set through the first completed request because overlapping work can increase memory at host start.
+For a deeper runtime investigation, record `System.Runtime.JitInfo.GetCompilationTime(false)` and `GetCompiledMethodCount(false)` deltas at host readiness and at the first response.
+These are process-wide counters and can include concurrent startup workers. Compare them with MVC and EF timing and record available system memory and concurrent build activity.
+Keep cold measurements from resource-contended runs separate from controlled comparisons.
 Run a fresh process for each first route and compare subsequent requests in the same process.
 The `db` timing omits model discovery, and a successful health check does not establish that the first school request is warm.
 

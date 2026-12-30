@@ -12,6 +12,37 @@ namespace ShikshaMitra.Academic.Mobile;
 public partial class MobileAcademicAppService_Tests
 {
 	[Theory]
+	[InlineData(-420)]
+	[InlineData(330)]
+	public Task Publication_cutoff_uses_the_same_instant_on_each_host(int offsetMinutes) => WithUnitOfWorkAsync(async () =>
+	{
+		var tenantId = Guid.NewGuid();
+		using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var f = await Seed(tenantId, true);
+		using var identity = SignIn(f.User.Id);
+		var placement = await GetRequiredService<MobileAcademicContextAppService>()
+			.ResolveAsync(new() { StudentId = f.Student.Id, AcademicYearId = f.Year.Id });
+		var published = DateTime.UtcNow;
+		f.Assignment.DivisionSchedules.Single().PublishedAt = published;
+		var homework = new HomeworkAssignmentEntity(Guid.NewGuid(), placement.StandardId, f.SubjectId,
+			"Reading", "Read chapter one", Guid.NewGuid(), SubmissionType.OnlineText, tenantId, f.Year.Id);
+		var schedule = new HomeworkDivisionSchedule(Guid.NewGuid(), homework.Id, placement.DivisionId,
+			published, published.AddDays(1), tenantId);
+		schedule.Publish(published);
+		homework.AddDivisionSchedule(schedule);
+
+		var cutoff = new DateTimeOffset(published).ToOffset(TimeSpan.FromMinutes(offsetMinutes));
+		foreach (var instant in new[] { cutoff.AddTicks(-1), cutoff, cutoff.AddTicks(1) })
+		{
+			var expected = instant >= cutoff;
+			MobileHomeworkVisibility.Assignments(new[] { f.Assignment }.AsQueryable(), placement,
+				tenantId, [f.SubjectId], instant).Any().ShouldBe(expected);
+			MobileHomeworkVisibility.Homework(new[] { homework }.AsQueryable(), placement,
+				tenantId, [f.SubjectId], instant).Any().ShouldBe(expected);
+		}
+	});
+
+	[Theory]
 	[InlineData(false, false, 0)]
 	[InlineData(true, false, 0)]
 	[InlineData(false, false, 5)]

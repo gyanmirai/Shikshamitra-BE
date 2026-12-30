@@ -19,6 +19,10 @@ Academic Insights is an additive read model under `Application/Academic/Dashboar
 Separate teaching, task, student, operational, and personal readers own bounded projections; `AcademicInsightsAppService` checks exact section permissions and composes the response.
 `AcademicInsightsSectionAccess` prevents denied sources from being invoked.
 `HttpApi/Controllers/Academic/Dashboard/AcademicInsightsController.cs` delegates the additive GET route, and `Application.Contracts/Academic/Dashboard/AcademicInsightsDtos.cs` owns its payload.
+
+`AcademicInsightsClassOverviewReader` owns the staff-only division option and metric projection.
+It reads the context once, applies the same per-source grants and administrator-only lesson log rule, and batches division-level aggregates through the existing source readers.
+`Application.Contracts/Academic/Dashboard/AcademicClassOverviewDtos.cs` owns the class overview response. It contains no personal staff or student records.
 The personal reader reuses persisted portal association and mobile placement/services. The read model adds no persistence, migrations, permission definitions, or seeders.
 
 | Layer | Source | Responsibility |

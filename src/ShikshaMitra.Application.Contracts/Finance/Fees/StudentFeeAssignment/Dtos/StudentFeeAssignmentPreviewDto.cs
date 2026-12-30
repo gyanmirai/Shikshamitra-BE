@@ -51,7 +51,7 @@ public class StudentFeeAssignmentPreviewLineDto
 {
     public Guid? DueFeeId { get; set; }
     public int Sequence { get; set; }
-    public DateTime DueDate { get; set; }
+    public DateTime? DueDate { get; set; }
     public DateTime? DemandDate { get; set; }
     public decimal AllocationPercentage { get; set; }
     public Guid? PaymentTermVersionId { get; set; }

@@ -17,6 +17,8 @@ internal static class ConcessionApplicationsTableQuery
     {
         public ConcessionRequest Request { get; init; } = null!;
         public string StudentIdentity { get; init; } = "";
+        public string StudentName { get; init; } = "";
+        public string GrNumber { get; init; } = "";
         public string RollNo { get; init; } = "";
         public string ClassDivision { get; init; } = "";
         public string TypeName { get; init; } = "";
@@ -26,6 +28,8 @@ internal static class ConcessionApplicationsTableQuery
     private static readonly IReadOnlyDictionary<string, LambdaExpression> Fields = new Dictionary<string, LambdaExpression>
     {
         ["studentIdentity"] = (Expression<Func<Row, string>>)(r => r.StudentIdentity),
+        ["studentName"] = (Expression<Func<Row, string>>)(r => r.StudentName),
+        ["grNumber"] = (Expression<Func<Row, string>>)(r => r.GrNumber),
         ["rollNo"] = (Expression<Func<Row, string>>)(r => r.RollNo),
         ["classDivision"] = (Expression<Func<Row, string>>)(r => r.ClassDivision),
         ["concessionTypeName"] = (Expression<Func<Row, string>>)(r => r.TypeName),
@@ -50,11 +54,13 @@ internal static class ConcessionApplicationsTableQuery
         let fullName = (first.Trim() == "" ? "" : first) +
             (middle.Trim() == "" ? "" : (first.Trim() == "" ? "" : " ") + middle) +
             (last.Trim() == "" ? "" : (first.Trim() == "" && middle.Trim() == "" ? "" : " ") + last)
+        let grNumber = student == null ? "" : (student.GrNumber ?? (student.GrNo.HasValue ? student.GrNo.Value.ToString() : ""))
         select new Row
         {
             Request = request,
-            StudentIdentity = (fullName == "" ? "-" : fullName) +
-                (student != null && student.GrNo.HasValue ? " (" + student.GrNo!.Value.ToString() + ")" : ""),
+            StudentName = fullName,
+            GrNumber = grNumber,
+            StudentIdentity = (fullName == "" ? "-" : fullName) + (grNumber == "" ? "" : " (" + grNumber + ")"),
             RollNo = student != null && student.RollNo.HasValue ? student.RollNo!.Value.ToString() : "",
             ClassDivision = (standard == null ? "-" : standard.Name) + " (" + (division == null ? "-" : division.Name) + ")",
             TypeName = request.ConcessionTypeDisplayName ?? request.ConcessionTypeNameSnapshot ??

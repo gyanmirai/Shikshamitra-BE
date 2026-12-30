@@ -14,15 +14,20 @@ namespace ShikshaMitra.Finance.Fees;
 
 public class PaymentTermScheduleReadBatch_Tests
 {
-    [Fact]
-    public async Task Shared_term_is_read_once_for_all_heads_without_changing_their_schedules()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Shared_term_is_read_once_for_all_heads_without_changing_their_schedules(bool undated)
     {
+        var rule = undated ? DemandGenerationRule.OnInstallmentStartDate : DemandGenerationRule.OnDueDate;
+        DateTime? dueDate = undated ? null : new DateTime(2026, 4, 10);
+        var demandDate = undated ? new DateTime(2026, 4, 1) : new DateTime(2026, 4, 10);
         var term = new PaymentTerm(Guid.NewGuid(), null, Guid.NewGuid(), Guid.NewGuid(), "Shared term", "SHARED", null,
-            false, HolidayShiftingMethod.None, DemandGenerationRule.OnDueDate, null, InitialDemandStatus.Draft);
+            false, HolidayShiftingMethod.None, rule, null, InitialDemandStatus.Draft);
         var version = new PaymentTermVersion(Guid.NewGuid(), null, term.Id, 1, PaymentTermVersionStatus.Published,
-            HolidayShiftingMethod.None, DemandGenerationRule.OnDueDate, null, null, null);
+            HolidayShiftingMethod.None, rule, null, null, null);
         version.Installments.Add(new PaymentTermInstallment(Guid.NewGuid(), version.Id, 1, "Annual",
-            new(2026, 4, 1), new(2027, 3, 31), new(2026, 4, 10), new(2026, 4, 10), 100m, true, false));
+            new(2026, 4, 1), new(2027, 3, 31), demandDate, dueDate, 100m, true, false));
         term.Versions.Add(version);
         var repository = Substitute.For<IRepository<PaymentTerm, Guid>>();
         repository.FindAsync(term.Id, Arg.Any<bool>(), default).Returns(term);
@@ -44,7 +49,10 @@ public class PaymentTermScheduleReadBatch_Tests
         {
             Assert.True(schedule.IsValid);
             Assert.Equal(version.Id, schedule.PaymentTermVersionId);
-            Assert.Equal(100m, Assert.Single(schedule.Installments).AllocationPercentage);
+            var installment = Assert.Single(schedule.Installments);
+            Assert.Equal(100m, installment.AllocationPercentage);
+            Assert.Equal(dueDate, installment.DueDate);
+            Assert.Equal(demandDate, installment.DemandDate);
         });
         Assert.Equal(10045m, schedules.Sum(schedule => schedule.AnnualAmount));
         var databaseReads = repository.ReceivedCalls().Count(call => call.GetMethodInfo().Name is "FindAsync" or "GetAsync" or "GetListAsync");

@@ -195,12 +195,12 @@ public partial class PaymentTermAppService(
 	public async Task<PaymentTermTemplatePreviewDto> PreviewTemplateAsync(PreviewPaymentTermTemplateDto input)
 	{
 		var board = await boardRepository.GetAsync(input.BoardId);
-		var installments = PaymentTermTemplateGenerator.Generate(board.StartDate, board.EndDate, input);
+		var installments = PaymentTermTemplateGenerator.Generate(board.CalendarStartDate, board.CalendarEndDate, input);
 		return new PaymentTermTemplatePreviewDto
 		{
 			TemplateKind = input.TemplateKind,
-			BoardStartDate = board.StartDate.Date,
-			BoardEndDate = board.EndDate.Date,
+			BoardStartDate = board.CalendarStartDate,
+			BoardEndDate = board.CalendarEndDate,
 			InstallmentCount = installments.Count,
 			Installments = installments
 		};
@@ -263,8 +263,8 @@ public partial class PaymentTermAppService(
 			input.DemandGenerationRule,
 			input.DemandOffsetDays,
 			input.Installments,
-			board.StartDate,
-			board.EndDate);
+			board.CalendarStartDate,
+			board.CalendarEndDate);
 		EnsureSaveStatus(input.Status);
 		EnsureDefaultIsActive(input.IsDefault, input.Status);
 		await EnsureUniqueNameAsync(input.AcademicYearId, input.Name, excludeId: null);
@@ -345,8 +345,8 @@ public partial class PaymentTermAppService(
 			input.DemandGenerationRule,
 			input.DemandOffsetDays,
 			input.Installments,
-			board.StartDate,
-			board.EndDate);
+			board.CalendarStartDate,
+			board.CalendarEndDate);
 		await EnsureUniqueNameAsync(term.AcademicYearId, input.Name, paymentTermId);
 		await EnsureUniqueCodeAsync(term.AcademicYearId, input.Code, paymentTermId);
 
@@ -527,8 +527,8 @@ public partial class PaymentTermAppService(
 			version.DemandGenerationRule,
 			version.DemandOffsetDays,
 			installmentDtos,
-			board.StartDate,
-			board.EndDate);
+			board.CalendarStartDate,
+			board.CalendarEndDate);
 
 		await PublishDraftAsync(term, version, board);
 
@@ -658,7 +658,7 @@ public partial class PaymentTermAppService(
 						i.CoverageStartDate.AddYears(yearShift),
 						i.CoverageEndDate.AddYears(yearShift),
 						i.DemandDate.AddYears(yearShift),
-						i.DueDate.AddYears(yearShift),
+						i.DueDate?.AddYears(yearShift),
 						i.AllocationPercentage,
 						i.DemandEnabled,
 						i.ReminderEnabled,
@@ -927,8 +927,8 @@ public partial class PaymentTermAppService(
 
 	private DateTime ResolveActivationDate(PaymentTerm term, EducationBoard board)
 	{
-		var effectiveFrom = Clock.Now.Date < board.StartDate.Date
-			? board.StartDate.Date
+		var effectiveFrom = Clock.Now.Date < board.CalendarStartDate
+			? board.CalendarStartDate
 			: Clock.Now.Date;
 		var previousPublished = term.GetPublishedVersion();
 		if (previousPublished?.EffectiveFrom != null &&
@@ -937,12 +937,12 @@ public partial class PaymentTermAppService(
 			effectiveFrom = previousPublished.EffectiveFrom.Value.Date.AddDays(1);
 		}
 
-		if (effectiveFrom > board.EndDate.Date)
+		if (effectiveFrom > board.CalendarEndDate)
 		{
 			throw new BusinessException(PaymentTermErrorCodes.EffectiveDateRequired)
 				.WithData("Reason", "No activation date remains inside the selected board period.")
-				.WithData("BoardStart", board.StartDate.Date)
-				.WithData("BoardEnd", board.EndDate.Date);
+				.WithData("BoardStart", board.CalendarStartDate)
+				.WithData("BoardEnd", board.CalendarEndDate);
 		}
 
 		return effectiveFrom;

@@ -35,7 +35,7 @@ public partial class LateFeeCollectionRuntime_Tests
 				var originalAssignment = (await _studentFeeStructureRepo.GetListAsync(x => x.StudentId == seeded.StudentId)).Single();
 				var originalDue = await _dueFeeRepo.GetAsync(seeded.DueFeeId);
 				var stage = (await _stageRepo.GetListAsync(x => x.EducationMediumId == originalStudent.AcademicMediumId)).Single();
-				asOf = originalDue.DueDate.AddDays(10);
+				asOf = originalDue.DueDate!.Value.AddDays(10);
 				expected.Add(originalDue.Id, 200m);
 				for (var index = 1; index < 10; index++)
 				{
@@ -109,7 +109,7 @@ public partial class LateFeeCollectionRuntime_Tests
 						"changed"), true);
 				var (_, _, invalidDue) = await AddPolicyReadStudentAsync(source, assignment, due, stage.Id, 99, badVersionId);
 				var error = await Should.ThrowAsync<BusinessException>(() => GetRequiredService<LateFeeBalanceService>()
-					.GetBalancesAsync([invalidDue], seeded.AcademicYearId, due.DueDate.AddDays(10), preserveAssessment: true));
+					.GetBalancesAsync([invalidDue], seeded.AcademicYearId, due.DueDate!.Value.AddDays(10), preserveAssessment: true));
 				error.Code.ShouldBe(CollectionPolicyErrorCodes.PolicyVersionNotFound);
 				invalidDue.GetAssessedLateFeeAmount().ShouldBe(0m);
 				invalidDue.PaidAmount.ShouldBe(0m);

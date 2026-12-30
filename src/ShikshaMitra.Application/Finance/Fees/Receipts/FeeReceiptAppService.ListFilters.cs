@@ -15,6 +15,8 @@ public partial class FeeReceiptAppService
 		{
 			["receiptNumber"] = new(FinanceTableValueType.Text),
 			["studentName"] = new(FinanceTableValueType.Text),
+			["studentNameOnly"] = new(FinanceTableValueType.Text),
+			["grNumber"] = new(FinanceTableValueType.Text),
 			["receiptKind"] = new(FinanceTableValueType.Text),
 			["paymentMethodLabel"] = new(FinanceTableValueType.Text),
 			["verificationStatus"] = new(FinanceTableValueType.Text),
@@ -30,6 +32,8 @@ public partial class FeeReceiptAppService
 			["receiptNumber"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r => r.ReceiptNumber),
 			["studentName"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r =>
 				!string.IsNullOrEmpty(r.GrNumber) && r.GrNumber != "0" ? r.StudentName + " (" + r.GrNumber + ")" : r.StudentName),
+			["studentNameOnly"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r => r.StudentName),
+			["grNumber"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r => r.GrNumber ?? ""),
 			["receiptKind"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r => ReceiptTypeDisplay(r)),
 			["paymentMethodLabel"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r =>
 				string.IsNullOrEmpty(r.PaymentMethodLabel) ? "Not recorded" : r.PaymentMethodLabel),

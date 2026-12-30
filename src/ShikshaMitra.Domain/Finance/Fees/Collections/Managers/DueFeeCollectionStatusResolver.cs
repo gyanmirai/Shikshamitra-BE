@@ -21,7 +21,7 @@ public static class DueFeeCollectionStatusResolver
 		// Uncleared allocations already reduce OutstandingAmount. An overdue remainder
 		// still needs collection; a fully provisionally settled bill awaits clearance.
 		if (due.OutstandingAmount > 0m && due.IsBillGeneratedOn(asOf)
-			&& (due.ScheduleDueDate ?? due.DueDate).Date < asOf.Date)
+			&& (due.ScheduleDueDate ?? due.DueDate)?.Date < asOf.Date)
 			return FeeCollectionStatus.Overdue;
 		if (reconciliationAmount > 0d)
 			return FeeCollectionStatus.InReconciliation;

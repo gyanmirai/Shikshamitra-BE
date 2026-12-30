@@ -14,11 +14,14 @@ public static class PaymentTermDemandDateCalculator
 	public static DateTime Calculate(
 		DemandGenerationRule rule,
 		DateTime coverageStartDate,
-		DateTime dueDate,
+		DateTime? dueDate,
 		int? offsetDays,
 		DateTime? specificDate)
 	{
-		var maxOffsetDays = (dueDate.Date - coverageStartDate.Date).Days;
+		if (!dueDate.HasValue && rule is DemandGenerationRule.OnDueDate or DemandGenerationRule.XDaysBeforeDue)
+			throw new BusinessException(PaymentTermErrorCodes.DueDateRequired);
+
+		var maxOffsetDays = dueDate.HasValue ? (dueDate.Value.Date - coverageStartDate.Date).Days : 0;
 		if (rule == DemandGenerationRule.XDaysBeforeDue && offsetDays > maxOffsetDays)
 		{
 			throw new BusinessException(PaymentTermErrorCodes.DemandOffsetDaysExceedsMaximum)
@@ -29,8 +32,8 @@ public static class PaymentTermDemandDateCalculator
 		var demandDate = rule switch
 		{
 			DemandGenerationRule.OnInstallmentStartDate => coverageStartDate.Date,
-			DemandGenerationRule.XDaysBeforeDue when offsetDays is >= 1 => dueDate.Date.AddDays(-offsetDays.Value),
-			DemandGenerationRule.OnDueDate => dueDate.Date,
+			DemandGenerationRule.XDaysBeforeDue when offsetDays is >= 1 => dueDate!.Value.Date.AddDays(-offsetDays.Value),
+			DemandGenerationRule.OnDueDate => dueDate!.Value.Date,
 			DemandGenerationRule.SpecificDate when specificDate.HasValue => specificDate.Value.Date,
 			DemandGenerationRule.XDaysBeforeDue => throw new BusinessException(
 				PaymentTermErrorCodes.DemandOffsetDaysMustBeNonNegative),
@@ -42,7 +45,7 @@ public static class PaymentTermDemandDateCalculator
 		return demandDate;
 	}
 
-	public static void ValidateRange(DateTime coverageStartDate, DateTime dueDate, DateTime demandDate)
+	public static void ValidateRange(DateTime coverageStartDate, DateTime? dueDate, DateTime demandDate)
 	{
 		if (demandDate.Date < coverageStartDate.Date)
 		{
@@ -51,11 +54,11 @@ public static class PaymentTermDemandDateCalculator
 				.WithData("DemandDate", demandDate.Date);
 		}
 
-		if (demandDate.Date > dueDate.Date)
+		if (dueDate.HasValue && demandDate.Date > dueDate.Value.Date)
 		{
 			throw new BusinessException(PaymentTermErrorCodes.DemandDateAfterDueDate)
 				.WithData("DemandDate", demandDate.Date)
-				.WithData("DueDate", dueDate.Date);
+				.WithData("DueDate", dueDate.Value.Date);
 		}
 	}
 }

@@ -77,8 +77,8 @@ public partial class StudentFeeStructureAppService
 	}
 
 	private static bool HasAssignmentBoardDates(EducationBoard board, AcademicYear year) =>
-		board.AcademicYearId == year.Id && board.StartDate.Date <= board.EndDate.Date &&
-		board.StartDate.Date >= year.StartDate.Date && board.EndDate.Date <= year.EndDate.Date;
+		board.AcademicYearId == year.Id && board.CalendarStartDate <= board.CalendarEndDate &&
+		board.CalendarStartDate >= year.StartDate.Date && board.CalendarEndDate <= year.EndDate.Date;
 
 	private async Task<(AssignmentServicePeriodDto Period, string Verification, string? Revision)> ResolveServiceAsync(
 		Guid studentId, AssignmentServicePeriodDto input, AcademicYear year, EducationBoard? board = null)
@@ -97,11 +97,11 @@ public partial class StudentFeeStructureAppService
 			case "BoardAcademicYear":
 				if (board == null || !HasAssignmentBoardDates(board, year) ||
 					(input.SourceReferenceId.HasValue && input.SourceReferenceId != board.Id) ||
-					(input.StartDate.HasValue && input.StartDate.Value.Date != board.StartDate.Date) ||
-					(input.EndDate.HasValue && input.EndDate.Value.Date != board.EndDate.Date))
+					(input.StartDate.HasValue && input.StartDate.Value.Date != board.CalendarStartDate) ||
+					(input.EndDate.HasValue && input.EndDate.Value.Date != board.CalendarEndDate))
 					throw new BusinessException(AssignmentErrorCodes.InvalidInput);
-				start = board.StartDate.Date;
-				end = board.EndDate.Date;
+				start = board.CalendarStartDate;
+				end = board.CalendarEndDate;
 				verification = "Configured board dates";
 				revision = board.ConcurrencyStamp;
 				break;

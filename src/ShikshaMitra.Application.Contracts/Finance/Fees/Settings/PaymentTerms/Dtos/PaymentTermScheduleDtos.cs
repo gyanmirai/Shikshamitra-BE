@@ -13,7 +13,7 @@ public string Name { get; set; } = string.Empty;
 public DateTime CoverageStartDate { get; set; }
 public DateTime CoverageEndDate { get; set; }
 public DateTime DemandDate { get; set; }
-public DateTime DueDate { get; set; }
+public DateTime? DueDate { get; set; }
 public decimal AllocationPercentage { get; set; }
 public decimal? CalculatedAmount { get; set; }
 public bool? AllowPartialOverride { get; set; }

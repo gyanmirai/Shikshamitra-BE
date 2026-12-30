@@ -27,10 +27,13 @@ public static class AcademicInsightsSectionAccess
 	public static async Task<AcademicInsightSectionDto?> SafeReadAsync(string key, Func<Task<AcademicInsightSectionDto?>> read, ILogger? logger = null)
 	{
 		try { return await read(); }
-		catch (Exception error) when (error is not AbpException and not BusinessException and not AbpAuthorizationException and not AbpValidationException and not EntityNotFoundException and not UnauthorizedAccessException and not OperationCanceledException and not ValidationException and not ArgumentException)
+		catch (Exception error) when (IsTechnicalFailure(error))
 		{
 			logger?.LogWarning(error, "Academic Insights section {SectionKey} could not be loaded.", key);
 			return new() { Key = key, Status = "error", Summary = "This section could not be loaded. Try again." };
 		}
 	}
+
+	internal static bool IsTechnicalFailure(Exception error) =>
+		error is not AbpException and not BusinessException and not AbpAuthorizationException and not AbpValidationException and not EntityNotFoundException and not UnauthorizedAccessException and not OperationCanceledException and not ValidationException and not ArgumentException;
 }

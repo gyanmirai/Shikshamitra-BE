@@ -45,6 +45,10 @@ internal static class PaymentTermInstallmentValidator
 
 		foreach (var installment in ordered)
 		{
+			if (ordered.Count > 1 && !installment.DueDate.HasValue)
+				throw new BusinessException(PaymentTermErrorCodes.DueDateRequired)
+					.WithData("Installment", installment.Name);
+
 			if (string.IsNullOrWhiteSpace(installment.Name))
 			{
 				throw new BusinessException(PaymentTermErrorCodes.NameRequired);
@@ -86,8 +90,8 @@ internal static class PaymentTermInstallmentValidator
 			// the date pickers can never represent.
 			if (installment.DemandDate.Value.Date < boardStart.Date ||
 				installment.DemandDate.Value.Date > boardEnd.Date ||
-				installment.DueDate.Date < boardStart.Date ||
-				installment.DueDate.Date > boardEnd.Date)
+				(installment.DueDate is { } dueDate &&
+					(dueDate.Date < boardStart.Date || dueDate.Date > boardEnd.Date)))
 			{
 				throw new BusinessException(PaymentTermErrorCodes.InstallmentDateOutsideBoardPeriod)
 					.WithData("Installment", installment.Name)
@@ -111,7 +115,7 @@ internal static class PaymentTermInstallmentValidator
 
 		for (var i = 1; i < ordered.Count; i++)
 		{
-			if (ordered[i].DueDate.Date <= ordered[i - 1].DueDate.Date)
+			if (ordered[i].DueDate!.Value.Date <= ordered[i - 1].DueDate!.Value.Date)
 			{
 				throw new BusinessException(PaymentTermErrorCodes.DuplicateOrOutOfOrderSequence)
 					.WithData("Message", "Due dates must be in chronological order.");
@@ -140,7 +144,7 @@ internal static class PaymentTermInstallmentValidator
 	/// Used when Fee Structure customization can alter demand/due/allocation.
 	/// </summary>
 	public static void ValidateResolved(
-		IReadOnlyList<(string Name, DateTime CoverageStart, DateTime CoverageEnd, DateTime DemandDate, DateTime DueDate, decimal AllocationPercentage)> installments)
+		IReadOnlyList<(string Name, DateTime CoverageStart, DateTime CoverageEnd, DateTime DemandDate, DateTime? DueDate, decimal AllocationPercentage)> installments)
 	{
 		if (installments == null || installments.Count == 0)
 		{
@@ -150,6 +154,10 @@ internal static class PaymentTermInstallmentValidator
 		var ordered = installments.ToList();
 		foreach (var installment in ordered)
 		{
+			if (ordered.Count > 1 && !installment.DueDate.HasValue)
+				throw new BusinessException(PaymentTermErrorCodes.DueDateRequired)
+					.WithData("Installment", installment.Name);
+
 			if (installment.CoverageStart.Date > installment.CoverageEnd.Date)
 			{
 				throw new BusinessException(PaymentTermErrorCodes.CoverageStartAfterEnd)
@@ -182,7 +190,7 @@ internal static class PaymentTermInstallmentValidator
 
 		for (var i = 1; i < ordered.Count; i++)
 		{
-			if (ordered[i].DueDate.Date <= ordered[i - 1].DueDate.Date)
+			if (ordered[i].DueDate!.Value.Date <= ordered[i - 1].DueDate!.Value.Date)
 			{
 				throw new BusinessException(PaymentTermErrorCodes.DuplicateOrOutOfOrderSequence)
 					.WithData("Message", "Due dates must be in chronological order.");

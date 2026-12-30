@@ -39,8 +39,8 @@ public class OnboardingFeeReadinessReader(
 			return new(true, false, snapshot.ProratedTotal == 0m
 				? "The saved fee assignment has no payable obligation or first payment. Ask Finance to review the assignment."
 				: "Fee obligations are missing.");
-		var firstDate = lines.Min(l => l.DueDate.Date);
-		var firstInstallment = lines.Where(l => l.DueDate.Date == firstDate).ToList();
+		var firstDate = lines.Min(l => (l.DueDate ?? l.DemandDate ?? l.CoverageStartDate)?.Date);
+		var firstInstallment = lines.Where(l => (l.DueDate ?? l.DemandDate ?? l.CoverageStartDate)?.Date == firstDate).ToList();
 		var settled = firstInstallment.All(l => l.OutstandingAmount == 0m);
 		if (settled && !firstInstallment.Any(l => l.PaidAmount > 0m))
 			return new(true, false, "The first installment has no payment. Ask Finance to review the fee schedule or collect the first payment.");
@@ -60,7 +60,9 @@ public class OnboardingFeeReadinessReader(
 				return new(true, false, "The first installment payment is awaiting Finance confirmation or reconciliation.");
 		}
 		return new(true, settled, settled ? "First installment settled in Finance." :
-			$"Collect the full first installment (due {firstDate:dd MMM yyyy}) in Finance.");
+			firstInstallment.All(line => line.DueDate.HasValue)
+				? $"Collect the full first installment (due {firstDate:dd MMM yyyy}) in Finance."
+				: "Collect the full first installment in Finance.");
 	}
 }
 

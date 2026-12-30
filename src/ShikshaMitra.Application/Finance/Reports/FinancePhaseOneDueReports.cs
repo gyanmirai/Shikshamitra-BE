@@ -166,7 +166,7 @@ public class FinancePhaseOneDueReports(
         foreach (var line in lines.Where(l => l.Due.OutstandingAmount > 0))
         {
             var days = line.DaysOverdue(today);
-            var bucket = FinancePhaseOneReportRows.AgeingBucket(days);
+            var bucket = line.DueDate.HasValue ? FinancePhaseOneReportRows.AgeingBucket(days) : "No due date";
             var status = !line.Due.IsBillGeneratedOn(today) ? "Future" :
                 DueFeeCollectionStatusResolver.Resolve(line.Due, today, evidence.GetValueOrDefault(line.Due.Id)?.Pending ?? 0).ToString();
             if (!FinancePhaseOneReportRows.Matches(line.Installment, filters.Installment) ||
@@ -307,10 +307,11 @@ public class FinancePhaseOneDueReports(
 
     private sealed record DueLine(DueFee Due, FinanceReportPayer Payer, string FeeHead, string? Class, string? Division)
     {
-        public DateTime DueDate => (Due.ScheduleDueDate ?? Due.DueDate).Date;
-        public DateTime ReportDemandDate => Due.DemandDate?.Date ?? DueDate;
+        public DateTime? DueDate => (Due.ScheduleDueDate ?? Due.DueDate)?.Date;
+        public DateTime? ReportDemandDate => Due.DemandDate?.Date ?? DueDate;
         public string Installment => Due.GetDisplayInstallmentLabel();
         public int DaysOverdue(DateTime today) =>
-            Due.OutstandingAmount > 0 && Due.IsBillGeneratedOn(today) ? Math.Max(0, (today - DueDate).Days) : 0;
+            Due.OutstandingAmount > 0 && Due.IsBillGeneratedOn(today) && DueDate.HasValue
+                ? Math.Max(0, (today - DueDate.Value).Days) : 0;
     }
 }

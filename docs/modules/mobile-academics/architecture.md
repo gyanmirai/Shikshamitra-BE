@@ -3,7 +3,7 @@ module: mobile-academics
 domain: implementation
 content_type: Reference
 status: canonical
-updated_on: 2026-10-31
+updated_on: 2026-12-29
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -13,6 +13,8 @@ audience: humans-and-agents
 Thin authenticated controllers call dedicated application services. `MobileAcademicContextAppService` resolves tenant, persisted portal access, academic year, enrollment, hierarchy, and eligible subjects. It reuses `StudentPortalAccessService`; staff UserScope grants do not substitute for a student link.
 
 Services read existing homework/assignment, attendance, curriculum, examination, result, and academic calendar aggregates. Mutations use existing submission/leave managers and domain invariants under ABP units of work. Reads never infer identity or tenant from a mobile payload. EF queries restrict tenant and student/class before any in-memory date conversion, sorting, or paging.
+
+Division schedules record homework and assignment publication in UTC. `MobileHomeworkVisibility` converts the server clock to UTC before filtering by `PublishedAt`. The list, pending count, detail and submission routes use the same inclusive cutoff. School calendar dates and submission deadlines retain their own rules.
 
 Mobile leave writes acquire a PostgreSQL advisory transaction lock keyed by tenant and student before checking overlapping requests. The lock lasts until commit and prevents simultaneous mobile requests on different hosts from passing the same overlap check. SQLite tests do not exercise this PostgreSQL mechanism; it needs a concurrent PostgreSQL integration check before release.
 

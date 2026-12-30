@@ -16,7 +16,9 @@ using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Infrastructure.Data;
+using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
@@ -230,6 +232,49 @@ public static class FeeRefundTestHelper
         await repository.StageNewSettlementAsync(payout);
         await uow.CompleteAsync();
         return payout.Id;
+    }
+
+    public static async Task<Guid> SeedVerifiedRefundGuardianAsync(IServiceProvider services, Guid studentId)
+    {
+        var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+        using var scope = services.CreateScope();
+        using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
+        using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>()
+            .Begin(new AbpUnitOfWorkOptions(), requiresNew: true);
+
+        var userId = Guid.NewGuid();
+        var name = $"refund-guardian-{userId:N}";
+        var user = new IdentityUser(userId, name, $"{name}@example.test", tenantId);
+        user.SetEmailConfirmed(true);
+        await scope.ServiceProvider.GetRequiredService<IRepository<IdentityUser, Guid>>()
+            .InsertAsync(user, autoSave: true);
+        await scope.ServiceProvider.GetRequiredService<IRepository<StudentPortalAccountLink, Guid>>()
+            .InsertAsync(new StudentPortalAccountLink(Guid.NewGuid(), tenantId, studentId, userId,
+                "guardian", "mother", Guid.Parse(TestAuthHandler.TestUserId)), autoSave: false);
+        await uow.CompleteAsync();
+        return userId;
+    }
+
+    public static async Task SeedParentRefundOriginAsync(IServiceProvider services, Guid requestId, bool deferDetails)
+    {
+        using var scope = services.CreateScope();
+        using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>()
+            .Change(Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>()
+            .Begin(new AbpUnitOfWorkOptions(), requiresNew: true);
+        var repository = scope.ServiceProvider.GetRequiredService<ShikshaMitra.Finance.Fees.FeeRefund.Repositories.IFeeRefundRepository>();
+        var request = (await repository.FindWithLinesAsync(requestId))!;
+        var context = scope.ServiceProvider.GetRequiredService<ShikshaMitraDbContext>();
+        // Reproduce a parent request at the reviewer API boundary; the mobile
+        // service tests separately exercise origin assignment during creation.
+        context.Entry(request).Property(x => x.RequestOrigin).CurrentValue = FeeRefundRequest.ParentOrigin;
+        if (deferDetails)
+        {
+            context.Entry(request).Property(x => x.RefundMethod).CurrentValue = null;
+            context.Entry(request).Property(x => x.RefundPaymentDetails).CurrentValue = null;
+            context.Entry(request).Property(x => x.Reason).CurrentValue = null;
+        }
+        await uow.CompleteAsync();
     }
 
     public static async Task SeedHistoricalCashDraftAsync(IServiceProvider services, Guid requestId, Guid creatorId)

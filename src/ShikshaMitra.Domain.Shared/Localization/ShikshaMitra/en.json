@@ -720,6 +720,7 @@
         "Finance:FeeRefund:010023": "The requested amount exceeds the refund policy limit. Review the eligible amount.",
         "Finance:FeeRefund:010024": "The selected fee line does not belong to the student's assigned fee structure.",
         "Finance:FeeRefund:010025": "The original payment is not settled and cannot be refunded yet.",
+        "Finance:FeeRefund:010026": "Select a refund method and provide the required beneficiary details and reason before approving the parent request.",
         "ShikshaMitra:FeeCollection:IdempotencyConflict": "This retry key was already used for a different fee collection request.",
         "ShikshaMitra:FeeCollection:AllocationChanged": "The collection policy, order, or balances changed. Refresh the dues and review the payment allocation again.",
         "Finance:CollectionPolicy:InvalidReceiptGrouping": "Choose single combined or separate fee and charge receipts.",

@@ -99,7 +99,7 @@ rechecks eligibility and updates the reservation in its transaction.
 
 ## Finance Dashboard
 
-Both reads require `ShikshaMitra.Module.Finance.Dashboard`, an active school identity, and access to
+These reads require `ShikshaMitra.Module.Finance.Dashboard`, an active school identity, and access to
 `academicYearId`. Source view grants govern which sections are returned. Student and fee-account
 rows follow the caller's academic scope, including eligible historical enrollments.
 Overview `reviewWork` reports the actor's review counts by feature for the selected academic year.
@@ -109,6 +109,9 @@ It applies the same reporting and action rules as the review-filtered worklists.
 | --- | --- | --- |
 | `GET /api/finance/dashboard/overview` | Fee Collection View for balances. Charges View for separate charges. Refund and Concession View for their respective worklists. | Current unpaid fee principal, overdue principal, balances by class, and open requests. Optional inclusive `from` and `to` dates filter by due date for balances and submission date for requests. Supply both dates together. |
 | `GET /api/finance/dashboard/activity` | Fee Collection View for receipts. Income and Expense View for their respective totals. | Confirmed fee-only amounts by receipt date, recorded payment-method amounts, and recognized accounts entries for inclusive `from` and `to` dates. Unassigned accounts entries require year-wide scope. |
+| `GET /api/finance/dashboard/checklist` | Owning request View and applicable Approve/Reject permissions, or Refund View and Process for payouts. | Reviewable charge, concession, adjustment and refund requests, and approved refund payouts, created within inclusive `from` and `to` dates. Uses the same authorized reviewer and academic-year scope as overview queues. |
+
+The phase-two administrator dashboard requests `roleView=true&includeDetails=true` on the annual overview. The optional `balances.details` contains net assigned principal and applied payment amounts grouped by academic class, fee head, and installment due month, including settled obligations. Recorded correction amounts and pending request amounts use the owning workflow's view authorization and applicable student scope. Activity additionally returns pending provisional fee receipt totals, recognized account activity by school-local month, and income / expense amounts by transaction category. Amounts unavailable to the caller are null.
 
 The optional `boardId`, `mediumId`, `classId` and `divisionId` values narrow fee payer queries within the
 already authorized academic scope. Selected fee scope applies to balances, receipts, payment

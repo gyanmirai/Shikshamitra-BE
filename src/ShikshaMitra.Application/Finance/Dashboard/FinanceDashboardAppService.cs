@@ -55,7 +55,7 @@ public class FinanceDashboardAppService(
     private static readonly string[] RoleActivityPermissions = [..ActivityPermissions, Permissions.Fees_Refund.View];
 
     public async Task<FinanceDashboardOverviewDto> GetOverviewAsync(Guid academicYearId, DateOnly? from = null,
-        DateOnly? to = null, CancellationToken cancellationToken = default, FinanceDashboardFilter? filter = null, bool roleView = false)
+        DateOnly? to = null, CancellationToken cancellationToken = default, FinanceDashboardFilter? filter = null, bool roleView = false, bool includeDetails = false)
     {
         await EnsureYearAsync(academicYearId);
         if (from.HasValue != to.HasValue)
@@ -69,12 +69,14 @@ public class FinanceDashboardAppService(
                 to.Value.ToDateTime(TimeOnly.MinValue), null, null);
         }
         var balancesOnly = filter is { HasSelection: true } || (roleView && period.HasValue);
-        var grants = await permissionChecker.IsGrantedAsync(balancesOnly ? BalancePermissions : OverviewPermissions);
+        var grants = await permissionChecker.IsGrantedAsync(balancesOnly && !includeDetails ? BalancePermissions : OverviewPermissions);
         var canReadCollections = CanRead(grants, Permissions.Fees_FeeCollections.View);
         var visibleBalances = canReadCollections
             ? await balances.ReadDashboardBalancesAsync(academicYearId,
                 CanRead(grants, Permissions.Fees_Charges.View), cancellationToken, from, to, filter,
-                includeAging: roleView && !period.HasValue)
+                includeAging: roleView && !period.HasValue, includeDetails: includeDetails && !period.HasValue,
+                canViewConcessions: CanRead(grants, Permissions.Fees_Concession.View),
+                canViewAdjustments: CanRead(grants, Permissions.Fees_Adjustment.View))
             : null;
 
         if (balancesOnly)
@@ -141,19 +143,20 @@ public class FinanceDashboardAppService(
     }
 
     private async Task<IReadOnlyList<FinanceDashboardWorkDto>> ReadReviewWorkAsync(
-        Guid academicYearId, MultiplePermissionGrantResult grants, int? reviewableConcessions)
+        Guid academicYearId, MultiplePermissionGrantResult grants, int? reviewableConcessions,
+        (DateTime StartUtc, DateTime EndUtc)? period = null)
     {
         var work = new List<FinanceDashboardWorkDto>();
         if (CanRead(grants, Permissions.Fees_Charges.View) &&
             (CanRead(grants, Permissions.Fees_Charges.Approve) || CanRead(grants, Permissions.Fees_Charges.Reject)))
-            work.Add(new("chargeReview", await charges.CountReviewableChargesAsync(academicYearId)));
+            work.Add(new("chargeReview", await charges.CountReviewableChargesAsync(academicYearId, period)));
 
         if (reviewableConcessions.HasValue)
             work.Add(new("concessionReview", reviewableConcessions.Value));
 
         if (CanRead(grants, Permissions.Fees_Refund.View) &&
             (CanRead(grants, Permissions.Fees_Refund.Approve) || CanRead(grants, Permissions.Fees_Refund.Reject)))
-            work.Add(new("refundReview", await refunds.CountReviewableRefundsAsync(academicYearId)));
+            work.Add(new("refundReview", await refunds.CountReviewableRefundsAsync(academicYearId, period)));
 
         if (CanRead(grants, Permissions.Fees_Adjustment.View))
         {
@@ -161,7 +164,37 @@ public class FinanceDashboardAppService(
             var canReject = CanRead(grants, Permissions.Fees_Adjustment.Reject);
             if (canApprove || canReject)
                 work.Add(new("adjustmentReview", await adjustments.CountReviewableAdjustmentsAsync(
-                    academicYearId, canApprove, canReject)));
+                    academicYearId, canApprove, canReject, period)));
+        }
+        return work;
+    }
+
+    public async Task<IReadOnlyList<FinanceDashboardWorkDto>> GetChecklistAsync(Guid academicYearId,
+        DateOnly from, DateOnly to, CancellationToken cancellationToken = default)
+    {
+        await EnsureYearAsync(academicYearId);
+        await ValidatePeriodAsync(academicYearId, from, to, cancellationToken);
+        var period = AccountsRegisterPeriod.Resolve(from.ToDateTime(TimeOnly.MinValue),
+            to.ToDateTime(TimeOnly.MinValue), null, null);
+        var grants = await permissionChecker.IsGrantedAsync(OverviewPermissions);
+        var canReviewConcessions = CanRead(grants, Permissions.Fees_Concession.View) &&
+            (CanRead(grants, Permissions.Fees_Concession.Approve) || CanRead(grants, Permissions.Fees_Concession.Reject));
+        var concessionsInPeriod = await concessions.CountDashboardConcessionsAsync(academicYearId,
+            false, canReviewConcessions, null, cancellationToken, period);
+        var work = (await ReadReviewWorkAsync(academicYearId, grants, concessionsInPeriod.Reviewable, period)).ToList();
+        if (CanRead(grants, Permissions.Fees_Refund.View) && CanRead(grants, Permissions.Fees_Refund.Process))
+        {
+            var visible = await refunds.GetDashboardVisibleRefundRequestIdsAsync(academicYearId);
+            var requests = (await refundRepository.GetQueryableAsync()).Where(request =>
+                request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId &&
+                visible.Contains(request.Id) && request.WorkflowVersion == 1 && request.Status == FeeRefundStatus.Approved &&
+                request.CreationTime >= period.StartUtc && request.CreationTime < period.EndUtc);
+            var totals = await AsyncExecuter.ToListAsync(requests.GroupBy(_ => 1).Select(group => new
+            {
+                Count = group.Count(), Amount = group.Sum(request => request.ApprovedAmount - request.ProcessedAmount)
+            }), cancellationToken);
+            var total = totals.SingleOrDefault();
+            work.Add(new("refundPayment", total?.Count ?? 0, total?.Amount ?? 0m));
         }
         return work;
     }

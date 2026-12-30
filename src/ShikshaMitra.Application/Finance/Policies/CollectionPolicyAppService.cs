@@ -25,23 +25,25 @@ namespace ShikshaMitra.Domain.Finance.Policies;
 public class CollectionPolicyAppService(
 	IRepository<CollectionPolicy, Guid> repository,
 	IRepository<FeeStructure, Guid> feeStructureRepository,
-	IRepository<FinancePolicyVersion, Guid> versionRepository,
-	IRepository<StudentFeePolicyOverride, Guid> overrideRepository,
-	IRepository<IdentityUser, Guid> userRepository,
-	IRepository<FeeHead, Guid> feeHeadRepository,
-	IRepository<FeeCategory, Guid> feeCategoryRepository,
-	IAcademicYearRepository academicYearRepository,
-	LateFeeCalculationService lateFeeCalculationService,
-	ExceptionWindowResolver exceptionWindowResolver,
-	FinanceRoutingManager routingManager,
-	ITransactionCategoryReferenceLock referenceLock,
-	FinanceScopeAccessService scopeAccess,
-	IClock clock)
+	IRepository<FinancePolicyVersion, Guid> versionRepository)
 	: ApplicationService, ICollectionPolicyAppService
 {
+	private IRepository<StudentFeePolicyOverride, Guid> OverrideRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<StudentFeePolicyOverride, Guid>>();
+	private IRepository<IdentityUser, Guid> UserRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<IdentityUser, Guid>>();
+	private IRepository<FeeHead, Guid> FeeHeadRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<FeeHead, Guid>>();
+	private IRepository<FeeCategory, Guid> FeeCategoryRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<FeeCategory, Guid>>();
+	private IAcademicYearRepository AcademicYearRepository => LazyServiceProvider.LazyGetRequiredService<IAcademicYearRepository>();
+	private LateFeeCalculationService LateFeeCalculation => LazyServiceProvider.LazyGetRequiredService<LateFeeCalculationService>();
+	private ExceptionWindowResolver ExceptionWindows => LazyServiceProvider.LazyGetRequiredService<ExceptionWindowResolver>();
+	private FinanceRoutingManager Routing => LazyServiceProvider.LazyGetRequiredService<FinanceRoutingManager>();
+	private ITransactionCategoryReferenceLock ReferenceLock => LazyServiceProvider.LazyGetRequiredService<ITransactionCategoryReferenceLock>();
+	private FinanceScopeAccessService ScopeAccess => LazyServiceProvider.LazyGetRequiredService<FinanceScopeAccessService>();
+	private IClock PolicyClock => LazyServiceProvider.LazyGetRequiredService<IClock>();
+
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.View)]
 	public async Task<PagedResultDto<CollectionPolicyDto>> GetListAsync(CollectionPolicyListRequestDto input)
 	{
+		using var tracking = repository.DisableTracking();
 		var query = await repository.GetQueryableAsync();
 		query = query.Where(x => x.AcademicYearId == input.AcademicYearId);
 		if (!input.IncludeArchived &&
@@ -105,6 +107,8 @@ public class CollectionPolicyAppService(
 		}
 
 		var total = await AsyncExecuter.CountAsync(query);
+		if (input.SkipCount >= total)
+			return new PagedResultDto<CollectionPolicyDto>(total, []);
 		var sortParts = input.Sorting?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
 		var sortColumn = sortParts.Length > 0 ? sortParts[0].ToLowerInvariant() : string.Empty;
 		var descending = sortParts.Length > 1 && sortParts[1].Equals("desc", StringComparison.OrdinalIgnoreCase);
@@ -131,31 +135,19 @@ public class CollectionPolicyAppService(
 			"status" => descending ? query.OrderByDescending(x => x.Status) : query.OrderBy(x => x.Status),
 			_ => query.OrderByDescending(x => x.IsDefault).ThenByDescending(x => x.CreationTime)
 		};
-		var rows = await AsyncExecuter.ToListAsync(sorted
+		var items = await ReadPoliciesAsync(sorted
 			.ThenBy(x => x.Id)
 			.Skip(input.SkipCount)
 			.Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount));
-
-		var usage = await GetUsageCountsAsync(rows.Select(x => x.Id).ToArray());
-		var items = rows.Select(x =>
-		{
-			var dto = CollectionPolicyMapping.ToDto(x);
-			dto.IsUsedInDownstream = usage.Contains(x.Id);
-			return dto;
-		}).ToList();
-
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "collection", items, AsyncExecuter);
 		return new PagedResultDto<CollectionPolicyDto>(total, items);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.View)]
 	public async Task<CollectionPolicyDto> GetAsync(Guid id)
 	{
-		var entity = await GetEntityOrThrowAsync(id);
-		var dto = CollectionPolicyMapping.ToDto(entity);
-		dto.IsUsedInDownstream = (await GetUsageCountsAsync(new[] { id })).Contains(id);
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "collection", new[] { dto }, AsyncExecuter);
-		return dto;
+		using var tracking = repository.DisableTracking();
+		var items = await ReadPoliciesAsync((await repository.GetQueryableAsync()).Where(x => x.Id == id));
+		return items.SingleOrDefault() ?? throw PolicyNotFound(id);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.Add)]
@@ -175,17 +167,17 @@ public class CollectionPolicyAppService(
 			await ReplaceExistingDefaultAsync(input.AcademicYearId, null, input.PolicyName, input.ChangeReason);
 
 		var entity = new CollectionPolicy(GuidGenerator.Create(), CurrentTenant.Id, input.AcademicYearId, model);
-		await repository.InsertAsync(entity, autoSave: true);
-
-		var dto = CollectionPolicyMapping.ToDto(entity);
+		await repository.InsertAsync(entity);
 		await WriteVersionAsync(entity, "created");
-		return dto;
+		return CollectionPolicyMapping.ToDto(entity);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.Add)]
 	public async Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id)
 	{
-		var entity = await GetEntityOrThrowAsync(id);
+		var entity = await AsyncExecuter.SingleOrDefaultAsync((await repository.GetQueryableAsync())
+			.Where(x => x.Id == id).Select(x => new { x.AcademicYearId, x.Version }))
+			?? throw PolicyNotFound(id);
 		return await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
 			.PreviewAsync("collection", id, entity.AcademicYearId, entity.Version);
 	}
@@ -212,7 +204,7 @@ public class CollectionPolicyAppService(
 		if (input.AllocationBasis is null) model = model with { AllocationBasis = entity.AllocationBasis };
 		if (input.ReceiptGrouping is null) model = model with { ReceiptGrouping = entity.ReceiptGrouping };
 		if (entity.Status == CollectionPolicyStatus.Active && model.Status == CollectionPolicyStatus.Draft &&
-			(await GetUsageCountsAsync(new[] { id })).Contains(id))
+			await feeStructureRepository.AnyAsync(x => x.CollectionPolicyId == id))
 		{
 			throw new BusinessException(CollectionPolicyErrorCodes.PolicyInUse);
 		}
@@ -230,10 +222,9 @@ public class CollectionPolicyAppService(
 			await ReplaceExistingDefaultAsync(input.AcademicYearId, id, input.PolicyName, input.ChangeReason);
 
 		entity.Update(model);
-		await repository.UpdateAsync(entity, autoSave: true);
-
-		var dto = CollectionPolicyMapping.ToDto(entity);
+		await repository.UpdateAsync(entity);
 		await WriteVersionAsync(entity, "edited", input.ChangeReason);
+		var dto = CollectionPolicyMapping.ToDto(entity);
 		if (adoptVersion)
 			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
 				.ApplyAsync("collection", id, entity.AcademicYearId, entity.Version,
@@ -248,7 +239,7 @@ public class CollectionPolicyAppService(
 	{
 		await EnsureCanCloneAsync();
 
-		var source = await GetEntityOrThrowAsync(id);
+		var source = await GetRequiredReadAsync(id);
 		var sourceDto = CollectionPolicyMapping.ToDto(source);
 		var targetAcademicYearId = input.TargetAcademicYearId ?? source.AcademicYearId;
 		var sameAcademicYear = targetAcademicYearId == source.AcademicYearId;
@@ -293,11 +284,9 @@ public class CollectionPolicyAppService(
 		var model = await BuildValidatedModelAsync(createDto);
 		await EnsureUniqueAsync(targetAcademicYearId, createDto.PolicyName, createDto.PolicyCode, null);
 		var entity = new CollectionPolicy(GuidGenerator.Create(), CurrentTenant.Id, targetAcademicYearId, model);
-		await repository.InsertAsync(entity, autoSave: true);
-
-		var dto = CollectionPolicyMapping.ToDto(entity);
+		await repository.InsertAsync(entity);
 		await WriteVersionAsync(entity, "cloned");
-		return dto;
+		return CollectionPolicyMapping.ToDto(entity);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.Delete)]
@@ -312,7 +301,7 @@ public class CollectionPolicyAppService(
 			throw new BusinessException(CollectionPolicyErrorCodes.DefaultPolicyCannotBeRemoved);
 
 		entity.Archive();
-		await repository.UpdateAsync(entity, autoSave: true);
+		await repository.UpdateAsync(entity);
 		await WriteVersionAsync(entity, "archived");
 	}
 
@@ -328,10 +317,9 @@ public class CollectionPolicyAppService(
 		}
 
 		entity.Unarchive();
-		await repository.UpdateAsync(entity, autoSave: true);
-		var dto = CollectionPolicyMapping.ToDto(entity);
+		await repository.UpdateAsync(entity);
 		await WriteVersionAsync(entity, "unarchived");
-		return dto;
+		return CollectionPolicyMapping.ToDto(entity);
 	}
 
 	private async Task EnsureCanCloneAsync()
@@ -365,19 +353,18 @@ public class CollectionPolicyAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.View)]
 	public async Task<PagedResultDto<FinancePolicyVersionDto>> GetVersionsAsync(Guid id, FinancePolicyVersionListRequestDto input)
 	{
-		await GetEntityOrThrowAsync(id);
+		if (!await repository.AnyAsync(x => x.Id == id)) throw PolicyNotFound(id);
 
 		var query = await versionRepository.GetQueryableAsync();
 		query = query.Where(x => x.PolicyType == "collection" && x.PolicyId == id);
 		if (input.VersionId is Guid versionId) query = query.Where(x => x.Id == versionId);
 
 		var total = await AsyncExecuter.CountAsync(query);
-		var rows = await AsyncExecuter.ToListAsync(query
+		var items = await AsyncExecuter.ToListAsync(query
 			.OrderByDescending(x => x.VersionNumber)
 			.Skip(input.SkipCount)
-			.Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount));
-
-		var items = rows.Select(x => new FinancePolicyVersionDto
+			.Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount)
+			.Select(x => new FinancePolicyVersionDto
 		{
 			Id = x.Id,
 			PolicyType = x.PolicyType,
@@ -391,32 +378,33 @@ public class CollectionPolicyAppService(
 			ChangeReason = x.ChangeReason,
 			CreationTime = x.CreationTime,
 			CreatorId = x.CreatorId
-		}).ToList();
+		}));
 
-		await FinancePolicyVersionCreatorResolver.PopulateUserNamesAsync(items, userRepository);
+		await FinancePolicyVersionCreatorResolver.PopulateUserNamesAsync(items, UserRepository);
 		return new PagedResultDto<FinancePolicyVersionDto>(total, items);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.View)]
 	public async Task<CollectionPolicySimulateResponseDto> SimulateAsync(Guid id, CollectionPolicySimulateRequestDto input)
 	{
-		var policy = await GetEntityOrThrowAsync(id);
+		var policy = await GetRequiredReadAsync(id);
 
 		var isExempt = input.IsLateFeeExempt;
 		var customGracePeriodDays = input.CustomGracePeriodDays;
 		if (input.StudentId is { } studentId && input.FeeStructureId is { } feeStructureId)
 		{
-			var overrideQuery = await overrideRepository.GetQueryableAsync();
-			var overrideEntity = overrideQuery.FirstOrDefault(
-				o => o.StudentId == studentId && o.FeeStructureId == feeStructureId);
+			var overrideQuery = await OverrideRepository.GetQueryableAsync();
+			var overrideEntity = await AsyncExecuter.FirstOrDefaultAsync(overrideQuery
+				.Where(o => o.StudentId == studentId && o.FeeStructureId == feeStructureId)
+				.Select(o => new { o.IsLateFeeExempt, o.CustomGracePeriodDays }));
 			isExempt = overrideEntity?.IsLateFeeExempt ?? isExempt;
 			customGracePeriodDays = overrideEntity?.CustomGracePeriodDays ?? customGracePeriodDays;
 		}
 
-		var activeWindow = await exceptionWindowResolver.ResolveActiveWindowAsync(
-			policy.AcademicYearId, input.FeeStructureId, clock.Now.Date);
+		var activeWindow = await ExceptionWindows.ResolveActiveWindowAsync(
+			policy.AcademicYearId, input.FeeStructureId, PolicyClock.Now.Date);
 
-		var lateFeeResult = lateFeeCalculationService.Calculate(policy, new LateFeeCalculationInput(
+		var lateFeeResult = LateFeeCalculation.Calculate(policy, new LateFeeCalculationInput(
 			input.DaysLate,
 			input.OutstandingAmount,
 			input.OriginalFeeAmount ?? input.OutstandingAmount,
@@ -445,15 +433,39 @@ public class CollectionPolicyAppService(
 		return response;
 	}
 
-	private async Task<CollectionPolicy> GetEntityOrThrowAsync(Guid id)
-	{
-		var entity = await repository.FindAsync(id);
-		if (entity is null)
-		{
-			throw new BusinessException(CollectionPolicyErrorCodes.PolicyNotFound).WithData("id", id);
-		}
+	private async Task<CollectionPolicy> GetEntityOrThrowAsync(Guid id) =>
+		await repository.FindAsync(id) ?? throw PolicyNotFound(id);
 
-		return entity;
+	private static BusinessException PolicyNotFound(Guid id) =>
+		new BusinessException(CollectionPolicyErrorCodes.PolicyNotFound).WithData("id", id);
+
+	private async Task<CollectionPolicy> GetRequiredReadAsync(Guid id)
+	{
+		using var tracking = repository.DisableTracking();
+		return await GetEntityOrThrowAsync(id);
+	}
+
+	private async Task<List<CollectionPolicyDto>> ReadPoliciesAsync(IQueryable<CollectionPolicy> query)
+	{
+		var structures = await feeStructureRepository.GetQueryableAsync();
+		var versions = (await versionRepository.GetQueryableAsync())
+			.Where(x => x.PolicyType == "collection" && x.Status == "Active");
+		var rows = await AsyncExecuter.ToListAsync(query.Select(x => new
+		{
+			Policy = x,
+			IsUsed = structures.Any(s => s.CollectionPolicyId == x.Id),
+			CurrentVersionId = x.Status == CollectionPolicyStatus.Active
+				? versions.Where(v => v.PolicyId == x.Id && v.AcademicYearId == x.AcademicYearId && v.VersionNumber == x.Version)
+					.Select(v => (Guid?)v.Id).FirstOrDefault()
+				: null
+		}));
+		return rows.Select(row =>
+		{
+			var dto = CollectionPolicyMapping.ToDto(row.Policy);
+			dto.IsUsedInDownstream = row.IsUsed;
+			dto.CurrentVersionId = row.CurrentVersionId;
+			return dto;
+		}).ToList();
 	}
 
 	/// <summary>
@@ -471,7 +483,7 @@ public class CollectionPolicyAppService(
 		foreach (var existingDefault in existingDefaults)
 		{
 			existingDefault.SetDefault(false);
-			await repository.UpdateAsync(existingDefault, autoSave: true);
+			await repository.UpdateAsync(existingDefault);
 			await WriteVersionAsync(
 				existingDefault,
 				"default_replaced",
@@ -489,26 +501,26 @@ public class CollectionPolicyAppService(
 		var normalizedCode = code.Trim().ToUpperInvariant();
 		var query = await repository.GetQueryableAsync();
 		var candidates = await AsyncExecuter.ToListAsync(query.Where(x => x.AcademicYearId == academicYearId &&
-			(!excludeId.HasValue || x.Id != excludeId.Value)).Select(x => new { x.PolicyName, x.Status }));
+			(!excludeId.HasValue || x.Id != excludeId.Value))
+			.Select(x => new { x.PolicyName, x.Status, DuplicateCode = x.PolicyCode.ToUpper() == normalizedCode }));
 		var existing = candidates.FirstOrDefault(x => FinanceName.Equals(x.PolicyName, normalizedName));
 		if (existing != null)
 			throw new BusinessException(CollectionPolicyErrorCodes.DuplicateName)
 				.WithData("Name", normalizedName)
 				.WithData("Location", existing.Status == CollectionPolicyStatus.Archived ? "Archived" : "Current");
-		if (await AsyncExecuter.AnyAsync(query.Where(x => x.AcademicYearId == academicYearId &&
-			x.PolicyCode.ToUpper() == normalizedCode && (!excludeId.HasValue || x.Id != excludeId.Value))))
+		if (candidates.Any(x => x.DuplicateCode))
 			throw new BusinessException(CollectionPolicyErrorCodes.DuplicatePolicyCode).WithData("Code", normalizedCode);
 	}
 
 	private async Task<CollectionPolicyUpdateModel> BuildValidatedModelAsync(CreateUpdateCollectionPolicyDto input)
 	{
-		await scopeAccess.EnsureAcademicContextAccessibleAsync(input.AcademicYearId, null, null, null, null);
+		await ScopeAccess.EnsureAcademicContextAccessibleAsync(input.AcademicYearId, null, null, null, null);
 		if (input.LateFeeIncomeCategoryId.HasValue || (input.EnableLateFee && input.Status == "Active"))
 		{
-			await referenceLock.AcquireAsync();
-			await routingManager.RequireCategoryAsync(input.AcademicYearId, input.LateFeeIncomeCategoryId, TransactionType.Income);
+			await ReferenceLock.AcquireAsync();
+			await Routing.RequireCategoryAsync(input.AcademicYearId, input.LateFeeIncomeCategoryId, TransactionType.Income);
 		}
-		var year = await academicYearRepository.FindAsync(input.AcademicYearId)
+		var year = await AcademicYearRepository.FindAsync(input.AcademicYearId)
 			?? throw new BusinessException(CollectionPolicyErrorCodes.AcademicYearRequired);
 		var model = CollectionPolicyMapping.ToUpdateModel(input, year.StartDate.Date, year.EndDate.Date).NormalizeForWrite();
 		var feeHeadIds = model.LateFeeApplyOnFeeHeads
@@ -516,14 +528,14 @@ public class CollectionPolicyAppService(
 			.Distinct().ToList();
 		if (feeHeadIds.Count > 0)
 		{
-			var heads = await feeHeadRepository.GetListAsync(x => feeHeadIds.Contains(x.Id));
+			var heads = await FeeHeadRepository.GetListAsync(x => feeHeadIds.Contains(x.Id));
 			if (heads.Count != feeHeadIds.Count || heads.Any(x => x.AcademicYearId != input.AcademicYearId || !x.IsActive))
 			{
 				throw new BusinessException(CollectionPolicyErrorCodes.InvalidFeeHeadReference);
 			}
 
 			var categoryIds = heads.Select(x => x.FeeCategoryId).Distinct().ToList();
-			var activeCategoryCount = await feeCategoryRepository.CountAsync(x =>
+			var activeCategoryCount = await FeeCategoryRepository.CountAsync(x =>
 				categoryIds.Contains(x.Id) &&
 				x.AcademicYearId == input.AcademicYearId &&
 				x.IsActive);
@@ -535,27 +547,6 @@ public class CollectionPolicyAppService(
 		}
 
 		return model;
-	}
-
-	private async Task<HashSet<Guid>> GetUsageCountsAsync(Guid[] policyIds)
-	{
-		if (policyIds.Length == 0)
-		{
-			return new HashSet<Guid>();
-		}
-
-		// Deliberately a List<Guid>, not the Guid[] parameter directly: EF Core's query
-		// translator can choke on Array.Contains under recent .NET's ReadOnlySpan-based
-		// overload resolution ("violates the constraint of type parameter 'TRet'"),
-		// while List<T>.Contains translates to a parameterized IN (...) reliably.
-		var policyIdList = policyIds.ToList();
-		var query = await feeStructureRepository.GetQueryableAsync();
-		var used = await AsyncExecuter.ToListAsync(query
-			.Where(x => x.CollectionPolicyId != null && policyIdList.Contains(x.CollectionPolicyId!.Value))
-			.Select(x => x.CollectionPolicyId!.Value)
-			.Distinct());
-
-		return used.ToHashSet();
 	}
 
 	private async Task WriteVersionAsync(
@@ -576,8 +567,10 @@ public class CollectionPolicyAppService(
 			changeAction,
 			changeReason);
 
-		await versionRepository.InsertAsync(version, autoSave: true);
 		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(entity.AcademicYearId,
 			FinanceAuditEntityTypes.CollectionPolicy, entity.Id, "Collection policy", FinanceAuditActions.Update, $"Policy {changeAction}.");
+		// Save the policy, snapshot and audit together. Default demotion is still saved
+		// before the replacement default is inserted or promoted.
+		await versionRepository.InsertAsync(version, autoSave: true);
 	}
 }

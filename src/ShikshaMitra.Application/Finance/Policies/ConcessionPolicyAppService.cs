@@ -3,12 +3,14 @@ using System;
 using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Concessions;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
+using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using Volo.Abp;
 using Volo.Abp.Uow;
@@ -32,8 +34,8 @@ public class ConcessionPolicyAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ConcessionPolicy.View)]
 	public async Task<PagedResultDto<ConcessionPolicyDto>> GetListAsync(ConcessionPolicyListRequestDto input)
 	{
-		var query = await repository.GetQueryableAsync();
-		query = query.Where(x => x.AcademicYearId == input.AcademicYearId);
+		using var tracking = repository.DisableTracking();
+		var query = ForAcademicYear(await repository.GetQueryableAsync(), input.AcademicYearId);
 		if (!string.IsNullOrWhiteSpace(input.Status))
 		{
 			var status = ParseListStatus(input.Status);
@@ -118,7 +120,9 @@ public class ConcessionPolicyAppService(
 			};
 		}
 
-		var total = await AsyncExecuter.CountAsync(query);
+		var total = (await AsyncExecuter.ToListAsync(CountRows(query))).SingleOrDefault();
+		if (total <= input.SkipCount)
+			return new PagedResultDto<ConcessionPolicyDto>(total, []);
 		var sortParts = input.Sorting?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
 		var sortColumn = sortParts.Length > 0 ? sortParts[0].ToLowerInvariant() : string.Empty;
 		var descending = sortParts.Length > 1 && sortParts[1].Equals("desc", StringComparison.OrdinalIgnoreCase);
@@ -157,49 +161,39 @@ public class ConcessionPolicyAppService(
 					x.Status == ConcessionPolicyStatus.Archived ? 1 : 2)
 				: query.OrderBy(x => x.Status == ConcessionPolicyStatus.Active ? 0 :
 					x.Status == ConcessionPolicyStatus.Archived ? 1 : 2),
-			_ => query.OrderByDescending(x => x.IsDefault)
-				.ThenByDescending(x => x.Status == ConcessionPolicyStatus.Active)
-				.ThenByDescending(x => x.CreationTime)
+			_ => DefaultOrder(query)
 		};
-		var rows = await AsyncExecuter.ToListAsync(sorted
-			.ThenBy(x => x.Id)
-			.Skip(input.SkipCount)
-			.Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount));
-		var usedIds = await GetUsedIdsAsync(rows.Select(x => x.Id).ToList());
-		var items = rows.Select(x =>
-		{
-			var dto = ConcessionPolicyMapping.ToDto(x);
-			dto.IsUsedInDownstream = usedIds.Contains(x.Id);
-			return dto;
-		}).ToList();
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "concession", items, AsyncExecuter);
+		var items = await ReadPoliciesAsync(Page(sorted, input.SkipCount, input.MaxResultCount <= 0 ? 50 : input.MaxResultCount));
 		return new PagedResultDto<ConcessionPolicyDto>(total, items);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ConcessionPolicy.View)]
 	public async Task<ConcessionPolicyDto> GetAsync(Guid id)
 	{
-		var entity = await GetRequiredAsync(id);
-		var dto = ConcessionPolicyMapping.ToDto(entity);
-		dto.IsUsedInDownstream = (await GetUsedIdsAsync([id])).Contains(id);
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "concession", new[] { dto }, AsyncExecuter);
-		return dto;
+		using var tracking = repository.DisableTracking();
+		var items = await ReadPoliciesAsync(ById(await repository.GetQueryableAsync(), id));
+		return items.SingleOrDefault() ?? throw PolicyNotFound(id);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ConcessionPolicy.View)]
 	public async Task<ConcessionPolicyImpactDto> GetImpactAsync(Guid id)
 	{
-		var entity = await GetRequiredAsync(id);
+		var requests = await concessionRequestRepository.GetQueryableAsync();
+		var row = await AsyncExecuter.SingleOrDefaultAsync((await repository.GetQueryableAsync())
+			.Where(x => x.Id == id)
+			.Select(x => new { x.Id, x.PolicyName, x.Status, x.Version,
+				RequestCount = requests.Count(r => r.ConcessionPolicyId == x.Id) }));
+		if (row == null) throw PolicyNotFound(id);
 		return new ConcessionPolicyImpactDto
 		{
-			PolicyId = entity.Id,
-			PolicyName = entity.PolicyName,
-			Status = entity.Status.ToString(),
-			CurrentVersion = entity.Version,
+			PolicyId = row.Id,
+			PolicyName = row.PolicyName,
+			Status = row.Status.ToString(),
+			CurrentVersion = row.Version,
 			AttachedFeeStructureCount = 0,
 			StudentAssignmentCount = 0,
-			ConcessionRequestCount = await concessionRequestRepository.CountAsync(x => x.ConcessionPolicyId == id),
-			ChangeReasonRequired = entity.Status == ConcessionPolicyStatus.Active,
+			ConcessionRequestCount = row.RequestCount,
+			ChangeReasonRequired = row.Status == ConcessionPolicyStatus.Active,
 		};
 	}
 
@@ -219,7 +213,7 @@ public class ConcessionPolicyAppService(
 			model);
 		if (model.IsDefault)
 			await ReplaceExistingDefaultAsync(input.AcademicYearId, null, input.PolicyName, input.ChangeReason);
-		await repository.InsertAsync(entity, autoSave: true);
+		await repository.InsertAsync(entity);
 		await WriteVersionAsync(entity, "created");
 		return ConcessionPolicyMapping.ToDto(entity);
 	}
@@ -227,7 +221,7 @@ public class ConcessionPolicyAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ConcessionPolicy.Add)]
 	public async Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id)
 	{
-		var entity = await GetRequiredAsync(id);
+		var entity = await GetRequiredReadAsync(id);
 		return await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
 			.PreviewAsync("concession", id, entity.AcademicYearId, entity.Version);
 	}
@@ -249,7 +243,7 @@ public class ConcessionPolicyAppService(
 			throw new BusinessException(ConcessionPolicyErrorCodes.AcademicYearCannotChange);
 		var targetStatus = ConcessionPolicyMapping.ParseStatus(input.Status);
 		if (entity.Status == ConcessionPolicyStatus.Active && targetStatus == ConcessionPolicyStatus.Draft &&
-			(await GetUsedIdsAsync([id])).Contains(id))
+			await concessionRequestRepository.AnyAsync(x => x.ConcessionPolicyId == id))
 			throw new BusinessException(ConcessionPolicyErrorCodes.PolicyInUse);
 		if (entity.Status == ConcessionPolicyStatus.Active && string.IsNullOrWhiteSpace(input.ChangeReason))
 			throw new BusinessException(ConcessionPolicyErrorCodes.ChangeReasonRequired);
@@ -267,7 +261,7 @@ public class ConcessionPolicyAppService(
 		// Save the demotion before modifying the tracked replacement: autoSave flushes
 		// all tracked changes, and the unique index must never see two active defaults.
 		entity.Update(model);
-		await repository.UpdateAsync(entity, autoSave: true);
+		await repository.UpdateAsync(entity);
 		await WriteVersionAsync(entity, "edited", input.ChangeReason);
 		if (adoptVersion)
 			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
@@ -280,7 +274,7 @@ public class ConcessionPolicyAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ConcessionPolicy.Add)]
 	public async Task<ConcessionPolicyDto> CloneAsync(Guid id, ConcessionPolicyCloneRequestDto input)
 	{
-		var source = await GetRequiredAsync(id);
+		var source = await GetRequiredReadAsync(id);
 		var targetYear = input.TargetAcademicYearId ?? source.AcademicYearId;
 		var dto = new CreateUpdateConcessionPolicyDto
 		{
@@ -317,7 +311,7 @@ public class ConcessionPolicyAppService(
 		if (entity.IsDefault)
 			throw new BusinessException(ConcessionPolicyErrorCodes.DefaultPolicyCannotBeRemoved);
 		entity.Archive();
-		await repository.UpdateAsync(entity, autoSave: true);
+		await repository.UpdateAsync(entity);
 		await WriteVersionAsync(entity, "archived");
 	}
 
@@ -327,7 +321,7 @@ public class ConcessionPolicyAppService(
 		var entity = await GetRequiredAsync(id);
 		if (entity.Status != ConcessionPolicyStatus.Archived) return ConcessionPolicyMapping.ToDto(entity);
 		entity.Unarchive();
-		await repository.UpdateAsync(entity, autoSave: true);
+		await repository.UpdateAsync(entity);
 		await WriteVersionAsync(entity, "unarchived");
 		return ConcessionPolicyMapping.ToDto(entity);
 	}
@@ -336,20 +330,20 @@ public class ConcessionPolicyAppService(
 	public async Task<PagedResultDto<FinancePolicyVersionDto>> GetVersionsAsync(
 		Guid id, FinancePolicyVersionListRequestDto input)
 	{
-		await GetRequiredAsync(id);
+		if (!await repository.AnyAsync(x => x.Id == id)) throw PolicyNotFound(id);
 		var query = (await versionRepository.GetQueryableAsync())
 			.Where(x => x.PolicyType == "concession" && x.PolicyId == id);
 		var total = await AsyncExecuter.CountAsync(query);
-		var rows = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.VersionNumber)
-			.Skip(input.SkipCount).Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount));
-		var items = rows.Select(x => new FinancePolicyVersionDto
+		var items = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.VersionNumber)
+			.Skip(input.SkipCount).Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount)
+			.Select(x => new FinancePolicyVersionDto
 		{
 			Id = x.Id, PolicyType = x.PolicyType, PolicyId = x.PolicyId,
 			AcademicYearId = x.AcademicYearId, VersionNumber = x.VersionNumber,
 			PolicyName = x.PolicyName, Status = x.Status, SnapshotJson = x.SnapshotJson,
 			ChangeAction = x.ChangeAction, ChangeReason = x.ChangeReason,
 			CreationTime = x.CreationTime, CreatorId = x.CreatorId
-		}).ToList();
+		}));
 		await FinancePolicyVersionCreatorResolver.PopulateUserNamesAsync(items, userRepository);
 		return new PagedResultDto<FinancePolicyVersionDto>(total, items);
 	}
@@ -357,7 +351,7 @@ public class ConcessionPolicyAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ConcessionPolicy.View)]
 	public async Task<ConcessionPolicySimulateResponseDto> SimulateAsync(Guid id, ConcessionPolicySimulateRequestDto input)
 	{
-		var entity = await GetRequiredAsync(id);
+		var entity = await GetRequiredReadAsync(id);
 		var amount = calculationService.Calculate(
 			entity.ToSnapshot(), input.EligibleBase,
 			ConcessionPolicyMapping.ParseRequestedBasis(input.RequestedBasis), input.RequestedValue);
@@ -371,8 +365,78 @@ public class ConcessionPolicyAppService(
 	}
 
 	private async Task<ConcessionPolicy> GetRequiredAsync(Guid id) =>
-		await repository.FindAsync(id) ?? throw new BusinessException(ConcessionPolicyErrorCodes.PolicyNotFound).WithData("id", id);
+		await repository.FindAsync(id) ?? throw PolicyNotFound(id);
 
+	private static BusinessException PolicyNotFound(Guid id) =>
+		new BusinessException(ConcessionPolicyErrorCodes.PolicyNotFound).WithData("id", id);
+
+	private async Task<ConcessionPolicy> GetRequiredReadAsync(Guid id)
+	{
+		using var tracking = repository.DisableTracking();
+		return await GetRequiredAsync(id);
+	}
+
+	private async Task<List<ConcessionPolicyDto>> ReadPoliciesAsync(IQueryable<ConcessionPolicy> query)
+	{
+		var requests = await concessionRequestRepository.GetQueryableAsync();
+		var versions = await versionRepository.GetQueryableAsync();
+		var rows = await AsyncExecuter.ToListAsync(PolicyRows(query, requests, versions));
+		return rows.Select(row =>
+		{
+			var dto = ConcessionPolicyMapping.ToDto(row.Policy);
+			dto.IsUsedInDownstream = row.IsUsed;
+			dto.CurrentVersionId = row.CurrentVersionId;
+			return dto;
+		}).ToList();
+	}
+
+	private sealed record PolicyReadRow(ConcessionPolicy Policy, bool IsUsed, Guid? CurrentVersionId);
+
+	private static IQueryable<ConcessionPolicy> ForAcademicYear(IQueryable<ConcessionPolicy> policies, Guid academicYearId) =>
+		policies.Where(x => x.AcademicYearId == academicYearId);
+
+	private static IQueryable<ConcessionPolicy> ById(IQueryable<ConcessionPolicy> policies, Guid id) =>
+		policies.Where(x => x.Id == id);
+
+	private static IQueryable<int> CountRows(IQueryable<ConcessionPolicy> query) =>
+		query.GroupBy(_ => 1).Select(group => group.Count());
+
+	private static IOrderedQueryable<ConcessionPolicy> DefaultOrder(IQueryable<ConcessionPolicy> query) =>
+		query.OrderByDescending(x => x.IsDefault)
+			.ThenByDescending(x => x.Status == ConcessionPolicyStatus.Active)
+			.ThenByDescending(x => x.CreationTime);
+
+	private static IQueryable<ConcessionPolicy> Page(IOrderedQueryable<ConcessionPolicy> query, int skip, int take) =>
+		query.ThenBy(x => x.Id).Skip(skip).Take(take);
+
+	private static IQueryable<PolicyReadRow> PolicyRows(IQueryable<ConcessionPolicy> query,
+		IQueryable<ConcessionRequest> requests, IQueryable<FinancePolicyVersion> versions)
+	{
+		versions = versions.Where(x => x.PolicyType == "concession" && x.Status == "Active");
+		// Correlate the current version and usage with each policy on the requested page.
+		// This keeps the SQL shape independent of the IDs and versions returned by the page.
+		return query.Select(x => new PolicyReadRow(
+			x, requests.Any(r => r.ConcessionPolicyId == x.Id),
+			x.Status == ConcessionPolicyStatus.Active
+				? versions.Where(v => v.PolicyId == x.Id && v.AcademicYearId == x.AcademicYearId && v.VersionNumber == x.Version)
+					.Select(v => (Guid?)v.Id).FirstOrDefault()
+				: null));
+	}
+
+	public static async Task PrepareListPlansAsync(IQueryable<ConcessionPolicy> policies,
+		IQueryable<ConcessionRequest> requests, IQueryable<FinancePolicyVersion> versions, CancellationToken token)
+	{
+		// Prepare the same parameterized count, page and detail expressions as the live reads.
+		// Creating and disposing the async enumerator only translates SQL; no policy is read.
+		var all = ForAcademicYear(policies, Guid.Empty);
+		var current = all.Where(x => x.Status != ConcessionPolicyStatus.Archived);
+		foreach (var query in new[] { all, current })
+		{
+			await FeeSettingsQueryPreparation.PrepareAsync(CountRows(query), token);
+			await FeeSettingsQueryPreparation.PrepareAsync(PolicyRows(Page(DefaultOrder(query), 0, 10), requests, versions), token);
+		}
+		await FeeSettingsQueryPreparation.PrepareAsync(PolicyRows(ById(policies, Guid.Empty), requests, versions), token);
+	}
 
 	private async Task EnsureUniqueAsync(Guid yearId, string name, string code, Guid? excludeId)
 	{
@@ -380,24 +444,15 @@ public class ConcessionPolicyAppService(
 		var normalizedCode = code.Trim().ToUpperInvariant();
 		var query = await repository.GetQueryableAsync();
 		var candidates = await AsyncExecuter.ToListAsync(query.Where(x => x.AcademicYearId == yearId &&
-			(!excludeId.HasValue || x.Id != excludeId.Value)).Select(x => new { x.PolicyName, x.Status }));
+			(!excludeId.HasValue || x.Id != excludeId.Value))
+			.Select(x => new { x.PolicyName, x.Status, DuplicateCode = x.PolicyCode.ToUpper() == normalizedCode }));
 		var existing = candidates.FirstOrDefault(x => FinanceName.Equals(x.PolicyName, normalizedName));
 		if (existing != null)
 			throw new BusinessException(ConcessionPolicyErrorCodes.DuplicateName)
 				.WithData("Name", normalizedName)
 				.WithData("Location", existing.Status == ConcessionPolicyStatus.Archived ? "Archived" : "Current");
-		if (await AsyncExecuter.AnyAsync(query.Where(x => x.AcademicYearId == yearId &&
-			x.PolicyCode.ToUpper() == normalizedCode && (!excludeId.HasValue || x.Id != excludeId.Value))))
+		if (candidates.Any(x => x.DuplicateCode))
 			throw new BusinessException(ConcessionPolicyErrorCodes.DuplicateCode).WithData("Code", normalizedCode);
-	}
-
-	private async Task<HashSet<Guid>> GetUsedIdsAsync(List<Guid> ids)
-	{
-		if (ids.Count == 0) return [];
-		var query = await concessionRequestRepository.GetQueryableAsync();
-		return (await AsyncExecuter.ToListAsync(query
-			.Where(x => ids.Contains(x.ConcessionPolicyId))
-			.Select(x => x.ConcessionPolicyId).Distinct())).ToHashSet();
 	}
 
 	private async Task ReplaceExistingDefaultAsync(
@@ -409,7 +464,7 @@ public class ConcessionPolicyAppService(
 		foreach (var existingDefault in existingDefaults)
 		{
 			existingDefault.SetDefault(false);
-			await repository.UpdateAsync(existingDefault, autoSave: true);
+			await repository.UpdateAsync(existingDefault);
 			await WriteVersionAsync(
 				existingDefault,
 				"default_replaced",
@@ -425,6 +480,8 @@ public class ConcessionPolicyAppService(
 	{
 		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(entity.AcademicYearId,
 			FinanceAuditEntityTypes.ConcessionPolicy, entity.Id, "Concession policy", FinanceAuditActions.Update, $"Policy {action}.");
+		// Both repositories share the transactional unit of work. Flush the policy,
+		// its audit and immutable snapshot together, including its concurrency stamp.
 		await versionRepository.InsertAsync(new FinancePolicyVersion(
 			GuidGenerator.Create(), CurrentTenant.Id, "concession", entity.Id,
 			entity.AcademicYearId, entity.Version, entity.PolicyName, entity.Status.ToString(),

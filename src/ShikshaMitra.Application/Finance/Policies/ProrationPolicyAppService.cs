@@ -3,10 +3,12 @@ using System;
 using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
+using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -35,7 +37,30 @@ public class ProrationPolicyAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.View)]
 	public async Task<PagedResultDto<ProrationPolicyDto>> GetListAsync(ProrationPolicyListRequestDto input)
 	{
-		var query = await repository.WithDetailsAsync(x => x.Rules);
+		using var tracking = repository.DisableTracking();
+		var query = FilterList(await repository.WithDetailsAsync(x => x.Rules), input);
+		var rows = await AsyncExecuter.ToListAsync(ListPage(query, input));
+		var total = rows.Count == 0 && input.SkipCount == 0 ? 0 : await AsyncExecuter.CountAsync(query);
+		// Validate the requested academic year even when the page has no policies.
+		var academicYearName = (await academicYearRepository.GetAsync(input.AcademicYearId)).Name;
+		if (rows.Count == 0)
+			return new PagedResultDto<ProrationPolicyDto>(total, []);
+
+		var usedIds = await GetUsedIdsAsync(rows.Select(x => x.Id).ToList());
+		var names = await GetFeeHeadNamesAsync(rows.SelectMany(x => x.Rules).Select(x => x.FeeHeadId));
+		var items = rows.Select(x =>
+		{
+			var dto = ProrationPolicyMapping.ToDto(x, names);
+			dto.AcademicYearName = academicYearName;
+			dto.IsUsedInDownstream = usedIds.Contains(x.Id);
+			return dto;
+		}).ToList();
+		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "proration", items, AsyncExecuter);
+		return new PagedResultDto<ProrationPolicyDto>(total, items);
+	}
+
+	private static IQueryable<ProrationPolicy> FilterList(IQueryable<ProrationPolicy> query, ProrationPolicyListRequestDto input)
+	{
 		query = query.Where(x => x.AcademicYearId == input.AcademicYearId);
 		if (!string.IsNullOrWhiteSpace(input.Status))
 		{
@@ -87,7 +112,11 @@ public class ProrationPolicyAppService(
 			};
 		}
 
-		var total = await AsyncExecuter.CountAsync(query);
+		return query;
+	}
+
+	private static IQueryable<ProrationPolicy> ListPage(IQueryable<ProrationPolicy> query, ProrationPolicyListRequestDto input)
+	{
 		var sortParts = input.Sorting?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
 		var sortColumn = sortParts.Length > 0 ? sortParts[0].ToLowerInvariant() : string.Empty;
 		var descending = sortParts.Length > 1 && sortParts[1].Equals("desc", StringComparison.OrdinalIgnoreCase);
@@ -101,27 +130,26 @@ public class ProrationPolicyAppService(
 				.ThenByDescending(x => x.IsDefault)
 				.ThenByDescending(x => x.CreationTime)
 		};
-		var rows = await AsyncExecuter.ToListAsync(sorted
+		return sorted
 			.ThenBy(x => x.Id)
 			.Skip(input.SkipCount)
-			.Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount));
-		var usedIds = await GetUsedIdsAsync(rows.Select(x => x.Id).ToList());
-		var academicYearName = (await academicYearRepository.GetAsync(input.AcademicYearId)).Name;
-		var names = await GetFeeHeadNamesAsync(rows.SelectMany(x => x.Rules).Select(x => x.FeeHeadId));
-		var items = rows.Select(x =>
+			.Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount);
+	}
+
+	// Prepare the initial list translation without reading data or using a tenant identity.
+	public static async Task PrepareListPlansAsync(IQueryable<ProrationPolicy> policies, CancellationToken token)
+	{
+		foreach (var includeArchived in new[] { true, false })
 		{
-			var dto = ProrationPolicyMapping.ToDto(x, names);
-			dto.AcademicYearName = academicYearName;
-			dto.IsUsedInDownstream = usedIds.Contains(x.Id);
-			return dto;
-		}).ToList();
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "proration", items, AsyncExecuter);
-		return new PagedResultDto<ProrationPolicyDto>(total, items);
+			var input = new ProrationPolicyListRequestDto { AcademicYearId = Guid.Empty, IncludeArchived = includeArchived, MaxResultCount = 10 };
+			await FeeSettingsQueryPreparation.PrepareAsync(ListPage(FilterList(policies, input), input), token);
+		}
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.View)]
 	public async Task<ProrationPolicyDto> GetAsync(Guid id)
 	{
+		using var tracking = repository.DisableTracking();
 		var entity = await GetRequiredAsync(id);
 		var dto = await ToDtoAsync(entity);
 		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "proration", new[] { dto }, AsyncExecuter);
@@ -131,16 +159,24 @@ public class ProrationPolicyAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.View)]
 	public async Task<ProrationPolicyImpactDto> GetImpactAsync(Guid id)
 	{
-		var entity = await GetRequiredAsync(id);
+		var policies = await repository.GetQueryableAsync();
+		var structures = await feeStructureRepository.GetQueryableAsync();
+		var assignments = await studentFeeStructureRepository.GetQueryableAsync();
+		var row = await AsyncExecuter.FirstOrDefaultAsync(policies.Where(x => x.Id == id).Select(x => new
+		{
+			x.Id, x.PolicyName, x.Status, x.Version,
+			Structures = structures.Count(s => s.ProrationPolicyId == x.Id),
+			Assignments = assignments.Count(s => s.ProrationPolicyId == x.Id)
+		})) ?? throw new BusinessException(ProrationPolicyErrorCodes.PolicyNotFound).WithData("id", id);
 		return new ProrationPolicyImpactDto
 		{
-			PolicyId = entity.Id,
-			PolicyName = entity.PolicyName,
-			Status = entity.Status.ToString(),
-			CurrentVersion = entity.Version,
-			AttachedFeeStructureCount = await feeStructureRepository.CountAsync(x => x.ProrationPolicyId == id),
-			StudentAssignmentCount = await studentFeeStructureRepository.CountAsync(x => x.ProrationPolicyId == id),
-			ChangeReasonRequired = entity.Status == ProrationPolicyStatus.Active
+			PolicyId = row.Id,
+			PolicyName = row.PolicyName,
+			Status = row.Status.ToString(),
+			CurrentVersion = row.Version,
+			AttachedFeeStructureCount = row.Structures,
+			StudentAssignmentCount = row.Assignments,
+			ChangeReasonRequired = row.Status == ProrationPolicyStatus.Active
 		};
 	}
 
@@ -150,12 +186,12 @@ public class ProrationPolicyAppService(
 		if (ProrationPolicyMapping.ParseStatus(input.Status) == ProrationPolicyStatus.Active)
 			await AuthorizationService.CheckAsync(
 				ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.Add);
-		await academicYearRepository.GetAsync(input.AcademicYearId);
+		var academicYearName = (await academicYearRepository.GetAsync(input.AcademicYearId)).Name;
 		var code = string.IsNullOrWhiteSpace(input.PolicyCode)
 			? $"PRO-{Guid.NewGuid():N}"[..28].ToUpperInvariant()
 			: input.PolicyCode.Trim().ToUpperInvariant();
 		await EnsureUniqueAsync(input.AcademicYearId, input.PolicyName, code, null);
-		await ValidateReferencesAsync(input.AcademicYearId, input.FeeHeadRules.Select(x => x.FeeHeadId));
+		var names = await ValidateReferencesAsync(input.AcademicYearId, input.FeeHeadRules.Select(x => x.FeeHeadId));
 		var model = ProrationPolicyMapping.ToUpdateModel(input, code, GuidGenerator.Create);
 		if (model.Status == ProrationPolicyStatus.Active &&
 			!await HasActiveDefaultAsync(input.AcademicYearId))
@@ -165,15 +201,18 @@ public class ProrationPolicyAppService(
 		var entity = new ProrationPolicy(GuidGenerator.Create(), CurrentTenant.Id, input.AcademicYearId, model);
 		await repository.InsertAsync(entity, autoSave: true);
 		await WriteVersionAsync(entity, "created", input.ChangeReason);
-		return await ToDtoAsync(entity);
+		return await ToDtoAsync(entity, names, academicYearName);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.Add)]
 	public async Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id)
 	{
-		var entity = await GetRequiredAsync(id);
+		var query = await repository.GetQueryableAsync();
+		var policy = await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == id)
+			.Select(x => new { x.AcademicYearId, x.Version }))
+			?? throw new BusinessException(ProrationPolicyErrorCodes.PolicyNotFound).WithData("id", id);
 		return await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
-			.PreviewAsync("proration", id, entity.AcademicYearId, entity.Version);
+			.PreviewAsync("proration", id, policy.AcademicYearId, policy.Version);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.Add)]
@@ -201,7 +240,7 @@ public class ProrationPolicyAppService(
 
 		var code = string.IsNullOrWhiteSpace(input.PolicyCode) ? entity.PolicyCode : input.PolicyCode.Trim().ToUpperInvariant();
 		await EnsureUniqueAsync(input.AcademicYearId, input.PolicyName, code, id);
-		await ValidateReferencesAsync(input.AcademicYearId, input.FeeHeadRules.Select(x => x.FeeHeadId));
+		var names = await ValidateReferencesAsync(input.AcademicYearId, input.FeeHeadRules.Select(x => x.FeeHeadId));
 		var model = ProrationPolicyMapping.ToUpdateModel(input, code, GuidGenerator.Create);
 		if (entity.IsDefault && (!model.IsDefault || model.Status != ProrationPolicyStatus.Active))
 			throw new BusinessException(ProrationPolicyErrorCodes.DefaultPolicyCannotBeRemoved);
@@ -218,7 +257,7 @@ public class ProrationPolicyAppService(
 				.ApplyAsync("proration", id, entity.AcademicYearId, entity.Version,
 					input.ExpectedDraftUseCount, input.UpdateExistingUses, input.ExpectedPublishedUseCount,
 					input.ExistingUsesChangeReason ?? input.ChangeReason);
-		return await ToDtoAsync(entity);
+		return await ToDtoAsync(entity, names);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.Add)]
@@ -297,19 +336,20 @@ public class ProrationPolicyAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.View)]
 	public async Task<PagedResultDto<FinancePolicyVersionDto>> GetVersionsAsync(Guid id, FinancePolicyVersionListRequestDto input)
 	{
-		await GetRequiredAsync(id);
+		if (!await repository.AnyAsync(x => x.Id == id))
+			throw new BusinessException(ProrationPolicyErrorCodes.PolicyNotFound).WithData("id", id);
 		var query = (await versionRepository.GetQueryableAsync()).Where(x => x.PolicyType == "proration" && x.PolicyId == id);
 		var total = await AsyncExecuter.CountAsync(query);
-		var rows = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.VersionNumber)
-			.Skip(input.SkipCount).Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount));
-		var items = rows.Select(x => new FinancePolicyVersionDto
+		var items = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.VersionNumber)
+			.Skip(input.SkipCount).Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount)
+			.Select(x => new FinancePolicyVersionDto
 		{
 			Id = x.Id, PolicyType = x.PolicyType, PolicyId = x.PolicyId,
 			AcademicYearId = x.AcademicYearId, VersionNumber = x.VersionNumber,
 			PolicyName = x.PolicyName, Status = x.Status, SnapshotJson = x.SnapshotJson,
 			ChangeAction = x.ChangeAction, ChangeReason = x.ChangeReason,
 			CreationTime = x.CreationTime, CreatorId = x.CreatorId
-		}).ToList();
+		}));
 		await FinancePolicyVersionCreatorResolver.PopulateUserNamesAsync(items, userRepository);
 		return new PagedResultDto<FinancePolicyVersionDto>(total, items);
 	}
@@ -317,13 +357,20 @@ public class ProrationPolicyAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.View)]
 	public async Task<ProrationCalculationResultDto> SimulateAsync(Guid id, ProrationPolicySimulateRequestDto input)
 	{
-		var entity = await GetRequiredAsync(id);
-		var rule = entity.Rules.FirstOrDefault(x => x.FeeHeadId == input.FeeHeadId)?.ToSnapshot()
+		using var tracking = repository.DisableTracking();
+		var query = await repository.GetQueryableAsync();
+		var policy = await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == id)
+			.Select(x => new
+			{
+				x.Version,
+				Rule = x.Rules.FirstOrDefault(r => r.FeeHeadId == input.FeeHeadId)
+			})) ?? throw new BusinessException(ProrationPolicyErrorCodes.PolicyNotFound).WithData("id", id);
+		var rule = policy.Rule?.ToSnapshot()
 			?? new ProrationPolicyRuleSnapshot(input.FeeHeadId, ProrationRuleType.FullCharge,
 			ProrationRoundingMode.Currency, null, null);
 		var result = calculationService.Calculate(rule, input.ScheduledAmount, input.CoverageStartDate,
 			input.CoverageEndDate, input.ChargeStartDate, input.ChargeEndDate);
-		return ToCalculationDto(entity, input.FeeHeadId, result);
+		return ToCalculationDto(id, policy.Version, input.FeeHeadId, result);
 	}
 
 	private async Task<ProrationPolicy> GetRequiredAsync(Guid id)
@@ -333,37 +380,42 @@ public class ProrationPolicyAppService(
 			?? throw new BusinessException(ProrationPolicyErrorCodes.PolicyNotFound).WithData("id", id);
 	}
 
-	private async Task<ProrationPolicyDto> ToDtoAsync(ProrationPolicy entity)
+	private async Task<ProrationPolicyDto> ToDtoAsync(ProrationPolicy entity,
+		IReadOnlyDictionary<Guid, string>? names = null, string? academicYearName = null)
 	{
 		var dto = ProrationPolicyMapping.ToDto(
 			entity,
-			await GetFeeHeadNamesAsync(entity.Rules.Select(x => x.FeeHeadId)));
-		dto.AcademicYearName = (await academicYearRepository.GetAsync(entity.AcademicYearId)).Name;
+			names ?? await GetFeeHeadNamesAsync(entity.Rules.Select(x => x.FeeHeadId)));
+		dto.AcademicYearName = academicYearName ?? (await academicYearRepository.GetAsync(entity.AcademicYearId)).Name;
 		dto.IsUsedInDownstream = (await GetUsedIdsAsync([entity.Id])).Contains(entity.Id);
 		return dto;
 	}
 
-	private async Task ValidateReferencesAsync(Guid academicYearId, IEnumerable<Guid> feeHeadIds)
+	private async Task<Dictionary<Guid, string>> ValidateReferencesAsync(Guid academicYearId, IEnumerable<Guid> feeHeadIds)
 	{
 		var ids = feeHeadIds.Distinct().ToList();
-		var count = await feeHeadRepository.CountAsync(x =>
-			ids.Contains(x.Id) && x.IsActive && x.AcademicYearId == academicYearId);
-		if (count != ids.Count)
+		var query = await feeHeadRepository.GetQueryableAsync();
+		var rows = await AsyncExecuter.ToListAsync(query.Where(x => Enumerable.Contains(ids, x.Id))
+			.Select(x => new { x.Id, x.Name, x.IsActive, x.AcademicYearId }));
+		var available = rows.Where(x => x.IsActive && x.AcademicYearId == academicYearId).ToDictionary(x => x.Id, x => x.Name);
+		if (available.Count != ids.Count)
 		{
-			var unavailable = await feeHeadRepository.GetListAsync(x => ids.Contains(x.Id) &&
-				(!x.IsActive || x.AcademicYearId != academicYearId));
+			var unavailable = rows.Where(x => !x.IsActive || x.AcademicYearId != academicYearId);
 			var names = string.Join(", ", unavailable.Select(x => x.Name).OrderBy(x => x));
 			throw new BusinessException(ProrationPolicyErrorCodes.FeeHeadUnavailable)
 				.WithData("FeeHeadNames", string.IsNullOrWhiteSpace(names) ? "One or more selected fee heads" : names)
 				.WithData("AcademicYearId", academicYearId);
 		}
+		return available;
 	}
 
 	private async Task<Dictionary<Guid, string>> GetFeeHeadNamesAsync(IEnumerable<Guid> ids)
 	{
 		var values = ids.Distinct().ToList();
 		if (values.Count == 0) return [];
-		return (await feeHeadRepository.GetListAsync(x => values.Contains(x.Id))).ToDictionary(x => x.Id, x => x.Name);
+		var query = await feeHeadRepository.GetQueryableAsync();
+		return (await AsyncExecuter.ToListAsync(query.Where(x => Enumerable.Contains(values, x.Id))
+			.Select(x => new { x.Id, x.Name }))).ToDictionary(x => x.Id, x => x.Name);
 	}
 
 	private async Task EnsureUniqueAsync(Guid yearId, string name, string code, Guid? excludeId)
@@ -409,13 +461,13 @@ public class ProrationPolicyAppService(
 		if (ids.Count == 0) return [];
 		var structures = await feeStructureRepository.GetQueryableAsync();
 		var assignments = await studentFeeStructureRepository.GetQueryableAsync();
-		var structureIds = await AsyncExecuter.ToListAsync(structures
-			.Where(x => x.ProrationPolicyId.HasValue && ids.Contains(x.ProrationPolicyId.Value))
-			.Select(x => x.ProrationPolicyId!.Value).Distinct());
-		var assignmentIds = await AsyncExecuter.ToListAsync(assignments
-			.Where(x => x.ProrationPolicyId.HasValue && ids.Contains(x.ProrationPolicyId.Value))
-			.Select(x => x.ProrationPolicyId!.Value).Distinct());
-		return structureIds.Concat(assignmentIds).ToHashSet();
+		var structureIds = structures
+			.Where(x => x.ProrationPolicyId.HasValue && Enumerable.Contains(ids, x.ProrationPolicyId.Value))
+			.Select(x => x.ProrationPolicyId!.Value);
+		var assignmentIds = assignments
+			.Where(x => x.ProrationPolicyId.HasValue && Enumerable.Contains(ids, x.ProrationPolicyId.Value))
+			.Select(x => x.ProrationPolicyId!.Value);
+		return (await AsyncExecuter.ToListAsync(structureIds.Concat(assignmentIds).Distinct())).ToHashSet();
 	}
 
 	private async Task WriteVersionAsync(ProrationPolicy entity, string action, string? reason = null)
@@ -445,7 +497,7 @@ public class ProrationPolicyAppService(
 	};
 
 	private static ProrationCalculationResultDto ToCalculationDto(
-		ProrationPolicy policy, Guid feeHeadId, ProrationCalculationResult result) => new()
+		Guid policyId, int policyVersion, Guid feeHeadId, ProrationCalculationResult result) => new()
 	{
 		FeeHeadId = feeHeadId,
 		ScheduledAmount = result.ScheduledAmount,
@@ -463,7 +515,7 @@ public class ProrationPolicyAppService(
 		RuleType = result.RuleType.ToString(),
 		RoundingMode = result.RoundingMode.ToString(),
 		Explanation = result.Explanation,
-		PolicyId = policy.Id,
-		PolicyVersion = policy.Version
+		PolicyId = policyId,
+		PolicyVersion = policyVersion
 	};
 }

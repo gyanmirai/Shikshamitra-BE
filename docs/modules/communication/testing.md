@@ -15,6 +15,9 @@ Check an empty inbox, an inactive login, cancelled navigation and a mixture of v
 The owner check must run before the empty result, and item visibility must be evaluated for any positive count.
 For a nonempty inbox, verify one query detects Finance audit items and Transport messages together, then a second counts visible items.
 Cancel the HTTP request during the first inbox read and verify server status 499, no further inbox query and the correct count on retry.
+Repeat with the request token replaced after disconnect, as in in-process IIS.
+Cover a disconnect between model binding and the first action instruction as well as one during the database read.
+Cancellation of the original action token still maps to 499, while an independent cancellation or a query failure during disconnect must retain its error status.
 An unrelated cancellation on a connected request must still surface as a server error.
 
 TL;DR: verify family scope and independent RSVP alongside existing school schedule and inbox regression suites.

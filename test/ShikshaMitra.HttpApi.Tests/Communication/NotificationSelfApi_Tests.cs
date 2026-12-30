@@ -8,6 +8,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Autofac;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.BackgroundWorkers;
@@ -88,6 +90,7 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 
 	[Theory]
 	[InlineData(null, StatusCodes.Status499ClientClosedRequest)]
+	[InlineData("replaced request token", StatusCodes.Status499ClientClosedRequest)]
 	[InlineData("independent cancellation", StatusCodes.Status500InternalServerError)]
 	[InlineData("query failure", StatusCodes.Status500InternalServerError)]
 	public async Task Aborting_an_unread_count_preserves_unrelated_errors_and_the_next_count(string? error, int status)
@@ -110,7 +113,10 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 					completed.TrySetResult(context.Response.StatusCode);
 					return Task.CompletedTask;
 				});
+				var original = context.RequestAborted;
 				reload.Cancel();
+				if (error != null) context.RequestAborted = new CancellationToken(true);
+				if (error == "replaced request token") original.ThrowIfCancellationRequested();
 				if (error == "query failure") throw new InvalidOperationException("Unread query failed.");
 				if (error == "independent cancellation")
 				{
@@ -149,10 +155,22 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 	[Fact]
 	public void Cancelled_count_does_not_construct_inbox_preference_or_push_services()
 	{
+		using var reload = new CancellationTokenSource();
+		var http = new DefaultHttpContext { RequestAborted = reload.Token };
 		var inbox = new Lazy<INotificationInboxAppService>(() => throw new InvalidOperationException());
 		var controller = new NotificationSelfController(inbox, null!, null!);
-		Should.Throw<OperationCanceledException>(() => { _ = controller.GetUnreadCountAsync(new CancellationToken(true)); });
+		controller.ControllerContext = new ControllerContext { HttpContext = http, RouteData = new(), ActionDescriptor = new() };
+		var boundToken = http.RequestAborted;
+		reload.Cancel();
+		http.RequestAborted = new CancellationToken(true);
+
+		var error = Should.Throw<OperationCanceledException>(() => { _ = controller.GetUnreadCountAsync(boundToken); });
 		inbox.IsValueCreated.ShouldBeFalse();
+		var failure = new ExceptionContext(controller.ControllerContext, []) { Exception = error };
+		var action = typeof(NotificationSelfController).GetMethod(nameof(NotificationSelfController.GetUnreadCountAsync))!;
+		action.GetCustomAttributes(false).OfType<IExceptionFilter>().Single().OnException(failure);
+		failure.ExceptionHandled.ShouldBeTrue();
+		failure.Result.ShouldBeOfType<StatusCodeResult>().StatusCode.ShouldBe(StatusCodes.Status499ClientClosedRequest);
 	}
 
 	[Fact]

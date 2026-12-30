@@ -5,19 +5,15 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.AttendanceAndLeaves;
-using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.Security.UserScope;
-using ShikshaMitra.TenantSettings;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Reports;
-
-public record HrReportingDatasetRows(List<Dictionary<string, object?>> Rows, List<string> Warnings);
 
 public partial class HrReportingDataReader(
 	HrEmployeeScopeQueryService employeeScope, IAbpLazyServiceProvider services,
@@ -62,27 +58,32 @@ public partial class HrReportingDataReader(
 		}
 		return employees;
 	}
-	public async Task<HrReportingDatasetRows> ReadAsync(HrReportDesignDto d, HrReportParametersDto p, UserScopeContext scope, DateTimeOffset now, string timezone, Func<Task>? ensureActive = null)
-	{
-		var warnings = new List<string>();
-		var rows = await ReadRowsAsync(d, p, scope, now, timezone, warnings, ensureActive);
-		return new(rows, warnings.Distinct().ToList());
-	}
-	private async Task<List<Dictionary<string, object?>>> ReadRowsAsync(HrReportDesignDto d, HrReportParametersDto p, UserScopeContext scope, DateTimeOffset now, string timezone, List<string> warnings, Func<Task>? ensureActive)
+	internal async IAsyncEnumerable<Dictionary<string, object?>> ReadAsync(HrReportDesignDto d, HrReportParametersDto p,
+		UserScopeContext scope, DateTimeOffset now, string timezone, List<string> warnings, Func<Task>? ensureActive = null)
 	{
 		if (d.DataSource == "attendance")
 		{
-			var attendance = new List<Dictionary<string, object?>>();
 			await foreach (var batch in AttendanceBatchesAsync(p, scope, now, timezone, ensureActive))
-				attendance.AddRange(batch);
-			return attendance;
+				foreach (var row in batch) yield return row;
+			yield break;
 		}
+		using var tracking = leaveRepository.DisableTracking();
 		var employees = await EmployeesAsync(d.DataSource, p, scope);
 		if (await executor.CountAsync(employees) > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 		if (PayrollIssuedReportBoundary.IsStatutory(d.DataSource))
-			return await ReadStatutoryAsync(d.DataSource, p, employees, scope, warnings, ensureActive);
-		var staff = await executor.ToListAsync(employees.Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, x.Department, x.Designation, x.EmployeeStatusType, x.StatusEffectiveDate, x.DateOfJoining, x.MobileNo, x.Email, x.DateOfBirth, x.GenderType, x.ShiftId }));
-		if (staff.Count == 0) return [];
+		{
+			await foreach (var row in Service<PayrollStatutoryReportReader>().ReadAsync(d.DataSource, p.Month!, employees, scope, warnings, ensureActive))
+				yield return row;
+			yield break;
+		}
+		if (d.DataSource is "employee" or "leave_balances")
+		{
+			var rows = d.DataSource == "employee" ? StaffRowsAsync(d, p, employees, ensureActive) : BalanceRowsAsync(p, employees, ensureActive);
+			await foreach (var row in rows) yield return row;
+			yield break;
+		}
+		var staff = await executor.ToListAsync(employees.Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, x.Department }));
+		if (staff.Count == 0) yield break;
 		var staffIds = staff.Select(x => x.Id).ToArray();
 		var staffById = staff.ToDictionary(x => x.Id);
 		if (d.DataSource == "performance")
@@ -92,10 +93,11 @@ public partial class HrReportingDataReader(
 			if (p.CycleId.HasValue) query = query.Where(x => x.CycleId == p.CycleId.Value);
 			if (await executor.CountAsync(query) > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 			var cycleNames = (await executor.ToListAsync(await Service<IRepository<ProfessionalReviewCycle, Guid>>().GetQueryableAsync())).ToDictionary(x => x.Id, x => x.Name);
-			return (await executor.ToListAsync(query.OrderBy(x => x.CycleId).ThenBy(x => x.Id))).Select(x =>
+			await foreach (var batch in BatchesAsync(query.OrderBy(x => x.CycleId).ThenBy(x => x.Id), ensureActive))
+			foreach (var x in batch)
 			{
 				var e = staffById[x.EmployeeId];
-				return new Dictionary<string, object?>
+				yield return new Dictionary<string, object?>
 				{
 					["__employeeId"] = e.Id,
 					["__assignmentId"] = x.Id,
@@ -108,64 +110,21 @@ public partial class HrReportingDataReader(
 					["finalRating"] = x.FinalRating,
 					["finalizedAt"] = x.FinalizedAt.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(x.FinalizedAt.Value, DateTimeKind.Utc)) : null
 				};
-			}).ToList();
-		}
-		if (d.DataSource == "employee")
-		{
-			var rows = staff.Select(e => new Dictionary<string, object?>
-			{
-				["__employeeId"] = e.Id,
-				["employeeCode"] = e.EmployeeCode,
-				["employeeName"] = (e.FirstName + " " + e.LastName).Trim(),
-				["department"] = e.Department,
-				["designation"] = e.Designation,
-				["status"] = e.EmployeeStatusType?.ToString(),
-				["statusEffectiveDate"] = e.StatusEffectiveDate,
-				["dateOfJoining"] = e.DateOfJoining,
-				["leavingDate"] = e.EmployeeStatusType is EmployeeStatusType.Left or EmployeeStatusType.Retired ? e.StatusEffectiveDate : null,
-				["lifecycleDate"] = e.EmployeeStatusType is EmployeeStatusType.Left or EmployeeStatusType.Retired ? e.StatusEffectiveDate ?? e.DateOfJoining : e.DateOfJoining,
-				["mobileNo"] = e.MobileNo,
-				["email"] = e.Email,
-				["dateOfBirth"] = e.DateOfBirth,
-				["gender"] = e.GenderType.ToString()
-			}).ToList();
-			if (!string.IsNullOrEmpty(d.DateField) && p.FromDate.HasValue)
-				rows = rows.Where(x => d.DateField == "lifecycleDate" ? InRange(x.GetValueOrDefault("dateOfJoining"), p) || InRange(x.GetValueOrDefault("leavingDate"), p) : InRange(x.GetValueOrDefault(d.DateField), p)).ToList();
-			return rows;
-		}
-		if (d.DataSource == "leave_balances")
-		{
-			var result = new List<Dictionary<string, object?>>();
-			var currentBalances = await Service<LeaveBalanceReader>().GetBalancesForAuthorizedEmployeesAsync(p.AcademicYearId!.Value, await executor.ToListAsync(employees));
-			foreach (var e in staff)
-			{
-				var balance = currentBalances[e.Id];
-				result.AddRange(balance.Items.Select(b => new Dictionary<string, object?>
-				{
-					["__employeeId"] = e.Id,
-					["employeeCode"] = e.EmployeeCode,
-					["employeeName"] = (e.FirstName + " " + e.LastName).Trim(),
-					["policy"] = b.PolicyName,
-					["leaveType"] = b.PaidType,
-					["accrued"] = b.AccruedDays,
-					["carryForward"] = b.CarryForwardDays,
-					["used"] = b.UsedDays,
-					["pending"] = b.PendingDays,
-					["remaining"] = b.RemainingDays,
-					["unlimited"] = b.IsUnlimited
-				}));
 			}
-			return result;
+			yield break;
 		}
 		if (d.DataSource == "leave")
-			return await ReadLeaveAsync(p, staffIds, id =>
+		{
+			await foreach (var row in ReadLeaveAsync(p, staffIds, id =>
 			{
 				var employee = staffById[id];
 				return (employee.EmployeeCode, (employee.FirstName + " " + employee.LastName).Trim(), employee.Department);
-			});
+			}, ensureActive)) yield return row;
+			yield break;
+		}
 
 		var metadata = HrReportingCatalogue.Datasets().Single(x => x.Id == d.DataSource);
-		var all = new List<Dictionary<string, object?>>();
+		var count = 0;
 		var departmentsByCode = staff.ToDictionary(x => x.EmployeeCode, x => x.Department);
 		var idsByCode = staff.ToDictionary(x => x.EmployeeCode, x => x.Id);
 		var request = new HrReportRequestDto
@@ -190,11 +149,12 @@ public partial class HrReportingDataReader(
 				if (row.TryGetValue("employeeCode", out var code) && code != null && idsByCode.TryGetValue(code, out var employeeId)) { typed["department"] = departmentsByCode.GetValueOrDefault(code); typed["__employeeId"] = employeeId; }
 				if (row.TryGetValue("__employeeId", out var savedId) && Guid.TryParse(savedId, out var id) && staffById.TryGetValue(id, out var employee)) { typed["__employeeId"] = id; typed["department"] = employee.Department; }
 				if (typed.TryGetValue("bankAccount", out var account) && account is string bank) typed["bankAccount"] = bank.Length > 4 ? new string('*', bank.Length - 4) + bank[^4..] : "****";
-				all.Add(typed);
+				count++;
+				yield return typed;
 			}
-			if (all.Count >= batch.TotalCount || batch.Rows.Count == 0) break;
+			if (count >= batch.TotalCount) break;
+			if (batch.Rows.Count == 0) throw HrReportingEngine.Invalid("Incomplete source page. Retry the report.");
 		}
-		return all;
 	}
 	private static bool InRange(object? value, HrReportParametersDto p) => value is DateOnly date && date >= p.FromDate && date <= p.ToDate;
 }

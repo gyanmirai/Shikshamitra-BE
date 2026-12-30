@@ -19,14 +19,13 @@ public class EmployeeActivationReadinessService(
 	IRepository<EmployeeCompensationRevisionLine, Guid> lineRepository,
 	SalaryTemplateEsiContextResolver esiContextResolver,
 	IAsyncQueryableExecuter asyncExecuter,
-	IClock clock) : ITransientDependency
+	HrSchoolClock schoolClock) : ITransientDependency
 {
 	public async Task<EmployeeActivationReadinessDto> GetAsync(Guid employeeId)
 	{
 		var employee = await employeeRepository.GetAsync(employeeId)
 			?? throw new EntityNotFoundException(typeof(Employee), employeeId);
-		var localNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(clock.Now, DateTimeKind.Utc),
-			TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+		var localNow = await schoolClock.TodayAsync();
 		var currentMonth = new DateTime(localNow.Year, localNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var joiningMonth = employee.DateOfJoining.HasValue
 			? new DateTime(employee.DateOfJoining.Value.Year, employee.DateOfJoining.Value.Month, 1, 0, 0, 0, DateTimeKind.Utc)

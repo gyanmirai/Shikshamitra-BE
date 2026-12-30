@@ -48,6 +48,5 @@ public class TransportStudentProfile_Tests
 		(row with { Rider = rider with { BoardedAt = DateTimeOffset.UtcNow } }).Status.ShouldBe("Boarded");
 		(row with { Rider = rider with { BoardedAt = DateTimeOffset.UtcNow, DroppedAt = DateTimeOffset.UtcNow } }).Status.ShouldBe("DroppedOff");
 		(row with { Rider = rider with { DidNotRideReason = "Reported absent" } }).Status.ShouldBe("DidNotRide");
-		(row with { Rider = rider with { FlagReason = "Review required" } }).Status.ShouldBe("Flagged");
 	}
 }

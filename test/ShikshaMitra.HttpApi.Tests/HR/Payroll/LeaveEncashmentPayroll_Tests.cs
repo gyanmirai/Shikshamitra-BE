@@ -91,7 +91,7 @@ public class LeaveEncashmentPayroll_Tests
 		var adjustment = await FinalizeAsync();
 		(await FinalizeAsync()).ShouldBe(adjustment);
 
-		var payroll = await workflow.CalculateAsync(month);
+		var payroll = await workflow.CalculateWithTdsReviewAsync(month, employee.Id);
 		var row = await workflow.EmployeeAsync(payroll.Id, employee.Id);
 		var posting = row.PayrollAdjustments.Single(x => x.SourceType == PayrollAdjustmentSourceTypes.LeaveYearEndEncashment);
 		posting.Id.ShouldBe(adjustment);
@@ -125,6 +125,8 @@ public class LeaveEncashmentPayroll_Tests
 		{
 			base.ConfigureTestDatabase(services);
 			SettlementClock.Now.Returns(DateTime.UtcNow);
+			services.AddTransient(provider =>
+				ActivatorUtilities.CreateInstance<LeaveSettlementReader>(provider, SettlementClock));
 			services.AddTransient(provider =>
 				ActivatorUtilities.CreateInstance<LeaveYearEndSettlementWorkflow>(provider, SettlementClock));
 		}

@@ -146,6 +146,18 @@ public partial class StudentIdCardAppService
 		var dto = JsonSerializer.Deserialize<StudentIdCardTemplateDto>(row.ConfigurationJson, JsonOptions)!;
 		dto.Selection ??= new(); dto.Id = row.Id; dto.ConcurrencyStamp = row.ConcurrencyStamp; dto.SelectionRestricted = false; return dto;
 	}
+	internal static bool IsUsableSavedTemplate(string json)
+	{
+		try
+		{
+			var template = JsonSerializer.Deserialize<StudentIdCardTemplateDto>(json, JsonOptions);
+			if (template == null) return false;
+			ValidateTemplate(template);
+			return true;
+		}
+		catch (JsonException) { return false; }
+		catch (BusinessException) { return false; }
+	}
 	private static void ValidateTemplate(StudentIdCardTemplateDto input)
 	{
 		if (input == null || input.Name == null || input.Name.Length is < 1 or > 150 || input.SchoolName == null || input.HeaderText == null || input.FooterText == null || input.PrimaryColor == null || input.BackgroundColor == null || input.SchoolAddress == null ||

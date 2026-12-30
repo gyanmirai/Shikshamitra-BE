@@ -6,6 +6,7 @@ using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Search;
+using ShikshaMitra.HR.Payroll.SalarySlips;
 using Volo.Abp.Authorization;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Linq;
@@ -34,6 +35,13 @@ public class HrTableExportAccess(HrTableExportSources sources, HrReportExportSco
 		}
 		if (captured.EmployeeIds.Count == 0 && captured.EmployeeCodes.Count == 0) return;
 		var ids = captured.EmployeeIds.ToArray();
+		if (request.Table == "hr-salary-payments")
+		{
+			var issuedStaff = await Service<SalarySlipAccessService>().GetIssuedHistoryEmployeesAsync();
+			if (await executor.CountAsync(issuedStaff.Where(x => Enumerable.Contains(ids, x.Id))) != ids.Length)
+				throw new AbpAuthorizationException();
+			return;
+		}
 		if (request.Table == "employee-table")
 		{
 			var staff = await Service<IEmployeeRepository>().GetQueryableAsync();

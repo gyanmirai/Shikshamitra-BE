@@ -36,11 +36,12 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 	}
 
 	internal async Task<AttendanceReportTrend> ReadTrendAsync(AttendanceRegisterInput input, Guid[] assignedDivisions,
+		Action<IReadOnlyList<AttendanceDatedStrengthFact>>? readFacts = null, bool collectBelowTarget = false,
 		CancellationToken cancellationToken = default)
 	{
 		using var enrollmentTracking = enrollments.DisableTracking();
 		var range = await reports.RangeAsync(input.AcademicYearId, input.StartDate, input.EndDate);
-		var trend = new AttendanceReportTrend();
+		var trend = new AttendanceReportTrend(collectBelowTarget);
 		if (assignedDivisions.Length == 0) return trend;
 		var (candidates, authorizedPaths) = await ReadCohortAsync(input, range, assignedDivisions, cancellationToken);
 		var ordered = candidates.OrderBy(e => e.RollNumber).ThenBy(e => e.Id);
@@ -49,9 +50,12 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 		{
 			var members = await AsyncExecuter.ToListAsync(ordered.Skip(offset).Take(batchSize), cancellationToken);
 			if (members.Count == 0) break;
-			var rows = await BuildRowsAsync(input.AcademicYearId, range.Start, range.End, members, input.StandardId, input.DivisionId,
-				includeDaily: true, allowedPaths: authorizedPaths);
+			var batch = await ReadSlicesAsync(input.AcademicYearId, range.Start, range.End, members, input.StandardId,
+				input.DivisionId, authorizedPaths, includeStrengthFacts: readFacts != null,
+				includeUnresolvedStrengthFacts: readFacts != null, includeDailyWithStrengthFacts: readFacts != null);
+			var rows = ConsolidateRows(batch, includeDaily: true);
 			trend.Add(rows);
+			if (readFacts != null) readFacts(batch.Slices.SelectMany(slice => slice.StrengthFacts!).ToList());
 			if (members.Count < batchSize) break;
 		}
 		return trend;
@@ -165,7 +169,8 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 	}
 
 	internal async Task ReadStrengthBatchesAsync(AttendanceRegisterInput input, (DateTime Start, DateTime End) range,
-		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? contexts, Func<IReadOnlyList<AttendanceDatedStrengthFact>, Task> readBatch)
+		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? contexts, Func<IReadOnlyList<AttendanceDatedStrengthFact>, Task> readBatch,
+		bool consolidateByEnrollmentDate = true)
 	{
 		using var tracking = enrollments.DisableTracking();
 		var (members, paths) = await ReadCohortAsync(input, range, await GetAssignedDivisionsAsync(input), CancellationToken.None);
@@ -178,9 +183,17 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 			var batch = await AsyncExecuter.ToListAsync(ordered.Skip(offset).Take(batchSize));
 			if (batch.Count == 0) break;
 			var slices = await ReadSlicesAsync(input.AcademicYearId, range.Start, range.End, batch, input.StandardId, input.DivisionId, paths,
-				includeStrengthFacts: true, strengthContexts: contexts);
+				includeStrengthFacts: true, strengthContexts: contexts, includeUnresolvedStrengthFacts: !consolidateByEnrollmentDate);
+			var sourceFacts = slices.Slices.SelectMany(slice => slice.StrengthFacts!);
+			if (!consolidateByEnrollmentDate)
+			{
+				var rawFacts = sourceFacts.ToList();
+				if (rawFacts.Count > 0) await readBatch(rawFacts);
+				if (batch.Count < batchSize) break;
+				continue;
+			}
 			var facts = new List<AttendanceDatedStrengthFact>();
-			foreach (var group in slices.Slices.SelectMany(slice => slice.StrengthFacts!).GroupBy(fact => (fact.EnrollmentId, fact.Date)))
+			foreach (var group in sourceFacts.Where(fact => fact.RegisterExpected).GroupBy(fact => (fact.EnrollmentId, fact.Date)))
 			{
 				var selected = group.OrderByDescending(fact => fact.Submitted).ThenByDescending(fact => fact.DatedPlacement)
 					.ThenBy(fact => fact.DivisionId).First();
@@ -233,6 +246,11 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 		if (members.Count == 0) return [];
 		AttendanceReportIdentity? knownIdentity = knownStudent == null ? null : new(knownStudent.Id, knownStudent.FirstName, knownStudent.MiddleName, knownStudent.LastName);
 		var batch = await ReadSlicesAsync(yearId, start, end, members, standardId, divisionId, allowedPaths, knownIdentity: knownIdentity);
+		return ConsolidateRows(batch, includeDaily);
+	}
+
+	private static List<AttendanceSummaryDto> ConsolidateRows(AttendanceReportBatch batch, bool includeDaily)
+	{
 		var slices = batch.Slices.SelectMany(slice => slice.Rows);
 		var partial = batch.PartialEnrollmentIds;
 		return slices.GroupBy(s => s.EnrollmentId).Select(group =>
@@ -257,7 +275,8 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 	private async Task<AttendanceReportBatch> ReadSlicesAsync(Guid yearId, DateTime start, DateTime end,
 		IReadOnlyCollection<StudentEnrollment> members, Guid? standardId, Guid? divisionId,
 		IReadOnlySet<(Guid Standard, Guid Division)>? allowedPaths, bool includeStrengthFacts = false,
-		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? strengthContexts = null, AttendanceReportIdentity? knownIdentity = null)
+		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? strengthContexts = null, AttendanceReportIdentity? knownIdentity = null,
+		bool includeUnresolvedStrengthFacts = false, bool includeDailyWithStrengthFacts = false)
 	{
 		var paths = new Dictionary<(Guid Standard, Guid Division), HashSet<Guid>>();
 		void Add(Guid? standard, Guid? division, Guid enrollmentId)
@@ -286,6 +305,7 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 		foreach (var path in historicPaths) Add(path.StandardId, path.DivisionId, path.EnrollmentId!.Value);
 		return await reports.BuildManyAsync(yearId, start, end, paths.Select(path => new AttendanceReportSliceRequest(
 			path.Key.Standard, path.Key.Division, members.Where(member => path.Value.Contains(member.Id)).ToList())).ToList(),
-			includeDaily: !includeStrengthFacts, includeStrengthFacts: includeStrengthFacts, strengthContexts: strengthContexts, knownIdentity: knownIdentity);
+			includeDaily: !includeStrengthFacts || includeDailyWithStrengthFacts, includeStrengthFacts: includeStrengthFacts, strengthContexts: strengthContexts, knownIdentity: knownIdentity,
+			includeUnresolvedStrengthFacts: includeUnresolvedStrengthFacts);
 	}
 }

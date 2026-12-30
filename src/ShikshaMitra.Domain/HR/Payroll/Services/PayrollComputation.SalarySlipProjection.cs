@@ -15,6 +15,11 @@ public static partial class PayrollComputation
 			item.Source.ComponentType,
 			item.Source.DependOn ?? SalaryComponentDependency.None)
 		{
+			ComponentId = item.Source.ComponentId,
+			SourceLineId = item.Source.Id,
+			ClassificationVersion = 1,
+			SemanticType = item.Source.SemanticType.ToString(),
+			WageTreatment = item.WageTreatment?.ToString(),
 			FullMonthAmount = item.Source.IsTemp ? null : item.FullMonthAmount ?? item.Source.Amount,
 			FormulaType = item.Source.Formula?.Type.ToString(),
 			FormulaValue = item.Source.Formula?.Value,

@@ -23,7 +23,7 @@ namespace ShikshaMitra.Library.Circulation;
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.Library.IssueReturn.View)]
 public partial class LibraryCirculationLookupAppService(LibraryCopyScanReader scans, IRepository<Book, Guid> books,
-	IRepository<BookIssue, Guid> loans, IRepository<BookCategory, Guid> categories, ILibraryLoanAppService canonicalLoans,
+	IRepository<BookIssue, Guid> loans, IRepository<BookCategory, Guid> categories, Lazy<ILibraryLoanAppService> canonicalLoans,
 	ILibraryAccessService access, LibraryStoredLoanScope storedScope, LibraryReservationMemberReader memberLabels,
 	IPermissionChecker permissions, LibrarySchoolContextReader schoolContexts,
 	IRepository<LibraryChargeCategory, Guid> assessmentCategories, LibraryCatalogueLabelReader catalogueLabels) : ApplicationService, ILibraryCirculationLookupAppService
@@ -59,7 +59,7 @@ public partial class LibraryCirculationLookupAppService(LibraryCopyScanReader sc
 			throw new BusinessException(LibraryErrorCodes.CopyLoanReconciliationRequired,
 				"Review and reconcile this loan's physical copy reference. An accession match alone does not identify the physical copy.");
 		var copyDetails = await MapCopyAsync(copy);
-		var canonical = await canonicalLoans.GetAsync(loan.Id);
+		var canonical = await canonicalLoans.Value.GetAsync(loan.Id);
 		// Lookup context already has its established outer/copy locations; keep the nested loan shape unchanged.
 		canonical.SchoolContext = null;
 		canonical.CanReviewDates = null;

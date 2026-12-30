@@ -52,24 +52,37 @@ public partial class RunPayrollApi_Tests
 		reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
 		await MarkPayrollSnapshotReviewedAsync(employee.Id, "2026-06");
 
-		async Task<HttpResponseMessage> PostAsync(decimal amount) =>
+		var preview = await PreviewTdsAsync("2026-06", 1675000m, 24800m);
+		preview.MonthlyTax.ShouldBe(10000m);
+		preview.AnnualTax.ShouldBe(124800m);
+		preview.RuleId.ShouldNotBeNull();
+		async Task<HttpResponseMessage> PostAsync(decimal amount, Guid? ruleId = null) =>
 			await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
 			{
 				Month = "2026-06", EmployeeId = employee.Id, Name = "TDS", Amount = amount,
 				IsEarning = false, Reason = "Salary income",
-				SalaryTds = new { AnnualSalary = 1675000m, PriorWithholding = 24800m, ConfirmedResidentSalaryOnly = true }
+				SalaryTds = new { AnnualSalary = 1675000m, PriorWithholding = 24800m, ConfirmedResidentSalaryOnly = true, RuleId = ruleId ?? preview.RuleId }
 			}, JsonOptions);
 
 		using var omitted = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
 		{
 			Month = "2026-06", EmployeeId = employee.Id, Name = "TDS", Amount = 12480m,
 			IsEarning = false, Reason = "Salary income",
-			SalaryTds = new { AnnualSalary = 1675000m, ConfirmedResidentSalaryOnly = true }
+			SalaryTds = new { AnnualSalary = 1675000m, ConfirmedResidentSalaryOnly = true, RuleId = preview.RuleId }
 		}, JsonOptions);
 		omitted.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		using var noRevision = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
+		{
+			Month = "2026-06", EmployeeId = employee.Id, Name = "TDS", Amount = 10000m,
+			IsEarning = false, Reason = "Salary income",
+			SalaryTds = new { AnnualSalary = 1675000m, PriorWithholding = 24800m, ConfirmedResidentSalaryOnly = true }
+		}, JsonOptions);
+		noRevision.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		using var tampered = await PostAsync(1m);
 		tampered.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		// Annual liability 124800 less 24800 already withheld, across June through March.
+		using var stale = await PostAsync(10000m, Guid.NewGuid());
+		stale.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		using var posted = await PostAsync(10000m);
 		posted.StatusCode.ShouldBe(HttpStatusCode.OK, await posted.Content.ReadAsStringAsync());
 		var item = (await GetPayrollPreviewAsync("2026-06", forceRefresh: true)).Items.Single(x => x.EmployeeId == employee.Id);
@@ -126,7 +139,7 @@ public partial class RunPayrollApi_Tests
 		await ReviewAsync(taxed, "2026-07");
 		using (var added = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
 		{
-			Month = "2026-07", EmployeeId = taxed, Name = "TDS", Amount = 500m, IsEarning = false, Reason = "Verified manually"
+			Month = "2026-07", EmployeeId = taxed, Name = "TDS", IsManualSalaryTds = true, Amount = 500m, IsEarning = false, Reason = "Verified manually"
 		}, JsonOptions))
 			added.StatusCode.ShouldBe(HttpStatusCode.OK, await added.Content.ReadAsStringAsync());
 		(await IssuesAsync(taxed, "2026-07")).Where(PayrollLockPreconditionGuard.IsBlockingLockIssue).ShouldBeEmpty();
@@ -151,7 +164,7 @@ public partial class RunPayrollApi_Tests
 		await ReviewAsync(employee, "2026-06");
 		using (var added = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
 		{
-			Month = "2026-06", EmployeeId = employee, Name = "TDS", Amount = 1000m, IsEarning = false, Reason = "Verified manually"
+			Month = "2026-06", EmployeeId = employee, Name = "TDS", IsManualSalaryTds = true, Amount = 1000m, IsEarning = false, Reason = "Verified manually"
 		}, JsonOptions))
 			added.StatusCode.ShouldBe(HttpStatusCode.OK, await added.Content.ReadAsStringAsync());
 		await GetPayrollPreviewAsync("2026-06", forceRefresh: true);
@@ -215,10 +228,13 @@ public partial class RunPayrollApi_Tests
 		await ReviewAsync(employee, "2026-06");
 		using (var added = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", new
 		{
-			Month = "2026-06", EmployeeId = employee, Name = "TDS", Amount = tds, IsEarning = false, Reason = "Verified manually"
+			Month = "2026-06", EmployeeId = employee, Name = "Withheld on salary", Amount = tds,
+			IsEarning = false, IsManualSalaryTds = true, Reason = "Verified manually"
 		}, JsonOptions))
 			added.StatusCode.ShouldBe(HttpStatusCode.OK, await added.Content.ReadAsStringAsync());
-		await GetPayrollPreviewAsync("2026-06", forceRefresh: true);
+		var refreshed = await GetPayrollPreviewAsync("2026-06", forceRefresh: true);
+		refreshed.Items.Single(x => x.EmployeeId == employee).DeductionComponents.Single(x => x.SemanticType == "SalaryTds")
+			.Amount.ShouldBe(tds);
 		await ReviewAsync(employee, "2026-06");
 		using var locked = await LockAsync(employee, "2026-06");
 		locked.StatusCode.ShouldBe(HttpStatusCode.OK, await locked.Content.ReadAsStringAsync());

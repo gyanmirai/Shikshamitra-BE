@@ -20,9 +20,10 @@ public partial class StudentDirectoryQueryService(
 	IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<StudentRecordLegacyOverride, Guid> overrides,
 	StudentRecordsPolicyResolver policies, StudentRecordsEnrollmentScopeService enrollmentScope,
-	IRepository<ShikshaMitra.TenantSettings.Divisions.Division, Guid> divisions,
-	StudentRecordPendingDetailsService pendingDetails) : ApplicationService, Volo.Abp.DependencyInjection.ITransientDependency
+	IRepository<ShikshaMitra.TenantSettings.Divisions.Division, Guid> divisions) : ApplicationService, Volo.Abp.DependencyInjection.ITransientDependency
 {
+	private StudentRecordPendingDetailsService PendingDetails => LazyServiceProvider.LazyGetRequiredService<StudentRecordPendingDetailsService>();
+
 	public async Task<IQueryable<Student>> GetPopulationAsync(StudentDirectoryRequest input, bool legacyCandidates = false, Guid[]? permittedDivisionIds = null)
 	{
 
@@ -47,10 +48,14 @@ public partial class StudentDirectoryQueryService(
 			var enrollmentQuery = await enrollments.GetQueryableAsync();
 			query = query.Where(s => (enrollmentQuery.Any(e => e.TenantId == CurrentTenant.Id && e.StudentId == s.Id) || s.Status == StudentLifeCycleStatusEnum.Left && s.AcademicYearId.HasValue) &&
 				!caseQuery.Any(c => c.TenantId == CurrentTenant.Id && c.StudentId == s.Id && (c.Status == StudentOnboardingStatus.Completed || !c.IsHistoricalBackfill)) &&
-				!overrideQuery.Any(o => o.TenantId == CurrentTenant.Id && o.StudentId == s.Id && (o.Status == "Pending" || o.Status == "Approved")));
+				!overrideQuery.Any(o => o.TenantId == CurrentTenant.Id && o.StudentId == s.Id && (o.Status == "Pending" || o.Status == "Approved" || o.Status == StudentRecordLegacyOverride.MigrationVerifiedStatus)));
 		}
-		else query = query.Where(s => input.IncludeActiveStudentList && s.Status == StudentLifeCycleStatusEnum.Enrolled || onboardingEligibleIds.Contains(s.Id) ||
-			 overrideQuery.Any(o => o.TenantId == CurrentTenant.Id && o.StudentId == s.Id && o.Status == "Approved"));
+		else
+		{
+			var grantedOverrides = StudentRecordLegacyOverride.ForRecordAccess(overrideQuery);
+			query = query.Where(s => input.IncludeActiveStudentList && s.Status == StudentLifeCycleStatusEnum.Enrolled || onboardingEligibleIds.Contains(s.Id) ||
+				grantedOverrides.Any(o => o.TenantId == CurrentTenant.Id && o.StudentId == s.Id));
+		}
 		if (input.Population == "Active") query = query.Where(s => s.Status == StudentLifeCycleStatusEnum.Enrolled);
 		if (input.Population == "Former") query = query.Where(s => s.Status == StudentLifeCycleStatusEnum.InActive || s.Status == StudentLifeCycleStatusEnum.Left);
 		if (input.AcademicYearId.HasValue && input.IncludeActiveStudentList && input.Population == "Active")
@@ -144,7 +149,7 @@ public partial class StudentDirectoryQueryService(
 		var query = await GetPopulationAsync(input, legacyCandidates, permittedDivisionIds);
 		var caseQuery = await cases.GetQueryableAsync();
 		var onboardingEligibleIds = await access.GetOnboardingEligibleStudentIdsAsync();
-		var overrideQuery = await overrides.GetQueryableAsync();
+		var overrideQuery = StudentRecordLegacyOverride.ForRecordAccess(await overrides.GetQueryableAsync());
 		var roles = await access.GetDatabaseRoleNamesAsync();
 		var checkSourceYear = input.RequireEnrollment || !input.AcademicYearId.HasValue;
 		List<Guid?> years = checkSourceYear ? await AsyncExecuter.ToListAsync(query.Select(s => s.AcademicYearId).Distinct()) : [];
@@ -183,7 +188,7 @@ public partial class StudentDirectoryQueryService(
 		Dictionary<Guid, int>? pendingCounts = null;
 		if (filters.Length < input.ColumnFilters.Count)
 		{
-			pendingCounts = await pendingDetails.GetCountsAsync(query);
+			pendingCounts = await PendingDetails.GetCountsAsync(query);
 			var matchingIds = pendingCounts.Keys.ToArray();
 			query = matchingIds.Length == 0 ? query.Where(_ => false) : query.Where(student => Enumerable.Contains(matchingIds, student.Id));
 		}
@@ -217,7 +222,7 @@ public partial class StudentDirectoryQueryService(
 			AcademicMediumId = s.AcademicMediumId, AcademicMediumName = s.AcademicMedium != null ? s.AcademicMedium.Name : null,
 			HasPhoto = s.PhotoBlobName != null,
 			EntrySource = !includeEntrySource ? "" : caseQuery.Any(c => c.TenantId == CurrentTenant.Id && c.StudentId == s.Id && c.Status == StudentOnboardingStatus.Completed) ? "CompletedOnboarding" :
-				onboardingEligibleIds.Contains(s.Id) ? "ActivatedOnboarding" : overrideQuery.Any(o => o.TenantId == CurrentTenant.Id && o.StudentId == s.Id && o.Status == "Approved") ?
+				onboardingEligibleIds.Contains(s.Id) ? "ActivatedOnboarding" : overrideQuery.Any(o => o.TenantId == CurrentTenant.Id && o.StudentId == s.Id) ?
 					"LegacyOverride" : "ActiveStudentList"
 		}));
 		var profileYears = input.RequireEnrollment ? rows.ToDictionary(row => row.StudentId, row => row.AcademicYearId) : null;
@@ -245,7 +250,7 @@ public partial class StudentDirectoryQueryService(
 		}
 		if (allowPendingDetails && input.IncludePendingDetails && rows.Count > 0)
 		{
-			pendingCounts ??= await pendingDetails.GetCountsAsync(rows);
+			pendingCounts ??= await PendingDetails.GetCountsAsync(rows);
 			foreach (var row in rows)
 				if (pendingCounts.TryGetValue(row.StudentId, out var count)) row.PendingDetailsCount = count;
 		}

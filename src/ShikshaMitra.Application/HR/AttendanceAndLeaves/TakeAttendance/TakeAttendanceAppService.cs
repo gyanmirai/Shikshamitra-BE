@@ -13,6 +13,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 [RemoteService(false)]
 public class TakeAttendanceAppService(
+	HrSchoolClock schoolClock,
 	IStaffAttendanceDayLockRepository staffAttendanceDayLockRepository,
 	TakeAttendanceDayReader dayReader,
 	TakeAttendanceSaveWorkflow saveWorkflow,
@@ -41,7 +42,7 @@ public class TakeAttendanceAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.Delete)]
 	public async Task LockDayAsync(string attendanceDate)
 	{
-		var date = TakeAttendanceDateParser.ParseNonFutureDate(attendanceDate, Clock.Now);
+		var date = TakeAttendanceDateParser.ParseNonFutureDate(attendanceDate, await schoolClock.TodayAsync());
 		var dateOnly = DateOnly.FromDateTime(date);
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
 		TakeAttendanceAccessService.EnsureTenantWideDayLockAllowed(scope);

@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Library.Books;
-using ShikshaMitra.Security.UserScope;
 using Shouldly;
 
 namespace ShikshaMitra.Library;
@@ -54,9 +53,10 @@ public sealed partial class LibraryPostgresWorkflow_Tests
 		await database.ExecuteAsync($"UPDATE \"AbpUsers\" SET \"IsActive\"=false WHERE \"Id\"='{secondActor:D}';");
 		using (var disabled = await right.PutAsJsonAsync(route + "/copies", CatalogueCopiesInput(current), JsonOptions))
 		{
-			disabled.IsSuccessStatusCode.ShouldBeFalse(await disabled.Content.ReadAsStringAsync());
+			// A disabled actor loses the session before the catalogue action checks user scope.
+			disabled.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, await disabled.Content.ReadAsStringAsync());
 			using var problem = System.Text.Json.JsonDocument.Parse(await disabled.Content.ReadAsStringAsync());
-			problem.RootElement.GetProperty("errorCode").GetString().ShouldBe(UserScopeErrorCodes.AccessDenied);
+			problem.RootElement.GetProperty("status").GetInt32().ShouldBe((int)HttpStatusCode.Unauthorized);
 		}
 		(await database.ScalarAsync($"SELECT count(*) FROM \"AppBookCopies\" WHERE \"BookId\"='{book:D}';")).ShouldBe("2");
 	}

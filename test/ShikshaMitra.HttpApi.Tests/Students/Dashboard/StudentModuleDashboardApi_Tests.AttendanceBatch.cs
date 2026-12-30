@@ -89,6 +89,18 @@ public partial class StudentModuleDashboardApi_Tests
 				projected.Count.ShouldBe(size); counts.Add(queries.Count); _output.WriteLine($"Daily register projection: {size} divisions / {queries.Count} SQL reads");
 			}
 			counts.Distinct().Count().ShouldBe(1); counts[0].ShouldBeLessThanOrEqualTo(50);
+			counter.Begin();
+			var ranged = await batch.ReadRangeAsync(year.Id, paths.Take(3).ToArray(), date, date.AddDays(1));
+			var rangeQueries = counter.End();
+			foreach (var snapshot in ranged)
+			{
+				var owning = await batch.ReadAsync(year.Id, paths.Take(3).ToArray(), snapshot.Date);
+				snapshot.Registers.Select(state => (state.StandardId, state.DivisionId, state.ExpectedStudents, state.Status, state.Provisional))
+					.ShouldBe(owning.Select(state => (state.StandardId, state.DivisionId, state.ExpectedStudents, state.Status, state.Provisional)));
+			}
+			ranged.Count.ShouldBe(2);
+			rangeQueries.Count.ShouldBe(counts[0]);
+			_output.WriteLine($"Range register projection: {ranged.Count} dates / {rangeQueries.Count} SQL reads");
 			await calendarDays.DeleteAsync(d => d.AcademicCalendarId == calendar.Id, true); await calendars.DeleteAsync(calendar, true);
 		});
 	}

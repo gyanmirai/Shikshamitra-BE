@@ -58,9 +58,9 @@ public partial class StudentCertificateAppService
 		if (!CurrentTenant.Id.HasValue) throw new BusinessException("Students:Records:TenantRequired");
 		var students = await enrollmentScope.ApplyStudentScopeAsync(await studentRepository.GetQueryableWithoutAutoIncludesAsync());
 		var onboardingIds = await recordsAccess.GetOnboardingEligibleStudentIdsAsync();
-		var overrides = await legacyOverrides.GetQueryableAsync();
+		var overrides = StudentRecordLegacyOverride.ForRecordAccess(await legacyOverrides.GetQueryableAsync());
 		students = students.Where(s => s.Status == StudentLifeCycleStatusEnum.Enrolled || onboardingIds.Contains(s.Id) ||
-			overrides.Any(o => o.TenantId == CurrentTenant.Id && o.StudentId == s.Id && o.Status == "Approved"));
+			overrides.Any(o => o.TenantId == CurrentTenant.Id && o.StudentId == s.Id));
 		var roles = await recordsAccess.GetDatabaseRoleNamesAsync();
 		var query = (await certificateRepository.GetQueryableAsync()).Where(c => c.TenantId == CurrentTenant.Id && students.Any(s => s.Id == c.StudentId));
 		var years = await AsyncExecuter.ToListAsync(students.Select(s => s.AcademicYearId).Union(query.Select(c => c.AcademicYearId)).Distinct());

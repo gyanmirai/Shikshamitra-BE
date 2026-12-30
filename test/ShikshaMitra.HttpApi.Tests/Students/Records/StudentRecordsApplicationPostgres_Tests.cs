@@ -52,11 +52,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests(StudentRecor
 			approved.Status.ShouldBe("Approved");
 		}
 		var policy = StudentRecordsPolicy.Starter(); policy.Changes["Placement"].Mode = "Direct";
-		using var save = await Client.PutAsJsonAsync("/api/students/records/settings/draft", new SaveStudentRecordsSettingsDto { Policy = policy }, JsonOptions);
-		save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
-		var draft = (await save.Content.ReadFromJsonAsync<Result<StudentRecordsSettingsDto>>(JsonOptions))!.Data!;
-		(await PostResultAsync<StudentRecordsSettingsDto>(Client, "/api/students/records/settings/publish",
-			new PublishStudentRecordsSettingsDto { ConcurrencyStamp = draft.ConcurrencyStamp! })).PublishedVersionId.ShouldNotBeNull();
+		await PublishPolicyFixtureAsync(policy);
 		string NumberingConfiguration(string status, bool active) => JsonSerializer.Serialize(new
 			{
 				readinessAccess = new { }, onboardingProfiles = Array.Empty<object>(), grNumber = new { configurations = Array.Empty<object>() }, divisionChange = new { configurations = Array.Empty<object>() },
@@ -157,6 +153,21 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests(StudentRecor
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		return (await response.Content.ReadFromJsonAsync<Result<T>>(JsonOptions))!.Data!;
 	}
+	private Task<Guid> PublishPolicyFixtureAsync(StudentRecordsPolicy policy) => InTenantAsync(async services =>
+	{
+		var configurations = services.GetRequiredService<IRepository<StudentRecordsConfiguration, Guid>>();
+		var configuration = await configurations.FindAsync(row => row.TenantId == TenantId && row.AcademicYearId == null);
+		if (configuration == null)
+			configuration = await configurations.InsertAsync(new StudentRecordsConfiguration(Guid.NewGuid(), TenantId, null, policy.ToJson()), true);
+		else
+			configuration.SaveDraft(policy.ToJson());
+		var version = new StudentRecordsPolicyVersion(Guid.NewGuid(), TenantId, configuration.Id, null, configuration.PublishedVersionNumber + 1, policy.ToJson());
+		await services.GetRequiredService<IRepository<StudentRecordsPolicyVersion, Guid>>().InsertAsync(version, true);
+		configuration.Publish(version.Id);
+		await configurations.UpdateAsync(configuration, true);
+		return version.Id;
+	});
+
 	private async Task<T> InTenantAsync<T>(Func<IServiceProvider, Task<T>> action)
 	{
 		using var scope = factory.Services.CreateScope();

@@ -25,7 +25,7 @@ public class TakeAttendanceDayReader(
 	HrEmployeeScopeQueryService hrEmployeeScopeQueryService,
 	EmployeeShiftResolver shiftResolver,
 	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
-	IClock clock,
+	HrSchoolClock schoolClock,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
@@ -37,7 +37,7 @@ public class TakeAttendanceDayReader(
 
 	internal async Task<Func<int, int, Task<TakeAttendanceDayResponse>>> PreparePagesAsync(GetTakeAttendanceDayInput input)
 	{
-		var date = TakeAttendanceDateParser.ParseNonFutureDate(input.AttendanceDate, clock.Now);
+		var date = TakeAttendanceDateParser.ParseNonFutureDate(input.AttendanceDate, await schoolClock.TodayAsync());
 		var dateOnly = DateOnly.FromDateTime(date);
 
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();

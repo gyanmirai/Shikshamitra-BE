@@ -47,6 +47,9 @@ public partial class HrTableExportSources
 	public async Task<HrTableExportPage> ReadAsync(HrTableExportRequest request, int offset, int size, bool capturePopulation = false)
 	{
 		Validate(request);
+		// Payment criteria and paging belong to the authoritative payment reader.
+		if (request.Table == "hr-salary-payments")
+			return await ReadUnfilteredAsync(request, offset, size);
 		var criteria = ReportingCriteria(request);
 		if (capturePopulation && !criteria.HasCriteria && criteria.Search is { Length: <= 256 }
 			&& request.Table is ("employee-table" or "employee-icard-selection-table" or "hr-attendance-register"))
@@ -89,6 +92,22 @@ public partial class HrTableExportSources
 			var timezone = await Service<HrReportingTimeZone>().GetAsync();
 			var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(new DateTimeOffset(Service<IClock>().Now.ToUniversalTime()), TimeZoneInfo.FindSystemTimeZoneById(timezone)).DateTime);
 			var engine = new HrReportingTableQuery(criteria, columns, timezone);
+			if (capturePopulation && request.Table == "employee-onboarding-table" &&
+				size <= LimitedResultRequestDto.MaxMaxResultCount && engine.OnboardingPage() is { } onboarding)
+			{
+				GetEmployeeApplicationListInput native;
+				try { native = BuildPageQuery(request, offset, size).Deserialize<GetEmployeeApplicationListInput>(Json)!; }
+				catch (JsonException) { throw HrReportingEngine.Invalid("One or more table filters have an invalid value."); }
+				onboarding.Search = native.Search;
+				onboarding.Status = native.Status;
+				onboarding.SkipCount = offset;
+				onboarding.MaxResultCount = size;
+				var result = await Service<IEmployeeApplicationAppService>().GetListAsync(onboarding);
+				return new(result.Items.Select(item => JsonSerializer.SerializeToElement(item, Json)).ToList(), result.TotalCount)
+				{
+					Envelope = JsonSerializer.SerializeToElement(result, JsonSerializerOptions.Web)
+				};
+			}
 			var all = new List<HrOperationalTableRow>();
 			var next = 0;
 			var capturedCount = 0;

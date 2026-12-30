@@ -8,6 +8,6 @@ public partial class BookAppService
 	{
 		Id = book.Id.ToString(), Message = message,
 		MetadataRevision = LibraryCatalogueRevisionReader.Metadata(book),
-		CopiesRevision = await catalogueRevisions.CopiesAsync(book)
+		CopiesRevision = await catalogueRevisions.Value.CopiesAsync(book)
 	};
 }

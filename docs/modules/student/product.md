@@ -16,6 +16,8 @@ TL;DR: an Admission Offering is the tenant-scoped, auditable configuration that 
 
 Saving an edit updates a successor draft. Applying the reviewed draft switches every linked offering to the new version for future intake. Each offering keeps its active or inactive status. A closed offering retains its workflow and inquiry routing, while a Registration form update advances the layout available to Student Records. Existing applications keep their captured form and workflow. Any incompatible linked offering blocks the entire publication, with the affected rule and offering shown in the review.
 
+Drafts can retain unfinished sections. Publication validates authored visibility and required rules, including their references to answer-bearing questions, stored manual Select or Radio option values, and dependency cycles. Corrections to malformed definitions use the existing validation response. Required multi-select and address-group answers must contain meaningful content at submission. Hidden repeatable sections do not enforce their entry limits, and unanswered numeric controllers do not satisfy numeric comparisons in the Admission form runtime. Retained Student Record layouts keep their established visibility evaluation behavior.
+
 ## Registration print settings and saved answers
 
 Registration forms retain Simple, Boxed Grid or Structured Classic print templates with independent Compact/Spacious spacing and A4/A5/Letter/Legal paper in their existing experience metadata, including school header, photo-space and signature-area flags. Existing definitions without a template retain Simple; new-client forms explicitly choose Boxed Grid.
@@ -142,7 +144,7 @@ The browser Student module uses the authenticated staff member's existing Academ
 | Offerings | Lists, details and existing-offering commands share the canonical class-level offering scope. A division grant makes its class offering accessible because pre-enrollment admissions have no division placement. |
 | Linked applications | Offering access governs pre-placement applications. Saved Onboarding placement and current cycle-year enrollment add the student division boundary. Current enrollment overrides completed Onboarding snapshots after a Records move. Converted inquiry/identity reads cannot bypass an outside placed application. |
 | Admission cycles | List/detail counts include only scoped offerings/applications. Whole-cycle lifecycle, history, validation, impact and capacity operations require year-wide scope. |
-| Shared settings | Records policy changes require year-wide scope, or tenant-wide scope for school policy. Academic-term changes require year-wide scope. House configuration changes require medium-wide or broader scope; scoped staff may read their medium's catalogue. |
+| Shared settings | Academic-term changes require year-wide scope. House configuration changes require medium-wide or broader scope; scoped staff may read their medium's catalogue. |
 
 Existing student/guardian portal association and credential provisioning remain separate from staff browser scope. Manual Academic assignments are retained.
 
@@ -233,7 +235,7 @@ The server resolves Today and other date presets in Asia/Kolkata. Next 7 days st
 
 | Area | Backend rule |
 |---|---|
-| Entry | Persisted activated enrollment permits the permanent profile even when credentials remain pending. Completed onboarding or an explicitly approved historical override remains valid historical authority. Unactivated cases follow the school's OnboardingOnly/Summary/Full policy. |
+| Entry | Persisted activated enrollment permits the permanent profile even when credentials remain pending. Completed onboarding, an explicitly approved historical override or an audited verified CSV migration grants historical access. Unactivated cases follow the school's OnboardingOnly/Summary/Full policy. |
 | Identity | The same Student ID and GR record remain across promotion, repetition, graduation, withdrawal, transfer, and return. Historical overrides are audited; duplicate review does not merge profiles. |
 | Changes | Action policy chooses audited direct execution or one to three ordered central-role approval stages. Optional conditions narrow approval. Pending requests pin the published policy and source evidence; self-approval is prohibited. |
 | Inline profile form | The retained original Registration schema displays safe current answers. Authorized staff can save supported mapped and school-specific fields immediately as one atomic actor/time/reason/before/after audit, without an approval step. This explicit profile command leaves generic correction/approval policy unchanged; original submissions, protected identities, placement and fields outside the form remain intact. |
@@ -245,7 +247,9 @@ The server resolves Today and other date presets in Asia/Kolkata. Next 7 days st
 | Historical return closure | The retirement migrations close pending Records returns and provenance-matched unactivated linked Admissions and Onboarding work, releasing unused holds and retaining audit history. Activated enrollments and Finance history remain intact. Existing activated enrollments retain normal owner provisioning. |
 | Corrections | A correction retains the applied original and records its own school-governed request. Changed placement/status evidence, downstream attendance/documents, or new-year Finance assignment block reversal. Records never reverses money. |
 
-Settings are school defaults with optional academic-year overrides. Only published immutable versions affect runtime; saving a draft does not alter pending or future execution. Approver roles must exist in the current tenant's central Security catalogue. The safe starter requests approval for identity, guardian, placement, status, medical, bank, corrections, and historical overrides.
+Retained Records policies are school defaults with optional academic-year overrides. Only published immutable versions affect runtime. The former policy administration surface is retired; existing versions, drafts, and request snapshots remain stored. Current approval stages still require eligible roles in the tenant's central Security catalogue. The safe starter requests approval for identity, guardian, placement, status, medical, bank, corrections, and historical overrides.
+
+The authorized offline DDVS CSV migration writes a distinct `MigrationVerified` historical-entry status for new records after CSV validation and tenant admin verification. It records the verifying administrator, timestamp, source fingerprint, CSV record and verification remarks together with the student and formal enrollment. This makes imported students eligible for the scoped Records directory, profile and global people search. Ordinary historical requests retain independent approval and existing pending requests retain their state. Migration verification establishes historical Records access while identity compliance and other domain verification retain their own rules.
 
 Transition dates use the same institution calendar as Admissions (`Asia/Kolkata`). Exit roster removal follows Approval or EffectiveDate. Scheduled apply rechecks current permission, active identity, every recorded approval's database role, scope, placement snapshot, capacity, roll uniqueness, and owner checks. Failed apply becomes an explicit Exception requiring staff retry.
 
@@ -534,7 +538,7 @@ One dashboard serves all authorized identities. Persisted roles select Admin, Pr
 
 | Section | Definitions |
 |---|---|
-| Records | Enrolled, inactive and left permanent records eligible through activated enrollment, completed onboarding or approved legacy override; selected-year scoped enrollment membership. Access-pending activated students remain visible. Left legacy records without enrollment retain their own-year directory fallback. Class strength counts distinct eligible active students in active scoped enrollments, bounded to the 12 largest classes. |
+| Records | Enrolled, inactive and left permanent records eligible through activated enrollment, completed onboarding, an approved legacy override or audited migration verification; selected-year scoped enrollment membership. Access-pending activated students remain visible. Left legacy records without enrollment retain their own-year directory fallback. Class strength counts distinct eligible active students in active scoped enrollments, bounded to the 12 largest classes. |
 | Admissions | Open inquiry statuses New/Contacted/Interested/FollowUp; selected-year scoped cycles. Active applications in scoped offerings exclude terminal outcomes. All staff modes summarize their permitted tenant and academic scope; retired counsellor/case assignments do not restrict dashboard visibility, and ownerless rows remain eligible. Applications remain scoped and are labelled as visible applications. |
 | Student setup | Unfinished excludes Completed/Cancelled; ready means ReadyForActivation; attention means NeedsAttention or an overdue unfinished case. Provisioning remains unfinished. |
 | Attendance | Saved register counts grouped by submitted/draft status and pending leave requests within selected-year enrollment/division scope. These are year work summaries, not daily completeness or attendance percentages. |
@@ -544,6 +548,10 @@ Student/Parent-only database roles receive names and relationships from persiste
 The Admin workspace uses the open untransferred Inquiry and pre-decision Pipeline owning populations. Stage counts cover that entire Pipeline, including eligible rows without a recorded stage. Today's attendance groups expected registers into submitted, draft and not started. Submitted registers needing review remain inside submitted and also appear in the pending worklist. The Birthday preview uses today's authorized active roster. The class table counts distinct active enrollments among Directory-eligible active students, with the same cohort available through its Directory link. The Active students KPI retains the Directory's selected-year membership rule for historical records. Recorded Other, missing gender and policy-masked breakdowns stay distinct.
 
 The Principal workspace shares these scoped Inquiry, Pipeline and class-strength populations. It summarizes unfinished and ready setup counts, flags unfinished cases past their due date, and links authorized decision makers to the scoped active Approval-stage application list. The class-strength header counts the same active-enrollment population as its Directory link.
+
+The Common staff and other leadership workspace has Today, Analytics and Tasks with capability-dependent cards. Current inquiry, pipeline, onboarding and active-student metrics use their owning populations. Register snapshots and pending register work use assigned class/division paths; attendance analytics require report access and preserve the report population. Leave analytics counts requests overlapping the selected period in the school timezone, with status-specific links to the owning list. No new permissions are granted by the dashboard.
+
+The HOD workspace follows the active employees reporting directly or indirectly to the signed-in HOD, intersected with their subject/class/division allocations and the caller's authorized academic scope. Teacher counts deduplicate employees and attendance counts deduplicate divisions. The attendance date range uses the same daily roster calendar and register status as each dated snapshot. Delayed chapter and pending evaluation counts come from current authorized chapter progress and pending submission records; each total has matching task details. The attendance range does not change the current academic-work population.
 
 The Class Teacher workspace uses active employee-linked class and division assignments for the selected academic year. Attendance shows dated register status and student counts from submitted registers. Named absence follow-up honors Records visibility and identity masking. Pending leave uses the owning Leave population, and Attendance Trend uses the owning report's credit, completeness and threshold rules. Birthdays reuse the assigned-class view of the active roster. The signed-in role's permissions govern every destination and action.
 
@@ -579,13 +587,12 @@ Deferred; not implemented. A future read-only class capacity view may derive the
 
 ## Student setup guide
 
-The six-stage guide helps staff configure Admissions, Student Numbering, Records and Houses, then review Student workflows.
+The six-stage guide helps staff configure Admissions (including school-wide Assessment Slots), Student Numbering and Student Records Settings, then review Student workflows.
 It reuses existing configuration owners and saves only navigation, deferrals and review metadata.
 The first authorized guide or configuration entry is recorded once per school, independently of academic-year progress.
 Completion does not create students, enrollments, credentials, payments, finance records or attendance operations.
 Published configuration presence is advisory for the selected context; a matching numbering rule does not establish readiness for all classes.
-The effective starter Records policy is already configured and is identified as a school default.
-Documents, I-Cards and Attendance do not have separate setup stages.
+Records settings cover I-Card Templates, House settings and Certificate Settings. A saved usable I-Card design and an unarchived published certificate design count as configured; houses require selected medium context. Attendance has no separate setup stage.
 
 ## Admission Reports
 

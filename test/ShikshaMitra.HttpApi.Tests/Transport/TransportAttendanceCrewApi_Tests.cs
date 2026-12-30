@@ -48,6 +48,13 @@ public class TransportAttendanceCrewApi_Tests(TransportAttendanceCrewApiFactory 
 		};
 		using var invalid = await driver.PutAsJsonAsync(assigned + "/mark" + query, mark);
 		invalid.IsSuccessStatusCode.ShouldBeFalse();
+		foreach (var retiredAction in new[] { "Flag", "ClearFlag" })
+		{
+			mark.Action = retiredAction;
+			mark.Reason = "Legacy client review";
+			using var retired = await driver.PutAsJsonAsync(assigned + "/mark" + query, mark);
+			retired.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		}
 		(await Read<TransportAttendanceDetailDto>(await driver.GetAsync(assigned + query))).Trip.Status.ShouldBe("Scheduled");
 
 		mark.Action = TransportAttendanceActions.DidNotRide;

@@ -4,10 +4,12 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -21,6 +23,47 @@ public partial class PermissionConsistencyApi_Tests
 {
 	private const string SessionUrl = "/api/host/session-context";
 	private const string SessionWithGrants = SessionUrl + "?includePermissions=true";
+
+	[Fact]
+	public async Task Single_session_role_lookup_matches_the_batch_and_rechecks_school_and_membership()
+	{
+		var (school, user) = await CreateAdminTargetAsync();
+		var (otherSchool, otherUser) = await CreateAdminTargetAsync();
+		await CheckAsync(school, ["admin"]);
+		await CheckAsync(otherSchool, null);
+		await ChangeSessionUserAsync(school, user, (_, account) =>
+		{
+			account.Roles.Clear();
+			return Task.CompletedTask;
+		});
+		await CheckAsync(school, []);
+		await ChangeSessionUserAsync(school, user, (_, account) =>
+		{
+			account.SetIsActive(false);
+			return Task.CompletedTask;
+		});
+		await CheckAsync(school, null);
+
+		async Task CheckAsync(Guid tenantId, string[]? expectedRoles)
+		{
+			using var scope = Factory.Services.CreateScope();
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
+			var repository = services.GetRequiredService<IUserScopeResolutionRepository>();
+			var single = await repository.GetActiveRoleNamesByUserIdsAsync([user]);
+			var batch = await repository.GetActiveRoleNamesByUserIdsAsync([user, otherUser]);
+			single.ContainsKey(user).ShouldBe(expectedRoles != null);
+			batch.ContainsKey(user).ShouldBe(single.ContainsKey(user));
+			if (expectedRoles != null)
+			{
+				Assert.Equal(expectedRoles, single[user]);
+				Assert.Equal(expectedRoles, batch[user]);
+			}
+			await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+				repository.GetActiveRoleNamesByUserIdsAsync([user], new CancellationToken(true)));
+		}
+	}
 
 	[Fact]
 	public async Task Session_permissions_match_the_self_catalogue_and_recheck_admin_membership_and_denials()

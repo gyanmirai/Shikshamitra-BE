@@ -7,19 +7,16 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 
 public static class TakeAttendanceDateParser
 {
-	private static readonly TimeZoneInfo SchoolTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
-
-	public static DateTime ParseNonFutureDate(string dateString, DateTime now)
+	public static DateTime ParseNonFutureDate(string dateString, DateOnly today)
 	{
 		var date = ParseDate(dateString);
-		EnsureNonFuture(DateOnly.FromDateTime(date), now);
+		EnsureNonFuture(DateOnly.FromDateTime(date), today);
 		return date;
 	}
 
-	internal static void EnsureNonFuture(DateOnly date, DateTime now)
+	internal static void EnsureNonFuture(DateOnly date, DateOnly today)
 	{
-		var today = TimeZoneInfo.ConvertTimeFromUtc(now.ToUniversalTime(), SchoolTimeZone).Date;
-		if (date > DateOnly.FromDateTime(today))
+		if (date > today)
 		{
 			throw new BusinessException(HRErrorCodes.TakeAttendanceFutureDateNotAllowed);
 		}

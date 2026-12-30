@@ -1,13 +1,12 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.Students.Records;
 using Volo.Abp.BackgroundWorkers;
-using Volo.Abp.MultiTenancy;
 using Volo.Abp.TenantManagement;
 using Volo.Abp.Threading;
-using Volo.Abp.Uow;
 
 namespace ShikshaMitra.BackgroundWorkers;
 
@@ -31,27 +30,19 @@ public class StudentDashboardPreviewRefreshWorker : AsyncPeriodicBackgroundWorke
 			}
 
 			var dashboardAppService = workerContext.ServiceProvider.GetRequiredService<StudentDashboardAppService>();
-			var unitOfWorkManager = workerContext.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
+			var batch = workerContext.ServiceProvider.GetRequiredService<StudentDashboardPreviewBatch>();
 			var tenantRepository = workerContext.ServiceProvider.GetRequiredService<ITenantRepository>();
-			var currentTenant = workerContext.ServiceProvider.GetRequiredService<ICurrentTenant>();
-
-			var tenants = await tenantRepository.GetListAsync();
-			foreach (var tenant in tenants)
-			{
-				using (currentTenant.Change(tenant.Id))
-				using (var uow = unitOfWorkManager.Begin(requiresNew: true, isTransactional: false))
-				{
-					await dashboardAppService.RefreshExistingPreviewsAsync();
-					await uow.CompleteAsync();
-				}
-			}
+			var tenants = await tenantRepository.GetListAsync(cancellationToken: workerContext.CancellationToken);
+			var (completed, failed) = await batch.RunAsync(
+				tenants.Select(tenant => tenant.Id),
+				dashboardAppService.RefreshExistingPreviewsAsync,
+				workerContext.CancellationToken);
 
 			logger.LogInformation(
-				"StudentDashboardPreviewRefreshWorker: queued daily dashboard preview refresh jobs for {TenantCount} tenants at {Time}.",
-				tenants.Count,
-				DateTime.UtcNow);
+				"Student dashboard preview refresh completed for {CompletedTenantCount} tenants and failed for {FailedTenantCount} tenants.",
+				completed, failed);
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (!workerContext.CancellationToken.IsCancellationRequested)
 		{
 			logger.LogError(ex, "StudentDashboardPreviewRefreshWorker: failed to queue daily dashboard refresh jobs.");
 		}

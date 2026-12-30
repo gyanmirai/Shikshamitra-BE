@@ -3,7 +3,7 @@ module: library
 domain: architecture
 content_type: Conceptual
 status: canonical
-updated_on: 2026-11-19
+updated_on: 2026-12-30
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -43,6 +43,25 @@ Library code is organized by operational responsibility.
 | `Receiving` | Stock collection receipts and accepted CSV batch outcomes |
 | `InventoryVerification` | Stock count sessions, expected copies, and recorded observations |
 | `Setting` | Sections, hours, categories, and borrowing rules |
+
+## Read paths and request scope
+
+`Books/BookAppService.cs` checks the requested year before reading the school catalogue.
+The count and page queries use the same filters.
+The page query selects only response fields and a copy count per title, so it materializes no tracked books.
+It orders equal creation times by ID and resolves the school labels only for a non-empty page.
+Revision, retention and lifecycle services are resolved only by operations that use them.
+
+`Members/LibraryMemberAppService.cs` obtains one live scope per roster request.
+Student and employee queries apply their own access rules before counting and paging.
+`Shared/LibraryMemberStatisticsReader.cs` reuses the page's membership aliases for printed identifiers and canonical totals.
+Recorded loan and reservation scope still applies to those totals.
+Member detail, charge positions and loan commands keep their own checks.
+
+`Dashboard/LibraryDashboardAppService.cs` projects school inventory and scoped circulation data separately.
+Only confirmed school dates participate in activity and overdue calculations.
+Reservation allocation and loan changes still await notifications inside the originating operation.
+Deferred dependencies use the current request scope and never cache results across users or schools.
 
 ## Catalogue configuration ownership
 

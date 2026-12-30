@@ -45,7 +45,7 @@ public partial class HRDashboardApi_Tests
 		overview.Month.ShouldBe(school.Month);
 		(cycle.StaffCount, cycle.NotCalculated, cycle.ToReview, cycle.Reviewed, cycle.Submitted, cycle.Issued, cycle.Paid)
 			.ShouldBe((7, 1, 1, 2, 1, 1, 1), raw);
-		(cycle.NotCalculated + cycle.ToReview + cycle.Reviewed + cycle.Submitted + cycle.Issued + cycle.Paid)
+		(cycle.NotCalculated + cycle.ToReview + cycle.Reviewed + cycle.Submitted + cycle.Issued + cycle.Paid + cycle.UnderReview)
 			.ShouldBe(cycle.StaffCount);
 		// The issued member of staff also has a blocking code in the run, but nothing is left to fix for them.
 		(cycle.BlockedCount, cycle.MissingAttendanceCount, cycle.MissingSalaryStructureCount, cycle.PolicyConfigurationIssueCount)
@@ -314,7 +314,7 @@ public partial class HRDashboardApi_Tests
 	{
 		var all = await ReadAsync("");
 		all.Readiness.EmployeeCount.ShouldBe(cycle.StaffCount);
-		all.Readiness.LockedCount.ShouldBe(cycle.Issued + cycle.Paid);
+		all.Readiness.LockedCount.ShouldBe(cycle.Issued + cycle.Paid + cycle.UnderReview);
 		all.IsCurrent.ShouldBe(cycle.RunState == PayrollCycleRunState.Current);
 		(await ReadAsync("&reviewState=PENDING")).TotalCount.ShouldBe(cycle.ToReview);
 		(await ReadAsync("&reviewState=REVIEWED")).TotalCount.ShouldBe(cycle.Reviewed);

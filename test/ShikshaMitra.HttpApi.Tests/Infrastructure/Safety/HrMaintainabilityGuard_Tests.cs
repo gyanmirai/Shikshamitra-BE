@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Xunit;
@@ -18,7 +19,6 @@ public class HrMaintainabilityGuard_Tests
 	{
 		[@"src\ShikshaMitra.Application\HR\AttendanceAndLeaves\AttendanceRegister\AttendanceRegisterRowReader.cs"] = 223,
 		[@"src\ShikshaMitra.Application\HR\Calendar\CalendarView\CalendarViewReadService.cs"] = 217,
-		[@"src\ShikshaMitra.Application\HR\Payroll\RunPayroll\PayrollSnapshotRefresher.cs"] = 201,
 		[@"src\ShikshaMitra.Application\HR\Payroll\SalarySlips\PayslipPdfSections.cs"] = 231,
 		[@"src\ShikshaMitra.Application\HR\Policies\HrPolicyEffectiveAssignmentConflictBuilder.cs"] = 205,
 		[@"src\ShikshaMitra.Application\HR\Policies\PayrollPolicyWorkflow.cs"] = 222,
@@ -51,6 +51,31 @@ public class HrMaintainabilityGuard_Tests
 			.ToList();
 
 		oversized.ShouldBeEmpty();
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public void Snapshot_calculation_keeps_scope_and_publication_in_the_refresher()
+	{
+		Type[] calculationStages =
+		[
+			typeof(PayrollSnapshotCalculator), typeof(PayrollSnapshotInputsReader), typeof(PayrollCompensationInputsReader),
+			typeof(PayrollSnapshotBasisResolver), typeof(PayrollSnapshotAttendanceAdjustments),
+			typeof(PayrollSnapshotRowBuilder), typeof(PayrollSnapshotEvidence)
+		];
+		foreach (var stage in calculationStages)
+		{
+			var dependencies = Dependencies(stage);
+			dependencies.ShouldNotContain(typeof(PayrollRunSnapshotStore));
+			dependencies.ShouldNotContain(typeof(PayrollScopedEmployeeResolver));
+			dependencies.ShouldNotContain(typeof(PayrollSnapshotRefresher));
+		}
+		var coordinator = Dependencies(typeof(PayrollSnapshotRefresher));
+		coordinator.ShouldContain(typeof(PayrollSnapshotCalculator));
+		coordinator.Intersect(calculationStages).ShouldHaveSingleItem();
+
+		static Type[] Dependencies(Type type) => type.GetConstructors().Single().GetParameters()
+			.Select(parameter => parameter.ParameterType).ToArray();
 	}
 
 	[Fact]

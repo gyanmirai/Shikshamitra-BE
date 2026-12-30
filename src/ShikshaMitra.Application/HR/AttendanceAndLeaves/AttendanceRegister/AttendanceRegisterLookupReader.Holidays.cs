@@ -46,35 +46,54 @@ public partial class AttendanceRegisterLookupReader
 	internal async Task<Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>> BuildEmployeeCalendarLookupAsync(
 		IEnumerable<Guid> employeeIds,
 		IEnumerable<DateOnly> dates,
-		bool includeWeeklyOffs = false, bool holidaysOnly = false, ReportCalendar? report = null)
+		bool includeWeeklyOffs = false, bool holidaysOnly = false, ReportCalendar? report = null) =>
+		(await BuildCalendarAsync(employeeIds, dates, includeWeeklyOffs, holidaysOnly, report, null)).Days;
+
+	internal Task<(Dictionary<(Guid, DateOnly), RegisterCalendarDay> Days, AttendanceCaptureMode? SharedMode)>
+		BuildRosterCalendarAsync(IReadOnlyList<IEmployeeGroupCandidate> roster, IEnumerable<DateOnly> dates,
+			bool includeWeeklyOffs, bool summaryOnly, ReportCalendar? report, AttendanceSummaryCalendar? common = null) =>
+		BuildCalendarAsync(roster.Select(person => person.Id), dates, includeWeeklyOffs, summaryOnly, report,
+			summaryOnly ? roster : null, common);
+
+	private async Task<(Dictionary<(Guid, DateOnly), RegisterCalendarDay> Days, AttendanceCaptureMode? SharedMode)>
+		BuildCalendarAsync(IEnumerable<Guid> employeeIds, IEnumerable<DateOnly> dates, bool includeWeeklyOffs,
+			bool holidaysOnly, ReportCalendar? report, IReadOnlyList<IEmployeeGroupCandidate>? roster,
+			AttendanceSummaryCalendar? common = null)
 	{
 		var distinctEmployeeIds = employeeIds.Distinct().ToList();
 		var dateList = dates.Distinct().OrderBy(x => x).ToList();
 		if (distinctEmployeeIds.Count == 0 || dateList.Count == 0)
 		{
-			return new Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>();
+			return ([], null);
 		}
 
 		var result = new Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>();
 		var start = dateList.First();
 		var end = dateList.Last();
-		// A preloaded report can skip this read only when a missing policy must throw.
-		var candidates = report == null || !includeWeeklyOffs ? await staffHolidays.ReadDatesAsync(start, end) : null;
+		var candidates = common == null && (report == null || !includeWeeklyOffs)
+			? await staffHolidays.ReadDatesAsync(start, end) : null;
 		if (holidaysOnly && !includeWeeklyOffs && candidates != null)
 		{
 			dateList.RemoveAll(date => !candidates.Possible.Contains(date));
-			if (dateList.Count == 0) return result;
+			if (dateList.Count == 0) return (result, null);
 		}
 
 		var calendars = Calendars;
-		var staff = report == null ? await ReadCalendarStaffAsync([.. distinctEmployeeIds]) : null;
+		var staff = report == null ? roster ?? await ReadCalendarStaffAsync([.. distinctEmployeeIds]) : null;
 		// A holiday in a partial month still depends on the assignment in effect on its last day.
 		var monthEnd = new DateOnly(end.Year, end.Month, DateTime.DaysInMonth(end.Year, end.Month));
 		using var batch = staff == null ? null : await calendars.BeginReadBatchAsync(staff, start, monthEnd);
 		var weeklyOffsByCalendar = report?.WeeklyOffs ?? [];
-		var holidays = report?.Holidays ?? await staffHolidays.ReadBatchAsync(staff!, dateList, calendars, candidates);
+		// With no assignments the same attendance and month-end payroll rules cover every
+		// authorized employee. Evaluate once, including school fallback and calendar validation.
+		var shared = holidaysOnly && !includeWeeklyOffs && roster != null && staff != null &&
+			await calendars.HasOnlyDefaultPoliciesAsync(start, monthEnd);
+		IReadOnlyList<IEmployeeGroupCandidate>? selected = shared ? [staff![0]] : staff;
+		var holidays = common == null
+			? report?.Holidays ?? await staffHolidays.ReadBatchAsync(selected!, dateList, calendars, candidates)
+			: null;
 
-		foreach (var employeeId in distinctEmployeeIds)
+		foreach (var employeeId in shared ? distinctEmployeeIds.Take(1) : distinctEmployeeIds)
 		{
 			(DateOnly Date, AttendancePolicy Policy, WorkCalendarPolicy Calendar)? previous = null;
 			foreach (var date in dateList)
@@ -100,7 +119,8 @@ public partial class AttendanceRegisterLookupReader
 						Volo.Abp.Domain.Entities.EntityNotFoundException error when error.EntityType == typeof(WorkCalendarPolicy) => "calendarUnavailable",
 						_ => "attendancePolicyUnavailable"
 					};
-					var fallback = candidates!.Published.TryGetValue(date, out var name) ? new HolidayInfo(name) : null;
+					candidates ??= await staffHolidays.ReadDatesAsync(start, end);
+					var fallback = candidates.Published.TryGetValue(date, out var name) ? new HolidayInfo(name) : null;
 					result.Add((employeeId, date), new(fallback, null, false, issue));
 					continue;
 				}
@@ -113,12 +133,21 @@ public partial class AttendanceRegisterLookupReader
 				}
 				var weeklyOff = ShikshaMitra.HR.Payroll.Services.PayrollMonthCalendar.IsWeeklyOff(
 					date.DayOfWeek, resolved.Calendar.WeeklyOffPattern, customWeeklyOffs);
+				var holidayName = common != null ? common.Holidays.GetValueOrDefault(date)
+					: holidays!.GetValueOrDefault((employeeId, date));
 				var dayHoliday = includeWeeklyOffs && weeklyOff ? new HolidayInfo("Weekly off")
-					: holidays.TryGetValue((employeeId, date), out var holidayName) ? new HolidayInfo(holidayName) : null;
+					: holidayName != null ? new HolidayInfo(holidayName) : null;
 				result.Add((employeeId, date), new(dayHoliday, resolved.Policy, weeklyOff, null));
 			}
 		}
 
-		return result;
+		if (!shared) return (result, null);
+
+		var firstId = distinctEmployeeIds[0];
+		foreach (var employeeId in distinctEmployeeIds.Skip(1))
+			foreach (var date in dateList)
+				result.Add((employeeId, date), result[(firstId, date)]);
+		// Missing or invalid policies still require the normal capture fallback.
+		return (result, result[(firstId, dateList[0])].Policy?.CaptureMode);
 	}
 }

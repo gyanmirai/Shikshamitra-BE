@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-27
+updated_on: 2026-12-28
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -287,6 +287,15 @@ Run the HR release checks and the suites in the [security regression workflow](.
 The [backend deployment workflow](../../../.github/workflows/deploy.yml) does not run either set of checks.
 Staging migration and deployment require a manual run on main after the [deployment regression gate](#deployment-regression-gate) passes.
 The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks employee and onboarding permissions, attendance, appraisal access, payroll calculations, section review, direct payslip guards, worker recovery and concurrent closes.
+The script also runs the [Finance boundary check](../../../test/ShikshaMitra.HttpApi.Tests/Infrastructure/Safety/HrPayrollFinanceBoundary_Tests.cs), endpoint inventory, report access after revocation and the payroll register reconciliation.
+Separate databases cover payment exceptions, corrections, four settlement boundaries, first-use leave notifications, overlapping leave requests, staff integrity and rehire.
+The onboarding, encashment and mixed close checks each use a dedicated fresh school database.
+[PayrollMixedClose_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollMixedClose_Tests.cs) compares two fixed expected salaries with recovery and manual withholding through preview, lock, retry, payslips, one-row payment pages and full selection.
+Keep the independent school acceptance step even when synthetic amounts reconcile.
+The workflow checks exercise application finalization, upload policy, leave preview, wage classification and settlement identity.
+Run the separate Bug6564 rollback check on its dedicated cluster.
+Preserve the existing unit-of-work connection between the identity and employee contexts so that the employee insert sees the new user before the salary failure and both records roll back.
+Run the HR domain tests separately for leave allocation, payroll chains, PF bases and ESI calculation.
 The script reports a failed check for missing results, skipped tests or failures.
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
 Run `bash scripts/deployment/check-hr-release.sh` from the repository root with the PostgreSQL client, Python 3 and pinned SDK available.
@@ -294,12 +303,41 @@ Every run creates separate fresh databases and leaves disposal to the owner of t
 For tests that issue payslips, use `PayrollTestHelper.CreatePayrollBankForMonthAsync` to fund the school account for the payroll month.
 Keep the same account on overlapping close requests and receipt retries.
 The funding regression checks rejection of missing and insufficient accounts, then verifies one debit and one additional expense after a successful lock and replay.
+[Two monthly closes](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollCloseReconciliation_Tests.Finance.cs) compare the predetermined net, the latest issued document, the linked expense and the remaining bank balance.
+One transfer is confirmed twice with the same key and the other remains pending.
+Both months must have exactly one expense.
 If the first close fails before the payslip insert, inspect its HTTP response before investigating lock contention.
 The concurrent payroll test sends five matching preview requests per school for the same month.
 It checks schools with 1,000 and 275 employees, including every preview and register page, foreign run denials and an out-of-range register page.
 Use the TRX output from the preview suite to compare p50, p95 and p99 across the six endpoints and both staff counts.
 
+### School payroll acceptance
+
+Keep synthetic fixture results separate from the school's approval of its policies, tax examples and role assignments.
+Use two disposable schools with different staff, approvers and funded bank accounts.
+Record the month, role, expected result, actual result and owner decision without copying payroll data into test logs.
+Never initiate external transfers for these checks.
+
+| Check | Evidence required |
+| --- | --- |
+| Independent amounts | Agree expected gross, attendance, deductions, employer contributions and net before calculation. Include a joiner, leaver, rehire, salary revision, paid half day, unpaid leave and holiday. |
+| Authority | Exercise scoped HR, a section reviewer, the principal, alternate, Accounts and a staff member. Revoke access after review or report creation and repeat the read, decision and download. Check the other school separately. |
+| Contention and replay | Overlap first and repeat leave requests with attendance edits and payroll review. Require a single accepted write, a business conflict for the duplicate and no stale issuance. Retry a lost close response with the same bank and key. |
+| Tax years | Repeat the final covered and first uncovered months. Require an explicit decision or supported adjustment for each uncovered employee, including increased corrected earnings. |
+| Payment | Reconcile issued amounts to the register, retained document and bank expense. Edit a bank account without changing its last digits. Repeat an authorized export and prove no payment was recorded. |
+| Exceptions | Reconcile a confirmed, returned, uncertain and incorrectly referenced transfer. Have a different authorized reviewer resolve each hold and repeat the resolution. Verify the original evidence and expense still exist exactly once. |
+| Correction | Reissue an unpaid amount, reconcile the signed difference and settle a paid difference in an open period. Stop a net-changing reissue with missing expense or bank links. |
+
+Hold any unexplained difference for HR and Accounts.
+For former staff without another payable month, record an owner and an authorized external settlement decision before treating the matter as closed.
+Do not manufacture a payable month or a withholding amount to clear a blocker.
+
 ### Payroll approval regression
+
+Run the pending-batch regression in `PayrollApprovalPostgres_Tests` with a fresh `PAYROLL_APPROVAL_TEST_POSTGRES` database.
+Verify the compact roster on the current assignment and the principal's full combined batch.
+Check that a different section, the submitter and an outdated version cannot open the picker.
+The [combined review test](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayrollCombinedPostgres_Tests.cs) also checks that the response omits net pay.
 
 Run the settings and submission domain tests with `dotnet test test/ShikshaMitra.Domain.Tests --filter 'FullyQualifiedName~PayrollApprovalSettings_Tests|FullyQualifiedName~PayrollSectionReview_Tests'`.
 For each HTTP fixture, set the named connection variable securely to a separate new empty loopback PostgreSQL database named `payroll_tests_*`.
@@ -545,6 +583,12 @@ When profiling saves, use `LibraryReceivingEvidenceIntegrity_Tests` to verify de
 Run `Completed_insights_count_corrections_and_plans_without_reading_private_evidence` with a freshly migrated loopback `teacher_pilot_tests_*` database in `TEACHER_PILOT_TEST_POSTGRES`.
 The test covers 2,300 completed appraisals including 1,150 corrected ratings and completed plans.
 Collect cold and warm timings separately and check that the insights queries select no narrative evidence or workflow JSON.
+Run `Onboarding_column_pages_should_bound_application_reads_as_the_school_grows` with an empty disposable loopback `reporting_tests_*` database in `HR_REPORTING_TEST_POSTGRES`.
+The fixture checks 500, 2,000 and 10,000 synthetic applications at two concurrent HTTP requests, including deep pages.
+Use detailed console output to compare elapsed milliseconds, average process allocations and reads touching the applications table.
+The eligible population, filtered count and requested page should take at most three application reads per request.
+Run `HrOperationalTableQuery_UnitTests`, `HrOperationalTableQueryApi_Tests` and `EmployeeOnboardingPermissionApi_Tests` for comparison semantics, workbook parity, tenant isolation and school scope.
+
 Run `Filtered_page_should_bound_allocations_and_preserve_stable_ties_across_batches` with a separate disposable `reporting_tests_*` database in `HR_REPORTING_TEST_POSTGRES`.
 It checks filtered paging over 10,000 rows and compares all 6,666 matching codes in both sorted and source order in the downloaded workbooks.
 It verifies that EF tracks at most ten output pages at a save and that an interruption on the second batch rolls back the first.
@@ -605,10 +649,26 @@ The leave, appraisal and payroll suites check that each business action records 
 The application test host does not open transactions, so wrap an action that records a notice in `WithTransactionalUnitOfWorkAsync`.
 Filter captured notices by source ID when a test shares its school with others.
 
+### Payment contract and query regression
+
+[SalaryPaymentContract_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/SalaryPaymentContract_Tests.cs) uses the application MVC serializer and rejects unknown fields or changed outcome codes in the [versioned examples](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/salary-payments.v1.json).
+Use synthetic values only.
+Run `node scripts/hr/sync-salary-payment-contract.mjs --check` in the sibling frontend checkout.
+Regenerate with `--write` only after reviewing the contract on both sides.
+Run the frontend salary payment contract test and TypeScript checks against that generated file.
+
+Set `SALARY_PAYMENT_BENCHMARK=1` for 50 pairs of simultaneous reads at each of 100, 500 and 1,000 staff.
+Check the 25-row response, command and row bounds, monthly totals, filtered exports, independent actor and selection checks before interpreting timings.
+Measure ordinary and masked-column queries separately.
+Compare percentiles under similar load and retain the slower runs.
+
 ### Salary payment checks
 
 Run `SalaryPaymentPostgres_Tests` with `PAYROLL_SALARY_PAYMENT_TEST_POSTGRES` set to its own empty loopback `payroll_tests_*` database.
-It covers permissions, another school, sheet contents, audit events, retries, competing requests and a month with 1,000 copied payslips.
+It covers permissions, another school, sheet contents, audit events, retries, competing requests and 1,000 copied payslips in addition to six staff.
+Changing account digits while retaining the same last four must invalidate the prior review.
+Also compare the overview before a returned transfer, while it is under review and after independent resolution.
+The issued expense must remain unchanged throughout.
 Set `SALARY_PAYMENT_ARTIFACTS` to a private folder to keep the synthetic workbook for a visual check.
 Run `SalaryPaymentRules_Tests` in the application test project for the bank detail rules.
 
@@ -894,3 +954,13 @@ Run `PublicEmployeeApplicationLogProtection_Tests` to check adjustment audit red
 Change an account through the payroll contract, details and profile routes.
 Verify one employee_bank event per actual change, with no full account, routing, holder, branch or bank values in the audit.
 Only a school-wide payroll auditor with salary structure read access should retrieve the event.
+
+## Payroll protection, school dates and report streaming
+
+Run `HrStatutoryProtectionMigration_Tests` with `HR_STATUTORY_MIGRATION_TEST_POSTGRES` set to a new disposable loopback database named `payroll_tests_*`.
+Verify rejection without maintenance confirmation, rollback of a failed conversion and tenant-bound round trips before enabling the upgrade.
+Use separate disposable databases for `RunPayrollApi_Tests` with `PAYROLL_WORKFLOW_TEST_POSTGRES` and `HrReportingPostgres_Tests` with `HR_REPORTING_TEST_POSTGRES`.
+The former exercises a synthetic revision and year rollover.
+The latter checks stable results, paging, exports and retention.
+`HrReportingStream_Tests` covers the population ceiling, stable external merges and cancellation.
+`HrSchoolClock_Tests` checks two school time zones at one UTC instant and rejection of invalid settings.

@@ -72,6 +72,7 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 		["hr-pf-rules"] = ["name", "code", "employeePercentage", "employerPercentage", "contributionBasis", "wageCeiling", "effectiveFrom", "isActive"],
 		["hr-professional-tax"] = ["jurisdictionCode", "effectiveFrom", "fromSalary", "toSalary", "taxAmount", "deductInCessationMonth"],
 		["hr-salary-documents"] = [],
+		["hr-salary-payments"] = ["employeeName", "netPay", "paidAt", "paymentReference", "maskedAccountNumber", "sheetIssue", "paymentException"],
 		["hr-generated-report-history"] = ["name", "status", "period", "capturedAt", "rowCount"],
 		["employee-table"] = ["roleValue", "fullName", "dob", "genderValue", "doi", "email", "mobileNo", "isTeaching", "shiftName", "organization", "statusValue"],
 		["employee-onboarding-table"] = ["candidate", "position", "status", "submittedAt", "tokenExpiresAt"],
@@ -107,6 +108,11 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 	public async Task EnsureAccessAsync(HrTableExportRequest request)
 	{
 		Validate(request);
+		if (request.Table == "hr-salary-payments")
+		{
+			await EnsurePaymentAccessAsync(request);
+			return;
+		}
 		if (request.Table == "hr-generated-report")
 		{
 			var run = await CapturedRunAsync(request);

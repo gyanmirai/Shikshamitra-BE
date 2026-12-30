@@ -12,6 +12,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 [RemoteService(false)]
 public class AttendanceTrackingEmployeeWiseReader(
+	HrSchoolClock schoolClock,
 	IEmployeeAttendanceRepository attendanceRepository,
 	IEmployeeLeaveRepository leaveRepository,
 	IEmployeeRepository employeeRepository,
@@ -68,8 +69,7 @@ public class AttendanceTrackingEmployeeWiseReader(
 
 		var items = new List<AttendanceEmployeeWiseItem>();
 		var summary = new AttendanceSummary();
-		var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(Clock.Now.ToUniversalTime(),
-			TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
+		var today = await schoolClock.TodayAsync();
 		var dates = Enumerable.Range(0, (endDate - startDate).Days + 1).Select(i => startDateOnly.AddDays(i));
 		var calendar = await calendarReader.BuildEmployeeCalendarLookupAsync([input.EmployeeId], dates);
 

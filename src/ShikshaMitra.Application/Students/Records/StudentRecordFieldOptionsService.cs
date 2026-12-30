@@ -192,11 +192,11 @@ public class StudentRecordFieldOptionsService(AdmissionFormDataSourceRegistry re
 	private async Task<IQueryable<Student>> SiblingQueryAsync()
 	{
 		var eligible = await access.GetOnboardingEligibleStudentIdsAsync();
-		var approved = await overrides.GetQueryableAsync();
+		var approved = StudentRecordLegacyOverride.ForRecordAccess(await overrides.GetQueryableAsync());
 		var query = await scope.ApplyStudentScopeAsync(await students.GetQueryableWithoutAutoIncludesAsync());
 		return query.Where(x =>
 			(x.Status == StudentLifeCycleStatusEnum.Enrolled || x.Status == StudentLifeCycleStatusEnum.InActive || x.Status == StudentLifeCycleStatusEnum.Left) &&
-			(eligible.Contains(x.Id) || approved.Any(o => o.TenantId == CurrentTenant.Id && o.StudentId == x.Id && o.Status == "Approved")));
+			(eligible.Contains(x.Id) || approved.Any(o => o.TenantId == CurrentTenant.Id && o.StudentId == x.Id)));
 	}
 	private static List<AdmissionFormOptionDto> Merge(List<AdmissionFormOptionDto> first, List<AdmissionFormOptionDto> second) => first.Concat(second)
 		.GroupBy(x => x.Value, StringComparer.OrdinalIgnoreCase).Select(x => x.OrderByDescending(o => o.IsActive).First()).ToList();

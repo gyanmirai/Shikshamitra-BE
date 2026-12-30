@@ -36,7 +36,7 @@ public partial class StaffServiceBookAppService
 		{
 			if (lastDay == null)
 				throw new BusinessException(HRErrorCodes.ServiceBookClearanceRequiresExit);
-			if (input.EffectiveDate < lastDay || input.EffectiveDate > Today)
+			if (input.EffectiveDate < lastDay || input.EffectiveDate > await schoolClock.TodayAsync())
 				throw new BusinessException(HRErrorCodes.ServiceBookClearanceDateInvalid);
 		}
 		else if (input.Type == StaffServiceEventType.Exit)

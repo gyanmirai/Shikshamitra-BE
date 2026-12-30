@@ -26,7 +26,7 @@ public class HrSetupPayrollReadinessReader(
 	IRepository<PfCoverageConfiguration, Guid> pfCoverage, IUserScopeService scope, ICurrentUser currentUser,
 	IPermissionChecker permissions) : ITransientDependency
 {
-	public async Task<List<HrSetupCheckDto>> ReadAsync(Guid tenantId, DateTime now)
+	public async Task<List<HrSetupCheckDto>> ReadAsync(Guid tenantId, HrSchoolTime school)
 	{
 		var rows = await earnings.GetListAsync(x => x.TenantId == tenantId);
 		var byId = rows.ToDictionary(x => x.Id);
@@ -41,10 +41,8 @@ public class HrSetupPayrollReadinessReader(
 		var templateRows = await templates.GetListAsync(x => x.TenantId == tenantId);
 		var versionRows = await versions.GetListAsync(x => x.TenantId == tenantId && x.Status == SalaryTemplateStatus.Published);
 		var deductionIds = (await deductions.GetListAsync(x => x.TenantId == tenantId && x.IsActive)).Select(x => x.Id).ToHashSet();
-		var month = new DateTime(now.Year, now.Month, 1);
-		var schoolNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(now, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
-		var coverageMonth = new DateTime(schoolNow.Year, schoolNow.Month, 1);
-		var currentCoverage = (await pfCoverage.GetListAsync(x => x.TenantId == tenantId && !x.IsCancelled && x.EffectiveMonth <= coverageMonth))
+		var month = school.Month;
+		var currentCoverage = (await pfCoverage.GetListAsync(x => x.TenantId == tenantId && !x.IsCancelled && x.EffectiveMonth <= month))
 			.OrderByDescending(x => x.EffectiveMonth).FirstOrDefault();
 		var coverageConfigured = currentCoverage != null;
 		result.Add(new() { Code = "pf-coverage", Step = "salary", State = coverageConfigured ? "ready" : "missing",
@@ -52,10 +50,10 @@ public class HrSetupPayrollReadinessReader(
 			CanConfigure = await permissions.IsGrantedAsync(H.PayrollManagement_SettingsPfRule.View) &&
 				await permissions.IsGrantedAsync(H.PayrollManagement_SettingsPfRule.Add) && currentUser.Id.HasValue &&
 				HrUserScopeAccess.HasHrWideAccess(await scope.GetUserScopeAsync(currentUser.Id.Value)) });
-		var pfRules = await pf.GetListAsync(x => x.TenantId == tenantId && x.IsActive && x.EffectiveFrom <= coverageMonth &&
-			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= coverageMonth) && (x.EmployeePercentage > 0 || x.EmployerPercentage > 0));
+		var pfRules = await pf.GetListAsync(x => x.TenantId == tenantId && x.IsActive && x.EffectiveFrom <= month &&
+			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= month) && (x.EmployeePercentage > 0 || x.EmployerPercentage > 0));
 		var coverageRequiresRule = currentCoverage?.IsCovered == true;
-		var taxRules = await professionalTax.GetByJurisdictionAsync(coverageMonth, tenantId);
+		var taxRules = await professionalTax.GetByJurisdictionAsync(month, tenantId);
 		var esiRules = await esiPolicies.ResolveAllAsync(month);
 		var configurations = await esiConfigurations.GetListAsync(x => x.TenantId == tenantId && !x.IsCancelled && x.EffectiveMonth <= month);
 		var available = new TemplateDependencies(valid, deductionIds, pfRules.Select(x => x.Id).ToHashSet(),

@@ -223,13 +223,17 @@ public class AdmissionOfferingConfigurationValidator
 			}
 		}
 
-		var board = await boardRepository.FindAsync(input.BoardId);
-		var medium = await mediumRepository.FindAsync(input.MediumId);
-		var stage = await stageRepository.FindAsync(input.StageId);
-		var standard = await standardRepository.FindAsync(input.StandardId);
-		if (board == null || medium == null || stage == null || standard == null ||
-			board.AcademicYearId != cycle.AcademicYearId || medium.EducationBoardId != board.Id ||
-			stage.EducationMediumId != medium.Id || standard.EducationMediumStageId != stage.Id)
+		// Validate the selected hierarchy without loading the board's recursively auto-included
+		// mediums, stages, standards and divisions. Only the linked IDs are relevant here.
+		var validHierarchy = await AsyncExecuter.AnyAsync(
+			from board in await boardRepository.GetQueryableAsync()
+			join medium in await mediumRepository.GetQueryableAsync() on board.Id equals medium.EducationBoardId
+			join stage in await stageRepository.GetQueryableAsync() on medium.Id equals stage.EducationMediumId
+			join standard in await standardRepository.GetQueryableAsync() on stage.Id equals standard.EducationMediumStageId
+			where board.Id == input.BoardId && board.AcademicYearId == cycle.AcademicYearId &&
+				medium.Id == input.MediumId && stage.Id == input.StageId && standard.Id == input.StandardId
+			select standard.Id);
+		if (!validHierarchy)
 		{
 			errors.Add(Error(AdmissionOfferingValidationCodes.HierarchyInvalid,
 				"The selected Board, Medium, Stage, and Standard do not form a valid hierarchy for this Admission Cycle."));
@@ -237,10 +241,8 @@ public class AdmissionOfferingConfigurationValidator
 		}
 
 		if (!enforceUserScope) return;
-		var canAccessStage = await scopeAccessService.CanAccessMediumStageAsync(
-			stage.Id, medium.Id, board.Id, cycle.AcademicYearId);
-		var visibleStandards = await scopeAccessService.FilterStandardsAsync([standard]);
-		if (!canAccessStage || visibleStandards.All(item => item.Id != standard.Id))
+		if (!await scopeAccessService.CanAccessValidatedStandardHierarchyAsync(
+			input.StandardId, input.StageId, input.MediumId, input.BoardId, cycle.AcademicYearId))
 		{
 			errors.Add(Error(AdmissionOfferingValidationCodes.HierarchyOutOfScope,
 				"You do not have access to configure an Admission Offering for the selected hierarchy."));

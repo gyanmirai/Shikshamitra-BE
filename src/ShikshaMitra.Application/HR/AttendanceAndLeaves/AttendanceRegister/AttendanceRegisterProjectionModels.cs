@@ -8,9 +8,11 @@ using ShikshaMitra.HR.Policies;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-internal sealed class EmployeeProjection
+internal sealed class EmployeeProjection : IEmployeeGroupCandidate
 {
 	public Guid EmployeeId { get; set; }
+	Guid IEmployeeGroupCandidate.Id => EmployeeId;
+	public GenderType? GenderType { get; set; }
 	public string EmployeeName { get; set; } = string.Empty;
 	public string EmployeeCode { get; set; } = string.Empty;
 	public string? MobileNo { get; set; }
@@ -18,7 +20,7 @@ internal sealed class EmployeeProjection
 	public EmployeeGroupType? EmployeeGroup { get; set; }
 	public Guid? EducationMediumStageId { get; set; }
 	public List<Guid> AssignedStageIds { get; set; } = [];
-	public Guid? RoleId { get; set; }
+	public Guid RoleId { get; set; }
 	public DateOnly? DateOfJoining { get; set; }
 	public DateTime CreationTime { get; set; }
 	public EmployeeStatusType? EmployeeStatusType { get; set; }

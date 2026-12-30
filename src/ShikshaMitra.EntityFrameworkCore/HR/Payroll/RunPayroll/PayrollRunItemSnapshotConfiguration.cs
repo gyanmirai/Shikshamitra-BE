@@ -1,3 +1,4 @@
+using ShikshaMitra.Employees;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Volo.Abp.EntityFrameworkCore.Modeling;
@@ -47,7 +48,8 @@ public class PayrollRunItemSnapshotConfiguration : IEntityTypeConfiguration<Payr
 		builder.Property(x => x.EmployeeStateInsuranceWages).HasPrecision(18, 2);
 		builder.Property(x => x.EmployeeStateInsuranceGovernmentContribution).HasPrecision(18, 2);
 		builder.Property(x => x.EmployeeStateInsuranceCoverageDecision).HasMaxLength(64);
-		builder.Property(x => x.EmployeeStateInsuranceNumber).HasMaxLength(100);
+		builder.Property(x => x.StatutoryApplicationJson).HasConversion(EmployeeFieldProtection.Text("Run.StatutoryApplicationJson"));
+		builder.Property(x => x.EmployeeStateInsuranceNumber).HasConversion(EmployeeFieldProtection.Text("Run.EmployeeStateInsuranceNumber"));
 
 		builder.Property(x => x.IssueCodesJson).HasColumnType("jsonb");
 		builder.Property(x => x.RegisterIssueCodes).IsRequired().HasDefaultValueSql("ARRAY[]::text[]");

@@ -31,10 +31,12 @@ public class StudentSetupAccess(
 		["admission-stages"] = (ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.View, ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Add),
 		["admission-offerings"] = (ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.View, ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add),
 		["public-inquiry-links"] = (ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.View, ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add),
+		["assessment-slots"] = (ShikshaMitraSubmodulePermissions.Students.AdmissionAssessments.View, ShikshaMitraSubmodulePermissions.Students.AdmissionAssessments.ManageSessions),
 		["gr-number"] = (ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View, ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Add),
 		["roll-number"] = (ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View, ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Add),
+		["i-card-templates"] = (ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.View, ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.Add),
 		["houses"] = (ShikshaMitraSubmodulePermissions.Students.Records_HouseManagement.View, ShikshaMitraSubmodulePermissions.Students.Records_HouseManagement.Add),
-		["records-policy"] = (ShikshaMitraSubmodulePermissions.Students.Records_Settings.View, ShikshaMitraSubmodulePermissions.Students.Records_Settings.Add)
+		["certificate-settings"] = (ShikshaMitraSubmodulePermissions.Students.Records_CertificateTemplates.View, ShikshaMitraSubmodulePermissions.Students.Records_CertificateTemplates.Add)
 	};
 	public sealed record Context(AcademicYear Year, Guid? MediumId, Guid? StandardId,
 		Guid? BoardId = null, Guid? StageId = null, bool CanManageYear = false);
@@ -43,7 +45,7 @@ public class StudentSetupAccess(
 	{
 		if (!CurrentUser.IsAuthenticated || CurrentTenant.Id is not Guid tenantId || CurrentUser.TenantId != tenantId || CurrentUser.Id is not Guid actorId)
 			throw new AbpAuthorizationException();
-		var actor = await users.FindAsync(actorId);
+		var actor = await users.FindAsync(actorId, includeDetails: false);
 		if (actor?.TenantId != tenantId || !actor.IsActive) throw new AbpAuthorizationException();
 		return tenantId;
 	}

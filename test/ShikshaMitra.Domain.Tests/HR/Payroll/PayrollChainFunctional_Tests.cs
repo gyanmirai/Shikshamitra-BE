@@ -39,7 +39,7 @@ public class PayrollChainFunctional_Tests
 		var employeeId = Guid.NewGuid();
 		var components = new List<EmployeePayrollComponent>
 		{
-			BuildComponent(employeeId, "Basic", 30000m, isEarning: true),
+			BuildComponent(employeeId, "Basic", 30000m, isEarning: true, semanticType: PayrollComponentSemanticType.Basic),
 			BuildComponent(employeeId, "January Bonus", 100m, isEarning: true, isTemp: true, applicableMonth: new DateTime(2026, 1, 20)),
 			BuildComponent(employeeId, "February Recovery", 50m, isEarning: false, isTemp: true, applicableMonth: new DateTime(2026, 2, 1)),
 			BuildComponent(employeeId, "Undated Temp", 25m, isEarning: true, isTemp: true)
@@ -637,7 +637,7 @@ public class PayrollChainFunctional_Tests
 		var employeeId = Guid.NewGuid();
 		return new List<EmployeePayrollComponent>
 		{
-			BuildComponent(employeeId, "Basic", 30000m, isEarning: true),
+			BuildComponent(employeeId, "Basic", 30000m, isEarning: true, semanticType: PayrollComponentSemanticType.Basic),
 			BuildComponent(employeeId, "HRA", 12000m, isEarning: true),
 			BuildComponent(employeeId, "Special Allowance", 9500m, isEarning: true),
 			BuildComponent(employeeId, "One Time Bonus", 500m, isEarning: true, isTemp: true),

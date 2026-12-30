@@ -174,4 +174,8 @@ internal static class EmployeeApplicationFormMapper
 				IsoCode = string.Empty
 			};
 	}
+
+	internal static void ApplyWorkAssignment(EmployeeApplication application, EmployeeWorkAssignmentSummaryDto assignment) =>
+		application.SetWorkAssignment(assignment.Mode, assignment.AcademicYearId, assignment.AcademicYearName,
+			assignment.OrganizationIds, assignment.OrganizationLabels);
 }

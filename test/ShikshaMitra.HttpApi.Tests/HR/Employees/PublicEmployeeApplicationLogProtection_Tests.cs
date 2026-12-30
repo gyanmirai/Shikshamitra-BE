@@ -6,6 +6,8 @@ using Serilog.Events;
 using ShikshaMitra.Controllers.HR.Employees;
 using ShikshaMitra.Controllers.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.SalaryPayments;
+using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Diagnostics;
 using ShikshaMitra.HR.Employees.Onboarding;
 using Shouldly;
@@ -16,6 +18,35 @@ namespace ShikshaMitra.HR.Employees;
 
 public class PublicEmployeeApplicationLogProtection_Tests
 {
+	[Fact]
+	public void Updating_staff_bank_details_redacts_the_whole_action_at_every_boundary()
+	{
+		using var services = new ServiceCollection().BuildServiceProvider();
+		var method = nameof(PayrollController.UpdateProfileDetailsAsync);
+		foreach (var type in new[] { typeof(PayrollController), typeof(Payroll.IEmployeePayrollAppService), typeof(Payroll.EmployeePayrollAppService) })
+		{
+			var action = new AuditLogActionInfo
+			{
+				ServiceName = type.FullName!, MethodName = method, Parameters = """{"request":{"bankDetails":{"accountNumber":"synthetic"}}}"""
+			};
+			var audit = new AuditLogInfo { Actions = [action] };
+			new PublicEmployeeApplicationLogProtection().PostContribute(new AuditLogContributionContext(services, audit));
+			action.Parameters.ShouldBe("{}");
+			action.MethodName.ShouldBe(method);
+		}
+	}
+
+	[Theory]
+	[InlineData(typeof(CreateSalaryBankSheetDto), nameof(CreateSalaryBankSheetDto.BankRevisions))]
+	[InlineData(typeof(RecordSalaryPaymentsDto), nameof(RecordSalaryPaymentsDto.Reference))]
+	[InlineData(typeof(RecordPayslipPaymentDto), nameof(RecordPayslipPaymentDto.Reference))]
+	[InlineData(typeof(OpenSalaryPaymentExceptionDto), nameof(OpenSalaryPaymentExceptionDto.Reason))]
+	[InlineData(typeof(ResolveSalaryPaymentExceptionDto), nameof(ResolveSalaryPaymentExceptionDto.ResolutionNote))]
+	[InlineData(typeof(ResolveSalaryPaymentExceptionDto), nameof(ResolveSalaryPaymentExceptionDto.Reference))]
+	[InlineData(typeof(SalarySlip), nameof(SalarySlip.PaymentReference))]
+	public void Sensitive_payment_fields_are_excluded_from_framework_audits(System.Type type, string property) =>
+		type.GetProperty(property)!.IsDefined(typeof(DisableAuditingAttribute), inherit: true).ShouldBeTrue();
+
 	[Theory]
 	[InlineData(nameof(RunPayrollController.CreateAdjustmentAsync))]
 	[InlineData(nameof(RunPayrollController.UpdateAdjustmentAsync))]

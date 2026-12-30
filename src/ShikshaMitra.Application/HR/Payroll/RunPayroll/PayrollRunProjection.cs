@@ -6,6 +6,7 @@ using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.Statutory;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -92,6 +93,8 @@ internal static partial class PayrollRunProjection
 	public static RunPayrollComponentItem ToComponentItem(PayrollComputedLineItem item) =>
 		new()
 		{
+			ClassificationVersion = 1,
+			WageTreatment = item.WageTreatment?.ToString(),
 			SemanticType = item.Source.SemanticType.ToString(),
 			ComponentId = item.Source.ComponentId,
 			SourceLineId = item.Source.Id,
@@ -108,9 +111,24 @@ internal static partial class PayrollRunProjection
 			DependOn = (item.Source.DependOn ?? SalaryComponentDependency.None).ToString()
 		};
 
+	internal static List<RunPayrollComponentItem> ToDeductions(IEnumerable<PayrollComputedLineItem> lines, List<PayrollAdjustment> adjustments)
+	{
+		var result = lines.Select(ToComponentItem).ToList();
+		if (adjustments.Count == 0) return result;
+		var taxIds = adjustments.Where(x => !x.IsSystemGenerated && !x.IsEarning && ReviewedSalaryTds.IsWithholding(x.SourceType))
+			.Select(x => x.Id).ToHashSet();
+		foreach (var line in result.Where(x => x.IsTemp))
+			if (line.SourceLineId is Guid id && taxIds.Contains(id))
+				line.SemanticType = ReviewedSalaryTds.SemanticType;
+		return result;
+	}
+
 	public static RunPayrollComponentItem ToEmployerContributionItem(PayrollComputedEmployerContribution item) =>
 		new()
 		{
+			ClassificationVersion = 1,
+			SourceLineId = item.RuleId,
+			SemanticType = item.SemanticType,
 			Name = item.Name,
 			Amount = item.Amount,
 			Description = $"Statutory rule version {item.RuleVersion}",

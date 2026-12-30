@@ -20,7 +20,7 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 
 [RemoteService(false)]
 [Authorize]
-public class EsiConfigurationAppService(IRepository<EsiPayrollConfiguration, Guid> configurations,
+public class EsiConfigurationAppService(HrSchoolClock schoolClock, IRepository<EsiPayrollConfiguration, Guid> configurations,
 	EsiPayrollConfigurationResolver resolver, Lazy<EsiStatutoryAppService> statutoryService,
 	Lazy<EsiConfigurationPeriodGuard> periodGuard, IPayrollInputRevisionStore revisions,
 	IUserScopeService userScopeService, Lazy<IEarningComponentRepository> earnings) : ApplicationService, IEsiConfigurationAppService
@@ -58,9 +58,10 @@ public class EsiConfigurationAppService(IRepository<EsiPayrollConfiguration, Gui
 				throw new BusinessException(HRErrorCodes.StatutoryPreviewStale);
 			return await ReadAsync();
 		}
-		var month = input.EffectiveMonth == null ? CurrentMonth() :
+		var currentMonth = (await schoolClock.ReadAsync()).Month;
+		var month = input.EffectiveMonth == null ? currentMonth :
 			DateTime.ParseExact(input.EffectiveMonth, "yyyy-MM", CultureInfo.InvariantCulture);
-		if (month < CurrentMonth()) await periodGuard.Value.EnsureEditableAsync(month);
+		if (month < currentMonth) await periodGuard.Value.EnsureEditableAsync(month);
 		var current = await resolver.ResolveAsync(month);
 		if ((input.CalculationSettings.EligibilityComponentId is { } eligibilityId && !await earnings.Value.AnyAsync(x => x.Id == eligibilityId && x.IsActive)) ||
 			(input.CalculationSettings.CalculationComponentId is { } calculationId && !await earnings.Value.AnyAsync(x => x.Id == calculationId && x.IsActive)))
@@ -87,14 +88,15 @@ public class EsiConfigurationAppService(IRepository<EsiPayrollConfiguration, Gui
 	}
 	private async Task<EsiConfigurationSettingsDto> ReadAsync()
 	{
+		var currentMonth = (await schoolClock.ReadAsync()).Month;
 		var history = (await configurations.GetListAsync()).OrderByDescending(x => x.EffectiveMonth)
 			.ThenByDescending(x => x.CreationTime).ToList();
 		return new EsiConfigurationSettingsDto {
 			HasSchoolWideScope = CurrentUser.Id.HasValue &&
 				HrUserScopeAccess.HasHrWideAccess(await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value)),
-			Current = history.Where(x => !x.IsCancelled && x.EffectiveMonth <= CurrentMonth()).Select(Map).FirstOrDefault(),
+			Current = history.Where(x => !x.IsCancelled && x.EffectiveMonth <= currentMonth).Select(Map).FirstOrDefault(),
 			History = history.Select(Map).ToList(),
-			SuggestedEffectiveMonth = CurrentMonth().AddMonths(1).ToString("yyyy-MM", CultureInfo.InvariantCulture)
+			SuggestedEffectiveMonth = currentMonth.AddMonths(1).ToString("yyyy-MM", CultureInfo.InvariantCulture)
 		};
 	}
 	private static EsiConfigurationVersionDto Map(EsiPayrollConfiguration x) => new() {
@@ -102,12 +104,6 @@ public class EsiConfigurationAppService(IRepository<EsiPayrollConfiguration, Gui
 		Enabled = x.Enabled, RegistrationNumber = x.RegistrationNumber, CoveredSince = x.CoveredSince,
 		IsCancelled = x.IsCancelled, CancellationReason = x.CancellationReason, ConcurrencyStamp = x.ConcurrencyStamp
 	};
-	private DateTime CurrentMonth()
-	{
-		var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(Clock.Now, DateTimeKind.Utc),
-			TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
-		return new DateTime(local.Year, local.Month, 1);
-	}
 	private async Task AuthorizeMutationAsync()
 	{
 		await AuthorizationService.CheckAsync(EsiPermissions.Edit);

@@ -25,9 +25,11 @@ public class PayrollCycleReader(
 {
 	/// <param name="staff">The caller's payroll staff, already limited to their school and assigned scope.</param>
 	/// <param name="anyAcademicYear">Uses the latest run of the month when the caller has no selected year.</param>
+	/// <param name="settlement">Optional scoped settlement snapshot shared by the overview counts and amounts.</param>
 	/// <param name="eligible">The staff paid in the month, when the caller has already read the same staff.</param>
 	internal async Task<PayrollCycle> ReadAsync(
-		IQueryable<Employee> staff, string month, Guid? academicYearId, bool anyAcademicYear = false, List<Guid>? eligible = null)
+		IQueryable<Employee> staff, string month, Guid? academicYearId, bool anyAcademicYear = false, List<Guid>? eligible = null,
+		PayrollSettlementSummary? settlement = null)
 	{
 		var (year, number, _) = PayrollRunRules.ParseMonth(month);
 		eligible ??= await PayrollScopedEmployeeResolver.ReadEligibleIdsAsync(staff, year, number, queries);
@@ -40,15 +42,12 @@ public class PayrollCycleReader(
 			: await ReadFirstAsync(scopedRuns.Where(x => x.Status == "SUCCEEDED"));
 
 		var issuedSlips = await coverage.GetIssuedAsync(month, staff);
-		var issued = (await queries.ToListAsync(issuedSlips.Select(x => new { x.EmployeeId, x.Status })))
-			.GroupBy(x => x.EmployeeId)
-			.ToDictionary(slips => slips.Key, slips => slips.All(slip => slip.Status == SalarySlipStatus.Paid));
+		settlement ??= await coverage.ReadSettlementAsync(month, staff, includeAmounts: false);
 		var rows = working is null ? [] : await ReadWorkingRowsAsync(working.Id, month, staff, issuedSlips);
 		var isCurrent = working is { HasCurrentVersion: true } &&
 			working.InputRevision == await revisions.ReadMonthAsync(month);
 
-		var staffCount = eligible.Union(issued.Keys).Count();
-		var paid = issued.Count(x => x.Value);
+		var staffCount = eligible.Union(settlement.Employees).Count();
 		var calculated = rows.Sum(x => x.StaffCount);
 		var submitted = rows.Where(x => x.Submitted).Sum(x => x.StaffCount);
 		var reviewed = rows.Where(x => !x.Submitted && x.Reviewed).Sum(x => x.StaffCount);
@@ -59,12 +58,13 @@ public class PayrollCycleReader(
 		return new(working?.Id, new PayrollCycleDto
 		{
 			StaffCount = staffCount,
-			NotCalculated = staffCount - issued.Count - calculated,
+			NotCalculated = staffCount - settlement.Employees.Count - calculated,
 			ToReview = calculated - submitted - reviewed,
 			Reviewed = reviewed,
 			Submitted = submitted,
-			Issued = issued.Count - paid,
-			Paid = paid,
+			Issued = settlement.Employees.Count - settlement.Paid - settlement.UnderReview,
+			Paid = settlement.Paid,
+			UnderReview = settlement.UnderReview,
 			BlockedCount = rows.Where(x => x.IssueCodes.Any(PayrollLockPreconditionGuard.IsBlockingLockIssue)).Sum(x => x.StaffCount),
 			MissingAttendanceCount = CountWithAny(rows, IssueCodes.NoAttendance, IssueCodes.PayrollDayCoverageRequired),
 			MissingSalaryStructureCount = CountWithAny(rows, IssueCodes.MissingSalaryStructure),

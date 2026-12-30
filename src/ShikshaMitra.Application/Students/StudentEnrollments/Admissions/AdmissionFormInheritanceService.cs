@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
@@ -67,6 +66,12 @@ public class AdmissionFormInheritanceService(
 		if (registration.Inheritance?.Enabled != true || !inquiryFormId.HasValue)
 			return new() { Definition = registration };
 		var inquiry = await ReadDefinitionAsync(inquiryFormId.Value);
+		return ComposePublished(registration, inquiry, requireApprovedSource, effectiveSource);
+	}
+
+	internal static AdmissionFormInheritancePreviewDto ComposePublished(AdmissionFormDto registration, AdmissionFormDto inquiry,
+		bool requireApprovedSource, AdmissionFormDto? effectiveSource)
+	{
 		if (inquiry.Status is not (AdmissionFormStatus.Published or AdmissionFormStatus.Archived))
 			throw new BusinessException(AdmissionFormInheritanceErrorCodes.IncompatibleSource, "The source Inquiry version is not published.");
 		if (effectiveSource != null) effectiveSource.ReviewedInquiryPredecessors = inquiry.ReviewedInquiryPredecessors;
@@ -225,8 +230,10 @@ public class AdmissionFormInheritanceService(
 	{
 		if (inquiry.Purpose != AdmissionFormPurpose.Inquiry)
 			return new() { Definition = registration, Issues = [new() { Code = "InvalidSource", Message = "Choose an Inquiry form as the source." }] };
-		var structuralIssues = ValidatePreviewRules(registration, validateAddressReferences: !validateAddresses)
-			.Concat(ValidatePreviewRules(inquiry, allowRuntimeConstants: publicSourceProjection, validateAddressReferences: !validateAddresses)).ToList();
+		var strictRuleSources = registration.Status == AdmissionFormStatus.Draft;
+		var structuralIssues = ValidatePreviewRules(registration, validateAddressReferences: !validateAddresses, strictRuleSources: strictRuleSources)
+			.Concat(ValidatePreviewRules(inquiry, allowRuntimeConstants: publicSourceProjection, validateAddressReferences: !validateAddresses,
+				strictRuleSources: strictRuleSources)).ToList();
 		if (validateAddresses)
 		{
 			// A standalone definition must still provide its own parents. Recheck order after
@@ -271,7 +278,8 @@ public class AdmissionFormInheritanceService(
 		var issues = Convert<List<AdmissionFormInheritanceIssueDto>>(composition.Issues);
 		if (issues.Count == 0)
 		{
-			issues.AddRange(ValidatePreviewRules(definition, contextSections, publicSourceProjection, validateAddressReferences: !validateAddresses));
+			issues.AddRange(ValidatePreviewRules(definition, contextSections, publicSourceProjection, validateAddressReferences: !validateAddresses,
+				strictRuleSources: strictRuleSources));
 			if (validateAddresses) issues.AddRange(AdmissionFormAddressValidation.Validate(definition));
 		}
 		if (registration.CoreFieldPolicyVersion.HasValue)
@@ -288,7 +296,8 @@ public class AdmissionFormInheritanceService(
 	}
 
 	private static List<AdmissionFormInheritanceIssueDto> ValidatePreviewRules(AdmissionFormDto form,
-		IReadOnlyCollection<AdmissionFormSectionDto>? contextSections = null, bool allowRuntimeConstants = false, bool validateAddressReferences = true)
+		IReadOnlyCollection<AdmissionFormSectionDto>? contextSections = null, bool allowRuntimeConstants = false, bool validateAddressReferences = true,
+		bool strictRuleSources = false)
 	{
 		var validation = new AdmissionFormValidationResultDto();
 		var validationSections = form.Sections.Concat(contextSections ?? []).ToList();
@@ -303,14 +312,18 @@ public class AdmissionFormInheritanceService(
 		if (validation.Errors.Count > 0) return PreviewIssues(validation);
 		var materializedFields = AdmissionEffectiveFormResolver.MaterializeFields(new AdmissionFormDto { Id = form.Id, Sections = validationSections });
 		var definitionsByCode = materializedFields.ToDictionary(field => field.Code, StringComparer.OrdinalIgnoreCase);
+		var ruleCodes = strictRuleSources
+			? fields.Where(field => AdmissionFormAppService.IsRuleAnswerFieldType(field.FieldType)).Select(field => field.Code).ToHashSet(StringComparer.OrdinalIgnoreCase)
+			: codes;
+		var choiceRuleOptions = strictRuleSources ? AdmissionFormAppService.ManualChoiceRuleOptions(materializedFields) : null;
 		foreach (var section in validationSections)
 		{
-			AdmissionFormAppService.ValidateRule(ValidationRule(section.VisibilityRuleJson), codes, section.Code, validation);
-			AdmissionFormAppService.ValidateRule(ValidationRule(section.StepVisibilityRuleJson), codes, section.Code, validation);
+			AdmissionFormAppService.ValidateRule(section.VisibilityRuleJson, ruleCodes, section.Code, validation, allowRuntimeConstants, choiceRuleOptions);
+			AdmissionFormAppService.ValidateRule(section.StepVisibilityRuleJson, ruleCodes, section.Code, validation, allowRuntimeConstants, choiceRuleOptions);
 			foreach (var field in section.Fields)
 			{
-				AdmissionFormAppService.ValidateRule(ValidationRule(field.VisibilityRuleJson), codes, field.Code, validation);
-				AdmissionFormAppService.ValidateRule(ValidationRule(field.RequiredRuleJson), codes, field.Code, validation);
+				AdmissionFormAppService.ValidateRule(field.VisibilityRuleJson, ruleCodes, field.Code, validation, allowRuntimeConstants, choiceRuleOptions);
+				AdmissionFormAppService.ValidateRule(field.RequiredRuleJson, ruleCodes, field.Code, validation, allowRuntimeConstants, choiceRuleOptions);
 				AdmissionFormAppService.ValidateValidationJson(field.ValidationJson, field.Code, codes, validation, validateAddressReferences);
 				if (field.FieldType is AdmissionFormFieldType.Select or AdmissionFormFieldType.MultiSelect or AdmissionFormFieldType.Radio)
 				{
@@ -320,25 +333,6 @@ public class AdmissionFormInheritanceService(
 		}
 		if (validation.Errors.Count == 0) AdmissionFormAppService.ValidateDependencyCycles(materializedFields, validation);
 		return PreviewIssues(validation);
-
-		string? ValidationRule(string? json)
-		{
-			if (!allowRuntimeConstants || string.IsNullOrWhiteSpace(json) || codes.Count == 0) return json;
-			// Authoring still rejects empty groups. Server-folded constants are valid runtime nodes;
-			// use a valid leaf only in this validation copy, retaining the actual ALL/ANY schema.
-			try { return Normalize(JsonNode.Parse(json))?.ToJsonString(); }
-			catch (JsonException) { return json; }
-
-			JsonNode? Normalize(JsonNode? node)
-			{
-				if (node is not JsonObject condition || condition["conditions"] is not JsonArray children) return node;
-				if (children.Count == 0 && condition["operator"] is JsonValue operation && operation.TryGetValue<string>(out var name) &&
-					(name.Equals("ALL", StringComparison.OrdinalIgnoreCase) || name.Equals("ANY", StringComparison.OrdinalIgnoreCase)))
-					return new JsonObject { ["field"] = codes.First(), ["operator"] = "IsEmpty" };
-				for (var index = 0; index < children.Count; index++) children[index] = Normalize(children[index]?.DeepClone());
-				return condition;
-			}
-		}
 	}
 
 	private static List<AdmissionFormInheritanceIssueDto> PreviewIssues(AdmissionFormValidationResultDto validation) =>

@@ -11,6 +11,9 @@ public class AdmissionApplicationListInput : PagedAndSortedResultRequestDto
 	public bool DecisionWorkspaceOnly { get; set; }
 	public bool ActiveOnly { get; set; }
 	public bool PendingDecisionOnly { get; set; }
+	[System.ComponentModel.DataAnnotations.MaxLength(32)] public string? DashboardActivity { get; set; }
+	public DateOnly? ActivityFrom { get; set; }
+	public DateOnly? ActivityTo { get; set; }
 	public Guid? DivisionId { get; set; }
 	public string? Search { get; set; }
 	public AdmissionApplicationStatus? Status { get; set; }

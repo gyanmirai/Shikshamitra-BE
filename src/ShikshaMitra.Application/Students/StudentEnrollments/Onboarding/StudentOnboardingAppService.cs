@@ -6,10 +6,12 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.Students.StudentRecords;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -28,107 +30,75 @@ public partial class StudentOnboardingAppService
 {
 	private readonly IRepository<StudentOnboardingCase, Guid> caseRepository;
 	private readonly IRepository<StudentOnboardingStep, Guid> stepRepository;
-	private readonly IRepository<StudentOnboardingEvent, Guid> eventRepository;
-	private readonly IRepository<StudentOnboardingPolicy, Guid> policyRepository;
-	private readonly IRepository<StudentOnboardingSettings, Guid> settingsRepository;
 	private readonly OnboardingConfigurationManager configurationManager;
 	private readonly ShikshaMitra.Security.UserScope.IUserScopeService userScopeService;
-	private readonly AdmissionFeeSelectionOnboardingReader admissionFeeSelectionReader;
-	private readonly IRepository<StudentSeatReservation, Guid> reservationRepository;
-	private readonly IRepository<StudentIdentifierSeries, Guid> seriesRepository;
 	private readonly IRepository<StudentIdentifierAllocation, Guid> allocationRepository;
 	private readonly IRepository<StudentOnboardingServiceHandoff, Guid> handoffRepository;
 	private readonly IRepository<AdmissionApplication, Guid> applicationRepository;
 	private readonly IRepository<AdmissionOffering, Guid> offeringRepository;
-	private readonly IRepository<AdmissionCampus, Guid> campusRepository;
-	private readonly IRepository<AdmissionCycle, Guid> cycleRepository;
 	private readonly IRepository<AcademicYear, Guid> academicYearRepository;
 	private readonly IRepository<ShikshaMitra.TenantSettings.EducationBoards.EducationBoard, Guid> boardRepository;
 	private readonly IRepository<ShikshaMitra.TenantSettings.EducationMediums.EducationMedium, Guid> mediumRepository;
-	private readonly IRepository<ShikshaMitra.TenantSettings.EducationBoards.EducationMediumStage, Guid> mediumStageRepository;
 	private readonly IRepository<Standard, Guid> standardRepository;
 	private readonly IRepository<Division, Guid> divisionRepository;
-	private readonly IRepository<StudentEnrollment, Guid> enrollmentRepository;
 	private readonly IStudentRepository studentRepository;
-	private readonly StudentDocumentManager studentDocumentManager;
-	private readonly AdmissionStudentEvidenceReader admissionEvidenceReader;
 	private readonly IIdentityUserRepository identityUserRepository;
-	private readonly IdentityUserManager portalUserManager;
-	private readonly IdentityRoleManager portalRoleManager;
-	private readonly IRepository<ShikshaMitra.Students.Portal.StudentPortalAccountLink, Guid> portalLinkRepository;
-	private readonly ShikshaMitra.Students.Portal.StudentPortalAccessService portalAccess;
 	private readonly IDistributedEventBus distributedEventBus;
 	private readonly IUnitOfWorkManager unitOfWorkManager;
+
+	// Dashboard previews use the scoped list. Resolve provisioning and detail dependencies only when their owner needs them.
+	private IRepository<StudentOnboardingEvent, Guid> eventRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<StudentOnboardingEvent, Guid>>();
+	private IRepository<StudentOnboardingPolicy, Guid> policyRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<StudentOnboardingPolicy, Guid>>();
+	private IRepository<StudentOnboardingSettings, Guid> settingsRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<StudentOnboardingSettings, Guid>>();
+	private AdmissionFeeSelectionOnboardingReader admissionFeeSelectionReader => LazyServiceProvider.LazyGetRequiredService<AdmissionFeeSelectionOnboardingReader>();
+	private IRepository<StudentSeatReservation, Guid> reservationRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<StudentSeatReservation, Guid>>();
+	private IRepository<StudentIdentifierSeries, Guid> seriesRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<StudentIdentifierSeries, Guid>>();
+	private IRepository<AdmissionCampus, Guid> campusRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionCampus, Guid>>();
+	private IRepository<AdmissionCycle, Guid> cycleRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionCycle, Guid>>();
+	private IRepository<EducationMediumStage, Guid> mediumStageRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<EducationMediumStage, Guid>>();
+	private IRepository<StudentEnrollment, Guid> enrollmentRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<StudentEnrollment, Guid>>();
+	private StudentDocumentManager studentDocumentManager => LazyServiceProvider.LazyGetRequiredService<StudentDocumentManager>();
+	private AdmissionStudentEvidenceReader admissionEvidenceReader => LazyServiceProvider.LazyGetRequiredService<AdmissionStudentEvidenceReader>();
+	private IdentityUserManager portalUserManager => LazyServiceProvider.LazyGetRequiredService<IdentityUserManager>();
+	private IdentityRoleManager portalRoleManager => LazyServiceProvider.LazyGetRequiredService<IdentityRoleManager>();
+	private IRepository<StudentPortalAccountLink, Guid> portalLinkRepository => LazyServiceProvider.LazyGetRequiredService<IRepository<StudentPortalAccountLink, Guid>>();
+	private StudentPortalAccessService portalAccess => LazyServiceProvider.LazyGetRequiredService<StudentPortalAccessService>();
 
 	public StudentOnboardingAppService(
 		IRepository<StudentOnboardingCase, Guid> caseRepository,
 		IRepository<StudentOnboardingStep, Guid> stepRepository,
-		IRepository<StudentOnboardingEvent, Guid> eventRepository,
-		IRepository<StudentOnboardingPolicy, Guid> policyRepository,
-		IRepository<StudentOnboardingSettings, Guid> settingsRepository,
 		OnboardingConfigurationManager configurationManager,
 		ShikshaMitra.Security.UserScope.IUserScopeService userScopeService,
-		OnboardingFeeReadinessReader feeReadinessReader,
-		AdmissionFeeSelectionOnboardingReader admissionFeeSelectionReader,
-		IRepository<StudentSeatReservation, Guid> reservationRepository,
-		IRepository<StudentIdentifierSeries, Guid> seriesRepository,
 		IRepository<StudentIdentifierAllocation, Guid> allocationRepository,
 		IRepository<StudentOnboardingServiceHandoff, Guid> handoffRepository,
 		IRepository<AdmissionApplication, Guid> applicationRepository,
 		IRepository<AdmissionOffering, Guid> offeringRepository,
-		IRepository<AdmissionCampus, Guid> campusRepository,
-		IRepository<AdmissionCycle, Guid> cycleRepository,
 		IRepository<AcademicYear, Guid> academicYearRepository,
 		IRepository<ShikshaMitra.TenantSettings.EducationBoards.EducationBoard, Guid> boardRepository,
 		IRepository<ShikshaMitra.TenantSettings.EducationMediums.EducationMedium, Guid> mediumRepository,
-		IRepository<ShikshaMitra.TenantSettings.EducationBoards.EducationMediumStage, Guid> mediumStageRepository,
 		IRepository<Standard, Guid> standardRepository,
 		IRepository<Division, Guid> divisionRepository,
-		IRepository<StudentEnrollment, Guid> enrollmentRepository,
 		IStudentRepository studentRepository,
-		StudentDocumentManager studentDocumentManager,
-		AdmissionStudentEvidenceReader admissionEvidenceReader,
 		IIdentityUserRepository identityUserRepository,
-		IdentityUserManager portalUserManager,
-		IdentityRoleManager portalRoleManager,
-		IRepository<ShikshaMitra.Students.Portal.StudentPortalAccountLink, Guid> portalLinkRepository,
-		ShikshaMitra.Students.Portal.StudentPortalAccessService portalAccess,
 		IDistributedEventBus distributedEventBus,
 		IUnitOfWorkManager unitOfWorkManager
 	)
 	{
 		this.caseRepository = caseRepository;
 		this.stepRepository = stepRepository;
-		this.eventRepository = eventRepository;
-		this.policyRepository = policyRepository;
-		this.settingsRepository = settingsRepository;
 		this.configurationManager = configurationManager;
 		this.userScopeService = userScopeService;
-		_ = feeReadinessReader;
-		this.admissionFeeSelectionReader = admissionFeeSelectionReader;
-		this.reservationRepository = reservationRepository;
-		this.seriesRepository = seriesRepository;
 		this.allocationRepository = allocationRepository;
 		this.handoffRepository = handoffRepository;
 		this.applicationRepository = applicationRepository;
 		this.offeringRepository = offeringRepository;
-		this.campusRepository = campusRepository;
-		this.cycleRepository = cycleRepository;
 		this.academicYearRepository = academicYearRepository;
 		this.boardRepository = boardRepository;
 		this.mediumRepository = mediumRepository;
-		this.mediumStageRepository = mediumStageRepository;
 		this.standardRepository = standardRepository;
 		this.divisionRepository = divisionRepository;
-		this.enrollmentRepository = enrollmentRepository;
 		this.studentRepository = studentRepository;
-		this.studentDocumentManager = studentDocumentManager;
-		this.admissionEvidenceReader = admissionEvidenceReader;
 		this.identityUserRepository = identityUserRepository;
-		this.portalUserManager = portalUserManager;
-		this.portalRoleManager = portalRoleManager;
-		this.portalLinkRepository = portalLinkRepository;
-		this.portalAccess = portalAccess;
 		this.distributedEventBus = distributedEventBus;
 		this.unitOfWorkManager = unitOfWorkManager;
 	}
@@ -137,6 +107,18 @@ public partial class StudentOnboardingAppService
 	public async Task<PagedResultDto<StudentOnboardingCaseDto>> GetListAsync(StudentOnboardingListInput input)
 	{
 		var query = await GetScopedCasesAsync();
+		if (input.DashboardActivity != null)
+		{
+			if (input.DashboardActivity != "setupCompleted" || !input.AcademicYearId.HasValue)
+				throw new BusinessException("Students:Admissions:InvalidReport");
+			var ids = await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Dashboard.StudentAdminDashboardActivityAppService>()
+				.GetMetricIdsAsync(input.DashboardActivity, new ShikshaMitra.Students.Dashboard.StudentAdminDashboardActivityInput
+				{
+					AcademicYearId = input.AcademicYearId.Value, BoardId = input.BoardId, MediumId = input.MediumId,
+					StandardId = input.StandardId, DivisionId = input.DivisionId, From = input.ActivityFrom, To = input.ActivityTo
+				});
+			query = query.Where(row => ids.Contains(row.Id));
+		}
 		if (input.EnteredToday == true)
 		{
 			var fromUtc = DateTime.SpecifyKind(
@@ -167,12 +149,14 @@ public partial class StudentOnboardingAppService
 				join application in applications on onboarding.ApplicationId equals application.Id
 				join student in students on onboarding.StudentId equals student.Id
 				where application.ApplicationNumber.ToLower().Contains(search) ||
-				      (student.FirstName != null && student.FirstName.ToLower().Contains(search)) ||
-				      (student.LastName != null && student.LastName.ToLower().Contains(search))
+				      (input.DashboardActivity == null
+					      ? (student.FirstName != null && student.FirstName.ToLower().Contains(search)) ||
+					        (student.LastName != null && student.LastName.ToLower().Contains(search))
+					      : ((student.FirstName ?? "") + " " + (student.LastName ?? "")).Trim().ToLower().Contains(search))
 				select onboarding;
 		}
 
-		query = await FilterDashboardQueueAsync(query, input.DashboardQueue);
+		query = await FilterDashboardQueueAsync(query, input.DashboardQueue, academicYearId: input.AcademicYearId);
 		query = await FilterPendingTaskAsync(query, input.PendingTask);
 		var worklist = await GetWorklistQueryAsync(query, input);
 		var originals = LazyServiceProvider.LazyGetRequiredService<StudentOnboardingPhysicalOriginals>();

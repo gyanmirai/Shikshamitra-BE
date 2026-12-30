@@ -414,6 +414,56 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 	}
 
 	[Fact]
+	public async Task Cold_school_lookup_reads_routing_and_live_status_in_a_single_host_query()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var current = services.GetRequiredService<ICurrentTenant>();
+		using var host = current.Change(null);
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		var name = $"Cold{Guid.NewGuid():N}";
+		Guid id;
+		using (var setup = units.Begin(requiresNew: true, isTransactional: true))
+		{
+			var school = await services.GetRequiredService<TenantManager>().CreateAsync(name);
+			school.SetConnectionString(SyntheticRoute, "first");
+			school.SetConnectionString("OtherRoute", "second");
+			await services.GetRequiredService<ITenantRepository>().InsertAsync(school);
+			await setup.CompleteAsync();
+			id = school.Id;
+		}
+		// New tenants default to active. Suspend a persisted school as the host does.
+		await InTenantAsync(null, async writer =>
+		{
+			var repository = writer.GetRequiredService<ITenantRepository>();
+			var school = await repository.GetAsync(id);
+			school.SetProperty(HostTenantConsts.IsActiveProperty, false);
+			await repository.UpdateAsync(school);
+		});
+
+		var store = services.GetRequiredService<ITenantStore>();
+		using var read = units.Begin(requiresNew: true, isTransactional: false);
+		var db = await services.GetRequiredService<IDbContextProvider<AccessReadDbContext>>().GetDbContextAsync();
+		using var commands = new SelectCommandCapture("AbpTenants", connection: db.Database.GetDbConnection());
+		var other = Guid.NewGuid();
+		using (current.Change(other))
+		{
+			var configuration = await store.FindAsync(id);
+			Assert.NotNull(configuration);
+			Assert.False(configuration.IsActive);
+			Assert.Equal(name, configuration.Name);
+			Assert.Equal("first", configuration.ConnectionStrings![SyntheticRoute]);
+			Assert.Equal("second", configuration.ConnectionStrings["OtherRoute"]);
+			Assert.Contains("AbpTenantConnectionStrings", Assert.Single(commands.Commands));
+			Assert.Equal(other, current.Id);
+			commands.Commands.Clear();
+			Assert.False((await store.FindAsync(id))!.IsActive);
+			Assert.DoesNotContain("AbpTenantConnectionStrings", Assert.Single(commands.Commands));
+		}
+		await read.CompleteAsync();
+	}
+
+	[Fact]
 	public async Task Cold_routing_reuses_one_store_per_unit_and_restores_the_outer_school()
 	{
 		using var scope = Factory.Services.CreateScope();

@@ -9,7 +9,6 @@ public static class ShikshaMitraSubModulePermissions
 	public const string Enrollment = $"{ShikshaMitraModulePermissions.Students}.Enrollment";
 	public const string EnrollmentSettings = $"{ShikshaMitraModulePermissions.Students}.Enrollment.Settings";
 	public const string Records = $"{ShikshaMitraModulePermissions.Students}.Records";
-	public const string RecordsSettings = $"{ShikshaMitraModulePermissions.Students}.Records.Settings";
 	public const string StudentOnboarding = $"{ShikshaMitraModulePermissions.Students}.Onboarding";
 	public const string Attendance = $"{ShikshaMitraModulePermissions.Students}.Attendance";
 	public const string AttendanceSettings = $"{ShikshaMitraModulePermissions.Students}.Attendance.Settings";
@@ -194,7 +193,6 @@ public static class ShikshaMitraSubModulePermissions
 		Enrollment,
 		EnrollmentSettings,
 		Records,
-		RecordsSettings,
 		StudentOnboarding,
 		Attendance,
 		AttendanceSettings,
@@ -357,7 +355,6 @@ public static class ShikshaMitraSubModulePermissions
 		{ Enrollment, $"{DisplayNamePrefix}.Enrollment" },
 		{ EnrollmentSettings, $"{DisplayNamePrefix}.EnrollmentSettings" },
 		{ Records, $"{DisplayNamePrefix}.Records" },
-		{ RecordsSettings, $"{DisplayNamePrefix}.RecordsSettings" },
 		{ StudentOnboarding, $"{DisplayNamePrefix}.StudentOnboarding" },
 		{ Attendance, $"{DisplayNamePrefix}.Attendance" },
 		{ AttendanceSettings, $"{DisplayNamePrefix}.AttendanceSettings" },

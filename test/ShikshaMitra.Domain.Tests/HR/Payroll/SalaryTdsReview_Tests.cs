@@ -35,15 +35,17 @@ public class SalaryTdsReview_Tests
 	[InlineData(5075001, 9999999, IssueCodes.TdsReviewRequired)]
 	[InlineData(0, 0, null)]
 	public void Review_is_required_only_when_tax_remains(decimal annual, decimal withheld, string? issue) =>
-		SalaryTdsReview.FindIssue(2027, 3, annual, withheld).ShouldBe(issue);
+		SalaryTdsReview.FindIssue(SalaryTdsCalculator_Tests.Policy, 2027, 3, annual, withheld).ShouldBe(issue);
 
 	[Theory]
 	[InlineData(2026, 3)]
 	[InlineData(2027, 4)]
-	public void Other_tax_years_warn_without_blocking(int year, int month)
+	public void Uncovered_tax_years_require_review_for_paid_rows_even_when_withholding_is_high(int year, int month)
 	{
-		SalaryTdsReview.FindIssue(year, month, 3000000m, 0m).ShouldBe(IssueCodes.TdsRulesUnavailable);
-		PayrollLockPreconditionGuard.IsBlockingLockIssue(IssueCodes.TdsRulesUnavailable).ShouldBeFalse();
+		SalaryTdsReview.FindIssue(SalaryTdsCalculator_Tests.Policy, year, month, 3000000m, 0m).ShouldBe(IssueCodes.TdsRulesUnavailable);
+		SalaryTdsReview.FindIssue(SalaryTdsCalculator_Tests.Policy, year, month, 100m, 1000m).ShouldBe(IssueCodes.TdsRulesUnavailable);
+		SalaryTdsReview.FindIssue(SalaryTdsCalculator_Tests.Policy, year, month, 0m, 0m).ShouldBeNull();
+		PayrollLockPreconditionGuard.IsBlockingLockIssue(IssueCodes.TdsRulesUnavailable).ShouldBeTrue();
 		PayrollLockPreconditionGuard.IsBlockingLockIssue(IssueCodes.TdsReviewRequired).ShouldBeTrue();
 	}
 
@@ -51,6 +53,7 @@ public class SalaryTdsReview_Tests
 	[InlineData(2026, 4, 2026)]
 	[InlineData(2026, 12, 2026)]
 	[InlineData(2027, 3, 2026)]
+	[InlineData(2027, 4, 2027)]
 	public void Tax_year_starts_in_april(int year, int month, int expected) => SalaryTdsReview.TaxYear(year, month).ShouldBe(expected);
 
 	[Fact]

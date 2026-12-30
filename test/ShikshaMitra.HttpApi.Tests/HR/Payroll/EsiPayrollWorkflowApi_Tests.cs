@@ -198,6 +198,26 @@ internal class EsiPayrollWorkflowScenario(ShikshaMitraApiTestFactory factory) : 
 		using var scope = Factory.Services.CreateScope();
 		await scope.ServiceProvider.GetRequiredService<PayrollPreviewBackgroundJob>().ExecuteAsync(new PayrollPreviewJobArgs { TenantId = Tenant, RunId = runId });
 	}
+	// Low-wage synthetic examples still require a school decision outside a supported automatic year.
+	internal async Task<PayrollPreviewStatusDto> CalculateWithTdsReviewAsync(DateTime month, params Guid[] employeeIds)
+	{
+		var run = await CalculateAsync(month);
+		if (SalaryTdsReview.TaxYear(month.Year, month.Month) == 2026) return run;
+		var changed = false;
+		foreach (var id in employeeIds)
+		{
+			var row = await EmployeeAsync(run.Id, id);
+			if (!row.IssueCodes.Contains(IssueCodes.TdsRulesUnavailable)) continue;
+			using var reviewed = await Api.PostAsJsonAsync("/api/payroll/run/tds-decisions", new
+			{
+				Month = month.ToString("yyyy-MM"), EmployeeId = id, Reason = "Reviewed synthetic wages for the applicable tax year"
+			}, JsonOptions);
+			await RequireSuccess(reviewed);
+			changed = true;
+		}
+		return changed ? await CalculateAsync(month) : run;
+	}
+
 	internal async Task<PayrollPreviewStatusDto> CalculateAsync(DateTime month)
 	{
 		var run = await StartAsync(month);

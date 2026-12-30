@@ -106,6 +106,7 @@ public class PayslipCorrectionLineDto
 	[Required, StringLength(500)] public string Reason { get; set; } = string.Empty;
 	[StringLength(1000)] public string? Description { get; set; }
 	[DisableAuditing] public SalaryTdsInput? SalaryTds { get; set; }
+	public bool IsManualSalaryTds { get; set; }
 }
 
 public class SettlePayslipCorrectionDto : PayslipCorrectionActionDto

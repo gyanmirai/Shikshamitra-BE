@@ -1,16 +1,14 @@
 using System;
+using ShikshaMitra.HR.Dashboard;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.Dashboard;
 using Permissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.Appraisal;
 
 namespace ShikshaMitra.HR.ProfessionalManagement;
 
 public partial class AppraisalAppService
 {
-	private DateOnly Today => HRDashboardOperationalReader.SchoolDate(new DateTimeOffset(Clock.Now.ToUniversalTime()));
-
 	private async Task<List<AppraisalYearDto>> ActiveYearsAsync(AppraisalActor actor, bool includePlans)
 	{
 		var pending = (await reviews.GetQueryableAsync()).Where(r => r.TenantId == actor.TenantId &&
@@ -27,7 +25,7 @@ public partial class AppraisalAppService
 	public async Task<IReadOnlyList<AppraisalDeadlineDto>> GetDeadlinesAsync()
 	{
 		var actor = await access.GetActorAsync();
-		var today = Today;
+		var today = await schoolClock.TodayAsync();
 		var soon = today.AddDays(7);
 		var result = new List<AppraisalDeadlineDto>();
 		foreach (var year in await ActiveYearsAsync(actor, true))
@@ -53,7 +51,7 @@ public partial class AppraisalAppService
 	{
 		var actor = await access.GetActorAsync();
 		actor.Require(Permissions.Manage);
-		var today = Today;
+		var today = await schoolClock.TodayAsync();
 		int pending = 0, overdue = 0;
 		DateOnly? next = null;
 		foreach (var year in await ActiveYearsAsync(actor, false))

@@ -333,8 +333,20 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		(await denied.Content.ReadAsStringAsync()).ShouldContain(UserScopeErrorCodes.AccessDenied);
 	}
 
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Retired_records_policy_settings_routes_are_unavailable()
+	{
+		var actor = await CreateActorAsync(tenantWide: true);
+		using var client = AsActor(actor, "Students.Records.Settings.View,Students.Records.Settings.Add");
+		const string root = "/api/students/records/settings";
+		(await client.GetAsync(root)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await client.GetAsync(root + "/roles")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await client.PutAsJsonAsync(root + "/draft", new { })).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await client.PostAsJsonAsync(root + "/preview", new { })).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await client.PostAsJsonAsync(root + "/publish", new { })).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+	}
+
 	[Theory, TestTier(TestTraits.Tiers.Critical)]
-	[InlineData("settings/publish", "Students.Records.Settings.View")]
 	[InlineData("changes/{id}/approve", "Students.Records.Changes.View")]
 	[InlineData("transitions/{id}/apply", "Students.Records.Transitions.View")]
 	[InlineData("guardian-access/reviews/{id}/resolve", "Students.Records.GuardianAccess.View")]
@@ -1168,6 +1180,27 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		denied.GetProperty("students").GetArrayLength().ShouldBe(0);
 	}
 
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task People_search_includes_verified_migration_but_requires_scope_and_excludes_pending_reviews()
+	{
+		var verified = await CreateRecordAsync(historicalStatus: StudentRecordLegacyOverride.MigrationVerifiedStatus);
+		var pending = await CreateRecordAsync(historicalStatus: "Pending");
+		using var scoped = AsActor(await CreateActorAsync(scopeRecord: verified), DirectoryView);
+		using var unscoped = AsActor(await CreateActorAsync(), DirectoryView);
+		var input = new { Query = verified.Name, Scope = "students", AcademicYearId = verified.YearId };
+		using var allowed = await scoped.PostAsJsonAsync("/api/people-search", input, JsonOptions);
+		allowed.StatusCode.ShouldBe(HttpStatusCode.OK, await allowed.Content.ReadAsStringAsync());
+		(await allowed.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("students").EnumerateArray()
+			.ShouldContain(row => row.GetProperty("id").GetGuid() == verified.StudentId);
+		using var denied = await unscoped.PostAsJsonAsync("/api/people-search", input, JsonOptions);
+		denied.StatusCode.ShouldBe(HttpStatusCode.OK, await denied.Content.ReadAsStringAsync());
+		(await denied.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("students").GetArrayLength().ShouldBe(0);
+		using var pendingResult = await scoped.PostAsJsonAsync("/api/people-search",
+			new { Query = pending.Name, Scope = "students", AcademicYearId = pending.YearId }, JsonOptions);
+		pendingResult.StatusCode.ShouldBe(HttpStatusCode.OK, await pendingResult.Content.ReadAsStringAsync());
+		(await pendingResult.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("students").GetArrayLength().ShouldBe(0);
+	}
+
 	[Fact, TestTier(TestTraits.Tiers.Important)]
 	public async Task People_search_matches_staff_ID_and_rejects_an_oversized_query()
 	{
@@ -1279,7 +1312,7 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 			.CreateAsync(name, latest.StartDate.AddYears(1), latest.EndDate.AddYears(1));
 	}
 
-	private Task<RecordFixture> CreateRecordAsync(ParentGuardianDetails? father = null) => InTenantAsync<RecordFixture>(TenantId, async services =>
+	private Task<RecordFixture> CreateRecordAsync(ParentGuardianDetails? father = null, string historicalStatus = "Approved") => InTenantAsync<RecordFixture>(TenantId, async services =>
 	{
 		var board = await services.GetRequiredService<IRepository<EducationBoard, Guid>>().GetAsync(Factory.SeededBoardId);
 		var division = await services.GetRequiredService<DivisionManager>().CreateAsync(Factory.SeededStandardId, $"Http-{Guid.NewGuid():N}", 30);
@@ -1296,8 +1329,10 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(StudentEnrollment.Create(Guid.NewGuid(), TenantId, id, board.AcademicYearId, student.StandardId, division.Id, 12), true);
 		var reviewerId = Guid.NewGuid();
 		await services.GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(new IdentityUser(reviewerId, $"records-review-{reviewerId:N}", $"{reviewerId:N}@example.test", TenantId), true);
-		var historical = new StudentRecordLegacyOverride(Guid.NewGuid(), TenantId, id, Guid.Parse(TestAuthHandler.TestUserId), "Verified isolated historical school register", null);
-		historical.Decide(reviewerId, true, "Historical evidence verified", DateTime.UtcNow);
+		var historical = historicalStatus == StudentRecordLegacyOverride.MigrationVerifiedStatus
+			? StudentRecordLegacyOverride.CreateVerifiedMigration(Guid.NewGuid(), TenantId, id, Guid.Parse(TestAuthHandler.TestUserId), new string('a', 64), 2, DateTime.UtcNow)
+			: new StudentRecordLegacyOverride(Guid.NewGuid(), TenantId, id, Guid.Parse(TestAuthHandler.TestUserId), "Verified isolated historical school register", null);
+		if (historicalStatus == "Approved") historical.Decide(reviewerId, true, "Historical evidence verified", DateTime.UtcNow);
 		await services.GetRequiredService<IRepository<StudentRecordLegacyOverride, Guid>>().InsertAsync(historical, true);
 		return new(id, name, board.AcademicYearId, Factory.SeededStandardId, division.Id, target.Id, targetDivision.Id, board.Name);
 	});

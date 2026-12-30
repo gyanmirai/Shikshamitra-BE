@@ -16,13 +16,13 @@ namespace ShikshaMitra.HR.Dashboard;
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_Dashboard.View)]
 public class HRAttendanceDashboardAppService(
+	HrSchoolClock schoolClock,
 	HRDashboardScopeService scopeService,
 	HRDashboardOperationalStaffReader staffReader,
 	Lazy<IRepository<AcademicYear, Guid>> yearRepository) : ApplicationService, IHRAttendanceDashboardAppService
 {
 	private const int TrendDays = 7;
 	private const int ReviewLimit = 5;
-	private static readonly TimeSpan SchoolOffset = TimeSpan.FromMinutes(330);
 
 	public virtual async Task<HRAttendanceDashboardDto> GetAsync(string? date)
 	{
@@ -30,8 +30,9 @@ public class HRAttendanceDashboardAppService(
 		var scope = await scopeService.EnsureCanReadScopedEmployeesAsync();
 		var canViewReview = await AuthorizationService.IsGrantedAsync(
 			ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View);
-		var now = new DateTimeOffset(Clock.Now.ToUniversalTime());
-		var today = DateOnly.FromDateTime(now.ToOffset(SchoolOffset).DateTime);
+		var time = await schoolClock.ReadAsync();
+		var now = time.Instant;
+		var today = time.Today;
 		var selected = today;
 		if (!string.IsNullOrEmpty(date) &&
 			(!DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out selected) ||

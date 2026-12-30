@@ -19,7 +19,7 @@ using Permissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePerm
 namespace ShikshaMitra.HR.ProfessionalManagement;
 
 [Authorize, RemoteService(false), DisableAuditing, UnitOfWork(true)]
-public partial class AppraisalAppService(AppraisalAccess access, IRepository<AcademicYear, Guid> years,
+public partial class AppraisalAppService(HrSchoolClock schoolClock, AppraisalAccess access, IRepository<AcademicYear, Guid> years,
 	IRepository<Employee, Guid> employees, IRepository<AppraisalCycle, Guid> cycles,
 	IRepository<StaffAppraisal, Guid> reviews, Lazy<HrNotificationCapture> notifications) : ApplicationService, IAppraisalAppService
 {
@@ -125,7 +125,7 @@ public partial class AppraisalAppService(AppraisalAccess access, IRepository<Aca
 		var actor = await access.GetActorAsync();
 		var row = await LoadAsync(actor, id);
 		if (!row.IsManager && !row.IsReviewer) throw new AbpAuthorizationException();
-		row.Review.FollowUp(UtcNow, actor.UserId, input.ExpectedRevision, input.Note,
+		row.Review.FollowUp(await schoolClock.ReadAsync(), actor.UserId, input.ExpectedRevision, input.Note,
 			input.Completed ?? throw new BusinessException(AppraisalErrors.InvalidInput), input.NextDate);
 		await reviews.UpdateAsync(row.Review);
 		return new(id);

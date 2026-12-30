@@ -11,7 +11,6 @@ using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Identity;
 
 namespace ShikshaMitra.Students.Records;
 
@@ -26,7 +25,7 @@ public class StudentRecordsAccessService(
 	IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<StudentRecordLegacyOverride, Guid> overrides,
 	StudentRecordsPolicyResolver policies,
-	IdentityUserManager users) : ApplicationService, ITransientDependency
+	StudentRecordsActorService actor) : ApplicationService, ITransientDependency
 {
     public async Task<IQueryable<Guid>> GetOnboardingEligibleStudentIdsAsync()
     {
@@ -63,7 +62,8 @@ public class StudentRecordsAccessService(
 
 	internal Task<StudentRecordsPolicySnapshot> ReadPolicyAsync(Guid studentId, Guid? academicYearId)
 	{
-		var read = GetProfileRead(studentId);
+		// A policy is keyed by school and year. Field visibility still depends on each individual record.
+		var read = GetProfileRead();
 		return read == null ? policies.ResolveAsync(academicYearId) :
 			read.ReadAsync("policy:" + academicYearId, () => policies.ResolveAsync(academicYearId));
 	}
@@ -78,11 +78,11 @@ public class StudentRecordsAccessService(
 	private async Task<IQueryable<Student>> FilterProfileEligibleStudentsAsync(IQueryable<Student> query, bool allowProvisioning)
 	{
 		var eligibleIds = await GetOnboardingEligibleStudentIdsAsync();
-		var overrideQuery = await overrides.GetQueryableAsync();
+		var overrideQuery = StudentRecordLegacyOverride.ForRecordAccess(await overrides.GetQueryableAsync());
 		var caseQuery = await cases.GetQueryableAsync();
 		var enrollmentQuery = await enrollments.GetQueryableAsync();
 		return query.Where(student => eligibleIds.Contains(student.Id) ||
-			overrideQuery.Any(item => item.TenantId == CurrentTenant.Id && item.StudentId == student.Id && item.Status == "Approved") ||
+			overrideQuery.Any(item => item.TenantId == CurrentTenant.Id && item.StudentId == student.Id) ||
 			allowProvisioning && caseQuery.Any(item => item.TenantId == CurrentTenant.Id && item.StudentId == student.Id &&
 				item.Status == StudentOnboardingStatus.Provisioning && item.StudentEnrollmentId.HasValue && enrollmentQuery.Any(enrollment =>
 					enrollment.TenantId == CurrentTenant.Id && enrollment.Id == item.StudentEnrollmentId && enrollment.StudentId == student.Id && enrollment.IsActive)));
@@ -102,8 +102,8 @@ public class StudentRecordsAccessService(
 			.Select(x => (bool?)(x.Status == StudentOnboardingStatus.Completed)).OrderByDescending(x => x));
 		if (completed.HasValue)
 			return new(student, "Full", completed.Value ? "CompletedOnboarding" : "ActivatedOnboarding", placementEditable, policy);
-		var overrideQuery = await overrides.GetQueryableAsync();
-		if (await AsyncExecuter.AnyAsync(overrideQuery.Where(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.Status == "Approved")))
+		var overrideQuery = StudentRecordLegacyOverride.ForRecordAccess(await overrides.GetQueryableAsync());
+		if (await AsyncExecuter.AnyAsync(overrideQuery.Where(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId)))
 			return new(student, "Full", "LegacyOverride", placementEditable, policy);
 		var provisioning = await AsyncExecuter.AnyAsync(caseQuery.Where(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId &&
 			x.Status == StudentOnboardingStatus.Provisioning && x.StudentEnrollmentId.HasValue && enrollmentQuery.Any(e =>
@@ -151,17 +151,8 @@ public class StudentRecordsAccessService(
 			(x.Status == StudentOnboardingStatus.Completed || !x.IsHistoricalBackfill)));
 	}
 
-	public async Task<List<string>> GetDatabaseRoleNamesAsync()
-	{
-		var read = GetProfileRead();
-		return read == null ? await ReadAsync() : await read.ReadAsync(nameof(GetDatabaseRoleNamesAsync), ReadAsync);
+	public async Task<List<string>> GetDatabaseRoleNamesAsync() =>
+		(await actor.ReadIdentityAsync(includeDetails: true)).Roles;
 
-		async Task<List<string>> ReadAsync()
-		{
-			var user = await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
-			return (await users.GetRolesAsync(user)).ToList();
-		}
-	}
-
-	public Task EnsureActiveActorAsync() => LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
+	public Task EnsureActiveActorAsync() => actor.EnsureActiveAsync();
 }

@@ -37,7 +37,7 @@ public partial class LibraryPortalAppService
 			string.Join(" ", plan.Preview.Reasons));
 		var request = await reservations.CreateAsync(input.BookId, owner.StudentId, owner.Facts.AcademicYearId!.Value, plan.Today!.Value,
 			null, LibraryOperationActor.User(owner.Actor), pickupSectionId: input.PickupSectionId);
-		await notifications.SendReservationConfirmedAsync(request, await books.GetAsync(request.BookId));
+		await notifications.Value.SendReservationConfirmedAsync(request, await books.GetAsync(request.BookId));
 		return (await MapReservationsAsync(tenant, [request], canCancel: true)).Single();
 	}
 

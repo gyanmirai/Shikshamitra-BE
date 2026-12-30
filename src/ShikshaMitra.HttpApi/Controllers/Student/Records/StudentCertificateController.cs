@@ -24,30 +24,6 @@ public class StudentCertificateController(
 	public async Task<Result<StudentCertificateBatchDetailDto>> GetBatch(Guid batchId, [FromQuery] StudentCertificateType certificateType) =>
 		Result.Success(await certificateAppService.GetBatchAsync(batchId, certificateType));
 
-	[HttpGet("placeholders")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Certificates.View)]
-	public async Task<Result<List<string>>> GetSupportedPlaceholders()
-	{
-		return Result.Success(await certificateAppService.GetSupportedPlaceholdersAsync());
-	}
-
-	[HttpGet("templates/{certificateType}")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Certificates.View)]
-	public async Task<Result<StudentCertificateTemplateDto>> GetTemplate(StudentCertificateType certificateType)
-	{
-		return Result.Success(await certificateAppService.GetTemplateAsync(certificateType));
-	}
-
-	[HttpPut("templates/{certificateType}")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_CertificateTemplates.View)]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_CertificateTemplates.Add)]
-	public async Task<Result<StudentCertificateTemplateDto>> UpsertTemplate(
-		StudentCertificateType certificateType,
-		[FromBody] StudentCertificateTemplateDto input)
-	{
-		return Result.Success(await certificateAppService.UpsertTemplateAsync(certificateType, input));
-	}
-
 	[HttpPost("preview")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Certificates.View)]
 	public async Task<Result<StudentCertificateResponseDto>> Preview([FromBody] StudentCertificatePreviewRequestDto input)
@@ -62,7 +38,7 @@ public class StudentCertificateController(
 		return Result.Success(await certificateAppService.GenerateAsync(input));
 	}
 
-	[HttpGet("{certificateId}")]
+	[HttpGet("{certificateId:guid}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Certificates.View)]
 	public async Task<Result<StudentCertificateResponseDto>> Get(Guid certificateId, [FromQuery] bool includeBranding = false, [FromQuery] bool includePdfPreview = false)
 	{

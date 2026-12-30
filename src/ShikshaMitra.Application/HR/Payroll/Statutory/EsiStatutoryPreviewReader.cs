@@ -19,7 +19,7 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 public sealed partial class EsiStatutoryPreviewReader(
 	EsiPayrollConfigurationResolver configurationResolver,
 	Lazy<EsiEnrollmentResolver> enrollmentResolver,
-	Lazy<IRepository<PayrollComponentStatutoryTreatment, Guid>> treatmentRepository,
+	Lazy<PayrollWageTreatmentReader> treatmentReader,
 	Lazy<IRepository<StatutoryOverride, Guid>> overrideRepository,
 	Lazy<IEmployeePayrollComponentRepository> payrollComponentRepository,
 	Lazy<IEarningComponentRepository> earningComponentRepository,
@@ -60,18 +60,8 @@ public sealed partial class EsiStatutoryPreviewReader(
 			compensation = await compensationRevisionResolver.Value.ResolveAsync(
 				employeeIds, payrollMonth.Year, payrollMonth.Month, existingComponentsByEmployee);
 		}
-		var effectiveTreatments = await treatmentRepository.Value.GetListAsync(x =>
-			x.SchemeCode == StatutorySchemeCodes.EmployeeStateInsurance &&
-			x.EffectiveFrom <= payrollMonth &&
-			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= payrollMonth));
-		var treatments = effectiveTreatments
-			.OrderByDescending(x => x.EffectiveFrom)
-			.GroupBy(x => x.ComponentId)
-			.ToDictionary(x => x.Key, x => x.First().Treatment);
+		var (treatments, effectiveTreatments) = await treatmentReader.Value.ReadWithEvidenceAsync(payrollMonth, savedConfiguration);
 		var activeEarnings = await earningComponentRepository.Value.GetListAsync(x => x.IsActive);
-		foreach (var earning in activeEarnings)
-			treatments.TryAdd(earning.Id, EsiWageDefaults.ByName.GetValueOrDefault(earning.Name, StatutoryWageTreatment.Unclassified));
-		foreach (var treatment in savedConfiguration?.GetTreatments() ?? []) treatments[treatment.Key] = treatment.Value;
 		foreach (var treatment in draft?.Treatments ?? [])
 			treatments[treatment.ComponentId] = Enum.Parse<StatutoryWageTreatment>(treatment.Treatment);
 		Dictionary<Guid, PayrollStatutoryProfile> profiles = employeeIds.Count == 0
@@ -97,8 +87,7 @@ public sealed partial class EsiStatutoryPreviewReader(
 			var selected = salary.Revision.EsiPolicyId is { } selectedId ? policies.GetValueOrDefault(selectedId) : null;
 			if (selected == null) continue;
 			var source = salary.Components.FirstOrDefault(x => x.SemanticType == PayrollComponentSemanticType.EmployeeStateInsurance)
-				?? new EmployeePayrollComponent(Guid.Empty, employeeId, "Employee State Insurance (ESI) - Auto", null, null, 0m,
-					true, false, null, SalaryComponentType.Fixed, SalaryComponentDependency.None, false, false, PayrollComponentSemanticType.EmployeeStateInsurance);
+				?? PayrollEsiContextResolver.BuildTransientDeduction(employeeId, selected.Rule.Id);
 			compensationContexts[employeeId] = new(payrollMonth, selected.Rule, establishment!, enrollments.GetValueOrDefault(employeeId),
 				treatments, overrides[employeeId].ToList(), source) { CalculationSettings = selected.Rule.GetPolicySettings() ?? calculationSettings };
 		}
@@ -146,7 +135,7 @@ public sealed partial class EsiStatutoryPreviewReader(
 					x.ComponentId ?? x.Id,
 					x.Name,
 					x.Amount,
-					treatments.GetValueOrDefault(x.ComponentId ?? x.Id, StatutoryWageTreatment.Unclassified), x.IsTemp, x.SemanticType == PayrollComponentSemanticType.Basic))
+					PayrollWageTreatment.Resolve(treatments, x.ComponentId ?? x.Id, x.SemanticType), x.IsTemp, x.SemanticType == PayrollComponentSemanticType.Basic))
 				.ToList();
 			var calculation = EsiStatutoryCalculator.Calculate(
 				payrollMonth, assigned.Rule, establishment, enrollment, wageLines,

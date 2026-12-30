@@ -8,7 +8,7 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 public partial class ProfessionalManagementAppService
 {
 	public Task<PerformanceDashboardDto> GetDashboardAsync() =>
-		AuthorizedAsync(_authorization.EnsureViewAsync, () => _dashboardReader.GetDashboardAsync(Clock.Now.Date));
+		AuthorizedAsync(_authorization.EnsureViewAsync, async () => await _dashboardReader.GetDashboardAsync((await schoolClock.ReadAsync()).LocalDate));
 
 	public Task<List<RatingDistributionDto>> GetRatingDistributionAsync(Guid? cycleId = null) =>
 		AuthorizedAsync(_authorization.EnsureViewAsync, () => _dashboardReader.GetRatingDistributionAsync(cycleId));

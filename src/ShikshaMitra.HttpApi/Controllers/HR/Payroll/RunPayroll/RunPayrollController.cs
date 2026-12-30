@@ -151,6 +151,16 @@ public class RunPayrollController : AbpControllerBase
 		return NoContent();
 	}
 
+	[HttpGet("tds-availability")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
+	public Task<bool> HasTdsRulesAsync([FromQuery] string month) => _runPayrollAppService.HasTdsRulesAsync(month);
+
+	[HttpPost("tds-preview")]
+	[Volo.Abp.Auditing.DisableAuditing]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
+	public Task<SalaryTdsPreview> PreviewTdsAsync([FromBody] SalaryTdsPreviewRequest request) =>
+		_runPayrollAppService.PreviewTdsAsync(request);
+
 	[HttpPost("tds-decisions")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
 	[ProducesResponseType(StatusCodes.Status204NoContent)]

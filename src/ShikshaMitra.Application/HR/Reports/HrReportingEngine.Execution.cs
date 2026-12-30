@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Text.Json;
 using Volo.Abp;
 
 namespace ShikshaMitra.HR.Reports;
@@ -11,44 +10,12 @@ public static partial class HrReportingEngine
 {
 	public static HrReportingResult Execute(HrReportDesignDto d, HrReportParametersDto parameters, List<Dictionary<string, object?>> source)
 	{
-		var dataset = Validate(d);
-		if (source.Count > MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
-		var filters = ResolveFilters(d, parameters);
-		var filtered = filters.Conditions.Count == 0 && filters.Groups.Count == 0
-			? source : source.Where(x => Matches(x, filters, dataset)).ToList();
-		var result = new HrReportingResult { EmployeeIds = filtered.Where(x => x.ContainsKey("__employeeId")).Select(x => x["__employeeId"] is Guid id ? id : Guid.Parse(x["__employeeId"]!.ToString()!)).Distinct().ToList() };
-		result.AssignmentIds = filtered.Where(x => x.ContainsKey("__assignmentId")).Select(x => Guid.Parse(x["__assignmentId"]!.ToString()!)).Distinct().ToList();
-		result.Warnings = source.SelectMany(x => x.GetValueOrDefault("__warnings") as IEnumerable<string> ?? []).Distinct().ToList();
-		if (source.Count == 0) result.Warnings.Add("No source records match this selection.");
-		if (d.Chart is { Type: not "none" } chart) result.Chart = BuildChart(filtered, chart);
-		var fields = dataset.Fields.ToDictionary(x => x.Id);
-		if (d.Layout == "attendanceMatrix") return Matrix(d, parameters, filtered, result);
-		if (d.Layout == "salaryComponents") return SalaryComponents(d, fields, filtered, result);
-		var rows = filtered;
-		if (d.Layout == "summary")
-		{
-			rows = filtered.GroupBy(row => JsonSerializer.Serialize(d.Groups.Select(f => row.GetValueOrDefault(f)), Json)).Select(group =>
-			{
-				var row = d.Groups.ToDictionary(f => f, f => group.First().GetValueOrDefault(f));
-				row["rowCount"] = group.Count();
-				foreach (var summary in d.Summaries) row[summary.Function + "_" + summary.Field] = Aggregate(group, summary.Function, summary.Field);
-				return row;
-			}).ToList();
-			result.Columns = d.Groups.Select(f => fields[f]).Append(HrReportingCatalogue.Field("rowCount", "Rows", "number")).ToList();
-			result.Columns.AddRange(d.Summaries.Select(s => HrReportingCatalogue.Field(s.Function + "_" + s.Field, SummaryLabel(s.Function) + " " + fields[s.Field].Label, s.Function is "count" or "distinct" ? "number" : fields[s.Field].Type)));
-			result.Totals["rowCount"] = filtered.Count;
-			foreach (var s in d.Summaries) result.Totals[s.Function + "_" + s.Field] = Aggregate(filtered, s.Function, s.Field);
-		}
-		else result.Columns = d.Columns.Select(c => new HrReportFieldDto { Id = c.Field, Label = string.IsNullOrWhiteSpace(c.Label) ? fields[c.Field].Label : c.Label, Type = c.Format == "auto" ? fields[c.Field].Type : c.Format }).ToList();
-		foreach (var f in dataset.Fields.Where(x => x.Summarizable && d.Columns.Any(c => c.Field == x.Id))) result.Totals[f.Id] = Aggregate(filtered, "sum", f.Id);
-		IOrderedEnumerable<Dictionary<string, object?>>? ordered = null;
-		foreach (var sort in d.Sorts)
-		{
-			Func<Dictionary<string, object?>, object?> key = x => x.GetValueOrDefault(sort.Field);
-			ordered = ordered == null ? sort.Direction == "desc" ? rows.OrderByDescending(key, CellComparer.Instance) : rows.OrderBy(key, CellComparer.Instance)
-				: sort.Direction == "desc" ? ordered.ThenByDescending(key, CellComparer.Instance) : ordered.ThenBy(key, CellComparer.Instance);
-		}
-		result.Rows = (ordered?.ToList() ?? rows).Select(row => result.Columns.ToDictionary(c => c.Id, c => row.GetValueOrDefault(c.Id))).ToList();
+		var result = new HrReportingResult();
+		var state = new ReportState(d, parameters, result);
+		var rows = source.Where(state.Add).ToList().Concat(state.Finish());
+		if (d.Layout == "salaryComponents" || (d.Sorts.Count != 0 && d.Layout is "detail" or "summary"))
+			rows = rows.OrderBy(x => x, Comparer<Dictionary<string, object?>>.Create(state.Compare));
+		result.Rows = rows.Select(state.Project).ToList();
 		return result;
 	}
 	private static bool Matches(Dictionary<string, object?> row, HrReportConditionGroupDto group, HrReportDatasetDto dataset)
@@ -119,60 +86,12 @@ public static partial class HrReportingEngine
 	}
 	private static decimal? Aggregate(IEnumerable<Dictionary<string, object?>> rows, string function, string field)
 	{
-		var values = rows.Select(r => r.GetValueOrDefault(field)).Where(x => x != null).ToList();
-		if (function == "count") return rows.Count();
-		if (function == "distinct") return values.Select(x => x!.ToString()).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-		var numbers = values.Select(x => x is decimal number ? number : decimal.TryParse(Convert.ToString(x, CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out var n) ? (decimal?) n : null).Where(x => x.HasValue).Select(x => x!.Value).ToList();
-		return numbers.Count == 0 ? null : function == "avg" ? numbers.Average() : numbers.Sum();
-	}
-	private static HrReportChartPreviewDto BuildChart(List<Dictionary<string, object?>> rows, HrReportChartDefinitionDto c)
-	{
-		var points = c.Type == "kpi" ? new List<HrReportChartPointDto> { new() { Label = c.Title ?? "Total", Value = Aggregate(rows, c.Function ?? "count", c.ValueField ?? "") ?? 0 } }
-			: rows.GroupBy(x => ChartLabel(x.GetValueOrDefault(c.CategoryField!))).Select(g => new HrReportChartPointDto { Label = g.Key, Value = Aggregate(g, c.Function ?? "count", c.ValueField ?? "") ?? 0 }).ToList();
-		if (points.Count > 200) throw Invalid("The chart has more than 200 categories. Choose a broader category or narrow the report.");
-		if (c.Type == "donut" && points.Any(x => x.Value < 0)) throw Invalid("Donut charts require non-negative values. Choose a bar chart for negative values.");
-		return new() { Type = c.Type, Title = c.Title ?? "Summary", Points = c.Type == "line" ? points.OrderBy(x => x.Label).ToList() : points.OrderByDescending(x => x.Value).ToList() };
+		var aggregate = new RunningValue(function);
+		foreach (var row in rows) aggregate.Add(row.GetValueOrDefault(field));
+		return aggregate.Value;
 	}
 	private static string ChartLabel(object? value) => value switch { DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), DateTimeOffset date => date.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture), _ => value?.ToString() ?? "Unspecified" };
 	private static string SummaryLabel(string function) => function switch { "count" => "Count", "distinct" => "Distinct", "avg" => "Average", _ => "Total" };
-	private static HrReportingResult Matrix(HrReportDesignDto d, HrReportParametersDto p, List<Dictionary<string, object?>> rows, HrReportingResult result)
-	{
-		var start = p.FromDate ?? throw Invalid("Choose a month."); var end = p.ToDate!.Value;
-		var fields = HrReportingCatalogue.Datasets().Single(x => x.Id == "attendance").Fields.ToDictionary(x => x.Id);
-		var statuses = new[] { "Present", "HalfDay", "Absent", "Approved leave", "Half-day approved leave", "Not recorded", "Missing punch", "Holiday", "Worked on holiday", "Non-working day", "Open day", "Future" };
-		result.Columns = d.Columns.Select(x => HrReportingCatalogue.Field(x.Field, string.IsNullOrEmpty(x.Label) ? fields[x.Field].Label : x.Label, "string")).ToList();
-		for (var day = start; day <= end; day = day.AddDays(1)) result.Columns.Add(HrReportingCatalogue.Field(day.ToString("yyyy-MM-dd"), day.ToString("dd"), "string"));
-		foreach (var name in statuses) result.Columns.Add(HrReportingCatalogue.Field(name, name == "HalfDay" ? "Half day" : name, "number"));
-		result.Rows = rows.GroupBy(x => x["employeeId"]).Select(g =>
-		{
-			var row = d.Columns.ToDictionary(c => c.Field, c => g.First().GetValueOrDefault(c.Field));
-			foreach (var day in g) row[((DateOnly) day["attendanceDate"]!).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)] = day["classification"];
-			foreach (var name in statuses) row[name] = g.Count(x => Equals(x["classification"], name) || Equals(x["exception"], name));
-			return row;
-		}).ToList();
-		foreach (var name in statuses) result.Totals[name] = Aggregate(result.Rows, "sum", name);
-		return result;
-	}
-	private static HrReportingResult SalaryComponents(HrReportDesignDto d, Dictionary<string, HrReportFieldDto> fields, List<Dictionary<string, object?>> rows, HrReportingResult result)
-	{
-		var components = rows.SelectMany(x => x.GetValueOrDefault("__components") as List<HrReportingSavedComponent> ?? []).GroupBy(x => x.Key).OrderBy(x => x.First().Label).ToList();
-		if (components.Count > 100) throw Invalid("This salary register contains more than 100 components. Narrow the staff selection.");
-		result.Columns = d.Columns.Select(c => FieldColumn(c, fields[c.Field])).ToList();
-		result.Columns.AddRange(components.Select(x => HrReportingCatalogue.Field(x.Key, x.First().Label, "money")));
-		if (components.Any(x => !x.First().HasIdentity)) result.Warnings.Add("Older payroll evidence has no component identifiers. Those columns use exact saved labels and are marked unidentified in their field identity.");
-		IEnumerable<Dictionary<string, object?>> ordered = rows;
-		IOrderedEnumerable<Dictionary<string, object?>>? sorted = null;
-		foreach (var sort in d.Sorts)
-			sorted = sorted == null ? sort.Direction == "desc" ? rows.OrderByDescending(x => x.GetValueOrDefault(sort.Field), CellComparer.Instance) : rows.OrderBy(x => x.GetValueOrDefault(sort.Field), CellComparer.Instance)
-				: sort.Direction == "desc" ? sorted.ThenByDescending(x => x.GetValueOrDefault(sort.Field), CellComparer.Instance) : sorted.ThenBy(x => x.GetValueOrDefault(sort.Field), CellComparer.Instance);
-		result.Rows = (sorted ?? ordered).Select(source =>
-		{
-			var saved = (source.GetValueOrDefault("__components") as List<HrReportingSavedComponent> ?? []).GroupBy(x => x.Key).ToDictionary(x => x.Key, x => x.Sum(c => c.Amount));
-			return result.Columns.ToDictionary(c => c.Id, c => fields.ContainsKey(c.Id) ? source.GetValueOrDefault(c.Id) : saved.TryGetValue(c.Id, out var amount) ? (object) amount : null);
-		}).ToList();
-		foreach (var f in result.Columns.Where(x => x.Type is "number" or "money")) result.Totals[f.Id] = Aggregate(result.Rows, "sum", f.Id);
-		return result;
-	}
 	private static HrReportFieldDto FieldColumn(HrReportDisplayColumnDto c, HrReportFieldDto field) => new() { Id = c.Field, Label = string.IsNullOrWhiteSpace(c.Label) ? field.Label : c.Label, Type = c.Format == "auto" ? field.Type : c.Format };
 	private sealed class CellComparer : IComparer<object?>
 	{

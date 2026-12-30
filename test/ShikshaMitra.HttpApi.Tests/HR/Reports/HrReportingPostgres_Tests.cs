@@ -94,12 +94,16 @@ internal sealed class CapturedRunReadCounter : DbCommandInterceptor
 	public Guid RunId { get; set; }
 	private int reads;
 	private int workbookReads;
+	private int onboardingReads;
+	public int OnboardingReads => Volatile.Read(ref onboardingReads);
 	public int WorkbookReads => Volatile.Read(ref workbookReads);
 	public int Count => Volatile.Read(ref reads);
 
 	public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
 		CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
 	{
+		if (command.CommandText.Contains("EmployeeApplications\"", StringComparison.Ordinal))
+			Interlocked.Increment(ref onboardingReads);
 		if (command.CommandText.Contains("\"AbpBlobs\"", StringComparison.Ordinal) ||
 			command.CommandText.Contains("\"AbpBlobContainers\"", StringComparison.Ordinal))
 			Interlocked.Increment(ref workbookReads);
@@ -112,7 +116,7 @@ internal sealed class CapturedRunReadCounter : DbCommandInterceptor
 
 [Trait("Database", "PostgreSQL")]
 [Collection(ApiTestCollection.Name)]
-public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit.Abstractions.ITestOutputHelper output)
+public partial class HrReportingPostgres_Tests(HrReportingPostgresFactory factory, Xunit.Abstractions.ITestOutputHelper output)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<HrReportingPostgresFactory>
 {
 	private const string Root = "/api/hr/reports/runs";

@@ -34,12 +34,7 @@ public sealed partial class StudentRecordMidnightSchedule_Tests
 			new RequestStudentLegacyOverrideDto { Reason = "Verified synthetic register for overlapping scheduled workers" });
 		await PostAsync<StudentLegacyOverrideDto>(reviewer, $"/api/students/records/directory/legacy-overrides/{legacy.Id}/approve",
 			new DecideStudentLegacyOverrideDto { ConcurrencyStamp = legacy.ConcurrencyStamp, Remarks = "Independent source register review" });
-		var settings = await GetAsync<StudentRecordsSettingsDto>(actor, "/api/students/records/settings");
-		using var save = await actor.PutAsJsonAsync("/api/students/records/settings/draft",
-			new SaveStudentRecordsSettingsDto { Policy = StudentRecordsPolicy.Starter(), ConcurrencyStamp = settings.ConcurrencyStamp }, JsonOptions);
-		save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
-		var draft = (await save.Content.ReadFromJsonAsync<Result<StudentRecordsSettingsDto>>(JsonOptions))!.Data!;
-		await PostAsync<StudentRecordsSettingsDto>(actor, "/api/students/records/settings/publish", new PublishStudentRecordsSettingsDto { ConcurrencyStamp = draft.ConcurrencyStamp! });
+		await PublishPolicyFixtureAsync(StudentRecordsPolicy.Starter());
 		var snapshotUrl = Changes + $"/students/{fixture.Student}/snapshot/communication";
 		var before = await GetAsync<StudentRecordSectionSnapshotDto>(actor, snapshotUrl);
 		var payload = JsonNode.Parse(before.Data.GetRawText())!.AsObject(); payload["emergencyContactName"] = "Verified concurrent worker contact";

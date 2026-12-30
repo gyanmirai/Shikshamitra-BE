@@ -741,43 +741,6 @@ public partial class ExamSeatAllocationAppService(
 
     private static int UsableCapacity(Room room) => RoomSeatingLayout.GetUsableCapacity(room);
 
-    private static bool SubjectSchedulesOverlap(ExamSubject left, ExamSubject right) =>
-        SubjectSchedulesOverlap(left.ExamDate, left.StartTime, left.EndTime,
-            right.ExamDate, right.StartTime, right.EndTime);
-
-    private static bool PlanSchedulesOverlap(
-        IReadOnlyCollection<Guid> currentExamSubjectIds,
-        IReadOnlyCollection<Guid> otherExamSubjectIds,
-        IReadOnlyDictionary<Guid, ExamSubject> examSubjectsById)
-    {
-        foreach (var currentId in currentExamSubjectIds)
-        {
-            if (!examSubjectsById.TryGetValue(currentId, out var currentSubject))
-                continue;
-
-            foreach (var otherId in otherExamSubjectIds)
-            {
-                if (examSubjectsById.TryGetValue(otherId, out var otherSubject) &&
-                    SubjectSchedulesOverlap(currentSubject, otherSubject))
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static string BuildSessionKey(ExamSubject subject)
-    {
-        if (!subject.ExamDate.HasValue || !subject.StartTime.HasValue || !subject.EndTime.HasValue)
-            return $"unscheduled:{subject.Id:N}";
-
-        return string.Join(
-            "|",
-            subject.ExamDate.Value.ToString("yyyy-MM-dd"),
-            subject.StartTime.Value.ToString("HH:mm:ss"),
-            subject.EndTime.Value.ToString("HH:mm:ss"));
-    }
-
     /// <summary>
     /// Builds the V2 guided workspace without creating or mutating a legacy default plan.
     /// All summary values for a session come from the same plan/allocation snapshot.
@@ -833,7 +796,7 @@ public partial class ExamSeatAllocationAppService(
 
         var sessions = new List<SeatingPlanSessionDto>();
         var sessionGroups = exam.ExamSubjects
-            .GroupBy(BuildSessionKey)
+            .GroupBy(ExamSeatingSchedule.BuildSessionKey)
             .OrderBy(group => group.Min(subject => subject.ExamDate ?? DateTime.MaxValue))
             .ThenBy(group => group.Min(subject => subject.StartTime ?? DateTime.MaxValue))
             .ToList();
@@ -851,7 +814,7 @@ public partial class ExamSeatAllocationAppService(
 
             var overlappingPlans = plans
                 .Where(plan => subjectIdsByPlan.TryGetValue(plan.Id, out var ids) &&
-                    PlanSchedulesOverlap(sessionSubjectIds, ids, examSubjectsById))
+                    ExamSeatingSchedule.PlanSchedulesOverlap(sessionSubjectIds, ids, examSubjectsById))
                 .ToList();
             var requiresMigration = exactPlans.Count > 1 || overlappingPlans.Any(plan =>
                 plan.Id != sessionPlan?.Id &&
@@ -1127,7 +1090,7 @@ public partial class ExamSeatAllocationAppService(
                 HasCompleteSchedule = hasCompleteSchedule,
                 CanConfigure = !isExaminationPublished && hasCompleteSchedule && totalStudents > 0 &&
                     availablePlanRoomIds.Count > 0 && !hasDuplicateOwnership,
-                ScheduleCount = planExamSubjects.Select(BuildSessionKey).Distinct().Count(),
+                ScheduleCount = planExamSubjects.Select(ExamSeatingSchedule.BuildSessionKey).Distinct().Count(),
                 Subjects = planSubjectDtos,
                 Divisions = planDivisionIds
                     .Where(divisionsById.ContainsKey)
@@ -1209,7 +1172,7 @@ public partial class ExamSeatAllocationAppService(
         var selectedSubjects = exam.ExamSubjects
             .Where(subject => input.ExamSubjectIds.Contains(subject.Id))
             .ToList();
-        var sessionKeys = selectedSubjects.Select(BuildSessionKey).Distinct().ToList();
+        var sessionKeys = selectedSubjects.Select(ExamSeatingSchedule.BuildSessionKey).Distinct().ToList();
         if (workspace.SelectedSeatingPlanId.HasValue && sessionKeys.Count == 1 &&
             !sessionKeys[0].StartsWith("unscheduled:", StringComparison.Ordinal))
         {
@@ -1728,7 +1691,7 @@ public partial class ExamSeatAllocationAppService(
         var otherPlanSubjects = context.Subjects.Where(subject => subject.SeatingPlanId != plan.Id).ToList();
         var overlappingPlanIds = otherPlanSubjects
             .GroupBy(s => s.SeatingPlanId)
-            .Where(group => PlanSchedulesOverlap(
+            .Where(group => ExamSeatingSchedule.PlanSchedulesOverlap(
                 currentPlanSubjectIds,
                 group.Select(s => s.ExamSubjectId).ToList(),
                 examSubjectsById))
@@ -2832,7 +2795,7 @@ public partial class ExamSeatAllocationAppService(
             var examPlans = plans.Where(plan => plan.ExamId == exam.Id).ToList();
             var examSubjectsById = exam.ExamSubjects.ToDictionary(subject => subject.Id);
             var sessionSummaries = exam.ExamSubjects
-                .GroupBy(BuildSessionKey)
+                .GroupBy(ExamSeatingSchedule.BuildSessionKey)
                 .OrderBy(group => group.Min(subject => subject.ExamDate ?? DateTime.MaxValue))
                 .ThenBy(group => group.Min(subject => subject.StartTime ?? DateTime.MaxValue))
                 .Select(group =>
@@ -2848,7 +2811,7 @@ public partial class ExamSeatAllocationAppService(
                     var sessionPlan = exactPlans.FirstOrDefault();
                     var overlappingPlans = examPlans
                         .Where(plan => subjectIdsByPlan.TryGetValue(plan.Id, out var ids) &&
-                            PlanSchedulesOverlap(sessionSubjectIds, ids, examSubjectsById))
+                            ExamSeatingSchedule.PlanSchedulesOverlap(sessionSubjectIds, ids, examSubjectsById))
                         .ToList();
                     var requiresMigration = exactPlans.Count > 1 || overlappingPlans.Any(plan =>
                         plan.Id != sessionPlan?.Id &&
@@ -3186,7 +3149,7 @@ public partial class ExamSeatAllocationAppService(
             .Where(subject => subject.ExamDate >= firstDate && subject.ExamDate < afterLastDate)
             .Select(subject => new { subject.Id, subject.ExamDate, subject.StartTime, subject.EndTime }));
         var overlappingSubjectIds = candidates.Where(other => currentSubjects.Any(current =>
-                SubjectSchedulesOverlap(current.ExamDate, current.StartTime, current.EndTime,
+                ExamSeatingSchedule.SubjectSchedulesOverlap(current.ExamDate, current.StartTime, current.EndTime,
                     other.ExamDate, other.StartTime, other.EndTime)))
             .Select(subject => subject.Id).ToArray();
         if (overlappingSubjectIds.Length == 0) return [];
@@ -3201,12 +3164,4 @@ public partial class ExamSeatAllocationAppService(
             overlappingPlanIds.Contains(allocation.SeatingPlanId));
     }
 
-    private static bool SubjectSchedulesOverlap(
-        DateTime? leftDate, DateTime? leftStart, DateTime? leftEnd,
-        DateTime? rightDate, DateTime? rightStart, DateTime? rightEnd)
-    {
-        if (!leftDate.HasValue || !rightDate.HasValue || leftDate.Value.Date != rightDate.Value.Date) return false;
-        if (!leftStart.HasValue || !leftEnd.HasValue || !rightStart.HasValue || !rightEnd.HasValue) return true;
-        return leftStart.Value.TimeOfDay < rightEnd.Value.TimeOfDay && rightStart.Value.TimeOfDay < leftEnd.Value.TimeOfDay;
-    }
 }

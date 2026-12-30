@@ -11,6 +11,7 @@ using ShikshaMitra.Finance.Mobile;
 using ShikshaMitra.Finance.Notifications;
 using ShikshaMitra.Students.Attendance;
 using ShikshaMitra.Students.Notifications;
+using ShikshaMitra.Transport;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -61,7 +62,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		if (input.UnreadOnly) query = query.Where(x => !x.Item.ReadAt.HasValue);
 		if (!string.IsNullOrWhiteSpace(input.Category))
 		{
-			if (input.Category is NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource)
+			if (input.Category is NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or
+				NotificationInboxItem.AppointmentSource or NotificationInboxItem.SuggestionFeedbackSource or NotificationInboxItem.TransportRequestMessageSource)
 				query = query.Where(x => x.Item.DispatchId == null && x.Item.SourceType == input.Category);
 			else
 			{
@@ -92,7 +94,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		if (kinds.Count == 0) return new(0);
 
 		cancellationToken.ThrowIfCancellationRequested();
-		var visible = await ApplyVisibilityAsync(owner, unread, kinds.Contains(true));
+		var visible = await ApplyVisibilityAsync(owner, unread, kinds.Contains(true), cancellationToken);
 		return new(await AsyncExecuter.LongCountAsync(visible, cancellationToken));
 	}
 
@@ -195,8 +197,12 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 			row.SourceType == StudentNotificationEventKeys.DigestSource;
 		var isLifecycle = StudentLifecycleNotificationRecords.SourceFor(entry.EventKey) == row.SourceType;
 		var isDirectNotice = !row.DispatchId.HasValue && row.SourceType is
-			NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource;
+			NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource or NotificationInboxItem.AppointmentSource or
+			NotificationInboxItem.SuggestionFeedbackSource or NotificationInboxItem.TransportRequestMessageSource;
 		var isAppointment = row.SourceType == NotificationInboxItem.AppointmentSource;
+		var isSuggestionFeedback = row.SourceType == NotificationInboxItem.SuggestionFeedbackSource;
+		var isTransportRequestMessage = row.SourceType == NotificationInboxItem.TransportRequestMessageSource;
+		var isTransportRiderNotice = row.StudentId.HasValue && TransportNotificationEventKeys.IsGuardianSource(row.SourceType);
 		var link = entry.HasAnnouncementDocuments
 			? $"/dashboard?openNotifications=1&announcementDocuments={row.Id:D}"
 			: SafeLink(row.RelativeLink);
@@ -206,10 +212,10 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 			HasAnnouncementDocuments = entry.HasAnnouncementDocuments,
 			Category = isDirectNotice ? row.SourceType : GetCategory(entry.EventKey),
 			AnnouncementPriority = entry.AnnouncementPriority?.ToString(),
-			SourceType = studentSource || isLifecycle || financeSource || isAppointment ? row.SourceType : null,
-			SourceId = studentSource || isLifecycle || financeSource || isAppointment ? row.SourceId : null,
-			StudentId = studentSource || financeSource || isAppointment ? row.StudentId : null,
-			EventKey = hasGuardianRecord || isDigest || isLifecycle || financeSource || financeAuditEvent ? entry.EventKey : null,
+			SourceType = studentSource || isLifecycle || financeSource || isAppointment || isSuggestionFeedback || isTransportRequestMessage || isTransportRiderNotice ? row.SourceType : null,
+			SourceId = studentSource || isLifecycle || financeSource || isAppointment || isSuggestionFeedback || isTransportRequestMessage || isTransportRiderNotice ? row.SourceId : null,
+			StudentId = studentSource || financeSource || isAppointment || isTransportRequestMessage || isTransportRiderNotice ? row.StudentId : null,
+			EventKey = hasGuardianRecord || isDigest || isLifecycle || financeSource || financeAuditEvent || isTransportRiderNotice ? entry.EventKey : null,
 			SchoolDate = hasGuardianRecord ? (entry.AttendanceDate, entry.LeaveStart) switch
 			{
 				(DateTime date, _) => DateOnly.FromDateTime(date),
@@ -271,11 +277,11 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		var items = await GetOwnerItemsAsync(owner);
 		var hasAudit = await AsyncExecuter.AnyAsync(items.Where(item =>
 			item.SourceType == FinanceAuditNotificationEvents.Source), cancellationToken);
-		return await ApplyVisibilityAsync(owner, items, hasAudit);
+		return await ApplyVisibilityAsync(owner, items, hasAudit, cancellationToken);
 	}
 
 	private async Task<IQueryable<OwnedItem>> ApplyVisibilityAsync(NotificationSelfContext owner,
-		IQueryable<NotificationInboxItem> ownerItems, bool hasAudit)
+		IQueryable<NotificationInboxItem> ownerItems, bool hasAudit, CancellationToken cancellationToken)
 	{
 		var guardians = await students.Value.GetStudentIdsQueryAsync(owner, "guardian");
 		var self = await students.Value.GetStudentIdsQueryAsync(owner, "student");
@@ -302,7 +308,9 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 					item.SourceType != FinanceNotificationEventKeys.PaymentSource && item.SourceType != FinanceNotificationEventKeys.FeeSource &&
 					item.SourceType != TransportNotificationEventKeys.Source && item.SourceType != TransportNotificationEventKeys.MemberSource &&
 					item.SourceType != TransportNotificationEventKeys.AttendanceSource && item.SourceType != TransportNotificationEventKeys.FeeSource) ||
-					(owner.IsVerifiedPortalAccount && revision.RecipientKind == "Guardian")) &&
+					(owner.IsVerifiedPortalAccount && (revision.RecipientKind == "Guardian" ||
+					 revision.RecipientKind == "StudentAccount" && (item.SourceType == TransportNotificationEventKeys.Source ||
+						item.SourceType == TransportNotificationEventKeys.MemberSource || item.SourceType == TransportNotificationEventKeys.AttendanceSource)))) &&
 				(item.SourceType != FinanceNotificationEventKeys.PaymentSource ||
 					(revision.EventKey == FinanceNotificationEventKeys.ReceiptIssued ? canViewReceipts : canViewPayments)) &&
 				(item.SourceType != FinanceNotificationEventKeys.FeeSource || canViewPayments) &&
@@ -343,7 +351,42 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 				item.StudentId == appointment.StudentId && owner.IsVerifiedPortalAccount &&
 				item.ContextKey == "guardian" && guardians.Contains(appointment.StudentId)
 			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.AppointmentSource, CampaignId = null, AnnouncementPriority = null };
-		return dispatchedItems.Concat(announcements).Concat(scheduleNotices).Concat(appointmentNotices);
+		var visibleItems = dispatchedItems.Concat(announcements).Concat(scheduleNotices).Concat(appointmentNotices);
+		if (owner.IsVerifiedPortalAccount)
+		{
+			var suggestions = LazyServiceProvider.LazyGetRequiredService<IRepository<FamilySuggestion, Guid>>();
+			var suggestionNotices = from item in ownerItems
+				join suggestion in await suggestions.GetQueryableAsync() on item.SourceId equals suggestion.Id
+				where item.DispatchId == null && item.SourceType == NotificationInboxItem.SuggestionFeedbackSource &&
+					suggestion.TenantId == owner.TenantId && suggestion.SenderId == owner.UserId
+				select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SuggestionFeedbackSource, CampaignId = null, AnnouncementPriority = null };
+			visibleItems = visibleItems.Concat(suggestionNotices);
+		}
+		if (!await AsyncExecuter.AnyAsync(ownerItems.Where(item => item.SourceType == NotificationInboxItem.TransportRequestMessageSource), cancellationToken))
+			return visibleItems;
+		var transportMessages = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportRequestMessage, Guid>>().GetQueryableAsync();
+		var transportApplications = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportApplication, Guid>>().GetQueryableAsync();
+		var transportCancellations = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportCancellationRequest, Guid>>().GetQueryableAsync();
+		var validMessages = transportMessages.Where(message => message.TenantId == owner.TenantId &&
+			(transportApplications.Any(request => request.TenantId == owner.TenantId && request.Id == message.RequestId &&
+				request.StudentId == message.StudentId && request.AcademicYearId == message.AcademicYearId) ||
+			transportCancellations.Any(request => request.TenantId == owner.TenantId && request.Id == message.RequestId &&
+				request.StudentId == message.StudentId && request.AcademicYearId == message.AcademicYearId)));
+		var staffMessages = await LazyServiceProvider.LazyGetRequiredService<TransportRequestLifecycleAccess>()
+			.VisibleStaffMessagesAsync(validMessages);
+		var transportSelfIds = owner.IsVerifiedPortalAccount
+			? (await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Portal.StudentPortalAccessService>().GetMyStudentsAsync())
+				.Where(row => row.AccountType == "student").Select(row => row.StudentId).Distinct().ToArray()
+			: Array.Empty<Guid>();
+		var transportMessageNotices = from item in ownerItems
+			join message in validMessages on item.SourceId equals message.Id
+			where item.DispatchId == null && item.SourceType == NotificationInboxItem.TransportRequestMessageSource &&
+				item.StudentId == message.StudentId &&
+				(owner.IsVerifiedPortalAccount && (item.ContextKey == "guardian" && guardians.Contains(message.StudentId) ||
+				 item.ContextKey == "student" && (self.Contains(message.StudentId) || Enumerable.Contains(transportSelfIds, message.StudentId))) ||
+				 item.ContextKey == "staff" && staffMessages.Any(visible => visible.Id == message.Id))
+			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.TransportRequestMessageSource, CampaignId = null, AnnouncementPriority = null };
+		return visibleItems.Concat(transportMessageNotices);
 	}
 
 	private static string? SafeLink(string value) => value.StartsWith('/') && !value.StartsWith("//", StringComparison.Ordinal) &&

@@ -13,6 +13,7 @@ using Microsoft.Extensions.Hosting;
 using ClosedXML.Excel;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.HR.Employees.Settings;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
@@ -95,10 +96,21 @@ public class HrOperationalTableQueryApi_Tests(HrOperationalTableApiTestFactory f
 		second.GetProperty("totalCount").GetInt32().ShouldBe(12);
 
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var exportResponse = await Client.PostAsJsonAsync("/api/hr/table-exports", new HrTableExportRequest {
+		using var workbook = await ExportAsync(new HrTableExportRequest {
 			Table = input.Table, Query = JsonSerializer.SerializeToElement(new { criteria = input.Criteria }, HrReportingEngine.Json),
 			Columns = [new() { Id = "title", Label = "Document" }, new() { Id = "documentSize", Label = "Size" }]
-		}, JsonOptions);
+		}, 12);
+		var sheet = workbook.Worksheet("Report");
+		sheet.LastColumnUsed()!.ColumnNumber().ShouldBe(2);
+		sheet.Cell(6, 1).GetString().ShouldBe(prefix + "019");
+		sheet.Cell(11, 1).GetString().ShouldBe(prefix + "119");
+		sheet.Rows(6, 17).Select(row => row.Cell(1).GetString()).Distinct().Count().ShouldBe(12);
+		sheet.RowsUsed().SelectMany(row => row.CellsUsed()).ShouldNotContain(cell => cell.GetString().Contains("other-tenant", StringComparison.Ordinal));
+	}
+
+	private async Task<XLWorkbook> ExportAsync(HrTableExportRequest request, int count)
+	{
+		using var exportResponse = await Client.PostAsJsonAsync("/api/hr/table-exports", request, JsonOptions);
 		exportResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await exportResponse.Content.ReadAsStringAsync());
 		var export = (await exportResponse.Content.ReadFromJsonAsync<HrTableExportStatus>(JsonOptions))!;
 		using (var scope = Factory.Services.CreateScope())
@@ -113,15 +125,65 @@ public class HrOperationalTableQueryApi_Tests(HrOperationalTableApiTestFactory f
 			await scope.ServiceProvider.GetRequiredService<HrTableExportJob>().ExecuteAsync(new() { RunId = export.Id, AttemptId = attempt, TenantId = Guid.Parse(TestAuthHandler.TestTenantId) });
 		}
 		var state = (await Client.GetFromJsonAsync<HrTableExportStatus>($"/api/hr/table-exports/{export.Id}", JsonOptions))!;
-		state.Status.ShouldBe("Completed", state.Error); state.RowCount.ShouldBe(12);
-		using var workbook = new XLWorkbook(new MemoryStream(await Client.GetByteArrayAsync($"/api/hr/table-exports/{export.Id}/download")));
-		var sheet = workbook.Worksheet("Report");
-		sheet.LastColumnUsed()!.ColumnNumber().ShouldBe(2);
-		sheet.Cell(6, 1).GetString().ShouldBe(prefix + "019");
-		sheet.Cell(11, 1).GetString().ShouldBe(prefix + "119");
-		sheet.Rows(6, 17).Select(row => row.Cell(1).GetString()).Distinct().Count().ShouldBe(12);
-		sheet.RowsUsed().SelectMany(row => row.CellsUsed()).ShouldNotContain(cell => cell.GetString().Contains("other-tenant", StringComparison.Ordinal));
+		state.Status.ShouldBe("Completed", state.Error);
+		state.RowCount.ShouldBe(count);
+		return new XLWorkbook(new MemoryStream(await Client.GetByteArrayAsync($"/api/hr/table-exports/{export.Id}/download")));
 	}
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Onboarding_matches_full_export_order_across_pages_and_school_local_minute_boundaries()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var prefix = "OB" + Guid.NewGuid().ToString("N")[..10];
+		var start = new DateTime(2026, 12, 1, 18, 30, 0, DateTimeKind.Utc);
+		EmployeeApplication Invite(Guid school, int index) => new(Guid.NewGuid(), school, $"{prefix}-{index}",
+			Guid.NewGuid().ToString("N"), null, start.AddSeconds(index - 40), start.AddDays(-1),
+			prefix, null, $"Person{index}", $"{prefix}{index}@example.test", null, "Teacher", null);
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId))
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			var repository = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeApplication, Guid>>();
+			await repository.InsertManyAsync(Enumerable.Range(0, 147).Select(i => Invite(tenantId, i)), true);
+			await repository.InsertAsync(Invite(Guid.NewGuid(), 76), true);
+			await unit.CompleteAsync();
+		}
+
+		var input = Request("employee-onboarding-table", "tokenExpiresAt");
+		input.Query = JsonSerializer.SerializeToElement(new { search = prefix, status = 0 });
+		input.Offset = 47;
+		input.Size = 12;
+		input.Criteria.Filters = [
+			new() { Column = "status", Type = "equals", Value = JsonSerializer.SerializeToElement("Invitation Sent") },
+			new() { Column = "tokenExpiresAt", Type = "equals", Value = JsonSerializer.SerializeToElement("02-12-2026 00:00") }
+		];
+		var page = await PostAndReadAsync<JsonElement>(Root, input);
+		page.GetProperty("totalCount").GetInt32().ShouldBe(60);
+		var items = page.GetProperty("items").EnumerateArray().ToList();
+		items.Select(x => x.GetProperty("applicationNumber").GetString())
+			.ShouldBe(Enumerable.Range(41, 12).Reverse().Select(i => $"{prefix}-{i}"));
+		items.All(x => x.GetProperty("status").GetInt32() == 0).ShouldBeTrue();
+
+		// Force the display reader and check the same rows, including the projected DTO fields.
+		input.Criteria.Filters.Add(new() { Column = "candidate", Type = "contains", Value = JsonSerializer.SerializeToElement(prefix) });
+		var fallback = await PostAndReadAsync<JsonElement>(Root, input);
+		fallback.GetProperty("items").GetRawText().ShouldBe(page.GetProperty("items").GetRawText());
+		fallback.GetProperty("totalCount").GetInt32().ShouldBe(60);
+		input.Criteria.Filters.RemoveAt(2);
+		input.Offset = 60;
+		var empty = await PostAndReadAsync<JsonElement>(Root, input);
+		empty.GetProperty("totalCount").GetInt32().ShouldBe(60);
+		empty.GetProperty("items").GetArrayLength().ShouldBe(0);
+
+		using var workbook = await ExportAsync(new HrTableExportRequest {
+			Table = input.Table,
+			Query = JsonSerializer.SerializeToElement(new { search = prefix, status = 0, criteria = input.Criteria }, HrReportingEngine.Json),
+			Columns = [new() { Id = "candidate", Label = "Candidate" }, new() { Id = "status", Label = "Status" }]
+		}, 60);
+		workbook.Worksheet("Report").Rows(6, 65).Select(row => row.Cell(1).GetString())
+			.ShouldBe(Enumerable.Range(40, 60).Reverse().Select(i => $"{prefix} Person{i} {prefix}{i}@example.test"));
+	}
+
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task Empty_And_Active_Criteria_Should_Honor_The_Same_Non_Page_Aligned_Offset()
 	{
@@ -169,6 +231,7 @@ public class HrOperationalTableQueryApi_Tests(HrOperationalTableApiTestFactory f
 	[InlineData("employee-table", "fullName")]
 	[InlineData("employee-icard-selection-table", "fullName")]
 	[InlineData("employee-onboarding-table", "candidate")]
+	[InlineData("employee-onboarding-table", "tokenExpiresAt")]
 	[InlineData("hr-shifts", "shiftName")]
 	[InlineData("hr-pf-rules", "name")]
 	[InlineData("hr-professional-tax", "taxAmount")]

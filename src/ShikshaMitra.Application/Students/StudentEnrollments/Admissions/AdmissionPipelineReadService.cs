@@ -20,7 +20,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 /// <summary>Batch projection of existing admission progress; never mutates workflow state.</summary>
 [RemoteService(false)]
-public class AdmissionPipelineReadService : ApplicationService, ITransientDependency
+public partial class AdmissionPipelineReadService : ApplicationService, ITransientDependency
 {
 	private readonly IRepository<AdmissionApplicant, Guid> applicants;
 	private readonly IRepository<AdmissionInquiry, Guid> inquiries;
@@ -95,9 +95,10 @@ public class AdmissionPipelineReadService : ApplicationService, ITransientDepend
 		query = AdmissionQueueColumnFilters.Pipeline(query, input.ColumnFilters);
 		var count = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(Sort(query, input.Sorting).Skip(input.SkipCount).Take(input.MaxResultCount));
+		if (rows.Count == 0) return new(count, []);
 		var ownerNames = await people.GetNamesAsync(rows.Where(row => row.AssignedCounsellorId.HasValue).Select(row => row.AssignedCounsellorId!.Value));
 		var inquiryIds = rows.Where(row => row.InquiryId.HasValue).Select(row => row.InquiryId!.Value).ToArray();
-		var pending = await followUps.GetListAsync(item => Enumerable.Contains(inquiryIds, item.InquiryId) && item.Status == AdmissionInquiryFollowUpStatus.Scheduled);
+		var pending = inquiryIds.Length == 0 ? [] : await followUps.GetListAsync(item => Enumerable.Contains(inquiryIds, item.InquiryId) && item.Status == AdmissionInquiryFollowUpStatus.Scheduled);
 		var stageIds = rows.Where(row => row.CurrentStageInstanceId.HasValue).Select(row => row.CurrentStageInstanceId!.Value).ToArray();
 		var applicationIds = rows.Select(row => row.Id).ToArray();
 		var stageQuery = await stages.GetQueryableAsync();
@@ -111,7 +112,8 @@ public class AdmissionPipelineReadService : ApplicationService, ITransientDepend
 		var stageRows = progressRows.Where(item => Enumerable.Contains(stageIds, item.Stage.Id)).Select(item => item.Stage).ToList();
 		var progressByApplication = progressRows.ToLookup(item => item.ApplicationId);
 		var definitionIds = stageRows.Select(row => row.DefinitionStageId).ToArray();
-		var stageDefinitions = (await definitions.GetListAsync(item => Enumerable.Contains(definitionIds, item.Id))).ToDictionary(row => row.Id);
+		var stageDefinitions = definitionIds.Length == 0 ? new Dictionary<Guid, AdmissionWorkflowStageDefinition>() :
+			(await definitions.GetListAsync(item => Enumerable.Contains(definitionIds, item.Id))).ToDictionary(row => row.Id);
 		var activeAssessmentStages = progressRows
 			.Where(item => item.WorkflowStatus == AdmissionWorkflowInstanceStatus.Active &&
 				item.Stage.Status == AdmissionRuntimeStageStatus.Active && item.Stage.StageType == AdmissionWorkflowStageType.Assessment)
@@ -311,6 +313,22 @@ public class AdmissionPipelineReadService : ApplicationService, ITransientDepend
 	{
 		var applicationQuery = await access.GetScopedApplicationsAsync();
 		applicationQuery = (await workspace.ProjectAsync(applicationQuery)).Where(row => !row.HasReachedDecision).Select(row => row.Application);
+		if (input.DashboardWorkflowId.HasValue)
+			applicationQuery = applicationQuery.Where(row => row.WorkflowDefinitionId == input.DashboardWorkflowId);
+		if (input.DashboardStageDefinitionIds.Count > 0 && input.DashboardUnassignedStage)
+			throw new BusinessException(AdmissionApplicationErrorCodes.InvalidCurrentStage);
+		if (input.DashboardStageDefinitionIds.Count > 0)
+		{
+			var selectedStages = await stages.GetQueryableAsync();
+			var selectedIds = input.DashboardStageDefinitionIds.ToArray();
+			applicationQuery = applicationQuery.Where(row => selectedStages.Any(stage => stage.Id == row.CurrentStageInstanceId &&
+				Enumerable.Contains(selectedIds, stage.DefinitionStageId)));
+		}
+		if (input.DashboardUnassignedStage)
+		{
+			var currentStages = await stages.GetQueryableAsync();
+			applicationQuery = applicationQuery.Where(row => !currentStages.Any(stage => stage.Id == row.CurrentStageInstanceId));
+		}
 		if (input.DivisionId.HasValue)
 			applicationQuery = await LazyServiceProvider.LazyGetRequiredService<AdmissionDashboardQueryService>()
 				.ApplyAsync(applicationQuery, activeOnly: false, pendingDecisionOnly: false, divisionId: input.DivisionId);

@@ -17,7 +17,8 @@ public partial class PayrollAdjustmentWorkflow(
 	PayrollAdjustmentReader adjustmentReader,
 	IGuidGenerator guidGenerator,
 	ICurrentTenant currentTenant,
-	IAsyncQueryableExecuter asyncExecuter)
+	IAsyncQueryableExecuter asyncExecuter,
+	Statutory.SalaryTdsRuleReader tdsRules)
 	: ITransientDependency
 {
 	public async Task<PayrollAdjustmentDto> CreateAsync(

@@ -32,7 +32,7 @@ public partial class StudentModuleDashboardApi_Tests
 		var date = DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(-2), DateTimeKind.Unspecified);
 		var schoolDate = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 		DashboardAcademicPath path = null!;
-		Guid unassignedDivision = default;
+		Guid firstDivision = default, secondDivision = default, unassignedDivision = default;
 		await WithTenantAsync(async services =>
 		{
 			using var identity = services.GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity([
@@ -51,6 +51,7 @@ public partial class StudentModuleDashboardApi_Tests
 
 			var first = (await CreateDashboardDivisionAsync(services, path.StandardId, "First assigned")).Id;
 			var second = (await CreateDashboardDivisionAsync(services, path.StandardId, "Second assigned")).Id;
+			firstDivision = first; secondDivision = second;
 			unassignedDivision = (await CreateDashboardDivisionAsync(services, path.StandardId, "Not assigned")).Id;
 			await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>()
 				.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), tenant, userId: teacherId), true);
@@ -85,12 +86,30 @@ public partial class StudentModuleDashboardApi_Tests
 		var trendResponse = await teacher.GetAsync(trendUrl);
 		trendResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await trendResponse.Content.ReadAsStringAsync());
 		var trend = (await trendResponse.Content.ReadFromJsonAsync<StudentTeacherDashboardTrendDto>(JsonOptions))!;
-		trend.Points.ShouldBe([new(DateOnly.FromDateTime(date), 50d)]);
+		trend.Points.ShouldBe([new(DateOnly.FromDateTime(date), 50d) { ExpectedRegisters = 2, SubmittedRegisters = 2 }]);
 		trend.BelowTargetCount.ShouldBe(1);
 		trend.BelowTargetHref.ShouldBeNull();
+		trend.ExpectedRegisters.ShouldBe(2);
+		trend.SubmittedRegisters.ShouldBe(2);
+		trend.Present.ShouldBe(1);
+		trend.Absent.ShouldBe(1);
+		trend.ApprovedLeave.ShouldBe(0);
+		trend.Classes.Select(row => row.DivisionId).ShouldBe([firstDivision, secondDivision], ignoreOrder: true);
+		trend.Classes.All(row => row.ActiveStudents == null && row.ExpectedRegisters == 1 && row.SubmittedRegisters == 1).ShouldBeTrue();
+		trend.Classes.Single(row => row.DivisionId == firstDivision).AttendanceRate.ShouldBe(100d);
+		trend.Classes.Single(row => row.DivisionId == secondDivision).AttendanceRate.ShouldBe(0d);
+		trend.Classes.Single(row => row.DivisionId == firstDivision).ReportHref.ShouldContain($"division={firstDivision:D}");
 		var owningUrl = $"/api/students/attendance/register?academicYearId={path.YearId:D}&startDate={schoolDate}&endDate={schoolDate}&belowTargetOnly=true";
 		var scopedReport = await teacher.GetFromJsonAsync<AttendanceRegisterDto>(owningUrl + "&assignedClassesOnly=true", JsonOptions);
 		scopedReport!.TotalCount.ShouldBe(trend.BelowTargetCount);
+		trend.BelowTargetDetailsVisible.ShouldBeTrue();
+		var belowTarget = trend.BelowTargetStudents.Single();
+		belowTarget.StudentId.ShouldBe(scopedReport.Rows.Single().StudentId);
+		belowTarget.Percentage.ShouldBe(scopedReport.Rows.Single().Percentage!.Value);
+		belowTarget.LastAbsentDate.ShouldBe(DateOnly.FromDateTime(date));
+		belowTarget.Href.ShouldContain($"division={secondDivision:D}");
+		belowTarget.Href.ShouldContain("belowTarget=1");
+		trend.BelowTargetReportHref.ShouldContain("assignedOnly=1");
 		var broadReport = await teacher.GetFromJsonAsync<AttendanceRegisterDto>(owningUrl, JsonOptions);
 		broadReport!.TotalCount.ShouldBe(2);
 		var nextDay = date.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -98,6 +117,31 @@ public partial class StudentModuleDashboardApi_Tests
 		incompleteReport!.TotalCount.ShouldBe(1);
 		incompleteReport.Rows.Single().IsProvisional.ShouldBeTrue();
 		incompleteReport.Rows.Single().MissingDays.ShouldBe(1);
+		var incompleteTrend = await teacher.GetFromJsonAsync<StudentTeacherDashboardTrendDto>(trendUrl.Replace($"to={schoolDate}", $"to={nextDay}"), JsonOptions);
+		incompleteTrend!.ExpectedRegisters.ShouldBe(4);
+		incompleteTrend.SubmittedRegisters.ShouldBe(2);
+		incompleteTrend.Points.Last().Percentage.ShouldBeNull();
+		incompleteTrend.Points.Last().ExpectedRegisters.ShouldBe(2);
+		incompleteTrend.Points.Last().SubmittedRegisters.ShouldBe(0);
+		incompleteTrend.Classes.All(row => row.AttendanceRate == null).ShouldBeTrue();
+		incompleteTrend.BelowTargetStudents.Single().IsProvisional.ShouldBeTrue();
+		var divided = await teacher.GetFromJsonAsync<StudentTeacherDashboardTrendDto>(trendUrl + $"&divisionId={firstDivision:D}", JsonOptions);
+		divided!.Classes.Single().DivisionId.ShouldBe(firstDivision);
+		divided.ExpectedRegisters.ShouldBe(1);
+		divided.SubmittedRegisters.ShouldBe(1);
+		divided.Present.ShouldBe(1);
+		divided.Absent.ShouldBe(0);
+		divided.BelowTargetCount.ShouldBe(0);
+		divided.BelowTargetStudents.ShouldBeEmpty();
+		using var teacherWithDirectory = AdminClient(teacherId, P.Attendance_Reports.View, ShikshaMitraSubModulePermissions.Attendance,
+			P.Records_StudentList.View, ShikshaMitraSubModulePermissions.Records);
+		var withStrength = await teacherWithDirectory.GetFromJsonAsync<StudentTeacherDashboardTrendDto>(trendUrl, JsonOptions);
+		foreach (var row in withStrength!.Classes)
+		{
+			var ownedStudents = await teacherWithDirectory.GetFromJsonAsync<JsonElement>($"/api/students/records/directory?academicYearId={path.YearId:D}&boardId={row.BoardId:D}&educationMediumId={row.MediumId:D}&standardId={row.StandardId:D}&divisionId={row.DivisionId:D}&population=Active&activeEnrollmentOnly=true");
+			row.ActiveStudents.ShouldBe(ownedStudents.GetProperty("data").GetProperty("totalCount").GetInt32());
+			row.StudentsHref.ShouldNotBeNullOrEmpty();
+		}
 		(await teacher.GetAsync(trendUrl + $"&divisionId={unassignedDivision:D}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 }

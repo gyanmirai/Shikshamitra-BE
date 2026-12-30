@@ -15,6 +15,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -24,15 +25,18 @@ using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Diagnostics;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.ProfessionalManagement;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
+using Volo.Abp.Uow;
 using Xunit;
 
 namespace ShikshaMitra.Middleware;
@@ -50,9 +54,11 @@ public class ApiRequestTiming_Tests
 		var branding = Substitute.For<ISchoolIdentityAppService, IDisposable>();
 		var deadlines = Substitute.For<IAppraisalAppService, IDisposable>();
 		var inbox = Substitute.For<INotificationInboxAppService, IDisposable>();
+		var inquiries = Substitute.For<IAdmissionInquiryAppService, IDisposable>();
+		var applications = Substitute.For<IAdmissionApplicationAppService, IDisposable>();
 		var settings = Substitute.For<SettingManagementDbContext>(new DbContextOptionsBuilder<SettingManagementDbContext>().UseNpgsql().Options);
 		var access = Substitute.For<AccessReadDbContext>(new DbContextOptionsBuilder<AccessReadDbContext>().UseNpgsql().Options);
-		var database = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options);
+		var database = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options, null);
 		// Use an isolated, empty relational model so another test cannot have warmed it already.
 		await using var metadata = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
@@ -93,6 +99,8 @@ public class ApiRequestTiming_Tests
 			.AddScoped(_ => branding)
 			.AddScoped(_ => deadlines)
 			.AddScoped(_ => inbox)
+			.AddScoped(_ => inquiries)
+			.AddScoped(_ => applications)
 			.AddScoped<IAttendanceRegisterAppService>(_ => register)
 			.AddScoped<IPayrollPreviewRunAppService>(_ =>
 			{
@@ -100,14 +108,19 @@ public class ApiRequestTiming_Tests
 				return payroll;
 			})
 			.BuildServiceProvider();
+		var registerModel = new AttendanceRegisterModelChoice();
+		var lifetime = Substitute.For<IHostApplicationLifetime>();
+		lifetime.ApplicationStarted.Returns(new CancellationToken(true));
 		using var warmup = new HrReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
-			NullLogger<HrReadActivationWarmup>.Instance);
+			NullLogger<HrReadActivationWarmup>.Instance, registerModel, lifetime);
 
 		await warmup.StartAsync(CancellationToken.None);
 		var preparation = warmup.ExecuteTask!;
+		await warmup.AdmissionMetadataReady.WaitAsync(TimeSpan.FromSeconds(10));
 		await preparation.WaitAsync(TimeSpan.FromSeconds(10));
 		await warmup.StartAsync(CancellationToken.None);
 		warmup.ExecuteTask.ShouldBeSameAs(preparation);
+		registerModel.UseSummary().ShouldBeFalse();
 
 		Received.InOrder(() =>
 		{
@@ -145,10 +158,58 @@ public class ApiRequestTiming_Tests
 		branding.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		deadlines.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		inbox.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		inquiries.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		applications.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 
 		activations.ShouldBe(1);
 		payroll.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		register.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Summary_preparation_waits_for_start_and_skips_a_selected_regular_model(bool regularReady)
+	{
+		using var started = new CancellationTokenSource();
+		var lifetime = Substitute.For<IHostApplicationLifetime>();
+		lifetime.ApplicationStarted.Returns(started.Token);
+		var units = Substitute.For<IUnitOfWorkManager>();
+		var read = Substitute.For<IUnitOfWork>();
+		read.Items.Returns(new System.Collections.Generic.Dictionary<string, object>());
+		read.Options.Returns(new AbpUnitOfWorkOptions { IsTransactional = false });
+		units.Begin(Arg.Any<AbpUnitOfWorkOptions>(), true).Returns(read);
+		await using var metadata = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
+			.UseNpgsql().EnableServiceProviderCaching(false).Options);
+		var db = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options, null);
+		db.Model.Returns(metadata.Model);
+		await using var scope = new ServiceCollection().AddSingleton(db).BuildServiceProvider();
+		read.ServiceProvider.Returns(scope);
+		await using var provider = new ServiceCollection().AddSingleton(units).BuildServiceProvider();
+		var choice = new AttendanceRegisterModelChoice();
+		using var warmup = new HrReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
+			NullLogger<HrReadActivationWarmup>.Instance, choice, lifetime);
+		await warmup.StartAsync(CancellationToken.None);
+		await warmup.AdmissionMetadataReady.WaitAsync(TimeSpan.FromSeconds(10));
+		warmup.ExecuteTask!.IsCompleted.ShouldBeFalse();
+		_ = db.DidNotReceive().Model;
+		if (regularReady) choice.RegularModelReady();
+		await started.CancelAsync();
+		await warmup.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+		if (regularReady)
+		{
+			units.DidNotReceive().Begin(Arg.Any<AbpUnitOfWorkOptions>(), true);
+			_ = db.DidNotReceive().Model;
+			choice.UseSummary().ShouldBeFalse();
+			return;
+		}
+		_ = db.Received(1).Model;
+		metadata.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
+		AttendanceSummaryRead.IsActive(read).ShouldBeTrue();
+		await read.Received(1).CompleteAsync(Arg.Any<CancellationToken>());
+		read.Received(1).Dispose();
+		choice.RegularModelReady();
+		choice.UseSummary().ShouldBeFalse();
 	}
 
 	[Fact]

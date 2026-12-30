@@ -4,15 +4,12 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
-using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Library;
 using ShikshaMitra.Library.Catalogue;
 using ShikshaMitra.Library.Reservations;
-using ShikshaMitra.Library.Setting.BorrowingRules;
 using ShikshaMitra.Library.Setting.GeneralSetting.BookCategory;
 using ShikshaMitra.Library.Setting.Sections;
 using ShikshaMitra.Library.Shared;
-using ShikshaMitra.Students;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization.Permissions;
@@ -25,29 +22,22 @@ namespace ShikshaMitra.Library.Books;
 public partial class BookAppService(
 	IRepository<Book, Guid> bookRepository,
 	IRepository<BookCopy, Guid> bookCopyRepository,
-	LibraryCopyRetentionReader copyRetention,
-	LibraryCatalogueRevisionReader catalogueRevisions,
+	Lazy<LibraryCopyRetentionReader> copyRetention,
+	Lazy<LibraryCatalogueRevisionReader> catalogueRevisions,
 	IRepository<BookCategory, Guid> categoryRepository,
 	IRepository<LibrarySection, Guid> sectionRepository,
 	IRepository<LibraryShelf, Guid> shelfRepository,
 	IRepository<BookReservation, Guid> reservationRepository,
-	IRepository<BorrowingRule, Guid> borrowingRuleRepository,
-	IRepository<Members.LibraryMember, Guid> libraryMemberRepository,
-	IRepository<Student, Guid> studentRepository,
-	IRepository<Employee, Guid> employeeRepository,
 	ILibraryInventoryLock inventoryLock,
 	LibraryCatalogueConfigurationReader catalogueConfiguration,
 	LibraryCatalogueLabelReader catalogueLabels,
 	ILibraryAccessService libraryAccess,
-	LibraryCopyLifecycleAppService copyLifecycle,
+	Lazy<LibraryCopyLifecycleAppService> copyLifecycle,
 	IPermissionChecker permissions,
-	LibraryReservationAppService reservationLifecycle,
-	LibraryReservationCoordinator reservationCoordinator)
+	Lazy<LibraryReservationAppService> reservationLifecycle,
+	Lazy<LibraryReservationCoordinator> reservationCoordinator)
 	: ApplicationService, IBookAppService
 {
-	private const int DefaultStudentReservationLimit = 2;
-	private const int DefaultStaffReservationLimit = 3;
-
 	public async Task<PaginatedResponse<BookDto>> GetListAsync(Guid academicYearId, int page = 1, int pageSize = 10, string? search = null, string? alphabet = null)
 	{
 		await libraryAccess.GetContextAsync(academicYearId);
@@ -74,30 +64,29 @@ public partial class BookAppService(
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
 
-		var items = await AsyncExecuter.ToListAsync(
-			query
-				.OrderByDescending(x => x.CreationTime)
-				.Skip((page - 1) * pageSize)
-				.Take(pageSize));
-		var bookIds = items.Select(x => x.Id).ToList();
-		var copyQuery = await bookCopyRepository.GetQueryableAsync();
-		var copyCounts = await AsyncExecuter.ToListAsync(copyQuery
-			.Where(x => bookIds.Contains(x.BookId))
-			.GroupBy(x => x.BookId)
-			.Select(group => new { BookId = group.Key, Count = group.Count() }));
-		var countsByBook = copyCounts.ToDictionary(x => x.BookId, x => x.Count);
-		var bookDtos = ObjectMapper.Map<List<Book>, List<BookDto>>(items);
-		var labels = await catalogueLabels.ReadAsync();
-		var booksById = items.ToDictionary(book => book.Id);
-		foreach (var bookDto in bookDtos)
+		var offset = ((long)page - 1) * pageSize;
+		List<BookDto> bookDtos = [];
+		if (offset < totalCount)
 		{
-			bookDto.NumberOfCopies = countsByBook.GetValueOrDefault(bookDto.Id);
-			var source = booksById[bookDto.Id];
-			bookDto.LanguageCode = labels.LanguageCode(source);
-			bookDto.LanguageLabel = labels.LanguageLabel(source);
-			bookDto.MaterialCode = source.MaterialCode;
-			bookDto.MaterialLabel = labels.MaterialLabel(source);
-			bookDto.PriceText = LibraryCataloguePriceRules.Format(source.Price);
+			var copies = await bookCopyRepository.GetQueryableAsync();
+			bookDtos = await AsyncExecuter.ToListAsync(query
+				.OrderByDescending(book => book.CreationTime).ThenBy(book => book.Id)
+				.Skip((int)offset).Take(pageSize)
+				.Select(book => new BookDto
+				{
+					Id = book.Id, Title = book.Title, Isbn = book.Isbn, Author = book.Author,
+					Publisher = book.Publisher, Edition = book.Edition, Subject = book.Subject,
+					CategoryId = book.CategoryId, Language = (int?)book.Language, LanguageCode = book.LanguageCode,
+					MaterialCode = book.MaterialCode, ApplicableAge = book.ApplicableAge, Price = book.Price,
+					Pages = book.Pages, CoverImage = book.CoverImage,
+					NumberOfCopies = copies.Count(copy => copy.BookId == book.Id)
+				}));
+			var labels = await catalogueLabels.ReadAsync();
+			foreach (var dto in bookDtos)
+			{
+				labels.ApplyTo(dto);
+				dto.PriceText = LibraryCataloguePriceRules.Format(dto.Price);
+			}
 		}
 
 		return new PaginatedResponse<BookDto>
@@ -130,7 +119,7 @@ public partial class BookAppService(
 		var shelvesQuery = await shelfRepository.GetQueryableAsync();
 		var shelves = await AsyncExecuter.ToListAsync(shelvesQuery.Where(s => shelfIds.Contains(s.Id)));
 		var shelfLookup = shelves.ToDictionary(s => s.Id, s => s.ShelfName ?? string.Empty);
-		var retention = await copyRetention.ReadAsync(copies);
+		var retention = await copyRetention.Value.ReadAsync(copies);
 		var canUpdateCopies = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Library.AllBooks.Update);
 		var canDelete = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Library.AllBooks.Delete);
 		var deletionBlockedReason = canDelete ? await TitleRemovalBlockedReasonAsync(book.Id, retention)
@@ -250,7 +239,7 @@ public partial class BookAppService(
 		{
 			Id = entity.Id.ToString(),
 			MetadataRevision = LibraryCatalogueRevisionReader.Metadata(entity),
-			CopiesRevision = await catalogueRevisions.CopiesAsync(entity),
+			CopiesRevision = await catalogueRevisions.Value.CopiesAsync(entity),
 			Message = "Book created successfully."
 		};
 	}
@@ -263,7 +252,7 @@ public partial class BookAppService(
 		var entity = await bookRepository.GetAsync(bookId);
 		var catalogue = await catalogueConfiguration.ForWriteAsync(input.ExpectedCatalogueConfigurationRevision);
 		LibraryCatalogueRevisionReader.RequireMetadata(entity, input.ExpectedMetadataRevision);
-		if (input.Copies is { Count: > 0 }) await catalogueRevisions.RequireCopiesAsync(entity, input.ExpectedCopiesRevision);
+		if (input.Copies is { Count: > 0 }) await catalogueRevisions.Value.RequireCopiesAsync(entity, input.ExpectedCopiesRevision);
 		await EnsureCategoryAsync(input.CategoryId);
 		if (NormalizeIsbn(entity.Isbn) != NormalizeIsbn(input.Isbn) ||
 			!string.Equals(entity.Edition?.Trim(), input.Edition?.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -296,7 +285,7 @@ public partial class BookAppService(
 		await inventoryLock.AcquireAsync(CurrentTenant.Id);
 		await bookRepository.GetAsync(bookId);
 		var copies = await bookCopyRepository.GetListAsync(x => x.BookId == bookId);
-		var blockedReason = await TitleRemovalBlockedReasonAsync(bookId, await copyRetention.ReadAsync(copies));
+		var blockedReason = await TitleRemovalBlockedReasonAsync(bookId, await copyRetention.Value.ReadAsync(copies));
 		if (blockedReason != null) throw LibraryException(LibraryErrorCodes.CopyHasHistory, blockedReason);
 		await bookRepository.DeleteAsync(bookId, autoSave: true);
 	}
@@ -314,12 +303,10 @@ public partial class BookAppService(
 
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
-		var copies = await AsyncExecuter.ToListAsync(
-			query
-				.OrderBy(x => x.CopyNumber)
-				.Skip((page - 1) * pageSize)
-				.Take(pageSize));
-		var retention = await copyRetention.ReadAsync(copies);
+		var offset = ((long)page - 1) * pageSize;
+		List<BookCopy> copies = offset >= totalCount ? [] : await AsyncExecuter.ToListAsync(query
+			.OrderBy(x => x.CopyNumber).ThenBy(x => x.Id).Skip((int)offset).Take(pageSize));
+		var retention = await copyRetention.Value.ReadAsync(copies);
 		var canUpdateCopies = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Library.AllBooks.Update);
 
 		return new PaginatedResponse<BookCopyDto>
@@ -394,12 +381,12 @@ public partial class BookAppService(
 		await libraryAccess.GetContextAsync();
 		await inventoryLock.AcquireAsync(CurrentTenant.Id);
 		var book = await bookRepository.GetAsync(bookId);
-		await catalogueRevisions.RequireCopiesAsync(book, input.ExpectedCopiesRevision);
+		await catalogueRevisions.Value.RequireCopiesAsync(book, input.ExpectedCopiesRevision);
 		var copies = NormalizeCopyItems(input.Copies);
 		await ReconcileCopiesAsync(bookId, copies);
 		book.NumberOfCopies = copies.Count;
 		await bookRepository.UpdateAsync(book, autoSave: true);
-		await reservationCoordinator.RebalanceAsync(bookId);
+		await reservationCoordinator.Value.RebalanceAsync(bookId);
 
 		return await CatalogueUpdatedResponseAsync(book, "Book copies updated successfully.");
 	}
@@ -407,7 +394,7 @@ public partial class BookAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Library.AllBooks.Update)]
 	public async Task<GenericUpdatedResponse> UpdateCopyStatusAsync(Guid bookId, string accessionNumber, UpdateBookCopyStatusRequest input)
 	{
-		var copy = await copyLifecycle.UpdateLegacyStatusAsync(bookId, accessionNumber, input);
+		var copy = await copyLifecycle.Value.UpdateLegacyStatusAsync(bookId, accessionNumber, input);
 
 		return new GenericUpdatedResponse
 		{
@@ -417,15 +404,15 @@ public partial class BookAppService(
 	}
 
 	public Task<PaginatedResponse<BookReservationDto>> GetReservationsAsync(Guid bookId, int page = 1, int pageSize = 20) =>
-		reservationLifecycle.GetLegacyListAsync(bookId, page, pageSize);
+		reservationLifecycle.Value.GetLegacyListAsync(bookId, page, pageSize);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Library.IssueReturn.Reserve)]
 	public Task<GenericCreatedResponse> ReserveAsync(Guid bookId, CreateBookReservationRequest input) =>
-		reservationLifecycle.CreateLegacyAsync(bookId, input);
+		reservationLifecycle.Value.CreateLegacyAsync(bookId, input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Library.IssueReturn.Reserve)]
 	public Task DeleteReservationAsync(Guid bookId, Guid reservationId) =>
-		reservationLifecycle.CancelLegacyAsync(bookId, reservationId);
+		reservationLifecycle.Value.CancelLegacyAsync(bookId, reservationId);
 
 	private Guid EnsureAcademicYear(Guid? academicYearId)
 	{
@@ -532,62 +519,6 @@ public partial class BookAppService(
 				throw LibraryException(LibraryErrorCodes.InvalidShelfConfiguration, "Selected shelf does not belong to the selected section.");
 			}
 		}
-	}
-
-	private async Task<BookCopy?> FindCopyAsync(Guid bookId, string accessionNumber)
-	{
-		await bookRepository.GetAsync(bookId);
-		var normalizedAccession = NormalizeAccession(accessionNumber).ToUpperInvariant();
-		var query = await bookCopyRepository.GetQueryableAsync();
-		return await AsyncExecuter.FirstOrDefaultAsync(
-			query.Where(x => x.BookId == bookId && x.NormalizedAccessionNumber == normalizedAccession));
-	}
-
-	private async Task<(int MaxBooksAtTime, int ReservationLimit)> GetBorrowingRuleAsync(Guid? academicYearId, int memberRole)
-	{
-		if (!academicYearId.HasValue)
-		{
-			return memberRole == 0 ? (3, DefaultStudentReservationLimit) : (5, DefaultStaffReservationLimit);
-		}
-
-		var query = await borrowingRuleRepository.GetQueryableAsync();
-		var rule = await AsyncExecuter.FirstOrDefaultAsync(
-			query.Where(x => x.AcademicYearId == academicYearId.Value && x.Role == memberRole));
-
-		if (rule == null)
-		{
-			return memberRole == 0 ? (3, DefaultStudentReservationLimit) : (5, DefaultStaffReservationLimit);
-		}
-
-		return (rule.MaxBooksAtTime, rule.ReservationLimit);
-	}
-
-	private async Task<int> ResolveActiveMemberRoleAsync(Guid memberId)
-	{
-		var student = await studentRepository.FindAsync(memberId);
-		if (student != null)
-		{
-			var libraryMember = await libraryMemberRepository.FindAsync(x => x.StudentId == student.Id);
-			if (student.AdditionalDetail?.IsLibraryMember == true && libraryMember?.IsActive != false)
-			{
-				return 0;
-			}
-
-			throw LibraryException(LibraryErrorCodes.MemberInactive, "Student is not an active library member.");
-		}
-
-		var employee = await employeeRepository.FindAsync(memberId);
-		if (employee != null)
-		{
-			if (employee.AdditionalDetails?.LibraryMember == true)
-			{
-				return 1;
-			}
-
-			throw LibraryException(LibraryErrorCodes.MemberInactive, "Staff member is not an active library member.");
-		}
-
-		throw LibraryException(LibraryErrorCodes.MemberNotFound, "Library member was not found.");
 	}
 
 	private static List<BookCopyItem> NormalizeCopyItems(IEnumerable<BookCopyItem>? copies)

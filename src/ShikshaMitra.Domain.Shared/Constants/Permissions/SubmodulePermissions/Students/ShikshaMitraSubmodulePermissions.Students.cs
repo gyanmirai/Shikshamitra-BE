@@ -78,7 +78,6 @@ public static partial class ShikshaMitraSubmodulePermissions
 			{ "Students.Records.Certificates", new SubmoduleInfo(Records_Certificates.All, Records_Certificates.DisplayNames) },
 			{ "Students.Records.CertificateTemplates", new SubmoduleInfo(Records_CertificateTemplates.All, Records_CertificateTemplates.DisplayNames) },
 			{ "Students.Records.Reports", new SubmoduleInfo(Records_Reports.All, Records_Reports.DisplayNames) },
-			{ "Students.Records.Settings", new SubmoduleInfo(Records_Settings.All, Records_Settings.DisplayNames) },
 
 			// Attendance submodules (defined in Students.Attendance.cs)
 			{ "Students.Attendance.MarkAttendance", new SubmoduleInfo(Attendance_MarkAttendance.All, Attendance_MarkAttendance.DisplayNames) },

@@ -16,7 +16,7 @@ using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermi
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public class PayrollReviewSheetSource(PayrollApprovalAccess access, PayrollSubmissionWorkflow submissions,
+public class PayrollReviewSheetSource(PayrollApprovalAccess access, PayrollSubmissionReader submissions,
 	PayrollSubmissionEvidence evidence, PayrollPreviewRunAppService previews, IPayrollInputRevisionStore revisions,
 	IRepository<PayrollEmployeeClaim, Guid> claims, IAsyncQueryableExecuter queries, IDataProtectionProvider protection,
 	IUnitOfWorkManager units)

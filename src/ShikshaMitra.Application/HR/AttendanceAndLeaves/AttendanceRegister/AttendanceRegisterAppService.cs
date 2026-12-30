@@ -4,13 +4,15 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View)]
 public class AttendanceRegisterAppService(
-	AttendanceRegisterReader registerReader)
+	AttendanceRegisterReader registerReader,
+	AttendanceRegisterModelChoice modelChoice)
 	: ApplicationService, IAttendanceRegisterAppService
 {
 	private AttendanceRegisterAdjustmentWorkflow Adjustments =>
@@ -19,8 +21,18 @@ public class AttendanceRegisterAppService(
 	public Task<AttendanceRegisterResponse> GetAsync(GetAttendanceRegisterInput input) =>
 		registerReader.GetAsync(input);
 
-	public Task<GroupedAttendanceRegisterResponse> GetGroupedAsync(GetGroupedAttendanceRegisterInput input) =>
-		registerReader.GetGroupedAsync(input);
+	public async Task<GroupedAttendanceRegisterResponse> GetGroupedAsync(GetGroupedAttendanceRegisterInput input)
+	{
+		if (input.IncludeDays || CurrentUnitOfWork?.Options.IsTransactional == true || !modelChoice.UseSummary())
+			return await registerReader.GetGroupedAsync(input);
+
+		// Keep this model local to the materialized response, including all its joins.
+		// Never split an existing transaction or move day details onto the summary model.
+		using var read = AttendanceSummaryRead.Begin(UnitOfWorkManager);
+		var page = await registerReader.GetGroupedAsync(input);
+		await read.CompleteAsync();
+		return page;
+	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.Add)]
 	public Task<AttendanceRegisterAdjustmentResult> AdjustAsync(AttendanceRegisterAdjustRequest input) =>

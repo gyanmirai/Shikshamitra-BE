@@ -35,12 +35,13 @@ using Volo.Abp.MultiTenancy;
 using Volo.Abp.TenantManagement;
 using Volo.Abp.Uow;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace ShikshaMitra.HR.Payroll;
 
 [Collection(ApiTestCollection.Name)]
 [Trait("Database", "PostgreSQL")]
-public partial class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory factory)
+public partial class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory factory, ITestOutputHelper output)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<PayrollApprovalPostgresTestFactory>
 {
 	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
@@ -325,6 +326,7 @@ public partial class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFa
 		missing.RecommendedId.ShouldBeNull();
 		missing.Summary.ShouldBe(expanded);
 		await CheckLargeStaffPageAsync(first.Id, ids[0]);
+		await CheckPendingEvidenceAsync(month, academicYearId, settings.Version);
 
 		static IQueryable<Employee> EligibleStaff(ShikshaMitraDbContext db) =>
 			db.Set<Employee>().Where(x => x.DateOfJoining < new DateOnly(2027, 1, 1)
@@ -424,6 +426,14 @@ public sealed class PayrollApprovalPostgresTestFactory : PayrollPostgresTestFact
 {
 	internal const string ConnectionKey = "PAYROLL_APPROVAL_TEST_POSTGRES";
 	protected override string ConnectionVariable => ConnectionKey;
+	internal ApprovalEvidenceProbe EvidenceProbe { get; } = new();
+
+	protected override void ConfigureTestDatabase(IServiceCollection services)
+	{
+		base.ConfigureTestDatabase(services);
+		services.Configure<AbpDbContextOptions>(options => options.PreConfigure(context =>
+			context.DbContextOptions.AddInterceptors(EvidenceProbe)));
+	}
 
 	protected override void ConfigureWebHost(IWebHostBuilder builder)
 	{

@@ -35,6 +35,9 @@ public class StudentOnboardingListInput : PagedAndSortedResultRequestDto
 	public bool? PhysicalOriginalsPending { get; set; }
 	public string? PendingTask { get; set; }
 	public string? DashboardQueue { get; set; }
+	[System.ComponentModel.DataAnnotations.MaxLength(32)] public string? DashboardActivity { get; set; }
+	public DateOnly? ActivityFrom { get; set; }
+	public DateOnly? ActivityTo { get; set; }
 }
 
 public class StudentOnboardingFilterOptionDto : EntityDto<Guid>

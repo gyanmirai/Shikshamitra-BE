@@ -12,13 +12,14 @@ public sealed record PayrollComputedLineItem(
 	decimal Amount)
 {
 	public decimal? FullMonthAmount { get; init; }
+	public StatutoryWageTreatment? WageTreatment { get; init; }
 }
 
 public sealed record PayrollComputedEmployerContribution(
 	string Name,
 	decimal Amount,
 	Guid RuleId,
-	int RuleVersion);
+	int RuleVersion, string SemanticType);
 
 public sealed record PayrollStatutoryRuleSet(
 	ProvidentFund? ProvidentFund,
@@ -28,6 +29,7 @@ public sealed record PayrollStatutoryRuleSet(
 	Guid? EsiConfigurationId = null)
 {
 	public PayrollStatutoryProfile? StatutoryProfile { get; init; }
+	public IReadOnlyDictionary<Guid, StatutoryWageTreatment>? WageTreatments { get; init; }
 	public PfWagePeriod? PfPeriod { get; init; }
 	public bool PfHandledExternally { get; init; }
 

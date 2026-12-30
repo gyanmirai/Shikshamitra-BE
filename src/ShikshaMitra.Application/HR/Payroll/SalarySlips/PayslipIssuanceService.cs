@@ -7,6 +7,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.SalaryPayments;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Data;
@@ -20,6 +21,7 @@ public partial class PayslipIssuanceService(
 	IRepository<PayslipSettings, Guid> settings,
 	IEmployeeRepository employees,
 	IEmployeePayrollDetailsRepository payrollDetails,
+	ISalaryPaymentProtection paymentProtection,
 	SalarySlipSnapshotReader snapshots,
 	HrAttendanceTimeZoneStore timeZones,
 	IPayrollInputRevisionStore revisions,
@@ -78,6 +80,7 @@ public partial class PayslipIssuanceService(
 			slip.MonthYear, 1, dto.ProcessedDate, CurrentUser.Id, JsonSerializer.Serialize(dto), bytes,
 			correctionBasisVersion: basis?.Version,
 			correctionBasisJson: basis is null ? null : JsonSerializer.Serialize(basis with { RootSourceDocumentId = documentId }));
+		SalaryBankReview.Capture(document, details, paymentProtection);
 		await documents.InsertAsync(document, autoSave: false);
 		if (school.AutomaticEmail) await deliveryQueue.QueueAsync(document, document.Id, automatic: true,
 			fromPayrollLock ? ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock
@@ -117,6 +120,7 @@ public partial class PayslipIssuanceService(
 	public async Task<PayslipDocument> IssueCorrectionAsync(SalarySlip slip, PayslipDocument previous,
 		Guid requestId, string reason)
 	{
+		slip.EnsureNoPaymentException();
 		if (slip.Status != SalarySlipStatus.Finalized || (await GetCurrentAsync(slip.Id)).Id != previous.Id)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		await deliveryQueue.EnsureDocumentCanChangeAsync(previous.Id);
@@ -134,6 +138,7 @@ public partial class PayslipIssuanceService(
 			slip.MonthYear, dto.DocumentRevision.Value, dto.ProcessedDate, CurrentUser.Id,
 			JsonSerializer.Serialize(dto), pdfService.Generate(model), previous.Id, reason, requestId,
 			previous.CorrectionBasisVersion, previous.CorrectionBasisJson);
+		SalaryBankReview.Capture(document, details, paymentProtection);
 		await documents.InsertAsync(document);
 		// Whoever completes a correction holds the lock permission, but an approver may not be able to generate payslips.
 		if (school.AutomaticEmail) await deliveryQueue.QueueAsync(document, document.Id, automatic: true,

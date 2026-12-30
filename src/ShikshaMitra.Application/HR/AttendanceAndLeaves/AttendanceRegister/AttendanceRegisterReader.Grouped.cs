@@ -24,7 +24,7 @@ public partial class AttendanceRegisterReader
 		var size = NormalizeMaxResultCount(input.MaxResultCount);
 		var offset = Math.Max(input.SkipCount, 0);
 		var page = register.Groups.Skip(offset).Take(size).ToList();
-		var stageNames = await lookupReader.BuildStageNameLookupAsync(StageIds(page));
+		var stageNames = await rowReader.Lookups.BuildStageNameLookupAsync(StageIds(page));
 		if (input.IncludeDays && includeTiming) await timingReader.EnrichAsync(page.SelectMany(group => group.RawDays).ToList());
 		return BuildGroupedPage(register, page, stageNames, offset, size, includeDays: input.IncludeDays);
 	}
@@ -36,7 +36,7 @@ public partial class AttendanceRegisterReader
 		if (register.Groups.Count > populationLimit)
 			throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 
-		var allStageNames = await lookupReader.BuildStageNameLookupAsync(StageIds(register.Groups));
+		var allStageNames = await rowReader.Lookups.BuildStageNameLookupAsync(StageIds(register.Groups));
 		return new CapturedRegisterPages(Page, Enrich);
 
 		GroupedAttendanceRegisterResponse Page(int offset, int size)
@@ -59,28 +59,16 @@ public partial class AttendanceRegisterReader
 	private async Task<GroupedRegister> ReadGroupedRegisterAsync(GetGroupedAttendanceRegisterInput input)
 	{
 		var batches = await LoadScopedBatchesAsync(input, aggregate: !input.IncludeDays);
-		var months = batches.Dates.DistinctBy(date => (date.Year, date.Month)).ToArray();
-		var lockLookup = await lockReader.BuildLockLookupAsync(
-			batches.EmployeeIds.SelectMany(id => months.Select(date => (id, date))));
-		var allDayLocks = await lockReader.BuildDayLockLookupAsync(batches.Dates);
+		var (lockLookup, allDayLocks) = await lockReader.ReadRegisterLocksAsync(batches.EmployeeIds, batches.Dates);
 		// The builder yields each employee once in date order. Summary requests can
 		// release the daily rows before processing the next employee.
-		var groupedRows = batches.Rows
+		var groups = batches.Rows
 			.Select(rows => ApplyPayrollStateFilter(rows, lockLookup, input.PayrollState))
 			.Where(rows => rows.Count != 0)
 			.Select(rows => BuildGroupedEmployee(rows, lockLookup, allDayLocks, input.IncludeDays))
 			.Concat(batches.Summaries?.Groups(lockLookup, allDayLocks) ?? [])
-			.Where(group => MatchesExceptionFilter(group, input.ExceptionFilter))
-			.OrderByDescending(group => group.HasExceptions)
-			.ThenByDescending(group => group.Absent)
-			.ThenByDescending(group => group.MissingPunch)
-			.ThenByDescending(group => group.HalfDay)
-			.ThenByDescending(group => group.Locked)
-			.ThenBy(group => group.EmployeeName)
-			.ThenBy(group => group.EmployeeId)
-			.ToList();
-
-		groupedRows = AttendanceRegisterOrdering.Apply(groupedRows, input.Sorting);
+			.Where(group => MatchesExceptionFilter(group, input.ExceptionFilter));
+		var groupedRows = AttendanceRegisterOrdering.Apply(groups, input.Sorting);
 		return new(groupedRows, lockLookup, allDayLocks, SummarizeGroups(groupedRows));
 	}
 

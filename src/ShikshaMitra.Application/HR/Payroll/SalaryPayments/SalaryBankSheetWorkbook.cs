@@ -69,6 +69,7 @@ internal static class SalaryBankSheetWorkbook
 	private static string Describe(string? issue) => issue switch
 	{
 		SalaryBankSheetIssues.CorrectionPending => "A payslip correction is pending.",
+		SalaryBankSheetIssues.ExceptionPending => "A payment exception is pending.",
 		SalaryBankSheetIssues.NothingToPay => "Net pay is zero.",
 		SalaryBankSheetIssues.BankDetailsMissing => "Bank details are missing.",
 		SalaryBankSheetIssues.AccountHolderMissing => "The account holder name is missing.",

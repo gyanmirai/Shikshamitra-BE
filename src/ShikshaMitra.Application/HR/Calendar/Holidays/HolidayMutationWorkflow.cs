@@ -14,6 +14,7 @@ namespace ShikshaMitra.Application.HR.Calendar.Holidays;
 
 [RemoteService(false)]
 public class HolidayMutationWorkflow(
+	ShikshaMitra.HR.HrSchoolClock schoolClock,
 	IHolidayRepository holidayRepository,
 	IHolidayTypeRepository holidayTypeRepository,
 	HolidayReadService holidayReadService,
@@ -40,7 +41,7 @@ public class HolidayMutationWorkflow(
 
 		await holidayRepository.InsertAsync(holiday);
 		var holidayDto = ObjectMapper.Map<Holiday, HolidayDto>(holiday);
-		holidayDto.Status = (int)holiday.GetStatus(CurrentBusinessDate());
+		holidayDto.Status = (int)holiday.GetStatus(await schoolClock.TodayAsync());
 		await holidayReadService.PopulateHolidayTypeAsync(holidayDto);
 		return holidayDto;
 	}
@@ -64,7 +65,7 @@ public class HolidayMutationWorkflow(
 
 		await holidayRepository.UpdateAsync(holiday);
 		var holidayDto = ObjectMapper.Map<Holiday, HolidayDto>(holiday);
-		holidayDto.Status = (int)holiday.GetStatus(CurrentBusinessDate());
+		holidayDto.Status = (int)holiday.GetStatus(await schoolClock.TodayAsync());
 		await holidayReadService.PopulateHolidayTypeAsync(holidayDto);
 		return holidayDto;
 	}
@@ -85,6 +86,4 @@ public class HolidayMutationWorkflow(
 		}
 	}
 
-	private DateOnly CurrentBusinessDate() =>
-		DateOnly.FromDateTime(Clock.Now);
 }

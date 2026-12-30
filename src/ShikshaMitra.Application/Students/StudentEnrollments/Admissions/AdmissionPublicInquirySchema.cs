@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -108,50 +107,7 @@ internal static class AdmissionPublicInquirySchema
 	}
 
 	private static bool EvaluateOmitted(JsonObject condition, string code, string value)
-	{
-		var operation = condition["operator"]?.GetValue<string>()?.ToLowerInvariant();
-		if (value.Length == 0 && operation is "greaterthan" or "greaterthanorequal" or "lessthan" or "lessthanorequal")
-		{
-			// FE Number('') is zero. Restrict this compatibility rule to omitted list leaves;
-			// ordinary staff and runtime numeric evaluation keeps its existing contract.
-			var expected = JavaScriptText(condition["value"]);
-			if (!TryNumber(expected, out var number)) return false;
-			return operation switch
-			{
-				"greaterthan" => 0 > number,
-				"greaterthanorequal" => 0 >= number,
-				"lessthan" => 0 < number,
-				_ => 0 <= number
-			};
-		}
-		return new AdmissionWorkflowConditionEvaluator().Evaluate(condition.ToJsonString(), new Dictionary<string, string> { [code] = value });
-	}
-
-	private static string JavaScriptText(JsonNode? value)
-	{
-		var text = value switch
-		{
-			null => string.Empty,
-			JsonValue scalar when scalar.TryGetValue<string>(out var str) => str,
-			JsonArray array => string.Join(",", array.Select(JavaScriptText)),
-			JsonObject => "[object Object]",
-			_ => value.ToJsonString()
-		};
-		if (text.StartsWith('"')) text = text[1..];
-		if (text.EndsWith('"')) text = text[..^1];
-		return text;
-	}
-
-	private static bool TryNumber(string text, out double number)
-	{
-		text = text.Trim();
-		if (text.Length == 0) { number = 0; return true; }
-		if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && ulong.TryParse(text[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hex))
-		{
-			number = hex; return true;
-		}
-		return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number) && double.IsFinite(number);
-	}
+		=> new AdmissionWorkflowConditionEvaluator().Evaluate(condition.ToJsonString(), new Dictionary<string, string> { [code] = value });
 
 	private static BusinessException InvalidSnapshot() => new(AdmissionFormInheritanceErrorCodes.InvalidSnapshot,
 		"The captured public Inquiry form cannot be read. Review the Inquiry before starting Registration.");

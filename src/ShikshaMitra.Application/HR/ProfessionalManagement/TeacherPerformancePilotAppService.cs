@@ -20,7 +20,7 @@ using Permissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePerm
 namespace ShikshaMitra.HR.ProfessionalManagement;
 
 [Authorize, RemoteService(false), DisableAuditing, UnitOfWork(true)]
-public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAccess access,
+public partial class TeacherPerformancePilotAppService(HrSchoolClock schoolClock, TeacherPerformancePilotAccess access,
 	IRepository<AcademicYear, Guid> years, IRepository<TeacherPilotCohort, Guid> cohorts,
 	Lazy<IRepository<TeacherPilotMember, Guid>> members, Lazy<IRepository<TeacherGrowthPlan, Guid>> plans,
 	Lazy<IRepository<TeacherCpdClaim, Guid>> claims, Lazy<IRepository<TeacherCpdVerification, Guid>> decisions,
@@ -103,7 +103,7 @@ public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAc
 
 	private async Task<AcademicYear?> CurrentYearAsync(TeacherPilotActor actor)
 	{
-		var today = Today().ToDateTime(TimeOnly.MinValue);
+		var today = (await schoolClock.ReadAsync()).LocalDate;
 		var tomorrow = today.AddDays(1);
 		return await AsyncExecuter.FirstOrDefaultAsync((await years.GetQueryableAsync())
 			.Where(x => x.TenantId == actor.TenantId && x.StartDate < tomorrow && x.EndDate >= today)
@@ -166,5 +166,4 @@ public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAc
 	private async Task<PagedResultDto<T>> PageAsync<T>(IQueryable<T> query, TeacherPilotPageInput page) =>
 		new(await AsyncExecuter.LongCountAsync(query), await AsyncExecuter.ToListAsync(query.Skip(page.SkipCount).Take(page.MaxResultCount)));
 
-	private DateOnly Today() => DateOnly.FromDateTime(new DateTimeOffset(Clock.Now.ToUniversalTime()).ToOffset(TimeSpan.FromMinutes(330)).DateTime);
 }

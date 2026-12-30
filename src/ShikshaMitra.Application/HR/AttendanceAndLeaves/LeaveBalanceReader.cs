@@ -21,7 +21,7 @@ public class LeaveBalanceReader(
 	LeaveActorAccessService leaveActorAccessService,
 	HrPolicyResolver hrPolicyResolver,
 	LeaveCarryForwardBalanceReader carryForwardBalanceReader,
-	IClock clock)
+	HrSchoolClock schoolClock)
 	: ITransientDependency
 {
 	public async Task<LeaveBalanceListDto> GetBalancesAsync(Guid academicYearId, Guid? forEmployeeId)
@@ -46,7 +46,7 @@ public class LeaveBalanceReader(
 		var targetEmployee = await employeeRepository.GetAsync(targetId);
 		using var policies = hrPolicyResolver.BeginReadBatch([targetEmployee], restrictAssignmentsToPage: true);
 		using var calendars = leaveBalanceUnitService.BeginCalendarReadBatch([targetEmployee]);
-		return await CalculateAsync(academicYear, targetEmployee);
+		return await CalculateAsync(academicYear, targetEmployee, (await schoolClock.ReadAsync()).LocalDate);
 	}
 
 	internal async Task<Dictionary<Guid, LeaveBalanceListDto>> GetBalancesForAuthorizedEmployeesAsync(Guid academicYearId, List<Employee> employees)
@@ -58,15 +58,16 @@ public class LeaveBalanceReader(
 		using var carry = await carryForwardBalanceReader.BeginReadBatchAsync(ids, academicYearId);
 		using var calendars = leaveBalanceUnitService.BeginCalendarReadBatch(employees);
 		var result = new Dictionary<Guid, LeaveBalanceListDto>();
-		foreach (var employee in employees) result[employee.Id] = await CalculateAsync(year, employee);
+		var today = (await schoolClock.ReadAsync()).LocalDate;
+		foreach (var employee in employees) result[employee.Id] = await CalculateAsync(year, employee, today);
 		return result;
 	}
-	private async Task<LeaveBalanceListDto> CalculateAsync(AcademicYear academicYear, Employee targetEmployee)
+	private async Task<LeaveBalanceListDto> CalculateAsync(AcademicYear academicYear, Employee targetEmployee, DateTime today)
 	{
 		var targetId = targetEmployee.Id;
 		var academicYearId = academicYear.Id;
 
-		var asOf = clock.Now.Date;
+		var asOf = today;
 		if (asOf < academicYear.StartDate.Date) asOf = academicYear.StartDate.Date;
 		if (asOf > academicYear.EndDate.Date) asOf = academicYear.EndDate.Date;
 		var resolved = await hrPolicyResolver.ResolveAsync(
@@ -99,7 +100,7 @@ public class LeaveBalanceReader(
 				academicYear.StartDate,
 				academicYear.EndDate,
 				targetEmployee.DateOfJoining,
-				clock.Now.Date);
+				today);
 			var remaining = rule.IsUnlimited
 				? null
 				: (decimal?) ((accrued ?? 0m) + carryIn - used);

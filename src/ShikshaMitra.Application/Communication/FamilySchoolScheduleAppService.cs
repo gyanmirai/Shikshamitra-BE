@@ -59,6 +59,38 @@ public class FamilySchoolScheduleAppService(IRepository<SchoolSchedule, Guid> sc
 			.ThenBy(row => row.Slot.Key).Select(row => Map(row, studentId, links, categories, organizers)).ToList());
 	}
 
+	public async Task<FamilySchoolSchedulePage> GetPastAsync(Guid studentId, DateOnly before, int page, int pageSize)
+	{
+		if (before.Year < 1900 || before > DateOnly.FromDateTime(Now.UtcDateTime).AddDays(1) || page < 1 || pageSize is < 1 or > 50)
+			throw SchoolScheduleRecurrence.Invalid("Select a valid history date and page size.");
+		var links = await RequireChildAsync(studentId);
+		var user = UserId;
+		var entries = await AsyncExecuter.ToListAsync((await schedules.GetQueryableAsync()).Where(entry =>
+			entry.TenantId == CurrentTenant.Id && entry.Scheduled && entry.InviteeUserIds.Contains(user)));
+		var rows = new List<FamilyOccurrence>();
+		var from = new DateTimeOffset(1899, 1, 1, 0, 0, 0, TimeSpan.Zero);
+		var cutoff = before.ToDateTime(TimeOnly.MinValue);
+		var to = new DateTimeOffset(cutoff, TimeSpan.Zero).AddDays(2);
+		foreach (var entry in entries)
+		{
+			var state = SchoolScheduleState.Read(entry);
+			foreach (var (slot, cancelled) in state.CalendarDates(from, to, includeCancelled: true))
+			{
+				var zone = SchoolScheduleRecurrence.GetZone(FormFor(state, slot.Key).TimeZone);
+				if (TimeZoneInfo.ConvertTime(slot.End, zone).DateTime > cutoff) continue;
+				var invitation = FindInvitation(state, slot.Key, studentId, links);
+				if (invitation is not null) rows.Add(new(entry, state, slot, cancelled, invitation));
+			}
+		}
+		var current = Math.Min(page, Math.Max(1, (int)Math.Ceiling(rows.Count / (double)pageSize)));
+		var selected = rows.OrderByDescending(row => row.Slot.Start).ThenBy(row => row.Entry.Id)
+			.ThenBy(row => row.Slot.Key).Skip((current - 1) * pageSize).Take(pageSize).ToList();
+		var categories = await GetCategoriesAsync(selected.Select(row => FormFor(row.State, row.Slot.Key)));
+		var organizers = await GetOrganizersAsync(selected.Select(row => row.Entry.OrganizerId));
+		return new FamilySchoolSchedulePage(selected.Select(row => Map(row, studentId, links, categories, organizers)).ToList(),
+			current, pageSize, rows.Count);
+	}
+
 	public async Task<FamilySchoolScheduleItem> GetAsync(Guid id, Guid studentId, string occurrenceKey)
 	{
 		var links = await RequireChildAsync(studentId);

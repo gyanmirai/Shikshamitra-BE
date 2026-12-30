@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-27
+updated_on: 2026-12-28
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -47,7 +47,7 @@ The application service requires an active current-tenant identity and at least 
 The response contains configuration status and academic-year choices, without employee records, compensation amounts, or protected configuration details.
 Omitting the academic year reports year-specific checks as unknown and offers existing tenant years; a foreign or nonexistent year returns 404.
 Checks cover usable shifts, explicitly approved employee roles for both staff groups, unique active default policies and referenced calendars, valid active earnings, and at least one usable active salary template with its required dependencies.
-The `pf-coverage` check in the `salary` step also requires a non-cancelled current-tenant PF coverage record effective by the current school month in Asia/Kolkata.
+The `pf-coverage` check in the `salary` step also requires a non-cancelled current-tenant PF coverage record effective by the current school month in the configured time zone (default Asia/Kolkata).
 Either Covered or Not covered satisfies this configuration check; it does not require PF enrollment or change PF calculations.
 If the school is covered, the salary step also requires an active PF rule effective on the first day of the current school month.
 Missing coverage keeps `isReady=false`, even when the salary template is usable.
@@ -240,7 +240,7 @@ Onboarding finalization validates the selected family and additional details, in
 Work experience PUT replaces the full list, with `[]` clearing history.
 Each row requires organization (`mediumStageName`), designation and a start date.
 An optional end date can equal the start date and cannot precede it (`HR:Employee:010046`).
-Both dates use the written calendar day and cannot exceed today's date in Asia/Kolkata.
+Both dates use the written calendar day and cannot exceed today's date in the school time zone.
 One invalid row rejects the entire list.
 Onboarding submission and finalization use the same work history rules.
 New entries store optional city, state and country separately, including their punctuation and ISO codes.
@@ -571,7 +571,8 @@ The decision marks only the requested month as changed, and other months read it
 Repeating the same reason is safe.
 `HR:Payroll:030055` means the reason is missing and `HR:Payroll:030056` means the row is not waiting for TDS review.
 The estimate adds pay, TDS and decisions from the same person's earlier employment records in the tax year, and a month without earnings needs no review.
-`TDS_REVIEW_REQUIRED` in `IssueCodes` blocks locking, while `TDS_RULES_UNAVAILABLE` is only a warning.
+`TDS_REVIEW_REQUIRED` and `TDS_RULES_UNAVAILABLE` in `IssueCodes` block locking.
+For a tax year without supported rules, enter manual TDS or record a valid no-TDS-due reason for that year.
 The full payroll register returns `readiness.payslipSchoolDetailsReady` and blocks lock readiness when the required payslip settings or institute address are missing. Finalization independently revalidates school details.
 
 PF and professional-tax application services enforce their existing View, Add and Delete actions for direct calls as well as HTTP requests; Add does not require View.
@@ -647,6 +648,7 @@ Finalized employees are excluded before recalculation.
 | `PUT /api/payroll/run/approval-settings/sections` | Requires ManageWorkflow, school-wide scope, a reason and the expected settings version. Maps each academic section to one tenant role. An empty configuration returns to manual finalization once open section reviews have been resolved. |
 | `GET /api/payroll/run/submissions/summary` | Requires Run Payroll View and checks current access to every batch member for `month` and `academicYearId`. Returns only `totalCount`, `pendingSections`, `pendingApprovals` and `hasCorrections`. |
 | `GET /api/payroll/run/submissions/page` | Returns authorized batches newest first with a stable ID tiebreaker, a summary, page offset and recommended decision. `focusId` locates a permitted submission. `sectionsOnly`, `cycleId` and `latestOnly` narrow progress views. |
+| `GET /api/payroll/run/submissions/{id}/return-roster?version=` | Requires the current reviewer or approver with return authority over the whole pending batch and the expected version. Returns compact submission metadata, totalCount and employee IDs, names, identifiers and review sections for the complete picker. A stale batch or version returns `PAYROLL_SUBMISSION_VERSION_CONFLICT`. |
 | `GET /api/payroll/run/submissions/{id}/staff` | Authorizes and verifies the entire batch before staff search, ordering and paging. `totalCount` counts matches and `submission.staffCount` covers the decision. Attendance-only users cannot sort by net pay. |
 | `GET /api/payroll/run/submissions` and `GET /api/payroll/run/submissions/{id}` | Show batches to currently authorized participants who cover every employee in the batch. The read may mark evidence stale in the response while preserving the saved state. |
 | `GET /api/payroll/run/submissions/{id}/undecided-leave` | Uses the same access as reading the batch. Lists undecided leave for the batch’s staff and month without changing the batch. |
@@ -751,7 +753,7 @@ Unknown school registration facts remain empty and do not block salary calculati
 PUT /api/payroll/statutory-schemes/esi/configuration saves enabled status, registration facts, and earning-treatment changes with a concurrency stamp and idempotency key.
 Saving requires Edit, Activate and ConfigureCalculation permissions plus HR-wide scope.
 There are no draft-preview, schedule, or cancellation commands in this configuration flow.
-The effective month defaults to the current Asia/Kolkata payroll month. Initial setup and subsequent changes can use an older month only when no locked payroll snapshot or finalized/paid payslip exists from that month onward. The full later horizon is protected because contribution-period continuity can depend on earlier months; a later configuration version does not remove that safeguard. Rejection returns `HR:Payroll:EsiConfigurationLocked` (409) before configuration history changes.
+The effective month defaults to the current school payroll month. Initial setup and subsequent changes can use an older month only when no locked payroll snapshot or finalized/paid payslip exists from that month onward. The full later horizon is protected because contribution-period continuity can depend on earlier months; a later configuration version does not remove that safeguard. Rejection returns `HR:Payroll:EsiConfigurationLocked` (409) before configuration history changes.
 Save shares the payroll input-revision transaction fence with payroll locking.
 Identical retries are idempotent; stale edits and changed retry payloads are rejected.
 Unlocked snapshots and reviews from the effective month onward are invalidated. Earlier periods retain their configuration and figures. Current/future changes retain the existing preservation of locked and finalized payroll; historical changes are rejected when they overlap any protected later period. Same-month changes supersede the prior version without deleting its audit history; later saved versions remain effective from their existing dates.
@@ -1011,7 +1013,7 @@ PostgreSQL serializes writes per school, including first saves that have no coho
 Concurrent identical retries return the first committed result, and stale revisions or reused request IDs with changed payloads return a conflict.
 The command receipt and operational audit event commit with the record change.
 List responses use `skipCount` and `maxResultCount` up to 100.
-Dates are ISO calendar dates and cohort operations use the school's India Standard Time date.
+Dates are ISO calendar dates and cohort operations use the school's configured local date.
 CPD verified attendance and credited minutes are separate fields.
 The approved worksheet is manually reconciled by the school, with no automatic compliance determination.
 
@@ -1119,13 +1121,16 @@ It answers with `Cache-Control: no-store`.
 | `amounts.workingNetPay` | Run Payroll View | `null` |
 
 `capabilities` repeats these checks as `canViewCycle`, `canViewIssuedAmounts` and `canViewWorkingAmounts`.
-Each member of staff is in exactly one of `notCalculated`, `toReview`, `reviewed`, `submitted`, `issued` and `paid`, so the six counts add up to `staffCount`.
-`issued` counts finalized payslips that are not paid yet.
+Each staff member belongs to exactly one of `notCalculated`, `toReview`, `reviewed`, `submitted`, `issued`, `underReview` and `paid`.
+The seven counts add up to `staffCount`.
+`underReview` counts unresolved payment exceptions, including returned payments previously recorded as paid.
+`issued` counts unpaid finalized payslips without an open payment exception.
 A request waiting for a section reviewer stays in `toReview` or `reviewed` until it is submitted for approval.
 `blockedCount`, `missingAttendanceCount`, `missingSalaryStructureCount`, `policyConfigurationIssueCount` and `blockingIssues` cover calculated staff who are not issued.
 `runState` is `NotStarted`, `Calculating`, `Current`, `OutOfDate` or `Failed`.
 `workingNetPay` totals the latest completed calculation for everyone in it and is null when there is none.
-`issuedNetPay` totals every issued payslip of the month including paid ones, and `paidNetPay` is the paid part of it.
+`issuedNetPay` totals every issued payslip of the month including the portions reported in `paidNetPay` and `underReviewNetPay`.
+An unresolved payment contributes to `underReviewNetPay` and is excluded from `paidNetPay`.
 `trend` lists six months ending on the selected month, and a month without issued payslips has zero staff and zero net pay.
 
 ### Leave team overview
@@ -1194,10 +1199,13 @@ There is no public document URL or arbitrary email-recipient override.
 | GET /api/payroll/payslip-documents/issued?monthYear=&search=&skipCount=&maxResultCount= | GenerateSalarySlip.View | Paged metadata for the latest issued revision of each finalized or paid payslip in the caller's current employee scope, newest pay period first. Search matches staff name or code, and month is optional. |
 | GET /api/payroll/payslip-documents?employeeId=&monthYear= | GenerateSalarySlip.View | Revision metadata, current marker, checksum, replacement reason/relation, recorded employee email and separate payment state. |
 | GET /api/payroll/payslip-documents/{id}/pdf | GenerateSalarySlip.View | Exact immutable PDF bytes for the requested revision, including a replaced revision. |
-| POST /api/payroll/payslip-documents/payment | GenerateSalarySlip.Add | DocumentId, IdempotencyKey, PaidAt and Reference; current finalized revision only. |
-| GET /api/payroll/salary-payments?monthYear= | GenerateSalarySlip.View | Latest issued payslip per staff member for the month, with net pay, payment state, masked bank account, bank sheet issue and a flag for bank details changed after issuance. |
-| POST /api/payroll/salary-payments/bank-sheet | GenerateSalarySlip.Add, PayrollStructure.Add and EmployeeList.Edit | MonthYear and 1 to 1,000 DocumentIds; returns a no-store XLSX with full account numbers and changes no payment. |
-| POST /api/payroll/salary-payments/record | GenerateSalarySlip.Add | MonthYear, 1 to 1,000 DocumentIds, IdempotencyKey, PaidAt and Reference; returns one outcome per payslip. |
+| POST /api/payroll/payslip-documents/payment | GenerateSalarySlip.View and Add | DocumentId, IdempotencyKey, PaidAt and Reference for a current finalized revision. |
+| GET /api/payroll/salary-payments?monthYear= | GenerateSalarySlip.View | Current payslips with masked details, review revisions, exception actions, filtered totalCount and unfiltered summary. |
+| POST /api/payroll/salary-payments/selection | GenerateSalarySlip.View | Re-read matching unpaid documents across pages for review, with optional documentIds, search and filters. |
+| POST /api/payroll/salary-payments/bank-sheet | GenerateSalarySlip.View and Add, PayrollStructure.Add and EmployeeList.Edit | Send MonthYear, 1 to 1,000 DocumentIds, BankRevisions keyed by document ID and ConfirmChangedDetails for changes since issue to receive a no-store XLSX with full account numbers. |
+| POST /api/payroll/salary-payments/record | GenerateSalarySlip.View and Add | Send MonthYear, 1 to 1,000 DocumentIds, IdempotencyKey, PaidAt and Reference to receive one outcome per payslip. |
+| POST /api/payroll/salary-payments/exceptions | GenerateSalarySlip.View and Add | Send DocumentId, IdempotencyKey, Kind and Reason (1 to 500 characters) to open a settlement exception. |
+| POST /api/payroll/salary-payments/exceptions/{id}/resolve | GenerateSalarySlip.View and Finance.Accounts.Reconciliation.View and Add | Send DocumentId, IdempotencyKey, Resolution, ResolutionNote (1 to 500 characters), Reference (1 to 200) and PaidAt for a confirmed transfer. |
 | POST /api/payroll/payslip-documents/replace-facts | GenerateSalarySlip.Add | DocumentId, IdempotencyKey and Reason; preserves payroll amounts and returns replacement metadata. |
 | GET /api/payroll/payslip-deliveries?salarySlipId= | GenerateSalarySlip.View | Delivery history across all issued revisions, with recipient, actor, times, status and safe error category. |
 | POST /api/payroll/payslip-deliveries | GenerateSalarySlip.Add | DocumentId and IdempotencyKey; queues the current official document for its employee. |
@@ -1209,10 +1217,25 @@ These short permission suffixes refer to the existing HR permission catalogue, n
 
 The salary payment endpoints prepare a file and record payments made elsewhere.
 They never contact a bank or move money.
-The bank sheet is refused with `HR:Payroll:030059` when any selected payslip is no longer payable by bank transfer, so nobody is left out silently.
+Send the opaque `bankRevision` from each selected row in `bankRevisions`.
+The revision binds the current operator, school, staff member, document, settlement history and complete bank destination.
+The API refuses the whole sheet with `HR:Payroll:030059` for missing, mismatched or stale revisions, an ineligible row, or missing confirmation of changed details.
+Review all selected rows again before retrying.
 Each prepared sheet records one bank detail access event per staff member in the audit trail.
-Recording returns `RECORDED`, `ALREADY_PAID`, `OWN_PAYSLIP`, `CORRECTION_PENDING`, `CHANGED` or `NOT_AVAILABLE` for each payslip and saves the recordable ones together.
-Repeating the same key, date and reference returns `RECORDED` without a second audit event.
+Recording returns `RECORDED`, `ALREADY_PAID`, `OWN_PAYSLIP`, `CORRECTION_PENDING`, `EXCEPTION_PENDING`, `CHANGED` or `NOT_AVAILABLE` for each payslip and saves the recordable ones together.
+An exact retry by the same operator returns the original per-document outcomes, including skipped rows, without recording another payment or audit event.
+The receipt binds the school, operator, normalized month, ordered document selection, employee scope, payment instant and reference.
+Changing the command or losing access to a selected document invalidates replay.
+Review a previously skipped row again and submit a new key to record it after a hold clears.
+Report `RETURNED` or `INCORRECT` against a paid slip and `UNKNOWN` against a paid or unpaid slip.
+An unresolved exception sets `sheetIssue` to `EXCEPTION_PENDING` and `paymentExceptionPending` on payslip history and issued rows.
+Use `paymentException.canResolve` for an independent reviewer's actions.
+`CONFIRMED` needs an actual payment time no later than now.
+`UNPAID` omits PaidAt and only releases a previously unpaid slip.
+Each action needs a new non-empty idempotency key.
+An exact retry by the same authorized actor returns the existing case without repeating the change.
+Conflicting actions return `HR:Payroll:030063`.
+Keep bank and identity details out of the reason and resolution note because operators with payslip view access can read them.
 A future payment date is refused with `HR:Payroll:030058`.
 
 School Payroll Register layouts use the existing HR Reports View and GenerateSalarySlip.View permissions under the current school tenant.
@@ -1285,6 +1308,9 @@ Annual TDS inputs are stored with the correction and never returned.
 HR:Payroll:030060 rejects a new or higher deduction on a paid payslip, and HR:Payroll:030061 rejects a TDS change on one.
 HR:Payroll:030062 rejects a reissue when the bank account that paid the payroll cannot cover the increase.
 Calculation, review, reissue and paid settlement share this invariant through the correction calculation pipeline.
+`HR:Payroll:030064` stops a net pay change when the slip lacks its original payroll expense or bank account.
+Finance must reconcile the original posting before reissue.
+Corrections that leave net pay unchanged require no additional posting.
 Apply accepts unpaid finalized payroll only.
 Settle accepts paid source payroll only and retains its issued artifact and monetary snapshot.
 The target preview must be successful, current, contain the employee and belong to the selected later month.
@@ -1514,7 +1540,12 @@ No grants, ownership checks, tenant filters, captured data or retention rules ch
 
 POST `/api/hr/table-query` accepts `{ table, query, criteria: { search, filters, sorts }, offset, size }`. Offset is zero-based, size is 1–500, query/criteria are bounded, and source/field/operator/type allowlists are server-owned. This read-only contract preserves each owning reader's response envelope and existing permission, tenant and staff scope. It cannot select arbitrary entities, joins, SQL expressions or hidden staff banking columns. Salary criteria are limited to the explicitly selected salary source columns. Existing authentication-only document-configuration reads retain their existing authorization; no grants are widened here.
 
-The operational endpoint always captures its bounded authorized population, including empty criteria, before slicing the response. Offsets need not align to a source page: `offset=1,size=5` returns rows 1–5, and the response size may exceed a reader's native 100-row page. This uses the same snapshot, cap and incomplete-population checks as active criteria; it never rounds an offset down to the beginning of a source page. Legacy aligned export reads retain their existing streaming path when no criteria are selected.
+The operational endpoint evaluates criteria across the authorized population within a transactional snapshot.
+Staff onboarding can apply status filters, submitted and expiry time filters and timestamp ordering in the database.
+When the database cannot reproduce the display comparison, the complete bounded capture supplies the result.
+Offsets need not align to a source page.
+For example, `offset=1,size=5` returns rows 1 through 5, and the response size may exceed a reader's native 100-row page.
+Aligned exports without criteria retain their existing streaming path.
 
 Operational criteria and complete table exports share `HrTableExportSources` and its projection. Filters/count/order precede response pagination. Equal-column alternatives are OR; different columns are AND. Numeric/date/clock/enum handling is typed on the server. Unbounded amounts sort above finite values and do not match finite numeric criteria. Salary displayed-page totals and full-export available-value totals use their respective matching populations. See [implementation limits](references/hr-table-exports.md#operational-query-population-capture).
 
@@ -1767,12 +1798,36 @@ Turning on email for an issued or corrected payslip returns HTTP 400 because pay
 A change applies to new events only.
 Recipients read the notices through the shared personal inbox API.
 
+## Salary payment paging and selection
+
+The list accepts `status` (all, unpaid, paid or review), `skipCount` (default 0), `maxResultCount` (default 25, range 1 to 100), `sorting`, `search` and up to 40 indexed column filters.
+For example, send `filters[0].column=netPay&filters[0].type=between&filters[0].value=100&filters[0].maximum=200`.
+Match any filter within a column and require every filtered column to match.
+The summary is for the whole authorized month, regardless of status, page or search.
+
+Post the same month and optional search and filters to select all matching unpaid rows.
+For a specific set, supply 1 to 1,000 distinct document IDs.
+An oversized match returns the count with no items, so narrow the selection before continuing.
+Compare every reviewed document ID and revision before preparing the bank sheet.
+Neither endpoint marks any salary as paid.
+See the [versioned JSON example](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/salary-payments.v1.json) for exact field names and nullable values.
+
 ## Reviewed payroll adjustments and statutory checks
 
-For salary tax, submit an ordinary deduction named `TDS` through the existing reviewed-row adjustment API.
-Supply `salaryTds.annualSalary`, `salaryTds.priorWithholding` and `salaryTds.confirmedResidentSalaryOnly` with the amount shown in the preview.
-The server recomputes the installment under the month lock and rejects mismatches or duplicate tax lines with `HR:Payroll:030050`.
-A manual exception omits `salaryTds`.
+`GET /api/payroll/run/tds-availability?month=yyyy-MM` checks whether the month has a usable rule.
+`POST /api/payroll/run/tds-preview` accepts `month`, `annualSalary` and `priorWithholding` without employee details.
+Both endpoints require a school and Run Payroll Adjustments permission.
+`CALCULATED` returns `ruleId`, `annualTax`, `remainingMonths` and `monthlyTax`.
+`RULES_UNAVAILABLE`, `MANUAL_REVIEW` and `EXCESS_WITHHELD` require manual review.
+For calculated salary tax, submit a deduction named `TDS` through the reviewed-row adjustment API.
+Supply the preview’s `salaryTds.ruleId`, `salaryTds.annualSalary`, `salaryTds.priorWithholding` and `salaryTds.confirmedResidentSalaryOnly` with the amount shown in the preview.
+The server recomputes the installment under the month lock and rejects stale rule IDs, mismatches or duplicate tax lines with `HR:Payroll:030050`.
+A verified manual withholding uses `isManualSalaryTds: true` and omits `salaryTds` in both adjustments and corrections.
+The two classifications are mutually exclusive and both require a deduction.
+The source types are `MANUAL_SALARY_TDS` and `SALARY_TDS` with the same `SalaryTds` semantics.
+Naming an ordinary deduction TDS does not classify it.
+New component and payslip lines can include `classificationVersion` and `wageTreatment`.
+Unversioned lines represent historical evidence.
 A calculated posting keeps its calculation evidence on the adjustment and requires fresh inputs when edited.
 The audit contributor removes serialized adjustment parameters while retaining the action metadata.
 The payslip and registers show the deduction without the annual projection.

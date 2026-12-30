@@ -50,7 +50,7 @@ public partial class StudentDirectoryAppService
 		EnsureTenant();
 		if (!CurrentUser.Id.HasValue) throw new BusinessException("Students:Records:UserRequired");
 		if (!await access.IsEligibleHistoricalStudentAsync(studentId)) throw new BusinessException("Students:Records:LegacyStudentNotEligible");
-		if (await overrides.AnyAsync(o => o.TenantId == CurrentTenant.Id && o.StudentId == studentId && (o.Status == "Pending" || o.Status == "Approved")))
+		if (await overrides.AnyAsync(o => o.TenantId == CurrentTenant.Id && o.StudentId == studentId && (o.Status == "Pending" || o.Status == "Approved" || o.Status == StudentRecordLegacyOverride.MigrationVerifiedStatus)))
 			throw new BusinessException("Students:Records:LegacyOverrideExists");
 		var request = new StudentRecordLegacyOverride(GuidGenerator.Create(), CurrentTenant.Id!.Value, studentId, CurrentUser.Id.Value, input.Reason, input.EvidenceReference);
 		return MapOverride(await overrides.InsertAsync(request, autoSave: true));

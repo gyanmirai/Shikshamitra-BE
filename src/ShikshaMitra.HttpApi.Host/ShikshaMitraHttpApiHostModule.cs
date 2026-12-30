@@ -135,6 +135,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		services.AddSingleton<ShikshaMitra.Middleware.AttendanceDeviceAdmission>();
 		services.AddSingleton<HrReadActivationWarmup>();
 		services.AddHostedService(provider => provider.GetRequiredService<HrReadActivationWarmup>());
+		services.AddSingleton<HttpPipelinePreparation>();
+		services.AddHostedService(provider => provider.GetRequiredService<HttpPipelinePreparation>());
 		services.AddHostedService<HrReportingWakeupWorker>();
 		services.AddAttendanceMailQueue(configuration);
 		services.AddRateLimiter(options =>
@@ -235,6 +237,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		{
 			options.IsDynamicClaimsEnabled = true;
 		});
+		context.Services.PostConfigure<AbpClaimsPrincipalFactoryOptions>(
+			ShikshaMitra.OpenIddict.SchoolDynamicClaimsContributor.Configure);
 
 		context.Services.AddControllers(options =>
 		{
@@ -514,6 +518,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 					.SetIsOriginAllowedToAllowWildcardSubdomains()
 					.AllowAnyHeader()
 					.AllowAnyMethod()
+					.SetPreflightMaxAge(TimeSpan.FromMinutes(1))
 					.AllowCredentials();
 			});
 		});
@@ -578,13 +583,15 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			app.UseErrorPage();
 		}
 
+		var mvcTiming = context.ServiceProvider.GetService<ApiMvcTiming>();
+		mvcTiming?.UseTiming(app);
 		// Enforce RFC 7807 ProblemDetails for all /api endpoints.
 		app.UseMiddleware<ApiRequestTimingMiddleware>();
 		app.UseApiProblemDetails();
 
 		app.UseCorrelationId();
 		app.UseStaticFiles();
-		app.UseRouting();
+		context.ServiceProvider.GetRequiredService<HttpPipelinePreparation>().UseRouting(app);
 		app.UseRateLimiter();
 		app.UseCors();
 		app.Use(next => httpContext =>
@@ -629,7 +636,9 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 				HR.Payroll.RunPayroll.PayrollReadCheckpoint.AuthorizationCompleted);
 			return next(httpContext);
 		});
-		app.UseSwagger();
+		// Swashbuckle resolves the document generator before checking the request path.
+		// Keep the UI (including its redirects) and the rest of the pipeline unchanged.
+		app.UseWhen(http => http.Request.Path.StartsWithSegments("/swagger"), docs => docs.UseSwagger());
 		app.UseAbpSwaggerUI(c =>
 		{
 			c.SwaggerEndpoint("/swagger/v1-hr/swagger.json", "HR Module APIs");
@@ -659,6 +668,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 				HR.Payroll.RunPayroll.PayrollReadCheckpoint.EndpointDispatchStarted);
 			return next(httpContext);
 		});
+		mvcTiming?.BeforeEndpoint(app);
 		app.UseEndpoints(endpoints =>
 		{
 			endpoints.MapHealthChecks("/health/payroll-snapshot", new HealthCheckOptions

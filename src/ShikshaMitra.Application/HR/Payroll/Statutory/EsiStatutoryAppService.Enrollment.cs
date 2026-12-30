@@ -66,7 +66,7 @@ public partial class EsiStatutoryAppService
 	{
 		var enrollment = await FindEnrollmentAsync(employeeId);
 		var dto = enrollment is null ? new EmployeeStatutoryEnrollmentDto { EmployeeId = employeeId } : MapEnrollment(enrollment);
-		var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(Clock.Now, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+		var local = await schoolClock.TodayAsync();
 		dto.InsuranceNumber = (await profileResolver.Value.ResolveAsync(employeeId, new DateTime(local.Year, local.Month, 1))).EsicInsuranceNumber;
 		return dto;
 	}

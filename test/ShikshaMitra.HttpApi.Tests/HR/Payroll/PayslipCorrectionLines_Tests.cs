@@ -13,7 +13,11 @@ namespace ShikshaMitra.HR.Payroll;
 public class PayslipCorrectionLines_Tests
 {
 	private static readonly Guid Actor = Guid.NewGuid();
-	private static readonly SalaryTdsInput Inputs = new(1675000m, 24800m, true);
+	private static readonly SalaryTdsPolicy Policy = new SalaryTdsRule(Guid.NewGuid(), 2026, 1, new DateOnly(2026, 4, 1),
+		new SalaryTdsSchedule(75000m, 1200000m, .04m, 5075000m,
+			[new(0, 0), new(400000, .05m), new(800000, .10m), new(1200000, .15m),
+			 new(1600000, .20m), new(2000000, .25m), new(2400000, .30m)])).Read()!;
+	private static readonly SalaryTdsInput Inputs = new(1675000m, 24800m, true, Policy.Id);
 
 	[Fact]
 	public void Tds_from_annual_inputs_is_checked_and_cannot_change_without_them()
@@ -33,6 +37,33 @@ public class PayslipCorrectionLines_Tests
 		Rejects([saved], HRErrorCodes.SalaryTdsReviewRequired, unchanged);
 		Rejects([], HRErrorCodes.SalaryTdsReviewRequired,
 			new PayslipCorrectionLineDto { Name = "TDS", Amount = 10000m, IsEarning = true, Reason = "Salary income", SalaryTds = Inputs });
+	}
+
+	[Fact]
+	public void Calculated_correction_requires_the_previewed_rule_even_if_the_amount_matches()
+	{
+		var line = new PayslipCorrectionLineDto { Name = "TDS", Amount = 10000m, Reason = "Salary income", SalaryTds = Inputs };
+		Should.Throw<BusinessException>(() =>
+			PayslipCorrectionLines.Edit([], [line], "2026-06", new DateTime(2026, 6, 30), Actor, Guid.NewGuid, null))
+			.Code.ShouldBe(HRErrorCodes.SalaryTdsReviewRequired);
+		line.SalaryTds = Inputs with { RuleId = Guid.NewGuid() };
+		Rejects([], HRErrorCodes.SalaryTdsReviewRequired, line);
+	}
+
+	[Fact]
+	public void Manual_tax_requires_explicit_treatment_and_a_paid_line_cannot_be_replaced_by_a_copy()
+	{
+		var line = new PayslipCorrectionLineDto { Name = "Income Tax", Amount = 125m, Reason = "Manual verification" };
+		Rejects([], HRErrorCodes.SalaryTdsReviewRequired, line);
+		line.IsManualSalaryTds = true;
+		line.Name = "Withheld";
+		var original = Edit([], line);
+		original[0].SourceType.ShouldBe("MANUAL_SALARY_TDS");
+		original[0].IsIncomeTax.ShouldBeTrue();
+		Should.Throw<BusinessException>(() => PayslipCorrectionLines.EnsureAllowedAfterPayment(original, Edit([], line)))
+			.Code.ShouldBe(HRErrorCodes.PayslipCorrectionPaidTds);
+		line.SalaryTds = Inputs;
+		Rejects([], HRErrorCodes.SalaryTdsReviewRequired, line);
 	}
 
 	[Fact]
@@ -76,7 +107,7 @@ public class PayslipCorrectionLines_Tests
 		SalaryTdsCalculator.IsWithheldIncomeTax(name).ShouldBe(expected);
 
 	private static List<PayslipCorrectionLine> Edit(IReadOnlyCollection<PayslipCorrectionLine> current, params PayslipCorrectionLineDto[] edits) =>
-		PayslipCorrectionLines.Edit(current, edits, "2026-06", new DateTime(2026, 6, 30), Actor, Guid.NewGuid);
+		PayslipCorrectionLines.Edit(current, edits, "2026-06", new DateTime(2026, 6, 30), Actor, Guid.NewGuid, Policy);
 
 	private static void Rejects(IReadOnlyCollection<PayslipCorrectionLine> current, string code, params PayslipCorrectionLineDto[] edits) =>
 		Should.Throw<BusinessException>(() => Edit(current, edits)).Code.ShouldBe(code);

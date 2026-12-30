@@ -41,7 +41,80 @@ Full register reads identify count, page selection, details, and status separate
 Opening rows omit the full-register phases they skip.
 Action exit and response-header timings show the remaining time after the last recorded read.
 
+## Measure MVC phases on a local host
+
+Run the same Release build twice against an isolated synthetic school with real authorization.
+For the second process only, set `PerformanceDiagnostics__MeasureMvcPhases=true` in its Development environment.
+Leave this option unset on shared hosts.
+The [probe](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/ApiMvcTiming.cs) ignores it outside Development and registers no listener, controller decorator or middleware when disabled.
+It samples the first 500 requests under `/api` per process and writes an informational `ApiMvcTiming` record at response completion.
+No extra response headers or client switches are added.
+
+Compare the first authorized request and repeated requests separately.
+For example, open Library Dashboard and then All Books, confirm the expected rows and compare the first and second `BookController.GetListAsync` records.
+Use the same school, year, account and page in each run.
+Keep the first visit after sign-in separate from a visit with an existing session.
+Use client timings through the complete body for latency comparisons.
+Use the instrumented run for attribution because observing MVC events adds work.
+
+| Interval | Boundaries |
+|---|---|
+| `ToEndpointMs` | API timing entry to endpoint dispatch, including authentication and authorization |
+| `ToMvcMs` | Dispatch to MVC's before-action event, including invoker setup |
+| `BeforeFactoryMs` | MVC entry to the controller factory call, including applicable authorization and resource filters |
+| `ActivationMs` | The original controller factory call, including dependency resolution and property activation |
+| `BindingMs` | Factory return to first action filter or method, including model binding, validation and MVC setup between these boundaries |
+| `ActionFiltersMs` | First action filter to method entry, including argument preparation |
+| `MethodMs` | Typed before and after controller method events, including awaited work and result conversion |
+| `ToResultMs` | Method exit to result execution, including action filter unwind and result filter entry |
+| `ResultMs` | Result execution, including formatting, serialization and writes performed there |
+| `MvcExitMs` | Result exit to MVC exit, including remaining filter and cleanup work |
+| `TailMs` | MVC exit to the server completion callback, including outer middleware and any earlier completion callbacks |
+
+Missing boundaries produce null intervals, including when a denial or validation error skips the method.
+The filter and result intervals include framework work and waits.
+They cannot isolate filter CPU or JSON serialization alone.
+`ResponseStartMs` and `CompletionMs` are cumulative offsets from timing entry to `OnStarting` and `OnCompleted`.
+Response start can fall inside any phase or follow MVC exit.
+Completion describes a server callback and cannot prove client receipt.
+Check status and cancellation separately.
+Never add the offsets, EF counters, existing payroll checkpoints or `Server-Timing` metrics to the interval sum.
+The payroll controller checkpoint runs inside its constructor and can include earlier MVC work.
+Run `ApiMvcTiming_Tests` and `ApiRequestTiming_Tests` after framework upgrades.
+
 ## Cold startup
+
+### Comparing a startup-optimized publish
+
+The API host supports an explicit Release option for testing a platform-specific ReadyToRun publish with dynamic profile-guided optimization disabled.
+Tiered compilation remains enabled.
+Use a clean checkout and separate output directories for the control and candidate.
+The example targets Linux x64 and requires the matching runtime.
+
+```sh
+dotnet publish src/ShikshaMitra.HttpApi.Host -c Release -o ../control
+dotnet publish src/ShikshaMitra.HttpApi.Host -c Release -r linux-x64 --no-self-contained -p:StartupOptimizedPublish=true -o ../candidate
+```
+
+Verify the runtime identifier in the published dependency manifest, the native image in the host assembly and `System.Runtime.TieredPGO` in the runtime configuration before comparing builds.
+Use a supported [SDK and target combination](https://learn.microsoft.com/en-us/dotnet/core/deploying/ready-to-run#cross-platformarchitecture-restrictions) and confirm the worker architecture before deploying.
+The ordinary publish and the migration runner keep their existing settings.
+The [staging workflow](../../../.github/workflows/deploy.yml) builds a framework-dependent `win-x86` package on Windows for the 32-bit IIS worker.
+Keep the DLL entry point and use standard per-assembly ReadyToRun.
+Recheck the target and IIS configuration if the App Service platform changes.
+To roll back this build profile, restore the ordinary Release publish step and remove the profile-specific verification step together.
+Measure process launch to readiness separately from a fresh browser navigation immediately after readiness.
+Use another clean process for password sign-in and time the first page after login separately.
+Verify actual authorized data, usable controls, repeat requests and sustained concurrent response times against the ordinary publish.
+Avoid authenticated requests before the measured navigation and keep school and permission checks live throughout.
+Repeat on each target platform before adopting this option because startup and steady-state costs can differ.
+
+Verify tenant seeding with native code enabled as well as requests against an existing seeded database.
+If a ReadyToRun-only dispatch error occurs, reproduce the smallest affected call and compare it with `DOTNET_ReadyToRun=0` in an isolated process.
+The tenant seeder step keeps the asynchronous dispatch delegate non-generic while resolving the original concrete seeder type from the same service scope.
+This avoids the generic async delegate failure observed in the local native assembly experiment. Keep tenant selection, seed ordering, completion markers, and permission grants covered by the existing seeder regressions.
+
+### Application startup and metadata
 
 During host construction, ABP generates class proxies for concrete registrations separately from interface interception.
 The [host selector](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ApplicationServiceProxies.cs) skips class generation only for direct application service subclasses in this application with no overridable methods of their own and no use of the inherited policy or localization hooks.
@@ -139,6 +212,13 @@ Failures log only the step, elapsed time and exception type.
 Normal requests still resolve their own dependencies and enforce authorization.
 The host can serve requests before warmup completes, so an immediate first request can still wait for model construction.
 
+Admission preparation activates the Inquiry list, Pipeline, and application start dependencies in disposable scopes while the shared model is prepared.
+Preparation is limited to metadata and service construction in short-lived scopes.
+`HrReadActivationWarmup.AdmissionMetadataReady` identifies when this metadata preparation has finished for diagnostic tests.
+The host begins accepting requests when its existing startup sequence completes.
+Measure an immediate first admission response on a fresh process and a separate first response after metadata preparation, including process-to-readiness time for both.
+Keep the same PostgreSQL pooling and timestamp configuration across the comparison.
+
 Measure process entry to host start, first response headers and full body completion separately.
 Compare total time from process entry to a completed first request and repeat with an equal idle interval on both builds.
 Report that interval separately.
@@ -147,6 +227,9 @@ Measure their overlap with module initialization and the time until the host sta
 For the first query on the main context, time `QueryCompilationStarting` through `QueryExecutionPlanned` separately from database execution.
 Avoid logging query expressions, values or tenant details.
 Compare allocations and working set through the first completed request because overlapping work can increase memory at host start.
+For a deeper runtime investigation, record `System.Runtime.JitInfo.GetCompilationTime(false)` and `GetCompiledMethodCount(false)` deltas at host readiness and at the first response.
+These are process-wide counters and can include concurrent startup workers. Compare them with MVC and EF timing and record available system memory and concurrent build activity.
+Keep cold measurements from resource-contended runs separate from controlled comparisons.
 Run a fresh process for each first route and compare subsequent requests in the same process.
 The `db` timing omits model discovery, and a successful health check does not establish that the first school request is warm.
 

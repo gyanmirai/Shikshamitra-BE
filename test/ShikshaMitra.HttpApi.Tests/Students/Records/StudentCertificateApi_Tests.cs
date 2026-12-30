@@ -44,31 +44,23 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 	public StudentCertificateApi_Tests(StudentCertificateApiTestFactory factory) : base(factory) { }
 
 	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Retired_certificate_editor_routes_are_unavailable()
+	{
+		(await Client.GetAsync(BaseUrl + "/templates/Bonafide")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await Client.PutAsJsonAsync(BaseUrl + "/templates/Bonafide", new StudentCertificateTemplateDto(), JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await Client.GetAsync(BaseUrl + "/placeholders")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+	}
+
+	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Return_Live_Preview_Data_Without_Persisting_Certificate()
 	{
 		var student = await SeedCertificateStudentAsync("CertPreview");
 		var issueDate = new DateTimeOffset(2026, 6, 20, 0, 0, 0, TimeSpan.Zero);
 
-		var placeholdersResponse = await Client.GetAsync($"{BaseUrl}/placeholders");
-		placeholdersResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await placeholdersResponse.Content.ReadAsStringAsync());
-		var placeholders = await placeholdersResponse.Content.ReadFromJsonAsync<Result<List<string>>>(JsonOptions);
-		placeholders.ShouldNotBeNull();
-		placeholders.Data.ShouldNotBeNull().ShouldContain("StudentName");
-		placeholders.Data.ShouldContain("Reason");
-
-		var templateResponse = await Client.PutAsJsonAsync(
-			$"{BaseUrl}/templates/{StudentCertificateType.Bonafide}",
-			new StudentCertificateTemplateDto
-			{
-				CertificateType = StudentCertificateType.Bonafide,
-				HeaderContent = "Certificate {{CertificateNo}} for {{StudentName}}",
-				FooterContent = "Reason: {{Reason}}",
-				LogoUrl = "https://static.example.test/school-logo.png",
-				SchoolAddress = "Main Campus"
-			},
-			JsonOptions);
-		templateResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await templateResponse.Content.ReadAsStringAsync());
+		await UpsertTemplateAsync(StudentCertificateType.Bonafide, "Certificate {{CertificateNo}} for {{StudentName}}",
+			"Reason: {{Reason}}", "https://static.example.test/school-logo.png", "Main Campus");
 
 		var previewResponse = await Client.PostAsJsonAsync(
 			$"{BaseUrl}/preview",
@@ -397,19 +389,19 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		string logoUrl,
 		string schoolAddress)
 	{
-		var templateResponse = await Client.PutAsJsonAsync(
-			$"{BaseUrl}/templates/{certificateType}",
-			new StudentCertificateTemplateDto
+		await InTestTenantAsync(async services =>
+		{
+			var templates = services.GetRequiredService<IRepository<StudentCertificateTemplate, Guid>>();
+			var existing = await templates.FindAsync(row => row.TenantId == TenantId && row.CertificateType == certificateType && row.IsActive);
+			if (existing == null)
+				await templates.InsertAsync(new StudentCertificateTemplate(Guid.NewGuid(), TenantId, certificateType, headerContent, footerContent, logoUrl, schoolAddress, null, null), true);
+			else
 			{
-				CertificateType = certificateType,
-				HeaderContent = headerContent,
-				FooterContent = footerContent,
-				LogoUrl = logoUrl,
-				SchoolAddress = schoolAddress
-			},
-			JsonOptions);
-
-		templateResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await templateResponse.Content.ReadAsStringAsync());
+				existing.Update(headerContent, footerContent, logoUrl, schoolAddress, null, null, true);
+				await templates.UpdateAsync(existing, true);
+			}
+			return true;
+		});
 	}
 
 	private Task<(Guid StudentId, string FirstName, Guid EnrollmentId)> SeedCertificateStudentAsync(string firstName) =>

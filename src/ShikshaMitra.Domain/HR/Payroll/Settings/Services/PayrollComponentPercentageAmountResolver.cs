@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ShikshaMitra.HR.Employees.Payroll;
+using ShikshaMitra.HR.Payroll.Templates;
 
 namespace ShikshaMitra.HR.Payroll.Settings;
 
@@ -66,40 +67,15 @@ internal static class PayrollComponentPercentageAmountResolver
 			return selectedAmount;
 		}
 
-		return ResolvePercentageBase(
-			component.DependOn,
-			resolvedEarnings,
-			earningAmountsByComponentId,
-			grossAmount);
-	}
-
-	private static decimal ResolvePercentageBase(
-		SalaryComponentDependency? dependency,
-		IReadOnlyList<EmployeePayrollComponent> resolvedEarnings,
-		IReadOnlyDictionary<Guid, decimal> earningAmountsByComponentId,
-		decimal? grossAmount = null)
-	{
-		return dependency switch
+		return component.DependOn switch
 		{
-			SalaryComponentDependency.Basic => ResolveBasicAmount(resolvedEarnings, earningAmountsByComponentId),
+			SalaryComponentDependency.Basic => resolvedEarnings.FirstOrDefault(x =>
+				!x.IsTemp && x.SemanticType == PayrollComponentSemanticType.Basic)?.Amount
+				?? (version?.SelectedComponentId is Guid id ? earningAmountsByComponentId.GetValueOrDefault(id)
+					: version == null && resolvedEarnings.Count == 1 && !resolvedEarnings[0].IsTemp ? resolvedEarnings[0].Amount : 0m),
 			SalaryComponentDependency.Gross => grossAmount ?? resolvedEarnings.Sum(x => x.Amount),
 			_ => 0m
 		};
-	}
-
-	private static decimal ResolveBasicAmount(
-		IReadOnlyList<EmployeePayrollComponent> resolvedEarnings,
-		IReadOnlyDictionary<Guid, decimal> earningAmountsByComponentId)
-	{
-		var basic = resolvedEarnings.FirstOrDefault(x =>
-			string.Equals(x.Name, "Basic", StringComparison.OrdinalIgnoreCase) ||
-			x.Name.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase));
-		if (basic != null)
-		{
-			return basic.Amount;
-		}
-
-		return earningAmountsByComponentId.Count == 1 ? earningAmountsByComponentId.Values.Single() : 0m;
 	}
 
 	private static decimal CalculatePercentageAmount(decimal baseAmount, decimal percentage) =>
@@ -119,5 +95,8 @@ internal static class PayrollComponentPercentageAmountResolver
 			component.ComponentType,
 			component.DependOn,
 			component.IsEarning,
-			component.UsesMasterValue);
+			component.UsesMasterValue,
+			component.SemanticType,
+			component.StatutoryRuleId)
+		{ Formula = component.Formula };
 }

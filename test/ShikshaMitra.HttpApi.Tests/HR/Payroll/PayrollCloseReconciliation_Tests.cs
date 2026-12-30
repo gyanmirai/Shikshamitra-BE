@@ -22,7 +22,7 @@ namespace ShikshaMitra.HR.Payroll;
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
 [Trait("Database", "PostgreSQL")]
-public class PayrollCloseReconciliation_Tests(ITestOutputHelper output)
+public partial class PayrollCloseReconciliation_Tests(ITestOutputHelper output)
 {
 	[PayrollRegistrationPostgresFact]
 	[TestTier(TestTraits.Tiers.Critical)]
@@ -72,7 +72,7 @@ public class PayrollCloseReconciliation_Tests(ITestOutputHelper output)
 			await workflow.SeedAttendanceAsync(employee.Id, month);
 			if (month == second)
 			{
-				var before = await workflow.CalculateAsync(month);
+				var before = await workflow.CalculateWithTdsReviewAsync(month, employee.Id);
 				await workflow.ReviewAsync(before.Id, employee.Id, month);
 				await RequireSuccess(await api.PostAsJsonAsync("/api/payroll/run/adjustments", new
 				{
@@ -83,7 +83,7 @@ public class PayrollCloseReconciliation_Tests(ITestOutputHelper output)
 				await stale.ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 			}
 
-			var preview = await workflow.CalculateAsync(month);
+			var preview = await workflow.CalculateWithTdsReviewAsync(month, employee.Id);
 			var item = await workflow.EmployeeAsync(preview.Id, employee.Id);
 			if (month == second) item.PreviousMonthNetPay.ShouldBe(19649);
 			item.GrossSalary.ShouldBe(gross);
@@ -92,7 +92,7 @@ public class PayrollCloseReconciliation_Tests(ITestOutputHelper output)
 			item.TotalDeduction.ShouldBe(gross - net);
 			item.NetPay.ShouldBe(net);
 			await workflow.ReviewAsync(preview.Id, employee.Id, month);
-			await RaceClosesAsync(factory, api, month, preview.Id, employee.Id, isRetry);
+			var bankId = await RaceClosesAsync(factory, api, month, preview.Id, employee.Id, isRetry);
 
 			var query = $"employeeId={employee.Id}&monthYear={month:yyyy-MM}";
 			var slip = (await api.GetFromJsonAsync<SalarySlipResponse>($"/api/payroll/salary-slips?{query}"))!;
@@ -103,11 +103,13 @@ public class PayrollCloseReconciliation_Tests(ITestOutputHelper output)
 			if (month == second) slip.Deductions.Single(x => x.Name == "Advance recovery").Amount.ShouldBe(123);
 			slip.TotalDeduction.ShouldBe(gross - net);
 			slip.NetPay.ShouldBe(net);
-			return await VerifyDeliveryAsync(factory, api, query);
+			var document = await VerifyDeliveryAsync(factory, api, query);
+			await ReconcileAsync(factory, api, month, document, bankId, net, confirm: month == first);
+			return document;
 		}
 	}
 
-	private static async Task RaceClosesAsync(PayslipPostgresTestFactory factory, HttpClient api, DateTime month,
+	private static async Task<Guid> RaceClosesAsync(PayslipPostgresTestFactory factory, HttpClient api, DateTime month,
 		Guid previewRunId, Guid employeeId, bool isRetry)
 	{
 		const string url = "/api/payroll/run";
@@ -168,6 +170,7 @@ public class PayrollCloseReconciliation_Tests(ITestOutputHelper output)
 			await other.ShouldRejectAsync(HRErrorCodes.PayrollAlreadyLocked);
 			(await api.GetAsync($"{url}/locks/{competitor}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
 		}
+		return bankAccountId;
 	}
 
 	private static async Task<PayslipDocumentDto> VerifyDeliveryAsync(PayslipPostgresTestFactory factory, HttpClient api, string query)

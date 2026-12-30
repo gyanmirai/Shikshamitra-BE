@@ -27,7 +27,10 @@ public partial class LeaveValidationService : DomainService
 	private readonly HrPolicyResolver _hrPolicyResolver;
 	private readonly LeaveCarryForwardBalanceReader _carryForwardBalanceReader;
 
+	private readonly HrSchoolClock _schoolClock;
+
 	public LeaveValidationService(
+		HrSchoolClock schoolClock,
 		IEmployeeLeaveRepository employeeLeaveRepository,
 		IEmployeeRepository employeeRepository,
 		IRepository<LeavePolicyRule, Guid> leavePolicyRuleRepository,
@@ -39,6 +42,7 @@ public partial class LeaveValidationService : DomainService
 		HrPolicyResolver hrPolicyResolver,
 		LeaveCarryForwardBalanceReader carryForwardBalanceReader)
 	{
+		_schoolClock = schoolClock;
 		_employeeLeaveRepository = employeeLeaveRepository;
 		_employeeRepository = employeeRepository;
 		_leavePolicyRuleRepository = leavePolicyRuleRepository;
@@ -101,7 +105,7 @@ public partial class LeaveValidationService : DomainService
 
 		EnsureValidHalfDayRange(startDate, endDate, halfDay);
 
-		var today = Clock.Now.Date;
+		var today = (await _schoolClock.ReadAsync()).LocalDate;
 		if (enforceEmployeeTimingRules && startDate.Date < today)
 		{
 			throw new BusinessException(HRErrorCodes.LeavePastDate);

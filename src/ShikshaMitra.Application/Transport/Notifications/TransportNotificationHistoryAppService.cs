@@ -21,7 +21,8 @@ namespace ShikshaMitra.Transport.Notifications;
 [RemoteService(false)]
 public class TransportNotificationHistoryAppService(TransportNotificationAccess access,
 	TransportNotificationCatalogue catalogue, IPermissionChecker permissions, IStudentRepository students,
-	IRepository<TransportApplication, Guid> applications, IRepository<TransportRouteAssignment, Guid> assignments,
+	IRepository<TransportApplication, Guid> applications, IRepository<TransportCancellationRequest, Guid> cancellations,
+	IRepository<TransportRouteAssignment, Guid> assignments,
 	IRepository<TransportVehicleMaintenanceRecord, Guid> maintenance, IRepository<TransportMember, Guid> members,
 	IRepository<TransportRoute, Guid> routes, IRepository<TransportStop, Guid> stops,
 	IRepository<TransportStaff, Guid> staff,
@@ -54,6 +55,12 @@ public class TransportNotificationHistoryAppService(TransportNotificationAccess 
 			join student in children on request.StudentId equals (Guid?)student.Id
 			where request.TenantId == tenantId && !request.IsDeleted && request.AcademicMediumId == student.AcademicMediumId
 			select request.Id;
+		var visibleCancellations = from request in await cancellations.GetQueryableAsync()
+			join student in children on request.StudentId equals student.Id
+			where request.TenantId == tenantId && !request.IsDeleted && request.AcademicYearId == input.AcademicYearId &&
+				request.AcademicMediumId == student.AcademicMediumId
+			select request.Id;
+		visibleRequests = visibleRequests.Union(visibleCancellations);
 		var visibleMediums = from medium in await mediums.GetQueryableAsync()
 			join board in await boards.GetQueryableAsync() on medium.EducationBoardId equals board.Id
 			where medium.TenantId == tenantId && !medium.IsDeleted && board.TenantId == tenantId && !board.IsDeleted &&
@@ -74,6 +81,9 @@ public class TransportNotificationHistoryAppService(TransportNotificationAccess 
 			 mediumIds.Contains(x.AcademicMediumId))).Select(x => x.Id);
 		var visibleReviewRequests = (await applications.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&
 			mediumIds.Contains(x.AcademicMediumId)).Select(x => x.Id);
+		visibleReviewRequests = visibleReviewRequests.Union((await cancellations.GetQueryableAsync()).Where(x =>
+			x.TenantId == tenantId && !x.IsDeleted && x.AcademicYearId == input.AcademicYearId &&
+			(yearWide || mediumIds.Contains(x.AcademicMediumId))).Select(x => x.Id));
 		var visibleMembers = from member in await members.GetQueryableAsync()
 			join student in children on member.StudentId equals (Guid?)student.Id
 			where member.TenantId == tenantId && !member.IsDeleted && member.AcademicMediumId == student.AcademicMediumId

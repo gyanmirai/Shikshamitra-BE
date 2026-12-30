@@ -51,12 +51,110 @@ public sealed class TransportNotificationDeliveryApi_Tests
 	private static readonly Guid Actor = Guid.Parse(TestAuthHandler.TestUserId);
 
 	[AcademicPerformancePostgresFact]
+	public async Task Cancellation_discussion_is_scoped_idempotent_and_closes_the_assignment_after_the_last_service_date()
+	{
+		await using var factory = new TransportNotificationApiFactory();
+		using var admin = factory.CreateClient();
+		var studentId = Guid.NewGuid();
+		var guardianId = Guid.NewGuid();
+		var otherStudentId = Guid.NewGuid();
+		var otherGuardianId = Guid.NewGuid();
+		var memberId = Guid.NewGuid();
+		var assignmentId = Guid.NewGuid();
+		// The selected school hierarchy can belong to a past or future academic year.
+		await InTenantAsync(factory, async services =>
+		{
+			var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(factory.SeededAcademicYearId);
+			var serviceDate = DateOnly.FromDateTime(year.StartDate).AddDays(1);
+			factory.Clock.Override = serviceDate.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc);
+		});
+		var today = DateOnly.FromDateTime(factory.Clock.Now);
+		var start = today.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+		var medium = $"?academicYearId={factory.SeededAcademicYearId}&academicMediumId={factory.SeededMediumId}";
+		var stop = await PostResultAsync<TransportStopDto>(admin, $"/api/transport/stops{medium}",
+			new CreateUpdateTransportStopDto { StopName = "Cancellation stop", Landmark = "Gate", ApproxKmFromSchool = 2 });
+		var route = await PostResultAsync<TransportRouteDto>(admin, $"/api/transport/routes{medium}",
+			new CreateUpdateTransportRouteDto { RouteName = "Cancellation route", RouteCode = "CANCEL", RouteType = "pickup",
+				Distance = 2, StartPoint = "School", EndPoint = "Stop",
+				PickupSchedule = new TransportScheduleDto { StartTime = start.AddHours(7), EndTime = start.AddHours(8) } });
+		await InTenantAsync(factory, async services =>
+		{
+			var adminRole = await services.GetRequiredService<IIdentityRoleRepository>().FindByNormalizedNameAsync("ADMIN");
+			adminRole ??= await InsertAsync(services, new IdentityRole(Guid.NewGuid(), "admin", School));
+			var adminUser = await services.GetRequiredService<IRepository<IdentityUser, Guid>>().GetAsync(Actor);
+			adminUser.AddRole(adminRole.Id);
+			await services.GetRequiredService<IRepository<IdentityUser, Guid>>().UpdateAsync(adminUser, autoSave: true);
+			foreach (var (childId, userId, label) in new[] { (studentId, guardianId, "guardian"), (otherStudentId, otherGuardianId, "other") })
+			{
+				await InsertAsync(services, new Student(childId, School, label, null, "Transport",
+					factory.SeededAcademicYearId, factory.SeededBoardId, factory.SeededMediumId, factory.SeededMediumStageId,
+					factory.SeededStandardId, factory.SeededDivisionId, status: StudentLifeCycleStatusEnum.Enrolled));
+				await InsertAsync(services, StudentEnrollment.Create(Guid.NewGuid(), School, childId,
+					factory.SeededAcademicYearId, factory.SeededStandardId, factory.SeededDivisionId));
+				var account = new IdentityUser(userId, $"cancel-{label}", $"cancel-{label}@example.invalid", School);
+				account.SetEmailConfirmed(true);
+				await InsertAsync(services, account);
+				await InsertAsync(services, new StudentPortalAccountLink(Guid.NewGuid(), School, childId, userId, "guardian", "mother", Actor));
+			}
+			var member = new TransportMember(memberId, School, factory.SeededMediumId, TransportMemberType.Student,
+				studentId, null, "Guardian Transport", null, null, null, null, null, null, null);
+			member.SetAcademicYear(factory.SeededAcademicYearId);
+			member.Activate(route.Id, stop.Id, start, null);
+			await InsertAsync(services, member);
+			var assignment = new TransportMemberRouteAssignment(assignmentId, School, factory.SeededMediumId, memberId,
+				route.Id, stop.Id, null, start, null, null);
+			assignment.SetAcademicYear(factory.SeededAcademicYearId);
+			await InsertAsync(services, assignment);
+		});
+		using var guardian = Recipient(factory, guardianId, "Guardian");
+		using var other = Recipient(factory, otherGuardianId, "Guardian");
+		var root = $"/api/mobile/v1/students/{studentId:D}/transport";
+		var input = new TransportCancellationCreateInput { AcademicYearId = factory.SeededAcademicYearId,
+			LastServiceDate = today, Reason = "Moving elsewhere", RequestId = Guid.NewGuid() };
+		var request = await PostResultAsync<TransportCancellationDto>(guardian, root + "/cancellation/requests", input);
+		request.Status.ShouldBe("Pending");
+		(await PostResultAsync<TransportCancellationDto>(guardian, root + "/cancellation/requests", input)).Id.ShouldBe(request.Id);
+		using var forbidden = await other.GetAsync($"{root}/cancellation/requests/{request.Id:D}");
+		forbidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var staffThread = $"/api/transport/requests/{request.Id:D}/messages";
+		var familyThread = $"{root}/requests/{request.Id:D}/messages";
+		var message = new TransportRequestMessageInput { ClientMessageId = Guid.NewGuid(), Text = "Please confirm the last service date." };
+		var reply = await PostResultAsync<TransportRequestMessageDto>(admin, staffThread, message);
+		(await PostResultAsync<TransportRequestMessageDto>(admin, staffThread, message)).Id.ShouldBe(reply.Id);
+		var thread = (await guardian.GetFromJsonAsync<Result<TransportRequestMessagePageDto>>(familyThread))!.Data!;
+		thread.TotalCount.ShouldBe(2);
+		thread.UnreadCount.ShouldBe(1);
+		thread.Items.Single(row => row.Id == reply.Id).Text.ShouldBe(message.Text);
+		(await PostResultAsync<TransportRequestMessageDto>(guardian, familyThread,
+			new TransportRequestMessageInput { ClientMessageId = Guid.NewGuid(), Text = "Yes, the date is correct." })).SenderRole.ShouldBe("Parent");
+		using var marked = await guardian.PostAsync(familyThread + "/read", null);
+		marked.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await guardian.GetFromJsonAsync<Result<TransportRequestMessagePageDto>>(familyThread))!.Data!.UnreadCount.ShouldBe(0);
+		using var denied = await other.GetAsync(familyThread);
+		denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var preview = await PostResultAsync<TransportCancellationPreviewDto>(admin, $"/api/transport/cancellations/{request.Id:D}/preview",
+			new TransportCancellationPreviewInput { AcademicYearId = factory.SeededAcademicYearId, LastServiceDate = today });
+		preview.CanApprove.ShouldBeTrue();
+		var approved = await PostResultAsync<TransportCancellationDto>(admin,
+			$"/api/transport/cancellations/{request.Id:D}/decision?academicYearId={factory.SeededAcademicYearId:D}",
+			new TransportCancellationDecisionInput { Status = "Approved", EffectiveLastServiceDate = today, PreviewToken = preview.PreviewToken });
+		approved.Status.ShouldBe("Approved");
+		approved.EffectiveLastServiceDate.ShouldBe(today);
+		await InTenantAsync(factory, async services =>
+		{
+			var assignment = await services.GetRequiredService<IRepository<TransportMemberRouteAssignment, Guid>>().GetAsync(assignmentId);
+			assignment.EffectiveTo.ShouldBe(today.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+		});
+	}
+
+	[AcademicPerformancePostgresFact]
 	public async Task Transport_workflows_deliver_operational_notices_to_their_actual_recipients()
 	{
 		await using var factory = new TransportNotificationApiFactory();
 		using var admin = factory.CreateClient();
 		var studentId = Guid.NewGuid();
 		var guardianId = Guid.NewGuid();
+		var studentAccountId = Guid.NewGuid();
 		var otherGuardianId = Guid.NewGuid();
 		var driverId = Guid.NewGuid();
 		var otherDriverId = Guid.NewGuid();
@@ -109,6 +207,10 @@ public sealed class TransportNotificationDeliveryApi_Tests
 				await InsertAsync(services, user);
 				await InsertAsync(services, new StudentPortalAccountLink(Guid.NewGuid(), School, childId, id, "guardian", relationship, Actor));
 			}
+			var studentAccount = new IdentityUser(studentAccountId, "transport-student", "transport-student@example.invalid", School);
+			studentAccount.SetEmailConfirmed(true);
+			await InsertAsync(services, studentAccount);
+			await InsertAsync(services, new StudentPortalAccountLink(Guid.NewGuid(), School, studentId, studentAccountId, "student", "self", Actor));
 			var role = new IdentityRole(Guid.NewGuid(), "transport-driver-test", School);
 			role.SetProperty(EmployeeRoleAudience.ExtraPropertyName, EmployeeRoleAudience.Employee);
 			role.SetProperty(EmployeeGroupAudience.ExtraPropertyName, EmployeeGroupAudience.NonTeaching);
@@ -137,7 +239,7 @@ public sealed class TransportNotificationDeliveryApi_Tests
 			RouteCreated, StopCreated, VehicleRegistered, Boarded, DroppedOff, DidNotRide, ComplianceExpiring, ComplianceExpired,
 			ReviewRequested, AttendanceCorrected, OnHold, Cancelled, MembershipEnded, MembershipActivated,
 			ConductorAssigned, RouteStopAdded, StopChanged })
-			await ConfigureAsync(admin, eventKey);
+			await ConfigureAsync(admin, eventKey, eventKey == Boarded);
 
 		var medium = $"?academicMediumId={factory.SeededMediumId}";
 		var stop = await PostResultAsync<TransportStopDto>(admin, $"/api/transport/stops{medium}",
@@ -306,6 +408,10 @@ public sealed class TransportNotificationDeliveryApi_Tests
 			"Transport membership ended", "Transport membership activated", "Transport request received", "Transport request approved",
 			"Student route assigned" }, ignoreOrder: true);
 		(await otherGuardian.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items.ShouldBeEmpty();
+		using var studentAccountClient = Recipient(factory, studentAccountId, "Student");
+		var studentNotices = (await studentAccountClient.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items;
+		studentNotices.Select(x => x.Title).ShouldBe(new[] { "Student boarded transport" });
+		studentNotices.Single().StudentId.ShouldBe(studentId);
 		var driverNotices = (await assignedDriver.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items;
 		driverNotices.Select(x => x.Title).ShouldBe(new[] { "Transport route assigned", "Vehicle maintenance recorded", "Transport staff enrolled", "Stop added to your route" }, ignoreOrder: true);
 		(await unassignedDriver.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items.ShouldBeEmpty();
@@ -337,11 +443,12 @@ public sealed class TransportNotificationDeliveryApi_Tests
 				MemberType = TransportMemberType.Student, StudentId = studentId, RequestedStopId = stop.Id, PickupType = "Pickup" });
 	}
 
-	private static async Task ConfigureAsync(HttpClient client, string eventKey)
+	private static async Task ConfigureAsync(HttpClient client, string eventKey, bool includeStudent = false)
 	{
 		using var initialized = await client.PostAsJsonAsync($"{Root}/templates/initialize-defaults", new { eventKey });
 		initialized.StatusCode.ShouldBe(HttpStatusCode.OK, await initialized.Content.ReadAsStringAsync());
-		var draft = (await client.GetFromJsonAsync<PagedResultDto<NotificationTemplateDto>>($"{Root}/templates?eventKey={eventKey}"))!.Items.Single();
+		var drafts = (await client.GetFromJsonAsync<PagedResultDto<NotificationTemplateDto>>($"{Root}/templates?eventKey={eventKey}"))!.Items;
+		var draft = drafts.Single(row => row.RecipientKind != "StudentAccount");
 		var input = new PreviewNotificationTemplateDraftDto(eventKey, draft.RecipientKind, draft.Channel, draft.LanguageCode, draft.Subject, draft.Body);
 		using var preview = await client.PostAsJsonAsync($"{Root}/templates/preview", input);
 		preview.StatusCode.ShouldBe(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
@@ -349,8 +456,17 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		using var publish = await client.PostAsJsonAsync($"{Root}/templates/{draft.TemplateId}/publish",
 			new NotificationTemplateRevisionCommandDto(draft.RevisionId, draft.ConcurrencyStamp));
 		publish.StatusCode.ShouldBe(HttpStatusCode.OK, await publish.Content.ReadAsStringAsync());
+		Guid? studentTemplateId = null;
+		if (includeStudent)
+		{
+			var studentDraft = drafts.Single(row => row.RecipientKind == "StudentAccount");
+			using var publishStudent = await client.PostAsJsonAsync($"{Root}/templates/{studentDraft.TemplateId}/publish",
+				new NotificationTemplateRevisionCommandDto(studentDraft.RevisionId, studentDraft.ConcurrencyStamp));
+			publishStudent.StatusCode.ShouldBe(HttpStatusCode.OK, await publishStudent.Content.ReadAsStringAsync());
+			studentTemplateId = studentDraft.TemplateId;
+		}
 		using var rule = await client.PutAsJsonAsync($"{Root}/rules/{eventKey}",
-			new SaveTransportNotificationRuleDto(new AcademicNotificationScopeDto(), true, draft.TemplateId, null));
+			new SaveTransportNotificationRuleDto(new AcademicNotificationScopeDto(), true, draft.TemplateId, null, includeStudent, studentTemplateId));
 		rule.StatusCode.ShouldBe(HttpStatusCode.OK, await rule.Content.ReadAsStringAsync());
 	}
 

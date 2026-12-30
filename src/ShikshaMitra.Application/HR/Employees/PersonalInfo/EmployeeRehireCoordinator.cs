@@ -14,8 +14,9 @@ using Volo.Abp.Users;
 namespace ShikshaMitra.HR.Employees.PersonalInfo;
 
 public class EmployeeRehireCoordinator(
+	HrSchoolClock schoolClock,
 	IEmployeeRepository employees, IEmployeeAuthorizationService access, ICurrentTenant tenant,
-	ICurrentUser actor, IClock clock, EmployeeLifecycleLock lifecycleLock,
+	ICurrentUser actor, EmployeeLifecycleLock lifecycleLock,
 	IdentityUserManager users, IUnitOfWorkManager units, IEmployeeCacheManager cache) : ITransientDependency
 {
 	public async Task ReserveAsync(Guid previousId, CreateEmployeePersonalInfoDto input)
@@ -31,8 +32,7 @@ public class EmployeeRehireCoordinator(
 		EmployeeLifecycleLock.CheckLink(previous, login);
 		if (previous.TenantId != school || previous.UserId == actor.Id)
 			throw new AbpAuthorizationException();
-		var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(clock.Now.ToUniversalTime(),
-			TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
+		var today = await schoolClock.TodayAsync();
 		previous.ReserveRehire(input.DateOfJoining, today, input.PanNo, input.AdharNo, input.DateOfBirth);
 		await employees.UpdateAsync(previous, autoSave: true);
 		units.Current.OnCompleted(() => cache.InvalidateEmployeeAsync(previousId));

@@ -25,7 +25,7 @@ public partial class LibraryLoanAppService(IRepository<BookIssue, Guid> loans, I
 	IRepository<LibraryLoanCommand, Guid> commands, IRepository<LibraryLoanEvent, Guid> events,
 	ILibraryInventoryLock inventoryLock, ILibraryIssuePlanAppService plans, LibraryCalendarEvidenceReader calendars,
 	LibraryReservationCoordinator reservations, LibraryCirculationMemberReader borrowers,
-	IRepository<Book, Guid> books, LibraryNotificationReminderService notifications,
+	IRepository<Book, Guid> books, Lazy<LibraryNotificationReminderService> notifications,
 	IRepository<LibraryCharge, Guid> charges, IRepository<LibraryChargeCategory, Guid> chargeCategories,
 	IRepository<BookReservation, Guid> reservationRequests, LibraryStaffScopeCaptureService staffCaptures,
 	LibraryStoredLoanScope recordedLoanScope, LibrarySchoolContextReader schoolContexts) : ApplicationService, ILibraryLoanAppService

@@ -26,7 +26,7 @@ public partial class StaffServiceBookAppService
 		if (string.Equals(configuration[$"StaffServiceBook:Schools:{tenantId:D}:WritesEnabled"], "false",
 			StringComparison.OrdinalIgnoreCase))
 			throw new BusinessException(HRErrorCodes.ServiceBookRecordingPaused);
-		Validate(input);
+		Validate(input, await schoolClock.TodayAsync());
 		var query = await ScopedEntriesAsync(tenantId, employeeId);
 		var prior = await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == input.RequestId));
 		if (prior != null)
@@ -73,7 +73,7 @@ public partial class StaffServiceBookAppService
 		return ToDto(entry, false);
 	}
 
-	private void Validate(RecordStaffServiceEventRequest input)
+	private static void Validate(RecordStaffServiceEventRequest input, DateOnly today)
 	{
 		if (input.RequestId == Guid.Empty || !Enum.IsDefined(input.Type) ||
 			string.IsNullOrWhiteSpace(input.Summary) || string.IsNullOrWhiteSpace(input.Authority))
@@ -82,7 +82,7 @@ public partial class StaffServiceBookAppService
 			throw new BusinessException(HRErrorCodes.ServiceBookEffectiveDateRequired);
 		if (input.HistoricalPeriodStart.HasValue && !input.Historical)
 			throw new BusinessException(HRErrorCodes.ServiceBookHistoricalEntryRequired);
-		if (input.Type == StaffServiceEventType.Exit && !input.Historical && input.EffectiveDate > Today)
+		if (input.Type == StaffServiceEventType.Exit && !input.Historical && input.EffectiveDate > today)
 			throw new BusinessException(HRErrorCodes.ServiceBookExitTooEarly);
 		if (input.Type == StaffServiceEventType.ExitReversed ||
 			(input.Type == StaffServiceEventType.Exit && !input.Historical && !input.CorrectsEntryId.HasValue))

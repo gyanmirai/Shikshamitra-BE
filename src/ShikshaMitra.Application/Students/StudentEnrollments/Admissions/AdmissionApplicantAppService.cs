@@ -18,15 +18,20 @@ public class AdmissionApplicantAppService(IRepository<AdmissionApplicant, Guid> 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplicants.View)]
 	public async Task<AdmissionApplicant360Dto> GetAsync(Guid id)
 	{
+		using var tracking = applicantRepository.DisableTracking();
 		var applicant = await GetApplicantAsync(id);
 		var family = await familyRepository.FindAsync(applicant.FamilyId);
 		var guardian = family?.PrimaryGuardianId.HasValue == true
 			? await guardianRepository.FindAsync(family.PrimaryGuardianId.Value) : null;
 		if (AdmissionSiblingFamilyLink.HasOwnContact(applicant)) guardian = AdmissionSiblingFamilyLink.OwnGuardian(applicant);
-		var applications = (await AsyncExecuter.ToListAsync(await applicantScope.GetApplicationsAsync(id)))
-			.OrderByDescending(x => x.CreationTime).ToList();
-		var workflows = await workflowInstanceRepository.GetListAsync(x => applications.Select(a => a.Id).Contains(x.ApplicationId));
-		var stages = await stageInstanceRepository.GetListAsync(x => workflows.Select(w => w.Id).Contains(x.WorkflowInstanceId));
+		var applications = await AsyncExecuter.ToListAsync((await applicantScope.GetApplicationsAsync(id))
+			.OrderByDescending(x => x.CreationTime));
+		var applicationIds = applications.Select(application => application.Id).ToArray();
+		var workflows = applicationIds.Length == 0 ? [] : await workflowInstanceRepository.GetListAsync(x => applicationIds.Contains(x.ApplicationId));
+		var workflowIds = workflows.Select(workflow => workflow.Id).ToArray();
+		var stages = workflowIds.Length == 0 ? [] : await stageInstanceRepository.GetListAsync(x => workflowIds.Contains(x.WorkflowInstanceId));
+		var workflowsByApplication = workflows.ToLookup(workflow => workflow.ApplicationId);
+		var stagesByWorkflow = stages.ToLookup(stage => stage.WorkflowInstanceId);
 		var counsellorNames = await peopleService.GetNamesAsync(applications
 			.Where(application => application.AssignedCounsellorId.HasValue)
 			.Select(application => application.AssignedCounsellorId!.Value));
@@ -41,15 +46,15 @@ public class AdmissionApplicantAppService(IRepository<AdmissionApplicant, Guid> 
 			PrimaryGuardian = guardian == null ? null : Map(guardian),
 			Applications = applications.Select(application =>
 			{
-				var result = Map(application, stages.Where(stage =>
-					workflows.FirstOrDefault(workflow => workflow.ApplicationId == application.Id)?.Id == stage.WorkflowInstanceId));
+				var workflow = workflowsByApplication[application.Id].FirstOrDefault();
+				var result = Map(application, workflow == null ? [] : stagesByWorkflow[workflow.Id]);
 				result.AssignedCounsellorName = application.AssignedCounsellorId.HasValue
 					? counsellorNames.GetValueOrDefault(application.AssignedCounsellorId.Value) : null;
 				return result;
 			}).ToList(),
-			Activities = await GetActivitiesAsync(id),
+			Activities = await ReadActivitiesAsync(await applicantScope.ApplyAuthorizedActivityScopeAsync(await activityRepository.GetQueryableAsync(), id)),
 			Notes = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionApplicants.NotesView)
-				? await GetNotesAsync(id) : []
+				? await ReadNotesAsync(id) : []
 		};
 	}
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplicants.Edit)]
@@ -87,8 +92,11 @@ public class AdmissionApplicantAppService(IRepository<AdmissionApplicant, Guid> 
 	public async Task<List<AdmissionActivityDto>> GetActivitiesAsync(Guid id)
 	{
 		var query = await applicantScope.ApplyActivityScopeAsync(await activityRepository.GetQueryableAsync(), id);
-		var rows = await AsyncExecuter.ToListAsync(query.Where(x => x.ApplicantId == id)
-			.OrderByDescending(x => x.OccurredAt));
+		return await ReadActivitiesAsync(query);
+	}
+	private async Task<List<AdmissionActivityDto>> ReadActivitiesAsync(IQueryable<AdmissionActivity> query)
+	{
+		var rows = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.OccurredAt));
 		var actors = await LazyServiceProvider.LazyGetRequiredService<StudentJourneyActorReader>().ReadAsync(rows.Select(item => item.CreatorId));
 		return rows.Select(x => new AdmissionActivityDto
 		{
@@ -101,9 +109,12 @@ public class AdmissionApplicantAppService(IRepository<AdmissionApplicant, Guid> 
 	public async Task<List<AdmissionNoteDto>> GetNotesAsync(Guid id)
 	{
 		await GetApplicantAsync(id);
-		return (await noteRepository.GetListAsync(x => x.ApplicantId == id && x.TenantId == CurrentTenant.Id))
-			.OrderByDescending(x => x.CreationTime).Select(Map).ToList();
+		return await ReadNotesAsync(id);
 	}
+	private async Task<List<AdmissionNoteDto>> ReadNotesAsync(Guid id) =>
+		(await AsyncExecuter.ToListAsync((await noteRepository.GetQueryableAsync())
+			.Where(x => x.ApplicantId == id && x.TenantId == CurrentTenant.Id).OrderByDescending(x => x.CreationTime)))
+		.Select(Map).ToList();
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplicants.NotesCreate)] public async Task<AdmissionNoteDto> CreateNoteAsync(Guid id, CreateAdmissionNoteDto input) { await GetApplicantAsync(id); var note = new AdmissionNote(GuidGenerator.Create(), CurrentTenant.Id, id, input.Text); await noteRepository.InsertAsync(note, false); await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("NoteAdded", "Applicant note added", id, null, null), true); return Map(note); }
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplicants.NotesEdit)] public async Task<AdmissionNoteDto> UpdateNoteAsync(Guid id, Guid noteId, UpdateAdmissionNoteDto input) { await GetApplicantAsync(id); var note = await noteRepository.FindAsync(x => x.Id == noteId && x.ApplicantId == id) ?? throw new EntityNotFoundException(typeof(AdmissionNote), noteId); note.UpdateText(input.Text); await noteRepository.UpdateAsync(note, false); await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("NoteModified", "Applicant note modified", id), true); return Map(note); }
 	private Task<AdmissionApplicant> GetApplicantAsync(Guid id) => applicantScope.GetAsync(id);

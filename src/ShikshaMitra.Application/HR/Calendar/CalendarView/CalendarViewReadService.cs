@@ -19,6 +19,7 @@ namespace ShikshaMitra.Application.HR.Calendar.CalendarView;
 
 [RemoteService(false)]
 public partial class CalendarViewReadService(
+	ShikshaMitra.HR.HrSchoolClock schoolClock,
 	IEventRepository eventRepository,
 	IHolidayRepository holidayRepository,
 	Lazy<IRepository<EventType, Guid>> eventTypeRepository,
@@ -30,8 +31,9 @@ public partial class CalendarViewReadService(
 	public async Task<PagedResultDto<CalendarViewItemDto>> GetViewAsync(GetCalendarViewRequestDto input)
 	{
 		var range = VisibleCalendarRange.Create(input.VisibleStart, input.VisibleEnd);
-		var now = CurrentInstant();
-		var today = CurrentBusinessDate();
+		var time = await schoolClock.ReadAsync();
+		var now = time.Instant;
+		var today = time.Today;
 		var visibility = await visibilityService.ResolveAsync(input.AcademicYearId);
 		var eventQuery = await GetEventsAsync(input);
 		var holidayQuery = await GetHolidaysAsync(input);
@@ -186,11 +188,6 @@ public partial class CalendarViewReadService(
 			yield return item.MeetingDate;
 	}
 
-	private DateTimeOffset CurrentInstant() =>
-		new(Clock.Now.ToUniversalTime(), TimeSpan.Zero);
-
-	private DateOnly CurrentBusinessDate() =>
-		DateOnly.FromDateTime(Clock.Now);
 
 	private static DateTimeOffset ToDateTimeOffset(DateOnly date) =>
 		new(date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);

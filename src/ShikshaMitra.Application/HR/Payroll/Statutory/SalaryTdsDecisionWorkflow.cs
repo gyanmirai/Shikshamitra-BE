@@ -46,7 +46,8 @@ public class SalaryTdsDecisionWorkflow(
 			employees, year, month))[snapshot.EmployeeId];
 		var taxYear = SalaryTdsReview.TaxYear(year, month);
 		var decision = await decisions.FindAsync(x => x.EmployeeId == request.EmployeeId && x.TaxYear == taxYear);
-		var needsDecision = (JsonSerializer.Deserialize<List<string>>(snapshot.IssueCodesJson) ?? []).Contains(IssueCodes.TdsReviewRequired);
+		var needsDecision = (JsonSerializer.Deserialize<List<string>>(snapshot.IssueCodesJson) ?? [])
+			.Any(SalaryTdsReview.DecisionIssues.Contains);
 		if (decision != null && decision.Covers(estimate) && decision.Reason == request.Reason.Trim())
 		{
 			// Another month can still show the issue from before this decision. Recalculating the row clears it.

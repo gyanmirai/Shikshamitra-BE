@@ -18,7 +18,7 @@ namespace ShikshaMitra.HR.Employees;
 
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
-public partial class StaffServiceBookAppService(
+public partial class StaffServiceBookAppService(HrSchoolClock schoolClock,
 	IEmployeeAuthorizationService authorization,
 	IEmployeeRepository employees,
 	IRepository<StaffServiceBookEntry, Guid> entries,
@@ -34,11 +34,6 @@ public partial class StaffServiceBookAppService(
 	: ApplicationService, IStaffServiceBookAppService
 {
 	public const int MaxReportEntries = 500;
-	private static readonly TimeZoneInfo InstitutionTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
-
-	private DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(Clock.Now.ToUniversalTime(),
-		InstitutionTimeZone));
-
 	public async Task<StaffServiceBookDto> GetBookAsync(Guid employeeId, int offset = 0)
 	{
 		var tenantId = await RequireAccessAsync(employeeId);
@@ -59,7 +54,7 @@ public partial class StaffServiceBookAppService(
 		return new StaffServiceBookDto(string.Join(' ', new[] { employee.FirstName, employee.LastName }
 				.Where(x => !string.IsNullOrWhiteSpace(x))), employee.EmployeeCode,
 			employee.EmployeeStatusType?.ToString(), employee.StatusEffectiveDate, GetProbationDueDate(current),
-			current.FirstOrDefault(x => x.Type == StaffServiceEventType.Exit)?.EffectiveDate, Today,
+			current.FirstOrDefault(x => x.Type == StaffServiceEventType.Exit)?.EffectiveDate, await schoolClock.TodayAsync(),
 			page.Take(MaxReportEntries).Select(x => ToDto(x, supersededIds.Contains(x.Id),
 				x.DocumentVersionId is Guid id ? evidence.GetValueOrDefault(id) : null)).ToList(),
 			page.Count > MaxReportEntries, employee.PreviousEmploymentId.HasValue, employee.AwaitingRehireApproval);
@@ -102,7 +97,7 @@ public partial class StaffServiceBookAppService(
 			orderby dueDate, staff.EmployeeCode, staff.Id
 			select new { staff.Id, staff.FirstName, staff.LastName, staff.EmployeeCode, Date = dueDate.Value };
 		var page = await AsyncExecuter.ToListAsync(rows.Skip(offset).Take(pageSize + 1));
-		return new StaffProbationDuePage(Today, page.Take(pageSize).Select(x => new StaffProbationDueRow(x.Id,
+		return new StaffProbationDuePage(await schoolClock.TodayAsync(), page.Take(pageSize).Select(x => new StaffProbationDueRow(x.Id,
 			string.Join(' ', new[] { x.FirstName, x.LastName }.Where(name => !string.IsNullOrWhiteSpace(name))),
 			x.EmployeeCode, x.Date)).ToList(), page.Count > pageSize);
 	}

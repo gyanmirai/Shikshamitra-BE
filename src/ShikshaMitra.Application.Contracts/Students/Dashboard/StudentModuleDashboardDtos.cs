@@ -11,13 +11,18 @@ public interface IStudentModuleDashboardAppService : IApplicationService
 {
 	Task<StudentModuleDashboardContextDto> GetContextAsync();
 	Task<StudentStaffDashboardDto> GetStaffAsync(Guid academicYearId, Guid? boardId = null, Guid? mediumId = null,
-		Guid? standardId = null, Guid? divisionId = null, DateOnly? date = null);
+		Guid? standardId = null, Guid? divisionId = null, DateOnly? date = null, bool includeAdmissions = false,
+		DateOnly? from = null, DateOnly? to = null);
+	Task<StudentModuleDashboardFiltersDto> GetStaffFiltersAsync(Guid academicYearId);
+	Task<PagedResultDto<StudentModuleDashboardRegisterDto>> GetStaffAttendanceRegistersAsync(Guid academicYearId, Guid? boardId = null,
+		Guid? mediumId = null, Guid? standardId = null, Guid? divisionId = null, int skipCount = 0, int maxResultCount = 20, string? status = null, DateOnly? date = null);
 	Task<StudentHodDashboardDto> GetHodAsync(Guid academicYearId, Guid? subjectId = null, Guid? standardId = null,
-		Guid? divisionId = null, DateOnly? date = null);
+		Guid? divisionId = null, DateOnly? date = null, DateOnly? from = null, DateOnly? to = null);
 	Task<StudentTeacherDashboardDto> GetTeacherAsync(Guid academicYearId, Guid? divisionId = null, DateOnly? date = null);
 	Task<StudentTeacherDashboardTrendDto> GetTeacherTrendAsync(Guid academicYearId, Guid? divisionId = null, DateOnly? from = null, DateOnly? to = null);
+	Task<StudentTeacherDashboardFollowUpsDto> GetTeacherFollowUpsAsync(Guid academicYearId, Guid? divisionId = null, DateOnly? schoolDate = null, DateOnly? from = null);
 	Task<StudentModuleDashboardSectionDto> GetSectionAsync(string section, Guid academicYearId, Guid? boardId = null, Guid? mediumId = null,
-		Guid? standardId = null, Guid? divisionId = null, DateOnly? date = null);
+		Guid? standardId = null, Guid? divisionId = null, DateOnly? date = null, bool summaryOnly = false);
 	Task<StudentModuleDashboardFiltersDto> GetFiltersAsync(Guid academicYearId);
 	Task<PagedResultDto<StudentModuleDashboardRegisterDto>> GetAttendanceRegistersAsync(Guid academicYearId, Guid? boardId = null, Guid? mediumId = null,
 		Guid? standardId = null, Guid? divisionId = null, int skipCount = 0, int maxResultCount = 20, string? status = null, DateOnly? date = null);
@@ -164,7 +169,15 @@ public class StudentModuleDashboardAttendanceTodayDto
 	public string MissingHref { get; set; } = "";
 }
 
-public sealed record StudentModuleDashboardStudentAttendanceDto(int Present, int Absent, int OnApprovedLeave);
+public sealed record StudentModuleDashboardStudentAttendanceDto(int Present, int Absent, int OnApprovedLeave)
+{
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public int? ExpectedStudents { get; init; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public int? MarkedStudents { get; init; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public int? NotMarkedStudents { get; init; }
+}
 
 public class StudentModuleDashboardRegisterDto
 {

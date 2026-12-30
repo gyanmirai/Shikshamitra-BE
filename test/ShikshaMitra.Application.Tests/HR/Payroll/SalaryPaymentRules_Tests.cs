@@ -29,13 +29,36 @@ public class SalaryPaymentRules_Tests
 		SalaryPaymentReader.FindSheetIssue(netPay, correctionPending, new("Bank", null, holder, number, ifsc)).ShouldBe(expected);
 
 	[Fact]
-	public void Bank_details_changed_after_issue_are_flagged()
+	public void Missing_issued_evidence_or_changed_destination_requires_confirmation()
 	{
-		var issued = "{\"MaskedAccountNumber\":\"" + SalarySlipProjectionFormatting.MaskAccountNumber("0012345678") + "\",\"IfscCode\":\"SBIN0001234\"}";
-		SalaryPaymentReader.DiffersFromPayslip(issued, Account("0012345678", "SBIN0001234")).ShouldBeFalse();
-		SalaryPaymentReader.DiffersFromPayslip(issued, Account("0012349999", "SBIN0001234")).ShouldBeTrue();
-		SalaryPaymentReader.DiffersFromPayslip(issued, Account("0012345678", "HDFC0001234")).ShouldBeTrue();
-		SalaryPaymentReader.DiffersFromPayslip("{\"MaskedAccountNumber\":null}", Account("0012345678", "SBIN0001234")).ShouldBeFalse();
+		var issued = new Volo.Abp.Data.ExtraPropertyDictionary();
+		SalaryBankReview.HasChanged(issued, "current").ShouldBeTrue();
+		issued["IssuedBankRevisionV1"] = "current";
+		SalaryBankReview.HasChanged(issued, "current").ShouldBeFalse();
+		SalaryBankReview.HasChanged(issued, "changed").ShouldBeTrue();
+	}
+
+	[Fact]
+	public void Bank_export_requires_an_exact_reviewed_selection_and_explicit_change_confirmation()
+	{
+		var id = Guid.NewGuid();
+		var row = new SalaryPaymentReader.Payslip(id, Guid.NewGuid(), "Staff", "S", 1m, false, null, null, false, false,
+			new("Bank", "Branch", "Holder", "0001234567", "SBIN0001234"), null, true) { BankRevision = "current" };
+		var input = new CreateSalaryBankSheetDto { DocumentIds = [id], BankRevisions = new() { [id] = "current" } };
+		void Refused() => Should.Throw<BusinessException>(() => SalaryBankReview.EnsureReviewed(input, [row]))
+			.Code.ShouldBe(HRErrorCodes.SalaryBankSheetChanged);
+		Refused();
+		input.ConfirmChangedDetails = true;
+		SalaryBankReview.EnsureReviewed(input, [row]);
+		input.DocumentIds.Add(id);
+		Refused();
+		input.DocumentIds = [id];
+		input.BankRevisions.Add(Guid.NewGuid(), "another");
+		Refused();
+		input.BankRevisions = new() { [Guid.NewGuid()] = "current" };
+		Refused();
+		input.BankRevisions = new() { [id] = "stale" };
+		Refused();
 	}
 
 	[Fact]
@@ -68,6 +91,4 @@ public class SalaryPaymentRules_Tests
 		slip.HasPayment(paidAt, "NEFT 1", Guid.NewGuid()).ShouldBeFalse();
 		Should.Throw<BusinessException>(() => slip.RecordPayment(paidAt, "NEFT 1", Guid.NewGuid(), Guid.NewGuid()));
 	}
-
-	private static SalaryPaymentReader.BankAccount Account(string number, string ifsc) => new("Bank", null, "Holder", number, ifsc);
 }

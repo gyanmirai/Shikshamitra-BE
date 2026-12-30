@@ -27,6 +27,8 @@ internal static class PayrollSnapshotComponentParser
 				ComponentId = x.ComponentId,
 				SourceLineId = x.SourceLineId,
 				SemanticType = x.SemanticType,
+				ClassificationVersion = x.ClassificationVersion,
+				WageTreatment = x.WageTreatment,
 				FullMonthAmount = x.FullMonthAmount,
 				FormulaType = x.FormulaType,
 				FormulaValue = x.FormulaValue,

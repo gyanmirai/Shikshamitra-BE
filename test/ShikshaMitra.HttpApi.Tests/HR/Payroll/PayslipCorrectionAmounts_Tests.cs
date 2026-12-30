@@ -64,7 +64,7 @@ public partial class PayslipCorrectionAmounts_Tests(PayslipCorrectionAmountsTest
 	private sealed record IssuedPayslip(Guid EmployeeId, Guid BankId, Guid AcademicYearId, PayslipDocumentDto Document, decimal NetPay);
 
 	private async Task<IssuedPayslip> IssueAsync(string name, decimal openingBalance = 1_000_000m, decimal salary = 30000m,
-		bool esi = false, params (string Name, decimal Amount, bool IsEarning)[] lines)
+		bool esi = false, bool recordNoTds = false, params (string Name, decimal Amount, bool IsEarning)[] lines)
 	{
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
 		await workflow.ConfigureAsync(esi);
@@ -80,10 +80,18 @@ public partial class PayslipCorrectionAmounts_Tests(PayslipCorrectionAmountsTest
 			await EsiPayrollWorkflowScenario.RequireSuccess(await Api.PostAsJsonAsync("/api/payroll/run/adjustments", new
 			{
 				month = Month.ToString("yyyy-MM"), employeeId = employee.Id, name = line.Name, amount = line.Amount,
-				isEarning = line.IsEarning, reason = "Synthetic one-off amount"
+				isEarning = line.IsEarning, isManualSalaryTds = line.Name == "TDS", reason = "Synthetic one-off amount"
 			}, Json));
 		}
 		var run = await workflow.CalculateAsync(Month);
+		if (recordNoTds)
+		{
+			await EsiPayrollWorkflowScenario.RequireSuccess(await Api.PostAsJsonAsync("/api/payroll/run/tds-decisions", new
+			{
+				Month = Month.ToString("yyyy-MM"), EmployeeId = employee.Id, Reason = "Verified synthetic annual certificate"
+			}, Json));
+			run = await workflow.CalculateAsync(Month);
+		}
 		await workflow.ReviewAsync(run.Id, employee.Id, Month);
 
 		var yearId = Guid.Empty;
@@ -129,11 +137,11 @@ public partial class PayslipCorrectionAmounts_Tests(PayslipCorrectionAmountsTest
 		.Select(x => new PayslipCorrectionLineDto
 		{
 			Id = x.Id, EarningComponentId = x.EarningComponentId, Name = x.Name, Amount = x.Amount,
-			IsEarning = x.IsEarning, Reason = x.Reason, Description = x.Description
+			IsEarning = x.IsEarning, Reason = x.Reason, Description = x.Description, IsManualSalaryTds = x.SourceType == "MANUAL_SALARY_TDS"
 		}).ToList();
 
 	private static PayslipCorrectionLineDto Line(string name, decimal amount, bool isEarning) =>
-		new() { Name = name, Amount = amount, IsEarning = isEarning, Reason = "Synthetic correction line" };
+		new() { Name = name, Amount = amount, IsEarning = isEarning, IsManualSalaryTds = name is "TDS" or "Income Tax", Reason = "Synthetic correction line" };
 
 	private async Task PayAsync(IssuedPayslip issued) => await EsiPayrollWorkflowScenario.RequireSuccess(await PaymentAsync(issued));
 

@@ -23,6 +23,9 @@ using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
+using Volo.Abp.SettingManagement;
+using ShikshaMitra.Settings;
+using ShikshaMitra.HR.Calendar.Holidays;
 using Xunit;
 
 namespace ShikshaMitra.HR.Calendar;
@@ -34,6 +37,45 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Isol
 	private const string BaseUrl = "/api/calendar";
 
 	public CalendarViewApi_Tests(IsolatedHrCalendarTestFactory factory) : base(factory) { }
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Holiday_filter_list_and_details_use_the_school_day_across_the_date_line()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var school = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var current = services.GetRequiredService<ICurrentTenant>().Change(school);
+		var settings = services.GetRequiredService<ISettingManager>();
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		async Task SetZone(string zone)
+		{
+			using var unit = units.Begin(requiresNew: true);
+			await settings.SetForTenantAsync(school, ShikshaMitraSettingDefinitionProvider.HrReportingTimeZone, zone, forceToSet: true);
+			await unit.CompleteAsync();
+		}
+
+		var west = DateTime.UtcNow.Hour == 11 ? "Etc/GMT+11" : "Etc/GMT+12";
+		const string east = "Pacific/Kiritimati";
+		var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(west)));
+		var holiday = await CreateHolidayAsync("CalendarDateLine", day.AddDays(-1), day);
+		async Task AssertStatus(HolidayStatus expected)
+		{
+			var url = $"{BaseUrl}/view?academicYearId={Factory.SeededAcademicYearId}&search=CalendarDateLine&Statuses={(int)expected}";
+			var list = await Client.GetFromJsonAsync<PagedResultDto<CalendarViewItemDto>>(url, JsonOptions);
+			list.ShouldNotBeNull().Items.Single(x => x.Id == holiday.Id).Status.ShouldBe((int)expected);
+			var detail = await Client.GetFromJsonAsync<CalendarItemDetailsDto>($"{BaseUrl}/items/{holiday.Id}", JsonOptions);
+			detail.ShouldNotBeNull().Status.ShouldBe((int)expected);
+		}
+		try
+		{
+			await SetZone(west);
+			await AssertStatus(HolidayStatus.Ongoing);
+			await SetZone(east);
+			await AssertStatus(HolidayStatus.Completed);
+		}
+		finally { await SetZone(ShikshaMitraSettingDefinitionProvider.DefaultHrReportingTimeZone); }
+	}
 
 	#region Tier 0 - Critical
 

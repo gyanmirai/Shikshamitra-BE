@@ -240,7 +240,6 @@
   "Students.Records.HouseManagement": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Records"]],
   "Students.Records.Overrides": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Records"]],
   "Students.Records.Reports": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Records"]],
-  "Students.Records.Settings": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Records"]],
   "Students.Records.StudentICard": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Records"]],
   "Students.Records.StudentList": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Records"]],
   "Students.Records.Transitions": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Records"]],

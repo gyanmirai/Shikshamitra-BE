@@ -46,6 +46,7 @@ public class HrAuditTrailAccessService(
 		if (schoolWide && await Granted(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.ViewAudit))
 		{
 			allowed.Add("payroll_run");
+			allowed.Add("salary_payment_exception");
 			if (await Granted(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View))
 				allowed.Add("employee_bank");
 		}

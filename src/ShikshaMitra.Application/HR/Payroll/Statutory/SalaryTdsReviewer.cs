@@ -13,9 +13,9 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 
 /// <summary>Finds payroll rows that may need TDS, using salary already issued in the tax year.</summary>
 public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTdsDecision, Guid> decisions,
-	IEmployeeRepository employmentRecords, IAsyncQueryableExecuter queries) : ITransientDependency
+	SalaryTdsRuleReader rules, IEmployeeRepository employmentRecords, IAsyncQueryableExecuter queries) : ITransientDependency
 {
-	// Payslip corrections skip this check, because issued months without TDS must stay correctable.
+	// Corrections recheck increases and removals while leaving historical untaxed months correctable.
 	internal async Task AddIssuesAsync(List<RunPayrollItem> items, IReadOnlyCollection<Employee> employees, int year, int month)
 	{
 		var issues = await FindOpenIssuesAsync(items, employees, year, month);
@@ -25,16 +25,25 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 
 	// Payslips issued for earlier months after a row was calculated can bring it over the limit.
 	internal async Task<bool> BlocksLockAsync(IReadOnlyCollection<RunPayrollItem> items, IReadOnlyCollection<Employee> employees, int year, int month) =>
-		(await FindOpenIssuesAsync(items, employees, year, month)).ContainsValue(IssueCodes.TdsReviewRequired);
+		(await FindOpenIssuesAsync(items, employees, year, month)).Count > 0;
 
-	private async Task<Dictionary<Guid, string>> FindOpenIssuesAsync(IReadOnlyCollection<RunPayrollItem> items,
+	private Task<Dictionary<Guid, string>> FindOpenIssuesAsync(IReadOnlyCollection<RunPayrollItem> items,
 		IReadOnlyCollection<Employee> employees, int year, int month)
+		=> FindOpenIssuesAsync(PendingRows(items, year, month), employees, year, month);
+
+	internal static List<SalaryTdsRow> PendingRows(IEnumerable<RunPayrollItem> items, int year, int month)
 	{
 		// Nothing can be deducted from a month without pay. The next paid month is still checked.
-		var pending = items.Where(item => !item.IsLocked && item.TotalEarnings > 0m &&
-			!item.DeductionComponents.Any(line => line.Amount > 0m && SalaryTdsCalculator.IsIncomeTax(line.Name))).ToList();
-		var estimates = await EstimateAsync(pending.Select(item =>
-			new SalaryTdsRow(item.EmployeeId, item.TotalEarnings, item.FullGrossSalary)).ToList(), employees, year, month);
+		var monthKey = MonthKey(year, month);
+		return items.Where(item => !item.IsLocked && item.TotalEarnings > 0m && !HasReviewedWithholding(item, monthKey))
+			.Select(item => new SalaryTdsRow(item.EmployeeId, item.TotalEarnings, item.FullGrossSalary)).ToList();
+	}
+
+	internal async Task<Dictionary<Guid, string>> FindOpenIssuesAsync(IReadOnlyCollection<SalaryTdsRow> pending,
+		IReadOnlyCollection<Employee> employees, int year, int month)
+	{
+		if (pending.Count == 0) return [];
+		var estimates = await EstimateAsync(pending, employees, year, month);
 		var flagged = await FindIssuesAsync(estimates, employees, year, month);
 		if (flagged.Count == 0) return flagged;
 		var taxYear = SalaryTdsReview.TaxYear(year, month);
@@ -45,6 +54,16 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 		foreach (var id in decided) flagged.Remove(id);
 		return flagged;
 	}
+
+	internal static bool IsWithholding(RunPayrollComponentItem line) =>
+		line.Amount > 0m && line.SemanticType == ReviewedSalaryTds.SemanticType;
+
+	private static bool HasReviewedWithholding(RunPayrollItem item, string month) =>
+		item.DeductionComponents.Any(line => IsWithholding(line) && line.SourceLineId is { } id && id != Guid.Empty &&
+			item.PayrollAdjustments.Any(adjustment => adjustment.Id == id && adjustment.EmployeeId == item.EmployeeId &&
+				adjustment.MonthYear == month && !adjustment.IsSystemGenerated && !adjustment.IsEarning &&
+				adjustment.Amount == line.Amount && ReviewedSalaryTds.IsWithholding(adjustment.SourceType) &&
+				!string.IsNullOrWhiteSpace(adjustment.Reason)));
 
 	internal async Task<Dictionary<Guid, decimal>> EstimateAsync(IReadOnlyCollection<SalaryTdsRow> rows,
 		IReadOnlyCollection<Employee> employees, int year, int month)
@@ -61,18 +80,21 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 	private async Task<Dictionary<Guid, string>> FindIssuesAsync(Dictionary<Guid, decimal> estimates,
 		IReadOnlyCollection<Employee> employees, int year, int month)
 	{
-		var issues = estimates.Select(x => (x.Key, Issue: SalaryTdsReview.FindIssue(year, month, x.Value, 0m)))
+		var policy = await rules.ReadAsync(year, month);
+		var issues = estimates.Select(x => (x.Key, Issue: SalaryTdsReview.FindIssue(policy, year, month, x.Value, 0m)))
 			.Where(x => x.Issue != null).ToDictionary(x => x.Key, x => x.Issue!);
 		// Read deduction lines only for staff who may owe tax.
-		var taxable = issues.Where(x => x.Value == IssueCodes.TdsReviewRequired).Select(x => x.Key).ToArray();
+		var taxable = issues.Where(x => x.Value == IssueCodes.TdsReviewRequired &&
+			estimates[x.Key] <= policy?.Schedule.MaximumAnnualSalary).Select(x => x.Key).ToArray();
 		if (taxable.Length == 0) return issues;
 		var owners = await ReadEmploymentRecordsAsync(taxable, employees);
 		var withheld = (await slips.GetIssuedDeductionsAsync(EarlierMonths(year, month), owners.Keys.ToArray()))
 			.Concat(await slips.GetIssuedDeductionsAsync([MonthKey(year, month)], EarlierRecords(owners)))
 			.ToLookup(x => owners[x.Key], x => x.SelectMany(lines => lines)
-				.Where(line => SalaryTdsCalculator.IsWithheldIncomeTax(line.Name)).Sum(line => line.Amount));
+				.Where(line => ReviewedSalaryTds.WasWithheld(line.SemanticType, line.ClassificationVersion, line.Name))
+				.Sum(line => line.Amount));
 		foreach (var id in taxable)
-			if (SalaryTdsReview.FindIssue(year, month, estimates[id], withheld[id].Sum()) == null) issues.Remove(id);
+			if (SalaryTdsReview.FindIssue(policy, year, month, estimates[id], withheld[id].Sum()) == null) issues.Remove(id);
 		return issues;
 	}
 
@@ -108,3 +130,11 @@ public class SalaryTdsReviewer(ISalarySlipRepository slips, IRepository<SalaryTd
 }
 
 internal sealed record SalaryTdsRow(Guid EmployeeId, decimal Earnings, decimal FullMonthSalary);
+
+/// <summary>Compare corrected pay with the issued slip, including increases from attendance edits.</summary>
+internal sealed record CorrectionWithholdingBasis(decimal OriginalEarnings, bool HadWithholding)
+{
+	internal bool RequiresReview(RunPayrollItem candidate) =>
+		candidate.TotalEarnings > OriginalEarnings ||
+		(HadWithholding && !candidate.DeductionComponents.Any(SalaryTdsReviewer.IsWithholding));
+}

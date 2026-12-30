@@ -91,6 +91,10 @@ public class LeavePolicyImpactPreviewReader(
 
 	private static async Task<(DateTime From, DateTime To)> ValidateProposalAsync(LeavePolicyImpactRequest input, AcademicYear year)
 	{
+		// The review fingerprint represents calendar dates, independent of the caller's DateTime kind.
+		input.AsOfDate = DateTime.SpecifyKind(input.AsOfDate.Date, DateTimeKind.Unspecified);
+		if (input.FromDate is { } start) input.FromDate = DateTime.SpecifyKind(start.Date, DateTimeKind.Unspecified);
+		if (input.ToDate is { } end) input.ToDate = DateTime.SpecifyKind(end.Date, DateTimeKind.Unspecified);
 		var from = (input.FromDate ?? input.AsOfDate).Date;
 		var to = (input.ToDate ?? input.AsOfDate).Date;
 		if (input.AsOfDate == default || from > to || input.AsOfDate.Date < from || input.AsOfDate.Date > to ||

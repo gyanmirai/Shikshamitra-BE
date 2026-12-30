@@ -15,6 +15,8 @@ public sealed class StudentHodDashboardDto
 	public IReadOnlyList<StudentHodDashboardPathDto> Options { get; init; } = [];
 	public IReadOnlyList<StudentHodDashboardRowDto> Rows { get; set; } = [];
 	public IReadOnlyList<StudentHodDashboardRegisterDto> Registers { get; set; } = [];
+	public IReadOnlyList<StudentHodDashboardTeacherDto> ReportingTeachers { get; set; } = [];
+	public IReadOnlyList<StudentHodDashboardAttendancePointDto> AttendanceTrend { get; set; } = [];
 }
 
 public record StudentHodDashboardPathDto(Guid StandardId, string StandardName, Guid DivisionId, string DivisionName,
@@ -24,7 +26,17 @@ public sealed record StudentHodDashboardRowDto(Guid StandardId, string StandardN
 	Guid SubjectId, string SubjectName, Guid MediumId, string MediumName, string BoardName,
 	int? CompletedChapters, int? TotalChapters, int? PendingEvaluations, int? BehindChapters,
 	IReadOnlyList<StudentHodDashboardTaskDto>? PendingTasks)
-	: StudentHodDashboardPathDto(StandardId, StandardName, DivisionId, DivisionName, SubjectId, SubjectName, MediumId, MediumName, BoardName);
+	: StudentHodDashboardPathDto(StandardId, StandardName, DivisionId, DivisionName, SubjectId, SubjectName, MediumId, MediumName, BoardName)
+{
+	public IReadOnlyList<StudentHodDashboardTeacherDto> Teachers { get; init; } = [];
+	public IReadOnlyList<StudentHodDashboardChapterDto>? BehindChapterItems { get; init; }
+}
+
+public sealed record StudentHodDashboardTeacherDto(Guid Id, string Name);
+
+public sealed record StudentHodDashboardChapterDto(Guid Id, string Title, DateTimeOffset? DueDate);
+
+public sealed record StudentHodDashboardAttendancePointDto(DateOnly Date, int? ExpectedRegisters, int? SubmittedRegisters);
 
 public sealed record StudentHodDashboardTaskDto(Guid Id, string Title, string Kind, int PendingCount);
 

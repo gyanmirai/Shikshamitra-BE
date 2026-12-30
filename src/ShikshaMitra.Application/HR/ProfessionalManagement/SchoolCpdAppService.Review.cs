@@ -55,7 +55,7 @@ public partial class SchoolCpdAppService
 			if (previous?.SchoolRun == true) throw new AbpAuthorizationException();
 			claim.ReplaceOwnEvidence(session, actor.User);
 		}
-		SetActivity(claim, input);
+		SetActivity(claim, input, await schoolClock.TodayAsync());
 		var candidates = await GetActivityCandidatesAsync(actor, [employee], input.CompletedOn);
 		if (candidates.Any(x => x.ClaimId != claim.Id && HasSameIdentity(x, claim)))
 			throw new BusinessException(TeacherPilotErrors.Conflict, message: "A training record already matches this activity.");

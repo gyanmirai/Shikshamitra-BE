@@ -17,11 +17,14 @@ public partial class AttendanceRegisterRowReader(
 	IEmployeeAttendanceRepository employeeAttendanceRepository,
 	HrEmployeeScopeQueryService hrEmployeeScopeQueryService,
 	AttendanceRegisterLookupReader lookupReader,
+	IAttendanceSummaryCalendarReader summaryCalendar,
 	AttendanceCaptureModeReadLookupReader captureModes,
 	AttendanceRegisterRowProjectionBuilder rowProjectionBuilder,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
+	internal AttendanceRegisterLookupReader Lookups { get; } = lookupReader;
+
 	internal async Task<List<RegisterProjection>> BuildRowsAsync(
 		GetAttendanceRegisterInput input,
 		DateOnly startDate,
@@ -56,7 +59,7 @@ public partial class AttendanceRegisterRowReader(
 		var size = Math.Max(1, 2000 / (endDate.DayNumber - startDate.DayNumber + 1));
 		foreach (var staff in employees.Where(e => selected.Contains(e.EmployeeId)).Chunk(500))
 		{
-			using var report = await lookupReader.OpenReportCalendarAsync(staff.Select(e => e.EmployeeId).ToArray(), startDate, endDate);
+			using var report = await Lookups.OpenReportCalendarAsync(staff.Select(e => e.EmployeeId).ToArray(), startDate, endDate);
 			foreach (var window in staff.Chunk(size))
 			{
 				if (ensureActive != null) await ensureActive();
@@ -79,12 +82,20 @@ public partial class AttendanceRegisterRowReader(
 		// These rows supply register views and reports. Corrections load their own writable records.
 		using var tracking = employeeAttendanceRepository.DisableTracking();
 		var employeeIds = employees.Select(x => x.EmployeeId).ToList();
-		var attendanceQuery = (await employeeAttendanceRepository.GetQueryableAsync())
-			.Where(x => x.AttendanceDate >= startDate && x.AttendanceDate <= endDate);
+		var attendanceQuery = Period(await employeeAttendanceRepository.GetQueryableAsync(), startDate, endDate);
 		var dates = Enumerable.Range(0, endDate.DayNumber - startDate.DayNumber + 1)
 			.Select(offset => startDate.AddDays(offset))
 			.ToList();
-		var calendarLookup = await lookupReader.BuildEmployeeCalendarLookupAsync(employeeIds, dates, includeWeeklyOffs, holidaysOnly: summaryOnly, report: report);
+		// An expansion gets its own live proof. It still needs the actual policy and
+		// weekly schedule for every date, even when the holiday names agree.
+		var expansion = input is GetGroupedAttendanceRegisterInput { IncludeDays: true, EmployeeId: not null };
+		var shared = (aggregate && summaryOnly || expansion) && !includeWeeklyOffs && report == null
+			? await summaryCalendar.TryReadSharedAsync(startDate, endDate)
+			: null;
+		var (calendarLookup, sharedMode) = summaryOnly && shared != null
+			? (SharedHolidays(employeeIds, shared), shared.Mode)
+			: await Lookups.BuildRosterCalendarAsync(employees, dates, includeWeeklyOffs, summaryOnly, report, shared);
+		var roster = employees;
 		RegisterSummaries? summaries = null;
 		if (aggregate && summaryOnly && input.Status is null && input.PayrollState == AttendanceRegisterPayrollState.All)
 		{
@@ -94,19 +105,35 @@ public partial class AttendanceRegisterRowReader(
 				&& (string.IsNullOrEmpty(search) || MatchesSearch(e, search))).ToDictionary(e => e.EmployeeId);
 			if (wholePeriod.Count > 0)
 			{
-				summaries = await LoadSummariesAsync(attendanceQuery, wholePeriod, dates, calendarLookup);
+				summaries = await LoadSummariesAsync(attendanceQuery, wholePeriod, dates, calendarLookup, sharedMode);
 				employees = employees.Where(e => !wholePeriod.ContainsKey(e.EmployeeId)).ToList();
-				if (employees.Count == 0) return new(employeeIds, dates, [], summaries);
 			}
 		}
 
 		var dailyIds = employees.Select(x => x.EmployeeId).ToArray();
-		var attendanceByEmployeeDate = await LoadLatestPunchesAsync(
-			attendanceQuery.Where(x => Enumerable.Contains(dailyIds, x.EmployeeId)), summaryOnly, !string.IsNullOrWhiteSpace(input.Search), report != null);
-		// Reports only consult capture mode to classify incomplete present marks.
-		var captureModeLookup = summaryOnly || report != null
-			? await ResolveMissingPunchCaptureModesAsync(attendanceByEmployeeDate.Values)
-			: await captureModes.ResolveForDatesAsync(employeeIds, dates);
+		var attendanceByEmployeeDate = dailyIds.Length == 0 ? [] : await LoadLatestPunchesAsync(
+			Daily(attendanceQuery, dailyIds), summaryOnly, !string.IsNullOrWhiteSpace(input.Search), report != null);
+		// Combine incomplete marks from the SQL aggregate and the day-filtered subset.
+		// A detail read still needs capture settings on every date, even unmarked days.
+		Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode> captureModeLookup;
+		if (summaryOnly)
+		{
+			captureModeLookup = input.Status is null or EmployeeAttendanceStatusType.Present
+				? await ResolveSummaryModesAsync(roster, summaries, attendanceByEmployeeDate.Values, sharedMode)
+				: [];
+		}
+		else if (expansion && shared != null && calendarLookup.Values.All(day => day.Policy != null))
+		{
+			// The full dated attendance resolution already selected the capture policy.
+			captureModeLookup = calendarLookup.ToDictionary(pair => pair.Key, pair => pair.Value.Policy!.CaptureMode);
+		}
+		else
+		{
+			captureModeLookup = report != null
+				? await ResolveMissingPunchCaptureModesAsync(attendanceByEmployeeDate.Values)
+				: await captureModes.ResolveForDatesAsync(employeeIds, dates);
+		}
+		if (employees.Count == 0) return new(employeeIds, dates, [], summaries);
 
 		return new(employeeIds, dates, rowProjectionBuilder.BuildBatches(
 			input,
@@ -118,17 +145,27 @@ public partial class AttendanceRegisterRowReader(
 			captureModeLookup), summaries);
 	}
 
-	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), RegisterPunch>> LoadLatestPunchesAsync(
-		IQueryable<EmployeeAttendance> query, bool summaryOnly, bool searchRemarks, bool report)
-	{
+	internal static IQueryable<EmployeeAttendance> Period(IQueryable<EmployeeAttendance> query, DateOnly startDate, DateOnly endDate) =>
+		query.Where(x => x.AttendanceDate >= startDate && x.AttendanceDate <= endDate);
+
+	internal static IQueryable<EmployeeAttendance> Daily(IQueryable<EmployeeAttendance> query, Guid[] dailyIds) =>
+		query.Where(x => Enumerable.Contains(dailyIds, x.EmployeeId));
+
+	internal static IQueryable<RegisterPunch> Punches(
+		IQueryable<EmployeeAttendance> query, bool summaryOnly, bool searchRemarks, bool report) =>
 		// Compact groups need punch presence and status, not full payroll, audit and shift evidence.
 		// Detail views still need the punch evidence for timing and editability.
-		var punches = await asyncExecuter.ToListAsync(query.Select(row => new RegisterPunch(
+		query.Select(row => new RegisterPunch(
 			row.EmployeeId, row.AttendanceDate, row.LastModificationTime ?? row.CreationTime,
 			row.StatusType, row.EducationMediumStageId,
 			report ? row.ResolvedPunchInUtc ?? row.TimeIn : row.TimeIn,
 			report ? row.ResolvedPunchOutUtc ?? row.TimeOut : row.TimeOut,
-			!summaryOnly || searchRemarks ? row.Remarks : null, row.HolidayWorkReason != null, summaryOnly || report ? null : row)));
+			!summaryOnly || searchRemarks ? row.Remarks : null, row.HolidayWorkReason != null, summaryOnly || report ? null : row));
+
+	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), RegisterPunch>> LoadLatestPunchesAsync(
+		IQueryable<EmployeeAttendance> query, bool summaryOnly, bool searchRemarks, bool report)
+	{
+		var punches = await asyncExecuter.ToListAsync(Punches(query, summaryOnly, searchRemarks, report));
 		var latest = new Dictionary<(Guid, DateOnly), RegisterPunch>(punches.Count);
 		foreach (var punch in punches)
 		{
@@ -139,11 +176,13 @@ public partial class AttendanceRegisterRowReader(
 		return latest;
 	}
 
+	private static bool IsIncomplete(RegisterPunch row) =>
+		row.StatusType == EmployeeAttendanceStatusType.Present && (!row.TimeIn.HasValue || !row.TimeOut.HasValue);
+
 	private Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveMissingPunchCaptureModesAsync(
 		IEnumerable<RegisterPunch> attendance)
 	{
-		var candidates = attendance.Where(row => row.StatusType == EmployeeAttendanceStatusType.Present &&
-			(!row.TimeIn.HasValue || !row.TimeOut.HasValue)).ToList();
+		var candidates = attendance.Where(IsIncomplete).ToList();
 		if (candidates.Count == 0) return Task.FromResult(new Dictionary<(Guid, DateOnly), AttendanceCaptureMode>());
 		return captureModes.ResolveForDatesAsync(
 			candidates.Select(row => row.EmployeeId), candidates.Select(row => row.AttendanceDate));

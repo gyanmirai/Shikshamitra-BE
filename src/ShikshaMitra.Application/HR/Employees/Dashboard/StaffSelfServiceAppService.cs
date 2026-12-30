@@ -17,7 +17,7 @@ using Volo.Abp.Identity;
 namespace ShikshaMitra.HR.Employees.Dashboard;
 
 [Authorize, RemoteService(false), DisableAuditing]
-public class StaffSelfServiceAppService(
+public class StaffSelfServiceAppService(HrSchoolClock schoolClock,
 	IConfiguration configuration,
 	IIdentityUserRepository users,
 	IRepository<Employee, Guid> employees,
@@ -34,7 +34,7 @@ public class StaffSelfServiceAppService(
 	public async Task<EmployeeDashboardDto> GetAttendanceAsync(DateTime? date)
 	{
 		var actor = await RequireEmployeeAsync("Attendance");
-		var today = new DateTimeOffset(Clock.Now).ToOffset(TimeSpan.FromMinutes(330)).Date;
+		var today = (await schoolClock.ReadAsync()).LocalDate;
 		var selected = date?.Date ?? today;
 		if (selected > today) throw new BusinessException(HRErrorCodes.StaffSelfServiceDateInvalid);
 

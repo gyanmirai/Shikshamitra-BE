@@ -3,7 +3,7 @@ module: student
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-07
+updated_on: 2026-12-29
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -123,10 +123,10 @@ Pre-enrollment general writes delegate supplied Aadhaar, APAAR and PEN to `Stude
 |---|---|
 | Shared policy | `Domain.Shared/Students/StudentRecords/StudentRecordsPolicy.cs`: typed action/stage/condition, provisioning, masks, guardian access, document, and transition choices. Central permission partials remain the only permission catalogue. |
 | Published configuration | `Domain/Students/StudentRecords/`: draft configuration, immutable policy versions, structural validator, and effective resolver. Year-published policy precedes school-published policy; otherwise runtime uses the documented starter. |
-| API contract | `Application.Contracts/Students/Records/`: requests, paged results, state/capability DTOs; settings contracts remain under `Students/StudentRecords/`. |
+| API contract | `Application.Contracts/Students/Records/`: requests, paged results, state/capability DTOs; the former public Records policy administration contracts are retired. |
 | Profile evidence and current custom data | `StudentRecordRegistrationReader` batches frozen Registration definitions/submissions for scoped activated journeys; `StudentRecordDetailsAppService` composes existing canonical section reads and visibility. `StudentRecordCustomDetailsService` resolves real form ancestry plus field code/type, validates definitions/rules server-side and joins the existing change pipeline. Returning cases join their committed enrollment by StudentEnrollmentId, preserving the enrollment's original provenance. |
 | Inline retained Registration form | `StudentRecordFormProjection` projects the full frozen schema with owning masks and field capabilities; `StudentRecordFormMapping` patches changed canonical bindings while preserving fields outside the form. `StudentRecordFormAppService` joins typed custom validation and canonical application into one serializable Applied `StudentRecordChange` audit. No new entity or migration; generic approval commands are unchanged. |
-| Access and governance | `Application/Students/Records/StudentRecordsActorService`, access service, enrollment scope, write guard, change application, and placement services preserve existing write APIs while governing enrolled/former records. Records checks the current tenant's active database identity even when a previously issued login remains valid; settings uses the same guard. |
+| Access and governance | `Application/Students/Records/StudentRecordsActorService`, access service, enrollment scope, write guard, change application, and placement services preserve existing write APIs while governing enrolled/former records. Records checks the current tenant's active database identity even when a previously issued login remains valid. |
 | App Access | `Application/Students/Records/StudentRecordAppAccessAppService.cs` resolves existing Student and parent identities, validates Records scope and recipient stamps, and saves `StudentAppAccessRestriction` with `StudentAppAccessEvent` in one serializable transaction. Student self state is keyed by Student ID, and parent state by Student ID and linked User ID. `Application/Students/Portal/StudentAppAccessEnforcement.cs` evaluates the corresponding associations and session revisions. |
 | Transitions | Focused Readiness, Options, Authority, Application, Correction, RenewalReadiness, RenewalCoordinator, ReturnCoordinator, AdmissionReturnService, and thin partial TransitionAppService separate source-owner evidence, authorization, lifecycle, and mapping. Internal coordinators disable remote exposure. |
 | History | Transition/batch/event/renewal/return-handoff entities retain policy and source snapshots. Target year/class/division projections are parsed once from immutable input for database scope filtering and paging. |
@@ -428,11 +428,28 @@ Finance mappings and commands are not modified.
 | Layer | Source |
 |---|---|
 | HTTP | `src/ShikshaMitra.HttpApi/Controllers/Student/StudentModuleDashboardController.cs` |
-| Context, role priorities, destination grants | `src/ShikshaMitra.Application/Students/Dashboard/StudentModuleDashboardAppService.cs`, `StudentModuleDashboardCatalog.cs` |
+| Context, role priorities, destination grants | `src/ShikshaMitra.Application/Students/Dashboard/StudentModuleDashboardAppService.cs`, `StudentDashboardAccess.cs`, `StudentModuleDashboardCatalog.cs` |
 | SQL summaries | `StudentModuleDashboardRecordsReader.cs`, `StudentModuleDashboardAdmissionsReader.cs`, `StudentModuleDashboardAttendanceReader.cs` in that directory |
 | Contract/errors | `src/ShikshaMitra.Application.Contracts/Students/Dashboard/`, `src/ShikshaMitra.Domain.Shared/Students/Dashboard/` |
 
-Readers reuse Records enrollment scope, Admission inquiry/application scope, exact division scope and Portal association services. Counts/grouping/projections execute in SQL; full populations are not materialized. Queries run sequentially on the request DbContext. The frontend independently loads authorized sections, so one failed section can be retried alone. There is no server aggregate cache that could cross identity/scope boundaries and no new persistence schema. Existing Reporting dashboard providers remain separate for compatible consumers.
+Each dashboard request verifies the active school user and persisted roles, checks exact action and visibility grants together and enforces the relevant scope.
+Task and activity readers resolve workspace access once per call.
+They validate selected paths against permitted options and still apply each owning query's scope when no path is selected.
+No role or summary result is shared across requests.
+Queries run sequentially on the request DbContext.
+The browser can retry one failed section independently.
+
+Task totals use the earliest scheduled follow-up per inquiry, one setup aggregate, the owning pending decision predicate and one dated register evaluation.
+Queue pages still apply search, ordering and paging.
+Activity groups permitted events by milestone and local period and reads at most five recent rows across those sources.
+The directory and its Details pending summary share the registration evaluator.
+It reads scoped evidence in batches of 100 eligible students, keeps the original baseline and source-year masking, and applies current form rules per student.
+Inherited inquiry versions and visible basic general fields use the same batch boundary.
+Sensitive compliance fields and related sections such as family and medical history still use their individual owner guards and readers.
+A dashboard read can reuse its active identity and persisted direct and organization-unit roles only in the same tenant, user and unit of work.
+No persistence schema changes are required.
+
+The Reporting dashboard's hourly `StudentDashboardPreviewRefreshWorker` checks the daily refresh window before reading tenants. `StudentDashboardPreviewBatch` processes schools sequentially, each in its own tenant scope and new nontransactional unit of work. A failed refresh or completion records the tenant ID and allows the next school to run. Worker cancellation stops the batch. The summary counts completed and failed school attempts, including successful checks that found no stale previews. The next eligible run reuses the existing freshness checks. There is no immediate retry or exactly-once guarantee.
 
 ## Parent Registration capability ownership
 
@@ -458,9 +475,9 @@ AdmissionInquiryAvailabilityService evaluates offering configuration, dates and 
 
 The guide lives under `Students/Setup/` in Domain.Shared, Domain, Application.Contracts and Application, with the explicit `HttpApi/Controllers/Student/Setup/StudentSetupController.cs` boundary.
 `StudentSetupVisit` stores `StudentConfigurationFirstVisitV1` on Tenant ExtraProperties, and `StudentSetupProgress` stores `StudentSetupGuideProgressV1` on AcademicYear ExtraProperties.
-Both documents validate stored versions and shape; optimistic concurrency protects progress and first-visit retries reload a fresh unit of work.
+Both documents validate stored versions and shape; optimistic concurrency protects progress and first-visit retries reload a fresh unit of work. A retained retired Records Policy cursor and deferrals are normalized while preserving unrelated progress.
 `StudentSetupAccess` evaluates distinct capability names through the existing batch permission checker. Visit status and welcome access check only the distinct View capabilities; the full guide batches View/Add and still requires View before exposing `canManage`. Identity validation, tenant filtering, explicit user denials and the saved visit marker remain authoritative; permission results are not cached across requests.
-The configuration reader reuses Student scope/access owners, scoped Admission Offering queries, the Records policy resolver, and the Onboarding rule resolver.
+The configuration reader reuses Student scope/access owners, scoped Admission Offering queries, tenant-scoped I-Card and published certificate design data, and the Onboarding rule resolver.
 Queries run sequentially under existing tenant filters and exact View checks; hidden configuration is never queried.
 There is no migration or configuration mutation through this API.
 

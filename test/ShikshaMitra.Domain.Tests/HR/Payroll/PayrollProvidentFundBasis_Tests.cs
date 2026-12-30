@@ -25,13 +25,15 @@ public class PayrollProvidentFundBasis_Tests
 		var rule = new ProvidentFund(Guid.NewGuid(), null, "TEST", "PF", employeePercent, 12m, basis);
 		var components = new List<EmployeePayrollComponent>
 		{
-			Component("Basic Pay", 10000m, PayrollComponentSemanticType.Ordinary),
+			Component("Renamed core pay", 10000m, PayrollComponentSemanticType.Basic),
+			Component("Basic Pay", 3000m, PayrollComponentSemanticType.Ordinary),
 			Component("DA", 2000m, PayrollComponentSemanticType.DearnessAllowance),
 			Component("Basic adjustment", 1000m, PayrollComponentSemanticType.Basic, temporary: true),
 			Component("DA bonus", 500m, PayrollComponentSemanticType.DearnessAllowance, temporary: true),
 			Component("PF", 0m, PayrollComponentSemanticType.EmployeeProvidentFund, earning: false)
 		};
 		var result = PayrollComputation.Calculate(0, 0, payable, 26m, components, new(rule, []));
+		result.BasicSalary.ShouldBe(10000m * payable / 26m);
 		result.TotalDeduction.ShouldBe(expectedEmployee);
 		result.EmployerContributionTotal.ShouldBe((basis == PfContributionBasis.Basic ? 10000m : 12000m) * payable / 26m * 0.12m);
 		result.ProvidentFundRuleId.ShouldBe(rule.Id);
@@ -53,6 +55,27 @@ public class PayrollProvidentFundBasis_Tests
 		result.EmployerContributions.ShouldBeEmpty();
 		result.StatutoryIssueCodes.ShouldContain("PF_WAGE_BASIS_REQUIRED");
 		PayrollLockPreconditionGuard.IsBlockingLockIssue("PF_WAGE_BASIS_REQUIRED").ShouldBeTrue();
+	}
+
+	[Fact]
+	public void Effective_percentage_resolution_keeps_rule_identity_and_uses_the_typed_basic_after_rename()
+	{
+		var ordinary = Component("Basic salary", 3000m, PayrollComponentSemanticType.Ordinary);
+		ordinary.ComponentId = Guid.NewGuid();
+		var basic = Component("Core pay", 10000m, PayrollComponentSemanticType.Basic);
+		basic.ComponentId = Guid.NewGuid();
+		var percentage = Component("Allowance", 10m, PayrollComponentSemanticType.Ordinary);
+		percentage.ComponentType = SalaryComponentType.Percentage;
+		percentage.DependOn = SalaryComponentDependency.Basic;
+		var statutory = Component("Retirement", 0m, PayrollComponentSemanticType.EmployeeProvidentFund, earning: false);
+		statutory.StatutoryRuleId = Guid.NewGuid();
+		var rows = PayrollComponentPercentageAmountResolver.ResolvePercentageAmounts(
+			[ordinary, basic, percentage, statutory], new Dictionary<Guid, PayrollComponentVersion>());
+		rows[1].SemanticType.ShouldBe(PayrollComponentSemanticType.Basic);
+		rows[1].ComponentId.ShouldBe(basic.ComponentId);
+		rows[2].Amount.ShouldBe(1000m);
+		rows[3].StatutoryRuleId.ShouldBe(statutory.StatutoryRuleId);
+		rows[3].SemanticType.ShouldBe(PayrollComponentSemanticType.EmployeeProvidentFund);
 	}
 
 	[Fact]

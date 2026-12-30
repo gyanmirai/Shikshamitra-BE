@@ -21,7 +21,7 @@ public class PayslipCorrectionCalculation_Tests
 			EmployerCost = new decimal(0, 0, 0, isNegative: true, scale: 2)
 		};
 		JsonSerializer.Serialize(persisted).ShouldNotBe(JsonSerializer.Serialize(recalculated));
-		Should.NotThrow(() => PayslipCorrectionAppService.EnsureSameCalculation(persisted, recalculated));
+		Should.NotThrow(() => PayslipCorrectionCalculator.EnsureSameCalculation(persisted, recalculated));
 	}
 
 	[Fact]
@@ -34,7 +34,7 @@ public class PayslipCorrectionCalculation_Tests
 			Amount = new decimal(0, 0, 0, isNegative: true, scale: 2), FullMonthAmount = 10000m }]
 		};
 		JsonSerializer.Serialize(persisted).ShouldNotBe(JsonSerializer.Serialize(recalculated));
-		Should.NotThrow(() => PayslipCorrectionAppService.EnsureSameCalculation(persisted, recalculated));
+		Should.NotThrow(() => PayslipCorrectionCalculator.EnsureSameCalculation(persisted, recalculated));
 	}
 
 	[Theory]
@@ -42,6 +42,10 @@ public class PayslipCorrectionCalculation_Tests
 	[InlineData("employer_cost")]
 	[InlineData("component")]
 	[InlineData("component_source")]
+	[InlineData("component_id")]
+	[InlineData("component_basis")]
+	[InlineData("classification_version")]
+	[InlineData("wage_treatment")]
 	[InlineData("insurance")]
 	[InlineData("coverage")]
 	[InlineData("configuration")]
@@ -66,6 +70,10 @@ public class PayslipCorrectionCalculation_Tests
 			case "employer_cost": recalculated.EmployerCost = 0.01m; break;
 			case "component": recalculated.EarningComponents[0].Amount += 0.000000001m; break;
 			case "component_source": recalculated.EarningComponents[0].SourceLineId = Guid.NewGuid(); break;
+			case "component_id": recalculated.EarningComponents[0].ComponentId = Guid.NewGuid(); break;
+			case "component_basis": recalculated.EarningComponents[0].BasisComponentId = Guid.NewGuid(); break;
+			case "classification_version": recalculated.EarningComponents[0].ClassificationVersion = 1; break;
+			case "wage_treatment": recalculated.EarningComponents[0].WageTreatment = "Included"; break;
 			case "insurance": recalculated.EmployeeStateInsuranceNumber = "0987654321"; break;
 			case "coverage": recalculated.EmployeeStateInsuranceCoverageDecision = "ABOVE_WAGE_CEILING"; break;
 			case "configuration": recalculated.EsiConfigurationId = Guid.NewGuid(); break;
@@ -75,7 +83,7 @@ public class PayslipCorrectionCalculation_Tests
 			case "null_string": recalculated.CompensationSalaryBasis = ""; break;
 			default: throw new ArgumentOutOfRangeException(nameof(changedField));
 		}
-		Should.Throw<BusinessException>(() => PayslipCorrectionAppService.EnsureSameCalculation(persisted, recalculated))
+		Should.Throw<BusinessException>(() => PayslipCorrectionCalculator.EnsureSameCalculation(persisted, recalculated))
 			.Code.ShouldBe(HRErrorCodes.PayslipConflict);
 	}
 }

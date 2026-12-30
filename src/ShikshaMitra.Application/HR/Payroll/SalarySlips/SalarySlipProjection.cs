@@ -151,7 +151,7 @@ internal static class SalarySlipProjection
 		return new()
 		{
 			["pt"] = lines.Where(x => string.Equals(x.SemanticType?.Replace("_", ""), "ProfessionalTax", StringComparison.OrdinalIgnoreCase)).Sum(x => (decimal) x.Amount),
-			["tds"] = lines.Where(x => ShikshaMitra.HR.Payroll.Statutory.SalaryTdsCalculator.IsIncomeTax(x.Name)).Sum(x => (decimal) x.Amount)
+			["tds"] = lines.Where(x => Statutory.ReviewedSalaryTds.WasWithheld(x.SemanticType, x.ClassificationVersion, x.Name)).Sum(x => x.Amount)
 		};
 	}
 	private static ShikshaMitra.HR.Payroll.Statutory.PayrollStatutoryApplication? ReadApplication(string? json) =>
@@ -165,6 +165,8 @@ internal static class SalarySlipProjection
 			ComponentId = lineItem.ComponentId,
 			SourceLineId = lineItem.SourceLineId,
 			SemanticType = lineItem.SemanticType,
+			ClassificationVersion = lineItem.ClassificationVersion,
+			WageTreatment = lineItem.WageTreatment,
 			FullMonthAmount = lineItem.FullMonthAmount,
 			Amount = lineItem.Amount,
 			Description = lineItem.Description,

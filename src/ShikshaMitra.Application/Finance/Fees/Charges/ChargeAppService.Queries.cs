@@ -127,7 +127,8 @@ public partial class ChargeAppService
 		return requests.Select(request => request.Id);
 	}
 
-	internal async Task<int> CountReviewableChargesAsync(Guid academicYearId)
+	internal async Task<int> CountReviewableChargesAsync(Guid academicYearId,
+		(DateTime StartUtc, DateTime EndUtc)? period = null)
 	{
 		var reviewable = await GetReviewableChargeIdsAsync(academicYearId);
 		var students = await GetChargeReadScopeAsync(academicYearId);
@@ -139,6 +140,8 @@ public partial class ChargeAppService
 			lines.Any(line => line.ChargeRequestId == request.Id) &&
 			!lines.Any(line => line.ChargeRequestId == request.Id &&
 				(!line.StudentId.HasValue || !students.Contains(line.StudentId.Value))));
+		if (period is { } range)
+			requests = requests.Where(request => request.CreationTime >= range.StartUtc && request.CreationTime < range.EndUtc);
 		return await AsyncExecuter.CountAsync(requests);
 	}
 

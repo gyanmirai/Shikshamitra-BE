@@ -398,15 +398,19 @@ public partial class FeeRefundAppService
 		return requests.Select(request => request.Id);
 	}
 
-	internal async Task<int> CountReviewableRefundsAsync(Guid academicYearId)
+	internal async Task<int> CountReviewableRefundsAsync(Guid academicYearId,
+		(DateTime StartUtc, DateTime EndUtc)? period = null)
 	{
 		var reviewable = await GetReviewableRefundIdsAsync(academicYearId);
 		var visible = await GetVisibleRefundRequestIdsAsync(academicYearId);
 		var external = await ExternalRefundAccess.GetReadableRequestIdsAsync();
 		var requests = await feeRefundRepository.GetQueryableAsync();
-		return await AsyncExecuter.CountAsync(requests.Where(request => request.WorkflowVersion == 1 &&
+		var query = requests.Where(request => request.WorkflowVersion == 1 &&
 			reviewable.Contains(request.Id) &&
-			(request.FinanceExternalSourceLinkId.HasValue ? external.Contains(request.Id) : visible.Contains(request.Id))));
+			(request.FinanceExternalSourceLinkId.HasValue ? external.Contains(request.Id) : visible.Contains(request.Id)));
+		if (period is { } range)
+			query = query.Where(request => request.CreationTime >= range.StartUtc && request.CreationTime < range.EndUtc);
+		return await AsyncExecuter.CountAsync(query);
 	}
 
     private static Dictionary<string, object?>? PreserveMaskedPaymentDetails(FeeRefundRequest request,

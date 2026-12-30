@@ -230,13 +230,16 @@ public partial class FeeAdjustmentAppService
         return requests.Select(request => request.Id);
     }
 
-    internal async Task<int> CountReviewableAdjustmentsAsync(Guid academicYearId, bool canApprove, bool canReject)
+    internal async Task<int> CountReviewableAdjustmentsAsync(Guid academicYearId, bool canApprove, bool canReject,
+        (DateTime StartUtc, DateTime EndUtc)? period = null)
     {
         var students = await financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
             academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.View);
         var requests = (await feeAdjustmentRepository.GetQueryableAsync()).Where(request =>
             request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId &&
             students.Contains(request.StudentId));
+        if (period is { } range)
+            requests = requests.Where(request => request.CreationTime >= range.StartUtc && request.CreationTime < range.EndUtc);
         return await AsyncExecuter.CountAsync(await GetReviewableAdjustmentIdsAsync(
             requests, canApprove, canReject, requireApprovalEvidence: true));
     }

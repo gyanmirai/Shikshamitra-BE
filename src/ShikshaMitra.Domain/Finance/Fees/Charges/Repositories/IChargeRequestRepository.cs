@@ -1,10 +1,5 @@
 ﻿using ShikshaMitra.Domain.Finance.Fees.Settings;
-using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.AcademicYears;
-using ShikshaMitra.TenantSettings.Divisions;
-using ShikshaMitra.TenantSettings.EducationBoards;
-using ShikshaMitra.TenantSettings.EducationMediums;
-using ShikshaMitra.TenantSettings.Standards;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -18,8 +13,7 @@ namespace ShikshaMitra.Finance.Fees.Charges;
 public record ChargeRequestJoinResult(
 	ChargeRequest Request,
 	ChargeCategory Category,
-	IdentityUser Requestor,
-	AcademicYear AcademicYear,
+	string RequestorName,
 	int StudentCount,
 	int PendingCount,
 	int ProcessedCount,
@@ -39,9 +33,14 @@ public record ChargeRequestDetailResult(
 public sealed record ChargeLineJoinResult
 {
 	public required Charge Charge { get; init; }
-	public required Student Student { get; init; }
-	public required Standard Standard { get; init; }
-	public required Division Division { get; init; }
+	public Guid StudentId { get; init; }
+	public string? FirstName { get; init; }
+	public string? MiddleName { get; init; }
+	public string? LastName { get; init; }
+	public int? GrNo { get; init; }
+	public int? RollNo { get; init; }
+	public string StandardName { get; init; } = string.Empty;
+	public string DivisionName { get; init; } = string.Empty;
 }
 
 /// <summary>Complete-line visibility for request-level totals and counts.</summary>

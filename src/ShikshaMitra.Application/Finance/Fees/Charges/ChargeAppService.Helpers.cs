@@ -78,23 +78,22 @@ public partial class ChargeAppService
 			StudentCount = r.StudentCount, ProcessedCount = r.ProcessedCount,
 			PaidStudentCount = r.PaidStudentCount, OutstandingStudentCount = r.OutstandingStudentCount,
 			WaivedStudentCount = r.WaivedStudentCount,
-			RequestorId = r.Requestor.Id,
-			RequestorName = r.Requestor.Name ?? r.Requestor.UserName ?? string.Empty,
+			RequestorId = r.Request.RequestorId,
+			RequestorName = r.RequestorName,
 			RequestedOn = r.Request.AppliedOn, AdditionalNotes = r.Request.AdditionalNotes
 			,ConcurrencyStamp = r.Request.ConcurrencyStamp
 		};
 
 	private static ChargeLineListItem MapToLineListItem(ChargeLineJoinResult line, ChargeCategory? category)
 	{
-		var student = line.Student;
 		return new ChargeLineListItem
 		{
 			ChargeId = line.Charge.ChargeRequestId, ChargeLineId = line.Charge.Id,
-			ChargeName = line.Charge.ChargeName, StudentId = student.Id,
-			StudentName = $"{student.FirstName} {student.MiddleName} {student.LastName}".Trim(),
-			GrNumber = student.GrNo?.ToString() ?? string.Empty,
-			RollNumber = student.RollNo?.ToString() ?? string.Empty,
-			StandardName = line.Standard.Name, DivisionName = line.Division.Name,
+			ChargeName = line.Charge.ChargeName, StudentId = line.StudentId,
+			StudentName = $"{line.FirstName} {line.MiddleName} {line.LastName}".Trim(),
+			GrNumber = line.GrNo?.ToString() ?? string.Empty,
+			RollNumber = line.RollNo?.ToString() ?? string.Empty,
+			StandardName = line.StandardName, DivisionName = line.DivisionName,
 			ChargeCategoryId = line.Charge.ChargeCategoryId, CategoryName = category?.StudentChargeDisplayName ?? string.Empty,
 			Amount = line.Charge.Amount, PurposeDescription = line.Charge.PurposeDescription,
 			DueDate = line.Charge.DueDate!.Value, Status = (int)line.Charge.Status,
@@ -104,15 +103,14 @@ public partial class ChargeAppService
 
 	private static ChargeStudentLineDto MapToStudentLine(ChargeLineJoinResult line)
 	{
-		var student = line.Student;
 		return new ChargeStudentLineDto
 		{
 			ChargeLineId = line.Charge.Id,
-			StudentId = student.Id,
-			StudentName = $"{student.FirstName} {student.MiddleName} {student.LastName}".Trim(),
-			GrNumber = student.GrNo?.ToString() ?? string.Empty,
-			RollNumber = student.RollNo,
-			StandardName = line.Standard.Name, DivisionName = line.Division.Name,
+			StudentId = line.StudentId,
+			StudentName = $"{line.FirstName} {line.MiddleName} {line.LastName}".Trim(),
+			GrNumber = line.GrNo?.ToString() ?? string.Empty,
+			RollNumber = line.RollNo,
+			StandardName = line.StandardName, DivisionName = line.DivisionName,
 			Status = (int)line.Charge.Status,
 			CollectedAmount = 0m,
 			OutstandingAmount = line.Charge.Status == ChargeStatus.Approved ? line.Charge.Amount : 0m
@@ -150,16 +148,17 @@ public partial class ChargeAppService
 
 	private async Task EnsureAcademicYearExistsAsync(Guid academicYearId)
 	{
-		if (await academicYearRepository.FindAsync(academicYearId) is null)
+		var years = await academicYearRepository.GetQueryableAsync();
+		if (!await AsyncExecuter.AnyAsync(years.Where(year => year.Id == academicYearId)))
 			throw new BusinessException(FinanceChargeErrorCodes.AcademicYearNotFound)
 				.WithData("AcademicYearId", academicYearId);
 	}
 
 	private async Task EnsureAllLinesPendingOrThrowAsync(Guid chargeRequestId, bool forDelete)
 	{
-		var lines = await chargeRepository.GetListAsync(c => c.ChargeRequestId == chargeRequestId);
-		if (lines.Count == 0) return;
-		if (lines.Any(l => l.Status != ChargeStatus.Pending))
+		var lines = await chargeRepository.GetQueryableAsync();
+		if (await AsyncExecuter.AnyAsync(lines.Where(line =>
+			line.ChargeRequestId == chargeRequestId && line.Status != ChargeStatus.Pending)))
 			throw new BusinessException(FinanceChargeErrorCodes.ChargeRequestNotFullyPending);
 	}
 
@@ -189,14 +188,15 @@ public partial class ChargeAppService
 	{
 		var request = await chargeRequestRepository.GetAsync(chargeRequestId);
 		EnsureLegacyRequest(request);
-		var lines = await chargeRepository.GetListAsync(c => c.ChargeRequestId == chargeRequestId);
-		var ids = lines.Where(line => line.StudentId.HasValue).Select(line => line.StudentId!.Value).Distinct().ToList();
-		if (ids.Count == 0 || lines.Any(line => !line.StudentId.HasValue))
+		var lines = (await chargeRepository.GetQueryableAsync()).Where(line => line.ChargeRequestId == chargeRequestId);
+		var studentIds = await AsyncExecuter.ToListAsync(lines.Select(line => line.StudentId).Distinct());
+		if (studentIds.Count == 0 || studentIds.Any(id => !id.HasValue))
 			throw new Volo.Abp.Authorization.AbpAuthorizationException(
 				"Access denied: charge request has no accessible student lines.");
 		var scopedStudents = await GetChargeReadScopeAsync(request.AcademicYearId);
-		var count = await AsyncExecuter.CountAsync(scopedStudents.Where(id => ids.Contains(id)));
-		if (count != ids.Count)
+		var ids = studentIds.Select(id => id!.Value).ToArray();
+		var count = await AsyncExecuter.CountAsync(scopedStudents.Where(id => Enumerable.Contains(ids, id)));
+		if (count != ids.Length)
 			throw new Volo.Abp.Authorization.AbpAuthorizationException(
 				"Access denied: one or more charge lines are outside your user scope.");
 	}
@@ -216,12 +216,15 @@ public partial class ChargeAppService
 		if (allPending && await IsGrantedAsync(
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Delete))
 			actions.Add("Delete");
-		if (hasPending && await financeReviewerAccessService.IsReportingReviewerAsync(requestorId))
+		if (hasPending && CurrentUser.Id != requestorId)
 		{
-			if (await IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve))
-				actions.Add("Approve");
-			if (await IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject))
-				actions.Add("Reject");
+			var canApprove = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve);
+			var canReject = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject);
+			if ((canApprove || canReject) && await financeReviewerAccessService.IsReportingReviewerAsync(requestorId))
+			{
+				if (canApprove) actions.Add("Approve");
+				if (canReject) actions.Add("Reject");
+			}
 		}
 		if (canCancel && await IsGrantedAsync(
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Void))
@@ -233,17 +236,24 @@ public partial class ChargeAppService
 	{
 		var approvedIds = lines.Where(line => line.Status == ChargeStatus.Approved).Select(line => line.Id).ToList();
 		if (approvedIds.Count == 0) return false;
-		var allocations = await chargeCollectionRecordRepository.GetListAsync(x => approvedIds.Contains(x.ChargeId));
-		var transactionIds = allocations.Select(x => x.FeeRecordMetadataId).Distinct().ToList();
-		var reversedIds = (await feeRecordMetadataRepository.GetListAsync(x => transactionIds.Contains(x.Id) &&
-			x.Status == ShikshaMitra.Finance.Fees.Collections.FeeCollectionStatus.Reversed)).Select(x => x.Id).ToHashSet();
-		return allocations.All(x => reversedIds.Contains(x.FeeRecordMetadataId));
+		var allocations = await chargeCollectionRecordRepository.GetQueryableAsync();
+		var transactions = await feeRecordMetadataRepository.GetQueryableAsync();
+		return !await AsyncExecuter.AnyAsync(allocations.Where(allocation =>
+			approvedIds.Contains(allocation.ChargeId) && !transactions.Any(transaction =>
+				transaction.Id == allocation.FeeRecordMetadataId &&
+				transaction.Status == ShikshaMitra.Finance.Fees.Collections.FeeCollectionStatus.Reversed)));
 	}
 
 	private async Task<ChargeWorkflowStatus> GetWorkflowStatusAsync(IReadOnlyList<Charge> lines)
 	{
-		var collected = await GetCollectedAmountsAsync(lines.Select(line => line.Id));
-		var waived = await GetWaivedAmountsAsync(lines.Select(line => line.Id));
+		// A pending decision or a batch without approved lines has no payment-dependent status.
+		if (lines.Count == 0 || lines.Any(line => line.Status == ChargeStatus.Pending))
+			return ChargeWorkflowStatus.Pending;
+		var approvedIds = lines.Where(line => line.Status == ChargeStatus.Approved).Select(line => line.Id).ToList();
+		if (approvedIds.Count == 0)
+			return ChargeWorkflowStatus.Rejected;
+		var collected = await GetCollectedAmountsAsync(approvedIds);
+		var waived = await GetWaivedAmountsAsync(approvedIds);
 		return ChargeWorkflowStatusResolver.Resolve(lines.Select(line => new ChargeWorkflowLine(
 			line.Status, Math.Max(0m, line.Amount - collected.GetValueOrDefault(line.Id) - waived.GetValueOrDefault(line.Id)))));
 	}
@@ -252,22 +262,25 @@ public partial class ChargeAppService
 	{
 		var ids = chargeLineIds.Distinct().ToList();
 		if (ids.Count == 0) return [];
-		var waivers = await chargeWaiverRepository.GetListAsync(x => ids.Contains(x.ChargeId));
-		return waivers.GroupBy(x => x.ChargeId).ToDictionary(g => g.Key, g => g.Sum(x => x.EffectiveAmount));
+		var waivers = await chargeWaiverRepository.GetQueryableAsync();
+		var totals = await AsyncExecuter.ToListAsync(waivers.Where(x => ids.Contains(x.ChargeId))
+			.GroupBy(x => x.ChargeId).Select(group => new { ChargeId = group.Key, Amount = group.Sum(x => x.EffectiveAmount) }));
+		return totals.ToDictionary(row => row.ChargeId, row => row.Amount);
 	}
 
 	private async Task<Dictionary<Guid, decimal>> GetCollectedAmountsAsync(IEnumerable<Guid> chargeLineIds)
 	{
 		var ids = chargeLineIds.Distinct().ToList();
 		if (ids.Count == 0) return [];
-		var allocations = await chargeCollectionRecordRepository.GetListAsync(x => ids.Contains(x.ChargeId));
-		var transactionIds = allocations.Select(x => x.FeeRecordMetadataId).Distinct().ToList();
-		var activeIds = (await feeRecordMetadataRepository.GetListAsync(x =>
-			transactionIds.Contains(x.Id) && x.Status != ShikshaMitra.Finance.Fees.Collections.FeeCollectionStatus.Reversed))
-			.Select(x => x.Id).ToHashSet();
-		return allocations
-			.Where(x => activeIds.Contains(x.FeeRecordMetadataId))
-			.GroupBy(x => x.ChargeId)
-			.ToDictionary(x => x.Key, x => x.Sum(row => Convert.ToDecimal(row.Amount)));
+		var allocations = await chargeCollectionRecordRepository.GetQueryableAsync();
+		var transactions = await feeRecordMetadataRepository.GetQueryableAsync();
+		var totals = await AsyncExecuter.ToListAsync(
+			from allocation in allocations
+			join transaction in transactions on allocation.FeeRecordMetadataId equals transaction.Id
+			where ids.Contains(allocation.ChargeId) &&
+				transaction.Status != ShikshaMitra.Finance.Fees.Collections.FeeCollectionStatus.Reversed
+			group allocation by allocation.ChargeId into rows
+			select new { ChargeId = rows.Key, Amount = rows.Sum(row => row.Amount) });
+		return totals.ToDictionary(row => row.ChargeId, row => row.Amount);
 	}
 }

@@ -134,7 +134,9 @@ public partial class FeeCollectionSummaryQueryService
         var feeGroups = principal.GroupBy(row => row.FeeHeadId).Select(group =>
             DetailGroup(group, null, null, null, names.GetValueOrDefault(group.Key, "Fee head"), null))
             .OrderBy(row => row.Name).ToArray();
-        var monthGroups = principal.GroupBy(row => (row.ScheduleDueDate ?? row.DueDate).ToString("yyyy-MM"))
+        // Undated installments remain in annual, class and fee-head totals without a calendar month.
+        var monthGroups = principal.Where(row => row.ScheduleDueDate.HasValue || row.DueDate.HasValue)
+            .GroupBy(row => (row.ScheduleDueDate ?? row.DueDate)!.Value.ToString("yyyy-MM"))
             .OrderBy(group => group.Key).Select(group => DetailGroup(group, null, null, null, group.Key, null)).ToArray();
 
         var studentIds = payers.Placements.Select(row => row.StudentId);

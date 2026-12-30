@@ -68,13 +68,14 @@ public static partial class MobileFinanceProjection
 	{
 		var principal = FeePrincipalOverview.Calculate(dues, today, principalReconciliationAmount);
 		var upcoming = dues.Where(x => !x.IsBillGeneratedOn(today)).Sum(x => x.OutstandingAmount);
-		var next = dues.Where(x => x.OutstandingAmount > 0m).OrderBy(x => x.ScheduleDueDate ?? x.DueDate).FirstOrDefault();
-		var nextDate = next == null ? (DateTime?)null : (next.ScheduleDueDate ?? next.DueDate).Date;
+		var next = dues.Where(x => x.OutstandingAmount > 0m && (x.ScheduleDueDate.HasValue || x.DueDate.HasValue))
+			.OrderBy(x => x.ScheduleDueDate ?? x.DueDate).FirstOrDefault();
+		var nextDate = (next?.ScheduleDueDate ?? next?.DueDate)?.Date;
 		return new MobileFinanceOverview(studentId, yearId, "INR", new DateTimeOffset(DateTime.SpecifyKind(today, DateTimeKind.Utc)),
    Money(upcoming),
    Money(lateFees.Sum(x => x.PendingAmount)), Money(charges.Sum(x => x.Outstanding)),
    Money(charges.Sum(x => x.Waived) + lateFees.Sum(x => x.WaivedAmount)), nextDate.HasValue ? DateOnly.FromDateTime(nextDate.Value) : null,
-   nextDate.HasValue ? Money(dues.Where(x => (x.ScheduleDueDate ?? x.DueDate).Date == nextDate.Value).Sum(x => x.OutstandingAmount)) : null)
+   nextDate.HasValue ? Money(dues.Where(x => (x.ScheduleDueDate ?? x.DueDate)?.Date == nextDate.Value).Sum(x => x.OutstandingAmount)) : null)
 		{
 			DueNowAmount = Money(principal.PendingFee - principal.OverdueFee),
 			RemainingAmount = Money(principal.PendingFee + upcoming),

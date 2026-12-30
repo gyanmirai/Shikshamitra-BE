@@ -51,6 +51,11 @@ public partial class PortalTimetableAppService_Tests
             attention.Status.ShouldBe("ready");
             attention.Items.Single(item => item.Key == "uncoveredPeriods").Count.ShouldBe(1);
             attention.Items.Single(item => item.Key == "missingLessonLogs").Count.ShouldBe(1);
+            var divisionCounts = await reader.ReadDailyCountsByDivisionAsync(context, fixture.Date, instant,
+                canReadTimetable: true, canReadLessonLogs: true);
+            divisionCounts.Uncovered.ShouldNotBeNull().Keys.ToArray().ShouldBe([fixture.Timetable.DivisionId]);
+            divisionCounts.Uncovered![fixture.Timetable.DivisionId].ShouldBe(1);
+            divisionCounts.MissingLogs.ShouldNotBeNull()[fixture.Timetable.DivisionId].ShouldBe(1);
 
             var period = (await ReadLessonLogPeriodsAsync(fixture)).Single();
             await GetRequiredService<ILessonLogPeriodsAppService>().SaveAsync(LessonLogInput(fixture, period.Key));
@@ -99,17 +104,37 @@ public partial class PortalTimetableAppService_Tests
             var service = GetRequiredService<IAcademicInsightsAppService>();
             var input = AttentionInput(fixture);
             using (SignInForDailyGrid(tenantId, fixture))
-                (await service.GetAttentionAsync(input)).Items.Single().Key.ShouldBe("uncoveredPeriods");
+            {
+                var attention = await service.GetAttentionAsync(input);
+                attention.Items.Single().Key.ShouldBe("uncoveredPeriods");
+                var overview = await service.GetClassOverviewAsync(input);
+                overview.Rows.ShouldAllBe(row => row.UncoveredPeriods.HasValue);
+                overview.Rows.Sum(row => row.UncoveredPeriods).ShouldBe(attention.Items.Single().Count);
+                overview.Rows.ShouldAllBe(row => row.MissingLessonLogs == null);
+                overview.Rows.Single().SavedTimetables.ShouldBe(1);
+                overview.Rows.Single().WeeklyEntries.ShouldBe(fixture.Timetable.Slots.Count);
+            }
 
             var admin = await CreateHeatmapAdminAsync(tenantId);
             using (SignInForDailyGrid(tenantId, fixture with { User = admin }))
-                (await service.GetAttentionAsync(input)).Items.Select(item => item.Key).ShouldContain("missingLessonLogs");
+            {
+                var attention = await service.GetAttentionAsync(input);
+                attention.Items.Select(item => item.Key).ShouldContain("missingLessonLogs");
+                var overview = await service.GetClassOverviewAsync(input);
+                overview.Rows.ShouldAllBe(row => row.MissingLessonLogs.HasValue);
+                overview.Rows.Sum(row => row.MissingLessonLogs)
+                    .ShouldBe(attention.Items.Single(item => item.Key == "missingLessonLogs").Count);
+                overview.Rows.ShouldAllBe(row => row.PublishedTaskSchedules.HasValue && row.SubmissionsWithoutRecordedReview.HasValue);
+            }
 
             var student = await Insert(new IdentityRole(Guid.NewGuid(), "Student", tenantId));
             fixture.User.AddRole(student.Id);
             await GetRequiredService<IRepository<IdentityUser, Guid>>().UpdateAsync(fixture.User, true);
             using (SignInForDailyGrid(tenantId, fixture))
+            {
                 await Should.ThrowAsync<AbpAuthorizationException>(() => service.GetAttentionAsync(input));
+                await Should.ThrowAsync<AbpAuthorizationException>(() => service.GetClassOverviewAsync(input));
+            }
         });
 
     private static AcademicInsightsInput AttentionInput(Fixture fixture) => new()
@@ -156,6 +181,10 @@ public partial class PortalTimetableAppService_Tests
         overdue.Count.ShouldBe(2);
         overdue.Classes.Single().StandardId.ShouldBe(timetable.StandardId);
         overdue.Classes.Single().Count.ShouldBe(2);
+        var overview = await dashboard.GetClassOverviewAsync(input);
+        overview.Rows.Single().DivisionId.ShouldBe(timetable.DivisionId);
+        overview.Rows.Single().OverdueLessonPlans.ShouldBe(overdue.Count);
+        overview.Rows.Single().SavedLessonPlans.ShouldBe(7);
         var request = new GetLessonPlanWorkspaceInput
         {
             AcademicYearId = input.AcademicYearId, BoardId = input.BoardId, AcademicMediumId = input.EducationMediumId,

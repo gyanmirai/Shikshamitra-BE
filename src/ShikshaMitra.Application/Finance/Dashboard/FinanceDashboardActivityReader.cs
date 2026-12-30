@@ -36,6 +36,8 @@ public class FinanceDashboardActivityReader(FinanceDashboardPayerScope payerScop
 
         decimal? confirmedFees = null;
         int? receiptCount = null;
+        int? pendingVerificationCount = null;
+        decimal? pendingVerificationAmount = null;
         string? unavailable = null;
         var days = new List<FinanceDashboardDayDto>();
         IReadOnlyList<FinanceDashboardPaymentMethodDto> paymentMethods = [];
@@ -44,6 +46,16 @@ public class FinanceDashboardActivityReader(FinanceDashboardPayerScope payerScop
             var selected = await payerScope.FilterAsync(scope, yearId, filter);
             var selectedStudents = selected.Placements.Select(row => row.StudentId);
             var selectedAccounts = selected.Accounts.Select(row => row.Id);
+            var pendingReceipts = (await receipts.GetQueryableAsync()).Where(row =>
+                row.TenantId == CurrentTenant.Id && row.AcademicYearId == yearId && row.ReceiptDate >= from && row.ReceiptDate <= to &&
+                row.ReceiptKind == FeeReceiptKind.ProvisionalFee && row.VerificationStatus == FeeReceiptVerificationStatus.PendingVerification &&
+                row.LinkedFinalReceiptId == null &&
+                (row.FinanceFeeAccountId.HasValue ? selectedAccounts.Contains(row.FinanceFeeAccountId.Value) :
+                    row.StudentId.HasValue && selectedStudents.Contains(row.StudentId.Value)));
+            var pendingSummary = await AsyncExecuter.ToListAsync(pendingReceipts.GroupBy(_ => 1).Select(group => new
+                { Count = group.Count(), Amount = group.Sum(row => row.TotalPaidAmount) }), cancellationToken);
+            pendingVerificationCount = pendingSummary.SingleOrDefault()?.Count ?? 0;
+            pendingVerificationAmount = pendingSummary.SingleOrDefault()?.Amount ?? 0m;
             var validCollections = (await collections.GetQueryableAsync())
                 .Where(DashboardCollectionEvidence.ConfirmedTransaction)
                 .Where(row => row.TenantId == CurrentTenant.Id && row.AcademicYearId == yearId);
@@ -92,6 +104,8 @@ public class FinanceDashboardActivityReader(FinanceDashboardPayerScope payerScop
         decimal? income = null;
         decimal? expenses = null;
         int? accountEntryCount = null;
+        IReadOnlyList<FinanceDashboardAccountMonthDto>? accountMonths = null;
+        IReadOnlyList<FinanceDashboardAccountCategoryDto>? accountCategories = null;
         if (canReadIncome || canReadExpenses)
         {
             var (start, end) = AccountsRegisterPeriod.Resolve(from.ToDateTime(TimeOnly.MinValue),
@@ -104,16 +118,32 @@ public class FinanceDashboardActivityReader(FinanceDashboardPayerScope payerScop
                     entry.StudentId.HasValue ? students.Contains(entry.StudentId.Value) : yearWide));
             var scoped = await financeScope.FilterPooledCashTransactionsAsync(periodTransactions, yearId);
             var categoryQuery = (await categories.GetQueryableAsync()).Where(row => row.TenantId == CurrentTenant.Id);
-            var totals = await AsyncExecuter.ToListAsync(AccountsRecognitionQuery.ExcludeNone(scoped, categoryQuery)
-                .Where(entry => categoryQuery.Any(category => category.Id == entry.CategoryId))
-                .GroupBy(entry => entry.TransactionType)
-                .Select(group => new { Type = group.Key, Amount = group.Sum(entry => entry.Amount), Count = group.Count() }),
+            var recognized = from entry in AccountsRecognitionQuery.ExcludeNone(scoped, categoryQuery)
+                join category in categoryQuery on entry.CategoryId equals category.Id
+                select new { entry.TransactionType, entry.PaymentDate, entry.Amount, Category = category.Name };
+            var totals = await AsyncExecuter.ToListAsync(recognized
+                .GroupBy(entry => new { entry.TransactionType, Year = entry.PaymentDate.AddMinutes(330).Year, Month = entry.PaymentDate.AddMinutes(330).Month, entry.Category })
+                .Select(group => new { Type = group.Key.TransactionType, group.Key.Year, group.Key.Month, group.Key.Category, Amount = group.Sum(entry => entry.Amount), Count = group.Count() }),
                 cancellationToken);
-            if (canReadIncome) income = totals.SingleOrDefault(row => row.Type == TransactionType.Income)?.Amount ?? 0m;
-            if (canReadExpenses) expenses = totals.SingleOrDefault(row => row.Type == TransactionType.Expense)?.Amount ?? 0m;
+            if (canReadIncome) income = totals.Where(row => row.Type == TransactionType.Income).Sum(row => row.Amount);
+            if (canReadExpenses) expenses = totals.Where(row => row.Type == TransactionType.Expense).Sum(row => row.Amount);
             accountEntryCount = totals.Sum(row => row.Count);
+            accountMonths = totals.GroupBy(row => new { row.Year, row.Month }).OrderBy(group => group.Key.Year).ThenBy(group => group.Key.Month)
+                .Select(group => new FinanceDashboardAccountMonthDto(group.Key.Year, group.Key.Month,
+                    canReadIncome ? group.Where(row => row.Type == TransactionType.Income).Sum(row => row.Amount) : null,
+                    canReadExpenses ? group.Where(row => row.Type == TransactionType.Expense).Sum(row => row.Amount) : null)).ToArray();
+            accountCategories = totals.GroupBy(row => row.Category).OrderBy(group => group.Key)
+                .Select(group => new FinanceDashboardAccountCategoryDto(group.Key,
+                    canReadIncome && group.Any(row => row.Type == TransactionType.Income) ? group.Where(row => row.Type == TransactionType.Income).Sum(row => row.Amount) : null,
+                    canReadExpenses && group.Any(row => row.Type == TransactionType.Expense) ? group.Where(row => row.Type == TransactionType.Expense).Sum(row => row.Amount) : null)).ToArray();
         }
 
-        return new(confirmedFees, receiptCount, days, income, expenses, accountEntryCount, unavailable, paymentMethods);
+        return new(confirmedFees, receiptCount, days, income, expenses, accountEntryCount, unavailable, paymentMethods)
+        {
+            PendingVerificationCount = pendingVerificationCount,
+            PendingVerificationAmount = pendingVerificationAmount,
+            AccountMonths = accountMonths,
+            AccountCategories = accountCategories
+        };
     }
 }

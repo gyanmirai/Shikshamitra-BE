@@ -16,7 +16,7 @@ public class PaymentTermInstallmentDto : EntityDto<Guid>
 	public DateTime CoverageStartDate { get; set; }
 	public DateTime CoverageEndDate { get; set; }
 	public DateTime DemandDate { get; set; }
-	public DateTime DueDate { get; set; }
+	public DateTime? DueDate { get; set; }
 	public decimal AllocationPercentage { get; set; }
 	public bool DemandEnabled { get; set; }
 	public bool ReminderEnabled { get; set; }
@@ -37,8 +37,8 @@ public class CreatePaymentTermInstallmentDto
 	public DateTime CoverageEndDate { get; set; }
 	[JsonConverter(typeof(PaymentTermNullableCalendarDateJsonConverter))]
 	public DateTime? DemandDate { get; set; }
-	[JsonConverter(typeof(PaymentTermCalendarDateJsonConverter))]
-	public DateTime DueDate { get; set; }
+	[JsonConverter(typeof(PaymentTermNullableCalendarDateJsonConverter))]
+	public DateTime? DueDate { get; set; }
 	[Range(typeof(decimal), "0.01", "100")]
 	public decimal AllocationPercentage { get; set; }
 	public bool DemandEnabled { get; set; }

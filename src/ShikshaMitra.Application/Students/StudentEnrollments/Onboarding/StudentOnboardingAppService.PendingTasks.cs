@@ -25,44 +25,29 @@ public partial class StudentOnboardingAppService
 					!item.IdentifierAllocationId.HasValue && student.GrNumber == null && !student.GrNo.HasValue
 				select item;
 		}
-		if (task is not ("fees" or "credentials")) throw OnboardingRuleConfiguration.Invalid("Choose a supported pending task.");
+		if (task == "credentials")
+			return await LazyServiceProvider.LazyGetRequiredService<StudentPendingCredentialsQuery>().FilterAsync(query);
+		if (task != "fees") throw OnboardingRuleConfiguration.Invalid("Choose a supported pending task.");
 		var scoped = await AsyncExecuter.ToListAsync(query);
-		var caseIds = scoped.Select(c => c.Id).ToArray();
 		var pending = new HashSet<Guid>();
-		if (task == "fees")
-		{
-			var applicationIds = scoped.Select(c => c.ApplicationId).ToArray();
-			var applications = (await applicationRepository.GetListAsync(a => Enumerable.Contains(applicationIds, a.Id))).ToDictionary(a => a.Id);
-			foreach (var item in scoped)
-				if (!applications.TryGetValue(item.ApplicationId, out var application) ||
-                    !await admissionFeeSelectionReader.IsConfirmedAsync(application)) pending.Add(item.Id);
-		}
-		else
-		{
-			var emails = await LazyServiceProvider.LazyGetRequiredService<IRepository<ShikshaMitra.Students.Portal.StudentCredentialEmailRequest, Guid>>()
-				.GetListAsync(e => Enumerable.Contains(caseIds, e.CaseId));
-			var pendingEmails = emails.Where(email => email.Status != "Sent" && email.RequiresSavedOwnerValidation()).ToLookup(email => email.CaseId);
-			var parentFlows = new Lazy<Task<StudentSiblingParentService.ParentFlowReadContext>>(() => SiblingParents.ReadParentFlowsAsync(scoped));
-			foreach (var item in scoped)
-			{
-				var requests = pendingEmails[item.Id];
-				if (!requests.Any()) continue;
-				if (requests.Any(email => email.AccountType != "guardian") || !SiblingParents.WasReused(item))
-				{
-					pending.Add(item.Id);
-					continue;
-				}
-				if (!StudentSiblingParentService.HasOnboardingConfirmation(item) && !(await parentFlows.Value).IsParentFlow(item))
-					pending.Add(item.Id);
-			}
-		}
+		var applicationIds = scoped.Select(c => c.ApplicationId).ToArray();
+		var applications = (await applicationRepository.GetListAsync(a => Enumerable.Contains(applicationIds, a.Id))).ToDictionary(a => a.Id);
+		foreach (var item in scoped)
+			if (!applications.TryGetValue(item.ApplicationId, out var application) ||
+				!await admissionFeeSelectionReader.IsConfirmedAsync(application)) pending.Add(item.Id);
 		var ids = pending.ToArray(); return query.Where(c => Enumerable.Contains(ids, c.Id));
 	}
+
+	internal static IQueryable<StudentOnboardingCase> UnfinishedCases(IQueryable<StudentOnboardingCase> query) =>
+		query.Where(c => c.Status != StudentOnboardingStatus.Completed && c.Status != StudentOnboardingStatus.Cancelled);
+
+	internal static IQueryable<StudentOnboardingCase> NeedingAttention(IQueryable<StudentOnboardingCase> unfinished, DateTime now) =>
+		unfinished.Where(c => c.Status == StudentOnboardingStatus.NeedsAttention || c.DueAt < now);
 
 	internal async Task<IQueryable<StudentOnboardingCase>> FilterDashboardQueueAsync(IQueryable<StudentOnboardingCase> query, string? queue, DateTime? asOf = null, Guid? academicYearId = null)
 	{
 		if (string.IsNullOrWhiteSpace(queue)) return query;
-		query = query.Where(c => c.Status != StudentOnboardingStatus.Completed && c.Status != StudentOnboardingStatus.Cancelled);
+		query = UnfinishedCases(query);
 		if (queue == "unfinished") return query;
 		if (queue == "overdue") { var now = (asOf ?? Clock.Now).ToUniversalTime(); return query.Where(c => c.DueAt < now); }
 		if (queue is "due-today" or "blockers")
@@ -72,7 +57,7 @@ public partial class StudentOnboardingAppService
 			return queue == "due-today" ? query.Where(c => c.DueAt >= dates.Now && c.DueAt < dates.NextSchoolDay) :
 				query.Where(c => c.Status == StudentOnboardingStatus.NeedsAttention && c.DueAt >= dates.NextSchoolDay);
 		}
-		if (queue == "attention") { var now = (asOf ?? Clock.Now).ToUniversalTime(); return query.Where(c => c.Status == StudentOnboardingStatus.NeedsAttention || c.DueAt < now); }
+		if (queue == "attention") return NeedingAttention(query, (asOf ?? Clock.Now).ToUniversalTime());
 		if (queue == "ready") return query.Where(c => c.Status == StudentOnboardingStatus.ReadyForActivation && !c.StudentEnrollmentId.HasValue);
 		if (queue == "documents")
 		{
@@ -81,14 +66,6 @@ public partial class StudentOnboardingAppService
 				(s.Status == StudentOnboardingStepStatus.Pending || s.Status == StudentOnboardingStepStatus.Blocked || s.Status == StudentOnboardingStepStatus.InProgress)));
 		}
 		return await FilterPendingTaskAsync(query, queue);
-	}
-
-	internal async Task<int> CountDashboardTaskAsync(StudentModuleDashboardFilter filter, string queue, StudentDashboardTaskDates dates)
-	{
-		var query = (await GetScopedCasesAsync()).Where(c => c.AcademicYearId == filter.YearId &&
-			(!filter.BoardId.HasValue || c.IntendedBoardId == filter.BoardId) && (!filter.MediumId.HasValue || c.IntendedMediumId == filter.MediumId) &&
-			(!filter.StandardId.HasValue || c.IntendedStandardId == filter.StandardId) && (!filter.DivisionId.HasValue || c.DivisionId == filter.DivisionId));
-		return await AsyncExecuter.CountAsync(await FilterDashboardQueueAsync(query, queue, dates.Now, filter.YearId));
 	}
 
 	private async Task<JsonElement?> ReadSavedRulesAsync(StudentOnboardingCase item,

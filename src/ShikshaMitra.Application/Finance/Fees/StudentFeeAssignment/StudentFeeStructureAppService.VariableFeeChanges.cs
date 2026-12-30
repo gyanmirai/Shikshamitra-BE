@@ -168,7 +168,7 @@ public partial class StudentFeeStructureAppService
         var board = metadata.AcademicBoardId is Guid boardId ? await LoadAssignmentBoardAsync(boardId) : null;
         if (start < Clock.Now.Date || start < year.StartDate.Date || end > year.EndDate.Date ||
             start < snapshot.RegistrationJoiningDate?.Date ||
-            board != null && HasAssignmentBoardDates(board, year) && (start < board.StartDate.Date || end > board.EndDate.Date))
+            board != null && HasAssignmentBoardDates(board, year) && (start < board.CalendarStartDate || end > board.CalendarEndDate))
             throw VariableFeeUnavailable("Choose future dates within the student's service and academic year.");
 
         var detail = await feeStructureDetailRepository.FindAsync(row => row.FeeStructureId == structure.Id && row.FeeHeadId == input.FeeHeadId)

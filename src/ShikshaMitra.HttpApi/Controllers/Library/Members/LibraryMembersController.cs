@@ -14,7 +14,7 @@ namespace ShikshaMitra.Controllers.Library.Members;
 [Route("api/library/members")]
 public class LibraryMembersController(
     ILibraryMemberAppService libraryMemberAppService,
-    IBookIssueAppService bookIssueAppService) : AbpController
+    Lazy<IBookIssueAppService> bookIssueAppService) : AbpController
 {
     [HttpGet]
     public async Task<PaginatedResponse<LibraryMemberDto>> GetListAsync([FromQuery] GetLibraryMembersInput input)
@@ -25,7 +25,7 @@ public class LibraryMembersController(
     [HttpGet("{memberId:guid}")]
     public Task<LibraryMemberDto> GetAsync(Guid memberId)
     {
-        return bookIssueAppService.GetMemberAsync(memberId);
+        return bookIssueAppService.Value.GetMemberAsync(memberId);
     }
 
     [HttpGet("{memberId:guid}/borrowed-books")]

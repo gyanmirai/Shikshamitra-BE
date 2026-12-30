@@ -72,6 +72,26 @@ public class FeeHeadAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMi
 	}
 
 	[Fact]
+	public async Task GetActive_Matches_Fee_Category_Creation_Order()
+	{
+		var academicYearId = Guid.NewGuid();
+		var category = new FeeCategory(Guid.NewGuid(), null, academicYearId, "Academic", null);
+		await _feeCategoryRepository.InsertAsync(category, autoSave: true);
+		var income = await CreateIncomeCategoryAsync(academicYearId, "Academic Fees");
+		var first = new FeeHead(Guid.NewGuid(), null, academicYearId, category.Id, "Tuition", null, false, null, income.Id)
+			{ CreationTime = new DateTime(2026, 1, 1) };
+		var second = new FeeHead(Guid.NewGuid(), null, academicYearId, category.Id, "Registration", null, false, null, income.Id)
+			{ CreationTime = new DateTime(2026, 1, 2) };
+		await _feeHeadRepository.InsertManyAsync([second, first], autoSave: true);
+
+		var categoryDetails = await GetRequiredService<IFeeCategoryAppService>().GetByIdAsync(category.Id);
+		var activeHeads = await _feeHeads.GetActiveAsync(academicYearId);
+
+		categoryDetails.FeeHeads.Select(head => head.Id).ShouldBe([first.Id, second.Id]);
+		activeHeads.Select(head => head.Id).ShouldBe(categoryDetails.FeeHeads.Select(head => head.Id));
+	}
+
+	[Fact]
 	public async Task Accounting_Mapping_Rejects_An_Inactive_Income_Category()
 	{
 		var academicYearId = Guid.NewGuid();

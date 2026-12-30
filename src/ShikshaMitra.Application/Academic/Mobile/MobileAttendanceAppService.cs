@@ -149,7 +149,8 @@ public class MobileAttendanceAppService(MobileAcademicContextAppService context,
 		var start = input.StartDate.ToDateTime(TimeOnly.MinValue);
 		await leaveLock.AcquireAsync(CurrentTenant.Id!.Value, p.Student.Id);
 		var end = input.EndDate.ToDateTime(TimeOnly.MinValue);
-		if (start < p.Year.StartDate.Date || end > p.Year.EndDate.Date || end < start || (end - start).Days > 30 || input.IsHalfDay && start != end || string.IsNullOrWhiteSpace(input.Description))
+		if (start < p.Year.StartDate.Date || end > p.Year.EndDate.Date || end < start ||
+			(end - start).Days >= StudentLeaveConsts.MaxLeaveDurationDays || input.IsHalfDay && start != end || string.IsNullOrWhiteSpace(input.Description))
 			throw MobileAcademicContextAppService.Invalid("Supply a valid leave range and reason within the enrolled year.");
 		var type = await leaveTypes.FindAsync(x => x.TenantId == CurrentTenant.Id && x.Id == input.LeaveTypeId && x.IsActive);
 		if (type == null) throw MobileAcademicContextAppService.Invalid("Select an active leave type.");
@@ -159,12 +160,13 @@ public class MobileAttendanceAppService(MobileAcademicContextAppService context,
 		var endOffset = new DateTimeOffset(end, TimeSpan.FromHours(5.5));
 		if (await leaves.HasPortalOverlapAsync(CurrentTenant.Id!.Value, p.Student.Id, id, startOffset, endOffset))
 			throw MobileAcademicContextAppService.Invalid("The leave dates overlap an existing request.");
-		var schoolDays = await applicability.LoadAsync(p.Year.Id, p.StandardId, p.DivisionId, start, end, []);
+		var schoolDays = await applicability.LoadForMobileLeaveAsync(p.Year.Id, p.StandardId, p.DivisionId, start, end);
 		var duration = 0m;
-		for (var d = start; d <= end; d = d.AddDays(1))
+		for (var date = start; date <= end; date = date.AddDays(1))
 		{
-			var applicable = schoolDays.For(Guid.Empty, d);
-			if (applicable.IsProvisional) throw MobileAcademicContextAppService.Invalid("Configure the school calendar before requesting leave.");
+			var applicable = schoolDays.For(Guid.Empty, date);
+			if (applicable.IsProvisional)
+				throw MobileAcademicContextAppService.Invalid($"Configure the school calendar before requesting leave. {date:yyyy-MM-dd}: {applicable.Reason}.");
 			if (applicable.IsExpected) duration += input.IsHalfDay ? .5m : 1m;
 		}
 		if (duration == 0) throw MobileAcademicContextAppService.Invalid("The range contains no school days.");

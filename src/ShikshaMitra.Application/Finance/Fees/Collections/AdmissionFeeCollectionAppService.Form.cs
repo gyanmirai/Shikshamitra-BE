@@ -126,7 +126,7 @@ public partial class AdmissionFeeCollectionAppService
     private static ChargeDetailDto AccountLateFeeCharge(DueFee due, string name, LateFeeBalanceService.Balance balance) => new()
     {
         ChargeId = due.Id, SourceId = due.Id, SourceType = "LateFee", IsSystemGenerated = true,
-        DueDate = DateOnly.FromDateTime(due.DueDate),
+        DueDate = due.DueDate.HasValue ? DateOnly.FromDateTime(due.DueDate.Value) : null,
         LateFeeAppliedFromDate = balance.AppliedFromDate, LateFeeAppliedThroughDate = balance.AppliedThroughDate,
         LateFeeAppliedDays = balance.AppliedDays,
         LateFeeAppliedIntervals = balance.AppliedIntervals?.Select(x => new LateFeeAppliedIntervalDto

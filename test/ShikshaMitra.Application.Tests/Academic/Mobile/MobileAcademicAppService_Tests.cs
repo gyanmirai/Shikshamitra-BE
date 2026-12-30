@@ -429,6 +429,33 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 	});
 
 	[Fact]
+	public Task Guardian_leave_uses_published_calendar_without_separate_settings() => WithUnitOfWorkAsync(async () =>
+	{
+		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var f = await Seed(tenantId, true); using var identity = SignIn(f.User.Id);
+		var today = MobileAcademicContextAppService.SchoolToday;
+		var friday = today.AddDays(((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7 + 7);
+		var calendar = new AcademicCalendar(Guid.NewGuid(), tenantId, f.Student.AcademicMediumId, f.Year.Id, "School calendar", f.Year.StartDate, f.Year.EndDate, isDefault: true);
+		calendar.Publish(f.User.Id); await Insert(calendar);
+		await Insert(new AcademicCalendarDay(Guid.NewGuid(), tenantId, calendar.Id, friday.AddDays(3), DayType.Holiday, "School holiday"));
+		var attendance = await GetRequiredService<AttendanceApplicabilityResolver>().LoadAsync(f.Year.Id,
+			f.Enrollment.StandardId!.Value, f.Enrollment.DivisionId!.Value, friday, friday, []);
+		attendance.For(Guid.Empty, friday).IsProvisional.ShouldBeTrue();
+		var type = await Insert(await GetRequiredService<StudentLeaveTypeManager>().CreateAsync("Medical", "#123456"));
+		var service = GetRequiredService<IMobileAttendanceAppService>();
+		var input = new MobileLeaveInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id, LeaveTypeId = type.Id,
+			StartDate = DateOnly.FromDateTime(friday), EndDate = DateOnly.FromDateTime(friday.AddDays(4)), Description = "Medical appointment" };
+		var saved = await service.SaveLeaveAsync(null, input);
+		saved.DurationDays.ShouldBe(2); saved.Status.ShouldBe("pending");
+		await service.CancelLeaveAsync(saved.Id, input);
+
+		input.EndDate = DateOnly.FromDateTime(friday.AddDays(StudentLeaveConsts.MaxLeaveDurationDays));
+		await Should.ThrowAsync<BusinessException>(() => service.SaveLeaveAsync(null, input));
+		input.EndDate = DateOnly.FromDateTime(friday.AddDays(StudentLeaveConsts.MaxLeaveDurationDays - 1));
+		(await service.SaveLeaveAsync(null, input)).DurationDays.ShouldBe(63);
+	});
+
+	[Fact]
 	public Task Guardian_leave_uses_school_calendar_persists_half_day_times_and_locks_after_decision() => WithUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);

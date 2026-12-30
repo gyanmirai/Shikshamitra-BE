@@ -32,6 +32,7 @@ public class FeeRefundRequestDto
 
     public FeeRefundStatus Status { get; set; }
     public int WorkflowVersion { get; set; }
+    public string RequestOrigin { get; set; } = "Staff";
     public Guid? ReplacesRefundRequestId { get; set; }
     public Guid? ReplacedByRefundRequestId { get; set; }
 	public Guid? StudentFeeStructureId { get; set; }

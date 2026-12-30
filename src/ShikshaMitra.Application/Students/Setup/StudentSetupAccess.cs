@@ -45,7 +45,7 @@ public class StudentSetupAccess(
 	{
 		if (!CurrentUser.IsAuthenticated || CurrentTenant.Id is not Guid tenantId || CurrentUser.TenantId != tenantId || CurrentUser.Id is not Guid actorId)
 			throw new AbpAuthorizationException();
-		var actor = await users.FindAsync(actorId);
+		var actor = await users.FindAsync(actorId, includeDetails: false);
 		if (actor?.TenantId != tenantId || !actor.IsActive) throw new AbpAuthorizationException();
 		return tenantId;
 	}

@@ -59,7 +59,7 @@ public partial class LateFeeCollectionRuntime_Tests
 			var assignment = await _studentFeeStructureRepo.GetAsync(due.StudentFeeStructureId!.Value);
 			assignment.CaptureAssignment(new string('a', 64), JsonSerializer.Serialize(new
 			{
-				RegistrationJoiningDate = due.DueDate.AddDays(-dueOffset).AddHours(12),
+				RegistrationJoiningDate = due.DueDate!.Value.AddDays(-dueOffset).AddHours(12),
 			}));
 			await _studentFeeStructureRepo.UpdateAsync(assignment, autoSave: true);
 			await ConfigureCommonPolicyAsync(assignment, head, null, "Flat");
@@ -77,7 +77,7 @@ public partial class LateFeeCollectionRuntime_Tests
 			var assignment = await _studentFeeStructureRepo.GetAsync(old.StudentFeeStructureId!.Value);
 			assignment.CaptureAssignment(new string('b', 64), JsonSerializer.Serialize(new
 			{
-				RegistrationJoiningDate = old.DueDate.AddDays(1),
+				RegistrationJoiningDate = old.DueDate!.Value.AddDays(1),
 			}));
 			await _studentFeeStructureRepo.UpdateAsync(assignment, autoSave: true);
 			var balances = await ReadCommonBalancesAsync([old, recent], year, DateTime.UtcNow.Date);
@@ -99,7 +99,7 @@ public partial class LateFeeCollectionRuntime_Tests
 				Payments = [new() { PaymentMethod = PaymentMethodEnum.Cash, Amount = (double)first.OutstandingAmount }],
 			});
 			var balances = await ReadCommonBalancesAsync(
-				[await _dueFeeRepo.GetAsync(first.Id), second], year, first.DueDate.Date.AddDays(41));
+				[await _dueFeeRepo.GetAsync(first.Id), second], year, first.DueDate!.Value.Date.AddDays(41));
 			balances.Values.Sum(x => x.Total).ShouldBe(410m);
 		}
 	}
@@ -144,7 +144,7 @@ public partial class LateFeeCollectionRuntime_Tests
 				await GetRequiredService<IRepository<AdmissionOffering, Guid>>().InsertAsync(offering, autoSave: true);
 				var application = new AdmissionApplication(Guid.NewGuid(), TestTenantId, $"APP-{Guid.NewGuid():N}", Guid.NewGuid(),
 					null, cycle.Id, offering.Id, Guid.NewGuid(), Guid.NewGuid());
-				application.ConfirmJoiningDate(due.DueDate.AddDays(1), locked: false);
+				application.ConfirmJoiningDate(due.DueDate!.Value.AddDays(1), locked: false);
 				application.Submit(); application.Approve(FakeAdminUserId, null);
 				application.IssueOffer(DateTime.UtcNow.AddDays(1), FakeAdminUserId, null);
 				application.AcceptOffer(FakeAdminUserId, null);
@@ -177,7 +177,7 @@ public partial class LateFeeCollectionRuntime_Tests
 					$"LEG-{Guid.NewGuid():N}", FeeCollectionStatus.Paid);
 				tx.SetCommandResult(JsonSerializer.Serialize(new
 				{
-					CollectedAt = due.DueDate.AddDays(5), AuditSummary = new
+					CollectedAt = due.DueDate!.Value.AddDays(5), AuditSummary = new
 					{ AllocationLines = new[] { new { DueFeeId = due.Id, PendingBefore = before } } },
 				}));
 				await GetRequiredService<IRepository<FeeRecordMetadata, Guid>>().InsertAsync(tx, autoSave: true);
@@ -266,7 +266,7 @@ public partial class LateFeeCollectionRuntime_Tests
 			"Transport", head.Module, false, "Transport", head.IncomeCategoryId);
 		await _feeHeadRepo.InsertAsync(secondHead, autoSave: true);
 		await ConfigureCommonPolicyAsync(assignment, headId, secondHead.Id, type);
-		var date = first.DueDate.AddDays(Math.Min(30, Math.Max(1, days - 1)));
+		var date = first.DueDate!.Value.AddDays(Math.Min(30, Math.Max(1, days - 1)));
 		var second = new DueFee(Guid.NewGuid(), TestTenantId, student, secondHead.Id,
 			(MonthEnum)(date.Month - 1), date.Year, false, 1000m, date);
 		second.BindAssignment(assignment.Id);

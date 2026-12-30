@@ -565,28 +565,6 @@ public partial class LibraryChargeCategoryToLibraryChargeCategoryDtoMapper : Map
 	PropertyNameMappingStrategy = PropertyNameMappingStrategy.CaseInsensitive,
 	ThrowOnPropertyMappingNullMismatch = false,
 	AutoUserMappings = false)]
-public partial class BookToBookDtoMapper : MapperBase<ShikshaMitra.Library.Books.Book, ShikshaMitra.Library.Books.BookDto>
-{
-	public override ShikshaMitra.Library.Books.BookDto Map(ShikshaMitra.Library.Books.Book source) => Create(source);
-
-	[MapPropertyFromSource(nameof(ShikshaMitra.Library.Books.BookDto.Language), Use = nameof(MapLanguage))]
-	[MapperIgnoreTarget(nameof(ShikshaMitra.Library.Books.BookDto.PriceText))]
-	[MapperIgnoreTarget(nameof(ShikshaMitra.Library.Books.BookDto.LanguageLabel))]
-	[MapperIgnoreTarget(nameof(ShikshaMitra.Library.Books.BookDto.MaterialLabel))]
-	private partial ShikshaMitra.Library.Books.BookDto Create(ShikshaMitra.Library.Books.Book source);
-
-	[IncludeMappingConfiguration(nameof(Create))]
-	public override partial void Map(ShikshaMitra.Library.Books.Book source, ShikshaMitra.Library.Books.BookDto destination);
-
-	private static int? MapLanguage(ShikshaMitra.Library.Books.Book src) =>
-		(int?)src.Language;
-}
-
-[Mapper(
-	RequiredMappingStrategy = RequiredMappingStrategy.None,
-	PropertyNameMappingStrategy = PropertyNameMappingStrategy.CaseInsensitive,
-	ThrowOnPropertyMappingNullMismatch = false,
-	AutoUserMappings = false)]
 public partial class BookCopyToBookCopyDtoMapper : MapperBase<ShikshaMitra.Library.Books.BookCopy, ShikshaMitra.Library.Books.BookCopyDto>
 {
 	public override ShikshaMitra.Library.Books.BookCopyDto Map(ShikshaMitra.Library.Books.BookCopy source) => Create(source);

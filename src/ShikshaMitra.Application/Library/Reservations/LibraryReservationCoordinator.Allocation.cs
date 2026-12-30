@@ -108,7 +108,7 @@ public partial class LibraryReservationCoordinator
 			request.Ready();
 			await requests.UpdateAsync(request, true);
 			await history.RecordAsync(request, LibraryReservationState.Waiting, before, system, "Allocated the next available copy.", "Ready", hold);
-			await notificationSink.NotifyAllocatedAsync(request, hold, view.Book, copy);
+			await notificationSink.Value.NotifyAllocatedAsync(request, hold, view.Book, copy);
 		}
 		return null;
 	}

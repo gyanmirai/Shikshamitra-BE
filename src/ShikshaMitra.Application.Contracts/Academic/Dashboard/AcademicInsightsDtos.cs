@@ -56,6 +56,7 @@ public record AcademicInsightMarksReviewItemDto(Guid ExamId, Guid StandardId, Gu
 public interface IAcademicInsightsAppService : IApplicationService
 {
 	Task<AcademicInsightsDto> GetAsync(AcademicInsightsInput input);
+	Task<AcademicClassOverviewDto> GetClassOverviewAsync(AcademicInsightsInput input);
 	Task<AcademicInsightAttentionDto> GetAttentionAsync(AcademicInsightsInput input);
 	Task<AcademicTeachingWeekDto> GetTeachingWeekAsync(AcademicTeachingWeekInput input);
 }

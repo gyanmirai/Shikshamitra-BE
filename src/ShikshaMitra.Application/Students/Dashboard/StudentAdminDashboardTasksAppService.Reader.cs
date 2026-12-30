@@ -19,8 +19,7 @@ public partial class StudentAdminDashboardTasksAppService
 	private static Page Map<T>(PagedResultDto<T> page, Func<T, StudentAdminDashboardTaskRowDto> map) =>
 		new(page.TotalCount, page.Items.Select(map).ToList());
 
-	private async Task<Page> ReadAsync(Queue queue, Scope scope, string? search, int skip, int take,
-		IReadOnlyList<StudentModuleDashboardRegisterDto>? registers, bool countOnly = false)
+	private async Task<Page> ReadAsync(Queue queue, Scope scope, string? search, int skip, int take)
 	{
 		var f = scope.Filter;
 		var id = queue.Id;
@@ -31,7 +30,6 @@ public partial class StudentAdminDashboardTasksAppService
 				DashboardOpenOnly = id == "snapshot-open-inquiries", DashboardFollowUpPriority = id switch {
 					"inquiry-followups-overdue" => "overdue", "inquiry-followups-due-today" => "dueToday", _ => null } };
 			var service = LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryAppService>();
-			if (countOnly) return new(await service.CountDashboardQueueAsync(input, scope.Dates), []);
 			var page = await service.GetListAsync(input);
 			var owners = new Dictionary<Guid, string?>();
 			if (id != "snapshot-open-inquiries" && page.Items.Count > 0)
@@ -75,7 +73,6 @@ public partial class StudentAdminDashboardTasksAppService
 			var preset = id switch { "setup-overdue" => "overdue", "setup-due-today" => "due-today", "setup-blockers" => "blockers",
 				"setup-attention" => "attention", "snapshot-setup" => "unfinished", _ => id["onboarding-".Length..] };
 			var service = LazyServiceProvider.LazyGetRequiredService<StudentOnboardingAppService>();
-			if (countOnly) return new(await service.CountDashboardTaskAsync(f, preset, scope.Dates), []);
 			var page = await service.GetListAsync(new() { AcademicYearId = f.YearId, BoardId = f.BoardId, MediumId = f.MediumId,
 				StandardId = f.StandardId, DivisionId = f.DivisionId, Search = search, SkipCount = skip, MaxResultCount = take, DashboardQueue = preset });
 			return Map(page, row => new(row.Id, row.StudentName, row.ApplicationNumber, row.IntendedStandardName, row.DivisionName,
@@ -84,7 +81,7 @@ public partial class StudentAdminDashboardTasksAppService
 		}
 		if (id.StartsWith("registers-", StringComparison.Ordinal))
 		{
-			registers ??= await admin.ReadTaskRegistersAsync(f, scope.Date, principal: scope.Principal, assignedOnly: scope.Staff);
+			var registers = await RegistersAsync(scope, includeLinks: true);
 			var matching = registers.Where(row => id switch {
 				"registers-not-submitted" => row.Status is "missing" or "draft",
 				"registers-pending" => row.Status is "missing" or "draft" || !scope.Staff && row.Status == "review",
@@ -92,7 +89,7 @@ public partial class StudentAdminDashboardTasksAppService
 				"registers-all" => true, _ => id == "registers-" + row.Status })
 				.Where(row => string.IsNullOrWhiteSpace(search) || (row.ClassName + " " + row.DivisionName).Contains(search, StringComparison.OrdinalIgnoreCase))
 				.OrderBy(row => row.ClassName).ThenBy(row => row.DivisionName).ThenBy(row => row.DivisionId).ToList();
-			return new(matching.Count, countOnly ? [] : matching.Skip(skip).Take(take).Select(row => new StudentAdminDashboardTaskRowDto(
+			return new(matching.Count, matching.Skip(skip).Take(take).Select(row => new StudentAdminDashboardTaskRowDto(
 				row.DivisionId, $"{row.ClassName} · {row.DivisionName}", null, row.ClassName, row.DivisionName,
 				"Attendance register", row.Status, null, null, row.Href)).ToList());
 		}
@@ -101,7 +98,6 @@ public partial class StudentAdminDashboardTasksAppService
 			var input = new GetStudentLeaveListInput { AcademicYearId = f.YearId, BoardId = f.BoardId, EducationMediumId = f.MediumId,
 				StandardId = f.StandardId, DivisionId = f.DivisionId, Status = StudentLeaveStatusEnum.Pending, FilterText = search, SkipCount = skip, MaxResultCount = take };
 			var service = LazyServiceProvider.LazyGetRequiredService<StudentLeaveAppService>();
-			if (countOnly) return new((await service.GetStatusCountsAsync(input)).PendingCount, []);
 			return Map(await service.GetListAsync(input), row => new(row.Id, row.StudentName, null, row.ClassName, row.DivisionName,
 				"Leave request", row.Status.ToString(), null, null, scope.Staff
 					? f.Link($"/student/attendance/leave-absent?leaveStatus=pending&leaveStudent={row.StudentId:D}&leaveRequest={row.Id:D}", "pending") : null));

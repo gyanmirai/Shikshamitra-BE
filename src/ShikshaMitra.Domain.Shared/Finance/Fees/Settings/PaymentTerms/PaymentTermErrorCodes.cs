@@ -35,6 +35,7 @@ public static class PaymentTermErrorCodes
 	public const string AdoptionTargetNotPublished = $"{Prefix}:000031";
 	public const string AllocationPercentageExceeds100 = $"{Prefix}:000032";
 	public const string DemandDateRequired = $"{Prefix}:000033";
+	public const string DueDateRequired = $"{Prefix}:DueDateRequired";
 	public const string DueDateOutsideCoverage = $"{Prefix}:000034";
 	public const string InstallmentDateOutsideBoardPeriod = $"{Prefix}:000035";
 	public const string EffectiveDateRequired = $"{Prefix}:000036";

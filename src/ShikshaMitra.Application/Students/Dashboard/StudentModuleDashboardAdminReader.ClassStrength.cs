@@ -19,8 +19,8 @@ public partial class StudentModuleDashboardAdminReader
 		if (skipCount < 0 || maxResultCount is < 1 or > 100)
 			throw new BusinessException("Students:Records:InvalidDirectoryQuery");
 
-		var eligibleStudents = await directory.GetPopulationAsync(new() { Population = "Active" });
-		var enrollments = await directory.GetScopedActiveEnrollmentsAsync(new() {
+		var eligibleStudents = await Directory.GetPopulationAsync(new() { Population = "Active" });
+		var enrollments = await Directory.GetScopedActiveEnrollmentsAsync(new() {
 			AcademicYearId = filter.YearId, BoardId = filter.BoardId, MediumId = filter.MediumId,
 			StandardId = filter.StandardId, DivisionId = filter.DivisionId
 		});

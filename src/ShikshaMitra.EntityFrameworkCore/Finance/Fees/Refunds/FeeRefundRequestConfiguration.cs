@@ -24,6 +24,7 @@ public class FeeRefundRequestConfiguration : IEntityTypeConfiguration<FeeRefundR
         builder.Property(x => x.OriginalReceiptNumber).HasMaxLength(100);
         builder.Property(x => x.Currency).HasMaxLength(3).IsRequired();
         builder.Property(x => x.RefundMethod).HasMaxLength(100);
+        builder.Property(x => x.RequestOrigin).HasMaxLength(10).IsRequired().HasDefaultValue(FeeRefundRequest.StaffOrigin);
         builder.Property(x => x.RequestIdempotencyKey).HasMaxLength(100);
         builder.Property(x => x.Reason).HasMaxLength(1000);
         builder.Property(x => x.ApproverNotes).HasMaxLength(1000);
@@ -132,7 +133,11 @@ public class FeeRefundRequestConfiguration : IEntityTypeConfiguration<FeeRefundR
             .HasDatabaseName("UX_FeeRefundRequests_Concession_Receipt");
 
         builder.ConfigureByConvention();
-        builder.ToTable(t => t.HasCheckConstraint("CK_FeeRefundRequests_Payer", ShikshaMitra.Finance.ExternalReceivables.FinancePayerConstraintSql.StudentAccountOrEmployee));
+        builder.ToTable(t =>
+        {
+            t.HasCheckConstraint("CK_FeeRefundRequests_Payer", ShikshaMitra.Finance.ExternalReceivables.FinancePayerConstraintSql.StudentAccountOrEmployee);
+            t.HasCheckConstraint("CK_FeeRefundRequests_RequestOrigin", "\"RequestOrigin\" IN ('Staff', 'Parent')");
+        });
         builder.HasOne<ShikshaMitra.HR.Employees.Employee>().WithMany().HasForeignKey(row => row.EmployeeId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<ShikshaMitra.Finance.ExternalReceivables.FinanceExternalReceivableSourceLink>().WithMany().HasForeignKey(row => row.FinanceExternalSourceLinkId).OnDelete(DeleteBehavior.Restrict);
         builder.HasIndex(row => new { row.TenantId, row.EmployeeId, row.AcademicYearId }).HasFilter("\"EmployeeId\" IS NOT NULL");

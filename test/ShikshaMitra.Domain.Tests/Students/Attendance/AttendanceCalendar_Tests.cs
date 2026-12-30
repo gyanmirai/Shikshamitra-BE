@@ -46,6 +46,23 @@ public class AttendanceCalendar_Tests
 		holiday.IsExpected.ShouldBeFalse(); holiday.IsProvisional.ShouldBeFalse();
 	}
 	[Fact]
+	public void Mobile_leave_can_opt_into_regular_school_week_without_changing_default_attendance()
+	{
+		var calendar = Calendar();
+		var saturday = AttendanceCalendarDayEvaluator.Resolve(Sunday.AddDays(-1), [calendar], [], null, WeekendRule.SaturdaySunday);
+		var sunday = AttendanceCalendarDayEvaluator.Resolve(Sunday, [calendar], [], null, WeekendRule.SaturdaySunday);
+		var monday = AttendanceCalendarDayEvaluator.Resolve(Sunday.AddDays(1), [calendar], [], null, WeekendRule.SaturdaySunday);
+		saturday.IsExpected.ShouldBeFalse(); saturday.IsProvisional.ShouldBeFalse();
+		sunday.IsExpected.ShouldBeFalse(); sunday.IsProvisional.ShouldBeFalse();
+		monday.IsExpected.ShouldBeTrue(); monday.IsProvisional.ShouldBeFalse();
+		// A configured weekend rule still takes priority over the default.
+		AttendanceCalendarDayEvaluator.Resolve(Sunday.AddDays(-1), [calendar], [], Setting(), WeekendRule.SaturdaySunday).IsExpected.ShouldBeTrue();
+		AttendanceCalendarDayEvaluator.Resolve(Sunday.AddDays(1), [calendar], [], null).IsProvisional.ShouldBeTrue();
+		var custom = Setting(); custom.WeekendRule = WeekendRule.Custom;
+		AttendanceCalendarDayEvaluator.Resolve(Sunday.AddDays(1), [calendar], [], custom, WeekendRule.SaturdaySunday).IsProvisional.ShouldBeTrue();
+		AttendanceCalendarDayEvaluator.Resolve(Sunday.AddDays(1), [], [], null, WeekendRule.SaturdaySunday).IsProvisional.ShouldBeTrue();
+	}
+	[Fact]
 	public void Special_working_Sunday_overrides_calendar_weekend()
 	{
 		var calendar = Calendar(); var working = Day(calendar, DayType.WorkingDay);

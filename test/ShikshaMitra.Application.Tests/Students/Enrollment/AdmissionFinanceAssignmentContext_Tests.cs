@@ -59,7 +59,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		preview.Heads.Single().ServicePeriod!.StartDate?.Date.ShouldBe(joined);
 		preview.Heads.Single().ServicePeriod!.EndDate?.Date.ShouldBe(end);
 		var line = preview.Lines.Single();
-		line.DueDate.Date.ShouldBe(year.StartDate.Date.AddDays(10));
+		line.DueDate!.Value.Date.ShouldBe(year.StartDate.Date.AddDays(10));
 		if (prorated) line.ProratedAmount.ShouldBeLessThan(1000m);
 		else line.ProratedAmount.ShouldBe(1000m);
 		if (!prorated)
@@ -159,7 +159,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			preview.Heads.Single().ServicePeriod!.Source.ShouldBe("Registration");
 			preview.Heads.Single().ServicePeriod!.StartDate.ShouldBe(joined);
 		}
-		preview.Lines.Single().DueDate.Date.ShouldBe(year.StartDate.AddDays(10).Date);
+		preview.Lines.Single().DueDate!.Value.Date.ShouldBe(year.StartDate.AddDays(10).Date);
 		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<DueFee, Guid>>().GetListAsync(d => d.StudentId == finalized.StudentId))).ShouldBeEmpty();
 		input.PreviewToken = preview.PreviewToken;
 		var committed = await service.AssignAsync(input);

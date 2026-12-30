@@ -21,37 +21,33 @@ namespace ShikshaMitra.Students.Dashboard;
 [Authorize(P.Dashboard.View)]
 [Authorize(ShikshaMitraModulePermissions.Students)]
 [Authorize(ShikshaMitraSubModulePermissions.StudentDashboard)]
-public partial class StudentAdminDashboardTasksAppService(IStudentModuleDashboardAppService dashboard,
-	StudentModuleDashboardAdminReader admin, AttendancePolicyResolver policy) : ApplicationService, IStudentAdminDashboardTasksAppService
+public partial class StudentAdminDashboardTasksAppService(StudentDashboardAccess dashboard,
+	AttendancePolicyResolver policy) : ApplicationService, IStudentAdminDashboardTasksAppService
 {
 	private sealed record Queue(string Id, string Module, string Priority, string Label, string Href, bool PreviewOnly = false);
 	private sealed record Page(long Total, IReadOnlyList<StudentAdminDashboardTaskRowDto> Rows);
-	private sealed record Scope(StudentModuleDashboardFilter Filter, StudentDashboardTaskDates Dates, DateOnly Date, bool Principal, bool Staff, IReadOnlyList<Queue> Queues);
+	private sealed record Scope(StudentModuleDashboardFilter Filter, StudentDashboardTaskDates Dates, DateOnly Date, bool Principal, bool Staff,
+		StudentModuleDashboardFiltersDto? Options, IReadOnlyList<Queue> Queues);
 
 	public Task<StudentAdminDashboardTasksDto> GetAsync(StudentAdminDashboardTasksInput input) => ReadQueuesAsync(input, false);
 	public Task<StudentAdminDashboardTasksDto> GetStaffAsync(StudentAdminDashboardTasksInput input) => ReadQueuesAsync(input, true);
 	private async Task<StudentAdminDashboardTasksDto> ReadQueuesAsync(StudentAdminDashboardTasksInput input, bool staff)
 	{
+		using var read = StudentProfileReadContext.BeginActorRead(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id);
 		var scope = await ResolveScopeAsync(input, staff);
-		var queues = new List<StudentAdminDashboardTaskQueueDto>();
-		IReadOnlyList<StudentModuleDashboardRegisterDto>? registers = null;
-		foreach (var queue in scope.Queues.Where(q => !q.PreviewOnly))
-		{
-			if (queue.Id.StartsWith("registers-", StringComparison.Ordinal))
-				registers ??= await admin.ReadTaskRegistersAsync(scope.Filter, scope.Date, assignedOnly: scope.Staff);
-			var page = await ReadAsync(queue, scope, null, 0, 1, registers, countOnly: true);
-			queues.Add(Describe(queue, page.Total));
-		}
-		return new(scope.Dates.Now, scope.Dates.SchoolDate, queues);
+		var queues = scope.Queues.Where(queue => !queue.PreviewOnly).ToArray();
+		var counts = await CountQueuesAsync(scope, queues.Select(q => q.Id).ToHashSet(StringComparer.Ordinal));
+		return new(scope.Dates.Now, scope.Dates.SchoolDate, queues.Select(queue => Describe(queue, counts[queue.Id])).ToList());
 	}
 
 	public Task<StudentAdminDashboardTaskPageDto> GetQueueAsync(string queue, StudentAdminDashboardTaskPageInput input) => ReadQueueAsync(queue, input, false);
 	public Task<StudentAdminDashboardTaskPageDto> GetStaffQueueAsync(string queue, StudentAdminDashboardTaskPageInput input) => ReadQueueAsync(queue, input, true);
 	private async Task<StudentAdminDashboardTaskPageDto> ReadQueueAsync(string queue, StudentAdminDashboardTaskPageInput input, bool staff)
 	{
+		using var read = StudentProfileReadContext.BeginActorRead(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id);
 		var scope = await ResolveScopeAsync(input, staff);
 		var definition = scope.Queues.SingleOrDefault(q => q.Id == queue) ?? throw new AbpAuthorizationException();
-		var page = await ReadAsync(definition, scope, input.Search?.Trim(), input.SkipCount, input.MaxResultCount, null);
+		var page = await ReadAsync(definition, scope, input.Search?.Trim(), input.SkipCount, input.MaxResultCount);
 		return new(page.Total, page.Rows, Describe(definition, page.Total));
 	}
 
@@ -60,18 +56,11 @@ public partial class StudentAdminDashboardTasksAppService(IStudentModuleDashboar
 
 	private async Task<Scope> ResolveScopeAsync(StudentAdminDashboardTasksInput input, bool staff)
 	{
-		var context = await dashboard.GetContextAsync();
-		if (!CurrentTenant.Id.HasValue || (staff ? !context.IsCommonStaff : context.Mode is not ("admin" or "principal"))) throw new AbpAuthorizationException();
+		var context = await dashboard.WorkspaceAsync(input.AcademicYearId, staff);
 		var principal = context.Mode == "principal";
-		var options = staff ? await dashboard.GetStaffFiltersAsync(input.AcademicYearId) : await dashboard.GetFiltersAsync(input.AcademicYearId);
-		var boards = options.Boards.Where(b => !input.BoardId.HasValue || b.Id == input.BoardId).Select(b => b.Id).ToHashSet();
-		var mediums = options.Mediums.Where(m => m.ParentId.HasValue && boards.Contains(m.ParentId.Value) && (!input.MediumId.HasValue || m.Id == input.MediumId)).Select(m => m.Id).ToHashSet();
-		var standards = options.Standards.Where(s => s.ParentId.HasValue && mediums.Contains(s.ParentId.Value) && (!input.StandardId.HasValue || s.Id == input.StandardId)).Select(s => s.Id).ToHashSet();
-		if (input.BoardId.HasValue && !boards.Contains(input.BoardId.Value) || input.MediumId.HasValue && !mediums.Contains(input.MediumId.Value) ||
-			input.StandardId.HasValue && !standards.Contains(input.StandardId.Value) || input.DivisionId.HasValue &&
-			!options.Divisions.Any(d => d.Id == input.DivisionId && d.ParentId.HasValue && standards.Contains(d.ParentId.Value)))
-			throw new AbpAuthorizationException();
 		var filter = new StudentModuleDashboardFilter(input.AcademicYearId, input.BoardId, input.MediumId, input.StandardId, input.DivisionId);
+		var options = filter.HasSelection ? await dashboard.FiltersAsync(context, filter.YearId) : null;
+		if (options != null && !filter.Matches(options)) throw new AbpAuthorizationException();
 		var dates = await StudentDashboardTaskDates.ResolveAsync(policy, filter.YearId, Clock.Now);
 		var date = input.Date ?? dates.SchoolDate;
 		if (date > dates.SchoolDate)
@@ -143,8 +132,8 @@ public partial class StudentAdminDashboardTasksAppService(IStudentModuleDashboar
 		if (!staff && !principal && filter.BoardId.HasValue && filter.MediumId.HasValue && filter.StandardId.HasValue && filter.DivisionId.HasValue &&
 			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubModulePermissions.Records) &&
 			await AuthorizationService.IsGrantedAsync(P.Records_HouseManagement.View) &&
-			(await LazyServiceProvider.LazyGetRequiredService<HouseManagementAppService>().GetHousesAsync(new() { AcademicMediumId = filter.MediumId.Value, MaxResultCount = 1 })).TotalCount > 0)
+			await LazyServiceProvider.LazyGetRequiredService<HouseManagementQueryService>().HasHousesAsync(filter.MediumId.Value))
 			Add("house-unassigned", "records", "pending", "House unassigned", "/student/records/houses?tab=assign&assignment=unassigned");
-		return new(filter, dates, date, principal, staff, queues);
+		return new(filter, dates, date, principal, staff, options, queues);
 	}
 }

@@ -57,10 +57,10 @@ public sealed class FinanceNotificationRecordReader(FinancePaymentNotificationSo
 					x.StudentId == studentId && x.AcademicYearId == head.AcademicYearId))
 			select new { head.AcademicYearId, DueDate = due.ScheduleDueDate ?? due.DueDate, due.OutstandingAmount };
 		var record = await queries.SingleOrDefaultAsync(query, cancellationToken);
-		if (record == null) return null;
+		if (record == null || !record.DueDate.HasValue) return null;
 		var guardian = await RequireGuardianAsync(studentId, record.AcademicYearId, eventKey, cancellationToken);
 		return guardian == null ? null : new(studentId, record.AcademicYearId, guardian.StudentName, eventKey, [],
-			new(DateOnly.FromDateTime(record.DueDate), record.OutstandingAmount));
+			new(DateOnly.FromDateTime(record.DueDate.Value), record.OutstandingAmount));
 	}
 
 	private async Task<MobileFinanceAccessContext?> RequireGuardianAsync(Guid studentId, Guid year, string eventKey,

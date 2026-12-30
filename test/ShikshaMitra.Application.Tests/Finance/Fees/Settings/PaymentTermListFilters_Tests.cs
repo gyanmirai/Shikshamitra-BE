@@ -280,7 +280,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 		await heads.InsertAsync(firstHead, autoSave: true);
 		await heads.InsertAsync(hiddenHead, autoSave: true);
 		await AddUsageAsync(visible.Id, firstHead.Id);
-		await AddUsageAsync(visible.Id, firstHead.Id); // Duplicate assignments must still display one head/class.
+		await AddUsageAsync(visible.Id, firstHead.Id, published: true); // Duplicate assignments must still display one head/class.
 		await AddUsageAsync(hidden.Id, hiddenHead.Id);
 		var deletedHead = new FeeHead(Guid.NewGuid(), tenantId, input.AcademicYearId, category.Id, "Deleted", FeeHeadModule.Finance, true, null, incomeId);
 		await heads.InsertAsync(deletedHead, autoSave: true);
@@ -300,19 +300,85 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 			result.Items.Single().Id.ShouldBe(used.Id);
 			result.Items.Single().Usage!.FeeHeadCount.ShouldBe(1);
 			result.Items.Single().Usage!.ClassCount.ShouldBe(1);
+			result.Items.Single().Usage!.PublishedStructureCount.ShouldBe(1);
+			result.Items.Single().ArchiveBlockingMappingCount.ShouldBe(result.Items.Single().ReferencedStructureCount - 1);
+			result.Items.Single().Usage!.Assignments.ShouldAllBe(row => row.VersionNumber == 1);
 		}
 		input.Filters = """[{"column":"usage","type":"equals","value":"0 fee heads · 0 classes"}]""";
 		(await _service.GetListAsync(input)).Items.Single().Id.ShouldBe(unused.Id);
 
-		async Task AddUsageAsync(Guid standardId, Guid headId)
+		async Task AddUsageAsync(Guid standardId, Guid headId, bool published = false)
 		{
 			var structureId = Guid.NewGuid();
 			var structure = new FeeStructure(structureId, tenantId, metadata.Id, standardId, $"Usage {structureId:N}");
 			var detail = new FeeStructureDetail(Guid.NewGuid(), tenantId, structure.Id, headId, 1000m, false, false, null, null);
 			detail.AttachPaymentTerm(used.Id, used.Versions.First().Id);
 			structure.FeeStructureDetails.Add(detail);
+			if (published) structure.Lock();
 			await GetRequiredService<IRepository<FeeStructure, Guid>>().InsertAsync(structure, autoSave: true);
 		}
+	}
+
+	[Fact]
+	public async Task Impact_preview_projects_distinct_structure_labels_without_loading_schedule_graphs()
+	{
+		using var school = BeginSchool();
+		var tenantId = GetRequiredService<ICurrentTenant>().Id!.Value;
+		var input = await SeedContextAsync();
+		var term = await AddTermAsync(input, "Impact term");
+		var otherTerm = await AddTermAsync(input, "Other term");
+		var medium = new EducationMedium(Guid.NewGuid(), tenantId, "English", input.BoardId!.Value);
+		await GetRequiredService<IRepository<EducationMedium, Guid>>().InsertAsync(medium, autoSave: true);
+		var stage = new EducationMediumStage(Guid.NewGuid(), tenantId, "Primary", null, medium.Id);
+		await GetRequiredService<IRepository<EducationMediumStage, Guid>>().InsertAsync(stage, autoSave: true);
+		var standard = new Standard(Guid.NewGuid(), tenantId, "Impact class", 1, stage.Id, null);
+		await GetRequiredService<IRepository<Standard, Guid>>().InsertAsync(standard, autoSave: true);
+		var metadata = new FeeStructureMetadata(Guid.NewGuid(), tenantId, input.AcademicYearId, input.BoardId.Value, medium.Id, null, "Impact setup");
+		await GetRequiredService<IRepository<FeeStructureMetadata, Guid>>().InsertAsync(metadata, autoSave: true);
+		var category = new FeeCategory(Guid.NewGuid(), tenantId, input.AcademicYearId, "Impact category", null);
+		await GetRequiredService<IRepository<FeeCategory, Guid>>().InsertAsync(category, autoSave: true);
+		var incomeId = await FeeHeadAccountingTestData.CreateIncomeCategoryAsync(
+			GetRequiredService<IRepository<AccountHead, Guid>>(), GetRequiredService<IRepository<TransactionCategory, Guid>>(),
+			input.AcademicYearId, tenantId, "Impact preview", DateTimeOffset.UtcNow);
+		var heads = new[]
+		{
+			new FeeHead(Guid.NewGuid(), tenantId, input.AcademicYearId, category.Id, "Impact first", null, true, null, incomeId),
+			new FeeHead(Guid.NewGuid(), tenantId, input.AcademicYearId, category.Id, "Impact second", null, true, null, incomeId)
+		};
+		await GetRequiredService<IRepository<FeeHead, Guid>>().InsertManyAsync(heads, autoSave: true);
+		var structures = GetRequiredService<IRepository<FeeStructure, Guid>>();
+		FeeStructure CreateStructure(string name, PaymentTerm schedule)
+		{
+			var structure = new FeeStructure(Guid.NewGuid(), tenantId, metadata.Id, standard.Id, name);
+			foreach (var head in heads)
+			{
+				var line = new FeeStructureDetail(Guid.NewGuid(), tenantId, structure.Id, head.Id, 1000m, false, false, null, null);
+				line.AttachPaymentTerm(schedule.Id, schedule.Versions.First().Id);
+				structure.AddDetail(line);
+			}
+			return structure;
+		}
+		var matching = CreateStructure("Matching", term);
+		var unrelated = CreateStructure("Unrelated", otherTerm);
+		var deleted = CreateStructure("Deleted", term);
+		await structures.InsertManyAsync([matching, unrelated, deleted], autoSave: true);
+		await structures.DeleteAsync(deleted, autoSave: true);
+
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			using var reads = new FinanceSettingsReadCapture(db.Database.GetDbConnection());
+			var result = await _service.GetImpactPreviewAsync(term.Id);
+			result.AffectedStructures.ShouldBe(1);
+			result.Structures.Single().FeeStructureId.ShouldBe(matching.Id);
+			result.Structures.Single().FeeStructureName.ShouldBe("Matching");
+			result.AffectedStudents.ShouldBe(0);
+			result.ProjectedTotalAmount.ShouldBe(0m);
+			var commands = reads.Commands.Where(sql => sql.Contains("FROM \"Finance_FeeStructures\"", StringComparison.Ordinal)).ToList();
+			commands.Count.ShouldBe(1);
+			commands.ShouldNotContain(sql => sql.Contains("ExtraProperties", StringComparison.Ordinal) ||
+				sql.Contains("CoverageStartDate", StringComparison.Ordinal));
+		});
 	}
 
 	private IDisposable BeginSchool()

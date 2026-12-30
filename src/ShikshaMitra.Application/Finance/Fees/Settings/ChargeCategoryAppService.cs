@@ -13,6 +13,7 @@ using System;
 using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Authorization;
@@ -94,9 +95,16 @@ public partial class ChargeCategoryAppService(
                 .Select(x => x.Id));
             // Accounting links live in ABP ExtraProperties and cannot be translated as CLR properties.
             // Resolve matching category IDs within the already year/status-filtered tenant query, before pagination.
-            var yearCategories = await AsyncExecuter.ToListAsync(query);
-            var categoryIds = yearCategories.Where(x => x.IncomeCategoryId.HasValue && matchingIncomeIds.Contains(x.IncomeCategoryId.Value))
-                .Select(x => x.Id).ToArray();
+            var categoryIds = Array.Empty<Guid>();
+            if (matchingIncomeIds.Count > 0)
+            {
+                var matchingIncomeSet = matchingIncomeIds.ToHashSet();
+                var yearCategories = await AsyncExecuter.ToListAsync(query.Select(x => new { x.Id, x.ExtraProperties }));
+                categoryIds = yearCategories.Where(x =>
+                        Guid.TryParse(x.ExtraProperties.GetValueOrDefault("ChargeIncomeCategoryId")?.ToString(), out var incomeId) &&
+                        matchingIncomeSet.Contains(incomeId))
+                    .Select(x => x.Id).ToArray();
+            }
             query = query.Where(x => x.Name.ToLower().Contains(text) ||
                 (x.Description != null && x.Description.ToLower().Contains(text)) || Enumerable.Contains(categoryIds, x.Id));
         }
@@ -104,12 +112,7 @@ public partial class ChargeCategoryAppService(
         query = await ApplyListFiltersAsync(query, tableQuery);
 		var totalCount = await AsyncExecuter.CountAsync(query);
 
-        var items = await AsyncExecuter.ToListAsync(
-            query
-            .OrderByDescending(x => x.CreationTime)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-        );
+		var items = await AsyncExecuter.ToListAsync(ListPage(query, page, pageSize));
 
 		var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
 		var labels = await LoadAccountingLabelsAsync(items);
@@ -124,6 +127,20 @@ public partial class ChargeCategoryAppService(
 			Items = responses
         };
     }
+
+	private static IQueryable<ChargeCategory> ListPage(IQueryable<ChargeCategory> query, int page, int pageSize) =>
+		query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize);
+
+	public static async Task PrepareListPlansAsync(IQueryable<ChargeCategory> categories,
+		IQueryable<TransactionCategory> income, IQueryable<AccountHead> accounts, CancellationToken token)
+	{
+		var academicYearId = Guid.Empty;
+		Guid[] ids = [Guid.Empty];
+		await FeeSettingsQueryPreparation.PrepareAsync(ListPage(categories.Where(x =>
+			x.AcademicYearId == academicYearId && !x.SupersededAt.HasValue), 1, 10), token);
+		await FeeSettingsQueryPreparation.PrepareAsync(IncomeLabels(income, ids), token);
+		await FeeSettingsQueryPreparation.PrepareAsync(AccountLabels(accounts, ids), token);
+	}
 
     public async Task<ChargeCategoryResponse> GetAsync(Guid id)
     {

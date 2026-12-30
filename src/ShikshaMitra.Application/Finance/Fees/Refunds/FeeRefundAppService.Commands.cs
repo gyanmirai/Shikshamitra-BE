@@ -38,7 +38,7 @@ public partial class FeeRefundAppService
         {
             replay = await RequireAsync(replay.Id);
             await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(replay.StudentId, replay.FinanceFeeAccountId);
-            if (!await HasSamePayerAsync(replay, input) || replay.AcademicYearId != input.AcademicYearId ||
+            if (replay.RequestOrigin != FeeRefundRequest.StaffOrigin || !await HasSamePayerAsync(replay, input) || replay.AcademicYearId != input.AcademicYearId ||
                 replay.OriginalReceiptId != input.OriginalReceiptId ||
                 replay.ReplacesRefundRequestId != input.ReplacesRefundRequestId ||
                 replay.RefundMethod != input.RefundMethod || replay.Reason != input.Reason ||
@@ -123,19 +123,28 @@ public partial class FeeRefundAppService
         if ((request.WorkflowVersion == 1 && string.IsNullOrWhiteSpace(input.ConcurrencyStamp)) ||
             !string.IsNullOrWhiteSpace(input.ConcurrencyStamp) && input.ConcurrencyStamp != request.ConcurrencyStamp)
             throw new AbpDbConcurrencyException("This refund request was changed by another user. Close and reopen it before editing.");
-        var paymentDetails = PreserveMaskedPaymentDetails(request, input.RefundMethod, input.PaymentDetails);
+        var parentRequest = request.RequestOrigin == FeeRefundRequest.ParentOrigin;
+        if (!parentRequest && string.IsNullOrWhiteSpace(input.RefundMethod))
+            throw new Volo.Abp.Validation.AbpValidationException("RefundMethod is required.",
+                [new System.ComponentModel.DataAnnotations.ValidationResult("RefundMethod is required.", [nameof(input.RefundMethod)])]);
+        var methodDeferred = parentRequest && string.IsNullOrWhiteSpace(input.RefundMethod);
+        var method = methodDeferred ? request.RefundMethod : input.RefundMethod;
+        var paymentDetails = methodDeferred
+            ? MapRefundPaymentDetailsToDict(request.RefundPaymentDetails)
+            : PreserveMaskedPaymentDetails(request, method, input.PaymentDetails);
+        var reason = parentRequest && input.Reason == null ? request.Reason : input.Reason;
         var create = new CreateFeeRefundRequestDto
         {
             StudentId = request.StudentId, FinanceFeeAccountId = request.FinanceFeeAccountId, AcademicYearId = request.AcademicYearId,
             OriginalReceiptId = request.OriginalReceiptId ?? input.OriginalReceiptId,
-            Lines = input.Lines, RefundMethod = input.RefundMethod,
-            PaymentDetails = paymentDetails, Reason = input.Reason
+            Lines = input.Lines, RefundMethod = method,
+            PaymentDetails = paymentDetails, Reason = reason
         };
-        var prepared = await PrepareAsync(create, request.Id);
+        var prepared = await PrepareAsync(create, request.Id, allowDeferredMethod: parentRequest);
         if (prepared.AssignmentId != request.StudentFeeStructureId || prepared.PolicyVersionId != request.RefundPolicyVersionId)
             throw new BusinessException(FeeRefundErrorCodes.PolicyVersionInvalid);
-        await feeRefundManager.UpdateEditableRequestAsync(request, prepared.Lines, input.RefundMethod,
-            FeeRefundManager.MapRefundPaymentDetails(input.RefundMethod, paymentDetails), input.Reason,
+        await feeRefundManager.UpdateEditableRequestAsync(request, prepared.Lines, method,
+            FeeRefundManager.MapRefundPaymentDetails(method, paymentDetails), reason,
             prepared.CalculationJson, prepared.Hash);
         await feeRefundRepository.UpdateAsync(request, autoSave: false);
         await WriteAuditAsync(request, FinanceAuditActions.Update,
@@ -225,16 +234,34 @@ public partial class FeeRefundAppService
         else await EnsureLegacyRefundSourcesAsync(request);
         await EnsureRefundVisibleAsync(request);
         await EnsureMakerCheckerAsync(request, ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve);
-        var method = input.Method ?? request.RefundMethod ?? "Cash";
-        EnsureSettlementMethodAllowed(request, method);
-        if (request.WorkflowVersion == 1 && request.RefundMethod == "Cash")
+        var parentRequest = request.RequestOrigin == FeeRefundRequest.ParentOrigin;
+        var method = parentRequest ? input.Method : input.Method ?? request.RefundMethod ?? "Cash";
+        RefundPaymentDetails? confirmedDetails = null;
+        if (parentRequest)
+        {
+            if (string.IsNullOrWhiteSpace(method) || input.PaymentDetails == null ||
+                input.PaymentDetails.Keys.Except(RefundBeneficiaryKeys(method), StringComparer.Ordinal).Any() ||
+                input.PaymentDetails.Values.Any(value => value is not null and not string &&
+                    value is not JsonElement { ValueKind: JsonValueKind.String or JsonValueKind.Null }))
+                throw new BusinessException(FeeRefundErrorCodes.ParentApprovalDetailsRequired);
+            var details = PreserveMaskedPaymentDetails(request, method, input.PaymentDetails);
+            confirmedDetails = FeeRefundManager.MapRefundPaymentDetails(method, details);
+            FeeRefundRequest.ValidateParentApprovalDetails(method, confirmedDetails, input.Reason);
+        }
+        EnsureSettlementMethodAllowed(request, method!);
+        if (request.WorkflowVersion == 1 && (parentRequest ? method == "Cash" : request.RefundMethod == "Cash"))
         {
             await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process);
             if (method != "Cash") throw new BusinessException(FeeRefundErrorCodes.PayoutMethodNotAllowed);
             if (request.Status == FeeRefundStatus.Processed && request.Settlements.Any(x =>
                 x.IdempotencyKey == $"cash-approval:{request.Id:N}" && x.Status == FeeRefundSettlementStatus.Processed))
             {
-                if (input.ExpenseCategoryId.HasValue && input.ExpenseCategoryId != request.ExpenseCategoryId)
+                // Cash approval confirms only the recipient; payout dates and remarks are not request fields.
+                if ((input.ExpenseCategoryId.HasValue && input.ExpenseCategoryId != request.ExpenseCategoryId) ||
+                    (parentRequest && (request.RefundMethod != method || request.Reason != input.Reason?.Trim() ||
+                        request.RefundPaymentDetails is not CashRefundDetails storedCash ||
+                        confirmedDetails is not CashRefundDetails submittedCash ||
+                        !string.Equals(storedCash.ReceivedBy, submittedCash.ReceivedBy, StringComparison.Ordinal))))
                     throw new BusinessException(FeeRefundErrorCodes.IdempotencyConflict);
                 var replay = await MapAsync(request);
                 await uow.CompleteAsync();
@@ -243,12 +270,14 @@ public partial class FeeRefundAppService
         }
         await ValidateRefundSourceEvidenceAsync(request);
         await EnsureApprovalWithinAnnualCapAsync(request);
+        if (parentRequest)
+            request.ConfirmParentApprovalDetails(method!, confirmedDetails!, input.Reason!);
         var existingReservationIds = request.Reservations.Select(x => x.Id).ToHashSet();
         await feeRefundManager.ApproveAsync(request, currentUser.GetId(), input.Notes);
         await feeRefundRepository.StageNewReservationsAsync(
             request.Reservations.Where(x => !existingReservationIds.Contains(x.Id)));
         await WriteAuditAsync(request, FinanceAuditActions.Approve,
-            $"Refund request {request.VoucherNumber} approved and its payment allocations reserved.", input.Notes,
+            $"Refund request {request.VoucherNumber} approved and its payment allocations reserved.", parentRequest ? request.Reason : input.Notes,
             new { request.ExpenseCategoryId, request.PayingBankAccountId, request.RefundMethod });
         await CompleteCashOnApprovalAsync(request, input);
         await uow.CompleteAsync();

@@ -17,6 +17,8 @@ internal static class FeeRefundColumnFilterQuery
     {
         public FeeRefundRequest Request { get; set; } = null!;
         public string Name { get; set; } = "";
+        public string GrNo { get; set; } = "";
+        public string RollNo { get; set; } = "";
         public string ClassDivision { get; set; } = "";
         public decimal Amount { get; set; }
         public DateTime RequestedAt { get; set; }
@@ -63,7 +65,13 @@ internal static class FeeRefundColumnFilterQuery
                        Name = student == null ? request.StudentId.ToString()! :
                            (student.FirstName + " " +
                            (student.MiddleName == null || student.MiddleName == "" ? "" : student.MiddleName + " ") +
-                           student.LastName).Trim() + (grNumber == null ? "" : " (" + grNumber + ")"),
+                           student.LastName).Trim(),
+                       GrNo = grNumber ?? "",
+                       RollNo = enrollments == null ? (student != null && student.RollNo.HasValue ? student.RollNo.Value.ToString() : "") :
+                           (enrollments.Where(e => e.StudentId == request.StudentId && e.AcademicYearId == request.AcademicYearId)
+                               .OrderByDescending(e => e.IsActive).ThenByDescending(e => e.CreationTime).ThenByDescending(e => e.Id)
+                               .Select(e => e.RollNumber).FirstOrDefault() ??
+                               (student != null && student.AcademicYearId == request.AcademicYearId ? student.RollNo : null)).ToString() ?? "",
                        ClassDivision = useCurrentPlacementOnly || (student != null && student.AcademicYearId == request.AcademicYearId)
                            ? (student == null || student.Standard == null ? "—" : student.Standard.Name) +
                              " / " + (student == null || student.Division == null ? "—" : student.Division.Name)
@@ -136,7 +144,10 @@ internal static class FeeRefundColumnFilterQuery
         Expression<Func<Row, string>> field = filter.Column switch
         {
             "_voucherNumber" => row => row.Request.VoucherNumber,
-            "name" => row => row.Name,
+            "name" => row => row.Name + (row.GrNo == "" ? "" : " (" + row.GrNo + ")"),
+            "studentNameOnly" => row => row.Name,
+            "grNo" => row => row.GrNo,
+            "rollNo" => row => row.RollNo,
             "classDivision" => row => row.ClassDivision,
             "_receiptNumber" => row => row.Request.OriginalReceiptNumber ?? "",
             "refundMethod" => row => row.Request.RefundMethod ?? "",

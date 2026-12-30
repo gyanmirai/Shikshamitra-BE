@@ -42,8 +42,8 @@ public partial class LateFeeCollectionRuntime_Tests
 			charge.PendingAmount.ShouldBe(expectedAmount);
 			var json = JsonSerializer.SerializeToElement(charge, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
 			json.TryGetProperty("dueDate", out var dueDate).ShouldBeTrue("The collection response must carry the source obligation's due date.");
-			dueDate.GetString().ShouldBe(first.DueDate.ToString("yyyy-MM-dd"));
-			AssertAppliedPeriod(json, first.DueDate.AddDays(grace + 1), first.DueDate.AddDays(grace + expectedDays), expectedDays, 1);
+			dueDate.GetString().ShouldBe(first.DueDate!.Value.ToString("yyyy-MM-dd"));
+			AssertAppliedPeriod(json, first.DueDate!.Value.AddDays(grace + 1), first.DueDate!.Value.AddDays(grace + expectedDays), expectedDays, 1);
 		}
 	}
 
@@ -71,7 +71,7 @@ public partial class LateFeeCollectionRuntime_Tests
 					$"PERIOD-{Guid.NewGuid():N}", FeeCollectionStatus.Paid);
 				transaction.SetCommandResult(JsonSerializer.Serialize(new
 				{
-					CollectedAt = due.DueDate.AddDays(5), AuditSummary = new
+					CollectedAt = due.DueDate!.Value.AddDays(5), AuditSummary = new
 					{ AllocationLines = new[] { new { DueFeeId = due.Id, PendingBefore = before } } },
 				}));
 				await GetRequiredService<IRepository<FeeRecordMetadata, Guid>>().InsertAsync(transaction, autoSave: true);
@@ -86,10 +86,10 @@ public partial class LateFeeCollectionRuntime_Tests
 			var charge = (await _feeCollections.GetCollectFormAsync(student, year)).Charges.Single();
 			charge.PendingAmount.ShouldBe(expectedAmount);
 			var json = JsonSerializer.SerializeToElement(charge, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-			AssertAppliedPeriod(json, first.DueDate.AddDays(1), second.DueDate.AddDays(5), 10, 2);
+			AssertAppliedPeriod(json, first.DueDate!.Value.AddDays(1), second.DueDate!.Value.AddDays(5), 10, 2);
 			var intervals = json.GetProperty("lateFeeAppliedIntervals").EnumerateArray().ToList();
-			intervals[0].GetProperty("throughDate").GetString().ShouldBe(first.DueDate.AddDays(5).ToString("yyyy-MM-dd"));
-			intervals[1].GetProperty("fromDate").GetString().ShouldBe(second.DueDate.AddDays(1).ToString("yyyy-MM-dd"));
+			intervals[0].GetProperty("throughDate").GetString().ShouldBe(first.DueDate!.Value.AddDays(5).ToString("yyyy-MM-dd"));
+			intervals[1].GetProperty("fromDate").GetString().ShouldBe(second.DueDate!.Value.AddDays(1).ToString("yyyy-MM-dd"));
 		}
 	}
 
@@ -106,7 +106,7 @@ public partial class LateFeeCollectionRuntime_Tests
 			var charge = (await _feeCollections.GetCollectFormAsync(student, year)).Charges.Single();
 			charge.PendingAmount.ShouldBe(370d);
 			var json = JsonSerializer.SerializeToElement(charge, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-			AssertAppliedPeriod(json, first.DueDate.AddDays(4), DateTime.UtcNow.Date, 37, 1);
+			AssertAppliedPeriod(json, first.DueDate!.Value.AddDays(4), DateTime.UtcNow.Date, 37, 1);
 		}
 	}
 
@@ -127,7 +127,7 @@ public partial class LateFeeCollectionRuntime_Tests
 			var charge = (await _feeCollections.GetCollectFormAsync(student, year)).Charges.Single();
 			charge.PendingAmount.ShouldBe(10d);
 			var json = JsonSerializer.SerializeToElement(charge, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-			json.GetProperty("dueDate").GetString().ShouldBe(first.DueDate.ToString("yyyy-MM-dd"));
+			json.GetProperty("dueDate").GetString().ShouldBe(first.DueDate!.Value.ToString("yyyy-MM-dd"));
 			json.GetProperty("lateFeeAppliedFromDate").ValueKind.ShouldBe(JsonValueKind.Null);
 			json.GetProperty("lateFeeAppliedThroughDate").ValueKind.ShouldBe(JsonValueKind.Null);
 			json.GetProperty("lateFeeAppliedDays").ValueKind.ShouldBe(JsonValueKind.Null);
@@ -144,7 +144,7 @@ public partial class LateFeeCollectionRuntime_Tests
 			var (yearId, student, _, dueId, _) = await SeedStudentWithOverdueDueFeeAsync(daysOverdue, attachPolicy: true);
 			var due = await _dueFeeRepo.GetAsync(dueId);
 			var assignment = await _studentFeeStructureRepo.GetAsync(due.StudentFeeStructureId!.Value);
-			var assessmentDate = due.DueDate.Date.AddDays(daysOverdue);
+			var assessmentDate = due.DueDate!.Value.Date.AddDays(daysOverdue);
 			var assessmentAt = new DateTimeOffset(assessmentDate.AddHours(12), TimeSpan.Zero);
 			due.PreserveLateFeeAssessment(daysOverdue * 20m, assessmentAt,
 				assignment.CollectionPolicyVersionId!.Value, "Historical individual late-fee assessment.");
@@ -154,7 +154,7 @@ public partial class LateFeeCollectionRuntime_Tests
 			var charge = (await _feeCollections.GetCollectFormAsync(student, yearId)).Charges.Single();
 			charge.PendingAmount.ShouldBe(daysOverdue * 20d);
 			var json = JsonSerializer.SerializeToElement(charge, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-			AssertAppliedPeriod(json, due.DueDate.AddDays(1), assessmentDate, daysOverdue, 1);
+			AssertAppliedPeriod(json, due.DueDate!.Value.AddDays(1), assessmentDate, daysOverdue, 1);
 		}
 	}
 
@@ -169,7 +169,7 @@ public partial class LateFeeCollectionRuntime_Tests
 			var assignment = await _studentFeeStructureRepo.GetAsync(due.StudentFeeStructureId!.Value);
 			var windowRepo = GetRequiredService<IRepository<CollectionPolicyExceptionWindow, Guid>>();
 			await windowRepo.InsertAsync(new(Guid.NewGuid(), TestTenantId, ExceptionWindowScope.AcademicYear, yearId,
-				due.DueDate.AddDays(2), due.DueDate.AddDays(4), ExceptionWindowEffect.SuspendLateFeeAccrual, null,
+				due.DueDate!.Value.AddDays(2), due.DueDate!.Value.AddDays(4), ExceptionWindowEffect.SuspendLateFeeAccrual, null,
 				"PERIOD", "Historical period verification window", FakeAdminUserId), autoSave: true);
 			var assessmentAt = DateTimeOffset.UtcNow;
 			due.PreserveLateFeeAssessment(daysOverdue * 20m, assessmentAt,
@@ -222,7 +222,7 @@ public partial class LateFeeCollectionRuntime_Tests
 			var charge = (await _feeCollections.GetCollectFormAsync(student, year)).Charges.Single();
 			charge.PendingAmount.ShouldBe(400d);
 			var json = JsonSerializer.SerializeToElement(charge, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-			AssertAppliedPeriod(json, first.DueDate.AddDays(1), DateTime.UtcNow.Date, 40, 1);
+			AssertAppliedPeriod(json, first.DueDate!.Value.AddDays(1), DateTime.UtcNow.Date, 40, 1);
 		}
 	}
 

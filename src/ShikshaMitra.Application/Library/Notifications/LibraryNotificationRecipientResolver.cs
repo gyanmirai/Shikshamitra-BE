@@ -35,7 +35,7 @@ public class LibraryNotificationRecipientResolver(
 	StudentPortalAccessService portal,
 	LibraryNotificationPreferences preferences,
 	ILibraryNotificationAuthorityService authority,
-	ILibraryNotificationReminderEligibility eligibility,
+	Lazy<ILibraryNotificationReminderEligibility> eligibility,
 	IRepository<ConsentRecord, Guid> consents,
 	ICurrentTenant tenant,
 	IAsyncQueryableExecuter asyncExecuter,
@@ -163,7 +163,7 @@ public class LibraryNotificationRecipientResolver(
 			? row.ExtraProperties.GetValueOrDefault("RecipientKind")?.ToString() == "Employee" ? 1 : 0
 			: null;
 		var source = row.RecipientMemberId.HasValue ? await ResolveMemberAsync(row.RecipientMemberId.Value, role) : BuildOperationalRecipient("Library staff");
-		if (!source.IsActiveLibraryMember && !await eligibility.AllowsRecoveryAsync(row)) return false;
+		if (!source.IsActiveLibraryMember && !await eligibility.Value.AllowsRecoveryAsync(row)) return false;
 		return (await ResolveDestinationsAsync(source, row.Channel)).Any(recipient =>
 			DestinationSignature(tenant.Id, recipient, row.Channel) == saved?.ToString());
 	}

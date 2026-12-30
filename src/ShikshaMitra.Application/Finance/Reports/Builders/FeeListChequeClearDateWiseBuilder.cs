@@ -64,12 +64,12 @@ public class FeeListChequeClearDateWiseBuilder(
         // 5. Define Columns
         payload.Columns.AddRange(new List<FinanceReportColumnDto>
         {
+            new() { Id = "RollNo", Label = "Roll No." },
+            new() { Id = "StudentName", Label = "Student Name" },
+            new() { Id = "GRNo", Label = "GR No." },
             new() { Id = "ClearDate", Label = "Clear Date" },
             new() { Id = "ReceiptNo", Label = "Rec. No" },
             new() { Id = "Class", Label = "Class" },
-            new() { Id = "RollNo", Label = "Roll No." },
-            new() { Id = "GRNo", Label = "ID No." },
-            new() { Id = "StudentName", Label = "Name" },
             new() { Id = "PayType", Label = "Pay Type" },
             new() { Id = "ChequeRefNo", Label = "Cheq/Ref No." },
             new() { Id = "BankName", Label = "Bank Name" },

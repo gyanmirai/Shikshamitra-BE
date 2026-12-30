@@ -60,8 +60,8 @@ public class StudentModuleDashboardController(IStudentModuleDashboardAppService 
 	[HttpGet("sections/{section}")]
 	public Task<StudentModuleDashboardSectionDto> GetSectionAsync(string section, [FromQuery] Guid academicYearId,
 		[FromQuery] Guid? boardId = null, [FromQuery] Guid? mediumId = null, [FromQuery] Guid? standardId = null,
-		[FromQuery] Guid? divisionId = null, [FromQuery] DateOnly? date = null) =>
-		service.GetSectionAsync(section, academicYearId, boardId, mediumId, standardId, divisionId, date);
+		[FromQuery] Guid? divisionId = null, [FromQuery] DateOnly? date = null, [FromQuery] bool summaryOnly = false) =>
+		service.GetSectionAsync(section, academicYearId, boardId, mediumId, standardId, divisionId, date, summaryOnly);
 
 	[HttpGet("filters")]
 	public Task<StudentModuleDashboardFiltersDto> GetFiltersAsync([FromQuery] Guid academicYearId) => service.GetFiltersAsync(academicYearId);

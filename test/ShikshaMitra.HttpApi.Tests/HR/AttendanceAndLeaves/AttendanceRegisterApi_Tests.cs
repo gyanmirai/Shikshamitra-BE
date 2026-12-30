@@ -108,6 +108,11 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 			var compact = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>($"{query}{filter}&includeDays=false", JsonOptions))!;
 			if (filter == "")
 			{
+				// Expansion must retain every dated policy, shift and edit decision from the full read.
+				var expansion = await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(
+					$"{query}&employeeId={joining.Id}&includeDays=true&maxResultCount=1", JsonOptions);
+				JsonSerializer.Serialize(expansion!.Items.Single())
+					.ShouldBe(JsonSerializer.Serialize(detail.Items.Single(x => x.EmployeeId == joining.Id)));
 				compact.TotalCount.ShouldBe(3);
 				compact.Items.Single(x => x.EmployeeId == joining.Id).RecordedDays.ShouldBe(31);
 				compact.Items.Single(x => x.EmployeeId == joining.Id).MissingPunch.ShouldBe(1);

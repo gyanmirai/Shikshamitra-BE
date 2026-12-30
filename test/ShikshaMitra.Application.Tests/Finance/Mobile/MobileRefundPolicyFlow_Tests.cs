@@ -28,13 +28,14 @@ namespace ShikshaMitra.Academic.Mobile;
 public partial class MobileAcademicAppService_Tests
 {
 	[Theory]
-	[InlineData(RefundAmountMode.ManualUpToEligible, "150.00", "150.00", "student")]
-	[InlineData(RefundAmountMode.RemainingPaidAmount, "150.00", "150.00", "student")]
-	[InlineData(RefundAmountMode.Percentage, "150.00", "150.00", "student")]
-	[InlineData(RefundAmountMode.FixedAmount, "150.00", "100.00", "student")]
-	[InlineData(RefundAmountMode.ManualUpToEligible, "150.00", "150.00", "account")]
-	[InlineData(RefundAmountMode.ManualUpToEligible, "150.00", "150.00", "adopted")]
-	public Task Family_refund_uses_pinned_rules_and_combined_payment_sources(RefundAmountMode mode, string requested, string expected, string payerKind) => WithUnitOfWorkAsync(new AbpUnitOfWorkOptions { IsTransactional = false }, async () =>
+	[InlineData(RefundAmountMode.ManualUpToEligible, "150.00", "150.00", "student", true)]
+	[InlineData(RefundAmountMode.ManualUpToEligible, "150.00", "150.00", "student", false)]
+	[InlineData(RefundAmountMode.RemainingPaidAmount, "150.00", "150.00", "student", true)]
+	[InlineData(RefundAmountMode.Percentage, "150.00", "150.00", "student", true)]
+	[InlineData(RefundAmountMode.FixedAmount, "150.00", "100.00", "student", true)]
+	[InlineData(RefundAmountMode.ManualUpToEligible, "150.00", "150.00", "account", true)]
+	[InlineData(RefundAmountMode.ManualUpToEligible, "150.00", "150.00", "adopted", true)]
+	public Task Family_refund_uses_pinned_rules_and_combined_payment_sources(RefundAmountMode mode, string requested, string expected, string payerKind, bool deferDetails) => WithUnitOfWorkAsync(new AbpUnitOfWorkOptions { IsTransactional = false }, async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var fixture = await FinanceRequestAsync(async () =>
@@ -93,10 +94,16 @@ public partial class MobileAcademicAppService_Tests
 		eligibility.FeeHeads.SelectMany(x => x.Months).Count().ShouldBe(2);
 		eligibility.FeeHeads.SelectMany(x => x.Months).Single(x => x.ChargeId.HasValue).ChargeId.ShouldBe(fixture.charge.Id);
 		eligibility.FeeHeads.SelectMany(x => x.Months).All(x => x.PaymentDate == new DateOnly(2026, 7, 1)).ShouldBeTrue();
-		var input = new MobileRefundInput { OriginalReceiptId = fixture.receipt.Id, RefundMethod = "Cash", Reason = "Refund selected paid items",
-			PaymentDetails = new() { ["receivedBy"] = "Parent" }, Lines = [
+		var input = new MobileRefundInput { OriginalReceiptId = fixture.receipt.Id, Lines = [
 				new() { DueFeeId = fixture.due.Id, SourceAllocationId = fixture.allocation.Id, Amount = "100.00" },
 				new() { ChargeId = fixture.charge.Id, SourceAllocationId = fixture.chargeAllocation.Id, Amount = "50.00" }] };
+		if (!deferDetails)
+		{
+			// Older clients may still send the existing complete payload.
+			input.RefundMethod = "Cash";
+			input.Reason = "Refund selected paid items";
+			input.PaymentDetails = new() { ["receivedBy"] = "Parent" };
+		}
 		// Preview and create are separate requests/contexts in the real API.
 		var preview = await FinanceRequestAsync(() => service.FamilyRefundPreviewAsync(fixture.f.Student.Id, fixture.f.Year.Id, input));
 		preview.RequestedAmount.ShouldBe(requested); preview.MaximumAllowedAmount.ShouldBe(expected);
@@ -115,6 +122,9 @@ public partial class MobileAcademicAppService_Tests
 		await GrantFinancePermissionAsync(fixture.f.User.Id, Permissions.SubmitRefund);
 		var created = await service.FamilyRefundCreateAsync(fixture.f.Student.Id, fixture.f.Year.Id, input);
 		created.Status.ShouldBe("Submitted"); created.CalculatedAmount.ShouldBe(expected);
+		created.RequestOrigin.ShouldBe("Parent");
+		created.RefundMethod.ShouldBe(deferDetails ? null : "Cash");
+		created.Reason.ShouldBe(deferDetails ? null : "Refund selected paid items");
 		var replay = await service.FamilyRefundCreateAsync(fixture.f.Student.Id, fixture.f.Year.Id, input);
 		replay.Id.ShouldBe(created.Id);
 		await FinanceRequestAsync(async () =>
@@ -122,6 +132,10 @@ public partial class MobileAcademicAppService_Tests
 			var stored = await GetRequiredService<IFeeRefundRepository>().FindWithLinesAsync(created.Id);
 			stored.ShouldNotBeNull();
 			stored.RefundPolicyVersionId.ShouldBe(fixture.versionId);
+			stored.RequestOrigin.ShouldBe(FeeRefundRequest.ParentOrigin);
+			stored.RefundMethod.ShouldBe(deferDetails ? null : "Cash");
+			stored.Reason.ShouldBe(deferDetails ? null : "Refund selected paid items");
+			if (deferDetails) stored.RefundPaymentDetails.ShouldBeNull();
 			stored.OriginalReceiptId.ShouldBe(fixture.receipt.Id);
 			stored.Lines.Sum(line => line.RequestedAmount).ShouldBe(150m);
 			stored.Lines.Sum(line => line.CalculatedAmount).ShouldBe(decimal.Parse(expected, CultureInfo.InvariantCulture));

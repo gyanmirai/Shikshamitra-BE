@@ -30,4 +30,5 @@ public static class FeeRefundErrorCodes
     public const string RefundExceedsPolicyAmount      = Prefix + "010023";
     public const string AssignmentMismatch             = Prefix + "010024";
     public const string PaymentNotSettled               = Prefix + "010025";
+    public const string ParentApprovalDetailsRequired   = Prefix + "010026";
 }

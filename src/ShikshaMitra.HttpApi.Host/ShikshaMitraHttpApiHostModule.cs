@@ -518,6 +518,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 					.SetIsOriginAllowedToAllowWildcardSubdomains()
 					.AllowAnyHeader()
 					.AllowAnyMethod()
+					.SetPreflightMaxAge(TimeSpan.FromMinutes(1))
 					.AllowCredentials();
 			});
 		});
@@ -582,6 +583,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			app.UseErrorPage();
 		}
 
+		var mvcTiming = context.ServiceProvider.GetService<ApiMvcTiming>();
+		mvcTiming?.UseTiming(app);
 		// Enforce RFC 7807 ProblemDetails for all /api endpoints.
 		app.UseMiddleware<ApiRequestTimingMiddleware>();
 		app.UseApiProblemDetails();
@@ -665,6 +668,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 				HR.Payroll.RunPayroll.PayrollReadCheckpoint.EndpointDispatchStarted);
 			return next(httpContext);
 		});
+		mvcTiming?.BeforeEndpoint(app);
 		app.UseEndpoints(endpoints =>
 		{
 			endpoints.MapHealthChecks("/health/payroll-snapshot", new HealthCheckOptions

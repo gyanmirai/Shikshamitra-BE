@@ -76,9 +76,9 @@ public partial class StudentFeeStructureAppService
 		var end = snapshot.ChargeEndDate == default ? year.EndDate.Date : snapshot.ChargeEndDate.Date;
 		if (board != null && HasAssignmentBoardDates(board, year))
 		{
-			if (start < board.StartDate.Date)
+			if (start < board.CalendarStartDate)
 				throw TransportFeeUnavailable("The transport effective date is before the student's academic calendar starts.");
-			if (end > board.EndDate.Date) end = board.EndDate.Date;
+			if (end > board.CalendarEndDate) end = board.CalendarEndDate;
 		}
 		DateOnly? cutoff = null;
 		if (source.EffectiveTo?.Date is DateTime nextAssignmentDate && nextAssignmentDate <= end)

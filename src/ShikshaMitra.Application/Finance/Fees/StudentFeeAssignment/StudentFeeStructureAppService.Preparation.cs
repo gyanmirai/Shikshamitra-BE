@@ -94,9 +94,9 @@ public partial class StudentFeeStructureAppService
 			throw new BusinessException(ProrationPolicyErrorCodes.JoiningDateInvalid);
 		var admissionStart = admission?.JoiningDate?.Date > year.StartDate.Date ? admission.JoiningDate.Value.Date : year.StartDate.Date;
 		var hasBoardDates = board != null && HasAssignmentBoardDates(board, year);
-		var annualStart = hasBoardDates ? board!.StartDate.Date : year.StartDate.Date;
-		var registrationStart = hasBoardDates && board!.StartDate.Date > admissionStart ? board.StartDate.Date : admissionStart;
-		var registrationEnd = hasBoardDates ? board!.EndDate.Date : year.EndDate.Date;
+		var annualStart = hasBoardDates ? board!.CalendarStartDate : year.StartDate.Date;
+		var registrationStart = hasBoardDates && board!.CalendarStartDate > admissionStart ? board.CalendarStartDate : admissionStart;
+		var registrationEnd = hasBoardDates ? board!.CalendarEndDate : year.EndDate.Date;
 		var hasJoiningDate = admission?.JoiningDate != null;
 		if (hasJoiningDate && registrationStart > registrationEnd)
 			throw new BusinessException(ProrationPolicyErrorCodes.JoiningDateInvalid);
@@ -186,7 +186,7 @@ public partial class StudentFeeStructureAppService
 			var singleServiceMonth = detail.IsOneTime ||
 				!monthly && hasJoiningDate && !detail.IsOptional &&
 				IsFullChargeForServiceDates(admissionRule) &&
-				IsSingleAnnualInstallment(installments, hasBoardDates ? board!.StartDate : year.StartDate, registrationEnd);
+				IsSingleAnnualInstallment(installments, hasBoardDates ? board!.CalendarStartDate : year.StartDate, registrationEnd);
 			head.UsesSingleServiceMonth = singleServiceMonth;
 			var savedPeriod = priorPeriod != null && priorPeriod.Source == requested.Source &&
 				priorPeriod.SourceReferenceId == requested.SourceReferenceId &&
@@ -309,7 +309,7 @@ public partial class StudentFeeStructureAppService
 			preview.Lines.Where(x => !fullYearMonthlyAmounts.ContainsKey(x.FeeHeadId)).Sum(x => x.ScheduledAmount);
 		preview.ProratedTotal = preview.Lines.Sum(x => x.ProratedAmount);
 		preview.ReductionTotal = preview.ScheduledTotal - preview.ProratedTotal;
-		if (preview.Lines.Any(x => x.DueDate.Date < Clock.Now.Date)) preview.Warnings.Add("Some configured due dates are in the past. Assignment preserves those dates; it does not assess a late fee.");
+		if (preview.Lines.Any(x => x.DueDate?.Date < Clock.Now.Date)) preview.Warnings.Add("Some configured due dates are in the past. Assignment preserves those dates; it does not assess a late fee.");
 		var fingerprint = Hash(new { Preview = preview, structure.ConcurrencyStamp, Enrollment = enrollment?.ConcurrencyStamp ?? admission?.SourceRevision,
 			Snapshots = new[] { collection?.SnapshotJson, proration?.SnapshotJson, refund?.SnapshotJson, concession?.SnapshotJson } });
 		return new PreparedAssignment(structure, preview, dues, fingerprint);

@@ -26,6 +26,7 @@ public partial class AccountsActivityAppService
         public Guid? BankAccountId { get; set; }
         public string StudentName { get; set; } = "";
         public string GrNumber { get; set; } = "";
+        public int? RollNumber { get; set; }
         public string ClassDivision { get; set; } = "";
         public string Counterparty { get; set; } = "";
         public string CategoryName { get; set; } = "";
@@ -233,6 +234,7 @@ public partial class AccountsActivityAppService
             {
                 var profile = historicalProfiles.FirstOrDefault(x => x.Id == row.StudentId);
                 row.GrNumber = profile?.GrNumber ?? "";
+                row.RollNumber = profile?.RollNumber;
                 row.ClassDivision = profile?.ClassDivision ?? "";
             }
         }
@@ -305,7 +307,7 @@ public partial class AccountsActivityAppService
         result.Items = rows.Select(x => new AccountsActivityRowDto
             {
                 Id = x.Id, SourceId = x.SourceId, StudentId = x.StudentId, FinanceFeeAccountId = x.FinanceFeeAccountId, StudentName = x.StudentName.Trim(),
-                GrNumber = string.IsNullOrEmpty(x.GrNumber) ? null : x.GrNumber, ClassDivision = x.ClassDivision,
+                GrNumber = string.IsNullOrEmpty(x.GrNumber) ? null : x.GrNumber, RollNumber = x.RollNumber, ClassDivision = x.ClassDivision,
                 CategoryId = x.CategoryId, CategoryName = x.CategoryName, BankAccountId = x.BankAccountId,
                 Counterparty = x.Counterparty, BankLabel = x.BankLabel, Reference = x.Reference, Source = x.Source, SourceStatus = x.Status,
                 Amount = x.Amount, OccurredAt = new DateTimeOffset(DateTime.SpecifyKind(x.Date, DateTimeKind.Utc)), CanOpenSource = true
@@ -328,6 +330,10 @@ public partial class AccountsActivityAppService
         IOrderedQueryable<WorkspaceRecord> ordered = column switch
         {
             "reference" => descending ? query.OrderByDescending(x => x.Reference) : query.OrderBy(x => x.Reference),
+            "studentName" => descending ? query.OrderByDescending(x => x.StudentId == null && x.FinanceFeeAccountId == null ? "" : x.StudentName) :
+                query.OrderBy(x => x.StudentId == null && x.FinanceFeeAccountId == null ? "" : x.StudentName),
+            "grNumber" => descending ? query.OrderByDescending(x => x.GrNumber) : query.OrderBy(x => x.GrNumber),
+            "rollNumber" => descending ? query.OrderByDescending(x => x.RollNumber) : query.OrderBy(x => x.RollNumber),
             "studentIdentity" => descending ? query.OrderByDescending(x => x.StudentId == null && x.FinanceFeeAccountId == null ? "" : x.StudentName + (x.GrNumber == "" ? "" : " (" + x.GrNumber + ")")) :
                 query.OrderBy(x => x.StudentId == null && x.FinanceFeeAccountId == null ? "" : x.StudentName + (x.GrNumber == "" ? "" : " (" + x.GrNumber + ")")),
             "counterparty" => descending ? query.OrderByDescending(x => x.Counterparty) : query.OrderBy(x => x.Counterparty),

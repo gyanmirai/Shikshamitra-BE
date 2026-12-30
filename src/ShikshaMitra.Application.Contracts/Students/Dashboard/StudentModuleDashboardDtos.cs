@@ -22,7 +22,7 @@ public interface IStudentModuleDashboardAppService : IApplicationService
 	Task<StudentTeacherDashboardTrendDto> GetTeacherTrendAsync(Guid academicYearId, Guid? divisionId = null, DateOnly? from = null, DateOnly? to = null);
 	Task<StudentTeacherDashboardFollowUpsDto> GetTeacherFollowUpsAsync(Guid academicYearId, Guid? divisionId = null, DateOnly? schoolDate = null, DateOnly? from = null);
 	Task<StudentModuleDashboardSectionDto> GetSectionAsync(string section, Guid academicYearId, Guid? boardId = null, Guid? mediumId = null,
-		Guid? standardId = null, Guid? divisionId = null, DateOnly? date = null);
+		Guid? standardId = null, Guid? divisionId = null, DateOnly? date = null, bool summaryOnly = false);
 	Task<StudentModuleDashboardFiltersDto> GetFiltersAsync(Guid academicYearId);
 	Task<PagedResultDto<StudentModuleDashboardRegisterDto>> GetAttendanceRegistersAsync(Guid academicYearId, Guid? boardId = null, Guid? mediumId = null,
 		Guid? standardId = null, Guid? divisionId = null, int skipCount = 0, int maxResultCount = 20, string? status = null, DateOnly? date = null);

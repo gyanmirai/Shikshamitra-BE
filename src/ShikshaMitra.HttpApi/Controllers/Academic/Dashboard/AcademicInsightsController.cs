@@ -14,6 +14,12 @@ public class AcademicInsightsController(IAcademicInsightsAppService insights) : 
 	[HttpGet]
 	public Task<AcademicInsightsDto> GetAsync([FromQuery] AcademicInsightsInput input) => insights.GetAsync(input);
 
+	[HttpGet("class-overview")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Dashboard.View)]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+	public Task<AcademicClassOverviewDto> GetClassOverviewAsync([FromQuery] AcademicInsightsInput input) =>
+		insights.GetClassOverviewAsync(input);
+
 	[HttpGet("attention")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Dashboard.View)]
 	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]

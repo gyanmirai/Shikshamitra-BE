@@ -13,7 +13,7 @@ public partial class LibraryNotificationReminderService
 	private async Task<List<LibraryNotificationHistory>> ProcessFineDueRemindersAsync(DateTime today, LibraryNotificationOrigin origin)
 	{
 		var schoolDate = DateOnly.FromDateTime(today);
-		var candidates = await fineEvidence.GetCandidatesAsync(schoolDate, origin);
+		var candidates = await fineEvidence.Value.GetCandidatesAsync(schoolDate, origin);
 		var histories = new List<LibraryNotificationHistory>();
 		Guid? after = null;
 		while (true)
@@ -21,7 +21,7 @@ public partial class LibraryNotificationReminderService
 			var page = after is Guid last ? candidates.Where(row => row.Id.CompareTo(last) > 0) : candidates;
 			var charges = await asyncExecuter.ToListAsync(page.OrderBy(row => row.Id).Take(LibraryFineReminderEvidenceReader.BatchSize));
 			if (charges.Count == 0) return histories;
-			var amounts = await fineEvidence.ReadAsync(charges.Select(row => row.Id).ToArray(), schoolDate);
+			var amounts = await fineEvidence.Value.ReadAsync(charges.Select(row => row.Id).ToArray(), schoolDate);
 			foreach (var charge in charges)
 			{
 				if (!amounts.TryGetValue(charge.Id, out var evidence)) continue;

@@ -25,15 +25,16 @@ namespace ShikshaMitra.Students.Attendance;
 [RemoteService(false)]
 public class StudentLeaveAppService(
 	IStudentLeaveRepository studentLeaveRepository,
-	StudentLeaveManager studentLeaveManager,
 	IStudentRepository studentRepository,
 	StudentScopeAccessService studentScopeAccessService,
 	IRepository<AcademicYear, Guid> years,
 	IRepository<StudentEnrollment, Guid> enrollments,
-	AttendancePolicyResolver attendancePolicies,
-	StudentNotificationCapture notifications
+	AttendancePolicyResolver attendancePolicies
 ) : ApplicationService, IStudentLeaveAppService
 {
+	private StudentLeaveManager LeaveManager => LazyServiceProvider.LazyGetRequiredService<StudentLeaveManager>();
+	private StudentNotificationCapture Notifications => LazyServiceProvider.LazyGetRequiredService<StudentNotificationCapture>();
+
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.View)]
 	public async Task<PagedResultDto<StudentLeaveDto>> GetListAsync(GetStudentLeaveListInput input)
 	{
@@ -177,7 +178,7 @@ public class StudentLeaveAppService(
 	public async Task<StudentLeaveDto> CreateAsync(CreateStudentLeaveDto input)
 	{
 		var student = await studentScopeAccessService.GetStudentAsync(input.StudentId, nameof(CreateAsync));
-		var leave = await studentLeaveManager.CreateAsync(
+		var leave = await LeaveManager.CreateAsync(
 			student,
 			input.StudentLeaveTypeId,
 			input.IsHalfDay,
@@ -212,7 +213,7 @@ public class StudentLeaveAppService(
 		var student = await studentScopeAccessService.GetStudentAsync(leave.StudentId, nameof(UpdateAsync));
 		var retainAttachment = input.Attachment == null && !input.RemoveAttachment;
 
-		await studentLeaveManager.UpdateAsync(
+		await LeaveManager.UpdateAsync(
 			leave,
 			input.StudentLeaveTypeId,
 			input.IsHalfDay,
@@ -281,10 +282,10 @@ public class StudentLeaveAppService(
 		var student = await studentScopeAccessService.GetStudentAsync(leave.StudentId, nameof(ApproveAsync));
 		await EnsureNoApprovedOverlapAsync(student, leave);
 
-		await notifications.LockChangesAsync([leave.StudentId]);
-		await studentLeaveManager.ApproveAsync(leave, input.Remarks);
+		await Notifications.LockChangesAsync([leave.StudentId]);
+		await LeaveManager.ApproveAsync(leave, input.Remarks);
 		await studentLeaveRepository.UpdateAsync(leave, autoSave: true);
-		await notifications.LeaveAsync(leave, CurrentUser.Id);
+		await Notifications.LeaveAsync(leave, CurrentUser.Id);
 
 		// Reload with details for complete DTO
 		var leaveWithDetails = await studentLeaveRepository.GetWithDetailsAsync(leave.Id);
@@ -340,9 +341,9 @@ public class StudentLeaveAppService(
 		}
 		await studentScopeAccessService.EnsureCanAccessLeaveAsync(leave, nameof(RejectAsync));
 
-		await studentLeaveManager.RejectAsync(leave, input.RejectionReason, input.Remarks);
+		await LeaveManager.RejectAsync(leave, input.RejectionReason, input.Remarks);
 		await studentLeaveRepository.UpdateAsync(leave, autoSave: true);
-		await notifications.LeaveAsync(leave, CurrentUser.Id);
+		await Notifications.LeaveAsync(leave, CurrentUser.Id);
 
 		// Reload with details for complete DTO
 		var leaveWithDetails = await studentLeaveRepository.GetWithDetailsAsync(leave.Id);

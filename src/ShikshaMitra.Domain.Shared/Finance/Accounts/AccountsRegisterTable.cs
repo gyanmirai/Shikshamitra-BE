@@ -10,6 +10,9 @@ public static class AccountsRegisterTable
         {
             ["reference"] = new(FinanceTableValueType.Text),
             ["studentIdentity"] = new(FinanceTableValueType.Text),
+            ["studentName"] = new(FinanceTableValueType.Text),
+            ["grNumber"] = new(FinanceTableValueType.Text),
+            ["rollNumber"] = new(FinanceTableValueType.Number),
             ["classDivision"] = new(FinanceTableValueType.Text),
             ["counterparty"] = new(FinanceTableValueType.Text),
             ["source"] = new(FinanceTableValueType.Text, Sortable: false),

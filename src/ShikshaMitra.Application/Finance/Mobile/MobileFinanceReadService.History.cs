@@ -159,7 +159,8 @@ public partial class MobileFinanceReadService
  public static MobileRefundRequest RefundDto(FeeRefundRequest x,string? reason) => new(x.Id,x.VoucherNumber,
   MobileFinanceProjection.Money(x.TotalAmount),MobileFinanceProjection.Money(x.CalculatedAmount),MobileFinanceProjection.Money(x.ApprovedAmount),
   MobileFinanceProjection.Money(x.ProcessedAmount),MobileFinanceProjection.Money(x.ReversedAmount),Utc(x.CreationTime),x.SubmittedAt?.UtcDateTime,
-  x.Status.ToString(),[],reason,x.OriginalReceiptId,x.OriginalReceiptNumber);
+  x.Status.ToString(),[],reason,x.OriginalReceiptId,x.OriginalReceiptNumber)
+  { RequestOrigin=x.RequestOrigin,RefundMethod=x.RefundMethod };
  private static void ValidateOffset(int skipCount,int maxResultCount)
  { if(skipCount<0||maxResultCount<1||maxResultCount>100)throw new BusinessException("Finance:SelfService:InvalidRequest"); }
 	private static DateTimeOffset Utc(DateTime value)=>new(DateTime.SpecifyKind(value,DateTimeKind.Utc));

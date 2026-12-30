@@ -9,7 +9,8 @@ namespace ShikshaMitra.Library.Dashboard;
 
 public partial class LibraryDashboardAppService
 {
-	private async Task<List<LibraryHold>> GetCollectableHoldsAsync(IReadOnlyCollection<BookReservation> requests)
+	private async Task<Dictionary<(Guid ReservationId, Guid BookId), DateOnly?>> GetCollectableHoldsAsync(
+		IReadOnlyCollection<RequestRow> requests)
 	{
 		var ids = requests.Where(row => row.State == LibraryReservationState.Ready).Select(row => row.Id).ToArray();
 		if (ids.Length == 0) return [];
@@ -21,15 +22,21 @@ public partial class LibraryDashboardAppService
 				copy.BookId == hold.BookId && copy.TenantId == CurrentTenant.Id && copy.Status == BookCopyStatus.Reserved &&
 				!issues.Any(loan => loan.TenantId == CurrentTenant.Id && loan.Status == BookIssueStatus.Issued &&
 					(loan.BookCopyId == copy.Id || loan.AccessionNumber.Trim().ToUpper() == copy.NormalizedAccessionNumber))));
-		return await AsyncExecuter.ToListAsync(holds);
+		var deadlines = await AsyncExecuter.ToListAsync(holds.Select(hold => new
+		{
+			hold.ReservationId, hold.BookId,
+			Deadline = LibraryLoanDates.IsConfirmed(hold.PickupDeadlineProvenance) ? hold.SchoolPickupDeadline : null
+		}));
+		return deadlines.GroupBy(hold => (hold.ReservationId, hold.BookId))
+			.Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single().Deadline);
 	}
 
-	private static DateOnly? RequestDeadline(BookReservation request, IReadOnlyCollection<LibraryHold> holds)
+	private static DateOnly? RequestDeadline(RequestRow request,
+		IReadOnlyDictionary<(Guid ReservationId, Guid BookId), DateOnly?> holds)
 	{
 		if (request.State == LibraryReservationState.Waiting)
-			return LibraryLoanDates.IsConfirmed(request.RequestExpiryDateProvenance) ? request.SchoolRequestExpiryDate : null;
+			return request.Expires;
 		if (request.State != LibraryReservationState.Ready) return null;
-		var active = holds.Where(hold => hold.ReservationId == request.Id && hold.BookId == request.BookId).Take(2).ToArray();
-		return active.Length == 1 && LibraryLoanDates.IsConfirmed(active[0].PickupDeadlineProvenance) ? active[0].SchoolPickupDeadline : null;
+		return holds.GetValueOrDefault((request.Id, request.BookId));
 	}
 }

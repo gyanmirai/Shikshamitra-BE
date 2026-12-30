@@ -15,7 +15,8 @@ public partial class FeeAdjustmentAppService
 	private static readonly IReadOnlyDictionary<string, FinanceTableColumn> ListFilterColumns =
 		new Dictionary<string, FinanceTableColumn>
 		{
-			["studentName"] = new(FinanceTableValueType.Text), ["className"] = new(FinanceTableValueType.Text),
+			["studentName"] = new(FinanceTableValueType.Text), ["studentNameOnly"] = new(FinanceTableValueType.Text), ["className"] = new(FinanceTableValueType.Text),
+			["studentGrNo"] = new(FinanceTableValueType.Text),
 			["rollNumber"] = new(FinanceTableValueType.Text), ["requestedBy"] = new(FinanceTableValueType.Text),
 			["status"] = new(FinanceTableValueType.Text), ["adjustmentAmount"] = new(FinanceTableValueType.Number),
 			["createdAt"] = new(FinanceTableValueType.Date)
@@ -24,6 +25,8 @@ public partial class FeeAdjustmentAppService
 		new Dictionary<string, LambdaExpression>
 		{
 			["studentName"] = (Expression<Func<AdjustmentListRow, string>>)(row => row.StudentName + (row.GrNumber == "" ? "" : " (" + row.GrNumber + ")")),
+			["studentNameOnly"] = (Expression<Func<AdjustmentListRow, string>>)(row => row.StudentName),
+			["studentGrNo"] = (Expression<Func<AdjustmentListRow, string>>)(row => row.GrNumber),
 			["className"] = (Expression<Func<AdjustmentListRow, string>>)(row => row.StandardName + (row.DivisionName == "" ? "" : " / " + row.DivisionName)),
 			["rollNumber"] = (Expression<Func<AdjustmentListRow, string>>)(row => row.RollNo),
 			["requestedBy"] = (Expression<Func<AdjustmentListRow, string>>)(row => row.RequestedByName),

@@ -12,10 +12,11 @@ public partial class LateFeeBalanceService
 	private const string CommonExplanation = "Common late fee across selected fee heads and overdue installments. ";
 
 	private async Task AccrueContextAsync(AccrualContext context, Guid academicYearId, DateTime asOf,
-		bool preserveAssessment, Dictionary<Guid, decimal> paid, Dictionary<Guid, decimal> waived,
+		bool preserveAssessment, bool includeIntervalEvidence, Dictionary<Guid, decimal> paid, Dictionary<Guid, decimal> waived,
 		Dictionary<Guid, decimal> reconciliation, Dictionary<Guid, List<FeeCollectionDueFeeAllocation>> historical,
 		Dictionary<Guid, FeeRecordMetadata> transactions, List<CollectionPolicyExceptionWindow> windowEvidence,
 		Dictionary<(Guid StructureId, DateTime Date), ActiveExceptionWindow?> windows,
+		Dictionary<(Guid VersionId, LateFeeCalculationInput Input), LateFeeCalculationResult> calculatedFees,
 		Dictionary<Guid, Balance> result, List<DueFee> changed)
 	{
 		foreach (var due in context.Dues)
@@ -24,10 +25,17 @@ public partial class LateFeeBalanceService
 			result[due.Id] = new(Math.Max(due.GetAssessedLateFeeAmount(), paid.GetValueOrDefault(due.Id) + waived.GetValueOrDefault(due.Id)),
 				paid.GetValueOrDefault(due.Id), waived.GetValueOrDefault(due.Id), explanation,
 				reconciliation.GetValueOrDefault(due.Id), explanation.StartsWith(CommonExplanation, StringComparison.Ordinal))
-				{ AppliedIntervals = ReadAssessmentIntervals(due) };
+				{ AppliedIntervals = includeIntervalEvidence ? ReadAssessmentIntervals(due) : null };
 		}
 		var rules = context.Rules;
 		if (rules.Policy is not { EnableLateFee: true } policy || rules.IsLateFeeExempt) return;
+		LateFeeCalculationResult Calculate(LateFeeCalculationInput input)
+		{
+			var key = (context.VersionId, input);
+			if (!calculatedFees.TryGetValue(key, out var calculated))
+				calculatedFees[key] = calculated = calculator.Calculate(policy, input);
+			return calculated;
+		}
 		// The selected heads are one applicability scope. Only explicit CustomRule overrides
 		// form a separate rule group; selecting another inherited head never multiplies a fee.
 		var groups = context.Dues.Where(d => policy.AppliesLateFeeTo(d.FeeHeadId) &&
@@ -43,7 +51,7 @@ public partial class LateFeeBalanceService
 			// only when those immutable facts still identify the same policy and no relevant
 			// exception window could have altered the counted days. This is read-only; an
 			// uncertain historical period remains null rather than being guessed.
-			foreach (var due in rows)
+			foreach (var due in includeIntervalEvidence ? rows : [])
 			{
 				if (result[due.Id].AppliedIntervals is not null || result[due.Id].IsCommonCharge ||
 					result[due.Id].Total <= 0m || due.GetLateFeeAssessmentPolicyVersionId() != context.VersionId ||
@@ -91,7 +99,7 @@ public partial class LateFeeBalanceService
 					(calculated.LateFee == target && preservedTotal > 0m)) return;
 				target = calculated.LateFee;
 				explanation = CommonExplanation + calculated.Explanation;
-				appliedIntervals = AppliedPeriod(intervals, calculated.EffectiveDaysLate);
+				appliedIntervals = includeIntervalEvidence ? AppliedPeriod(intervals, calculated.EffectiveDaysLate) : null;
 			}
 			// Legacy recovery uses only immutable pre-payment principal/date evidence. It
 			// must never manufacture today's overdue days for a fully settled obligation.
@@ -101,7 +109,7 @@ public partial class LateFeeBalanceService
 						&& CanRecover(timestamp, date) && due.IsBillGeneratedOn(date))
 					{
 						var window = await WindowAsync(date);
-						var calculated = calculator.Calculate(policy, new((date.Date - due.DueDate.Date).Days, before, due.OriginalAmount, before,
+						var calculated = Calculate(new((date.Date - due.DueDate.Date).Days, before, due.OriginalAmount, before,
 							due.FeeHeadId, false, rules.CustomGracePeriodDays, window?.Effect, window?.ExtensionDays, window?.Label));
 						Accept(calculated, [(due.DueDate.Date.AddDays(calculated.EffectiveGracePeriodDays), date.Date)]);
 					}
@@ -127,7 +135,7 @@ public partial class LateFeeBalanceService
 			// Historical fixed-rate recovery has its own windows. Today's prospective
 			// suspension/extension cannot erase late days already evidenced at settlement.
 			if (type is LateFeeCalculationType.Flat or LateFeeCalculationType.PerDay or LateFeeCalculationType.PerWeek or LateFeeCalculationType.PerMonth)
-				Accept(calculator.Calculate(policy, new(CountOverdueDays(closedIntervals), 0m, 0m, 0m,
+				Accept(Calculate(new(CountOverdueDays(closedIntervals), 0m, 0m, 0m,
 					rows[0].FeeHeadId, CustomGracePeriodDays: 0)), closedIntervals);
 			if (active.Count > 0)
 			{
@@ -142,7 +150,7 @@ public partial class LateFeeBalanceService
 				}
 				var days = CountOverdueDays(intervals);
 				var outstanding = active.Sum(d => d.OutstandingAmount);
-				Accept(calculator.Calculate(policy, new(days + grace, outstanding, active.Sum(d => d.OriginalAmount), outstanding,
+				Accept(Calculate(new(days + grace, outstanding, active.Sum(d => d.OriginalAmount), outstanding,
 					rows[0].FeeHeadId, false, rules.CustomGracePeriodDays, window?.Effect, window?.ExtensionDays, window?.Label)), intervals);
 			}
 			// Keep historical amounts on their original rows and allocate only common growth.

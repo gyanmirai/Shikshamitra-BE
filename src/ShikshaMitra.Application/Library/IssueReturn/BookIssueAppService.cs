@@ -25,16 +25,16 @@ namespace ShikshaMitra.Library.IssueReturn;
 [RemoteService(false)]
 public partial class BookIssueAppService(
 	IRepository<BookIssue, Guid> issueRepository,
-	IRepository<BookCopy, Guid> bookCopyRepository,
-	IRepository<Book, Guid> bookRepository,
-	IRepository<BookCategory, Guid> categoryRepository,
+	Lazy<IRepository<BookCopy, Guid>> bookCopyRepository,
+	Lazy<IRepository<Book, Guid>> bookRepository,
+	Lazy<IRepository<BookCategory, Guid>> categoryRepository,
 	IRepository<Student, Guid> studentRepository,
 	IRepository<Employee, Guid> employeeRepository,
 	IRepository<Standard, Guid> standardRepository,
 	IRepository<Division, Guid> divisionRepository,
 	ILibraryAccessService libraryAccess,
 	LibraryMemberStatisticsReader statisticsReader,
-	LibraryCirculationReadService circulationQueries,
+	Lazy<LibraryCirculationReadService> circulationQueries,
 	LibraryCatalogueLabelReader catalogueLabels,
 	Lazy<ILibraryLoanAppService> canonicalLoans)
 	: ApplicationService, IBookIssueAppService
@@ -73,8 +73,8 @@ public partial class BookIssueAppService(
 			throw LibraryException(LibraryErrorCodes.CopyNotFound, $"Book copy with accession number '{accessionNo}' was not found.");
 		}
 
-		var book = await bookRepository.GetAsync(copy.BookId);
-		var category = await categoryRepository.FindAsync(book.CategoryId);
+		var book = await bookRepository.Value.GetAsync(copy.BookId);
+		var category = await categoryRepository.Value.FindAsync(book.CategoryId);
 		var labels = await catalogueLabels.ReadAsync();
 
 		return new AccessionBookDto
@@ -119,7 +119,7 @@ public partial class BookIssueAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Library.IssueReturn.View)]
 	public Task<PaginatedResponse<IssueReturnItemDto>> GetIssueReturnListAsync(int page = 1, int pageSize = 20) =>
-		circulationQueries.GetPageAsync(null, page, pageSize);
+		circulationQueries.Value.GetPageAsync(null, page, pageSize);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Library.IssueReturn.View)]
 	public async Task<ReturnBookSearchDto> SearchReturnBookAsync(string accessionNo)
@@ -140,8 +140,8 @@ public partial class BookIssueAppService(
 		await libraryAccess.EnsureMemberAsync(issue.MemberId);
 		EnsureConfirmedCopy(issue, copy);
 
-		var book = await bookRepository.GetAsync(copy.BookId);
-		var category = await categoryRepository.FindAsync(book.CategoryId);
+		var book = await bookRepository.Value.GetAsync(copy.BookId);
+		var category = await categoryRepository.Value.FindAsync(book.CategoryId);
 
 		var memberDetails = await BuildReturnMemberDetailsAsync(issue);
 		var labels = await catalogueLabels.ReadAsync();
@@ -173,7 +173,7 @@ public partial class BookIssueAppService(
 		var scan = NormalizeAccession(accessionNo);
 		var normalizedAccession = scan.ToUpperInvariant();
 		var scanCopyId = LibraryCopyScanCode.ReadCopyId(scan) ?? Guid.Empty;
-		var copyQuery = await bookCopyRepository.GetQueryableAsync();
+		var copyQuery = await bookCopyRepository.Value.GetQueryableAsync();
 		var matches = await AsyncExecuter.ToListAsync(copyQuery.Where(c =>
 			c.NormalizedAccessionNumber == normalizedAccession || c.Id == scanCopyId));
 		if (matches.Count > 1)

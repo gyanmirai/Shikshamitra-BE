@@ -153,8 +153,10 @@ EF can serialize model creation across contexts.
 Prepare the settings model first so startup settings reads can proceed while the main model builds.
 Next prepare the [school access model](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) so the tenant and account checks can run while the main model builds.
 On the same worker, prepare the authentication and directory models and their table mappings in separate scopes.
-Prepare the OpenIddict and audit logging models and their table mappings before resolving the full context.
-This lets the server validate the client and persist the grant audit record while EF builds the full model.
+Prepare the OpenIddict, audit logging, permission and feature models and their table mappings before resolving the full context.
+This lets the server validate the client, evaluate the module mask and persist the grant audit record while EF builds the full model.
+Only prepare metadata for the permission and feature stores.
+The request still reads current grants and evaluates all providers.
 An audit wait after the grant response can delay a subsequent GET on the same connection.
 Do not request a token or resolve a school during preparation.
 Use `ApiRequestTiming_Tests` to check model order, scope disposal and single execution.
@@ -177,10 +179,11 @@ After an EF or ABP upgrade, check inherited members and compare runtime and desi
 Run the [strict snapshot check](../../modules/hr/testing.md#local-payslip-browser-verification) in a separate process from runtime projection tests.
 The [design factory](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraDbContextFactory.cs) and [runtime module](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraEntityFrameworkCoreModule.cs) select different process-wide Npgsql timestamp modes.
 
-In parallel with model preparation, resolve the Run Payroll, attendance register, report workspace, table export and staff search services in that order.
+In parallel with model preparation, resolve school access services first on multicore hosts, then the attendance register and staff search.
 Then prepare the shared header services for school branding, appraisal deadlines and the inbox in separate disposable scopes.
 These three reads arrived together on HR entry and spent several seconds before their action methods started.
-Keep their preparation sequential and after the primary HR services.
+Only after the header and model preparation finish, resolve Run Payroll, the report workspace and table export in order.
+Check both the first register visit and the first payroll or report visit when changing this order.
 Check the one-time startup CPU cost separately from steady-state worker CPU.
 No header method runs and no per-user data is cached during preparation.
 The directory endpoints resolve only the service for the current action.
@@ -212,7 +215,8 @@ Failures log only the step, elapsed time and exception type.
 Normal requests still resolve their own dependencies and enforce authorization.
 The host can serve requests before warmup completes, so an immediate first request can still wait for model construction.
 
-Admission preparation activates the Inquiry list, Pipeline, and application start dependencies in disposable scopes while the shared model is prepared.
+Admission preparation activates the Inquiry list, Pipeline and application start dependencies in disposable scopes after the shared model preparation attempt ends.
+The host does not wait for these optional service activations before accepting requests.
 Preparation is limited to metadata and service construction in short-lived scopes.
 `HrReadActivationWarmup.AdmissionMetadataReady` identifies when this metadata preparation has finished for diagnostic tests.
 The host begins accepting requests when its existing startup sequence completes.

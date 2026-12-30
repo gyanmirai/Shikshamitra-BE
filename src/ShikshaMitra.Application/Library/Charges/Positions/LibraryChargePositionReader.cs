@@ -21,7 +21,7 @@ namespace ShikshaMitra.Library.Charges.Positions;
 [ExposeServices(typeof(ILibraryChargePositionReader))]
 public class LibraryChargePositionReader(IPermissionChecker permissions, ILibraryAccessService access,
 	LibraryAssessmentSourceScopeQuery scopeQuery, ILibraryChargePositionSourceQuery sources,
-	IFinanceExternalPositionQuery financeQuery, IFinanceExternalPositionReader financeDetails,
+	IFinanceExternalPositionQuery financeQuery, Lazy<IFinanceExternalPositionReader> financeDetails,
 	IAsyncQueryableExecuter queries, ICurrentTenant tenant, ICurrentUser user)
 	: ILibraryChargePositionReader, ITransientDependency
 {
@@ -40,7 +40,7 @@ public class LibraryChargePositionReader(IPermissionChecker permissions, ILibrar
 			throw new BusinessException(LibraryFinanceErrorCodes.InvalidSource, "Select a bounded set of assessments for detail reads.");
 		var query = await ReadSourcesAsync(input, cancellationToken);
 		var selected = await queries.ToListAsync(query, cancellationToken);
-		return await financeDetails.ReadAsync(selected, cancellationToken);
+		return await financeDetails.Value.ReadAsync(selected, cancellationToken);
 	}
 
 	private async Task<IQueryable<FinanceExternalPositionSource>> ReadSourcesAsync(LibraryChargePositionReadInput input,

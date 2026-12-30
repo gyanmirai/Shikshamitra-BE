@@ -65,7 +65,8 @@ public partial class LibraryFinanceExternalReceivable_Tests
 
 	private sealed class MemberChargeReadServices(IServiceProvider inner, IFinanceExternalPositionReader? details) : IServiceProvider
 	{
-		public object? GetService(Type type) => type == typeof(IFinanceExternalPositionReader) && details != null ? details
+		public object? GetService(Type type) => type == typeof(Lazy<IFinanceExternalPositionReader>) && details != null
+			? new Lazy<IFinanceExternalPositionReader>(() => details)
 			: type == typeof(ILibraryChargePositionReader) ? ActivatorUtilities.CreateInstance<LibraryChargePositionReader>(this)
 			: inner.GetService(type);
 	}

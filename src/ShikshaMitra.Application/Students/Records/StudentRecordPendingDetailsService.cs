@@ -17,10 +17,8 @@ namespace ShikshaMitra.Students.Records;
 
 /// <summary>Projects outstanding editable Registration fields for eligible directory students.</summary>
 [RemoteService(false)]
-public class StudentRecordPendingDetailsService(StudentRecordRegistrationReader reader, StudentRecordsAccessService access,
-	IStudentRepository students, IUserScopeAccessService scopes, IRepository<StudentRecordCustomProfile, Guid> profiles,
-	StudentRecordFormProjection projection, StudentRecordCurrentRuleReader currentRules,
-	AdmissionWorkflowConditionEvaluator evaluator, IPermissionChecker permissions) : ApplicationService, ITransientDependency
+public class StudentRecordPendingDetailsService(StudentRecordRegistrationReader reader, IPermissionChecker permissions)
+	: ApplicationService, ITransientDependency
 {
 	internal async Task<Dictionary<Guid, int>> GetCountsAsync(IReadOnlyList<StudentDirectoryItemDto> page)
 	{
@@ -50,6 +48,14 @@ public class StudentRecordPendingDetailsService(StudentRecordRegistrationReader 
 	private async Task<Dictionary<Guid, int>> GetCandidateCountsAsync(HashSet<Guid> studentIds, IReadOnlyDictionary<Guid, Guid?> lineage)
 	{
 		if (studentIds.Count == 0) return [];
+		// Only a newer related layout needs the profile, section and field evaluators.
+		var access = LazyServiceProvider.LazyGetRequiredService<StudentRecordsAccessService>();
+		var students = LazyServiceProvider.LazyGetRequiredService<IStudentRepository>();
+		var scopes = LazyServiceProvider.LazyGetRequiredService<IUserScopeAccessService>();
+		var profiles = LazyServiceProvider.LazyGetRequiredService<IRepository<StudentRecordCustomProfile, Guid>>();
+		var projection = LazyServiceProvider.LazyGetRequiredService<StudentRecordFormProjection>();
+		var currentRules = LazyServiceProvider.LazyGetRequiredService<StudentRecordCurrentRuleReader>();
+		var evaluator = LazyServiceProvider.LazyGetRequiredService<AdmissionWorkflowConditionEvaluator>();
 		using var read = StudentProfileReadContext.BeginActorRead(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id);
 		await access.EnsureActiveActorAsync();
 		var roles = await access.GetDatabaseRoleNamesAsync();

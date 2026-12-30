@@ -9,11 +9,8 @@ using ShikshaMitra.Library.Charges;
 using ShikshaMitra.Library.Shared;
 using ShikshaMitra.Library.Policies;
 using ShikshaMitra.Library.Reservations;
-using ShikshaMitra.Library.Setting.GeneralSetting.BookCategory;
-using ShikshaMitra.Library.Setting.Sections;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Timing;
 
 namespace ShikshaMitra.Library.Dashboard;
@@ -21,16 +18,11 @@ namespace ShikshaMitra.Library.Dashboard;
 [Authorize(ShikshaMitraSubmodulePermissions.Library.Dashboard.View)]
 [RemoteService(false)]
 public partial class LibraryDashboardAppService(
-	IRepository<Book, Guid> bookRepository,
-	IRepository<BookCopy, Guid> bookCopyRepository,
+	ILibraryInventoryQuery inventory,
 	LibraryStoredLoanScope loanScope,
 	LibraryStoredReservationScope requestScope,
-	IRepository<LibraryHold, Guid> holdRepository,
-	IRepository<BookIssue, Guid> issueRepository,
-	IRepository<LibraryCharge, Guid> chargeRepository,
+	ILibraryCirculationQuery circulation,
 	ILibraryChargePositionReader chargePositionReader,
-	IRepository<BookCategory, Guid> categoryRepository,
-	IRepository<LibrarySection, Guid> sectionRepository,
 	ILibraryAccessService libraryAccess,
 	LibraryCalendarService calendar,
 	IClock clock)
@@ -44,7 +36,7 @@ public partial class LibraryDashboardAppService(
 		var today = day.Day;
 		var weekStart = today?.AddDays(-6);
 
-		var schoolBooks = (await bookRepository.GetQueryableAsync()).Where(book => book.TenantId == CurrentTenant.Id);
+		var schoolBooks = await inventory.GetBooksAsync();
 		var inventoryBooks = await AsyncExecuter.ToListAsync(schoolBooks
 			.Select(book => new TitleRow(book.Id, book.Title, book.Author, book.CategoryId)));
 		var inventoryCopies = await GetBookCopiesAsync(schoolBooks);
@@ -95,7 +87,7 @@ public partial class LibraryDashboardAppService(
 
 	private async Task<List<CopyRow>> GetBookCopiesAsync(IQueryable<Book> schoolBooks)
 	{
-		var copies = await bookCopyRepository.GetQueryableAsync();
+		var copies = await inventory.GetCopiesAsync();
 		return await AsyncExecuter.ToListAsync(
 			from copy in copies
 			join book in schoolBooks on copy.BookId equals book.Id
@@ -129,7 +121,7 @@ public partial class LibraryDashboardAppService(
 			return new Dictionary<Guid, string>();
 		}
 
-		var query = await categoryRepository.GetQueryableAsync();
+		var query = await inventory.GetCategoriesAsync();
 		return (await AsyncExecuter.ToListAsync(query.Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.Name })))
 			.ToDictionary(x => x.Id, x => x.Name);
 	}
@@ -142,7 +134,7 @@ public partial class LibraryDashboardAppService(
 			return new Dictionary<Guid, string>();
 		}
 
-		var query = await sectionRepository.GetQueryableAsync();
+		var query = await inventory.GetSectionsAsync();
 		return (await AsyncExecuter.ToListAsync(query.Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.SectionName })))
 			.ToDictionary(x => x.Id, x => x.SectionName ?? string.Empty);
 	}

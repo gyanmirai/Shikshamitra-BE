@@ -34,7 +34,9 @@ using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
+using Volo.Abp.FeatureManagement.EntityFrameworkCore;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
+using Volo.Abp.PermissionManagement.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
 using Volo.Abp.Uow;
 using Xunit;
@@ -84,12 +86,22 @@ public class ApiRequestTiming_Tests
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
 		var logs = Substitute.For<AbpAuditLoggingDbContext>(new DbContextOptionsBuilder<AbpAuditLoggingDbContext>().UseNpgsql().Options);
 		logs.Model.Returns(audit.Model);
+		await using var permissionModel = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
+			.UseNpgsql().EnableServiceProviderCaching(false).Options);
+		var permissions = Substitute.For<PermissionManagementDbContext>(new DbContextOptionsBuilder<PermissionManagementDbContext>().UseNpgsql().Options);
+		permissions.Model.Returns(permissionModel.Model);
+		await using var featureModel = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
+			.UseNpgsql().EnableServiceProviderCaching(false).Options);
+		var features = Substitute.For<FeatureManagementDbContext>(new DbContextOptionsBuilder<FeatureManagementDbContext>().UseNpgsql().Options);
+		features.Model.Returns(featureModel.Model);
 		var activations = 0;
 		await using var provider = new ServiceCollection()
 			.AddScoped(_ => settings)
 			.AddScoped(_ => access)
 			.AddScoped(_ => clients)
 			.AddScoped(_ => logs)
+			.AddScoped(_ => permissions)
+			.AddScoped(_ => features)
 			.AddScoped(_ => authentication)
 			.AddScoped(_ => readOnly)
 			.AddScoped(_ => database)
@@ -130,6 +142,8 @@ public class ApiRequestTiming_Tests
 			_ = readOnly.Model;
 			_ = clients.Model;
 			_ = logs.Model;
+			_ = permissions.Model;
+			_ = features.Model;
 			_ = database.Model;
 		});
 		_ = settings.Received(1).Model;
@@ -149,9 +163,36 @@ public class ApiRequestTiming_Tests
 		_ = logs.Received(1).Model;
 		audit.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await logs.Received(1).DisposeAsync();
+		_ = permissions.Received(1).Model;
+		permissionModel.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
+		await permissions.Received(1).DisposeAsync();
+		_ = features.Received(1).Model;
+		featureModel.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
+		await features.Received(1).DisposeAsync();
 		_ = database.Received(1).Model;
 		model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await database.Received(1).DisposeAsync();
+		Received.InOrder(() =>
+		{
+			((IDisposable)register).Dispose();
+			((IDisposable)search).Dispose();
+			((IDisposable)branding).Dispose();
+			((IDisposable)deadlines).Dispose();
+			((IDisposable)inbox).Dispose();
+			((IDisposable)payroll).Dispose();
+			((IDisposable)reports).Dispose();
+			((IDisposable)tables).Dispose();
+		});
+		Received.InOrder(() =>
+		{
+			_ = database.DisposeAsync();
+			((IDisposable)inquiries).Dispose();
+		});
+		Received.InOrder(() =>
+		{
+			_ = database.DisposeAsync();
+			((IDisposable)payroll).Dispose();
+		});
 		reports.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		tables.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		search.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));

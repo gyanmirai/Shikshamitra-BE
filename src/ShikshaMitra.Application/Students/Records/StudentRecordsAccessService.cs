@@ -24,7 +24,6 @@ public class StudentRecordsAccessService(
 	IRepository<StudentOnboardingCase, Guid> cases,
 	IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<StudentRecordLegacyOverride, Guid> overrides,
-	StudentRecordsPolicyResolver policies,
 	StudentRecordsActorService actor) : ApplicationService, ITransientDependency
 {
     public async Task<IQueryable<Guid>> GetOnboardingEligibleStudentIdsAsync()
@@ -63,6 +62,7 @@ public class StudentRecordsAccessService(
 	internal Task<StudentRecordsPolicySnapshot> ReadPolicyAsync(Guid studentId, Guid? academicYearId)
 	{
 		// A policy is keyed by school and year. Field visibility still depends on each individual record.
+		var policies = LazyServiceProvider.LazyGetRequiredService<StudentRecordsPolicyResolver>();
 		var read = GetProfileRead();
 		return read == null ? policies.ResolveAsync(academicYearId) :
 			read.ReadAsync("policy:" + academicYearId, () => policies.ResolveAsync(academicYearId));

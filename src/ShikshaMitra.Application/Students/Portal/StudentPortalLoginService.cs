@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
@@ -16,11 +17,13 @@ public class StudentPortalLoginService(IAuthenticationReader<IdentityUser> ident
 {
 	public Task<bool> IsPortalUserAsync(IdentityUser user) => appAccess.IsPortalUserAsync(user);
 
+	public static bool IsMobileIdentifier([NotNullWhen(true)] string? identifier) =>
+		!string.IsNullOrWhiteSpace(identifier) && identifier.Trim().All(c => char.IsDigit(c) || c == '+');
+
 	public async Task<string?> FindMobileUsernameAsync(string? identifier)
 	{
-		if (!CurrentTenant.Id.HasValue || string.IsNullOrWhiteSpace(identifier)) return null;
+		if (!CurrentTenant.Id.HasValue || !IsMobileIdentifier(identifier)) return null;
 		var phone = identifier.Trim();
-		if (!phone.All(c => char.IsDigit(c) || c == '+')) return null;
 		var matches = await identities.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.PhoneNumber == phone);
 		// Shared numbers never choose an arbitrary identity, including a staff identity.
 		if (matches.Count != 1) return null;

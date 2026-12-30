@@ -11,12 +11,12 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.Library.Shared;
 
-public class LibraryStoredReservationScope(IRepository<BookReservation, Guid> requests, IRepository<AcademicYear, Guid> years,
-	IAsyncQueryableExecuter queries, ICurrentTenant tenant, LibraryRecordedStaffScopeQuery staffScope) : ITransientDependency
+public class LibraryStoredReservationScope(ILibraryCirculationQuery circulation, IRepository<AcademicYear, Guid> years,
+	IAsyncQueryableExecuter queries, ICurrentTenant tenant, Lazy<LibraryRecordedStaffScopeQuery> staffScope) : ITransientDependency
 {
 	public async Task<IQueryable<BookReservation>> GetReadableRequestsAsync(UserScopeContext scope)
 	{
-		var query = (await requests.GetQueryableAsync()).Where(row => row.TenantId == tenant.Id);
+		var query = await circulation.GetReservationsAsync();
 		if (!tenant.Id.HasValue || scope.TenantId != tenant.Id || !scope.HasAnyAccess) return query.Where(_ => false);
 		if (scope.HasTenantWideScope()) return query;
 		var allowedYears = scope.AcademicYearIds.Concat(scope.WildcardBoardAcademicYearIds).Distinct().ToArray();
@@ -27,7 +27,7 @@ public class LibraryStoredReservationScope(IRepository<BookReservation, Guid> re
 		var wholeStages = scope.WildcardStandardMediumStageIds.ToArray();
 		var wholeClasses = scope.WildcardDivisionStandardIds.ToArray();
 		var divisions = scope.DivisionIds.ToArray();
-		var staffCaptures = await staffScope.GetReadableCapturesAsync(scope);
+		var staffCaptures = await staffScope.Value.GetReadableCapturesAsync(scope);
 		return query.Where(row => row.AcademicYearId.HasValue &&
 			realYears.Any(year => year.Id == row.AcademicYearId.Value) &&
 			(row.MemberRole == 0 && (Enumerable.Contains(wholeYears, row.AcademicYearId.Value) ||

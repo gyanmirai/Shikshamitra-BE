@@ -50,7 +50,12 @@ Library code is organized by operational responsibility.
 The count and page queries use the same filters.
 The page query selects only response fields and a copy count per title, so it materializes no tracked books.
 It orders equal creation times by ID and resolves the school labels only for a non-empty page.
-Revision, retention and lifecycle services are resolved only by operations that use them.
+Catalogue details, editor options and commands resolve their repositories, additional permission checks, locks and lifecycle services only when needed.
+
+`ILibraryInventoryQuery` supplies the catalogue page, dashboard and member history with read-only queries for titles, copies, categories and sections.
+`EfCoreLibraryInventoryQuery` uses the current unit of work, keeps ABP filters enabled and limits each query to the current school.
+Callers still check the owning action and scope before reading stock.
+The selected year limits access and circulation history, while inventory includes titles acquired in earlier years.
 
 `Members/LibraryMemberAppService.cs` obtains one live scope per roster request.
 Student and employee queries apply their own access rules before counting and paging.
@@ -59,7 +64,19 @@ Recorded loan and reservation scope still applies to those totals.
 Member detail, charge positions and loan commands keep their own checks.
 
 `Dashboard/LibraryDashboardAppService.cs` projects school inventory and scoped circulation data separately.
+`ILibraryCirculationQuery` supplies the school-filtered loans, requests, holds, charges and membership aliases in the current unit of work.
+This avoids constructing a generic repository proxy per entity just to compose a query.
+The stored loan, reservation and assessment readers still apply recorded borrower scope before results are returned.
+The Finance summary joins authorized positions to the current school's charges.
+The query roots preserve EF filters and tracking, and the existing repositories still own writes.
+Only ready reservations need a hold lookup.
+Tenant-wide readers skip staff assignment evidence queries, while narrower scopes still check the saved loan and reservation evidence.
+Reading the school date needs the timezone settings alone.
+Opening hours and closure repositories are needed for calendar calculations.
 Only confirmed school dates participate in activity and overdue calculations.
+`Charges/Positions/LibraryChargePositionReader.cs` supplies the authorized Finance position query.
+The dashboard joins it to the original assessments for declaration totals.
+Only bounded detail reads resolve the Finance detail reader.
 Reservation allocation and loan changes still await notifications inside the originating operation.
 Deferred dependencies use the current request scope and never cache results across users or schools.
 

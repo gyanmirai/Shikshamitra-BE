@@ -64,7 +64,12 @@ public partial class LibraryFinanceExternalReceivable_Tests
 	private sealed class DashboardConsumerServices(IServiceProvider inner) : IServiceProvider
 	{
 		public object? GetService(Type type) => type == typeof(ILibraryChargePositionReader)
-			? ActivatorUtilities.CreateInstance<LibraryChargePositionReader>(inner)
+			? ActivatorUtilities.CreateInstance<LibraryChargePositionReader>(this)
+			: type == typeof(IFinanceExternalPositionReader) ? UnexpectedDetailReader()
+			: type == typeof(Lazy<IFinanceExternalPositionReader>) ? new Lazy<IFinanceExternalPositionReader>(UnexpectedDetailReader)
 			: inner.GetService(type);
+
+		private static IFinanceExternalPositionReader UnexpectedDetailReader() =>
+			throw new InvalidOperationException("The overview must aggregate authorized positions without constructing Finance detail services.");
 	}
 }

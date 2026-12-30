@@ -3,11 +3,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentEnrollments;
-using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.Students.StudentRecords;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
-using Volo.Abp.Domain.Repositories;
 using P = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Students;
 
 namespace ShikshaMitra.Students.Dashboard;
@@ -35,13 +33,9 @@ public sealed record StudentModuleDashboardFilter(Guid YearId, Guid? BoardId, Gu
 }
 
 [RemoteService(false)]
-public partial class StudentModuleDashboardAdminReader(StudentRecordsEnrollmentScopeService enrollmentScope,
-	StudentDirectoryOptionsService options,
-	AdmissionApplicationScopeAccessService applicationScope, AdmissionInquiryScopeAccessService inquiryScope,
-	IRepository<AdmissionCycle, Guid> cycles, IRepository<AdmissionOffering, Guid> offerings,
-	IRepository<AdmissionApplication, Guid> applications, IRepository<AdmissionInquiryFollowUp, Guid> followUps,
-	IStudentRepository students) : ApplicationService
+public partial class StudentModuleDashboardAdminReader : ApplicationService
 {
+	private StudentDirectoryOptionsService Options => LazyServiceProvider.LazyGetRequiredService<StudentDirectoryOptionsService>();
 	private StudentDirectoryQueryService Directory => LazyServiceProvider.LazyGetRequiredService<StudentDirectoryQueryService>();
 	private StudentDashboardSetupQuery Setup => LazyServiceProvider.LazyGetRequiredService<StudentDashboardSetupQuery>();
 
@@ -64,6 +58,7 @@ public partial class StudentModuleDashboardAdminReader(StudentRecordsEnrollmentS
 
 	private async Task<IQueryable<StudentEnrollment>> EnrollmentsAsync(StudentModuleDashboardFilter filter)
 	{
+		var enrollmentScope = LazyServiceProvider.LazyGetRequiredService<StudentRecordsEnrollmentScopeService>();
 		var query = await enrollmentScope.FilterHierarchyAsync(await enrollmentScope.GetQueryableAsync(), filter.BoardId, filter.MediumId);
 		return query.Where(e => e.AcademicYearId == filter.YearId && (!filter.StandardId.HasValue || e.StandardId == filter.StandardId) &&
 			(!filter.DivisionId.HasValue || e.DivisionId == filter.DivisionId));
@@ -95,7 +90,7 @@ public partial class StudentModuleDashboardAdminReader(StudentRecordsEnrollmentS
 		var enrollments = await EnrollmentsAsync(filter);
 		var strengths = await AsyncExecuter.ToListAsync(enrollments.Where(e => e.IsActive && query.Any(s => s.Id == e.StudentId && s.Status == StudentLifeCycleStatusEnum.Enrolled))
 			.GroupBy(e => new { e.StandardId, e.DivisionId }).Select(g => new { g.Key.StandardId, g.Key.DivisionId, Count = g.Select(e => e.StudentId).Distinct().Count() }));
-		var names = await options.GetAsync(filter.YearId);
+		var names = await Options.GetDashboardOptionsAsync(filter.YearId);
 		var groups = strengths.GroupBy(s => s.StandardId).OrderByDescending(g => g.Sum(s => s.Count)).ThenBy(g => g.Key).ToList();
 		result.ClassStrengthTotalCount = groups.Count;
 		result.ClassStrength = groups.Take(12).Select(g => new StudentModuleDashboardStrengthDto {

@@ -56,7 +56,9 @@ public partial class StudentAdminDashboardTasksAppService(StudentDashboardAccess
 
 	private async Task<Scope> ResolveScopeAsync(StudentAdminDashboardTasksInput input, bool staff)
 	{
-		var context = await dashboard.WorkspaceAsync(input.AcademicYearId, staff);
+		var workspace = await dashboard.WorkspaceAsync(input.AcademicYearId, staff,
+			[P.AdmissionApplications.Decide, P.Records_Changes.View, P.Records_Changes.Create, P.Records_HouseManagement.View]);
+		var context = workspace.Context;
 		var principal = context.Mode == "principal";
 		var filter = new StudentModuleDashboardFilter(input.AcademicYearId, input.BoardId, input.MediumId, input.StandardId, input.DivisionId);
 		var options = filter.HasSelection ? await dashboard.FiltersAsync(context, filter.YearId) : null;
@@ -81,7 +83,7 @@ public partial class StudentAdminDashboardTasksAppService(StudentDashboardAccess
 		}
 		if (HasLink("applications"))
 		{
-			if (await AuthorizationService.IsGrantedAsync(P.AdmissionApplications.Decide))
+			if (workspace.Granted(P.AdmissionApplications.Decide))
 				Add("admission-decisions", "admissions", "pending", "Admission decisions", "/student/admissions/applications", "admission-decisions");
 			Add("snapshot-pipeline", "admissions", "pending", "Applications in pipeline", "/student/admissions/pipeline", "pipeline", true);
 		}
@@ -125,13 +127,12 @@ public partial class StudentAdminDashboardTasksAppService(StudentDashboardAccess
 		{
 			const string path = "/student/records/directory?population=Active";
 			Add("snapshot-active-students", "records", "pending", "Active students", path, principal || staff ? "class-strength" : "directory", true);
-			if (!staff && !principal && await AuthorizationService.IsGrantedAsync(P.Records_Changes.View) && await AuthorizationService.IsGrantedAsync(P.Records_Changes.Create))
+			if (!staff && !principal && workspace.Granted(P.Records_Changes.View) && workspace.Granted(P.Records_Changes.Create))
 				Add("details-pending", "records", "pending", "Details pending", path + "&columnFilters=" + Uri.EscapeDataString("[{\"column\":\"status\",\"operator\":\"equals\",\"value\":\"detailsPending\"}]"), "directory");
 		}
 		// The owning assignment screen requires a concrete board, class and division.
 		if (!staff && !principal && filter.BoardId.HasValue && filter.MediumId.HasValue && filter.StandardId.HasValue && filter.DivisionId.HasValue &&
-			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubModulePermissions.Records) &&
-			await AuthorizationService.IsGrantedAsync(P.Records_HouseManagement.View) &&
+			workspace.Granted(ShikshaMitraSubModulePermissions.Records) && workspace.Granted(P.Records_HouseManagement.View) &&
 			await LazyServiceProvider.LazyGetRequiredService<HouseManagementQueryService>().HasHousesAsync(filter.MediumId.Value))
 			Add("house-unassigned", "records", "pending", "House unassigned", "/student/records/houses?tab=assign&assignment=unassigned");
 		return new(filter, dates, date, principal, staff, options, queues);

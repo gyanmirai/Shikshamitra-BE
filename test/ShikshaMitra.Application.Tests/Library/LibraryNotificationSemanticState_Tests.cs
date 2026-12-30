@@ -7,7 +7,6 @@ using ShikshaMitra.Library.Members;
 using ShikshaMitra.Library.Notifications;
 using ShikshaMitra.Library.Policies;
 using ShikshaMitra.Library.Reservations;
-using ShikshaMitra.Library.Setting.GeneralSetting.LibraryTimings;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
@@ -59,7 +58,8 @@ public class LibraryNotificationSemanticState_Tests
 		clock.Now.Returns(new DateTime(2026, 11, 17, 12, 0, 0, DateTimeKind.Utc));
 		var settings = Substitute.For<ISettingManager>();
 		var calendar = new LibraryCalendarService(settings, tenant, clock,
-			Substitute.For<IRepository<LibraryTiming, Guid>>(), Substitute.For<IRepository<LibraryCalendarClosure, Guid>>());
+			new(() => throw new InvalidOperationException("Reading the school date must not load opening hours.")),
+			new(() => throw new InvalidOperationException("Reading the school date must not load calendar closures.")));
 		var preferences = new LibraryNotificationPreferences(settings, tenant, calendar, clock);
 		var reservationEvidence = new LibraryReservationNotificationEvidenceReader(
 			Substitute.For<IRepository<BookReservation, Guid>>(), Substitute.For<IRepository<LibraryHold, Guid>>(),

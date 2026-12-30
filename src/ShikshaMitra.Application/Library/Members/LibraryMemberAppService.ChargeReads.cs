@@ -20,7 +20,7 @@ public partial class LibraryMemberAppService
 		var input = new LibraryChargePositionReadInput(LibraryChargePositionReadPurpose.MemberCharges);
 		var readableIds = await chargePositionReader.GetReadableSourceIdsAsync(input);
 		var memberIds = (await libraryAccess.GetPersonMemberIdsAsync(memberId)).ToArray();
-		var assessments = await libraryChargeRepository.GetQueryableAsync();
+		var assessments = await libraryChargeRepository.Value.GetQueryableAsync();
 		var visible = from charge in assessments
 			join readableId in readableIds on charge.Id equals readableId
 			where charge.TenantId == CurrentTenant.Id && Enumerable.Contains(memberIds, charge.MemberId)
@@ -50,7 +50,7 @@ public partial class LibraryMemberAppService
 			throw new BusinessException(LibraryFinanceErrorCodes.SourceChanged);
 
 		var categoryIds = charges.Select(charge => charge.ChargeCategoryId).Distinct().ToArray();
-		var categories = (await AsyncExecuter.ToListAsync((await libraryChargeCategoryRepository.GetQueryableAsync())
+		var categories = (await AsyncExecuter.ToListAsync((await libraryChargeCategoryRepository.Value.GetQueryableAsync())
 			.Where(category => category.TenantId == CurrentTenant.Id && Enumerable.Contains(categoryIds, category.Id))
 			.Select(category => new { category.Id, category.ChargeType })))
 			.ToDictionary(category => category.Id, category => category.ChargeType);
@@ -94,7 +94,7 @@ public partial class LibraryMemberAppService
 		var ids = charges.Where(charge => charge.BookIssueId.HasValue).Select(charge => charge.BookIssueId!.Value).Distinct().ToArray();
 		if (ids.Length == 0) return [];
 		var context = await libraryAccess.GetContextAsync();
-		var loans = await loanScope.GetReadableLoansAsync(context.UserScope);
+		var loans = await loanScope.Value.GetReadableLoansAsync(context.UserScope);
 		return (await AsyncExecuter.ToListAsync(loans.Where(loan => loan.TenantId == CurrentTenant.Id &&
 			Enumerable.Contains(ids, loan.Id)))).ToDictionary(loan => loan.Id);
 	}

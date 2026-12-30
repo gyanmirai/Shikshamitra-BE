@@ -4,7 +4,6 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Students.Records;
-using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
@@ -25,8 +24,7 @@ internal sealed record AttendanceDailyRegisterSnapshot(DateTime Date, List<Atten
 
 /// <summary>Dated snapshots for many registers. Uses the daily roster's calendar, credits and revision evaluators.</summary>
 [RemoteService(false)]
-public class AttendanceDailyRegisterProjection(IRepository<StudentEnrollment, Guid> enrollments, IStudentRepository students,
-	IAttendanceDayRepository days, IAttendanceEntryRepository entries, IStudentLeaveRepository leaves,
+public class AttendanceDailyRegisterProjection(IStudentAttendanceSnapshotReader snapshots, IStudentRepository students, IStudentLeaveRepository leaves,
 	IRepository<Division, Guid> divisions, StudentScopeAccessService scope, StudentDirectoryQueryService directory,
 	AttendanceApplicabilityResolver applicability, AttendancePolicyResolver policies, IRepository<AcademicYear, Guid> years) : ApplicationService
 {
@@ -51,19 +49,7 @@ public class AttendanceDailyRegisterProjection(IRepository<StudentEnrollment, Gu
 		if (paths.Any(p => !allowedPaths.Any(a => a.Id == p.DivisionId && a.StandardId == p.StandardId)))
 			throw new BusinessException(ShikshaMitra.Security.UserScope.UserScopeErrorCodes.AccessDenied);
 		var contexts = await applicability.LoadManyAsync(yearId, paths, from, to);
-		var headers = await AsyncExecuter.ToListAsync((await days.GetQueryableAsync()).Where(d => d.TenantId == CurrentTenant.Id &&
-			d.AcademicYearId == yearId && d.Date >= from && d.Date <= to && Enumerable.Contains(ids, d.DivisionId)));
-		var headerIds = headers.Select(d => d.Id).ToArray();
-		var entryQuery = (await entries.GetQueryableAsync()).Where(e => e.TenantId == CurrentTenant.Id);
-		var historicalIds = await AsyncExecuter.ToListAsync(entryQuery.Where(e => Enumerable.Contains(headerIds, e.AttendanceDayId) && e.EnrollmentId.HasValue)
-			.Select(e => e.EnrollmentId!.Value).Distinct());
-		// Include historical placements before evaluating the date; current directory membership alone is insufficient.
-		var candidates = await AsyncExecuter.ToListAsync((await enrollments.GetQueryableAsync()).Where(e => e.TenantId == CurrentTenant.Id && e.AcademicYearId == yearId &&
-			(e.DivisionId.HasValue && Enumerable.Contains(ids, e.DivisionId.Value) || e.AttendancePlacementDivisionIds.Any(id => Enumerable.Contains(ids, id)) || Enumerable.Contains(historicalIds, e.Id))));
-		var candidateIds = candidates.Select(enrollment => enrollment.Id).ToArray();
-		// Other registers contribute only conflicting marks for the selected enrollment cohort.
-		var observations = await AsyncExecuter.ToListAsync(entryQuery.Where(e => Enumerable.Contains(headerIds, e.AttendanceDayId) ||
-			e.SchoolDate >= from && e.SchoolDate <= to && e.EnrollmentId.HasValue && Enumerable.Contains(candidateIds, e.EnrollmentId.Value)));
+		var (headers, candidates, observations) = await snapshots.ReadRegistersAsync(yearId, ids, from, to);
 		var studentIds = candidates.Select(e => e.StudentId).Distinct().ToArray();
 		var identityIds = (await AsyncExecuter.ToListAsync((await students.GetQueryableWithoutAutoIncludesAsync()).Where(s => s.TenantId == CurrentTenant.Id &&
 			Enumerable.Contains(studentIds, s.Id)).Select(s => s.Id))).ToHashSet();

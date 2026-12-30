@@ -19,10 +19,8 @@ namespace ShikshaMitra.Students.Records;
 public class StudentRecordRegistrationReader(
 	IRepository<AdmissionApplication, Guid> applications, IRepository<StudentOnboardingCase, Guid> cases,
 	IRepository<AdmissionFormInstance, Guid> instances, IRepository<AdmissionFormSubmission, Guid> submissions,
-	IRepository<AdmissionFormDefinition, Guid> forms, IRepository<AdmissionFormSectionDefinition, Guid> sections,
-	IRepository<AdmissionFormFieldDefinition, Guid> fields,
+	IRepository<AdmissionFormDefinition, Guid> forms,
 	IRepository<AdmissionOffering, Guid> offerings,
-	IRepository<StudentCredentialEmailRequest, Guid> emails,
 	IRepository<StudentEnrollment, Guid> allEnrollments,
 	IRepository<StudentOnboardingEvent, Guid> events,
 	StudentRecordsEnrollmentScopeService enrollmentScope) : ApplicationService, ITransientDependency
@@ -232,9 +230,11 @@ public class StudentRecordRegistrationReader(
 			}
 		}
 		var sectionRows = await ReadImmutableAsync(readScope, StudentRecordRegistrationReadScope.Key("sections", definitionIds),
-			() => sections.GetListAsync(x => Enumerable.Contains(definitionIds, x.FormDefinitionId)));
+			() => LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionFormSectionDefinition, Guid>>()
+				.GetListAsync(x => Enumerable.Contains(definitionIds, x.FormDefinitionId)));
 		var fieldRows = await ReadImmutableAsync(readScope, StudentRecordRegistrationReadScope.Key("fields", definitionIds),
-			() => fields.GetListAsync(x => Enumerable.Contains(definitionIds, x.FormDefinitionId)));
+			() => LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionFormFieldDefinition, Guid>>()
+				.GetListAsync(x => Enumerable.Contains(definitionIds, x.FormDefinitionId)));
 		return new(sourceInstances, submissionRows.ToLookup(row => row.FormInstanceId), parents, definitions,
 			sectionRows.ToLookup(row => row.FormDefinitionId), fieldRows.ToLookup(row => row.FormDefinitionId), inquiries);
 	}
@@ -338,7 +338,8 @@ public class StudentRecordRegistrationReader(
 					(e.OnboardingCaseId == c.Id ? (DateTime?)e.CreationTime : c.CompletedAt), CompletedAt = c.CompletedAt };
 		var result = await AsyncExecuter.ToListAsync(query);
 		var caseIds = result.Select(x => x.OnboardingCaseId).ToArray();
-		var emailRequests = await emails.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(caseIds, x.CaseId));
+		var emailRequests = await LazyServiceProvider.LazyGetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>()
+			.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(caseIds, x.CaseId));
 		foreach (var item in result)
 		{
 			var requests = emailRequests.Where(x => x.CaseId == item.OnboardingCaseId && x.RequiresSavedOwnerValidation()).ToList();

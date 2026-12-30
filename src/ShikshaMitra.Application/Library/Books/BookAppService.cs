@@ -20,20 +20,21 @@ namespace ShikshaMitra.Library.Books;
 [Authorize(ShikshaMitraSubmodulePermissions.Library.AllBooks.View)]
 [RemoteService(false)]
 public partial class BookAppService(
-	IRepository<Book, Guid> bookRepository,
-	IRepository<BookCopy, Guid> bookCopyRepository,
+	ILibraryInventoryQuery inventory,
+	Lazy<IRepository<Book, Guid>> bookRepository,
+	Lazy<IRepository<BookCopy, Guid>> bookCopyRepository,
 	Lazy<LibraryCopyRetentionReader> copyRetention,
 	Lazy<LibraryCatalogueRevisionReader> catalogueRevisions,
-	IRepository<BookCategory, Guid> categoryRepository,
-	IRepository<LibrarySection, Guid> sectionRepository,
-	IRepository<LibraryShelf, Guid> shelfRepository,
-	IRepository<BookReservation, Guid> reservationRepository,
-	ILibraryInventoryLock inventoryLock,
-	LibraryCatalogueConfigurationReader catalogueConfiguration,
+	Lazy<IRepository<BookCategory, Guid>> categoryRepository,
+	Lazy<IRepository<LibrarySection, Guid>> sectionRepository,
+	Lazy<IRepository<LibraryShelf, Guid>> shelfRepository,
+	Lazy<IRepository<BookReservation, Guid>> reservationRepository,
+	Lazy<ILibraryInventoryLock> inventoryLock,
+	Lazy<LibraryCatalogueConfigurationReader> catalogueConfiguration,
 	LibraryCatalogueLabelReader catalogueLabels,
 	ILibraryAccessService libraryAccess,
 	Lazy<LibraryCopyLifecycleAppService> copyLifecycle,
-	IPermissionChecker permissions,
+	Lazy<IPermissionChecker> permissions,
 	Lazy<LibraryReservationAppService> reservationLifecycle,
 	Lazy<LibraryReservationCoordinator> reservationCoordinator)
 	: ApplicationService, IBookAppService
@@ -44,7 +45,7 @@ public partial class BookAppService(
 		page = Math.Max(page, 1);
 		pageSize = Math.Clamp(pageSize, 1, 100);
 
-		var query = await bookRepository.GetQueryableAsync();
+		var query = await inventory.GetBooksAsync();
 
 		if (!string.IsNullOrWhiteSpace(search) && search.Trim().Length >= 2)
 		{
@@ -68,7 +69,7 @@ public partial class BookAppService(
 		List<BookDto> bookDtos = [];
 		if (offset < totalCount)
 		{
-			var copies = await bookCopyRepository.GetQueryableAsync();
+			var copies = await inventory.GetCopiesAsync();
 			bookDtos = await AsyncExecuter.ToListAsync(query
 				.OrderByDescending(book => book.CreationTime).ThenBy(book => book.Id)
 				.Skip((int)offset).Take(pageSize)
@@ -102,26 +103,26 @@ public partial class BookAppService(
 	public async Task<BookDetailDto> GetAsync(Guid bookId)
 	{
 		await libraryAccess.GetContextAsync();
-		var book = await bookRepository.GetAsync(bookId);
+		var book = await bookRepository.Value.GetAsync(bookId);
 
-		var copiesQuery = await bookCopyRepository.GetQueryableAsync();
+		var copiesQuery = await inventory.GetCopiesAsync();
 		var copies = await AsyncExecuter.ToListAsync(copiesQuery.Where(c => c.BookId == bookId));
 
-		var category = await categoryRepository.FindAsync(book.CategoryId);
+		var category = await ReadCategoryAsync(book.CategoryId);
 
 		var sectionIds = copies.Select(c => c.SectionId).Distinct().ToList();
 		var shelfIds = copies.Select(c => c.ShelfId).Distinct().ToList();
 
-		var sectionsQuery = await sectionRepository.GetQueryableAsync();
+		var sectionsQuery = await inventory.GetSectionsAsync();
 		var sections = await AsyncExecuter.ToListAsync(sectionsQuery.Where(s => sectionIds.Contains(s.Id)));
 		var sectionLookup = sections.ToDictionary(s => s.Id, s => s.SectionName ?? string.Empty);
 
-		var shelvesQuery = await shelfRepository.GetQueryableAsync();
+		var shelvesQuery = await shelfRepository.Value.GetQueryableAsync();
 		var shelves = await AsyncExecuter.ToListAsync(shelvesQuery.Where(s => shelfIds.Contains(s.Id)));
 		var shelfLookup = shelves.ToDictionary(s => s.Id, s => s.ShelfName ?? string.Empty);
 		var retention = await copyRetention.Value.ReadAsync(copies);
-		var canUpdateCopies = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Library.AllBooks.Update);
-		var canDelete = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Library.AllBooks.Delete);
+		var canUpdateCopies = await permissions.Value.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Library.AllBooks.Update);
+		var canDelete = await permissions.Value.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Library.AllBooks.Delete);
 		var deletionBlockedReason = canDelete ? await TitleRemovalBlockedReasonAsync(book.Id, retention)
 			: "You do not have permission to delete catalogue titles.";
 		var labels = await catalogueLabels.ReadAsync();
@@ -180,10 +181,10 @@ public partial class BookAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Library.AllBooks.Add)]
 	public async Task<LibraryBookCreatedResponse> CreateAsync(Guid? academicYearId, CreateBookRequest input)
 	{
-		await inventoryLock.AcquireAsync(CurrentTenant.Id);
+		await inventoryLock.Value.AcquireAsync(CurrentTenant.Id);
 		var resolvedAcademicYearId = EnsureAcademicYear(academicYearId);
 		await libraryAccess.GetContextAsync(resolvedAcademicYearId);
-		var catalogue = await catalogueConfiguration.ForWriteAsync(input.ExpectedCatalogueConfigurationRevision);
+		var catalogue = await catalogueConfiguration.Value.ForWriteAsync(input.ExpectedCatalogueConfigurationRevision);
 		await EnsureCategoryAsync(input.CategoryId);
 		await EnsureBookIsUniqueAsync(input.Isbn, input.Edition, ignoredBookId: null);
 
@@ -219,7 +220,7 @@ public partial class BookAppService(
 		entity.InitializeCatalogueMetadata(catalogue, new(input.Author, NormalizeIsbn(input.Isbn), input.Publisher,
 			input.Edition, input.Subject, input.ApplicableAge, input.Language, input.LanguageCode, input.MaterialCode));
 
-		await bookRepository.InsertAsync(entity, autoSave: true);
+		await bookRepository.Value.InsertAsync(entity, autoSave: true);
 
 		if (copies.Count > 0)
 		{
@@ -232,7 +233,7 @@ public partial class BookAppService(
 				c.ShelfId,
 				CurrentTenant.Id)).ToList();
 
-			await bookCopyRepository.InsertManyAsync(bookCopies, autoSave: true);
+			await bookCopyRepository.Value.InsertManyAsync(bookCopies, autoSave: true);
 		}
 
 		return new LibraryBookCreatedResponse
@@ -248,9 +249,9 @@ public partial class BookAppService(
 	public async Task<LibraryBookUpdatedResponse> UpdateAsync(Guid bookId, UpdateBookRequest input)
 	{
 		await libraryAccess.GetContextAsync();
-		await inventoryLock.AcquireAsync(CurrentTenant.Id);
-		var entity = await bookRepository.GetAsync(bookId);
-		var catalogue = await catalogueConfiguration.ForWriteAsync(input.ExpectedCatalogueConfigurationRevision);
+		await inventoryLock.Value.AcquireAsync(CurrentTenant.Id);
+		var entity = await bookRepository.Value.GetAsync(bookId);
+		var catalogue = await catalogueConfiguration.Value.ForWriteAsync(input.ExpectedCatalogueConfigurationRevision);
 		LibraryCatalogueRevisionReader.RequireMetadata(entity, input.ExpectedMetadataRevision);
 		if (input.Copies is { Count: > 0 }) await catalogueRevisions.Value.RequireCopiesAsync(entity, input.ExpectedCopiesRevision);
 		await EnsureCategoryAsync(input.CategoryId);
@@ -264,10 +265,10 @@ public partial class BookAppService(
 		entity.CategoryId = input.CategoryId;
 		entity.Price = LibraryCataloguePriceRules.ResolveUpdate(entity.Price, input.Price, input.PriceText);
 		entity.Pages = input.Pages;
-		entity.NumberOfCopies = await bookCopyRepository.CountAsync(x => x.BookId == bookId);
+		entity.NumberOfCopies = await bookCopyRepository.Value.CountAsync(x => x.BookId == bookId);
 		entity.CoverImage = input.CoverImage;
 
-		await bookRepository.UpdateAsync(entity, autoSave: true);
+		await bookRepository.Value.UpdateAsync(entity, autoSave: true);
 
 		var copies = NormalizeCopyItems(input.Copies);
 		if (copies.Count > 0)
@@ -282,23 +283,23 @@ public partial class BookAppService(
 	public async Task DeleteAsync(Guid bookId)
 	{
 		await libraryAccess.GetContextAsync();
-		await inventoryLock.AcquireAsync(CurrentTenant.Id);
-		await bookRepository.GetAsync(bookId);
-		var copies = await bookCopyRepository.GetListAsync(x => x.BookId == bookId);
+		await inventoryLock.Value.AcquireAsync(CurrentTenant.Id);
+		await bookRepository.Value.GetAsync(bookId);
+		var copies = await bookCopyRepository.Value.GetListAsync(x => x.BookId == bookId);
 		var blockedReason = await TitleRemovalBlockedReasonAsync(bookId, await copyRetention.Value.ReadAsync(copies));
 		if (blockedReason != null) throw LibraryException(LibraryErrorCodes.CopyHasHistory, blockedReason);
-		await bookRepository.DeleteAsync(bookId, autoSave: true);
+		await bookRepository.Value.DeleteAsync(bookId, autoSave: true);
 	}
 
 	public async Task<PaginatedResponse<BookCopyDto>> GetCopiesAsync(Guid bookId, int page = 1, int pageSize = 20)
 	{
 		await libraryAccess.GetContextAsync();
-		await bookRepository.GetAsync(bookId);
+		await bookRepository.Value.GetAsync(bookId);
 
 		page = Math.Max(page, 1);
 		pageSize = Math.Clamp(pageSize, 1, 100);
 
-		var query = await bookCopyRepository.GetQueryableAsync();
+		var query = await inventory.GetCopiesAsync();
 		query = query.Where(x => x.BookId == bookId);
 
 		var totalCount = await AsyncExecuter.CountAsync(query);
@@ -307,7 +308,7 @@ public partial class BookAppService(
 		List<BookCopy> copies = offset >= totalCount ? [] : await AsyncExecuter.ToListAsync(query
 			.OrderBy(x => x.CopyNumber).ThenBy(x => x.Id).Skip((int)offset).Take(pageSize));
 		var retention = await copyRetention.Value.ReadAsync(copies);
-		var canUpdateCopies = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Library.AllBooks.Update);
+		var canUpdateCopies = await permissions.Value.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Library.AllBooks.Update);
 
 		return new PaginatedResponse<BookCopyDto>
 		{
@@ -331,26 +332,29 @@ public partial class BookAppService(
 		};
 	}
 
+	private async Task<BookCategory?> ReadCategoryAsync(Guid categoryId) =>
+		await AsyncExecuter.FirstOrDefaultAsync((await inventory.GetCategoriesAsync()).Where(row => row.Id == categoryId));
+
 	public async Task<LibraryCopyLabelBatchDto> GetCopyLabelsAsync(Guid bookId)
 	{
 		await libraryAccess.GetContextAsync();
-		var book = await bookRepository.GetAsync(bookId);
+		var book = await bookRepository.Value.GetAsync(bookId);
 
-		var copyQuery = await bookCopyRepository.GetQueryableAsync();
+		var copyQuery = await inventory.GetCopiesAsync();
 		var copies = await AsyncExecuter.ToListAsync(
 			copyQuery
 				.Where(x => x.BookId == bookId)
 				.OrderBy(x => x.CopyNumber));
 
-		var category = await categoryRepository.FindAsync(book.CategoryId);
+		var category = await ReadCategoryAsync(book.CategoryId);
 		var sectionIds = copies.Select(x => x.SectionId).Distinct().ToList();
 		var shelfIds = copies.Select(x => x.ShelfId).Distinct().ToList();
 
-		var sectionQuery = await sectionRepository.GetQueryableAsync();
+		var sectionQuery = await inventory.GetSectionsAsync();
 		var sections = await AsyncExecuter.ToListAsync(sectionQuery.Where(x => sectionIds.Contains(x.Id)));
 		var sectionLookup = sections.ToDictionary(x => x.Id, x => x.SectionName ?? string.Empty);
 
-		var shelfQuery = await shelfRepository.GetQueryableAsync();
+		var shelfQuery = await shelfRepository.Value.GetQueryableAsync();
 		var shelves = await AsyncExecuter.ToListAsync(shelfQuery.Where(x => shelfIds.Contains(x.Id)));
 		var shelfLookup = shelves.ToDictionary(x => x.Id, x => x.ShelfName ?? string.Empty);
 
@@ -379,13 +383,13 @@ public partial class BookAppService(
 	public async Task<LibraryBookUpdatedResponse> PutCopiesAsync(Guid bookId, PutBookCopiesRequest input)
 	{
 		await libraryAccess.GetContextAsync();
-		await inventoryLock.AcquireAsync(CurrentTenant.Id);
-		var book = await bookRepository.GetAsync(bookId);
+		await inventoryLock.Value.AcquireAsync(CurrentTenant.Id);
+		var book = await bookRepository.Value.GetAsync(bookId);
 		await catalogueRevisions.Value.RequireCopiesAsync(book, input.ExpectedCopiesRevision);
 		var copies = NormalizeCopyItems(input.Copies);
 		await ReconcileCopiesAsync(bookId, copies);
 		book.NumberOfCopies = copies.Count;
-		await bookRepository.UpdateAsync(book, autoSave: true);
+		await bookRepository.Value.UpdateAsync(book, autoSave: true);
 		await reservationCoordinator.Value.RebalanceAsync(bookId);
 
 		return await CatalogueUpdatedResponseAsync(book, "Book copies updated successfully.");
@@ -426,7 +430,7 @@ public partial class BookAppService(
 
 	private async Task EnsureCategoryAsync(Guid categoryId)
 	{
-		var category = await categoryRepository.FindAsync(categoryId);
+		var category = await categoryRepository.Value.FindAsync(categoryId);
 		if (category == null)
 		{
 			throw LibraryException(LibraryErrorCodes.BookCategoryNotFound, "Book category was not found for the current school.");
@@ -438,7 +442,7 @@ public partial class BookAppService(
 		var normalizedIsbn = NormalizeIsbn(isbn);
 		if (normalizedIsbn.Length == 0) return;
 		var normalizedEdition = (edition ?? string.Empty).Trim().ToLower();
-		var query = await bookRepository.GetQueryableAsync();
+		var query = await bookRepository.Value.GetQueryableAsync();
 		var exists = await AsyncExecuter.AnyAsync(query.Where(x =>
 			(!ignoredBookId.HasValue || x.Id != ignoredBookId.Value) &&
 			x.Isbn.Replace("-", string.Empty).Replace(" ", string.Empty).ToUpper() == normalizedIsbn &&
@@ -480,7 +484,7 @@ public partial class BookAppService(
 		}
 
 		var accessionNumbers = copies.Select(x => x.AccessionNumber!.ToUpperInvariant()).ToList();
-		var copyQuery = await bookCopyRepository.GetQueryableAsync();
+		var copyQuery = await bookCopyRepository.Value.GetQueryableAsync();
 		var existingCopies = await AsyncExecuter.ToListAsync(copyQuery.Where(x => accessionNumbers.Contains(x.NormalizedAccessionNumber)));
 
 		var conflictingCopy = existingCopies.FirstOrDefault(x => !allowSameBookAccession || x.BookId != bookId);
@@ -497,14 +501,14 @@ public partial class BookAppService(
 		var sectionIds = copies.Select(x => x.SectionId).Distinct().ToList();
 		var shelfIds = copies.Select(x => x.ShelfId).Distinct().ToList();
 
-		var sectionQuery = await sectionRepository.GetQueryableAsync();
+		var sectionQuery = await sectionRepository.Value.GetQueryableAsync();
 		var sections = await AsyncExecuter.ToListAsync(sectionQuery.Where(x => sectionIds.Contains(x.Id)));
 		if (sections.Count != sectionIds.Count)
 		{
 			throw LibraryException(LibraryErrorCodes.SectionNotFound, "One or more selected library sections were not found.");
 		}
 
-		var shelfQuery = await shelfRepository.GetQueryableAsync();
+		var shelfQuery = await shelfRepository.Value.GetQueryableAsync();
 		var shelves = await AsyncExecuter.ToListAsync(shelfQuery.Where(x => shelfIds.Contains(x.Id)));
 		if (shelves.Count != shelfIds.Count)
 		{

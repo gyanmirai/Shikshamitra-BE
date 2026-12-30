@@ -111,6 +111,51 @@ public partial class StudentModuleDashboardApi_Tests
 	}
 
 	[Fact]
+	public async Task Dashboard_filters_and_task_selection_read_one_hierarchy_and_exclude_sibling_divisions_on_reload()
+	{
+		var actor = await SeedUserAsync();
+		DashboardAcademicPath path = null!;
+		Guid allowed = default, sibling = default;
+		await WithTenantAsync(async services =>
+		{
+			var tenant = Guid.Parse(TestAuthHandler.TestTenantId);
+			path = await CreateDashboardAcademicPathAsync(services, DateTime.UtcNow);
+			allowed = (await CreateDashboardDivisionAsync(services, path.StandardId, "Visible")).Id;
+			sibling = (await CreateDashboardDivisionAsync(services, path.StandardId, "Excluded")).Id;
+			var roles = services.GetRequiredService<IdentityRoleManager>();
+			if (!await roles.RoleExistsAsync("Principal"))
+				(await roles.CreateAsync(new IdentityRole(Guid.NewGuid(), "Principal", tenant))).Succeeded.ShouldBeTrue();
+			var users = services.GetRequiredService<IdentityUserManager>();
+			(await users.AddToRoleAsync(await users.GetByIdAsync(actor), "Principal")).Succeeded.ShouldBeTrue();
+			await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(new UserScopeAssignment(
+				Guid.NewGuid(), tenant, userId: actor, academicYearId: path.YearId, educationBoardId: path.BoardId,
+				educationMediumId: path.MediumId, educationMediumStageId: path.StageId, standardId: path.StandardId, divisionId: allowed), true);
+		});
+		using var client = AdminClient(actor, ShikshaMitraModulePermissions.Students, ShikshaMitraSubModulePermissions.StudentDashboard,
+			ShikshaMitraSubModulePermissions.StudentOnboarding, P.StudentOnboarding.View);
+		var counter = ((StudentModuleDashboardApiTestFactory)Factory).Counter;
+		var tasks = $"{Root}/admin/tasks?academicYearId={path.YearId}&standardId={path.StandardId}";
+		for (var visit = 0; visit < 2; visit++)
+		{
+			counter.Begin();
+			var filters = await client.GetFromJsonAsync<StudentModuleDashboardFiltersDto>($"{Root}/filters?academicYearId={path.YearId}", JsonOptions);
+			var commands = counter.End();
+			filters!.Boards.Single().Id.ShouldBe(path.BoardId);
+			filters.Mediums.Single().ParentId.ShouldBe(path.BoardId);
+			filters.Standards.Single().StageId.ShouldBe(path.StageId);
+			filters.Divisions.Single().Id.ShouldBe(allowed);
+			filters.Divisions.Single().ParentId.ShouldBe(path.StandardId);
+			commands.Count(sql => sql.Contains("academic_Standards", StringComparison.OrdinalIgnoreCase) &&
+				sql.Contains("academic_EducationMediumStages", StringComparison.OrdinalIgnoreCase) &&
+				sql.Contains("academic_EducationBoards", StringComparison.OrdinalIgnoreCase)).ShouldBe(1);
+			var result = await client.GetFromJsonAsync<StudentAdminDashboardTasksDto>($"{tasks}&divisionId={allowed}", JsonOptions);
+			result!.Queues.Select(queue => queue.Id).ShouldBe(["setup-overdue", "onboarding-ready"]);
+			result.Queues.ShouldAllBe(queue => queue.Count == 0);
+			(await client.GetAsync($"{tasks}&divisionId={sibling}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		}
+	}
+
+	[Fact]
 	public async Task Attendance_pending_queue_requires_owning_permission_and_supports_filtered_empty_population()
 	{
 		var id = await SeedAdminAsync(); using var denied = AdminClient(id);

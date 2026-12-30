@@ -19,8 +19,10 @@ public partial class StudentModuleDashboardAdminReader
 	{
 		var principal = context.Mode == "principal";
 		result.Description = "Admissions, decisions and recorded onboarding work in your selected academic scope.";
-		var yearCycles = (await cycles.GetQueryableAsync()).Where(c => c.TenantId == CurrentTenant.Id && c.AcademicYearId == filter.YearId);
-		var offeringQuery = (await offerings.GetQueryableAsync()).Where(o => o.TenantId == CurrentTenant.Id && yearCycles.Any(c => c.Id == o.AdmissionCycleId) &&
+		var yearCycles = (await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionCycle, Guid>>().GetQueryableAsync())
+			.Where(c => c.TenantId == CurrentTenant.Id && c.AcademicYearId == filter.YearId);
+		var offeringQuery = (await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionOffering, Guid>>().GetQueryableAsync())
+			.Where(o => o.TenantId == CurrentTenant.Id && yearCycles.Any(c => c.Id == o.AdmissionCycleId) &&
 			(!filter.BoardId.HasValue || o.BoardId == filter.BoardId) && (!filter.MediumId.HasValue || o.MediumId == filter.MediumId) && (!filter.StandardId.HasValue || o.StandardId == filter.StandardId));
 		if (context.Links.Any(l => l.Id == "inquiries"))
 		{
@@ -30,15 +32,17 @@ public partial class StudentModuleDashboardAdminReader
 				filter.Link("/student/admissions/inquiries", "open-inquiries"), P.AdmissionInquiries.View));
 			if (!principal && !summaryOnly)
 			{
+				var inquiryScope = LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryScopeAccessService>();
 				var query = (await inquiryScope.GetScopedQueryAsync()).Where(i => yearCycles.Any(c => c.Id == i.AdmissionCycleId));
 				if (filter.BoardId.HasValue || filter.MediumId.HasValue || filter.StandardId.HasValue) query = query.Where(i => offeringQuery.Any(o => o.Id == i.AdmissionOfferingId));
 				if (filter.DivisionId.HasValue)
 				{
-					var appQuery = await applications.GetQueryableAsync();
+					var appQuery = await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionApplication, Guid>>().GetQueryableAsync();
 					var caseQuery = await Setup.ScopedCasesAsync();
 					query = query.Where(i => appQuery.Any(a => a.InquiryId == i.Id && caseQuery.Any(c => c.ApplicationId == a.Id && c.DivisionId == filter.DivisionId)));
 				}
-				var reminders = await followUps.GetQueryableAsync(); var now = Clock.Now.ToUniversalTime();
+				var reminders = await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionInquiryFollowUp, Guid>>().GetQueryableAsync();
+				var now = Clock.Now.ToUniversalTime();
 				result.WorkGroups.Add(Metric("inquiryFollowUps", "Inquiry follow-ups due", await AsyncExecuter.CountAsync(query.Where(i => reminders.Any(f =>
 					f.TenantId == CurrentTenant.Id && f.InquiryId == i.Id && f.Status == AdmissionInquiryFollowUpStatus.Scheduled && f.ScheduledAt <= now))),
 					filter.Link("/student/admissions/inquiries", "inquiry-followups"), P.AdmissionInquiries.View, "warning"));
@@ -71,6 +75,7 @@ public partial class StudentModuleDashboardAdminReader
 		IQueryable<AdmissionCycle> yearCycles, IQueryable<AdmissionOffering> offeringQuery, AdmissionPipelineListInput scope,
 		AdmissionPipelineReadService pipeline, bool principal, bool canDecide)
 	{
+		var applicationScope = LazyServiceProvider.LazyGetRequiredService<AdmissionApplicationScopeAccessService>();
 		var scopedOfferings = await applicationScope.GetScopedOfferingsAsync();
 		var query = (await applicationScope.GetScopedApplicationsAsync()).Where(a => yearCycles.Any(c => c.Id == a.AdmissionCycleId) &&
 			offeringQuery.Any(o => o.Id == a.AdmissionOfferingId) && scopedOfferings.Any(o => o.Id == a.AdmissionOfferingId));
@@ -116,7 +121,7 @@ public partial class StudentModuleDashboardAdminReader
 		var unfinished = StudentOnboardingAppService.UnfinishedCases(query);
 		var now = Clock.Now.ToUniversalTime();
 		var attention = StudentOnboardingAppService.NeedingAttention(unfinished, now);
-		var studentQuery = await students.GetQueryableWithoutAutoIncludesAsync();
+		var studentQuery = await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>().GetQueryableWithoutAutoIncludesAsync();
 		var stepQuery = await LazyServiceProvider.LazyGetRequiredService<IRepository<StudentOnboardingStep, Guid>>().GetQueryableAsync();
 		var counts = await AsyncExecuter.FirstOrDefaultAsync(unfinished.GroupBy(_ => 1).Select(group => new
 		{
@@ -156,7 +161,7 @@ public partial class StudentModuleDashboardAdminReader
 		var divisions = await LazyServiceProvider.LazyGetRequiredService<IRepository<Division, Guid>>().GetQueryableAsync();
 		var users = await LazyServiceProvider.LazyGetRequiredService<IRepository<IdentityUser, Guid>>().GetQueryableAsync();
 		var rows = await AsyncExecuter.ToListAsync(from item in selected
-			join student in await students.GetQueryableWithoutAutoIncludesAsync() on item.StudentId equals student.Id
+			join student in await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>().GetQueryableWithoutAutoIncludesAsync() on item.StudentId equals student.Id
 			join standard in standards on item.IntendedStandardId equals standard.Id
 			join division in divisions on item.DivisionId equals (Guid?)division.Id into divisionRows from division in divisionRows.DefaultIfEmpty()
 			join owner in users on item.AssignedToUserId equals (Guid?)owner.Id into ownerRows from owner in ownerRows.DefaultIfEmpty()

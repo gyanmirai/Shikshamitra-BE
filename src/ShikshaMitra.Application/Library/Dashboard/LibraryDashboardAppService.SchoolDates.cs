@@ -14,9 +14,9 @@ public partial class LibraryDashboardAppService
 	{
 		var ids = requests.Where(row => row.State == LibraryReservationState.Ready).Select(row => row.Id).ToArray();
 		if (ids.Length == 0) return [];
-		var copies = await bookCopyRepository.GetQueryableAsync();
-		var issues = await issueRepository.GetQueryableAsync();
-		var holds = (await holdRepository.GetQueryableAsync()).Where(hold => hold.TenantId == CurrentTenant.Id &&
+		var copies = await inventory.GetCopiesAsync();
+		var issues = await circulation.GetLoansAsync();
+		var holds = (await circulation.GetHoldsAsync()).Where(hold =>
 			Enumerable.Contains(ids, hold.ReservationId) && hold.State == LibraryHoldState.Allocated &&
 			hold.EndedAt == null && hold.RelatedLoanId == null && copies.Any(copy => copy.Id == hold.CopyId &&
 				copy.BookId == hold.BookId && copy.TenantId == CurrentTenant.Id && copy.Status == BookCopyStatus.Reserved &&

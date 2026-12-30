@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-12-28
+updated_on: 2026-12-30
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -57,6 +57,10 @@ A missing active account or mismatched school clears the principal on this path.
 Removing the last role clears stale role claims on the next request.
 Organization memberships, custom claims and unsupported claim configurations use the native ABP contributor.
 Host requests and sign-in retain ABP behavior.
+After ABP resolves email aliases, the [token controller](../../../src/ShikshaMitra.HttpApi.Host/Controllers/StudentPortalTokenController.cs) checks for an existing username before mobile fallback only when the input could be a phone number.
+An exact numeric username takes precedence over a different portal user's phone number.
+Ordinary names proceed directly to ABP's password grant.
+The [portal access service](../../../src/ShikshaMitra.Application/Students/Portal/StudentAppAccessEnforcement.cs) checks live roles without constructing student association or restriction repositories until needed.
 The session service still evaluates the current permission catalogue, grants, denials and assignment rules separately.
 Do not reuse a context across the host and school reads.
 An empty unit of work can complete, but the access context rejects tracked changes.

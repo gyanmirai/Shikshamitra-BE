@@ -15,12 +15,12 @@ namespace ShikshaMitra.Students.Portal;
 
 [RemoteService(false)]
 public class StudentAppAccessEnforcement(
-	IRepository<StudentAppAccessRestriction, Guid> restrictions,
-	IRepository<IdentityUser, Guid> identities,
+	Lazy<IRepository<StudentAppAccessRestriction, Guid>> restrictions,
+	Lazy<IRepository<IdentityUser, Guid>> identities,
 	IdentityUserManager users,
-	IAuthenticationReader<StudentPortalAccountLink> links,
-	IAuthenticationReader<Student> students,
-	IAuthenticationReader<StudentAppAccessRestriction> eligibility,
+	Lazy<IAuthenticationReader<StudentPortalAccountLink>> links,
+	Lazy<IAuthenticationReader<Student>> students,
+	Lazy<IAuthenticationReader<StudentAppAccessRestriction>> eligibility,
 	IAuthenticationReader<IdentityUser> accounts,
 	IDataFilter dataFilter) : ApplicationService, ITransientDependency
 {
@@ -37,7 +37,7 @@ public class StudentAppAccessEnforcement(
 	}
 
 	internal async Task<IQueryable<StudentAppAccessRestriction>> GetOffRestrictionsAsync(Guid? tenantId) =>
-		(await restrictions.GetQueryableAsync()).Where(x => x.TenantId == tenantId && x.IsOff);
+		(await restrictions.Value.GetQueryableAsync()).Where(x => x.TenantId == tenantId && x.IsOff);
 
 	internal async Task<bool> IsRecipientOffAsync(Guid studentId, string accountType, string? relationship, Guid? userId)
 	{
@@ -53,9 +53,9 @@ public class StudentAppAccessEnforcement(
 		var tenantId = CurrentTenant.Id;
 		if (!tenantId.HasValue || user.TenantId != tenantId || !user.IsActive || string.IsNullOrWhiteSpace(user.Email)) return false;
 
-		var studentQuery = await students.GetQueryableAsync();
-		var linkQuery = await links.GetQueryableAsync();
-		var off = (await eligibility.GetQueryableAsync()).Where(x => x.TenantId == tenantId && x.IsOff);
+		var studentQuery = await students.Value.GetQueryableAsync();
+		var linkQuery = await links.Value.GetQueryableAsync();
+		var off = (await eligibility.Value.GetQueryableAsync()).Where(x => x.TenantId == tenantId && x.IsOff);
 		if (await AsyncExecuter.AnyAsync(from link in linkQuery
 			join student in studentQuery on link.StudentId equals student.Id
 			where link.TenantId == tenantId && student.TenantId == tenantId && link.UserId == user.Id &&
@@ -73,7 +73,7 @@ public class StudentAppAccessEnforcement(
 
 		using (dataFilter.Disable<ISoftDelete>())
 		{
-			var history = await AsyncExecuter.ToListAsync((await links.GetQueryableAsync())
+			var history = await AsyncExecuter.ToListAsync((await links.Value.GetQueryableAsync())
 				.Where(x => x.TenantId == tenantId && x.UserId == user.Id && x.AccountType == "student" && x.Relationship == "self")
 				.Select(x => x.StudentId));
 			return legacy.Any(studentId => !history.Contains(studentId));
@@ -85,11 +85,11 @@ public class StudentAppAccessEnforcement(
 	{
 		foreach (var userId in affectedUserIds.Distinct())
 		{
-			var user = await identities.FindAsync(x => x.Id == userId && x.TenantId == CurrentTenant.Id);
+			var user = await identities.Value.FindAsync(x => x.Id == userId && x.TenantId == CurrentTenant.Id);
 			if (user == null || !await IsPortalUserAsync(user) || await HasAvailableAssociationAsync(user)) continue;
 
 			user.SetProperty(SessionRevisionProperty, Guid.NewGuid().ToString("N"));
-			await identities.UpdateAsync(user);
+			await identities.Value.UpdateAsync(user);
 		}
 	}
 

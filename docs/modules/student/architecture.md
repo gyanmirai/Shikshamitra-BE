@@ -3,7 +3,7 @@ module: student
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-29
+updated_on: 2026-12-30
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -435,14 +435,22 @@ Finance mappings and commands are not modified.
 Each dashboard request verifies the active school user and persisted roles, checks exact action and visibility grants together and enforces the relevant scope.
 Task and activity readers resolve workspace access once per call.
 They validate selected paths against permitted options and still apply each owning query's scope when no path is selected.
+The Tasks request includes decision, record change and house assignment grants in the destination permission batch.
+Each queue still requires its own mode, visibility, action and selection checks.
 No role or summary result is shared across requests.
 Queries run sequentially on the request DbContext.
 The browser can retry one failed section independently.
 
 Task totals use the earliest scheduled follow-up per inquiry, one setup aggregate, the owning pending decision predicate and one dated register evaluation.
+For Admin and Principal filters, `StudentDirectoryOptionsService` projects the selected year's permitted hierarchy in one query.
+A class-wide assignment can include a class without divisions, while a division assignment exposes only its authorized branches.
+The register projection validates each class and division before `IStudentAttendanceSnapshotReader` loads the school's published calendar, applicable settings, register headers, roster candidates and observations.
+The roster query includes historical enrollment references from the selected registers and retains conflicting observations for the candidate cohort.
+The shared attendance evaluators still determine eligibility, credits and revisions.
 Queue pages still apply search, ordering and paging.
 Activity groups permitted events by milestone and local period and reads at most five recent rows across those sources.
 The directory and its Details pending summary share the registration evaluator.
+Only candidates with a newer related form layout require the profile, policy and field readers for that summary.
 It reads scoped evidence in batches of 100 eligible students, keeps the original baseline and source-year masking, and applies current form rules per student.
 Inherited inquiry versions and visible basic general fields use the same batch boundary.
 Sensitive compliance fields and related sections such as family and medical history still use their individual owner guards and readers.

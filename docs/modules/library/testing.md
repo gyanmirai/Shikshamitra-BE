@@ -3,7 +3,7 @@ module: library
 domain: testing
 content_type: Troubleshooting
 status: canonical
-updated_on: 2026-11-20
+updated_on: 2026-12-30
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -40,6 +40,26 @@ Use these tests as the first backend validation set.
 | Rollover calendar, policy state, original loan and authority | `dotnet test test/ShikshaMitra.Application.Tests --filter 'LibraryRolloverPreview_Tests|Carry_Forward_Return'` |
 
 With the isolated PostgreSQL fixture configured, run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter Migrated_Postgres_Stock_Import_Should_Roll_Back` for an actual HTTP import. It checks denied actions, full rollback after a late write failure, concurrent accepted retry, linked receipt evidence and migration rollback protection.
+
+## First Library reads
+
+Run the catalogue, dashboard and member charge tests together when changing how read services are constructed.
+
+```powershell
+dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~LibraryCatalogueReadAuthority_Tests|FullyQualifiedName~Dashboard_Finance_Position_Should_|FullyQualifiedName~LibraryFinanceExternalReceivable_Tests.Member_Charge_"
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~LibraryDashboardFinanceApi_Tests|FullyQualifiedName~LibraryCatalogueConfiguredBookApi_Tests"
+```
+
+The catalogue test switches between two schools with matching titles and borrowers and checks copies, open loans and subsequent detail reads.
+Dashboard cases verify the aggregate with Finance detail construction blocked.
+Member charge cases check exact amounts and one bounded detail read for each populated page.
+
+Use separate fresh API processes for Overview, Books, Members and for Books, Members, Overview.
+Measure the complete responses and the first subsequent book, member and charge details separately.
+Check the counts, current school, grants and balance evidence on each run.
+Keep controller construction, API latency and time to usable browser content separate.
+The two-school catalogue and roster case also checks the loan and charge identifiers in each school after changing the current tenant.
+Run the recorded-scope, rollover and Finance consumer tests when changing the shared circulation query roots.
 
 ## Catalogue configuration checks
 

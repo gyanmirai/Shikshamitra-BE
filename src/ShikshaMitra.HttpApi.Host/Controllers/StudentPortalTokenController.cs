@@ -29,7 +29,10 @@ public class StudentPortalTokenController : TokenController
 	{
 		await base.ReplaceEmailToUsernameOfInputIfNeeds(request);
 		var suppliedUsername = request.Username;
-		if (string.IsNullOrWhiteSpace(suppliedUsername) || await UserManager.FindByNameAsync(suppliedUsername) != null) return;
+		// ABP looks up the resolved username next. Only a possible mobile alias
+		// needs an earlier lookup to give an exact username precedence.
+		if (!StudentPortalLoginService.IsMobileIdentifier(suppliedUsername) ||
+			await UserManager.FindByNameAsync(suppliedUsername) != null) return;
 		var username = await PortalLogin.FindMobileUsernameAsync(suppliedUsername);
 		if (username != null) request.Username = username;
 	}

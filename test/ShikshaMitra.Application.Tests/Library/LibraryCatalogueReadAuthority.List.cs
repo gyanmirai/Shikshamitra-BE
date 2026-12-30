@@ -6,6 +6,7 @@ using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Members;
+using ShikshaMitra.Library.Shared;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Volo.Abp;
@@ -68,10 +69,33 @@ public partial class LibraryCatalogueReadAuthority_Tests
 			var books = await catalogue.GetListAsync(expected.Catalog.YearId, search: "library");
 			books.TotalCount.ShouldBe(1);
 			books.Items.Single().Id.ShouldBe(expected.Catalog.BookId);
+			books.Items.Single().NumberOfCopies.ShouldBe(1);
 
 			var members = await roster.GetListAsync(new GetLibraryMembersInput { Search = "Borrower", Role = "Student" });
 			members.TotalCount.ShouldBe(1);
 			members.Items.Single().Id.ShouldBe(expected.StudentId);
+			members.Items.Single().Statistics.CurrentIssue.ShouldBe(expected.LoanId.HasValue ? 1 : 0);
+
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var circulation = GetRequiredService<ILibraryCirculationQuery>();
+				var loans = await circulation.GetLoansAsync();
+				var charges = await circulation.GetChargesAsync();
+				(await loans.Select(row => (Guid?)row.Id).SingleOrDefaultAsync()).ShouldBe(expected.LoanId);
+				(await charges.Select(row => (Guid?)row.Id).SingleOrDefaultAsync()).ShouldBe(expected.ChargeId);
+			});
+
+			var detail = await catalogue.GetAsync(expected.Catalog.BookId);
+			detail.Category.Id.ShouldBe(expected.Catalog.CategoryId);
+			detail.Category.Name.ShouldStartWith("Reading ");
+			var copy = detail.Copies.Single();
+			copy.CopyId.ShouldBe(expected.Catalog.CopyId);
+			copy.Section.Name.ShouldBe("Main Library");
+			copy.Shelf.Name.ShouldBe("A1");
+			var borrowed = await roster.GetBorrowedBooksAsync(expected.StudentId);
+			borrowed.TotalCount.ShouldBe(expected.LoanId.HasValue ? 1 : 0);
+			if (expected.LoanId.HasValue)
+				borrowed.Items.Single().CopyId.ShouldBe(expected.Catalog.CopyId);
 		}
 	}
 

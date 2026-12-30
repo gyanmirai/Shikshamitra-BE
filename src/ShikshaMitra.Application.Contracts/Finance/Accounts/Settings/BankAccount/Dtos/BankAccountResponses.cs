@@ -7,6 +7,7 @@ public class BankAccountResponse
 {
 	public decimal? OpeningBalance { get; set; }
 	public Guid Id { get; set; }
+	public BankAccountDocumentInfo? Document { get; set; }
 	public Guid AcademicYearId { get; set; }
 	public string? Code { get; set; }
 	public Guid? AccountHeadId { get; set; }

@@ -33,7 +33,7 @@ public partial class StudentFeeStructureAppService
         public Dictionary<Guid, FeeHead> Heads { get; } = new();
     }
 
-    private IDisposable BeginAssignmentPreviewReads()
+    internal IDisposable BeginAssignmentPreviewReads()
     {
         var previous = previewReadBatch.Value;
         previewReadBatch.Value = new AssignmentPreviewReads();

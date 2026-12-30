@@ -385,6 +385,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
         // Only cash finalizes at collection. Other methods get a provisional receipt until reconciliation.
         output.ReceiptNumber.ShouldStartWith("KFE-");
         output.CollectionReference.ShouldStartWith("REC-");
+        output.Status.ShouldBe(FeeCollectionStatus.InReconciliation);
     }
 
     [Theory]

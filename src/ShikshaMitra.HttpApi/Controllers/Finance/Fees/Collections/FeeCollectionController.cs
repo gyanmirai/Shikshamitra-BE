@@ -14,18 +14,18 @@ namespace ShikshaMitra.HttpApi.Controllers.Finance.Fees.Collections;
 [ApiController]
 [Area("finance")]
 [Route("api/fee-collections")]
-public class FeeCollectionController(
-    IFeeCollectionAppService feeCollectionAppService,
-    IFeeWaiverAppService feeWaiverAppService
-) : AbpControllerBase
+public class FeeCollectionController : AbpControllerBase
 {
+    private IFeeCollectionAppService CollectionService => LazyServiceProvider.LazyGetRequiredService<IFeeCollectionAppService>();
+    private IFeeWaiverAppService WaiverService => LazyServiceProvider.LazyGetRequiredService<IFeeWaiverAppService>();
+
     [HttpGet]
     [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View)]
     [ProducesResponseType(typeof(PagedResultDto<FeeCollectionSummaryItemDto>), StatusCodes.Status200OK)]
     public Task<PagedResultDto<FeeCollectionSummaryItemDto>> GetSummaryAsync(
         [FromQuery] GetFeeCollectionSummaryInput input,
         CancellationToken cancellationToken)
-        => feeCollectionAppService.GetSummaryAsync(input, cancellationToken);
+        => CollectionService.GetSummaryAsync(input, cancellationToken);
 
     [HttpGet("export")]
     [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View)]
@@ -34,7 +34,7 @@ public class FeeCollectionController(
         [FromQuery] FeeCollectionExportRequestDto input,
         CancellationToken cancellationToken)
     {
-        var bytes = await feeCollectionAppService.ExportAsync(input, cancellationToken);
+        var bytes = await CollectionService.ExportAsync(input, cancellationToken);
 
         var isExcel   = input.Format == FeeCollectionExportFormat.Excel;
         var mimeType  = isExcel
@@ -51,7 +51,7 @@ public class FeeCollectionController(
     [ProducesResponseType(typeof(CollectFeeOutput), StatusCodes.Status201Created)]
     public async Task<IActionResult> CollectFeeAsync([FromBody] CollectFeeInput input)
     {
-        var result = await feeCollectionAppService.CollectFeeAsync(input);
+        var result = await CollectionService.CollectFeeAsync(input);
         return CreatedAtAction(
             actionName: nameof(GetStudentFeeDetailsAsync),
             routeValues: new { studentId = result.StudentId },
@@ -63,7 +63,7 @@ public class FeeCollectionController(
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public Task<List<FeeReceiptPreviewDto>> PreviewReceiptAsync(
         [FromBody] FeeReceiptPreviewInput input, CancellationToken cancellationToken)
-        => feeCollectionAppService.PreviewReceiptAsync(input, cancellationToken);
+        => CollectionService.PreviewReceiptAsync(input, cancellationToken);
 
     [HttpGet("{studentId:guid}/collect-form")]
     [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View)]
@@ -72,7 +72,7 @@ public class FeeCollectionController(
         [FromRoute] Guid studentId,
         [FromQuery] Guid academicYearId,
         CancellationToken cancellationToken)
-        => feeCollectionAppService.GetCollectFormAsync(studentId, academicYearId, cancellationToken);
+        => CollectionService.GetCollectFormAsync(studentId, academicYearId, cancellationToken);
 
     [HttpGet("{studentId:guid}/fee-details")]
     [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View)]
@@ -81,14 +81,14 @@ public class FeeCollectionController(
         [FromRoute] Guid studentId,
         [FromQuery] Guid academicYearId,
         CancellationToken cancellationToken)
-        => feeCollectionAppService.GetStudentFeeDetailsAsync(studentId, academicYearId, cancellationToken);
+        => CollectionService.GetStudentFeeDetailsAsync(studentId, academicYearId, cancellationToken);
 
     [HttpPost("waivers")]
     [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.ApplyWaiver)]
     [ProducesResponseType(typeof(FeeWaiverResultDto), StatusCodes.Status201Created)]
     public async Task<IActionResult> ApplyWaiverAsync([FromBody] ApplyFeeWaiverInput input)
     {
-        var result = await feeWaiverAppService.ApplyAsync(input);
+        var result = await WaiverService.ApplyAsync(input);
         return StatusCode(StatusCodes.Status201Created, result);
     }
 

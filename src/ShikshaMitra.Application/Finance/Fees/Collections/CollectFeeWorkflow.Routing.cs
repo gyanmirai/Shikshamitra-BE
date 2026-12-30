@@ -8,6 +8,7 @@ using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Receipts;
+using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Students;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
@@ -40,18 +41,28 @@ public partial class CollectFeeWorkflow
      var category = await RequireIncomeCategoryAsync(charge.IncomeCategoryId);
      lines.Add(new(category.Id, charge.IncomeCategoryName ?? category.Name, Money(payment.Amount)));
    }
+   var assignments = new Dictionary<Guid, StudentFeeStructure>();
+   var lateFeeCategories = new Dictionary<Guid, Guid?>();
    foreach (var payment in input.LateFeePayments.OrderBy(x => x.DueFeeId))
    {
      var due = lateFees[payment.DueFeeId];
-     var assignment = due.StudentFeeStructureId.HasValue
-       ? await studentFeeStructureRepository.GetAsync(due.StudentFeeStructureId.Value)
-       : null;
-     if (assignment == null && !input.FinanceFeeAccountId.HasValue)
-       throw new BusinessException(FinanceRoutingErrorCodes.CategoryRequired);
-     var rules = input.FinanceFeeAccountId.HasValue
-       ? await policyResolver.ResolveEffectiveRulesForAccountAsync(input.FinanceFeeAccountId.Value)
-       : await policyResolver.ResolveEffectiveRulesForStudentAsync(input.StudentId!.Value, assignment!.FeeStructureStandardId, assignment.Id);
-     var category = await RequireIncomeCategoryAsync(rules.Policy?.LateFeeIncomeCategoryId);
+     StudentFeeStructure? assignment = null;
+     if (due.StudentFeeStructureId is { } assignmentId && !assignments.TryGetValue(assignmentId, out assignment))
+     {
+       assignment = await studentFeeStructureRepository.GetAsync(assignmentId);
+       assignments.Add(assignmentId, assignment);
+     }
+     var policyKey = input.FinanceFeeAccountId ?? assignment?.Id
+       ?? throw new BusinessException(FinanceRoutingErrorCodes.CategoryRequired);
+     if (!lateFeeCategories.TryGetValue(policyKey, out var categoryId))
+     {
+       var rules = input.FinanceFeeAccountId.HasValue
+         ? await policyResolver.ResolveEffectiveRulesForAccountAsync(input.FinanceFeeAccountId.Value)
+         : await policyResolver.ResolveEffectiveRulesForStudentAsync(input.StudentId!.Value, assignment!.FeeStructureStandardId, assignment.Id);
+       categoryId = rules.Policy?.LateFeeIncomeCategoryId;
+       lateFeeCategories.Add(policyKey, categoryId);
+     }
+     var category = await RequireIncomeCategoryAsync(categoryId);
      lines.Add(new(category.Id, category.Name, Money(payment.Amount)));
    }
    var banks = new List<(Guid? Id,string? Label)>();
@@ -85,7 +96,7 @@ public partial class CollectFeeWorkflow
          .InsertAsync(new ShikshaMitra.Finance.Accounts.CashManagement.CashCollection(GuidGenerator.Create(), CurrentTenant.Id,
            input.AcademicYearId, transaction.Metadata.Id, $"collection:{transaction.Metadata.Id:N}:{index}:", null,
            receiptNumber, payer, Money(payment.Amount), record.PaymentDate,
-           CurrentUser.Id ?? throw new Volo.Abp.Authorization.AbpAuthorizationException(), input.StudentId, input.FinanceFeeAccountId, record.Id), autoSave: true);
+           CurrentUser.Id ?? throw new Volo.Abp.Authorization.AbpAuthorizationException(), input.StudentId, input.FinanceFeeAccountId, record.Id), autoSave: false);
      }
      foreach (var allocation in allocations.Where(x => x.InstrumentIndex == index))
      {
@@ -93,7 +104,8 @@ public partial class CollectFeeWorkflow
        await automaticTransactions.RecordAsync(input.AcademicYearId, line.CategoryId, line.CategoryName,
          bank.Id, bank.Label, receiptNumber, allocation.Amount, (int)payment.PaymentMethod,
          TransactionType.Income, $"collection:{transaction.Metadata.Id:N}:{index}:{allocation.CategoryIndex}",
-         transaction.Metadata.Id, input.StudentId, confirmed && payment.PaymentMethod != PaymentMethodEnum.Cash, record.PaymentDate.UtcDateTime, input.FinanceFeeAccountId);
+         transaction.Metadata.Id, input.StudentId, confirmed && payment.PaymentMethod != PaymentMethodEnum.Cash, record.PaymentDate.UtcDateTime, input.FinanceFeeAccountId,
+         autoSave: false);
      }
    }
  }

@@ -43,10 +43,12 @@ public partial class AdmissionFeeCollectionAppService
             return actual;
         }
         var rows = preparedRows ?? await Dues.GetListAsync(d => d.FinanceFeeAccountId == account.Id);
-        var metadata = await Transactions.GetListAsync(t => t.FinanceFeeAccountId == account.Id && t.Status == FeeCollectionStatus.InReconciliation);
-        var transactionIds = metadata.Select(t => t.Id).ToList();
-        var pending = await Allocations.GetListAsync(a => transactionIds.Contains(a.FeeRecordMetadataId));
-        var reconciliation = pending.GroupBy(a => a.DueFeeId).ToDictionary(g => g.Key, g => g.Sum(a => (double)a.Amount));
+        var transactionIds = (await Transactions.GetQueryableAsync())
+            .Where(t => t.FinanceFeeAccountId == account.Id && t.Status == FeeCollectionStatus.InReconciliation).Select(t => t.Id);
+        var pending = await AsyncExecuter.ToListAsync((await Allocations.GetQueryableAsync())
+            .Where(a => transactionIds.Contains(a.FeeRecordMetadataId)).GroupBy(a => a.DueFeeId)
+            .Select(group => new { DueFeeId = group.Key, Amount = group.Sum(a => a.Amount) }));
+        var reconciliation = pending.ToDictionary(row => row.DueFeeId, row => (double)row.Amount);
         var balances = await LateFees.GetBalancesAsync(rows, account.AcademicYearId, Clock.Now.Date);
         var rules = await Policies.ResolveEffectiveRulesForAccountAsync(account.Id);
         var feeHeadOrder = rules.Policy?.AllocationBasis == CollectionAllocationBasis.FeeHead

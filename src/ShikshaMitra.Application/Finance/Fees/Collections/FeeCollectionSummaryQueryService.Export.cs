@@ -3,8 +3,10 @@ using CsvHelper;
 using CsvHelper.Configuration;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.FeeCollection;
+using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace ShikshaMitra.Finance.Fees.Collections;
 
@@ -82,31 +84,32 @@ public partial class FeeCollectionSummaryQueryService
 			cell.Style.Fill.BackgroundColor = XLColor.LightBlue;
 		}
 
+		if (rows.Count > 0)
+		{
+			sheet.Cell(2, 1).InsertData(rows.Select(r => new object[]
+			{
+				r.StudentName, r.GrNumber, r.RollNumber, r.StandardDivision,
+				r.TotalFees, r.TotalConcessionAmount, r.RefundAmount, r.PaidFees, r.PendingFees,
+				r.OverdueFees, r.TotalCharges, r.PaidCharges, r.PendingCharges, GetExportStatusLabel(r.Status),
+				r.RefundChargeAmount
+			}));
+		}
 		for (var i = 0; i < rows.Count; i++)
 		{
-			var r   = rows[i];
-			var row = i + 2;
-			sheet.Cell(row, 1).Value  = r.StudentName;
-			sheet.Cell(row, 2).Value  = r.GrNumber;
-			sheet.Cell(row, 3).Value  = r.RollNumber;
-			sheet.Cell(row, 4).Value  = r.StandardDivision;
-			sheet.Cell(row, 5).Value  = r.TotalFees;
-			sheet.Cell(row, 6).Value  = r.TotalConcessionAmount;
-			sheet.Cell(row, 7).Value  = r.RefundAmount;
-			sheet.Cell(row, 8).Value  = r.PaidFees;
-			sheet.Cell(row, 9).Value  = r.PendingFees;
-			sheet.Cell(row, 10).Value = r.OverdueFees;
-			sheet.Cell(row, 11).Value = r.TotalCharges;
-			sheet.Cell(row, 12).Value = r.PaidCharges;
-			sheet.Cell(row, 13).Value = r.PendingCharges;
-			sheet.Cell(row, 14).Value = GetExportStatusLabel(r.Status);
-			sheet.Cell(row, 15).Value = r.RefundChargeAmount;
-
-			if (r.Status == FeeCollectionStatus.Overdue)
-				sheet.Row(row).Style.Fill.BackgroundColor = XLColor.LightSalmon;
+			if (rows[i].Status == FeeCollectionStatus.Overdue)
+				sheet.Range(i + 2, 1, i + 2, headers.Length).Style.Fill.BackgroundColor = XLColor.LightSalmon;
 		}
 
-		sheet.Columns().AdjustToContents();
+		// Size columns from their data instead of measuring every cell with the font engine.
+		for (var col = 0; col < headers.Length; col++)
+			sheet.Column(col + 1).Width = Math.Max(20, headers[col].Length + 4);
+		if (rows.Count > 0)
+		{
+			sheet.Column(1).Width = Math.Clamp(rows.Max(r => r.StudentName?.Length ?? 0) + 4, 24, 255);
+			sheet.Column(2).Width = Math.Clamp(rows.Max(r => r.GrNumber?.Length ?? 0) + 4, 15, 255);
+			sheet.Column(3).Width = Math.Clamp(rows.Max(r => r.RollNumber?.Length ?? 0) + 4, 15, 255);
+			sheet.Column(4).Width = Math.Clamp(rows.Max(r => r.StandardDivision?.Length ?? 0) + 4, 20, 255);
+		}
 
 		using var ms = new MemoryStream();
 		workbook.SaveAs(ms);

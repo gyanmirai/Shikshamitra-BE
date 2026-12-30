@@ -38,14 +38,16 @@ public partial class AdmissionFeeCollectionAppService
 		}
 
 		var query = await ReceiptQueryAsync(account);
-		var total = await AsyncExecuter.LongCountAsync(query);
-		if (total <= input.SkipCount) return new(total, []);
-		var receiptRows = await AsyncExecuter.ToListAsync(query.Skip(input.SkipCount).Take(input.MaxResultCount));
+		var receiptRows = await AsyncExecuter.ToListAsync(ProjectReceiptRows(query.Skip(input.SkipCount).Take(input.MaxResultCount)));
+		var total = receiptRows.Count < input.MaxResultCount && (input.SkipCount == 0 || receiptRows.Count > 0)
+			? (long)input.SkipCount + receiptRows.Count : await AsyncExecuter.LongCountAsync(query);
+		if (receiptRows.Count == 0) return new(total, []);
 		var transactionIds = receiptRows.Select(r => r.FeeCollectionTransactionId).Distinct().ToArray();
-		var transactions = await Transactions.GetListAsync(t => Enumerable.Contains(transactionIds, t.Id) &&
+		var transactions = await AsyncExecuter.ToListAsync((await Transactions.GetQueryableAsync()).Where(t => Enumerable.Contains(transactionIds, t.Id) &&
 			t.TenantId == account.TenantId && t.AcademicYearId == account.AcademicYearId &&
 			(t.FinanceFeeAccountId == account.Id ||
-			t.FinanceFeeAccountId == null && account.StudentId.HasValue && t.StudentId == account.StudentId));
+			t.FinanceFeeAccountId == null && account.StudentId.HasValue && t.StudentId == account.StudentId))
+			.Select(t => new CollectionTransactionStatus(t.Id, t.Status)));
 		return new(total, await MapReceiptsAsync(receiptRows, transactions));
 	}
 
@@ -59,12 +61,22 @@ public partial class AdmissionFeeCollectionAppService
 			.ThenByDescending(r => r.CreationTime)
 			.ThenByDescending(r => r.Id);
 
+	private sealed record CollectionTransactionStatus(Guid Id, FeeCollectionStatus Status);
+	private sealed record CollectionReceiptRow(Guid Id, Guid FeeCollectionTransactionId, string ReceiptNumber,
+		decimal TotalPaidAmount, FeeReceiptScope ReceiptScope, DateTime CreationTime, FeeReceiptVerificationStatus VerificationStatus);
+
+	private static IQueryable<CollectionReceiptRow> ProjectReceiptRows(IQueryable<FeePaymentReceipt> query) =>
+		query.Select(r => new CollectionReceiptRow(r.Id, r.FeeCollectionTransactionId, r.ReceiptNumber,
+			r.TotalPaidAmount, r.ReceiptScope, r.CreationTime, r.VerificationStatus));
+
 	private async Task<List<AdmissionCollectionReceiptDto>> MapReceiptsAsync(
-		IReadOnlyList<FeePaymentReceipt> receiptRows, IReadOnlyList<FeeRecordMetadata> transactions)
+		IReadOnlyList<CollectionReceiptRow> receiptRows, IReadOnlyList<CollectionTransactionStatus> transactions)
 	{
 		if (receiptRows.Count == 0) return [];
 		var transactionIds = receiptRows.Select(r => r.FeeCollectionTransactionId).Distinct().ToArray();
-		var methods = (await PaymentMethods.GetListAsync(p => Enumerable.Contains(transactionIds, p.FeeRecordMetadataId)))
+		var methods = (await AsyncExecuter.ToListAsync((await PaymentMethods.GetQueryableAsync())
+			.Where(p => Enumerable.Contains(transactionIds, p.FeeRecordMetadataId))
+			.Select(p => new { p.FeeRecordMetadataId, p.PaymentMethod })))
 			.ToLookup(p => p.FeeRecordMetadataId, p => p.PaymentMethod.ToString());
 		var statuses = transactions.ToDictionary(t => t.Id, t => t.Status);
 

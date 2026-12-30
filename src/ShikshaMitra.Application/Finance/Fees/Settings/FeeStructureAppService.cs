@@ -167,7 +167,10 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.Add)]
 	public async Task LockAsync(Guid id)
 	{
-		await GetScopedAsync(id);
+		var standardId = await AsyncExecuter.SingleOrDefaultAsync((await feeStructureRepository.GetQueryableAsync())
+			.Where(structure => structure.Id == id).Select(structure => (Guid?)structure.StandardId))
+			?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(FeeStructure), id);
+		await EnsureStandardScopeAsync(standardId);
 		throw new BusinessException(FeeStructureErrorCodes.InvalidConfiguration)
 			.WithData("Errors", new[] { "Review this structure and use Publish with its concurrency stamp." });
 	}
@@ -209,7 +212,7 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 				: entity;
 			await SaveClassDefaultAsync(classDefault, defaultStructure);
 		}
-		var metadata = await feeStructureMetadataRepository.GetAsync(entity.FeeStructureMetadataId);
+		var metadata = await GetMetadataReferenceAsync(entity.FeeStructureMetadataId);
 		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(metadata.AcademicYearId,
 			FinanceAuditEntityTypes.FeeStructure, entity.Id, entity.Name, FinanceAuditActions.Approve, "Fee structure published.",
 			context: replacesDefault ? new { PreviousDefaultId = existingDefaultId, ClassDefaultId = entity.Id } : null);
@@ -243,13 +246,17 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 			}
 		}
 		EnsureStamp(previous, input.ConcurrencyStamp);
-		List<FeeStructure> siblings;
+		int nextRevisionNumber;
 		using (dataFilter.Disable<ISoftDelete>())
-			siblings = await feeStructureRepository.GetListAsync(x => x.RevisionRootId == previous.RevisionRootId);
+		{
+			var revisionNumbers = (await feeStructureRepository.GetQueryableAsync())
+				.Where(x => x.RevisionRootId == previous.RevisionRootId).Select(x => x.RevisionNumber);
+			nextRevisionNumber = await AsyncExecuter.MaxAsync(revisionNumbers) + 1;
+		}
 		var candidate = ToRequest(previous);
 		await CheckAttachmentsAsync(candidate, null);
 		var entity = new FeeStructure(input.RequestId ?? GuidGenerator.Create(), CurrentTenant.Id, previous.FeeStructureMetadataId, previous.StandardId, previous.Name);
-		entity.SetRevision(previous, siblings.Max(x => x.RevisionNumber) + 1);
+		entity.SetRevision(previous, nextRevisionNumber);
 		entity.SetProperty("RevisionRequestHash", requestHash);
 		foreach (var line in candidate.FeeHeads) line.Id = null;
 		ApplyCandidate(entity, candidate);

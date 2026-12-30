@@ -292,7 +292,20 @@ public class FinanceDashboardApi_Tests(FinanceRoutingApiTestFactory factory) : S
             .IsSuccessStatusCode.ShouldBeFalse();
     }
 
-    private async Task<(Guid Year, Guid VisibleClass, Guid HiddenClass, Guid RestrictedUser)> SeedAsync(Guid tenantId)
+    [Fact]
+    public async Task Dashboard_keeps_undated_installments_in_annual_totals_without_a_month()
+    {
+        await EnsureDefaultTestUserHasTenantWideScopeAsync();
+        var (yearId, _, _, _) = await SeedAsync(TenantId, includeUndated: true);
+        var overview = await GetAndReadAsync<FinanceDashboardOverviewDto>(Overview + yearId + "&includeDetails=true");
+        var details = overview.Balances!.Details!;
+        details.Classes.Sum(row => row.Assigned).ShouldBe(details.Assigned);
+        details.FeeHeads.Sum(row => row.Assigned).ShouldBe(details.Assigned);
+        details.Months.ShouldNotBeNull();
+        details.Months.Sum(row => row.Assigned).ShouldBe(details.Assigned - 99m);
+    }
+
+    private async Task<(Guid Year, Guid VisibleClass, Guid HiddenClass, Guid RestrictedUser)> SeedAsync(Guid tenantId, bool includeUndated = false)
     {
         using var scope = Factory.Services.CreateScope();
         var services = scope.ServiceProvider;
@@ -338,6 +351,11 @@ public class FinanceDashboardApi_Tests(FinanceRoutingApiTestFactory factory) : S
             await services.GetRequiredService<IDueFeeRepository>().InsertAsync(
                 new DueFee(Guid.NewGuid(), tenantId, student.Id, head.Id, MonthEnum.June, 2025, false,
                     amount, new DateTime(2025, 6, standard.Id == visible.Id ? 1 : 2)), autoSave: true);
+
+            if (includeUndated && standard.Id == visible.Id)
+                await services.GetRequiredService<IDueFeeRepository>().InsertAsync(
+                    new DueFee(Guid.NewGuid(), tenantId, student.Id, head.Id, MonthEnum.July, 2025, true,
+                        99m, null), autoSave: true);
 
             var receiptAmount = standard.Id == visible.Id ? 25m : 75m;
             var code = "DASH-" + Guid.NewGuid().ToString("N")[..16];

@@ -15,6 +15,7 @@ using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Finance.Fees.Settings;
@@ -44,10 +45,10 @@ public partial class ReceiptBookAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ReceiptBook.Add)]
 	public async Task<ReceiptBookResponse> CreateAsync(Guid academicYearId, ReceiptBookCreateRequest input)
 	{
-		await academicYearRepository.GetAsync(academicYearId);
-		await educationBoardRepository.GetAsync(input.BoardId);
-		await educationMediumRepository.GetAsync(input.MediumId);
-		await educationMediumStageRepository.GetAsync(input.MediumStageId);
+		await EnsureExistsAsync(academicYearRepository, academicYearId);
+		await EnsureExistsAsync(educationBoardRepository, input.BoardId);
+		await EnsureExistsAsync(educationMediumRepository, input.MediumId);
+		await EnsureExistsAsync(educationMediumStageRepository, input.MediumStageId);
 
 		try
 		{
@@ -59,10 +60,8 @@ public partial class ReceiptBookAppService(
 
 			await receiptBookRepository.InsertAsync(receiptBook, autoSave: true);
 
-			var queryable = await receiptBookRepository.WithDetailsAsync(
-				x => x.EducationBoard, x => x.EducationMedium, x => x.EducationMediumStage);
-			var created = await AsyncExecuter.FirstOrDefaultAsync(queryable.Where(x => x.Id == receiptBook.Id));
-			return MapToResponse(created ?? receiptBook);
+			var created = await ReadResponseAsync(receiptBook.Id);
+			return created ?? MapToResponse(receiptBook);
 		}
 		catch (Exception ex)
 		{
@@ -75,22 +74,16 @@ public partial class ReceiptBookAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ReceiptBook.View)]
 	public async Task<ReceiptBookResponse> GetAsync(Guid receiptBookId)
 	{
-		var queryable = await receiptBookRepository.WithDetailsAsync(
-			x => x.EducationBoard, x => x.EducationMedium, x => x.EducationMediumStage);
-		var receiptBook = await AsyncExecuter.FirstOrDefaultAsync(queryable.Where(x => x.Id == receiptBookId));
-
-		if (receiptBook == null)
-			throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(ReceiptBook), receiptBookId);
-
-		return MapToResponse(receiptBook);
+		return await ReadResponseAsync(receiptBookId)
+			?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(ReceiptBook), receiptBookId);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ReceiptBook.Add)]
 	public async Task<MessageResponse> UpdateAsync(Guid receiptBookId, ReceiptBookUpdateRequest input)
 	{
-		await educationBoardRepository.GetAsync(input.BoardId);
-		await educationMediumRepository.GetAsync(input.MediumId);
-		await educationMediumStageRepository.GetAsync(input.MediumStageId);
+		await EnsureExistsAsync(educationBoardRepository, input.BoardId);
+		await EnsureExistsAsync(educationMediumRepository, input.MediumId);
+		await EnsureExistsAsync(educationMediumStageRepository, input.MediumStageId);
 
 		var receiptBook = await receiptBookRepository.GetAsync(receiptBookId);
 		receiptBook.Update(
@@ -117,6 +110,14 @@ public partial class ReceiptBookAppService(
 
 		await receiptBookRepository.DeleteAsync(book);
 		return new MessageResponse { Message = "Receipt book deleted successfully" };
+	}
+
+	// These calls validate existence only. Avoid hydrating academic hierarchy graphs.
+	private static async Task EnsureExistsAsync<TEntity>(IRepository<TEntity, Guid> repository, Guid id)
+		where TEntity : class, IEntity<Guid>
+	{
+		if (!await repository.AnyAsync(entity => entity.Id == id))
+			throw new EntityNotFoundException(typeof(TEntity), id);
 	}
 
 	private async Task<bool> HasReceiptBookConfigurationAsync(Guid receiptBookId) =>

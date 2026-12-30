@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Common;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures.Dtos;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.Standards;
 
 namespace ShikshaMitra.Finance.Fees.Settings;
 
@@ -32,16 +35,8 @@ public partial class FeeStructureMetadataAppService
 		var standards = await standardRepository.GetQueryableAsync();
 		// Parent visibility uses the same accessible child-class facts as the previous
 		// mapper; perform the scope predicate and parent existence test in SQL.
-		var classes = (from metadata in query
-			join standard in standards on metadata.AcademicMediumId equals (Guid?)standard.EducationMediumStage.EducationMediumId
-			select new MetadataClassReadRow {
-				MetadataId = metadata.Id, AcademicYearId = metadata.AcademicYearId,
-				EducationBoardId = metadata.AcademicBoardId, EducationMediumId = metadata.AcademicMediumId,
-				EducationMediumStageId = standard.EducationMediumStageId, StandardId = standard.Id, DivisionId = null,
-				Name = standard.Name, SortOrder = standard.SortOrder,
-				StageName = standard.EducationMediumStage.Name, StageSortOrder = standard.EducationMediumStage.SortOrder
-			}).ApplyUserScope(scope);
-		query = query.Where(metadata => classes.Any(c => c.MetadataId == metadata.Id));
+		var classes = MetadataClasses(query, standards).ApplyUserScope(scope);
+		query = VisibleMetadata(query, classes);
 		var structures = await feeStructureRepository.GetQueryableAsync();
 		var derived = filters.Filters.Any(x => x.Column != "name");
 		var totalCount = 0;
@@ -49,7 +44,7 @@ public partial class FeeStructureMetadataAppService
 		if (!derived)
 		{
 			totalCount = await AsyncExecuter.CountAsync(query);
-			pageQuery = query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize);
+			pageQuery = MetadataPage(query, page, pageSize);
 		}
 		else
 		{
@@ -76,18 +71,11 @@ public partial class FeeStructureMetadataAppService
 			var ids = selected.ToArray();
 			pageQuery = query.Where(x => Enumerable.Contains(ids, x.Id)).OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id);
 		}
-		var items = await AsyncExecuter.ToListAsync(pageQuery.Select(x => new FeeStructureDetailsResponse {
-			Id = x.Id, Name = x.Name, AcademicYearId = x.AcademicYearId!.Value, AcademicYearName = x.AcademicYear!.Name,
-			BoardId = x.AcademicBoardId!.Value, BoardName = x.AcademicBoard!.Type.ToString(),
-			MediumId = x.AcademicMediumId!.Value, MediumName = x.AcademicMedium!.Name,
-			ReceiptBookId = x.ReceiptBookId, ReceiptBookName = x.ReceiptBook == null ? null : x.ReceiptBook.Name
-		}));
+		var items = await AsyncExecuter.ToListAsync(ProjectMetadataPage(pageQuery));
 		var pageIds = items.Select(x => x.Id).ToArray();
-		var pageClasses = await AsyncExecuter.ToListAsync(classes.Where(c => Enumerable.Contains(pageIds, c.MetadataId)));
+		var pageClasses = await AsyncExecuter.ToListAsync(PageClasses(classes, pageIds));
 		var classesByMetadata = pageClasses.ToLookup(x => x.MetadataId);
-		var configured = await AsyncExecuter.ToListAsync(structures
-			.Where(x => Enumerable.Contains(pageIds, x.FeeStructureMetadataId) && x.FeeStructureDetails.Any())
-			.Select(x => new { x.FeeStructureMetadataId, x.StandardId }).Distinct());
+		var configured = await AsyncExecuter.ToListAsync(ConfiguredClasses(structures, pageIds));
 		var configuredByMetadata = configured.ToLookup(x => x.FeeStructureMetadataId, x => x.StandardId);
 		foreach (var item in items)
 		{
@@ -102,5 +90,54 @@ public partial class FeeStructureMetadataAppService
 			TotalCount = totalCount, CurrentPage = page, PageSize = pageSize,
 			TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize), Items = items
 		};
+	}
+
+	private static IQueryable<MetadataClassReadRow> MetadataClasses(IQueryable<FeeStructureMetadata> metadataQuery,
+		IQueryable<Standard> standards) =>
+		from metadata in metadataQuery
+		join standard in standards on metadata.AcademicMediumId equals (Guid?)standard.EducationMediumStage.EducationMediumId
+		select new MetadataClassReadRow {
+			MetadataId = metadata.Id, AcademicYearId = metadata.AcademicYearId,
+			EducationBoardId = metadata.AcademicBoardId, EducationMediumId = metadata.AcademicMediumId,
+			EducationMediumStageId = standard.EducationMediumStageId, StandardId = standard.Id, DivisionId = null,
+			Name = standard.Name, SortOrder = standard.SortOrder,
+			StageName = standard.EducationMediumStage.Name, StageSortOrder = standard.EducationMediumStage.SortOrder
+		};
+
+	private static IQueryable<FeeStructureMetadata> VisibleMetadata(IQueryable<FeeStructureMetadata> query,
+		IQueryable<MetadataClassReadRow> classes) => query.Where(metadata => classes.Any(c => c.MetadataId == metadata.Id));
+
+	private static IQueryable<FeeStructureMetadata> MetadataPage(IQueryable<FeeStructureMetadata> query, int page, int pageSize) =>
+		query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize);
+
+	private static IQueryable<FeeStructureDetailsResponse> ProjectMetadataPage(IQueryable<FeeStructureMetadata> query) =>
+		query.Select(x => new FeeStructureDetailsResponse {
+			Id = x.Id, Name = x.Name, AcademicYearId = x.AcademicYearId!.Value, AcademicYearName = x.AcademicYear!.Name,
+			BoardId = x.AcademicBoardId!.Value, BoardName = x.AcademicBoard!.Type.ToString(),
+			MediumId = x.AcademicMediumId!.Value, MediumName = x.AcademicMedium!.Name,
+			ReceiptBookId = x.ReceiptBookId, ReceiptBookName = x.ReceiptBook == null ? null : x.ReceiptBook.Name
+		});
+
+	private static IQueryable<MetadataClassReadRow> PageClasses(IQueryable<MetadataClassReadRow> classes, Guid[] pageIds) =>
+		classes.Where(c => Enumerable.Contains(pageIds, c.MetadataId));
+
+	private sealed record ConfiguredClassRow(Guid FeeStructureMetadataId, Guid StandardId);
+	private static IQueryable<ConfiguredClassRow> ConfiguredClasses(IQueryable<FeeStructure> structures, Guid[] pageIds) =>
+		structures.Where(x => Enumerable.Contains(pageIds, x.FeeStructureMetadataId) && x.FeeStructureDetails.Any())
+			.Select(x => new ConfiguredClassRow(x.FeeStructureMetadataId, x.StandardId)).Distinct();
+
+	// Prepare the ordinary catalogue shape. The actual call applies its current
+	// user scope to the class rows before checking visibility or reading results.
+	public static async Task PrepareListPlansAsync(IQueryable<FeeStructureMetadata> metadata, IQueryable<Standard> standards,
+		IQueryable<FeeStructure> structures, CancellationToken token)
+	{
+		var academicYearId = Guid.Empty;
+		Guid[] pageIds = [Guid.Empty];
+		var query = metadata.Where(x => x.AcademicYearId == academicYearId);
+		var classes = MetadataClasses(query, standards);
+		var page = MetadataPage(VisibleMetadata(query, classes), 1, 10);
+		await FeeSettingsQueryPreparation.PrepareAsync(ProjectMetadataPage(page), token);
+		await FeeSettingsQueryPreparation.PrepareAsync(PageClasses(classes, pageIds), token);
+		await FeeSettingsQueryPreparation.PrepareAsync(ConfiguredClasses(structures, pageIds), token);
 	}
 }

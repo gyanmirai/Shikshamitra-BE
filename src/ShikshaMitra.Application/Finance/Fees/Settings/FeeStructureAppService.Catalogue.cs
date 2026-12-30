@@ -43,25 +43,25 @@ public partial class FeeStructureAppService
  [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.View)]
  public async Task<FeeStructureCatalogueDto> GetCatalogueAsync(Guid feeStructureMetadataId, Guid standardId)
  {
-  var context = await GetContextAsync(feeStructureMetadataId, standardId);
+  var (scope, _) = await EnsureWorkspaceScopeAsync(feeStructureMetadataId, standardId);
   var result = new FeeStructureCatalogueDto();
   var versions = (await financePolicyVersionRepository.GetQueryableAsync())
-   .Where(v => v.AcademicYearId == context.AcademicYearId && v.Status == "Active");
+   .Where(v => v.AcademicYearId == scope.AcademicYearId!.Value && v.Status == "Active");
   // Exact current master/version joins exclude historical snapshots before materialization.
-  if (context.Permissions.GetValueOrDefault("collectionRead"))
+  if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.View))
   {
    var masters = (await collectionPolicyRepository.GetQueryableAsync())
-    .Where(p => p.AcademicYearId == context.AcademicYearId && p.Status == CollectionPolicyStatus.Active);
+    .Where(p => p.AcademicYearId == scope.AcademicYearId!.Value && p.Status == CollectionPolicyStatus.Active);
    result.Policies.AddRange(await AsyncExecuter.ToListAsync(
     from p in masters join v in versions.Where(v => v.PolicyType == "collection")
     on new { PolicyId = p.Id, Version = p.Version } equals new { v.PolicyId, Version = v.VersionNumber }
     select new FeeStructurePolicyOptionDto { Id = p.Id, Name = p.PolicyName, Family = "collection",
      VersionId = v.Id, VersionNumber = v.VersionNumber, IsCurrent = true, IsDefault = p.IsDefault }));
   }
-  if (context.Permissions.GetValueOrDefault("refundRead"))
+  if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.View))
   {
    var masters = (await refundPolicyRepository.GetQueryableAsync())
-    .Where(p => p.AcademicYearId == context.AcademicYearId && p.Status == RefundPolicyStatus.Active);
+    .Where(p => p.AcademicYearId == scope.AcademicYearId!.Value && p.Status == RefundPolicyStatus.Active);
    var refunds = await AsyncExecuter.ToListAsync(
     from p in masters join v in versions.Where(v => v.PolicyType == "refund")
     on new { PolicyId = p.Id, Version = p.Version } equals new { v.PolicyId, Version = v.VersionNumber }
@@ -78,7 +78,7 @@ public partial class FeeStructureAppService
    if (headIds.Length > 0)
    {
     var heads = await AsyncExecuter.ToListAsync((await feeHeadRepository.GetQueryableAsync())
-     .Where(head => head.AcademicYearId == context.AcademicYearId && Enumerable.Contains(headIds, head.Id))
+     .Where(head => head.AcademicYearId == scope.AcademicYearId!.Value && Enumerable.Contains(headIds, head.Id))
      .Select(head => new { head.Id, head.Name }));
     var names = heads.ToDictionary(head => head.Id, head => head.Name);
     foreach (var option in options)
@@ -109,20 +109,20 @@ public partial class FeeStructureAppService
    }
    result.Policies.AddRange(options);
   }
-  if (context.Permissions.GetValueOrDefault("prorationRead"))
+  if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.View))
   {
    var masters = (await prorationPolicyRepository.GetQueryableAsync())
-    .Where(p => p.AcademicYearId == context.AcademicYearId && p.Status == ProrationPolicyStatus.Active);
+    .Where(p => p.AcademicYearId == scope.AcademicYearId!.Value && p.Status == ProrationPolicyStatus.Active);
    result.Policies.AddRange(await AsyncExecuter.ToListAsync(
     from p in masters join v in versions.Where(v => v.PolicyType == "proration")
     on new { PolicyId = p.Id, Version = p.Version } equals new { v.PolicyId, Version = v.VersionNumber }
     select new FeeStructurePolicyOptionDto { Id = p.Id, Name = p.PolicyName, Family = "proration",
      VersionId = v.Id, VersionNumber = v.VersionNumber, IsCurrent = true, IsDefault = p.IsDefault }));
   }
-  if (context.Permissions.GetValueOrDefault("termsRead"))
+  if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_PaymentTerms.View))
   {
    result.Terms = await AsyncExecuter.ToListAsync((await paymentTermRepository.GetQueryableAsync())
-    .Where(t => t.AcademicYearId == context.AcademicYearId && t.BoardId == context.BoardId && t.Status == PaymentTermStatus.Active && !t.Versions.Any(v => v.Status == PaymentTermVersionStatus.Draft))
+    .Where(t => t.AcademicYearId == scope.AcademicYearId!.Value && t.BoardId == scope.EducationBoardId!.Value && t.Status == PaymentTermStatus.Active && !t.Versions.Any(v => v.Status == PaymentTermVersionStatus.Draft))
     .OrderBy(t => t.Name).Select(t => new FeeStructureTermOptionDto { Id = t.Id, Name = t.Name, IsDefault = t.IsDefault, IsCurrent = true,
      VersionId = t.Versions.Where(v => v.Status == PaymentTermVersionStatus.Published).OrderByDescending(v => v.VersionNumber).Select(v => v.Id).FirstOrDefault(),
      VersionNumber = t.Versions.Where(v => v.Status == PaymentTermVersionStatus.Published).OrderByDescending(v => v.VersionNumber).Select(v => v.VersionNumber).FirstOrDefault() })
@@ -136,9 +136,9 @@ public partial class FeeStructureAppService
  [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_PaymentTerms.View)]
  public async Task<FeeStructureTermOptionDto> GetTermScheduleAsync(Guid feeStructureMetadataId, Guid standardId, Guid paymentTermId, Guid versionId)
  {
-  var context = await GetContextAsync(feeStructureMetadataId, standardId);
+  var (scope, _) = await EnsureWorkspaceScopeAsync(feeStructureMetadataId, standardId);
   var row = await AsyncExecuter.FirstOrDefaultAsync((await paymentTermRepository.GetQueryableAsync())
-   .Where(t => t.Id == paymentTermId && t.AcademicYearId == context.AcademicYearId && t.BoardId == context.BoardId)
+   .Where(t => t.Id == paymentTermId && t.AcademicYearId == scope.AcademicYearId!.Value && t.BoardId == scope.EducationBoardId!.Value)
    .SelectMany(t => t.Versions.Where(v => v.Id == versionId), (t, v) => new FeeStructureTermOptionDto {
     Id = t.Id, Name = t.Name, VersionId = v.Id, VersionNumber = v.VersionNumber, IsCurrent = v.Status == PaymentTermVersionStatus.Published,
     IsDefault = t.IsDefault && v.Status == PaymentTermVersionStatus.Published,

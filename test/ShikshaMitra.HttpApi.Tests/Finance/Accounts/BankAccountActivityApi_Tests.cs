@@ -30,12 +30,29 @@ public class BankAccountActivityApi_Tests(FinanceRoutingApiTestFactory factory) 
 		(await client.GetAsync(prefix + "activity/transaction:any" + query)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await client.PostAsJsonAsync(prefix + "activity/export", new { query = new { academicYearId = Factory.SeededAcademicYearId }, format = "excel", columns = Array.Empty<object>() })).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
+	[Theory]
+	[InlineData("Finance.Accounts.IncomeTracking.View")]
+	[InlineData("Finance.Accounts.Settings.BankAccount.Add")]
+	[InlineData("ShikshaMitra.Module.Finance.Accounts")]
+	public async Task Bank_document_reads_require_exact_bank_view(string permission)
+	{
+		using var client = Restricted(permission);
+		var prefix = $"/api/bank-accounts/{Guid.NewGuid()}/document";
+		(await client.GetAsync(prefix)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await client.GetAsync(prefix + "/file")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
 	[Fact]
 	public async Task Bank_settings_view_alone_never_grants_operational_activity_or_export()
 	{
-		var response = await Client.PostAsJsonAsync($"/api/bank-accounts?academicYearId={Factory.SeededAcademicYearId}", new { bankName = "Bank activity permission test", branchName = "Branch", accountHolderName = "School", accountType = 0, accountNumber = DateTime.UtcNow.Ticks.ToString()[^14..], ifscCode = "TEST0000123" }, JsonOptions);
+		var documentBytes = System.Text.Encoding.ASCII.GetBytes("%PDF-1.7 synthetic bank proof");
+		var response = await Client.PostAsJsonAsync($"/api/bank-accounts?academicYearId={Factory.SeededAcademicYearId}", new { bankName = "Bank activity permission test", branchName = "Branch", accountHolderName = "School", accountType = 0, accountNumber = DateTime.UtcNow.Ticks.ToString()[^14..], ifscCode = "TEST0000123", document = new { fileName = "bank-proof.pdf", content = documentBytes } }, JsonOptions);
 		response.IsSuccessStatusCode.ShouldBeTrue(await response.Content.ReadAsStringAsync()); var bank = (await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("id").GetGuid();
 		using var client = Restricted("Finance.Accounts.Settings.BankAccount.View"); var prefix = $"/api/bank-accounts/{bank}/"; var query = $"?academicYearId={Factory.SeededAcademicYearId}";
+		var documentResponse = await client.GetFromJsonAsync<JsonElement>(prefix + "document", JsonOptions);
+		documentResponse.GetProperty("document").GetProperty("fileName").GetString().ShouldBe("bank-proof.pdf");
+		var download = await client.GetAsync(prefix + "document/file");
+		download.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await download.Content.ReadAsByteArrayAsync()).ShouldBe(documentBytes);
 		(await client.GetAsync(prefix + "activity" + query)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await client.GetAsync(prefix + "deposits" + query)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await client.GetAsync(prefix + "activity/transaction:any" + query)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);

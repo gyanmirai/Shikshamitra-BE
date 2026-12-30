@@ -624,6 +624,15 @@ Staff submissions outside the administrator creation path enter
 `Pending`. See the [administrator approval contract](./references/admin-request-auto-approval-contract.md).
 
 Accounts settings use `Finance.Accounts.Settings.{IncomeCategory|ExpenseCategory|BankAccount}.{View|Add|Edit|ChangeStatus|Delete}`.
+
+Bank account create and update accept one optional `document: { fileName, content }` with base64-encoded bytes.
+Allowed formats are PDF, DOCX, PNG and JPEG, up to 5 MB, validated on the server.
+Updates that omit the document preserve it. An update with `removeDocument: true` clears it.
+The account detail response returns document metadata; the bank account list does not return the document.
+`GET /api/bank-accounts/{id}/document` returns `{ document: { fileName, contentType, size } | null }`.
+`GET /api/bank-accounts/{id}/document/file` downloads the current attachment.
+Both document reads require Bank Account View and the account's tenant and academic-year scope.
+Uploads are stored in a dedicated database-backed blob container and use the existing Add/Edit permissions and account settings transaction.
 Each action is independent; module visibility and Add do not authorize Edit or ChangeStatus.
 Authenticated requests to `/api/account-heads`, including former options and CRUD routes, return HTTP 410. Category head lookups return empty options for authorized category editors. Income and Expense Category requests accept name, description, optional tags, and concurrency stamps; they do not require or accept a new Account Head mapping. Internal codes are generated on create and existing historical metadata is preserved.
 

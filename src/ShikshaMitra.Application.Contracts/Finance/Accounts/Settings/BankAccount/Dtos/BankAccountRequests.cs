@@ -35,10 +35,14 @@ public class CreateBankAccountRequest
 	public DateTimeOffset? EffectiveTo { get; set; }
 	public decimal? OpeningBalance { get; set; }
 	public string? ConcurrencyStamp { get; set; }
+	[DisableAuditing]
+	public BankAccountDocumentUpload? Document { get; set; }
 }
 
 public class UpdateBankAccountRequest : CreateBankAccountRequest
 {
+	// An omitted document leaves the existing attachment intact.
+	public bool RemoveDocument { get; set; }
 	public bool UpdateExistingUses { get; set; }
 	public int? ExpectedExistingUseCount { get; set; }
 	public string? ExistingUsesToken { get; set; }

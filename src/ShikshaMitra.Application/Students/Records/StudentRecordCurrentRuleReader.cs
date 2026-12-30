@@ -26,7 +26,7 @@ public class StudentRecordCurrentRuleReader(IStudentRepository students, IPermis
 	private async Task RefreshCoreAsync(Guid studentId, List<StudentRecordRegistrationSourceDto> sources, bool allFields, Func<string, Task<JsonObject>>? readSection, StudentRecordSectionReadScope? scope)
 	{
 		var values = new Dictionary<string, JsonObject>();
-		var canReadCompliance = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View);
+		bool? canReadCompliance = null;
 		foreach (var source in sources)
 		{
 			var referenced = allFields ? source.Definition!.Sections.SelectMany(x => x.Fields).Select(x => x.Code).ToHashSet(StringComparer.OrdinalIgnoreCase) : ReferencedFields(source);
@@ -40,7 +40,8 @@ public class StudentRecordCurrentRuleReader(IStudentRepository students, IPermis
 					// reconstructed from a differently shaped current field without guessing.
 					if (!allFields) source.CurrentValues[field.Code] = JsonSerializer.SerializeToElement<object?>(null); continue;
 				}
-				if (field.BindingKey is "Identity.AadhaarNumber" or "Identity.ApaarId" or "Identity.PenNumber" or "Identity.UdiseStudentCode" && !canReadCompliance)
+				if (IsComplianceField(field.BindingKey) && !(canReadCompliance ??=
+					await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View)))
 				{
 					source.CurrentValues[field.Code] = JsonSerializer.SerializeToElement<object?>(null); continue;
 				}
@@ -53,7 +54,7 @@ public class StudentRecordCurrentRuleReader(IStudentRepository students, IPermis
 				{
 					// Lazy lookup avoids a DI cycle: Capture's structured branches never call custom Read.
 					section = readSection != null ? await readSection(target.Value.Section) : target.Value.Section == "general" && !IsComplianceField(field.BindingKey)
-						? await ReadBasicGeneralAsync(studentId)
+						? await ReadBasicGeneralAsync(studentId, scope)
 						: JsonNode.Parse(await CaptureSectionAsync(studentId, target.Value.Section, scope))!.AsObject();
 					values[target.Value.Section] = section;
 				}
@@ -96,23 +97,50 @@ public class StudentRecordCurrentRuleReader(IStudentRepository students, IPermis
 		}
 		catch (JsonException) { return false; }
 	}
-	internal async Task<JsonObject> ReadBasicGeneralAsync(Guid studentId)
+	internal static bool NeedsBasicGeneral(AdmissionFormDto? form) =>
+		form?.Sections.Where(section => !section.IsRepeatable).SelectMany(section => section.Fields)
+			.Any(field => field.BindingType == AdmissionFormBindingType.System && !IsComplianceField(field.BindingKey) &&
+				Target(field.BindingKey ?? "")?.Section == "general") == true;
+
+	private Task<JsonObject> ReadBasicGeneralAsync(Guid studentId, StudentRecordSectionReadScope? scope)
 	{
-		var data = await AsyncExecuter.FirstAsync((await students.GetQueryableWithoutAutoIncludesAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.Id == studentId)
+		if (scope == null) return ReadBasicGeneralAsync(studentId);
+		scope.RequireContext(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
+		return scope.ReadAsync("rules:basic-general", () => ReadBasicGeneralAsync(studentId));
+	}
+
+	internal async Task PrimeBasicGeneralAsync(Dictionary<Guid, StudentRecordSectionReadScope> scopes)
+	{
+		if (scopes.Count == 0) return;
+		foreach (var (id, scope) in scopes) scope.RequireContext(id, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
+		foreach (var (id, value) in await ReadBasicGeneralBatchAsync(scopes.Keys.ToArray()))
+			await scopes[id].ReadAsync("rules:basic-general", () => Task.FromResult(value));
+	}
+
+	internal async Task<JsonObject> ReadBasicGeneralAsync(Guid studentId) =>
+		(await ReadBasicGeneralBatchAsync([studentId])).Values.Single();
+
+	private async Task<Dictionary<Guid, JsonObject>> ReadBasicGeneralBatchAsync(Guid[] ids)
+	{
+		var data = await AsyncExecuter.ToListAsync((await students.GetQueryableWithoutAutoIncludesAsync())
+			.Where(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(ids, x.Id))
 			.Select(x => new
 			{
-				x.FirstName, x.MiddleName, x.LastName, DateOfBirth = x.AdditionalDetail != null ? x.AdditionalDetail.DateOfBirth : null,
-				Gender = x.AdditionalDetail != null ? x.AdditionalDetail.Gender : null, Religion = x.AdditionalDetail != null ? x.AdditionalDetail.Religion : null,
-				MotherTongue = x.AdditionalDetail != null ? x.AdditionalDetail.MotherTongue : null, CastCategory = x.AdditionalDetail != null ? x.AdditionalDetail.CastCategory : null,
-				FamilyCast = x.AdditionalDetail != null ? x.AdditionalDetail.FamilyCast : null, Nationality = x.AdditionalDetail != null ? x.AdditionalDetail.Nationality : null,
-				BirthPlace = x.AdditionalDetail != null ? x.AdditionalDetail.BirthPlace : null, PanNo = x.AdditionalDetail != null ? x.AdditionalDetail.PanNo : null,
-				Email = x.ContactDetail != null ? x.ContactDetail.Email : null, PrimaryContactNo = x.ContactDetail != null ? x.ContactDetail.PrimaryContactNo : null, SecondaryContactNo = x.ContactDetail != null ? x.ContactDetail.SecondaryContactNo : null,
-				Address1 = x.ContactDetail != null ? x.ContactDetail.Address1 : null, Address2 = x.ContactDetail != null ? x.ContactDetail.Address2 : null,
-				Address3 = x.ContactDetail != null ? x.ContactDetail.Address3 : null, City = x.ContactDetail != null ? x.ContactDetail.City : null,
-				State = x.ContactDetail != null ? x.ContactDetail.State : null, Country = x.ContactDetail != null ? x.ContactDetail.Country : null,
-				Pincode = x.ContactDetail != null ? x.ContactDetail.Pincode : null
+				x.Id, Details = new
+				{
+					x.FirstName, x.MiddleName, x.LastName, DateOfBirth = x.AdditionalDetail != null ? x.AdditionalDetail.DateOfBirth : null,
+					Gender = x.AdditionalDetail != null ? x.AdditionalDetail.Gender : null, Religion = x.AdditionalDetail != null ? x.AdditionalDetail.Religion : null,
+					MotherTongue = x.AdditionalDetail != null ? x.AdditionalDetail.MotherTongue : null, CastCategory = x.AdditionalDetail != null ? x.AdditionalDetail.CastCategory : null,
+					FamilyCast = x.AdditionalDetail != null ? x.AdditionalDetail.FamilyCast : null, Nationality = x.AdditionalDetail != null ? x.AdditionalDetail.Nationality : null,
+					BirthPlace = x.AdditionalDetail != null ? x.AdditionalDetail.BirthPlace : null, PanNo = x.AdditionalDetail != null ? x.AdditionalDetail.PanNo : null,
+					Email = x.ContactDetail != null ? x.ContactDetail.Email : null, PrimaryContactNo = x.ContactDetail != null ? x.ContactDetail.PrimaryContactNo : null, SecondaryContactNo = x.ContactDetail != null ? x.ContactDetail.SecondaryContactNo : null,
+					Address1 = x.ContactDetail != null ? x.ContactDetail.Address1 : null, Address2 = x.ContactDetail != null ? x.ContactDetail.Address2 : null,
+					Address3 = x.ContactDetail != null ? x.ContactDetail.Address3 : null, City = x.ContactDetail != null ? x.ContactDetail.City : null,
+					State = x.ContactDetail != null ? x.ContactDetail.State : null, Country = x.ContactDetail != null ? x.ContactDetail.Country : null,
+					Pincode = x.ContactDetail != null ? x.ContactDetail.Pincode : null
+				}
 			}));
-		return JsonSerializer.SerializeToNode(data, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
+		return data.ToDictionary(row => row.Id, row => JsonSerializer.SerializeToNode(row.Details, JsonSerializerOptions.Web)!.AsObject());
 	}
 	internal static JsonElement AdmissionValue(string? bindingKey, JsonNode? node)
 	{

@@ -93,8 +93,9 @@ public class FeeCollectionStudentWithFeewiseBuilder
             .Where(f => usedFeeHeadIds.Contains(f.Id));
         var targetFeeHeads = await asyncExecuter.ToListAsync(feeHeadsQuery);
 
+        payload.Columns.Add(new() { Id = "RollNo", Label = "Roll No." });
         payload.Columns.Add(new() { Id = "StudentName", Label = "Student Name" });
-        payload.Columns.Add(new() { Id = "GRNo", Label = "GR No" });
+        payload.Columns.Add(new() { Id = "GRNo", Label = "GR No." });
         payload.Columns.Add(new() { Id = "Class", Label = "Class" });
         payload.Columns.Add(new() { Id = "Division", Label = "Division" });
 
@@ -145,6 +146,7 @@ public class FeeCollectionStudentWithFeewiseBuilder
 
             var row = new Dictionary<string, string?>
             {
+                { "RollNo", payer.RollNo?.ToString() ?? "N/A" },
                 { "StudentName", payerName },
                 { "GRNo", payer.GrNo?.ToString() ?? "N/A" },
                 { "Class", stdName },

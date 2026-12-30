@@ -82,11 +82,19 @@ These cover full/partial refunds, the original unpaid remainder, refund reversal
 eligibility, collection-form/detail status and the idempotent historical balance correction.
 The refund HTTP fixture requires a disposable loopback PostgreSQL database in
 `SHIKSHAMITRA_REFUND_TEST_DB`; never point it at an operational database.
+Use a freshly migrated disposable database for each test-host invocation. The test host
+generates temporary field-protection keys, so previously seeded encrypted synthetic records
+cannot be reused safely across separate test-host processes.
 
 `FeeRefundApi_Tests` adds explicit Cash completion on administrator creation and independent
 approval, denied Process authority including replay, invalid routing rollback, one expense and
 subledger entry after retries, previous partial refunds, approval-time annual caps and multi-receipt
 allocation ownership. Retain non-cash and historical Approved Cash payment-recording coverage.
+`FeeRefundApi_Tests.Authenticated_mobile_parent_refund_flows_through_web_approval_and_mobile_history`
+exercises real family refund preview and submission without a method, beneficiary or reason,
+then staff worklist/detail, required approval fields, cash completion or bank payout, parent
+history and an unchanged staff request. The parent approval regression also checks exact cash
+replay, changed reason/recipient conflicts and one recorded expense.
 `RefundPolicyCalculationService_Tests` covers the deprecated partial-policy flag, partial payout
 ceilings after deductions/caps, and stable zero-request errors. Actual settlement dates must represent
 the current instant rather than relabelling local clock time as UTC.

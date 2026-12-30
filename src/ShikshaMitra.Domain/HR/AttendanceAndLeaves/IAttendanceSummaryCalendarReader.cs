@@ -4,7 +4,8 @@ using System.Threading.Tasks;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-public sealed record AttendanceSummaryCalendar(AttendanceCaptureMode Mode, IReadOnlyDictionary<DateOnly, string> Holidays);
+// A null mode keeps dated capture rules for incomplete punches even when holidays agree.
+public sealed record AttendanceSummaryCalendar(AttendanceCaptureMode? Mode, IReadOnlyDictionary<DateOnly, string> Holidays);
 
 public interface IAttendanceSummaryCalendarReader
 {

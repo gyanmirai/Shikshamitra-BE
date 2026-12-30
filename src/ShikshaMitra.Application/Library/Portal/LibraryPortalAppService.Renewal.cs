@@ -14,10 +14,10 @@ public partial class LibraryPortalAppService
 	public async Task<LibraryPortalRenewPreview> PreviewRenewAsync(Guid studentId, Guid loanId)
 	{
 		var owner = await authority.ResolveAsync(studentId, Actions.Renew);
-		await loanCommands.RequirePortalLoanAsync(owner, loanId);
+		await loanCommands.Value.RequirePortalLoanAsync(owner, loanId);
 		var today = await ConfirmedSchoolDateAsync();
 		if (!today.HasValue) return new(false, null, null, null, ["The library must confirm the school calendar before online renewal."]);
-		var plan = await loanCommands.BuildRenewalPlanAsync(loanId,
+		var plan = await loanCommands.Value.BuildRenewalPlanAsync(loanId,
 			new() { AcademicYearId = owner.Facts.AcademicYearId, SchoolRenewalDate = today.Value }, owner);
 		return new(plan.CanRenew, plan.NewSchoolDueDate, today, plan.Revision, plan.BlockedReasons);
 	}
@@ -32,12 +32,12 @@ public partial class LibraryPortalAppService
 			throw new BusinessException(LibraryErrorCodes.ContextInvalid);
 		await inventoryLock.AcquireAsync(tenant);
 		var owner = await authority.ResolveAsync(studentId, Actions.Renew);
-		var saved = await loanCommands.RenewCoreAsync(loanId, new LibraryLoanRenewRequest
+		var saved = await loanCommands.Value.RenewCoreAsync(loanId, new LibraryLoanRenewRequest
 		{
 			AcademicYearId = owner.Facts.AcademicYearId, SchoolRenewalDate = input.SchoolDate, Revision = input.Revision,
 			IdempotencyKey = input.IdempotencyKey, Reason = "Renewed through My Library."
 		}, owner);
-		var loan = await loanCommands.RequirePortalLoanAsync(owner, loanId);
+		var loan = await loanCommands.Value.RequirePortalLoanAsync(owner, loanId);
 		var title = saved.Loan.BookId is Guid bookId ? (await books.FindAsync(row => row.Id == bookId && row.TenantId == tenant))?.Title : null;
 		return new(saved.Loan.Id, title, loan.AccessionNumber,
 			Confirmed(saved.Loan.SchoolIssueDate, (Shared.LibraryCivilDateProvenance)saved.Loan.IssueDateProvenance),

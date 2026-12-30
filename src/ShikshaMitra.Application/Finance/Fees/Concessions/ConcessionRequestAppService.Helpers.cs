@@ -226,7 +226,8 @@ public partial class ConcessionRequestAppService
 
 
 	internal async Task<(int? Pending, int? Reviewable)> CountDashboardConcessionsAsync(Guid academicYearId,
-		bool includePending, bool includeReviewable, (DateTime StartUtc, DateTime EndUtc)? period, CancellationToken cancellationToken)
+		bool includePending, bool includeReviewable, (DateTime StartUtc, DateTime EndUtc)? period, CancellationToken cancellationToken,
+		(DateTime StartUtc, DateTime EndUtc)? reviewCreatedPeriod = null)
 	{
 		if (!includePending && !includeReviewable) return default;
 
@@ -247,8 +248,10 @@ public partial class ConcessionRequestAppService
 		if (includeReviewable)
 		{
 			var reviewIds = await GetReviewableConcessionIdsAsync(academicYearId);
-			reviewable = await AsyncExecuter.CountAsync(requests.Where(request => reviewIds.Contains(request.Id)),
-				cancellationToken);
+			var reviews = requests.Where(request => reviewIds.Contains(request.Id));
+			if (reviewCreatedPeriod is { } range)
+				reviews = reviews.Where(request => request.CreationTime >= range.StartUtc && request.CreationTime < range.EndUtc);
+			reviewable = await AsyncExecuter.CountAsync(reviews, cancellationToken);
 		}
 		return (pending, reviewable);
 	}

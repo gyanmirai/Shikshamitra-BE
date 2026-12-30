@@ -63,12 +63,19 @@ public partial class PortalTimetableAppService_Tests
             review.Items.ShouldAllBe(row => row.DivisionId == divisionId && row.ExamId == complete.Id);
             review.Items.ShouldContain(row => row.SubjectId == submitted.SubjectId && row.Status == "submitted" && row.ExamDate == earlier);
             review.Items.ShouldContain(row => row.SubjectId == subjects[1].SubjectId && row.ExamDate == earlier);
+            var counts = await GetRequiredService<AcademicInsightsMarksReviewReader>()
+                .ReadCountsByDivisionAsync(context, time, fixture.Year.StartDate, fixture.Year.EndDate);
+            counts.Keys.ToArray().ShouldBe([divisionId]);
+            counts[divisionId].ShouldBe(2);
 
             submitted.TransitionTo(ExamMarksWorkflowStatus.Verified);
             await GetRequiredService<IRepository<ExamMarksWorkflowState, Guid>>().UpdateAsync(submitted, autoSave: true);
             var updated = await reader.ReadAsync(context, time, canReadTimetable: false, canReadLessonLogs: false, canReadMarks: true);
             updated.MarksReview!.Count.ShouldBe(1);
             updated.MarksReview.Items.Single().Status.ShouldBe("underVerification");
+            var updatedCounts = await GetRequiredService<AcademicInsightsMarksReviewReader>()
+                .ReadCountsByDivisionAsync(context, time, fixture.Year.StartDate, fixture.Year.EndDate);
+            updatedCounts[divisionId].ShouldBe(1);
         });
 
     [Fact]

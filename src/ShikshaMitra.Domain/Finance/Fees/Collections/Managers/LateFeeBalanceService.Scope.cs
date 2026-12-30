@@ -20,9 +20,10 @@ public partial class LateFeeBalanceService
 	private sealed record LateFeeStartBoundary(DateTime? Start, Dictionary<Guid, DateTime> HeadStarts)
 	{
 		public bool Allows(DueFee due) =>
-			(!Start.HasValue || due.DueDate.Date >= Start.Value.Date) &&
-			(!HeadStarts.TryGetValue(due.FeeHeadId, out var headStart) || due.DueDate.Date >= headStart) &&
-			(!due.ProrationChargeStartDate.HasValue || due.DueDate.Date >= due.ProrationChargeStartDate.Value.Date);
+			due.DueDate is { } dueDate &&
+			(!Start.HasValue || dueDate.Date >= Start.Value.Date) &&
+			(!HeadStarts.TryGetValue(due.FeeHeadId, out var headStart) || dueDate.Date >= headStart) &&
+			(!due.ProrationChargeStartDate.HasValue || dueDate.Date >= due.ProrationChargeStartDate.Value.Date);
 	}
 
 	private async Task<List<DueFee>> ReadCompleteScopeAsync(IReadOnlyCollection<DueFeeIdentity> requested, Guid yearId,

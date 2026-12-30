@@ -38,7 +38,7 @@ public partial class LateFeeBalanceService
 		}
 		// The selected heads are one applicability scope. Only explicit CustomRule overrides
 		// form a separate rule group; selecting another inherited head never multiplies a fee.
-		var groups = context.Dues.Where(d => policy.AppliesLateFeeTo(d.FeeHeadId) &&
+		var groups = context.Dues.Where(d => d.DueDate.HasValue && policy.AppliesLateFeeTo(d.FeeHeadId) &&
 			(!policy.TryGetFeeHeadOverride(d.FeeHeadId, out var rule) || rule?.OverrideMode != FeeHeadOverrideMode.NoLateFee))
 			.GroupBy(d => policy.TryGetFeeHeadOverride(d.FeeHeadId, out var rule) && rule?.OverrideMode == FeeHeadOverrideMode.CustomRule
 				? d.FeeHeadId : Guid.Empty);
@@ -58,7 +58,7 @@ public partial class LateFeeBalanceService
 					due.GetLateFeeAssessedAt() is not { } assessedAt || !context.CanRecover(assessedAt.UtcDateTime)) continue;
 				var assessmentDate = assessedAt.Date;
 				var graceDays = rules.CustomGracePeriodDays ?? policy.GracePeriodDays;
-				var exclusiveStart = due.DueDate.Date.AddDays(graceDays);
+				var exclusiveStart = due.DueDate!.Value.Date.AddDays(graceDays);
 				if (assessmentDate <= exclusiveStart) continue;
 				var hasRelevantExceptionEvidence = windowEvidence.Any(window =>
 					(window.Scope == ExceptionWindowScope.SchoolWide ||
@@ -109,11 +109,11 @@ public partial class LateFeeBalanceService
 						&& CanRecover(timestamp, date) && due.IsBillGeneratedOn(date))
 					{
 						var window = await WindowAsync(date);
-						var calculated = Calculate(new((date.Date - due.DueDate.Date).Days, before, due.OriginalAmount, before,
+						var calculated = Calculate(new((date.Date - due.DueDate!.Value.Date).Days, before, due.OriginalAmount, before,
 							due.FeeHeadId, false, rules.CustomGracePeriodDays, window?.Effect, window?.ExtensionDays, window?.Label));
-						Accept(calculated, [(due.DueDate.Date.AddDays(calculated.EffectiveGracePeriodDays), date.Date)]);
+						Accept(calculated, [(due.DueDate!.Value.Date.AddDays(calculated.EffectiveGracePeriodDays), date.Date)]);
 					}
-			var active = rows.Where(d => d.OutstandingAmount > 0m && d.DueDate.Date < asOf.Date && d.IsBillGeneratedOn(asOf)).ToList();
+			var active = rows.Where(d => d.OutstandingAmount > 0m && d.DueDate!.Value.Date < asOf.Date && d.IsBillGeneratedOn(asOf)).ToList();
 			var type = policy.TryGetFeeHeadOverride(rows[0].FeeHeadId, out var custom) && custom?.OverrideMode == FeeHeadOverrideMode.CustomRule
 				? custom.LateFeeRule?.LateFeeType ?? policy.LateFeeType : policy.LateFeeType;
 			var closedIntervals = new List<(DateTime Start, DateTime End)>();
@@ -129,7 +129,7 @@ public partial class LateFeeBalanceService
 				if (historicalWindow?.Effect == ExceptionWindowEffect.SuspendLateFeeAccrual) continue;
 				var historicalGrace = (rules.CustomGracePeriodDays ?? policy.GracePeriodDays) +
 					(historicalWindow?.Effect == ExceptionWindowEffect.ExtendGracePeriod ? historicalWindow.ExtensionDays ?? 0 : 0);
-				var start = due.DueDate.Date.AddDays(historicalGrace);
+				var start = due.DueDate!.Value.Date.AddDays(historicalGrace);
 				if (settled.Value > start) closedIntervals.Add((start, settled.Value));
 			}
 			// Historical fixed-rate recovery has its own windows. Today's prospective
@@ -145,7 +145,7 @@ public partial class LateFeeBalanceService
 				var intervals = new List<(DateTime Start, DateTime End)>(closedIntervals);
 				foreach (var due in active)
 				{
-					var start = due.DueDate.Date.AddDays(grace);
+					var start = due.DueDate!.Value.Date.AddDays(grace);
 					if (asOf.Date > start) intervals.Add((start, asOf.Date));
 				}
 				var days = CountOverdueDays(intervals);

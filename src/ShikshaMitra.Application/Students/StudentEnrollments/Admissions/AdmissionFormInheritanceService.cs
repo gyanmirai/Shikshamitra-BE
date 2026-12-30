@@ -66,6 +66,12 @@ public class AdmissionFormInheritanceService(
 		if (registration.Inheritance?.Enabled != true || !inquiryFormId.HasValue)
 			return new() { Definition = registration };
 		var inquiry = await ReadDefinitionAsync(inquiryFormId.Value);
+		return ComposePublished(registration, inquiry, requireApprovedSource, effectiveSource);
+	}
+
+	internal static AdmissionFormInheritancePreviewDto ComposePublished(AdmissionFormDto registration, AdmissionFormDto inquiry,
+		bool requireApprovedSource, AdmissionFormDto? effectiveSource)
+	{
 		if (inquiry.Status is not (AdmissionFormStatus.Published or AdmissionFormStatus.Archived))
 			throw new BusinessException(AdmissionFormInheritanceErrorCodes.IncompatibleSource, "The source Inquiry version is not published.");
 		if (effectiveSource != null) effectiveSource.ReviewedInquiryPredecessors = inquiry.ReviewedInquiryPredecessors;

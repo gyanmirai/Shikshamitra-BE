@@ -49,6 +49,8 @@ public class ReceiptReconciliationHeaderScopeApi_Tests(FinanceRoutingApiTestFact
 			await AssertAsync(Client, url, column, "greaterThan", 900, 4);
 			await AssertAsync(restricted, url, column, "greaterThan", 900, 2);
 			await AssertAsync(restricted, url, "studentName", "equals", "Header Student (456789)", 1);
+			await AssertAsync(restricted, url, "studentNameOnly", "equals", "Header Student", 1);
+			await AssertAsync(restricted, url, "grNumber", "equals", "456789", 1);
 			await AssertAsync(restricted, url, "studentName", "equals", "Header Applicant", 1);
 			await AssertAsync(restricted, url + "&search=Header%20Applicant", "studentName", "contains", "Student", 0);
 			await AssertAsync(restricted, url + "&search=456789", "studentName", "contains", "Student", 1);

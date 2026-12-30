@@ -26,6 +26,7 @@ using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms.Dtos;
 
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 
 using Volo.Abp;
 
@@ -91,13 +92,20 @@ public partial class FeeStructureAppService
 
 	private sealed record BoardCalendar(Guid Id, DateTime StartDate, DateTime EndDate);
 
-	private async Task<BoardCalendar> GetBoardCalendarAsync(Guid id) =>
+	private async Task<BoardCalendar> GetBoardCalendarAsync(Guid id)
+	{
 
-		await AsyncExecuter.SingleOrDefaultAsync((await boardRepository.GetQueryableAsync())
+		var board = await AsyncExecuter.SingleOrDefaultAsync((await boardRepository.GetQueryableAsync())
 
 			.Where(x => x.Id == id).Select(x => new BoardCalendar(x.Id, x.StartDate, x.EndDate)))
 
 		?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(ShikshaMitra.TenantSettings.EducationBoards.EducationBoard), id);
+		return board with
+		{
+			StartDate = EducationBoardCalendarDate.FromStored(board.StartDate),
+			EndDate = EducationBoardCalendarDate.FromStored(board.EndDate)
+		};
+	}
 
 
 

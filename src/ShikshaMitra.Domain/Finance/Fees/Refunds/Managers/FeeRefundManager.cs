@@ -27,7 +27,8 @@ public partial class FeeRefundManager(IFeeRefundRepository repository, IDueFeeRe
         Guid? assignmentId, Guid policyId, Guid policyVersionId, Guid receiptId, string receiptNumber,
         IReadOnlyCollection<RefundLineSpec> lines, string? method, RefundPaymentDetails? details,
         string? reason, string policySnapshot, string calculationSnapshot, string calculationHash,
-        Guid submittedBy, string idempotencyKey, Guid? replacesRequestId, Guid? financeFeeAccountId = null)
+        Guid submittedBy, string idempotencyKey, Guid? replacesRequestId, Guid? financeFeeAccountId = null,
+        bool requestedByParent = false)
     {
         await ValidateLinesAsync(studentId, assignmentId, lines, null, financeFeeAccountId, academicYearId);
         if (financeFeeAccountId.HasValue && !assignmentId.HasValue)
@@ -38,7 +39,8 @@ public partial class FeeRefundManager(IFeeRefundRepository repository, IDueFeeRe
                 throw new BusinessException(FeeRefundErrorCodes.PolicyVersionInvalid);
         }
         var request = new FeeRefundRequest(GuidGenerator.Create(), currentTenant.Id, studentId,
-            academicYearId, GenerateVoucherNumber(), method, details, reason, financeFeeAccountId: financeFeeAccountId);
+            academicYearId, GenerateVoucherNumber(), method, details, reason, financeFeeAccountId: financeFeeAccountId,
+            requestedByParent: requestedByParent);
         request.PinPolicy(assignmentId, policyId, policyVersionId, receiptId, receiptNumber,
             policySnapshot, calculationSnapshot, calculationHash);
         foreach (var line in lines)

@@ -15,7 +15,7 @@ namespace ShikshaMitra.Students.Setup;
 [Authorize, RemoteService(false)]
 public class StudentSetupAppService(
 	StudentSetupAccess access, StudentSetupVisitService visits,
-	StudentSetupConfigurationReader configuration, IRepository<AcademicYear, Guid> years) : ApplicationService, IStudentSetupAppService
+	IRepository<AcademicYear, Guid> years) : ApplicationService, IStudentSetupAppService
 {
 	public Task<StudentSetupVisitStatusDto> GetVisitStatusAsync() => visits.GetAsync();
 	public Task<StudentSetupVisitDto> RecordVisitAsync(StudentSetupVisitInput input) => visits.RecordAsync(input);
@@ -50,7 +50,7 @@ public class StudentSetupAppService(
 	{
 		var progress = StudentSetupProgress.Read(context.Year);
 		var settings = await access.ReadPermissionsAsync();
-		await configuration.ReadAsync(settings, context);
+		await LazyServiceProvider.LazyGetRequiredService<StudentSetupConfigurationReader>().ReadAsync(settings, context);
 		var readable = settings.Where(x => x.CanView).Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
 		return new() {
 			AcademicYearId = context.Year.Id, ConcurrencyStamp = context.Year.ConcurrencyStamp,

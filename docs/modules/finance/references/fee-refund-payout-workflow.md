@@ -22,6 +22,12 @@ Refund policies require a nonempty `allowedPayoutMethods` selection, persisted a
 
 Every payout command checks student scope and exact action permission. The old `/process` route remains for historical records and rejects version 1 requests. The request detail masks beneficiary fields without the sensitive payment detail permission.
 
+## Parent-origin requests
+
+Family refund submission creates a Pending request with server-assigned Parent origin. Staff and system creation retain Staff origin and their existing behavior. Origin is independent of the workflow state and remains stable across edits and approval. Historical family refund creation receipts provide the evidence for backfilling Parent origin.
+
+A new parent request can defer the method, recipient details and reason. At approval, the checker must confirm a policy-allowed method, a nonblank refund reason and the existing method-specific recipient details. Saved values from historical parent requests can be confirmed or corrected; matching masked identifiers retain their saved values under existing payment-detail protections. Approval persists the confirmed details together with the existing financial state transition. Cash still completes only with the required Process grant and valid expense routing; non-cash approval retains the later payout workflow. A failure rolls back the details and financial changes together. Family reads expose the method and the confirmed reason within existing guardian access rules, without exposing payout beneficiary information.
+
 ## Multiple source receipts and partial requests
 
 Each create/preview line may supply `sourceReceiptId`; omitted values retain the legacy `originalReceiptId` fallback. All sources must belong to the same authorized payer account, academic year and pinned assignment/policy context. Receipt settlement, allocation ownership, remaining source balance and policy eligibility are revalidated on the server. Selecting one receipt does not lock other eligible receipts. The header `originalReceiptId` remains the immutable lead reference during Pending edits and replacements; read responses add `sourceReceipts` with each source ID and receipt number.
@@ -55,6 +61,7 @@ The detail response supplies `concurrencyStamp`, required on version 1 updates; 
 The serializable update rechecks receipt-linked eligibility and the pinned policy, then replaces lines, beneficiary details, reason and calculation evidence on the same request.
 Stored student, account, academic year, original receipt and policy identity cannot be changed through the edit payload.
 Unchanged masked payment identifiers are restored from saved values only when the payout method remains the same; new identifiers undergo ordinary validation.
+For a parent-origin Pending request, omitted method, recipient details and reason retain their saved values (including null for a new request); an allocation-only edit does not confirm them on the checker's behalf.
 
 Saving keeps the request Pending, preserves the original submission, and records the editor in the update audit event. An authorized reviewer can still approve or reject after editing. The original maker remains ineligible to decide the request.
 Ordinary version 1 requests are created and submitted by the same user. Review eligibility uses their recorded creator when available, including for existing requests whose submitter field was overwritten by an edit.

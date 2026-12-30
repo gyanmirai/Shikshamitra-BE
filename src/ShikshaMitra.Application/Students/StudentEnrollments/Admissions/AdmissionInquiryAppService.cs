@@ -82,8 +82,19 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		}));
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.View)]
-	internal async Task<int> CountDashboardQueueAsync(AdmissionInquiryListInput input, ShikshaMitra.Students.Dashboard.StudentDashboardTaskDates dates) =>
-		await AsyncExecuter.CountAsync(await BuildFilteredQueryAsync(input, dates));
+	internal async Task<(int Overdue, int DueToday)> CountDashboardFollowUpsAsync(AdmissionInquiryListInput input,
+		ShikshaMitra.Students.Dashboard.StudentDashboardTaskDates dates)
+	{
+		var inquiries = await BuildFilteredQueryAsync(input);
+		// The earliest scheduled follow-up wins, even when several are due for the same inquiry.
+		var due = (await followUpRepository.GetQueryableAsync())
+			.Where(row => row.Status == AdmissionInquiryFollowUpStatus.Scheduled && row.ScheduledAt < dates.NextSchoolDay &&
+				inquiries.Any(inquiry => inquiry.Id == row.InquiryId))
+			.GroupBy(row => row.InquiryId).Select(group => group.Min(row => row.ScheduledAt));
+		var counts = await AsyncExecuter.FirstOrDefaultAsync(due.GroupBy(_ => 1)
+			.Select(group => new { Total = group.Count(), Overdue = group.Count(time => time < dates.Now) }));
+		return counts == null ? (0, 0) : (counts.Overdue, counts.Total - counts.Overdue);
+	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.View)]
 	public async Task<PagedResultDto<AdmissionInquiryDto>> GetListAsync(AdmissionInquiryListInput input)
@@ -1126,8 +1137,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 	}
 
 	private Task<AdmissionInquiry> GetInquiryAsync(Guid id) => scopeAccess.GetAsync(id);
-	private async Task<IQueryable<AdmissionInquiry>> BuildFilteredQueryAsync(AdmissionInquiryListInput input,
-		ShikshaMitra.Students.Dashboard.StudentDashboardTaskDates? taskDates = null)
+	private async Task<IQueryable<AdmissionInquiry>> BuildFilteredQueryAsync(AdmissionInquiryListInput input)
 	{
 		var creationTimeFrom = input.CreationTimeFrom.HasValue ? AdmissionOfferUtcTime.Normalize(input.CreationTimeFrom.Value) : (DateTime?)null;
 		var creationTimeBefore = input.CreationTimeBefore.HasValue ? AdmissionOfferUtcTime.Normalize(input.CreationTimeBefore.Value) : (DateTime?)null;
@@ -1254,7 +1264,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		{
 			if (input.DashboardFollowUpPriority is not ("overdue" or "dueToday") || !input.AcademicYearId.HasValue)
 				throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidInput, "Choose a valid inquiry follow-up priority and academic year.");
-			var dates = taskDates ?? await ShikshaMitra.Students.Dashboard.StudentDashboardTaskDates.ResolveAsync(
+			var dates = await ShikshaMitra.Students.Dashboard.StudentDashboardTaskDates.ResolveAsync(
 				LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Attendance.AttendancePolicyResolver>(), input.AcademicYearId.Value, Clock.Now);
 			var pending = followUpQuery.Where(f => f.Status == AdmissionInquiryFollowUpStatus.Scheduled);
 			query = input.DashboardFollowUpPriority == "overdue"

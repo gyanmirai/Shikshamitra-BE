@@ -11,6 +11,8 @@ public static class ConcessionApplicationsTable
         new Dictionary<string, FinanceTableColumn>
         {
             ["studentIdentity"] = new(FinanceTableValueType.Text),
+            ["studentName"] = new(FinanceTableValueType.Text),
+            ["grNumber"] = new(FinanceTableValueType.Text),
             ["rollNo"] = new(FinanceTableValueType.Text),
             ["classDivision"] = new(FinanceTableValueType.Text),
             ["concessionTypeName"] = new(FinanceTableValueType.Text),

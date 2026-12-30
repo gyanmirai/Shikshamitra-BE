@@ -81,6 +81,10 @@ public partial class StudentModuleDashboardApi_Tests
 		metrics["applicationsSubmitted"].ShouldBe(2, activity.ToString());
 		metrics["admissionsFinalized"].ShouldBe(1, activity.ToString());
 		metrics["setupCompleted"].ShouldBe(1, activity.ToString());
+		var today = await client.GetFromJsonAsync<JsonElement>($"{Root}/admin/activity?{scope}&includeWorkflows=false&includeConversion=false");
+		foreach (var key in new[] { "milestones", "buckets", "recent" })
+			today.GetProperty(key).GetRawText().ShouldBe(activity.GetProperty(key).GetRawText());
+		(today.TryGetProperty("conversion", out var omitted) && omitted.ValueKind != JsonValueKind.Null).ShouldBeFalse();
 		var cohort = activity.GetProperty("conversion");
 		cohort.GetProperty("inquiries").GetInt32().ShouldBe(1, activity.ToString());
 		cohort.GetProperty("submitted").GetInt32().ShouldBe(1, activity.ToString());

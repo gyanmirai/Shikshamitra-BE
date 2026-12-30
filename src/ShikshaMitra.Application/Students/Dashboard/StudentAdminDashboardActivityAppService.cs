@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -17,9 +18,8 @@ namespace ShikshaMitra.Students.Dashboard;
 [Authorize(P.Dashboard.View)]
 [Authorize(ShikshaMitraModulePermissions.Students)]
 [Authorize(ShikshaMitraSubModulePermissions.StudentDashboard)]
-public class StudentAdminDashboardActivityAppService(IStudentModuleDashboardAppService dashboard,
-	StudentAdminDashboardActivityQuery queries, AdmissionPipelineReadService pipeline,
-	StudentPrincipalEnrollmentGrowthReader enrollmentGrowth)
+public class StudentAdminDashboardActivityAppService(StudentDashboardAccess dashboard,
+	StudentAdminDashboardActivityQuery queries)
 	: ApplicationService, IStudentAdminDashboardActivityAppService
 {
 	public Task<StudentAdminDashboardActivityDto> GetAsync(StudentAdminDashboardActivityInput input) => ReadAsync(input, false);
@@ -27,34 +27,39 @@ public class StudentAdminDashboardActivityAppService(IStudentModuleDashboardAppS
 
 	private async Task<StudentAdminDashboardActivityDto> ReadAsync(StudentAdminDashboardActivityInput input, bool staff)
 	{
+		using var read = StudentProfileReadContext.BeginActorRead(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id);
 		var request = await AuthorizeAsync(input, staff);
 		var sources = await queries.MilestonesAsync(request.Filter, request.Context, module: input.Module);
 		var totals = new List<StudentAdminDashboardActivityMetricDto>();
 		var buckets = Periods(request.From, request.To, request.GroupBy);
 		var periodGroups = buckets.ToDictionary(item => item.From, _ => new List<StudentAdminDashboardActivityMetricDto>());
+		var counts = new Dictionary<(string Metric, DateOnly Period), int>();
 		var recent = new List<ActivityEvent>();
+		if (sources.Count > 0)
+		{
+			var events = MergeEvents(sources.Values, request);
+			counts = await GroupAsync(events, request);
+			if (counts.Count > 0)
+				recent = await AsyncExecuter.ToListAsync(events.OrderByDescending(row => row.OccurredAt)
+					.ThenBy(row => row.Id).ThenBy(row => row.Metric).Take(5));
+		}
 		foreach (var source in sources)
 		{
-			var events = source.Value.Where(row => row.OccurredAt >= request.Start && row.OccurredAt < request.End);
-			var counts = await GroupAsync(events, request);
-			var total = counts.Sum(row => row.Value);
+			var total = counts.Where(row => row.Key.Metric == source.Key).Sum(row => row.Value);
 			var href = OwnerListHref(source.Key, request);
 			totals.Add(new(source.Key, Label(source.Key), total, href));
 			foreach (var bucket in buckets)
-				periodGroups[bucket.From].Add(new(source.Key, Label(source.Key), counts.GetValueOrDefault(PeriodKey(bucket.From, request.GroupBy)),
+				periodGroups[bucket.From].Add(new(source.Key, Label(source.Key), counts.GetValueOrDefault((source.Key, PeriodKey(bucket.From, request.GroupBy))),
 					OwnerListHref(source.Key, request with { From = bucket.From, To = bucket.To })));
-			recent.AddRange(await AsyncExecuter.ToListAsync(events.OrderByDescending(row => row.OccurredAt)
-				.ThenBy(row => row.Id).Take(5)));
 		}
 		var result = new StudentAdminDashboardActivityDto
 		{
 			GeneratedAt = Clock.Now,
 			From = request.From, To = request.To, GroupBy = request.GroupBy, Milestones = totals,
 			Buckets = buckets.Select(bucket => new StudentAdminDashboardActivityBucketDto(bucket.From, bucket.To, periodGroups[bucket.From])).ToList(),
-			Recent = recent.OrderByDescending(row => row.OccurredAt).ThenBy(row => row.Id).ThenBy(row => row.Metric, StringComparer.Ordinal)
-				.Take(5).Select(row => Row(row, request.Filter)).ToList()
+			Recent = recent.Select(row => Row(row, request.Filter)).ToList()
 		};
-		if (!staff && input.Module != "onboarding" && Has(request.Context, "inquiries") && Has(request.Context, "applications"))
+		if (!staff && input.IncludeConversion && input.Module != "onboarding" && Has(request.Context, "inquiries") && Has(request.Context, "applications"))
 		{
 			var cohort = await queries.CohortAsync(request.Filter, request.Start, request.End, request.AsOf);
 			var values = await AsyncExecuter.FirstOrDefaultAsync(cohort.GroupBy(_ => 1).Select(rows => new
@@ -68,7 +73,7 @@ public class StudentAdminDashboardActivityAppService(IStudentModuleDashboardAppS
 				inquiries == 0 ? null : Math.Round(100m * finalized / inquiries, 1), request.AsOf);
 		}
 		if (input.Module != "onboarding" && (input.IncludeWorkflows ?? request.GroupBy != "day") && Has(request.Context, "applications"))
-			result.Workflows = await pipeline.GetAdminWorkflowStagesAsync(new AdmissionPipelineListInput
+			result.Workflows = await LazyServiceProvider.LazyGetRequiredService<AdmissionPipelineReadService>().GetAdminWorkflowStagesAsync(new AdmissionPipelineListInput
 			{
 				AcademicYearId = request.Filter.YearId, BoardId = request.Filter.BoardId, MediumId = request.Filter.MediumId,
 				StandardId = request.Filter.StandardId, DivisionId = request.Filter.DivisionId
@@ -81,16 +86,14 @@ public class StudentAdminDashboardActivityAppService(IStudentModuleDashboardAppS
 
 	private async Task<PagedResultDto<StudentAdminDashboardActivityRowDto>> ReadMetricAsync(string metric, StudentAdminDashboardActivityInput input, bool staff)
 	{
+		using var read = StudentProfileReadContext.BeginActorRead(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id);
 		var request = await AuthorizeAsync(input, staff);
 		if (input.SkipCount < 0 || input.MaxResultCount is < 1 or > 100) throw InvalidInput();
 		if (metric == "all")
 		{
 			var all = await queries.MilestonesAsync(request.Filter, request.Context, module: input.Module);
 			if (all.Count == 0) throw new AbpAuthorizationException();
-			// Every source projects the same compact row; the union preserves distinct milestone events.
-			var merged = all.Values.Select(query => query.Where(row => row.OccurredAt >= request.Start && row.OccurredAt < request.End))
-				.Aggregate((left, right) => left.Concat(right));
-			return await ReadPageAsync(merged, input, request.Filter);
+			return await ReadPageAsync(MergeEvents(all.Values, request), input, request.Filter);
 		}
 		var events = await MetricQueryAsync(metric, request);
 		return await ReadPageAsync(events, input, request.Filter);
@@ -100,17 +103,18 @@ public class StudentAdminDashboardActivityAppService(IStudentModuleDashboardAppS
 	[Authorize(ShikshaMitraSubModulePermissions.Records)]
 	public async Task<StudentPrincipalEnrollmentGrowthDto> GetPrincipalEnrollmentGrowthAsync(StudentAdminDashboardActivityInput input)
 	{
-		var request = await AuthorizeAsync(input);
+		var request = await AuthorizeAsync(input, staff: false);
 		if (request.Context.Mode != "principal" || !Has(request.Context, "directory")) throw new AbpAuthorizationException();
-		return await enrollmentGrowth.ReadAsync(request.Filter, request.Options, request.From, request.To, request.GroupBy,
+		var options = request.Options ?? await dashboard.FiltersAsync(request.Context, request.Filter.YearId);
+		return await LazyServiceProvider.LazyGetRequiredService<StudentPrincipalEnrollmentGrowthReader>()
+			.ReadAsync(request.Filter, options, request.From, request.To, request.GroupBy,
 			Periods(request.From, request.To, request.GroupBy), request.AsOf);
 	}
 
 	// Owner list presets reuse the exact metric population before their existing filters and pagination.
 	internal async Task<IQueryable<Guid>> GetMetricIdsAsync(string metric, StudentAdminDashboardActivityInput input)
 	{
-		var context = await dashboard.GetContextAsync();
-		var request = await AuthorizeAsync(input, context.IsCommonStaff);
+		var request = await AuthorizeAsync(input, staff: null);
 		return (await MetricQueryAsync(metric, request)).Select(row => row.Id).Distinct();
 	}
 
@@ -144,42 +148,38 @@ public class StudentAdminDashboardActivityAppService(IStudentModuleDashboardAppS
 		return new(total, rows.Select(row => Row(row, filter)).ToList());
 	}
 
-	private async Task<Dictionary<DateOnly, int>> GroupAsync(IQueryable<ActivityEvent> events, Request request)
+	private static IQueryable<ActivityEvent> MergeEvents(IEnumerable<IQueryable<ActivityEvent>> sources, Request request) =>
+		sources.Select(query => query.Where(row => row.OccurredAt >= request.Start && row.OccurredAt < request.End))
+			.Aggregate((left, right) => left.Concat(right));
+
+	private async Task<Dictionary<(string Metric, DateOnly Period), int>> GroupAsync(IQueryable<ActivityEvent> events, Request request)
 	{
 		var offset = (int)AdmissionAssessmentSchedulingService.SchoolTimeZone().BaseUtcOffset.TotalMinutes;
 		var monthly = request.GroupBy == "month";
 		var grouped = await AsyncExecuter.ToListAsync(events.GroupBy(row => new
 		{
+			row.Metric,
 			row.OccurredAt.AddMinutes(offset).Year,
 			row.OccurredAt.AddMinutes(offset).Month,
 			Day = monthly ? 1 : row.OccurredAt.AddMinutes(offset).Day
-		}).Select(group => new { group.Key.Year, group.Key.Month, group.Key.Day, Count = group.Count() }));
-		return grouped.GroupBy(row => PeriodKey(new DateOnly(row.Year, row.Month, row.Day), request.GroupBy))
+		}).Select(group => new { group.Key.Metric, group.Key.Year, group.Key.Month, group.Key.Day, Count = group.Count() }));
+		return grouped.GroupBy(row => (row.Metric, PeriodKey(new DateOnly(row.Year, row.Month, row.Day), request.GroupBy)))
 			.ToDictionary(group => group.Key, group => group.Sum(row => row.Count));
 	}
 
-	private async Task<Request> AuthorizeAsync(StudentAdminDashboardActivityInput input, bool staff = false)
+	private async Task<Request> AuthorizeAsync(StudentAdminDashboardActivityInput input, bool? staff)
 	{
 		if (input.AcademicYearId == Guid.Empty) throw InvalidInput();
 		if (input.Module is not (null or "all" or "admissions" or "onboarding")) throw InvalidInput();
 		await AuthorizationService.CheckAsync(P.Dashboard.View);
 		await AuthorizationService.CheckAsync(ShikshaMitraModulePermissions.Students);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubModulePermissions.StudentDashboard);
-		var context = await dashboard.GetContextAsync();
-		if (!CurrentTenant.Id.HasValue || (staff ? !context.IsCommonStaff : context.Mode is not ("admin" or "principal"))) throw new AbpAuthorizationException();
-		if (staff && !context.Links.Any(link => link.Id is "inquiries" or "applications" or "onboarding")) throw new AbpAuthorizationException();
-		var options = staff ? await dashboard.GetStaffFiltersAsync(input.AcademicYearId) : await dashboard.GetFiltersAsync(input.AcademicYearId);
-		if (input.BoardId.HasValue && !options.Boards.Any(x => x.Id == input.BoardId) ||
-			input.MediumId.HasValue && !options.Mediums.Any(x => x.Id == input.MediumId &&
-				(!input.BoardId.HasValue || x.ParentId == input.BoardId)) ||
-			input.StandardId.HasValue && !options.Standards.Any(x => x.Id == input.StandardId &&
-				(!input.MediumId.HasValue || x.ParentId == input.MediumId) &&
-				(!input.BoardId.HasValue || options.Mediums.Any(m => m.Id == x.ParentId && m.ParentId == input.BoardId))) ||
-			input.DivisionId.HasValue && !options.Divisions.Any(x => x.Id == input.DivisionId &&
-				options.Standards.Any(s => s.Id == x.ParentId && (!input.StandardId.HasValue || s.Id == input.StandardId) &&
-					(!input.MediumId.HasValue || s.ParentId == input.MediumId) &&
-					(!input.BoardId.HasValue || options.Mediums.Any(m => m.Id == s.ParentId && m.ParentId == input.BoardId)))))
-			throw InvalidInput();
+		var context = await dashboard.WorkspaceAsync(input.AcademicYearId, staff);
+		if (context.IsCommonStaff && !context.Links.Any(link => link.Id is "inquiries" or "applications" or "onboarding"))
+			throw new AbpAuthorizationException();
+		var filter = new StudentModuleDashboardFilter(input.AcademicYearId, input.BoardId, input.MediumId, input.StandardId, input.DivisionId);
+		var options = filter.HasSelection ? await dashboard.FiltersAsync(context, filter.YearId) : null;
+		if (options != null && !filter.Matches(options)) throw InvalidInput();
 		var now = Clock.Now.ToUniversalTime();
 		var from = input.From ?? input.To ?? AdmissionReportCriteria.LocalDate(now);
 		var to = input.To ?? from;
@@ -187,7 +187,7 @@ public class StudentAdminDashboardActivityAppService(IStudentModuleDashboardAppS
 		var group = input.GroupBy ?? (from == to ? "day" : "week");
 		if (group is not ("day" or "week" or "month")) throw InvalidInput();
 		var (start, end) = AdmissionReportCriteria.LocalWindow(new AdmissionReportInput { From = from, To = to });
-		return new(context, options, new(input.AcademicYearId, input.BoardId, input.MediumId, input.StandardId, input.DivisionId),
+		return new(context, options, filter,
 			from, to, group, start!.Value, end!.Value, now);
 	}
 
@@ -244,6 +244,6 @@ public class StudentAdminDashboardActivityAppService(IStudentModuleDashboardAppS
 	private static string Label(string metric) => Labels[metric];
 	private static bool Has(StudentModuleDashboardContextDto context, string link) => context.Links.Any(row => row.Id == link);
 	private static BusinessException InvalidInput() => new("Students:Admissions:InvalidReport");
-	private sealed record Request(StudentModuleDashboardContextDto Context, StudentModuleDashboardFiltersDto Options, StudentModuleDashboardFilter Filter,
+	private sealed record Request(StudentModuleDashboardContextDto Context, StudentModuleDashboardFiltersDto? Options, StudentModuleDashboardFilter Filter,
 		DateOnly From, DateOnly To, string GroupBy, DateTime Start, DateTime End, DateTime AsOf);
 }

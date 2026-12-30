@@ -739,6 +739,11 @@ public partial class LibraryNotificationRecipientAccess_Tests : ShikshaMitraAppl
 		{
 			if (type == typeof(IPermissionChecker)) return _checker;
 			if (type == typeof(IEmailSender)) return Sender;
+			// Keep deferred notification reads on this fixture's actor and clock.
+			if (type == typeof(Lazy<LibraryNotificationReminderService>)) return new Lazy<LibraryNotificationReminderService>(Get<LibraryNotificationReminderService>);
+			if (type == typeof(Lazy<ILibraryNotificationReminderEligibility>)) return new Lazy<ILibraryNotificationReminderEligibility>(Get<ILibraryNotificationReminderEligibility>);
+			if (type == typeof(Lazy<LibraryFineReminderEvidenceReader>)) return new Lazy<LibraryFineReminderEvidenceReader>(Get<LibraryFineReminderEvidenceReader>);
+			if (type == typeof(Lazy<ILibraryFineReminderEvidenceReader>)) return new Lazy<ILibraryFineReminderEvidenceReader>(Get<ILibraryFineReminderEvidenceReader>);
 			if (type == typeof(ILibraryNotificationAuthorityService)) return GetService(typeof(LibraryNotificationAuthorityService));
 			if (type == typeof(ILibraryNotificationRecipientResolver)) return GetService(typeof(LibraryNotificationRecipientResolver));
 			if (type == typeof(ILibraryNotificationReminderEligibility)) return GetService(typeof(LibraryNotificationReminderEligibility));

@@ -118,7 +118,7 @@ public partial class MobileFinanceReadService
 		var names=(await heads.GetListAsync(x=>Enumerable.Contains(headIds,x.Id),cancellationToken:cancellationToken)).ToDictionary(x=>x.Id,x=>x.Name);
 		var pending = await PendingPrincipalAsync(studentId,academicYearId,cancellationToken);
 		return rows.OrderBy(x=>x.ScheduleDueDate??x.DueDate).ThenBy(x=>x.Id).Select(x=>new MobileFinanceInstallment(x.Id,x.PaymentTermInstallmentId,x.GetDisplayInstallmentLabel(),x.FeeHeadId,names.GetValueOrDefault(x.FeeHeadId,string.Empty),
-			DateOnly.FromDateTime(x.ScheduleDueDate??x.DueDate),x.DemandDate.HasValue?DateOnly.FromDateTime(x.DemandDate.Value):null,
+			(x.ScheduleDueDate ?? x.DueDate) is { } dueDate ? DateOnly.FromDateTime(dueDate) : null,x.DemandDate.HasValue?DateOnly.FromDateTime(x.DemandDate.Value):null,
 			MobileFinanceProjection.Money(x.OriginalAmount),MobileFinanceProjection.Money(x.AppliedPaymentAmount),MobileFinanceProjection.Money(x.OutstandingAmount),
    MobileFinanceProjection.Money(pending.GetValueOrDefault(x.Id)),MobileFinanceProjection.Money(x.ConcessionAmount),MobileFinanceProjection.Money(x.RefundedAmount),
 			DueFeeCollectionStatusResolver.Resolve(x,clock.Now,Convert.ToDouble(pending.GetValueOrDefault(x.Id))).ToString())

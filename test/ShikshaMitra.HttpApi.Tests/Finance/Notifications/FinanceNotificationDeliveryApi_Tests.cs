@@ -198,6 +198,8 @@ public sealed class FinanceNotificationDeliveryApi_Tests
 				scheduleDueDate: today.AddDays(3)), autoSave: true);
 			await dues.InsertAsync(new DueFee(Guid.NewGuid(), School, child, headId, MonthEnum.June, today.Year, false, 100m,
 				today.AddDays(-4)), autoSave: true);
+			await dues.InsertAsync(new DueFee(Guid.NewGuid(), School, child, headId, MonthEnum.December, today.Year, false, 100m,
+				null, scheduleSource: ScheduleSource.PaymentTerm, demandDate: today.AddDays(-30)), autoSave: true);
 		});
 		(await ScanRemindersAsync(factory, clock)).ShouldBe(0);
 		await ConfigureAsync(staff, DueSoon);

@@ -16,6 +16,9 @@ public partial class AccountsActivityAppService
             ["reference"] = (Expression<Func<WorkspaceRecord, string>>)(x => x.Reference),
             ["studentIdentity"] = (Expression<Func<WorkspaceRecord, string>>)(x => x.StudentId == null && x.FinanceFeeAccountId == null ? "" :
                 x.StudentName + (x.GrNumber == "" ? "" : " (" + x.GrNumber + ")")),
+            ["studentName"] = (Expression<Func<WorkspaceRecord, string>>)(x => x.StudentId == null && x.FinanceFeeAccountId == null ? "" : x.StudentName),
+            ["grNumber"] = (Expression<Func<WorkspaceRecord, string>>)(x => x.GrNumber),
+            ["rollNumber"] = (Expression<Func<WorkspaceRecord, int?>>)(x => x.RollNumber),
             ["classDivision"] = (Expression<Func<WorkspaceRecord, string>>)(x => x.ClassDivision),
             ["counterparty"] = (Expression<Func<WorkspaceRecord, string>>)(x => x.Counterparty),
             ["source"] = (Expression<Func<WorkspaceRecord, string>>)(x => x.Source),
@@ -33,6 +36,7 @@ public partial class AccountsActivityAppService
     {
         public Guid Id { get; set; }
         public string GrNumber { get; set; } = "";
+        public int? RollNumber { get; set; }
         public string ClassDivision { get; set; } = "";
     }
 
@@ -59,6 +63,9 @@ public partial class AccountsActivityAppService
                {
                    Id = student.Id,
                    GrNumber = student.GrNumber ?? (student.GrNo.HasValue ? student.GrNo!.Value.ToString() : ""),
+                   RollNumber = enrollmentQuery.Where(x => x.StudentId == student.Id && x.AcademicYearId == academicYearId)
+                       .OrderByDescending(x => x.IsActive).ThenByDescending(x => x.CreationTime).ThenByDescending(x => x.Id)
+                       .Select(x => x.RollNumber).FirstOrDefault() ?? (student.AcademicYearId == academicYearId ? student.RollNo : null),
                    ClassDivision = standard == null && division == null ? "" :
                        (standard == null ? "—" : standard.Name) + " - " + (division == null ? "—" : division.Name)
                };
@@ -77,6 +84,7 @@ public partial class AccountsActivityAppService
             Source = row.Source, Status = row.Status, Amount = row.Amount, Date = row.Date,
             // Coalesce columns from the outer join; DTO-to-null comparisons cannot translate to SQL.
             GrNumber = profile.GrNumber ?? "",
+            RollNumber = profile.RollNumber,
             ClassDivision = profile.ClassDivision ?? ""
         };
 }

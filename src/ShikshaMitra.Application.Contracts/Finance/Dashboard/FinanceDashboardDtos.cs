@@ -11,9 +11,11 @@ namespace ShikshaMitra.Finance.Dashboard;
 public interface IFinanceDashboardAppService : IApplicationService
 {
     Task<FinanceDashboardOverviewDto> GetOverviewAsync(Guid academicYearId, DateOnly? from = null,
-        DateOnly? to = null, CancellationToken cancellationToken = default, FinanceDashboardFilter? filter = null, bool roleView = false);
+        DateOnly? to = null, CancellationToken cancellationToken = default, FinanceDashboardFilter? filter = null, bool roleView = false, bool includeDetails = false);
     Task<FinanceDashboardActivityDto> GetActivityAsync(Guid academicYearId, DateOnly from, DateOnly to,
         CancellationToken cancellationToken = default, FinanceDashboardFilter? filter = null, bool roleView = false);
+    Task<IReadOnlyList<FinanceDashboardWorkDto>> GetChecklistAsync(Guid academicYearId, DateOnly from, DateOnly to,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record FinanceDashboardFilter(Guid? BoardId, Guid? MediumId, Guid? ClassId, Guid? DivisionId)
@@ -36,7 +38,19 @@ public record FinanceDashboardBalancesDto(decimal Outstanding, decimal Overdue, 
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<FinanceDashboardAgingBucketDto>? OverdueAging { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FinanceDashboardFeeDetailsDto? Details { get; init; }
 }
+
+public record FinanceDashboardFeeGroupDto(Guid? ClassId, Guid? BoardId, Guid? MediumId,
+    string Name, string? BoardMedium, decimal Assigned, decimal Collected, decimal Outstanding, decimal Overdue);
+
+public record FinanceDashboardFeeDetailsDto(decimal Assigned, decimal Collected,
+    IReadOnlyList<FinanceDashboardFeeGroupDto> Classes, IReadOnlyList<FinanceDashboardFeeGroupDto> FeeHeads,
+    decimal? ConcessionsApplied, decimal? AdjustmentsApplied, decimal? ChargesPosted, decimal? WaiversApplied,
+    decimal? PendingConcessions = null, decimal? PendingAdjustments = null, decimal? PendingCharges = null,
+    decimal? PendingWaivers = null,
+    IReadOnlyList<FinanceDashboardFeeGroupDto>? Months = null);
 
 public sealed record FinanceDashboardAgingBucketDto(int MinimumDaysOverdue, int? MaximumDaysOverdue,
     decimal Outstanding);
@@ -61,7 +75,17 @@ public record FinanceDashboardActivityDto(decimal? ConfirmedFees, int? ReceiptCo
     public decimal? PaidRefunds { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? YearWideAccounts { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? PendingVerificationCount { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public decimal? PendingVerificationAmount { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<FinanceDashboardAccountMonthDto>? AccountMonths { get; init; }
+    public IReadOnlyList<FinanceDashboardAccountCategoryDto>? AccountCategories { get; init; }
 }
+
+public record FinanceDashboardAccountMonthDto(int Year, int Month, decimal? Income, decimal? Expenses);
+public record FinanceDashboardAccountCategoryDto(string Name, decimal? Income, decimal? Expenses);
 
 public record FinanceDashboardDayDto(DateOnly Date, decimal Amount);
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Examination.Exams;
@@ -22,9 +23,7 @@ public class AcademicInsightsStudentReader(IStudentRepository students, StudentS
 	public async Task<AcademicInsightSectionDto> ReadAsync(AcademicInsightsContext c)
 	{
 		var divisions = c.DivisionIds; var standards = c.StandardIds;
-		var pupils = (await studentScope.ApplyCurrentUserScopeAsync(await students.GetQueryableWithoutAutoIncludesAsync())).Where(x => x.TenantId == c.TenantId &&
-			x.AcademicYearId == c.Input.AcademicYearId && x.AcademicBoardId == c.Input.BoardId && x.AcademicMediumId == c.Input.EducationMediumId &&
-			x.Status == StudentLifeCycleStatusEnum.Enrolled && x.DivisionId.HasValue && Enumerable.Contains(divisions, x.DivisionId.Value));
+		var pupils = await ReadScopedPupilsAsync(c);
 		if (c.Input.StudentId.HasValue)
 		{
 			pupils = pupils.Where(x => x.Id == c.Input.StudentId.Value);
@@ -56,5 +55,20 @@ public class AcademicInsightsStudentReader(IStudentRepository students, StudentS
 			Summary = "Submitted attendance in the last 30 days against average published exam scores. Preview shows up to 60 students with both denominators; totals cover the selected scope.",
 			Metrics = [new("students", "Enrolled students", total), new("matched-students", "Students with attendance and scores", matched)],
 			Series = [new("attendance-score", points.Select(x => new AcademicInsightPointDto(x.Id.ToString(), x.Name.Trim(), x.Score, Math.Round(x.Attendance, 2), Math.Round(x.Score, 2))).ToList())] };
+	}
+
+	internal async Task<Dictionary<Guid, int>> ReadEnrolledStudentsByDivisionAsync(AcademicInsightsContext c)
+	{
+		var rows = await AsyncExecuter.ToListAsync((await ReadScopedPupilsAsync(c)).GroupBy(x => x.DivisionId!.Value)
+			.Select(g => new { DivisionId = g.Key, Count = g.Count() }));
+		return rows.ToDictionary(row => row.DivisionId, row => row.Count);
+	}
+
+	private async Task<IQueryable<Student>> ReadScopedPupilsAsync(AcademicInsightsContext c)
+	{
+		var divisions = c.DivisionIds;
+		return (await studentScope.ApplyCurrentUserScopeAsync(await students.GetQueryableWithoutAutoIncludesAsync())).Where(x => x.TenantId == c.TenantId &&
+			x.AcademicYearId == c.Input.AcademicYearId && x.AcademicBoardId == c.Input.BoardId && x.AcademicMediumId == c.Input.EducationMediumId &&
+			x.Status == StudentLifeCycleStatusEnum.Enrolled && x.DivisionId.HasValue && Enumerable.Contains(divisions, x.DivisionId.Value));
 	}
 }

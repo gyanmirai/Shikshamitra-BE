@@ -68,6 +68,21 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 		_boards = GetRequiredService<IRepository<EducationBoard, Guid>>();
 	}
 
+	[Fact]
+	public async Task Single_Installment_Persists_A_Null_Due_Date()
+	{
+		var (yearId, boardId, _) = await SeedAcademicContextAsync();
+		var input = BuildInput(yearId, boardId, "Undated annual term", "UNDATED-ANNUAL");
+		input.Installments.Single().DueDate = null;
+		input.Status = PaymentTermSaveStatus.Active;
+
+		var created = await _paymentTerms.CreateAsync(input);
+		var saved = await _paymentTerms.GetAsync(created.Id);
+
+		saved.Versions.Single().Installments.Single().DueDate.ShouldBeNull();
+		saved.Versions.Single().Installments.Single().DemandDate.ShouldBe(input.Installments.Single().CoverageStartDate);
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
@@ -404,6 +419,48 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 		}
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Payment_Term_Uses_Inclusive_Calendar_Bounds_For_New_And_Legacy_Boards(bool legacy)
+	{
+		var (yearId, boardId, _) = await SeedAcademicContextAsync();
+		var start = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+		var end = new DateTime(2027, 5, 29, 0, 0, 0, DateTimeKind.Utc);
+		var board = await _boards.GetAsync(boardId);
+		var offset = legacy ? TimeSpan.FromMinutes(330) : TimeSpan.Zero;
+		board.SetDates(start - offset, end - offset);
+		await _boards.UpdateAsync(board, autoSave: true);
+
+		var preview = await _paymentTerms.PreviewTemplateAsync(new PreviewPaymentTermTemplateDto
+		{
+			BoardId = boardId,
+			TemplateKind = PaymentTermTemplateKind.Quarterly,
+			DueDateRule = PaymentTermTemplateDueDateRule.CoverageEnd,
+			DemandGenerationRule = DemandGenerationRule.OnInstallmentStartDate
+		});
+		preview.BoardStartDate.ShouldBe(start);
+		preview.BoardEndDate.ShouldBe(end);
+		preview.Installments[0].CoverageStartDate.ShouldBe(start);
+		preview.Installments[^1].DueDate.ShouldBe(end);
+
+		var input = BuildInput(yearId, boardId, "Board boundary", "BOARD-BOUNDARY");
+		input.Installments[0].CoverageStartDate = start;
+		input.Installments[0].CoverageEndDate = end;
+		input.Installments[0].DueDate = end;
+		await _paymentTerms.CreateAsync(input);
+
+		input.Name = "Outside board";
+		input.Code = "OUTSIDE-BOARD";
+		input.Installments[0].DueDate = end.AddDays(1);
+		(await Should.ThrowAsync<BusinessException>(() => _paymentTerms.CreateAsync(input)))
+			.Code.ShouldBe(PaymentTermErrorCodes.InstallmentDateOutsideBoardPeriod);
+		input.Installments[0].DueDate = end;
+		input.Installments[0].CoverageStartDate = start.AddDays(-1);
+		(await Should.ThrowAsync<BusinessException>(() => _paymentTerms.CreateAsync(input)))
+			.Code.ShouldBe(PaymentTermErrorCodes.InstallmentDateOutsideBoardPeriod);
+	}
+
 	[Fact]
 	public async Task Custom_Template_Uses_Requested_Count_And_Stable_Remainder()
 	{
@@ -437,7 +494,7 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 			DemandOffsetDays = 27
 		};
 		var preview = await _paymentTerms.PreviewTemplateAsync(input);
-		preview.Installments.ShouldAllBe(item => item.DemandDate == item.DueDate.AddDays(-27));
+		preview.Installments.ShouldAllBe(item => item.DemandDate == item.DueDate!.Value.AddDays(-27));
 		preview.Installments.ShouldAllBe(item => item.DemandDate >= item.CoverageStartDate && item.DemandDate <= item.DueDate);
 		input.DemandOffsetDays = 28;
 		var error = await Should.ThrowAsync<BusinessException>(() => _paymentTerms.PreviewTemplateAsync(input));

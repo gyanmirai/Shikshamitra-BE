@@ -60,7 +60,7 @@ public partial class LibraryLoanAppService
 		await copies.UpdateAsync(copy, true);
 		await reservations.CompleteIssueAsync(copy, borrower.Id, loan.Id, LibraryOperationActor.User(actor));
 		await RecordLoanEventAsync(loan, actor, LibraryLoanEventKind.Issued, "Checked out the physical copy with saved borrowing terms.", "{}");
-		await notifications.SendIssueConfirmationAsync(loan, await books.GetAsync(copy.BookId), copy);
+		await notifications.Value.SendIssueConfirmationAsync(loan, await books.GetAsync(copy.BookId), copy);
 		return await SaveResultAsync(actor, LibraryLoanOperation.Checkout, input.IdempotencyKey, fingerprint, loan);
 	}
 }

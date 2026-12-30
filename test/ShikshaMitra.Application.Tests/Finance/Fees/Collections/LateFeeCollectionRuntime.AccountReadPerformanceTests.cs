@@ -41,7 +41,7 @@ public partial class LateFeeCollectionRuntime_Tests
 				var secondVersionId = Guid.NewGuid();
 				await _policyVersionRepo.InsertAsync(new FinancePolicyVersion(secondVersionId, TestTenantId,
 					"collection", originalVersion.PolicyId, year, 99, "Other pinned rate", "Active", snapshot.Serialize(), "changed"), true);
-				asOf = originalDue.DueDate.AddDays(10);
+				asOf = originalDue.DueDate!.Value.AddDays(10);
 				var accounts = GetRequiredService<IRepository<FinanceFeeAccount, Guid>>();
 				for (var index = 0; index < 10; index++)
 				{
@@ -51,7 +51,7 @@ public partial class LateFeeCollectionRuntime_Tests
 					var versionId = index < 5 ? originalVersion.Id : secondVersionId;
 					account.CaptureAssignment(seeded.FeeStructureId, 1, JsonSerializer.Serialize(new
 					{
-						RegistrationJoiningDate = originalDue.DueDate.AddDays(-1),
+						RegistrationJoiningDate = originalDue.DueDate!.Value.AddDays(-1),
 						Policies = new[] { new { Family = "collection", PolicyId = originalVersion.PolicyId, VersionId = versionId } }
 					}), $"read-fixture-{index}");
 					await accounts.InsertAsync(account, true);
@@ -101,7 +101,7 @@ public partial class LateFeeCollectionRuntime_Tests
 				var adjustment = new StudentFeePolicyOverride(Guid.NewGuid(), TestTenantId, seeded.StudentId, seeded.FeeStructureId);
 				await GetRequiredService<IRepository<StudentFeePolicyOverride, Guid>>().InsertAsync(adjustment, true);
 				var service = GetRequiredService<LateFeeBalanceService>();
-				var asOf = due.DueDate.AddDays(10);
+				var asOf = due.DueDate!.Value.AddDays(10);
 				(await service.GetBalancesAsync([due], seeded.AcademicYearId, asOf))[due.Id].Total.ShouldBe(200m);
 				adjustment.Update(true, null, false, null);
 				(await service.GetBalancesAsync([due], seeded.AcademicYearId, asOf))[due.Id].Total.ShouldBe(0m);
@@ -136,7 +136,7 @@ public partial class LateFeeCollectionRuntime_Tests
 						Guid.NewGuid(), $"Original applicant {index}");
 					account.CaptureAssignment(seeded.FeeStructureId, 1, JsonSerializer.Serialize(new
 					{
-						RegistrationJoiningDate = originalDue.DueDate.AddDays(-1),
+						RegistrationJoiningDate = originalDue.DueDate!.Value.AddDays(-1),
 						Policies = new[] { new { Family = "collection", PolicyId = assignment.CollectionPolicyId!.Value,
 							VersionId = assignment.CollectionPolicyVersionId!.Value } }
 					}), $"linked-read-{index}");

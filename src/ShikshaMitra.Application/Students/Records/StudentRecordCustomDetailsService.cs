@@ -41,9 +41,11 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 		}
 		return sources;
 	}
-	internal async Task PopulateCurrentValuesAsync(Guid studentId, List<StudentRecordRegistrationSourceDto> sources)
+	internal async Task PopulateCurrentValuesAsync(Guid studentId, List<StudentRecordRegistrationSourceDto> sources) =>
+		PopulateCurrentValues(sources, await ReadStoredProfileAsync(studentId));
+
+	internal static void PopulateCurrentValues(List<StudentRecordRegistrationSourceDto> sources, StudentRecordCustomProfile? stored)
 	{
-		var stored = await ReadStoredProfileAsync(studentId);
 		var current = BaselineValues(sources);
 		var readOnlyIdentities = sources.SelectMany(source => CustomFields(source).Where(field => field.ReadOnly || !CanEditField(field))
 			.Select(field => Identity(source, field))).ToHashSet(StringComparer.Ordinal);

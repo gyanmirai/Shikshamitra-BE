@@ -25,7 +25,7 @@ public partial class LibraryPortalAppService(LibraryPortalAuthority authority, S
 	IPermissionChecker permissions, IRepository<Book, Guid> books, IRepository<BookCopy, Guid> copies,
 	IRepository<BookIssue, Guid> loans, IRepository<BookReservation, Guid> requests, IRepository<LibraryHold, Guid> holds,
 	LibraryCalendarService calendar, LibraryReservationPickupReader pickup, LibraryReservationCoordinator reservations,
-	LibraryNotificationReminderService notifications, ILibraryInventoryLock inventoryLock, LibraryLoanAppService loanCommands,
+	Lazy<LibraryNotificationReminderService> notifications, ILibraryInventoryLock inventoryLock, Lazy<LibraryLoanAppService> loanCommands,
 	MobileLibraryReceiptReader financeReceipts)
 	: ApplicationService, ILibraryPortalAppService
 {

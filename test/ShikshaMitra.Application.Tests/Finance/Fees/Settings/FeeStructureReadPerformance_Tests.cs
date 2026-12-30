@@ -70,7 +70,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		line.ScheduleMode = ScheduleMode.Customized;
 		line.InstallmentOverrides = [new ScheduleOverrideDto {
 			SourcePaymentTermInstallmentId = installment.Id, Sequence = installment.Sequence,
-			Name = installment.Name, DueDate = installment.DueDate.AddDays(2)
+			Name = installment.Name, DueDate = installment.DueDate!.Value.AddDays(2)
 		}];
 		var draft = await _feeStructures.CreateAsync(metadata, new() { StandardId = standard, StandardFeeStructures = candidate });
 		var preview = await _feeStructures.PreviewAsync(new() {
@@ -78,7 +78,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		});
 		preview.Errors.ShouldBeEmpty();
 		preview.Schedules.Single().Installments.Sum(x => x.CalculatedAmount).ShouldBe(1000m);
-		preview.Schedules.Single().Installments.First().DueDate.ShouldBe(installment.DueDate.AddDays(2));
+		preview.Schedules.Single().Installments.First().DueDate.ShouldBe(installment.DueDate!.Value.AddDays(2));
 		FeeStructureCreateResponse published = null!;
 		await WithUnitOfWorkAsync(async () =>
 		{
@@ -97,7 +97,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		revision.FeeHeads.Single().Amount.ShouldBe(1000m);
 		revision.FeeHeads.Single().PaymentTermVersionId.ShouldBe(line.PaymentTermVersionId);
 		revision.FeeHeads.Single().ScheduleMode.ShouldBe(ScheduleMode.Customized);
-		revision.FeeHeads.Single().InstallmentOverrides.First().DueDate.ShouldBe(installment.DueDate.AddDays(2));
+		revision.FeeHeads.Single().InstallmentOverrides.First().DueDate.ShouldBe(installment.DueDate!.Value.AddDays(2));
 		revision.CollectionPolicyVersionId.ShouldBe(published.CollectionPolicyVersionId);
 		revision.PublicationReview.ShouldBeNull();
 	}

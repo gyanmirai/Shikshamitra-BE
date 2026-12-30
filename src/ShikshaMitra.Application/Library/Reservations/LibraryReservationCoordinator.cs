@@ -21,7 +21,7 @@ public partial class LibraryReservationCoordinator(IRepository<BookReservation, 
 	IRepository<LibraryHold, Guid> holds, IRepository<Book, Guid> books, IRepository<BookCopy, Guid> copies,
 	IRepository<BookIssue, Guid> loans, IRepository<LibraryCalendarClosure, Guid> closures,
 	LibraryReservationEligibilityReader eligibility, LibraryBorrowingPolicyResolver policies, LibraryCalendarService calendar,
-	LibraryReservationManager history, LibraryCopyEventRecorder copyEvents, ILibraryReservationNotificationSink notificationSink,
+	LibraryReservationManager history, LibraryCopyEventRecorder copyEvents, Lazy<ILibraryReservationNotificationSink> notificationSink,
 	ILibraryInventoryLock inventoryLock, IClock clock, LibraryStaffScopeCaptureService staffCaptures,
 	LibraryReservationPickupReader pickupLocations)
 	: ApplicationService, ITransientDependency

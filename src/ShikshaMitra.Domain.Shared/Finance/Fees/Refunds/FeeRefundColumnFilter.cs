@@ -39,7 +39,7 @@ public sealed class FeeRefundColumnFilter
         if (value.Length > 300) return false;
         return Column switch
         {
-            "_voucherNumber" or "name" or "classDivision" or "_receiptNumber" or "refundMethod" =>
+            "_voucherNumber" or "name" or "studentNameOnly" or "grNo" or "rollNo" or "classDivision" or "_receiptNumber" or "refundMethod" =>
                 Value.ValueKind == JsonValueKind.String && Type is "contains" or "equals" or "startsWith" or "endsWith",
             "refundAmount" => Type is "equals" or "greaterThan" or "lessThan" &&
                 decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _),

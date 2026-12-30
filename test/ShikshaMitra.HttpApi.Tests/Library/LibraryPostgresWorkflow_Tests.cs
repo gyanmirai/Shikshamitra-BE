@@ -46,10 +46,14 @@ public sealed partial class LibraryPostgresWorkflow_Tests
 	public async Task Migrated_Postgres_Http_Checkout_Return_And_Replay_Should_Commit_One_Exact_Civil_Loan_And_Its_Evidence()
 	{
 		await using var database = await LibraryMigrationPostgresFixture.CreateFullHistoryAsync(LibraryMigrationPostgresFixture.CataloguePrice);
-		await using var factory = new LibraryPostgresApiTestFactory(database);
-		using var client = OwningClient(factory);
 		(await database.ScalarAsync("SELECT max(\"MigrationId\") FROM \"__EFMigrationsHistory\""))
 			.ShouldBe(LibraryMigrationPostgresFixture.CataloguePrice);
+		await using var factory = new LibraryPostgresApiTestFactory(database);
+		using var client = OwningClient(factory);
+		await using (var migratedContext = database.CreateContext())
+		{
+			(await migratedContext.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
+		}
 		using (var scope = factory.Services.CreateScope())
 		{
 			scope.ServiceProvider.GetRequiredService<IClock>().Now.Kind.ShouldBe(DateTimeKind.Utc);

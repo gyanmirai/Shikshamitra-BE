@@ -20,7 +20,7 @@ public partial class LibraryReservationAppService
 		await access.GetContextAsync(year);
 		var request = await coordinator.CreateAsync(bookId, input.MemberId, year, DateOnly.FromDateTime(input.RequestedDate),
 			DateOnly.FromDateTime(input.ReserveDueDate), Actor(), input.RequestedDate, input.ReserveDueDate);
-		await notifications.SendReservationConfirmedAsync(request, await books.GetAsync(bookId));
+		await notifications.Value.SendReservationConfirmedAsync(request, await books.GetAsync(bookId));
 		return new() { Id = request.Id.ToString(), Message = "Book reservation created successfully." };
 	}
 

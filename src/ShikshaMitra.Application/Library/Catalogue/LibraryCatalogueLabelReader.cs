@@ -18,10 +18,19 @@ public sealed class LibraryCatalogueLabels(LibraryCatalogueDefinition definition
 	private readonly Dictionary<string, string> _materials = definition.Materials.ToDictionary(choice => choice.Code, choice => choice.Label, StringComparer.Ordinal);
 
 	public string? LanguageCode(Book book) => book.LanguageCode ?? LibraryCatalogueRules.LegacyCode(book.Language);
-	public string? LanguageLabel(Book book)
+	public string? LanguageLabel(Book book) => LanguageLabel(LanguageCode(book), book.Language);
+	public string? MaterialLabel(Book book) => MaterialLabel(book.MaterialCode);
+
+	public void ApplyTo(BookDto book)
 	{
-		var code = LanguageCode(book);
-		return code == null ? book.Language?.ToString() : _languages.GetValueOrDefault(code, code);
+		var language = (Language?)book.Language;
+		book.LanguageCode ??= LibraryCatalogueRules.LegacyCode(language);
+		book.LanguageLabel = LanguageLabel(book.LanguageCode, language);
+		book.MaterialLabel = MaterialLabel(book.MaterialCode);
 	}
-	public string? MaterialLabel(Book book) => book.MaterialCode == null ? null : _materials.GetValueOrDefault(book.MaterialCode, book.MaterialCode);
+
+	private string? LanguageLabel(string? code, Language? language) =>
+		code == null ? language?.ToString() : _languages.GetValueOrDefault(code, code);
+
+	private string? MaterialLabel(string? code) => code == null ? null : _materials.GetValueOrDefault(code, code);
 }

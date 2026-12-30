@@ -10,6 +10,38 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceRegisterRowReader
 {
+	// Summaries only test for a holiday. Timing and weekly-off details use the full resolver.
+	private static Dictionary<(Guid, DateOnly), RegisterCalendarDay> SharedHolidays(
+		List<Guid> employees, AttendanceSummaryCalendar calendar)
+	{
+		var days = new Dictionary<(Guid, DateOnly), RegisterCalendarDay>();
+		foreach (var (date, name) in calendar.Holidays)
+		{
+			var holiday = new RegisterCalendarDay(new HolidayInfo(name), null, false, null);
+			foreach (var id in employees) days.Add((id, date), holiday);
+		}
+		return days;
+	}
+
+	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveSummaryModesAsync(
+		List<EmployeeProjection> roster, RegisterSummaries? summaries, IEnumerable<RegisterPunch> daily, AttendanceCaptureMode? sharedMode)
+	{
+		var incomplete = daily.Where(IsIncomplete).Select(p => (p.EmployeeId, p.AttendanceDate))
+			.Concat(summaries?.IncompletePunches ?? []);
+		var modes = sharedMode is { } mode
+			? incomplete.Distinct().ToDictionary(pair => pair, _ => mode)
+			: await captureModes.ResolveIncompleteAsync(roster, incomplete);
+		if (summaries != null)
+		{
+			foreach (var key in summaries.IncompletePunches)
+			{
+				if (modes.GetValueOrDefault(key, AttendanceCaptureMode.Integrated) != AttendanceCaptureMode.ManualStatus)
+					summaries.ByEmployee[key.EmployeeId].MissingPunch++;
+			}
+		}
+		return modes;
+	}
+
 	internal sealed record MarkCounts(Guid EmployeeId, Guid? Stage, DateOnly? Missing, int Present, int HalfDay,
 		int Absent, int MissingPunch);
 

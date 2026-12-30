@@ -11,13 +11,15 @@ using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
+using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Students.Records;
 
 /// <summary>Projects outstanding editable Registration fields for eligible directory students.</summary>
 [RemoteService(false)]
 public class StudentRecordPendingDetailsService(StudentRecordRegistrationReader reader, StudentRecordsAccessService access,
-	StudentRecordCustomDetailsService customDetails, StudentRecordFormProjection projection,
+	IStudentRepository students, IUserScopeAccessService scopes, IRepository<StudentRecordCustomProfile, Guid> profiles,
+	StudentRecordFormProjection projection, StudentRecordCurrentRuleReader currentRules,
 	AdmissionWorkflowConditionEvaluator evaluator, IPermissionChecker permissions) : ApplicationService, ITransientDependency
 {
 	internal async Task<Dictionary<Guid, int>> GetCountsAsync(IReadOnlyList<StudentDirectoryItemDto> page)
@@ -45,38 +47,71 @@ public class StudentRecordPendingDetailsService(StudentRecordRegistrationReader 
 			grants.Result.GetValueOrDefault(create) == PermissionGrantResult.Granted;
 	}
 
-	private async Task<Dictionary<Guid, int>> GetCandidateCountsAsync(IEnumerable<Guid> studentIds, IReadOnlyDictionary<Guid, Guid?> lineage)
+	private async Task<Dictionary<Guid, int>> GetCandidateCountsAsync(HashSet<Guid> studentIds, IReadOnlyDictionary<Guid, Guid?> lineage)
 	{
+		if (studentIds.Count == 0) return [];
+		using var read = StudentProfileReadContext.BeginActorRead(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id);
+		await access.EnsureActiveActorAsync();
+		var roles = await access.GetDatabaseRoleNamesAsync();
+		var compliance = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View);
+		var scope = await scopes.GetCurrentUserScopeAsync();
+		// Registration sources require a non-cancelled case linked to its enrollment. Recheck this full-access
+		// branch of EnsureReadableAsync, the current placement and the source enrollment scope independently.
+		var eligible = await access.GetOnboardingEligibleStudentIdsAsync();
+		var enrolled = (await students.GetQueryableWithoutAutoIncludesAsync()).Where(student =>
+			student.TenantId == CurrentTenant.Id && student.Status == StudentLifeCycleStatusEnum.Enrolled && eligible.Contains(student.Id));
 		var counts = new Dictionary<Guid, int>();
-		foreach (var studentId in studentIds)
+		foreach (var batch in studentIds.Chunk(100))
 		{
-			var count = await CountAsync(studentId, lineage);
-			if (count > 0) counts.Add(studentId, count);
+			var records = await AsyncExecuter.ToListAsync(enrolled.Where(student => Enumerable.Contains(batch, student.Id)));
+			var allowed = records.Where(student => StudentRecordScope.HasAccess(student, scope)).ToDictionary(student => student.Id);
+			if (allowed.Count == 0) continue;
+			var ids = allowed.Keys.ToArray();
+			var registrations = await reader.ReadPendingAsync(ids, lineage);
+			var stored = (await profiles.GetListAsync(item => item.TenantId == CurrentTenant.Id &&
+				Enumerable.Contains(ids, item.StudentId))).ToDictionary(item => item.StudentId);
+			var sections = new Dictionary<Guid, StudentRecordSectionReadScope>();
+			if (CurrentUnitOfWork != null)
+			{
+				foreach (var (studentId, registration) in registrations)
+				{
+					var policy = (await access.ReadPolicyAsync(studentId, allowed[studentId].AcademicYearId)).Policy;
+					if (StudentRecordVisibility.IsMasked(policy, "general", roles)) continue;
+					foreach (var source in registration.Sources)
+					{
+						if (!StudentRecordCurrentRuleReader.NeedsBasicGeneral(source.Definition) &&
+							!StudentRecordCurrentRuleReader.NeedsBasicGeneral(source.OfferingLayout)) continue;
+						var sourcePolicy = (await access.ReadPolicyAsync(studentId, source.AcademicYearId)).Policy;
+						if (StudentRecordVisibility.IsMasked(sourcePolicy, "general", roles)) continue;
+						sections[studentId] = new(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
+						break;
+					}
+				}
+				await currentRules.PrimeBasicGeneralAsync(sections);
+			}
+			foreach (var (studentId, registration) in registrations)
+			{
+				var sectionScope = CurrentUnitOfWork == null ? null : sections.GetValueOrDefault(studentId) ??
+					new StudentRecordSectionReadScope(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
+				try
+				{
+					var policy = await access.ReadPolicyAsync(studentId, allowed[studentId].AcademicYearId);
+					var profile = stored.GetValueOrDefault(studentId);
+					StudentRecordCustomDetailsService.PopulateCurrentValues(registration.Sources, profile);
+					await projection.PopulateStaffAsync(studentId, registration.Sources, true, compliance, true, policy.Policy, roles,
+						registration.BaselineReadable, registration.SourceYears, profile, sectionScope);
+					var count = registration.Sources.Sum(source => CountPending(source, evaluator));
+					if (count > 0) counts.Add(studentId, count);
+				}
+				catch (EntityNotFoundException exception) when (exception.EntityType == typeof(Student)) { }
+				catch (BusinessException exception) when (exception.Code is UserScopeErrorCodes.AccessDenied or
+					"Students:Records:OnboardingIncomplete" or AdmissionFormInheritanceErrorCodes.IncompatibleSource)
+				{
+					// A student whose profile cannot be completed is not part of this queue.
+				}
+			}
 		}
 		return counts;
-	}
-
-	private async Task<int> CountAsync(Guid studentId, IReadOnlyDictionary<Guid, Guid?> lineage)
-	{
-		using var profileRead = access.BeginProfileRead(studentId);
-		var sections = CurrentUnitOfWork == null ? null : new StudentRecordSectionReadScope(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
-		try
-		{
-			var record = await access.EnsureReadableAsync(studentId);
-			if (record.Access != "Full" || record.Student.Status != StudentLifeCycleStatusEnum.Enrolled) return 0;
-			var sources = await customDetails.ReadForFormAsync(studentId, sections: sections, layoutLineage: lineage);
-			if (!sources.Any(source => source.OfferingLayout != null)) return 0;
-			if (sections == null) await projection.PopulateAsync(studentId, sources, true);
-			else await projection.PopulateAsync(studentId, sources, true, sections);
-			return sources.Sum(source => CountPending(source, evaluator));
-		}
-		catch (EntityNotFoundException exception) when (exception.EntityType == typeof(Student)) { return 0; }
-		catch (BusinessException exception) when (exception.Code is UserScopeErrorCodes.AccessDenied or
-			"Students:Records:OnboardingIncomplete" or AdmissionFormInheritanceErrorCodes.IncompatibleSource)
-		{
-			// This directory row has no Registration profile the caller can complete.
-			return 0;
-		}
 	}
 
 	internal static int CountPending(StudentRecordRegistrationSourceDto source, AdmissionWorkflowConditionEvaluator evaluator)

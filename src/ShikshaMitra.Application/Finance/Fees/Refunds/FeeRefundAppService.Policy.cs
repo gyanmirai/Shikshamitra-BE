@@ -100,7 +100,8 @@ public partial class FeeRefundAppService
                 .WithData("Requested", request.CalculatedAmount).WithData("Allowed", remaining);
     }
 
-    private async Task<PreparedRefund> PrepareAsync(CreateFeeRefundRequestDto input, Guid? excludingRequestId = null, bool familyAuthorized = false)
+    private async Task<PreparedRefund> PrepareAsync(CreateFeeRefundRequestDto input, Guid? excludingRequestId = null, bool familyAuthorized = false,
+        bool allowDeferredMethod = false)
     {
         await EnsureLegacyRefundSourcesAsync(input.Lines.Select(line => line.ChargeId), input.StudentId,
             input.AcademicYearId, input.FinanceFeeAccountId, familyAuthorized);
@@ -188,7 +189,7 @@ public partial class FeeRefundAppService
         }
         var version = payer.Version;
         var policy = payer.Policy;
-        ValidatePolicyContext(policy, receipt, collection, input.RefundMethod, dues);
+        ValidatePolicyContext(policy, receipt, collection, input.RefundMethod, dues, familyAuthorized || allowDeferredMethod);
 
         var feeHeadIds = dues.Select(x => x.FeeHeadId).Distinct().ToList();
         var heads = (await feeHeadRepository.GetListAsync(x => feeHeadIds.Contains(x.Id))).ToDictionary(x => x.Id, x => x.Name);
@@ -332,10 +333,16 @@ public partial class FeeRefundAppService
     }
 
     private void ValidatePolicyContext(RefundPolicySnapshot policy, FeePaymentReceipt receipt,
-        FeeRecordMetadata collection, string? method, IReadOnlyCollection<DueFee> dues)
+        FeeRecordMetadata collection, string? method, IReadOnlyCollection<DueFee> dues, bool allowDeferredMethod)
     {
         if (policy.FeeHeadScope == RefundFeeHeadScope.SelectedFeeHeads && dues.Any(x => !policy.ApplicableFeeHeadIds.Contains(x.FeeHeadId)))
             throw new BusinessException(FeeRefundErrorCodes.FeeHeadNotEligible);
+        if (allowDeferredMethod && string.IsNullOrWhiteSpace(method))
+        {
+            if (!policy.AllowedPayoutMethods.Any())
+                throw new BusinessException(FeeRefundErrorCodes.PayoutMethodNotAllowed);
+            return;
+        }
         if (!TryMapPayoutMethod(method, out var payout) || !policy.AllowedPayoutMethods.Contains(payout))
             throw new BusinessException(FeeRefundErrorCodes.PayoutMethodNotAllowed);
     }

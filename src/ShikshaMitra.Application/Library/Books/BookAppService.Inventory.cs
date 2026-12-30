@@ -79,7 +79,7 @@ public partial class BookAppService
 	private async Task EnsureCopiesCanBeRemovedAsync(IReadOnlyCollection<BookCopy> copies)
 	{
 		if (copies.Count == 0) return;
-		var retention = await copyRetention.ReadAsync(copies);
+		var retention = await copyRetention.Value.ReadAsync(copies);
 		if (retention.Values.Any(facts => facts.BlockedReason != null))
 		{
 			throw LibraryException(LibraryErrorCodes.CopyHasHistory,

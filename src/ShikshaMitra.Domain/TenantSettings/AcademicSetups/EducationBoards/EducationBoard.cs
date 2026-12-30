@@ -19,6 +19,8 @@ public class EducationBoard : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	[NotMapped] public string Name => EducationBoardNames.DisplayName(Type);
 	public DateTime StartDate { get; private set; }
 	public DateTime EndDate { get; private set; }
+	[NotMapped] public DateTime CalendarStartDate => EducationBoardCalendarDate.FromStored(StartDate);
+	[NotMapped] public DateTime CalendarEndDate => EducationBoardCalendarDate.FromStored(EndDate);
 
 	// Foreign key for AcademicYear
 	public Guid AcademicYearId { get; }

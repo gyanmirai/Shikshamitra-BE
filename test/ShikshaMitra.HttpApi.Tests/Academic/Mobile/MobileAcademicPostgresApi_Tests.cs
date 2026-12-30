@@ -208,7 +208,9 @@ public sealed partial class MobileAcademicPostgresApi_Tests
 		var standard = await Insert(await Services.GetRequiredService<StandardManager>().CreateAsync(stage.Id, "Class 8", 12, null));
 		var division = await Insert(await Services.GetRequiredService<DivisionManager>().CreateAsync(standard.Id, "A", 30));
 		var student = await Insert(new Student(Guid.NewGuid(), tenantId, "Fixture", "", "Student", year.Id, board.Id, medium.Id, stage.Id, standard.Id, division.Id, rollNo: 12));
-		var enrollment = await Insert(StudentEnrollment.Create(Guid.NewGuid(), tenantId, student.Id, year.Id, standard.Id, division.Id, 12));
+		var enrollment = StudentEnrollment.Create(Guid.NewGuid(), tenantId, student.Id, year.Id, standard.Id, division.Id, 12);
+		enrollment.ConfirmAdmissionEffectiveDate(year.StartDate);
+		await Insert(enrollment);
 		var user = new IdentityUser(Guid.NewGuid(), "mobile-fixture", "mobile@example.test", tenantId);
 		user.SetEmailConfirmed(true);
 		await Insert(user);
@@ -254,6 +256,9 @@ public sealed partial class MobileAcademicPostgresApi_Tests
 			leaveType = (await Insert(await Services.GetRequiredService<StudentLeaveTypeManager>().CreateAsync("Medical", "#008967"))).Id;
 			var header = await Insert(new ExamResultHeader(Guid.NewGuid(), f.Exam.Id, f.Enrollment.DivisionId!.Value, f.User.Id, tenantId));
 			await Insert(new ExamResultDetail(Guid.NewGuid(), header.Id, f.Exam.Id, f.Student.Id, f.Enrollment.DivisionId.Value, 20, 18, 90, "A", 1, 1, ExamStudentResultStatus.Pass, tenantId));
+			var mark = new ExamMark(Guid.NewGuid(), f.Exam.Id, f.Student.Id, f.SubjectId, f.Enrollment.DivisionId.Value, 18, false, tenantId: tenantId);
+			mark.Publish();
+			await Insert(mark);
 			header.Publish(f.User.Id);
 			await Services.GetRequiredService<IRepository<ExamResultHeader, Guid>>().UpdateAsync(header, true);
 			resultId = header.Id;

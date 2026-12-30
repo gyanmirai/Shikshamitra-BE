@@ -17,6 +17,9 @@ public partial class ReconciliationAppService
 		{
 			["studentName"] = (Expression<Func<ReconciliationListItemDto, string>>)(r =>
 				DisplayOrDash(r.StudentName) + (!string.IsNullOrEmpty(r.GrNumber) && r.GrNumber != "0" ? " (" + r.GrNumber + ")" : "")),
+			["studentNameOnly"] = (Expression<Func<ReconciliationListItemDto, string>>)(r => DisplayOrDash(r.StudentName)),
+			["grNumber"] = (Expression<Func<ReconciliationListItemDto, string>>)(r => r.GrNumber ?? ""),
+			["rollNumber"] = (Expression<Func<ReconciliationListItemDto, int?>>)(r => r.RollNumber),
 			["board"] = (Expression<Func<ReconciliationListItemDto, string>>)(r => CombinedDisplay(r.Board, r.Medium)),
 			["standardName"] = (Expression<Func<ReconciliationListItemDto, string>>)(r => CombinedDisplay(r.Class, r.Division)),
 			["class"] = (Expression<Func<ReconciliationListItemDto, string>>)(r => CombinedDisplay(r.Class, r.Division)),
@@ -48,7 +51,8 @@ public partial class ReconciliationAppService
 	{
 		var columns = new Dictionary<string, FinanceTableColumn>
 		{
-			["studentName"] = new(FinanceTableValueType.Text), ["board"] = new(FinanceTableValueType.Text),
+			["studentName"] = new(FinanceTableValueType.Text), ["studentNameOnly"] = new(FinanceTableValueType.Text), ["grNumber"] = new(FinanceTableValueType.Text),
+			["rollNumber"] = new(FinanceTableValueType.Number), ["board"] = new(FinanceTableValueType.Text),
 			["standardName"] = new(FinanceTableValueType.Text), ["class"] = new(FinanceTableValueType.Text),
 			["amount"] = new(FinanceTableValueType.Number), ["status"] = new(FinanceTableValueType.Enum, Values: [0, 1, 2]),
 			["remarks"] = new(FinanceTableValueType.Text)

@@ -23,6 +23,8 @@ public partial class AttendanceRegisterRowReader(
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
+	internal AttendanceRegisterLookupReader Lookups { get; } = lookupReader;
+
 	internal async Task<List<RegisterProjection>> BuildRowsAsync(
 		GetAttendanceRegisterInput input,
 		DateOnly startDate,
@@ -57,7 +59,7 @@ public partial class AttendanceRegisterRowReader(
 		var size = Math.Max(1, 2000 / (endDate.DayNumber - startDate.DayNumber + 1));
 		foreach (var staff in employees.Where(e => selected.Contains(e.EmployeeId)).Chunk(500))
 		{
-			using var report = await lookupReader.OpenReportCalendarAsync(staff.Select(e => e.EmployeeId).ToArray(), startDate, endDate);
+			using var report = await Lookups.OpenReportCalendarAsync(staff.Select(e => e.EmployeeId).ToArray(), startDate, endDate);
 			foreach (var window in staff.Chunk(size))
 			{
 				if (ensureActive != null) await ensureActive();
@@ -84,12 +86,15 @@ public partial class AttendanceRegisterRowReader(
 		var dates = Enumerable.Range(0, endDate.DayNumber - startDate.DayNumber + 1)
 			.Select(offset => startDate.AddDays(offset))
 			.ToList();
-		var shared = aggregate && summaryOnly && !includeWeeklyOffs && report == null
+		// An expansion gets its own live proof. It still needs the actual policy and
+		// weekly schedule for every date, even when the holiday names agree.
+		var expansion = input is GetGroupedAttendanceRegisterInput { IncludeDays: true, EmployeeId: not null };
+		var shared = (aggregate && summaryOnly || expansion) && !includeWeeklyOffs && report == null
 			? await summaryCalendar.TryReadSharedAsync(startDate, endDate)
 			: null;
-		var (calendarLookup, sharedMode) = shared == null
-			? await lookupReader.BuildRosterCalendarAsync(employees, dates, includeWeeklyOffs, summaryOnly, report)
-			: (SharedHolidays(employeeIds, shared), (AttendanceCaptureMode?)shared.Mode);
+		var (calendarLookup, sharedMode) = summaryOnly && shared != null
+			? (SharedHolidays(employeeIds, shared), shared.Mode)
+			: await Lookups.BuildRosterCalendarAsync(employees, dates, includeWeeklyOffs, summaryOnly, report, shared);
 		var roster = employees;
 		RegisterSummaries? summaries = null;
 		if (aggregate && summaryOnly && input.Status is null && input.PayrollState == AttendanceRegisterPayrollState.All)
@@ -117,6 +122,11 @@ public partial class AttendanceRegisterRowReader(
 				? await ResolveSummaryModesAsync(roster, summaries, attendanceByEmployeeDate.Values, sharedMode)
 				: [];
 		}
+		else if (expansion && shared != null && calendarLookup.Values.All(day => day.Policy != null))
+		{
+			// The full dated attendance resolution already selected the capture policy.
+			captureModeLookup = calendarLookup.ToDictionary(pair => pair.Key, pair => pair.Value.Policy!.CaptureMode);
+		}
 		else
 		{
 			captureModeLookup = report != null
@@ -133,19 +143,6 @@ public partial class AttendanceRegisterRowReader(
 			attendanceByEmployeeDate,
 			calendarLookup,
 			captureModeLookup), summaries);
-	}
-
-	// Summaries only test for a holiday. Timing and weekly-off details use the full resolver.
-	private static Dictionary<(Guid, DateOnly), RegisterCalendarDay> SharedHolidays(
-		List<Guid> employees, AttendanceSummaryCalendar calendar)
-	{
-		var days = new Dictionary<(Guid, DateOnly), RegisterCalendarDay>();
-		foreach (var (date, name) in calendar.Holidays)
-		{
-			var holiday = new RegisterCalendarDay(new HolidayInfo(name), null, false, null);
-			foreach (var id in employees) days.Add((id, date), holiday);
-		}
-		return days;
 	}
 
 	internal static IQueryable<EmployeeAttendance> Period(IQueryable<EmployeeAttendance> query, DateOnly startDate, DateOnly endDate) =>
@@ -177,25 +174,6 @@ public partial class AttendanceRegisterRowReader(
 				latest[key] = punch;
 		}
 		return latest;
-	}
-
-	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveSummaryModesAsync(
-		List<EmployeeProjection> roster, RegisterSummaries? summaries, IEnumerable<RegisterPunch> daily, AttendanceCaptureMode? sharedMode)
-	{
-		var incomplete = daily.Where(IsIncomplete).Select(p => (p.EmployeeId, p.AttendanceDate))
-			.Concat(summaries?.IncompletePunches ?? []);
-		var modes = sharedMode is { } mode
-			? incomplete.Distinct().ToDictionary(pair => pair, _ => mode)
-			: await captureModes.ResolveIncompleteAsync(roster, incomplete);
-		if (summaries != null)
-		{
-			foreach (var key in summaries.IncompletePunches)
-			{
-				if (modes.GetValueOrDefault(key, AttendanceCaptureMode.Integrated) != AttendanceCaptureMode.ManualStatus)
-					summaries.ByEmployee[key.EmployeeId].MissingPunch++;
-			}
-		}
-		return modes;
 	}
 
 	private static bool IsIncomplete(RegisterPunch row) =>

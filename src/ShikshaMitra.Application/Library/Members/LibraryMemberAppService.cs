@@ -8,6 +8,7 @@ using ShikshaMitra.Library.IssueReturn;
 using ShikshaMitra.Library.Setting.GeneralSetting.BookCategory;
 using ShikshaMitra.Library.Setting.ChargeCategory;
 using ShikshaMitra.Library.Shared;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using System;
 using System.Collections.Generic;
@@ -37,7 +38,7 @@ ILibraryAccessService libraryAccess,
 LibraryMemberStatisticsReader statisticsReader,
 LibraryStoredLoanScope loanScope,
 LibraryStoredReservationScope requestScope,
-ILibraryChargePositionReader chargePositionReader
+IUserScopeAccessService scopeAccess
 ) : ApplicationService, ILibraryMemberAppService
 {
   [Authorize(ShikshaMitraSubmodulePermissions.Library.LibraryMembers.Update)]
@@ -86,8 +87,9 @@ ILibraryChargePositionReader chargePositionReader
 
   public async Task<PaginatedResponse<LibraryMemberDto>> GetListAsync(GetLibraryMembersInput input)
   {
-    var studentQueryable = await libraryAccess.GetStudentsAsync();
-    var employeeQueryable = await libraryAccess.GetEmployeesAsync();
+    var scope = await scopeAccess.GetCurrentUserScopeAsync();
+    var studentQueryable = await libraryAccess.GetStudentsAsync(scope);
+    var employeeQueryable = await libraryAccess.GetEmployeesAsync(scope);
 
     // Base filters for search
     if (!string.IsNullOrWhiteSpace(input.Search))
@@ -141,27 +143,18 @@ ILibraryChargePositionReader chargePositionReader
     var employeeSkip = Math.Max(0, input.SkipCount - studentCount);
     var employeeTake = input.MaxResultCount - studentTake;
     List<LibraryMemberProfiles.StudentProfile> students = studentTake <= 0 ? [] : await AsyncExecuter.ToListAsync(
-      LibraryMemberProfiles.SelectStudents(studentQueryable.OrderByDescending(x => x.CreationTime)
+      LibraryMemberProfiles.SelectStudents(studentQueryable.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id)
         .Skip(input.SkipCount).Take(studentTake)));
     List<LibraryMemberProfiles.EmployeeProfile> employees = employeeTake <= 0 || employeeSkip >= employeeCount
       ? []
       : await AsyncExecuter.ToListAsync(LibraryMemberProfiles.SelectEmployees(employeeQueryable
-        .OrderByDescending(x => x.CreationTime).Skip(employeeSkip).Take(employeeTake)));
+        .OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id).Skip(employeeSkip).Take(employeeTake)));
 
-    var statistics = await GetStatisticsMapAsync(students.Select(x => x.Id).Concat(employees.Select(x => x.Id)));
+    var (statistics, identifiers) = await statisticsReader.ReadPageAsync(
+      students.Select(x => x.Id).Concat(employees.Select(x => x.Id)), scope);
     var items = new List<LibraryMemberDto>(students.Count + employees.Count);
-    if (students.Count > 0)
-    {
-      var studentIds = students.Select(s => s.Id).ToArray();
-      var libMembers = await AsyncExecuter.ToListAsync(
-          (await libraryMemberRepository.GetQueryableAsync()).Where(lm => Enumerable.Contains(studentIds, lm.StudentId))
-            .Select(lm => new { lm.StudentId, lm.MemberIdentifier })
-      );
-      var libMemberLookup = libMembers.ToDictionary(lm => lm.StudentId, lm => lm.MemberIdentifier);
-      items.AddRange(students.Select(student =>
-        student.ToDto(libMemberLookup.GetValueOrDefault(student.Id), statistics[student.Id], preferSecondaryPhone: true)));
-    }
-
+    items.AddRange(students.Select(student =>
+      student.ToDto(identifiers[student.Id].SingleOrDefault(), statistics[student.Id], preferSecondaryPhone: true)));
     items.AddRange(employees.Select(employee => employee.ToDto(statistics[employee.Id], directory: true)));
 
     var pageSize = input.MaxResultCount <= 0 ? 10 : input.MaxResultCount;

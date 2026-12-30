@@ -20,9 +20,10 @@ public partial class StudentDirectoryQueryService(
 	IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<StudentRecordLegacyOverride, Guid> overrides,
 	StudentRecordsPolicyResolver policies, StudentRecordsEnrollmentScopeService enrollmentScope,
-	IRepository<ShikshaMitra.TenantSettings.Divisions.Division, Guid> divisions,
-	StudentRecordPendingDetailsService pendingDetails) : ApplicationService, Volo.Abp.DependencyInjection.ITransientDependency
+	IRepository<ShikshaMitra.TenantSettings.Divisions.Division, Guid> divisions) : ApplicationService, Volo.Abp.DependencyInjection.ITransientDependency
 {
+	private StudentRecordPendingDetailsService PendingDetails => LazyServiceProvider.LazyGetRequiredService<StudentRecordPendingDetailsService>();
+
 	public async Task<IQueryable<Student>> GetPopulationAsync(StudentDirectoryRequest input, bool legacyCandidates = false, Guid[]? permittedDivisionIds = null)
 	{
 
@@ -187,7 +188,7 @@ public partial class StudentDirectoryQueryService(
 		Dictionary<Guid, int>? pendingCounts = null;
 		if (filters.Length < input.ColumnFilters.Count)
 		{
-			pendingCounts = await pendingDetails.GetCountsAsync(query);
+			pendingCounts = await PendingDetails.GetCountsAsync(query);
 			var matchingIds = pendingCounts.Keys.ToArray();
 			query = matchingIds.Length == 0 ? query.Where(_ => false) : query.Where(student => Enumerable.Contains(matchingIds, student.Id));
 		}
@@ -249,7 +250,7 @@ public partial class StudentDirectoryQueryService(
 		}
 		if (allowPendingDetails && input.IncludePendingDetails && rows.Count > 0)
 		{
-			pendingCounts ??= await pendingDetails.GetCountsAsync(rows);
+			pendingCounts ??= await PendingDetails.GetCountsAsync(rows);
 			foreach (var row in rows)
 				if (pendingCounts.TryGetValue(row.StudentId, out var count)) row.PendingDetailsCount = count;
 		}

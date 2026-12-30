@@ -145,7 +145,7 @@ public partial class StudentFeeStructureAppService
 					boards.TryGetValue(scopeBoardId, out var configuredBoard) && HasAssignmentBoardDates(configuredBoard, year)
 					? configuredBoard : null;
 				if (!detail.IsVariable && !detail.IsOptional && IsSingleAnnualInstallment(installments,
-					scopeBoard?.StartDate ?? year.StartDate, scopeBoard?.EndDate ?? year.EndDate))
+					scopeBoard?.CalendarStartDate ?? year.StartDate, scopeBoard?.CalendarEndDate ?? year.EndDate))
 					annualSingleInstallmentDetails.Add(detail.Id);
 			}
 			catch (BusinessException)
@@ -181,8 +181,8 @@ public partial class StudentFeeStructureAppService
 			if (metadata[structure.FeeStructureMetadataId].AcademicBoardId is Guid boardId &&
 				boards.TryGetValue(boardId, out var board) && HasAssignmentBoardDates(board, year))
 			{
-				candidate.BoardStartDate = DateTime.SpecifyKind(board.StartDate.Date, DateTimeKind.Utc);
-				candidate.BoardEndDate = DateTime.SpecifyKind(board.EndDate.Date, DateTimeKind.Utc);
+				candidate.BoardStartDate = board.CalendarStartDate;
+				candidate.BoardEndDate = board.CalendarEndDate;
 			}
 		}
 		return candidates;

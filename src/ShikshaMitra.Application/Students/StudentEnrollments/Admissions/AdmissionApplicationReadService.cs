@@ -15,13 +15,20 @@ public class AdmissionApplicationReadService(
 	IRepository<AdmissionApplication, Guid> applicationRepository,
 	IRepository<AdmissionCycle, Guid> cycleRepository,
 	IRepository<AdmissionApplicationStageInstance, Guid> stageRepository,
-	AdmissionApplicationWorkspaceQueryService workspace,
-	AdmissionApplicationListQueryService listQuery,
-	AdmissionApplicationScopeAccessService scopeAccess,
-	AdmissionReviewDecisionGuard reviewGuard)
+	AdmissionApplicationScopeAccessService scopeAccess)
 	: ApplicationService, ITransientDependency
 {
-	public async Task<PagedResultDto<AdmissionApplicationDto>> GetListAsync(AdmissionApplicationListInput input)
+	private AdmissionApplicationWorkspaceQueryService Workspace => LazyServiceProvider.LazyGetRequiredService<AdmissionApplicationWorkspaceQueryService>();
+	private AdmissionApplicationListQueryService ListQuery => LazyServiceProvider.LazyGetRequiredService<AdmissionApplicationListQueryService>();
+
+	internal async Task<int> CountPendingDecisionsAsync(StudentModuleDashboardFilter filter)
+	{
+		var query = await FilterAsync(new() { AcademicYearId = filter.YearId, BoardId = filter.BoardId,
+			MediumId = filter.MediumId, StandardId = filter.StandardId, DivisionId = filter.DivisionId, PendingDecisionOnly = true });
+		return await AsyncExecuter.CountAsync(query);
+	}
+
+	private async Task<IQueryable<AdmissionApplication>> FilterAsync(AdmissionApplicationListInput input)
 	{
 		var query = await scopeAccess.GetScopedApplicationsAsync();
 		if (input.DashboardActivity != null)
@@ -54,11 +61,16 @@ public class AdmissionApplicationReadService(
 			(!input.CurrentStageInstanceId.HasValue || application.CurrentStageInstanceId == input.CurrentStageInstanceId) &&
 			(string.IsNullOrWhiteSpace(input.CurrentStageSearch) ||
 				stageQuery.Any(stage => stage.Id == application.CurrentStageInstanceId && stage.Name.Contains(input.CurrentStageSearch!))));
-		query = await LazyServiceProvider.LazyGetRequiredService<AdmissionDashboardQueryService>().ApplyAsync(query, input.ActiveOnly, input.PendingDecisionOnly, input.DivisionId);
-		var workspaces = await workspace.ProjectAsync(query);
+		return await LazyServiceProvider.LazyGetRequiredService<AdmissionDashboardQueryService>().ApplyAsync(query, input.ActiveOnly, input.PendingDecisionOnly, input.DivisionId);
+	}
+
+	public async Task<PagedResultDto<AdmissionApplicationDto>> GetListAsync(AdmissionApplicationListInput input)
+	{
+		var query = await FilterAsync(input);
+		var workspaces = await Workspace.ProjectAsync(query);
 		if (input.DashboardActivity == null && input.DecisionWorkspaceOnly && !input.PendingDecisionOnly) workspaces = workspaces.Where(row => row.HasReachedDecision ||
 			row.Application.Status == AdmissionApplicationStatus.Withdrawn);
-		var projection = await listQuery.ProjectAsync(workspaces);
+		var projection = await ListQuery.ProjectAsync(workspaces);
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
 			var search = input.Search.Trim().ToLower();
@@ -99,9 +111,9 @@ public class AdmissionApplicationReadService(
 	private async Task<AdmissionApplicationDto> MapAsync(AdmissionApplication application)
 	{
 		var query = (await applicationRepository.GetQueryableAsync()).Where(item => item.Id == application.Id);
-		var projected = await AsyncExecuter.FirstAsync(await listQuery.ProjectAsync(await workspace.ProjectAsync(query)));
+		var projected = await AsyncExecuter.FirstAsync(await ListQuery.ProjectAsync(await Workspace.ProjectAsync(query)));
 		var result = MapListRow(projected);
-		result.ReviewDecision = await reviewGuard.GetCapabilitiesAsync(application);
+		result.ReviewDecision = await LazyServiceProvider.LazyGetRequiredService<AdmissionReviewDecisionGuard>().GetCapabilitiesAsync(application);
 		return result;
 	}
 

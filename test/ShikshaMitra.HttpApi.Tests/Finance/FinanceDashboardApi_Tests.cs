@@ -71,6 +71,15 @@ public class FinanceDashboardApi_Tests(FinanceRoutingApiTestFactory factory) : S
         roleOverview.AcademicClasses.ShouldNotBeNull();
         roleOverview.AcademicClasses.Select(row => row.ClassName).ShouldContain("No unpaid fees");
         roleOverview.Balances!.Classes.Any(row => row.ClassName == "No unpaid fees").ShouldBeFalse();
+        var detailed = await GetAndReadAsync<FinanceDashboardOverviewDto>(Overview + yearId + "&roleView=true&includeDetails=true");
+        detailed.Balances!.Details.ShouldNotBeNull();
+        detailed.Balances.Details.Classes.Sum(row => row.Outstanding).ShouldBe(detailed.Balances.Outstanding);
+        detailed.Balances.Details.Classes.Sum(row => row.Assigned).ShouldBe(detailed.Balances.Details.Assigned);
+        detailed.Balances.Details.Classes.Sum(row => row.Collected).ShouldBe(detailed.Balances.Details.Collected);
+        var detailedClass = await GetAndReadAsync<FinanceDashboardOverviewDto>(Overview + yearId + "&roleView=true&includeDetails=true&classId=" + visibleClass);
+        detailedClass.Balances!.Details.ShouldNotBeNull();
+        detailedClass.Balances.Details.Classes.Single().ClassId.ShouldBe(visibleClass);
+        detailedClass.Balances.Details.Classes.Sum(row => row.Outstanding).ShouldBe(140.75m);
 
         var selectedClass = await GetAndReadAsync<FinanceDashboardOverviewDto>(
             Overview + yearId + "&classId=" + visibleClass);
@@ -133,6 +142,11 @@ public class FinanceDashboardApi_Tests(FinanceRoutingApiTestFactory factory) : S
 
         var allActivity = await GetAndReadAsync<FinanceDashboardActivityDto>(period);
         allActivity.ConfirmedFees.ShouldBe(115m);
+        allActivity.PendingVerificationCount.ShouldNotBeNull();
+        allActivity.AccountMonths.ShouldNotBeNull();
+        allActivity.AccountCategories.ShouldNotBeNull();
+        allActivity.AccountMonths.Sum(row => row.Income ?? 0m).ShouldBe(allActivity.ConfirmedIncome ?? 0m);
+        allActivity.AccountCategories.Sum(row => row.Expenses ?? 0m).ShouldBe(allActivity.ConfirmedExpenses ?? 0m);
         allActivity.PaymentMethods.Single(row => row.Method == PaymentMethodEnum.Cash).Amount.ShouldBe(100m);
         allActivity.PaymentMethods.Single(row => row.Method == PaymentMethodEnum.CreditCard).Amount.ShouldBe(45m);
         using var activityResponse = await restricted.GetAsync(period);
@@ -242,15 +256,15 @@ public class FinanceDashboardApi_Tests(FinanceRoutingApiTestFactory factory) : S
             var type = await services.GetRequiredService<IRepository<ConcessionType, Guid>>().InsertAsync(
                 new ConcessionType(Guid.NewGuid(), TenantId, yearId, "Dashboard concessions"), autoSave: true);
             var requests = services.GetRequiredService<IConcessionRequestRepository>();
-            foreach (var (status, creator) in new[]
+            foreach (var (status, creator, created) in new[]
             {
-                (ConcessionRequestStatus.Pending, requesterId),
-                (ConcessionRequestStatus.Draft, requesterId),
-                (ConcessionRequestStatus.Draft, reviewerId)
+                (ConcessionRequestStatus.Pending, requesterId, new DateTime(2025, 6, 12, 12, 0, 0, DateTimeKind.Utc)),
+                (ConcessionRequestStatus.Draft, requesterId, new DateTime(2025, 6, 13, 12, 0, 0, DateTimeKind.Utc)),
+                (ConcessionRequestStatus.Draft, reviewerId, new DateTime(2025, 6, 12, 12, 0, 0, DateTimeKind.Utc))
             })
                 await requests.InsertAsync(new ConcessionRequest(Guid.NewGuid(), TenantId, student.Id, Guid.NewGuid(),
                     Guid.NewGuid(), Guid.NewGuid(), type.Id, yearId, student.AcademicBoardId!.Value, student.AcademicMediumId,
-                    visibleClass, Guid.NewGuid(), null, status) { CreatorId = creator }, autoSave: true);
+                    visibleClass, Guid.NewGuid(), null, status) { CreatorId = creator, CreationTime = created }, autoSave: true);
             await uow.CompleteAsync();
         }
 
@@ -260,15 +274,38 @@ public class FinanceDashboardApi_Tests(FinanceRoutingApiTestFactory factory) : S
         all.Work.Single(item => item.Kind == "concessionReview").Count.ShouldBe(1);
         all.ReviewWork.Single(item => item.Kind == "concessionReview").Count.ShouldBe(2);
 
+        var checklistUrl = $"/api/finance/dashboard/checklist?academicYearId={yearId}&from=2025-06-12&to=2025-06-12";
+        var checklist = await reviewerClient.GetFromJsonAsync<FinanceDashboardWorkDto[]>(checklistUrl, JsonOptions);
+        checklist.ShouldNotBeNull();
+        checklist.Single(item => item.Kind == "concessionReview").Count.ShouldBe(1);
+
         reviewerClient.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
             ShikshaMitraSubModulePermissions.FinanceDashboard + "," + ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View);
         var viewOnly = await reviewerClient.GetFromJsonAsync<FinanceDashboardOverviewDto>(Overview + yearId, JsonOptions);
         viewOnly.ShouldNotBeNull();
         viewOnly.Work.Single(item => item.Kind == "concessionReview").Count.ShouldBe(1);
         viewOnly.ReviewWork.ShouldBeEmpty();
+        var viewOnlyChecklist = await reviewerClient.GetFromJsonAsync<FinanceDashboardWorkDto[]>(checklistUrl, JsonOptions);
+        viewOnlyChecklist.ShouldNotBeNull();
+        viewOnlyChecklist.ShouldBeEmpty();
+        (await reviewerClient.GetAsync($"/api/finance/dashboard/checklist?academicYearId={yearId}&from=2026-01-01&to=2026-01-01"))
+            .IsSuccessStatusCode.ShouldBeFalse();
     }
 
-    private async Task<(Guid Year, Guid VisibleClass, Guid HiddenClass, Guid RestrictedUser)> SeedAsync(Guid tenantId)
+    [Fact]
+    public async Task Dashboard_keeps_undated_installments_in_annual_totals_without_a_month()
+    {
+        await EnsureDefaultTestUserHasTenantWideScopeAsync();
+        var (yearId, _, _, _) = await SeedAsync(TenantId, includeUndated: true);
+        var overview = await GetAndReadAsync<FinanceDashboardOverviewDto>(Overview + yearId + "&includeDetails=true");
+        var details = overview.Balances!.Details!;
+        details.Classes.Sum(row => row.Assigned).ShouldBe(details.Assigned);
+        details.FeeHeads.Sum(row => row.Assigned).ShouldBe(details.Assigned);
+        details.Months.ShouldNotBeNull();
+        details.Months.Sum(row => row.Assigned).ShouldBe(details.Assigned - 99m);
+    }
+
+    private async Task<(Guid Year, Guid VisibleClass, Guid HiddenClass, Guid RestrictedUser)> SeedAsync(Guid tenantId, bool includeUndated = false)
     {
         using var scope = Factory.Services.CreateScope();
         var services = scope.ServiceProvider;
@@ -314,6 +351,11 @@ public class FinanceDashboardApi_Tests(FinanceRoutingApiTestFactory factory) : S
             await services.GetRequiredService<IDueFeeRepository>().InsertAsync(
                 new DueFee(Guid.NewGuid(), tenantId, student.Id, head.Id, MonthEnum.June, 2025, false,
                     amount, new DateTime(2025, 6, standard.Id == visible.Id ? 1 : 2)), autoSave: true);
+
+            if (includeUndated && standard.Id == visible.Id)
+                await services.GetRequiredService<IDueFeeRepository>().InsertAsync(
+                    new DueFee(Guid.NewGuid(), tenantId, student.Id, head.Id, MonthEnum.July, 2025, true,
+                        99m, null), autoSave: true);
 
             var receiptAmount = standard.Id == visible.Id ? 25m : 75m;
             var code = "DASH-" + Guid.NewGuid().ToString("N")[..16];

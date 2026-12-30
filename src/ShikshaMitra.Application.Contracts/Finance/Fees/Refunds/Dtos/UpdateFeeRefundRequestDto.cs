@@ -88,11 +88,12 @@ public class UpdateFeeRefundRequestDtoValidator : AbstractValidator<UpdateFeeRef
             .MaximumLength(1000)
             .When(x => x.Reason != null);
 
+        // The service uses the stored origin to require a method for staff requests.
         RuleFor(x => x.RefundMethod)
-            .NotEmpty()
             .MaximumLength(100)
             .Must(m => m != null && AllowedMethods.Contains(m))
-            .WithMessage($"RefundMethod must be one of: {string.Join(", ", AllowedMethods)}.");
+            .WithMessage($"RefundMethod must be one of: {string.Join(", ", AllowedMethods)}.")
+            .When(x => !string.IsNullOrWhiteSpace(x.RefundMethod));
 
         RuleFor(x => x.PaymentDetails)
             .NotNull()

@@ -24,7 +24,7 @@ public partial class AttendanceRegisterReader
 		var size = NormalizeMaxResultCount(input.MaxResultCount);
 		var offset = Math.Max(input.SkipCount, 0);
 		var page = register.Groups.Skip(offset).Take(size).ToList();
-		var stageNames = await lookupReader.BuildStageNameLookupAsync(StageIds(page));
+		var stageNames = await rowReader.Lookups.BuildStageNameLookupAsync(StageIds(page));
 		if (input.IncludeDays && includeTiming) await timingReader.EnrichAsync(page.SelectMany(group => group.RawDays).ToList());
 		return BuildGroupedPage(register, page, stageNames, offset, size, includeDays: input.IncludeDays);
 	}
@@ -36,7 +36,7 @@ public partial class AttendanceRegisterReader
 		if (register.Groups.Count > populationLimit)
 			throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 
-		var allStageNames = await lookupReader.BuildStageNameLookupAsync(StageIds(register.Groups));
+		var allStageNames = await rowReader.Lookups.BuildStageNameLookupAsync(StageIds(register.Groups));
 		return new CapturedRegisterPages(Page, Enrich);
 
 		GroupedAttendanceRegisterResponse Page(int offset, int size)

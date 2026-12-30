@@ -246,9 +246,10 @@ public class DueFeeManager(
 			var calculation = headCalculation ?? termCalculations![i];
 			var scheduledAmount = scheduled?[i] ?? calculation.ScheduledAmount;
 			var dueDate = installment.DueDate;
+			var periodDate = dueDate ?? installment.CoverageStartDate;
 			rows.Add(new DueFee(
 				id: GuidGenerator.Create(), tenantId: CurrentTenant.Id, studentId: studentId,
-				feeHeadId: detail.FeeHeadId, month: ToMonthEnum(dueDate.Month), year: dueDate.Year,
+				feeHeadId: detail.FeeHeadId, month: ToMonthEnum(periodDate.Month), year: periodDate.Year,
 				isOneTime: detail.IsOneTime, amount: obligations?[i] ?? calculation.ProratedAmount, dueDate: dueDate,
 				feeStructureDetailId: detail.Id, paymentTermId: schedule.PaymentTermId,
 				paymentTermVersionId: schedule.PaymentTermVersionId, paymentTermInstallmentId: installment.PaymentTermInstallmentId,

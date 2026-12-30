@@ -238,12 +238,19 @@ public partial class AccountsActivityAppService(
             var students = await studentRepository.GetQueryableAsync();
             var names = await AsyncExecuter.ToListAsync(students.Where(x => studentIds.Contains(x.Id))
                 .Select(x => new { x.Id, x.FirstName, x.MiddleName, x.LastName }));
+            var profiles = await AsyncExecuter.ToListAsync((await WorkspaceStudentsAsync(input.AcademicYearId)).Where(x => studentIds.Contains(x.Id)));
+            var profileById = profiles.ToDictionary(x => x.Id);
             var byId = names.ToDictionary(x => x.Id, x => string.Join(" ",
                 new[] { x.FirstName, x.MiddleName, x.LastName }
                     .Where(value => !string.IsNullOrWhiteSpace(value))));
             foreach (var row in pageRows)
                 if (row.StudentId.HasValue && !row.FinanceFeeAccountId.HasValue)
+                {
                     row.StudentName = byId.GetValueOrDefault(row.StudentId.Value) ?? string.Empty;
+                    var profile = profileById.GetValueOrDefault(row.StudentId.Value);
+                    row.GrNumber = profile?.GrNumber;
+                    row.RollNumber = profile?.RollNumber;
+                }
         }
 
         var accountIds = pageRows.Where(x => x.FinanceFeeAccountId.HasValue)

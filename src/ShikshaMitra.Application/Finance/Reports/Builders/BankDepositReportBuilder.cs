@@ -63,10 +63,12 @@ public class BankDepositReportBuilder(
         // 5. Define Columns
         payload.Columns.AddRange(new List<FinanceReportColumnDto>
         {
+            new() { Id = "RollNo", Label = "Roll No." },
+            new() { Id = "StudentName", Label = "Student Name" },
+            new() { Id = "GRNo", Label = "GR No." },
             new() { Id = "SrNo", Label = "Sr. No." },
             new() { Id = "ReceiptNo", Label = "Receipt No." },
             new() { Id = "ReceiptDate", Label = "Reciept Date" },
-            new() { Id = "StudentName", Label = "Student Name" },
             new() { Id = "Class", Label = "Class" },
             new() { Id = "ChequeRefNo", Label = "Cheque No / Reference No" },
             new() { Id = "Account", Label = "Account" },
@@ -132,7 +134,9 @@ public class BankDepositReportBuilder(
                 { "SrNo", srNo.ToString() },
                 { "ReceiptNo", receipt.ReceiptNumber },
                 { "ReceiptDate", receipt.ReceiptDate.ToString("dd/MM/yyyy") },
+                { "RollNo", payer.RollNo?.ToString() ?? "N/A" },
                 { "StudentName", payerName },
+                { "GRNo", payer.GrNo?.ToString() ?? "N/A" },
                 { "Class", stdName },
                 { "ChequeRefNo", chequeRefNo },
                 { "Account", account },

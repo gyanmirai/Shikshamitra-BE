@@ -36,6 +36,21 @@ public class AcademicInsightsAppService(AcademicSetupAccess identity, IPermissio
 	}
 
 	[Authorize(P.Dashboard.View)]
+	public async Task<AcademicClassOverviewDto> GetClassOverviewAsync(AcademicInsightsInput input)
+	{
+		Validator.ValidateObject(input, new ValidationContext(input), true);
+		if (input.StandardId.HasValue || input.DivisionId.HasValue || input.StudentId.HasValue)
+			throw new ValidationException("Class overview requires the academic year, board and medium only.");
+		await identity.RequireIdentityAsync();
+		var userId = CurrentUser.Id!.Value;
+		var roles = (await users.GetRolesAsync(userId)).Select(role => role.Name).ToArray();
+		if (AcademicInsightsEntryAccess.IsPersonal(roles) || !await permissions.IsGrantedAsync(P.Dashboard.View))
+			throw new AbpAuthorizationException();
+		return await LazyServiceProvider.LazyGetRequiredService<AcademicInsightsClassOverviewReader>()
+			.ReadAsync(await contexts.ReadAsync(input), Clock.Now.ToUniversalTime(), await admins.IsAdminAsync(userId));
+	}
+
+	[Authorize(P.Dashboard.View)]
 	public async Task<AcademicInsightAttentionDto> GetAttentionAsync(AcademicInsightsInput input)
 	{
 		Validator.ValidateObject(input, new ValidationContext(input), true);

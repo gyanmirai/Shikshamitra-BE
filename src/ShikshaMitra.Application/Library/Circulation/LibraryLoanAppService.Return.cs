@@ -55,7 +55,7 @@ public partial class LibraryLoanAppService
 		await RecordLoanEventAsync(loan, actor, LibraryLoanEventKind.Returned,
 			input.UnknownOriginalDatesReason?.Trim() is { Length: > 0 } reason ? reason : "Received the physical copy.", before);
 		if (copy.Status == BookCopyStatus.Available) await reservations.RebalanceAsync(copy.BookId, input.SchoolReturnDate);
-		await notifications.SendReturnNotificationsAsync(loan, await books.GetAsync(copy.BookId), copy);
+		await notifications.Value.SendReturnNotificationsAsync(loan, await books.GetAsync(copy.BookId), copy);
 		return await SaveResultAsync(actor, LibraryLoanOperation.Return, input.IdempotencyKey, fingerprint, loan, assessmentIds);
 	}
 

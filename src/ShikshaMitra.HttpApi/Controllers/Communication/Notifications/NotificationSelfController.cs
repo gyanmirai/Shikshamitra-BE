@@ -46,6 +46,8 @@ public class NotificationSelfController(Lazy<INotificationInboxAppService> inbox
 	[HttpGet("unread-count"), UnreadCountRequestAborted]
 	public Task<NotificationUnreadCountDto> GetUnreadCountAsync(CancellationToken cancellationToken)
 	{
+		// In-process IIS can return a different, already-cancelled token from RequestAborted after disconnect.
+		HttpContext.Items[typeof(UnreadCountRequestAbortedAttribute)] = cancellationToken;
 		cancellationToken.ThrowIfCancellationRequested();
 		return inbox.Value.GetUnreadCountAsync(cancellationToken);
 	}
@@ -63,7 +65,9 @@ public class NotificationSelfController(Lazy<INotificationInboxAppService> inbox
 			// DbDataReader.ReadAsync can return a pre-cancelled task without retaining the caller's token.
 			var cancelledRead = cancellation is TaskCanceledException { Task.IsCanceled: true } &&
 				cancellation.CancellationToken == new CancellationToken(true);
-			if (cancellation.CancellationToken != aborted && !cancelledRead)
+			var cancelledAction = context.HttpContext.Items[typeof(UnreadCountRequestAbortedAttribute)] is CancellationToken original &&
+				original.IsCancellationRequested && cancellation.CancellationToken == original;
+			if (cancellation.CancellationToken != aborted && !cancelledAction && !cancelledRead)
 				return;
 
 			context.Result = new StatusCodeResult(StatusCodes.Status499ClientClosedRequest);

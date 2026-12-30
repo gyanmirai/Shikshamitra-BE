@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.ConcessionRequests;
 using ShikshaMitra.Finance.FeeCollectionTests;
@@ -13,6 +15,7 @@ using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.FeeRefund;
 using ShikshaMitra.Finance.Fees.FeeRefund.Dtos;
+using ShikshaMitra.Finance.Mobile;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Constants.Permissions;
@@ -71,6 +74,250 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
         var otherTab = (await Client.GetFromJsonAsync<FeeRefundListResultDto>(url + $"&status={(int)FeeRefundStatus.Rejected}", JsonOptions))!;
         otherTab.TotalCount.ShouldBe(0);
         otherTab.StatusCounts.GetValueOrDefault((int)request.Status).ShouldBe(1);
+    }
+
+    [FeeRefundPostgresTheory]
+    [InlineData("Cash")]
+    [InlineData("Bank Transfer (NEFT/RTGS/IMPS)")]
+    [TestTier(TestTraits.Tiers.Critical)]
+    public async Task Authenticated_mobile_parent_refund_flows_through_web_approval_and_mobile_history(string method)
+    {
+        var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services, 100d);
+        var yearId = FeeRefundTestHelper.DefaultAcademicYearId;
+        await FeeRefundTestHelper.EnrollStudentForCollectionSummaryAsync(Factory.Services, source.StudentId);
+        var parentId = await FeeRefundTestHelper.SeedVerifiedRefundGuardianAsync(Factory.Services, source.StudentId);
+        using var parent = CreateClientAs(parentId);
+        parent.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "parent");
+        parent.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, string.Join(",",
+            MobileFinancePermissions.View, MobileFinancePermissions.ViewRefunds,
+            MobileFinancePermissions.RequestRefund, MobileFinancePermissions.SubmitRefund));
+        var mobile = $"/api/mobile/v1/finance/students/{source.StudentId}";
+        var yearQuery = $"academicYearId={yearId}";
+        var historyUrl = $"{mobile}/requests?{yearQuery}&kind=refund";
+
+        // New parent clients omit every deferred field from both preview and submission.
+        var eligible = await MobileDataAsync<MobileRefundEligibility>(
+            await parent.GetAsync($"{mobile}/refunds/eligibility?{yearQuery}"));
+        var line = eligible.FeeHeads.SelectMany(head => head.Months).Single(item => item.DueFeeId == source.DueFeeId);
+        var lines = new[] { new { dueFeeId = source.DueFeeId, sourceAllocationId = line.SourceAllocationId, amount = "30.00" } };
+        var preview = await MobileDataAsync<MobileFeeRefundPreview>(await parent.PostAsJsonAsync(
+            $"{mobile}/refunds/preview?{yearQuery}", new { originalReceiptId = line.SourceReceiptId, lines }, JsonOptions));
+        preview.IsAllowed.ShouldBeTrue();
+        preview.MaximumAllowedAmount.ShouldBe("30.00");
+        preview.PreviewFingerprint.ShouldNotBeNullOrWhiteSpace();
+
+        var create = new
+        {
+            originalReceiptId = line.SourceReceiptId, lines,
+            previewFingerprint = preview.PreviewFingerprint, idempotencyKey = Guid.NewGuid().ToString("N")
+        };
+        var submitted = await MobileDataAsync<MobileRefundRequest>(await parent.PostAsJsonAsync(
+            $"{mobile}/refunds?{yearQuery}", create, JsonOptions));
+        submitted.RequestOrigin.ShouldBe(FeeRefundRequest.ParentOrigin);
+        submitted.Status.ShouldBe("Submitted");
+        submitted.RefundMethod.ShouldBeNull();
+        submitted.Reason.ShouldBeNull();
+        var replay = await MobileDataAsync<MobileRefundRequest>(await parent.PostAsJsonAsync(
+            $"{mobile}/refunds?{yearQuery}", create, JsonOptions));
+        replay.Id.ShouldBe(submitted.Id);
+
+        var pendingHistory = await ReadMobileRefundHistoryItemAsync(parent, historyUrl, submitted.Id);
+        pendingHistory.GetProperty("requestOrigin").GetString().ShouldBe(FeeRefundRequest.ParentOrigin);
+        pendingHistory.GetProperty("status").GetString().ShouldBe("Submitted");
+
+        var checkerId = Guid.NewGuid();
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
+        using var checker = CreateClientAs(checkerId);
+        var url = $"{BaseUrl}/{submitted.Id}";
+        var worklistResponse = await checker.GetAsync($"{BaseUrl}?studentId={source.StudentId}&academicYearId={yearId}");
+        worklistResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await worklistResponse.Content.ReadAsStringAsync());
+        var worklist = (await worklistResponse.Content.ReadFromJsonAsync<FeeRefundListResultDto>(JsonOptions))!;
+        worklist.Items.Single(item => item.Id == submitted.Id).RequestOrigin.ShouldBe(FeeRefundRequest.ParentOrigin);
+        var pendingResponse = await checker.GetAsync(url);
+        pendingResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await pendingResponse.Content.ReadAsStringAsync());
+        var pending = (await pendingResponse.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
+        pending.RequestOrigin.ShouldBe(FeeRefundRequest.ParentOrigin);
+        pending.Status.ShouldBe(FeeRefundStatus.Submitted);
+        pending.RefundMethod.ShouldBeNull();
+        pending.Reason.ShouldBeNull();
+        pending.PaymentDetails.ShouldBeNull();
+
+        var omitted = await checker.PostAsJsonAsync(url + "/approve", new FeeRefundActionDto(), JsonOptions);
+        omitted.IsSuccessStatusCode.ShouldBeFalse();
+        (await omitted.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.ParentApprovalDetailsRequired);
+        var stillPending = (await checker.GetFromJsonAsync<FeeRefundRequestDto>(url, JsonOptions))!;
+        stillPending.Status.ShouldBe(FeeRefundStatus.Submitted);
+        stillPending.ApprovedAmount.ShouldBe(0m);
+        (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, submitted.Id)).ShouldBeEmpty();
+
+        var cash = method == "Cash";
+        var categoryId = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services);
+        var approvalInput = new FeeRefundActionDto
+        {
+            Method = method,
+            Reason = "Verified duplicate fee payment",
+            ExpenseCategoryId = cash ? categoryId : null,
+            PaymentDetails = cash
+                ? new() { ["receivedBy"] = "Confirmed parent" }
+                : new()
+                {
+                    ["beneficiaryName"] = "Confirmed parent", ["beneficiaryBankName"] = "Sample bank",
+                    ["beneficiaryAccountNumber"] = "123456789012", ["ifscCode"] = "TEST0000001"
+                }
+        };
+        var approvalResponse = await checker.PostAsJsonAsync(url + "/approve", approvalInput, JsonOptions);
+        approvalResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await approvalResponse.Content.ReadAsStringAsync());
+        var approved = (await approvalResponse.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
+        approved.RequestOrigin.ShouldBe(FeeRefundRequest.ParentOrigin);
+        approved.RefundMethod.ShouldBe(method);
+        approved.Reason.ShouldBe(approvalInput.Reason);
+        approved.Status.ShouldBe(cash ? FeeRefundStatus.Processed : FeeRefundStatus.Approved);
+        approved.ApprovedAmount.ShouldBe(30m);
+        approved.ProcessedAmount.ShouldBe(cash ? 30m : 0m);
+        var approvedHistory = await ReadMobileRefundHistoryItemAsync(parent, historyUrl, submitted.Id);
+        approvedHistory.GetProperty("requestOrigin").GetString().ShouldBe(FeeRefundRequest.ParentOrigin);
+        approvedHistory.GetProperty("refundMethod").GetString().ShouldBe(method);
+        approvedHistory.GetProperty("reason").GetString().ShouldBe(approvalInput.Reason);
+        approvedHistory.GetProperty("status").GetString().ShouldBe(cash ? "Processed" : "Approved");
+
+        if (cash)
+        {
+            var approvalReplay = await checker.PostAsJsonAsync(url + "/approve", approvalInput, JsonOptions);
+            approvalReplay.StatusCode.ShouldBe(HttpStatusCode.OK, await approvalReplay.Content.ReadAsStringAsync());
+        }
+        else
+        {
+            (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, submitted.Id)).ShouldBeEmpty();
+            var payoutResponse = await checker.PostAsJsonAsync(url + "/payout", new RecordRefundPayoutDto
+            {
+                Method = method, Amount = 30m, PaymentDate = DateTimeOffset.UtcNow,
+                ExpenseCategoryId = categoryId,
+                BankAccountId = await FeeRefundTestHelper.SeedSchoolBankAccountAsync(Factory.Services),
+                ExternalReference = $"REF-{Guid.NewGuid():N}", IdempotencyKey = Guid.NewGuid().ToString("N")
+            }, JsonOptions);
+            payoutResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await payoutResponse.Content.ReadAsStringAsync());
+            var processed = (await payoutResponse.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
+            processed.Status.ShouldBe(FeeRefundStatus.Processed);
+            processed.ProcessedAmount.ShouldBe(30m);
+        }
+        (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, submitted.Id)).ShouldHaveSingleItem().Amount.ShouldBe(30m);
+        var completedHistory = await ReadMobileRefundHistoryItemAsync(parent, historyUrl, submitted.Id);
+        completedHistory.GetProperty("status").GetString().ShouldBe("Processed");
+        completedHistory.GetProperty("reason").GetString().ShouldBe(approvalInput.Reason);
+
+        // A separate existing staff request still supplies disbursement details
+        // during creation and uses its original approval payload.
+        var staff = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, source.StudentId, source.DueFeeId, 20d);
+        staff.RequestOrigin.ShouldBe(FeeRefundRequest.StaffOrigin);
+        staff.RefundMethod.ShouldBe("Cash");
+        staff.Reason.ShouldBe("Test refund");
+        var staffApproval = await checker.PostAsJsonAsync($"{BaseUrl}/{staff.Id}/approve",
+            new FeeRefundActionDto { ExpenseCategoryId = categoryId }, JsonOptions);
+        staffApproval.StatusCode.ShouldBe(HttpStatusCode.OK, await staffApproval.Content.ReadAsStringAsync());
+        var staffCompleted = (await staffApproval.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
+        staffCompleted.RequestOrigin.ShouldBe(FeeRefundRequest.StaffOrigin);
+        staffCompleted.RefundMethod.ShouldBe("Cash");
+        staffCompleted.Reason.ShouldBe(staff.Reason);
+        staffCompleted.Status.ShouldBe(FeeRefundStatus.Processed);
+        staffCompleted.ProcessedAmount.ShouldBe(20m);
+        var staffHistory = await ReadMobileRefundHistoryItemAsync(parent, historyUrl, staff.Id);
+        staffHistory.GetProperty("requestOrigin").GetString().ShouldBe(FeeRefundRequest.StaffOrigin);
+        staffHistory.GetProperty("status").GetString().ShouldBe("Processed");
+    }
+
+    private static async Task<T> MobileDataAsync<T>(HttpResponseMessage response) where T : class
+    {
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var envelope = (await response.Content.ReadFromJsonAsync<Result<T>>(JsonOptions))!;
+        envelope.IsSuccess.ShouldBeTrue();
+        envelope.Data.ShouldNotBeNull();
+        return envelope.Data!;
+    }
+
+    private static async Task<JsonElement> ReadMobileRefundHistoryItemAsync(HttpClient parent, string historyUrl, Guid requestId)
+    {
+        var response = await parent.GetAsync(historyUrl);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var envelope = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        envelope.GetProperty("success").GetBoolean().ShouldBeTrue();
+        return envelope.GetProperty("data").GetProperty("items").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetGuid() == requestId);
+    }
+
+    [FeeRefundPostgresTheory]
+    [InlineData(true, "Cash")]
+    [InlineData(false, "Bank Transfer (NEFT/RTGS/IMPS)")]
+    [TestTier(TestTraits.Tiers.Critical)]
+    public async Task Parent_approval_requires_confirmed_details_and_preserves_the_payout_workflow(bool deferDetails, string method)
+    {
+        var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services, 100d);
+        var created = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, source.StudentId, source.DueFeeId, 30d);
+        created.RequestOrigin.ShouldBe(FeeRefundRequest.StaffOrigin);
+        await FeeRefundTestHelper.SeedParentRefundOriginAsync(Factory.Services, created.Id, deferDetails);
+        var checkerId = Guid.NewGuid();
+        await FeeRefundTestHelper.SeedReviewerAsync(Factory.Services, checkerId);
+        using var checker = CreateClientAs(checkerId);
+        var url = $"{BaseUrl}/{created.Id}";
+
+        var pending = (await checker.GetFromJsonAsync<FeeRefundRequestDto>(url, JsonOptions))!;
+        pending.RequestOrigin.ShouldBe(FeeRefundRequest.ParentOrigin);
+        pending.RefundMethod.ShouldBe(deferDetails ? null : "Cash");
+
+        var omitted = await checker.PostAsJsonAsync(url + "/approve", new FeeRefundActionDto(), JsonOptions);
+        omitted.IsSuccessStatusCode.ShouldBeFalse();
+        (await omitted.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.ParentApprovalDetailsRequired);
+
+        var noBeneficiary = await checker.PostAsJsonAsync(url + "/approve", new FeeRefundActionDto
+        {
+            Method = method, Reason = "Verified reason", PaymentDetails = new()
+        }, JsonOptions);
+        noBeneficiary.IsSuccessStatusCode.ShouldBeFalse();
+        (await noBeneficiary.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.ParentApprovalDetailsRequired);
+
+        var stillPending = (await checker.GetFromJsonAsync<FeeRefundRequestDto>(url, JsonOptions))!;
+        stillPending.Status.ShouldBe(FeeRefundStatus.Submitted);
+        stillPending.RefundMethod.ShouldBe(pending.RefundMethod);
+        stillPending.ApprovedAmount.ShouldBe(0m);
+        (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, created.Id)).ShouldBeEmpty();
+
+        var cash = method == "Cash";
+        var input = new FeeRefundActionDto
+        {
+            Method = method, Reason = "Verified duplicate fee payment",
+            ExpenseCategoryId = cash ? await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services) : null,
+            PaymentDetails = cash
+                ? new() { ["receivedBy"] = "Confirmed parent" }
+                : new()
+                {
+                    ["beneficiaryName"] = "Confirmed parent", ["beneficiaryBankName"] = "Sample bank",
+                    ["beneficiaryAccountNumber"] = "123456789012", ["ifscCode"] = "TEST0000001"
+                }
+        };
+        var approved = await checker.PostAsJsonAsync(url + "/approve", input, JsonOptions);
+        approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
+        var result = (await approved.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!;
+        result.RequestOrigin.ShouldBe(FeeRefundRequest.ParentOrigin);
+        result.RefundMethod.ShouldBe(method);
+        result.Reason.ShouldBe(input.Reason);
+        result.Status.ShouldBe(cash ? FeeRefundStatus.Processed : FeeRefundStatus.Approved);
+        result.ProcessedAmount.ShouldBe(cash ? 30m : 0m);
+        if (cash)
+        {
+            var replay = await checker.PostAsJsonAsync(url + "/approve", input, JsonOptions);
+            replay.StatusCode.ShouldBe(HttpStatusCode.OK, await replay.Content.ReadAsStringAsync());
+
+            var confirmedReason = input.Reason;
+            input.Reason = "Different approval reason";
+            var changedReason = await checker.PostAsJsonAsync(url + "/approve", input, JsonOptions);
+            changedReason.IsSuccessStatusCode.ShouldBeFalse();
+            (await changedReason.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.IdempotencyConflict);
+            input.Reason = confirmedReason;
+            input.PaymentDetails!["receivedBy"] = "Different recipient";
+            var changedRecipient = await checker.PostAsJsonAsync(url + "/approve", input, JsonOptions);
+            changedRecipient.IsSuccessStatusCode.ShouldBeFalse();
+            (await changedRecipient.Content.ReadAsStringAsync()).ShouldContain(FeeRefundErrorCodes.IdempotencyConflict);
+            (await FeeRefundTestHelper.GetRefundExpensesAsync(Factory.Services, created.Id)).ShouldHaveSingleItem().Amount.ShouldBe(30m);
+        }
     }
 
     [FeeRefundPostgresFact]

@@ -53,7 +53,7 @@ public class MobileRefundInput
 {
     public Guid OriginalReceiptId { get; set; }
     [Required] public List<MobileRefundLineInput> Lines { get; set; } = [];
-    [MaxLength(100)] public string RefundMethod { get; set; } = string.Empty;
+    [MaxLength(100)] public string? RefundMethod { get; set; } = string.Empty;
     public Dictionary<string, string>? PaymentDetails { get; set; }
     [MaxLength(1000)] public string? Reason { get; set; }
     [MaxLength(100)] public string? IdempotencyKey { get; set; }

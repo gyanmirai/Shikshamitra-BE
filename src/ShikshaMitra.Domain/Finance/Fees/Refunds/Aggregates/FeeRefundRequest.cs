@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Volo.Abp;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
@@ -175,6 +176,39 @@ public partial class FeeRefundRequest : FullAuditedAggregateRoot<Guid>, IMultiTe
     internal void ReplaceLines(List<FeeRefundLine> lines) { EnsureEditable(); _lines.Clear(); _lines.AddRange(lines); Recalculate(); }
     internal void UpdateReason(string? reason) { EnsureEditable(); Reason = Normalize(reason); }
 
+    public static void ValidateParentApprovalDetails(string? method, RefundPaymentDetails? details, string? reason)
+    {
+        static bool Required(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 200;
+        static bool Matches(string? value, string pattern) => Required(value) && Regex.IsMatch(value!, pattern,
+            RegexOptions.CultureInvariant);
+        var valid = (method, details) switch
+        {
+            ("Cash", CashRefundDetails cash) => Required(cash.ReceivedBy),
+            ("Cheque", ChequeRefundDetails cheque) => Required(cheque.PayeeName),
+            ("Demand Draft (DD)", DemandDraftRefundDetails dd) => Required(dd.PayeeName),
+            ("Bank Transfer (NEFT/RTGS/IMPS)", BankTransferRefundDetails bank) =>
+                Required(bank.BeneficiaryName) && Required(bank.BeneficiaryBankName) &&
+                Matches(bank.BeneficiaryAccountNumber, @"\A[0-9]{9,18}\z") &&
+                Matches(bank.IfscCode, @"\A[A-Z]{4}0[A-Z0-9]{6}\z"),
+            ("UPI", UpiRefundDetails upi) =>
+                Required(upi.BeneficiaryName) && Matches(upi.UpiId, @"\A[a-zA-Z0-9._-]{2,100}@[a-zA-Z]{2,20}\z"),
+            _ => false,
+        };
+        if (!valid || string.IsNullOrWhiteSpace(reason) || reason.Length > 1000)
+            throw new BusinessException(FeeRefundErrorCodes.ParentApprovalDetailsRequired);
+    }
+
+    public void ConfirmParentApprovalDetails(string method, RefundPaymentDetails details, string reason)
+    {
+        if (RequestOrigin != ParentOrigin)
+            throw new BusinessException(FeeRefundErrorCodes.IllegalStatusTransition);
+        EnsureTransitionAny(FeeRefundStatus.Approved, FeeRefundStatus.Submitted, FeeRefundStatus.UnderReview);
+        ValidateParentApprovalDetails(method, details, reason);
+        RefundMethod = method;
+        RefundPaymentDetails = details;
+        Reason = Normalize(reason);
+    }
+
     public FeeRefundRequest Submit(Guid userId)
     {
         EnsureTransition(FeeRefundStatus.Submitted, FeeRefundStatus.Draft);
@@ -201,6 +235,8 @@ public partial class FeeRefundRequest : FullAuditedAggregateRoot<Guid>, IMultiTe
     public FeeRefundRequest Approve(Guid userId, IEnumerable<FeeRefundReservation> reservations, string? notes = null)
     {
         EnsureTransitionAny(FeeRefundStatus.Approved, FeeRefundStatus.Submitted, FeeRefundStatus.UnderReview);
+        if (RequestOrigin == ParentOrigin)
+            ValidateParentApprovalDetails(RefundMethod, RefundPaymentDetails, Reason);
         var reservationList = reservations.ToList();
         if (reservationList.Count != _lines.Count(l => l.CalculatedAmount > 0) || reservationList.Any(r => r.FeeRefundRequestId != Id) ||
             reservationList.GroupBy(r => r.FeeRefundLineId).Any(g => g.Count() != 1))

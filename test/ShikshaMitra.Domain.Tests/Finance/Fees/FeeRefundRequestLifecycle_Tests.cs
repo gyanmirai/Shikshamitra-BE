@@ -44,6 +44,61 @@ public class FeeRefundRequestLifecycle_Tests
     }
 
     [Fact]
+    public void Parent_request_defers_payment_details_until_checker_confirms_them()
+    {
+        var request = CreateSubmittedRequest(method: null, requestedByParent: true);
+        request.UseSimpleWorkflow(Guid.NewGuid(), "parent-deferred");
+        var line = request.Lines.Single();
+        var reservation = new FeeRefundReservation(Guid.NewGuid(), request.Id, line.Id,
+            line.DueFeeId, line.SourceAllocationId, line.CalculatedAmount);
+
+        Assert.Equal(FeeRefundRequest.ParentOrigin, request.RequestOrigin);
+        Assert.Null(request.RefundMethod);
+        Assert.Null(request.Reason);
+        Assert.Null(request.RefundPaymentDetails);
+
+        var missing = Assert.Throws<BusinessException>(() => request.Approve(Guid.NewGuid(), [reservation]));
+        Assert.Equal(FeeRefundErrorCodes.ParentApprovalDetailsRequired, missing.Code);
+        Assert.Equal(FeeRefundStatus.Submitted, request.Status);
+        Assert.Empty(request.Reservations);
+
+        Assert.Throws<BusinessException>(() => request.ConfirmParentApprovalDetails("Cash",
+            new CashRefundDetails(default, "Parent"), " "));
+        Assert.Throws<BusinessException>(() => request.ConfirmParentApprovalDetails("UPI",
+            new UpiRefundDetails(default, "", "Parent", "*****1234"), "Refund requested"));
+        Assert.Throws<BusinessException>(() => request.ConfirmParentApprovalDetails("Cash",
+            new CashRefundDetails(default, ""), "Refund requested"));
+        Assert.Throws<BusinessException>(() => request.ConfirmParentApprovalDetails("Bank Transfer (NEFT/RTGS/IMPS)",
+            new BankTransferRefundDetails(default, "", "Parent", "Test Bank", "invalid", "invalid"), "Refund requested"));
+
+        request.ConfirmParentApprovalDetails("UPI", new UpiRefundDetails(default, "", "Parent", "parent@upi"),
+            "Duplicate payment verified.");
+        request.Approve(Guid.NewGuid(), [reservation]);
+        Assert.Equal(FeeRefundStatus.Approved, request.Status);
+        Assert.Equal(FeeRefundRequest.ParentOrigin, request.RequestOrigin);
+        Assert.Equal("UPI", request.RefundMethod);
+        Assert.Equal("Duplicate payment verified.", request.Reason);
+        Assert.Equal(0m, request.ProcessedAmount);
+
+        Assert.Throws<BusinessException>(() => request.ConfirmParentApprovalDetails("Cash",
+            new CashRefundDetails(default, "Parent"), "Changed after approval"));
+    }
+
+    [Fact]
+    public void Staff_origin_preserves_optional_reason_and_existing_workflow()
+    {
+        var request = CreateSubmittedRequest();
+        Assert.Equal(FeeRefundRequest.StaffOrigin, request.RequestOrigin);
+        request.UseSimpleWorkflow(Guid.NewGuid(), "staff-existing");
+        request.UpdateReason(null);
+        var line = request.Lines.Single();
+        request.Approve(Guid.NewGuid(), [new FeeRefundReservation(Guid.NewGuid(), request.Id, line.Id,
+            line.DueFeeId, line.SourceAllocationId, line.CalculatedAmount)]);
+        Assert.Equal(FeeRefundStatus.Approved, request.Status);
+        Assert.Null(request.Reason);
+    }
+
+    [Fact]
     public void Approved_simple_workflow_request_cannot_be_edited()
     {
         var request = CreateApprovedRequest();
@@ -270,13 +325,13 @@ public class FeeRefundRequestLifecycle_Tests
         return request;
     }
 
-    private static FeeRefundRequest CreateSubmittedRequest(string method = "Cash")
+    private static FeeRefundRequest CreateSubmittedRequest(string? method = "Cash", bool requestedByParent = false)
     {
         var request = new FeeRefundRequest(
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             "REF-TEST-0001", method,
             method == "Cash" ? new CashRefundDetails(DateOnly.FromDateTime(DateTime.UtcNow), "Parent") : null,
-            "Student transfer");
+            requestedByParent ? null : "Student transfer", requestedByParent: requestedByParent);
         var receiptId = Guid.NewGuid();
         request.PinPolicy(
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), receiptId, "RCPT-0001",

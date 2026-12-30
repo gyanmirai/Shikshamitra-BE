@@ -24,10 +24,9 @@ public partial class FeeRefundAppService : IFamilyRefundService
 		LazyServiceProvider.LazyGetRequiredService<MobileFinanceAccessService>().RequireAsync(child, year,
 			guardianOnly: true, permission: MobileFinancePermissions.RequestRefund);
 
-	private static CreateFeeRefundRequestDto FamilyRefundInput(Guid child, Guid year, MobileRefundInput input)
-	{
-		// Parent beneficiaries never supply school bank routing or payout evidence.
-		var allowed = input.RefundMethod switch
+	// Refund requests capture the beneficiary. Routing and payout evidence are validated
+	// by the settlement workflow, independently of the request details.
+	private static string[] RefundBeneficiaryKeys(string? method) => method switch
 		{
 			"Cash" => new[] { "receivedBy" },
 			"UPI" => new[] { "beneficiaryName", "upiId" },
@@ -35,20 +34,26 @@ public partial class FeeRefundAppService : IFamilyRefundService
 			"Bank Transfer (NEFT/RTGS/IMPS)" => new[] { "beneficiaryName", "beneficiaryBankName", "beneficiaryAccountNumber", "ifscCode" },
 			_ => Array.Empty<string>()
 		};
-		if (allowed.Length == 0 || input.Lines.Count is 0 or > 100 || input.PaymentDetails == null ||
-			input.OriginalReceiptId == Guid.Empty ||
+
+	private static CreateFeeRefundRequestDto FamilyRefundInput(Guid child, Guid year, MobileRefundInput input)
+	{
+		var allowed = RefundBeneficiaryKeys(input.RefundMethod);
+		var methodDeferred = string.IsNullOrWhiteSpace(input.RefundMethod);
+		if (input.Lines.Count is 0 or > 100 || input.OriginalReceiptId == Guid.Empty ||
 			input.Lines.Any(x => x.SourceAllocationId == Guid.Empty ||
 				(x.DueFeeId.HasValue ? 1 : 0) + (x.ChargeId.HasValue ? 1 : 0) + (x.LateFeeDueFeeId.HasValue ? 1 : 0) != 1 ||
 				x.DueFeeId == Guid.Empty || x.ChargeId == Guid.Empty || x.LateFeeDueFeeId == Guid.Empty) ||
 			input.Lines.Select(x => x.SourceAllocationId).Distinct().Count() != input.Lines.Count ||
-			input.PaymentDetails.Keys.Any(x => !allowed.Contains(x, StringComparer.Ordinal)) ||
-			allowed.Any(x => !input.PaymentDetails.TryGetValue(x, out var value) || string.IsNullOrWhiteSpace(value) || value.Length > 200) ||
-			string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 1000)
+			(!methodDeferred && (allowed.Length == 0 || input.PaymentDetails == null ||
+				input.PaymentDetails.Keys.Any(x => !allowed.Contains(x, StringComparer.Ordinal)) ||
+				allowed.Any(x => !input.PaymentDetails.TryGetValue(x, out var value) || string.IsNullOrWhiteSpace(value) || value.Length > 200))) ||
+			(methodDeferred && input.PaymentDetails?.Count > 0) ||
+			input.Reason?.Length > 1000)
 			throw new BusinessException(FamilyFinanceErrorCodes.InvalidRefund);
 		return new CreateFeeRefundRequestDto { StudentId = child, AcademicYearId = year,
 			OriginalReceiptId = input.OriginalReceiptId, IdempotencyKey = input.IdempotencyKey ?? string.Empty,
-			RefundMethod = input.RefundMethod, Reason = input.Reason,
-			PaymentDetails = input.PaymentDetails.ToDictionary(x => x.Key, x => (object?)x.Value),
+			RefundMethod = methodDeferred ? null : input.RefundMethod, Reason = input.Reason,
+			PaymentDetails = input.PaymentDetails?.ToDictionary(x => x.Key, x => (object?)x.Value),
 			Lines = input.Lines.Select(x => new CreateFeeRefundLineDto { DueFeeId = x.DueFeeId,
 				ChargeId = x.ChargeId, LateFeeDueFeeId = x.LateFeeDueFeeId,
 				SourceAllocationId = x.SourceAllocationId, Amount = MobileFinanceCommandRules.ParseMoney(x.Amount) }).ToList() };

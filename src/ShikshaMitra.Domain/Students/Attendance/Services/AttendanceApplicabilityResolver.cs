@@ -38,8 +38,17 @@ public class AttendanceApplicabilityResolver(IRepository<AcademicCalendar, Guid>
 		DateTime startDate, DateTime endDate, IReadOnlyCollection<Guid> enrollmentIds) =>
 		(await LoadManyAsync(academicYearId, [(standardId, divisionId)], startDate, endDate))[divisionId];
 
-	public async Task<IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>> LoadManyAsync(Guid academicYearId,
-		IReadOnlyCollection<(Guid StandardId, Guid DivisionId)> paths, DateTime startDate, DateTime endDate)
+	// Only mobile leave requests use the ERP calendar's default school week if settings are absent.
+	public async Task<AttendanceApplicabilityContext> LoadForMobileLeaveAsync(Guid academicYearId, Guid standardId, Guid divisionId,
+		DateTime startDate, DateTime endDate) =>
+		(await LoadManyCoreAsync(academicYearId, [(standardId, divisionId)], startDate, endDate, WeekendRule.SaturdaySunday))[divisionId];
+
+	public Task<IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>> LoadManyAsync(Guid academicYearId,
+		IReadOnlyCollection<(Guid StandardId, Guid DivisionId)> paths, DateTime startDate, DateTime endDate) =>
+		LoadManyCoreAsync(academicYearId, paths, startDate, endDate, null);
+
+	private async Task<IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>> LoadManyCoreAsync(Guid academicYearId,
+		IReadOnlyCollection<(Guid StandardId, Guid DivisionId)> paths, DateTime startDate, DateTime endDate, WeekendRule? fallbackWeekendRule)
 	{
 		if (!CurrentTenant.Id.HasValue) throw new BusinessException(AttendancePolicyErrorCodes.TenantRequired);
 		if (endDate < startDate || (endDate.Date - startDate.Date).TotalDays > 1096) throw new BusinessException(AttendancePolicyErrorCodes.InvalidPolicy);
@@ -75,7 +84,7 @@ public class AttendanceApplicabilityResolver(IRepository<AcademicCalendar, Guid>
 				.ToLookup(day => day.Date.Date);
 			var resolved = new Dictionary<DateTime, AttendanceApplicabilityResult>();
 			for (var date = startDate.Date; date <= endDate.Date; date = date.AddDays(1))
-				resolved[date] = AttendanceCalendarDayEvaluator.Resolve(date, applicableCalendars, applicableDays[date], calendarSetting);
+				resolved[date] = AttendanceCalendarDayEvaluator.Resolve(date, applicableCalendars, applicableDays[date], calendarSetting, fallbackWeekendRule);
 			result[scope.DivisionId!.Value] = new(scope, resolved);
 		}
 		return result;
@@ -87,7 +96,10 @@ public class AttendanceApplicabilityResolver(IRepository<AcademicCalendar, Guid>
 public static class AttendanceCalendarDayEvaluator
 {
 	public static AttendanceApplicabilityResult Resolve(DateTime date, IReadOnlyList<AcademicCalendar> calendars,
-		IEnumerable<AcademicCalendarDay> days, AcademicCalendarSetting? setting)
+		IEnumerable<AcademicCalendarDay> days, AcademicCalendarSetting? setting) => Resolve(date, calendars, days, setting, null);
+
+	public static AttendanceApplicabilityResult Resolve(DateTime date, IReadOnlyList<AcademicCalendar> calendars,
+		IEnumerable<AcademicCalendarDay> days, AcademicCalendarSetting? setting, WeekendRule? fallbackWeekendRule)
 	{
 		var applicable = calendars.Where(x => x.Status == CalendarStatus.Published && x.StartDate.Date <= date.Date && x.EndDate.Date >= date.Date)
 			.OrderByDescending(x => x.AcademicYearId.HasValue).ThenByDescending(x => x.AcademicMediumId.HasValue).ThenByDescending(x => x.IsDefault).ToList();
@@ -104,9 +116,10 @@ public static class AttendanceCalendarDayEvaluator
 		if (day != null) return new(day.DayType is DayType.WorkingDay or DayType.HalfDay ||
 			day.DayType == DayType.Holiday && setting?.AutoExemptAttendanceOnHoliday == false ||
 			day.DayType == DayType.Vacation && setting?.AutoExemptAttendanceOnVacation == false, day.Title);
-		if (setting == null || setting.WeekendRule == WeekendRule.Custom) return new(false, "Working day not configured", IsProvisional: true);
+		var weekendRule = setting?.WeekendRule ?? fallbackWeekendRule;
+		if (weekendRule == null || weekendRule == WeekendRule.Custom) return new(false, "Working day not configured", IsProvisional: true);
 		var weekend = date.DayOfWeek == DayOfWeek.Sunday || (date.DayOfWeek == DayOfWeek.Saturday &&
-			(setting.WeekendRule == WeekendRule.SaturdaySunday || (setting.WeekendRule == WeekendRule.AlternateSaturday && ((date.Day - 1) / 7 + 1) % 2 == 0)));
+			(weekendRule == WeekendRule.SaturdaySunday || (weekendRule == WeekendRule.AlternateSaturday && ((date.Day - 1) / 7 + 1) % 2 == 0)));
 		return new(!weekend, weekend ? "Weekend" : "School day");
 	}
 }

@@ -1,8 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Linq.Expressions;
-using System.Threading;
 using System.Threading.Tasks;
 using NSubstitute;
 using ShikshaMitra.Finance.Fees.Charges;
@@ -11,6 +9,7 @@ using ShikshaMitra.Students;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 using Xunit;
 
 namespace ShikshaMitra.Finance.Fees;
@@ -21,28 +20,28 @@ public class ChargeAudienceResolver_Tests
 	private readonly IRepository<StudentFeeStructure, Guid> _studentFeeStructureRepository =
 		Substitute.For<IRepository<StudentFeeStructure, Guid>>();
 	private readonly ChargeAudienceResolver _resolver;
+	private readonly Guid _year = Guid.NewGuid();
+	private readonly Guid _board = Guid.NewGuid();
+	private readonly Guid _medium = Guid.NewGuid();
+	private readonly Guid _standard = Guid.NewGuid();
 
 	public ChargeAudienceResolver_Tests()
 	{
-		_resolver = new ChargeAudienceResolver(_studentRepository, _studentFeeStructureRepository);
+		_resolver = new ChargeAudienceResolver(_studentRepository, _studentFeeStructureRepository, new AsyncQueryableExecuter([]));
 	}
 
 	[Fact]
 	public async Task ResolveAsync_ExplicitMode_Returns_Subset()
 	{
 		var studentId = Guid.NewGuid();
-		_studentRepository.GetActiveStudentsInScopeAsync(
-			Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<IReadOnlyList<Guid>>(), Arg.Any<IReadOnlyList<Guid>?>())
-			.Returns([
-				CreateStudent(studentId)
-			]);
+		SetStudents(studentId);
 		SetAssignedStudents(studentId);
 
 		var audience = new ChargeAudience(
-			new AcademicScope(Guid.NewGuid(), Guid.NewGuid(), [Guid.NewGuid()]),
+			new AcademicScope(_board, _medium, [_standard]),
 			new StudentSelection(StudentSelectionMode.Explicit, [studentId]));
 
-		var result = await _resolver.ResolveAsync(audience, Guid.NewGuid());
+		var result = await _resolver.ResolveAsync(audience, _year);
 
 		result.Count.ShouldBe(1);
 		result[0].ShouldBe(studentId);
@@ -51,34 +50,29 @@ public class ChargeAudienceResolver_Tests
 	[Fact]
 	public async Task ResolveAsync_ExplicitMode_Throws_When_Student_Out_Of_Scope()
 	{
-		_studentRepository.GetActiveStudentsInScopeAsync(
-			Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<IReadOnlyList<Guid>>(), Arg.Any<IReadOnlyList<Guid>?>())
-			.Returns([CreateStudent(Guid.NewGuid())]);
+		SetStudents(Guid.NewGuid());
 		SetAssignedStudents();
 
 		var audience = new ChargeAudience(
-			new AcademicScope(Guid.NewGuid(), Guid.NewGuid(), [Guid.NewGuid()]),
+			new AcademicScope(_board, _medium, [_standard]),
 			new StudentSelection(StudentSelectionMode.Explicit, [Guid.NewGuid()]));
 
-		await Should.ThrowAsync<BusinessException>(() => _resolver.ResolveAsync(audience, Guid.NewGuid()));
+		await Should.ThrowAsync<BusinessException>(() => _resolver.ResolveAsync(audience, _year));
 	}
 
 	[Fact]
 	public async Task ResolveAsync_ExplicitMode_Throws_When_Fee_Structure_Is_Not_Assigned()
 	{
-		var academicYearId = Guid.NewGuid();
 		var studentId = Guid.NewGuid();
-		_studentRepository.GetActiveStudentsInScopeAsync(
-			Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<IReadOnlyList<Guid>>(), Arg.Any<IReadOnlyList<Guid>?>())
-			.Returns([CreateStudent(studentId)]);
+		SetStudents(studentId);
 		SetAssignedStudents();
 
 		var audience = new ChargeAudience(
-			new AcademicScope(Guid.NewGuid(), Guid.NewGuid(), [Guid.NewGuid()]),
+			new AcademicScope(_board, _medium, [_standard]),
 			new StudentSelection(StudentSelectionMode.Explicit, [studentId]));
 
 		var exception = await Should.ThrowAsync<BusinessException>(() =>
-			_resolver.ResolveAsync(audience, academicYearId));
+			_resolver.ResolveAsync(audience, _year));
 
 		exception.Code.ShouldBe(FinanceChargeErrorCodes.StudentFeeStructureNotAssigned);
 	}
@@ -88,16 +82,14 @@ public class ChargeAudienceResolver_Tests
 	{
 		var assignedStudentId = Guid.NewGuid();
 		var unassignedStudentId = Guid.NewGuid();
-		_studentRepository.GetActiveStudentsInScopeAsync(
-			Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<IReadOnlyList<Guid>>(), Arg.Any<IReadOnlyList<Guid>?>())
-			.Returns([CreateStudent(assignedStudentId), CreateStudent(unassignedStudentId)]);
+		SetStudents(assignedStudentId, unassignedStudentId);
 		SetAssignedStudents(assignedStudentId);
 
 		var audience = new ChargeAudience(
-			new AcademicScope(Guid.NewGuid(), Guid.NewGuid(), [Guid.NewGuid()]),
+			new AcademicScope(_board, _medium, [_standard]),
 			new StudentSelection(StudentSelectionMode.AllInScope));
 
-		var result = await _resolver.ResolveAsync(audience, Guid.NewGuid());
+		var result = await _resolver.ResolveAsync(audience, _year);
 
 		result.ShouldBe([assignedStudentId]);
 	}
@@ -106,16 +98,14 @@ public class ChargeAudienceResolver_Tests
 	{
 		var assignments = studentIds
 			.Select(studentId => new StudentFeeStructure(
-				Guid.NewGuid(), Guid.NewGuid(), studentId, Guid.NewGuid(), Guid.NewGuid()))
-			.ToList();
-		_studentFeeStructureRepository.GetListAsync(
-			Arg.Any<Expression<Func<StudentFeeStructure, bool>>>(),
-			Arg.Any<bool>(),
-			Arg.Any<CancellationToken>())
-			.Returns(assignments);
+				Guid.NewGuid(), Guid.NewGuid(), studentId, Guid.NewGuid(), _year));
+		_studentFeeStructureRepository.GetQueryableAsync().Returns(assignments.AsQueryable());
 	}
 
-	private static Student CreateStudent(Guid id)
+	private void SetStudents(params Guid[] studentIds) =>
+		_studentRepository.GetQueryableWithoutAutoIncludesAsync().Returns(studentIds.Select(CreateStudent).AsQueryable());
+
+	private Student CreateStudent(Guid id)
 	{
 		return new Student(
 			id,
@@ -123,11 +113,11 @@ public class ChargeAudienceResolver_Tests
 			"Test",
 			null,
 			"Student",
+			_year,
+			_board,
+			_medium,
 			Guid.NewGuid(),
-			Guid.NewGuid(),
-			Guid.NewGuid(),
-			Guid.NewGuid(),
-			Guid.NewGuid(),
-			Guid.NewGuid());
+			_standard,
+			Guid.NewGuid(), status: StudentLifeCycleStatusEnum.Enrolled);
 	}
 }

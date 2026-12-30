@@ -104,23 +104,7 @@ public partial class FeeHeadAppService : ApplicationService, IFeeHeadAppService
 		var accounts = await accountHeadRepository.GetQueryableAsync();
 		// Project scalars so filters and paging stay in SQL and do not hydrate navigation graphs.
 		// The required category join retains the existing FeeHead AutoInclude visibility semantics.
-		var rows = from head in query
-			join category in categories on head.FeeCategoryId equals category.Id
-			join income in incomeCategories on head.IncomeCategoryId equals income.Id into incomeGroup
-			from income in incomeGroup.DefaultIfEmpty()
-			join account in accounts on income.DefaultAccountHeadId equals (Guid?)account.Id into accountGroup
-			from account in accountGroup.DefaultIfEmpty()
-			select new FeeHeadResponse
-			{
-				Id = head.Id, AcademicYearId = head.AcademicYearId, FeeCategoryId = head.FeeCategoryId,
-				FeeCategoryName = category.Name, IncomeCategoryId = head.IncomeCategoryId,
-				IncomeCategoryName = income == null ? null : income.Name,
-				IncomeAccountHeadId = account == null ? Guid.Empty : account.Id,
-				IncomeAccountHeadName = account == null ? null : account.Name,
-				Name = head.Name, Module = head.Module, IsConcessionApplied = head.IsConcessionApplied,
-				Description = head.Description, IsActive = head.IsActive, DeactivationReason = head.DeactivationReason,
-				CreatedAt = head.CreationTime, UpdatedAt = head.LastModificationTime
-			};
+		var rows = FeeHeadReadProjection.Create(query, categories, incomeCategories, accounts);
 		rows = ListFilters.Apply(rows, tableQuery);
 		var totalCount = await AsyncExecuter.CountAsync(rows);
 		var dtos = await AsyncExecuter.ToListAsync(rows.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id)

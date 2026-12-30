@@ -10,14 +10,20 @@ public static class ChargeWorkflowStatusResolver
 	public static ChargeWorkflowStatus Resolve(IEnumerable<ChargeWorkflowLine> lines)
 	{
 		var snapshot = lines.ToList();
-		if (snapshot.Count == 0 || snapshot.Any(line => line.Status == ChargeStatus.Pending))
+		var approved = snapshot.Where(line => line.Status == ChargeStatus.Approved).ToList();
+		return ResolveCounts(snapshot.Count, snapshot.Count(line => line.Status == ChargeStatus.Pending),
+			approved.Count, approved.Count(line => line.OutstandingAmount > 0m));
+	}
+
+	public static ChargeWorkflowStatus ResolveCounts(int lineCount, int pendingCount, int approvedCount, int outstandingCount)
+	{
+		if (lineCount == 0 || pendingCount > 0)
 			return ChargeWorkflowStatus.Pending;
 
-		var approved = snapshot.Where(line => line.Status == ChargeStatus.Approved).ToList();
 		// Voided lines remain immutable correction evidence in the non-collectible inbox.
-		if (approved.Count == 0)
+		if (approvedCount == 0)
 			return ChargeWorkflowStatus.Rejected;
-		return approved.All(line => line.OutstandingAmount <= 0m)
+		return outstandingCount == 0
 			? ChargeWorkflowStatus.Completed
 			: ChargeWorkflowStatus.InProcess;
 	}

@@ -9,11 +9,14 @@ namespace ShikshaMitra.Domain.Finance.Policies;
 
 public partial class CollectionPolicyResolver
 {
-	// Only reference rows are shared within one balance calculation. Each assignment
-	// still validates its own pin and receives a separate policy aggregate.
+	// This context belongs to one LateFeeBalanceService calculation. Reuse reconstructed
+	// policy versions for read-only calculation while checking every assignment's pin and override.
 	internal sealed record StudentPolicyReadContext(
 		IReadOnlyDictionary<Guid, FinancePolicyVersion> Versions,
-		ILookup<(Guid StudentId, Guid FeeStructureId), StudentFeePolicyOverride> Overrides);
+		ILookup<(Guid StudentId, Guid FeeStructureId), StudentFeePolicyOverride> Overrides)
+	{
+		public Dictionary<Guid, CollectionPolicy> Policies { get; } = new();
+	}
 
 	internal async Task<StudentPolicyReadContext> CreateStudentReadContextAsync(
 		IReadOnlyCollection<StudentFeeStructure> assignments)
@@ -38,8 +41,15 @@ public partial class CollectionPolicyResolver
 		FinancePolicyVersion? version = null;
 		if (assignment.CollectionPolicyVersionId is { } versionId && versionId != Guid.Empty)
 			context.Versions.TryGetValue(versionId, out version);
-		var policy = ReadStudentPinnedPolicy(assignment, version)
-			?? throw new BusinessException(CollectionPolicyErrorCodes.PolicyVersionNotFound);
+		if (version is null || version.PolicyType != "collection" || version.PolicyId != assignment.CollectionPolicyId ||
+			version.AcademicYearId != assignment.AcademicYearId)
+			throw new BusinessException(CollectionPolicyErrorCodes.PolicyVersionNotFound);
+		if (!context.Policies.TryGetValue(version.Id, out var policy))
+		{
+			policy = ReadStudentPinnedPolicy(assignment, version)
+				?? throw new BusinessException(CollectionPolicyErrorCodes.PolicyVersionNotFound);
+			context.Policies.Add(version.Id, policy);
+		}
 		var candidates = context.Overrides[(assignment.StudentId, assignment.FeeStructureStandardId)].ToList();
 		var overrideEntity = candidates.FirstOrDefault();
 		if (candidates.Count > 1)

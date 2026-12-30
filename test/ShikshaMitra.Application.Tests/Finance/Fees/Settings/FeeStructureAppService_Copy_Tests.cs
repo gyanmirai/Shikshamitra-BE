@@ -89,6 +89,19 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		concession.CurrentVersionNumber.ShouldBe(policy.Version);
 		concession.SourceVersionId.ShouldBe(policy.CurrentVersionId);
 		concession.Error.ShouldBeNull();
+
+		var draftImpact = await _concessionPolicies.GetVersionImpactAsync(policy.Id);
+		draftImpact.CurrentVersion.ShouldBe(policy.Version);
+		draftImpact.ProtectedDraftCount.ShouldBe(1);
+		draftImpact.DraftFeeStructureCount.ShouldBe(0);
+		draftImpact.CanUpdateDraftUses.ShouldBeFalse();
+		stored.Lock();
+		await repository.UpdateAsync(stored, autoSave: true);
+		var publishedImpact = await _concessionPolicies.GetVersionImpactAsync(policy.Id);
+		publishedImpact.ProtectedDraftCount.ShouldBe(0);
+		publishedImpact.PublishedFeeStructureCount.ShouldBe(1);
+		publishedImpact.EligiblePublishedFeeStructureCount.ShouldBe(0);
+		publishedImpact.CanUpdateExistingUses.ShouldBeFalse();
 	}
 
 	[Theory]

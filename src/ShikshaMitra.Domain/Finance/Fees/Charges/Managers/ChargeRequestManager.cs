@@ -247,9 +247,11 @@ public partial class ChargeRequestManager(
 				request.AdditionalNotes);
 			line.SetIncomeCategory(request.IncomeCategoryId!.Value, request.IncomeCategoryName!);
 
-			await chargeRepository.InsertAsync(line, autoSave: false);
 			lines.Add(line);
 		}
+
+		if (lines.Count > 0)
+			await chargeRepository.InsertManyAsync(lines, autoSave: false);
 
 		return lines;
 	}

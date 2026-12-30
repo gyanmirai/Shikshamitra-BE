@@ -4,6 +4,7 @@ using ShikshaMitra.Finance;
 using ShikshaMitra.Finance.Cache;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.Concessions;
+using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Settings.ConcessionType;
 using ShikshaMitra.Finance.Fees.Settings.ConcessionType.Dtos;
 using ShikshaMitra.Finance.Fees.Settings.ConcessionTypes;
@@ -14,6 +15,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Linq.Dynamic.Core;
+using System.Threading;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -109,16 +111,39 @@ public partial class ConcessionTypeAppService(
 
 		query = await ApplyListFiltersAsync(query, tableQuery);
 		var totalCount = await AsyncExecuter.CountAsync(query);
-		var result = await AsyncExecuter.ToListAsync(
-			query.OrderBy(x => x.Name)
-				.Skip(Math.Max(0, skipCount))
-				.Take(Math.Clamp(maxResultCount, 1, MaxPageSize)));
-		var usedIds = await GetUsedIdsAsync(result.Select(x => x.Id));
-		var openRequestCounts = await GetOpenRequestCountsAsync(result.Where(x => x.IsActive).Select(x => x.Id));
+		var result = await AsyncExecuter.ToListAsync(ListPage(query, skipCount, maxResultCount));
+		var usage = await GetListUsageAsync(result.Select(x => x.Id));
+		foreach (var item in result)
+		{
+			item.IsUsedInDownstream = usage.ContainsKey(item.Id);
+			item.OpenRequestCount = item.IsActive ? usage.GetValueOrDefault(item.Id) : 0;
+		}
+		return new PagedResultDto<ConcessionTypeResponse>(totalCount, result);
+	}
 
-		return new PagedResultDto<ConcessionTypeResponse>(
-			totalCount,
-			result.Select(x => MapResponse(x, usedIds.Contains(x.Id), openRequestCounts.GetValueOrDefault(x.Id))).ToList());
+	private static IQueryable<ConcessionTypeResponse> ListPage(IQueryable<ConcessionType> query, int skipCount, int maxResultCount) =>
+		query.OrderBy(x => x.Name).ThenBy(x => x.Id)
+			.Skip(Math.Max(0, skipCount)).Take(Math.Clamp(maxResultCount, 1, MaxPageSize))
+			.Select(concessionType => new ConcessionTypeResponse
+			{
+				Id = concessionType.Id, Name = concessionType.Name, Description = concessionType.Description,
+				IsActive = concessionType.IsActive, DeactivationReason = concessionType.DeactivationReason,
+				IsDocumentRequired = concessionType.ConcessionTypeDocuments.Any(document => document.IsRequired),
+				ConcurrencyStamp = concessionType.ConcurrencyStamp,
+				Documents = concessionType.ConcessionTypeDocuments.Select(document => new ConcessionTypeDocumentDto
+				{
+					Id = document.Id, DocumentName = document.DocumentName, MaxFileSizeBytes = document.MaxFileSizeBytes,
+					IsRequired = document.IsRequired,
+					AcceptedFormats = document.AcceptedFormats.Select(format => format.DocumentType).ToList()
+				}).ToList()
+			});
+
+	public static async Task PrepareListPlansAsync(IQueryable<ConcessionType> types, IQueryable<ConcessionRequest> requests,
+		CancellationToken token)
+	{
+		var academicYearId = Guid.Empty;
+		await FeeSettingsQueryPreparation.PrepareAsync(ListPage(types.Where(x => x.AcademicYearId == academicYearId), 0, 10), token);
+		await FeeSettingsQueryPreparation.PrepareAsync(ListUsage(requests, [Guid.Empty], false), token);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ConcessionType.View)]
@@ -368,34 +393,28 @@ public partial class ConcessionTypeAppService(
 		}
 	}
 
-	private async Task<HashSet<Guid>> GetUsedIdsAsync(IEnumerable<Guid> ids)
+	// Historical requests keep the type in use, while the open count uses the
+	// original soft-delete filter and includes only draft/pending requests.
+	private async Task<Dictionary<Guid, int>> GetListUsageAsync(IEnumerable<Guid> concessionTypeIds)
 	{
-		var idList = ids.Distinct().ToList();
-		if (idList.Count == 0)
-		{
-			return [];
-		}
-
-		using var _ = softDeleteFilter.Disable();
-		var requests = await concessionRequestRepository.GetQueryableAsync();
-		var usedIds = await AsyncExecuter.ToListAsync(requests
-			.Where(x => idList.Contains(x.ConcessionTypeId))
-			.Select(x => x.ConcessionTypeId).Distinct());
-		return usedIds.ToHashSet();
-	}
-
-	private async Task<Dictionary<Guid, int>> GetOpenRequestCountsAsync(IEnumerable<Guid> concessionTypeIds)
-	{
-		var ids = concessionTypeIds.ToArray();
+		var ids = concessionTypeIds.Distinct().ToArray();
 		if (ids.Length == 0) return [];
+
+		var includeDeleted = !softDeleteFilter.IsEnabled;
+		using var historical = softDeleteFilter.Disable();
 		var requests = await concessionRequestRepository.GetQueryableAsync();
-		var counts = await AsyncExecuter.ToListAsync(requests
-			.Where(x => Enumerable.Contains(ids, x.ConcessionTypeId) &&
-				(x.Status == ConcessionRequestStatus.Draft || x.Status == ConcessionRequestStatus.Pending))
-			.GroupBy(x => x.ConcessionTypeId)
-			.Select(x => new { Id = x.Key, Count = x.Count() }));
-		return counts.ToDictionary(x => x.Id, x => x.Count);
+		var rows = await AsyncExecuter.ToListAsync(ListUsage(requests, ids, includeDeleted));
+		return rows.ToDictionary(x => x.Id, x => x.OpenCount);
 	}
+
+	private sealed record ListUsageRow(Guid Id, int OpenCount);
+
+	private static IQueryable<ListUsageRow> ListUsage(IQueryable<ConcessionRequest> requests, Guid[] ids, bool includeDeleted) =>
+		requests
+			.Where(x => Enumerable.Contains(ids, x.ConcessionTypeId))
+			.GroupBy(x => x.ConcessionTypeId)
+			.Select(group => new ListUsageRow(group.Key, group.Count(x => (includeDeleted || !x.IsDeleted) &&
+				(x.Status == ConcessionRequestStatus.Draft || x.Status == ConcessionRequestStatus.Pending))));
 
 	private async Task<bool> IsUsedAsync(Guid concessionTypeId)
 	{

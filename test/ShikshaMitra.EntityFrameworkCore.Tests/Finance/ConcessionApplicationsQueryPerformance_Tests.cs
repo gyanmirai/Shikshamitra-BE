@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Common;
@@ -30,7 +31,8 @@ public class ConcessionApplicationsQueryPerformance_Tests : IDisposable
         .AddTransient(typeof(IDataFilter<>), typeof(DataFilter<>))
         .AddSingleton<ICurrentTenantAccessor>(AsyncLocalCurrentTenantAccessor.Instance)
         .AddTransient<ICurrentTenant, CurrentTenant>()
-        .AddTransient<IClock, Clock>()
+        .AddSingleton<IClock>(new Clock(Options.Create(new AbpClockOptions()),
+            new CurrentTimezoneProvider(), new TZConvertTimezoneProvider()))
         .BuildServiceProvider();
 
     [Fact]
@@ -52,6 +54,17 @@ public class ConcessionApplicationsQueryPerformance_Tests : IDisposable
         sql.ShouldContain("OFFSET");
         sql.ShouldNotContain("JOIN");
         sql.ShouldNotContain("Finance_ConcessionRequestDocuments");
+
+        var projectedSql = EfCoreConcessionRequestRepository.ProjectApplicationRows(
+            ConcessionApplicationsTableQuery.Order(filtered, db, options).Skip(10).Take(10))
+            .ToQueryString();
+
+        projectedSql.ShouldContain("LIMIT");
+        projectedSql.ShouldContain("OFFSET");
+        projectedSql.ShouldContain("sum(", Case.Insensitive);
+        projectedSql.ShouldNotContain("Finance_ConcessionReversals");
+        projectedSql.ShouldNotContain("RequestInputSnapshotJson");
+        projectedSql.ShouldNotContain("SelectedDueFeeIdsJson");
     }
 
     public void Dispose() => services.Dispose();

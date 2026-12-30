@@ -68,6 +68,12 @@ public ConcessionDirectDecisionApi_Tests(FinanceReceiptApiTestFactory factory) :
 			$"{BaseUrl}/concession-applications?boardId={boardId}&educationMediumId={draft.EducationMediumId}" +
 			$"&academicYearId={ConcessionRequestTestHelper.DefaultAcademicYearId}&tab=pending&page=1&pageSize=100&awaitingMyReview=true", JsonOptions);
 		applications!.Items.ShouldContain(x => x.Id == draft.ConcessionRequestId);
+		applications.TotalCount.ShouldBe(applications.DraftCount + applications.PendingCount);
+		var application = applications.Items.Single(x => x.Id == draft.ConcessionRequestId);
+		application.RequestedConcessionAmount.ShouldBe(draft.TotalRequestedConcessionAmount);
+		application.ApprovedConcessionAmount.ShouldBe(0m);
+		application.ConcurrencyStamp.ShouldBe(draft.ConcurrencyStamp);
+		application.AvailableActions.ShouldContain(decision);
 
 		object command;
 		if (decision == "approve")

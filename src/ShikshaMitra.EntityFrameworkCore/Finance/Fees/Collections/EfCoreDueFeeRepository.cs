@@ -2,6 +2,8 @@
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Volo.Abp.Domain.Repositories.EntityFrameworkCore;
@@ -11,6 +13,18 @@ public class EfCoreDueFeeRepository(IDbContextProvider<ShikshaMitraDbContext> db
 	: EfCoreRepository<ShikshaMitraDbContext, DueFee, Guid>(dbContextProvider),
 	  IDueFeeRepository
 {
+	public async Task<List<DueFee>> ReadSummaryScopeAsync(Guid academicYearId, Guid[] studentIds, Guid[] accountIds,
+		CancellationToken cancellationToken = default)
+	{
+		var db = await GetDbContextAsync();
+		return await (from due in db.Set<DueFee>()
+			join head in db.FeeHeads on due.FeeHeadId equals head.Id
+			where head.AcademicYearId == academicYearId &&
+				(due.StudentId.HasValue && studentIds.Contains(due.StudentId.Value) ||
+				 due.FinanceFeeAccountId.HasValue && accountIds.Contains(due.FinanceFeeAccountId.Value))
+			select due).AsNoTracking().ToListAsync(cancellationToken);
+	}
+
 	public async Task<bool> ExistsForStudentAsync(Guid studentId, CancellationToken ct = default)
 	{
 		var dbSet = await GetDbSetAsync();

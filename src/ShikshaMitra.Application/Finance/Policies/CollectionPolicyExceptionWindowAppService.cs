@@ -16,7 +16,6 @@ namespace ShikshaMitra.Domain.Finance.Policies;
 [Authorize]
 public class CollectionPolicyExceptionWindowAppService(
 	IRepository<CollectionPolicyExceptionWindow, Guid> repository,
-	FinanceAuditWriter financeAuditWriter,
 	IClock clock
 ) : ApplicationService, ICollectionPolicyExceptionWindowAppService
 {
@@ -26,8 +25,8 @@ public class CollectionPolicyExceptionWindowAppService(
 		var scope = ParseScope(input.Scope);
 		var effect = ParseEffect(input.Effect);
 		var existingQuery = await repository.GetQueryableAsync();
-		if (existingQuery.Any(x => x.Scope == scope && x.ScopeId == (scope == ExceptionWindowScope.SchoolWide ? null : input.ScopeId) &&
-			x.StartDate <= input.EndDate.Date && x.EndDate >= input.StartDate.Date))
+		if (await AsyncExecuter.AnyAsync(existingQuery.Where(x => x.Scope == scope && x.ScopeId == (scope == ExceptionWindowScope.SchoolWide ? null : input.ScopeId) &&
+			x.StartDate <= input.EndDate.Date && x.EndDate >= input.StartDate.Date)))
 		{
 			throw new BusinessException(CollectionPolicyErrorCodes.ExceptionWindowAlreadyActive)
 				.WithData("reason", "overlapping_window");
@@ -49,7 +48,7 @@ public class CollectionPolicyExceptionWindowAppService(
 
 		// The window's own creation is audit-logged; individual due lines inside it are not,
 		// since nothing was charged to reverse (implementation plan §4j data-model bullet).
-		await financeAuditWriter.WriteAsync(
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(
 			entity.Scope == ExceptionWindowScope.AcademicYear ? entity.ScopeId : null,
 			FinanceAuditEntityTypes.CollectionPolicyExceptionWindow,
 			entity.Id,
@@ -70,6 +69,7 @@ public class CollectionPolicyExceptionWindowAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.View)]
 	public async Task<List<CollectionPolicyExceptionWindowDto>> GetListAsync(CollectionPolicyExceptionWindowListRequestDto input)
 	{
+		using var tracking = repository.DisableTracking();
 		var query = await repository.GetQueryableAsync();
 
 		if (!string.IsNullOrWhiteSpace(input.Scope))
@@ -84,7 +84,7 @@ public class CollectionPolicyExceptionWindowAppService(
 			query = query.Where(x => x.StartDate <= date && x.EndDate >= date);
 		}
 
-		var rows = query.OrderByDescending(x => x.StartDate).ToList();
+		var rows = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.StartDate));
 		return rows.Select(ToDto).ToList();
 	}
 
@@ -95,7 +95,7 @@ public class CollectionPolicyExceptionWindowAppService(
 		entity.EnsureDeletable(clock.Now);
 		await repository.DeleteAsync(entity, autoSave: false);
 
-		await financeAuditWriter.WriteAsync(
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(
 			entity.Scope == ExceptionWindowScope.AcademicYear ? entity.ScopeId : null,
 			FinanceAuditEntityTypes.CollectionPolicyExceptionWindow,
 			entity.Id,

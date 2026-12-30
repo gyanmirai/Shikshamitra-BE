@@ -2,9 +2,12 @@ using Shouldly;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.Finance.Fees.ConcessionRequests;
+using ShikshaMitra.Finance.Fees.Concessions;
 using ShikshaMitra.Finance.Fees.Settings.ConcessionTypes;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
+using Volo.Abp.MultiTenancy;
 using Xunit;
 using Volo.Abp;
 
@@ -144,6 +147,12 @@ public class ConcessionPolicyAppService_Tests : ShikshaMitraApplicationTestBase<
 		});
 		sorted.TotalCount.ShouldBe(3);
 		sorted.Items.Single().Id.ShouldBe(beta.Id);
+		var beyondPage = await _concessionPolicies.GetListAsync(new ConcessionPolicyListRequestDto
+		{
+			AcademicYearId = year, SkipCount = 3, MaxResultCount = 1
+		});
+		beyondPage.TotalCount.ShouldBe(3);
+		beyondPage.Items.ShouldBeEmpty();
 
 		var filtered = await _concessionPolicies.GetListAsync(new ConcessionPolicyListRequestDto
 		{
@@ -211,6 +220,56 @@ public class ConcessionPolicyAppService_Tests : ShikshaMitraApplicationTestBase<
 		var history = await _concessionPolicies.GetVersionsAsync(first.Id, new FinancePolicyVersionListRequestDto());
 		history.Items.ShouldContain(x => x.ChangeAction == "default_replaced");
 		await _concessionPolicies.ArchiveAsync(first.Id);
+	}
+
+	[Fact]
+	public async Task Policy_Reads_Return_Only_Current_Version_And_Tenant_Scoped_Usage()
+	{
+		var year = _guidGenerator.Create();
+		var input = BuildInput(year, "Current concession policy");
+		input.Status = "Active";
+		var active = await _concessionPolicies.CreateAsync(input);
+		var firstVersion = (await _concessionPolicies.GetAsync(active.Id)).CurrentVersionId;
+		firstVersion.ShouldNotBeNull();
+		input.IsDefault = true;
+		input.ConcurrencyStamp = active.ConcurrencyStamp;
+		input.ChangeReason = "Update policy limit";
+		input.MaximumPercentage = 30m;
+		var updated = await _concessionPolicies.UpdateAsync(active.Id, input);
+		var draft = await _concessionPolicies.CreateAsync(BuildInput(year, "Draft concession policy"));
+		var history = await _concessionPolicies.GetVersionsAsync(active.Id, new());
+		history.TotalCount.ShouldBe(2);
+		var latestVersion = history.Items.Single(x => x.VersionNumber == updated.Version).Id;
+		latestVersion.ShouldNotBe(firstVersion.Value);
+
+		var tenant = GetRequiredService<ICurrentTenant>();
+		var type = new ConcessionType(Guid.NewGuid(), tenant.Id, year, "Reference type");
+		await _concessionTypes.InsertAsync(type, autoSave: true);
+		await GetRequiredService<IRepository<ConcessionRequest, Guid>>().InsertAsync(new ConcessionRequest(
+			Guid.NewGuid(), tenant.Id, Guid.NewGuid(), Guid.NewGuid(), active.Id, latestVersion, type.Id, year,
+			Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Synthetic reference", ConcessionRequestStatus.Draft),
+			autoSave: true);
+
+		var page = await _concessionPolicies.GetListAsync(new() { AcademicYearId = year });
+		var activeRow = page.Items.Single(x => x.Id == active.Id);
+		activeRow.CurrentVersionId.ShouldBe(latestVersion);
+		activeRow.IsUsedInDownstream.ShouldBeTrue();
+		var draftRow = page.Items.Single(x => x.Id == draft.Id);
+		draftRow.CurrentVersionId.ShouldBeNull();
+		draftRow.IsUsedInDownstream.ShouldBeFalse();
+		(await _concessionPolicies.GetAsync(active.Id)).CurrentVersionId.ShouldBe(latestVersion);
+		(await _concessionPolicies.GetImpactAsync(active.Id)).ConcessionRequestCount.ShouldBe(1);
+
+		using (tenant.Change(Guid.NewGuid()))
+		{
+			(await _concessionPolicies.GetListAsync(new() { AcademicYearId = year })).TotalCount.ShouldBe(0);
+			(await Should.ThrowAsync<BusinessException>(() => _concessionPolicies.GetAsync(active.Id)))
+				.Code.ShouldBe(ConcessionPolicyErrorCodes.PolicyNotFound);
+			(await Should.ThrowAsync<BusinessException>(() => _concessionPolicies.GetImpactAsync(active.Id)))
+				.Code.ShouldBe(ConcessionPolicyErrorCodes.PolicyNotFound);
+			(await Should.ThrowAsync<BusinessException>(() => _concessionPolicies.GetVersionsAsync(active.Id, new())))
+				.Code.ShouldBe(ConcessionPolicyErrorCodes.PolicyNotFound);
+		}
 	}
 
 	[Fact]

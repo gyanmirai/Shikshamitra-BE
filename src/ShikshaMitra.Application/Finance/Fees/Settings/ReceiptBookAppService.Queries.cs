@@ -43,10 +43,15 @@ public partial class ReceiptBookAppService
 		var ids = dtos.Select(x => x.Id).ToArray();
 		if (ids.Length > 0)
 		{
-			var metadataIds = await SettingsUsageBatch.ReadAsync((await feeStructureMetadataRepository.GetQueryableAsync())
-				.Select(x => x.ReceiptBookId), ids, AsyncExecuter);
-			var structureIds = await SettingsUsageBatch.ReadAsync((await feeStructureRepository.GetQueryableAsync())
-				.Select(x => x.ReceiptBookId), ids, AsyncExecuter);
+			var metadata = await feeStructureMetadataRepository.GetQueryableAsync();
+			var structures = await feeStructureRepository.GetQueryableAsync();
+			var usage = await AsyncExecuter.ToListAsync(
+				metadata.Where(x => x.ReceiptBookId.HasValue && Enumerable.Contains(ids, x.ReceiptBookId.Value))
+					.Select(x => new { Id = x.ReceiptBookId!.Value, IsMetadata = true })
+					.Union(structures.Where(x => x.ReceiptBookId.HasValue && Enumerable.Contains(ids, x.ReceiptBookId.Value))
+						.Select(x => new { Id = x.ReceiptBookId!.Value, IsMetadata = false })));
+			var metadataIds = usage.Where(x => x.IsMetadata).Select(x => x.Id).ToHashSet();
+			var structureIds = usage.Where(x => !x.IsMetadata).Select(x => x.Id).ToHashSet();
 			using var historicalReceipts = dataFilter.Disable<ISoftDelete>();
 			var receiptIds = await SettingsUsageBatch.ReadAsync((await paymentReceiptRepository.GetQueryableAsync())
 				.Select(x => (Guid?)x.ReceiptBookId), ids, AsyncExecuter);
@@ -66,6 +71,11 @@ public partial class ReceiptBookAppService
 			Items       = dtos,
 		};
 	}
+
+	// Reuse the list projection to avoid academic hierarchy collection auto-includes.
+	private async Task<ReceiptBookResponse?> ReadResponseAsync(Guid id) =>
+		await AsyncExecuter.FirstOrDefaultAsync((await receiptBookRepository.GetQueryableAsync())
+			.Where(receiptBook => receiptBook.Id == id).Select(ResponseProjection));
 
 	private static readonly Expression<Func<ReceiptBook, ReceiptBookResponse>> ResponseProjection = receiptBook => new()
 	{

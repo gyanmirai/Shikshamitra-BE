@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -70,14 +70,14 @@ public partial class ConcessionRequestAppService
 			? savedRequest : null;
 		var retainingPolicy = retainedPolicy is not null && retainedPolicy.PolicyId == concessionPolicyId &&
 			retainedPolicy.PolicyVersionId == concessionPolicyVersionId;
-		var benefits = await concessionRequestRepository.GetBlockingBenefitsAsync(studentId, academicYearId, requestId);
 		var activePolicies = await concessionPolicyRepository.GetListAsync(x =>
 			x.AcademicYearId == academicYearId && x.Status == ConcessionPolicyStatus.Active);
 		var activePolicyIds = activePolicies.Select(x => x.Id).ToList();
 		var policyVersions = activePolicyIds.Count == 0
 			? []
-			: await financePolicyVersionRepository.GetListAsync(x =>
-				x.PolicyType == "concession" && activePolicyIds.Contains(x.PolicyId));
+			: await AsyncExecuter.ToListAsync((await financePolicyVersionRepository.GetQueryableAsync())
+				.Where(x => x.PolicyType == "concession" && activePolicyIds.Contains(x.PolicyId))
+				.Select(x => new { x.Id, x.PolicyId, x.VersionNumber }));
 		var currentVersionByPolicyId = policyVersions
 			.GroupBy(x => x.PolicyId)
 			.ToDictionary(group => group.Key,
@@ -97,12 +97,14 @@ public partial class ConcessionRequestAppService
 				JsonSerializer.Deserialize<ConcessionPolicySnapshot>(version.SnapshotJson) is { } snapshot)
 				policyOptions.Add(ToPolicyOption(snapshot with { IsDefault = false }, version.Id, version.VersionNumber));
 		}
-		var assignments = await studentFeeStructureRepository.GetListAsync(x =>
-			x.StudentId == studentId && x.AcademicYearId == academicYearId);
+		var assignments = await AsyncExecuter.ToListAsync((await studentFeeStructureRepository.GetQueryableAsync())
+			.Where(x => x.StudentId == studentId && x.AcademicYearId == academicYearId)
+			.Select(x => new { x.Id, x.FeeStructureStandardId, x.ChargeStartDate, x.ChargeEndDate }));
 		var feeStructureIds = assignments.Select(x => x.FeeStructureStandardId).Distinct().ToList();
 		var feeStructureNames = feeStructureIds.Count == 0
 			? new Dictionary<Guid, string>()
-			: (await feeStructureRepository.GetListAsync(x => feeStructureIds.Contains(x.Id)))
+			: (await AsyncExecuter.ToListAsync((await feeStructureRepository.GetQueryableAsync())
+				.Where(x => feeStructureIds.Contains(x.Id)).Select(x => new { x.Id, x.Name })))
 				.ToDictionary(x => x.Id, x => x.Name);
 		var assignmentOptions = assignments
 			.OrderBy(x => x.ChargeStartDate)
@@ -155,6 +157,7 @@ public partial class ConcessionRequestAppService
 		var includePaid = context.ApplyOn == ConcessionApplyOn.AllFees;
 		var concessionTypes = await concessionTypeRepository.GetListAsync(x =>
 			x.AcademicYearId == academicYearId && (x.IsActive || x.Id == retainedTypeId));
+		var benefits = await concessionRequestRepository.GetBlockingBenefitsAsync(studentId, academicYearId, requestId);
 		if (concessionPolicyId.HasValue || concessionPolicyVersionId.HasValue)
 		{
 			eligibleDues = ConcessionRequestManager.GetEligibleDueFees(eligibleDues, context.ApplyOn);
@@ -228,9 +231,8 @@ public partial class ConcessionRequestAppService
 			input.SkipCount < 0 || input.MaxResultCount is < 1 or > 100)
 			throw new Volo.Abp.Validation.AbpValidationException("Select a concession type and academic year and use a valid page.");
 
-		var visibleIds = await GetVisibleConcessionRequestIdsAsync(academicYearId);
-		var requests = (await concessionRequestRepository.GetQueryableAsync()).Where(request =>
-			request.ConcessionTypeId == concessionTypeId && visibleIds.Contains(request.Id));
+		var readScope = await GetConcessionReadScopeAsync(academicYearId);
+		var requests = readScope.Visible.Where(request => request.ConcessionTypeId == concessionTypeId);
 		var total = await AsyncExecuter.CountAsync(requests);
 		var page = await AsyncExecuter.ToListAsync(requests
 			.OrderByDescending(request => request.Status == ConcessionRequestStatus.Draft ||
@@ -246,7 +248,9 @@ public partial class ConcessionRequestAppService
 
 		var studentIds = page.Select(request => request.StudentId).Distinct().ToArray();
 		var students = await AsyncExecuter.ToListAsync((await studentRepository.GetQueryableWithoutAutoIncludesAsync())
-			.Where(student => Enumerable.Contains(studentIds, student.Id)));
+			.Where(student => Enumerable.Contains(studentIds, student.Id))
+			.Select(student => new { student.Id, student.FirstName, student.MiddleName, student.LastName,
+				student.GrNumber, student.GrNo }));
 		var studentMap = students.ToDictionary(student => student.Id);
 
 		return new PagedResultDto<ConcessionTypeUsageRequestDto>(total, page.Select(request =>
@@ -255,8 +259,9 @@ public partial class ConcessionRequestAppService
 			return new ConcessionTypeUsageRequestDto
 			{
 				Id = request.Id,
-				StudentName = FormatStudentName(student),
-				GrNumber = FormatStudentGrNumber(student),
+				StudentName = FormatStudentName(student?.FirstName, student?.MiddleName, student?.LastName),
+				GrNumber = !string.IsNullOrWhiteSpace(student?.GrNumber) ? student.GrNumber :
+					student?.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
 				Status = request.Status,
 				CreatedAt = request.CreationTime,
 			};
@@ -273,57 +278,63 @@ public partial class ConcessionRequestAppService
 				.WithData("Status", input.Status.Value);
 		FinanceClassDivisionFilterValidator.Validate(input);
 
-		var scopedStudentIds = await GetVisibleConcessionStudentIdsAsync(input.AcademicYearId);
-		var visibleRequestIds = await GetVisibleConcessionRequestIdsAsync(input.AcademicYearId);
-		var reviewableRequestIds = await GetReviewableConcessionIdsAsync(input.AcademicYearId);
-		if (input.AwaitingMyReview)
-			visibleRequestIds = visibleRequestIds.Where(id => reviewableRequestIds.Contains(id));
-		var canReviewDrafts = currentUser.Id.HasValue &&
-			(await AuthorizationService.IsGrantedAsync(ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve) ||
-			 await AuthorizationService.IsGrantedAsync(ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject));
+		var canReviewDrafts = currentUser.Id.HasValue && await CanReviewConcessionsAsync();
+		var readScope = await GetConcessionReadScopeAsync(input.AcademicYearId, canReviewDrafts);
+		var visibleRequests = input.AwaitingMyReview ? readScope.Reviewable : readScope.Visible;
+		var reviewableRequestIds = readScope.Reviewable.Select(request => request.Id);
         var tableQuery = ShikshaMitra.Finance.Common.FinanceTableQuery.Parse(input.Filters, input.Search,
             input.SortBy, input.SortOrder, ConcessionApplicationsTable.Columns);
-        ConcessionApplicationsTable.Statuses(input.Tab);
+		var tabStatuses = ConcessionApplicationsTable.Statuses(input.Tab);
 		var pageSize = Math.Min(input.MaxResultCount, 100);
 		var skip     = input.SkipCount;
 		var status   = input.Status.HasValue ? (ConcessionRequestStatus)input.Status.Value : (ConcessionRequestStatus?)null;
 
 		var counts = await concessionRequestRepository.GetStatusCountsAsync(
 			input.AcademicYearId, input.BoardId, input.EducationMediumId, input.StandardId, input.DivisionId,
-			scopedStudentIdsQuery: scopedStudentIds, draftCreatorId: currentUser.Id, tableQuery: tableQuery,
-			includeReviewableDrafts: canReviewDrafts, visibleRequestIdsQuery: visibleRequestIds);
-		var items  = await concessionRequestRepository.GetListForApplicationsAsync(
+			draftCreatorId: currentUser.Id, tableQuery: tableQuery,
+			includeReviewableDrafts: canReviewDrafts, visibleRequestsQuery: visibleRequests);
+		var total = counts.Where(entry => (!status.HasValue || entry.Key == status.Value) &&
+			(tabStatuses.Length == 0 || tabStatuses.Contains(entry.Key))).Sum(entry => entry.Value);
+		// The scoped status counts already establish whether this page can contain rows.
+		var items = skip >= total ? [] : await concessionRequestRepository.GetListForApplicationsAsync(
 			input.AcademicYearId, input.BoardId, input.EducationMediumId, status, input.StandardId, input.DivisionId, skip, pageSize,
-			scopedStudentIdsQuery: scopedStudentIds, draftCreatorId: currentUser.Id, tableQuery: tableQuery, tab: input.Tab,
-			includeReviewableDrafts: canReviewDrafts, visibleRequestIdsQuery: visibleRequestIds);
-		var total  = await concessionRequestRepository.CountForApplicationsAsync(
-			input.AcademicYearId, input.BoardId, input.EducationMediumId, status, input.StandardId, input.DivisionId,
-			scopedStudentIdsQuery: scopedStudentIds, draftCreatorId: currentUser.Id, tableQuery: tableQuery, tab: input.Tab,
-			includeReviewableDrafts: canReviewDrafts, visibleRequestIdsQuery: visibleRequestIds);
+			draftCreatorId: currentUser.Id, tableQuery: tableQuery, tab: input.Tab,
+			includeReviewableDrafts: canReviewDrafts, visibleRequestsQuery: visibleRequests);
 
 		var studentIds  = items.Select(i => i.StudentId).Distinct().ToList();
-		var pageIds = items.Select(item => item.Id).ToArray();
-		var reviewablePageIds = (await AsyncExecuter.ToListAsync(reviewableRequestIds.Where(id =>
-			Enumerable.Contains(pageIds, id)))).ToHashSet();
-		var students    = await AsyncExecuter.ToListAsync((await studentRepository.GetQueryableWithoutAutoIncludesAsync())
-			.Where(s => studentIds.Contains(s.Id)));
+		var pageIds = items.Where(item => item.Status is ConcessionRequestStatus.Draft or ConcessionRequestStatus.Pending)
+			.Select(item => item.Id).ToArray();
+		var reviewablePageIds = pageIds.Length == 0 || !canReviewDrafts ? [] :
+			(await AsyncExecuter.ToListAsync(reviewableRequestIds.Where(id =>
+				Enumerable.Contains(pageIds, id)))).ToHashSet();
+		var students = studentIds.Count == 0 ? [] : await AsyncExecuter.ToListAsync(
+			(await studentRepository.GetQueryableWithoutAutoIncludesAsync())
+			.Where(s => studentIds.Contains(s.Id))
+			.Select(s => new { s.Id, s.FirstName, s.MiddleName, s.LastName, s.RollNo, s.GrNumber, s.GrNo }));
 		var studentMap  = students.ToDictionary(s => s.Id);
 
 		var typeIds     = items.Select(i => i.ConcessionTypeId).Distinct().ToList();
-		var types       = await concessionTypeRepository.GetListAsync(t => typeIds.Contains(t.Id));
+		var types = typeIds.Count == 0 ? [] : await AsyncExecuter.ToListAsync(
+			(await concessionTypeRepository.GetQueryableAsync()).Where(t => typeIds.Contains(t.Id))
+				.Select(t => new { t.Id, t.OriginalRequestName, t.Name }));
 		var typeMap     = types.ToDictionary(t => t.Id, t => t.OriginalRequestName ?? t.Name);
 		var policyVersionIds = items.Select(x => x.ConcessionPolicyVersionId).Distinct().ToList();
 		var policyVersions = policyVersionIds.Count == 0
 			? []
-			: await financePolicyVersionRepository.GetListAsync(x => policyVersionIds.Contains(x.Id));
+			: await AsyncExecuter.ToListAsync((await financePolicyVersionRepository.GetQueryableAsync())
+				.Where(x => policyVersionIds.Contains(x.Id)).Select(x => new { x.Id, x.SnapshotJson }));
 		var policySnapshotMap = policyVersions.ToDictionary(
 			x => x.Id,
 			x => JsonSerializer.Deserialize<ConcessionPolicySnapshot>(x.SnapshotJson));
 
 		var standardIds = items.Select(s => s.StandardId).Distinct().ToList();
 		var divisionIds = items.Select(s => s.DivisionId).Distinct().ToList();
-		var standards   = standardIds.Count > 0 ? await standardRepository.GetListAsync(s => standardIds.Contains(s.Id)) : [];
-		var divisions   = divisionIds.Count > 0 ? await divisionRepository.GetListAsync(d => divisionIds.Contains(d.Id)) : [];
+		var standards = standardIds.Count > 0 ? await AsyncExecuter.ToListAsync(
+			(await standardRepository.GetQueryableAsync()).Where(s => standardIds.Contains(s.Id))
+				.Select(s => new { s.Id, s.Name })) : [];
+		var divisions = divisionIds.Count > 0 ? await AsyncExecuter.ToListAsync(
+			(await divisionRepository.GetQueryableAsync()).Where(d => divisionIds.Contains(d.Id))
+				.Select(d => new { d.Id, d.Name })) : [];
 		var standardMap = standards.ToDictionary(s => s.Id, s => s.Name);
 		var divisionMap = divisions.ToDictionary(d => d.Id, d => d.Name);
 
@@ -349,8 +360,9 @@ public partial class ConcessionRequestAppService
 				{
 					Id = r.Id, StudentId = r.StudentId, ConcessionTypeId = r.ConcessionTypeId,
 					RequesterId = r.CreatorId,
-					StudentName        = FormatStudentName(student),
-					GrNumber           = FormatStudentGrNumber(student),
+					StudentName        = FormatStudentName(student?.FirstName, student?.MiddleName, student?.LastName),
+					GrNumber           = !string.IsNullOrWhiteSpace(student?.GrNumber) ? student.GrNumber :
+						student?.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
 					RollNo             = student?.RollNo?.ToString() ?? string.Empty,
 					StandardName       = standardMap.GetValueOrDefault(r.StandardId, string.Empty),
 					DivisionName       = divisionMap.GetValueOrDefault(r.DivisionId, string.Empty),
@@ -358,14 +370,14 @@ public partial class ConcessionRequestAppService
 					ConcessionPolicyCode = policySnapshot?.PolicyCode ?? string.Empty,
 					ConcessionPolicyVersion = policySnapshot?.Version ?? 0,
 					DocumentSubmissionState = GetDocumentSubmissionState(r),
-					ConcessionAmount   = r.GetTotalRequestedConcession(),
-					RequestedConcessionAmount = r.GetTotalRequestedConcession(),
-					ApprovedConcessionAmount = r.GetTotalApprovedConcession(),
+					ConcessionAmount   = r.RequestedConcessionAmount,
+					RequestedConcessionAmount = r.RequestedConcessionAmount,
+					ApprovedConcessionAmount = r.ApprovedConcessionAmount,
 					Status             = r.Status,
 					StatusName         = r.Status.ToString(),
 					CreatedAt          = r.CreationTime,
 					ConcurrencyStamp   = r.ConcurrencyStamp,
-					AvailableActions   = BuildAvailableActions(r, reviewablePageIds.Contains(r.Id)),
+					AvailableActions   = BuildAvailableActions(r.Status, r.CreatorId, reviewablePageIds.Contains(r.Id)),
 				};
 			}).ToList(),
 		};
@@ -387,22 +399,22 @@ public partial class ConcessionRequestAppService
 			throw new BusinessException(ConcessionPolicyErrorCodes.InvalidCalculationRule);
 		await financeScopeAccessService.EnsureStudentAccessibleAsync(studentId);
 
-		var queryable = await concessionRequestRepository.GetQueryableAsync();
-		var visibleRequestIds = await GetVisibleConcessionRequestIdsAsync(academicYearId);
-		var scopedQuery = queryable.Where(x =>
-			x.StudentId == studentId && visibleRequestIds.Contains(x.Id));
+		var readScope = await GetConcessionReadScopeAsync(academicYearId);
+		var scopedQuery = readScope.Visible.Where(request => request.StudentId == studentId);
+		var visibleRequestIds = scopedQuery.Select(request => request.Id);
+		var reviewable = readScope.Reviewable.Select(request => request.Id);
 
 		var pageSize = Math.Min(input.MaxResultCount, 100);
 		var skip     = input.SkipCount;
-		var total = await AsyncExecuter.CountAsync(scopedQuery);
-		var pending = await AsyncExecuter.CountAsync(scopedQuery.Where(x =>
-			x.Status == ConcessionRequestStatus.Draft || x.Status == ConcessionRequestStatus.Pending));
-		var approved = await AsyncExecuter.CountAsync(scopedQuery.Where(x => x.Status == ConcessionRequestStatus.Approved));
-		var rejected = await AsyncExecuter.CountAsync(scopedQuery.Where(x => x.Status == ConcessionRequestStatus.Rejected));
-		var page = await AsyncExecuter.ToListAsync(scopedQuery
-			.OrderByDescending(x => x.CreationTime)
-			.Skip(skip)
-			.Take(pageSize));
+		var counts = (await AsyncExecuter.ToListAsync(scopedQuery.GroupBy(x => x.Status)
+			.Select(group => new { Status = group.Key, Count = group.Count() })))
+			.ToDictionary(x => x.Status, x => x.Count);
+		var total = counts.Values.Sum();
+		var pending = counts.GetValueOrDefault(ConcessionRequestStatus.Draft) +
+			counts.GetValueOrDefault(ConcessionRequestStatus.Pending);
+		var approved = counts.GetValueOrDefault(ConcessionRequestStatus.Approved);
+		var rejected = counts.GetValueOrDefault(ConcessionRequestStatus.Rejected);
+		var page = await concessionRequestRepository.GetStudentHistoryPageAsync(studentId, visibleRequestIds, skip, pageSize);
 
 		// The detail header needs only identity and academic labels. Avoid loading the
 		// student's automatically included profile and historical collections.
@@ -433,7 +445,7 @@ public partial class ConcessionRequestAppService
 		var canViewRefunds = await AuthorizationService.IsGrantedAsync(
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View);
 		var requestIds = page.Select(x => x.Id).ToList();
-		var refundMap = canViewRefunds
+		var refundMap = canViewRefunds && requestIds.Count > 0
 			? (await feeRefundRepository.GetListAsync(x => requestIds.Contains(x.ConcessionRequestId ?? Guid.Empty)))
 				.GroupBy(x => x.ConcessionRequestId!.Value)
 				.ToDictionary(x => x.Key, x => (IReadOnlyList<ConcessionRefundReferenceDto>)x.Select(r =>
@@ -452,10 +464,11 @@ public partial class ConcessionRequestAppService
 			return MapStudentItem(r, type, feeHeadMap, canViewDocuments,
 				refundMap.GetValueOrDefault(r.Id, []), isAdministrator);
 		}).ToList();
-		var reviewable = await GetReviewableConcessionIdsAsync(academicYearId);
-		var pageIds = page.Select(request => request.Id).ToArray();
-		var reviewablePageIds = (await AsyncExecuter.ToListAsync(reviewable.Where(id =>
-			Enumerable.Contains(pageIds, id)))).ToHashSet();
+		var pageIds = page.Where(request => request.Status is ConcessionRequestStatus.Draft or ConcessionRequestStatus.Pending)
+			.Select(request => request.Id).ToArray();
+		var reviewablePageIds = pageIds.Length == 0 ? [] :
+			(await AsyncExecuter.ToListAsync(reviewable.Where(id =>
+				Enumerable.Contains(pageIds, id)))).ToHashSet();
 		var studentDecisionChecks = CreatePageActionGrants();
 		for (var index = 0; index < items.Count; index++)
 		{
@@ -469,8 +482,7 @@ public partial class ConcessionRequestAppService
 			StudentDetails = new StudentBasicDetailDto
 			{
 				StudentId    = student.Id,
-				Name         = string.Join(" ", new[] { student.FirstName, student.MiddleName, student.LastName }
-					.Where(part => !string.IsNullOrWhiteSpace(part))),
+				Name         = FormatStudentName(student.FirstName, student.MiddleName, student.LastName),
 				RollNo       = student.RollNo?.ToString() ?? string.Empty,
 				GrNumber     = !string.IsNullOrWhiteSpace(student.GrNumber) ? student.GrNumber :
 					student.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,

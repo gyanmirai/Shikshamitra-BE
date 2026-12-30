@@ -41,32 +41,26 @@ public partial class ChargeAppService
 		var familyVersionIds = (await chargeCategoryRepository.GetQueryableAsync())
 			.FindFamilyVersionIds(input.ChargeCategoryId.GetValueOrDefault());
 
-		var scopedIds = await AsyncExecuter.ToListAsync(await financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
-			input.AcademicYearId, actionPermission));
+		var scopedIds = await financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
+			input.AcademicYearId, actionPermission);
 		var classIds = input.ClassIds.Distinct().ToArray();
 		var divisionIds = classIds.Length == 1 ? input.DivisionIds?.Distinct().ToArray() : null;
-		var assignments = await studentFeeStructureRepository.GetQueryableAsync();
-		var assignedIds = await AsyncExecuter.ToListAsync(assignments
-			.Where(assignment => assignment.AcademicYearId == input.AcademicYearId &&
-				Enumerable.Contains(scopedIds, assignment.StudentId))
-			.Select(assignment => assignment.StudentId).Distinct());
-		var chargedIds = new System.Collections.Generic.List<Guid>();
-		if (input.ChargeCategoryId.HasValue)
-		{
-			var charges = await chargeRepository.GetQueryableAsync();
-			chargedIds = await AsyncExecuter.ToListAsync(charges.Where(charge =>
-				charge.StudentId.HasValue && Enumerable.Contains(scopedIds, charge.StudentId.Value) &&
-				charge.AcademicYearId == input.AcademicYearId && familyVersionIds.Contains(charge.ChargeCategoryId) &&
+		// Keep placement, assignment and category membership in the statement that reads each student.
+		var assignedIds = (await studentFeeStructureRepository.GetQueryableAsync())
+			.Where(assignment => assignment.AcademicYearId == input.AcademicYearId)
+			.Select(assignment => assignment.StudentId);
+		var chargedIds = (await chargeRepository.GetQueryableAsync())
+			.Where(charge => charge.StudentId.HasValue && charge.AcademicYearId == input.AcademicYearId &&
+				familyVersionIds.Contains(charge.ChargeCategoryId) &&
 				(charge.Status == ChargeStatus.Pending || charge.Status == ChargeStatus.Approved))
-				.Select(charge => charge.StudentId!.Value).Distinct());
-		}
+			.Select(charge => charge.StudentId!.Value);
 		var eligible = (await studentRepository.GetQueryableWithoutAutoIncludesAsync())
 			.Where(student => student.AcademicYearId == input.AcademicYearId &&
 				student.AcademicBoardId == input.BoardId &&
 				student.AcademicMediumId == input.EducationMediumId &&
 				student.StandardId.HasValue && Enumerable.Contains(classIds, student.StandardId.Value) &&
 				student.DivisionId.HasValue && student.Status == StudentLifeCycleStatusEnum.Enrolled &&
-				Enumerable.Contains(assignedIds, student.Id));
+				scopedIds.Contains(student.Id) && assignedIds.Contains(student.Id));
 		if (divisionIds is { Length: > 0 })
 			eligible = eligible.Where(student => student.DivisionId.HasValue &&
 				Enumerable.Contains(divisionIds, student.DivisionId.Value));
@@ -91,7 +85,7 @@ public partial class ChargeAppService
 		if (input.RollNoTo.HasValue)
 			matching = matching.Where(student => student.RollNo <= input.RollNoTo.Value);
 		if (input.Charged.HasValue)
-			matching = matching.Where(student => Enumerable.Contains(chargedIds, student.Id) == input.Charged.Value);
+			matching = matching.Where(student => chargedIds.Contains(student.Id) == input.Charged.Value);
 
 		var hasDisplayFilter = input.DivisionFilterId.HasValue || !string.IsNullOrWhiteSpace(input.Search) ||
 			input.Gender.HasValue || input.RollNoFrom.HasValue || input.RollNoTo.HasValue || input.Charged.HasValue;
@@ -118,7 +112,7 @@ public partial class ChargeAppService
 				DivisionName = student.Division != null ? student.Division.Name : string.Empty,
 				Gender = student.AdditionalDetail != null ? student.AdditionalDetail.Gender : null,
 				HasFeeStructureAssignment = true,
-				HasChargeInCategory = Enumerable.Contains(chargedIds, student.Id)
+				HasChargeInCategory = input.ChargeCategoryId.HasValue && chargedIds.Contains(student.Id)
 			}));
 		return new ChargeEligibleStudentsResponse
 		{

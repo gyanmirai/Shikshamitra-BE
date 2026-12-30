@@ -1,12 +1,18 @@
 using System;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
+using ClosedXML.Excel;
+using CsvHelper;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using Shouldly;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
 using Xunit;
 
@@ -14,6 +20,83 @@ namespace ShikshaMitra.Finance.Fees.Collections;
 
 public partial class LateFeeCollectionRuntime_Tests
 {
+	[Fact]
+	public async Task Pending_fees_keep_paise_ties_across_linked_accounts_pages_filters_and_exports()
+	{
+		using var tenant = _currentTenant.Change(TestTenantId);
+		var seeded = await SeedStudentWithOverdueDueFeeAsync(0, true, enableLateFee: false, principalAmount: 100.10m);
+		var student = await _studentRepo.GetAsync(seeded.StudentId);
+		var assignment = (await _studentFeeStructureRepo.GetListAsync(x => x.StudentId == student.Id)).Single();
+		var due = await _dueFeeRepo.GetAsync(seeded.DueFeeId);
+		var stageId = student.AcademicMediumStageId!.Value;
+		var (peer, _, peerDue) = await AddPolicyReadStudentAsync(student, assignment, due, stageId, 1);
+		peerDue.ApplyPayment(4699.70m);
+		await _dueFeeRepo.UpdateAsync(peerDue, autoSave: true);
+
+		// One payer owes 100.10 plus 200.20 on a linked account. The other owes 300.30 on one line.
+		var account = new FinanceFeeAccount(Guid.NewGuid(), TestTenantId, Guid.NewGuid(), Guid.NewGuid(),
+			seeded.AcademicYearId, student.AcademicBoardId!.Value, student.AcademicMediumId, stageId,
+			Guid.NewGuid(), "Linked applicant");
+		account.CaptureAssignment(seeded.FeeStructureId, 1, JsonSerializer.Serialize(new
+		{
+			RegistrationJoiningDate = due.DueDate,
+			Policies = new[] { new { Family = "collection", PolicyId = assignment.CollectionPolicyId!.Value,
+				VersionId = assignment.CollectionPolicyVersionId!.Value } }
+		}), "linked-paise");
+		account.LinkStudent(student.Id, DateTimeOffset.UtcNow);
+		await GetRequiredService<IRepository<FinanceFeeAccount, Guid>>().InsertAsync(account, autoSave: true);
+		await _dueFeeRepo.InsertAsync(new DueFee(Guid.NewGuid(), TestTenantId, null, due.FeeHeadId,
+			due.Month, due.Year, false, 200.20m, due.DueDate, financeFeeAccountId: account.Id), autoSave: true);
+
+		var input = new GetFeeCollectionSummaryInput
+		{
+			AcademicYearId = seeded.AcademicYearId, BoardId = student.AcademicBoardId.Value,
+			EducationMediumId = student.AcademicMediumId, StudentRecordsOnly = true, MaxResultCount = 1,
+			SortBy = "pendingFees"
+		};
+		var ids = new[] { student.Id, peer.Id }.Order().ToArray();
+		foreach (var direction in new[] { "asc", "desc" })
+		{
+			input.SortOrder = direction;
+			for (var index = 0; index < ids.Length; index++)
+			{
+				input.SkipCount = index;
+				var page = await _feeCollections.GetSummaryAsync(input);
+				page.TotalCount.ShouldBe(2);
+				page.Items.Single().StudentId.ShouldBe(ids[index]);
+				page.Items.Single().PendingFees.ShouldBe(300.30d);
+			}
+		}
+
+		input.SkipCount = 0;
+		input.MaxResultCount = 2;
+		input.Filters = """[{"column":"pendingFees","type":"equals","value":300.30}]""";
+		var filtered = await _feeCollections.GetSummaryAsync(input);
+		filtered.Items.Select(row => row.StudentId!.Value).ShouldBe(ids);
+
+		var export = new FeeCollectionExportRequestDto
+		{
+			AcademicYearId = input.AcademicYearId, BoardId = input.BoardId,
+			EducationMediumId = input.EducationMediumId, StudentRecordsOnly = true,
+			Format = FeeCollectionExportFormat.Csv
+		};
+		using var csv = new CsvReader(new StringReader(System.Text.Encoding.UTF8.GetString(
+			await _feeCollections.ExportAsync(export))), CultureInfo.InvariantCulture);
+		csv.Read().ShouldBeTrue();
+		csv.ReadHeader();
+		export.Format = FeeCollectionExportFormat.Excel;
+		using var workbook = new XLWorkbook(new MemoryStream(await _feeCollections.ExportAsync(export)));
+		var sheet = workbook.Worksheets.First();
+		sheet.Cell(1, 9).GetString().ShouldBe("Pending Fees");
+		for (var index = 0; index < ids.Length; index++)
+		{
+			csv.Read().ShouldBeTrue();
+			csv.GetField<decimal>("Pending Fees").ShouldBe(300.30m);
+			sheet.Cell(index + 2, 9).GetDouble().ShouldBe(300.30d);
+		}
+		csv.Read().ShouldBeFalse();
+	}
+
 	[Fact]
 	public async Task Summary_default_page_only_reads_dues_for_visible_payers()
 	{

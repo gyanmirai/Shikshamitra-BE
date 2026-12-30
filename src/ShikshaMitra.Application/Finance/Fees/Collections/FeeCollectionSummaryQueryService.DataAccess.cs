@@ -1,3 +1,4 @@
+using ShikshaMitra.Finance.ExternalReceivables;
 using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
@@ -78,7 +79,9 @@ public partial class FeeCollectionSummaryQueryService
 		var (rows, singleAccountStudents, rosterAccountStudents) = await BuildPayerRowsAsync(
 			input, studentQuery, accountQuery, cancellationToken, studentIds, accountIds);
 		var byKey = rows.ToDictionary(row => (row.StudentId, row.FinanceFeeAccountId));
-		return (pageKeys.Select(key => byKey[(key.StudentId, key.FinanceFeeAccountId)]).ToList(),
+		// A transfer between selection and hydration can remove a payer from the authorized roster.
+		return (pageKeys.Select(key => (key.StudentId, key.FinanceFeeAccountId))
+			.Where(byKey.ContainsKey).Select(key => byKey[key]).ToList(),
 			singleAccountStudents, rosterAccountStudents, totalCount);
 	}
 
@@ -105,15 +108,21 @@ public partial class FeeCollectionSummaryQueryService
 		var feeHeads = (await feeHeadRepository.GetQueryableAsync()).Where(head => head.AcademicYearId == input.AcademicYearId).Select(head => head.Id);
 		var dues = (await dueFeeRepository.GetQueryableAsync()).Where(due => feeHeads.Contains(due.FeeHeadId));
 		// The roster combines legacy principal with principal on authorized linked accounts.
-		// OutstandingAmount is the same stored balance used by PopulateBalancesAsync.
+		// Sum decimal principal before converting the sort key to whole paise.
+		// SQLite cannot order decimals directly. Equal balances use the student ID on both providers.
 		var pending = students.Select(student => new
 		{
 			student.Id,
 			Amount = dues.Where(due => !due.FinanceFeeAccountId.HasValue && due.StudentId == student.Id ||
 					due.FinanceFeeAccountId.HasValue && accounts.Any(account => account.Id == due.FinanceFeeAccountId.Value && account.StudentId == student.Id))
-				.Sum(due => (double?)due.OutstandingAmount) ?? 0d
+				.Sum(due => (decimal?)due.OutstandingAmount) ?? 0m
+		}).Select(row => new
+		{
+			row.Id,
+			// Invalid aggregate balances must reach the normal money review guard when paged in.
+			PendingPaise = row.Amount > FinanceMoneyPrecision.MaximumStoredAmount ? long.MaxValue : (long)(row.Amount * 100m)
 		});
-		var ordered = descending ? pending.OrderByDescending(row => row.Amount) : pending.OrderBy(row => row.Amount);
+		var ordered = descending ? pending.OrderByDescending(row => row.PendingPaise) : pending.OrderBy(row => row.PendingPaise);
 		var pageIds = (await AsyncExecuter.ToListAsync(ordered.ThenBy(row => row.Id).Skip(input.SkipCount)
 			.Take(input.MaxResultCount).Select(row => row.Id), cancellationToken)).ToArray();
 		var totalCount = pageIds.Length < input.MaxResultCount && (input.SkipCount == 0 || pageIds.Length > 0)
@@ -123,7 +132,8 @@ public partial class FeeCollectionSummaryQueryService
 		var (rows, singleAccountStudents, rosterAccountStudents) = await BuildPayerRowsAsync(
 			input, students, accounts, cancellationToken, pageIds, []);
 		var byStudent = rows.ToDictionary(row => row.StudentId!.Value);
-		return (pageIds.Select(id => byStudent[id]).ToList(), singleAccountStudents, rosterAccountStudents, totalCount);
+		return (pageIds.Where(byStudent.ContainsKey).Select(id => byStudent[id]).ToList(),
+			singleAccountStudents, rosterAccountStudents, totalCount);
 	}
 
 	private async Task<(List<FeeCollectionRawRow> Rows, HashSet<Guid> SingleAccountStudents,
@@ -232,7 +242,6 @@ public partial class FeeCollectionSummaryQueryService
 				: assignedHistoricalSet.Contains(s.Id),
 				TotalFees = 0d,
 				PaidFees = 0d,
-				OutstandingFees = 0d,
 				OverdueFees = 0d,
 				TotalCharges = 0d,
 				PaidCharges = 0m,
@@ -259,7 +268,6 @@ public partial class FeeCollectionSummaryQueryService
 				IsFeeStructureAssigned = true,
 				TotalFees = 0d,
 				PaidFees = 0d,
-				OutstandingFees = 0d,
 				OverdueFees = 0d,
 				TotalCharges = 0d,
 				PaidCharges = 0m,
@@ -319,7 +327,7 @@ public partial class FeeCollectionSummaryQueryService
 			row.PaidFees += (double) due.PaidAmount;
 			row.RefundAmount += due.RefundedAmount;
 			// Pending includes every unpaid obligation, including installments not yet demanded.
-			row.OutstandingFees += (double) due.OutstandingAmount;
+			row.OutstandingFees += due.OutstandingAmount;
 			if (isOverdue(due)) row.OverdueFees += (double) due.OutstandingAmount;
 			var lateBalance = lateBalances[due.Id];
 			row.TotalCharges += (double) Math.Max(0m, lateBalance.Total - lateBalance.WaivedAmount);

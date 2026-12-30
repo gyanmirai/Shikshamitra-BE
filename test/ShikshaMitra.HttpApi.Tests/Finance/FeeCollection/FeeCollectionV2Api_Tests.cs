@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -56,6 +57,46 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     }
 
     // ── GET /api/v2/fee-collections ───────────────────────────────────────────
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("&sortBy=pendingFees&sortOrder=asc")]
+    [TestTier(TestTraits.Tiers.Critical)]
+    public async Task Roster_excludes_student_moved_after_page_selection(string sort)
+    {
+        var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+        var id = Guid.NewGuid();
+        var name = $"Roster{id:N}";
+        using (var scope = Factory.Services.CreateScope())
+        using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId))
+        using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+        {
+            var student = new Student(id, tenantId, name, null, "Transfer",
+                Factory.SeededAcademicYearId, Factory.SeededBoardId, Factory.SeededMediumId,
+                Factory.SeededMediumStageId, Factory.SeededStandardId, Factory.SeededDivisionId,
+                status: StudentLifeCycleStatusEnum.Enrolled);
+            await scope.ServiceProvider.GetRequiredService<IRepository<Student, Guid>>().InsertAsync(student);
+            await uow.CompleteAsync();
+        }
+
+        using var teacher = CreateClientAs(Guid.NewGuid());
+        var otherDivision = await ChargeAndConcessionQueryProbe.RestrictToSeededDivisionAsync(Factory, teacher, newUser: true);
+        var url = $"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}&boardId={Factory.SeededBoardId}" +
+                  $"&educationMediumId={Factory.SeededMediumId}&divisionId={Factory.SeededDivisionId}" +
+                  $"&standardId={Factory.SeededStandardId}&studentRecordsOnly=true&search={name}{sort}";
+        var before = await teacher.GetFromJsonAsync<PagedResultDto<FeeCollectionSummaryItemDto>>(url, JsonOptions);
+        before!.Items.Single().StudentId.ShouldBe(id);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var probe = new ChargeAndConcessionQueryProbe(Factory.Services, request, _ => { });
+        probe.MoveBeforeRead(id, otherDivision, sql => sql.Contains("\"AppStudents\"") &&
+            sql.Split("FROM", 2)[0].Contains("\"GrNumber\""));
+        using var response = await teacher.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        probe.Moved.ShouldBeTrue();
+        var after = await response.Content.ReadFromJsonAsync<PagedResultDto<FeeCollectionSummaryItemDto>>(JsonOptions);
+        after!.Items.ShouldBeEmpty();
+    }
 
     [Fact]
     [TestTier(TestTraits.Tiers.Critical)]

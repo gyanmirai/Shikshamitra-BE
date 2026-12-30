@@ -19,6 +19,7 @@ using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.Finance.Fees.Receipts;
+using ShikshaMitra.Finance.ExternalReceivables;
 using ShikshaMitra.Finance.FeeCollectionTests;
 using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Finance.Fees.Collections;
@@ -29,6 +30,7 @@ using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Students;
 using Shouldly;
+using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
@@ -140,7 +142,38 @@ public sealed class FeeCollectionPerformanceApi_Tests(FeeCollectionPerformanceAp
 
 		// SQLite's single in-memory connection and synthetic authentication are useful for diagnostics only.
 		if (factory.IsPostgres)
+		{
+			// Add the overflow case only after the last measured request.
+			await AssertOversizedPendingBalanceAsync(criteria, feeHeadId, roster);
 			foreach (var (route, p95) in results) p95.ShouldBeLessThan(1000, route);
+		}
+	}
+
+	private async Task AssertOversizedPendingBalanceAsync(string criteria, Guid feeHeadId, int roster)
+	{
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(TenantId);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var student = new Student(Guid.NewGuid(), TenantId, "FeePerfRosterOverflow", null, "Synthetic",
+				Factory.SeededAcademicYearId, Factory.SeededBoardId, Factory.SeededMediumId, Factory.SeededMediumStageId,
+				Factory.SeededStandardId, Factory.SeededDivisionId, status: StudentLifeCycleStatusEnum.Enrolled);
+			await services.GetRequiredService<IRepository<Student, Guid>>().InsertAsync(student);
+			// Each installment fits numeric(18,2). The combined 9.6e18 paise exceed PostgreSQL bigint.
+			var dues = Enumerable.Range(0, 12).Select(month => new DueFee(Guid.NewGuid(), TenantId, student.Id,
+				feeHeadId, (MonthEnum)month, 2025, false, 8_000_000_000_000_000m, null)).ToList();
+			await services.GetRequiredService<IDueFeeRepository>().InsertManyAsync(dues);
+			await uow.CompleteAsync();
+		}
+
+		var sorted = $"{Root}?{criteria}&maxResultCount=1&sortBy=pendingFees&sortOrder=asc";
+		var valid = await GetAndReadAsync<PagedResultDto<FeeCollectionSummaryItemDto>>($"{sorted}&skipCount={roster - 1}");
+		valid.TotalCount.ShouldBe(roster + 1);
+		valid.Items.Single().PendingFees.ShouldBe(12_000d);
+		using var oversized = await Client.GetAsync($"{sorted}&skipCount={roster}");
+		((int)oversized.StatusCode).ShouldBeInRange(400, 499);
+		(await oversized.Content.ReadAsStringAsync()).ShouldContain(FinanceMoneyErrorCodes.ReviewRequired);
 	}
 
 	private async Task Measure(string route, Func<int, Task<HttpResponseMessage>> request, HttpStatusCode expected,

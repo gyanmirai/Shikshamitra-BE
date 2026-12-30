@@ -30,18 +30,18 @@ public class ChargeAudienceResolver(
 			.Where(student => student.AcademicYearId == academicYearId &&
 				student.AcademicBoardId == audience.Scope.BoardId &&
 				student.AcademicMediumId == audience.Scope.EducationMediumId &&
-				student.StandardId.HasValue && classIds.Contains(student.StandardId.Value) &&
+				student.StandardId.HasValue && Enumerable.Contains(classIds, student.StandardId.Value) &&
 				student.Status == StudentLifeCycleStatusEnum.Enrolled);
 		if (audience.Scope.DivisionIds is { Count: > 0 } divisions)
 		{
 			var divisionIds = divisions.ToArray();
 			candidatesQuery = candidatesQuery.Where(student => student.DivisionId.HasValue &&
-				divisionIds.Contains(student.DivisionId.Value));
+				Enumerable.Contains(divisionIds, student.DivisionId.Value));
 		}
 		if (permittedStudentIds != null)
 		{
 			var permitted = permittedStudentIds.ToArray();
-			candidatesQuery = candidatesQuery.Where(student => permitted.Contains(student.Id));
+			candidatesQuery = candidatesQuery.Where(student => Enumerable.Contains(permitted, student.Id));
 		}
 		var candidates = await queries.ToListAsync(candidatesQuery.Select(student =>
 			new { student.Id, student.StandardId, student.DivisionId }));
@@ -59,7 +59,7 @@ public class ChargeAudienceResolver(
 		var assignments = await studentFeeStructureRepository.GetQueryableAsync();
 		var assignedStudentIds = (await queries.ToListAsync(assignments
 			.Where(assignment => assignment.AcademicYearId == academicYearId &&
-				assignmentCandidates.Contains(assignment.StudentId))
+				Enumerable.Contains(assignmentCandidates, assignment.StudentId))
 			.Select(assignment => assignment.StudentId).Distinct())).ToHashSet();
 		var eligibleCandidates = candidates.Where(student => assignedStudentIds.Contains(student.Id)).ToList();
 

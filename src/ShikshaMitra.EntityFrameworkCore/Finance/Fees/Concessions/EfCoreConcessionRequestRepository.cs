@@ -78,16 +78,20 @@ public partial class EfCoreConcessionRequestRepository(IDbContextProvider<Shiksh
 			scopedStudentIdsQuery, draftCreatorId, cancellationToken, tableQuery, tab, includeReviewableDrafts,
 			visibleRequestsQuery);
 
-        query = tableQuery is null ? query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id) :
-            ConcessionApplicationsTableQuery.Order(query, await GetDbContextAsync(), tableQuery);
+		var ordered = tableQuery is null ? query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id) :
+			ConcessionApplicationsTableQuery.Order(query, await GetDbContextAsync(), tableQuery);
 		// Resolve the authorized, ordered page first. Including child aggregates in the
 		// same query can force PostgreSQL to repeatedly evaluate the scoped worklist.
-		var pageIds = await query.Skip(skip).Take(take).Select(request => request.Id)
+		var pageIds = await ordered.Skip(skip).Take(take).Select(request => request.Id)
 			.ToArrayAsync(cancellationToken);
 		if (pageIds.Length == 0) return [];
 
+		// Placement or review eligibility may change after paging. Keep the scoped worklist
+		// in SQL and project child collections from a keyed root even when it contains a UNION ALL.
+		var visiblePageIds = query.Where(request => Enumerable.Contains(pageIds, request.Id))
+			.Select(request => request.Id);
 		var pageQuery = (await GetQueryableAsync()).IgnoreAutoIncludes().AsNoTracking()
-			.Where(request => Enumerable.Contains(pageIds, request.Id));
+			.Where(request => visiblePageIds.Contains(request.Id));
 		var rows = await ProjectApplicationRows(pageQuery).ToListAsync(cancellationToken);
 		var rowsById = rows.ToDictionary(row => row.Id);
 		return pageIds.Where(rowsById.ContainsKey).Select(id => rowsById[id]).ToList();

@@ -203,7 +203,7 @@ public partial class FeeRefundAppService
             AllowedPayoutMethods = (r.ConcessionRequestId.HasValue
                 ? Enum.GetValues<RefundPayoutMethod>()
                 : policy?.AllowedPayoutMethods ?? []).Select(ToPayoutMethodLabel).ToList(),
-            RefundMethod = r.RefundMethod, PaymentDetails = MaskPaymentDetails(MapRefundPaymentDetailsToDict(r.RefundPaymentDetails)),
+            RequestOrigin = r.RequestOrigin, RefundMethod = r.RefundMethod, PaymentDetails = MaskPaymentDetails(MapRefundPaymentDetailsToDict(r.RefundPaymentDetails)),
 			Reason = r.Reason, ApproverNotes = r.ApproverNotes,
 			ProcessedByUserId = r.ProcessedByUserId, ProcessedAt = r.ProcessedAt,
 			CreationTime = r.CreationTime, SubmittedAt = r.SubmittedAt, ReviewStartedAt = r.ReviewStartedAt,

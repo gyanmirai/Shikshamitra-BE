@@ -318,6 +318,8 @@ Create and preview lines accept optional `sourceReceiptId`, with `originalReceip
 
 An administrator's explicit Cash creation requires Add, Approve and Process and returns Completed (7). An independent checker's Cash approval requires Approve and Process and completes atomically without a persisted Approved stage. Missing authority or invalid pinned/action payout routing rolls back all state and accounting. Non-cash approval and historical Approved Cash retain the existing payment-recording flow. See the [payout contract](./references/fee-refund-payout-workflow.md) for routing, retry and source evidence.
 
+Web and family refund list/detail responses expose `requestOrigin` as `Parent` or `Staff`, independent of workflow status. The server derives the origin from the authenticated creation flow.
+
 ## Paid charges in refund requests
 
 `GET /api/fee-refunds/eligibility` includes settled charge payments when the assignment's pinned
@@ -892,7 +894,7 @@ Canonical family read contracts use the web facts and retain only necessary fami
 | Payments | `paymentId`, `receiptNumber`, `date`, `amount`, `status`, `paymentMethods`, `receipts`, `currency`. Receipt refs use `receiptId,receiptNumber,scope,hasPdf` plus kind/verification and owned linked receipt IDs |
 | Receipts | `id,receiptNumber,receiptKind,receiptScope,verificationStatus,totalPaidAmount,receiptDate,creationTime,feeCollectionTransactionId,hasPdf`, owned linked final/provisional IDs and numbers, `currency` |
 | Concession requests | Typed `kind=concession`, `id`, child/year, `concessionTypeName`, `concessionAmount`, `requestedConcessionAmount`, `approvedConcessionAmount`, `createdAt`, `status,statusName,concurrencyStamp,availableActions`, creator-only `remarks` |
-| Refund requests/results | Typed `kind=refund`, `id,voucherNumber,totalAmount,calculatedAmount,approvedAmount,processedAmount,reversedAmount,creationTime,submittedAt,status,availableActions`, creator-only `reason`, original receipt identity/number, `currency` |
+| Refund requests/results | Typed `kind=refund`, `id,voucherNumber,totalAmount,calculatedAmount,approvedAmount,processedAmount,reversedAmount,creationTime,submittedAt,status,availableActions`, `requestOrigin`, nullable `refundMethod`, creator-only `reason`, original receipt identity/number, `currency` |
 
 `collectedAmount` includes verified and pending allocations; reconciliation is a subset, not a second deduction from due. Charge allocation `amountPaid` is never the whole transaction total. Refund requested base, policy-calculated, approved, processed and reversed amounts remain separate. Mixed request pages serialize explicit derived concession/refund/adjustment records with a `kind` discriminator; they have no generic `title,amount,date` aliases.
 

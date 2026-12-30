@@ -115,6 +115,8 @@ public partial class MobileAcademicAppService_Tests
 		await GrantFinancePermissionAsync(fixture.f.User.Id, Permissions.SubmitRefund);
 		var created = await service.FamilyRefundCreateAsync(fixture.f.Student.Id, fixture.f.Year.Id, input);
 		created.Status.ShouldBe("Submitted"); created.CalculatedAmount.ShouldBe(expected);
+		created.RequestOrigin.ShouldBe("Parent");
+		created.RefundMethod.ShouldBe("Cash");
 		var replay = await service.FamilyRefundCreateAsync(fixture.f.Student.Id, fixture.f.Year.Id, input);
 		replay.Id.ShouldBe(created.Id);
 		await FinanceRequestAsync(async () =>
@@ -122,6 +124,7 @@ public partial class MobileAcademicAppService_Tests
 			var stored = await GetRequiredService<IFeeRefundRepository>().FindWithLinesAsync(created.Id);
 			stored.ShouldNotBeNull();
 			stored.RefundPolicyVersionId.ShouldBe(fixture.versionId);
+			stored.RequestOrigin.ShouldBe(FeeRefundRequest.ParentOrigin);
 			stored.OriginalReceiptId.ShouldBe(fixture.receipt.Id);
 			stored.Lines.Sum(line => line.RequestedAmount).ShouldBe(150m);
 			stored.Lines.Sum(line => line.CalculatedAmount).ShouldBe(decimal.Parse(expected, CultureInfo.InvariantCulture));

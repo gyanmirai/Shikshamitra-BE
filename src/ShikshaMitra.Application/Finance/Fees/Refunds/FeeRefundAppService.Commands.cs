@@ -38,7 +38,7 @@ public partial class FeeRefundAppService
         {
             replay = await RequireAsync(replay.Id);
             await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(replay.StudentId, replay.FinanceFeeAccountId);
-            if (!await HasSamePayerAsync(replay, input) || replay.AcademicYearId != input.AcademicYearId ||
+            if (replay.RequestOrigin != FeeRefundRequest.StaffOrigin || !await HasSamePayerAsync(replay, input) || replay.AcademicYearId != input.AcademicYearId ||
                 replay.OriginalReceiptId != input.OriginalReceiptId ||
                 replay.ReplacesRefundRequestId != input.ReplacesRefundRequestId ||
                 replay.RefundMethod != input.RefundMethod || replay.Reason != input.Reason ||

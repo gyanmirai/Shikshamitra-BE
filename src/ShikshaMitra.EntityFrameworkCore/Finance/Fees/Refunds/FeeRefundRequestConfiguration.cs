@@ -72,6 +72,8 @@ public class FeeRefundRequestConfiguration : IEntityTypeConfiguration<FeeRefundR
             lb.Ignore(l => l.Amount);
             lb.HasIndex(l => l.ChargeId);
             lb.HasIndex(l => l.LateFeeDueFeeId);
+            lb.HasIndex(l => l.SourceAllocationId)
+                .HasDatabaseName("IX_FeeRefundLines_SourceAllocationId");
             lb.ToTable(t => t.HasCheckConstraint("CK_FeeRefundLines_Source",
                 "(CASE WHEN \"DueFeeId\" IS NULL THEN 0 ELSE 1 END + CASE WHEN \"ChargeId\" IS NULL THEN 0 ELSE 1 END + CASE WHEN \"LateFeeDueFeeId\" IS NULL THEN 0 ELSE 1 END) = 1"));
             lb.HasIndex(l => l.DueFeeId)
@@ -86,6 +88,8 @@ public class FeeRefundRequestConfiguration : IEntityTypeConfiguration<FeeRefundR
             rb.HasIndex(x => new { x.ChargeId, x.Status });
             rb.Property(x => x.Amount).HasColumnType("numeric(18,2)");
             rb.HasIndex(x => new { x.DueFeeId, x.Status });
+            rb.HasIndex(x => new { x.SourceAllocationId, x.Status })
+                .HasDatabaseName("IX_FeeRefundReservations_SourceAllocation_Status");
             rb.HasIndex(x => new { x.FeeRefundRequestId, x.FeeRefundLineId }).IsUnique();
         });
 

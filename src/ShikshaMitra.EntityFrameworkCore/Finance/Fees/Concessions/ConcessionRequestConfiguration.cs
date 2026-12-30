@@ -34,6 +34,12 @@ public class ConcessionRequestConfiguration : IEntityTypeConfiguration<Concessio
 		builder.Property(x => x.DivisionId).IsRequired();
 		builder.HasIndex(x => new { x.AcademicYearId, x.StudentFeeStructureId, x.Status });
 		builder.HasIndex(x => new { x.StudentId, x.ConcessionPolicyId, x.Status });
+		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.BoardId, x.EducationMediumId, x.CreationTime, x.Id })
+			.IsDescending(false, false, false, false, true, false)
+			.HasDatabaseName("IX_ConcessionRequests_Worklist");
+		builder.HasIndex(x => new { x.TenantId, x.StudentId, x.AcademicYearId, x.CreationTime, x.Id })
+			.IsDescending(false, false, false, true, false)
+			.HasDatabaseName("IX_ConcessionRequests_StudentHistory");
 		builder.HasIndex(x => new { x.TenantId, x.StudentId, x.AcademicYearId, x.ConcessionTypeId })
 			.IsUnique()
 			.AreNullsDistinct(false)

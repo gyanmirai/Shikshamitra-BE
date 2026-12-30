@@ -90,6 +90,7 @@ public class Program
 			if (parallel) builder.Host.ConfigureContainer<ContainerBuilder>(ControllerModelDiscovery.Register);
 			discovery?.Install(builder.Services);
 			await builder.AddApplicationAsync<ShikshaMitraHttpApiHostModule>();
+			ApiMvcTiming.Configure(builder);
 			if (parallel) constructors = ServiceConstructorWarmup.StartAsync(builder.Services);
 			using var interceptors = new ServiceInterceptorCache(builder.Services.GetRegistrationActionList());
 			return builder.Build();

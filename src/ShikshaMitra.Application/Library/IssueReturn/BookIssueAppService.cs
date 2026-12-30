@@ -32,12 +32,11 @@ public partial class BookIssueAppService(
 	IRepository<Employee, Guid> employeeRepository,
 	IRepository<Standard, Guid> standardRepository,
 	IRepository<Division, Guid> divisionRepository,
-	IRepository<Members.LibraryMember, Guid> libraryMemberRepository,
 	ILibraryAccessService libraryAccess,
 	LibraryMemberStatisticsReader statisticsReader,
 	LibraryCirculationReadService circulationQueries,
 	LibraryCatalogueLabelReader catalogueLabels,
-	ILibraryLoanAppService canonicalLoans)
+	Lazy<ILibraryLoanAppService> canonicalLoans)
 	: ApplicationService, IBookIssueAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.Library.IssueReturn.Issue)]
@@ -46,7 +45,7 @@ public partial class BookIssueAppService(
 		if (input.Checkout == null || input.AccessionNo != null || input.MemberId != Guid.Empty ||
 			input.IssueDate != default || input.DueDate != default)
 			throw CanonicalCommandRequired("Send only Checkout with explicit school dates, copy ID, preview revision and operation key.");
-		var result = await canonicalLoans.CheckoutAsync(input.Checkout);
+		var result = await canonicalLoans.Value.CheckoutAsync(input.Checkout);
 		return new GenericCreatedResponse { Id = result.Loan.Id.ToString(), Message = "Book issued successfully." };
 	}
 
@@ -57,7 +56,7 @@ public partial class BookIssueAppService(
 			input.MemberId != Guid.Empty || input.ReturnDate != default || input.ChargeCategoryId.HasValue ||
 			input.Amount.HasValue || input.FineDueDate.HasValue || input.CopyStatus.HasValue || input.Remarks != null)
 			throw CanonicalCommandRequired("Send only LoanId and Return with the exact copy ID, loan revision, operation key and explicit school return date.");
-		var result = await canonicalLoans.ReturnAsync(input.LoanId.Value, input.Return);
+		var result = await canonicalLoans.Value.ReturnAsync(input.LoanId.Value, input.Return);
 		return new GenericCreatedResponse { Id = result.Loan.Id.ToString(), Message = "Book returned successfully." };
 	}
 
@@ -103,9 +102,8 @@ public partial class BookIssueAppService(
 		var student = await AsyncExecuter.FirstOrDefaultAsync(LibraryMemberProfiles.SelectStudents(students));
 		if (student != null)
 		{
-			var identifier = (await libraryMemberRepository.FindAsync(row => row.StudentId == student.Id))?.MemberIdentifier;
-			var statistics = await statisticsReader.ReadAsync([student.Id]);
-			return student.ToDto(identifier, statistics[student.Id], preferSecondaryPhone: false);
+			var (statistics, identifiers) = await statisticsReader.ReadPageAsync([student.Id]);
+			return student.ToDto(identifiers[student.Id].SingleOrDefault(), statistics[student.Id], preferSecondaryPhone: false);
 		}
 
 		var employees = (await employeeRepository.GetQueryableAsync()).Where(row => row.Id == memberId && row.TenantId == CurrentTenant.Id);
@@ -138,7 +136,7 @@ public partial class BookIssueAppService(
 		{
 			throw LibraryException(LibraryErrorCodes.ActiveIssueNotFound, $"No active issue found for accession number '{accessionNo}'.");
 		}
-		await canonicalLoans.GetAsync(issue.Id);
+		await canonicalLoans.Value.GetAsync(issue.Id);
 		await libraryAccess.EnsureMemberAsync(issue.MemberId);
 		EnsureConfirmedCopy(issue, copy);
 

@@ -25,7 +25,7 @@ public class LibraryNotificationAppService(
 	IRepository<LibraryNotificationHistory, Guid> historyRepository,
 	LibraryNotificationCatalog catalog,
 	LibraryNotificationDeliveryService deliveryService,
-	LibraryNotificationReminderService reminderService,
+	Lazy<LibraryNotificationReminderService> reminderService,
 	IBackgroundJobManager jobs,
 	ILibraryInventoryLock inventoryLock,
 	ILibraryAccessService libraryAccess,
@@ -219,7 +219,7 @@ public class LibraryNotificationAppService(
 					: await libraryAccess.EnsureMemberAsync(recipient.MemberId.Value);
 			else if (recordedSource || !tenantWide) throw new AbpAuthorizationException();
 		}
-		var histories = await reminderService.SendManualAsync(input);
+		var histories = await reminderService.Value.SendManualAsync(input);
 		return BuildResult(histories);
 	}
 
@@ -245,7 +245,7 @@ public class LibraryNotificationAppService(
 	{
 		var runDate = (input?.RunDate ?? await preferences.GetSchoolDateAsync()).Date;
 		var allowedMembers = await libraryAccess.HasTenantWideScopeAsync() ? null : await libraryAccess.GetMemberIdsAsync();
-		var histories = await reminderService.ProcessDueRemindersAsync(runDate, allowedMembers,
+		var histories = await reminderService.Value.ProcessDueRemindersAsync(runDate, allowedMembers,
 			authority.ForCurrentUser(ShikshaMitraSubmodulePermissions.Library.Notification.Add));
 		var result = new LibraryNotificationRunRemindersResultDto
 		{

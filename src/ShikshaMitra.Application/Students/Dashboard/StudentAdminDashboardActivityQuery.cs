@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
@@ -21,13 +20,12 @@ public class StudentAdminDashboardActivityQuery(
 	AdmissionInquiryScopeAccessService inquiryScope,
 	AdmissionApplicationScopeAccessService applicationScope,
 	AdmissionApplicationWorkspaceQueryService workspace,
-	IUserScopeAccessService userScopes,
+	StudentDashboardSetupQuery setupQuery,
 	IRepository<AdmissionCycle, Guid> cycles,
 	IRepository<AdmissionOffering, Guid> offerings,
 	IRepository<AdmissionApplicant, Guid> applicants,
 	IRepository<AdmissionApplication, Guid> applications,
 	IRepository<AdmissionFormSubmission, Guid> submissions,
-	IRepository<StudentOnboardingCase, Guid> onboarding,
 	IStudentRepository students,
 	IRepository<Standard, Guid> standards,
 	IRepository<Division, Guid> divisions) : ApplicationService
@@ -93,18 +91,6 @@ public class StudentAdminDashboardActivityQuery(
 		return configured;
 	}
 
-	private async Task<IQueryable<StudentOnboardingCase>> SetupAsync(StudentModuleDashboardFilter filter)
-	{
-		var tenantId = CurrentTenant.Id;
-		return StudentOnboardingAppService.ApplyCaseScope((await onboarding.GetQueryableAsync())
-			.Where(row => row.TenantId == tenantId), await userScopes.GetCurrentUserScopeAsync())
-			.Where(row => row.AcademicYearId == filter.YearId &&
-				(!filter.BoardId.HasValue || row.IntendedBoardId == filter.BoardId) &&
-				(!filter.MediumId.HasValue || row.IntendedMediumId == filter.MediumId) &&
-				(!filter.StandardId.HasValue || row.IntendedStandardId == filter.StandardId) &&
-				(!filter.DivisionId.HasValue || row.DivisionId == filter.DivisionId));
-	}
-
 	private async Task<IQueryable<AdmissionApplication>> ApplicationsAsync(StudentModuleDashboardFilter filter)
 	{
 		var tenantId = CurrentTenant.Id;
@@ -113,7 +99,7 @@ public class StudentAdminDashboardActivityQuery(
 		query = query.Where(row => allowedOfferings.Any(offering => offering.Id == row.AdmissionOfferingId && offering.AdmissionCycleId == row.AdmissionCycleId));
 		if (filter.DivisionId.HasValue)
 		{
-			var cases = await SetupAsync(filter);
+			var cases = await setupQuery.ScopedAsync(filter);
 			query = query.Where(row => cases.Any(item => item.ApplicationId == row.Id));
 		}
 		return query;
@@ -182,7 +168,7 @@ public class StudentAdminDashboardActivityQuery(
 		var inquiryRows = await inquiryScope.GetScopedQueryAsync();
 		var offeringRows = await OfferingsAsync(filter);
 		var classRows = (await standards.GetQueryableAsync()).Where(item => item.TenantId == tenantId);
-		var caseRows = await SetupAsync(filter);
+		var caseRows = await setupQuery.ScopedAsync(filter);
 		var divisionRows = (await divisions.GetQueryableAsync()).Where(item => item.TenantId == tenantId);
 		var firstSubmissions = (await submissions.GetQueryableAsync()).Where(item => item.TenantId == tenantId);
 		return from row in rows
@@ -213,7 +199,7 @@ public class StudentAdminDashboardActivityQuery(
 	private async Task<IQueryable<ActivityEvent>> CompletedSetupEventsAsync(StudentModuleDashboardFilter filter)
 	{
 		var tenantId = CurrentTenant.Id;
-		var setupRows = (await SetupAsync(filter)).Where(row => row.Status == StudentOnboardingStatus.Completed && row.CompletedAt.HasValue);
+		var setupRows = (await setupQuery.ScopedAsync(filter)).Where(row => row.Status == StudentOnboardingStatus.Completed && row.CompletedAt.HasValue);
 		var applicationRows = (await applications.GetQueryableAsync()).Where(row => row.TenantId == tenantId);
 		var studentRows = (await students.GetQueryableWithoutAutoIncludesAsync()).Where(row => row.TenantId == tenantId);
 		var classRows = (await standards.GetQueryableAsync()).Where(row => row.TenantId == tenantId);

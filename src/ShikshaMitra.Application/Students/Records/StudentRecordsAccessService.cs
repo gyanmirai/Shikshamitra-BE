@@ -11,7 +11,6 @@ using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Identity;
 
 namespace ShikshaMitra.Students.Records;
 
@@ -26,7 +25,7 @@ public class StudentRecordsAccessService(
 	IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<StudentRecordLegacyOverride, Guid> overrides,
 	StudentRecordsPolicyResolver policies,
-	IdentityUserManager users) : ApplicationService, ITransientDependency
+	StudentRecordsActorService actor) : ApplicationService, ITransientDependency
 {
     public async Task<IQueryable<Guid>> GetOnboardingEligibleStudentIdsAsync()
     {
@@ -63,7 +62,8 @@ public class StudentRecordsAccessService(
 
 	internal Task<StudentRecordsPolicySnapshot> ReadPolicyAsync(Guid studentId, Guid? academicYearId)
 	{
-		var read = GetProfileRead(studentId);
+		// A policy is keyed by school and year. Field visibility still depends on each individual record.
+		var read = GetProfileRead();
 		return read == null ? policies.ResolveAsync(academicYearId) :
 			read.ReadAsync("policy:" + academicYearId, () => policies.ResolveAsync(academicYearId));
 	}
@@ -151,17 +151,8 @@ public class StudentRecordsAccessService(
 			(x.Status == StudentOnboardingStatus.Completed || !x.IsHistoricalBackfill)));
 	}
 
-	public async Task<List<string>> GetDatabaseRoleNamesAsync()
-	{
-		var read = GetProfileRead();
-		return read == null ? await ReadAsync() : await read.ReadAsync(nameof(GetDatabaseRoleNamesAsync), ReadAsync);
+	public async Task<List<string>> GetDatabaseRoleNamesAsync() =>
+		(await actor.ReadIdentityAsync(includeDetails: true)).Roles;
 
-		async Task<List<string>> ReadAsync()
-		{
-			var user = await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
-			return (await users.GetRolesAsync(user)).ToList();
-		}
-	}
-
-	public Task EnsureActiveActorAsync() => LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
+	public Task EnsureActiveActorAsync() => actor.EnsureActiveAsync();
 }

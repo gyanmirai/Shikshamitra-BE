@@ -53,7 +53,8 @@ public class AttendanceSummaryAccess_Tests(EarlyRegisterFactory factory)
 		var grants = Substitute.For<IUserScopeResolutionRepository>();
 		grants.HasActiveTenantWideAssignmentAsync(actor, token).Returns(Task.FromCanceled<bool>(token));
 		var resolver = Substitute.For<IUserScopeService>();
-		var reader = ActivatorUtilities.CreateInstance<AttendanceRegisterReader>(read.ServiceProvider, user, cancellation, grants, resolver);
+		var access = ActivatorUtilities.CreateInstance<HrUserScopeAccessService>(read.ServiceProvider, resolver);
+		var reader = ActivatorUtilities.CreateInstance<AttendanceRegisterReader>(read.ServiceProvider, user, cancellation, grants, access);
 		var input = new GetGroupedAttendanceRegisterInput { StartDate = Day, EndDate = Day, IncludeDays = false };
 		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reader.ValidateScopeAsync(input));
 		await resolver.DidNotReceiveWithAnyArgs().GetUserScopeAsync(default);

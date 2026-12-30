@@ -41,6 +41,47 @@ Full register reads identify count, page selection, details, and status separate
 Opening rows omit the full-register phases they skip.
 Action exit and response-header timings show the remaining time after the last recorded read.
 
+## Measure MVC phases on a local host
+
+Run the same Release build twice against an isolated synthetic school with real authorization.
+For the second process only, set `PerformanceDiagnostics__MeasureMvcPhases=true` in its Development environment.
+Leave this option unset on shared hosts.
+The [probe](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/ApiMvcTiming.cs) ignores it outside Development and registers no listener, controller decorator or middleware when disabled.
+It samples the first 500 requests under `/api` per process and writes an informational `ApiMvcTiming` record at response completion.
+No extra response headers or client switches are added.
+
+Compare the first authorized request and repeated requests separately.
+For example, open Library Dashboard and then All Books, confirm the expected rows and compare the first and second `BookController.GetListAsync` records.
+Use the same school, year, account and page in each run.
+Keep the first visit after sign-in separate from a visit with an existing session.
+Use client timings through the complete body for latency comparisons.
+Use the instrumented run for attribution because observing MVC events adds work.
+
+| Interval | Boundaries |
+|---|---|
+| `ToEndpointMs` | API timing entry to endpoint dispatch, including authentication and authorization |
+| `ToMvcMs` | Dispatch to MVC's before-action event, including invoker setup |
+| `BeforeFactoryMs` | MVC entry to the controller factory call, including applicable authorization and resource filters |
+| `ActivationMs` | The original controller factory call, including dependency resolution and property activation |
+| `BindingMs` | Factory return to first action filter or method, including model binding, validation and MVC setup between these boundaries |
+| `ActionFiltersMs` | First action filter to method entry, including argument preparation |
+| `MethodMs` | Typed before and after controller method events, including awaited work and result conversion |
+| `ToResultMs` | Method exit to result execution, including action filter unwind and result filter entry |
+| `ResultMs` | Result execution, including formatting, serialization and writes performed there |
+| `MvcExitMs` | Result exit to MVC exit, including remaining filter and cleanup work |
+| `TailMs` | MVC exit to the server completion callback, including outer middleware and any earlier completion callbacks |
+
+Missing boundaries produce null intervals, including when a denial or validation error skips the method.
+The filter and result intervals include framework work and waits.
+They cannot isolate filter CPU or JSON serialization alone.
+`ResponseStartMs` and `CompletionMs` are cumulative offsets from timing entry to `OnStarting` and `OnCompleted`.
+Response start can fall inside any phase or follow MVC exit.
+Completion describes a server callback and cannot prove client receipt.
+Check status and cancellation separately.
+Never add the offsets, EF counters, existing payroll checkpoints or `Server-Timing` metrics to the interval sum.
+The payroll controller checkpoint runs inside its constructor and can include earlier MVC work.
+Run `ApiMvcTiming_Tests` and `ApiRequestTiming_Tests` after framework upgrades.
+
 ## Cold startup
 
 ### Comparing a startup-optimized publish

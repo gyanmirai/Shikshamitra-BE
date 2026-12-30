@@ -150,6 +150,49 @@ public class StudentRecordRegistrationReader(
 		if (rows.Count == 0) return [];
 		// A narrower user's visible returning admission must never become a new baseline.
 		var baseline = await AsyncExecuter.FirstOrDefaultAsync((await GetSourceRowsAsync(studentId, false)).Select(x => (Guid?)x.ApplicationId));
+		var material = await LoadMaterialAsync(rows, readScope, includeOfferingLayout, layoutLineage);
+		return MapSources(rows, baseline, material, includeOfferingLayout);
+	}
+
+	internal sealed record PendingRegistration(List<StudentRecordRegistrationSourceDto> Sources, bool BaselineReadable, Guid[] SourceYears);
+
+	internal async Task<Dictionary<Guid, PendingRegistration>> ReadPendingAsync(Guid[] studentIds,
+		IReadOnlyDictionary<Guid, Guid?> lineage)
+	{
+		var rows = await AsyncExecuter.ToListAsync(await GetSourceRowsAsync(studentIds, true));
+		if (rows.Count == 0) return [];
+		// Only provenance crosses the enrollment visibility boundary. A later visible admission cannot become the baseline.
+		var history = (await AsyncExecuter.ToListAsync((await GetSourceRowsAsync(studentIds, false))
+			.Select(row => new { row.StudentId, row.ApplicationId, row.AcademicYearId }))).ToLookup(row => row.StudentId);
+		var material = await LoadMaterialAsync(rows, null, true, lineage);
+		var result = new Dictionary<Guid, PendingRegistration>();
+		foreach (var group in rows.GroupBy(row => row.StudentId))
+		{
+			var admissions = history[group.Key];
+			var baseline = admissions.Select(row => (Guid?)row.ApplicationId).FirstOrDefault();
+			try
+			{
+				var sources = MapSources(group, baseline, material, true);
+				if (sources.Any(source => source.OfferingLayout != null))
+					result.Add(group.Key, new(sources, baseline.HasValue && group.Any(row => row.ApplicationId == baseline),
+						admissions.Select(row => row.AcademicYearId).Distinct().ToArray()));
+			}
+			catch (Volo.Abp.BusinessException exception) when (exception.Code == AdmissionFormInheritanceErrorCodes.IncompatibleSource)
+			{
+				// A captured source incompatible with the new form cannot be completed from the directory.
+			}
+		}
+		return result;
+	}
+
+	private sealed record RegistrationMaterial(Dictionary<Guid, AdmissionFormInstance> Instances,
+		ILookup<Guid, AdmissionFormSubmission> Submissions, IReadOnlyDictionary<Guid, Guid?> Parents,
+		Dictionary<Guid, AdmissionFormDefinition> Definitions, ILookup<Guid, AdmissionFormSectionDefinition> Sections,
+		ILookup<Guid, AdmissionFormFieldDefinition> Fields, Dictionary<Guid, AdmissionInquiry> Inquiries);
+
+	private async Task<RegistrationMaterial> LoadMaterialAsync(List<RegistrationRow> rows, StudentRecordRegistrationReadScope? readScope,
+		bool includeOfferingLayout, IReadOnlyDictionary<Guid, Guid?>? layoutLineage)
+	{
 		var instanceIds = rows.Select(x => x.FormInstanceId).Distinct().ToArray();
 		var sourceInstances = (await ReadImmutableAsync(readScope, StudentRecordRegistrationReadScope.Key("instances", instanceIds),
 			() => instances.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(instanceIds, x.Id))))
@@ -162,40 +205,76 @@ public class StudentRecordRegistrationReader(
 			? new[] { x.FormDefinitionId, x.OfferingFormId.Value } : new[] { x.FormDefinitionId }).Distinct().ToArray();
 		var definitions = (await ReadImmutableAsync(readScope, StudentRecordRegistrationReadScope.Key("definitions", definitionIds),
 			() => forms.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(definitionIds, x.Id)))).ToDictionary(x => x.Id);
+		// A qualifying offering may inherit an Inquiry. Load only the linked, tenant-owned sources,
+		// then validate the applicant, cycle, offering and captured version for each admission below.
+		var inquiryIds = rows.Where(row => includeOfferingLayout && row.InquiryId.HasValue &&
+			row.OfferingFormId is Guid id && id != row.FormDefinitionId && definitions.TryGetValue(id, out var form) &&
+			form.Version > row.FormVersion && form.Status != AdmissionFormStatus.Draft &&
+			AdmissionFormInheritanceMetadataStore.ReadPolicy(form)?.Enabled == true)
+			.Select(row => row.InquiryId!.Value).Distinct().ToArray();
+		var inquiries = new Dictionary<Guid, AdmissionInquiry>();
+		if (inquiryIds.Length > 0)
+		{
+			var query = await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionInquiry, Guid>>().GetQueryableAsync();
+			var linked = (from row in rows where row.InquiryId.HasValue
+				select (row.InquiryId!.Value, row.ApplicantId, row.OfferingId, row.CycleId)).ToHashSet();
+			inquiries = (await AsyncExecuter.ToListAsync(query.Where(item => item.TenantId == CurrentTenant.Id &&
+				Enumerable.Contains(inquiryIds, item.Id)))).Where(item => item.ApplicantId is Guid applicant &&
+					item.AdmissionOfferingId is Guid offering && linked.Contains((item.Id, applicant, offering, item.AdmissionCycleId)))
+				.ToDictionary(item => item.Id);
+			var sourceIds = inquiries.Values.Where(item => item.FormResponseDefinitionId.HasValue)
+				.Select(item => item.FormResponseDefinitionId!.Value).Except(definitionIds).ToArray();
+			if (sourceIds.Length > 0)
+			{
+				foreach (var source in await forms.GetListAsync(form => form.TenantId == CurrentTenant.Id &&
+					Enumerable.Contains(sourceIds, form.Id))) definitions.Add(source.Id, source);
+				definitionIds = definitions.Keys.ToArray();
+			}
+		}
 		var sectionRows = await ReadImmutableAsync(readScope, StudentRecordRegistrationReadScope.Key("sections", definitionIds),
 			() => sections.GetListAsync(x => Enumerable.Contains(definitionIds, x.FormDefinitionId)));
 		var fieldRows = await ReadImmutableAsync(readScope, StudentRecordRegistrationReadScope.Key("fields", definitionIds),
 			() => fields.GetListAsync(x => Enumerable.Contains(definitionIds, x.FormDefinitionId)));
+		return new(sourceInstances, submissionRows.ToLookup(row => row.FormInstanceId), parents, definitions,
+			sectionRows.ToLookup(row => row.FormDefinitionId), fieldRows.ToLookup(row => row.FormDefinitionId), inquiries);
+	}
+
+	private static List<StudentRecordRegistrationSourceDto> MapSources(IEnumerable<RegistrationRow> rows,
+		Guid? baseline, RegistrationMaterial material, bool includeOfferingLayout)
+	{
+		var (sourceInstances, submissionRows, parents, definitions, sectionRows, fieldRows, inquiries) = material;
 		var result = new List<StudentRecordRegistrationSourceDto>();
 		foreach (var row in rows.DistinctBy(x => x.ApplicationId))
 		{
-			var submission = submissionRows.Where(x => x.FormInstanceId == row.FormInstanceId && x.ApplicationId == row.ApplicationId &&
+			var submission = submissionRows[row.FormInstanceId].Where(x => x.ApplicationId == row.ApplicationId &&
 				(!row.FinalizedAt.HasValue || x.SubmittedAt <= row.FinalizedAt.Value)).OrderByDescending(x => x.AttemptNumber).ThenByDescending(x => x.SubmittedAt).FirstOrDefault();
 			if (submission == null) continue;
 			var definition = definitions[row.FormDefinitionId];
 			var frozen = AdmissionEffectiveFormStore.Read(sourceInstances[row.FormInstanceId]);
 			if (frozen == null) AdmissionEffectiveFormStore.EnsureLegacyAllowed(definition);
 			var dto = frozen?.Definition ?? AdmissionApplicationFormService.MapDefinition(definition,
-				sectionRows.Where(x => x.FormDefinitionId == definition.Id), fieldRows.Where(x => x.FormDefinitionId == definition.Id).ToList());
+				sectionRows[definition.Id], fieldRows[definition.Id].ToList());
 			var family = Family(definition.Id, parents);
 			AdmissionFormDto? layout = null;
 			if (includeOfferingLayout && row.OfferingFormId is Guid currentId && currentId != definition.Id &&
 				definitions.TryGetValue(currentId, out var current) && current.Purpose == AdmissionFormPurpose.Registration &&
 				current.Status != AdmissionFormStatus.Draft && current.Version > definition.Version && Family(current.Id, parents) == family)
 			{
-				var currentSections = sectionRows.Where(x => x.FormDefinitionId == currentId).OrderBy(x => x.DisplayOrder).ToList();
-				var currentFields = fieldRows.Where(x => x.FormDefinitionId == currentId).OrderBy(x => x.DisplayOrder).ToList();
+				var currentSections = sectionRows[currentId].OrderBy(x => x.DisplayOrder).ToList();
+				var currentFields = fieldRows[currentId].OrderBy(x => x.DisplayOrder).ToList();
 				layout = AdmissionFormAppService.Map(current, currentSections, currentFields);
 				if (layout.Inheritance?.Enabled == true && row.InquiryId.HasValue)
 				{
-					var inquiry = await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionInquiry, Guid>>()
-						.FindAsync(x => x.TenantId == CurrentTenant.Id && x.Id == row.InquiryId.Value &&
-							x.ApplicantId == row.ApplicantId && x.AdmissionOfferingId == row.OfferingId && x.AdmissionCycleId == row.CycleId);
-					if (inquiry == null || !inquiry.FormResponseDefinitionId.HasValue ||
-						frozen?.InquiryFormDefinitionId is Guid capturedId && capturedId != inquiry.FormResponseDefinitionId)
+					if (!inquiries.TryGetValue(row.InquiryId.Value, out var inquiry) || inquiry.ApplicantId != row.ApplicantId ||
+						inquiry.AdmissionOfferingId != row.OfferingId || inquiry.AdmissionCycleId != row.CycleId ||
+						inquiry.FormResponseDefinitionId is not Guid sourceId ||
+						frozen?.InquiryFormDefinitionId is Guid capturedId && capturedId != sourceId ||
+						!definitions.TryGetValue(sourceId, out var source))
 						throw new Volo.Abp.BusinessException(AdmissionFormInheritanceErrorCodes.IncompatibleSource);
-					var preview = await LazyServiceProvider.LazyGetRequiredService<AdmissionFormInheritanceService>()
-						.ComposeCapturedAsync(current.Id, inquiry);
+					var sourceForm = AdmissionFormAppService.Map(source, sectionRows[sourceId].OrderBy(x => x.DisplayOrder).ToList(),
+						fieldRows[sourceId].OrderBy(x => x.DisplayOrder).ToList());
+					var preview = AdmissionFormInheritanceService.ComposePublished(layout, sourceForm, true,
+						AdmissionPublicInquirySchema.ReadCaptured(inquiry));
 					if (!preview.IsValid) throw new Volo.Abp.BusinessException(AdmissionFormInheritanceErrorCodes.IncompatibleSource);
 					AdmissionEffectiveFormResolver.PrepareSourceContext(preview, AdmissionEffectiveFormResolver.ReadInquiryValues(inquiry.FormResponseSnapshotJson));
 					layout = preview.Definition;
@@ -204,7 +283,7 @@ public class StudentRecordRegistrationReader(
 			if (includeOfferingLayout && frozen != null)
 			{
 				// Legacy runtime DTOs omitted authoring identities. Match only persisted questions.
-				var originals = fieldRows.Where(x => x.FormDefinitionId == definition.Id).ToDictionary(x => x.Id);
+				var originals = fieldRows[definition.Id].ToDictionary(x => x.Id);
 				foreach (var field in dto.Sections.SelectMany(s => s.Fields))
 					if (field.FieldIdentity == null && originals.TryGetValue(field.Id, out var original))
 						field.FieldIdentity = AdmissionFormInheritanceMetadataStore.Identity(definition, original);

@@ -51,12 +51,14 @@ public partial class AttendanceRegisterLookupReader
 
 	internal Task<(Dictionary<(Guid, DateOnly), RegisterCalendarDay> Days, AttendanceCaptureMode? SharedMode)>
 		BuildRosterCalendarAsync(IReadOnlyList<IEmployeeGroupCandidate> roster, IEnumerable<DateOnly> dates,
-			bool includeWeeklyOffs, bool summaryOnly, ReportCalendar? report) =>
-		BuildCalendarAsync(roster.Select(person => person.Id), dates, includeWeeklyOffs, summaryOnly, report, summaryOnly ? roster : null);
+			bool includeWeeklyOffs, bool summaryOnly, ReportCalendar? report, AttendanceSummaryCalendar? common = null) =>
+		BuildCalendarAsync(roster.Select(person => person.Id), dates, includeWeeklyOffs, summaryOnly, report,
+			summaryOnly ? roster : null, common);
 
 	private async Task<(Dictionary<(Guid, DateOnly), RegisterCalendarDay> Days, AttendanceCaptureMode? SharedMode)>
 		BuildCalendarAsync(IEnumerable<Guid> employeeIds, IEnumerable<DateOnly> dates, bool includeWeeklyOffs,
-			bool holidaysOnly, ReportCalendar? report, IReadOnlyList<IEmployeeGroupCandidate>? roster)
+			bool holidaysOnly, ReportCalendar? report, IReadOnlyList<IEmployeeGroupCandidate>? roster,
+			AttendanceSummaryCalendar? common = null)
 	{
 		var distinctEmployeeIds = employeeIds.Distinct().ToList();
 		var dateList = dates.Distinct().OrderBy(x => x).ToList();
@@ -68,8 +70,8 @@ public partial class AttendanceRegisterLookupReader
 		var result = new Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>();
 		var start = dateList.First();
 		var end = dateList.Last();
-		// A preloaded report can skip this read only when a missing policy must throw.
-		var candidates = report == null || !includeWeeklyOffs ? await staffHolidays.ReadDatesAsync(start, end) : null;
+		var candidates = common == null && (report == null || !includeWeeklyOffs)
+			? await staffHolidays.ReadDatesAsync(start, end) : null;
 		if (holidaysOnly && !includeWeeklyOffs && candidates != null)
 		{
 			dateList.RemoveAll(date => !candidates.Possible.Contains(date));
@@ -87,7 +89,9 @@ public partial class AttendanceRegisterLookupReader
 		var shared = holidaysOnly && !includeWeeklyOffs && roster != null && staff != null &&
 			await calendars.HasOnlyDefaultPoliciesAsync(start, monthEnd);
 		IReadOnlyList<IEmployeeGroupCandidate>? selected = shared ? [staff![0]] : staff;
-		var holidays = report?.Holidays ?? await staffHolidays.ReadBatchAsync(selected!, dateList, calendars, candidates);
+		var holidays = common == null
+			? report?.Holidays ?? await staffHolidays.ReadBatchAsync(selected!, dateList, calendars, candidates)
+			: null;
 
 		foreach (var employeeId in shared ? distinctEmployeeIds.Take(1) : distinctEmployeeIds)
 		{
@@ -115,7 +119,8 @@ public partial class AttendanceRegisterLookupReader
 						Volo.Abp.Domain.Entities.EntityNotFoundException error when error.EntityType == typeof(WorkCalendarPolicy) => "calendarUnavailable",
 						_ => "attendancePolicyUnavailable"
 					};
-					var fallback = candidates!.Published.TryGetValue(date, out var name) ? new HolidayInfo(name) : null;
+					candidates ??= await staffHolidays.ReadDatesAsync(start, end);
+					var fallback = candidates.Published.TryGetValue(date, out var name) ? new HolidayInfo(name) : null;
 					result.Add((employeeId, date), new(fallback, null, false, issue));
 					continue;
 				}
@@ -128,8 +133,10 @@ public partial class AttendanceRegisterLookupReader
 				}
 				var weeklyOff = ShikshaMitra.HR.Payroll.Services.PayrollMonthCalendar.IsWeeklyOff(
 					date.DayOfWeek, resolved.Calendar.WeeklyOffPattern, customWeeklyOffs);
+				var holidayName = common != null ? common.Holidays.GetValueOrDefault(date)
+					: holidays!.GetValueOrDefault((employeeId, date));
 				var dayHoliday = includeWeeklyOffs && weeklyOff ? new HolidayInfo("Weekly off")
-					: holidays.TryGetValue((employeeId, date), out var holidayName) ? new HolidayInfo(holidayName) : null;
+					: holidayName != null ? new HolidayInfo(holidayName) : null;
 				result.Add((employeeId, date), new(dayHoliday, resolved.Policy, weeklyOff, null));
 			}
 		}

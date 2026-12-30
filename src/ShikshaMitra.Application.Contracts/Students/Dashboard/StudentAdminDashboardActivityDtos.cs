@@ -19,6 +19,7 @@ public sealed class StudentAdminDashboardActivityInput : PagedResultRequestDto
 	[MaxLength(10)] public string? GroupBy { get; set; }
 	[MaxLength(16)] public string? Module { get; set; }
 	public bool? IncludeWorkflows { get; set; }
+	public bool IncludeConversion { get; set; } = true;
 	[MaxLength(128)] public string? Search { get; set; }
 }
 

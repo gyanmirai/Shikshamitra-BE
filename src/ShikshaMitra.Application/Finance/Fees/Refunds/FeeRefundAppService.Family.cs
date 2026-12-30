@@ -93,7 +93,7 @@ public partial class FeeRefundAppService : IFamilyRefundService
 		var request = await feeRefundManager.CreatePendingAsync(prepared.StudentId, year, prepared.AssignmentId,
 			prepared.PolicyId, prepared.PolicyVersionId, prepared.Receipt.Id, prepared.Receipt.ReceiptNumber, prepared.Lines,
 			create.RefundMethod, FeeRefundManager.MapRefundPaymentDetails(create.RefundMethod, create.PaymentDetails), create.Reason,
-			prepared.PolicyJson, prepared.CalculationJson, prepared.Hash, currentUser.GetId(), domainKey, replacesRequestId: null, financeFeeAccountId: prepared.FinanceFeeAccountId);
+			prepared.PolicyJson, prepared.CalculationJson, prepared.Hash, currentUser.GetId(), domainKey, replacesRequestId: null, financeFeeAccountId: prepared.FinanceFeeAccountId, requestedByParent: true);
 		await WriteAuditAsync(request, FinanceAuditActions.Submit, "Family refund submitted for staff review.");
 		await store.RecordAsync("refund_create", input.IdempotencyKey, payload, request.Id, child, year);
 		await uow.CompleteAsync();

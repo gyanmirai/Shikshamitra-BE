@@ -12,6 +12,8 @@ namespace ShikshaMitra.Finance.Fees.FeeRefund;
 public partial class FeeRefundRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
     public const string PooledConcessionCashKey = "PooledConcessionCash";
+    public const string StaffOrigin = "Staff";
+    public const string ParentOrigin = "Parent";
 
     public Guid? TenantId { get; private set; }
     public Guid? StudentId { get; private set; }
@@ -27,6 +29,7 @@ public partial class FeeRefundRequest : FullAuditedAggregateRoot<Guid>, IMultiTe
     public Guid? ReplacesRefundRequestId { get; private set; }
     public string? RequestIdempotencyKey { get; private set; }
     public int WorkflowVersion { get; private set; }
+    public string RequestOrigin { get; private set; } = StaffOrigin;
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public bool CanEdit => !ConcessionRequestId.HasValue && _reservations.Count == 0 && _settlements.Count == 0
         && (Status == FeeRefundStatus.Draft || WorkflowVersion == 1 && Status == FeeRefundStatus.Submitted);
@@ -90,7 +93,7 @@ public partial class FeeRefundRequest : FullAuditedAggregateRoot<Guid>, IMultiTe
 
     internal FeeRefundRequest(Guid id, Guid? tenantId, Guid? studentId, Guid academicYearId,
         string voucherNumber, string? refundMethod, RefundPaymentDetails? refundPaymentDetails,
-        string? reason, bool createAsDraft = true, Guid? financeFeeAccountId = null) : base(id)
+        string? reason, bool createAsDraft = true, Guid? financeFeeAccountId = null, bool requestedByParent = false) : base(id)
     {
         TenantId = tenantId;
         FinanceFeePayerIdentity.Validate(studentId, financeFeeAccountId);
@@ -101,6 +104,7 @@ public partial class FeeRefundRequest : FullAuditedAggregateRoot<Guid>, IMultiTe
         RefundMethod = Normalize(refundMethod);
         RefundPaymentDetails = refundPaymentDetails;
         Reason = Normalize(reason);
+        RequestOrigin = requestedByParent ? ParentOrigin : StaffOrigin;
         Status = createAsDraft ? FeeRefundStatus.Draft : FeeRefundStatus.Submitted;
         if (!createAsDraft) SubmittedAt = DateTimeOffset.UtcNow;
     }

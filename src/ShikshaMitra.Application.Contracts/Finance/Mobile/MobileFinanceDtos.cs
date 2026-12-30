@@ -49,7 +49,11 @@ public sealed record MobileConcessionRequest(Guid Id, Guid StudentId, Guid Acade
 public sealed record MobileRefundRequest(Guid Id, string VoucherNumber, string TotalAmount, string CalculatedAmount, string ApprovedAmount,
  string ProcessedAmount, string ReversedAmount, DateTimeOffset CreationTime, DateTime? SubmittedAt, string Status,
  IReadOnlyList<string> AvailableActions, string? Reason, Guid? OriginalReceiptId, string? OriginalReceiptNumber) : MobileFinanceRequest(Id,"refund")
-{ [System.Text.Json.Serialization.JsonIgnore] public override DateTimeOffset SortDate => CreationTime; }
+{
+ public string RequestOrigin { get; init; } = "Staff";
+ public string? RefundMethod { get; init; }
+ [System.Text.Json.Serialization.JsonIgnore] public override DateTimeOffset SortDate => CreationTime;
+}
 public sealed record MobileAdjustmentRequest(Guid Id, string Status, string RequestedAmount, DateTimeOffset CreationTime,
  string? Reason, IReadOnlyList<string> AvailableActions) : MobileFinanceRequest(Id,"adjustment")
 { [System.Text.Json.Serialization.JsonIgnore] public override DateTimeOffset SortDate => CreationTime; }

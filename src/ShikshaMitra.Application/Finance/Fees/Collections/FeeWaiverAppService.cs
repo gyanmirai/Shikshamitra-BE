@@ -126,14 +126,13 @@ public class FeeWaiverAppService(
 		if (charge.Status != ChargeStatus.Approved)
 			throw new BusinessException(FeeWaiverErrorCodes.SourceNotEligible).WithData("status", charge.Status);
 
-		var waivers = await chargeWaiverRepository.GetListAsync(x => x.ChargeId == chargeId);
-		var allocations = await chargeCollectionRepository.GetListAsync(x => x.ChargeId == chargeId);
-		var transactionIds = allocations.Select(x => x.FeeRecordMetadataId).Distinct().ToList();
-		var reversedIds = (await feeRecordMetadataRepository.GetListAsync(x =>
-			transactionIds.Contains(x.Id) && x.Status == FeeCollectionStatus.Reversed))
-			.Select(x => x.Id).ToHashSet();
-		var paid = allocations.Where(x => !reversedIds.Contains(x.FeeRecordMetadataId)).Sum(x => (decimal)x.Amount);
-		var remaining = Math.Max(0m, charge.Amount - paid - waivers.Sum(x => x.EffectiveAmount));
+		var alreadyWaived = await AsyncExecuter.SumAsync((await chargeWaiverRepository.GetQueryableAsync())
+			.Where(x => x.ChargeId == chargeId).Select(x => x.EffectiveAmount));
+		var reversedIds = (await feeRecordMetadataRepository.GetQueryableAsync())
+			.Where(x => x.Status == FeeCollectionStatus.Reversed).Select(x => x.Id);
+		var paid = await AsyncExecuter.SumAsync((await chargeCollectionRepository.GetQueryableAsync())
+			.Where(x => x.ChargeId == chargeId && !reversedIds.Contains(x.FeeRecordMetadataId)).Select(x => x.Amount));
+		var remaining = Math.Max(0m, charge.Amount - paid - alreadyWaived);
 		var waived = ResolveWaiverAmount(amount, remaining);
 
 		var entity = new ChargeWaiverApplication(GuidGenerator.Create(), CurrentTenant.Id,

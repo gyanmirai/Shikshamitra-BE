@@ -9,6 +9,7 @@ using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
@@ -72,10 +73,12 @@ public partial class LateFeeCollectionRuntime_Tests
 				var assignments = CountReads(typeof(StudentFeeStructure));
 				var versions = CountReads(typeof(FinancePolicyVersion));
 				var overrides = CountReads(typeof(StudentFeePolicyOverride));
+				var admissionSources = CountReads(typeof(AdmissionApplication));
 				var observed = $"Observed assignment/version/override reads: {assignments}/{versions}/{overrides}.";
 				assignments.ShouldBeLessThanOrEqualTo(1, "Use the already-loaded assignments. " + observed);
 				versions.ShouldBeLessThanOrEqualTo(1, "Load shared pinned versions once. " + observed);
 				overrides.ShouldBeLessThanOrEqualTo(2, "Batch current overrides while retaining historical evidence. " + observed);
+				admissionSources.ShouldBe(1, "Resolve legacy joining dates for all applicable payers in one query.");
 			}
 		});
 	}

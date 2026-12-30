@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Finance.Fees.Charges.Dtos;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Security.UserScope;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -81,6 +82,8 @@ public abstract class ChargeApiTestsBase : ShikshaMitraApiTestBase
 			var database = services.GetRequiredService<ShikshaMitraDbContext>();
 			await database.Set<IdentityUser>().AddAsync(reviewer);
 			await database.SaveChangesAsync();
+			await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+				new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: reviewerId, description: "Charge test reviewer scope"));
 			await uow.CompleteAsync();
 		}
 		return CreateClientAs(reviewerId);

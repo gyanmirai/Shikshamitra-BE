@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
@@ -10,12 +11,13 @@ using ShikshaMitra.Finance.Fees.Charges.Dtos;
 using ShikshaMitra.Finance.Accounts;
 using ShikshaMitra.Infrastructure.Traits;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace ShikshaMitra.Finance.Charges;
 
 [Collection(FinanceRoutingApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.Finance)]
-public class ChargeTableFilterApi_Tests(FinanceRoutingApiTestFactory factory) : ChargeApiTestsBase(factory)
+public class ChargeTableFilterApi_Tests(FinanceRoutingApiTestFactory factory, ITestOutputHelper output) : ChargeApiTestsBase(factory)
 {
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
@@ -107,6 +109,35 @@ public class ChargeTableFilterApi_Tests(FinanceRoutingApiTestFactory factory) : 
 		all.Items.Count.ShouldBe(3);
 		allCount.ShouldBeGreaterThan(0);
 		(allCount - singleCount).ShouldBeLessThanOrEqualTo(4);
+
+		var beforeEmptyPage = routingFactory.ReadCommandCount;
+		var emptyPage = await Client.GetFromJsonAsync<ChargeListResponse>($"{url}&pageSize=1&page=4", JsonOptions);
+		var emptyPageCount = routingFactory.ReadCommandCount - beforeEmptyPage;
+		emptyPage.ShouldNotBeNull();
+		emptyPage.Items.ShouldBeEmpty();
+		emptyPage.TotalCount.ShouldBe(3);
+		emptyPage.PendingCount.ShouldBe(all.PendingCount);
+		emptyPageCount.ShouldBeLessThan(allCount);
+		output.WriteLine($"Read commands: single={singleCount}, all={allCount}, empty page={emptyPageCount}.");
+
+		if (Environment.GetEnvironmentVariable("CHARGE_PERF") == "1")
+		{
+			const int samples = 20;
+			var elapsed = new List<double>(samples);
+			for (var sample = 0; sample < samples; sample++)
+			{
+				var stopwatch = Stopwatch.StartNew();
+				var response = await Client.GetFromJsonAsync<ChargeListResponse>($"{url}&pageSize=1&page={sample % 3 + 1}", JsonOptions);
+				stopwatch.Stop();
+				response.ShouldNotBeNull();
+				response.Items.Count.ShouldBe(1);
+				elapsed.Add(stopwatch.Elapsed.TotalMilliseconds);
+			}
+			elapsed.Sort();
+			double Percentile(double percentile) => elapsed[(int)Math.Ceiling(samples * percentile) - 1];
+			output.WriteLine($"Charge list local diagnostic: {samples} sequential successful HTTP requests; " +
+				$"p50={Percentile(0.50):F1} ms, p95={Percentile(0.95):F1} ms, p99={Percentile(0.99):F1} ms.");
+		}
 	}
 
 	[Fact]

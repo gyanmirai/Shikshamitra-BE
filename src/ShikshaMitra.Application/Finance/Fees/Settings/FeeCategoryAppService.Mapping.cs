@@ -38,7 +38,7 @@ public partial class FeeCategoryAppService
 		CategoryResponseContext context)
 	{
 		var response = ObjectMapper.Map<FeeCategory, FeeCategoryResponse>(category);
-		response.FeeHeads = heads.Select(head =>
+		response.FeeHeads = heads.OrderBy(head => head.CreationTime).ThenBy(head => head.Id).Select(head =>
 		{
 			var item = ObjectMapper.Map<FeeHead, FeeHeadResponse>(head);
 			item.FeeCategoryName = category.Name;

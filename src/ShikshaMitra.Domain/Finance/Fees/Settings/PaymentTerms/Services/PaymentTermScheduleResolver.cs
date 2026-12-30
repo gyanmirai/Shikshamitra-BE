@@ -265,7 +265,7 @@ public sealed class ResolvedInstallment
 	public DateTime CoverageStartDate { get; }
 	public DateTime CoverageEndDate { get; }
 	public DateTime DemandDate { get; }
-	public DateTime DueDate { get; }
+	public DateTime? DueDate { get; }
 	public decimal AllocationPercentage { get; }
 	public decimal? CalculatedAmount { get; internal set; }
 	public bool? AllowPartialOverride { get; }
@@ -278,7 +278,7 @@ public sealed class ResolvedInstallment
 		DateTime coverageStartDate,
 		DateTime coverageEndDate,
 		DateTime demandDate,
-		DateTime dueDate,
+		DateTime? dueDate,
 		decimal allocationPercentage,
 		decimal? calculatedAmount,
 		bool? allowPartialOverride,

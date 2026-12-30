@@ -11,6 +11,8 @@ public partial class FeeCollectionSummaryQueryService
     private static readonly IReadOnlyDictionary<string, FinanceTableColumn> TableColumns = new Dictionary<string, FinanceTableColumn>
     {
         ["name"] = new(FinanceTableValueType.Text),
+        ["studentName"] = new(FinanceTableValueType.Text),
+        ["grNumber"] = new(FinanceTableValueType.Text),
         ["standardDivision"] = new(FinanceTableValueType.Text),
         ["rollNumber"] = new(FinanceTableValueType.Text),
         ["totalFees"] = new(FinanceTableValueType.Number),
@@ -30,6 +32,8 @@ public partial class FeeCollectionSummaryQueryService
     {
         ["name"] = (Expression<Func<FeeCollectionSummaryItemDto, string>>)(r => r.StudentName + (r.GrNumber == "" ? "" : " (" + r.GrNumber + ")")),
         ["standardDivision"] = (Expression<Func<FeeCollectionSummaryItemDto, string>>)(r => r.StandardDivision),
+        ["studentName"] = (Expression<Func<FeeCollectionSummaryItemDto, string>>)(r => r.StudentName),
+        ["grNumber"] = (Expression<Func<FeeCollectionSummaryItemDto, string>>)(r => r.GrNumber),
         ["rollNumber"] = (Expression<Func<FeeCollectionSummaryItemDto, string>>)(r => r.RollNumber),
         ["totalFees"] = (Expression<Func<FeeCollectionSummaryItemDto, double>>)(r => r.TotalFees),
         ["paidFees"] = (Expression<Func<FeeCollectionSummaryItemDto, double>>)(r => r.PaidFees),

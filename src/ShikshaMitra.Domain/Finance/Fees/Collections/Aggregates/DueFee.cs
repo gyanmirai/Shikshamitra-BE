@@ -49,7 +49,7 @@ public class DueFee : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	/// is computed by the caller (DueFeeManager) using DueFeeManager.DefaultDueDayOfMonth; a
 	/// real per-school configuration is a documented follow-up, not silently assumed elsewhere.
 	/// </summary>
-	public DateTime DueDate { get; private set; }
+	public DateTime? DueDate { get; private set; }
 	public decimal OriginalAmount { get; private set; }
 	/// <summary>Installment amount before proration.</summary>
 	public decimal ScheduledAmount { get; private set; }
@@ -163,7 +163,7 @@ public DueFee(
 		int year,
 		bool isOneTime,
 		decimal amount,
-		DateTime dueDate,
+		DateTime? dueDate,
 		Guid? feeStructureDetailId = null,
 		Guid? paymentTermId = null,
 		Guid? paymentTermVersionId = null,

@@ -111,6 +111,7 @@ public sealed class FinanceFeeReminderSource(ICurrentTenant tenant, ITenantStore
 				student.TenantId == tenantId && !student.IsDeleted && student.Status == StudentLifeCycleStatusEnum.Enrolled &&
 				student.AcademicYearId == head.AcademicYearId &&
 				due.OutstandingAmount > 0 &&
+				(due.ScheduleDueDate.HasValue || due.DueDate.HasValue) &&
 				(due.ScheduleSource == ScheduleSource.Legacy || !due.DemandDate.HasValue || due.DemandDate <= today) &&
 				(!due.FinanceFeeAccountId.HasValue || linkedAccounts.Any(x => x.Id == due.FinanceFeeAccountId &&
 					x.StudentId == student.Id && x.AcademicYearId == head.AcademicYearId)) &&
@@ -120,7 +121,7 @@ public sealed class FinanceFeeReminderSource(ICurrentTenant tenant, ITenantStore
 						x.StandardId == student.StandardId && x.DivisionId == student.DivisionId))
 			select new ReminderDue
 			{
-				Id = due.Id, StudentId = student.Id, DueDate = (due.ScheduleDueDate ?? due.DueDate).Date,
+				Id = due.Id, StudentId = student.Id, DueDate = (due.ScheduleDueDate ?? due.DueDate)!.Value.Date,
 				YearId = head.AcademicYearId, BoardId = student.AcademicBoardId,
 				MediumId = student.AcademicBoardId.HasValue && student.AcademicMediumId != Guid.Empty ? student.AcademicMediumId : null,
 				ClassId = student.AcademicBoardId.HasValue && student.AcademicMediumId != Guid.Empty ? student.StandardId : null,

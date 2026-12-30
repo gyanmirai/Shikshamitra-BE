@@ -17,12 +17,15 @@ TL;DR: run the guide's real API/service boundary suite and isolated Host build, 
 Academic Insights tests are in `test/ShikshaMitra.Application.Tests/Academic/Dashboard/AcademicInsights*_Tests.cs`.
 The contract suite covers required context, exact scope wildcard boundaries, denied-feature query suppression, revocation, personal-account entry selection, sibling-only navigation, technical error isolation, owner filters, latest progress, and assignment all-target scope.
 The disposable SQLite query suite checks direct application identity denial, invalid hierarchy/missing scope, cross-tenant/year/division lesson isolation, and execution of empty aggregate/scatter queries.
+Class overview cases verify division-level scope and explicit source denial, class and division labels, and consistency with the existing daily and overdue-plan counts. The HTTP contract test verifies the Dashboard View action and no-store response policy.
 Calendar query cases cover exclusion of generated weekends before the five-entry limit, retaining real Sunday events and other holidays, date order, past/foreign-division exclusion, and a weekend-only empty result.
 Personal calendar projection cases verify the same limit and filtering against the full verified monthly source, including unordered input and past entries.
 These checks do not establish PostgreSQL performance or deployed/browser acceptance.
 
 ```powershell
 dotnet test test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.csproj --filter FullyQualifiedName~AcademicInsights --artifacts-path .artifacts/academic-insights
+dotnet test test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.csproj --filter FullyQualifiedName~PortalTimetableAppService_Tests.Academic_attention --artifacts-path .artifacts/academic-insights
+dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter FullyQualifiedName~AcademicInsightsAttentionContract_Tests --artifacts-path .artifacts/academic-insights
 dotnet build src/ShikshaMitra.HttpApi.Host/ShikshaMitra.HttpApi.Host.csproj --artifacts-path .artifacts/academic-insights
 ```
 

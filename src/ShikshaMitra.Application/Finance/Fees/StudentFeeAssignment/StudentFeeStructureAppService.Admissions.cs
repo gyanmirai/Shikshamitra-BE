@@ -53,8 +53,8 @@ public partial class StudentFeeStructureAppService
 			{
 				Id = structure.Id, Name = structure.Name, RevisionNumber = structure.RevisionNumber,
 				AcademicYearId = source.AcademicYearId, StandardId = source.StandardId,
-				BoardStartDate = hasBoardDates ? DateTime.SpecifyKind(board!.StartDate.Date, DateTimeKind.Utc) : null,
-				BoardEndDate = hasBoardDates ? DateTime.SpecifyKind(board!.EndDate.Date, DateTimeKind.Utc) : null,
+				BoardStartDate = hasBoardDates ? board!.CalendarStartDate : null,
+				BoardEndDate = hasBoardDates ? board!.CalendarEndDate : null,
 				Total = details.Sum(detail => detail.Amount ?? 0m),
 				Policies = defaults.Values.OfType<ShikshaMitra.Domain.Finance.Policies.FinancePolicyVersion>()
 					.Where(p => p.PolicyType is "refund" or "collection").Select(ToAssignmentPolicy).ToList(),

@@ -8,10 +8,23 @@ namespace ShikshaMitra.Finance.Fees.Collections;
 public class DueFeeCollectionStatusResolver_Tests
 {
 	private static readonly DateTime Today = new(2026, 10, 1);
-	private static DueFee Create(DateTime dueDate, DateTime? demandDate = null, DateTime? scheduleDueDate = null) =>
+	private static DueFee Create(DateTime? dueDate, DateTime? demandDate = null, DateTime? scheduleDueDate = null) =>
 		new(Guid.NewGuid(), null, Guid.NewGuid(), Guid.NewGuid(), MonthEnum.June, 2026, false, 1000m,
 			dueDate, demandDate: demandDate, scheduleDueDate: scheduleDueDate,
 			scheduleSource: demandDate.HasValue ? ScheduleSource.PaymentTerm : ScheduleSource.Legacy);
+
+	[Fact]
+	public void Undated_Installment_Remains_Payable_Without_Becoming_Overdue()
+	{
+		var due = Create(null, Today.AddYears(-1));
+		Assert.Null(due.DueDate);
+		Assert.False(DueFeeCollectionStatusResolver.OverdueOn(Today).Compile()(due));
+		Assert.Equal(FeeCollectionStatus.Pending, DueFeeCollectionStatusResolver.Resolve(due, Today, 0));
+		due.ApplyPayment(400m);
+		Assert.Equal(FeeCollectionStatus.Partial, DueFeeCollectionStatusResolver.Resolve(due, Today.AddYears(1), 0));
+		due.ApplyPayment(600m);
+		Assert.Equal(FeeCollectionStatus.Paid, DueFeeCollectionStatusResolver.Resolve(due, Today.AddYears(1), 0));
+	}
 
 	[Theory]
 	[InlineData(-1, true, FeeCollectionStatus.Overdue)]

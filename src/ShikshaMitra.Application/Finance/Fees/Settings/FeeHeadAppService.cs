@@ -163,7 +163,7 @@ public partial class FeeHeadAppService : ApplicationService, IFeeHeadAppService
 				incomeCategory.AcademicYearId == academicYearId &&
 				incomeCategory.CategoryType == TransactionType.Income &&
 				incomeCategory.IsActive
-			orderby category.Name, feeHead.Name
+			orderby category.Name, feeHead.CreationTime, feeHead.Id
 			select new ActiveFeeHeadLookupDto
 			{
 				Id = feeHead.Id,

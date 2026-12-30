@@ -195,8 +195,10 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         shortened.Lines.Select(line => line.ProratedAmount).ShouldBe([5000m, 10000m]);
     }
 
-    [Fact]
-    public async Task Annual_Fee_Uses_The_Board_Year_When_It_Differs_From_The_School_Year()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Annual_Fee_Uses_The_Board_Year_When_It_Differs_From_The_School_Year(bool legacy)
     {
         using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
         var (input, _) = await VariableAssignmentAsync(false, false, fixedAmount: 120000m,
@@ -208,7 +210,11 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         await WithUnitOfWorkAsync(async () =>
         {
             var board = await boardRepo.GetAsync(student.AcademicBoardId!.Value);
-            await GetRequiredService<EducationBoardManager>().UpdateAsync(board, board.Type, start, end, board.CustomName);
+            if (legacy)
+                board.SetDates(DateTime.SpecifyKind(start.AddMinutes(-330), DateTimeKind.Utc),
+                    DateTime.SpecifyKind(end.AddMinutes(-330), DateTimeKind.Utc));
+            else
+                await GetRequiredService<EducationBoardManager>().UpdateAsync(board, board.Type, start, end, board.CustomName);
             await boardRepo.UpdateAsync(board, autoSave: true);
         });
 
@@ -243,7 +249,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         preview.FullYearTotal.ShouldBe(60000m);
         preview.ProratedTotal.ShouldBe(27500m);
         var line = preview.Lines.ShouldHaveSingleItem();
-        line.DueDate.Date.ShouldBe(new DateTime(2025, 10, 10));
+        line.DueDate!.Value.Date.ShouldBe(new DateTime(2025, 10, 10));
 
         input.PreviewToken = preview.PreviewToken;
         await service.AssignAsync(input);

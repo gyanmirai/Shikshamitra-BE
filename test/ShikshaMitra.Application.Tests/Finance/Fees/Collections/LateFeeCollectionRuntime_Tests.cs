@@ -115,7 +115,8 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 	private async Task<(Guid AcademicYearId, Guid StudentId, Guid FeeHeadId, Guid DueFeeId, Guid FeeStructureId)>
 		SeedStudentWithOverdueDueFeeAsync(int daysOverdue, bool attachPolicy, double? maximumLateFeeAmount = null,
 			bool enableLateFee = true, bool futurePaymentTerm = false, bool attachProrationPolicy = false,
-		bool percentageLateFee = false, decimal principalAmount = 5000m, string? allocationBasis = null, string? academicYearName = null)
+		bool percentageLateFee = false, decimal principalAmount = 5000m, string? allocationBasis = null, string? academicYearName = null,
+		bool undatedPaymentTerm = false)
 	{
 		await EnsureAdminUserExistsAsync();
 
@@ -205,7 +206,8 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 			null, null, ConcessionFeeHeadScope.EntireFeeStructure, [], collectionPolicyId, collectionPolicyVersionId);
 		await _studentFeeStructureRepo.InsertAsync(assignment, autoSave: true);
 
-		var demandDate = futurePaymentTerm ? DateTime.UtcNow.Date.AddMonths(1) : (DateTime?)null;
+		var demandDate = futurePaymentTerm ? DateTime.UtcNow.Date.AddMonths(1)
+			: undatedPaymentTerm ? DateTime.UtcNow.Date.AddDays(-daysOverdue) : (DateTime?)null;
 		var dueDate = demandDate?.AddDays(10) ?? DateTime.UtcNow.Date.AddDays(-daysOverdue);
 		Guid? prorationPolicyId = null;
 		Guid? prorationVersionId = null;
@@ -225,11 +227,11 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 		}
 		var dueFee = new DueFee(
 			id: Guid.NewGuid(), tenantId: TestTenantId, studentId: studentId, feeHeadId: feeHeadId,
-			month: (MonthEnum)(dueDate.Month - 1), year: dueDate.Year, isOneTime: false, amount: principalAmount, dueDate: dueDate,
-			installmentSequence: futurePaymentTerm ? 1 : null,
-			installmentName: futurePaymentTerm ? "Future installment" : null,
+			month: (MonthEnum)(dueDate.Month - 1), year: dueDate.Year, isOneTime: false, amount: principalAmount, dueDate: undatedPaymentTerm ? null : dueDate,
+			installmentSequence: futurePaymentTerm || undatedPaymentTerm ? 1 : null,
+			installmentName: futurePaymentTerm ? "Future installment" : undatedPaymentTerm ? "Annual installment" : null,
 			demandDate: demandDate, scheduleDueDate: futurePaymentTerm ? dueDate : null,
-			scheduleSource: futurePaymentTerm ? ScheduleSource.PaymentTerm : ScheduleSource.Legacy,
+			scheduleSource: futurePaymentTerm || undatedPaymentTerm ? ScheduleSource.PaymentTerm : ScheduleSource.Legacy,
 			prorationPolicyId: prorationPolicyId, prorationPolicyVersionId: prorationVersionId,
 			prorationExplanation: attachProrationPolicy ? "Full scheduled charge applies." : null);
 		dueFee.BindAssignment(assignment.Id);
@@ -289,7 +291,7 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 			FeeStructureHeadOrder.Save(structure, [firstHeadId, secondHead.Id]);
 			await _feeStructureRepo.UpdateAsync(structure, autoSave: true);
 
-			var laterDate = firstDue.DueDate.AddMonths(1);
+			var laterDate = firstDue.DueDate!.Value.AddMonths(1);
 			var laterDue = new DueFee(Guid.NewGuid(), TestTenantId, student, firstHeadId,
 				(MonthEnum)(laterDate.Month - 1), laterDate.Year, false, 100m, laterDate);
 			var secondHeadDue = new DueFee(Guid.NewGuid(), TestTenantId, student, secondHead.Id,
@@ -313,7 +315,7 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 			var (year, student, head, firstId, _) = await SeedStudentWithOverdueDueFeeAsync(10, true,
 				enableLateFee: false, principalAmount: 100m, allocationBasis: basis);
 			var first = await _dueFeeRepo.GetAsync(firstId);
-			var date = first.DueDate.AddMonths(1);
+			var date = first.DueDate!.Value.AddMonths(1);
 			var second = new DueFee(Guid.NewGuid(), TestTenantId, student, head,
 				(MonthEnum)(date.Month - 1), date.Year, false, 100m, date);
 			second.BindAssignment(first.StudentFeeStructureId!.Value);
@@ -403,7 +405,7 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 				10, true, maximumLateFeeAmount: 100, principalAmount: 1999.2m);
 			var first = await _dueFeeRepo.GetAsync(dueId);
 			var dues = new List<DueFee> { first };
-			foreach (var (date, amount) in AdditionalMonthlyFees(first.DueDate))
+			foreach (var (date, amount) in AdditionalMonthlyFees(first.DueDate!.Value))
 			{
 				var due = new DueFee(Guid.NewGuid(), TestTenantId, studentId, headId,
 					(MonthEnum)(date.Month - 1), date.Year, false, amount, date);
@@ -573,7 +575,7 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 		{
 			var (yearId, studentId, _, dueId, structureId) = await SeedStudentWithOverdueDueFeeAsync(30, true);
 			var due = await _dueFeeRepo.GetAsync(dueId);
-			var paidOn = due.DueDate.AddDays(10);
+			var paidOn = due.DueDate!.Value.AddDays(10);
 			due.ApplyPayment(5000m); await _dueFeeRepo.UpdateAsync(due, autoSave: true);
 			var tx = new FeeRecordMetadata(Guid.NewGuid(), TestTenantId, studentId, yearId, 5000d, "LEGACY-REC", FeeCollectionStatus.Paid);
 			tx.SetCommandResult(System.Text.Json.JsonSerializer.Serialize(new
@@ -594,7 +596,7 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 			if (windowCreatedAfterPayment)
 				await GetRequiredService<IRepository<CollectionPolicyExceptionWindow, Guid>>().InsertAsync(
 					new CollectionPolicyExceptionWindow(Guid.NewGuid(), TestTenantId, ExceptionWindowScope.AcademicYear,
-						yearId, due.DueDate, GetRequiredService<Volo.Abp.Timing.IClock>().Now.AddDays(1), ExceptionWindowEffect.ExtendGracePeriod, 1,
+						yearId, due.DueDate!.Value, GetRequiredService<Volo.Abp.Timing.IClock>().Now.AddDays(1), ExceptionWindowEffect.ExtendGracePeriod, 1,
 						"BACKDATED", "Created after the historical payment", Guid.NewGuid()), autoSave: true);
 			if (policyChangedAfterPayment)
 			{
@@ -638,9 +640,9 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 			{
 				"invalid-json" => "{broken",
 				"non-array-lines" => System.Text.Json.JsonSerializer.Serialize(new
-				{ CollectedAt = due.DueDate.AddDays(10), AuditSummary = new { AllocationLines = new { DueFeeId = dueId } } }),
+				{ CollectedAt = due.DueDate!.Value.AddDays(10), AuditSummary = new { AllocationLines = new { DueFeeId = dueId } } }),
 				_ => System.Text.Json.JsonSerializer.Serialize(new
-				{ CollectedAt = due.DueDate.AddDays(10), AuditSummary = new { AllocationLines = new[] { new { DueFeeId = dueId, PendingBefore = 5000m } } } }),
+				{ CollectedAt = due.DueDate!.Value.AddDays(10), AuditSummary = new { AllocationLines = new[] { new { DueFeeId = dueId, PendingBefore = 5000m } } } }),
 			};
 			tx.SetCommandResult(json);
 			await GetRequiredService<IRepository<FeeRecordMetadata, Guid>>().InsertAsync(tx, autoSave: true);
@@ -721,6 +723,31 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 				Payments = [new() { PaymentMethod = PaymentMethodEnum.Cash, Amount = 5_000d }],
 			});
 			output.PaidDueFees.ShouldContain(x => x.DueFeeId == futureDueFeeId && x.AmountPaid == 5_000d);
+		}
+	}
+
+	[Fact]
+	public async Task An_Undated_Installment_Is_Collectible_Without_Late_Fee()
+	{
+		using (_currentTenant.Change(TestTenantId))
+		{
+			var (year, student, head, id, _) = await SeedStudentWithOverdueDueFeeAsync(
+				daysOverdue: 30, attachPolicy: true, undatedPaymentTerm: true);
+
+			var form = await _feeCollections.GetCollectFormAsync(student, year);
+			var line = form.Ledger.Should_ContainLine(id);
+			line.DueDate.ShouldBeNull();
+			line.Status.ShouldBe(FeeCollectionStatus.Pending);
+			line.Due.ShouldBe(5000d);
+			form.Charges.ShouldNotContain(charge => charge.SourceType == "LateFee" && charge.SourceId == id);
+
+			var output = await _feeCollections.CollectFeeAsync(new CollectFeeInput
+			{
+				IdempotencyKey = Guid.NewGuid().ToString("N"), StudentId = student, AcademicYearId = year,
+				DueFeePayments = [new() { DueFeeId = id, FeeHeadId = head, Amount = 5000d }],
+				Payments = [new() { PaymentMethod = PaymentMethodEnum.Cash, Amount = 5000d }]
+			});
+			output.PaidDueFees.ShouldContain(row => row.DueFeeId == id && row.AmountPaid == 5000d);
 		}
 	}
 

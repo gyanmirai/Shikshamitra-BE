@@ -463,6 +463,29 @@ A setting key requires that exact setting's View action.
 Only the first successful writer receives `firstVisit: true`.
 The stored actor identifier is never returned.
 
+### Academic Insights class overview
+
+`GET /api/academic/dashboard/insights/class-overview` accepts the academic year, board and education medium identifiers only.
+It requires Dashboard View and active staff identity. Personal accounts are denied.
+It returns `asOfDate` (school-local date), `weekStart` and `weekEnd` (Monday–Sunday school week), and `rows` for the server-authorized divisions, ordered by class and division name.
+Each row includes `standardId`, `standardName`, `divisionId`, and `divisionName`. The separate global hierarchy and UserScope checks still govern the returned filter options.
+
+| Metric fields | Source and required access |
+|---|---|
+| `teacherMapped` | Active class teacher mapping; Class Teacher Assignment View |
+| `enrolledStudents` | Enrolled student count; Dashboard View and existing StudentScope |
+| `recordedProgress`, `recordedProgressRecordCount` | Average of latest chapter progress records per permitted division and contributing record count; Chapter Management View |
+| `savedTimetables`, `weeklyEntries` | Timetable count and actual saved weekly slots; Timetable Management View |
+| `savedLessonPlans`, `overdueLessonPlans` | Saved plans and past-date drafts/needs-changes; Lesson Plan View and existing plan ownership |
+| `publishedTaskSchedules` | Published homework (including legacy schedules) and assignment division schedules; Learning Tasks View |
+| `submissionsWithoutRecordedReview` | Received submissions without a recorded review or grading timestamp; Assessment and Feedback View. This does not establish that review is required. |
+| `uncoveredPeriods`, `missingLessonLogs` | Existing daily attention checks for today, when within the academic year. Missing logs require administrator membership and Lesson Plan View; uncovered periods require Timetable Management View. |
+| `marksAwaitingReview` | Submitted or under-verification subject/division batches for exams that have ended; Record Marks View and existing exam access |
+
+Unavailable, denied, not-applicable, and technical-source failures are represented by null metrics. Zero is returned only for a readable count with no matching records; absent recorded chapter progress has null average and zero contributing records.
+Class-level recorded progress can be weighted by the contributing record counts. The existing insights and attention endpoints remain authoritative for scoped headline totals and drill-down records.
+The class overview aggregates each source across the permitted divisions in grouped queries and does not issue a query per division. Technical metric failures are logged; identity, business, validation, authorization and cancellation failures propagate.
+
 ### Academic Insights attention
 
 `GET /api/academic/dashboard/insights/attention` accepts `academicYearId`, `boardId`, and `educationMediumId`, with optional `standardId` and `divisionId`. It uses the same hierarchy and division scope as Academic Insights. It requires an active staff account with Dashboard View and denies portal-only accounts.

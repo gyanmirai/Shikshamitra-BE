@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.ClassTeacher;
@@ -26,27 +27,50 @@ public class AcademicInsightsTeachingReader(IRepository<ClassTeacherEntity, Guid
 	public async Task<AcademicInsightSectionDto> ClassroomsAsync(AcademicInsightsContext c)
 	{
 		var ids = c.DivisionIds;
-		var mapped = await AsyncExecuter.ToListAsync(AcademicInsightsClassTeacherQuery.ForContext(await classTeachers.GetQueryableAsync(), c)
-			.Select(x => x.DivisionId).Distinct());
+		var mapped = await ReadMappedDivisionIdsAsync(c);
 		return new() { Key = "classrooms", Status = ids.Length == 0 ? "empty" : "ready", Summary = "Active class teacher mappings. Metrics cover the full selected scope; the chart shows up to 120 divisions.",
 			Metrics = [new("divisions", "Divisions", ids.Length), new("mapped", "Mapped divisions", mapped.Count)],
 			Series = [new("class-mapping", c.Divisions.OrderBy(x => x.Label).Take(120).Select(x => new AcademicInsightPointDto(x.Id.ToString(), x.Label,
 				mapped.Contains(x.Id) ? 1 : 0, Status: mapped.Contains(x.Id) ? "mapped" : "unmapped")).ToList())] };
 	}
+	internal async Task<HashSet<Guid>> ReadMappedDivisionIdsAsync(AcademicInsightsContext c) =>
+		(await AsyncExecuter.ToListAsync(AcademicInsightsClassTeacherQuery.ForContext(await classTeachers.GetQueryableAsync(), c)
+			.Select(x => x.DivisionId).Distinct())).ToHashSet();
+
 	public async Task<AcademicInsightSectionDto> CurriculumAsync(AcademicInsightsContext c)
+	{
+		var query = await ReadScopedProgressAsync(c);
+		var rows = await AsyncExecuter.ToListAsync(query.GroupBy(x => new { x.SubjectId, x.SubjectCode }).Select(g => new { g.Key.SubjectId, g.Key.SubjectCode, Average = g.Average(x => (double)x.Progress), Count = g.Count() }));
+		return new() { Key = "curriculum", Status = rows.Count == 0 ? "empty" : "ready", Summary = "Recorded chapter progress only. Metrics cover all records; the chart shows up to 30 subjects. No planned target is inferred.",
+			Metrics = [new("recorded-progress", "Average recorded progress", rows.Count == 0 ? null : rows.Sum(x => x.Average * x.Count) / rows.Sum(x => x.Count), "%")],
+			Series = [new("recorded-progress", rows.OrderBy(x => x.SubjectCode).Take(30).Select(x => new AcademicInsightPointDto(x.SubjectId.ToString(), x.SubjectCode, Math.Round(x.Average, 1))).ToList())] };
+	}
+
+	internal async Task<Dictionary<Guid, (double Average, int Count)>> ReadProgressByDivisionAsync(AcademicInsightsContext c)
+	{
+		var rows = await AsyncExecuter.ToListAsync((await ReadScopedProgressAsync(c)).GroupBy(x => x.DivisionId)
+			.Select(g => new { DivisionId = g.Key, Average = g.Average(x => (double)x.Progress), Count = g.Count() }));
+		return rows.ToDictionary(row => row.DivisionId, row => (row.Average, row.Count));
+	}
+
+	private sealed class ScopedProgress
+	{
+		public Guid DivisionId { get; init; }
+		public Guid SubjectId { get; init; }
+		public string SubjectCode { get; init; } = "";
+		public int Progress { get; init; }
+	}
+
+	private async Task<IQueryable<ScopedProgress>> ReadScopedProgressAsync(AcademicInsightsContext c)
 	{
 		var divisions = c.DivisionIds; var standards = c.StandardIds;
 		var progressQuery = await progress.GetQueryableAsync();
 		var latestIds = LatestProgressIds(progressQuery.Where(x => Enumerable.Contains(divisions, x.DivisionId)));
-		var query = from p in progressQuery
+		return from p in progressQuery
 			join chapter in await chapters.GetQueryableAsync() on p.ChapterId equals chapter.Id
 			join subject in await subjects.GetQueryableAsync() on chapter.AssignedSubjectId equals subject.Id
 			where chapter.TenantId == c.TenantId && subject.TenantId == c.TenantId && latestIds.Contains(p.Id) && Enumerable.Contains(standards, subject.StandardId)
-			select new { subject.Id, subject.SubjectCode, p.Progress };
-		var rows = await AsyncExecuter.ToListAsync(query.GroupBy(x => new { x.Id, x.SubjectCode }).Select(g => new { g.Key.Id, g.Key.SubjectCode, Average = g.Average(x => (double)x.Progress), Count = g.Count() }));
-		return new() { Key = "curriculum", Status = rows.Count == 0 ? "empty" : "ready", Summary = "Recorded chapter progress only. Metrics cover all records; the chart shows up to 30 subjects. No planned target is inferred.",
-			Metrics = [new("recorded-progress", "Average recorded progress", rows.Count == 0 ? null : rows.Sum(x => x.Average * x.Count) / rows.Sum(x => x.Count), "%")],
-			Series = [new("recorded-progress", rows.OrderBy(x => x.SubjectCode).Take(30).Select(x => new AcademicInsightPointDto(x.Id.ToString(), x.SubjectCode, Math.Round(x.Average, 1))).ToList())] };
+			select new ScopedProgress { DivisionId = p.DivisionId, SubjectId = subject.Id, SubjectCode = subject.SubjectCode, Progress = p.Progress };
 	}
 	internal static IQueryable<Guid> LatestProgressIds(IQueryable<ChapterProgress> query) => query.GroupBy(x => new { x.ChapterId, x.DivisionId })
 		.Select(g => g.OrderByDescending(x => x.CreationTime).ThenByDescending(x => x.Id).Select(x => x.Id).First());
@@ -79,6 +103,15 @@ public class AcademicInsightsTeachingReader(IRepository<ClassTeacherEntity, Guid
 			(plan.Status == LessonPlanStatus.Draft || plan.Status == LessonPlanStatus.NeedsChanges));
 	}
 
+	internal async Task<Dictionary<Guid, (int Saved, int Overdue)>> ReadPlanCountsByDivisionAsync(AcademicInsightsContext context, DateTime now)
+	{
+		var today = EffectiveTimetableDay.At(EffectiveTimetableDay.SchoolDate(now), TimeOnly.MinValue).UtcDateTime;
+		var rows = await AsyncExecuter.ToListAsync((await ReadScopedLessonPlansAsync(context)).GroupBy(x => x.DivisionId)
+			.Select(g => new { DivisionId = g.Key, Saved = g.Count(), Overdue = g.Count(x => x.PlannedDate < today &&
+				(x.Status == LessonPlanStatus.Draft || x.Status == LessonPlanStatus.NeedsChanges)) }));
+		return rows.ToDictionary(row => row.DivisionId, row => (row.Saved, row.Overdue));
+	}
+
 	internal async Task<IQueryable<LessonPlan>> ReadScopedLessonPlansAsync(AcademicInsightsContext c)
 	{
 		var ids = c.DivisionIds;
@@ -98,14 +131,31 @@ public class AcademicInsightsTeachingReader(IRepository<ClassTeacherEntity, Guid
 	}
 	public async Task<AcademicInsightSectionDto> TimetableAsync(AcademicInsightsContext c)
 	{
-		var ids = c.DivisionIds;
-		var query = (await timetables.GetQueryableAsync()).Where(x => x.TenantId == c.TenantId && Enumerable.Contains(ids, x.DivisionId));
+		var query = await ReadScopedTimetablesAsync(c);
 		var count = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(query.SelectMany(x => x.Slots).GroupBy(x => new { x.Day, x.Sequence }).Select(g => new { g.Key.Day, g.Key.Sequence, Count = g.Count() }));
 		return new() { Key = "timetable", Status = count == 0 ? "empty" : "ready", Summary = "Scheduled periods across assigned divisions; cells count slots, not timetable conflicts.",
 			Metrics = [new("timetables", "Timetables", count)], Series = [new("periods", rows.OrderBy(x => x.Day).ThenBy(x => x.Sequence).Select(x =>
 				new AcademicInsightPointDto($"{x.Day}:{x.Sequence}", $"{x.Day} / {x.Sequence}", x.Count, ToDayOfWeek((int)x.Day), x.Sequence)).ToList())] };
 	}
+	internal async Task<(Dictionary<Guid, int> Saved, Dictionary<Guid, int> Entries)> ReadTimetableCountsByDivisionAsync(AcademicInsightsContext c)
+	{
+		var query = await ReadScopedTimetablesAsync(c);
+		var saved = await AsyncExecuter.ToListAsync(query.GroupBy(x => x.DivisionId)
+			.Select(g => new { DivisionId = g.Key, Count = g.Count() }));
+		var entries = await AsyncExecuter.ToListAsync(query.SelectMany(x => x.Slots, (timetable, slot) => timetable.DivisionId)
+			.GroupBy(division => division).Select(g => new { DivisionId = g.Key, Count = g.Count() }));
+		return (saved.ToDictionary(row => row.DivisionId, row => row.Count),
+			entries.ToDictionary(row => row.DivisionId, row => row.Count));
+	}
+
+	private async Task<IQueryable<Timetable.Timetables.Timetable>> ReadScopedTimetablesAsync(AcademicInsightsContext c)
+	{
+		var ids = c.DivisionIds; var standards = c.StandardIds;
+		return (await timetables.GetQueryableAsync()).Where(x => x.TenantId == c.TenantId &&
+			Enumerable.Contains(ids, x.DivisionId) && Enumerable.Contains(standards, x.StandardId));
+	}
+
 	public async Task<AcademicInsightSectionDto> ExamsAsync(AcademicInsightsContext c)
 	{
 		var standards = c.StandardIds; var divisions = c.DivisionIds;

@@ -24,10 +24,10 @@ public partial class LateFeeCollectionRuntime_Tests
 		var assignment = await _studentFeeStructureRepo.GetAsync(due.StudentFeeStructureId!.Value);
 		assignment.CaptureAssignment(new string('d', 64), JsonSerializer.Serialize(new
 		{
-			RegistrationJoiningDate = due.DueDate.AddDays(joiningOffset),
-			ChargeStartDate = due.DueDate.AddMonths(-2),
+			RegistrationJoiningDate = due.DueDate!.Value.AddDays(joiningOffset),
+			ChargeStartDate = due.DueDate!.Value.AddMonths(-2),
 			Heads = new[] { new { FeeHeadId = head, Included = true,
-				ServicePeriod = new { Source = "ManualOverride", StartDate = due.DueDate.AddDays(-dueOffset).AddHours(12) } } },
+				ServicePeriod = new { Source = "ManualOverride", StartDate = due.DueDate!.Value.AddDays(-dueOffset).AddHours(12) } } },
 		}));
 		await _studentFeeStructureRepo.UpdateAsync(assignment, autoSave: true);
 		await ConfigureCommonPolicyAsync(assignment, head, null, "Flat");
@@ -45,7 +45,7 @@ public partial class LateFeeCollectionRuntime_Tests
 		assignment.CaptureAssignment(new string('e', 64), JsonSerializer.Serialize(new
 		{
 			Heads = new[] { new { FeeHeadId = first.FeeHeadId, Included = true,
-				ServicePeriod = new { Source = "ManualOverride", StartDate = first.DueDate.AddDays(1) } } },
+				ServicePeriod = new { Source = "ManualOverride", StartDate = first.DueDate!.Value.AddDays(1) } } },
 		}));
 		await _studentFeeStructureRepo.UpdateAsync(assignment, autoSave: true);
 		var balances = await ReadCommonBalancesAsync([first, second], year, DateTime.UtcNow.Date);
@@ -65,7 +65,7 @@ public partial class LateFeeCollectionRuntime_Tests
 		assignment.CaptureAssignment(new string('f', 64), JsonSerializer.Serialize(new
 		{
 			Heads = new[] { new { FeeHeadId = first.FeeHeadId, Included = true,
-				ServicePeriod = new { Source = "ManualOverride", StartDate = first.DueDate.AddDays(1) } } },
+				ServicePeriod = new { Source = "ManualOverride", StartDate = first.DueDate!.Value.AddDays(1) } } },
 		}));
 		await _studentFeeStructureRepo.UpdateAsync(assignment, autoSave: true);
 		var balances = await ReadCommonBalancesAsync([first, second], year, DateTime.UtcNow.Date);
@@ -91,7 +91,7 @@ public partial class LateFeeCollectionRuntime_Tests
 		var before = due.OutstandingAmount;
 		due.ApplyPayment(before);
 		await _dueFeeRepo.UpdateAsync(due, autoSave: true);
-		var recorded = new DateTimeOffset(DateTime.SpecifyKind(due.DueDate.AddDays(5).AddHours(hour), DateTimeKind.Unspecified),
+		var recorded = new DateTimeOffset(DateTime.SpecifyKind(due.DueDate!.Value.AddDays(5).AddHours(hour), DateTimeKind.Unspecified),
 			TimeSpan.FromHours(offsetHours));
 		if (laterPolicyChange)
 		{

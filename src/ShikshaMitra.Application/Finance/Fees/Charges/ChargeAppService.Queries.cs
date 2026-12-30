@@ -145,12 +145,12 @@ public partial class ChargeAppService
 	public async Task<ChargeLineListResponse> GetLinesAsync(Guid academicYearId, GetChargeLinesRequest input)
 	{
 		await EnsureAcademicYearExistsAsync(academicYearId);
-		var scopedStudentIds = await AsyncExecuter.ToListAsync(await GetChargeReadScopeAsync(academicYearId));
+		var scopedStudentIds = await GetChargeReadScopeAsync(academicYearId);
 
 		var pageSize = Math.Min(input.PageSize, MaxPageSize);
 		var query = (await chargeRequestRepository.GetChargeLinesQueryAsync(
 			academicYearId, input.Status, input.BoardId, input.EducationMediumId))
-			.Where(row => Enumerable.Contains(scopedStudentIds, row.StudentId));
+			.Where(row => scopedStudentIds.Contains(row.StudentId));
 
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var lines = await AsyncExecuter.ToListAsync(

@@ -20,8 +20,8 @@ public class EfCoreDueFeeRepository(IDbContextProvider<ShikshaMitraDbContext> db
 		return await (from due in db.Set<DueFee>()
 			join head in db.FeeHeads on due.FeeHeadId equals head.Id
 			where head.AcademicYearId == academicYearId &&
-				(due.StudentId.HasValue && studentIds.Contains(due.StudentId.Value) ||
-				 due.FinanceFeeAccountId.HasValue && accountIds.Contains(due.FinanceFeeAccountId.Value))
+				(due.StudentId.HasValue && Enumerable.Contains(studentIds, due.StudentId.Value) ||
+				 due.FinanceFeeAccountId.HasValue && Enumerable.Contains(accountIds, due.FinanceFeeAccountId.Value))
 			select due).AsNoTracking().ToListAsync(cancellationToken);
 	}
 

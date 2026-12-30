@@ -1,4 +1,5 @@
 using ShikshaMitra.Finance.Common;
+using ShikshaMitra.Finance.ExternalReceivables;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Students;
@@ -34,7 +35,6 @@ public partial class FeeCollectionSummaryQueryService
 	private static List<FeeCollectionSummaryItemDto> MapToDto(List<FeeCollectionRawRow> rows)
 		=> rows.ConvertAll(r =>
 		{
-			var outstanding = r.OutstandingFees;
 			var overdue     = r.OverdueFees;
 			return new FeeCollectionSummaryItemDto
 			{
@@ -51,7 +51,7 @@ public partial class FeeCollectionSummaryQueryService
 				TotalFees              = r.TotalFees ?? 0d,
 				PaidFees               = r.PaidFees ?? 0d,
 				RefundAmount           = r.RefundAmount,
-				PendingFees            = outstanding ?? 0d,
+				PendingFees            = FinanceMoneyPrecision.ToLegacyDouble(r.OutstandingFees),
 				OverdueFees            = overdue ?? 0d,
 				TotalCharges           = r.TotalCharges ?? 0d,
 				PaidCharges            = r.PaidCharges,
@@ -72,13 +72,13 @@ public partial class FeeCollectionSummaryQueryService
 		if (!row.IsFeeStructureAssigned
 			&& (row.TotalFees ?? 0d) == 0d
 			&& (row.PaidFees ?? 0d) == 0d
-			&& (row.OutstandingFees ?? 0d) == 0d
+			&& row.OutstandingFees == 0m
 			&& (row.OverdueFees ?? 0d) == 0d
 			&& (row.TotalCharges ?? 0d) == 0d
 			&& (row.PendingCharges ?? 0d) == 0d)
 			return FeeCollectionStatus.NoFeeAssigned;
 
-		return (row.OutstandingFees ?? 0d) <= 0d && (row.PendingCharges ?? 0d) <= 0d
+		return row.OutstandingFees <= 0m && (row.PendingCharges ?? 0d) <= 0d
 			? FeeCollectionStatus.Paid
 			: (row.OverdueFees ?? 0d) > 0d
 				? FeeCollectionStatus.Overdue
@@ -239,7 +239,7 @@ public partial class FeeCollectionSummaryQueryService
 		public double? TotalFees       { get; set; }
 		public double? PaidFees        { get; set; }
 		public decimal RefundAmount    { get; set; }
-		public double? OutstandingFees { get; set; }
+		public decimal OutstandingFees { get; set; }
 		public double? OverdueFees     { get; set; }
 		public double? TotalCharges    { get; set; }
 		public decimal PaidCharges     { get; set; }

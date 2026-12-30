@@ -1,0 +1,43 @@
+{
+  "request": {
+    "studentId": "10000000-0000-4000-8000-000000000001",
+    "academicYearId": "20000000-0000-4000-8000-000000000002",
+    "electiveGroupId": "30000000-0000-4000-8000-000000000003",
+    "preferredSubjectId": "40000000-0000-4000-8000-000000000004",
+    "clientRequestId": "50000000-0000-4000-8000-000000000005"
+  },
+  "response": {
+    "data": {
+      "studentId": "10000000-0000-4000-8000-000000000001",
+      "academicYearId": "20000000-0000-4000-8000-000000000002",
+      "academicYearName": "2026-27",
+      "availability": "electiveApprovalPending",
+      "message": "Your elective preferences are awaiting school approval.",
+      "canViewTimetable": false,
+      "groups": [
+        {
+          "electiveGroupId": "30000000-0000-4000-8000-000000000003",
+          "name": "Languages",
+          "options": [
+            {
+              "subjectId": "40000000-0000-4000-8000-000000000004",
+              "name": "Hindi"
+            }
+          ],
+          "preferredSubjectId": "40000000-0000-4000-8000-000000000004",
+          "preferredSubjectName": "Hindi",
+          "assignedSubjectId": "40000000-0000-4000-8000-000000000004",
+          "assignedSubjectName": "Hindi",
+          "submittedAt": "2026-06-01T10:00:00Z",
+          "status": "pendingApproval",
+          "canSubmit": false
+        }
+      ]
+    },
+    "success": true,
+    "error": {
+      "code": "",
+      "message": ""
+    }
+  }
+}

@@ -50,7 +50,7 @@ public partial class ExamSeatAllocationAppService
             .Where(subject => subject.ExamDate >= firstDate && subject.ExamDate < endDate)
             .Select(subject => new { subject.Id, subject.ExamDate, subject.StartTime, subject.EndTime }));
         var overlappingBySubject = currentSubjects.Values.ToDictionary(subject => subject.Id, subject => candidateSubjects
-            .Where(candidate => SubjectSchedulesOverlap(subject.ExamDate, subject.StartTime, subject.EndTime,
+            .Where(candidate => ExamSeatingSchedule.SubjectSchedulesOverlap(subject.ExamDate, subject.StartTime, subject.EndTime,
                 candidate.ExamDate, candidate.StartTime, candidate.EndTime)).Select(candidate => candidate.Id).ToHashSet());
         var overlappingSubjectIds = overlappingBySubject.Values.SelectMany(ids => ids).Distinct().ToList();
         if (overlappingSubjectIds.Count == 0)

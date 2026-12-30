@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Academic\Timetable\PortalElectiveContract.json" LogicalName="PortalElectiveContract.json" />
     <Compile Include="..\Shared\LibraryReceivingSqliteModelCustomizer.cs" Link="Infrastructure\LibraryReceivingSqliteModelCustomizer.cs" />
     <Compile Include="..\Shared\FinanceExternalPositionSqliteTestFunctions.cs" Link="Infrastructure\FinanceExternalPositionSqliteTestFunctions.cs" />
   </ItemGroup>

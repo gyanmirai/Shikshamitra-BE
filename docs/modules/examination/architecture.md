@@ -3,7 +3,7 @@ module: examination
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-09-16
+updated_on: 2026-12-29
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -20,6 +20,7 @@ See [academic performance and table naming](./references/academic-performance-an
 | HTTP | `src/ShikshaMitra.HttpApi/Controllers/Academic/Examination/Exams/SeatAllocationController.cs` | Routes and permission attributes |
 | Contracts | `src/ShikshaMitra.Application.Contracts/Academic/Examination/SeatAllocation/**` | Workspace, preview, validation, version, and FluentValidation shapes |
 | Application | `src/ShikshaMitra.Application/Academic/Examination/SeatAllocation/ExamSeatAllocationAppService.cs` | Scope checks, grouping, readiness, allocation, lifecycle, audit |
+| Domain | `src/ShikshaMitra.Domain/Academic/Examination/SeatAllocation/ExamSeatingSchedule.cs` | Session keys and overlap checks across plans. Adjacent intervals do not overlap. Incomplete times on the same date conflict. Missing dates cannot match. |
 | Domain | `src/ShikshaMitra.Domain/Academic/Examination/SeatAllocation/ExamSeatingPlan.cs` and `ExamSeatingPublication.cs` | Plan scope plus the single examination publication boundary |
 | Persistence | `src/ShikshaMitra.EntityFrameworkCore/Academic/Examination/SeatAllocation/**` | Unique subject ownership, plan session compatibility, and one publication per exam |
 | Migration | `src/ShikshaMitra.EntityFrameworkCore/Migrations/20260831105310_AddExaminationSeatingPublicationLifecycle.cs` | Safe duplicate cleanup, ownership constraint, publication table, and qualified legacy backfill |

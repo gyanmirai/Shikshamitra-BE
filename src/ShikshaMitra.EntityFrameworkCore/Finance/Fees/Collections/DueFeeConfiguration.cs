@@ -18,6 +18,9 @@ public class DueFeeConfiguration : IEntityTypeConfiguration<DueFee>
 			.HasDatabaseName("UX_DueFees_Tenant_Account_Schedule");
 		builder.Property(x => x.AllocationPercentage).HasPrecision(18, 6);
 		builder.HasIndex(x => x.StudentFeeStructureId);
+		// Fee settings dependency counts start with the selected fee heads.
+		builder.HasIndex(x => new { x.FeeHeadId, x.TenantId })
+			.HasDatabaseName("IX_DueFees_FeeHead_Tenant");
 		builder.HasOne<ShikshaMitra.Finance.Fees.StudentFeeAssignment.StudentFeeStructure>()
 			.WithMany()
 			.HasForeignKey(x => x.StudentFeeStructureId)

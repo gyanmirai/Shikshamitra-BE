@@ -18,6 +18,9 @@ public class ChargeCollectionRecordConfiguration : IEntityTypeConfiguration<Char
         builder.HasIndex(x => x.FeeRecordMetadataId)
             .HasDatabaseName("IX_ChargeCollectionRecords_FeeRecordMetadataId");
 
+        builder.HasIndex(x => x.ChargeId)
+            .HasDatabaseName("IX_ChargeCollectionRecords_ChargeId");
+
         builder.HasIndex(x => x.StudentId)
             .HasDatabaseName("IX_ChargeCollectionRecords_StudentId");
     }

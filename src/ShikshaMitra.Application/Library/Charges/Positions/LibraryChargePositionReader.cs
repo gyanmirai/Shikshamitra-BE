@@ -25,9 +25,20 @@ public class LibraryChargePositionReader(IPermissionChecker permissions, ILibrar
 	IAsyncQueryableExecuter queries, ICurrentTenant tenant, ICurrentUser user)
 	: ILibraryChargePositionReader, ITransientDependency
 {
+	public async Task<(UserScopeContext Scope, IQueryable<FinanceExternalPositionQueryRow>? Positions)> GetDashboardQueryAsync(
+		Guid? academicYearId, CancellationToken cancellationToken = default)
+	{
+		var (scope, readable) = await ReadAuthorizedSourceScopeAsync(
+			new(LibraryChargePositionReadPurpose.Dashboard, academicYearId), cancellationToken);
+		// Only a verified empty scope can skip settlement, refund and waiver evidence.
+		if (!await queries.AnyAsync(readable, cancellationToken)) return (scope, null);
+		var authorized = await ReadSourcesAsync(readable, cancellationToken);
+		return (scope, await financeQuery.GetQueryAsync(authorized, cancellationToken));
+	}
+
 	public async Task<IQueryable<Guid>> GetReadableSourceIdsAsync(
 		LibraryChargePositionReadInput input, CancellationToken cancellationToken = default) =>
-		(await ReadAuthorizedSourceScopeAsync(input, cancellationToken)).Select(source => source.SourceId);
+		(await ReadAuthorizedSourceScopeAsync(input, cancellationToken)).Readable.Select(source => source.SourceId);
 
 	public async Task<IQueryable<FinanceExternalPositionQueryRow>> GetQueryAsync(
 		LibraryChargePositionReadInput input, CancellationToken cancellationToken = default) =>
@@ -44,15 +55,18 @@ public class LibraryChargePositionReader(IPermissionChecker permissions, ILibrar
 	}
 
 	private async Task<IQueryable<FinanceExternalPositionSource>> ReadSourcesAsync(LibraryChargePositionReadInput input,
+		CancellationToken cancellationToken) =>
+		await ReadSourcesAsync((await ReadAuthorizedSourceScopeAsync(input, cancellationToken)).Readable, cancellationToken);
+
+	private async Task<IQueryable<FinanceExternalPositionSource>> ReadSourcesAsync(IQueryable<FinanceExternalReadableSource> readable,
 		CancellationToken cancellationToken)
 	{
-		var readable = await ReadAuthorizedSourceScopeAsync(input, cancellationToken);
 		var raw = (await sources.GetQueryAsync(cancellationToken)).Where(row => row.TenantId == tenant.Id);
 		return WithCanonicalPayers(raw, readable);
 	}
 
-	private async Task<IQueryable<FinanceExternalReadableSource>> ReadAuthorizedSourceScopeAsync(LibraryChargePositionReadInput input,
-		CancellationToken cancellationToken)
+	private async Task<(UserScopeContext Scope, IQueryable<FinanceExternalReadableSource> Readable)> ReadAuthorizedSourceScopeAsync(
+		LibraryChargePositionReadInput input, CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 		var action = input.Purpose switch
@@ -80,7 +94,7 @@ public class LibraryChargePositionReader(IPermissionChecker permissions, ILibrar
 			readable = readable.Where(row => Enumerable.Contains(ids, row.SourceId));
 		}
 		cancellationToken.ThrowIfCancellationRequested();
-		return readable;
+		return (context.UserScope, readable);
 	}
 
 	internal static IQueryable<FinanceExternalPositionSource> WithCanonicalPayers(IQueryable<FinanceExternalPositionSource> sources,

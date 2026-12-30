@@ -63,7 +63,20 @@ Student and employee queries apply their own access rules before counting and pa
 Recorded loan and reservation scope still applies to those totals.
 Member detail, charge positions and loan commands keep their own checks.
 
-`Dashboard/LibraryDashboardAppService.cs` projects school inventory and scoped circulation data separately.
+`Dashboard/LibraryDashboardAppService.cs` uses one live, authorized academic scope for the entire overview.
+`LibraryChargePositionReader.GetDashboardQueryAsync` checks Dashboard View, the authenticated actor, the tenant and the selected year before returning the scope.
+An empty authorized assessment query skips Finance settlement work and leaves declaration and settlement totals empty.
+Any nonempty result still uses the full canonical Finance query with its recorded assessment scope.
+The dashboard never reuses a result across requests.
+
+The stock query groups school titles separately from copy counts by category, section and status.
+Titles without copies still count, and selecting a year never drops older stock.
+The activity query groups authorized loans by title and the issue and return dates inside the seven-day chart.
+Older activity, unknown dates and missing copies still contribute to the appropriate totals.
+Only a loan without a recorded copy ID can use a unique trimmed, invariant-case accession match.
+Only titles with recorded activity need names and authors for ranking.
+Ready requests use exactly one eligible hold for the same book and reservation before a confirmed pickup deadline can count.
+
 `ILibraryCirculationQuery` supplies the school-filtered loans, requests, holds, charges and membership aliases in the current unit of work.
 This avoids constructing a generic repository proxy per entity just to compose a query.
 The stored loan, reservation and assessment readers still apply recorded borrower scope before results are returned.

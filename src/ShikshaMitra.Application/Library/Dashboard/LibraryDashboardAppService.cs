@@ -8,7 +8,6 @@ using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Charges;
 using ShikshaMitra.Library.Shared;
 using ShikshaMitra.Library.Policies;
-using ShikshaMitra.Library.Reservations;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Timing;
@@ -23,270 +22,78 @@ public partial class LibraryDashboardAppService(
 	LibraryStoredReservationScope requestScope,
 	ILibraryCirculationQuery circulation,
 	ILibraryChargePositionReader chargePositionReader,
-	ILibraryAccessService libraryAccess,
 	LibraryCalendarService calendar,
 	IClock clock)
 	: ApplicationService, ILibraryDashboardAppService
 {
 	public async Task<LibraryDashboardOverviewDto> GetOverviewAsync(Guid? academicYearId = null)
 	{
-		var positions = await chargePositionReader.GetQueryAsync(new(LibraryChargePositionReadPurpose.Dashboard, academicYearId));
-		var executionScope = await libraryAccess.GetContextAsync(academicYearId);
+		var (scope, positions) = await chargePositionReader.GetDashboardQueryAsync(academicYearId);
 		var day = await LibraryReadDateEvidence.ReadAsync(calendar, clock);
-		var today = day.Day;
-		var weekStart = today?.AddDays(-6);
-
-		var schoolBooks = await inventory.GetBooksAsync();
-		var inventoryBooks = await AsyncExecuter.ToListAsync(schoolBooks
-			.Select(book => new TitleRow(book.Id, book.Title, book.Author, book.CategoryId)));
-		var inventoryCopies = await GetBookCopiesAsync(schoolBooks);
-
-		var issues = await GetIssuesAsync(executionScope, academicYearId);
-		var reservations = await GetReservationsAsync(executionScope, academicYearId);
-		var holds = await GetCollectableHoldsAsync(reservations);
-		var charges = await ReadDashboardChargesAsync(positions, today);
-		var categories = await GetCategoriesAsync(inventoryBooks.Select(x => x.CategoryId).Distinct());
-		var sections = await GetSectionsAsync(inventoryCopies.Select(x => x.SectionId).Distinct());
-
-		var overview = new LibraryDashboardOverviewDto
+		var result = new LibraryDashboardOverviewDto
 		{
 			AcademicYearId = academicYearId,
-			GeneratedAt = clock.Now,
 			SchoolAsOfDate = day.Day,
 			SchoolDateSource = day.Source,
-			SchoolDateUnavailableReason = day.UnavailableReason,
-			UnknownIssueDateCount = issues.Count(loan => !loan.IssueDate.HasValue),
-			UnknownReturnDateCount = issues.Count(loan => loan.Status == BookIssueStatus.Returned && !loan.ReturnDate.HasValue),
-			StockTotals = BuildStockTotals(inventoryBooks, inventoryCopies),
-			Circulation = BuildCirculationTotals(issues, today, weekStart),
-			Charges = charges.Compatibility,
-			FinancePosition = charges.Finance,
-			Reservations = BuildReservationTotals(reservations, holds, today),
-			WeeklyCirculation = BuildWeeklyCirculation(issues, weekStart, today),
-			CategoryDistribution = BuildCategoryDistribution(inventoryBooks, inventoryCopies, categories),
-			SectionInventory = BuildSectionInventory(inventoryCopies, sections),
-			PopularBooks = BuildPopularBooks(inventoryBooks, inventoryCopies, issues, reservations, categories),
+			SchoolDateUnavailableReason = day.UnavailableReason
 		};
-		var unknownDue = issues.Count(loan => loan.Status == BookIssueStatus.Issued && !loan.DueDate.HasValue);
-		overview.Circulation.UnknownDueDateCount = unknownDue;
-		overview.Circulation.OverdueAsOfDate = day.Day;
-		overview.Circulation.OverdueDateSource = day.Source;
-		overview.Circulation.OverdueClassificationAvailable = day.Day.HasValue && unknownDue == 0;
-		overview.Circulation.OverdueUnavailableReason = LibraryReadDateEvidence.OverdueReason(day, unknownDue);
 
-		overview.Utilization = BuildUtilization(overview);
-		overview.Alerts = BuildAlerts(overview, charges.CollectibleCount, charges.OverdueCount);
-		return overview;
-	}
-
-	private sealed record TitleRow(Guid Id, string Title, string Author, Guid CategoryId);
-	private sealed record CopyRow(Guid Id, Guid BookId, Guid SectionId, string AccessionNumber, BookCopyStatus Status);
-	private sealed record LoanRow(Guid BookCopyId, string AccessionNumber, BookIssueStatus Status,
-		DateOnly? IssueDate, DateOnly? ReturnDate, DateOnly? DueDate);
-	private sealed record RequestRow(Guid Id, Guid BookId, LibraryReservationState State, DateOnly? Expires);
-
-	private async Task<List<CopyRow>> GetBookCopiesAsync(IQueryable<Book> schoolBooks)
-	{
+		// The catalogue belongs to the school. The selected year limits only the recorded activity.
+		var books = await inventory.GetBooksAsync();
 		var copies = await inventory.GetCopiesAsync();
-		return await AsyncExecuter.ToListAsync(
-			from copy in copies
-			join book in schoolBooks on copy.BookId equals book.Id
-			select new CopyRow(copy.Id, copy.BookId, copy.SectionId, copy.AccessionNumber, copy.Status));
-	}
-
-	private async Task<List<LoanRow>> GetIssuesAsync(LibraryAcademicContext context, Guid? academicYearId)
-	{
-		var query = await loanScope.GetReadableLoansAsync(context.UserScope);
-		if (academicYearId.HasValue) query = query.Where(x => x.AcademicYearId == academicYearId.Value);
-		return await AsyncExecuter.ToListAsync(query.Select(loan => new LoanRow(
-			loan.BookCopyId, loan.AccessionNumber, loan.Status,
-			LibraryLoanDates.IsConfirmed(loan.IssueDateProvenance) ? loan.SchoolIssueDate : null,
-			LibraryLoanDates.IsConfirmed(loan.ReturnDateProvenance) ? loan.SchoolReturnDate : null,
-			LibraryLoanDates.IsConfirmed(loan.DueDateProvenance) ? loan.SchoolDueDate : null)));
-	}
-
-	private async Task<List<RequestRow>> GetReservationsAsync(LibraryAcademicContext context, Guid? academicYearId)
-	{
-		var query = await requestScope.GetReadableRequestsAsync(context.UserScope);
-		if (academicYearId.HasValue) query = query.Where(x => x.AcademicYearId == academicYearId.Value);
-		return await AsyncExecuter.ToListAsync(query.Select(request => new RequestRow(request.Id, request.BookId,
-			request.State, LibraryLoanDates.IsConfirmed(request.RequestExpiryDateProvenance) ? request.SchoolRequestExpiryDate : null)));
-	}
-
-	private async Task<Dictionary<Guid, string>> GetCategoriesAsync(IEnumerable<Guid> categoryIds)
-	{
-		var ids = categoryIds.Distinct().ToList();
-		if (ids.Count == 0)
+		var categories = await ReadInventoryAsync(books, copies, result);
+		var loans = await loanScope.GetReadableLoansAsync(scope);
+		var requests = await requestScope.GetReadableRequestsAsync(scope);
+		if (academicYearId.HasValue)
 		{
-			return new Dictionary<Guid, string>();
+			loans = loans.Where(row => row.AcademicYearId == academicYearId);
+			requests = requests.Where(row => row.AcademicYearId == academicYearId);
 		}
 
-		var query = await inventory.GetCategoriesAsync();
-		return (await AsyncExecuter.ToListAsync(query.Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.Name })))
-			.ToDictionary(x => x.Id, x => x.Name);
+		var activity = new Dictionary<Guid, TitleActivity>();
+		await ReadLoansAsync(loans, copies, books, day, activity, result);
+		await ReadReservationsAsync(requests, copies, day.Day, activity, result);
+		result.PopularBooks = await ReadPopularBooksAsync(books, categories, activity);
+		var collectible = 0;
+		var overdue = 0;
+		if (positions != null)
+			(result.Charges, result.FinancePosition, collectible, overdue) = await ReadDashboardChargesAsync(positions, day.Day);
+		result.Utilization = BuildUtilization(result);
+		result.Alerts = BuildAlerts(result, collectible, overdue);
+		result.GeneratedAt = clock.Now;
+		return result;
 	}
 
-	private async Task<Dictionary<Guid, string>> GetSectionsAsync(IEnumerable<Guid> sectionIds)
+	private sealed class TitleActivity
 	{
-		var ids = sectionIds.Distinct().ToList();
-		if (ids.Count == 0)
-		{
-			return new Dictionary<Guid, string>();
-		}
-
-		var query = await inventory.GetSectionsAsync();
-		return (await AsyncExecuter.ToListAsync(query.Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.SectionName })))
-			.ToDictionary(x => x.Id, x => x.SectionName ?? string.Empty);
+		public int Issues;
+		public int Active;
+		public int Reservations;
 	}
 
-	private static LibraryStockTotalsDto BuildStockTotals(
-		IReadOnlyCollection<TitleRow> books,
-		IReadOnlyCollection<CopyRow> copies) =>
-		new()
-		{
-			TotalBooks = books.Count,
-			TotalCopies = copies.Count,
-			AvailableCopies = copies.Count(x => x.Status == BookCopyStatus.Available),
-			IssuedCopies = copies.Count(x => x.Status == BookCopyStatus.Issued),
-			ReservedCopies = copies.Count(x => x.Status == BookCopyStatus.Reserved),
-			LostCopies = copies.Count(x => x.Status == BookCopyStatus.Lost),
-			DamagedCopies = copies.Count(x => x.Status == BookCopyStatus.Damaged),
-			UnderRepairCopies = copies.Count(x => x.Status == BookCopyStatus.UnderRepair),
-			InCustodyCopies = copies.Count(x => x.Status == BookCopyStatus.InCustody),
-			InTransitCopies = copies.Count(x => x.Status == BookCopyStatus.InTransit),
-			DiscardedCopies = copies.Count(x => x.Status == BookCopyStatus.Discarded)
-		};
-
-	private static LibraryCirculationTotalsDto BuildCirculationTotals(
-		IReadOnlyCollection<LoanRow> issues,
-		DateOnly? today,
-		DateOnly? weekStart) =>
-		new()
-		{
-			ActiveIssues = issues.Count(x => x.Status == BookIssueStatus.Issued),
-			OverdueIssues = issues.Count(x => x.Status == BookIssueStatus.Issued && today.HasValue && x.DueDate < today),
-			IssuesToday = issues.Count(x => today.HasValue && x.IssueDate == today),
-			ReturnsToday = issues.Count(x => today.HasValue && x.ReturnDate == today),
-			IssuesThisWeek = issues.Count(x => today.HasValue && x.IssueDate >= weekStart && x.IssueDate <= today),
-			ReturnsThisWeek = issues.Count(x => today.HasValue && x.ReturnDate >= weekStart && x.ReturnDate <= today)
-		};
-
-	private static LibraryReservationTotalsDto BuildReservationTotals(
-		IReadOnlyCollection<RequestRow> reservations,
-		IReadOnlyDictionary<(Guid ReservationId, Guid BookId), DateOnly?> holds,
-		DateOnly? today) =>
-		new()
-		{
-			ActiveReservations = reservations.Count(x => x.State is LibraryReservationState.Waiting or LibraryReservationState.Ready),
-			ExpiringToday = reservations.Count(x => today.HasValue && RequestDeadline(x, holds) == today),
-			ExpiredReservations = reservations.Count(x => x.State == LibraryReservationState.Expired)
-		};
-
-	private static List<LibraryDashboardTrendPointDto> BuildWeeklyCirculation(
-		IReadOnlyCollection<LoanRow> issues,
-		DateOnly? weekStart,
-		DateOnly? today)
+	private static TitleActivity ActivityFor(Dictionary<Guid, TitleActivity> activity, Guid bookId)
 	{
-		var points = new List<LibraryDashboardTrendPointDto>();
-		if (!weekStart.HasValue || !today.HasValue) return points;
-		for (var date = weekStart.Value; date <= today.Value; date = date.AddDays(1))
-		{
-			var current = date;
-			points.Add(new LibraryDashboardTrendPointDto
-			{
-				Date = current.ToDateTime(TimeOnly.MinValue),
-				Label = current.ToString("ddd"),
-				Issued = issues.Count(x => x.IssueDate == current),
-				Returned = issues.Count(x => x.ReturnDate == current)
-			});
-		}
-
-		return points;
+		if (!activity.TryGetValue(bookId, out var totals)) activity.Add(bookId, totals = new());
+		return totals;
 	}
 
-	private static List<LibraryDashboardCategoryDistributionDto> BuildCategoryDistribution(
-		IReadOnlyCollection<TitleRow> books,
-		IReadOnlyCollection<CopyRow> copies,
-		IReadOnlyDictionary<Guid, string> categories)
+	private async Task<List<LibraryDashboardPopularBookDto>> ReadPopularBooksAsync(IQueryable<Book> books,
+		Dictionary<Guid, string> categories, Dictionary<Guid, TitleActivity> activity)
 	{
-		var copyCountByBookId = copies.GroupBy(x => x.BookId).ToDictionary(x => x.Key, x => x.Count());
-		return books
-			.GroupBy(x => x.CategoryId)
-			.Select(group => new LibraryDashboardCategoryDistributionDto
+		if (activity.Count == 0) return [];
+		var ids = activity.Keys.ToArray();
+		var titles = await AsyncExecuter.ToListAsync(books.Where(book => Enumerable.Contains(ids, book.Id))
+			.Select(book => new { book.Id, book.Title, book.Author, book.CategoryId }));
+		return titles.OrderByDescending(book => activity[book.Id].Issues)
+			.ThenByDescending(book => activity[book.Id].Reservations)
+			.ThenBy(book => book.Title).ThenBy(book => book.Id).Take(10)
+			.Select(book => new LibraryDashboardPopularBookDto
 			{
-				CategoryId = group.Key,
-				CategoryName = categories.GetValueOrDefault(group.Key, "Uncategorized"),
-				BookCount = group.Count(),
-				CopyCount = group.Sum(book => copyCountByBookId.GetValueOrDefault(book.Id))
-			})
-			.OrderByDescending(x => x.CopyCount)
-			.ToList();
-	}
-
-	private static List<LibraryDashboardSectionInventoryDto> BuildSectionInventory(
-		IReadOnlyCollection<CopyRow> copies,
-		IReadOnlyDictionary<Guid, string> sections) =>
-		copies
-			.GroupBy(x => x.SectionId)
-			.Select(group =>
-			{
-				var issued = group.Count(x => x.Status == BookCopyStatus.Issued);
-				var total = group.Count();
-				return new LibraryDashboardSectionInventoryDto
-				{
-					SectionId = group.Key,
-					SectionName = sections.GetValueOrDefault(group.Key, "Unassigned"),
-					CopyCount = total,
-					AvailableCopies = group.Count(x => x.Status == BookCopyStatus.Available),
-					IssuedCopies = issued,
-					LostDamagedCopies = group.Count(x => x.Status is BookCopyStatus.Lost or BookCopyStatus.Damaged),
-					UtilizationRate = Ratio(issued, total)
-				};
-			})
-			.OrderByDescending(x => x.CopyCount)
-			.ToList();
-
-	private static List<LibraryDashboardPopularBookDto> BuildPopularBooks(
-		IReadOnlyCollection<TitleRow> books,
-		IReadOnlyCollection<CopyRow> copies,
-		IReadOnlyCollection<LoanRow> issues,
-		IReadOnlyCollection<RequestRow> reservations,
-		IReadOnlyDictionary<Guid, string> categories)
-	{
-		var copyBookLookup = copies.ToDictionary(x => x.Id, x => x.BookId);
-		var accessionBookLookup = copies.GroupBy(x => x.AccessionNumber.Trim().ToUpperInvariant(), StringComparer.Ordinal)
-			.Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single().BookId, StringComparer.Ordinal);
-		Guid? BookId(LoanRow issue) => issue.BookCopyId != Guid.Empty
-			? copyBookLookup.TryGetValue(issue.BookCopyId, out var id) ? id : null
-			: accessionBookLookup.TryGetValue(issue.AccessionNumber.Trim().ToUpperInvariant(), out var legacyId) ? legacyId : null;
-		var issuesByBook = issues.Select(issue => new { BookId = BookId(issue), issue.Status })
-			.Where(issue => issue.BookId.HasValue).GroupBy(issue => issue.BookId!.Value)
-			.ToDictionary(group => group.Key, group => (Total: group.Count(), Active: group.Count(issue => issue.Status == BookIssueStatus.Issued)));
-		var reservationsByBook = reservations.GroupBy(request => request.BookId)
-			.ToDictionary(group => group.Key, group => group.Count());
-
-		return books
-			.Select(book =>
-			{
-				var counts = issuesByBook.GetValueOrDefault(book.Id);
-
-				return new LibraryDashboardPopularBookDto
-				{
-					BookId = book.Id,
-					Title = book.Title,
-					Author = book.Author,
-					CategoryName = categories.GetValueOrDefault(book.CategoryId, string.Empty),
-					IssueCount = counts.Total,
-					ActiveIssues = counts.Active,
-					ReservationCount = reservationsByBook.GetValueOrDefault(book.Id)
-				};
-			})
-			.Where(x => x.IssueCount > 0 || x.ReservationCount > 0)
-			.OrderByDescending(x => x.IssueCount)
-			.ThenByDescending(x => x.ReservationCount)
-			.ThenBy(x => x.Title)
-			.Take(10)
-			.ToList();
+				BookId = book.Id, Title = book.Title, Author = book.Author,
+				CategoryName = categories.GetValueOrDefault(book.CategoryId, string.Empty),
+				IssueCount = activity[book.Id].Issues, ActiveIssues = activity[book.Id].Active,
+				ReservationCount = activity[book.Id].Reservations
+			}).ToList();
 	}
 
 	private static LibraryUtilizationDto BuildUtilization(LibraryDashboardOverviewDto overview)

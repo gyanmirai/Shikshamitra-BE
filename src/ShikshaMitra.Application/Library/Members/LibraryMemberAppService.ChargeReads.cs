@@ -16,6 +16,7 @@ public partial class LibraryMemberAppService
 {
 	public async Task<PaginatedResponse<MemberChargeItemDto>> GetMemberChargesAsync(Guid memberId, int page = 1, int pageSize = 10)
 	{
+		var chargePositionReader = LazyServiceProvider.LazyGetRequiredService<ILibraryChargePositionReader>();
 		var input = new LibraryChargePositionReadInput(LibraryChargePositionReadPurpose.MemberCharges);
 		var readableIds = await chargePositionReader.GetReadableSourceIdsAsync(input);
 		var memberIds = (await libraryAccess.GetPersonMemberIdsAsync(memberId)).ToArray();

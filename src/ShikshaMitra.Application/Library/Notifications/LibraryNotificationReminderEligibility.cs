@@ -34,7 +34,7 @@ public class LibraryNotificationReminderEligibility(
 	IRepository<BookCopy, Guid> copies,
 	LibraryNotificationPreferences preferences,
 	LibraryReservationNotificationEvidenceReader reservationEvidence,
-	ILibraryFineReminderEvidenceReader fineEvidence,
+	Lazy<ILibraryFineReminderEvidenceReader> fineEvidence,
 	ICurrentTenant tenant) : ILibraryNotificationReminderEligibility, ITransientDependency
 {
 	private const string StateKey = "RelatedLibraryStateSignature";
@@ -73,7 +73,7 @@ public class LibraryNotificationReminderEligibility(
 		foreach (var page in fineSources.Chunk(LibraryFineReminderEvidenceReader.BatchSize))
 		{
 			// These notices were already delivered. Recovery requires a continuing verified balance.
-			var positions = await fineEvidence.ReadAsync(page, DateOnly.MaxValue);
+			var positions = await fineEvidence.Value.ReadAsync(page, DateOnly.MaxValue);
 			collectible.AddRange(positions.Values.Where(position => memberIds.Contains(position.PayerId)).Select(position => position.AssessmentId));
 		}
 		var issueIds = ownedIssues.Select(issue => issue.Id).ToArray();
@@ -139,7 +139,7 @@ public class LibraryNotificationReminderEligibility(
 	{
 		if (!tenant.Id.HasValue || row.TenantId != tenant.Id || row.RelatedEntityId is not Guid id || row.ReminderDate is not DateTime runDate)
 			return null;
-		var positions = await fineEvidence.ReadAsync([id], DateOnly.FromDateTime(runDate));
+		var positions = await fineEvidence.Value.ReadAsync([id], DateOnly.FromDateTime(runDate));
 		if (!positions.TryGetValue(id, out var current) || current.PayerId != row.RecipientMemberId ||
 			(expected != null && current != expected)) return null;
 		var destination = row.ExtraProperties.GetValueOrDefault("RecipientKind")?.ToString();

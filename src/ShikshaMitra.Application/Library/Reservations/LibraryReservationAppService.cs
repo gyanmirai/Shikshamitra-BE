@@ -23,7 +23,7 @@ namespace ShikshaMitra.Library.Reservations;
 public partial class LibraryReservationAppService(IRepository<BookReservation, Guid> requests, IRepository<LibraryHold, Guid> holds,
 	IRepository<LibraryReservationEvent, Guid> events, IRepository<Book, Guid> books, IRepository<BookCopy, Guid> copies,
 	ILibraryAccessService access, LibraryReservationCoordinator coordinator, LibraryReservationEligibilityReader eligibility,
-	IPermissionChecker permissions, LibraryNotificationReminderService notifications, LibraryReservationMemberReader memberReader,
+	IPermissionChecker permissions, Lazy<LibraryNotificationReminderService> notifications, LibraryReservationMemberReader memberReader,
 	LibraryStoredReservationScope storedScope, LibraryReservationPickupReader pickupLocations) : ApplicationService, ILibraryReservationAppService
 {
 	public async Task<List<LibraryReservationPickupDto>> GetPickupLocationsAsync(Guid academicYearId)
@@ -64,7 +64,7 @@ public partial class LibraryReservationAppService(IRepository<BookReservation, G
 		await access.EnsureMemberAsync(input.MemberId);
 		var request = await coordinator.CreateAsync(input.BookId, input.MemberId, input.AcademicYearId, input.RequestedDate,
 			input.RequestExpiryDate, Actor(), pickupSectionId: input.PickupSectionId);
-		await notifications.SendReservationConfirmedAsync(request, await books.GetAsync(request.BookId));
+		await notifications.Value.SendReservationConfirmedAsync(request, await books.GetAsync(request.BookId));
 		return await MapAsync(request);
 	}
 

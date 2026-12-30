@@ -20,7 +20,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public class AttendanceSummaryCalendar_Tests(ShikshaMitraApiTestFactory factory)
 {
 	[Fact]
-	public async Task Assignments_can_share_only_matching_calendars_and_capture_modes()
+	public async Task Matching_holidays_can_be_shared_independently_of_capture_mode_and_assignment_dates()
 	{
 		var tenant = Guid.NewGuid();
 		using var scope = factory.Services.CreateScope();
@@ -45,11 +45,12 @@ public class AttendanceSummaryCalendar_Tests(ShikshaMitraApiTestFactory factory)
 		var assigned = Calendar("Assigned");
 		var attendance = Attendance(assigned, false, AttendanceCaptureMode.ManualStatus);
 		var payroll = Payroll(assigned, false);
+		var regularPayroll = Payroll(regular, true);
 		var holiday = Holiday.Create(tenant, year.Id, "Festival", Guid.NewGuid(), day, day);
 		var assignment = new HrPolicyAssignment(Guid.NewGuid(), tenant, year.Id, HrPolicyAssignmentTargetType.Group,
 			Guid.NewGuid().ToString(), null, attendance.Id, payroll.Id, null, first, null, true);
 		db.AddRange(year, regular, assigned, attendance, payroll, holiday, assignment,
-			Attendance(regular, true, AttendanceCaptureMode.ManualStatus), Payroll(regular, true),
+			Attendance(regular, true, AttendanceCaptureMode.ManualStatus), regularPayroll,
 			new LeavePolicy(Guid.NewGuid(), tenant, year.Id, "Leave", first, null, HrPolicyStatus.Active, true));
 
 		async Task<AttendanceSummaryCalendar?> ReadAsync()
@@ -81,6 +82,29 @@ public class AttendanceSummaryCalendar_Tests(ShikshaMitraApiTestFactory factory)
 		var alternative = Attendance(assigned, false, AttendanceCaptureMode.ManualWithTime);
 		db.Add(alternative);
 		assignment.Update(alternative.Id, payroll.Id, null, first, null, true);
+		var mixed = Assert.IsType<AttendanceSummaryCalendar>(await ReadAsync());
+		Assert.Null(mixed.Mode);
+		Assert.Equal("Festival", Assert.Single(mixed.Holidays).Value);
+
+		// A different payroll calendar and a mid-month change still agree on both requested days.
+		assignment.Update(alternative.Id, regularPayroll.Id, null, day.AddDays(1).ToDateTime(TimeOnly.MinValue), null, true);
+		var partial = Assert.IsType<AttendanceSummaryCalendar>(await ReadAsync());
+		Assert.Null(partial.Mode);
+		Assert.Equal(mixed.Holidays, partial.Holidays);
+		var different = new WorkCalendarHoliday(Guid.NewGuid(), tenant, year.Id, assigned.Id, day, null,
+			"Different name", WorkCalendarHolidaySource.CentralCalendar, holiday.Id, true, null);
+		db.Add(different);
+		Assert.Null(await ReadAsync());
+		db.Remove(different);
+		var inactive = Calendar("Inactive payroll");
+		var inactivePayroll = Payroll(inactive, false);
+		inactive.Archive();
+		db.AddRange(inactive, inactivePayroll);
+		assignment.Update(attendance.Id, inactivePayroll.Id, null, first, null, true);
+		Assert.Null(await ReadAsync());
+		assignment.Update(attendance.Id, regularPayroll.Id, Guid.NewGuid(), first, null, true);
+		Assert.Null(await ReadAsync());
+		assignment.Update(attendance.Id, Guid.NewGuid(), null, first, null, true);
 		Assert.Null(await ReadAsync());
 		assignment.Update(Guid.NewGuid(), payroll.Id, null, first, null, true);
 		Assert.Null(await ReadAsync());
@@ -147,7 +171,9 @@ public class AttendanceSummaryCalendar_Tests(ShikshaMitraApiTestFactory factory)
 		var assignment = new HrPolicyAssignment(Guid.NewGuid(), tenant, year.Id, HrPolicyAssignmentTargetType.Employee,
 			Guid.NewGuid().ToString(), null, attendance.Id, payroll.Id, null, last, last, true);
 		db.Add(assignment);
-		Assert.Null(await ReadAsync());
+		var partial = Assert.IsType<AttendanceSummaryCalendar>(await ReadAsync());
+		Assert.Equal(shared.Mode, partial.Mode);
+		Assert.Equal(shared.Holidays, partial.Holidays);
 		db.Remove(assignment);
 		Assert.NotNull(await ReadAsync());
 

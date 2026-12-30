@@ -16,7 +16,7 @@ public partial class LibraryNotificationReminderService(
 	IRepository<Book, Guid> bookRepository,
 	IRepository<BookCopy, Guid> copyRepository,
 	IRepository<BookIssue, Guid> issueRepository,
-	LibraryFineReminderEvidenceReader fineEvidence,
+	Lazy<LibraryFineReminderEvidenceReader> fineEvidence,
 	LibraryNotificationRecipientResolver recipientResolver,
 	LibraryNotificationDeliveryService deliveryService,
 	LibraryNotificationPreferences preferences,

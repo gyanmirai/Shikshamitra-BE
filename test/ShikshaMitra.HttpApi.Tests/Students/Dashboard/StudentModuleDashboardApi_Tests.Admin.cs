@@ -86,6 +86,12 @@ public partial class StudentModuleDashboardApi_Tests
 		result.AttentionItems.ShouldAllBe(item => item.Href.Contains("?case=") && item.Href.Contains("dashboard=attention"));
 		result.OnboardingTasks.Single(t => t.Id == "division").Value.ShouldBeGreaterThanOrEqualTo(6);
 		result.OnboardingTasks.Single(t => t.Id == "ready").Value.ShouldBe(0);
+		var today = await client.GetFromJsonAsync<StudentModuleDashboardSectionDto>(url + "&summaryOnly=true", JsonOptions);
+		today!.Metrics.Select(metric => (metric.Id, metric.Value, metric.Href))
+			.ShouldBe(result.Metrics.Select(metric => (metric.Id, metric.Value, metric.Href)));
+		today.AttentionTotalCount.ShouldBe(result.AttentionTotalCount);
+		today.AttentionItems.ShouldBeEmpty();
+		today.OnboardingTasks.ShouldBeEmpty();
 		var filtered = await client.GetFromJsonAsync<StudentModuleDashboardSectionDto>($"{Root}/sections/admissions?academicYearId={Factory.SeededAcademicYearId}&boardId={Guid.NewGuid()}", JsonOptions);
 		filtered!.Metrics.ShouldAllBe(metric => metric.Value == 0); filtered.AttentionItems.ShouldBeEmpty();
 	}

@@ -64,17 +64,26 @@ public class StudentRecordFormProjection(StudentRecordCurrentRuleReader currentR
 		var roles = await access.GetDatabaseRoleNamesAsync();
 		var compliance = await access.HasReadPermissionAsync(studentId, ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View, permissions);
 		var baselineReadable = (await reader.GetSourceVisibilityAsync(studentId)).BaselineReadable;
-		var customMasked = !baselineReadable || StudentRecordVisibility.IsMasked(record.Policy, "custom-details", roles);
-		foreach (var year in await reader.GetSourceYearIdsAsync(studentId))
+		var stored = await LazyServiceProvider.LazyGetRequiredService<StudentRecordCustomDetailsService>().ReadStoredProfileAsync(studentId);
+		await PopulateStaffAsync(studentId, sources, canEdit, compliance, record.Access == "Full", record.Policy, roles,
+			baselineReadable, await reader.GetSourceYearIdsAsync(studentId), stored, scope);
+	}
+
+	internal async Task PopulateStaffAsync(Guid studentId, List<StudentRecordRegistrationSourceDto> sources, bool canEdit,
+		bool compliance, bool fullAccess, StudentRecordsPolicy policy, List<string> roles, bool baselineReadable,
+		IEnumerable<Guid> sourceYears, StudentRecordCustomProfile? stored, StudentRecordSectionReadScope? scope)
+	{
+		var customMasked = !baselineReadable || StudentRecordVisibility.IsMasked(policy, "custom-details", roles);
+		foreach (var year in sourceYears)
 			customMasked |= StudentRecordVisibility.IsMasked((await access.ReadPolicyAsync(studentId, year)).Policy, "custom-details", roles);
-		await PopulateCoreAsync(studentId, sources, canEdit, compliance, record.Access == "Full", record.Policy, roles, customMasked, null, scope);
+		await PopulateCoreAsync(studentId, sources, canEdit, compliance, fullAccess, policy, roles, customMasked, stored, null, scope);
 		var evolved = sources.Where(source => source.OfferingLayout != null && source.Definition!.Id != source.OfferingLayout.Id).ToList();
 		if (evolved.Count == 0) return;
 		foreach (var source in sources) StudentRecordOfferingLayout.CaptureSubmission(source);
 		foreach (var source in evolved) StudentRecordOfferingLayout.Apply(source);
 		StudentRecordOfferingLayout.AlignCurrentKeys(sources);
-		await LazyServiceProvider.LazyGetRequiredService<StudentRecordCustomDetailsService>().PopulateCurrentValuesAsync(studentId, sources);
-		await PopulateCoreAsync(studentId, sources, canEdit, compliance, record.Access == "Full", record.Policy, roles, customMasked, null, scope);
+		StudentRecordCustomDetailsService.PopulateCurrentValues(sources, stored);
+		await PopulateCoreAsync(studentId, sources, canEdit, compliance, fullAccess, policy, roles, customMasked, stored, null, scope);
 	}
 	internal async Task PopulateForPortalAsync(Guid studentId, List<StudentRecordRegistrationSourceDto> sources, Func<string, Task<JsonObject>> readSection)
 	{
@@ -86,10 +95,12 @@ public class StudentRecordFormProjection(StudentRecordCurrentRuleReader currentR
 		foreach (var year in sources.Select(s => s.AcademicYearId).Distinct())
 			masked |= StudentRecordVisibility.IsMasked((await policies.ResolveAsync(year)).Policy, "custom-details", roles);
 		await PopulateCoreAsync(studentId, sources, false,
-			await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View), true, policy, roles, masked, readSection);
+			await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View), true, policy, roles, masked,
+			await LazyServiceProvider.LazyGetRequiredService<StudentRecordCustomDetailsService>().ReadStoredProfileAsync(studentId), readSection);
 	}
 	private async Task PopulateCoreAsync(Guid studentId, List<StudentRecordRegistrationSourceDto> sources, bool canEdit, bool compliance,
-		bool fullAccess, StudentRecordsPolicy recordPolicy, List<string> roles, bool customMasked, Func<string, Task<JsonObject>>? readSection, StudentRecordSectionReadScope? scope = null)
+		bool fullAccess, StudentRecordsPolicy recordPolicy, List<string> roles, bool customMasked, StudentRecordCustomProfile? stored,
+		Func<string, Task<JsonObject>>? readSection, StudentRecordSectionReadScope? scope = null)
 	{
 		foreach (var source in sources)
 		{
@@ -114,7 +125,6 @@ public class StudentRecordFormProjection(StudentRecordCurrentRuleReader currentR
 			else await currentRules.RefreshAsync(studentId, sources, scope, allFields: true);
 		}
 		else await currentRules.RefreshForPortalAsync(studentId, sources, readSection);
-		var stored = await LazyServiceProvider.LazyGetRequiredService<StudentRecordCustomDetailsService>().ReadStoredProfileAsync(studentId);
 		var atoms = stored == null ? new Dictionary<string, JsonElement>() : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(stored.ValuesJson) ?? [];
 		var previousSchemas = sources.Any(s => s.Definition?.Id != s.FormDefinitionId) ? StudentRecordOfferingLayout.SavedSchemas(stored) : [];
 		JsonObject? family = null;

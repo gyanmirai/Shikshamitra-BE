@@ -68,7 +68,8 @@ public class LibraryNotificationSemanticState_Tests
 		var eligibility = new LibraryNotificationReminderEligibility(issues,
 			Substitute.For<IRepository<LibraryCharge, Guid>>(),
 			Substitute.For<IRepository<LibraryMember, Guid>>(), Substitute.For<IRepository<Book, Guid>>(),
-			Substitute.For<IRepository<BookCopy, Guid>>(), preferences, reservationEvidence, Substitute.For<ILibraryFineReminderEvidenceReader>(), tenant);
+			Substitute.For<IRepository<BookCopy, Guid>>(), preferences, reservationEvidence,
+			new Lazy<ILibraryFineReminderEvidenceReader>(() => throw new InvalidOperationException("Loan confirmation should not load fine evidence.")), tenant);
 		var intent = new LibraryNotificationHistory(Guid.NewGuid(), tenantId, LibraryNotificationEventTypes.BookIssueConfirmation,
 			"Circulation", "Issue confirmation", LibraryNotificationChannels.Email, LibraryNotificationRecipientRoles.Member,
 			memberId, "Library reader", "reader@example.test", "Book issued", "Your book issue is confirmed.",

@@ -17,9 +17,7 @@ using static ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegisterProjection;
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceRegisterReader(
-	IUserScopeService userScopeService,
 	HrUserScopeAccessService hrScopeAccessService,
-	AttendanceRegisterLookupReader lookupReader,
 	AttendanceLockReader lockReader,
 	AttendanceRegisterRowReader rowReader,
 	AttendanceRegisterTimingReader timingReader,
@@ -46,7 +44,7 @@ public partial class AttendanceRegisterReader(
 			.Skip(skipCount)
 			.Take(maxResultCount)
 			.ToList();
-		var stageNames = await lookupReader.BuildStageNameLookupAsync(pageRows.Select(x => x.EducationMediumStageId).Where(x => x.HasValue).Select(x => x!.Value));
+		var stageNames = await rowReader.Lookups.BuildStageNameLookupAsync(pageRows.Select(x => x.EducationMediumStageId).Where(x => x.HasValue).Select(x => x!.Value));
 		await timingReader.EnrichAsync(pageRows);
 
 		return new AttendanceRegisterResponse
@@ -66,7 +64,7 @@ public partial class AttendanceRegisterReader(
 	}
 
 	internal Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> BuildHolidayLookupAsync(
-		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => lookupReader.BuildStaffHolidayLookupAsync(staffDays);
+		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => rowReader.Lookups.BuildStaffHolidayLookupAsync(staffDays);
 
 	public Task<UserScopeContext> EnsureCanUseRegisterAsync() => EnsureCanUseRegisterAsync(summary: false);
 
@@ -84,7 +82,7 @@ public partial class AttendanceRegisterReader(
 			filters.IsEnabled<IMultiTenant>() && filters.IsEnabled<ISoftDelete>() &&
 			await assignments.HasActiveTenantWideAssignmentAsync(uid.Value, cancellation.Token)
 			? new UserScopeContext { UserId = uid.Value, TenantId = school, HasWildcardAcademicYear = true }
-			: await userScopeService.GetUserScopeAsync(uid.Value);
+			: await hrScopeAccessService.GetUserScopeAsync(uid.Value);
 		if (HrUserScopeAccess.HasHrWideAccess(scope))
 		{
 			return scope;

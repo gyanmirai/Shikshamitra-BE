@@ -60,9 +60,10 @@ public partial class StudentModuleDashboardAdminReader
 		return new(matching.Count, page);
 	}
 
-	internal async Task<IReadOnlyList<StudentModuleDashboardRegisterDto>> ReadTaskRegistersAsync(StudentModuleDashboardFilter filter, DateOnly date, bool principal = false, bool assignedOnly = false)
+	internal async Task<IReadOnlyList<StudentModuleDashboardRegisterDto>> ReadTaskRegistersAsync(StudentModuleDashboardFilter filter, DateOnly date,
+		StudentDashboardTaskDates dates, StudentModuleDashboardFiltersDto? filters, bool principal, bool assignedOnly)
 	{
-		var registers = (await EvaluateRegistersAsync(filter, date, assignedOnly: assignedOnly)).Registers;
+		var registers = (await EvaluateRegistersAsync(filter, date, assignedOnly: assignedOnly, dates: dates, filters: filters)).Registers;
 		if (principal) await RestrictPrincipalRegisterLinksAsync(filter.YearId, registers);
 		return registers;
 	}
@@ -78,12 +79,12 @@ public partial class StudentModuleDashboardAdminReader
 	}
 
 	private async Task<(StudentModuleDashboardAttendanceTodayDto Summary, List<StudentModuleDashboardRegisterDto> Registers)> EvaluateRegistersAsync(
-		StudentModuleDashboardFilter filter, DateOnly? requestedDate, bool includeStudentMarks = false, bool includeAdminCoverage = false, bool assignedOnly = false)
+		StudentModuleDashboardFilter filter, DateOnly? requestedDate, bool includeStudentMarks = false, bool includeAdminCoverage = false, bool assignedOnly = false,
+		StudentDashboardTaskDates? dates = null, StudentModuleDashboardFiltersDto? filters = null)
 	{
 		const string attendancePath = "/student/attendance/take-attendance";
-		var now = Clock.Now;
-		var policy = await LazyServiceProvider.LazyGetRequiredService<AttendancePolicyResolver>().ResolveAsync(filter.YearId, now.Date);
-		var today = DateOnly.FromDateTime(AttendanceSchoolDate.Today(policy.Options, now));
+		dates ??= await StudentDashboardTaskDates.ResolveAsync(LazyServiceProvider.LazyGetRequiredService<AttendancePolicyResolver>(), filter.YearId, Clock.Now);
+		var today = dates.SchoolDate;
 		var schoolDate = requestedDate ?? today;
 		if (schoolDate > today)
 			throw new AbpValidationException("Choose today or an earlier attendance date.",
@@ -91,17 +92,21 @@ public partial class StudentModuleDashboardAdminReader
 
 		var date = schoolDate.ToDateTime(TimeOnly.MinValue);
 		var datePath = $"{attendancePath}?date={schoolDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
-		var summary = new StudentModuleDashboardAttendanceTodayDto { SchoolDate = date, SchoolToday = today, TimeZone = policy.Options.SchoolTimeZone,
+		var summary = new StudentModuleDashboardAttendanceTodayDto { SchoolDate = date, SchoolToday = today, TimeZone = dates.TimeZone,
 			Href = filter.Link(includeStudentMarks && !includeAdminCoverage ? datePath + "&status=all" : datePath, "pending-registers"),
 			MissingHref = filter.Link(datePath + "&status=missing", "pending-registers") };
 		var year = await LazyServiceProvider.LazyGetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(y => y.Id == filter.YearId && y.TenantId == CurrentTenant.Id);
 		var registers = new List<StudentModuleDashboardRegisterDto>();
 		if (date < year.StartDate.Date || date > year.EndDate.Date) { summary.Availability = "outsideYear"; return (summary, registers); }
-		var hierarchy = await options.GetAsync(filter.YearId);
-		var mediumIds = hierarchy.Mediums.Where(m => !filter.BoardId.HasValue || m.ParentId == filter.BoardId).Select(m => m.Id).ToHashSet();
-		var standards = hierarchy.Standards.Where(s => mediumIds.Contains(s.ParentId!.Value) && (!filter.MediumId.HasValue || s.ParentId == filter.MediumId) &&
+		if (filters == null)
+		{
+			var hierarchy = await options.GetAsync(filter.YearId);
+			filters = new() { Mediums = hierarchy.Mediums, Standards = hierarchy.Standards, Divisions = hierarchy.Divisions };
+		}
+		var mediumIds = filters.Mediums.Where(m => !filter.BoardId.HasValue || m.ParentId == filter.BoardId).Select(m => m.Id).ToHashSet();
+		var standards = filters.Standards.Where(s => mediumIds.Contains(s.ParentId!.Value) && (!filter.MediumId.HasValue || s.ParentId == filter.MediumId) &&
 			(!filter.StandardId.HasValue || s.Id == filter.StandardId)).ToDictionary(s => s.Id);
-		var divisions = hierarchy.Divisions.Where(d => d.ParentId.HasValue && standards.ContainsKey(d.ParentId.Value) && (!filter.DivisionId.HasValue || d.Id == filter.DivisionId));
+		var divisions = filters.Divisions.Where(d => d.ParentId.HasValue && standards.ContainsKey(d.ParentId.Value) && (!filter.DivisionId.HasValue || d.Id == filter.DivisionId));
 		if (assignedOnly)
 		{
 			var access = LazyServiceProvider.LazyGetRequiredService<AttendanceWorkspaceAccessService>();

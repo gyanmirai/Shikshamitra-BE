@@ -428,11 +428,26 @@ Finance mappings and commands are not modified.
 | Layer | Source |
 |---|---|
 | HTTP | `src/ShikshaMitra.HttpApi/Controllers/Student/StudentModuleDashboardController.cs` |
-| Context, role priorities, destination grants | `src/ShikshaMitra.Application/Students/Dashboard/StudentModuleDashboardAppService.cs`, `StudentModuleDashboardCatalog.cs` |
+| Context, role priorities, destination grants | `src/ShikshaMitra.Application/Students/Dashboard/StudentModuleDashboardAppService.cs`, `StudentDashboardAccess.cs`, `StudentModuleDashboardCatalog.cs` |
 | SQL summaries | `StudentModuleDashboardRecordsReader.cs`, `StudentModuleDashboardAdmissionsReader.cs`, `StudentModuleDashboardAttendanceReader.cs` in that directory |
 | Contract/errors | `src/ShikshaMitra.Application.Contracts/Students/Dashboard/`, `src/ShikshaMitra.Domain.Shared/Students/Dashboard/` |
 
-Readers reuse Records enrollment scope, Admission inquiry/application scope, exact division scope and Portal association services. Counts/grouping/projections execute in SQL; full populations are not materialized. Queries run sequentially on the request DbContext. The frontend independently loads authorized sections, so one failed section can be retried alone. There is no server aggregate cache that could cross identity/scope boundaries and no new persistence schema. Existing Reporting dashboard providers remain separate for compatible consumers.
+Each dashboard request verifies the active school user and persisted roles, checks exact action and visibility grants together and enforces the relevant scope.
+Task and activity readers resolve workspace access once per call.
+They validate selected paths against permitted options and still apply each owning query's scope when no path is selected.
+No role or summary result is shared across requests.
+Queries run sequentially on the request DbContext.
+The browser can retry one failed section independently.
+
+Task totals use the earliest scheduled follow-up per inquiry, one setup aggregate, the owning pending decision predicate and one dated register evaluation.
+Queue pages still apply search, ordering and paging.
+Activity groups permitted events by milestone and local period and reads at most five recent rows across those sources.
+The directory and its Details pending summary share the registration evaluator.
+It reads scoped evidence in batches of 100 eligible students, keeps the original baseline and source-year masking, and applies current form rules per student.
+Inherited inquiry versions and visible basic general fields use the same batch boundary.
+Sensitive compliance fields and related sections such as family and medical history still use their individual owner guards and readers.
+A dashboard read can reuse its active identity and persisted direct and organization-unit roles only in the same tenant, user and unit of work.
+No persistence schema changes are required.
 
 The Reporting dashboard's hourly `StudentDashboardPreviewRefreshWorker` checks the daily refresh window before reading tenants. `StudentDashboardPreviewBatch` processes schools sequentially, each in its own tenant scope and new nontransactional unit of work. A failed refresh or completion records the tenant ID and allows the next school to run. Worker cancellation stops the batch. The summary counts completed and failed school attempts, including successful checks that found no stale previews. The next eligible run reuses the existing freshness checks. There is no immediate retry or exactly-once guarantee.
 

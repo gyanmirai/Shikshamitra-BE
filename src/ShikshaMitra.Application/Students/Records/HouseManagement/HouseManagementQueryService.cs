@@ -74,7 +74,13 @@ public class HouseManagementQueryService(
 			};
 	}
 
-	public async Task<PagedResultDto<HouseManagementStudentDto>> GetStudentsAsync(HouseManagementQuery input)
+	internal async Task<bool> HasHousesAsync(Guid mediumId)
+	{
+		await access.GetAsync(mediumId);
+		return await houses.AnyAsync(house => house.TenantId == CurrentTenant.Id && house.AcademicMediumId == mediumId);
+	}
+
+	internal async Task<IQueryable<HouseManagementStudentDto>> FilterStudentsAsync(HouseManagementQuery input)
 	{
 		Validate(input);
 		var q = await StudentsAsync(input.AcademicMediumId);
@@ -95,6 +101,12 @@ public class HouseManagementQueryService(
 				x.AdmissionNumber != null && x.AdmissionNumber.ToLower().Contains(term));
 		}
 
+		return q;
+	}
+
+	public async Task<PagedResultDto<HouseManagementStudentDto>> GetStudentsAsync(HouseManagementQuery input)
+	{
+		var q = await FilterStudentsAsync(input);
 		var count = await AsyncExecuter.CountAsync(q);
 		var sorted = input.Sorting switch
 		{

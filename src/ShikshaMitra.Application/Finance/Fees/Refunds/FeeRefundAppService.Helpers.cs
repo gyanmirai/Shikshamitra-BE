@@ -203,7 +203,7 @@ public partial class FeeRefundAppService
             AllowedPayoutMethods = (r.ConcessionRequestId.HasValue
                 ? Enum.GetValues<RefundPayoutMethod>()
                 : policy?.AllowedPayoutMethods ?? []).Select(ToPayoutMethodLabel).ToList(),
-            RefundMethod = r.RefundMethod, PaymentDetails = MaskPaymentDetails(MapRefundPaymentDetailsToDict(r.RefundPaymentDetails)),
+            RequestOrigin = r.RequestOrigin, RefundMethod = r.RefundMethod, PaymentDetails = MaskPaymentDetails(MapRefundPaymentDetailsToDict(r.RefundPaymentDetails)),
 			Reason = r.Reason, ApproverNotes = r.ApproverNotes,
 			ProcessedByUserId = r.ProcessedByUserId, ProcessedAt = r.ProcessedAt,
 			CreationTime = r.CreationTime, SubmittedAt = r.SubmittedAt, ReviewStartedAt = r.ReviewStartedAt,
@@ -309,7 +309,10 @@ public partial class FeeRefundAppService
 				!await GrantedAsync(permission)) continue;
 			if (action == "edit" && (!request.CanEdit ||
 				(request.WorkflowVersion == 1 && !IsRefundRequester(request) && !await ReviewableAsync()))) continue;
-			if (action == "approve" && request.WorkflowVersion == 1 && request.RefundMethod == "Cash" &&
+			if (action == "approve" && request.WorkflowVersion == 1 &&
+				(request.RequestOrigin == FeeRefundRequest.ParentOrigin
+					? !dto.AllowedPayoutMethods.Any(method => method != "Cash")
+					: request.RefundMethod == "Cash") &&
 				!await GrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process)) continue;
 			if ((action is "approve" or "reject" or "startReview") && !await ReviewableAsync()) continue;
 			if ((action == "confirmPayout" || action == "failPayout") &&
@@ -382,7 +385,7 @@ public partial class FeeRefundAppService
 			  !request.FinanceExternalSourceLinkId.HasValue)) &&
 			(request.Status == FeeRefundStatus.Submitted &&
 			 (canReject || (request.WorkflowVersion != 1 && canStart) ||
-			  (canApprove && (request.WorkflowVersion != 1 || request.RefundMethod != "Cash" || canProcess))) ||
+			  (canApprove && (request.WorkflowVersion != 1 || request.RequestOrigin == FeeRefundRequest.ParentOrigin || request.RefundMethod != "Cash" || canProcess))) ||
 			 request.WorkflowVersion != 1 && request.Status == FeeRefundStatus.UnderReview &&
 			 (canApprove || canReject)));
 		if (!scope.IsAdmin)

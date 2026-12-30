@@ -15917,6 +15917,13 @@ namespace ShikshaMitra.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("RequestOrigin")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("Staff");
+
                     b.Property<string>("ReversalReason")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
@@ -16012,6 +16019,7 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("Finance_FeeRefundRequests", null, t =>
                         {
                             t.HasCheckConstraint("CK_FeeRefundRequests_Payer", "((\"EmployeeId\" IS NULL AND (\"StudentId\" IS NOT NULL OR \"FinanceFeeAccountId\" IS NOT NULL)) OR (\"EmployeeId\" IS NOT NULL AND \"StudentId\" IS NULL AND \"FinanceFeeAccountId\" IS NULL))");
+                            t.HasCheckConstraint("CK_FeeRefundRequests_RequestOrigin", "\"RequestOrigin\" IN ('Staff', 'Parent')");
                         });
                 });
 

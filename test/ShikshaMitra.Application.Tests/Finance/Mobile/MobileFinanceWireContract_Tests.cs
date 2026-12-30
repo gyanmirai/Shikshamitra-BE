@@ -72,7 +72,7 @@ public class MobileFinanceWireContract_Tests
   receiptJson.GetProperty("items")[0].GetProperty("totalPaidAmount").GetString().ShouldBe("1000.00");
   foreach(var alias in new[]{"kind","date","amount","paymentId","linkedReceiptId"})receiptJson.GetProperty("items")[0].TryGetProperty(alias,out _).ShouldBeFalse();
   var concession=new MobileConcessionRequest(id,id,year,"Sibling","200.00","200.00","150.00",DateTimeOffset.Parse("2026-10-28T10:00:00Z"),"Approved","Approved","stamp",[],null);
-  var refund=new MobileRefundRequest(id,"RV-001","1000.00","500.00","500.00","500.00","100.00",DateTimeOffset.Parse("2026-10-28T10:00:00Z"),new(2026,10,28),"Processed",[],"Creator only",id,"R-001");
+  var refund=new MobileRefundRequest(id,"RV-001","1000.00","500.00","500.00","500.00","100.00",DateTimeOffset.Parse("2026-10-28T10:00:00Z"),new(2026,10,28),"Processed",[],"Creator only",id,"R-001") { RequestOrigin="Parent",RefundMethod="Cash" };
   var adjustment=new MobileAdjustmentRequest(id,"Pending","75.00",DateTimeOffset.Parse("2026-10-28T10:00:00Z"),"Creator adjustment",[]);
   Write("adjustments.json",new MobileFinanceRequestPage([adjustment],1,null,null,null));
   var requests=Write("requests.json",new MobileFinanceRequestPage([concession,refund,adjustment],3,null,null,null));
@@ -83,7 +83,9 @@ public class MobileFinanceWireContract_Tests
   activityJson.GetProperty("page").GetInt32().ShouldBe(2);activityJson.TryGetProperty("currentPage",out _).ShouldBeFalse();
   Write("concessions.json",new MobileFinanceRequestPage([concession],1,1,20,1) { RequestSummary=new(id,year,"concession","150.00",0) });
   Write("refunds.json",new MobileFinanceRequestPage([refund],1,null,null,null) { RequestSummary=new(id,year,"refund","400.00",0) });
-  Write("refund-result.json",refund);
+  var refundResult=Write("refund-result.json",refund);
+  refundResult.GetProperty("requestOrigin").GetString().ShouldBe("Parent");
+  refundResult.GetProperty("refundMethod").GetString().ShouldBe("Cash");
   var eligibility=MobileFinanceCanonicalCommandProjection.Map(new RefundEligibilityDto{StudentId=id,AcademicYearId=year,RefundPolicyName="Half refund",AllowPartialRefund=true,
    AllowedPayoutMethods=["Cash"],TotalPaid=1000m,TotalRefundable=500m,Receipts=[new(){ReceiptId=id,ReceiptNumber="R-001",ReceiptDate=new(2026,10,28),PaidAmount=1000m,RefundableAmount=500m}],
    FeeHeads=[new(){FeeHeadId=id,FeeHeadName="Tuition",TotalPaid=1000m,TotalRefundable=500m,Months=[new(){DueFeeId=id,SourceAllocationId=id,SourceReceiptId=id,ReceiptNumber="R-001",Month=ShikshaMitra.Finance.Fees.Collections.MonthEnum.October,Year=2026,Total=1000m,Paid=1000m,Refundable=500m}]}]});

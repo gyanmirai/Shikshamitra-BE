@@ -7,10 +7,12 @@ using System.Collections.Generic;
 using System.Data;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
+using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
@@ -28,22 +30,42 @@ public class RefundPolicyAppService(
 	IRepository<RefundPolicy, Guid> repository,
 	IRepository<FinancePolicyVersion, Guid> versionRepository,
 	IRepository<FeeStructure, Guid> feeStructureRepository,
-	IRepository<StudentFeeStructure, Guid> studentFeeStructureRepository,
-	IRepository<FeeHead, Guid> feeHeadRepository,
-	IRepository<TransactionCategory, Guid> expenseCategoryRepository,
-	IRepository<BankAccount, Guid> bankAccountRepository,
-	IRepository<AcademicYear, Guid> academicYearRepository,
-	IRepository<IdentityUser, Guid> userRepository,
-	FinanceRoutingManager routingManager,
-	FinanceScopeAccessService scopeAccess,
-	RefundPolicyCalculationService calculationService,
-	ITransactionCategoryReferenceLock referenceLock)
+	IRepository<StudentFeeStructure, Guid> studentFeeStructureRepository)
 	: ApplicationService, IRefundPolicyAppService
 {
+	private IRepository<FeeHead, Guid> FeeHeads => LazyServiceProvider.LazyGetRequiredService<IRepository<FeeHead, Guid>>();
+	private IRepository<TransactionCategory, Guid> ExpenseCategories => LazyServiceProvider.LazyGetRequiredService<IRepository<TransactionCategory, Guid>>();
+	private IRepository<BankAccount, Guid> BankAccounts => LazyServiceProvider.LazyGetRequiredService<IRepository<BankAccount, Guid>>();
+	private IRepository<AcademicYear, Guid> AcademicYears => LazyServiceProvider.LazyGetRequiredService<IRepository<AcademicYear, Guid>>();
+	private IRepository<IdentityUser, Guid> Users => LazyServiceProvider.LazyGetRequiredService<IRepository<IdentityUser, Guid>>();
+	private FinanceRoutingManager Routing => LazyServiceProvider.LazyGetRequiredService<FinanceRoutingManager>();
+	private FinanceScopeAccessService ScopeAccess => LazyServiceProvider.LazyGetRequiredService<FinanceScopeAccessService>();
+	private RefundPolicyCalculationService Calculation => LazyServiceProvider.LazyGetRequiredService<RefundPolicyCalculationService>();
+	private ITransactionCategoryReferenceLock ReferenceLock => LazyServiceProvider.LazyGetRequiredService<ITransactionCategoryReferenceLock>();
+
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.View)]
 	public async Task<PagedResultDto<RefundPolicyDto>> GetListAsync(RefundPolicyListRequestDto input)
 	{
-		var query = (await repository.GetQueryableAsync()).Where(x => x.AcademicYearId == input.AcademicYearId);
+		using var tracking = repository.DisableTracking();
+		var query = FilterList(await repository.GetQueryableAsync(), input);
+		var structures = await feeStructureRepository.GetQueryableAsync();
+		var assignments = await studentFeeStructureRepository.GetQueryableAsync();
+		var versions = await versionRepository.GetQueryableAsync();
+		var rows = await AsyncExecuter.ToListAsync(ListPage(query, structures, assignments, versions, input));
+		var total = rows.Count > 0 ? rows[0].TotalCount : input.SkipCount > 0 ? await AsyncExecuter.CountAsync(query) : 0;
+		var items = rows.Select(row =>
+		{
+			var item = RefundPolicyMapping.ToDto(row.Policy);
+			item.IsUsedInDownstream = row.IsUsed;
+			item.CurrentVersionId = row.CurrentVersionId;
+			return item;
+		}).ToList();
+		return new PagedResultDto<RefundPolicyDto>(total, items);
+	}
+
+	private static IQueryable<RefundPolicy> FilterList(IQueryable<RefundPolicy> query, RefundPolicyListRequestDto input)
+	{
+		query = query.Where(x => x.AcademicYearId == input.AcademicYearId);
 		if (!string.IsNullOrWhiteSpace(input.Status))
 		{
 			var status = ParseListStatus(input.Status);
@@ -101,7 +123,14 @@ public class RefundPolicyAppService(
 			};
 		}
 
-		var total = await AsyncExecuter.CountAsync(query);
+		return query;
+	}
+
+	private sealed record ListRow(RefundPolicy Policy, int TotalCount, bool IsUsed, Guid? CurrentVersionId);
+
+	private static IQueryable<ListRow> ListPage(IQueryable<RefundPolicy> query, IQueryable<FeeStructure> structures,
+		IQueryable<StudentFeeStructure> assignments, IQueryable<FinancePolicyVersion> versions, RefundPolicyListRequestDto input)
+	{
 		// These arrays contain only GUIDs or numeric enums, never nested values or
 		// strings containing commas. Counting separators translates on both providers
 		// and keeps JSON-backed sorts in SQL without hydrating the entire catalogue.
@@ -139,42 +168,59 @@ public class RefundPolicyAppService(
 				.ThenByDescending(x => x.Policy.Status == RefundPolicyStatus.Active)
 				.ThenByDescending(x => x.Policy.CreationTime)
 		};
-		var rows = await AsyncExecuter.ToListAsync(sorted.ThenBy(x => x.Policy.Id)
+		return sorted.ThenBy(x => x.Policy.Id)
 			.Skip(input.SkipCount)
 			.Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount)
-			.Select(x => x.Policy));
-		var items = rows.Select(RefundPolicyMapping.ToDto).ToList();
-		var usedIds = await GetUsedIdsAsync(items.Select(x => x.Id).ToList());
-		foreach (var item in items)
-			item.IsUsedInDownstream = usedIds.Contains(item.Id);
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "refund", items, AsyncExecuter);
-		return new PagedResultDto<RefundPolicyDto>(total, items);
+			.Select(x => new ListRow(x.Policy, query.Count(),
+				structures.Any(s => s.RefundPolicyId == x.Policy.Id) || assignments.Any(s => s.RefundPolicyId == x.Policy.Id),
+				x.Policy.Status == RefundPolicyStatus.Active ? versions.Where(v => v.PolicyType == "refund" && v.Status == "Active" &&
+					v.PolicyId == x.Policy.Id && v.AcademicYearId == x.Policy.AcademicYearId && v.VersionNumber == x.Policy.Version)
+					.Select(v => (Guid?)v.Id).FirstOrDefault() : null));
+	}
+
+	// Translation only. The async enumerator is disposed without executing the query.
+	public static async Task PrepareListPlansAsync(IQueryable<RefundPolicy> policies, IQueryable<FeeStructure> structures,
+		IQueryable<StudentFeeStructure> assignments, IQueryable<FinancePolicyVersion> versions, CancellationToken token)
+	{
+		foreach (var includeArchived in new[] { true, false })
+		{
+			var input = new RefundPolicyListRequestDto { AcademicYearId = Guid.Empty, IncludeArchived = includeArchived, MaxResultCount = 10 };
+			await FeeSettingsQueryPreparation.PrepareAsync(ListPage(FilterList(policies, input), structures, assignments, versions, input), token);
+		}
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.View)]
 	public async Task<RefundPolicyDto> GetAsync(Guid id)
 	{
+		using var tracking = repository.DisableTracking();
 		var entity = await GetRequiredAsync(id);
 		var dto = RefundPolicyMapping.ToDto(entity);
 		await PopulateDisplayNamesAsync(dto);
 		dto.IsUsedInDownstream = (await GetUsedIdsAsync([id])).Contains(id);
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "refund", new[] { dto }, AsyncExecuter);
 		return dto;
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.View)]
 	public async Task<RefundPolicyImpactDto> GetImpactAsync(Guid id)
 	{
-		var entity = await GetRequiredAsync(id);
+		var policies = await repository.GetQueryableAsync();
+		var structures = await feeStructureRepository.GetQueryableAsync();
+		var assignments = await studentFeeStructureRepository.GetQueryableAsync();
+		var row = await AsyncExecuter.FirstOrDefaultAsync(policies.Where(x => x.Id == id).Select(x => new
+		{
+			x.Id, x.PolicyName, x.Status, x.Version,
+			Structures = structures.Count(s => s.RefundPolicyId == x.Id),
+			Assignments = assignments.Count(s => s.RefundPolicyId == x.Id)
+		})) ?? throw new BusinessException(RefundPolicyErrorCodes.PolicyNotFound).WithData("id", id);
 		return new RefundPolicyImpactDto
 		{
-			PolicyId = entity.Id,
-			PolicyName = entity.PolicyName,
-			Status = entity.Status.ToString(),
-			CurrentVersion = entity.Version,
-			AttachedFeeStructureCount = await feeStructureRepository.CountAsync(x => x.RefundPolicyId == id),
-			StudentAssignmentCount = await studentFeeStructureRepository.CountAsync(x => x.RefundPolicyId == id),
-			ChangeReasonRequired = entity.Status == RefundPolicyStatus.Active
+			PolicyId = row.Id,
+			PolicyName = row.PolicyName,
+			Status = row.Status.ToString(),
+			CurrentVersion = row.Version,
+			AttachedFeeStructureCount = row.Structures,
+			StudentAssignmentCount = row.Assignments,
+			ChangeReasonRequired = row.Status == RefundPolicyStatus.Active
 		};
 	}
 
@@ -183,12 +229,12 @@ public class RefundPolicyAppService(
 	public async Task<RefundPolicyDto> CreateAsync(CreateUpdateRefundPolicyDto input)
 	{
 		await EnsureAcademicYearAccessibleAsync(input.AcademicYearId);
-		await referenceLock.AcquireAsync();
-		await EnsureReferencesAsync(input);
-		return await SaveNewAsync(input, "created");
+		await ReferenceLock.AcquireAsync();
+		var references = await EnsureReferencesAsync(input);
+		return await SaveNewAsync(input, "created", references);
 	}
 
-	private async Task<RefundPolicyDto> SaveNewAsync(CreateUpdateRefundPolicyDto input, string action)
+	private async Task<RefundPolicyDto> SaveNewAsync(CreateUpdateRefundPolicyDto input, string action, ReferenceNames references)
 	{
 		var code = string.IsNullOrWhiteSpace(input.PolicyCode)
 			? $"REF-{Guid.NewGuid():N}"[..28].ToUpperInvariant()
@@ -204,13 +250,14 @@ public class RefundPolicyAppService(
 			GuidGenerator.Create(), CurrentTenant.Id, input.AcademicYearId,
 			model);
 		await repository.InsertAsync(entity, autoSave: true);
-		await WriteVersionAsync(entity, action);
+		await WriteVersionAsync(entity, action, references: references);
 		return RefundPolicyMapping.ToDto(entity);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.Add)]
 	public async Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id)
 	{
+		using var tracking = repository.DisableTracking();
 		var entity = await GetRequiredAsync(id);
 		return await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
 			.PreviewAsync("refund", id, entity.AcademicYearId, entity.Version);
@@ -237,8 +284,8 @@ public class RefundPolicyAppService(
 			throw new BusinessException(RefundPolicyErrorCodes.ChangeReasonRequired);
 
 		await EnsureAcademicYearAccessibleAsync(input.AcademicYearId);
-		await referenceLock.AcquireAsync();
-		await EnsureReferencesAsync(input);
+		await ReferenceLock.AcquireAsync();
+		var references = await EnsureReferencesAsync(input);
 		var code = string.IsNullOrWhiteSpace(input.PolicyCode) ? entity.PolicyCode : input.PolicyCode.Trim().ToUpperInvariant();
 		await EnsureUniqueAsync(input.AcademicYearId, input.PolicyName, code, id);
 		if (entity.IsDefault && (!input.IsDefault || targetStatus != RefundPolicyStatus.Active))
@@ -251,7 +298,7 @@ public class RefundPolicyAppService(
 			await ReplaceExistingDefaultAsync(input.AcademicYearId, id, input.PolicyName, input.ChangeReason);
 		entity.Update(model);
 		await repository.UpdateAsync(entity, autoSave: true);
-		await WriteVersionAsync(entity, "edited", input.ChangeReason);
+		await WriteVersionAsync(entity, "edited", input.ChangeReason, references);
 		if (adoptVersion)
 			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
 				.ApplyAsync("refund", id, entity.AcademicYearId, entity.Version,
@@ -279,7 +326,7 @@ public class RefundPolicyAppService(
 		if (requestedName.Length is 1 or 2 or > 128)
 			throw new BusinessException(RefundPolicyErrorCodes.InvalidCloneName);
 
-		await referenceLock.AcquireAsync();
+		await ReferenceLock.AcquireAsync();
 		var copy = new CreateUpdateRefundPolicyDto
 		{
 			AcademicYearId = targetYear,
@@ -311,8 +358,8 @@ public class RefundPolicyAppService(
 			DefaultPayingBankAccountId = sameYear ? source.DefaultPayingBankAccountId : null,
 			ProcessingTargetDays = source.ProcessingTargetDays
 		};
-		await EnsureReferencesAsync(copy);
-		return await SaveNewAsync(copy, "cloned");
+		var references = await EnsureReferencesAsync(copy);
+		return await SaveNewAsync(copy, "cloned", references);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.Delete)]
@@ -342,30 +389,32 @@ public class RefundPolicyAppService(
 	public async Task<PagedResultDto<FinancePolicyVersionDto>> GetVersionsAsync(
 		Guid id, FinancePolicyVersionListRequestDto input)
 	{
+		using var tracking = repository.DisableTracking();
 		await GetRequiredAsync(id);
 		var query = (await versionRepository.GetQueryableAsync())
 			.Where(x => x.PolicyType == "refund" && x.PolicyId == id);
 		if (input.VersionId is Guid versionId) query = query.Where(x => x.Id == versionId);
 		var total = await AsyncExecuter.CountAsync(query);
-		var rows = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.VersionNumber)
-			.Skip(input.SkipCount).Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount));
-		var items = rows.Select(x => new FinancePolicyVersionDto
+		var items = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.VersionNumber)
+			.Skip(input.SkipCount).Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount)
+			.Select(x => new FinancePolicyVersionDto
 		{
 			Id = x.Id, PolicyType = x.PolicyType, PolicyId = x.PolicyId,
 			AcademicYearId = x.AcademicYearId, VersionNumber = x.VersionNumber,
 			PolicyName = x.PolicyName, Status = x.Status, SnapshotJson = x.SnapshotJson,
 			ChangeAction = x.ChangeAction, ChangeReason = x.ChangeReason,
 			CreationTime = x.CreationTime, CreatorId = x.CreatorId
-		}).ToList();
-		await FinancePolicyVersionCreatorResolver.PopulateUserNamesAsync(items, userRepository);
+		}));
+		await FinancePolicyVersionCreatorResolver.PopulateUserNamesAsync(items, Users);
 		return new PagedResultDto<FinancePolicyVersionDto>(total, items);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.View)]
 	public async Task<RefundPolicySimulateResponseDto> SimulateAsync(Guid id, RefundPolicySimulateRequestDto input)
 	{
+		using var tracking = repository.DisableTracking();
 		var entity = await GetRequiredAsync(id);
-		var result = calculationService.Calculate(entity.ToSnapshot(), new RefundPolicyCalculationInput(
+		var result = Calculation.Calculate(entity.ToSnapshot(), new RefundPolicyCalculationInput(
 			input.SettledPaidAmount,
 			input.PriorProcessedRefund,
 			input.ActiveReservation,
@@ -387,24 +436,29 @@ public class RefundPolicyAppService(
 
 	private async Task EnsureAcademicYearAccessibleAsync(Guid academicYearId)
 	{
-		if (academicYearId == Guid.Empty || await academicYearRepository.FindAsync(academicYearId) == null)
+		if (academicYearId == Guid.Empty || await AcademicYears.FindAsync(academicYearId) == null)
 			throw new BusinessException(RefundPolicyErrorCodes.AcademicYearRequired);
-		await scopeAccess.EnsureAcademicContextAccessibleAsync(academicYearId, null, null, null, null);
+		await ScopeAccess.EnsureAcademicContextAccessibleAsync(academicYearId, null, null, null, null);
 	}
 
-	private async Task EnsureReferencesAsync(CreateUpdateRefundPolicyDto input)
+	private async Task<ReferenceNames> EnsureReferencesAsync(CreateUpdateRefundPolicyDto input)
 	{
 		var active = RefundPolicyMapping.ParseStatus(input.Status) == RefundPolicyStatus.Active;
-		if (active || input.ExpenseCategoryId.HasValue)
-			await routingManager.RequireCategoryAsync(input.AcademicYearId, input.ExpenseCategoryId, TransactionType.Expense);
-		if (input.DefaultPayingBankAccountId.HasValue || (active && input.AllowedPayoutMethods.Any(x => x != "Cash")))
-			await routingManager.RequireBankAsync(input.AcademicYearId, input.DefaultPayingBankAccountId);
+		var category = active || input.ExpenseCategoryId.HasValue
+			? await Routing.RequireCategoryAsync(input.AcademicYearId, input.ExpenseCategoryId, TransactionType.Expense) : null;
+		var bank = input.DefaultPayingBankAccountId.HasValue || (active && input.AllowedPayoutMethods.Any(x => x != "Cash"))
+			? await Routing.RequireBankAsync(input.AcademicYearId, input.DefaultPayingBankAccountId) : null;
+		var names = new Dictionary<Guid, string>();
 		if (!string.Equals(input.FeeHeadScope, RefundFeeHeadScope.SelectedFeeHeads.ToString(), StringComparison.OrdinalIgnoreCase))
-			return;
-		var ids = input.ApplicableFeeHeadIds.Distinct().ToList();
-		var heads = await feeHeadRepository.GetListAsync(x => Enumerable.Contains(ids, x.Id));
-		if (ids.Count == 0 || heads.Count != ids.Count || heads.Any(x => !x.IsActive || x.AcademicYearId != input.AcademicYearId))
+			return new(names, category?.Name, bank == null ? null : MaskBankName(bank.BankName, bank.AccountNumber));
+		var ids = input.ApplicableFeeHeadIds.Distinct().ToArray();
+		var heads = await AsyncExecuter.ToListAsync((await FeeHeads.GetQueryableAsync())
+			.Where(x => Enumerable.Contains(ids, x.Id) && x.IsActive && x.AcademicYearId == input.AcademicYearId)
+			.Select(x => new { x.Id, x.Name }));
+		if (ids.Length == 0 || heads.Count != ids.Length)
 			throw new BusinessException(RefundPolicyErrorCodes.InvalidFeeHeadReference);
+		return new(heads.ToDictionary(x => x.Id, x => x.Name), category?.Name,
+			bank == null ? null : MaskBankName(bank.BankName, bank.AccountNumber));
 	}
 
 	private async Task<RefundPolicy> GetRequiredAsync(Guid id) =>
@@ -433,13 +487,13 @@ public class RefundPolicyAppService(
 		if (ids.Count == 0) return [];
 		var feeStructureQuery = await feeStructureRepository.GetQueryableAsync();
 		var assignmentQuery = await studentFeeStructureRepository.GetQueryableAsync();
-		var feeStructurePolicyIds = await AsyncExecuter.ToListAsync(feeStructureQuery
-			.Where(x => x.RefundPolicyId.HasValue && ids.Contains(x.RefundPolicyId.Value))
-			.Select(x => x.RefundPolicyId!.Value).Distinct());
-		var assignmentPolicyIds = await AsyncExecuter.ToListAsync(assignmentQuery
-			.Where(x => x.RefundPolicyId.HasValue && ids.Contains(x.RefundPolicyId.Value))
-			.Select(x => x.RefundPolicyId!.Value).Distinct());
-		return feeStructurePolicyIds.Concat(assignmentPolicyIds).ToHashSet();
+		var feeStructurePolicyIds = feeStructureQuery
+			.Where(x => x.RefundPolicyId.HasValue && Enumerable.Contains(ids, x.RefundPolicyId.Value))
+			.Select(x => x.RefundPolicyId!.Value);
+		var assignmentPolicyIds = assignmentQuery
+			.Where(x => x.RefundPolicyId.HasValue && Enumerable.Contains(ids, x.RefundPolicyId.Value))
+			.Select(x => x.RefundPolicyId!.Value);
+		return (await AsyncExecuter.ToListAsync(feeStructurePolicyIds.Union(assignmentPolicyIds))).ToHashSet();
 	}
 
 	private async Task ReplaceExistingDefaultAsync(
@@ -463,35 +517,49 @@ public class RefundPolicyAppService(
 		await repository.AnyAsync(x => x.AcademicYearId == academicYearId &&
 			x.Status == RefundPolicyStatus.Active && x.IsDefault);
 
-	private async Task WriteVersionAsync(RefundPolicy entity, string action, string? reason = null)
+	private sealed record ReferenceNames(Dictionary<Guid, string> FeeHeadNames, string? ExpenseCategoryName,
+		string? DefaultPayingBankAccountName);
+
+	private sealed record VersionEvidence(Guid Id, Guid AcademicYearId, int VersionNumber, string Status, string SnapshotJson);
+
+	private Task<VersionEvidence?> GetLatestVersionAsync(Guid policyId, IQueryable<FinancePolicyVersion> versions) =>
+		AsyncExecuter.FirstOrDefaultAsync(versions.Where(x => x.PolicyType == "refund" && x.PolicyId == policyId)
+			.OrderByDescending(x => x.VersionNumber)
+			.Select(x => new VersionEvidence(x.Id, x.AcademicYearId, x.VersionNumber, x.Status, x.SnapshotJson)));
+
+	private static RefundPolicySnapshot? ReadSnapshot(VersionEvidence? version)
+	{
+		if (version == null) return null;
+		try { return JsonSerializer.Deserialize<RefundPolicySnapshot>(version.SnapshotJson); }
+		catch (JsonException) { return null; } // Preserve legacy snapshot handling.
+	}
+
+	private async Task WriteVersionAsync(RefundPolicy entity, string action, string? reason = null, ReferenceNames? references = null)
 	{
 		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(entity.AcademicYearId,
 			FinanceAuditEntityTypes.RefundPolicy, entity.Id, "Refund policy", FinanceAuditActions.Update, $"Policy {action}.");
 		var snapshot = entity.ToSnapshot();
-		var previousVersion = (await versionRepository.GetListAsync(x => x.PolicyType == "refund" && x.PolicyId == entity.Id))
-			.OrderByDescending(x => x.VersionNumber).FirstOrDefault();
-		RefundPolicySnapshot? previous = null;
-		if (previousVersion != null)
-		{
-			try { previous = JsonSerializer.Deserialize<RefundPolicySnapshot>(previousVersion.SnapshotJson); }
-			catch (JsonException) { /* Legacy audit data must not prevent a policy write. */ }
-		}
 		var ids = snapshot.ApplicableFeeHeadIds.Distinct().ToList();
-		var heads = ids.Count == 0 ? [] : await feeHeadRepository.GetListAsync(x => ids.Contains(x.Id));
-		var names = heads.ToDictionary(x => x.Id, x => x.Name);
+		if (references == null)
+		{
+			var heads = ids.Count == 0 ? [] : await ReadFeeHeadNamesAsync(ids);
+			references = new(heads.ToDictionary(x => x.Id, x => x.Name),
+				await ReadExpenseNameAsync(entity.ExpenseCategoryId), await ReadBankNameAsync(entity.DefaultPayingBankAccountId));
+		}
+		var names = references.FeeHeadNames;
+		// New policies have no history. Existing rows need only the most recent
+		// snapshot when a historical display-name fallback could be used.
+		var previous = entity.Version > 1 && (ids.Any(id => !names.ContainsKey(id)) ||
+			references.ExpenseCategoryName == null || references.DefaultPayingBankAccountName == null)
+			? ReadSnapshot(await GetLatestVersionAsync(entity.Id, await versionRepository.GetQueryableAsync())) : null;
 		foreach (var id in ids)
 			if (!names.ContainsKey(id) && previous?.FeeHeadNames?.TryGetValue(id, out var oldName) == true)
 				names[id] = oldName;
-		var category = entity.ExpenseCategoryId.HasValue
-			? await expenseCategoryRepository.FindAsync(entity.ExpenseCategoryId.Value) : null;
-		var bank = entity.DefaultPayingBankAccountId.HasValue
-			? await bankAccountRepository.FindAsync(entity.DefaultPayingBankAccountId.Value) : null;
 		snapshot = snapshot with {
 			FeeHeadNames = names,
-			ExpenseCategoryName = category?.Name ?? (entity.ExpenseCategoryId == previous?.ExpenseCategoryId ? previous?.ExpenseCategoryName : null),
-			DefaultPayingBankAccountName = bank == null
-				? (entity.DefaultPayingBankAccountId == previous?.DefaultPayingBankAccountId ? previous?.DefaultPayingBankAccountName : null)
-				: $"{bank.BankName} • {bank.AccountNumber[^Math.Min(4, bank.AccountNumber.Length)..]}"
+			ExpenseCategoryName = references.ExpenseCategoryName ?? (entity.ExpenseCategoryId == previous?.ExpenseCategoryId ? previous?.ExpenseCategoryName : null),
+			DefaultPayingBankAccountName = references.DefaultPayingBankAccountName ??
+				(entity.DefaultPayingBankAccountId == previous?.DefaultPayingBankAccountId ? previous?.DefaultPayingBankAccountName : null)
 		};
 		await versionRepository.InsertAsync(new FinancePolicyVersion(
 			GuidGenerator.Create(), CurrentTenant.Id, "refund", entity.Id,
@@ -502,38 +570,53 @@ public class RefundPolicyAppService(
 	private async Task PopulateDisplayNamesAsync(RefundPolicyDto dto)
 	{
 		var ids = dto.ApplicableFeeHeadIds.Distinct().ToList();
-		var heads = ids.Count == 0 ? [] : await feeHeadRepository.GetListAsync(x => ids.Contains(x.Id));
+		var heads = ids.Count == 0 ? [] : await ReadFeeHeadNamesAsync(ids);
 		foreach (var head in heads)
 		{
 			dto.FeeHeadNames[head.Id] = head.Name;
 			dto.FeeHeadStatuses[head.Id] = head.IsActive ? "Active" : "Inactive";
 		}
-		var latest = (await versionRepository.GetListAsync(x => x.PolicyType == "refund" && x.PolicyId == dto.Id))
-			.OrderByDescending(x => x.VersionNumber).FirstOrDefault();
-		RefundPolicySnapshot? recorded = null;
-		if (latest != null)
+		var latest = await GetLatestVersionAsync(dto.Id, await versionRepository.GetQueryableAsync());
+		var recorded = ReadSnapshot(latest);
+		foreach (var id in ids.Where(id => !dto.FeeHeadNames.ContainsKey(id)))
 		{
-			try
+			if (recorded?.FeeHeadNames?.TryGetValue(id, out var name) == true)
 			{
-				recorded = JsonSerializer.Deserialize<RefundPolicySnapshot>(latest.SnapshotJson);
-				foreach (var id in ids.Where(id => !dto.FeeHeadNames.ContainsKey(id)))
-					if (recorded?.FeeHeadNames?.TryGetValue(id, out var name) == true)
-					{
-						dto.FeeHeadNames[id] = name;
-						dto.FeeHeadStatuses[id] = "Deleted";
-					}
+				dto.FeeHeadNames[id] = name;
+				dto.FeeHeadStatuses[id] = "Deleted";
 			}
-			catch (JsonException) { /* Preserve the policy response for legacy snapshots. */ }
 		}
-		var category = dto.ExpenseCategoryId.HasValue
-			? await expenseCategoryRepository.FindAsync(dto.ExpenseCategoryId.Value) : null;
-		var bank = dto.DefaultPayingBankAccountId.HasValue
-			? await bankAccountRepository.FindAsync(dto.DefaultPayingBankAccountId.Value) : null;
-		dto.ExpenseCategoryName = category?.Name ?? (dto.ExpenseCategoryId == recorded?.ExpenseCategoryId ? recorded?.ExpenseCategoryName : null);
-		dto.DefaultPayingBankAccountName = bank == null
-			? (dto.DefaultPayingBankAccountId == recorded?.DefaultPayingBankAccountId ? recorded?.DefaultPayingBankAccountName : null)
-			: $"{bank.BankName} • {bank.AccountNumber[^Math.Min(4, bank.AccountNumber.Length)..]}";
+		dto.ExpenseCategoryName = await ReadExpenseNameAsync(dto.ExpenseCategoryId) ??
+			(dto.ExpenseCategoryId == recorded?.ExpenseCategoryId ? recorded?.ExpenseCategoryName : null);
+		dto.DefaultPayingBankAccountName = await ReadBankNameAsync(dto.DefaultPayingBankAccountId) ??
+			(dto.DefaultPayingBankAccountId == recorded?.DefaultPayingBankAccountId ? recorded?.DefaultPayingBankAccountName : null);
+		if (dto.Status == "Active" && latest != null && latest.Status == "Active" &&
+			latest.AcademicYearId == dto.AcademicYearId && latest.VersionNumber == dto.Version)
+			dto.CurrentVersionId = latest.Id;
+		else
+			await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "refund", new[] { dto }, AsyncExecuter);
 	}
+
+	private sealed record FeeHeadDisplay(Guid Id, string Name, bool IsActive);
+
+	private async Task<List<FeeHeadDisplay>> ReadFeeHeadNamesAsync(List<Guid> ids) =>
+		await AsyncExecuter.ToListAsync((await FeeHeads.GetQueryableAsync())
+			.Where(x => Enumerable.Contains(ids, x.Id)).Select(x => new FeeHeadDisplay(x.Id, x.Name, x.IsActive)));
+
+	private async Task<string?> ReadExpenseNameAsync(Guid? id) => id.HasValue
+		? await AsyncExecuter.FirstOrDefaultAsync((await ExpenseCategories.GetQueryableAsync())
+			.Where(x => x.Id == id.Value).Select(x => x.Name)) : null;
+
+	private async Task<string?> ReadBankNameAsync(Guid? id)
+	{
+		if (!id.HasValue) return null;
+		var bank = await AsyncExecuter.FirstOrDefaultAsync((await BankAccounts.GetQueryableAsync())
+			.Where(x => x.Id == id.Value).Select(x => new { x.BankName, x.AccountNumber }));
+		return bank == null ? null : MaskBankName(bank.BankName, bank.AccountNumber);
+	}
+
+	private static string MaskBankName(string bankName, string accountNumber) =>
+		$"{bankName} • {accountNumber[^Math.Min(4, accountNumber.Length)..]}";
 
 	private static void EnsureConcurrency(RefundPolicy entity, string? concurrencyStamp)
 	{

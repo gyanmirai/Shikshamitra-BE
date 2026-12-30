@@ -13,6 +13,27 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 
 public partial class FeeStructureAppService_CollectionPolicy_Tests
 {
+	[Fact]
+	public async Task Empty_policy_pages_do_not_execute_a_second_policy_query()
+	{
+		using var reviewer = Reviewer();
+		using var tenant = _currentTenant.Change(TestTenantId);
+		var (year, _, _, _) = await SeedStandardAsync();
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			using var reads = new FinanceSettingsReadCapture(db.Database.GetDbConnection());
+			var collection = await _collectionPolicies.GetListAsync(new() { AcademicYearId = year, MaxResultCount = 10 });
+			var concession = await GetRequiredService<IConcessionPolicyAppService>().GetListAsync(new() { AcademicYearId = year, MaxResultCount = 10 });
+			var proration = await GetRequiredService<IProrationPolicyAppService>().GetListAsync(new() { AcademicYearId = year, MaxResultCount = 10 });
+			collection.TotalCount.ShouldBe(0);
+			concession.TotalCount.ShouldBe(0);
+			proration.TotalCount.ShouldBe(0);
+			foreach (var table in new[] { "Finance_CollectionPolicies", "Finance_ConcessionPolicies", "Finance_ProrationPolicies" })
+				reads.Commands.Count(sql => sql.Contains(table)).ShouldBe(1);
+		});
+	}
+
 	[Theory]
 	[InlineData(null, "Charlie", "Bravo")]
 	[InlineData("policyName asc", "Bravo", "Charlie")]
@@ -72,6 +93,10 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 			result.Items.Select(x => x.PolicyName).ShouldBe(new[] { first, second });
 			reads.Commands.ShouldContain(sql => sql.Contains("Finance_RefundPolicies") && sql.Contains("LIMIT"),
 				"the database must return only the requested page, even for JSON-backed sorts");
+			reads.Commands.Count(sql => sql.Contains("Finance_RefundPolicies")).ShouldBe(1,
+				"the paged list, total, downstream references and current version must share one database command");
+			reads.Commands.ShouldNotContain(sql => sql.Contains("SnapshotJson"),
+				"list queries must not read version or assignment snapshot payloads");
 		});
 	}
 

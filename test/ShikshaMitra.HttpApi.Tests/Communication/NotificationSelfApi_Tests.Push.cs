@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -335,7 +336,7 @@ public class NotificationSelfApi_Tests_Push(NotificationSelfPushApiFactory facto
 	}
 
 	[Fact]
-	public async Task Mobile_push_registration_retains_two_devices_and_two_accounts_on_one_device()
+	public async Task Mobile_push_registration_retains_two_devices_and_transfers_a_shared_installation()
 	{
 		var firstUserId = await CreateUserAsync();
 		var secondUserId = await CreateUserAsync();
@@ -352,12 +353,57 @@ public class NotificationSelfApi_Tests_Push(NotificationSelfPushApiFactory facto
 		second.StatusCode.ShouldBe(HttpStatusCode.OK);
 		using var shared = await secondUser.PostAsJsonAsync(MobileRoute, sharedInput);
 		shared.StatusCode.ShouldBe(HttpStatusCode.OK);
+		// A delayed logout from the previous owner must not disable the new owner.
+		using var oldLogout = await firstUser.DeleteAsync($"{MobileRoute}/{sharedDevice}");
+		oldLogout.IsSuccessStatusCode.ShouldBeTrue();
 		await WithDbAsync(async db => {
 			var rows = await db.MobilePushSubscriptions.Where(x => x.UserId == firstUserId || x.UserId == secondUserId).ToListAsync();
 			rows.Count.ShouldBe(3);
-			rows.Count(x => x.UserId == firstUserId && x.IsEnabled).ShouldBe(2);
-			rows.Count(x => x.InstallationId == sharedDevice && x.IsEnabled).ShouldBe(2);
+			rows.Count(x => x.UserId == firstUserId && x.IsEnabled).ShouldBe(1);
+			rows.Count(x => x.InstallationId == sharedDevice && x.IsEnabled).ShouldBe(1);
+			rows.Single(x => x.InstallationId == sharedDevice && x.IsEnabled).UserId.ShouldBe(secondUserId);
 			rows.ShouldAllBe(x => !x.ProtectedToken.Contains("test-token"));
+		});
+		using var rotated = await secondUser.PostAsJsonAsync(MobileRoute, new { installationId = sharedDevice, token = "test-token-rotated" });
+		rotated.StatusCode.ShouldBe(HttpStatusCode.OK);
+		await WithDbAsync(async db => {
+			var row = await db.MobilePushSubscriptions.SingleAsync(x => x.UserId == secondUserId && x.InstallationId == sharedDevice);
+			var protector = Factory.Services.GetRequiredService<IDataProtectionProvider>()
+				.CreateProtector("Notifications.MobilePush.Token.v1", Guid.Parse(TestAuthHandler.TestTenantId).ToString("N"), secondUserId.ToString("N"), sharedDevice.ToString("N"));
+			protector.Unprotect(row.ProtectedToken).ShouldBe("test-token-rotated");
+		});
+		using var logout = await secondUser.DeleteAsync($"{MobileRoute}/{sharedDevice}");
+		logout.IsSuccessStatusCode.ShouldBeTrue();
+		using var repeatedLogout = await secondUser.DeleteAsync($"{MobileRoute}/{sharedDevice}");
+		repeatedLogout.IsSuccessStatusCode.ShouldBeTrue();
+		await WithDbAsync(async db => {
+			var rows = await db.MobilePushSubscriptions.Where(x => x.UserId == firstUserId || x.UserId == secondUserId).ToListAsync();
+			rows.Count.ShouldBe(3);
+			rows.Count(x => x.InstallationId == sharedDevice && x.IsEnabled).ShouldBe(0);
+			rows.Single(x => x.InstallationId == otherDevice).IsEnabled.ShouldBeTrue();
+		});
+	}
+
+	[Fact]
+	public async Task Mobile_push_account_switch_disables_the_previous_school_installation_only()
+	{
+		var userId = await CreateUserAsync();
+		var previousTenant = Guid.NewGuid(); var previousUser = Guid.NewGuid();
+		var installation = Guid.NewGuid(); var otherInstallation = Guid.NewGuid();
+		var previousId = Guid.NewGuid(); var otherId = Guid.NewGuid();
+		await WithDbAsync(async db => {
+			db.MobilePushSubscriptions.Add(new(previousId, previousTenant, previousUser, installation, "protected-fixture", DateTimeOffset.UtcNow));
+			db.MobilePushSubscriptions.Add(new(otherId, previousTenant, previousUser, otherInstallation, "protected-other", DateTimeOffset.UtcNow));
+			await db.SaveChangesAsync();
+		});
+		using var client = CreateClientAs(userId);
+		using var registration = await client.PostAsJsonAsync(MobileRoute, new { installationId = installation, token = "test-new-school" });
+		registration.StatusCode.ShouldBe(HttpStatusCode.OK);
+		await WithDbAsync(async db => {
+			var rows = await db.MobilePushSubscriptions.IgnoreQueryFilters().Where(x => x.Id == previousId || x.Id == otherId || x.UserId == userId).ToListAsync();
+			rows.Single(x => x.Id == previousId).IsEnabled.ShouldBeFalse();
+			rows.Single(x => x.Id == otherId).IsEnabled.ShouldBeTrue();
+			rows.Single(x => x.UserId == userId).IsEnabled.ShouldBeTrue();
 		});
 	}
 

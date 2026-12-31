@@ -18,4 +18,5 @@ public sealed record MobilePushSubscriptionDto(Guid Id, Guid InstallationId, boo
 public interface IMobilePushSubscriptionAppService : IApplicationService
 {
 	Task<MobilePushSubscriptionDto> RegisterAsync(RegisterMobilePushSubscriptionDto input, CancellationToken cancellationToken = default);
+	Task DisableAsync(Guid installationId, CancellationToken cancellationToken = default);
 }

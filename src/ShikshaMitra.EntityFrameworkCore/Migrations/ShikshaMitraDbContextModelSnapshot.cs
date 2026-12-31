@@ -8707,6 +8707,11 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId", "UserId", "IsEnabled");
 
+                    b.HasIndex("InstallationId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_MobilePush_Active_Installation")
+                        .HasFilter("\"IsEnabled\" = true AND \"IsDeleted\" = false");
+
                     b.ToTable("MobilePushSubscriptions", (string)null);
                 });
 

@@ -29,7 +29,7 @@ public class SalaryTemplateEsiContextResolver(
 
 	internal async Task<SalaryTemplateEsiResolution> ResolveAsync(
 		DateTime effectiveMonth,
-		Guid? employeeId, Guid? policyId = null, bool allowArchived = true)
+		Guid? employeeId, Guid? policyId = null, bool allowArchived = true, bool? legacyApplyPf = null)
 	{
 		var monthStart = new DateTime(effectiveMonth.Year, effectiveMonth.Month, 1);
 		var monthEnd = monthStart.AddMonths(1).AddDays(-1);
@@ -45,11 +45,17 @@ public class SalaryTemplateEsiContextResolver(
 
 		var treatments = await treatmentReader.ReadAsync(monthStart, configuration);
 		EmployeeStatutoryEnrollment? enrollment = null;
+		PayrollStatutoryProfile? profile = null;
 		var activeEarnings = await earningComponentRepository.GetListAsync(x => x.IsActive);
 		IReadOnlyList<StatutoryOverride> overrides = [];
 		if (employeeId.HasValue)
 		{
-			enrollment = (await enrollmentResolver.ResolveAsync(monthStart, [employeeId.Value])).GetValueOrDefault(employeeId.Value);
+			var id = employeeId.Value;
+			profile = legacyApplyPf.HasValue
+				? await profileResolver.ResolveForPreviewAsync(id, monthStart, legacyApplyPf.Value)
+				: await profileResolver.ResolveAsync(id, monthStart);
+			var profiles = new Dictionary<Guid, PayrollStatutoryProfile> { [id] = profile };
+			enrollment = (await enrollmentResolver.ResolveAsync(monthStart, [id], profiles)).GetValueOrDefault(id);
 			overrides = await overrideRepository.GetListAsync(x =>
 				x.SchemeCode == SchemeCode &&
 				x.EmployeeId == employeeId.Value &&
@@ -74,7 +80,7 @@ public class SalaryTemplateEsiContextResolver(
 			overrides,
 			rule.Id,
 			RunPayroll.PayrollEsiContextResolver.CanonicalEsiComponentName)
-		{ CalculationSettings = calculationSettings, PayrollProfile = employeeId.HasValue ? await profileResolver.ResolveAsync(employeeId.Value, monthStart) : null };
+		{ CalculationSettings = calculationSettings, PayrollProfile = profile };
 		return new SalaryTemplateEsiResolution(
 			context,
 			enrollment?.Status == EmployeeStatutoryEnrollmentStatus.RegistrationPending

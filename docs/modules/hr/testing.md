@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-28
+updated_on: 2026-12-31
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -100,6 +100,11 @@ Repeat with the earning and deduction lists visited first.
 Verify the [template read store](architecture.md#payroll-dependency-graph) keeps unit of work interception, tenant isolation and cancellation, and that the following list also skips generic template repositories.
 For ESI and PF, verify that opening configuration and rule lists skips payroll invalidation, archive checks and eligibility history.
 For ESI, check that a disabled preview needs no payroll roster and a configured but empty school still contributes its policies, earnings and treatments to the preview fingerprint.
+Run `EsiAttentionApi_Tests` and `EsiPolicyAvailabilityApi_Tests` to compare the ESIC attention response with the saved impact preview for the same school, operator and month.
+Check a restricted staff scope, disabled calculation, an empty roster with unclassified earnings, a warning alone, several issues for one employee and a missing salary revision.
+The count must match the unfiltered preview summary and the classification flag must match its earning-classification blockers.
+Verify that invalid months and missing View permission fail and that an ineffective assigned policy cannot produce a false all-clear.
+Measure first and repeat attention reads separately from a full staff review on the same fixture.
 Run [CalendarReadActivation_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Calendar/CalendarReadActivation_Tests.cs) alongside calendar audience and group management tests.
 School-wide readers skip group resolution, while scoped readers still need the same employee membership rules and exclusions.
 Check both the calendar list and item details with scoped access.

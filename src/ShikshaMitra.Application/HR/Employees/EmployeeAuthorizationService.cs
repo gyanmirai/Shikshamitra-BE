@@ -29,7 +29,8 @@ public class EmployeeAuthorizationService(
 	public async Task CheckEmployeeAccessAsync(Guid employeeId, bool requireOwnership = false)
 	{
 		var userId = RequireCurrentUserId();
-		var employee = await employeeRepository.GetAsync(employeeId);
+		// Access decisions use employee fields and live stage checks, never documents.
+		var employee = await employeeRepository.GetAsync(employeeId, includeDetails: false);
 		EnsureSameTenant(employee, "Access denied: Cross-tenant access not allowed.");
 
 		var canReadEmployeeList = await CanReadEmployeeListAsync();
@@ -62,7 +63,7 @@ public class EmployeeAuthorizationService(
 
 	public async Task CheckEmployeeModifyAccessAsync(Guid employeeId)
 	{
-		var employee = await employeeRepository.GetAsync(employeeId);
+		var employee = await employeeRepository.GetAsync(employeeId, includeDetails: false);
 		EnsureSameTenant(employee, "Access denied: Cross-tenant modification not allowed.");
 
 		if (!await CanModifyEmployeeListAsync())
@@ -77,7 +78,7 @@ public class EmployeeAuthorizationService(
 	{
 		if (!currentUser.Id.HasValue || !await permissionChecker.IsGrantedAsync(permission))
 			throw new AbpAuthorizationException("Access denied: The required module permission is missing.");
-		var employee = await employeeRepository.GetAsync(employeeId);
+		var employee = await employeeRepository.GetAsync(employeeId, includeDetails: false);
 		EnsureSameTenant(employee, "Access denied: Cross-tenant access not allowed.");
 		await EnsureEmployeeInCurrentUserScopeAsync(employee, nameof(CheckEmployeeScopedPermissionAsync));
 	}
@@ -85,7 +86,7 @@ public class EmployeeAuthorizationService(
 	public async Task CheckEmployeeScopeAccessAsync(Guid employeeId)
 	{
 		var userId = RequireCurrentUserId();
-		var employee = await employeeRepository.GetAsync(employeeId);
+		var employee = await employeeRepository.GetAsync(employeeId, includeDetails: false);
 		EnsureSameTenant(employee, "Access denied: Cross-tenant access not allowed.");
 
 		if (employee.UserId == userId)

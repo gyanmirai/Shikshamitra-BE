@@ -14,8 +14,10 @@ using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Controllers.HR.Payroll;
 using ShikshaMitra.Controllers.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Xunit;
@@ -29,8 +31,22 @@ public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory fa
 	// Includes the payroll and leave overviews, HR delivery history, retry and test email,
 	// optional worked dates confirmed with a leave request payroll approval pages and payment exception decisions.
 	// Salary TDS adds availability and preview under Run Payroll Adjustments.
-	private const int ExpectedEndpointCount = 488;
-	private const string ExpectedSnapshotHash = "46cd58b626acae2acbcda4fa247d644b3d20d88b9a723d5adcff5824c6aecb67";
+	// Saved-month ESIC attention adds one scoped GET alongside the full impact preview.
+	private const int ExpectedEndpointCount = 489;
+	private const string ExpectedSnapshotHash = "652da826b213f40c2e15f0d6d4dc46c9b0261b59bbc397b0fb77612c4f328b37";
+
+	[Theory]
+	[InlineData(typeof(EsiStatutoryController))]
+	[InlineData(typeof(EsiStatutoryAppService))]
+	[TestTier(TestTraits.Tiers.Important)]
+	public void Esi_attention_requires_statutory_view_permission(Type boundary)
+	{
+		var method = boundary.GetMethod(nameof(IEsiStatutoryAppService.GetAttentionAsync), [typeof(string)])!;
+		boundary.IsDefined(typeof(AllowAnonymousAttribute)).ShouldBeFalse();
+		method.IsDefined(typeof(AllowAnonymousAttribute)).ShouldBeFalse();
+		method.GetCustomAttributes<AuthorizeAttribute>().Select(attribute => attribute.Policy)
+			.ShouldContain(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.View);
+	}
 
 	[Theory]
 	[InlineData(typeof(PayrollApprovalController))]

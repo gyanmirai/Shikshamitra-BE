@@ -22,11 +22,12 @@ public class EsiConfigurationResolution_Tests : ShikshaMitraApplicationTestBase<
         {
             firstId = await WithUnitOfWorkAsync(async () => {
                 var resolver = GetRequiredService<EsiPayrollConfigurationResolver>();
-                await resolver.EnsureDefaultAsync();
+                var baseline = Assert.Single(await resolver.HistoryAsync());
                 await resolver.EnsureDefaultAsync();
                 var versions = await GetRequiredService<IRepository<EsiPayrollConfiguration, Guid>>().GetListAsync();
                 versions.Count.ShouldBe(1);
                 var configuration = versions[0];
+                configuration.Id.ShouldBe(baseline.Id);
                 configuration.Enabled.ShouldBeTrue();
                 configuration.RegistrationNumber.ShouldBeNull();
                 configuration.CoveredSince.ShouldBeNull();
@@ -37,12 +38,37 @@ public class EsiConfigurationResolution_Tests : ShikshaMitraApplicationTestBase<
         using (tenant.Change(Guid.NewGuid()))
         {
             await WithUnitOfWorkAsync(async () => {
-                var configuration = await GetRequiredService<EsiPayrollConfigurationResolver>().ResolveAsync(new(2026, 9, 1));
+                var resolver = GetRequiredService<EsiPayrollConfigurationResolver>();
+                var configuration = await resolver.ResolveAsync(new(2026, 9, 1));
                 configuration!.Id.ShouldNotBe(firstId);
                 configuration.Enabled.ShouldBeTrue();
+                var history = Assert.Single(await resolver.HistoryAsync());
+                history.Id.ShouldBe(configuration.Id);
+                history.TenantId.ShouldBe(tenant.Id);
             });
         }
     }
+
+    [Fact]
+    public async Task A_future_only_configuration_does_not_create_a_baseline_for_an_earlier_month()
+    {
+        var school = Guid.NewGuid();
+        using var tenant = GetRequiredService<ICurrentTenant>().Change(school);
+        var scheduled = new EsiPayrollConfiguration(Guid.NewGuid(), school, new(2080, 10, 1),
+            false, null, null, Guid.NewGuid().ToString());
+        await WithUnitOfWorkAsync(async () =>
+        {
+            await GetRequiredService<IRepository<EsiPayrollConfiguration, Guid>>().InsertAsync(scheduled);
+        });
+        await WithUnitOfWorkAsync(async () =>
+        {
+            var resolver = GetRequiredService<EsiPayrollConfigurationResolver>();
+            (await resolver.ResolveAsync(new(2080, 9, 30))).ShouldBeNull();
+            (await resolver.ResolveAsync(new(2080, 10, 1)))!.Id.ShouldBe(scheduled.Id);
+            Assert.Single(await resolver.HistoryAsync()).Id.ShouldBe(scheduled.Id);
+        });
+    }
+
     [Fact]
     public async Task Invalidation_preserves_finalized_slips_even_if_their_snapshot_is_unlocked()
     {

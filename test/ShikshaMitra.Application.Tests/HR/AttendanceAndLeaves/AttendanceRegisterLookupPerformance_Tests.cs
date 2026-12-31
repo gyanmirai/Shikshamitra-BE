@@ -489,7 +489,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			{ LazyServiceProvider = provider };
 		using var services = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(executer)
 			.AddSingleton(calendars).AddSingleton(policies)
-			.AddSingleton(new WorkCalendarHolidayResolver(work, dates, central) { LazyServiceProvider = provider })
+			.AddSingleton(new WorkCalendarHolidayResolver(new(() => work), dates, central) { LazyServiceProvider = provider })
 			.BuildServiceProvider();
 		var lazy = new AbpLazyServiceProvider(services);
 		var holidays = new StaffHolidayReader(central, dates, employees) { LazyServiceProvider = lazy };

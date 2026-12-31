@@ -41,11 +41,19 @@ internal class EsiPayrollWorkflowScenario(ShikshaMitraApiTestFactory factory) : 
 	private const string Configuration = "/api/payroll/statutory-schemes/esi/configuration";
 	internal HttpClient Api => Client;
 
+	internal async Task<DateTime> SchoolMonthAsync()
+	{
+		// Configuration and enrollment take effect in the school's current month.
+		// On the last UTC evening that can already be next month in the school.
+		var settings = await GetAndReadAsync<EsiConfigurationSettingsDto>(Configuration);
+		return DateTime.SpecifyKind(DateTime.ParseExact(settings.SuggestedEffectiveMonth, "yyyy-MM",
+			System.Globalization.CultureInfo.InvariantCulture).AddMonths(-1), DateTimeKind.Utc);
+	}
+
 	internal async Task RegistrationJourneyAsync(string basis, bool activeBeforeEsi)
 	{
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(Factory);
-		var now = DateTime.UtcNow;
-		var month = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+		var month = await SchoolMonthAsync();
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "EsiJourney", dateOfJoining: month);
 		var id = employee.Id;
 		await ConfigureAsync(!activeBeforeEsi);

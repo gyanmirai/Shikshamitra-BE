@@ -33,14 +33,16 @@ public class HrPayrollFinanceBoundary_Tests
 		var read = ConstructorInputs<PayrollSubmissionReader>();
 		var journal = ConstructorInputs<PayrollSubmissionJournal>();
 		var writes = ConstructorInputs<PayrollSubmissionWorkflow>();
-		writes.ShouldContain(typeof(PayrollSubmissionIssuance));
-		writes.ShouldContain(typeof(PayrollSubmissionJournal));
+		writes.ShouldContain(typeof(Lazy<PayrollSubmissionIssuance>));
+		writes.ShouldContain(typeof(Lazy<PayrollSubmissionJournal>));
+		writes.ShouldNotContain(typeof(PayrollSubmissionIssuance));
+		writes.ShouldNotContain(typeof(PayrollSubmissionJournal));
 		journal.ShouldContain(typeof(PayrollSubmissionReader));
 		ConstructorInputs<PayrollReviewSheetSource>().ShouldContain(typeof(PayrollSubmissionReader));
 		var forbidden = new[] { typeof(PayrollSubmissionWorkflow), typeof(PayrollSubmissionIssuance),
 			typeof(PayrollFinanceFunding), typeof(PayrollLockBatchProcessor), typeof(IPayrollFundingV1) };
-		read.Concat(journal).Intersect(forbidden).ShouldBeEmpty();
-		read.ShouldNotContain(typeof(PayrollSubmissionJournal));
+		read.Concat(journal).SelectMany(Dependencies).Intersect(forbidden).ShouldBeEmpty();
+		read.SelectMany(Dependencies).ShouldNotContain(typeof(PayrollSubmissionJournal));
 
 		static Type[] ConstructorInputs<T>() => typeof(T).GetConstructors().Single().GetParameters()
 			.Select(parameter => parameter.ParameterType).ToArray();

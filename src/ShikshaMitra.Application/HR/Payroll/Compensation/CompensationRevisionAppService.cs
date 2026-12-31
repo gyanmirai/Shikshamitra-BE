@@ -25,6 +25,7 @@ public partial class CompensationRevisionAppService(
 	Lazy<PayrollSelfActionGuard> selfActions,
 	IRepository<EmployeeCompensationRevision, Guid> revisionRepository,
 	IRepository<EmployeeCompensationRevisionLine, Guid> lineRepository,
+	IPayrollCompensationReadStore reads,
 	Lazy<IRepository<PayrollRunItemSnapshot, Guid>> payrollSnapshotRepository,
 	Lazy<ISalaryTemplateAppService> salaryTemplateAppService,
 	EmployeeActivationReadinessService activationReadinessService,

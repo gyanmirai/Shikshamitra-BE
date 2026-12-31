@@ -29,7 +29,6 @@ public class EsiConfigurationAppService(HrSchoolClock schoolClock, IRepository<E
 	public async Task<EsiConfigurationSettingsDto> GetAsync()
 	{
 		await AuthorizationService.CheckAsync(EsiPermissions.View);
-		await resolver.EnsureDefaultAsync();
 		return await ReadAsync();
 	}
 	[Authorize(EsiPermissions.Edit), Authorize(EsiPermissions.Activate)]
@@ -89,8 +88,7 @@ public class EsiConfigurationAppService(HrSchoolClock schoolClock, IRepository<E
 	private async Task<EsiConfigurationSettingsDto> ReadAsync()
 	{
 		var currentMonth = (await schoolClock.ReadAsync()).Month;
-		var history = (await configurations.GetListAsync()).OrderByDescending(x => x.EffectiveMonth)
-			.ThenByDescending(x => x.CreationTime).ToList();
+		var history = await resolver.HistoryAsync();
 		return new EsiConfigurationSettingsDto {
 			HasSchoolWideScope = CurrentUser.Id.HasValue &&
 				HrUserScopeAccess.HasHrWideAccess(await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value)),

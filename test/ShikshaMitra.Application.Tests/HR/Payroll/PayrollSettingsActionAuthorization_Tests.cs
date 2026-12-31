@@ -177,7 +177,7 @@ public class PayrollSettingsActionAuthorization_Tests
 	[InlineData(true)]
 	public async Task Compensation_direct_reads_reject_missing_read_grants_before_employee_or_salary_access(bool effective)
 	{
-		var service = CompensationService(null!, null!, Authorization(null));
+		var service = CompensationService(null!, null!, null!, Authorization(null));
 		await Should.ThrowAsync<AbpAuthorizationException>(() => ReadCompensation(service, Guid.NewGuid(), effective));
 	}
 
@@ -192,7 +192,7 @@ public class PayrollSettingsActionAuthorization_Tests
 		var access = Substitute.For<IEmployeeAuthorizationService>();
 		var failure = new BusinessException("synthetic-compensation-scope-denied");
 		access.CheckEmployeeScopeAccessAsync(employee).Returns(Task.FromException(failure));
-		var service = CompensationService(null!, access, Authorization(permission));
+		var service = CompensationService(null!, null!, access, Authorization(permission));
 		(await Should.ThrowAsync<BusinessException>(() => ReadCompensation(service, employee, effective))).ShouldBeSameAs(failure);
 		await access.Received(1).CheckEmployeeScopeAccessAsync(employee);
 	}
@@ -207,22 +207,25 @@ public class PayrollSettingsActionAuthorization_Tests
 		var employee = Guid.NewGuid();
 		var access = Substitute.For<IEmployeeAuthorizationService>();
 		var repository = Substitute.For<IRepository<EmployeeCompensationRevision, Guid>>();
+		var reads = Substitute.For<IPayrollCompensationReadStore>();
 		var reached = new InvalidOperationException("synthetic-repository-boundary");
 		repository.GetQueryableAsync().Returns(Task.FromException<System.Linq.IQueryable<EmployeeCompensationRevision>>(reached));
+		reads.HistoryAsync(employee).Returns(Task.FromException<List<EmployeeCompensationRevision>>(reached));
 		var provider = Authorization(permission);
-		var service = CompensationService(repository, access, provider);
+		var service = CompensationService(repository, reads, access, provider);
 		(await Should.ThrowAsync<InvalidOperationException>(() => ReadCompensation(service, employee, effective))).ShouldBeSameAs(reached);
 		await access.Received(1).CheckEmployeeScopeAccessAsync(employee);
 		var authorization = provider.LazyGetRequiredService<IAuthorizationService>();
 		authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>()).Returns(Task.FromResult(AuthorizationResult.Failed()));
 		await Should.ThrowAsync<AbpAuthorizationException>(() => ReadCompensation(service, employee, effective));
 		await access.Received(1).CheckEmployeeScopeAccessAsync(employee);
-		await repository.Received(1).GetQueryableAsync();
+		await repository.Received(effective ? 1 : 0).GetQueryableAsync();
+		await reads.Received(effective ? 0 : 1).HistoryAsync(employee);
 	}
 
 	private static CompensationRevisionAppService CompensationService(IRepository<EmployeeCompensationRevision, Guid> repository,
-		IEmployeeAuthorizationService access, AbpLazyServiceProvider provider) =>
-		new(null!, repository, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, access, null!, null!, null!) { LazyServiceProvider = provider };
+		IPayrollCompensationReadStore reads, IEmployeeAuthorizationService access, AbpLazyServiceProvider provider) =>
+		new(null!, repository, null!, reads, null!, null!, null!, null!, null!, null!, null!, null!, null!, access, null!, null!, null!) { LazyServiceProvider = provider };
 
 	private static Task ReadCompensation(CompensationRevisionAppService service, Guid employee, bool effective) =>
 		effective ? service.GetEffectiveAsync(employee, new DateTime(2026, 10, 1)) : service.GetListAsync(employee);

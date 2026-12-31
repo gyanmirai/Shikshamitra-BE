@@ -9,6 +9,7 @@ using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Fees.Settings.ChargeCategories;
+using ShikshaMitra.Finance.Fees.Settings.Dtos;
 using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms.Dtos;
@@ -23,6 +24,40 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 public partial class FeeStructureAppService_CollectionPolicy_Tests
 {
 	[Fact]
+	public async Task Receipt_book_create_and_detail_project_academic_labels_without_loading_the_hierarchy()
+	{
+		using var reviewer = Reviewer();
+		using var tenant = _currentTenant.Change(TestTenantId);
+		var (yearId, standardId, metadataId, _) = await SeedStandardAsync();
+		var metadata = await _metadataRepo.GetAsync(metadataId);
+		var standard = await _standardRepo.GetAsync(standardId);
+		var service = GetRequiredService<IReceiptBookAppService>();
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			using var reads = new FinanceSettingsReadCapture(db.Database.GetDbConnection());
+			var created = await service.CreateAsync(yearId, new ReceiptBookCreateRequest
+			{
+				Name = "Projected receipt book", BoardId = metadata.AcademicBoardId!.Value,
+				MediumId = metadata.AcademicMediumId!.Value, MediumStageId = standard.EducationMediumStageId,
+				Prefix = "TEST", Suffix = "", StartingNumber = 1, EndingNumber = 100, Description = "Projection regression"
+			});
+			var fetched = await service.GetAsync(created.Id);
+			fetched.Id.ShouldBe(created.Id);
+			fetched.Name.ShouldBe("Projected receipt book");
+			fetched.BoardName.ShouldNotBeNullOrWhiteSpace();
+			fetched.MediumName.ShouldNotBeNullOrWhiteSpace();
+			fetched.MediumStageName.ShouldNotBeNullOrWhiteSpace();
+			fetched.BoardName.ShouldBe(created.BoardName);
+			fetched.MediumName.ShouldBe(created.MediumName);
+			fetched.MediumStageName.ShouldBe(created.MediumStageName);
+			var commands = reads.Commands.Where(sql => sql.Contains("FROM \"Finance_ReceiptBooks\"", StringComparison.Ordinal)).ToList();
+			commands.Count.ShouldBe(2);
+			commands.ShouldNotContain(sql => sql.Contains("ExtraProperties", StringComparison.Ordinal));
+		});
+	}
+
+	[Fact]
 	public async Task Optimized_reads_preserve_customized_schedule_publication_evidence_and_revision_pins()
 	{
 		using var reviewer = Reviewer();
@@ -35,7 +70,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		line.ScheduleMode = ScheduleMode.Customized;
 		line.InstallmentOverrides = [new ScheduleOverrideDto {
 			SourcePaymentTermInstallmentId = installment.Id, Sequence = installment.Sequence,
-			Name = installment.Name, DueDate = installment.DueDate.AddDays(2)
+			Name = installment.Name, DueDate = installment.DueDate!.Value.AddDays(2)
 		}];
 		var draft = await _feeStructures.CreateAsync(metadata, new() { StandardId = standard, StandardFeeStructures = candidate });
 		var preview = await _feeStructures.PreviewAsync(new() {
@@ -43,8 +78,17 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		});
 		preview.Errors.ShouldBeEmpty();
 		preview.Schedules.Single().Installments.Sum(x => x.CalculatedAmount).ShouldBe(1000m);
-		preview.Schedules.Single().Installments.First().DueDate.ShouldBe(installment.DueDate.AddDays(2));
-		var published = await _feeStructures.PublishAsync(draft.Id, new() { ConcurrencyStamp = draft.ConcurrencyStamp });
+		preview.Schedules.Single().Installments.First().DueDate.ShouldBe(installment.DueDate!.Value.AddDays(2));
+		FeeStructureCreateResponse published = null!;
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			using var reads = new FinanceSettingsReadCapture(db.Database.GetDbConnection());
+			published = await _feeStructures.PublishAsync(draft.Id, new() { ConcurrencyStamp = draft.ConcurrencyStamp });
+			var metadataReads = reads.Commands.Where(sql => sql.Contains("FROM \"Finance_FeeStructureMetadatas\"", StringComparison.Ordinal)).ToList();
+			metadataReads.ShouldNotBeEmpty();
+			metadataReads.ShouldNotContain(sql => sql.Contains("ExtraProperties", StringComparison.Ordinal));
+		});
 		published.PublicationReview.ShouldNotBeNull();
 		var persisted = (await _feeStructures.GetByStandardAsync(standard)).StandardFeeStructures.Single(x => x.Id == published.Id);
 		JsonSerializer.Serialize(persisted.PublicationReview).ShouldBe(JsonSerializer.Serialize(published.PublicationReview));
@@ -53,7 +97,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		revision.FeeHeads.Single().Amount.ShouldBe(1000m);
 		revision.FeeHeads.Single().PaymentTermVersionId.ShouldBe(line.PaymentTermVersionId);
 		revision.FeeHeads.Single().ScheduleMode.ShouldBe(ScheduleMode.Customized);
-		revision.FeeHeads.Single().InstallmentOverrides.First().DueDate.ShouldBe(installment.DueDate.AddDays(2));
+		revision.FeeHeads.Single().InstallmentOverrides.First().DueDate.ShouldBe(installment.DueDate!.Value.AddDays(2));
 		revision.CollectionPolicyVersionId.ShouldBe(published.CollectionPolicyVersionId);
 		revision.PublicationReview.ShouldBeNull();
 	}

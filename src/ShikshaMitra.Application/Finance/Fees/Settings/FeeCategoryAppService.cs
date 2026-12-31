@@ -218,21 +218,28 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 			"totalFeeHeads" => descending ? query.OrderByDescending(x => headQuery.Count(h => h.FeeCategoryId == x.Id)).ThenBy(x => x.Id) : query.OrderBy(x => headQuery.Count(h => h.FeeCategoryId == x.Id)).ThenBy(x => x.Id),
 			_ => query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id)
 		};
-		query = query
-					 .Skip((page - 1) * pageSize)
-					 .Take(pageSize);
+		var items = await AsyncExecuter.ToListAsync(FeeCategoryReadPlans.Page(query, page, pageSize));
+		var categoryIds = items.Select(x => x.Id).ToArray();
+		if (categoryIds.Length > 0)
+		{
+			var allHeads = await AsyncExecuter.ToListAsync(FeeCategoryReadPlans.Heads(headQuery,
+				await feeCategoryRepository.GetQueryableAsync(),
+				await incomeCategoryRepository.GetQueryableAsync(),
+				await accountHeadRepository.GetQueryableAsync(), categoryIds));
+			var dependencies = await dependencyQuery.GetAsync(allHeads.Select(x => x.Id));
+			foreach (var head in allHeads)
+			{
+				head.Dependencies = dependencies[head.Id];
+				head.IsUsedInDownstream = head.Dependencies.IsBlocked;
+			}
 
-		var categories = await feeCategoryRepository.AsyncExecuter.ToListAsync(query);
-		var categoryIds = categories.Select(x => x.Id).ToList();
-
-		var allHeads = await feeHeadRepository.AsyncExecuter.ToListAsync(
-			headQuery.Where(x => categoryIds.Contains(x.FeeCategoryId))
-		);
-
-		var responseContext = await LoadResponseContextAsync(allHeads);
-		var headsByCategory = allHeads.ToLookup(x => x.FeeCategoryId);
-		var items = categories.Select(category =>
-			MapToResponse(category, headsByCategory[category.Id], responseContext)).ToList();
+			var headsByCategory = allHeads.ToLookup(x => x.FeeCategoryId);
+			foreach (var category in items)
+			{
+				category.FeeHeads = headsByCategory[category.Id].ToList();
+				category.IsUsedInDownstream = category.FeeHeads.Any(x => x.IsUsedInDownstream);
+			}
+		}
 
 		return new FeeCategoryListResponse
 		{
@@ -276,10 +283,12 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 				.WithData("Ids", string.Join(",", unknownHeadIds));
 		}
 		var incomingIds = input.FeeHeads.Where(x => x.Id.HasValue).Select(x => x.Id!.Value).ToHashSet();
-		var usedFeeHeadIds = await GetUsedFeeHeadIdsAsync(existingHeads.Select(x => x.Id).ToList());
-		foreach (var removed in existingHeads.Where(x => !incomingIds.Contains(x.Id)))
+		var existingDependencies = await dependencyQuery.GetAsync(existingHeads.Select(x => x.Id));
+		var usedFeeHeadIds = existingDependencies.Where(x => x.Value.IsBlocked).Select(x => x.Key).ToHashSet();
+		var removedHeads = existingHeads.Where(x => !incomingIds.Contains(x.Id)).ToList();
+		foreach (var removed in removedHeads)
 		{
-			var dependencies = (await dependencyQuery.GetAsync([removed.Id]))[removed.Id];
+			var dependencies = existingDependencies[removed.Id];
 			if (dependencies.IsBlocked)
 				throw FeeHeadDependencyQuery.Blocked(FinanceFeeHeadErrorCodes.CannotDeleteInUse, removed.Name, dependencies);
 		}
@@ -333,7 +342,6 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 			}
 		}
 
-		var removedHeads = existingHeads.Where(x => !incomingIds.Contains(x.Id)).ToList();
 		if (removedHeads.Count > 0)
 		{
 			var removalDependencies = await dependencyQuery.GetAsync(removedHeads.Select(x => x.Id));

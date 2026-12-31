@@ -60,6 +60,7 @@ public class QuestionBankItem : FullAuditedAggregateRoot<Guid>, IMultiTenant, IU
 
     public QuestionBankItem(Guid id, Guid? tenantId, Guid academicYearId, Guid standardId, Guid subjectId, string questionText, QuestionType questionType, DifficultyLevel difficultyLevel, decimal marks, Guid createdByTeacherId, QuestionVisibility visibility) : this()
     {
+        Id = id;
         TenantId = tenantId;
         AcademicYearId = academicYearId;
         StandardId = standardId;

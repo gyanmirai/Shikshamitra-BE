@@ -12,14 +12,14 @@ public partial class LibraryMemberAppService
 	{
 		var ids = (await libraryAccess.GetPersonMemberIdsAsync(memberId)).ToArray();
 		var context = await libraryAccess.GetContextAsync();
-		return (await loanScope.GetReadableLoansAsync(context.UserScope)).Where(row => Enumerable.Contains(ids, row.MemberId));
+		return (await loanScope.Value.GetReadableLoansAsync(context.UserScope)).Where(row => Enumerable.Contains(ids, row.MemberId));
 	}
 
 	private async Task<IQueryable<BookReservation>> GetMemberRequestQueryAsync(Guid memberId)
 	{
 		var ids = (await libraryAccess.GetPersonMemberIdsAsync(memberId)).ToArray();
 		var context = await libraryAccess.GetContextAsync();
-		return (await requestScope.GetReadableRequestsAsync(context.UserScope)).Where(row =>
+		return (await requestScope.Value.GetReadableRequestsAsync(context.UserScope)).Where(row =>
 			row.CanonicalMemberId.HasValue && Enumerable.Contains(ids, row.CanonicalMemberId.Value) ||
 			!row.CanonicalMemberId.HasValue && Enumerable.Contains(ids, row.MemberId));
 	}
@@ -29,9 +29,9 @@ public partial class LibraryMemberAppService
 		if (issues.Count == 0) return [];
 		var copyIds = issues.Where(row => row.BookCopyId != Guid.Empty).Select(row => row.BookCopyId).Distinct().ToArray();
 		var legacyAccessions = issues.Where(row => row.BookCopyId == Guid.Empty).Select(row => row.AccessionNumber.Trim().ToUpperInvariant()).Distinct().ToArray();
-		var copyQuery = await bookCopyRepository.GetQueryableAsync();
-		var books = (await bookRepository.GetQueryableAsync()).Where(row => row.TenantId == CurrentTenant.Id);
-		var categories = (await bookCategoryRepository.GetQueryableAsync()).Where(row => row.TenantId == CurrentTenant.Id);
+		var copyQuery = await inventory.GetCopiesAsync();
+		var books = await inventory.GetBooksAsync();
+		var categories = await inventory.GetCategoriesAsync();
 		var copies = await AsyncExecuter.ToListAsync(
 			from copy in copyQuery
 			where copy.TenantId == CurrentTenant.Id &&

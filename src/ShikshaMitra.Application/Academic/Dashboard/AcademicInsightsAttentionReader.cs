@@ -48,6 +48,18 @@ public class AcademicInsightsAttentionReader(DailyTimetableReader timetable,
     private async Task<List<AcademicInsightAttentionItemDto>> ReadDailyItemsAsync(AcademicInsightsContext context,
         DateOnly date, DateTime now, bool canReadTimetable, bool canReadLessonLogs)
     {
+        var counts = await ReadDailyCountsByDivisionAsync(context, date, now, canReadTimetable, canReadLessonLogs);
+        var items = new List<AcademicInsightAttentionItemDto>(2);
+        if (counts.Uncovered != null)
+            items.Add(new("uncoveredPeriods", counts.Uncovered.Values.Sum()));
+        if (counts.MissingLogs != null)
+            items.Add(new("missingLessonLogs", counts.MissingLogs.Values.Sum()));
+        return items;
+    }
+
+    internal async Task<(Dictionary<Guid, int>? Uncovered, Dictionary<Guid, int>? MissingLogs)> ReadDailyCountsByDivisionAsync(
+        AcademicInsightsContext context, DateOnly date, DateTime now, bool canReadTimetable, bool canReadLessonLogs)
+    {
         var input = context.Input;
         var schedule = await timetable.ReadLessonLogHeatmapAsync(new DailyTimetableInput
         {
@@ -56,13 +68,14 @@ public class AcademicInsightsAttentionReader(DailyTimetableReader timetable,
         }, context.TenantId);
         var allowedDivisions = context.DivisionIds.ToHashSet();
         var scopedSchedule = schedule.Where(row => allowedDivisions.Contains(row.DivisionId)).ToList();
-        var items = new List<AcademicInsightAttentionItemDto>(2);
+        Dictionary<Guid, int>? uncovered = null;
+        Dictionary<Guid, int>? missing = null;
         if (canReadTimetable)
         {
-            var uncovered = (await leaveCoverage.ApplyAsync(scopedSchedule, date)).SelectMany(row => row.Periods)
-                .Count(period => period.Kind == "period" && period.End.UtcDateTime > now &&
-                    (period.CoverageStatus == "uncovered" || period.CoverNeedsReview));
-            items.Add(new("uncoveredPeriods", uncovered));
+            uncovered = (await leaveCoverage.ApplyAsync(scopedSchedule, date)).GroupBy(row => row.DivisionId)
+                .ToDictionary(group => group.Key, group => group.SelectMany(row => row.Periods)
+                    .Count(period => period.Kind == "period" && period.End.UtcDateTime > now &&
+                        (period.CoverageStatus == "uncovered" || period.CoverNeedsReview)));
         }
 
         if (canReadLessonLogs)
@@ -71,10 +84,14 @@ public class AcademicInsightsAttentionReader(DailyTimetableReader timetable,
             {
                 Date = date, AcademicYearId = input.AcademicYearId, AcademicMediumId = input.EducationMediumId
             }, context.TenantId, scopedSchedule, now);
-            var missing = heatmap.Rows.Sum(row => row.Periods.Count(period => period.Status == "missing"));
-            items.Add(new("missingLessonLogs", missing));
+            var timetableDivisions = scopedSchedule.Where(row => row.TimetableId.HasValue)
+                .GroupBy(row => row.TimetableId!.Value).ToDictionary(group => group.Key, group => group.First().DivisionId);
+            missing = heatmap.Rows.SelectMany(row => row.Periods)
+                .Where(period => period.Status == "missing" && timetableDivisions.ContainsKey(period.Key.TimetableId))
+                .GroupBy(period => timetableDivisions[period.Key.TimetableId])
+                .ToDictionary(group => group.Key, group => group.Count());
         }
 
-        return items;
+        return (uncovered, missing);
     }
 }

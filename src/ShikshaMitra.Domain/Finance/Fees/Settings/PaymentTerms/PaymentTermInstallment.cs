@@ -29,8 +29,8 @@ public class PaymentTermInstallment : Entity<Guid>
 	/// <summary>Date on which the demand for this installment is raised.</summary>
 	public DateTime DemandDate { get; private set; }
 
-	/// <summary>Date by which this installment must be paid.</summary>
-	public DateTime DueDate { get; private set; }
+	/// <summary>Payment deadline, if configured.</summary>
+	public DateTime? DueDate { get; private set; }
 
 	/// <summary>Share of the fee-head annual amount (0–100, exclusive of 0).</summary>
 	public decimal AllocationPercentage { get; private set; }
@@ -67,7 +67,7 @@ public class PaymentTermInstallment : Entity<Guid>
 		DateTime coverageStartDate,
 		DateTime coverageEndDate,
 		DateTime demandDate,
-		DateTime dueDate,
+		DateTime? dueDate,
 		decimal allocationPercentage,
 		bool demandEnabled,
 		bool reminderEnabled,
@@ -81,7 +81,7 @@ public class PaymentTermInstallment : Entity<Guid>
 		CoverageStartDate = coverageStartDate.Date;
 		CoverageEndDate = coverageEndDate.Date;
 		DemandDate = demandDate.Date;
-		DueDate = dueDate.Date;
+		DueDate = dueDate?.Date;
 		AllocationPercentage = allocationPercentage;
 		DemandEnabled = demandEnabled;
 		ReminderEnabled = reminderEnabled;
@@ -100,7 +100,7 @@ public class PaymentTermInstallment : Entity<Guid>
 		DateTime coverageStartDate,
 		DateTime coverageEndDate,
 		DateTime demandDate,
-		DateTime dueDate,
+		DateTime? dueDate,
 		decimal allocationPercentage,
 		bool demandEnabled,
 		bool reminderEnabled,
@@ -113,7 +113,7 @@ public class PaymentTermInstallment : Entity<Guid>
 		CoverageStartDate = coverageStartDate.Date;
 		CoverageEndDate = coverageEndDate.Date;
 		DemandDate = demandDate.Date;
-		DueDate = dueDate.Date;
+		DueDate = dueDate?.Date;
 		AllocationPercentage = allocationPercentage;
 		DemandEnabled = demandEnabled;
 		ReminderEnabled = reminderEnabled;

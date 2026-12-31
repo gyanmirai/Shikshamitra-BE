@@ -3,7 +3,7 @@ module: library
 domain: testing
 content_type: Troubleshooting
 status: canonical
-updated_on: 2026-11-20
+updated_on: 2026-12-31
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -40,6 +40,31 @@ Use these tests as the first backend validation set.
 | Rollover calendar, policy state, original loan and authority | `dotnet test test/ShikshaMitra.Application.Tests --filter 'LibraryRolloverPreview_Tests|Carry_Forward_Return'` |
 
 With the isolated PostgreSQL fixture configured, run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter Migrated_Postgres_Stock_Import_Should_Roll_Back` for an actual HTTP import. It checks denied actions, full rollback after a late write failure, concurrent accepted retry, linked receipt evidence and migration rollback protection.
+
+## First Library reads
+
+Run the catalogue, dashboard and member charge tests together when changing how read services are constructed.
+Run `LibraryFirstRead_Tests` with assessment and settlement projections and the catalogue configuration and membership repositories blocked.
+Check that the dashboard and roster agree when the school confirms its own timezone and when the setting becomes invalid.
+Include `Dashboard_With_Stock_And_No_Activity` to check that inventory reads group rows in the database and omit title details and settlement joins on an inactive catalogue.
+Compare first use and repeat requests on empty, active and high-history schools.
+Check category and section totals, the seven school days, ambiguous legacy accessions, live hold deadlines, popular titles and exact Finance amounts separately.
+
+```powershell
+dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~LibraryFirstRead_Tests|FullyQualifiedName~LibraryCatalogueReadAuthority_Tests|FullyQualifiedName~Dashboard_Finance_Position_Should_|FullyQualifiedName~LibraryFinanceExternalReceivable_Tests.Member_Charge_"
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~LibraryDashboardFinanceApi_Tests|FullyQualifiedName~LibraryCatalogueConfiguredBookApi_Tests"
+```
+
+The catalogue test switches between two schools with matching titles and borrowers and checks copies, open loans and subsequent detail reads.
+Dashboard cases verify the aggregate with Finance detail construction blocked.
+Member charge cases check exact amounts and one bounded detail read for each populated page.
+
+Use separate fresh API processes for Overview, Books, Members and for Books, Members, Overview.
+Measure the complete responses and the first subsequent book, member and charge details separately.
+Check the counts, current school, grants and balance evidence on each run.
+Keep controller construction, API latency and time to usable browser content separate.
+The two-school catalogue and roster case also checks the loan and charge identifiers in each school after changing the current tenant.
+Run the recorded-scope, rollover and Finance consumer tests when changing the shared circulation query roots.
 
 ## Catalogue configuration checks
 
@@ -125,7 +150,8 @@ HTTP cases exercise the existing header-based permission harness separately from
 Alert cases retain real full-cash and bank-reservation evidence, genuine unposted/old-source review states, unchanged source snapshots and the UTC/Honolulu boundary.
 The missing/HR-only clock case is a negative control: collectible money remains actionable while financial overdue classification stays unavailable.
 The large native case also reads the public Dashboard under its own action, with an explicitly configured Library UTC day, eight exact totals and financial alert counts.
-Its HTTP SQL capture checks three grouped financial commands, their actual 30-second timeouts and a query shape independent of the 500/2,500 population.
+Its HTTP SQL capture checks one authorized charge existence query followed by one grouped financial query shared by the summary and alerts.
+Both commands keep the ordinary 30-second timeout and a query shape independent of the 500/2,500 population.
 
 Member charge cases exercise stored assessment years, moved student and employee scope, canonical and alias IDs, old local declarations, stable copy identity and the application's real current grant.
 They compare canonical detail reads for one and twenty returned rows, and a native API workflow checks settled cash, page metadata, permission denials and accepted snapshot preservation.

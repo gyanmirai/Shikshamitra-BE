@@ -1,4 +1,4 @@
-﻿---
+---
 module: finance
 domain: api
 content_type: Reference
@@ -99,7 +99,7 @@ rechecks eligibility and updates the reservation in its transaction.
 
 ## Finance Dashboard
 
-Both reads require `ShikshaMitra.Module.Finance.Dashboard`, an active school identity, and access to
+These reads require `ShikshaMitra.Module.Finance.Dashboard`, an active school identity, and access to
 `academicYearId`. Source view grants govern which sections are returned. Student and fee-account
 rows follow the caller's academic scope, including eligible historical enrollments.
 Overview `reviewWork` reports the actor's review counts by feature for the selected academic year.
@@ -109,6 +109,9 @@ It applies the same reporting and action rules as the review-filtered worklists.
 | --- | --- | --- |
 | `GET /api/finance/dashboard/overview` | Fee Collection View for balances. Charges View for separate charges. Refund and Concession View for their respective worklists. | Current unpaid fee principal, overdue principal, balances by class, and open requests. Optional inclusive `from` and `to` dates filter by due date for balances and submission date for requests. Supply both dates together. |
 | `GET /api/finance/dashboard/activity` | Fee Collection View for receipts. Income and Expense View for their respective totals. | Confirmed fee-only amounts by receipt date, recorded payment-method amounts, and recognized accounts entries for inclusive `from` and `to` dates. Unassigned accounts entries require year-wide scope. |
+| `GET /api/finance/dashboard/checklist` | Owning request View and applicable Approve/Reject permissions, or Refund View and Process for payouts. | Reviewable charge, concession, adjustment and refund requests, and approved refund payouts, created within inclusive `from` and `to` dates. Uses the same authorized reviewer and academic-year scope as overview queues. |
+
+The phase-two administrator dashboard requests `roleView=true&includeDetails=true` on the annual overview. The optional `balances.details` contains net assigned principal and applied payment amounts grouped by academic class, fee head, and installment due month, including settled obligations. Recorded correction amounts and pending request amounts use the owning workflow's view authorization and applicable student scope. Activity additionally returns pending provisional fee receipt totals, recognized account activity by school-local month, and income / expense amounts by transaction category. Amounts unavailable to the caller are null.
 
 The optional `boardId`, `mediumId`, `classId` and `divisionId` values narrow fee payer queries within the
 already authorized academic scope. Selected fee scope applies to balances, receipts, payment
@@ -460,6 +463,8 @@ Fee Category archive and deletion share the tenant transaction reference lock wi
 
 Fee Head status changes reject an archived parent category with `Finance:FeeHead:010007` (restore the category before changing status). This rejects both activation and deactivation; active-head lookups also exclude archived categories.
 
+Nested Fee Category heads and `GET /api/fee-heads/active` use ascending fee head creation time, with ID as a tie-breaker. The active lookup groups heads by category name so the Fee Structure picker can preserve the same order within each category.
+
 Charge endpoints and exact permissions are documented in [Charge management end to end](./references/charge-management-end-to-end.md). The current base route is `api/charges`, with Add, View, Update, Approve, Reject, and Delete action permissions. The reference also records current contract defects: academic-year filtering is not consistently applied, row-level caller scope is incomplete, and the API has no charge-specific correction/refund or command concurrency contract. Do not treat those gaps as supported behavior.
 
 Payment-term requests and responses serialize lifecycle, version, holiday-shifting, demand-generation, and initial-demand enums by name. For example, `demandGenerationRule` uses `OnInstallmentStartDate`, `XDaysBeforeDue`, `OnDueDate`, or `SpecificDate`; numeric enum values are not the canonical wire representation.
@@ -481,7 +486,7 @@ The server partitions the authoritative board window, allocates exactly 100% wit
 Template offsets are capped at 365 days and the smallest generated start-to-due gap; rejected offsets include that global maximum, including zero for same-day due dates.
 The preview does not persist data; the returned installment DTOs may be reviewed, edited, and submitted through the ordinary create/update contract.
 
-Create, update, publish, template preview and resolved fee-structure customization reject invoice dates before their installment start or after their payment due date. Coverage and schedule events must remain within the selected board's academic period. `XDaysBeforeDue` requires an integer of at least one day and at most the smallest start-to-due gap across installments. Errors `Finance:PaymentTerm:000040` (invoice before start) and `:000041` (offset exceeds maximum) identify the violated rule; save-time errors identify the affected installment, and offset errors include `Maximum` and `Actual`. Dates inside the valid range may precede today for backfilled terms. Due dates after coverage end remain supported within the board period. Existing published snapshots are not rewritten.
+Create, update, publish, template preview and resolved fee-structure customization reject invoice dates before their installment start or after a configured payment due date. The installment request and response `dueDate` is nullable. Exactly one installment may omit its due date; every installment in a multiple-installment schedule requires it. `OnDueDate` and `XDaysBeforeDue` require a configured date; violations use `Finance:PaymentTerm:DueDateRequired`. No due date is synthesized. Coverage and schedule events must remain within the selected board's academic period. `XDaysBeforeDue` requires an integer of at least one day and at most the smallest start-to-due gap across installments. Errors `Finance:PaymentTerm:000040` (invoice before start) and `:000041` (offset exceeds maximum) identify the violated rule; save-time errors identify the affected installment, and offset errors include `Maximum` and `Actual`. Dates inside the valid range may precede today for backfilled terms. Due dates after coverage end remain supported within the board period. Existing published snapshots are not rewritten.
 
 Concession Type settings use `GET/POST api/{academicYearId}/concession-types`, `GET/PUT/DELETE api/concession-types/{id}`, `PATCH api/concession-types/{id}/status`, `GET api/concession-types/{id}/versions`, and `GET api/concession-types/document-defaults`. The paged versions endpoint returns the audited action, actor, timestamp, version number, and changed business fields. Administrative lists pass `includeInactive=true`; request creation omits it so only active types are returned. Document contracts use `documentName`, `maxFileSizeBytes`, `acceptedFormats`, and `isRequired`. Active records and used records cannot be deleted; deletion is allowed only after deactivation and while unused. The list exposes `openRequestCount`. Archive removes the type from new request choices. Existing draft and pending requests retain their selected type and can continue through the existing checks. Duplicate normalized names, edits to used document definitions, and missing deactivation reasons return stable business errors. `POST api/concession-request/types/{concessionTypeId}/documents/{documentId}/file` accepts multipart `File` and validates the selected definition's size, extension, MIME type, and file signature before storage. It returns an opaque staged route; `GET api/concession-request/staged-documents/{uploadId}/file` works only for the uploader while the receipt remains unattached and unexpired. Attached evidence is downloaded through `GET api/concession-request/{id}/documents/{documentId}/file`, which requires `ViewDocument` and repeats student-scope validation. Concession responses never expose the underlying shared-storage identifier.
 
@@ -619,6 +624,15 @@ Staff submissions outside the administrator creation path enter
 `Pending`. See the [administrator approval contract](./references/admin-request-auto-approval-contract.md).
 
 Accounts settings use `Finance.Accounts.Settings.{IncomeCategory|ExpenseCategory|BankAccount}.{View|Add|Edit|ChangeStatus|Delete}`.
+
+Bank account create and update accept one optional `document: { fileName, content }` with base64-encoded bytes.
+Allowed formats are PDF, DOCX, PNG and JPEG, up to 5 MB, validated on the server.
+Updates that omit the document preserve it. An update with `removeDocument: true` clears it.
+The account detail response returns document metadata; the bank account list does not return the document.
+`GET /api/bank-accounts/{id}/document` returns `{ document: { fileName, contentType, size } | null }`.
+`GET /api/bank-accounts/{id}/document/file` downloads the current attachment.
+Both document reads require Bank Account View and the account's tenant and academic-year scope.
+Uploads are stored in a dedicated database-backed blob container and use the existing Add/Edit permissions and account settings transaction.
 Each action is independent; module visibility and Add do not authorize Edit or ChangeStatus.
 Authenticated requests to `/api/account-heads`, including former options and CRUD routes, return HTTP 410. Category head lookups return empty options for authorized category editors. Income and Expense Category requests accept name, description, optional tags, and concurrency stamps; they do not require or accept a new Account Head mapping. Internal codes are generated on create and existing historical metadata is preserved.
 

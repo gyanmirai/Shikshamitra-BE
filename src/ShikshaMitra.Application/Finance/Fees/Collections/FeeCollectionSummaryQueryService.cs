@@ -44,6 +44,14 @@ public partial class FeeCollectionSummaryQueryService(
 	{
         var tableQuery = ShikshaMitra.Finance.Common.FinanceTableQuery.Parse(input.Filters, null,
             input.SortBy, input.SortOrder, TableColumns);
+		if (input.StudentRecordsOnly && tableQuery.SortBy == "pendingFees" && tableQuery.Filters.Count == 0 &&
+			!input.Status.HasValue && string.IsNullOrWhiteSpace(input.Sorting))
+		{
+			var (pagePayers, singleAccountStudents, rosterAccountStudents, pageTotalCount) =
+				await BuildPendingSortedRosterAsync(input, tableQuery.Descending, cancellationToken);
+			await PopulateBalancesAsync(input, pagePayers, singleAccountStudents, rosterAccountStudents, cancellationToken);
+			return new PagedResultDto<FeeCollectionSummaryItemDto>(pageTotalCount, MapToDto(pagePayers));
+		}
 		// The ordinary list is ordered by payer identity, so only its visible page needs balance work.
 		// Derived amount/status filters and sorts still calculate the complete scoped set first.
 		if (tableQuery.Filters.Count == 0 && !input.Status.HasValue && tableQuery.SortBy is null &&

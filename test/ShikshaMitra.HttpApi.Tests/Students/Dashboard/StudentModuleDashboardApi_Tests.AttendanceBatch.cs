@@ -15,6 +15,7 @@ using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.Divisions;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.MultiTenancy;
 using Volo.Abp.Security.Claims;
 using Xunit;
 
@@ -101,6 +102,23 @@ public partial class StudentModuleDashboardApi_Tests
 			ranged.Count.ShouldBe(2);
 			rangeQueries.Count.ShouldBe(counts[0]);
 			_output.WriteLine($"Range register projection: {ranged.Count} dates / {rangeQueries.Count} SQL reads");
+			// Reuse the exact identifiers and reader after a school switch in this unit of work.
+			var snapshots = services.GetRequiredService<IStudentAttendanceSnapshotReader>();
+			var local = await snapshots.ReadRegistersAsync(year.Id, [paths[0].DivisionId], date, date);
+			local.Headers.Single().Id.ShouldBe(dayHeader.Id);
+			local.Candidates.Single().Id.ShouldBe(members[0].Id);
+			local.Observations.Single().AttendanceDayId.ShouldBe(dayHeader.Id);
+			using (services.GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid()))
+			{
+				var foreign = await snapshots.ReadRegistersAsync(year.Id, [paths[0].DivisionId], date, date);
+				foreign.Headers.ShouldBeEmpty();
+				foreign.Candidates.ShouldBeEmpty();
+				foreign.Observations.ShouldBeEmpty();
+				var otherCalendar = await snapshots.ReadCalendarAsync(year.Id, [Factory.SeededMediumId], date, date);
+				otherCalendar.Calendars.ShouldBeEmpty();
+				otherCalendar.Days.ShouldBeEmpty();
+				otherCalendar.Settings.ShouldBeEmpty();
+			}
 			await calendarDays.DeleteAsync(d => d.AcademicCalendarId == calendar.Id, true); await calendars.DeleteAsync(calendar, true);
 		});
 	}

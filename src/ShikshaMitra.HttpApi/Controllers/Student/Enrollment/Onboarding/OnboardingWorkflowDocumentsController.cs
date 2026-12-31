@@ -42,4 +42,9 @@ public class OnboardingWorkflowDocumentsController(IOnboardingWorkflowDocumentsA
 	[Authorize(Permissions.StudentOnboarding.Edit)]
 	[Authorize(Permissions.AdmissionDocuments.Review)]
 	public async Task<Result<AdmissionDocumentVerificationDto>> ReviewAsync(Guid id, Guid evidenceId, AdmissionDocumentReviewInput input) => Result.Success(await service.ReviewAsync(id, evidenceId, input));
+
+	[HttpPost("{stageId:guid}/{code}/physical-receipt")]
+	[Authorize(Permissions.StudentOnboarding.Edit)]
+	[Authorize(Permissions.AdmissionDocuments.Add)]
+	public async Task<Result<AdmissionDocumentVerificationDto>> RecordPhysicalReceiptAsync(Guid id, Guid stageId, string code, AdmissionDocumentActionInput input) => Result.Success(await service.RecordPhysicalReceiptAsync(id, stageId, code, input));
 }

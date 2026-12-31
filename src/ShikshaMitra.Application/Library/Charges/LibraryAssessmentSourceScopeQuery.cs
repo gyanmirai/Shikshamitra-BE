@@ -4,32 +4,29 @@ using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Finance.ExternalReceivables;
 using ShikshaMitra.Library.Books;
-using ShikshaMitra.Library.Members;
 using ShikshaMitra.Library.Shared;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Users;
 
 namespace ShikshaMitra.Library.Charges;
 
 // Data-scope predicate only. Each owning entry point checks its own exact action.
-public class LibraryAssessmentSourceScopeQuery(IRepository<LibraryCharge, Guid> charges,
-	IRepository<LibraryMember, Guid> memberships, ILibraryAccessService access,
+public class LibraryAssessmentSourceScopeQuery(ILibraryCirculationQuery circulation, ILibraryAccessService access,
 	LibraryStoredLoanScope storedLoans, ICurrentTenant tenant, ICurrentUser user) : ITransientDependency
 {
 	public async Task<IQueryable<FinanceExternalReadableSource>> GetQueryAsync(UserScopeContext scope,
 		CancellationToken cancellationToken = default)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
-		var chargeQuery = (await charges.GetQueryableAsync()).Where(row => row.TenantId == tenant.Id);
+		var chargeQuery = await circulation.GetChargesAsync();
 		if (!tenant.Id.HasValue || !user.Id.HasValue || scope.TenantId != tenant.Id || scope.UserId != user.Id || !scope.HasAnyAccess)
 			return NoReadableSources(chargeQuery);
 		var studentIds = (await access.GetStudentsAsync(scope)).Select(row => row.Id);
 		var employeeIds = (await access.GetEmployeesAsync(scope)).Select(row => row.Id);
 		var loans = await storedLoans.GetReadableLoansAsync(scope);
-		var aliases = (await memberships.GetQueryableAsync()).Where(row => row.TenantId == tenant.Id);
+		var aliases = await circulation.GetMembershipsAsync();
 		var candidates = chargeQuery.Select(charge => new
 		{
 			Charge = charge,

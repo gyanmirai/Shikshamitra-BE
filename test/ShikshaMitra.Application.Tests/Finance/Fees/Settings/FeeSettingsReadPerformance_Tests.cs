@@ -1,17 +1,21 @@
 using System;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
+using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Fees.Settings.ConcessionType;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
+using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Collections;
+using ShikshaMitra.TenantSettings.Standards;
 using ConcessionTypeEntity = ShikshaMitra.Finance.Fees.Settings.ConcessionTypes.ConcessionType;
 using ConcessionRequestEntity = ShikshaMitra.Finance.Fees.ConcessionRequests.ConcessionRequest;
 using Shouldly;
@@ -24,6 +28,25 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 
 public class FeeSettingsReadPerformance_Tests(ITestOutputHelper output) : ShikshaMitraApplicationTestBase<FinanceSettingsReadTestModule>
 {
+	[Fact]
+	public async Task Fee_settings_list_plan_preparation_does_not_read_school_data()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			using var reads = new FinanceSettingsReadCapture(db.Database.GetDbConnection());
+			await PaymentTermAppService.PrepareListPlansAsync(db.Set<PaymentTerm>().AsTracking(),
+				db.Set<FeeStructure>().AsTracking(), db.Set<Standard>().AsTracking(), CancellationToken.None);
+			await FeeStructureMetadataAppService.PrepareListPlansAsync(db.Set<FeeStructureMetadata>().AsTracking(),
+				db.Set<Standard>().AsTracking(), db.Set<FeeStructure>().AsTracking(), CancellationToken.None);
+			await ConcessionTypeAppService.PrepareListPlansAsync(db.Set<ConcessionTypeEntity>().AsTracking(),
+				db.Set<ConcessionRequestEntity>().AsTracking(), CancellationToken.None);
+			await ChargeCategoryAppService.PrepareListPlansAsync(db.Set<ChargeCategory>().AsTracking(),
+				db.Set<TransactionCategory>().AsTracking(), db.Set<AccountHead>().AsTracking(), CancellationToken.None);
+			reads.Count.ShouldBe(0, "startup prepares query expressions without querying school records");
+		});
+	}
+
 	[Fact]
 	public async Task Dependency_counts_preserve_selected_zero_heads_legacy_dues_and_corrupt_snapshot_fallback()
 	{
@@ -151,9 +174,11 @@ public class FeeSettingsReadPerformance_Tests(ITestOutputHelper output) : Shiksh
 		var unusedId = Guid.NewGuid();
 		await WithUnitOfWorkAsync(async () =>
 		{
+			var usedType = new ConcessionTypeEntity(usedId, null, yearId, "Used type", null);
+			usedType.AddDocument("Proof", 1024 * 1024, [ShikshaMitra.Common.DocumentType.Pdf, ShikshaMitra.Common.DocumentType.Jpg]);
 			await GetRequiredService<IRepository<ConcessionTypeEntity, Guid>>().InsertManyAsync([
 				new ConcessionTypeEntity(unusedId, null, yearId, "Performance type", "Preserved type"),
-				new ConcessionTypeEntity(usedId, null, yearId, "Used type", null),
+				usedType,
 				new ConcessionTypeEntity(historicalId, null, yearId, "Historical type", null),
 				new ConcessionTypeEntity(Guid.NewGuid(), null, Guid.NewGuid(), "Other year type", null)
 			], true);
@@ -177,6 +202,19 @@ public class FeeSettingsReadPerformance_Tests(ITestOutputHelper output) : Shiksh
 			result.Items.Single(x => x.Id == unusedId).IsUsedInDownstream.ShouldBeFalse();
 			result.Items.Single(x => x.Id == usedId).IsUsedInDownstream.ShouldBeTrue();
 			result.Items.Single(x => x.Id == historicalId).IsUsedInDownstream.ShouldBeTrue();
+			result.Items.Single(x => x.Id == usedId).OpenRequestCount.ShouldBe(1);
+			result.Items.Single(x => x.Id == historicalId).OpenRequestCount.ShouldBe(0);
+			result.Items.Single(x => x.Id == unusedId).OpenRequestCount.ShouldBe(0);
+			var used = result.Items.Single(x => x.Id == usedId);
+			used.IsDocumentRequired.ShouldBeTrue();
+			var document = used.Documents.ShouldHaveSingleItem();
+			document.DocumentName.ShouldBe("Proof");
+			document.MaxFileSizeBytes.ShouldBe(1024L * 1024);
+			document.IsRequired.ShouldBeTrue();
+			document.AcceptedFormats.ShouldContain(ShikshaMitra.Common.DocumentType.Pdf);
+			document.AcceptedFormats.ShouldContain(ShikshaMitra.Common.DocumentType.Jpg);
+			reads.Commands.ShouldNotContain(sql => sql.Contains("ExtraProperties", StringComparison.Ordinal),
+				"the list projects the document response instead of loading audited entities");
 			reads.Commands.ShouldNotContain(sql => sql.Contains("ConcessionRequestDocuments", StringComparison.Ordinal),
 				"usage flags must not hydrate request attachments");
 			reads.Commands.ShouldNotContain(sql => sql.Contains("ConcessionDueFeeAllocations", StringComparison.Ordinal),
@@ -184,8 +222,10 @@ public class FeeSettingsReadPerformance_Tests(ITestOutputHelper output) : Shiksh
 		});
 	}
 
-	[Fact]
-	public async Task Category_page_uses_bounded_reads_and_preserves_head_accounting_and_dependency_details()
+	[Theory]
+	[InlineData(null)]
+	[InlineData("name")]
+	public async Task Category_page_uses_bounded_reads_and_preserves_head_accounting_and_dependency_details(string? sortBy)
 	{
 		var yearId = Guid.NewGuid();
 		await WithUnitOfWorkAsync(async () =>
@@ -206,7 +246,12 @@ public class FeeSettingsReadPerformance_Tests(ITestOutputHelper output) : Shiksh
 		{
 			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 			using var reads = new FinanceSettingsReadCapture(db.Database.GetDbConnection());
-			var result = await GetRequiredService<IFeeCategoryAppService>().GetListAsync(yearId, pageSize: 10, sortBy: "name");
+			await FeeCategoryReadPlans.PrepareAsync(db.Set<FeeCategory>().AsTracking(), db.Set<FeeHead>().AsTracking(),
+				db.Set<TransactionCategory>().AsTracking(), db.Set<AccountHead>().AsTracking(),
+				db.Set<FeeStructureDetail>().AsTracking(), db.Set<StudentFeeStructure>().AsTracking(), db.Set<DueFee>().AsTracking(),
+				CancellationToken.None);
+			reads.Count.ShouldBe(0, "plan warmup must never read school data");
+			var result = await GetRequiredService<IFeeCategoryAppService>().GetListAsync(yearId, pageSize: 10, sortBy: sortBy);
 			output.WriteLine($"Category page SELECT count: {reads.Count}");
 			result.TotalCount.ShouldBe(10);
 			result.Items.Count.ShouldBe(10);
@@ -221,7 +266,9 @@ public class FeeSettingsReadPerformance_Tests(ITestOutputHelper output) : Shiksh
 				head.Dependencies.StudentCount.ShouldBe(0);
 				head.IsUsedInDownstream.ShouldBeFalse();
 			}
-			reads.Count.ShouldBeLessThanOrEqualTo(10, "a page must batch dependency and accounting reads, not repeat them per category");
+			reads.Count.ShouldBeLessThanOrEqualTo(5, "a category page needs a count, page, joined head projection and two dependency aggregates");
+			reads.Commands.ShouldNotContain(sql => sql.Contains("ExtraProperties", StringComparison.Ordinal),
+				"the category list must project response fields without loading audited entity graphs");
 		});
 	}
 

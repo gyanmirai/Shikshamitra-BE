@@ -67,6 +67,16 @@ public class AttendanceSummaryCalendar_Tests(ShikshaMitraApiTestFactory factory)
 		}
 
 		await CheckSharedAsync();
+		// Explicit leave is common on both group and staff assignments. The register
+		// needs a usable policy in this school and year, but none of its leave rules.
+		var assignedLeave = new LeavePolicy(Guid.NewGuid(), tenant, year.Id, "Assigned leave", first, null, HrPolicyStatus.Active);
+		db.Add(assignedLeave);
+		assignment.Update(attendance.Id, payroll.Id, assignedLeave.Id, first, null, true);
+		await CheckSharedAsync();
+		assignedLeave.Deactivate();
+		Assert.Null(await ReadAsync());
+		assignedLeave.Activate();
+		await CheckSharedAsync();
 		var moved = new WorkCalendarHoliday(Guid.NewGuid(), tenant, year.Id, assigned.Id, day.AddDays(5), null,
 			"Moved outside", WorkCalendarHolidaySource.CentralCalendar, holiday.Id, true, null);
 		db.Add(moved);
@@ -174,6 +184,20 @@ public class AttendanceSummaryCalendar_Tests(ShikshaMitraApiTestFactory factory)
 		var partial = Assert.IsType<AttendanceSummaryCalendar>(await ReadAsync());
 		Assert.Equal(shared.Mode, partial.Mode);
 		Assert.Equal(shared.Holidays, partial.Holidays);
+		var monthEndLeave = new LeavePolicy(Guid.NewGuid(), tenant, year.Id, "Month end", first, null, HrPolicyStatus.Active);
+		var otherSchool = new LeavePolicy(Guid.NewGuid(), Guid.NewGuid(), year.Id, "Other school", first, null, HrPolicyStatus.Active);
+		var nextYear = await years.CreateAsync("March", last.AddDays(1), last.AddMonths(1));
+		var otherYear = new LeavePolicy(Guid.NewGuid(), tenant, nextYear.Id, "Other year", last.AddDays(1), null, HrPolicyStatus.Active);
+		db.AddRange(monthEndLeave, otherSchool, nextYear, otherYear);
+		foreach (var invalid in new[] { otherSchool.Id, otherYear.Id })
+		{
+			assignment.Update(attendance.Id, payroll.Id, invalid, last, last, true);
+			Assert.Null(await ReadAsync());
+		}
+		assignment.Update(attendance.Id, payroll.Id, monthEndLeave.Id, last, last, true);
+		Assert.NotNull(await ReadAsync());
+		db.Remove(monthEndLeave);
+		Assert.Null(await ReadAsync());
 		db.Remove(assignment);
 		Assert.NotNull(await ReadAsync());
 

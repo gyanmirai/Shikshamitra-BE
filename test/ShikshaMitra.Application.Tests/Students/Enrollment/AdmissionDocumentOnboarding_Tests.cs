@@ -41,10 +41,25 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				MaxResultCount = 1
 			};
 
-			var pending = (await documents.GetAsync(finalized.OnboardingCaseId)).Single().Requirements.Single();
+			var beforeReceipt = (await documents.GetAsync(finalized.OnboardingCaseId)).Single();
+			var pending = beforeReceipt.Requirements.Single();
 			pending.PhysicalOriginalRequired.ShouldBeTrue();
 			pending.PhysicalOriginalCheckedAt.ShouldBeNull();
 			pending.Status.ShouldBe("accepted");
+			pending.CanRecordPhysicalReceipt.ShouldBeTrue();
+			var received = await documents.RecordPhysicalReceiptAsync(finalized.OnboardingCaseId, fixture.StageId,
+				requirement.Code, new() { ConcurrencyStamp = beforeReceipt.ConcurrencyStamp });
+			var receivedRequirement = received.Requirements.Single();
+			receivedRequirement.PhysicalReceipt.ShouldNotBeNull();
+			receivedRequirement.PhysicalReceipt!.ReceivedBy.ShouldBe(TestUserId);
+			receivedRequirement.CanRecordPhysicalReceipt.ShouldBeFalse();
+			receivedRequirement.Status.ShouldBe("accepted");
+			var receivedAgain = (await documents.GetAsync(finalized.OnboardingCaseId)).Single();
+			receivedAgain.Requirements.Single().PhysicalOriginalCheckedAt.ShouldBeNull();
+			receivedAgain.Requirements.Single().PhysicalReceipt.ShouldBe(receivedRequirement.PhysicalReceipt);
+			var replay = await documents.RecordPhysicalReceiptAsync(finalized.OnboardingCaseId, fixture.StageId,
+				requirement.Code, new() { ConcurrencyStamp = receivedAgain.ConcurrencyStamp });
+			replay.Requirements.Single().PhysicalReceipt.ShouldBe(receivedRequirement.PhysicalReceipt);
 			var queue = await onboarding.GetListAsync(input);
 			queue.Items.Single().PhysicalOriginalsPendingCount.ShouldBe(1);
 			queue.TotalCount.ShouldBe(1);
@@ -59,6 +74,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var active = await onboarding.ActivateAsync(setup.Id,
 				new() { ConcurrencyStamp = setup.ConcurrencyStamp, IdempotencyKey = "physical-original-activate" });
 			active.StudentEnrollmentId.ShouldNotBeNull();
+			var activeDocuments = (await documents.GetAsync(active.Id)).Single();
+			activeDocuments.Requirements.Single().CanRecordPhysicalReceipt.ShouldBeFalse();
+			await Should.ThrowAsync<BusinessException>(() => documents.RecordPhysicalReceiptAsync(active.Id,
+				fixture.StageId, requirement.Code, new() { ConcurrencyStamp = activeDocuments.ConcurrencyStamp }));
 			(await onboarding.GetListAsync(input)).TotalCount.ShouldBe(1);
 			(await documents.GetAsync(active.Id)).Single().Requirements.Single().CanCheckPhysicalOriginal.ShouldBeTrue();
 

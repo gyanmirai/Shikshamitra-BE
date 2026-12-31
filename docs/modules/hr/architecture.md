@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-28
+updated_on: 2026-12-30
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -67,13 +67,14 @@ Requests for individual days and calls inside a transaction retain the regular c
 
 The summary checks for one covering school year through payroll month end and unambiguous active defaults for attendance, payroll and leave.
 Attendance and payroll must share an active default calendar without payroll overrides.
-When policies are assigned, the reader checks each distinct policy pair for the whole period through month end.
-Every pair must use the default capture mode, an active calendar shared by its attendance and payroll policies, default leave and no applicable payroll override.
-Only identical holiday names and dates across all those calendars can bypass individual assignment resolution.
+The [grouped register calendar reader](../../../src/ShikshaMitra.EntityFrameworkCore/HR/AttendanceAndLeaves/EfCoreAttendanceSummaryCalendarReader.cs) checks each distinct combination of assigned policies, including assignments that apply for only part of the period through payroll month end.
+An explicit leave policy must be active in the same school and year.
+The calendar check verifies this in the assignment query without loading leave rules.
+Attendance and payroll calendars must be active, agree on every requested holiday date and name and have no applicable payroll override.
+If capture modes differ, the summary still resolves incomplete present marks by employee and punch date.
 A moved or excluded holiday suppresses the original date only on the calendar that defines the override.
 The comparison runs on each summary request after roster authorization.
 Other configurations use the existing resolver, including its validation of incomplete policy data.
-Missing punch counts require capture rules only for incomplete present marks.
 
 `AttendanceLockReader` serves register and write checks without loading report calendars or stage names.
 The payroll check reads finalized slips, locked snapshots and day locks together, preserving payroll, future-date and day-lock error order.

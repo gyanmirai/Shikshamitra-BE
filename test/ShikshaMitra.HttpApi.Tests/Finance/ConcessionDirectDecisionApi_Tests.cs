@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using System.Text.Json;
@@ -29,6 +30,57 @@ namespace ShikshaMitra.Finance.ConcessionRequests;
 public class ConcessionDirectDecisionApi_Tests : ConcessionRequestApiTestsBase
 {
 public ConcessionDirectDecisionApi_Tests(FinanceReceiptApiTestFactory factory) : base(factory) { }
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Worklist_excludes_draft_after_student_moves_before_amount_projection(bool awaitingReview)
+	{
+		var (draft, boardId, _) = await CreateSavedDecisionFixtureAsync();
+		var pendingId = await CreatePendingRequestWithFeeHeadAsync();
+		using var checker = await CreateScopedCheckerClientAsync(managesRequester: true);
+		var otherDivision = await ChargeAndConcessionQueryProbe.RestrictToSeededDivisionAsync(Factory, checker, newUser: false);
+		var url = $"{BaseUrl}/concession-applications?boardId={boardId}&educationMediumId={draft.EducationMediumId}" +
+			$"&academicYearId={ConcessionRequestTestHelper.DefaultAcademicYearId}&tab=pending&page=1&pageSize=100&awaitingMyReview={awaitingReview}";
+		var before = await checker.GetFromJsonAsync<ConcessionApplicationsDto>(url, JsonOptions);
+		before!.Items.ShouldContain(item => item.Id == draft.ConcessionRequestId);
+		before.Items.ShouldContain(item => item.Id == pendingId);
+		using var request = new HttpRequestMessage(HttpMethod.Get, url);
+		using var probe = new ChargeAndConcessionQueryProbe(Factory.Services, request, _ => { });
+		probe.MoveBeforeRead(draft.StudentId, otherDivision, sql =>
+			sql.Contains("\"Finance_ConcessionRequests\"") && sql.Contains("\"TypeRequirementsSnapshotJson\""));
+		using var response = await checker.SendAsync(request);
+		response.EnsureSuccessStatusCode();
+		probe.Moved.ShouldBeTrue();
+		var after = await response.Content.ReadFromJsonAsync<ConcessionApplicationsDto>(JsonOptions);
+		after!.Items.ShouldNotContain(item => item.Id == draft.ConcessionRequestId);
+		after.Items.ShouldContain(item => item.Id == pendingId);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Reviewer_page_rechecks_scope_and_family_restrictions_while_projecting_financial_details()
+	{
+		var (draft, boardId, _) = await CreateSavedDecisionFixtureAsync();
+		using var checker = await CreateScopedCheckerClientAsync(managesRequester: true);
+		using var request = new HttpRequestMessage(HttpMethod.Get,
+			$"{BaseUrl}/concession-applications?boardId={boardId}&educationMediumId={draft.EducationMediumId}" +
+			$"&academicYearId={ConcessionRequestTestHelper.DefaultAcademicYearId}&tab=pending&page=1&pageSize=100&awaitingMyReview=true");
+		var projections = new System.Collections.Generic.List<bool>();
+		using var probe = new ChargeAndConcessionQueryProbe(Factory.Services, request, sql =>
+		{
+			if (sql.Contains("\"Finance_ConcessionRequests\"") && sql.Contains("\"TypeRequirementsSnapshotJson\""))
+				projections.Add(sql.Contains("\"AppStudents\"") && sql.Contains("\"Finance_AuditEvents\""));
+		});
+		using var response = await checker.SendAsync(request);
+		response.EnsureSuccessStatusCode();
+		var applications = await response.Content.ReadFromJsonAsync<ConcessionApplicationsDto>(JsonOptions);
+		applications!.Items.Single(item => item.Id == draft.ConcessionRequestId)
+			.RequestedConcessionAmount.ShouldBe(draft.TotalRequestedConcessionAmount);
+		projections.ShouldNotBeEmpty();
+		projections.ShouldAllBe(scoped => scoped);
+	}
 
 	[Theory]
 	[InlineData("approve")]
@@ -68,6 +120,12 @@ public ConcessionDirectDecisionApi_Tests(FinanceReceiptApiTestFactory factory) :
 			$"{BaseUrl}/concession-applications?boardId={boardId}&educationMediumId={draft.EducationMediumId}" +
 			$"&academicYearId={ConcessionRequestTestHelper.DefaultAcademicYearId}&tab=pending&page=1&pageSize=100&awaitingMyReview=true", JsonOptions);
 		applications!.Items.ShouldContain(x => x.Id == draft.ConcessionRequestId);
+		applications.TotalCount.ShouldBe(applications.DraftCount + applications.PendingCount);
+		var application = applications.Items.Single(x => x.Id == draft.ConcessionRequestId);
+		application.RequestedConcessionAmount.ShouldBe(draft.TotalRequestedConcessionAmount);
+		application.ApprovedConcessionAmount.ShouldBe(0m);
+		application.ConcurrencyStamp.ShouldBe(draft.ConcurrencyStamp);
+		application.AvailableActions.ShouldContain(decision);
 
 		object command;
 		if (decision == "approve")

@@ -1,3 +1,4 @@
+using ShikshaMitra.Finance.ExternalReceivables;
 using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
@@ -60,12 +61,14 @@ public partial class FeeCollectionSummaryQueryService
 					LastName = (string?) null
 				}));
 		}
-		var totalCount = await AsyncExecuter.CountAsync(payerKeys, cancellationToken);
-		if (totalCount == 0) return ([], [], null, 0);
 		var pageKeys = await AsyncExecuter.ToListAsync(payerKeys
 			.OrderBy(key => key.LastName ?? string.Empty).ThenBy(key => key.FirstName ?? string.Empty)
 			.ThenBy(key => key.StudentId).ThenBy(key => key.FinanceFeeAccountId)
 			.Skip(input.SkipCount).Take(input.MaxResultCount), cancellationToken);
+		// A short first or nonempty final page determines the exact total without a second query.
+		var totalCount = pageKeys.Count < input.MaxResultCount && (input.SkipCount == 0 || pageKeys.Count > 0)
+			? input.SkipCount + pageKeys.Count
+			: await AsyncExecuter.CountAsync(payerKeys, cancellationToken);
 		if (pageKeys.Count == 0) return ([], [], null, totalCount);
 
 		var studentIds = pageKeys.Where(key => !key.FinanceFeeAccountId.HasValue && key.StudentId.HasValue)
@@ -76,7 +79,9 @@ public partial class FeeCollectionSummaryQueryService
 		var (rows, singleAccountStudents, rosterAccountStudents) = await BuildPayerRowsAsync(
 			input, studentQuery, accountQuery, cancellationToken, studentIds, accountIds);
 		var byKey = rows.ToDictionary(row => (row.StudentId, row.FinanceFeeAccountId));
-		return (pageKeys.Select(key => byKey[(key.StudentId, key.FinanceFeeAccountId)]).ToList(),
+		// A transfer between selection and hydration can remove a payer from the authorized roster.
+		return (pageKeys.Select(key => (key.StudentId, key.FinanceFeeAccountId))
+			.Where(byKey.ContainsKey).Select(key => byKey[key]).ToList(),
 			singleAccountStudents, rosterAccountStudents, totalCount);
 	}
 
@@ -91,6 +96,44 @@ public partial class FeeCollectionSummaryQueryService
 			input, studentQuery, accountQuery, cancellationToken);
 		await PopulateBalancesAsync(input, rows, singleAccountStudents, rosterAccountStudents, cancellationToken);
 		return rows;
+	}
+
+	private async Task<(List<FeeCollectionRawRow> Rows, HashSet<Guid> SingleAccountStudents,
+		Dictionary<Guid, Guid>? RosterAccountStudents, int TotalCount)> BuildPendingSortedRosterAsync(
+		GetFeeCollectionSummaryInput input, bool descending, CancellationToken cancellationToken)
+	{
+		EnsureSummaryContextIsValid(input);
+		var students = await BuildFilteredStudentQueryAsync(input, cancellationToken);
+		var accounts = await BuildFilteredFeeAccountQueryAsync(input, students.Select(s => s.Id));
+		var feeHeads = (await feeHeadRepository.GetQueryableAsync()).Where(head => head.AcademicYearId == input.AcademicYearId).Select(head => head.Id);
+		var dues = (await dueFeeRepository.GetQueryableAsync()).Where(due => feeHeads.Contains(due.FeeHeadId));
+		// The roster combines legacy principal with principal on authorized linked accounts.
+		// Sum decimal principal before converting the sort key to whole paise.
+		// SQLite cannot order decimals directly. Equal balances use the student ID on both providers.
+		var pending = students.Select(student => new
+		{
+			student.Id,
+			Amount = dues.Where(due => !due.FinanceFeeAccountId.HasValue && due.StudentId == student.Id ||
+					due.FinanceFeeAccountId.HasValue && accounts.Any(account => account.Id == due.FinanceFeeAccountId.Value && account.StudentId == student.Id))
+				.Sum(due => (decimal?)due.OutstandingAmount) ?? 0m
+		}).Select(row => new
+		{
+			row.Id,
+			// Invalid aggregate balances must reach the normal money review guard when paged in.
+			PendingPaise = row.Amount > FinanceMoneyPrecision.MaximumStoredAmount ? long.MaxValue : (long)(row.Amount * 100m)
+		});
+		var ordered = descending ? pending.OrderByDescending(row => row.PendingPaise) : pending.OrderBy(row => row.PendingPaise);
+		var pageIds = (await AsyncExecuter.ToListAsync(ordered.ThenBy(row => row.Id).Skip(input.SkipCount)
+			.Take(input.MaxResultCount).Select(row => row.Id), cancellationToken)).ToArray();
+		var totalCount = pageIds.Length < input.MaxResultCount && (input.SkipCount == 0 || pageIds.Length > 0)
+			? input.SkipCount + pageIds.Length : await AsyncExecuter.CountAsync(students, cancellationToken);
+		if (pageIds.Length == 0) return ([], [], null, totalCount);
+
+		var (rows, singleAccountStudents, rosterAccountStudents) = await BuildPayerRowsAsync(
+			input, students, accounts, cancellationToken, pageIds, []);
+		var byStudent = rows.ToDictionary(row => row.StudentId!.Value);
+		return (pageIds.Where(byStudent.ContainsKey).Select(id => byStudent[id]).ToList(),
+			singleAccountStudents, rosterAccountStudents, totalCount);
 	}
 
 	private async Task<(List<FeeCollectionRawRow> Rows, HashSet<Guid> SingleAccountStudents,
@@ -199,7 +242,6 @@ public partial class FeeCollectionSummaryQueryService
 				: assignedHistoricalSet.Contains(s.Id),
 				TotalFees = 0d,
 				PaidFees = 0d,
-				OutstandingFees = 0d,
 				OverdueFees = 0d,
 				TotalCharges = 0d,
 				PaidCharges = 0m,
@@ -226,7 +268,6 @@ public partial class FeeCollectionSummaryQueryService
 				IsFeeStructureAssigned = true,
 				TotalFees = 0d,
 				PaidFees = 0d,
-				OutstandingFees = 0d,
 				OverdueFees = 0d,
 				TotalCharges = 0d,
 				PaidCharges = 0m,
@@ -245,6 +286,7 @@ public partial class FeeCollectionSummaryQueryService
 		CancellationToken cancellationToken)
 	{
 		if (rows.Count == 0) return;
+		using var tracking = dueFeeRepository.DisableTracking();
 		var currentDate = clock.Now.Date;
 		var studentIds = rows.Where(row => row.StudentId.HasValue &&
 			(!row.FinanceFeeAccountId.HasValue || singleAccountStudents.Contains(row.StudentId.Value)))
@@ -271,11 +313,11 @@ public partial class FeeCollectionSummaryQueryService
 		}
 		var feeHeadQ = await feeHeadRepository.GetQueryableAsync();
 		var yearFeeHeads = feeHeadQ.Where(f => f.AcademicYearId == input.AcademicYearId).Select(f => f.Id);
-		var dues = await AsyncExecuter.ToListAsync((await dueFeeRepository.GetQueryableAsync())
+		var duesQuery = (await dueFeeRepository.GetQueryableAsync())
 			.Where(d => yearFeeHeads.Contains(d.FeeHeadId) &&
 				((!d.FinanceFeeAccountId.HasValue && d.StudentId.HasValue && studentIds.Contains(d.StudentId.Value)) ||
-				 (d.FinanceFeeAccountId.HasValue && accountIds.Contains(d.FinanceFeeAccountId.Value)))), cancellationToken);
-		var lateBalances = await lateFeeBalanceService.GetBalancesAsync(dues, input.AcademicYearId, currentDate);
+				 (d.FinanceFeeAccountId.HasValue && accountIds.Contains(d.FinanceFeeAccountId.Value))));
+		var (dues, lateBalances) = await lateFeeBalanceService.GetSummaryBalancesAsync(duesQuery, input.AcademicYearId, currentDate, cancellationToken);
 		var isOverdue = DueFeeCollectionStatusResolver.OverdueOn(currentDate).Compile();
 		foreach (var due in dues)
 		{
@@ -285,7 +327,7 @@ public partial class FeeCollectionSummaryQueryService
 			row.PaidFees += (double) due.PaidAmount;
 			row.RefundAmount += due.RefundedAmount;
 			// Pending includes every unpaid obligation, including installments not yet demanded.
-			row.OutstandingFees += (double) due.OutstandingAmount;
+			row.OutstandingFees += due.OutstandingAmount;
 			if (isOverdue(due)) row.OverdueFees += (double) due.OutstandingAmount;
 			var lateBalance = lateBalances[due.Id];
 			row.TotalCharges += (double) Math.Max(0m, lateBalance.Total - lateBalance.WaivedAmount);

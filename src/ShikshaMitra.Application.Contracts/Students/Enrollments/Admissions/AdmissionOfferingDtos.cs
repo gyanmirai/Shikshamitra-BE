@@ -24,6 +24,7 @@ public class AdmissionOfferingListDto : EntityDto<Guid>
 	public string Code { get; set; } = string.Empty;
 	public DateTimeOffset EffectiveOpenDate { get; set; }
 	public DateTimeOffset EffectiveCloseDate { get; set; }
+	public Guid? WorkflowDefinitionId { get; set; }
 	public string? WorkflowName { get; set; }
 	public int? WorkflowVersion { get; set; }
 	/// <summary>The selected Registration definition's core policy; null preserves historical capture rules.</summary>
@@ -46,7 +47,6 @@ public class AdmissionOfferingDto : AdmissionOfferingListDto
 	public bool UseCycleDates { get; set; }
 	public DateTimeOffset? OpenDate { get; set; }
 	public DateTimeOffset? CloseDate { get; set; }
-	public Guid? WorkflowDefinitionId { get; set; }
 	public Guid? InquiryFormDefinitionId { get; set; }
 	public Guid? ApplicationFormDefinitionId { get; set; }
 	public Guid? InquiryIntakeProfileId { get; set; }
@@ -145,6 +145,7 @@ public class AdmissionOfferingAvailabilityDto
 public class AdmissionOfferingListInput : PagedAndSortedResultRequestDto
 {
 	public string? ColumnFilters { get; set; }
+	public Guid? WorkflowDefinitionId { get; set; }
 	public bool ForSpecialRegistration { get; set; }
 	public Guid? AdmissionCycleId { get; set; }
 	public AdmissionTrack? Track { get; set; }

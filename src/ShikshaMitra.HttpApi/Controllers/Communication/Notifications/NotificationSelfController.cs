@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using ShikshaMitra.Communication.Notifications;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -41,11 +43,36 @@ public class NotificationSelfController(Lazy<INotificationInboxAppService> inbox
 		return File(document.Content, document.ContentType, document.FileName);
 	}
 
-	[HttpGet("unread-count")]
+	[HttpGet("unread-count"), UnreadCountRequestAborted]
 	public Task<NotificationUnreadCountDto> GetUnreadCountAsync(CancellationToken cancellationToken)
 	{
+		// In-process IIS can return a different, already-cancelled token from RequestAborted after disconnect.
+		HttpContext.Items[typeof(UnreadCountRequestAbortedAttribute)] = cancellationToken;
 		cancellationToken.ThrowIfCancellationRequested();
 		return inbox.Value.GetUnreadCountAsync(cancellationToken);
+	}
+
+	// Handle the disconnected request before ABP turns cancellation into a server error.
+	private sealed class UnreadCountRequestAbortedAttribute : ExceptionFilterAttribute
+	{
+		public override void OnException(ExceptionContext context)
+		{
+			var aborted = context.HttpContext.RequestAborted;
+			if (!aborted.IsCancellationRequested || context.HttpContext.Response.HasStarted ||
+				context.Exception is not OperationCanceledException cancellation)
+				return;
+
+			// DbDataReader.ReadAsync can return a pre-cancelled task without retaining the caller's token.
+			var cancelledRead = cancellation is TaskCanceledException { Task.IsCanceled: true } &&
+				cancellation.CancellationToken == new CancellationToken(true);
+			var cancelledAction = context.HttpContext.Items[typeof(UnreadCountRequestAbortedAttribute)] is CancellationToken original &&
+				original.IsCancellationRequested && cancellation.CancellationToken == original;
+			if (cancellation.CancellationToken != aborted && !cancelledAction && !cancelledRead)
+				return;
+
+			context.Result = new StatusCodeResult(StatusCodes.Status499ClientClosedRequest);
+			context.ExceptionHandled = true;
+		}
 	}
 
 	[HttpPost("inbox/{id:guid}/read")]

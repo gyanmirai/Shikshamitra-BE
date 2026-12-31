@@ -133,6 +133,8 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 				Management = state,
 				CycleName = cycle == null ? null : cycle.Name,
 				OfferingCode = offering == null ? null : offering.Code,
+				BoardId = offering == null ? (Guid?)null : offering.BoardId,
+				MediumId = offering == null ? (Guid?)null : offering.MediumId,
 				StandardId = offering == null ? (Guid?)null : offering.StandardId,
 				StandardName = standard == null ? null : standard.Name
 			})).ToDictionary(row => row.Id);
@@ -151,6 +153,8 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			var reference = references.GetValueOrDefault(row.Id);
 			var dto = Map(row, reference?.Management, followUpsByInquiry.GetValueOrDefault(row.Id) ?? [],
 				reference?.CycleName, reference?.OfferingCode, now: now);
+			dto.BoardId = reference?.BoardId;
+			dto.MediumId = reference?.MediumId;
 			dto.StandardId = reference?.StandardId;
 			dto.StandardName = reference?.StandardName;
 			var applicationId = linkedApplications.GetValueOrDefault(row.Id);
@@ -609,10 +613,8 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			await LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryStudentDuplicateGuard>()
 				.EnsureDistinctPublicAsync(cycle.Id, existingFamily?.Id, input.ApplicantName, phone, input.GuardianEmail, input.ApplicantDateOfBirth);
 		var referenceYear = Clock.Now.ToUniversalTime().Year;
-		var inquiryNumber = AdmissionReferenceNumber.Format(
-			AdmissionReferenceKind.Inquiry,
-			referenceYear,
-			await ReferenceSequenceRepository.IncrementAndGetAsync(referenceYear, AdmissionReferenceKind.Inquiry));
+		var inquiryNumber = await LazyServiceProvider.LazyGetRequiredService<AdmissionApplicationNumberingService>()
+			.AllocateAsync(cycle.Id, offering?.BoardId, AdmissionReferenceKind.Inquiry);
 		var familyNumber = input.ExistingFamilyId.HasValue
 			? null
 			: AdmissionReferenceNumber.Format(

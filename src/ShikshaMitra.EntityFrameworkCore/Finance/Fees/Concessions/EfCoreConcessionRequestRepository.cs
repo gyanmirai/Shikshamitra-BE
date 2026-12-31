@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -30,6 +30,17 @@ public partial class EfCoreConcessionRequestRepository(IDbContextProvider<Shiksh
 		return entity;
 	}
 
+	public async Task<List<ConcessionRequest>> GetStudentHistoryPageAsync(Guid studentId,
+		IQueryable<Guid> visibleRequestIds, int skip, int take, CancellationToken cancellationToken = default)
+	{
+		return await (await GetQueryableAsync())
+			.Where(request => request.StudentId == studentId && visibleRequestIds.Contains(request.Id))
+			.OrderByDescending(request => request.CreationTime).ThenBy(request => request.Id)
+			.Skip(skip).Take(take)
+			.AsSplitQuery().AsNoTracking()
+			.ToListAsync(cancellationToken);
+	}
+
 	public async Task<bool> HasPendingForStudentAndTypeAsync(
 		Guid studentId,
 		Guid concessionTypeId,
@@ -47,7 +58,7 @@ public partial class EfCoreConcessionRequestRepository(IDbContextProvider<Shiksh
 			cancellationToken);
 	}
 
-	public async Task<List<ConcessionRequest>> GetListForApplicationsAsync(
+	public async Task<List<ConcessionApplicationReadRow>> GetListForApplicationsAsync(
 		Guid academicYearId,
 		Guid boardId,
 		Guid educationMediumId,
@@ -60,26 +71,53 @@ public partial class EfCoreConcessionRequestRepository(IDbContextProvider<Shiksh
 		Guid? draftCreatorId = null,
 		CancellationToken cancellationToken = default,
         FinanceTableQuery? tableQuery = null, string? tab = null, bool includeReviewableDrafts = false,
-		IQueryable<Guid>? visibleRequestIdsQuery = null)
+		IQueryable<ConcessionRequest>? visibleRequestsQuery = null)
 	{
 		var query = await BuildApplicationsQueryAsync(
 			academicYearId, boardId, educationMediumId, status, standardId, divisionId,
 			scopedStudentIdsQuery, draftCreatorId, cancellationToken, tableQuery, tab, includeReviewableDrafts,
-			visibleRequestIdsQuery);
+			visibleRequestsQuery);
 
-        query = tableQuery is null ? query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id) :
-            ConcessionApplicationsTableQuery.Order(query, await GetDbContextAsync(), tableQuery);
-		return await query
-			.Skip(skip)
-			.Take(take)
-			.Include(x => x.ConcessionFeeHeadMappings)
-			.Include(x => x.ConcessionRequestDocuments)
-			.Include(x => x.ConcessionDueFeeAllocations)
-			.Include(x => x.ConcessionReversals)
-			.AsSplitQuery()
-			.AsNoTracking()
-			.ToListAsync(cancellationToken);
+		var ordered = tableQuery is null ? query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id) :
+			ConcessionApplicationsTableQuery.Order(query, await GetDbContextAsync(), tableQuery);
+		// Resolve the authorized, ordered page first. Including child aggregates in the
+		// same query can force PostgreSQL to repeatedly evaluate the scoped worklist.
+		var pageIds = await ordered.Skip(skip).Take(take).Select(request => request.Id)
+			.ToArrayAsync(cancellationToken);
+		if (pageIds.Length == 0) return [];
+
+		// Placement or review eligibility may change after paging. Keep the scoped worklist
+		// in SQL and project child collections from a keyed root even when it contains a UNION ALL.
+		var visiblePageIds = query.Where(request => Enumerable.Contains(pageIds, request.Id))
+			.Select(request => request.Id);
+		var pageQuery = (await GetQueryableAsync()).IgnoreAutoIncludes().AsNoTracking()
+			.Where(request => visiblePageIds.Contains(request.Id));
+		var rows = await ProjectApplicationRows(pageQuery).ToListAsync(cancellationToken);
+		var rowsById = rows.ToDictionary(row => row.Id);
+		return pageIds.Where(rowsById.ContainsKey).Select(id => rowsById[id]).ToList();
 	}
+
+	internal static IQueryable<ConcessionApplicationReadRow> ProjectApplicationRows(IQueryable<ConcessionRequest> page) =>
+		page.Select(request => new ConcessionApplicationReadRow
+		{
+			Id = request.Id,
+			StudentId = request.StudentId,
+			ConcessionTypeId = request.ConcessionTypeId,
+			ConcessionPolicyVersionId = request.ConcessionPolicyVersionId,
+			StandardId = request.StandardId,
+			DivisionId = request.DivisionId,
+			CreatorId = request.CreatorId,
+			ConcessionTypeDisplayName = request.ConcessionTypeDisplayName,
+			ConcessionTypeNameSnapshot = request.ConcessionTypeNameSnapshot,
+			TypeRequirementsSnapshotJson = request.TypeRequirementsSnapshotJson,
+			ConcurrencyStamp = request.ConcurrencyStamp,
+			Status = request.Status,
+			CreationTime = request.CreationTime,
+			RequestedConcessionAmount = request.ConcessionFeeHeadMappings.Sum(x => x.FeeHeadConcessionAmount),
+			ApprovedConcessionAmount = request.ConcessionDueFeeAllocations.Sum(x => x.ConcessionAmount),
+			SubmittedDocuments = request.ConcessionRequestDocuments.Where(x => x.Status == 1)
+				.Select(x => new ConcessionApplicationDocument(x.DocumentId, x.Url)).ToList(),
+		});
 
 	public async Task<int> CountForApplicationsAsync(
 		Guid academicYearId,
@@ -92,12 +130,12 @@ public partial class EfCoreConcessionRequestRepository(IDbContextProvider<Shiksh
 		Guid? draftCreatorId = null,
 		CancellationToken cancellationToken = default,
         FinanceTableQuery? tableQuery = null, string? tab = null, bool includeReviewableDrafts = false,
-		IQueryable<Guid>? visibleRequestIdsQuery = null)
+		IQueryable<ConcessionRequest>? visibleRequestsQuery = null)
 	{
 		var query = await BuildApplicationsQueryAsync(
 			academicYearId, boardId, educationMediumId, status, standardId, divisionId,
 			scopedStudentIdsQuery, draftCreatorId, cancellationToken, tableQuery, tab, includeReviewableDrafts,
-			visibleRequestIdsQuery);
+			visibleRequestsQuery);
 		return await query.CountAsync(cancellationToken);
 	}
 
@@ -111,12 +149,12 @@ public partial class EfCoreConcessionRequestRepository(IDbContextProvider<Shiksh
 		Guid? draftCreatorId = null,
 		CancellationToken cancellationToken = default,
         FinanceTableQuery? tableQuery = null, bool includeReviewableDrafts = false,
-		IQueryable<Guid>? visibleRequestIdsQuery = null)
+		IQueryable<ConcessionRequest>? visibleRequestsQuery = null)
 	{
 		var query = await BuildApplicationsQueryAsync(
 			academicYearId, boardId, educationMediumId, status: null, standardId, divisionId,
 			scopedStudentIdsQuery, draftCreatorId, cancellationToken, tableQuery,
-			includeReviewableDrafts: includeReviewableDrafts, visibleRequestIdsQuery: visibleRequestIdsQuery);
+			includeReviewableDrafts: includeReviewableDrafts, visibleRequestsQuery: visibleRequestsQuery);
 
 		return await query
 			.GroupBy(x => x.Status)
@@ -135,11 +173,10 @@ public partial class EfCoreConcessionRequestRepository(IDbContextProvider<Shiksh
 		Guid? draftCreatorId,
 		CancellationToken cancellationToken,
         FinanceTableQuery? tableQuery = null, string? tab = null, bool includeReviewableDrafts = false,
-		IQueryable<Guid>? visibleRequestIdsQuery = null)
+		IQueryable<ConcessionRequest>? visibleRequestsQuery = null)
 	{
-		// Counts and table filters must not load the request's four auto-included collections.
-		// The page read above explicitly loads only its selected request graphs.
-		var queryable = (await GetQueryableAsync()).IgnoreAutoIncludes().AsNoTracking();
+		// Counts, filters and projected rows do not need the request's auto-included collections.
+		var queryable = (visibleRequestsQuery ?? await GetQueryableAsync()).IgnoreAutoIncludes().AsNoTracking();
 		var query = queryable.Where(c => c.AcademicYearId == academicYearId &&
 			c.BoardId == boardId && c.EducationMediumId == educationMediumId);
 		if (standardId.HasValue) query = query.Where(c => c.StandardId == standardId.Value);
@@ -148,8 +185,6 @@ public partial class EfCoreConcessionRequestRepository(IDbContextProvider<Shiksh
 		// User scope — restrict to students within the caller's access scope
 		if (scopedStudentIdsQuery != null)
 			query = query.Where(c => scopedStudentIdsQuery.Contains(c.StudentId));
-		if (visibleRequestIdsQuery != null)
-			query = query.Where(c => visibleRequestIdsQuery.Contains(c.Id));
 		if (!includeReviewableDrafts)
 			query = draftCreatorId.HasValue
 				? query.Where(c => c.Status != ConcessionRequestStatus.Draft || c.CreatorId == draftCreatorId.Value)

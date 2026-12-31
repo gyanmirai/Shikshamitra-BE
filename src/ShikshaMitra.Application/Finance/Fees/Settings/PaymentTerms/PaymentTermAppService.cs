@@ -48,45 +48,25 @@ public partial class PaymentTermAppService(
 {
 	public async Task<PagedResultDto<PaymentTermListDto>> GetListAsync(PaymentTermGetListInput input)
 	{
-		var query = await paymentTermRepository.GetQueryableAsync();
-		query = query.Where(t => t.AcademicYearId == input.AcademicYearId);
-
-		if (input.BoardId.HasValue)
-		{
-			query = query.Where(t => t.BoardId == input.BoardId.Value);
-		}
-
-		if (!input.IncludeArchived)
-		{
-			query = query.Where(t => t.Status != PaymentTermStatus.Archived);
-		}
-
-		if (input.Status.HasValue)
-		{
-			query = query.Where(t => t.Status == input.Status.Value);
-		}
-
-		if (!string.IsNullOrWhiteSpace(input.Search))
-		{
-			var search = input.Search.Trim().ToLowerInvariant();
-			query = query.Where(t => t.Name.ToLower().Contains(search) || t.Code.ToLower().Contains(search));
-		}
-
+		var query = ListBase(await paymentTermRepository.GetQueryableAsync(), input);
 		query = await ApplyListFiltersAsync(query, input.Filters);
 		var totalCount = await AsyncExecuter.CountAsync(query);
-		query = query.OrderByDescending(t => t.CreationTime)
-			.Skip(input.SkipCount)
-			.Take(input.MaxResultCount);
-
-		var items = await ReadListRowsAsync(query);
+		var items = await AsyncExecuter.ToListAsync(ListPage(query, input));
 		var termIds = items.Select(t => t.Id).ToList();
-		var referenceCounts = await GetReferenceCountsAsync(termIds);
-		var archiveBlockers = await GetReferenceCountsAsync(termIds, draftsOnly: true);
-		var usage = await GetUsageRowsAsync(termIds);
+		var referenceCounts = await ReadListReferenceCountsAsync(termIds);
+		var versions = items.SelectMany(t => t.Versions).ToDictionary(v => v.Id, v => v.VersionNumber);
+		var usage = await GetUsageRowsAsync(termIds, versions);
 
 		return new PagedResultDto<PaymentTermListDto>(
 			totalCount,
-			items.Select(t => { var dto = MapListDto(t, referenceCounts.GetValueOrDefault(t.Id)); dto.ArchiveBlockingMappingCount = archiveBlockers.GetValueOrDefault(t.Id); dto.Usage = SummarizeUsage(t.Id, null, usage.GetValueOrDefault(t.Id) ?? new()); return dto; }).ToList());
+			items.Select(t =>
+			{
+				var counts = referenceCounts.GetValueOrDefault(t.Id);
+				var dto = MapListDto(t, counts.Total);
+				dto.ArchiveBlockingMappingCount = counts.Draft;
+				dto.Usage = SummarizeUsage(t.Id, null, usage.GetValueOrDefault(t.Id) ?? new());
+				return dto;
+			}).ToList());
 	}
 
 	public async Task<PaymentTermDto> GetAsync(Guid paymentTermId)
@@ -136,40 +116,50 @@ public partial class PaymentTermAppService(
 		};
 	}
 
-	private async Task<Dictionary<Guid, List<PaymentTermUsageAssignmentDto>>> GetUsageRowsAsync(IEnumerable<Guid> termIds)
+	private async Task<Dictionary<Guid, List<PaymentTermUsageAssignmentDto>>> GetUsageRowsAsync(IEnumerable<Guid> termIds,
+		IReadOnlyDictionary<Guid, int>? versions = null)
 	{
 		var ids = termIds.Distinct().ToArray();
 		if (ids.Length == 0) return new();
 		var structures = await feeStructureRepository.GetQueryableAsync();
 		var standards = await GetScopedUsageClassesAsync();
-		var rows = await AsyncExecuter.ToListAsync(
-			from structure in structures
-			from detail in structure.FeeStructureDetails
-			join standard in standards on structure.StandardId equals standard.StandardId
-			where detail.PaymentTermId.HasValue && Enumerable.Contains(ids, detail.PaymentTermId.Value)
-			select new { TermId = detail.PaymentTermId!.Value, Assignment = new PaymentTermUsageAssignmentDto {
-				ClassId = standard.StandardId!.Value, ClassName = standard.Name, FeeStructureId = structure.Id,
-				FeeStructureName = structure.Name, FeeHeadId = detail.FeeHeadId, FeeHeadName = detail.FeeHead.Name,
-				VersionId = detail.PaymentTermVersionId, IsPublishedStructure = structure.IsLocked
-			} });
+		var rows = await AsyncExecuter.ToListAsync(UsageRows(structures, standards, ids));
 		if (rows.Count == 0) return new();
-		var versionRows = await AsyncExecuter.ToListAsync((await paymentTermRepository.GetQueryableAsync())
-			.Where(t => Enumerable.Contains(ids, t.Id)).SelectMany(t => t.Versions)
-			.Select(v => new { v.Id, v.VersionNumber }));
-		var versions = versionRows.ToDictionary(v => v.Id, v => v.VersionNumber);
+		if (versions == null)
+		{
+			var versionRows = await AsyncExecuter.ToListAsync((await paymentTermRepository.GetQueryableAsync())
+				.Where(t => Enumerable.Contains(ids, t.Id)).SelectMany(t => t.Versions)
+				.Select(v => new { v.Id, v.VersionNumber }));
+			versions = versionRows.ToDictionary(v => v.Id, v => v.VersionNumber);
+		}
 		foreach (var row in rows)
 			row.Assignment.VersionNumber = row.Assignment.VersionId.HasValue ? versions.GetValueOrDefault(row.Assignment.VersionId.Value) : null;
 		return rows.GroupBy(r => r.TermId).ToDictionary(g => g.Key, g => g.Select(r => r.Assignment).ToList());
 	}
 
+	private sealed record UsageReadRow(Guid TermId, PaymentTermUsageAssignmentDto Assignment);
+
+	private static IQueryable<UsageReadRow> UsageRows(IQueryable<FeeStructure> structures, IQueryable<UsageClass> standards, Guid[] ids) =>
+		from structure in structures
+		from detail in structure.FeeStructureDetails
+		join standard in standards on structure.StandardId equals standard.StandardId
+		where detail.PaymentTermId.HasValue && Enumerable.Contains(ids, detail.PaymentTermId.Value)
+		select new UsageReadRow(detail.PaymentTermId!.Value, new PaymentTermUsageAssignmentDto {
+			ClassId = standard.StandardId!.Value, ClassName = standard.Name, FeeStructureId = structure.Id,
+			FeeStructureName = structure.Name, FeeHeadId = detail.FeeHeadId, FeeHeadName = detail.FeeHead.Name,
+			VersionId = detail.PaymentTermVersionId, IsPublishedStructure = structure.IsLocked
+		});
+
 	private async Task<IQueryable<UsageClass>> GetScopedUsageClassesAsync() =>
-		await scopeAccess.ApplyCurrentUserScopeAsync(
-			(await standardRepository.GetQueryableAsync()).Select(c => new UsageClass {
+		await scopeAccess.ApplyCurrentUserScopeAsync(UsageClasses(await standardRepository.GetQueryableAsync()));
+
+	private static IQueryable<UsageClass> UsageClasses(IQueryable<Standard> standards) =>
+		standards.Select(c => new UsageClass {
 				StandardId = c.Id, Name = c.Name, EducationMediumStageId = c.EducationMediumStageId,
 				EducationMediumId = c.EducationMediumStage.EducationMediumId,
 				EducationBoardId = c.EducationMediumStage.EducationMedium.EducationBoardId,
 				AcademicYearId = c.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId
-			}));
+			});
 
 	private sealed class UsageClass : IUserScopedEntity
 	{
@@ -195,12 +185,12 @@ public partial class PaymentTermAppService(
 	public async Task<PaymentTermTemplatePreviewDto> PreviewTemplateAsync(PreviewPaymentTermTemplateDto input)
 	{
 		var board = await boardRepository.GetAsync(input.BoardId);
-		var installments = PaymentTermTemplateGenerator.Generate(board.StartDate, board.EndDate, input);
+		var installments = PaymentTermTemplateGenerator.Generate(board.CalendarStartDate, board.CalendarEndDate, input);
 		return new PaymentTermTemplatePreviewDto
 		{
 			TemplateKind = input.TemplateKind,
-			BoardStartDate = board.StartDate.Date,
-			BoardEndDate = board.EndDate.Date,
+			BoardStartDate = board.CalendarStartDate,
+			BoardEndDate = board.CalendarEndDate,
 			InstallmentCount = installments.Count,
 			Installments = installments
 		};
@@ -263,8 +253,8 @@ public partial class PaymentTermAppService(
 			input.DemandGenerationRule,
 			input.DemandOffsetDays,
 			input.Installments,
-			board.StartDate,
-			board.EndDate);
+			board.CalendarStartDate,
+			board.CalendarEndDate);
 		EnsureSaveStatus(input.Status);
 		EnsureDefaultIsActive(input.IsDefault, input.Status);
 		await EnsureUniqueNameAsync(input.AcademicYearId, input.Name, excludeId: null);
@@ -345,8 +335,8 @@ public partial class PaymentTermAppService(
 			input.DemandGenerationRule,
 			input.DemandOffsetDays,
 			input.Installments,
-			board.StartDate,
-			board.EndDate);
+			board.CalendarStartDate,
+			board.CalendarEndDate);
 		await EnsureUniqueNameAsync(term.AcademicYearId, input.Name, paymentTermId);
 		await EnsureUniqueCodeAsync(term.AcademicYearId, input.Code, paymentTermId);
 
@@ -527,8 +517,8 @@ public partial class PaymentTermAppService(
 			version.DemandGenerationRule,
 			version.DemandOffsetDays,
 			installmentDtos,
-			board.StartDate,
-			board.EndDate);
+			board.CalendarStartDate,
+			board.CalendarEndDate);
 
 		await PublishDraftAsync(term, version, board);
 
@@ -658,7 +648,7 @@ public partial class PaymentTermAppService(
 						i.CoverageStartDate.AddYears(yearShift),
 						i.CoverageEndDate.AddYears(yearShift),
 						i.DemandDate.AddYears(yearShift),
-						i.DueDate.AddYears(yearShift),
+						i.DueDate?.AddYears(yearShift),
 						i.AllocationPercentage,
 						i.DemandEnabled,
 						i.ReminderEnabled,
@@ -679,33 +669,18 @@ public partial class PaymentTermAppService(
 	public async Task<ImpactPreviewDto> GetImpactPreviewAsync(Guid paymentTermId)
 	{
 		var structureQuery = await feeStructureRepository.GetQueryableAsync();
-		var details = await AsyncExecuter.ToListAsync(
-			structureQuery
-				.SelectMany(fs => fs.FeeStructureDetails)
-				.Where(d => d.PaymentTermId == paymentTermId)
-				.Select(d => new { d.FeeStructureId, StructureName = d.FeeStructureId }));
-
-		var structureIds = details.Select(d => d.FeeStructureId).Distinct().ToList();
-		var structures = structureIds.Count == 0
-			? new List<FeeStructure>()
-			: await feeStructureRepository.GetListAsync(fs => structureIds.Contains(fs.Id));
+		var structures = await AsyncExecuter.ToListAsync(structureQuery
+			.Where(structure => structure.FeeStructureDetails.Any(detail => detail.PaymentTermId == paymentTermId))
+			.Select(structure => new ImpactPreviewStructureDto
+			{
+				FeeStructureId = structure.Id,
+				FeeStructureName = structure.Name
+			}));
 
 		return new ImpactPreviewDto
 		{
 			AffectedStructures = structures.Count,
-			AffectedStudents = 0,
-			ExistingIssuedDueCount = 0,
-			FutureUngeneratedInstanceCount = 0,
-			ProjectedTotalAmount = 0,
-			Structures = structures.Select(fs => new ImpactPreviewStructureDto
-			{
-				FeeStructureId = fs.Id,
-				FeeStructureName = fs.Name,
-				StudentCount = 0,
-				IssuedDueCount = 0,
-				FutureInstanceCount = 0,
-				ProjectedAmount = 0
-			}).ToList()
+			Structures = structures
 		};
 	}
 
@@ -927,8 +902,8 @@ public partial class PaymentTermAppService(
 
 	private DateTime ResolveActivationDate(PaymentTerm term, EducationBoard board)
 	{
-		var effectiveFrom = Clock.Now.Date < board.StartDate.Date
-			? board.StartDate.Date
+		var effectiveFrom = Clock.Now.Date < board.CalendarStartDate
+			? board.CalendarStartDate
 			: Clock.Now.Date;
 		var previousPublished = term.GetPublishedVersion();
 		if (previousPublished?.EffectiveFrom != null &&
@@ -937,12 +912,12 @@ public partial class PaymentTermAppService(
 			effectiveFrom = previousPublished.EffectiveFrom.Value.Date.AddDays(1);
 		}
 
-		if (effectiveFrom > board.EndDate.Date)
+		if (effectiveFrom > board.CalendarEndDate)
 		{
 			throw new BusinessException(PaymentTermErrorCodes.EffectiveDateRequired)
 				.WithData("Reason", "No activation date remains inside the selected board period.")
-				.WithData("BoardStart", board.StartDate.Date)
-				.WithData("BoardEnd", board.EndDate.Date);
+				.WithData("BoardStart", board.CalendarStartDate)
+				.WithData("BoardEnd", board.CalendarEndDate);
 		}
 
 		return effectiveFrom;

@@ -200,19 +200,34 @@ public partial class ConcessionRequestAppService
 
 	internal async Task<IQueryable<Guid>> GetVisibleConcessionRequestIdsAsync(Guid academicYearId)
 	{
+		var scope = await GetConcessionReadScopeAsync(academicYearId);
+		return scope.Visible.Select(request => request.Id);
+	}
+
+	private async Task<(IQueryable<ConcessionRequest> Visible, IQueryable<ConcessionRequest> Reviewable)>
+		GetConcessionReadScopeAsync(Guid academicYearId, bool? canReviewDrafts = null)
+	{
 		var studentIds = await GetVisibleConcessionStudentIdsAsync(academicYearId);
-		var requests = await concessionRequestRepository.GetQueryableAsync();
-		var reviewable = await GetReviewableConcessionIdsAsync(academicYearId);
 		var actorId = CurrentUser.Id;
-		return requests.Where(request => request.TenantId == CurrentTenant.Id &&
-			request.AcademicYearId == academicYearId && studentIds.Contains(request.StudentId) &&
-			(request.Status != ConcessionRequestStatus.Draft || request.CreatorId == actorId ||
-			 reviewable.Contains(request.Id))).Select(request => request.Id);
+		var scopedRequests = (await concessionRequestRepository.GetQueryableAsync()).Where(request =>
+			request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId &&
+			studentIds.Contains(request.StudentId));
+		var canReview = canReviewDrafts ?? await CanReviewConcessionsAsync();
+		var reviewable = await ApplyConcessionReviewerScopeAsync(scopedRequests, canReview);
+
+		// The branches are disjoint: drafts owned by another actor are visible only
+		// through the same independent reviewer checks used for approval decisions.
+		var visible = scopedRequests.Where(request =>
+			request.Status != ConcessionRequestStatus.Draft || request.CreatorId == actorId);
+		if (canReview)
+			visible = visible.Concat(reviewable.Where(request => request.Status == ConcessionRequestStatus.Draft));
+		return (visible, reviewable);
 	}
 
 
 	internal async Task<(int? Pending, int? Reviewable)> CountDashboardConcessionsAsync(Guid academicYearId,
-		bool includePending, bool includeReviewable, (DateTime StartUtc, DateTime EndUtc)? period, CancellationToken cancellationToken)
+		bool includePending, bool includeReviewable, (DateTime StartUtc, DateTime EndUtc)? period, CancellationToken cancellationToken,
+		(DateTime StartUtc, DateTime EndUtc)? reviewCreatedPeriod = null)
 	{
 		if (!includePending && !includeReviewable) return default;
 
@@ -233,20 +248,36 @@ public partial class ConcessionRequestAppService
 		if (includeReviewable)
 		{
 			var reviewIds = await GetReviewableConcessionIdsAsync(academicYearId);
-			reviewable = await AsyncExecuter.CountAsync(requests.Where(request => reviewIds.Contains(request.Id)),
-				cancellationToken);
+			var reviews = requests.Where(request => reviewIds.Contains(request.Id));
+			if (reviewCreatedPeriod is { } range)
+				reviews = reviews.Where(request => request.CreationTime >= range.StartUtc && request.CreationTime < range.EndUtc);
+			reviewable = await AsyncExecuter.CountAsync(reviews, cancellationToken);
 		}
 		return (pending, reviewable);
 	}
 
-	internal async Task<IQueryable<Guid>> GetReviewableConcessionIdsAsync(Guid academicYearId)
+	private async Task<bool> CanReviewConcessionsAsync() =>
+		await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve) ||
+		await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject);
+
+	internal async Task<IQueryable<Guid>> GetReviewableConcessionIdsAsync(Guid academicYearId) =>
+		await GetReviewableConcessionIdsAsync(academicYearId, await CanReviewConcessionsAsync());
+
+	private async Task<IQueryable<Guid>> GetReviewableConcessionIdsAsync(Guid academicYearId, bool canReview)
 	{
 		var requests = (await concessionRequestRepository.GetQueryableAsync()).Where(request =>
-			request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId &&
-			(request.Status == ConcessionRequestStatus.Draft || request.Status == ConcessionRequestStatus.Pending));
-		if (!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve) &&
-			!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject))
-			return requests.Where(_ => false).Select(request => request.Id);
+			request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId);
+		return (await ApplyConcessionReviewerScopeAsync(requests, canReview)).Select(request => request.Id);
+	}
+
+	private async Task<IQueryable<ConcessionRequest>> ApplyConcessionReviewerScopeAsync(
+		IQueryable<ConcessionRequest> requests, bool canReview)
+	{
+		if (!canReview)
+			return requests.Where(_ => false);
+
+		requests = requests.Where(request =>
+			request.Status == ConcessionRequestStatus.Draft || request.Status == ConcessionRequestStatus.Pending);
 
 		var scope = await financeReviewerAccessService.GetReportingScopeAsync();
 		var familyDrafts = await financeReviewerAccessService.GetFamilyReviewReceiptsAsync("concession_draft");
@@ -263,7 +294,7 @@ public partial class ConcessionRequestAppService
 				 familyReceipts.Any(entry => entry.EntityId == request.Id && entry.AcademicYearId == request.AcademicYearId &&
 					entry.ActorUserId == request.CreatorId)));
 		}
-		return requests.Select(request => request.Id);
+		return requests;
 	}
 
 	private static void EnsureRequiredDocumentsPresent(ConcessionRequest request)
@@ -289,7 +320,7 @@ public partial class ConcessionRequestAppService
 				.WithData("DocumentIds", missing.Select(x => x.DocumentId).ToArray());
 	}
 
-	private static string GetDocumentSubmissionState(ConcessionRequest request)
+	private static string GetDocumentSubmissionState(ConcessionApplicationReadRow request)
 	{
 		try
 		{
@@ -297,8 +328,8 @@ public partial class ConcessionRequestAppService
 				request.TypeRequirementsSnapshotJson ?? string.Empty, CommandJsonOptions) ?? [];
 			if (requirements.Count == 0 && string.IsNullOrWhiteSpace(request.TypeRequirementsSnapshotJson))
 				return request.Status == ConcessionRequestStatus.Draft ? "NotConfigured" : "NeedsReview";
-			var submittedIds = request.ConcessionRequestDocuments
-				.Where(x => x.Status == 1 && !string.IsNullOrWhiteSpace(x.Url))
+			var submittedIds = request.SubmittedDocuments
+				.Where(x => !string.IsNullOrWhiteSpace(x.Url))
 				.Select(x => x.DocumentId)
 				.ToHashSet();
 			return requirements.Where(x => x.IsRequired).All(x => submittedIds.Contains(x.DocumentId))
@@ -585,9 +616,12 @@ public partial class ConcessionRequestAppService
 	private bool IsRequestOwner(ConcessionRequest request) =>
 		currentUser.Id.HasValue && request.CreatorId == currentUser.Id;
 
-	private List<string> BuildAvailableActions(ConcessionRequest request, bool canDecide)
+	private List<string> BuildAvailableActions(ConcessionRequest request, bool canDecide) =>
+		BuildAvailableActions(request.Status, request.CreatorId, canDecide);
+
+	private List<string> BuildAvailableActions(ConcessionRequestStatus status, Guid? creatorId, bool canDecide)
 	{
-		List<string> actions = request.Status switch
+		List<string> actions = status switch
 		{
 			ConcessionRequestStatus.Draft =>
 				canDecide ? ["view", "edit", "delete", "upload-document", "cancel", "approve", "reject"] :
@@ -600,7 +634,7 @@ public partial class ConcessionRequestAppService
 				["view", "reverse"],
 			_ => ["view"],
 		};
-		if (request.Status == ConcessionRequestStatus.Pending && IsRequestOwner(request))
+		if (status == ConcessionRequestStatus.Pending && currentUser.Id.HasValue && creatorId == currentUser.Id)
 			actions.Add("edit");
 		return actions;
 	}
@@ -880,13 +914,9 @@ public partial class ConcessionRequestAppService
     }
 
     private static string FormatStudentName(Student? student) =>
-        student == null ? string.Empty
-            : string.Join(" ", new[] { student.FirstName, student.MiddleName, student.LastName }
-                .Where(s => !string.IsNullOrWhiteSpace(s)));
+        FormatStudentName(student?.FirstName, student?.MiddleName, student?.LastName);
 
-    private static string FormatStudentGrNumber(Student? student) =>
-        !string.IsNullOrWhiteSpace(student?.GrNumber)
-            ? student.GrNumber
-            : student?.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+    private static string FormatStudentName(string? firstName, string? middleName, string? lastName) =>
+        string.Join(" ", new[] { firstName, middleName, lastName }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
 }

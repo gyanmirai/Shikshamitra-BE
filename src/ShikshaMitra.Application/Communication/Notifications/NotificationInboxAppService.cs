@@ -88,13 +88,19 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 	{
 		var owner = await identity.RequireAsync(cancellationToken);
 		var unread = (await GetOwnerItemsAsync(owner)).Where(item => !item.ReadAt.HasValue);
-		// Replace the audit-presence check with at most two flags, never a count of unverified items.
+		// Detect both special visibility paths in one read. Only the filtered query can supply a positive count.
 		var kinds = await AsyncExecuter.ToListAsync(unread
-			.Select(item => item.SourceType == FinanceAuditNotificationEvents.Source).Distinct(), cancellationToken);
+			.Select(item => new
+			{
+				Audit = item.SourceType == FinanceAuditNotificationEvents.Source,
+				TransportMessage = item.SourceType == NotificationInboxItem.TransportRequestMessageSource
+			}).Distinct(), cancellationToken);
+		cancellationToken.ThrowIfCancellationRequested();
 		if (kinds.Count == 0) return new(0);
 
+		var visible = await ApplyVisibilityAsync(owner, unread, kinds.Any(kind => kind.Audit), cancellationToken,
+			hasTransportMessages: kinds.Any(kind => kind.TransportMessage));
 		cancellationToken.ThrowIfCancellationRequested();
-		var visible = await ApplyVisibilityAsync(owner, unread, kinds.Contains(true), cancellationToken);
 		return new(await AsyncExecuter.LongCountAsync(visible, cancellationToken));
 	}
 
@@ -281,7 +287,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 	}
 
 	private async Task<IQueryable<OwnedItem>> ApplyVisibilityAsync(NotificationSelfContext owner,
-		IQueryable<NotificationInboxItem> ownerItems, bool hasAudit, CancellationToken cancellationToken)
+		IQueryable<NotificationInboxItem> ownerItems, bool hasAudit, CancellationToken cancellationToken, bool? hasTransportMessages = null)
 	{
 		var guardians = await students.Value.GetStudentIdsQueryAsync(owner, "guardian");
 		var self = await students.Value.GetStudentIdsQueryAsync(owner, "student");
@@ -362,8 +368,9 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 				select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SuggestionFeedbackSource, CampaignId = null, AnnouncementPriority = null };
 			visibleItems = visibleItems.Concat(suggestionNotices);
 		}
-		if (!await AsyncExecuter.AnyAsync(ownerItems.Where(item => item.SourceType == NotificationInboxItem.TransportRequestMessageSource), cancellationToken))
-			return visibleItems;
+		hasTransportMessages ??= await AsyncExecuter.AnyAsync(ownerItems.Where(item =>
+			item.SourceType == NotificationInboxItem.TransportRequestMessageSource), cancellationToken);
+		if (!hasTransportMessages.Value) return visibleItems;
 		var transportMessages = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportRequestMessage, Guid>>().GetQueryableAsync();
 		var transportApplications = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportApplication, Guid>>().GetQueryableAsync();
 		var transportCancellations = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportCancellationRequest, Guid>>().GetQueryableAsync();

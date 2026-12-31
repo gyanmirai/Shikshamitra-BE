@@ -11,7 +11,7 @@ public partial class BookAppService
 {
 	private async Task ReconcileCopiesAsync(Guid bookId, List<BookCopyItem> input)
 	{
-		var existing = await bookCopyRepository.GetListAsync(x => x.BookId == bookId);
+		var existing = await bookCopyRepository.Value.GetListAsync(x => x.BookId == bookId);
 		var byId = existing.ToDictionary(x => x.Id);
 		var byAccession = existing.ToDictionary(x => x.AccessionNumber, StringComparer.OrdinalIgnoreCase);
 		var retainedIds = new HashSet<Guid>();
@@ -71,9 +71,9 @@ public partial class BookAppService
 			}
 		}
 
-		if (removed.Count > 0) await bookCopyRepository.DeleteManyAsync(removed);
-		if (retained.Count > 0) await bookCopyRepository.UpdateManyAsync(retained);
-		if (added.Count > 0) await bookCopyRepository.InsertManyAsync(added);
+		if (removed.Count > 0) await bookCopyRepository.Value.DeleteManyAsync(removed);
+		if (retained.Count > 0) await bookCopyRepository.Value.UpdateManyAsync(retained);
+		if (added.Count > 0) await bookCopyRepository.Value.InsertManyAsync(added);
 	}
 
 	private async Task EnsureCopiesCanBeRemovedAsync(IReadOnlyCollection<BookCopy> copies)
@@ -91,7 +91,7 @@ public partial class BookAppService
 	{
 		var pending = input.Where(x => string.IsNullOrWhiteSpace(x.AccessionNumber)).ToList();
 		if (pending.Count == 0) return;
-		var query = await bookCopyRepository.GetQueryableAsync();
+		var query = await bookCopyRepository.Value.GetQueryableAsync();
 		var existingNumbers = await AsyncExecuter.ToListAsync(query
 			.Where(x => x.NormalizedAccessionNumber.StartsWith("ACC-"))
 			.Select(x => x.NormalizedAccessionNumber));

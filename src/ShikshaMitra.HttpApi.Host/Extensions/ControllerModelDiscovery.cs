@@ -32,8 +32,16 @@ internal sealed class ControllerModelDiscovery(IApplicationModelProvider provide
 			return;
 		}
 
-		var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) };
-		Parallel.ForEach(batches, options, provider.OnProvidersExecuting);
+		// MVC waits synchronously here while background model/proxy preparation can
+		// occupy every shared worker. Bound independent batches to dedicated workers.
+		var workerCount = Math.Min(batches.Length, Math.Min(4, Environment.ProcessorCount));
+		var batchesPerWorker = (batches.Length + workerCount - 1) / workerCount;
+		var workers = batches.Chunk(batchesPerWorker).Select(group => StartupPreparation.Run(() =>
+		{
+			foreach (var batch in group)
+				provider.OnProvidersExecuting(batch);
+		})).ToArray();
+		Task.WhenAll(workers).GetAwaiter().GetResult();
 
 		// MVC copies the global filter list into every result. Publish it once and
 		// attach each controller to the original application in discovery order.

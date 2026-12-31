@@ -45,9 +45,11 @@ public partial class BankAccountAppService(
 	};
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Add)]
+	[UnitOfWork(isTransactional: true)]
 	public async Task<BankAccountResponse> CreateAsync(Guid academicYearId, CreateBankAccountRequest input)
 	{
 		await EnsureScopeAsync(academicYearId);
+		ValidateDocument(input.Document);
 		var id = GuidGenerator.Create();
 		var code = string.IsNullOrWhiteSpace(input.Code) ? id.ToString("N") : input.Code.Trim();
 		await EnsureUniqueAsync(academicYearId, code, null, input.AccountNumber);
@@ -65,7 +67,9 @@ public partial class BankAccountAppService(
 		{
 			throw conflict;
 		}
-		await AuditBankAccountAsync(entity, FinanceAuditActions.Create);
+		await SaveDocumentAsync(entity.Id, input.Document, remove: false);
+		await AuditBankAccountAsync(entity, FinanceAuditActions.Create,
+			input.Document != null ? "Bank account created with a supporting document." : null);
 		return await MapAsync(entity, includeSensitive: true);
 	}
 
@@ -124,6 +128,9 @@ public partial class BankAccountAppService(
 		var entity = await bankAccountRepository.GetAsync(id);
 		await EnsureScopeAsync(entity.AcademicYearId);
 		EnsureConcurrency(entity, input.ConcurrencyStamp);
+		if (input.RemoveDocument && input.Document != null)
+			throw new UserFriendlyException("Choose either a replacement document or removal.");
+		ValidateDocument(input.Document);
 		var accountNumber = input.AccountNumber.Trim();
 		var ifscCode = input.IfscCode.Trim();
 		var upiId = string.IsNullOrWhiteSpace(input.UpiId) ? null : input.UpiId.Trim();
@@ -151,7 +158,10 @@ public partial class BankAccountAppService(
 		{
 			throw conflict;
 		}
-		await AuditBankAccountAsync(entity, FinanceAuditActions.Update);
+		await SaveDocumentAsync(entity.Id, input.Document, input.RemoveDocument);
+		await AuditBankAccountAsync(entity, FinanceAuditActions.Update,
+			input.Document != null ? "Bank account settings and supporting document updated." :
+			input.RemoveDocument ? "Bank account settings updated and supporting document removed." : null);
 		return await MapAsync(entity, includeSensitive: true);
 	}
 
@@ -223,9 +233,15 @@ public partial class BankAccountAppService(
 		await AuditBankAccountAsync(entity, FinanceAuditActions.Delete);
 	}
 
-	private Task<FinanceAuditWriteResult> AuditBankAccountAsync(BankAccount entity, string action) =>
+	private Task<FinanceAuditWriteResult> AuditBankAccountAsync(BankAccount entity, string action, string? description = null) =>
 		LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(entity.AcademicYearId,
-			FinanceAuditEntityTypes.BankAccount, entity.Id, entity.BankName, action, "Bank account settings changed.");
+			FinanceAuditEntityTypes.BankAccount, entity.Id, entity.BankName, action, description ?? "Bank account settings changed.");
+
+	private async Task EnsureDocumentScopeAsync(Guid id)
+	{
+		var entity = await bankAccountRepository.GetAsync(id);
+		await EnsureScopeAsync(entity.AcademicYearId);
+	}
 
 	private Task EnsureScopeAsync(Guid academicYearId) =>
 		financeScopeAccessService.EnsureAcademicContextAccessibleAsync(academicYearId, null, null, null, null);
@@ -281,7 +297,9 @@ public partial class BankAccountAppService(
 	private async Task<BankAccountResponse> MapAsync(BankAccount entity, bool includeSensitive)
 	{
 		var head = entity.AccountHeadId.HasValue ? await accountHeadRepository.FindAsync(entity.AccountHeadId.Value) : null;
-		return Map(entity, includeSensitive, head?.Name, await IsUsedAsync(entity.Id));
+		var response = Map(entity, includeSensitive, head?.Name, await IsUsedAsync(entity.Id));
+		if (includeSensitive) response.Document = await ReadDocumentInfoAsync(entity.Id);
+		return response;
 	}
 
 	private static BankAccountResponse Map(BankAccount entity, bool includeSensitive, string? headName, bool used) => new BankAccountResponse

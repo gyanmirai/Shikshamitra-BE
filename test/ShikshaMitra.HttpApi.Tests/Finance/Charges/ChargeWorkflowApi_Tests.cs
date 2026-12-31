@@ -35,7 +35,7 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 			},
 			JsonOptions);
 
-		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var body = await response.Content.ReadFromJsonAsync<ApprovalResponse>(JsonOptions);
 		body.ShouldNotBeNull();
 		body.Success.ShouldBeTrue();
@@ -62,7 +62,7 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 			},
 			JsonOptions);
 
-		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var body = await response.Content.ReadFromJsonAsync<RejectionResponse>(JsonOptions);
 		body.ShouldNotBeNull();
 		body.Success.ShouldBeTrue();
@@ -85,7 +85,7 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 			new UpdateChargeRequest { ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), Amount = newAmount },
 			JsonOptions);
 
-		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var body = await response.Content.ReadFromJsonAsync<ChargeResponse>(JsonOptions);
 		body.ShouldNotBeNull();
 		body.Data.ShouldNotBeNull();
@@ -105,6 +105,24 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 
 		response.IsSuccessStatusCode.ShouldBeFalse();
 		(await response.Content.ReadAsStringAsync()).ShouldContain(FinanceChargeErrorCodes.ChargeRequestNotFullyPending);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Should_Cancel_Uncollected_Approved_Charge()
+	{
+		var chargeId = await CreateAutoApprovedChargeAsync();
+		var response = await Client.PostAsJsonAsync($"{BaseUrl}/{chargeId}/void", new VoidChargeRequest
+		{
+			ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId),
+			Reason = "Cancel the uncollected charge after review."
+		}, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var result = await response.Content.ReadFromJsonAsync<ApprovalResponse>(JsonOptions);
+		result.ShouldNotBeNull();
+		result.Data.Status.ShouldBe((int)ChargeStatus.Voided);
+		var detail = await GetAndReadAsync<ChargeDetailResponse>($"{BaseUrl}/{chargeId}");
+		detail.Data.Students.ShouldAllBe(line => line.Status == (int)ChargeStatus.Voided && line.OutstandingAmount == 0m);
 	}
 
 	[Fact]
@@ -211,12 +229,13 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 			},
 			JsonOptions);
 
-		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var body = await response.Content.ReadFromJsonAsync<ChargeResponse>(JsonOptions);
 		body.ShouldNotBeNull();
 		body.Success.ShouldBeTrue();
 		body.Data.ShouldNotBeNull();
 		body.Data.Status.ShouldBe((int)ChargeStatus.Pending);
+		body.Data.ChargeCategoryId.ShouldBe(noApprovalCategoryId);
 	}
 
 	[Fact]
@@ -232,7 +251,7 @@ public class ChargeWorkflowApi_Tests : ChargeApiTestsBase
 			new UpdateChargeRequest { ConcurrencyStamp = await GetConcurrencyStampAsync(chargeId), Amount = 750m },
 			JsonOptions);
 
-		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var body = await response.Content.ReadFromJsonAsync<ChargeResponse>(JsonOptions);
 		body.ShouldNotBeNull();
 		body.Success.ShouldBeTrue();

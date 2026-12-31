@@ -37,6 +37,31 @@ public class AdmissionProrationPolicyResolver(IRepository<ProrationPolicy, Guid>
 		return (await ResolveYearDefaultAsync(year), "FinanceDefault");
 	}
 
+	internal async Task<Dictionary<Guid, FinancePolicyVersion?>> ResolveForStructuresAsync(Guid year, IReadOnlyList<FeeStructure> selectedStructures)
+	{
+		if (selectedStructures.Any(structure => structure.TenantId != tenant.Id))
+			throw new BusinessException(ProrationPolicyErrorCodes.PolicyVersionMissing);
+		if (selectedStructures.Count == 0) return [];
+		var versionIds = selectedStructures.Select(structure => structure.GetExplicitProrationPolicyVersionId())
+			.OfType<Guid>().Distinct().ToArray();
+		using var tracking = versions.DisableTracking();
+		var attached = versionIds.Length == 0 ? [] : await versions.GetListAsync(version =>
+			Enumerable.Contains(versionIds, version.Id) && version.TenantId == tenant.Id && version.AcademicYearId == year &&
+			version.PolicyType == "proration" && version.Status == "Active");
+		var defaultVersion = selectedStructures.Any(structure => !structure.GetExplicitProrationPolicyVersionId().HasValue)
+			? await ResolveYearDefaultAsync(year) : null;
+		var result = new Dictionary<Guid, FinancePolicyVersion?>();
+		foreach (var structure in selectedStructures)
+		{
+			var versionId = structure.GetExplicitProrationPolicyVersionId();
+			result[structure.Id] = versionId.HasValue
+				? attached.SingleOrDefault(version => version.Id == versionId && version.PolicyId == structure.ProrationPolicyId)
+					?? throw new BusinessException(ProrationPolicyErrorCodes.PolicyVersionMissing)
+				: defaultVersion;
+		}
+		return result;
+	}
+
 	private async Task<FinancePolicyVersion?> ResolveYearDefaultAsync(Guid year)
 	{
 		var defaults = await policies.GetListAsync(x => x.TenantId == tenant.Id && x.AcademicYearId == year && x.IsDefault && x.Status == ProrationPolicyStatus.Active);

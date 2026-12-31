@@ -9,6 +9,7 @@ using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
@@ -35,7 +36,7 @@ public partial class LateFeeCollectionRuntime_Tests
 				var originalAssignment = (await _studentFeeStructureRepo.GetListAsync(x => x.StudentId == seeded.StudentId)).Single();
 				var originalDue = await _dueFeeRepo.GetAsync(seeded.DueFeeId);
 				var stage = (await _stageRepo.GetListAsync(x => x.EducationMediumId == originalStudent.AcademicMediumId)).Single();
-				asOf = originalDue.DueDate.AddDays(10);
+				asOf = originalDue.DueDate!.Value.AddDays(10);
 				expected.Add(originalDue.Id, 200m);
 				for (var index = 1; index < 10; index++)
 				{
@@ -72,10 +73,12 @@ public partial class LateFeeCollectionRuntime_Tests
 				var assignments = CountReads(typeof(StudentFeeStructure));
 				var versions = CountReads(typeof(FinancePolicyVersion));
 				var overrides = CountReads(typeof(StudentFeePolicyOverride));
+				var admissionSources = CountReads(typeof(AdmissionApplication));
 				var observed = $"Observed assignment/version/override reads: {assignments}/{versions}/{overrides}.";
 				assignments.ShouldBeLessThanOrEqualTo(1, "Use the already-loaded assignments. " + observed);
 				versions.ShouldBeLessThanOrEqualTo(1, "Load shared pinned versions once. " + observed);
 				overrides.ShouldBeLessThanOrEqualTo(2, "Batch current overrides while retaining historical evidence. " + observed);
+				admissionSources.ShouldBe(1, "Resolve legacy joining dates for all applicable payers in one query.");
 			}
 		});
 	}
@@ -109,7 +112,7 @@ public partial class LateFeeCollectionRuntime_Tests
 						"changed"), true);
 				var (_, _, invalidDue) = await AddPolicyReadStudentAsync(source, assignment, due, stage.Id, 99, badVersionId);
 				var error = await Should.ThrowAsync<BusinessException>(() => GetRequiredService<LateFeeBalanceService>()
-					.GetBalancesAsync([invalidDue], seeded.AcademicYearId, due.DueDate.AddDays(10), preserveAssessment: true));
+					.GetBalancesAsync([invalidDue], seeded.AcademicYearId, due.DueDate!.Value.AddDays(10), preserveAssessment: true));
 				error.Code.ShouldBe(CollectionPolicyErrorCodes.PolicyVersionNotFound);
 				invalidDue.GetAssessedLateFeeAmount().ShouldBe(0m);
 				invalidDue.PaidAmount.ShouldBe(0m);

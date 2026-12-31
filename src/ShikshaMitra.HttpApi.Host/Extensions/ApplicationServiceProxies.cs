@@ -14,7 +14,7 @@ namespace ShikshaMitra.Extensions;
 
 internal static class ApplicationServiceProxies
 {
-	public static Task PrepareAsync() => Task.Run(() =>
+	public static Task PrepareAsync() => StartupPreparation.Run(() =>
 	{
 		try
 		{

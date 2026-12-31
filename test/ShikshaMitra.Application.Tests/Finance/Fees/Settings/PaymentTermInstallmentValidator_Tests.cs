@@ -1,4 +1,5 @@
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms.Dtos;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using Shouldly;
 using System;
 using System.Collections.Generic;
@@ -12,6 +13,76 @@ public class PaymentTermInstallmentValidator_Tests
 {
 	private static readonly DateTime BoardStart = new(2026, 6, 2);
 	private static readonly DateTime BoardEnd = new(2027, 5, 30);
+
+	[Theory]
+	[InlineData(DemandGenerationRule.OnInstallmentStartDate)]
+	[InlineData(DemandGenerationRule.SpecificDate)]
+	public void Single_Installment_Allows_A_Missing_Due_Date(DemandGenerationRule rule)
+	{
+		var installments = BuildInstallments(BoardStart, BoardEnd);
+		installments[0].DueDate = null;
+		installments[0].DemandDate = BoardStart;
+
+		PaymentTermInstallmentValidator.PrepareAndValidate(rule, null, installments, BoardStart, BoardEnd);
+
+		installments[0].DueDate.ShouldBeNull();
+		installments[0].DemandDate.ShouldBe(BoardStart);
+	}
+
+	[Theory]
+	[InlineData(DemandGenerationRule.OnDueDate)]
+	[InlineData(DemandGenerationRule.XDaysBeforeDue)]
+	public void Due_Dependent_Rules_Require_A_Due_Date(DemandGenerationRule rule)
+	{
+		var installments = BuildInstallments(BoardStart, BoardEnd);
+		installments[0].DueDate = null;
+		var exception = Should.Throw<BusinessException>(() =>
+			PaymentTermInstallmentValidator.PrepareAndValidate(rule, 1, installments, BoardStart, BoardEnd));
+		exception.Code.ShouldBe(PaymentTermErrorCodes.DueDateRequired);
+	}
+
+	[Fact]
+	public void Multiple_Installments_Require_Each_Due_Date()
+	{
+		var installments = BuildInstallments(BoardStart, BoardStart.AddMonths(1).AddDays(-1));
+		installments[0].AllocationPercentage = 50m;
+		installments[0].DueDate = null;
+		installments.Add(new()
+		{
+			Sequence = 2, Name = "Second", CoverageStartDate = BoardStart.AddMonths(1),
+			CoverageEndDate = BoardEnd, DueDate = BoardEnd, AllocationPercentage = 50m
+		});
+		var exception = Should.Throw<BusinessException>(() => PaymentTermInstallmentValidator.PrepareAndValidate(
+			DemandGenerationRule.OnInstallmentStartDate, null, installments, BoardStart, BoardEnd));
+		exception.Code.ShouldBe(PaymentTermErrorCodes.DueDateRequired);
+	}
+
+	[Fact]
+	public void Board_Request_Preserves_The_Selected_Calendar_Dates()
+	{
+		const string json = """
+			{"startDate":"2029-06-01T00:00:00+05:30","endDate":"2030-05-29T00:00:00+05:30"}
+			""";
+		var board = JsonSerializer.Deserialize<CreateUpdateEducationBoardDto>(json,
+			new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+		board.StartDate.ShouldBe(new DateTime(2029, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+		board.EndDate.ShouldBe(new DateTime(2030, 5, 29, 0, 0, 0, DateTimeKind.Utc));
+		board.StartDate.Kind.ShouldBe(DateTimeKind.Utc);
+		board.EndDate.Kind.ShouldBe(DateTimeKind.Utc);
+	}
+
+	[Fact]
+	public void Legacy_Board_Response_Exposes_The_Original_School_Calendar_Dates()
+	{
+		var board = new EducationBoardDto
+		{
+			StartDate = new DateTime(2029, 5, 31, 18, 30, 0, DateTimeKind.Utc),
+			EndDate = new DateTime(2030, 5, 28, 18, 30, 0, DateTimeKind.Utc)
+		};
+		using var json = JsonDocument.Parse(JsonSerializer.Serialize(board, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+		json.RootElement.GetProperty("startDate").GetString().ShouldBe("2029-06-01T00:00:00Z");
+		json.RootElement.GetProperty("endDate").GetString().ShouldBe("2030-05-29T00:00:00Z");
+	}
 
 	[Fact]
 	public void Specific_Template_Invoice_Dates_Preserve_Calendar_Dates_In_Time_Zones()

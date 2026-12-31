@@ -125,6 +125,7 @@ The tests check the compiled application assembly and resolve services through t
 
 When profiling registration, time `builder.Build()` separately from module configuration and application initialization.
 On multicore hosts ABP prepares [default EF repositories](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/DefaultRepositoryRegistration.cs) on a private service collection during module configuration.
+Preparation uses a dedicated worker because module configuration synchronously consumes its result.
 The main thread applies custom repositories first, then adds missing default aliases with their original read-only tracking callbacks.
 Single-processor hosts use ABP's ordinary registration path.
 After ABP upgrades run `RepositoryRegistration_Tests` to compare descriptor order, overrides, lifetimes and callbacks and check both tracking modes on the real host.
@@ -136,6 +137,7 @@ The host restores the callbacks after the build and retains no cache of permissi
 After ABP upgrades run `HostStartup_Tests` to compare interceptor order with the original callbacks on every repeated implementation.
 If any registrar starts depending on more than the implementation type, remove it from the cache.
 On multicore hosts [class proxy preparation](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ApplicationServiceProxies.cs) runs alongside module registration.
+Startup-critical service discovery, class proxy and constructor preparation run on dedicated workers. The service registrar synchronously waits for each assembly's scan, which can stall if it queues a scan to the same ThreadPool currently running startup.
 Autofac generates the proxy type for concrete application services that still need class interception.
 The same worker prepares the class proxies for ABP's `IdentityUserManager` and `OrganizationUnitManager` because their large virtual APIs otherwise delay container construction.
 The temporary descriptors never enter the container or resolve a service.
@@ -146,6 +148,18 @@ It reads a snapshot of closed implementation types and never creates a service o
 The host waits for that worker before initialization and uses the ordinary build path on a single processor.
 Run `ServiceConstructorWarmup_Tests` and repeat the paired startup measurements after changing Autofac because reuse of compiled invokers depends on its constructor cache.
 Count generated proxy types in a separate diagnostic run so inspecting the dynamic assembly does not distort first use.
+MVC controller discovery also uses bounded dedicated workers (up to four) so action descriptor creation can finish when background EF and proxy warmup occupy the shared ThreadPool. Completed controller models are merged in the original order.
+
+Run the [startup worker contention probe](../../../test/ShikshaMitra.StartupPreparation.Probe/Program.cs) against the already-built host to exercise these waits without modifying the test runner's ThreadPool or connecting to a database. Set the worker limit in a separate shell:
+
+```powershell
+dotnet build test/ShikshaMitra.StartupPreparation.Probe
+$env:DOTNET_PROCESSOR_COUNT = '2'
+$env:DOTNET_ThreadPool_ForceMinWorkerThreads = '1'
+$env:DOTNET_ThreadPool_ForceMaxWorkerThreads = '1'
+dotnet test/ShikshaMitra.StartupPreparation.Probe/bin/Debug/net10.0/ShikshaMitra.StartupPreparation.Probe.dll src/ShikshaMitra.HttpApi.Host/bin/Debug/net10.0
+Remove-Item Env:DOTNET_PROCESSOR_COUNT, Env:DOTNET_ThreadPool_ForceMinWorkerThreads, Env:DOTNET_ThreadPool_ForceMaxWorkerThreads
+```
 
 During ABP pre-initialization the API starts one [warmup service](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/HrReadActivationWarmup.cs) using the final container.
 The host monitors that same instance without repeating the work.
@@ -153,8 +167,10 @@ EF can serialize model creation across contexts.
 Prepare the settings model first so startup settings reads can proceed while the main model builds.
 Next prepare the [school access model](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) so the tenant and account checks can run while the main model builds.
 On the same worker, prepare the authentication and directory models and their table mappings in separate scopes.
-Prepare the OpenIddict and audit logging models and their table mappings before resolving the full context.
-This lets the server validate the client and persist the grant audit record while EF builds the full model.
+Prepare the OpenIddict, audit logging, permission and feature models and their table mappings before resolving the full context.
+This lets the server validate the client, evaluate the module mask and persist the grant audit record while EF builds the full model.
+Only prepare metadata for the permission and feature stores.
+The request still reads current grants and evaluates all providers.
 An audit wait after the grant response can delay a subsequent GET on the same connection.
 Do not request a token or resolve a school during preparation.
 Use `ApiRequestTiming_Tests` to check model order, scope disposal and single execution.
@@ -177,10 +193,16 @@ After an EF or ABP upgrade, check inherited members and compare runtime and desi
 Run the [strict snapshot check](../../modules/hr/testing.md#local-payslip-browser-verification) in a separate process from runtime projection tests.
 The [design factory](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraDbContextFactory.cs) and [runtime module](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraEntityFrameworkCoreModule.cs) select different process-wide Npgsql timestamp modes.
 
-In parallel with model preparation, resolve the Run Payroll, attendance register, report workspace, table export and staff search services in that order.
+In parallel with model preparation, use one service activation sequence.
+On multicore hosts start with the session and permission providers.
+Prepare the concrete academic year and user scope services used by conventional MVC routes, then the interfaces used by Library Dashboard, Books and Members.
+Only construct the services in disposable scopes.
+Every request must still resolve its own tenant, grants, visible years and records.
+Continue with the attendance register and staff search.
 Then prepare the shared header services for school branding, appraisal deadlines and the inbox in separate disposable scopes.
 These three reads arrived together on HR entry and spent several seconds before their action methods started.
-Keep their preparation sequential and after the primary HR services.
+Only after the header and model preparation finish, resolve Run Payroll, the report workspace and table export in order.
+Check both the first register visit and the first payroll or report visit when changing this order.
 Check the one-time startup CPU cost separately from steady-state worker CPU.
 No header method runs and no per-user data is cached during preparation.
 The directory endpoints resolve only the service for the current action.
@@ -212,7 +234,11 @@ Failures log only the step, elapsed time and exception type.
 Normal requests still resolve their own dependencies and enforce authorization.
 The host can serve requests before warmup completes, so an immediate first request can still wait for model construction.
 
-Admission preparation activates the Inquiry list, Pipeline, and application start dependencies in disposable scopes while the shared model is prepared.
+Admission preparation follows table export on the same activation sequence.
+This keeps the Inquiry list, Pipeline and application start dependencies from competing with payroll and reporting for first-use proxy generation.
+Check the first school session, academic years, scope hierarchy and subsequent Library overview together, including a run before model preparation finishes.
+Report time from host launch and from first request separately.
+The host does not wait for these optional service activations before accepting requests.
 Preparation is limited to metadata and service construction in short-lived scopes.
 `HrReadActivationWarmup.AdmissionMetadataReady` identifies when this metadata preparation has finished for diagnostic tests.
 The host begins accepting requests when its existing startup sequence completes.

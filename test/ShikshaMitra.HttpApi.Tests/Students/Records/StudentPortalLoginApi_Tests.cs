@@ -10,7 +10,9 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentRecords;
@@ -39,6 +41,40 @@ public sealed class StudentPortalLoginApi_Tests(ShikshaMitraApiTestFactory facto
 		using var response = await client.PostAsJsonAsync($"/api/student/onboarding/{Guid.NewGuid()}/{route}",
 			new { accountType = "student", note = "Permission regression", reason = "Permission regression", concurrencyStamp = "test-stamp", overrideAll = true });
 		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+	}
+
+	[Fact]
+	public async Task Unknown_staff_name_skips_the_mobile_lookup_and_cannot_receive_a_token()
+	{
+		var clientId = $"staff-name-{Guid.NewGuid():N}";
+		await InTenantAsync(async services =>
+		{
+			await services.GetRequiredService<IOpenIddictApplicationManager>().CreateAsync(new OpenIddictApplicationDescriptor
+			{
+				ClientId = clientId, ClientType = OpenIddictConstants.ClientTypes.Public,
+				Permissions = { OpenIddictConstants.Permissions.Endpoints.Token, OpenIddictConstants.Permissions.GrantTypes.Password }
+			});
+		});
+
+		using var client = CreateAnonymousClient();
+		client.BaseAddress = new Uri("https://localhost");
+		client.DefaultRequestHeaders.Add("__tenant", TestAuthHandler.TestTenantId);
+		using var scope = Factory.Services.CreateScope();
+		var db = scope.ServiceProvider.GetRequiredService<AuthenticationDbContext>();
+		using var reads = new SelectCommandCapture("AbpUsers", connection: db.Database.GetDbConnection());
+		using var response = await client.PostAsync("/connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
+		{
+			["client_id"] = clientId, ["grant_type"] = "password",
+			["username"] = $"missing-{Guid.NewGuid():N}", ["password"] = Guid.NewGuid().ToString("N")
+		}));
+
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+		body.GetProperty("error").GetString().ShouldBe("invalid_grant");
+		body.TryGetProperty("access_token", out _).ShouldBeFalse();
+		// ABP can retry a missing user during a password grant. Mobile fallback
+		// must not add a third identity lookup for a non-numeric username.
+		Assert.InRange(reads.Commands.Count, 1, 2);
 	}
 
 	[Fact]
@@ -123,6 +159,18 @@ public sealed class StudentPortalLoginApi_Tests(ShikshaMitraApiTestFactory facto
 			user.EmailConfirmed.ShouldBeTrue(); user.ShouldChangePasswordOnNextLogin.ShouldBeFalse();
 		});
 		(await TokenAsync(client, clientId, phone, "Owner-New-Test-Secret-29!")).Status.ShouldBe(HttpStatusCode.OK);
+		// An exact numeric username takes precedence over another account's mobile alias.
+		var numericPassword = $"Numeric!7{Guid.NewGuid():N}";
+		await InTenantAsync(async services =>
+		{
+			var users = services.GetRequiredService<IdentityUserManager>();
+			var numeric = new IdentityUser(Guid.NewGuid(), phone, $"numeric-{id:N}@example.test", tenantId);
+			numeric.SetEmailConfirmed(true);
+			(await users.CreateAsync(numeric, numericPassword)).Succeeded.ShouldBeTrue();
+			(await users.AddToRoleAsync(numeric, "Teacher")).Succeeded.ShouldBeTrue();
+		});
+		(await TokenAsync(client, clientId, phone, "Owner-New-Test-Secret-29!")).Status.ShouldBe(HttpStatusCode.BadRequest);
+		(await TokenAsync(client, clientId, phone, numericPassword)).Status.ShouldBe(HttpStatusCode.OK);
 		await InTenantAsync(async services =>
 		{
 			var repo = services.GetRequiredService<IRepository<Student, Guid>>();

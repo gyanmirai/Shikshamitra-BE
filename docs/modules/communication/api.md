@@ -3,7 +3,7 @@ module: communication
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-22
+updated_on: 2026-12-30
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -39,11 +39,15 @@ All paths below start with `/api/communication`.
 | POST /family/schedules/{id}/respond | Parent-only studentId, occurrenceKey and Accepted/Declined. |
 | GET /family/schedules/{id}/files/{attachmentId} | Authorized selected child occurrence and attachment download. |
 | GET /notifications/me/inbox | Personal inbox with `skipCount`, `maxResultCount`, `unreadOnly`, `prioritizeActions`, optional `category`, and `excludeAcknowledgedAnnouncements` (defaults to false). |
-| GET /notifications/me/unread-count | Count unread notifications in the current account. |
+| GET /notifications/me/unread-count | Return `unreadCount` for items still visible to the active account in the current school. |
 | POST /notifications/me/inbox/{id}/read | Record the personal inbox item as read and return the updated item. |
 | POST /notifications/me/inbox/{id}/acknowledge | Record explicit acknowledgement and read time and return the updated item. |
 | GET /notifications/me/inbox/{id}/announcement-documents | List authorized announcement attachment names, indexes, types and sizes. |
 | GET /notifications/me/inbox/{id}/announcement-documents/{index} | Download the specified authorized attachment. |
+
+If the unread count is cancelled by the aborted HTTP request before the response starts, the server records 499.
+The disconnected client receives no count.
+Independent cancellations, authorization failures and other errors keep their usual handling.
 
 Suggestion and appointment list routes use `skipCount` and `maxResultCount` (1–100) and return `items` and `totalCount`.
 Suggestion history and queue rows include the optional `feedback` text. The notification inbox category for feedback is `Communication.SuggestionFeedback`. Private submissions remain anonymous to staff.

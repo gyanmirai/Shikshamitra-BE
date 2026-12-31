@@ -6,7 +6,6 @@ using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
 using ShikshaMitra.Common.PDF;
-using ShikshaMitra.HR.Payroll.SalarySlips;
 
 namespace ShikshaMitra.Application.Finance.Fees.Receipts;
 
@@ -49,7 +48,9 @@ public static class ClassicReceiptPdfRenderer
 					content.Item().Element(container => FieldSection(container,
 						model.FinancialPositionHeading ?? "FINANCIAL POSITION", model.FinancialPositionFields));
 				content.Item().Element(container => LineTable(container, model));
-				content.Item().Element(container => FieldSection(container, "PAYMENT DETAILS", model.PaymentFields));
+				var amountLabel = model.AmountLabel ?? (model.IsRefund ? "Refund amount" : "Payment amount");
+				content.Item().Element(container => FieldSection(container, "PAYMENT DETAILS",
+					[.. model.PaymentFields, new(amountLabel, Money(model.Amount))]));
 				content.Item().ShowEntire().Element(container => Closing(container, model));
 			});
 			page.Footer().BorderTop(.5f).BorderColor(Rule).PaddingTop(5).AlignRight().Text(text =>
@@ -178,17 +179,6 @@ public static class ClassicReceiptPdfRenderer
 	{
 		container.Column(summary =>
 		{
-			summary.Item().Border(.7f).BorderColor(Frame).Column(amount =>
-			{
-				amount.Item().Background(SectionFill).PaddingHorizontal(8).PaddingVertical(6).Row(row =>
-				{
-					row.RelativeItem().AlignMiddle().Text(model.AmountLabel ?? (model.IsRefund ? "REFUND AMOUNT" : "AMOUNT RECEIVED"))
-						.FontSize(9).Bold();
-					row.AutoItem().AlignMiddle().Text(Money(model.Amount)).FontSize(17).Bold();
-				});
-				amount.Item().BorderTop(.55f).BorderColor(Rule).PaddingHorizontal(8).PaddingVertical(7)
-					.Text($"Amount in words: {IndianCurrencyWords.Format(model.Amount)}").SemiBold();
-			});
 			if (!string.IsNullOrWhiteSpace(model.RelatedReceipt))
 				summary.Item().PaddingTop(7).Text($"Source receipt: {model.RelatedReceipt}").FontSize(8).FontColor(Muted);
 			summary.Item().PaddingTop(28).AlignRight().Width(145).Column(signature =>

@@ -34,13 +34,28 @@ public class FinancePolicyVersionUses(
 	IPermissionChecker permissionChecker,
 	IDataFilter dataFilter,
 	FinanceAuditWriter auditWriter,
-	FeeStructureAppService feeStructures,
+	IAbpLazyServiceProvider services,
 	IAsyncQueryableExecuter asyncExecuter) : ITransientDependency
 {
 	private const string EditStructure = ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.Add;
 
 	public async Task<FinancePolicyVersionImpactDto> PreviewAsync(string family, Guid policyId, Guid yearId, int version)
 	{
+		if (family == "concession")
+		{
+			// Retired concession attachments cannot be adopted. Only the counts of
+			// scoped legacy references are needed by the impact response.
+			var query = await GetUsesQueryAsync(family, policyId, yearId);
+			var result = new FinancePolicyVersionImpactDto { CurrentVersion = version };
+			if (query == null) return result;
+			var counts = await asyncExecuter.ToListAsync(query.GroupBy(x => x.IsLocked)
+				.Select(x => new { IsLocked = x.Key, Count = x.Count() }));
+			result.PublishedFeeStructureCount = counts.Where(x => x.IsLocked).Sum(x => x.Count);
+			result.ProtectedDraftCount = counts.Where(x => !x.IsLocked).Sum(x => x.Count);
+			return result;
+		}
+		if (family is "refund" or "collection")
+			return await PreviewPinnedUsesAsync(family, policyId, yearId, version);
 		var uses = await GetUsesAsync(family, policyId, yearId);
 		var pinnedUses = await GetPinnedUsesAsync(uses, family, policyId, yearId);
 		var drafts = await GetEditableDraftsAsync(pinnedUses);
@@ -56,6 +71,33 @@ public class FinancePolicyVersionUses(
 			CanUpdateDraftUses = drafts.Count > 0 && canEditStructures,
 			CanUpdateExistingUses = canEditStructures
 		};
+	}
+
+	private async Task<FinancePolicyVersionImpactDto> PreviewPinnedUsesAsync(string family, Guid policyId, Guid yearId, int version)
+	{
+		var query = await GetUsesQueryAsync(family, policyId, yearId);
+		var result = new FinancePolicyVersionImpactDto { CurrentVersion = version };
+		if (query == null) return result;
+		var activeVersions = await GetVersionQueryAsync(family, policyId, yearId);
+		var isCollection = family == "collection";
+		var uses = await asyncExecuter.ToListAsync(query.Select(x => new
+		{
+			x.Id, x.IsLocked,
+			HasActivePin = activeVersions.Any(v => v.Id == (isCollection ? x.CollectionPolicyVersionId : x.RefundPolicyVersionId))
+		}));
+		var draftIds = uses.Where(x => !x.IsLocked && x.HasActivePin).Select(x => x.Id).ToArray();
+		var assignedIds = await GetAssignedDraftIdsAsync(draftIds);
+		var publishedIds = uses.Where(x => x.IsLocked && x.HasActivePin).Select(x => x.Id).ToArray();
+		var replaced = await PublishedFeeStructureSelection.GetReplacedIdsAsync(structures, publishedIds);
+		result.DraftFeeStructureCount = draftIds.Count(id => !assignedIds.Contains(id));
+		result.PublishedFeeStructureCount = uses.Count(x => x.IsLocked);
+		result.EligiblePublishedFeeStructureCount = publishedIds.Count(id => !replaced.Contains(id));
+		result.ProtectedDraftCount = uses.Count(x => !x.IsLocked) - result.DraftFeeStructureCount;
+		var canEdit = result.DraftFeeStructureCount + result.EligiblePublishedFeeStructureCount > 0 &&
+			await permissionChecker.IsGrantedAsync(EditStructure);
+		result.CanUpdateDraftUses = result.DraftFeeStructureCount > 0 && canEdit;
+		result.CanUpdateExistingUses = canEdit;
+		return result;
 	}
 
 	public static void CheckExpectedVersion(int? expected, int current, bool adoptVersion, string conflictCode)
@@ -114,11 +156,20 @@ public class FinancePolicyVersionUses(
 		}
 
 		foreach (var structure in published)
-			await feeStructures.ApplyPublishedVersionUseAsync(structure.Id,
+			await services.LazyGetRequiredService<FeeStructureAppService>().ApplyPublishedVersionUseAsync(structure.Id,
 				candidate => ApplyPublishedVersion(candidate, family, newVersionId), reason!);
 	}
 
 	private async Task<List<FeeStructure>> GetUsesAsync(string family, Guid policyId, Guid yearId)
+	{
+		var query = await GetUsesQueryAsync(family, policyId, yearId);
+		if (query == null) return [];
+		var rows = await asyncExecuter.ToListAsync(query.OrderBy(x => x.Id));
+		// Retired proration values share the columns with explicit pins. The aggregate is the source of truth.
+		return family == "proration" ? rows.Where(x => x.GetExplicitProrationPolicyVersionId().HasValue).ToList() : rows;
+	}
+
+	private async Task<IQueryable<FeeStructure>?> GetUsesQueryAsync(string family, Guid policyId, Guid yearId)
 	{
 		var scope = await GetAcademicYearScopeAsync(yearId);
 		var tenantId = currentTenant.Id;
@@ -135,13 +186,13 @@ public class FinancePolicyVersionUses(
 			});
 		var allowedStandards = (await asyncExecuter.ToListAsync(scopeAccess.ApplyScope(standardScopes, scope)))
 			.FilterByUserScope(scope).Select(x => x.StandardId!.Value).ToArray();
-		if (allowedStandards.Length == 0) return [];
+		if (allowedStandards.Length == 0) return null;
 		var allowedMetadata = (await metadata.GetQueryableAsync())
 			.Where(x => x.TenantId == tenantId && x.AcademicYearId == yearId).Select(x => x.Id);
 		var query = (await structures.GetQueryableAsync())
 			.Where(x => x.TenantId == tenantId && Enumerable.Contains(allowedStandards, x.StandardId) &&
 				allowedMetadata.Contains(x.FeeStructureMetadataId));
-		query = family switch
+		return family switch
 		{
 			"collection" => query.Where(x => x.CollectionPolicyId == policyId),
 			"concession" => query.Where(x => x.ConcessionPolicyId == policyId),
@@ -149,9 +200,6 @@ public class FinancePolicyVersionUses(
 			"proration" => query.Where(x => x.ProrationPolicyId == policyId && x.ProrationPolicyVersionId.HasValue),
 			_ => throw new ArgumentOutOfRangeException(nameof(family))
 		};
-		var rows = await asyncExecuter.ToListAsync(query.OrderBy(x => x.Id));
-		// Retired proration values share the columns with explicit pins. The aggregate is the source of truth.
-		return family == "proration" ? rows.Where(x => x.GetExplicitProrationPolicyVersionId().HasValue).ToList() : rows;
 	}
 
 	private async Task<UserScopeContext> GetAcademicYearScopeAsync(Guid yearId)
@@ -176,7 +224,7 @@ public class FinancePolicyVersionUses(
 
 	private async Task<List<FeeStructure>> GetPublishedUsesAsync(List<FeeStructure> pinnedUses) =>
 		pinnedUses.Any(x => x.IsLocked)
-			? await feeStructures.GetCurrentPublishedUsesAsync(pinnedUses)
+			? await services.LazyGetRequiredService<FeeStructureAppService>().GetCurrentPublishedUsesAsync(pinnedUses)
 			: [];
 
 	private async Task<List<FeeStructure>> GetEditableDraftsAsync(List<FeeStructure> pinnedUses)
@@ -184,16 +232,21 @@ public class FinancePolicyVersionUses(
 		var draft = pinnedUses.Where(x => !x.IsLocked).ToList();
 		if (draft.Count == 0) return [];
 
-		var tenantId = currentTenant.Id;
 		var draftIds = draft.Select(x => x.Id).ToArray();
-		HashSet<Guid> assignedIds;
+		var assignedIds = await GetAssignedDraftIdsAsync(draftIds);
+		return draft.Where(x => !assignedIds.Contains(x.Id)).ToList();
+	}
+
+	private async Task<HashSet<Guid>> GetAssignedDraftIdsAsync(Guid[] draftIds)
+	{
+		if (draftIds.Length == 0) return [];
+		var tenantId = currentTenant.Id;
 		using (dataFilter.Disable<ISoftDelete>())
 		{
-			assignedIds = (await asyncExecuter.ToListAsync((await assignments.GetQueryableAsync())
+			return (await asyncExecuter.ToListAsync((await assignments.GetQueryableAsync())
 				.Where(x => x.TenantId == tenantId && Enumerable.Contains(draftIds, x.FeeStructureStandardId))
 				.Select(x => x.FeeStructureStandardId).Distinct())).ToHashSet();
 		}
-		return draft.Where(x => !assignedIds.Contains(x.Id)).ToList();
 	}
 
 	private async Task<IQueryable<FinancePolicyVersion>> GetVersionQueryAsync(string family, Guid policyId, Guid yearId)

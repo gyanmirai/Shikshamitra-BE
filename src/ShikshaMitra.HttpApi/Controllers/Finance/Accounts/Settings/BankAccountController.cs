@@ -49,6 +49,21 @@ public class BankAccountController : AbpController
 		return _bankAccountAppService.GetAsync(bankAccountId);
 	}
 
+	[HttpGet("{bankAccountId:guid}/document")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.View)]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+	public Task<BankAccountDocumentResponse> GetDocumentInfoAsync(Guid bankAccountId) =>
+		_bankAccountAppService.GetDocumentInfoAsync(bankAccountId);
+
+	[HttpGet("{bankAccountId:guid}/document/file")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.View)]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+	public async Task<IActionResult> DownloadDocumentAsync(Guid bankAccountId)
+	{
+		var document = await _bankAccountAppService.DownloadDocumentAsync(bankAccountId);
+		return File(document.Content, document.ContentType, document.FileName);
+	}
+
 	[HttpPut("{bankAccountId}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Edit)]
 	public Task<BankAccountResponse> UpdateAsync(Guid bankAccountId, [FromBody] UpdateBankAccountRequest input)

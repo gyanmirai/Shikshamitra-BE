@@ -33,16 +33,13 @@ public partial class ChargeAppService
 			input.AwaitingMyReview
 				? await GetReviewableChargeIdsAsync(input.AcademicYearId, input.StandardId, input.DivisionId)
 				: null);
+		// Complete-line scope already limits every request to authorized students.
+		// Reuse the same filtered population for the inbox and every status count.
 		var (items, totalCount, statusCounts) = await chargeRequestRepository.GetChargeRequestsPagedAsync(
 			input.AcademicYearId, input.Status, page, pageSize,
 			input.BoardId, input.EducationMediumId, input.StandardId, input.DivisionId, input.Search,
-			input.SortBy, input.SortOrder, scopedStudentIds, columnFilters: columnFilters,
+			input.SortBy, input.SortOrder, columnFilters: columnFilters,
 			readScope: readScope, listFilter: listFilter);
-		if (!input.BoardId.HasValue || !input.EducationMediumId.HasValue)
-			statusCounts = await chargeRequestRepository.GetStatusCountsAsync(
-				input.AcademicYearId, input.BoardId, input.EducationMediumId,
-				input.StandardId, input.DivisionId, scopedStudentIds, search: input.Search,
-				columnFilters: columnFilters, readScope: readScope, listFilter: listFilter);
 		var actionPermissions = new Dictionary<string, bool>();
 		if (items.Any(item => item.PendingCount == item.StudentCount))
 		{
@@ -127,7 +124,8 @@ public partial class ChargeAppService
 		return requests.Select(request => request.Id);
 	}
 
-	internal async Task<int> CountReviewableChargesAsync(Guid academicYearId)
+	internal async Task<int> CountReviewableChargesAsync(Guid academicYearId,
+		(DateTime StartUtc, DateTime EndUtc)? period = null)
 	{
 		var reviewable = await GetReviewableChargeIdsAsync(academicYearId);
 		var students = await GetChargeReadScopeAsync(academicYearId);
@@ -139,6 +137,8 @@ public partial class ChargeAppService
 			lines.Any(line => line.ChargeRequestId == request.Id) &&
 			!lines.Any(line => line.ChargeRequestId == request.Id &&
 				(!line.StudentId.HasValue || !students.Contains(line.StudentId.Value))));
+		if (period is { } range)
+			requests = requests.Where(request => request.CreationTime >= range.StartUtc && request.CreationTime < range.EndUtc);
 		return await AsyncExecuter.CountAsync(requests);
 	}
 
@@ -150,11 +150,11 @@ public partial class ChargeAppService
 		var pageSize = Math.Min(input.PageSize, MaxPageSize);
 		var query = (await chargeRequestRepository.GetChargeLinesQueryAsync(
 			academicYearId, input.Status, input.BoardId, input.EducationMediumId))
-			.Where(row => scopedStudentIds.Contains(row.Student.Id));
+			.Where(row => scopedStudentIds.Contains(row.StudentId));
 
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var lines = await AsyncExecuter.ToListAsync(
-			query.OrderByDescending(x => x.Charge.AppliedOn)
+			query.OrderByDescending(x => x.Charge.AppliedOn).ThenBy(x => x.Charge.Id)
 				.Skip((input.Page - 1) * pageSize).Take(pageSize));
 
 		var categoryIds = lines.Select(l => l.Charge.ChargeCategoryId).Distinct().ToList();

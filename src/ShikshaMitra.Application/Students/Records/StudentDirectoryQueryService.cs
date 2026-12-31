@@ -19,10 +19,11 @@ public partial class StudentDirectoryQueryService(
 	IRepository<StudentOnboardingCase, Guid> cases,
 	IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<StudentRecordLegacyOverride, Guid> overrides,
-	StudentRecordsPolicyResolver policies, StudentRecordsEnrollmentScopeService enrollmentScope,
+	StudentRecordsEnrollmentScopeService enrollmentScope,
 	IRepository<ShikshaMitra.TenantSettings.Divisions.Division, Guid> divisions) : ApplicationService, Volo.Abp.DependencyInjection.ITransientDependency
 {
 	private StudentRecordPendingDetailsService PendingDetails => LazyServiceProvider.LazyGetRequiredService<StudentRecordPendingDetailsService>();
+	private StudentRecordsPolicyResolver Policies => LazyServiceProvider.LazyGetRequiredService<StudentRecordsPolicyResolver>();
 
 	public async Task<IQueryable<Student>> GetPopulationAsync(StudentDirectoryRequest input, bool legacyCandidates = false, Guid[]? permittedDivisionIds = null)
 	{
@@ -154,7 +155,7 @@ public partial class StudentDirectoryQueryService(
 		var checkSourceYear = input.RequireEnrollment || !input.AcademicYearId.HasValue;
 		List<Guid?> years = checkSourceYear ? await AsyncExecuter.ToListAsync(query.Select(s => s.AcademicYearId).Distinct()) : [];
 		if (input.AcademicYearId.HasValue && !years.Contains(input.AcademicYearId)) years.Add(input.AcademicYearId);
-		var (defaultPolicy, yearPolicies) = await policies.ResolvePoliciesAsync(years.Where(year => year.HasValue).Select(year => year!.Value).ToArray());
+		var (defaultPolicy, yearPolicies) = await Policies.ResolvePoliciesAsync(years.Where(year => year.HasValue).Select(year => year!.Value).ToArray());
 		var visibleIdentityYears = yearPolicies.Where(p => !p.Value.IsMasked("Identity", roles)).Select(p => p.Key).ToArray();
 		var showNullYear = !defaultPolicy.IsMasked("Identity", roles);
 		var selectedYearVisible = !input.AcademicYearId.HasValue || !yearPolicies[input.AcademicYearId.Value].IsMasked("Identity", roles);
@@ -256,7 +257,7 @@ public partial class StudentDirectoryQueryService(
 		}
 		var missingYears = rows.Where(row => row.AcademicYearId.HasValue && !yearPolicies.ContainsKey(row.AcademicYearId.Value))
 			.Select(row => row.AcademicYearId!.Value).Distinct().ToArray();
-		var missingPolicies = missingYears.Length == 0 ? null : (await policies.ResolvePoliciesAsync(missingYears)).Years;
+		var missingPolicies = missingYears.Length == 0 ? null : (await Policies.ResolvePoliciesAsync(missingYears)).Years;
 		foreach (var row in rows)
 		{
 			if (legacyCandidates) row.EntrySource = "LegacyNeedsApproval";

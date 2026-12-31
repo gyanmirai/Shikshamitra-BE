@@ -57,9 +57,6 @@ public static class ApiProblemDetailsMapper
 			Students.StudentRecords.StudentRecordsErrorCodes.AppAccessConflict => StatusCodes.Status409Conflict,
 			Students.StudentRecords.StudentRecordsErrorCodes.AppAccessIdentityRestricted => StatusCodes.Status403Forbidden,
 			Students.StudentEnrollments.Admissions.AdmissionErrorCodes.PublicInquiryLinkNameExists => StatusCodes.Status409Conflict,
-			Students.StudentEnrollments.Admissions.PublicInquiryCaptchaErrorCodes.Required or
-				Students.StudentEnrollments.Admissions.PublicInquiryCaptchaErrorCodes.Invalid => StatusCodes.Status400BadRequest,
-			Students.StudentEnrollments.Admissions.PublicInquiryCaptchaErrorCodes.Unavailable => StatusCodes.Status503ServiceUnavailable,
 			Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Unavailable => StatusCodes.Status404NotFound,
 			Students.StudentErrorCodes.IdAssignmentChanged or Students.StudentErrorCodes.IdAssignmentRosterChanged or
 				Students.StudentErrorCodes.IdAssignmentAlreadyIssued or Students.StudentErrorCodes.IdAssignmentIssueKeyReused or

@@ -15,7 +15,7 @@ public partial class LibraryDashboardAppService
 	private async Task<(LibraryChargeTotalsDto Compatibility, LibraryFinancePositionSummaryDto Finance, int CollectibleCount, int OverdueCount)>
 		ReadDashboardChargesAsync(IQueryable<FinanceExternalPositionQueryRow> positions, DateOnly? schoolDay)
 	{
-		var assessments = (await chargeRepository.GetQueryableAsync()).Where(charge => charge.TenantId == CurrentTenant.Id);
+		var assessments = await circulation.GetChargesAsync();
 		var scoped = from position in positions
 			join charge in assessments on position.SourceId equals charge.Id
 			select new { position, charge };

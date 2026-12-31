@@ -29,6 +29,7 @@ public class AccountsActivityRowDto
     public Guid? FinanceFeeAccountId { get; set; }
     public string StudentName { get; set; } = string.Empty;
     public string? GrNumber { get; set; }
+    public int? RollNumber { get; set; }
     public string ClassDivision { get; set; } = string.Empty;
     public string? Counterparty { get; set; }
     public Guid? CategoryId { get; set; }

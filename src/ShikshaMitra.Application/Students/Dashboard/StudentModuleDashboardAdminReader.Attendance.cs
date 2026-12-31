@@ -100,7 +100,7 @@ public partial class StudentModuleDashboardAdminReader
 		if (date < year.StartDate.Date || date > year.EndDate.Date) { summary.Availability = "outsideYear"; return (summary, registers); }
 		if (filters == null)
 		{
-			var hierarchy = await options.GetAsync(filter.YearId);
+			var hierarchy = await Options.GetDashboardOptionsAsync(filter.YearId);
 			filters = new() { Mediums = hierarchy.Mediums, Standards = hierarchy.Standards, Divisions = hierarchy.Divisions };
 		}
 		var mediumIds = filters.Mediums.Where(m => !filter.BoardId.HasValue || m.ParentId == filter.BoardId).Select(m => m.Id).ToHashSet();

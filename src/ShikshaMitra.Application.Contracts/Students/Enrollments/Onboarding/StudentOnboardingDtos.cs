@@ -454,5 +454,4 @@ public class HistoricalAdmissionReconciliationDto
 public class OnboardingAvailableOfferingDto : ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionOfferingListDto
 {
     public Guid AcademicYearId { get; set; }
-    public Guid? WorkflowDefinitionId { get; set; }
 }

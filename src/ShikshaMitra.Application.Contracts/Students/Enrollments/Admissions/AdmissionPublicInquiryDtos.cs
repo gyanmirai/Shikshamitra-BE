@@ -75,8 +75,6 @@ public class RenameAdmissionPublicInquiryLinkDto
 
 public class PublicAdmissionInquiryContextDto
 {
-	public bool CaptchaRequired { get; set; }
-	public string? CaptchaSiteKey { get; set; }
 	public string? LogoUrl { get; set; }
 	public string? BannerUrl { get; set; }
 	public string AdmissionCycleName { get; set; } = string.Empty;

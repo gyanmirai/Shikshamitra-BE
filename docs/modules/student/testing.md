@@ -3,7 +3,7 @@ module: student
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-27
+updated_on: 2026-12-30
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -1438,6 +1438,12 @@ Teacher API cases exercise active class assignments, persisted role checks, sele
 HOD API cases exercise the persisted direct and indirect HR reporting relationships, deduplicate class-wide and division-specific teaching allocations, restrict teacher names and attendance to the selected scope, compare delayed chapter and pending-evaluation totals with their item lists, and enforce date-range validation and feature permissions. Run them with `--filter FullyQualifiedName~StudentModuleDashboardApi_Tests.Hod_dashboard`.
 Common staff API cases compare scoped directory, assigned attendance register, task preview, milestone, and leave-range totals against their owning reads and check dedicated role and destination permission boundaries. Run them with `--filter FullyQualifiedName~StudentModuleDashboardApi_Tests.Common_staff`.
 Attendance parity compares the batched owning projection with individual rosters for missing calendar, working/holiday dates, draft, clean submission and approved-leave/revision changes.
+The same reader must return no register or calendar data for the original identifiers after a school switch.
+The Principal filter regression verifies one hierarchy query, parent identifiers, zero-count authorized queues and sibling division denial on both visits.
+For a cold comparison, sign in to an isolated school and time Context followed by Filters, Records, Admissions, Attendance, Activity and Tasks together.
+Compare this with a separate fresh process that reads Tasks first after Context.
+Report complete response times separately from sign-in, command intervals, dependency construction and browser readiness.
+Repeat with a selected division and compare each authorized task count with its own page total.
 The scale fixture seeds 50 divisions and checks a constant SQL read count for 1, 10 and 50 requested registers. Range register coverage compares results across multiple dates to individual daily snapshots, including the same SQL read count for one day and a date range.
 Option A fixtures compare open Inquiry and Pipeline totals with paginated owning reads, reconcile pipeline stages, and distinguish the not-started subset from the complete pending-register queue. Class tests cover paged totals, active-enrollment Directory parity, duplicate class names, missing and Other gender values, masking and scope.
 Run the owning Attendance API regressions alongside dashboard tests after changing these shared evaluators:

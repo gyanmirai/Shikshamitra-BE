@@ -7,7 +7,6 @@ using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Library.Members;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
-using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
@@ -22,7 +21,7 @@ public class LibraryAccessService(
     Lazy<IRepository<Employee, Guid>> employees,
     Lazy<IRepository<LibraryMember, Guid>> memberships,
     Lazy<HrEmployeeScopeQueryService> employeeScopes,
-    IRepository<AcademicYear, Guid> academicYears)
+    ILibraryCirculationQuery circulation)
     : ApplicationService, ILibraryAccessService, ITransientDependency
 {
     public async Task<bool> HasTenantWideScopeAsync() =>
@@ -32,7 +31,7 @@ public class LibraryAccessService(
     {
         var scope = await scopeAccess.GetCurrentUserScopeAsync();
         scopeAccess.EnsureHasAnyAccess(scope, UserScopeErrorCodes.AccessDenied);
-        var yearQuery = (await academicYears.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
+        var yearQuery = await circulation.GetAcademicYearsAsync();
         if (!scope.HasTenantWideScope())
             yearQuery = yearQuery.Where(x => scope.AcademicYearIds.Contains(x.Id) ||
                 scope.WildcardBoardAcademicYearIds.Contains(x.Id));
@@ -46,7 +45,7 @@ public class LibraryAccessService(
     public async Task<IQueryable<Student>> GetStudentsAsync(UserScopeContext? scope = null)
     {
         scope ??= await scopeAccess.GetCurrentUserScopeAsync();
-        var query = (await students.Value.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
+        var query = await circulation.GetStudentsAsync();
         return scope.TenantId == CurrentTenant.Id
             ? StudentScopeAccessService.ApplyScope(query, scope)
             : query.Where(_ => false);
@@ -55,9 +54,8 @@ public class LibraryAccessService(
     public async Task<IQueryable<Employee>> GetEmployeesAsync(UserScopeContext? scope = null)
     {
         scope ??= await scopeAccess.GetCurrentUserScopeAsync();
-        var query = (await employees.Value.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
         if (scope.TenantId != CurrentTenant.Id || !HrUserScopeAccess.HasAnyConcreteHrStageAccess(scope))
-            return query.Where(_ => false);
+            return (await employees.Value.GetQueryableAsync()).Where(_ => false);
 
         var scoped = await employeeScopes.Value.BuildScopedEmployeeQueryAsync(scope);
         return scoped.Where(x => x.TenantId == CurrentTenant.Id);

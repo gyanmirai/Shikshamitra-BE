@@ -5,7 +5,6 @@ using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Charges;
 using ShikshaMitra.Library.IssueReturn;
-using ShikshaMitra.Library.Setting.GeneralSetting.BookCategory;
 using ShikshaMitra.Library.Setting.ChargeCategory;
 using ShikshaMitra.Library.Shared;
 using ShikshaMitra.Security.UserScope;
@@ -25,19 +24,17 @@ namespace ShikshaMitra.Library.Members;
 [Authorize(ShikshaMitraSubmodulePermissions.Library.LibraryMembers.View)]
 [RemoteService(false)]
 public partial class LibraryMemberAppService(
-IRepository<LibraryMember, Guid> libraryMemberRepository,
-IStudentRepository studentRepository,
-IRepository<BookCopy, Guid> bookCopyRepository,
-IRepository<Book, Guid> bookRepository,
-IRepository<BookCategory, Guid> bookCategoryRepository,
-IRepository<LibraryCharge, Guid> libraryChargeRepository,
-IRepository<LibraryChargeCategory, Guid> libraryChargeCategoryRepository,
+Lazy<IRepository<LibraryMember, Guid>> libraryMemberRepository,
+Lazy<IStudentRepository> studentRepository,
+ILibraryInventoryQuery inventory,
+Lazy<IRepository<LibraryCharge, Guid>> libraryChargeRepository,
+Lazy<IRepository<LibraryChargeCategory, Guid>> libraryChargeCategoryRepository,
 LibraryMemberManager libraryMemberManager,
 IGuidGenerator guidGenerator,
 ILibraryAccessService libraryAccess,
 LibraryMemberStatisticsReader statisticsReader,
-LibraryStoredLoanScope loanScope,
-LibraryStoredReservationScope requestScope,
+Lazy<LibraryStoredLoanScope> loanScope,
+Lazy<LibraryStoredReservationScope> requestScope,
 IUserScopeAccessService scopeAccess
 ) : ApplicationService, ILibraryMemberAppService
 {
@@ -56,7 +53,7 @@ IUserScopeAccessService scopeAccess
     isActive
     );
 
-    await libraryMemberRepository.InsertAsync(libraryMember);
+    await libraryMemberRepository.Value.InsertAsync(libraryMember);
   }
 
   [Authorize(ShikshaMitraSubmodulePermissions.Library.LibraryMembers.Update)]
@@ -64,11 +61,11 @@ IUserScopeAccessService scopeAccess
   {
     await GetStudentForLibraryMemberAsync(studentId);
 
-    var libraryMember = await libraryMemberRepository.FindAsync(x => x.StudentId == studentId);
+    var libraryMember = await libraryMemberRepository.Value.FindAsync(x => x.StudentId == studentId);
     if (libraryMember != null)
     {
       libraryMember.ChangeMemberStatus(isActive);
-      await libraryMemberRepository.UpdateAsync(libraryMember);
+      await libraryMemberRepository.Value.UpdateAsync(libraryMember);
     }
     else
     {
@@ -79,7 +76,7 @@ IUserScopeAccessService scopeAccess
   private async Task<Student> GetStudentForLibraryMemberAsync(Guid studentId)
   {
     await libraryAccess.EnsureMemberAsync(studentId);
-    var queryable = await studentRepository.GetQueryableWithoutAutoIncludesAsync();
+    var queryable = await studentRepository.Value.GetQueryableWithoutAutoIncludesAsync();
     var student = await AsyncExecuter.FirstOrDefaultAsync(queryable.Where(student => student.Id == studentId));
 
     return student ?? throw new EntityNotFoundException($"Student with id: {studentId} not found");
@@ -241,8 +238,8 @@ IUserScopeAccessService scopeAccess
     if (reservations.Count == 0) return result;
 
     var bookIds = reservations.Select(r => r.BookId).Distinct().ToArray();
-    var books = await bookRepository.GetQueryableAsync();
-    var categories = await bookCategoryRepository.GetQueryableAsync();
+    var books = await inventory.GetBooksAsync();
+    var categories = await inventory.GetCategoriesAsync();
     var bookLookup = (await AsyncExecuter.ToListAsync(
       from book in books
       where book.TenantId == CurrentTenant.Id && Enumerable.Contains(bookIds, book.Id)

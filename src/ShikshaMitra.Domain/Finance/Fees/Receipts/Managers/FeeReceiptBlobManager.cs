@@ -19,7 +19,7 @@ public class FeeReceiptBlobManager(
     ICurrentTenant currentTenant
 ) : DomainService
 {
-    private const string TemplateVersion = "v6";
+    private const string TemplateVersion = "v7";
 
     /// <summary>
     /// Saves a PDF byte array to ABP Blob Storing and returns the blob name to be

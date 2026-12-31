@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Services;
+using Volo.Abp.Linq;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 
 namespace ShikshaMitra.Finance.Fees.Charges;
@@ -16,24 +17,34 @@ namespace ShikshaMitra.Finance.Fees.Charges;
 /// </summary>
 public class ChargeAudienceResolver(
 	IStudentRepository studentRepository,
-	IRepository<StudentFeeStructure, Guid> studentFeeStructureRepository) : DomainService
+	IRepository<StudentFeeStructure, Guid> studentFeeStructureRepository,
+	IAsyncQueryableExecuter queries) : DomainService
 {
 	public const int MaxBatchSize = 500;
 
 	public async Task<IReadOnlyList<Guid>> ResolveAsync(ChargeAudience audience, Guid academicYearId,
 		IReadOnlyCollection<Guid>? permittedStudentIds = null)
 	{
-		var candidates = await studentRepository.GetActiveStudentsInScopeAsync(
-			academicYearId,
-			audience.Scope.BoardId,
-			audience.Scope.EducationMediumId,
-			audience.Scope.ClassIds,
-			audience.Scope.DivisionIds);
+		var classIds = audience.Scope.ClassIds.ToArray();
+		var candidatesQuery = (await studentRepository.GetQueryableWithoutAutoIncludesAsync())
+			.Where(student => student.AcademicYearId == academicYearId &&
+				student.AcademicBoardId == audience.Scope.BoardId &&
+				student.AcademicMediumId == audience.Scope.EducationMediumId &&
+				student.StandardId.HasValue && Enumerable.Contains(classIds, student.StandardId.Value) &&
+				student.Status == StudentLifeCycleStatusEnum.Enrolled);
+		if (audience.Scope.DivisionIds is { Count: > 0 } divisions)
+		{
+			var divisionIds = divisions.ToArray();
+			candidatesQuery = candidatesQuery.Where(student => student.DivisionId.HasValue &&
+				Enumerable.Contains(divisionIds, student.DivisionId.Value));
+		}
 		if (permittedStudentIds != null)
 		{
-			var permitted = permittedStudentIds.ToHashSet();
-			candidates = candidates.Where(student => permitted.Contains(student.Id)).ToList();
+			var permitted = permittedStudentIds.ToArray();
+			candidatesQuery = candidatesQuery.Where(student => Enumerable.Contains(permitted, student.Id));
 		}
+		var candidates = await queries.ToListAsync(candidatesQuery.Select(student =>
+			new { student.Id, student.StandardId, student.DivisionId }));
 
 		if (candidates.Count == 0)
 		{
@@ -42,11 +53,14 @@ public class ChargeAudienceResolver(
 		}
 
 		var scopedCandidateIds = candidates.Select(s => s.Id).ToHashSet();
-		var assignedStudentIds = (await studentFeeStructureRepository.GetListAsync(assignment =>
-			assignment.AcademicYearId == academicYearId
-			&& scopedCandidateIds.Contains(assignment.StudentId)))
-			.Select(assignment => assignment.StudentId)
-			.ToHashSet();
+		var assignmentCandidates = audience.Selection.Mode == StudentSelectionMode.AllInScope
+			? scopedCandidateIds.ToArray()
+			: audience.Selection.StudentIds!.Where(scopedCandidateIds.Contains).Distinct().ToArray();
+		var assignments = await studentFeeStructureRepository.GetQueryableAsync();
+		var assignedStudentIds = (await queries.ToListAsync(assignments
+			.Where(assignment => assignment.AcademicYearId == academicYearId &&
+				Enumerable.Contains(assignmentCandidates, assignment.StudentId))
+			.Select(assignment => assignment.StudentId).Distinct())).ToHashSet();
 		var eligibleCandidates = candidates.Where(student => assignedStudentIds.Contains(student.Id)).ToList();
 
 		IReadOnlyList<Guid> resolved;

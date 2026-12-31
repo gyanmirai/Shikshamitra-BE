@@ -26,7 +26,16 @@ public class StudentDashboardAccess(StudentRecordsActorService actor, IUserScope
 		return await actor.ReadIdentityAsync(includeDetails: false);
 	}
 
-	internal async Task<StudentModuleDashboardContextDto> ReadAsync(bool includeProfile = false)
+	internal sealed record Workspace(StudentModuleDashboardContextDto Context, MultiplePermissionGrantResult Grants)
+	{
+		internal bool Granted(string name) =>
+			Grants.Result.TryGetValue(name, out var result) && result == PermissionGrantResult.Granted;
+	}
+
+	internal async Task<StudentModuleDashboardContextDto> ReadAsync(bool includeProfile = false) =>
+		(await ReadAccessAsync(includeProfile, [])).Context;
+
+	private async Task<Workspace> ReadAccessAsync(bool includeProfile, string[] actions)
 	{
 		var (user, roles) = await ReadIdentityAsync();
 		var context = new StudentModuleDashboardContextDto
@@ -39,11 +48,11 @@ public class StudentDashboardAccess(StudentRecordsActorService actor, IUserScope
 		{
 			context.Mode = "common";
 			context.ScopeLabel = "Your linked student accounts";
-			if (!includeProfile) return context;
-			context.MyStudents = (await LazyServiceProvider.LazyGetRequiredService<StudentPortalAccessService>().GetMyStudentsAsync()).GroupBy(s => s.StudentId)
-				.Select(group => new StudentModuleDashboardPersonalStudentDto
-				{ StudentId = group.Key, Name = group.First().StudentName, Relationship = group.First().Relationship }).ToList();
-			return context;
+			if (includeProfile)
+				context.MyStudents = (await LazyServiceProvider.LazyGetRequiredService<StudentPortalAccessService>().GetMyStudentsAsync()).GroupBy(s => s.StudentId)
+					.Select(group => new StudentModuleDashboardPersonalStudentDto
+					{ StudentId = group.Key, Name = group.First().StudentName, Relationship = group.First().Relationship }).ToList();
+			return new(context, new());
 		}
 		context.IsCommonStaff = roles.Count > 0 && context.Mode is ("common" or "leadership");
 		var scope = await scopes.GetCurrentUserScopeAsync();
@@ -51,15 +60,15 @@ public class StudentDashboardAccess(StudentRecordsActorService actor, IUserScope
 		var links = StudentModuleDashboardCatalog.Links
 			.Where(link => link.Id != "birthdays" || context.Mode is "admin" or "principal").ToArray();
 		var grants = await permissions.IsGrantedAsync(links.SelectMany(link => new[] { link.Permission, link.VisibilityPermission })
-			.Distinct(StringComparer.Ordinal).ToArray());
-		bool Granted(string name) => grants.Result.TryGetValue(name, out var result) && result == PermissionGrantResult.Granted;
+			.Concat(actions).Distinct(StringComparer.Ordinal).ToArray());
+		var workspace = new Workspace(context, grants);
 		foreach (var link in links)
-			if (Granted(link.Permission) && Granted(link.VisibilityPermission)) context.Links.Add(link);
-		if (!scope.HasAnyAccess) return context;
+			if (workspace.Granted(link.Permission) && workspace.Granted(link.VisibilityPermission)) context.Links.Add(link);
+		if (!scope.HasAnyAccess) return workspace;
 		if (context.Links.Any(link => link.Id is "directory" or "birthdays")) context.Sections.Add("records");
 		if (context.Links.Any(link => link.Id is "inquiries" or "applications" or "onboarding")) context.Sections.Add("admissions");
 		if (context.Links.Any(link => link.Id is "attendance" or "leave")) context.Sections.Add("attendance");
-		return context;
+		return workspace;
 	}
 
 	internal async Task EnsureYearAsync(Guid yearId)
@@ -69,9 +78,13 @@ public class StudentDashboardAccess(StudentRecordsActorService actor, IUserScope
 			!await years.AnyAsync(y => y.Id == yearId && y.TenantId == CurrentTenant.Id)) throw new AbpAuthorizationException();
 	}
 
-	internal async Task<StudentModuleDashboardContextDto> WorkspaceAsync(Guid yearId, bool? staff)
+	internal async Task<StudentModuleDashboardContextDto> WorkspaceAsync(Guid yearId, bool? staff) =>
+		(await WorkspaceAsync(yearId, staff, [])).Context;
+
+	internal async Task<Workspace> WorkspaceAsync(Guid yearId, bool? staff, string[] actions)
 	{
-		var context = await ReadAsync();
+		var workspace = await ReadAccessAsync(includeProfile: false, actions);
+		var context = workspace.Context;
 		if (staff ?? context.IsCommonStaff)
 		{
 			if (!context.IsCommonStaff || context.Links.Count == 0) throw new AbpAuthorizationException();
@@ -79,14 +92,14 @@ public class StudentDashboardAccess(StudentRecordsActorService actor, IUserScope
 		else if (context.Mode is not ("admin" or "principal") || context.Sections.Count == 0)
 			throw new AbpAuthorizationException();
 		await EnsureYearAsync(yearId);
-		return context;
+		return workspace;
 	}
 
 	internal async Task<StudentModuleDashboardFiltersDto> FiltersAsync(StudentModuleDashboardContextDto context, Guid yearId)
 	{
 		if (context.IsCommonStaff)
 			return await LazyServiceProvider.LazyGetRequiredService<StudentStaffDashboardReader>().ReadFiltersAsync(context, yearId);
-		var available = await LazyServiceProvider.LazyGetRequiredService<StudentDirectoryOptionsService>().GetAsync(yearId);
+		var available = await LazyServiceProvider.LazyGetRequiredService<StudentDirectoryOptionsService>().GetDashboardOptionsAsync(yearId);
 		return new() { Boards = available.Boards, Mediums = available.Mediums, Standards = available.Standards, Divisions = available.Divisions };
 	}
 }

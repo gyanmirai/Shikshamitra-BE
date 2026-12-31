@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using ShikshaMitra.Security.UserScope;
@@ -62,6 +63,61 @@ public class QuestionBankAppService_Tests : ShikshaMitraApplicationTestBase<Shik
 	}
 
 	[Fact]
+	public async Task Question_flags_should_match_the_scoped_year_across_pages_and_filters()
+	{
+		using var tenant = _currentTenant.Change(TestTenantId);
+		var user = GetRequiredService<ICurrentUser>().GetId();
+		var year = Guid.NewGuid();
+		var time = DateTime.UtcNow;
+		QuestionBankItem Item(string text) => new(Guid.NewGuid(), TestTenantId, year,
+			Guid.NewGuid(), Guid.NewGuid(), text, QuestionType.ShortAnswer, DifficultyLevel.Easy, 5, user,
+			QuestionVisibility.Department) { CreationTime = time };
+		var repeated = Enumerable.Range(0, 6).Select(_ => Item("Same question")).ToList();
+		var single = Item("Unique in scope");
+		var archived = Item("Unique in scope");
+		archived.IsArchived = true;
+		var other = Item("Unique in scope");
+		other.AcademicYearId = Guid.NewGuid();
+		await WithUnitOfWorkAsync(async () =>
+		{
+			await SaveUserAsync(user);
+			await GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+				new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: user, academicYearId: year), autoSave: true);
+			await GetRequiredService<IUserScopeService>().InvalidateUserScopeCacheAsync(user);
+			await _questionRepository.InsertManyAsync([.. repeated, single, archived, other], autoSave: true);
+		});
+
+		var input = new QuestionSearchInput { AcademicYearId = year, PageSize = 5, Page = 1, Keyword = "Same" };
+		var first = await _questionBankAppService.GetQuestionsAsync(input);
+		input.Page = 2;
+		var second = await _questionBankAppService.GetQuestionsAsync(input);
+		second.Items.Single().DuplicateRisk.ShouldBeTrue();
+		var ids = first.Items.Concat(second.Items).Select(x => x.Id).ToArray();
+		ids.ShouldBe(repeated.Select(x => x.Id).OrderBy(id => id).ToArray());
+		input.Page = 1;
+		input.PageSize = 10;
+		input.Keyword = null;
+		var all = await _questionBankAppService.GetQuestionsAsync(input);
+		all.Items.Single(x => x.Id == single.Id).DuplicateRisk.ShouldBeFalse();
+		all.Items.Count(x => x.DuplicateRisk).ShouldBe(6);
+		input.PageSize = 5;
+		input.SortBy = "questionText";
+		input.Page = 2;
+		var last = await _questionBankAppService.GetQuestionsAsync(input);
+		last.Items.Last().Id.ShouldBe(single.Id);
+		input.Descending = true;
+		input.Page = 1;
+		var sorted = await _questionBankAppService.GetQuestionsAsync(input);
+		sorted.Items.First().Id.ShouldBe(single.Id);
+		sorted.TotalCount.ShouldBe(7);
+		input.Keyword = "Unique";
+		(await _questionBankAppService.GetQuestionsAsync(input)).Items.Single().Id.ShouldBe(single.Id);
+		input.Keyword = null;
+		input.SubjectId = repeated[0].SubjectId;
+		(await _questionBankAppService.GetQuestionsAsync(input)).Items.Single().DuplicateRisk.ShouldBeTrue();
+	}
+
+	[Fact]
 	public async Task GetDashboardAsync_Should_Preserve_Duplicate_And_Distinct_Usage_Counts_Within_Scope()
 	{
 		using (_currentTenant.Change(TestTenantId))
@@ -105,6 +161,14 @@ public class QuestionBankAppService_Tests : ShikshaMitraApplicationTestBase<Shik
 				dashboard.ApprovedQuestions.ShouldBe(1);
 				dashboard.DuplicateRisk.ShouldBe(2);
 				dashboard.NeverUsed.ShouldBe(2);
+				var input = new QuestionSearchInput { AcademicYearId = yearId, SortBy = "usedCount", Descending = true };
+				var ordered = await _questionBankAppService.GetQuestionsAsync(input);
+				ordered.Items.Select(x => x.UsedCount).ShouldBe(new[] { 2, 0, 0 });
+				foreach (var field in new[] { "subjectName", "standardName", "chapterName" })
+				{
+					input.SortBy = field;
+					(await _questionBankAppService.GetQuestionsAsync(input)).Items.Count.ShouldBe(3);
+				}
 				(await _questionBankAppService.GetDashboardAsync(hiddenYearId)).TotalQuestions.ShouldBe(0);
 			}
 		}

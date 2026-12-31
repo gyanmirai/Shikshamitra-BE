@@ -7,6 +7,9 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Autofac;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.BackgroundWorkers;
@@ -16,6 +19,8 @@ using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
+using ShikshaMitra.Transport;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
@@ -42,12 +47,130 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 	}
 
 	[Fact]
+	public async Task Unread_count_excludes_an_unlinked_child_and_another_owner()
+	{
+		var owner = await CreatePersonalUserAsync();
+		await SeedInboxAsync(owner);
+		await SeedInboxAsync(owner, "Guardian", Guid.NewGuid());
+		await SeedInboxAsync(await CreatePersonalUserAsync());
+		using var client = CreateClientAs(owner);
+
+		using var reads = new SelectCommandCapture("NotificationInboxItems");
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(1);
+		reads.Commands.Count.ShouldBe(2);
+	}
+
+	[Fact]
+	public async Task Unread_count_checks_the_transport_request_and_current_guardian_link()
+	{
+		var owner = await CreatePersonalUserAsync();
+		var student = await SeedLinkedStudentAsync(owner, "guardian", "mother");
+		await ConfirmFamilyAccountsAsync(owner);
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var request = new TransportCancellationRequest(Guid.NewGuid(), tenantId, Factory.SeededAcademicYearId,
+				Factory.SeededMediumId, student, Guid.NewGuid(), Guid.NewGuid(), "Student", owner, new DateOnly(2026, 12, 31), "Moving");
+			var message = new TransportRequestMessage(Guid.NewGuid(), tenantId, request.AcademicYearId, student,
+				request.Id, Guid.NewGuid(), Guid.NewGuid(), "Staff", "Staff", "Please confirm");
+			db.AddRange(request, message, NotificationInboxItem.ForTransportRequestMessage(Guid.NewGuid(), tenantId, owner,
+				student, message.Id, "guardian", "/transport"));
+			await unit.CompleteAsync();
+		}
+
+		using var client = CreateClientAs(owner);
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(1);
+		await RevokeLinkAsync(owner, student);
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(0);
+	}
+
+	[Theory]
+	[InlineData(null, StatusCodes.Status499ClientClosedRequest)]
+	[InlineData("replaced request token", StatusCodes.Status499ClientClosedRequest)]
+	[InlineData("independent cancellation", StatusCodes.Status500InternalServerError)]
+	[InlineData("query failure", StatusCodes.Status500InternalServerError)]
+	public async Task Aborting_an_unread_count_preserves_unrelated_errors_and_the_next_count(string? error, int status)
+	{
+		var owner = await CreatePersonalUserAsync();
+		await SeedInboxAsync(owner);
+		using var client = CreateClientAs(owner);
+		using var reload = new CancellationTokenSource();
+		using var independent = new CancellationTokenSource();
+		var accessor = Factory.Services.GetRequiredService<IHttpContextAccessor>();
+		var completed = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+		using (var reads = new SelectCommandCapture("NotificationInboxItems")
+		{
+			OnModel = _ =>
+			{
+				var context = accessor.HttpContext;
+				if (context?.Request.Path != $"{Route}/unread-count" || reload.IsCancellationRequested) return;
+				context.Response.OnCompleted(() =>
+				{
+					completed.TrySetResult(context.Response.StatusCode);
+					return Task.CompletedTask;
+				});
+				var original = context.RequestAborted;
+				reload.Cancel();
+				if (error != null) context.RequestAborted = new CancellationToken(true);
+				if (error == "replaced request token") original.ThrowIfCancellationRequested();
+				if (error == "query failure") throw new InvalidOperationException("Unread query failed.");
+				if (error == "independent cancellation")
+				{
+					independent.Cancel();
+					independent.Token.ThrowIfCancellationRequested();
+				}
+			}
+		})
+		{
+			await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetAsync($"{Route}/unread-count", reload.Token));
+			(await completed.Task.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBe(status);
+			if (error == null) reads.Commands.Count.ShouldBe(1);
+		}
+
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(1);
+	}
+
+	[Fact]
+	public async Task An_independent_cancellation_during_an_unread_query_is_still_an_error()
+	{
+		using var client = CreateClientAs(await CreatePersonalUserAsync());
+		var accessor = Factory.Services.GetRequiredService<IHttpContextAccessor>();
+		using var reads = new SelectCommandCapture("NotificationInboxItems")
+		{
+			OnModel = _ =>
+			{
+				if (accessor.HttpContext?.Request.Path == $"{Route}/unread-count")
+					throw new OperationCanceledException(new CancellationToken(true));
+			}
+		};
+
+		using var response = await client.GetAsync($"{Route}/unread-count");
+		response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+	}
+
+	[Fact]
 	public void Cancelled_count_does_not_construct_inbox_preference_or_push_services()
 	{
+		using var reload = new CancellationTokenSource();
+		var http = new DefaultHttpContext { RequestAborted = reload.Token };
 		var inbox = new Lazy<INotificationInboxAppService>(() => throw new InvalidOperationException());
 		var controller = new NotificationSelfController(inbox, null!, null!);
-		Should.Throw<OperationCanceledException>(() => { _ = controller.GetUnreadCountAsync(new CancellationToken(true)); });
+		controller.ControllerContext = new ControllerContext { HttpContext = http, RouteData = new(), ActionDescriptor = new() };
+		var boundToken = http.RequestAborted;
+		reload.Cancel();
+		http.RequestAborted = new CancellationToken(true);
+
+		var error = Should.Throw<OperationCanceledException>(() => { _ = controller.GetUnreadCountAsync(boundToken); });
 		inbox.IsValueCreated.ShouldBeFalse();
+		var failure = new ExceptionContext(controller.ControllerContext, []) { Exception = error };
+		var action = typeof(NotificationSelfController).GetMethod(nameof(NotificationSelfController.GetUnreadCountAsync))!;
+		action.GetCustomAttributes(false).OfType<IExceptionFilter>().Single().OnException(failure);
+		failure.ExceptionHandled.ShouldBeTrue();
+		failure.Result.ShouldBeOfType<StatusCodeResult>().StatusCode.ShouldBe(StatusCodes.Status499ClientClosedRequest);
 	}
 
 	[Fact]
@@ -237,6 +360,8 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 		using var client = CreateClientAs(await CreatePersonalUserAsync(tenantOverride: Guid.NewGuid()));
 		using var response = await client.GetAsync($"{Route}/inbox");
 		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+		using var count = await client.GetAsync($"{Route}/unread-count");
+		count.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
 	private static object PreferenceInput(string? stamp = null, Guid? studentId = null) => new {

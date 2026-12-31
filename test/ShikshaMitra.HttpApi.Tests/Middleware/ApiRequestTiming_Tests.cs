@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.Metrics;
 using System.Net;
@@ -30,11 +31,18 @@ using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.ProfessionalManagement;
+using ShikshaMitra.Library.Books;
+using ShikshaMitra.Library.Dashboard;
+using ShikshaMitra.Library.Members;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
+using Volo.Abp.FeatureManagement.EntityFrameworkCore;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
+using Volo.Abp.PermissionManagement.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
 using Volo.Abp.Uow;
 using Xunit;
@@ -43,6 +51,46 @@ namespace ShikshaMitra.Middleware;
 
 public class ApiRequestTiming_Tests
 {
+	[Fact]
+	public async Task School_entry_precedes_module_activation_and_an_optional_failure_does_not_stop_preparation()
+	{
+		var attempts = new ConcurrentQueue<Type>();
+		var services = new ServiceCollection();
+		void Record<T>() where T : class => services.AddScoped<T>(_ =>
+		{
+			attempts.Enqueue(typeof(T));
+			throw new InvalidOperationException("Simulated activation failure");
+		});
+		Record<AcademicYearAppService>();
+		Record<UserScopeAppService>();
+		Record<ILibraryDashboardAppService>();
+		Record<IBookAppService>();
+		Record<ILibraryMemberAppService>();
+		Record<IAttendanceRegisterAppService>();
+		Record<INotificationInboxAppService>();
+		Record<IPayrollPreviewRunAppService>();
+		Record<IHrReportingWorkspaceAppService>();
+		Record<IHrTableExportAppService>();
+		Record<IAdmissionInquiryAppService>();
+
+		await using var provider = services.BuildServiceProvider();
+		var lifetime = Substitute.For<IHostApplicationLifetime>();
+		lifetime.ApplicationStarted.Returns(new CancellationToken(true));
+		using var warmup = new HrReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
+			NullLogger<HrReadActivationWarmup>.Instance, new AttendanceRegisterModelChoice(), lifetime);
+
+		await warmup.StartAsync(CancellationToken.None);
+		await warmup.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+		attempts.ToArray().ShouldBe(new[]
+		{
+			typeof(AcademicYearAppService), typeof(UserScopeAppService), typeof(ILibraryDashboardAppService),
+			typeof(IBookAppService), typeof(ILibraryMemberAppService), typeof(IAttendanceRegisterAppService),
+			typeof(INotificationInboxAppService), typeof(IPayrollPreviewRunAppService),
+			typeof(IHrReportingWorkspaceAppService), typeof(IHrTableExportAppService), typeof(IAdmissionInquiryAppService)
+		});
+	}
+
 	[Fact]
 	public async Task Hr_warmup_prepares_settings_first_and_runs_once_across_module_and_host_start()
 	{
@@ -84,12 +132,22 @@ public class ApiRequestTiming_Tests
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
 		var logs = Substitute.For<AbpAuditLoggingDbContext>(new DbContextOptionsBuilder<AbpAuditLoggingDbContext>().UseNpgsql().Options);
 		logs.Model.Returns(audit.Model);
+		await using var permissionModel = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
+			.UseNpgsql().EnableServiceProviderCaching(false).Options);
+		var permissions = Substitute.For<PermissionManagementDbContext>(new DbContextOptionsBuilder<PermissionManagementDbContext>().UseNpgsql().Options);
+		permissions.Model.Returns(permissionModel.Model);
+		await using var featureModel = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
+			.UseNpgsql().EnableServiceProviderCaching(false).Options);
+		var features = Substitute.For<FeatureManagementDbContext>(new DbContextOptionsBuilder<FeatureManagementDbContext>().UseNpgsql().Options);
+		features.Model.Returns(featureModel.Model);
 		var activations = 0;
 		await using var provider = new ServiceCollection()
 			.AddScoped(_ => settings)
 			.AddScoped(_ => access)
 			.AddScoped(_ => clients)
 			.AddScoped(_ => logs)
+			.AddScoped(_ => permissions)
+			.AddScoped(_ => features)
 			.AddScoped(_ => authentication)
 			.AddScoped(_ => readOnly)
 			.AddScoped(_ => database)
@@ -130,6 +188,8 @@ public class ApiRequestTiming_Tests
 			_ = readOnly.Model;
 			_ = clients.Model;
 			_ = logs.Model;
+			_ = permissions.Model;
+			_ = features.Model;
 			_ = database.Model;
 		});
 		_ = settings.Received(1).Model;
@@ -149,9 +209,36 @@ public class ApiRequestTiming_Tests
 		_ = logs.Received(1).Model;
 		audit.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await logs.Received(1).DisposeAsync();
+		_ = permissions.Received(1).Model;
+		permissionModel.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
+		await permissions.Received(1).DisposeAsync();
+		_ = features.Received(1).Model;
+		featureModel.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
+		await features.Received(1).DisposeAsync();
 		_ = database.Received(1).Model;
 		model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await database.Received(1).DisposeAsync();
+		Received.InOrder(() =>
+		{
+			((IDisposable)register).Dispose();
+			((IDisposable)search).Dispose();
+			((IDisposable)branding).Dispose();
+			((IDisposable)deadlines).Dispose();
+			((IDisposable)inbox).Dispose();
+			((IDisposable)payroll).Dispose();
+			((IDisposable)reports).Dispose();
+			((IDisposable)tables).Dispose();
+		});
+		Received.InOrder(() =>
+		{
+			_ = database.DisposeAsync();
+			((IDisposable)inquiries).Dispose();
+		});
+		Received.InOrder(() =>
+		{
+			_ = database.DisposeAsync();
+			((IDisposable)payroll).Dispose();
+		});
 		reports.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		tables.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		search.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));

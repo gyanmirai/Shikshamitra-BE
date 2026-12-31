@@ -12,6 +12,18 @@ namespace ShikshaMitra.Academic.Dashboard;
 public class AcademicInsightsAttentionContract_Tests
 {
     [Fact]
+    public void Class_overview_has_the_dashboard_permission_and_disables_response_caching()
+    {
+        var action = typeof(AcademicInsightsController).GetMethod(nameof(AcademicInsightsController.GetClassOverviewAsync))!;
+        var service = typeof(AcademicInsightsAppService).GetMethod(nameof(AcademicInsightsAppService.GetClassOverviewAsync))!;
+        var view = ShikshaMitraSubmodulePermissions.Academics.Dashboard.View;
+        action.GetCustomAttribute<HttpGetAttribute>()!.Template.ShouldBe("class-overview");
+        action.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(view);
+        action.GetCustomAttribute<ResponseCacheAttribute>()!.NoStore.ShouldBeTrue();
+        service.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(view);
+    }
+
+    [Fact]
     public void Weekly_teaching_has_both_permissions_and_disables_response_caching()
     {
         var action = typeof(AcademicInsightsController).GetMethod(nameof(AcademicInsightsController.GetTeachingWeekAsync))!;

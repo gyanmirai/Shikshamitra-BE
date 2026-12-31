@@ -3,7 +3,7 @@ module: communication
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-27
+updated_on: 2026-12-30
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -13,6 +13,12 @@ audience: humans-and-agents
 Run `NotificationSelfApi_Tests` for the unread badge used on HR pages.
 Check an empty inbox, an inactive login, cancelled navigation and a mixture of visible and restricted messages.
 The owner check must run before the empty result, and item visibility must be evaluated for any positive count.
+For a nonempty inbox, verify one query detects Finance audit items and Transport messages together, then a second counts visible items.
+Cancel the HTTP request during the first inbox read and verify server status 499, no further inbox query and the correct count on retry.
+Repeat with the request token replaced after disconnect, as in in-process IIS.
+Cover a disconnect between model binding and the first action instruction as well as one during the database read.
+Cancellation of the original action token still maps to 499, while an independent cancellation or a query failure during disconnect must retain its error status.
+An unrelated cancellation on a connected request must still surface as a server error.
 
 TL;DR: verify family scope and independent RSVP alongside existing school schedule and inbox regression suites.
 
@@ -20,6 +26,7 @@ Run from the backend root:
 
 ```powershell
 dotnet build src/ShikshaMitra.HttpApi.Host/ShikshaMitra.HttpApi.Host.csproj
+dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter FullyQualifiedName~NotificationSelfApi_Tests
 dotnet test test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.csproj --filter FullyQualifiedName~SchoolSchedule
 dotnet test test/ShikshaMitra.Domain.Tests/ShikshaMitra.Domain.Tests.csproj --filter FullyQualifiedName~FamilyCommunication_Tests
 dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter 'FullyQualifiedName~Family_suggestion_history|FullyQualifiedName~Student_cannot_create_appointment|FullyQualifiedName~Family_schedule_responses|FullyQualifiedName~Designated_teacher_decision'

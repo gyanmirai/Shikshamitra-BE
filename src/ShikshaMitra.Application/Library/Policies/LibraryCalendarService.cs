@@ -13,7 +13,7 @@ using Volo.Abp.Timing;
 namespace ShikshaMitra.Library.Policies;
 
 public class LibraryCalendarService(ISettingManager settings, ICurrentTenant tenant, IClock clock,
-	IRepository<LibraryTiming, Guid> timings, IRepository<LibraryCalendarClosure, Guid> closures) : ITransientDependency
+	Lazy<IRepository<LibraryTiming, Guid>> timings, Lazy<IRepository<LibraryCalendarClosure, Guid>> closures) : ITransientDependency
 {
 	public async Task<LibraryCalendarSettingsDto> GetSettingsAsync()
 	{
@@ -52,7 +52,7 @@ public class LibraryCalendarService(ISettingManager settings, ICurrentTenant ten
 		var current = await GetSettingsAsync();
 		ResolveZone(current.TimeZoneId);
 		var openDays = await GetOpenWeekdaysAsync(input.AcademicYearId);
-		var applicable = await closures.GetListAsync(x => x.SectionId == null || x.SectionId == input.SectionId);
+		var applicable = await closures.Value.GetListAsync(x => x.SectionId == null || x.SectionId == input.SectionId);
 		var due = LibraryCalendarCalculator.Calculate(input.StartDate, input.Days, (LibraryDayCountingMode)input.DayCountingMode,
 			input.MoveToNextOpenDay, openDays, applicable.Select(x => new LibraryClosedDateRange(x.FromDate, x.ToDate)).ToList());
 		return new()
@@ -66,7 +66,7 @@ public class LibraryCalendarService(ISettingManager settings, ICurrentTenant ten
 
 	public async Task<IReadOnlyCollection<DayOfWeek>> GetOpenWeekdaysAsync(Guid academicYearId)
 	{
-		var rows = await timings.GetListAsync(x => x.AcademicYearId == academicYearId);
+		var rows = await timings.Value.GetListAsync(x => x.AcademicYearId == academicYearId);
 		var days = new Dictionary<DayOfWeek, bool>();
 		foreach (var row in rows)
 		{

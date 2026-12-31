@@ -248,7 +248,13 @@ public partial class MobileAcademicAppService_Tests
 		WithUnitOfWorkAsync(new AbpUnitOfWorkOptions { IsTransactional = false }, async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
-		var f = await Seed(tenantId, true); using var identity = FinanceIdentity(f.User.Id);
+		Fixture f;
+		using (var setup = GetRequiredService<IUnitOfWorkManager>().Begin(isTransactional: true, requiresNew: true))
+		{
+			f = await Seed(tenantId, true);
+			await setup.CompleteAsync();
+		}
+		using var identity = FinanceIdentity(f.User.Id);
 		var store = GetRequiredService<MobileFinanceCommandStore>(); var key = Guid.NewGuid().ToString("N");
 		var payload = new { child = f.Student.Id, amount = "100.00" }; var winningRequest = Guid.NewGuid();
 		await store.RecordAsync("adjustment_create", key, payload, winningRequest, f.Student.Id, f.Year.Id);

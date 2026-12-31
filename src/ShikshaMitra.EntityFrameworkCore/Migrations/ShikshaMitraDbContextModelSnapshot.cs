@@ -11270,7 +11270,7 @@ namespace ShikshaMitra.Migrations
                     b.Property<bool>("DemandEnabled")
                         .HasColumnType("boolean");
 
-                    b.Property<DateTime>("DueDate")
+                    b.Property<DateTime?>("DueDate")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<int?>("GracePeriodDaysOverride")
@@ -14331,6 +14331,14 @@ namespace ShikshaMitra.Migrations
 
                     NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("TenantId", "StudentId", "AcademicYearId", "ConcessionTypeId"), false);
 
+                    b.HasIndex("TenantId", "StudentId", "AcademicYearId", "CreationTime", "Id")
+                        .IsDescending(false, false, false, true, false)
+                        .HasDatabaseName("IX_ConcessionRequests_StudentHistory");
+
+                    b.HasIndex("TenantId", "AcademicYearId", "BoardId", "EducationMediumId", "CreationTime", "Id")
+                        .IsDescending(false, false, false, false, true, false)
+                        .HasDatabaseName("IX_ConcessionRequests_Worklist");
+
                     b.ToTable("Finance_ConcessionRequests", (string)null);
                 });
 
@@ -14726,6 +14734,9 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("EmployeeId");
 
+                    b.HasIndex("ChargeId")
+                        .HasDatabaseName("IX_ChargeCollectionRecords_ChargeId");
+
                     b.HasIndex("FeeRecordMetadataId")
                         .HasDatabaseName("IX_ChargeCollectionRecords_FeeRecordMetadataId");
 
@@ -14869,7 +14880,7 @@ namespace ShikshaMitra.Migrations
                     b.Property<DateTime?>("DemandDate")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<DateTime>("DueDate")
+                    b.Property<DateTime?>("DueDate")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("ExtraProperties")
@@ -15017,6 +15028,9 @@ namespace ShikshaMitra.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("FinanceFeeAccountId");
+
+                    b.HasIndex("FeeHeadId", "TenantId")
+                        .HasDatabaseName("IX_DueFees_FeeHead_Tenant");
 
                     b.HasIndex("ProrationPolicyId")
                         .HasDatabaseName("IX_DueFees_ProrationPolicyId");
@@ -16436,6 +16450,9 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("FeeHeadId");
 
                     b.HasIndex("FeeStructureId");
+
+                    b.HasIndex("PaymentTermId", "TenantId")
+                        .HasDatabaseName("IX_FeeStructureDetails_PaymentTerm_Tenant");
 
                     b.ToTable("Finance_FeeStructureDetails", null, t =>
                         {
@@ -35489,8 +35506,8 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<string>("ScopeKey")
                         .IsRequired()
-                        .HasMaxLength(48)
-                        .HasColumnType("character varying(48)");
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
 
                     b.Property<Guid>("StoredTenantId")
                         .HasColumnType("uuid");
@@ -35507,6 +35524,9 @@ namespace ShikshaMitra.Migrations
                 {
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
+
+                    b.Property<int?>("BoardType")
+                        .HasColumnType("integer");
 
                     b.Property<string>("ConcurrencyStamp")
                         .IsConcurrencyToken()
@@ -35530,6 +35550,9 @@ namespace ShikshaMitra.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("ExtraProperties");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Prefix")
                         .IsRequired()
@@ -35567,8 +35590,10 @@ namespace ShikshaMitra.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("StoredTenantId", "Version")
+                    b.HasIndex("StoredTenantId", "Kind", "Version")
                         .IsUnique();
+
+                    b.HasIndex("StoredTenantId", "Kind", "BoardType", "Version");
 
                     b.ToTable("AppAdmissionApplicationNumberingRules", (string)null);
                 });
@@ -50289,6 +50314,9 @@ namespace ShikshaMitra.Migrations
 
                             b1.HasIndex("LateFeeDueFeeId");
 
+                            b1.HasIndex("SourceAllocationId")
+                                .HasDatabaseName("IX_FeeRefundLines_SourceAllocationId");
+
                             b1.ToTable("Finance_FeeRefundLines", null, t =>
                                 {
                                     t.HasCheckConstraint("CK_FeeRefundLines_Source", "(CASE WHEN \"DueFeeId\" IS NULL THEN 0 ELSE 1 END + CASE WHEN \"ChargeId\" IS NULL THEN 0 ELSE 1 END + CASE WHEN \"LateFeeDueFeeId\" IS NULL THEN 0 ELSE 1 END) = 1");
@@ -50339,6 +50367,9 @@ namespace ShikshaMitra.Migrations
 
                             b1.HasIndex("FeeRefundRequestId", "FeeRefundLineId")
                                 .IsUnique();
+
+                            b1.HasIndex("SourceAllocationId", "Status")
+                                .HasDatabaseName("IX_FeeRefundReservations_SourceAllocation_Status");
 
                             b1.ToTable("Finance_FeeRefundReservations", (string)null);
 

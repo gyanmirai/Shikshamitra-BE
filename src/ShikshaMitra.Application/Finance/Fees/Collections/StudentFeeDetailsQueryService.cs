@@ -125,15 +125,17 @@ public partial class StudentFeeDetailsQueryService(
 			// an advance payment against a specific future installment. DemandDate still controls
 			// bill generation and late-fee timing; it is not a collection-eligibility boundary.
 			var feeHeadIds = dueFees.Select(d => d.FeeHeadId).Distinct().ToList();
-			var feeHeads = await feeHeadRepository.GetListAsync(fh => feeHeadIds.Contains(fh.Id));
+			var feeHeads = feeHeadIds.Count == 0 ? [] : await feeHeadRepository.GetListAsync(fh => feeHeadIds.Contains(fh.Id),
+				includeDetails: false, cancellationToken: cancellationToken);
 			var feeHeadNameMap = feeHeads.ToDictionary(fh => fh.Id, fh => fh.Name);
 			var assignmentHeads = ReadLedgerAssignmentHeads(feeStructureAssignment.AssignmentSnapshotJson);
 			var paymentTermNames = await GetLedgerPaymentTermNamesAsync(
 				dueFees, academicYearId, assignmentHeads, cancellationToken);
 			var prorationVersionIds = dueFees.Where(d => d.ProrationPolicyVersionId.HasValue)
 				.Select(d => d.ProrationPolicyVersionId!.Value).Distinct().ToList();
-			var prorationVersions = (await financePolicyVersionRepository.GetListAsync(v =>
-				prorationVersionIds.Contains(v.Id) && v.PolicyType == "proration"))
+			var prorationVersions = (prorationVersionIds.Count == 0 ? [] : await financePolicyVersionRepository.GetListAsync(v =>
+				prorationVersionIds.Contains(v.Id) && v.PolicyType == "proration", includeDetails: false,
+				cancellationToken: cancellationToken))
 				.ToDictionary(v => v.Id);
 			var reconByDueFee = await GetInReconciliationByDueFeeAsync(studentId, academicYearId);
 
@@ -198,7 +200,7 @@ public partial class StudentFeeDetailsQueryService(
 								SourceType = "LateFee",
 								SourceId = d.Id,
 								IsSystemGenerated = true,
-								DueDate = DateOnly.FromDateTime(d.DueDate),
+								DueDate = d.DueDate.HasValue ? DateOnly.FromDateTime(d.DueDate.Value) : null,
 								LateFeeAppliedFromDate = balance.AppliedFromDate,
 								LateFeeAppliedThroughDate = balance.AppliedThroughDate,
 								LateFeeAppliedDays = balance.AppliedDays,
@@ -234,7 +236,7 @@ public partial class StudentFeeDetailsQueryService(
 							InstallmentLabel = d.GetDisplayInstallmentLabel(),
 							InstallmentId = d.PaymentTermInstallmentId,
 							DueDate = dueDate,
-							DaysOverdue = status == FeeCollectionStatus.Overdue ? (today - dueDate.Date).Days : null,
+							DaysOverdue = status == FeeCollectionStatus.Overdue && dueDate.HasValue ? (today - dueDate.Value.Date).Days : null,
 							CoverageStartDate = d.CoverageStartDate,
 							CoverageEndDate = d.CoverageEndDate,
 							ScheduleSource = d.ScheduleSource.ToString(),
@@ -316,8 +318,8 @@ public partial class StudentFeeDetailsQueryService(
 		}
 
 		var chargesQ = await chargeRepository.GetQueryableAsync();
-		var approvedCharges = chargesQ.Where(c => c.StudentId == studentId
-			&& c.AcademicYearId == academicYearId && c.Status == ChargeStatus.Approved).ToList();
+		var approvedCharges = await AsyncExecuter.ToListAsync(chargesQ.Where(c => c.StudentId == studentId
+			&& c.AcademicYearId == academicYearId && c.Status == ChargeStatus.Approved), cancellationToken);
 
 		var chargeDtos = new List<ChargeDetailDto>(systemLateFeeCharges);
 		if (approvedCharges.Count > 0)
@@ -330,14 +332,15 @@ public partial class StudentFeeDetailsQueryService(
 			var chargeMetaQ = await feeRecordMetadataRepository.GetQueryableAsync();
 			var reversedTxIds = chargeMetaQ.Where(m => m.Status == FeeCollectionStatus.Reversed).Select(m => m.Id);
 			var reconTxIds = chargeMetaQ.Where(m => m.Status == FeeCollectionStatus.InReconciliation).Select(m => m.Id);
-			var reconPerCharge = chargeCollQ.Where(r => r.StudentId == studentId && reconTxIds.Contains(r.FeeRecordMetadataId))
+			var reconPerCharge = (await AsyncExecuter.ToListAsync(chargeCollQ.Where(r => r.StudentId == studentId
+				&& chargeIds.Contains(r.ChargeId) && reconTxIds.Contains(r.FeeRecordMetadataId))
 				.GroupBy(r => r.ChargeId)
-				.Select(g => new { ChargeId = g.Key, Amount = g.Sum(r => r.Amount) })
+				.Select(g => new { ChargeId = g.Key, Amount = g.Sum(r => r.Amount) }), cancellationToken))
 				.ToDictionary(x => x.ChargeId, x => x.Amount);
-			var paidPerCharge = chargeCollQ
-				.Where(r => r.StudentId == studentId && !reversedTxIds.Contains(r.FeeRecordMetadataId))
+			var paidPerCharge = (await AsyncExecuter.ToListAsync(chargeCollQ
+				.Where(r => r.StudentId == studentId && chargeIds.Contains(r.ChargeId) && !reversedTxIds.Contains(r.FeeRecordMetadataId))
 				.GroupBy(r => r.ChargeId)
-				.Select(g => new { ChargeId = g.Key, Paid = g.Sum(r => r.Amount) })
+				.Select(g => new { ChargeId = g.Key, Paid = g.Sum(r => r.Amount) }), cancellationToken))
 				.ToDictionary(x => x.ChargeId, x => x.Paid);
 
 			chargeDtos.AddRange(approvedCharges.Select(c =>

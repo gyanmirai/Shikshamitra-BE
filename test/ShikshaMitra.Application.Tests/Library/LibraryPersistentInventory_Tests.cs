@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Library.Books;
@@ -31,6 +32,25 @@ public class LibraryPersistentInventory_Tests : ShikshaMitraApplicationTestBase<
 		overview.SectionInventory.Single().SectionId.ShouldBe(context.SectionId);
 		overview.SectionInventory.Single().CopyCount.ShouldBe(1);
 		await AssertOriginalHoldingsAsync(context);
+	}
+
+	[Fact]
+	public async Task Dashboard_With_Stock_And_No_Activity_Should_Read_Groups_Without_Catalogue_Or_Settlement_Details()
+	{
+		using var school = LibraryCopyLifecycleTestFixture.EnterSchool(ServiceProvider);
+		var context = await SeedCurrentContextAsync();
+		using var trace = new Activity("Library stock summary").SetIdFormat(ActivityIdFormat.W3C).Start();
+		using var capture = new LibraryLookupSqlCapture(trace.TraceId);
+
+		var overview = await GetRequiredService<ILibraryDashboardAppService>().GetOverviewAsync(context.YearId);
+
+		overview.StockTotals.TotalCopies.ShouldBe(1);
+		overview.PopularBooks.ShouldBeEmpty();
+		overview.FinancePosition.CurrencyTotals.ShouldBeEmpty();
+		var stock = capture.Commands.Where(sql => sql.Contains("\"AppBooks\"", StringComparison.Ordinal)).ToList();
+		stock.ShouldNotBeEmpty();
+		stock.ShouldAllBe(sql => sql.Contains("GROUP BY") && !sql.Contains("\"Author\""));
+		capture.Commands.ShouldNotContain(sql => sql.Contains("\"Finance_"));
 	}
 
 	[Theory]

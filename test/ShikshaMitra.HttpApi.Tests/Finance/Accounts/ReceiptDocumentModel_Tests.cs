@@ -138,21 +138,36 @@ public class ReceiptDocumentModel_Tests
 	public void Refund_Rendering_Retains_Payout_State_And_Masked_References(bool provisional)
 	{
 		var refund = Refund();
-		if (provisional) { refund.Status = FeeRefundStatus.Processing; refund.ProcessedAmount = 0; refund.Lines[0].ProcessedAmount = 0; refund.Settlements[0].Status = FeeRefundSettlementStatus.Processing; }
+		if (provisional)
+		{
+			refund.Status = FeeRefundStatus.Processing;
+			refund.ProcessedAmount = 0;
+			refund.Lines[0].ProcessedAmount = 0;
+			refund.Settlements[0].Status = FeeRefundSettlementStatus.Processing;
+			refund.Settlements[0].Amount = 12000;
+		}
 		var model = RefundReceiptDocumentFactory.Create(refund, new("Configured School", "Configured address"));
-		model.Amount.ShouldBe(15000); model.IsRefund.ShouldBeTrue();
+		model.Amount.ShouldBe(provisional ? 12000 : 15000); model.IsRefund.ShouldBeTrue();
 		model.Lines.Single().PaidFees.ShouldBe(provisional ? 0 : 15000);
 		model.Lines.Single().PendingFees.ShouldBe(provisional ? 15000 : 0);
 		var bytes = ClassicReceiptPdfRenderer.Render(model);
 		var text = ReceiptPdfTextReader.Read(bytes);
 		text.ShouldContain(provisional ? "PROVISIONAL REFUND RECEIPT" : "REFUND RECEIPT");
 		text.ShouldContain("****4821"); text.ShouldContain("GR NO."); text.ShouldContain("148");
+		text.ShouldMatch(provisional
+			? @"REFUND AMOUNT\s*(?:₹\s*)?12,000\.00\b"
+			: @"REFUND AMOUNT\s*(?:₹\s*)?15,000\.00\b");
+		text.ShouldContain("Source receipt: FIN-2026-000001");
+		text.ShouldContain("Authorized signatory");
+		text.ShouldNotContain("Amount in words");
 		text.ShouldNotContain("acknowledgment"); text.ShouldNotContain("SAMPLE");
 		Save(provisional ? "classic-refund-provisional.pdf" : "classic-refund-official.pdf", bytes);
 	}
 
-	[Fact]
-	public void Classic_Receipt_Shows_Fees_Before_Payment_And_Closes_With_The_Recorded_Amount()
+	[Theory]
+	[InlineData(null, "PAYMENT AMOUNT")]
+	[InlineData("SUBMITTED AMOUNT", "SUBMITTED AMOUNT")]
+	public void Classic_Receipt_Shows_The_Recorded_Amount_In_Payment_Details(string? amountLabel, string expectedLabel)
 	{
 		var model = new ReceiptDocumentModel
 		{
@@ -161,9 +176,9 @@ public class ReceiptDocumentModel_Tests
 			StudentFields = [new("Student name", "Student with a long name"), new("GR No.", "10221")],
 			PaymentFields = [new("Payment mode", "Cash"), new("Bank", null)],
 			Lines = [new("Registration Fee", "Jun 2026 - May 2027", 100, 100, 0, 100),
-				new("School Fees", "Jun 2026", 9996, 9996, 0, 9996),
-				new("School Fees", "Jul 2026", 9996, 7904, 2092, 7904)],
-			Amount = 18000
+				new("School Fees", "Jun 2026", 9996, 9996, 0, 2000),
+				new("School Fees", "Jul 2026", 9996, 7904, 2092, 5900)],
+			Amount = 8000, AmountLabel = amountLabel
 		};
 
 		var bytes = ClassicReceiptPdfRenderer.Render(model);
@@ -173,14 +188,16 @@ public class ReceiptDocumentModel_Tests
 		text.ShouldContain("20,092.00");
 		text.ShouldContain("18,000.00");
 		text.ShouldContain("2,092.00");
-		text.ShouldContain("Eighteen Thousand Rupees only");
+		text.ShouldMatch($@"{expectedLabel}\s*(?:₹\s*)?8,000\.00\b");
+		text.ShouldNotContain("AMOUNT RECEIVED");
+		text.ShouldNotContain("Amount in words:");
 		text.ShouldContain("Authorized signatory");
-		var sections = new[] { "STUDENT DETAILS", "FEE BREAKDOWN", "PAYMENT DETAILS", "AMOUNT RECEIVED", "Amount in words:" };
+		var sections = new[] { "STUDENT DETAILS", "FEE BREAKDOWN", "PAYMENT DETAILS", expectedLabel, "Authorized signatory" };
 		foreach (var section in sections)
 			text.ShouldContain(section);
 		var positions = sections.Select(section => text.IndexOf(section, StringComparison.Ordinal)).ToArray();
 		positions.ShouldBe(positions.OrderBy(position => position).ToArray());
-		Save("classic-layout-acceptance.pdf", bytes);
+		Save(amountLabel == null ? "classic-layout-acceptance.pdf" : "classic-layout-submitted.pdf", bytes);
 	}
 
 	[Fact]

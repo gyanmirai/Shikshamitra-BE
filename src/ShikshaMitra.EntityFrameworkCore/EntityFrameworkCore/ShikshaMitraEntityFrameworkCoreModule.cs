@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.EntityFrameworkCore.HR.AttendanceAndLeaves;
@@ -77,7 +78,9 @@ public class ShikshaMitraEntityFrameworkCoreModule : AbpModule
 
 		ShikshaMitraEfCoreEntityExtensionMappings.Configure();
 		if (Environment.ProcessorCount > 1)
-			_defaults = Task.Run(() => new DefaultRepositoryRegistration());
+			_defaults = Task.Factory.StartNew(() => new DefaultRepositoryRegistration(),
+				CancellationToken.None, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach,
+				TaskScheduler.Default);
 	}
 
 	public override void ConfigureServices(ServiceConfigurationContext context)

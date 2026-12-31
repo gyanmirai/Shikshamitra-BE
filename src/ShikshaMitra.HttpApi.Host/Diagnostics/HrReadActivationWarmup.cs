@@ -18,14 +18,21 @@ using ShikshaMitra.HR.Employees.Search;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Reports;
+using ShikshaMitra.Library.Books;
+using ShikshaMitra.Library.Dashboard;
+using ShikshaMitra.Library.Members;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.FeatureManagement;
+using Volo.Abp.FeatureManagement.EntityFrameworkCore;
 using Volo.Abp.Features;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
+using Volo.Abp.PermissionManagement.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
 using Volo.Abp.Uow;
 
@@ -54,14 +61,21 @@ public sealed class HrReadActivationWarmup(
 		// Model construction and service activation are synchronous. Use separate scopes and
 		// let the host track preparation without delaying unrelated requests or health checks.
 		var models = Task.Run(() => PrepareModelsAsync(stoppingToken), stoppingToken);
-		var admissions = Task.Run(() => PrepareAdmissionMetadataAsync(models, stoppingToken));
-		return Task.WhenAll(models, admissions, PrepareSummaryAsync(stoppingToken), ActivateServicesAsync(stoppingToken));
+		return Task.WhenAll(PrepareSummaryAsync(stoppingToken), PrepareServicesAsync(models, stoppingToken));
 	}
 
-	private async Task PrepareAdmissionMetadataAsync(Task models, CancellationToken token)
+	private async Task PrepareServicesAsync(Task models, CancellationToken token)
 	{
 		try
 		{
+			// Proxy generation is shared across scopes. Keep a single activation sequence
+			// so reports and admissions cannot both compete with school entry.
+			await PrepareEntryServicesAsync(token);
+			await models;
+			await PrepareAsync<IPayrollPreviewRunAppService>("Run Payroll", token);
+			await PrepareAsync<IHrReportingWorkspaceAppService>("Report workspace", token);
+			await PrepareAsync<IHrTableExportAppService>("Table export", token);
+
 			// Prepare only metadata and scoped dependency activation. No admission operation,
 			// tenant lookup or permission check runs in the startup scope.
 			await PrepareAsync<IAdmissionInquiryAppService>("Admission inquiry service", token);
@@ -72,7 +86,6 @@ public sealed class HrReadActivationWarmup(
 			await PrepareAsync<AdmissionOfferingConfigurationUsageService>("Admission offering usage", token);
 			await PrepareAsync<AdmissionEffectiveFormResolver>("Admission form snapshot", token);
 			await PrepareAsync<StudentRecordAdmissionReturnService>("Admission return handoff", token);
-			await models;
 		}
 		finally
 		{
@@ -122,6 +135,10 @@ public sealed class HrReadActivationWarmup(
 		// mappings before the full model takes the shared EF model lock.
 		await PrepareAsync<OpenIddictDbContext>("OpenIddict model", token, static context => _ = context.Model.GetRelationalModel());
 		await PrepareAsync<AbpAuditLoggingDbContext>("Audit model", token, static context => _ = context.Model.GetRelationalModel());
+		// A grant builds the module mask from live permissions. Prepare the mappings
+		// before the full model, leaving all provider and grant reads to the request.
+		await PrepareAsync<PermissionManagementDbContext>("Permission model", token, static context => _ = context.Model.GetRelationalModel());
+		await PrepareAsync<FeatureManagementDbContext>("Feature model", token, static context => _ = context.Model.GetRelationalModel());
 		await PrepareAsync<ShikshaMitraDbContext>("EF model", token, context =>
 		{
 			var model = context.Model;
@@ -140,7 +157,7 @@ public sealed class HrReadActivationWarmup(
 			if (Environment.ProcessorCount > 1) await prepare(db, token);
 		});
 
-	private async Task ActivateServicesAsync(CancellationToken token)
+	private async Task PrepareEntryServicesAsync(CancellationToken token)
 	{
 		// Prepare only the proxies needed for school access. The request still
 		// evaluates the current permissions and feature values in its own scope.
@@ -161,12 +178,17 @@ public sealed class HrReadActivationWarmup(
 			});
 		}
 
-		await PrepareAsync<IPayrollPreviewRunAppService>("Run Payroll", token);
+		// MVC uses the concrete services for conventional routes. Library controllers
+		// use the intercepted interfaces. Resolve exactly those registrations.
+		await PrepareAsync<AcademicYearAppService>("Academic years", token);
+		await PrepareAsync<UserScopeAppService>("User scope", token);
+		await PrepareAsync<ILibraryDashboardAppService>("Library dashboard", token);
+		await PrepareAsync<IBookAppService>("Library books", token);
+		await PrepareAsync<ILibraryMemberAppService>("Library members", token);
+
 		await PrepareAsync<IAttendanceRegisterAppService>("Attendance register", token);
 		// Both the register and staff search resolve this builder lazily on the first scoped roster.
 		if (Environment.ProcessorCount > 1) await PrepareAsync<HrEmployeeScopedQueryBuilder>("Staff scope", token);
-		await PrepareAsync<IHrReportingWorkspaceAppService>("Report workspace", token);
-		await PrepareAsync<IHrTableExportAppService>("Table export", token);
 		await PrepareAsync<IEmployeeSearchAppService>("Staff directory", token);
 
 		// The signed-in header requests these together. Generate their proxies sequentially

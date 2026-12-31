@@ -32,11 +32,10 @@ public class LateFeeWaiverLookupService(IRepository<LateFeeWaiverApplication, Gu
 
 		var idList = dueFeeIds.ToList();
 		var query = await waiverRepository.GetQueryableAsync();
-		return query
+		return (await AsyncExecuter.ToListAsync(query
 			.Where(w => w.Status == LateFeeWaiverStatus.Applied && idList.Contains(w.DueFeeId))
 			.GroupBy(w => w.DueFeeId)
-			.Select(g => new { DueFeeId = g.Key, Total = g.Sum(w => w.EffectiveAmount) })
-			.ToList()
+			.Select(g => new { DueFeeId = g.Key, Total = g.Sum(w => w.EffectiveAmount) })))
 			.ToDictionary(x => x.DueFeeId, x => x.Total);
 	}
 }

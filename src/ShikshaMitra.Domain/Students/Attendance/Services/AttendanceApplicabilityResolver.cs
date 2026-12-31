@@ -29,8 +29,7 @@ public sealed class AttendanceApplicabilityContext(AttendancePolicyScope scope, 
 	}
 }
 
-public class AttendanceApplicabilityResolver(IRepository<AcademicCalendar, Guid> calendars, IRepository<AcademicCalendarDay, Guid> days,
-	IRepository<AcademicCalendarSetting, Guid> settings,
+public class AttendanceApplicabilityResolver(IStudentAttendanceSnapshotReader snapshots,
 	IRepository<Standard, Guid> standards, IRepository<Division, Guid> divisions, IRepository<EducationMediumStage, Guid> stages,
 	IRepository<EducationMedium, Guid> mediums, IRepository<EducationBoard, Guid> boards) : DomainService
 {
@@ -65,15 +64,8 @@ public class AttendanceApplicabilityResolver(IRepository<AcademicCalendar, Guid>
 		var scopes = await AsyncExecuter.ToListAsync(hierarchy);
 		if (paths.Any(path => !scopes.Any(scope => scope.StandardId == path.StandardId && scope.DivisionId == path.DivisionId)))
 			throw new BusinessException(AttendancePolicyErrorCodes.InvalidPolicy);
-		var mediumIds = scopes.Select(s => s.MediumId).ToArray();
-		var calendarList = await AsyncExecuter.ToListAsync((await calendars.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id &&
-			x.Status == CalendarStatus.Published && (x.AcademicYearId == academicYearId || x.AcademicYearId == null) &&
-			(Enumerable.Contains(mediumIds, x.AcademicMediumId) || x.AcademicMediumId == null) && x.StartDate <= endDate.Date && x.EndDate >= startDate.Date));
-		var calendarIds = calendarList.Select(x => x.Id).ToArray();
-		var dayList = await AsyncExecuter.ToListAsync((await days.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(calendarIds, x.AcademicCalendarId) &&
-			x.Date >= startDate.Date && x.Date <= endDate.Date && x.Status != CalendarDayStatus.Cancelled));
-		var settingList = await AsyncExecuter.ToListAsync((await settings.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id &&
-			(x.AcademicYearId == academicYearId || x.AcademicYearId == null) && (Enumerable.Contains(mediumIds, x.AcademicMediumId) || x.AcademicMediumId == null)));
+		var mediumIds = scopes.Select(s => s.MediumId).Distinct().ToArray();
+		var (calendarList, dayList, settingList) = await snapshots.ReadCalendarAsync(academicYearId, mediumIds, startDate.Date, endDate.Date);
 		var result = new Dictionary<Guid, AttendanceApplicabilityContext>();
 		foreach (var scope in scopes)
 		{

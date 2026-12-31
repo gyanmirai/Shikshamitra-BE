@@ -52,4 +52,3 @@ public class AddRefundRequestOrigin : Migration
         migrationBuilder.DropColumn("RequestOrigin", "Finance_FeeRefundRequests");
     }
 }
-

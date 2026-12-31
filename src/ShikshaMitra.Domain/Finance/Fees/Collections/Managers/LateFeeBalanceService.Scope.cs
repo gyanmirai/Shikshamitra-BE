@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Fees.FeeCollection;
@@ -14,16 +15,19 @@ public partial class LateFeeBalanceService
 {
 	private sealed record AccrualContext(Guid StructureId, Guid VersionId, EffectiveCollectionRules Rules,
 		List<DueFee> Dues, Func<DateTime, bool> CanRecover, LateFeeStartBoundary? StartBoundary);
+	private sealed record DueFeeIdentity(Guid Id, Guid? StudentId, Guid? FinanceFeeAccountId);
 
 	private sealed record LateFeeStartBoundary(DateTime? Start, Dictionary<Guid, DateTime> HeadStarts)
 	{
 		public bool Allows(DueFee due) =>
-			(!Start.HasValue || due.DueDate.Date >= Start.Value.Date) &&
-			(!HeadStarts.TryGetValue(due.FeeHeadId, out var headStart) || due.DueDate.Date >= headStart) &&
-			(!due.ProrationChargeStartDate.HasValue || due.DueDate.Date >= due.ProrationChargeStartDate.Value.Date);
+			due.DueDate is { } dueDate &&
+			(!Start.HasValue || dueDate.Date >= Start.Value.Date) &&
+			(!HeadStarts.TryGetValue(due.FeeHeadId, out var headStart) || dueDate.Date >= headStart) &&
+			(!due.ProrationChargeStartDate.HasValue || dueDate.Date >= due.ProrationChargeStartDate.Value.Date);
 	}
 
-	private async Task<List<DueFee>> ReadCompleteScopeAsync(IReadOnlyCollection<DueFee> requested, Guid yearId)
+	private async Task<List<DueFee>> ReadCompleteScopeAsync(IReadOnlyCollection<DueFeeIdentity> requested, Guid yearId,
+		CancellationToken cancellationToken = default)
 	{
 		var requestedById = requested.ToDictionary(x => x.Id);
 		var students = requested.Where(x => x.StudentId.HasValue).Select(x => x.StudentId!.Value).Distinct().ToArray();
@@ -36,15 +40,17 @@ public partial class LateFeeBalanceService
 			where head.AcademicYearId == yearId &&
 				(due.StudentId.HasValue && Enumerable.Contains(students, due.StudentId.Value) ||
 				 due.FinanceFeeAccountId.HasValue && Enumerable.Contains(accounts, due.FinanceFeeAccountId.Value))
-			select due);
+			select due, cancellationToken);
 		if (requestedById.Keys.Except(complete.Select(x => x.Id)).Any())
 			throw new BusinessException(FeeCollectionErrorCodes.InvalidDueFee);
 		return complete;
 	}
 
-	private async Task<LateFeeStartBoundary> ReadApplicableFromAsync(string? snapshot, DateTime? chargeStart,
-		Guid? studentId, Guid? applicationId, Guid yearId)
+	private static LateFeeStartBoundary? PrepareStartBoundary(EffectiveCollectionRules rules, string? snapshot,
+		DateTime? chargeStart, LateFeeAdmissionDateKey source, int contextIndex,
+		List<(int Index, LateFeeAdmissionDateKey Source)> missingJoiningDates)
 	{
+		if (rules.Policy?.EnableLateFee != true || rules.IsLateFeeExempt) return null;
 		DateTime? joining = null;
 		var headStarts = new Dictionary<Guid, DateTime>();
 		if (!string.IsNullOrWhiteSpace(snapshot))
@@ -70,9 +76,24 @@ public partial class LateFeeBalanceService
 				throw new BusinessException(AssignmentErrorCodes.SourceUnavailable, innerException: error);
 			}
 		}
-		joining ??= await admissionDates.ReadAsync(studentId, applicationId, yearId);
+		if (!joining.HasValue) missingJoiningDates.Add((contextIndex, source));
 		if (chargeStart == DateTime.MinValue) chargeStart = null;
 		var applicableFrom = joining.HasValue && (!chargeStart.HasValue || joining > chargeStart) ? joining : chargeStart?.Date;
 		return new(applicableFrom, headStarts);
+	}
+
+	private async Task ResolveMissingJoiningDatesAsync(List<AccrualContext> contexts,
+		List<(int Index, LateFeeAdmissionDateKey Source)> missingJoiningDates, Guid academicYearId)
+	{
+		if (missingJoiningDates.Count == 0) return;
+		var dates = await admissionDates.ReadManyAsync(missingJoiningDates.Select(item => item.Source).Distinct().ToArray(), academicYearId);
+		foreach (var (index, source) in missingJoiningDates)
+		{
+			var context = contexts[index];
+			var boundary = context.StartBoundary!;
+			var joining = dates[source];
+			if (joining.HasValue && (!boundary.Start.HasValue || joining > boundary.Start))
+				contexts[index] = context with { StartBoundary = boundary with { Start = joining } };
+		}
 	}
 }

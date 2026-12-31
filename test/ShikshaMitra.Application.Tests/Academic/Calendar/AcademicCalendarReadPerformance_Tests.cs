@@ -20,6 +20,47 @@ public class AcademicCalendarReadPerformance_Tests
     : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
     [Fact]
+    public async Task Resolved_Days_Should_Select_The_Covering_Published_Calendar_And_Only_Its_Month()
+    {
+        var mediumId = Guid.NewGuid();
+        var start = new DateTime(2026, 1, 1);
+        var end = new DateTime(2026, 12, 31);
+        var published = new AcademicCalendar(Guid.NewGuid(), null, mediumId, null, "Published", start, end);
+        published.Publish(Guid.NewGuid());
+        var draft = new AcademicCalendar(Guid.NewGuid(), null, mediumId, null, "Draft", start, end, isDefault: true);
+        var archived = new AcademicCalendar(Guid.NewGuid(), null, mediumId, null, "Archived", start, end);
+        archived.Archive();
+        var otherMedium = new AcademicCalendar(Guid.NewGuid(), null, Guid.NewGuid(), null, "Other medium", start, end);
+        otherMedium.Publish(Guid.NewGuid());
+        var foreignCalendar = new AcademicCalendar(Guid.NewGuid(), Guid.NewGuid(), mediumId, null, "Foreign tenant", start, end);
+        foreignCalendar.Publish(Guid.NewGuid());
+        foreignCalendar.CreationTime = DateTime.UtcNow.AddDays(1);
+        var marker = new AcademicCalendarDay(Guid.NewGuid(), null, published.Id, new DateTime(2026, 2, 3), DayType.Holiday, "Expected");
+        await WithUnitOfWorkAsync(async () =>
+        {
+            var calendars = GetRequiredService<IRepository<AcademicCalendar, Guid>>();
+            var days = GetRequiredService<IRepository<AcademicCalendarDay, Guid>>();
+            foreach (var calendar in new[] { published, draft, archived, otherMedium, foreignCalendar })
+            {
+                await calendars.InsertAsync(calendar);
+                await days.InsertAsync(new AcademicCalendarDay(Guid.NewGuid(), calendar.TenantId, calendar.Id,
+                    new DateTime(2026, 3, 3), DayType.Holiday, "Outside month"));
+                if (calendar.Id != published.Id)
+                    await days.InsertAsync(new AcademicCalendarDay(Guid.NewGuid(), calendar.TenantId, calendar.Id,
+                        new DateTime(2026, 2, 3), DayType.Holiday, "Unselected"));
+            }
+            await days.InsertAsync(marker, autoSave: true);
+        });
+        await WithUnitOfWorkAsync(async () =>
+        {
+            var service = GetRequiredService<IAcademicCalendarAppService>();
+            var resolved = await service.GetResolvedCalendarDaysAsync(mediumId, new DateOnly(2026, 2, 1));
+            resolved.Select(day => day.Id).ShouldBe(new[] { marker.Id });
+            (await service.GetResolvedCalendarDaysAsync(mediumId, new DateOnly(2027, 2, 1))).ShouldBeEmpty();
+        });
+    }
+
+    [Fact]
     public async Task Vacation_Duplicate_Checks_Should_Batch_Dates_And_Preserve_Conflicts()
     {
         var repository = GetRequiredService<IRepository<AcademicCalendar, Guid>>();

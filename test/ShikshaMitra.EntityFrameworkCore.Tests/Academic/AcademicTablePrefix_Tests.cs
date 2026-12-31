@@ -9,6 +9,10 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Npgsql;
 using ShikshaMitra.Migrations;
+using ShikshaMitra.TenantSettings.InitialSetup;
+using ShikshaMitra.TenantSettings.Reports;
+using ShikshaMitra.TenantSettings.SchoolDocuments;
+using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Xunit;
 
@@ -22,9 +26,26 @@ public class AcademicTablePrefix_Tests
 	public void Academic_And_Shared_Setup_Tables_Including_Owned_Rows_Have_The_Prefix()
 	{
 		using var context = CreateContext();
-		var academicTypes = context.Model.GetEntityTypes().Where(entity =>
-			entity.ClrType.Namespace?.StartsWith("ShikshaMitra.Academic.", StringComparison.Ordinal) == true ||
-			entity.ClrType.Namespace?.StartsWith("ShikshaMitra.TenantSettings", StringComparison.Ordinal) == true).ToList();
+		var platformTables = new Dictionary<Type, string>
+		{
+			[typeof(InstituteSetupProgress)] = "AppInstituteSetupProgress",
+			[typeof(InstituteReportJob)] = "AppInstituteReportJobs",
+			[typeof(SchoolDocument)] = "AppSchoolDocuments",
+			[typeof(SchoolDocumentFile)] = "AppSchoolDocumentFiles",
+			[typeof(SchoolIdentityAsset)] = "AppSchoolIdentityAssets",
+			[typeof(SchoolIdentityProfile)] = "AppSchoolIdentityProfiles",
+			[typeof(SchoolIdentityRevision)] = "AppSchoolIdentityRevisions"
+		};
+		foreach (var (type, table) in platformTables)
+		{
+			context.Model.FindEntityType(type)!.GetTableName().ShouldBe(table);
+		}
+		var academicTypes = context.Model.GetEntityTypes()
+			.Where(entity => !platformTables.ContainsKey(entity.ClrType))
+			.Where(entity =>
+				entity.ClrType.Namespace?.StartsWith("ShikshaMitra.Academic.", StringComparison.Ordinal) == true ||
+				entity.ClrType.Namespace?.StartsWith("ShikshaMitra.TenantSettings", StringComparison.Ordinal) == true)
+			.ToList();
 		academicTypes.Count.ShouldBeGreaterThanOrEqualTo(102);
 		foreach (var entity in academicTypes)
 		{

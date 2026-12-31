@@ -1,4 +1,5 @@
 using System;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using Shouldly;
 using Volo.Abp;
 using Xunit;
@@ -7,6 +8,24 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public class AdmissionApplicationNumbering_Tests
 {
+	[Fact]
+	public void Board_and_number_kind_have_independent_continuous_counters()
+	{
+		AdmissionApplicationNumberingRule Scoped(AdmissionReferenceKind kind, EducationBoardType? board, string prefix) =>
+			new(Guid.NewGuid(), Guid.NewGuid(), 1, prefix, "-", "", AdmissionNumberYearFormat.None,
+				AdmissionNumberResetPolicy.Continuous, 4, 1, kind, board);
+		var cbse = Scoped(AdmissionReferenceKind.Inquiry, EducationBoardType.CBSE, "CBSE-INQ");
+		var gseb = Scoped(AdmissionReferenceKind.Inquiry, EducationBoardType.GSEB, "GSEB-INQ");
+		var registration = Scoped(AdmissionReferenceKind.Application, EducationBoardType.CBSE, "CBSE-REG");
+		var school = Scoped(AdmissionReferenceKind.Inquiry, null, "INQ");
+		var year = Guid.NewGuid();
+		cbse.ScopeKey(2026, year).ShouldBe(cbse.ScopeKey(2027, Guid.NewGuid()));
+		cbse.ScopeKey(2026, year).ShouldNotBe(gseb.ScopeKey(2026, year));
+		cbse.ScopeKey(2026, year).ShouldNotBe(registration.ScopeKey(2026, year));
+		cbse.ScopeKey(2026, year).ShouldNotBe(school.ScopeKey(2026, year));
+		cbse.Format(1, "").ShouldBe("CBSE-INQ-0001");
+		Should.Throw<BusinessException>(() => Scoped(AdmissionReferenceKind.Inquiry, EducationBoardType.CBSE, "GSEB-INQ"));
+	}
 	private static AdmissionApplicationNumberingRule Rule(AdmissionNumberYearFormat year = AdmissionNumberYearFormat.AcademicYear,
 		AdmissionNumberResetPolicy reset = AdmissionNumberResetPolicy.AcademicYear, string separator = "/", string suffix = "", int digits = 5, long start = 1) =>
 		new(Guid.NewGuid(), Guid.NewGuid(), 1, "ddvs", separator, suffix, year, reset, digits, start);

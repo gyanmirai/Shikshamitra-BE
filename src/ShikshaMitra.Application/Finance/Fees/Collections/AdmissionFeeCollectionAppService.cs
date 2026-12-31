@@ -66,11 +66,13 @@ public partial class AdmissionFeeCollectionAppService(
 			result.ProrationPolicy = ProrationPolicy(current);
 			var rows = await Dues.GetListAsync(d => d.FinanceFeeAccountId == account!.Id);
 			result.Proration = ProrationResult(current, rows);
-			var tx = await Transactions.GetListAsync(t => t.FinanceFeeAccountId == account!.Id ||
-				t.FinanceFeeAccountId == null && account!.StudentId.HasValue && t.StudentId == account.StudentId && t.AcademicYearId == account.AcademicYearId);
+			var tx = await AsyncExecuter.ToListAsync((await Transactions.GetQueryableAsync()).Where(t => t.FinanceFeeAccountId == account!.Id ||
+				t.FinanceFeeAccountId == null && account!.StudentId.HasValue && t.StudentId == account.StudentId && t.AcademicYearId == account.AcademicYearId)
+				.Select(t => new CollectionTransactionStatus(t.Id, t.Status)));
 			result.HasPaymentEvidence = result.HasPaymentEvidence || tx.Count > 0 || rows.Any(d => d.PaidAmount > 0m || d.RefundedAmount > 0m);
 			var pendingIds = tx.Where(t => t.Status == FeeCollectionStatus.InReconciliation).Select(t => t.Id).ToList();
-			var pending = await Allocations.GetListAsync(a => pendingIds.Contains(a.FeeRecordMetadataId));
+			var pending = pendingIds.Count == 0 ? [] : await AsyncExecuter.ToListAsync((await Allocations.GetQueryableAsync())
+				.Where(a => pendingIds.Contains(a.FeeRecordMetadataId)).Select(a => new { a.DueFeeId, a.Amount }));
 			var pendingByDue = pending.GroupBy(a => a.DueFeeId).ToDictionary(g => g.Key, g => g.Sum(a => (decimal)a.Amount));
 			result.TotalAmount = rows.Sum(d => d.OriginalAmount);
 			result.FullYearTotal = current.FullYearTotal;
@@ -93,7 +95,7 @@ public partial class AdmissionFeeCollectionAppService(
 			if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_InvoiceReceipt.View))
 			{
 				const int recentReceiptCount = 10;
-				var receiptRows = await AsyncExecuter.ToListAsync((await ReceiptQueryAsync(account!)).Take(recentReceiptCount + 1));
+				var receiptRows = await AsyncExecuter.ToListAsync(ProjectReceiptRows((await ReceiptQueryAsync(account!)).Take(recentReceiptCount + 1)));
 				result.HasMoreReceipts = receiptRows.Count > recentReceiptCount;
 				result.Receipts = await MapReceiptsAsync(receiptRows.Take(recentReceiptCount).ToList(), tx);
 			}
@@ -109,6 +111,7 @@ public partial class AdmissionFeeCollectionAppService(
 		else
 		{
 			if (account?.HasPaymentEvidence == true) throw new BusinessException(AdmissionFeeCollectionErrorCodes.SelectionChanged);
+			using var previewReads = AssignmentCalculator.BeginAssignmentPreviewReads();
 			result.AssignmentEditor = await AssignmentCalculator.GetAdmissionAssignmentEditorAsync(source, result.CanCollect);
 			result.VariableFeeHeads = result.AssignmentEditor.Structure.Heads.Where(h => h.Included && h.IsVariable).ToList();
 			if (result.VariableFeeHeads.Count > 0)

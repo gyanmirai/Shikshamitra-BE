@@ -26,6 +26,8 @@ public class FeeStructureDetailConfiguration : IEntityTypeConfiguration<FeeStruc
 		builder.Property(x => x.ScheduleMode).HasConversion<int>();
 		builder.Property(x => x.PaymentTermId);
 		builder.Property(x => x.PaymentTermVersionId);
+		builder.HasIndex(x => new { x.PaymentTermId, x.TenantId })
+			.HasDatabaseName("IX_FeeStructureDetails_PaymentTerm_Tenant");
 
 		// Schedule overrides navigation (child entity)
 		builder.HasMany(x => x.ScheduleOverrides)

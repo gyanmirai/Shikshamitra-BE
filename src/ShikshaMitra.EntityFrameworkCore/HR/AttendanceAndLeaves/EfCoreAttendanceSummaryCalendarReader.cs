@@ -87,11 +87,11 @@ public class EfCoreAttendanceSummaryCalendarReader(
 	private async Task<bool> AddAssignedCalendarsAsync(ShikshaMitraDbContext db, IQueryable<HrPolicyAssignment> assignments,
 		Guid year, DateTime first, DateTime through, Dictionary<Guid, bool> calendars, HashSet<AttendanceCaptureMode> modes)
 	{
-		// Include even partial assignments through payroll month-end. A missing reference
-		// must invalidate the shortcut, so keep both joins outer.
+		// Include partial assignments through payroll month end. Keep missing references
+		// visible and check the same leave eligibility as HrPolicyResolver without loading rules.
 		var pairs = assignments.Select(a => new
 		{
-			a.AttendancePolicyId, a.PayrollPolicyId, HasLeave = a.LeavePolicyId != null,
+			a.AttendancePolicyId, a.PayrollPolicyId, a.LeavePolicyId,
 			WholePeriod = a.EffectiveFrom <= first && (a.EffectiveTo == null || a.EffectiveTo >= through)
 		}).Distinct();
 		var policies =
@@ -104,7 +104,9 @@ public class EfCoreAttendanceSummaryCalendarReader(
 			from calendar in calendarRows.DefaultIfEmpty()
 			select new
 			{
-				Valid = !pair.HasLeave && attendance != null && attendance.AcademicYearId == year &&
+				Valid = (pair.LeavePolicyId == null || db.Set<LeavePolicy>().Any(leave =>
+					leave.Id == pair.LeavePolicyId && leave.AcademicYearId == year && leave.IsActive && leave.Status == HrPolicyStatus.Active)) &&
+					attendance != null && attendance.AcademicYearId == year &&
 					attendance.Status == HrPolicyStatus.Active &&
 					calendar != null && calendar.AcademicYearId == year && calendar.Status == HrPolicyStatus.Active &&
 					payroll != null && payroll.AcademicYearId == year && payroll.Status == HrPolicyStatus.Active,

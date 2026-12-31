@@ -56,12 +56,7 @@ public partial class ExamResultAppService(
     public async Task<ResultReadinessDto> GetReadinessAsync(Guid examId, Guid divisionId, bool includeSubjectProgress = false)
     {
         var exam = await GetScopedExamAsync(examId, divisionId);
-        var students = await AsyncExecuter.ToListAsync((await studentRepository.GetQueryableAsync())
-            .Where(student => student.DivisionId == divisionId && student.Status == StudentLifeCycleStatusEnum.Enrolled && !student.IsDeleted)
-            .Select(student => new { student.Id, student.AcademicYearId }));
-        var applicableSubjects = await subjectApplicabilityResolver.ResolveAsync(exam, students.Select(student => student.Id).ToList(), readOnly: true);
-        await enrollmentEligibility.RemoveLatePapersAsync(exam, divisionId,
-            students.ToDictionary(student => student.Id, student => student.AcademicYearId), applicableSubjects);
+        var applicableSubjects = await LoadApplicableSubjectsAsync(exam, divisionId);
         var marksQuery = (await examMarkRepository.GetQueryableAsync()).Where(mark =>
             mark.ExamId == examId && mark.DivisionId == divisionId &&
             (mark.MarksObtained.HasValue || mark.IsAbsent || mark.AttendanceStatus != ExamAttendanceStatus.Present));
@@ -77,19 +72,23 @@ public partial class ExamResultAppService(
         return await GetReadinessAsync(exam, divisionId, applicableSubjects, marks.Select(mark => (mark.StudentId, mark.SubjectId)));
     }
 
+    private async Task<Dictionary<Guid, HashSet<Guid>>> LoadApplicableSubjectsAsync(Exam exam, Guid divisionId)
+    {
+        var students = await AsyncExecuter.ToListAsync((await studentRepository.GetQueryableAsync())
+            .Where(student => student.DivisionId == divisionId && student.Status == StudentLifeCycleStatusEnum.Enrolled && !student.IsDeleted)
+            .Select(student => new { student.Id, student.AcademicYearId }));
+        var applicableSubjects = await subjectApplicabilityResolver.ResolveAsync(exam, students.Select(student => student.Id).ToList(), readOnly: true);
+        await enrollmentEligibility.RemoveLatePapersAsync(exam, divisionId,
+            students.ToDictionary(student => student.Id, student => student.AcademicYearId), applicableSubjects);
+        return applicableSubjects;
+    }
+
     private async Task<ResultInputs> LoadResultInputsAsync(Exam exam, Guid divisionId)
     {
-        var enrolledStudents = await studentRepository.GetListAsync(s =>
-            s.DivisionId == divisionId &&
-            s.Status == StudentLifeCycleStatusEnum.Enrolled &&
-            !s.IsDeleted);
-        var applicableSubjectIdsByStudent = await subjectApplicabilityResolver.ResolveAsync(exam, enrolledStudents);
-        await enrollmentEligibility.RemoveLatePapersAsync(exam, divisionId,
-            enrolledStudents.ToDictionary(student => student.Id, student => student.AcademicYearId), applicableSubjectIdsByStudent);
-        enrolledStudents.RemoveAll(student => applicableSubjectIdsByStudent[student.Id].Count == 0);
+        var applicableSubjectIdsByStudent = await LoadApplicableSubjectsAsync(exam, divisionId);
         var marks = await examMarkRepository.GetListAsync(
             mark => mark.ExamId == exam.Id && mark.DivisionId == divisionId);
-        return new ResultInputs(enrolledStudents, applicableSubjectIdsByStudent, marks);
+        return new ResultInputs(applicableSubjectIdsByStudent, marks);
     }
 
     private Task<ResultReadinessDto> GetReadinessAsync(Exam exam, Guid divisionId, ResultInputs inputs)
@@ -264,11 +263,14 @@ public partial class ExamResultAppService(
         if (marks.Count == 0)
             throw new UserFriendlyException("No marks found for this exam and division.");
 
-        var enrolledStudents = resultInputs.EnrolledStudents;
-        if (enrolledStudents.Count == 0)
+        var applicableSubjectIdsByStudent = resultInputs.ApplicableSubjectIdsByStudent;
+        var enrolledStudentIds = applicableSubjectIdsByStudent
+            .Where(entry => entry.Value.Count > 0)
+            .Select(entry => entry.Key)
+            .ToHashSet();
+        if (enrolledStudentIds.Count == 0)
             throw new UserFriendlyException("No enrolled students found for this division.");
 
-        var enrolledStudentIds = enrolledStudents.Select(s => s.Id).ToHashSet();
         marks = marks.Where(m => enrolledStudentIds.Contains(m.StudentId)).ToList();
         if (marks.Count == 0)
             throw new UserFriendlyException("No valid marks found for currently enrolled students in this division.");
@@ -280,14 +282,12 @@ public partial class ExamResultAppService(
         var marksByStudent = marks
             .GroupBy(m => m.StudentId)
             .ToDictionary(g => g.Key, g => g.ToList());
-        var applicableSubjectIdsByStudent = resultInputs.ApplicableSubjectIdsByStudent;
-
-        var studentResults = enrolledStudents
-            .Select(g =>
+        var studentResults = enrolledStudentIds
+            .Select(studentId =>
             {
-                marksByStudent.TryGetValue(g.Id, out var studentMarks);
+                marksByStudent.TryGetValue(studentId, out var studentMarks);
                 studentMarks ??= new List<ExamMark>();
-                var applicableSubjectIds = applicableSubjectIdsByStudent[g.Id];
+                var applicableSubjectIds = applicableSubjectIdsByStudent[studentId];
                 var applicableExamSubjects = exam.ExamSubjects
                     .Where(subject => applicableSubjectIds.Contains(subject.SubjectId))
                     .ToList();
@@ -302,7 +302,7 @@ public partial class ExamResultAppService(
 
                 return new
                 {
-                    StudentId = g.Id,
+                    StudentId = studentId,
                     TotalMaxMarks = totalMaxMarks,
                     TotalObtainedMarks = obtained,
                     Percentage = pct,
@@ -828,7 +828,6 @@ public partial class ExamResultAppService(
         mark.AttendanceStatus == ExamAttendanceStatus.MedicalLeave ? "Medical leave" : "Exempted";
 
     private sealed record ResultInputs(
-        List<Student> EnrolledStudents,
         Dictionary<Guid, HashSet<Guid>> ApplicableSubjectIdsByStudent,
         List<ExamMark> Marks);
 

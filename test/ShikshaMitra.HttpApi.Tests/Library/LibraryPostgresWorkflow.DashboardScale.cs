@@ -77,7 +77,13 @@ public sealed partial class LibraryPostgresWorkflow_Tests
 		alerts.ShouldNotContain(alert => alert.GetProperty("type").GetString() == "unpostedCharges" ||
 			alert.GetProperty("type").GetString() == "reviewCharges");
 		var commands = capture.Commands.ToArray();
-		commands.Length.ShouldBe(3, "The public summary and alerts must share the three grouped financial reads.");
+		commands.Length.ShouldBe(2, "Expect a scoped existence check and one financial summary shared with the alerts.");
+		commands[0].Sql.ShouldContain("SELECT EXISTS");
+		commands[0].Sql.ShouldContain("\"AppLibraryCharges\"");
+		commands[0].Sql.ShouldNotContain("\"Finance_");
+		commands[1].Sql.ShouldContain("\"AppLibraryCharges\"");
+		commands[1].Sql.ShouldContain("\"Finance_");
+		commands[1].Sql.ShouldContain("GROUP BY");
 		commands.ShouldAllBe(command => command.CommandTimeout == 30, "The public read must retain the ordinary command timeout.");
 		consumerOutput.WriteLine(JsonSerializer.Serialize(new
 		{

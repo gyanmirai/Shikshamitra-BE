@@ -33,8 +33,7 @@ public partial class StudentFeeDetailsQueryService
 		var lateDues = dueFees.Where(d => lateBalances[d.Id].Total > 0m).ToList();
 		if (lateDues.Count > 0)
 		{
-			var headIds = lateDues.Select(d => d.FeeHeadId).Distinct().ToList();
-			var names = (await feeHeadRepository.GetListAsync(x => headIds.Contains(x.Id))).ToDictionary(x => x.Id, x => x.Name);
+			var names = feeHeads.ToDictionary(x => x.FeeHeadId, x => x.FeeHeadName);
 			charges ??= [];
 			charges.InsertRange(0, lateDues.Select(d =>
 			{
@@ -67,6 +66,7 @@ public partial class StudentFeeDetailsQueryService
 
 	private async Task<List<DueFee>> GetDueFeesAsync(Guid studentId, Guid academicYearId)
 	{
+		using var tracking = dueFeeRepository.DisableTracking();
 		var dueFeesQ = await dueFeeRepository.GetQueryableAsync();
 		var feeHeadsQ = await feeHeadRepository.GetQueryableAsync();
 		var academicYearFeeHeadIds = feeHeadsQ
@@ -132,26 +132,34 @@ public partial class StudentFeeDetailsQueryService
 
 		if (studentCharges.Count == 0) return null;
 		var chargeIds = studentCharges.Select(c => c.Id).ToList();
-		var waivedPerCharge = (await chargeWaiverRepository.GetListAsync(x => chargeIds.Contains(x.ChargeId)))
-			.GroupBy(x => x.ChargeId)
-			.ToDictionary(x => x.Key, x => x.Sum(w => w.EffectiveAmount));
+		var waivedPerCharge = (await AsyncExecuter.ToListAsync((await chargeWaiverRepository.GetQueryableAsync())
+			.Where(x => chargeIds.Contains(x.ChargeId)).GroupBy(x => x.ChargeId)
+			.Select(group => new { ChargeId = group.Key, Amount = group.Sum(w => w.EffectiveAmount) })))
+			.ToDictionary(x => x.ChargeId, x => x.Amount);
 
 		var chargeCollQ = await chargeCollectionRecordRepository.GetQueryableAsync();
 		var metadataQ = await feeRecordMetadataRepository.GetQueryableAsync();
-		var activeTxIds = metadataQ.Where(x => x.StudentId == studentId && x.AcademicYearId == academicYearId && x.Status != FeeCollectionStatus.Reversed).Select(x => x.Id);
-		var pendingTxIds = (await AsyncExecuter.ToListAsync(metadataQ.Where(x => x.StudentId == studentId && x.AcademicYearId == academicYearId && x.Status == FeeCollectionStatus.InReconciliation).Select(x => x.Id))).ToHashSet();
-		var allocations = await AsyncExecuter.ToListAsync(chargeCollQ.Where(r => r.StudentId == studentId && chargeIds.Contains(r.ChargeId) && activeTxIds.Contains(r.FeeRecordMetadataId)));
-		var paidPerCharge = allocations.GroupBy(x => x.ChargeId).ToDictionary(x => x.Key, x => x.Sum(r => (decimal)r.Amount));
-		var reconPerCharge = allocations.Where(x => pendingTxIds.Contains(x.FeeRecordMetadataId)).GroupBy(x => x.ChargeId)
-			.ToDictionary(x => x.Key, x => x.Sum(r => (decimal)r.Amount));
+		var amounts = (await AsyncExecuter.ToListAsync(from allocation in chargeCollQ
+			join transaction in metadataQ on allocation.FeeRecordMetadataId equals transaction.Id
+			where allocation.StudentId == studentId && chargeIds.Contains(allocation.ChargeId) &&
+				transaction.StudentId == studentId && transaction.AcademicYearId == academicYearId &&
+				transaction.Status != FeeCollectionStatus.Reversed
+			group new { allocation.Amount, transaction.Status } by allocation.ChargeId into charge
+			select new
+			{
+				ChargeId = charge.Key,
+				Paid = charge.Sum(x => x.Amount),
+				Reconciliation = charge.Sum(x => x.Status == FeeCollectionStatus.InReconciliation ? x.Amount : 0m)
+			})).ToDictionary(x => x.ChargeId);
 
 		return studentCharges.Select(c =>
 		{
 			var net = c.Amount;
-			var paid = paidPerCharge.GetValueOrDefault(c.Id, 0m);
+			var chargeAmounts = amounts.GetValueOrDefault(c.Id);
+			var paid = chargeAmounts?.Paid ?? 0m;
 			var waived = waivedPerCharge.GetValueOrDefault(c.Id, 0m);
 			var pending = Math.Max(0m, net - paid - waived);
-			var reconciliation = reconPerCharge.GetValueOrDefault(c.Id, 0m);
+			var reconciliation = chargeAmounts?.Reconciliation ?? 0m;
 			return new FeeChargeDetailDto
 			{
 				ChargeId = c.Id, Name = string.IsNullOrWhiteSpace(c.ChargeName) ? c.PurposeDescription : c.ChargeName,
@@ -168,15 +176,18 @@ public partial class StudentFeeDetailsQueryService
 	{
 		var metaQ = await feeRecordMetadataRepository.GetQueryableAsync();
 		var metadataForStudent = await AsyncExecuter.ToListAsync(metaQ.Where(m => m.StudentId == studentId && m.AcademicYearId == academicYearId)
-			.OrderByDescending(m => m.CreationTime));
+			.OrderByDescending(m => m.CreationTime)
+			.Select(m => new { m.Id, m.ReceiptNumber, m.CreationTime, m.TotalPaidFee, m.Status }));
 
 		if (metadataForStudent.Count == 0) return null;
 
 		var paymentMethodQ = await paymentMethodRecordRepository.GetQueryableAsync();
 		var metadataIds = metadataForStudent.Select(m => m.Id).ToList();
-		var receipts = await paymentReceiptRepository.GetListAsync(r =>
+		var receipts = await AsyncExecuter.ToListAsync((await paymentReceiptRepository.GetQueryableAsync()).Where(r =>
 			r.StudentId == studentId && r.AcademicYearId == academicYearId
-			&& metadataIds.Contains(r.FeeCollectionTransactionId));
+			&& metadataIds.Contains(r.FeeCollectionTransactionId))
+			.Select(r => new { r.Id, r.ReceiptNumber, r.FeeCollectionTransactionId, r.LinkedFinalReceiptId,
+				r.LinkedProvisionalReceiptId, r.ReceiptScope, r.ReceiptKind, r.PdfBlobName }));
 		var receiptNumbers = receipts.ToDictionary(r => r.Id, r => r.ReceiptNumber);
 		var receiptsByMetadata = receipts.GroupBy(r => r.FeeCollectionTransactionId)
 			.ToDictionary(g => g.Key, g => g

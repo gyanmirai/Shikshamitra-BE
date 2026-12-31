@@ -14,13 +14,13 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 public class PayrollSubmissionWorkflow(
 	PayrollApprovalAccess access,
 	PayrollSubmissionReader reader,
-	PayrollSubmissionCycles cycles,
+	Lazy<PayrollSubmissionCycles> cycles,
 	PayrollSubmissionBatchStore batches,
 	PayrollSubmissionTransaction transaction,
 	PayrollSnapshotReviewInvalidator invalidator,
-	PayrollSubmissionIssuance issuance,
+	Lazy<PayrollSubmissionIssuance> issuance,
 	IClock clock,
-	PayrollSubmissionJournal journal,
+	Lazy<PayrollSubmissionJournal> journal,
 	HrNotificationCapture notifications) : ITransientDependency
 {
 	internal async Task<PayrollSubmissionDto> ResolveAsync(Guid id, string action, ResolvePayrollSubmissionCommand command)
@@ -45,7 +45,7 @@ public class PayrollSubmissionWorkflow(
 				{ EmployeeIds: not null } => PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason, selected = command.EmployeeIds.Order() }),
 				_ => PayrollSubmissionEvidence.Fingerprint(new { id, command.ExpectedVersion, reason })
 			};
-			var replay = await journal.ReplayAsync(action, command.CommandKey, fingerprint);
+			var replay = await journal.Value.ReplayAsync(action, command.CommandKey, fingerprint);
 			if (replay != null) return replay;
 			if (batch.Version != command.ExpectedVersion || (batch.State != PayrollSubmission.Pending &&
 				!(batch.State == PayrollSubmission.Waiting && action == "withdraw")))
@@ -58,8 +58,8 @@ public class PayrollSubmissionWorkflow(
 			if (batch.CycleId.HasValue && sectionReview && action == "withdraw") throw new AbpAuthorizationException();
 			if (batch.State == PayrollSubmission.Waiting)
 			{
-				await cycles.WithdrawCycleAsync(batch, rows, setting!, reason!);
-				return await journal.RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false);
+				await cycles.Value.WithdrawCycleAsync(batch, rows, setting!, reason!);
+				return await journal.Value.RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false);
 			}
 			if ((action == "finalize" && (sectionReview || setting?.Mode is not (PayrollApprovalSettings.Active or PayrollApprovalSettings.Combined))) ||
 				(action == "review" && (!sectionReview || setting?.Mode is not (PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined))))
@@ -75,9 +75,9 @@ public class PayrollSubmissionWorkflow(
 			var stale = verified == null && (action is "finalize" or "review" or "return-stale");
 			IReadOnlyList<PayrollReceiptOutcome> issued = [];
 			if (action == "finalize" && verified != null)
-				issued = await issuance.FinalizeAsync(batch, verified, command.BankAccountId);
+				issued = await issuance.Value.FinalizeAsync(batch, verified, command.BankAccountId);
 			if (batch.CycleId.HasValue && (sectionReview || action == "return"))
-				return await cycles.ResolveCycleAsync(batch, setting!, roles, command, action, fingerprint, reason, ids, activeClaims,
+				return await cycles.Value.ResolveCycleAsync(batch, setting!, roles, command, action, fingerprint, reason, ids, activeClaims,
 					stale || (command.EmployeeIds != null && verified == null));
 			if (stale && !sectionReview) await invalidator.ClearStaleReviewsAsync(batch, ids);
 			var nextState = action == "withdraw" ? PayrollSubmission.Withdrawn
@@ -86,7 +86,7 @@ public class PayrollSubmissionWorkflow(
 			batch.Resolve(command.ExpectedVersion, nextState, clock.Now, stale ? "EvidenceChanged" : action,
 				access.ActorId, reason);
 			await batches.ReleaseAsync(batch, activeClaims);
-			var result = await journal.RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false,
+			var result = await journal.Value.RecordAsync(batch, setting, roles, action, command.CommandKey, fingerprint, reason, false,
 				ids, issued);
 			await notifications.PayrollChangedAsync(batch);
 			return result;

@@ -62,7 +62,7 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 			submitted.StatusCode.ShouldBe(HttpStatusCode.OK, await submitted.Content.ReadAsStringAsync());
 			var templates = (await Client.GetFromJsonAsync<SalaryTemplateListDto>("/api/payroll/salary-templates/active", JsonOptions))!;
 			var personal = EmployeeTestHelper.BuildFullPersonalInfoRequest("SalaryOnboarding");
-			var month = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+			var month = await new EsiPayrollWorkflowScenario(Factory).SchoolMonthAsync();
 			var input = new EmployeeApplicationFinalizeRequest
 			{
 				PersonalInfo = personal, AcademicYearId = Factory.SeededAcademicYearId,

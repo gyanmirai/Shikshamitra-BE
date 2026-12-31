@@ -16,9 +16,9 @@ public class TakeAttendanceAppService(
 	HrSchoolClock schoolClock,
 	IStaffAttendanceDayLockRepository staffAttendanceDayLockRepository,
 	TakeAttendanceDayReader dayReader,
-	TakeAttendanceSaveWorkflow saveWorkflow,
+	Lazy<TakeAttendanceSaveWorkflow> saveWorkflow,
 	TakeAttendanceAccessService accessService,
-	HrAvailabilityWriteGuard availability)
+	Lazy<HrAvailabilityWriteGuard> availability)
 	: ApplicationService, ITakeAttendanceAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.View)]
@@ -27,17 +27,17 @@ public class TakeAttendanceAppService(
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.Add)]
 	public Task<TakeAttendanceSaveOutput> SaveDayAsync(TakeAttendanceSaveInput input) =>
-		saveWorkflow.SaveDayAsync(input);
+		saveWorkflow.Value.SaveDayAsync(input);
 
 	internal async Task<List<PreparedTakeAttendanceEntry>> PrepareImportWritesAsync(
 		IReadOnlyCollection<(DateOnly Date, ParsedTakeAttendanceEntry Entry)> entries)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.Add);
-		return await saveWorkflow.PrepareWritesAsync(entries);
+		return await saveWorkflow.Value.PrepareWritesAsync(entries);
 	}
 
 	internal Task ApplyImportWritesAsync(IReadOnlyList<PreparedTakeAttendanceEntry> prepared) =>
-		saveWorkflow.ApplyWritesAsync(prepared);
+		saveWorkflow.Value.ApplyWritesAsync(prepared);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.Delete)]
 	public async Task LockDayAsync(string attendanceDate)
@@ -46,7 +46,7 @@ public class TakeAttendanceAppService(
 		var dateOnly = DateOnly.FromDateTime(date);
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
 		TakeAttendanceAccessService.EnsureTenantWideDayLockAllowed(scope);
-		await availability.LockAndEnsureAvailableAsync();
+		await availability.Value.LockAndEnsureAvailableAsync();
 		if (await staffAttendanceDayLockRepository.FindAsync(dateOnly) != null)
 		{
 			return;
@@ -69,7 +69,7 @@ public class TakeAttendanceAppService(
 		var dateOnly = DateOnly.FromDateTime(date);
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
 		TakeAttendanceAccessService.EnsureTenantWideDayLockAllowed(scope);
-		await availability.LockAndEnsureAvailableAsync();
+		await availability.Value.LockAndEnsureAvailableAsync();
 		var existing = await staffAttendanceDayLockRepository.FindAsync(dateOnly);
 		if (existing != null)
 		{

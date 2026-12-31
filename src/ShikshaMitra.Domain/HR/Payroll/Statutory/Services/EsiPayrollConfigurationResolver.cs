@@ -1,5 +1,5 @@
 using System;
-using System.Linq;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp;
@@ -14,7 +14,7 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 public class EsiPayrollConfigurationResolver(
 	IRepository<EsiPayrollConfiguration, Guid> configurations,
 	IPayrollInputRevisionStore revisions, ICurrentTenant tenant,
-	IGuidGenerator guids, IUnitOfWorkManager units) : ITransientDependency
+	IGuidGenerator guids, IUnitOfWorkManager units, IPayrollStatutoryReadStore reads) : ITransientDependency
 {
 	public const string BaselineKey = "ESIC_DEFAULT_ON_V1";
 	// Calculation baseline, never a legal registration or coverage date.
@@ -35,11 +35,21 @@ public class EsiPayrollConfigurationResolver(
 			await configurations.InsertAsync(new EsiPayrollConfiguration(guids.Create(), tenant.Id,
 				BaselineMonth, true, null, null, BaselineKey), autoSave: true);
 	}
+	public async Task<List<EsiPayrollConfiguration>> HistoryAsync()
+	{
+		var history = await reads.ConfigurationHistoryAsync();
+		if (history.Count > 0 || tenant.Id == null) return history;
+		await EnsureDefaultAsync();
+		return await reads.ConfigurationHistoryAsync();
+	}
 	public async Task<EsiPayrollConfiguration?> ResolveAsync(DateTime month)
 	{
-		await EnsureDefaultAsync();
 		var monthStart = new DateTime(month.Year, month.Month, 1);
-		return (await configurations.GetListAsync(x => !x.IsCancelled && x.EffectiveMonth <= monthStart))
-			.OrderByDescending(x => x.EffectiveMonth).FirstOrDefault();
+		var effective = await reads.EffectiveConfigurationAsync(monthStart);
+		if (effective != null || tenant.Id == null) return effective;
+		// An empty school can need a baseline. Never create one merely because
+		// the requested month predates the school's first configured version.
+		await EnsureDefaultAsync();
+		return await reads.EffectiveConfigurationAsync(monthStart);
 	}
 }

@@ -10,8 +10,6 @@ using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Templates;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -19,30 +17,26 @@ public sealed record PayrollCompensationRevisionResolution(
 	EmployeeCompensationRevision Revision,
 	List<EmployeePayrollComponent> Components);
 
-public class PayrollCompensationRevisionResolver(
-	IRepository<EmployeeCompensationRevision, Guid> revisionRepository,
-	IRepository<EmployeeCompensationRevisionLine, Guid> lineRepository,
-	IAsyncQueryableExecuter asyncExecuter)
-	: ITransientDependency
+public class PayrollCompensationRevisionResolver(IPayrollCompensationReadStore store) : ITransientDependency
 {
 	public async Task<IReadOnlyDictionary<Guid, PayrollCompensationRevisionResolution>> ResolveAsync(
 		IReadOnlyCollection<Guid> employeeIds,
 		int year,
 		int month,
-		ILookup<Guid, EmployeePayrollComponent> existingComponentsByEmployee)
+		ILookup<Guid, EmployeePayrollComponent>? existingComponentsByEmployee = null)
 	{
-		using var revisionTracking = revisionRepository.DisableTracking();
-		using var lineTracking = lineRepository.DisableTracking();
-		var effective = await EffectiveRevisionsAsync(employeeIds, year, month);
-		var effectiveByEmployee = (await asyncExecuter.ToListAsync(effective)).ToDictionary(x => x.EmployeeId);
+		var effective = await store.EffectiveAsync(employeeIds.Distinct().ToArray(), EffectiveMonth(year, month));
+		var effectiveByEmployee = effective.ToDictionary(x => x.EmployeeId);
 		if (effectiveByEmployee.Count == 0)
 		{
 			return new Dictionary<Guid, PayrollCompensationRevisionResolution>();
 		}
 
-		var revisionIds = effectiveByEmployee.Values.Select(x => x.Id).ToHashSet();
-		var lines = await lineRepository.GetListAsync(x => revisionIds.Contains(x.RevisionId));
-		var linesByRevision = lines.ToLookup(x => x.RevisionId);
+		var revisionIds = effective.Select(x => x.Id).ToArray();
+		var linesByRevision = (await store.LinesAsync(revisionIds)).ToLookup(x => x.RevisionId);
+		// Payroll supplies its resolved components. Standalone previews only need temporary additions.
+		existingComponentsByEmployee ??= (await store.TemporaryAsync(effectiveByEmployee.Keys.ToArray()))
+			.ToLookup(x => x.EmployeeId);
 		var result = new Dictionary<Guid, PayrollCompensationRevisionResolution>();
 		foreach (var (employeeId, revision) in effectiveByEmployee)
 		{
@@ -64,42 +58,24 @@ public class PayrollCompensationRevisionResolver(
 					usesMasterValue: false,
 					x.SemanticType))
 				.ToList();
-			ApplySnapshotFormulas(revision, components);
+			var snapshot = ApplySnapshotFormulas(revision, components);
 			components.AddRange(existingComponentsByEmployee[employeeId]
 				.Where(x => x.IsTemp && PayrollComponentMonthScope.AppliesToMonth(x, year, month)));
-			AddStatutorySourceComponents(revision, components);
+			AddStatutorySourceComponents(revision, components, snapshot);
 			result[employeeId] = new PayrollCompensationRevisionResolution(revision, components);
 		}
 
 		return result;
 	}
 
-	internal async Task<IReadOnlyDictionary<Guid, decimal>> ResolveGrossAsync(
-		IReadOnlyCollection<Guid> employeeIds, int year, int month)
-	{
-		var effective = await EffectiveRevisionsAsync(employeeIds, year, month);
-		var rows = await asyncExecuter.ToListAsync(effective.Select(x => new { x.EmployeeId, x.GrossSalary }));
-		return rows.ToDictionary(x => x.EmployeeId, x => x.GrossSalary);
-	}
+	internal Task<IReadOnlyDictionary<Guid, decimal>> ResolveGrossAsync(
+		IReadOnlyCollection<Guid> employeeIds, int year, int month) =>
+		store.GrossAsync(employeeIds.Distinct().ToArray(), EffectiveMonth(year, month));
 
-	private async Task<IQueryable<EmployeeCompensationRevision>> EffectiveRevisionsAsync(
-		IReadOnlyCollection<Guid> employeeIds, int year, int month)
-	{
-		var effectiveMonth = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
-		var ids = employeeIds.Distinct().ToArray();
-		var revisions = await revisionRepository.GetQueryableAsync();
-		var approved = revisions.Where(x =>
-			x.Status == CompensationRevisionStatus.Approved && x.EffectiveMonth <= effectiveMonth);
+	private static DateTime EffectiveMonth(int year, int month) =>
+		new(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
 
-		return approved.Where(x => Enumerable.Contains(ids, x.EmployeeId) &&
-			x.Id == approved.Where(other => other.EmployeeId == x.EmployeeId)
-				.OrderByDescending(other => other.EffectiveMonth)
-				.ThenByDescending(other => other.RevisionNumber)
-				.Select(other => other.Id)
-				.First());
-	}
-
-	internal static void ApplySnapshotFormulas(EmployeeCompensationRevision revision, List<EmployeePayrollComponent> components)
+	internal static SalaryTemplateCalculationDto ApplySnapshotFormulas(EmployeeCompensationRevision revision, List<EmployeePayrollComponent> components)
 	{
 		if (components.Where(x => x.IsEarning).Sum(x => x.Amount) != revision.GrossSalary)
 			throw new BusinessException(HRErrorCodes.SalaryTemplateAllocationMismatch).WithData("revisionId", revision.Id);
@@ -121,24 +97,14 @@ public class PayrollCompensationRevisionResolver(
 				throw new BusinessException("HR:Payroll:CompensationRevisionSnapshotInvalid");
 			component.Formula = new PayrollComponentFormula(type, line.FormulaValue, line.BasisComponentId);
 		}
+		return snapshot;
 	}
 
 	private static void AddStatutorySourceComponents(
 		EmployeeCompensationRevision revision,
-		ICollection<EmployeePayrollComponent> components)
+		ICollection<EmployeePayrollComponent> components,
+		SalaryTemplateCalculationDto calculation)
 	{
-		SalaryTemplateCalculationDto calculation;
-		try
-		{
-			calculation = JsonSerializer.Deserialize<SalaryTemplateCalculationDto>(revision.CalculationSnapshotJson)
-				?? throw new JsonException("Compensation calculation snapshot is empty.");
-		}
-		catch (JsonException exception)
-		{
-			throw new BusinessException("HR:Payroll:CompensationRevisionSnapshotInvalid", innerException: exception)
-				.WithData("revisionId", revision.Id);
-		}
-
 		foreach (var line in calculation.Deductions.Where(x => x.IsStatutory &&
 			x.SemanticType is "EMPLOYEE_PROVIDENT_FUND" or "PROFESSIONAL_TAX"))
 		{

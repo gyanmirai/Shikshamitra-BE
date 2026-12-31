@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-30
+updated_on: 2026-12-31
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -190,6 +190,9 @@ The overview can reuse that authorized population for its seven-day window, appl
 It also takes the month's payroll staff from that population, because both start from the same scoped staff query and apply the same payroll month rule.
 Without staff access it reads the payroll staff separately.
 The overview's permission and administrator checks share one live role read that ends with the request.
+For the selected year, the overview verifies current setup access and reads the saved status only if its revision and expiry are valid.
+Only an explicit setup check needs the full year, role, shift, policy and payroll configuration readers.
+The [dashboard query](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Dashboard/EfCoreHRDashboardQuery.cs) reads policies and work calendars without tracking and groups onboarding statuses in SQL.
 Attendance-only requests still obtain their own scoped population.
 The dashboard calendar reads years with their active attendance and payroll policies in one query, and the calendars of those policies with their holidays in another.
 It loads groups only for active group assignments that apply between the first requested date and the end of the last payroll month, with just the staff rules and staff members that decide membership.
@@ -207,6 +210,8 @@ The team overview endpoint has its own small service, because building the leave
 Attendance departments and staff lists come from the rows already classified for the selected date and add no query.
 The request-local attendance assignment index checks direct assignments before eligible groups and resolves ties by priority, latest effective date and then ascending ID.
 The daily staff page reuses the same shift snapshot for filtering and display.
+Manual attendance reads load the scoped day without constructing save or payroll write services.
+Saves, imports and day locks retain their existing write checks.
 Name, staff code, teaching and department filters narrow the scoped staff before shift, stage and attendance reads.
 The two dashboards and daily staff page project only the attendance fields used for classification, duplicate resolution and displayed punches.
 They retain the most recently changed mark per employee and day, break ties by ascending ID and flag conflicting statuses.
@@ -401,6 +406,28 @@ The [salary template read store](../../../src/ShikshaMitra.EntityFrameworkCore/H
 The [application service](../../../src/ShikshaMitra.Application/HR/Payroll/Templates/SalaryTemplateAppService.Queries.cs) checks permission before resolving the store and owns the mapping and setup rules.
 Keep tracked template and version repositories available for writes and detailed reads.
 Earning component and Professional Tax lists skip the mutation workflow and payroll invalidation dependencies.
+
+Salary history evaluates readiness against the scoped revisions and lines already read, using the school date and live ESIC rules.
+The activation check skips account changes, settlement and library clearance services.
+Status changes still recheck readiness under the lifecycle lock.
+The [ESIC configuration resolver](../../../src/ShikshaMitra.Domain/HR/Payroll/Statutory/Services/EsiPayrollConfigurationResolver.cs) reads the school's ordered history without tracking for settings and selects only the latest active version effective by the requested month for calculations.
+The effective version stays tracked so a same-month save can supersede it in the current transaction.
+An empty result triggers a check for existing configuration before creating the default under the payroll revision lock.
+A month before the school's first version therefore stays unconfigured.
+The ESIC preview shares the month's compensation and statutory profiles across eligibility and enrollment checks.
+Staff attention uses the same eligibility rules and saved calculation inputs with scoped employee IDs, omitting employee rows, totals and preview fingerprinting.
+The [compensation reader](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Payroll/Compensation/EfCorePayrollCompensationReadStore.cs) selects the latest approved revision effective for that month and reads temporary additions only for those employees.
+Gross pay reads use the same revision selection.
+The [statutory read store](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Payroll/Statutory/EfCorePayrollStatutoryReadStore.cs) selects contribution evidence from prior slips, locked payroll and applied corrections without loading unrelated documents or bank data.
+Approval summaries check current access to the complete batch and resolve the detail reader only when needed.
+Reading payslip settings leaves upload, PDF generation and payroll revision locks to the actions that require them.
+The [host](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/HrReadActivationWarmup.cs) resolves salary editor, statutory and manual attendance dependencies sequentially in disposable scopes after the shared entry services.
+On multi-core hosts this can overlap model preparation, while a single-core host defers it until after admissions.
+This prepares proxy types without running any school operation, retaining employee data or blocking readiness.
+On multi-core hosts the regular EF model also prepares thirteen asynchronous statutory query plans, including configuration history, effective version selection and contribution continuity, and four compensation plans for history, approved revisions, lines and temporary components.
+Staff scope and activation checks read the employee without attached documents and retain live permission and stage checks.
+Preparation disposes the query enumerators before reading a row, and the request supplies the current school, month and scoped employee IDs.
+Measure the added background work separately from the time to open an editor immediately after sign-in.
 
 Active earning-component dependencies are a tenant-scoped acyclic graph.
 Create, update, activate, deactivate, and confirmed delete operations serialize graph validation and persistence with one PostgreSQL transaction advisory lock per tenant.

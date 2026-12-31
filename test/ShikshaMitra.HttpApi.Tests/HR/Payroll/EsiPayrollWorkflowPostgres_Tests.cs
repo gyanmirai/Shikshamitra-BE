@@ -34,12 +34,13 @@ public class EsiPayrollWorkflowPostgres_Tests
 
 	private sealed class Scenario(PayrollWorkflowPostgresTestFactory factory) : EsiPayrollWorkflowScenario(factory)
 	{
-		private static readonly DateTime EarlierMonth = new(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
-		private static readonly DateTime LaterMonth = EarlierMonth.AddMonths(1);
+		private DateTime EarlierMonth { get; set; }
+		private DateTime LaterMonth => EarlierMonth.AddMonths(1);
 
 		private async Task<(Guid EmployeeId, Guid EarlierDraftId)> PrepareAsync()
 		{
 			await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(Factory);
+			EarlierMonth = await SchoolMonthAsync();
 			await PayrollTestHelper.SetSchoolProfileForTestAsync(Factory, "Synthetic ESI payroll school",
 				"1 Synthetic Payroll Test Road");
 			using (var scope = Factory.Services.CreateScope())

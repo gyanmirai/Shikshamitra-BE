@@ -7,13 +7,12 @@ using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Dashboard;
 
 public class HRDashboardModuleReader(
-	IRepository<EmployeeApplication, Guid> applicationRepository,
+	IHRDashboardQuery dashboard,
 	IAsyncQueryableExecuter executer) : ITransientDependency
 {
 	internal static HRDashboardOperationalWorkforceDto CountWorkforce(List<DashboardEmployee> employees, DateOnly today)
@@ -27,8 +26,8 @@ public class HRDashboardModuleReader(
 
 	internal async Task<HRDashboardOnboardingDto> ReadOnboardingAsync()
 	{
-		var query = await applicationRepository.GetQueryableAsync();
-		var groups = await executer.ToListAsync(query.GroupBy(x => x.Status)
+		var statuses = await dashboard.GetApplicationStatusesAsync();
+		var groups = await executer.ToListAsync(statuses.GroupBy(status => status)
 			.Select(x => new { Status = x.Key, Count = x.Count() }));
 		return new(
 			groups.Where(x => x.Status == EmployeeApplicationStatus.ReadyForOnboarding).Sum(x => x.Count),

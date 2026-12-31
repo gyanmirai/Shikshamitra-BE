@@ -191,9 +191,19 @@ public class StatutoryCalculationApi_Tests(ShikshaMitraApiTestFactory factory) :
 	[Fact]
 	public async Task Compensation_allows_audited_PF_override_but_requires_real_salary_rules()
 	{
+		// Changing PF coverage requires an open payroll period. Other scenarios
+		// deliberately lock payroll in the shared school, including future months.
+		using var school = new ShikshaMitraApiTestFactory();
+		await new StatutoryCalculationApi_Tests(school).CheckCompensationOverrideAsync();
+	}
+
+	private async Task CheckCompensationOverrideAsync()
+	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(Factory);
-		var month = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1);
+		var settings = await GetAndReadAsync<EsiConfigurationSettingsDto>(EsiUrl);
+		var month = DateTime.ParseExact(settings.SuggestedEffectiveMonth, "yyyy-MM",
+			System.Globalization.CultureInfo.InvariantCulture).AddMonths(-1);
 		var coverage = await GetAndReadAsync<PfCoverageSettingsDto>(PfUrl);
 		await EsiPayrollWorkflowScenario.RequireSuccess(await Client.PutAsJsonAsync(PfUrl, new SavePfCoverageDto {
 			EffectiveMonth = month, IsCovered = true, EvidenceReference = "Synthetic PF registration",

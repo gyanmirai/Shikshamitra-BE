@@ -18,8 +18,7 @@ public class HRDashboardCalendarReader(
 	IRepository<AcademicYear, Guid> yearRepository,
 	IRepository<HrPolicyAssignment, Guid> assignmentRepository,
 	IRepository<AttendancePolicy, Guid> policyRepository,
-	IRepository<PayrollPolicy, Guid> payrollPolicyRepository,
-	IRepository<WorkCalendarPolicy, Guid> calendarRepository,
+	IHRDashboardQuery dashboard,
 	WorkCalendarHolidayResolver holidayResolver,
 	StaffHolidayReader staffHolidays,
 	IGroupRepository groupRepository,
@@ -38,7 +37,7 @@ public class HRDashboardCalendarReader(
 		var payrollEnd = PayrollRunRules.GetPayrollPolicyResolutionDate(end.Year, end.Month);
 		var policyQuery = (await policyRepository.GetQueryableAsync()).Where(x => x.Status == HrPolicyStatus.Active)
 			.Select(x => new { x.Id, x.AcademicYearId, x.WorkCalendarPolicyId, x.IsDefault, CaptureMode = (AttendanceCaptureMode?) x.CaptureMode })
-			.Concat((await payrollPolicyRepository.GetQueryableAsync()).Where(x => x.Status == HrPolicyStatus.Active)
+			.Concat((await dashboard.GetPayrollPoliciesAsync()).Where(x => x.Status == HrPolicyStatus.Active)
 				.Select(x => new { x.Id, x.AcademicYearId, x.WorkCalendarPolicyId, x.IsDefault, CaptureMode = (AttendanceCaptureMode?) null }));
 		// One row per active policy, and one without a policy for a year that has none. Only attendance policies have a capture mode.
 		var rows = await executer.ToListAsync(
@@ -65,7 +64,7 @@ public class HRDashboardCalendarReader(
 		var index = new AttendanceAssignmentIndex(assignments, groupKeys, timelines);
 		var calendarIds = rows.Where(x => x.Policy != null).Select(x => x.Policy!.WorkCalendarPolicyId).Distinct().ToList();
 		var calendars = await holidayResolver.GetPeriodsAsync(
-			(await calendarRepository.GetQueryableAsync()).Where(x => x.Status == HrPolicyStatus.Active && calendarIds.Contains(x.Id)),
+			(await dashboard.GetWorkCalendarsAsync()).Where(x => x.Status == HrPolicyStatus.Active && calendarIds.Contains(x.Id)),
 			dates.First(), dates.Last());
 		if (calendars.Count == 0) return DashboardCalendar.Empty;
 		var policyById = policies.ToDictionary(x => x.Id, x => new DashboardPolicy(x.AcademicYearId, x.WorkCalendarPolicyId, x.CaptureMode!.Value));

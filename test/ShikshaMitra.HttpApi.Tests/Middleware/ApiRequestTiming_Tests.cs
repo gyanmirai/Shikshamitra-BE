@@ -28,7 +28,14 @@ using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Diagnostics;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
+using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Employees.Search;
+using ShikshaMitra.HR.Payroll.Compensation;
+using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.Statutory;
+using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.Library.Books;
@@ -104,9 +111,25 @@ public class ApiRequestTiming_Tests
 		var inbox = Substitute.For<INotificationInboxAppService, IDisposable>();
 		var inquiries = Substitute.For<IAdmissionInquiryAppService, IDisposable>();
 		var applications = Substitute.For<IAdmissionApplicationAppService, IDisposable>();
+		var history = Substitute.For<ICompensationRevisionAppService, IDisposable>();
+		var activation = Substitute.For<IEmployeeStatusAppService, IDisposable>();
+		var options = Substitute.For<IEsiPolicyAppService, IDisposable>();
+		var profile = Substitute.For<IEmployeeStatutoryProfileAppService, IDisposable>();
+		var coverage = Substitute.For<IPfCoverageAppService, IDisposable>();
+		var rules = Substitute.For<IProvidentFundAppService, IDisposable>();
+		var staff = Substitute.For<IEmployeeProfileAppService, IDisposable>();
+		var templates = Substitute.For<ISalaryTemplateAppService, IDisposable>();
+		var configuration = Substitute.For<IEsiConfigurationAppService, IDisposable>();
+		var impact = Substitute.For<IEsiStatutoryAppService, IDisposable>();
+		var attendance = Substitute.For<ITakeAttendanceAppService, IDisposable>();
 		var settings = Substitute.For<SettingManagementDbContext>(new DbContextOptionsBuilder<SettingManagementDbContext>().UseNpgsql().Options);
 		var access = Substitute.For<AccessReadDbContext>(new DbContextOptionsBuilder<AccessReadDbContext>().UseNpgsql().Options);
-		var database = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options, null);
+		var dbOptions = new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options;
+		var database = Substitute.For<ShikshaMitraDbContext>(dbOptions, null);
+		// The later Finance plans each resolve their own scoped context. Check
+		// disposal per scope while keeping the HR model activation order observable.
+		var planContexts = new List<ShikshaMitraDbContext>();
+		var modelScopeCreated = false;
 		// Use an isolated, empty relational model so another test cannot have warmed it already.
 		await using var metadata = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
@@ -150,7 +173,17 @@ public class ApiRequestTiming_Tests
 			.AddScoped(_ => features)
 			.AddScoped(_ => authentication)
 			.AddScoped(_ => readOnly)
-			.AddScoped(_ => database)
+			.AddScoped(_ =>
+			{
+				if (!modelScopeCreated)
+				{
+					modelScopeCreated = true;
+					return database;
+				}
+				var context = Substitute.For<ShikshaMitraDbContext>(dbOptions, null);
+				planContexts.Add(context);
+				return context;
+			})
 			.AddScoped(_ => reports)
 			.AddScoped(_ => tables)
 			.AddScoped(_ => search)
@@ -159,6 +192,17 @@ public class ApiRequestTiming_Tests
 			.AddScoped(_ => inbox)
 			.AddScoped(_ => inquiries)
 			.AddScoped(_ => applications)
+			.AddScoped(_ => history)
+			.AddScoped(_ => activation)
+			.AddScoped(_ => options)
+			.AddScoped(_ => profile)
+			.AddScoped(_ => coverage)
+			.AddScoped(_ => rules)
+			.AddScoped(_ => staff)
+			.AddScoped(_ => templates)
+			.AddScoped(_ => configuration)
+			.AddScoped(_ => impact)
+			.AddScoped(_ => attendance)
 			.AddScoped<IAttendanceRegisterAppService>(_ => register)
 			.AddScoped<IPayrollPreviewRunAppService>(_ =>
 			{
@@ -218,6 +262,8 @@ public class ApiRequestTiming_Tests
 		_ = database.Received(1).Model;
 		model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		await database.Received(1).DisposeAsync();
+		foreach (var context in planContexts)
+			await context.Received(1).DisposeAsync();
 		Received.InOrder(() =>
 		{
 			((IDisposable)register).Dispose();
@@ -247,6 +293,27 @@ public class ApiRequestTiming_Tests
 		inbox.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		inquiries.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		applications.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		var staffServices = new object[] { history, activation, options, profile, coverage, rules,
+			staff, templates, configuration, impact, attendance };
+		foreach (var service in staffServices)
+			service.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+		Received.InOrder(() =>
+		{
+			((IDisposable)inbox).Dispose();
+			if (Environment.ProcessorCount == 1) ((IDisposable)applications).Dispose();
+			((IDisposable)history).Dispose();
+			((IDisposable)activation).Dispose();
+			((IDisposable)options).Dispose();
+			((IDisposable)profile).Dispose();
+			((IDisposable)coverage).Dispose();
+			((IDisposable)rules).Dispose();
+			((IDisposable)staff).Dispose();
+			((IDisposable)templates).Dispose();
+			((IDisposable)configuration).Dispose();
+			((IDisposable)impact).Dispose();
+			((IDisposable)attendance).Dispose();
+			if (Environment.ProcessorCount > 1) ((IDisposable)payroll).Dispose();
+		});
 
 		activations.ShouldBe(1);
 		payroll.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));

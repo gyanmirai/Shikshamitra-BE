@@ -144,7 +144,7 @@ public class PayrollSubmissionReader(
 		var manager = await access.CanManageAsync();
 		if (batch.StageId is { } stageId && batch.ReviewerRoleId is { } roleId)
 		{
-			var reviewer = IsSectionReviewer(batch, actor, setting) &&
+			var reviewer = access.IsSectionReviewer(batch, actor, setting) &&
 				await access.CanSectionReviewAsync(actor, stageId, roleId, batch.AcademicYearId, ids);
 			return new(submitter && await access.CoversSectionAsync(actor, stageId, batch.AcademicYearId, ids),
 				reviewer, manager);
@@ -153,11 +153,6 @@ public class PayrollSubmissionReader(
 			await access.CanApproveAsync(actor, batch.SelfFinalization);
 		return new(submitter, approver, manager);
 	}
-
-	internal bool IsSectionReviewer(PayrollSubmission batch, Guid actor, PayrollApprovalSettings? setting) =>
-		actor != batch.SubmitterId && actor != batch.FinalReviewerId &&
-		setting?.Mode is PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined or PayrollApprovalSettings.CombinedPaused &&
-		access.SectionRoutes(setting).Any(route => route.StageId == batch.StageId && route.RoleId == batch.ReviewerRoleId);
 
 	internal async Task<PayrollSubmissionDto> DescribeAsync(PayrollSubmission batch, PayrollSubmissionRoles roles,
 		PayrollApprovalSettings? setting, bool stale, bool? sectionSalaryAccess = null, PayrollSubmissionLabels? labels = null)

@@ -13,6 +13,7 @@ using ShikshaMitra.HR.Payroll.SalaryStructure;
 using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
@@ -158,11 +159,27 @@ public partial class CompensationRevisionApi_Tests : ShikshaMitraApiTestBase
 		second.RevisionNumber.ShouldBe(2);
 		second.Id.ShouldNotBe(first.Id);
 
+		var readiness = await Client.GetFromJsonAsync<EmployeeActivationReadinessDto>(
+			$"/api/employees/{employeeId}/activation-readiness", JsonOptions);
+		readiness.ShouldNotBeNull();
+		readiness.CompensationRevisionId.ShouldBe(second.Id);
+		using var revisions = new SelectCommandCapture("HR_EmployeeCompensationRevisions");
+		using var lines = new SelectCommandCapture("HR_EmployeeCompensationRevisionLines");
 		var history = await Client.GetFromJsonAsync<CompensationRevisionListDto>(
 			$"/api/payroll/employees/{employeeId}/compensation", JsonOptions);
 		history.ShouldNotBeNull();
 		history.Items.Single(x => x.Id == first.Id).Status.ShouldBe("SUPERSEDED");
 		history.Items.Single(x => x.Id == second.Id).IsCurrent.ShouldBeTrue();
+		revisions.Commands.Count.ShouldBe(1);
+		lines.Commands.Count.ShouldBe(1);
+		foreach (var revision in history.Items)
+		{
+			revision.ActivationReadiness.ShouldNotBeNull();
+			revision.ActivationReadiness.CompensationRevisionId.ShouldBe(readiness.CompensationRevisionId);
+			revision.ActivationReadiness.RequiredMonth.ShouldBe(readiness.RequiredMonth);
+			revision.ActivationReadiness.BlockerCodes.ShouldBe(readiness.BlockerCodes);
+			revision.ActivationReadiness.CanActivate.ShouldBe(readiness.CanActivate);
+		}
 	}
 
 	[Fact]

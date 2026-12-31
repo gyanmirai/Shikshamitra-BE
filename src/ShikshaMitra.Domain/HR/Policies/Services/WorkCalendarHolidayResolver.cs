@@ -11,7 +11,7 @@ using Volo.Abp.Domain.Repositories;
 namespace ShikshaMitra.HR.Policies;
 
 public class WorkCalendarHolidayResolver(
-	IRepository<WorkCalendarPolicy, Guid> calendars,
+	Lazy<IRepository<WorkCalendarPolicy, Guid>> calendars,
 	IRepository<WorkCalendarHoliday, Guid> workCalendarHolidayRepository,
 	IRepository<Holiday, Guid> centralHolidayRepository)
 	: DomainService
@@ -93,7 +93,7 @@ public class WorkCalendarHolidayResolver(
 	public async Task<List<Holiday>> GetIncludedAsync(Guid calendarId, int year, int month,
 		CancellationToken cancellationToken = default)
 	{
-		var calendar = await calendars.GetAsync(calendarId, includeDetails: false, cancellationToken: cancellationToken);
+		var calendar = await calendars.Value.GetAsync(calendarId, includeDetails: false, cancellationToken: cancellationToken);
 		var rows = await GetAsync(calendar.AcademicYearId, calendar, cancellationToken);
 		return IncludedInMonth(rows, year, month);
 	}

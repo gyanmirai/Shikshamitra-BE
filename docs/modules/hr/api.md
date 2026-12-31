@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-28
+updated_on: 2026-12-31
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -748,12 +748,15 @@ A successful sample establishes validity only for its amount and effective month
 The first valid template becomes the tenant default, and archiving the default requires a replacement.
 Payroll preview recalculates employee PF from prorated eligible wages and professional tax from actual monthly gross for the approved compensation jurisdiction.
 Salary previews and payroll resolve the same effective-dated ESIC configuration for the selected month.
-GET /api/payroll/statutory-schemes/esi/configuration returns the persisted default-on/current configuration, audit history, server current month, and school-wide scope.
+`GET /api/payroll/statutory-schemes/esi/configuration` ensures a default-on baseline and returns the current configuration, audit history and school-wide scope.
+`suggestedEffectiveMonth` is the next school payroll month in `yyyy-MM` format.
 Unknown school registration facts remain empty and do not block salary calculations.
 PUT /api/payroll/statutory-schemes/esi/configuration saves enabled status, registration facts, and earning-treatment changes with a concurrency stamp and idempotency key.
 Saving requires Edit, Activate and ConfigureCalculation permissions plus HR-wide scope.
-There are no draft-preview, schedule, or cancellation commands in this configuration flow.
-The effective month defaults to the current school payroll month. Initial setup and subsequent changes can use an older month only when no locked payroll snapshot or finalized/paid payslip exists from that month onward. The full later horizon is protected because contribution-period continuity can depend on earlier months; a later configuration version does not remove that safeguard. Rejection returns `HR:Payroll:EsiConfigurationLocked` (409) before configuration history changes.
+Omitting `effectiveMonth` on save selects the current school payroll month.
+Initial setup and subsequent changes can use an older month only when no locked payroll snapshot or finalized/paid payslip exists from that month onward.
+The check includes later periods because contribution continuity can depend on earlier months, even across configuration changes.
+Rejection returns `HR:Payroll:EsiConfigurationLocked` (409) before configuration history changes.
 Save shares the payroll input-revision transaction fence with payroll locking.
 Identical retries are idempotent; stale edits and changed retry payloads are rejected.
 Unlocked snapshots and reviews from the effective month onward are invalidated. Earlier periods retain their configuration and figures. Current/future changes retain the existing preservation of locked and finalized payroll; historical changes are rejected when they overlap any protected later period. Same-month changes supersede the prior version without deleting its audit history; later saved versions remain effective from their existing dates.
@@ -784,7 +787,15 @@ Basic, DA, and ordinary rows may be customized with a reason.
 Balancing, PF, professional-tax, and ESI rows cannot be overridden.
 Employee enrollment and override endpoints enforce the employee scope in addition to the route permission.
 Impact preview returns only employees in the caller's HR scope, while tenant-wide statutory writes and activation require HR-wide scope.
+`GET /api/payroll/statutory-schemes/esi/attention?monthYear=MM-yyyy` requires Statutory Schemes View and evaluates the saved configuration in the same scope as impact preview.
+Supply a two-digit month and a year from 2000 through 9998.
+`employeesNeedingAttention` counts each employee with one or more issues once, including warning-only cases.
+`hasEarningClassificationIssue` indicates an earning classification blocker, which can exist even with zero staff needing attention.
+Disabled calculation returns zero and false without reading the roster.
+The response omits employee details, monetary totals and preview evidence.
 `POST /api/payroll/statutory-schemes/esi/impact-preview` accepts `monthYear`, trimmed employee name or code search, coverage, readiness, enrollment statuses, zero-based page, page size up to 100, one documented sort field, and `asc` or `desc` direction.
+Preview requires Statutory Schemes View.
+An optional `configurationDraft` also requires ConfigureCalculation and its `effectiveMonth` (`yyyy-MM`) must match `monthYear` (`MM-yyyy`).
 Its summary and `canActivate` always cover the complete scoped employee population, while `totalCount` and `items` reflect the active filters and requested page.
 Preview issues contain a stable code plus server-authored severity, title, message, resolution target, and affected employee count where applicable.
 Coverage decisions contain both the stable decision code and a server-authored display label.

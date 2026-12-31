@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
@@ -33,9 +33,15 @@ using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
+using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Employees.Search;
+using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.Statutory;
+using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Library.Books;
@@ -94,6 +100,8 @@ public sealed class HrReadActivationWarmup(
 			// Proxy generation is shared across scopes. Keep a single activation sequence
 			// so reports and admissions cannot both compete with school entry.
 			await PrepareEntryServicesAsync(token);
+			// Use the existing model-build window without starting another proxy worker.
+			if (Environment.ProcessorCount > 1) await PrepareStaffServicesAsync(token);
 			await models;
 			await PrepareAsync<IPayrollPreviewRunAppService>("Run Payroll", token);
 			await PrepareAsync<IHrReportingWorkspaceAppService>("Report workspace", token);
@@ -225,6 +233,26 @@ public sealed class HrReadActivationWarmup(
 			await FeeStructureAppService.PrepareSummaryPlanAsync(db.Set<FeeStructure>().AsNoTracking(), db.Set<Standard>().AsNoTracking(),
 				db.Set<FeeStructureClassDefault>().AsNoTracking(), token);
 		});
+		if (Environment.ProcessorCount == 1) await PrepareStaffServicesAsync(token);
+	}
+
+	private async Task PrepareStaffServicesAsync(CancellationToken token)
+	{
+		// The editor starts salary history and activation together, then loads the
+		// statutory profile. Generate proxy types without employee or permission reads.
+		await PrepareAsync<ICompensationRevisionAppService>("Salary history", token);
+		await PrepareAsync<IEmployeeStatusAppService>("Activation readiness", token);
+		await PrepareAsync<SalaryTemplateEsiContextResolver>("Salary ESIC context", token);
+		await PrepareAsync<IEsiPolicyAppService>("ESIC options", token);
+		await PrepareAsync<IEmployeeStatutoryProfileAppService>("Statutory profile", token);
+		await PrepareAsync<IPfCoverageAppService>("PF coverage", token);
+		await PrepareAsync<IProvidentFundAppService>("PF rules", token);
+		await PrepareAsync<IEmployeeProfileAppService>("Staff profile", token);
+		await PrepareAsync<ISalaryTemplateAppService>("Salary templates", token);
+		// Configuration precedes the parallel rule and staff attention queries.
+		await PrepareAsync<IEsiConfigurationAppService>("ESIC configuration", token);
+		await PrepareAsync<IEsiStatutoryAppService>("ESIC rule and impact", token);
+		await PrepareAsync<ITakeAttendanceAppService>("Manual attendance", token);
 	}
 
 	private async Task PrepareSummaryAsync(CancellationToken token)
@@ -273,12 +301,18 @@ public sealed class HrReadActivationWarmup(
 		// before the full model, leaving all provider and grant reads to the request.
 		await PrepareAsync<PermissionManagementDbContext>("Permission model", token, static context => _ = context.Model.GetRelationalModel());
 		await PrepareAsync<FeatureManagementDbContext>("Feature model", token, static context => _ = context.Model.GetRelationalModel());
-		await PrepareAsync<ShikshaMitraDbContext>("EF model", token, context =>
+		await PrepareInScopeAsync("EF model", token, async services =>
 		{
+			var context = services.GetRequiredService<ShikshaMitraDbContext>();
 			var model = context.Model;
 			token.ThrowIfCancellationRequested();
 			_ = model.GetRelationalModel();
 			registerModel.RegularModelReady();
+			if (Environment.ProcessorCount > 1)
+			{
+				await EfCorePayrollStatutoryReadStore.PrepareAsync(context, Guid.Empty, DateTime.UnixEpoch, [Guid.Empty], token);
+				await EfCorePayrollCompensationReadStore.PrepareAsync(context, Guid.Empty, DateTime.UnixEpoch, [Guid.Empty], token);
+			}
 		});
 	}
 

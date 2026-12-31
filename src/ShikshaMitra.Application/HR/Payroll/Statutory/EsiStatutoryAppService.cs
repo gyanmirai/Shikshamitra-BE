@@ -59,6 +59,16 @@ public partial class EsiStatutoryAppService(
 	}
 
 	[Authorize(EsiPermissions.View)]
+	public async Task<EsiAttentionDto> GetAttentionAsync(string monthYear)
+	{
+		await AuthorizationService.CheckAsync(EsiPermissions.View);
+		if (!DateTime.TryParseExact(monthYear, "MM-yyyy", CultureInfo.InvariantCulture,
+			DateTimeStyles.None, out var month) || month.Year is < 2000 or >= 9999)
+			throw new Volo.Abp.Validation.AbpValidationException("Choose an ESIC month in MM-yyyy format.");
+		return await previewReader.Value.GetAttentionAsync(month);
+	}
+
+	[Authorize(EsiPermissions.View)]
 	public Task<StatutoryImpactPreviewDto> PreviewAsync(StatutoryImpactPreviewRequestDto input) => ReadPreviewAsync(input, false);
 
 	[Authorize(EsiPermissions.View)]

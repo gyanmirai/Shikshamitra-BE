@@ -7,6 +7,8 @@ using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.HR.Payroll.Statutory;
 
+public sealed record EsiAttentionDto(int EmployeesNeedingAttention, bool HasEarningClassificationIssue);
+
 public class StatutoryImpactPreviewRequestDto
 {
 	public EsiConfigurationDraftDto? ConfigurationDraft { get; set; }

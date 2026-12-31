@@ -18,7 +18,7 @@ namespace ShikshaMitra.Controllers.HR.Payroll;
 [Authorize]
 public class EsiStatutoryController(
 	IEsiStatutoryAppService appService,
-	IEmployeeAuthorizationService employeeAuthorizationService) : AbpControllerBase
+	Lazy<IEmployeeAuthorizationService> employeeAuthorizationService) : AbpControllerBase
 {
 	[HttpGet("rule")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.View)]
@@ -38,7 +38,7 @@ public class EsiStatutoryController(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.View)]
 	public async Task<EmployeeStatutoryEnrollmentDto> GetEnrollmentAsync(Guid employeeId)
 	{
-		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId,
+		await employeeAuthorizationService.Value.CheckEmployeeScopedPermissionAsync(employeeId,
 			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.View);
 		return await appService.GetEnrollmentAsync(employeeId);
 	}
@@ -49,7 +49,7 @@ public class EsiStatutoryController(
 		Guid employeeId,
 		[FromBody] UpdateEmployeeStatutoryEnrollmentDto input)
 	{
-		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId,
+		await employeeAuthorizationService.Value.CheckEmployeeScopedPermissionAsync(employeeId,
 			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.ManageEnrollment);
 		return await appService.UpdateEnrollmentAsync(employeeId, input);
 	}
@@ -58,7 +58,7 @@ public class EsiStatutoryController(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.ApproveOverride)]
 	public async Task<IActionResult> CreateOverrideAsync(Guid employeeId, [FromBody] CreateStatutoryOverrideDto input)
 	{
-		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId,
+		await employeeAuthorizationService.Value.CheckEmployeeScopedPermissionAsync(employeeId,
 			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.ApproveOverride);
 		await appService.CreateOverrideAsync(employeeId, input);
 		return NoContent();
@@ -68,10 +68,15 @@ public class EsiStatutoryController(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.View)]
 	public async Task<List<StatutoryOverrideDto>> GetOverridesAsync(Guid employeeId)
 	{
-		await employeeAuthorizationService.CheckEmployeeScopedPermissionAsync(employeeId,
+		await employeeAuthorizationService.Value.CheckEmployeeScopedPermissionAsync(employeeId,
 			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.View);
 		return await appService.GetOverridesAsync(employeeId);
 	}
+
+	[HttpGet("attention")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.View)]
+	public Task<EsiAttentionDto> GetAttentionAsync([FromQuery] string monthYear) =>
+		appService.GetAttentionAsync(monthYear);
 
 	[HttpPost("impact-preview")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsStatutorySchemes.View)]

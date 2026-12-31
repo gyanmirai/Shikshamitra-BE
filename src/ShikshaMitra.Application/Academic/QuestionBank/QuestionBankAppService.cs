@@ -122,14 +122,17 @@ public class QuestionBankAppService(
     {
         var query = await questionRepository.WithDetailsAsync(x => x.Options, x => x.Tags);
         query = await userScopeAccessService.ApplyCurrentUserScopeAsync(query);
-        query = ApplySearch(query, input).Where(x => !x.IsArchived);
+        var active = query.Where(x => !x.IsArchived);
+        query = ApplySearch(active, input);
 
         var total = await asyncExecuter.CountAsync(query);
         var page = Math.Max(1, input.Page);
         var pageSize = Math.Clamp(input.PageSize, 5, 100);
-        var items = await asyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreationTime).Skip((page - 1) * pageSize).Take(pageSize));
+        var ordered = await OrderQuestionsAsync(query, input);
+        var items = await asyncExecuter.ToListAsync(ordered
+            .ThenBy(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize));
         var usageCounts = await GetUsageCountsAsync(items.Select(x => x.Id).ToList());
-        var duplicateIds = GetDuplicateQuestionIds(items);
+        var duplicateIds = await GetPageDuplicateIdsAsync(active, items);
         var lookup = await BuildQuestionLookupAsync(items);
 
         return new QuestionListResponseDto
@@ -529,6 +532,44 @@ public class QuestionBankAppService(
         }
     }
 
+    private async Task<IOrderedQueryable<QuestionBankItem>> OrderQuestionsAsync(
+        IQueryable<QuestionBankItem> query, QuestionSearchInput input)
+    {
+        IOrderedQueryable<QuestionBankItem> Order<T>(System.Linq.Expressions.Expression<Func<QuestionBankItem, T>> key)
+            => input.Descending ? query.OrderByDescending(key) : query.OrderBy(key);
+
+        switch (input.SortBy)
+        {
+            case "questionText": return Order(x => x.QuestionText);
+            case "questionType": return Order(x => x.QuestionType);
+            case "difficultyLevel": return Order(x => x.DifficultyLevel);
+            case "bloomLevel": return Order(x => x.BloomLevel);
+            case "marks": return Order(x => x.Marks);
+            case "status": return Order(x => x.Status);
+            case "topicName": return Order(x => x.TopicName);
+            case "createdAt": return Order(x => x.CreationTime);
+            case "createdByTeacherId": return Order(x => x.CreatedByTeacherId);
+            case "usedCount":
+                var logs = (await usageRepository.GetQueryableAsync())
+                    .Select(log => new { Id = log.QuestionBankItemId, log.Source, log.SourceEntityId });
+                var papers = (await paperQuestionRepository.GetQueryableAsync())
+                    .Select(paper => new { Id = paper.QuestionBankItemId, Source = QuestionUsageSource.QuestionPaper, SourceEntityId = paper.QuestionPaperId });
+                var sources = logs.Union(papers);
+                return Order(x => sources.Count(source => source.Id == x.Id));
+            case "standardName":
+                var standards = await standardRepository.GetQueryableAsync();
+                return Order(x => standards.Where(s => s.Id == x.StandardId).Select(s => s.Name).FirstOrDefault());
+            case "subjectName":
+            case "classification":
+                var subjects = await subjectRepository.GetQueryableAsync();
+                return Order(x => subjects.Where(s => s.Id == x.SubjectId).Select(s => s.DisplayName ?? s.Name).FirstOrDefault());
+            case "chapterName":
+                var chapters = await chapterRepository.GetQueryableAsync();
+                return Order(x => chapters.Where(c => c.Id == x.ChapterId).Select(c => c.ChapterName).FirstOrDefault());
+            default: return query.OrderByDescending(x => x.CreationTime);
+        }
+    }
+
     private static IQueryable<QuestionBankItem> ApplySearch(IQueryable<QuestionBankItem> query, QuestionSearchInput input)
     {
         if (input.AcademicYearId.HasValue) query = query.Where(x => x.AcademicYearId == input.AcademicYearId);
@@ -576,6 +617,22 @@ public class QuestionBankAppService(
             .Concat(paperQuestionRows.Select(x => $"QuestionPaper:{x.QuestionPaperId}"))
             .Distinct()
             .Count();
+    }
+
+    private async Task<HashSet<Guid>> GetPageDuplicateIdsAsync(IQueryable<QuestionBankItem> active, List<QuestionBankItem> items)
+    {
+        var texts = items.Select(x => x.PlainTextSearchContent).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToArray();
+        if (texts.Length == 0) return [];
+
+        var years = items.Select(x => x.AcademicYearId).Distinct().ToArray();
+        var duplicates = await asyncExecuter.ToListAsync(active
+            .Where(x => years.Contains(x.AcademicYearId) && texts.Contains(x.PlainTextSearchContent))
+            .GroupBy(x => new { x.AcademicYearId, x.PlainTextSearchContent })
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key));
+        var keys = duplicates.ToHashSet();
+        return items.Where(x => keys.Contains(new { x.AcademicYearId, x.PlainTextSearchContent }))
+            .Select(x => x.Id).ToHashSet();
     }
 
     private static HashSet<Guid> GetDuplicateQuestionIds(IEnumerable<QuestionBankItem> questions)
@@ -691,15 +748,19 @@ public class QuestionBankAppService(
         var subjectIds = questions.Select(x => x.SubjectId).Distinct().ToList();
         var chapterIds = questions.Where(x => x.ChapterId.HasValue).Select(x => x.ChapterId!.Value).Distinct().ToList();
 
-        var standards = await standardRepository.GetListAsync(x => standardIds.Contains(x.Id));
-        var subjects = await subjectRepository.GetListAsync(x => subjectIds.Contains(x.Id));
+        var standards = await asyncExecuter.ToListAsync((await standardRepository.GetQueryableAsync())
+            .Where(x => standardIds.Contains(x.Id)).Select(x => new { x.Id, x.Name }));
+        var subjects = await asyncExecuter.ToListAsync((await subjectRepository.GetQueryableAsync())
+            .Where(x => subjectIds.Contains(x.Id)).Select(x => new { x.Id, Name = x.DisplayName ?? x.Name }));
         var chapters = chapterIds.Count > 0
-            ? await chapterRepository.GetListAsync(x => chapterIds.Contains(x.Id))
-            : new List<AssignedSubjectChapter>();
+            ? await asyncExecuter.ToListAsync((await chapterRepository.GetQueryableAsync())
+                .Where(x => chapterIds.Contains(x.Id))
+                .Select(x => new ChapterLabel(x.Id, x.ChapterName, x.ChapterNumber)))
+            : new List<ChapterLabel>();
 
         return new QuestionLookup(
             standards.ToDictionary(x => x.Id, x => x.Name),
-            subjects.ToDictionary(x => x.Id, x => x.DisplayName ?? x.Name),
+            subjects.ToDictionary(x => x.Id, x => x.Name),
             chapters.ToDictionary(x => x.Id, x => x));
     }
 
@@ -757,12 +818,14 @@ public class QuestionBankAppService(
         };
     }
 
+    private sealed record ChapterLabel(Guid Id, string ChapterName, int ChapterNumber);
+
     private sealed record QuestionLookup(
         Dictionary<Guid, string> StandardNames,
         Dictionary<Guid, string> SubjectNames,
-        Dictionary<Guid, AssignedSubjectChapter> Chapters)
+        Dictionary<Guid, ChapterLabel> Chapters)
     {
-        public QuestionLookup() : this(new Dictionary<Guid, string>(), new Dictionary<Guid, string>(), new Dictionary<Guid, AssignedSubjectChapter>())
+        public QuestionLookup() : this(new Dictionary<Guid, string>(), new Dictionary<Guid, string>(), new Dictionary<Guid, ChapterLabel>())
         {
         }
     }

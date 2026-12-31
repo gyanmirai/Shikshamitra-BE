@@ -15,6 +15,19 @@ The server validates current account associations and derives access independent
 
 All paths below start with `/api/communication`.
 
+## Personal mobile push installations
+
+An active authenticated school account can register its locally generated installation UUID and current FCM registration token. Repeating registration updates the token for that installation. Multiple installations for one account remain independently enabled.
+
+| Method and path | Contract |
+|---|---|
+| POST /notifications/me/mobile-push/subscriptions | Register `{ installationId, token }`. Returns `{ id, installationId, isEnabled }`. The server derives tenant and user from authentication and protects the token. |
+| DELETE /notifications/me/mobile-push/subscriptions/{installationId} | Idempotently disable the current account's installation. Other accounts and installations remain unchanged. |
+
+The installation UUID is generated randomly and kept in mobile secure storage. When an installation changes accounts, its previous subscriptions in the shared database are disabled atomically. Logout also requests FCM token deletion on the client. If offline, the client retries pending token deletion and reconciles installation ownership at the next registration.
+
+The staging mobile build uses the `gyanmirai-edba2` Firebase project. Production must use its own Firebase project and build configuration before mobile push is enabled there.
+
 | Method and path | Contract |
 |---|---|
 | POST /suggestions | Submit `studentId`, scope, title, description, visibility, optional requestId. Class scope resolves the current placement. |

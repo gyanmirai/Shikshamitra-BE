@@ -62,5 +62,7 @@ public sealed class MobilePushSubscriptionConfiguration : IEntityTypeConfigurati
 		builder.Property(x => x.ProtectedToken).IsRequired().HasMaxLength(8192);
 		builder.HasIndex(x => new { x.TenantId, x.UserId, x.InstallationId }).IsUnique();
 		builder.HasIndex(x => new { x.TenantId, x.UserId, x.IsEnabled });
+		builder.HasIndex(x => x.InstallationId).IsUnique()
+			.HasFilter("\"IsEnabled\" = true AND \"IsDeleted\" = false").HasDatabaseName("UX_MobilePush_Active_Installation");
 	}
 }

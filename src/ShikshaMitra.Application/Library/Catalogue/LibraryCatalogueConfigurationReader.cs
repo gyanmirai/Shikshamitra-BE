@@ -1,18 +1,16 @@
 using System;
 using System.Threading.Tasks;
+using ShikshaMitra.Library.Books;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.Library.Catalogue;
 
-public class LibraryCatalogueConfigurationReader(IRepository<LibraryCatalogueConfiguration, Guid> configurations,
-	ICurrentTenant tenant) : ITransientDependency
+public class LibraryCatalogueConfigurationReader(ILibraryInventoryQuery inventory) : ITransientDependency
 {
 	public async Task<LibraryCatalogueConfigurationDto> ReadAsync()
 	{
-		var saved = await configurations.FindAsync(row => row.TenantId == tenant.Id);
+		var saved = await inventory.FindCatalogueConfigurationAsync();
 		var definition = saved?.Read() ?? LibraryCatalogueRules.Defaults();
 		return new()
 		{

@@ -4,6 +4,8 @@ using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Members;
 using ShikshaMitra.Library.Reservations;
+using ShikshaMitra.Students;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
@@ -18,6 +20,10 @@ public sealed class EfCoreLibraryCirculationQuery(IDbContextProvider<ShikshaMitr
 	public Task<IQueryable<LibraryHold>> GetHoldsAsync() => SchoolQueryAsync<LibraryHold>();
 	public Task<IQueryable<LibraryCharge>> GetChargesAsync() => SchoolQueryAsync<LibraryCharge>();
 	public Task<IQueryable<LibraryMember>> GetMembershipsAsync() => SchoolQueryAsync<LibraryMember>();
+	public Task<IQueryable<AcademicYear>> GetAcademicYearsAsync() => SchoolQueryAsync<AcademicYear>();
+	public Task<IQueryable<Student>> GetStudentsAsync() => SchoolQueryAsync<Student>();
+	public Task<IQueryable<LibraryBorrowerScopeCapture>> GetBorrowerCapturesAsync() => SchoolQueryAsync<LibraryBorrowerScopeCapture>();
+	public Task<IQueryable<LibraryBorrowerAssignmentSnapshot>> GetBorrowerAssignmentsAsync() => SchoolQueryAsync<LibraryBorrowerAssignmentSnapshot>();
 
 	private async Task<IQueryable<TEntity>> SchoolQueryAsync<TEntity>() where TEntity : class, IMultiTenant
 	{

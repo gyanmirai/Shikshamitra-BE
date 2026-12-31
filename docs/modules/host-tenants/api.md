@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-12-26
+updated_on: 2026-12-31
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -32,6 +32,9 @@ Each entry contains `name`, `isGranted` and `grantedByBuiltInAdmin` for an enabl
 The server checks current membership in the authenticated school and applies the same effective grants, denials and built-in administrator exception as the [permission catalogue](../../common/security/permission-consistency.md).
 The default response and host sessions omit the array.
 The array guides navigation and does not replace endpoint authorization or record scope checks.
+School sessions require both `InstituteSetup.BasicInformation.Edit` and `InstituteSetup.AcademicSetup.Add` for `canManageSetup`.
+The full session uses those two effective grants from its live catalogue.
+Without the catalogue, the server checks both actions directly.
 
 `src/ShikshaMitra.Application.Contracts/HostTenants/HostTenantDtos.cs` owns names and field limits.
 All detail inputs use instituteName, email, contactNumber, address1, optional address2/address3, city, state, country and postalCode.

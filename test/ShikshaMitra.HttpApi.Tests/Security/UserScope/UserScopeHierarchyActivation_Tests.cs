@@ -16,6 +16,7 @@ using System.Linq;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using Volo.Abp;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
@@ -47,7 +48,10 @@ public class UserScopeHierarchyActivation_Tests(ShikshaMitraApiTestFactory facto
 		var picker = await scope.Resolve<IUserScopeAppService>().GetUserScopeHierarchyAsync(UserId, yearsOnly: true);
 
 		Assert.Equal(UserId, picker.UserId);
+		Assert.Equal(2, reads.Commands.Count);
 		Assert.Contains(reads.Commands, sql => sql.Contains("AbpUsers", StringComparison.Ordinal));
+		Assert.Contains(reads.Commands, sql => sql.Contains("AbpUserRoles", StringComparison.Ordinal));
+		Assert.Contains(reads.Commands, sql => sql.Contains("academic_Years", StringComparison.Ordinal));
 		Assert.DoesNotContain(reads.Commands, sql =>
 			sql.Contains("AppEmployees", StringComparison.Ordinal) ||
 			sql.Contains("UserScopeAssignments", StringComparison.Ordinal) ||
@@ -123,6 +127,43 @@ public class UserScopeHierarchyActivation_Tests(ShikshaMitraApiTestFactory facto
 	}
 
 	[Fact]
+	public async Task Year_picker_distinguishes_an_empty_school_from_an_unknown_year_and_rechecks_roles()
+	{
+		using var scope = Without();
+		var school = Guid.NewGuid();
+		var userId = Guid.NewGuid();
+		using var tenant = scope.Resolve<ICurrentTenant>().Change(school);
+		using var principal = SignIn(scope, userId, school);
+		var role = new IdentityRole(Guid.NewGuid(), "admin", school);
+		var user = new IdentityUser(userId, "scope-user", "scope-user@example.invalid", school);
+		user.AddRole(role.Id);
+		var units = scope.Resolve<IUnitOfWorkManager>();
+		var contexts = scope.Resolve<IDbContextProvider<AuthenticationDbContext>>();
+		using (var unit = units.Begin(requiresNew: true))
+		{
+			var db = await contexts.GetDbContextAsync();
+			db.AddRange(role, user);
+			await unit.CompleteAsync();
+		}
+		var service = scope.Resolve<IUserScopeAppService>();
+		var picker = await service.GetUserScopeHierarchyAsync(userId, yearsOnly: true);
+		Assert.True(picker.IsAdmin);
+		Assert.Empty(picker.AccessibleHierarchy);
+		var error = await Assert.ThrowsAsync<BusinessException>(() =>
+			service.GetUserScopeHierarchyAsync(userId, factory.SeededAcademicYearId, yearsOnly: true));
+		Assert.Equal(UserScopeErrorCodes.AcademicYearNotFound, error.Code);
+
+		using (var unit = units.Begin(requiresNew: true))
+		{
+			var db = await contexts.GetDbContextAsync();
+			var account = await db.Users.Include(item => item.Roles).SingleAsync(item => item.Id == userId);
+			account.RemoveRole(role.Id);
+			await unit.CompleteAsync();
+		}
+		Assert.False((await service.GetUserScopeHierarchyAsync(userId, yearsOnly: true)).IsAdmin);
+	}
+
+	[Fact]
 	public async Task Year_picker_preserves_the_target_user_tenant_check()
 	{
 		using var scope = Without(typeof(EmployeeOrganizationAssignmentSyncer));
@@ -132,11 +173,11 @@ public class UserScopeHierarchyActivation_Tests(ShikshaMitraApiTestFactory facto
 		await Assert.ThrowsAsync<EntityNotFoundException>(() => service.GetUserScopeHierarchyAsync(UserId, yearsOnly: true));
 	}
 
-	private static IDisposable SignIn(ILifetimeScope scope) =>
+	private static IDisposable SignIn(ILifetimeScope scope, Guid? user = null, Guid? school = null) =>
 		scope.Resolve<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity(
 		[
-			new Claim(AbpClaimTypes.UserId, UserId.ToString()),
-			new Claim(AbpClaimTypes.TenantId, TenantId.ToString())
+			new Claim(AbpClaimTypes.UserId, (user ?? UserId).ToString()),
+			new Claim(AbpClaimTypes.TenantId, (school ?? TenantId).ToString())
 		], TestAuthHandler.SchemeName)));
 
 	private ILifetimeScope Without(params Type[] dependencies) =>

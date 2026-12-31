@@ -25,9 +25,26 @@ public class AcademicYearAppService(
 			CreateUpdateAcademicYearDto>(academicYearRepository),
 		IAcademicYearsAppService
 {
-	// Keep ABP's list policy, paging, sorting and mapping. Details and writes still use the aggregate repository.
-	protected override Task<IQueryable<AcademicYear>> CreateFilteredQueryAsync(PagedAndSortedResultRequestDto input) =>
-		years.GetQueryableAsync();
+	public override async Task<PagedResultDto<AcademicYearDto>> GetListAsync(PagedAndSortedResultRequestDto input)
+	{
+		await CheckGetListPolicyAsync();
+		var query = await years.GetQueryableAsync();
+		var page = ApplyPaging(ApplySorting(query, input), input);
+		var items = await AsyncExecuter.ToListAsync(page.Select(year => new AcademicYearDto
+		{
+			Id = year.Id, Name = year.Name,
+			StartDate = year.StartDate, EndDate = year.EndDate,
+			StartYear = year.StartDate, EndYear = year.EndDate,
+			CreationTime = year.CreationTime, CreatorId = year.CreatorId,
+			LastModificationTime = year.LastModificationTime, LastModifierId = year.LastModifierId
+		}));
+
+		// A short page gives the exact total unless the requested offset is past the last row.
+		var total = items.Count < input.MaxResultCount && (input.SkipCount == 0 || items.Count > 0)
+			? (long)input.SkipCount + items.Count
+			: await AsyncExecuter.LongCountAsync(query);
+		return new(total, items);
+	}
 
 	// The shared year picker always orders by name. Avoid initializing the dynamic parser on first entry.
 	protected override IQueryable<AcademicYear> ApplySorting(IQueryable<AcademicYear> query, PagedAndSortedResultRequestDto input) =>

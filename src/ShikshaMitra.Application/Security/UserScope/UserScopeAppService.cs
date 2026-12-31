@@ -29,10 +29,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     private readonly Lazy<IUserScopeAssignmentRepository> _scopeRepository;
     private readonly IUserScopeService _userScopeService;
     private readonly Lazy<IIdentityUserRepository> _userRepository;
-    private readonly IAuthenticationReader<IdentityUser> _accounts;
+    private readonly IUserScopeResolutionRepository _identities;
     private readonly Lazy<IRepository<UserScopeAssignment, Guid>> _repository;
     private readonly ILogger<UserScopeAppService> _logger;
-    private readonly IEmployeeDirectoryReader<AcademicYear> _academicYearRepository;
+    private readonly Lazy<IEmployeeDirectoryReader<AcademicYear>> _academicYearRepository;
     private readonly Lazy<IUserScopeHierarchyReadStore> _hierarchy;
     private readonly Lazy<UserScopeAssignmentManager> _assignmentManager;
     private readonly Lazy<EmployeeOrganizationAssignmentSyncer> _employeeOrganizationAssignmentSyncer;
@@ -42,10 +42,10 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
         Lazy<IUserScopeAssignmentRepository> scopeRepository,
         IUserScopeService userScopeService,
         Lazy<IIdentityUserRepository> userRepository,
-        IAuthenticationReader<IdentityUser> accounts,
+        IUserScopeResolutionRepository identities,
         Lazy<IRepository<UserScopeAssignment, Guid>> repository,
         ILogger<UserScopeAppService> logger,
-        IEmployeeDirectoryReader<AcademicYear> academicYearRepository,
+        Lazy<IEmployeeDirectoryReader<AcademicYear>> academicYearRepository,
         Lazy<IUserScopeHierarchyReadStore> hierarchy,
         Lazy<UserScopeAssignmentManager> assignmentManager,
         Lazy<EmployeeOrganizationAssignmentSyncer> employeeOrganizationAssignmentSyncer,
@@ -54,7 +54,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
         _scopeRepository = scopeRepository;
         _userScopeService = userScopeService;
         _userRepository = userRepository;
-        _accounts = accounts;
+        _identities = identities;
         _repository = repository;
         _logger = logger;
         _academicYearRepository = academicYearRepository;
@@ -525,20 +525,17 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
         try
         {
             if (!CurrentUser.IsAuthenticated) throw new AbpAuthorizationException();
-            var user = await AsyncExecuter.FirstOrDefaultAsync((await _accounts.GetQueryableAsync())
-                .Where(account => account.Id == userId && account.TenantId == CurrentTenant.Id)
-                .Select(account => new { account.UserName, account.Email }), cancellation);
+            var user = await _identities.GetYearProfileAsync(userId, academicYearId, cancellation);
             if (user == null)
                 throw new EntityNotFoundException(typeof(IdentityUser), userId);
-            if (academicYearId.HasValue && !await AsyncExecuter.AnyAsync(
-                (await _academicYearRepository.GetQueryableAsync()).Where(year => year.Id == academicYearId.Value), cancellation))
+            if (academicYearId.HasValue && user.Years.Count == 0)
                 throw new BusinessException(UserScopeErrorCodes.AcademicYearNotFound);
             var identityMs = timer.Elapsed.TotalMilliseconds;
             // Child assignments and reporting relationships affect board access only.
             var scopeContext = yearsOnly ? null : await _userScopeService.GetUserScopeAsync(userId, cancellation);
             var isAdmin = scopeContext?.IsAdmin ?? await _userScopeService.IsAdminUserAsync(userId, cancellation);
             var scopeMs = timer.Elapsed.TotalMilliseconds - identityMs;
-            var hierarchy = await BuildHierarchyAsync(scopeContext, academicYearId, cancellation);
+            var hierarchy = await BuildHierarchyAsync(scopeContext, user.Years, cancellation);
             _logger.LogInformation("ScopeHierarchy CorrelationId={CorrelationId} IdentityMs={IdentityMs} ScopeMs={ScopeMs} HierarchyMs={HierarchyMs} TotalMs={TotalMs}",
                 correlation, identityMs, scopeMs, timer.Elapsed.TotalMilliseconds - identityMs - scopeMs, timer.Elapsed.TotalMilliseconds);
             return new UserScopeHierarchyDto
@@ -563,24 +560,11 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     /// Builds the complete hierarchical structure with access indicators.
     /// Optimization: Stops loading nested entities when full access is detected at any level.
     /// </summary>
-    /// <param name="academicYearId">Optional: Filter to specific academic year</param>
     private async Task<List<AcademicYearScopeNode>> BuildHierarchyAsync(
         UserScopeContext? scopeContext,
-        Guid? academicYearId,
+        IReadOnlyList<ScopeYear> academicYears,
         CancellationToken cancellationToken)
     {
-        // Load academic years for the tenant (with optional filter)
-        var academicYearsQuery = await _academicYearRepository.GetQueryableAsync();
-
-        if (academicYearId.HasValue)
-        {
-            // Filter to specific academic year
-            academicYearsQuery = academicYearsQuery.Where(ay => ay.Id == academicYearId.Value);
-        }
-
-        var academicYears = await AsyncExecuter.ToListAsync(academicYearsQuery
-            .Select(year => new { year.Id, year.Name, year.StartDate }), cancellationToken);
-
         // The full tree emits a node for every visible school year, including those
         // without child grants. A picker needs the same year IDs, never board access.
         if (scopeContext == null)

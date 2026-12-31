@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.AspNetCore.Mvc;
 using ShikshaMitra.Academic.Calendar;
@@ -76,6 +77,14 @@ public class AcademicCalendarController : AbpController
     }
 
     // ─── Calendar Days ──────────────────────────────────────────────────────
+
+    [HttpGet("academic/calendars/resolved-days")]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.View)]
+    public Task<List<AcademicCalendarDayDto>> GetResolvedCalendarDaysAsync(
+        [FromQuery, BindRequired] Guid academicMediumId, [FromQuery, BindRequired] DateOnly date)
+    {
+        return _calendarAppService.GetResolvedCalendarDaysAsync(academicMediumId, date);
+    }
 
     [HttpGet("academic/calendars/{calendarId}/days")]
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.View)]

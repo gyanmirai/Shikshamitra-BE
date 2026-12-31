@@ -263,6 +263,10 @@ An enabled `Academic.Syllabus.Published` rule can queue work when `POST /api/aca
 
 Capture requires Chapter Management Add and access to the source class. The rule chooses assigned subject teachers and the family audience. Family delivery uses active enrollment in the affected division and a matching locked choice for electives. Parent visibility excludes student accounts even when the rule enables them. Templates can use the chapter and subject names with the authenticated inbox link. Teacher notes and attachment contents stay in the syllabus. History requires Academic Notification View, Chapter Management View and access to the source scope.
 
+### Academic calendar date markers
+
+`GET /api/academic/calendars/resolved-days?academicMediumId={id}&date={yyyy-MM-dd}` requires Calendar Management View. It resolves the covering calendar for the medium within the current tenant, prioritizing published calendars, then defaults, then other non-archived calendars, with newest calendars first within each priority. It returns the selected calendar's active day markers for the requested month, or an empty list when there is no covering calendar. The existing calendar-by-ID days endpoint remains available for explicitly selected calendars.
+
 ### Academic calendar publication notifications
 
 `POST /api/academic/calendars/{id}/publish` can queue `Academic.Calendar.Published` when a calendar becomes published. The existing Calendar Management Edit permission and access to the calendar's medium are required for notification capture. The calendar and its notification revision commit together. Draft saves and repeat publication leave the notification queue unchanged.

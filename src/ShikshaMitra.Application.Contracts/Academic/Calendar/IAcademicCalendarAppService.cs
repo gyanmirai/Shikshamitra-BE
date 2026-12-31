@@ -18,6 +18,7 @@ public interface IAcademicCalendarAppService : IApplicationService
     Task<AcademicCalendarDto> ArchiveCalendarAsync(Guid id);
 
     // Calendar Days
+    Task<List<AcademicCalendarDayDto>> GetResolvedCalendarDaysAsync(Guid academicMediumId, DateOnly date);
     Task<List<AcademicCalendarDayDto>> GetCalendarDaysAsync(Guid calendarId, DayType? dayType, int? month, int? year);
     Task<AcademicCalendarDayDto> CreateCalendarDayAsync(Guid calendarId, CreateCalendarDayDto input);
     Task<List<AcademicCalendarDayDto>> CreateCalendarDaysBulkAsync(Guid calendarId, CreateCalendarDaysBulkDto input);

@@ -167,15 +167,18 @@ EF can serialize model creation across contexts.
 Prepare the settings model first so startup settings reads can proceed while the main model builds.
 Next prepare the [school access model](../../../src/ShikshaMitra.EntityFrameworkCore/HostTenants/AccessReadDbContext.cs) so the tenant and account checks can run while the main model builds.
 On the same worker, prepare the authentication and directory models and their table mappings in separate scopes.
-Prepare the OpenIddict, audit logging, permission and feature models and their table mappings before resolving the full context.
+Prepare the OpenIddict, audit logging, permission and feature models and their table mappings on this same worker.
+On multi-core hosts, the regular application context uses its own EF model source and starts building concurrently on a dedicated worker.
+Subsequent requests reuse the model while resolving live tenant, permission and scope filters per request.
+Single-processor hosts prepare the regular model after the small models.
 This lets the server validate the client, evaluate the module mask and persist the grant audit record while EF builds the full model.
 Only prepare metadata for the permission and feature stores.
 The request still reads current grants and evaluates all providers.
 An audit wait after the grant response can delay a subsequent GET on the same connection.
 Do not request a token or resolve a school during preparation.
-Use `ApiRequestTiming_Tests` to check model order, scope disposal and single execution.
+Use `ApiRequestTiming_Tests` and `StartupModelSource_Tests` to check model order, provider isolation, scope disposal and single execution.
 Compare the end of directory preparation with readiness and the first parsed staff page.
-Check a fresh password grant and its following GET separately because preparing directory metadata first can delay the full model.
+Check a fresh password grant and its following GET separately from the first page opened with a saved sign-in.
 Measure entry to the controller and completion of the first response separately.
 A request can still wait for the main model inside the endpoint.
 Check an inactive school and a disabled login separately and repeat after reactivation to cover both rejection paths.

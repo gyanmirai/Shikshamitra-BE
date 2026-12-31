@@ -30,8 +30,8 @@ public partial class TeacherPerformancePilotAppService(HrSchoolClock schoolClock
 	public async Task<TeacherPilotContextDto> GetContextAsync()
 	{
 		var actor = await access.GetActorAsync();
-		var cohort = await FindCohortAsync(actor);
 		var year = await CurrentYearAsync(actor);
+		var cohort = await FindCohortAsync(actor, year);
 		var schoolCpd = actor.Cpd && await access.HasSchoolCpdPeriodsAsync(actor.TenantId);
 		var own = year is not null && actor.EmployeeId.HasValue &&
 			((actor.Coaching && actor.Can(Permissions.GrowthSelf)) || (actor.Cpd && !schoolCpd && actor.Can(Permissions.CpdSelf))) &&
@@ -110,11 +110,11 @@ public partial class TeacherPerformancePilotAppService(HrSchoolClock schoolClock
 			.OrderByDescending(x => x.StartDate).ThenBy(x => x.Id));
 	}
 
-	private async Task<TeacherPilotCohort?> FindCohortAsync(TeacherPilotActor actor)
-	{
-		var year = await CurrentYearAsync(actor);
-		return year is null ? null : await cohorts.FindAsync(x => x.TenantId == actor.TenantId && x.AcademicYearId == year.Id);
-	}
+	private async Task<TeacherPilotCohort?> FindCohortAsync(TeacherPilotActor actor) =>
+		await FindCohortAsync(actor, await CurrentYearAsync(actor));
+
+	private async Task<TeacherPilotCohort?> FindCohortAsync(TeacherPilotActor actor, AcademicYear? year) =>
+		year is null ? null : await cohorts.FindAsync(x => x.TenantId == actor.TenantId && x.AcademicYearId == year.Id);
 
 	private async Task<TeacherPilotCohort> GetRequiredCohortAsync(TeacherPilotActor actor) =>
 		await FindCohortAsync(actor) ?? throw new EntityNotFoundException(typeof(TeacherPilotCohort));

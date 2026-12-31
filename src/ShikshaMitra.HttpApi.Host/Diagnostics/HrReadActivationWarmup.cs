@@ -89,7 +89,15 @@ public sealed class HrReadActivationWarmup(
 	{
 		// Model construction and service activation are synchronous. Use separate scopes and
 		// let the host track preparation without delaying unrelated requests or health checks.
-		var models = Task.Run(() => PrepareModelsAsync(stoppingToken), stoppingToken);
+		var models = Task.Run(() => PrepareEntryModelsAsync(stoppingToken), stoppingToken);
+		// The host gives the regular context an independent model source on multi-core
+		// machines. Its synchronous model build must not occupy a request worker.
+		if (Environment.ProcessorCount > 1)
+		{
+			var regular = Task.Factory.StartNew(() => PrepareRegularModelAsync(stoppingToken), stoppingToken,
+				TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
+			models = Task.WhenAll(models, regular);
+		}
 		return Task.WhenAll(PrepareSummaryAsync(stoppingToken), PrepareServicesAsync(models, stoppingToken));
 	}
 
@@ -284,24 +292,26 @@ public sealed class HrReadActivationWarmup(
 		});
 	}
 
-	private async Task PrepareModelsAsync(CancellationToken token)
+	private async Task PrepareEntryModelsAsync(CancellationToken token)
 	{
-		// EF serializes first model construction. Startup reads settings, so give that
-		// small model priority before building the main model in the background.
+		// The entry contexts share one model source. Startup reads settings first.
 		await PrepareAsync<SettingManagementDbContext>("Settings model", token, static context => _ = context.Model);
 		// School and account checks precede the endpoint and can overlap the main model build.
 		await PrepareEntryModelAsync<AccessReadDbContext>("Access model", token, SchoolReadPlans.PrepareAsync);
 		await PrepareEntryModelAsync<AuthenticationDbContext>("Authentication model", token, SchoolReadPlans.PrepareAsync);
 		await PrepareEntryModelAsync<EmployeeDirectoryDbContext>("Directory model", token, SchoolReadPlans.PrepareAsync);
-		// Client validation and the audit write after a grant both need their own
-		// mappings before the full model takes the shared EF model lock.
+		// Client validation and the audit write after a grant both need mappings.
 		await PrepareAsync<OpenIddictDbContext>("OpenIddict model", token, static context => _ = context.Model.GetRelationalModel());
 		await PrepareAsync<AbpAuditLoggingDbContext>("Audit model", token, static context => _ = context.Model.GetRelationalModel());
-		// A grant builds the module mask from live permissions. Prepare the mappings
-		// before the full model, leaving all provider and grant reads to the request.
+		// A grant builds the module mask from live permissions. Leave all provider
+		// and grant reads to the request.
 		await PrepareAsync<PermissionManagementDbContext>("Permission model", token, static context => _ = context.Model.GetRelationalModel());
 		await PrepareAsync<FeatureManagementDbContext>("Feature model", token, static context => _ = context.Model.GetRelationalModel());
-		await PrepareInScopeAsync("EF model", token, async services =>
+		if (Environment.ProcessorCount == 1) await PrepareRegularModelAsync(token);
+	}
+
+	private Task PrepareRegularModelAsync(CancellationToken token) =>
+		PrepareInScopeAsync("EF model", token, async services =>
 		{
 			var context = services.GetRequiredService<ShikshaMitraDbContext>();
 			var model = context.Model;
@@ -314,7 +324,6 @@ public sealed class HrReadActivationWarmup(
 				await EfCorePayrollCompensationReadStore.PrepareAsync(context, Guid.Empty, DateTime.UnixEpoch, [Guid.Empty], token);
 			}
 		});
-	}
 
 	// Use the same disposable scope as the model. Only prepare asynchronous reads on multi-core hosts.
 	private Task PrepareEntryModelAsync<T>(string name, CancellationToken token, Func<T, CancellationToken, ValueTask> prepare)

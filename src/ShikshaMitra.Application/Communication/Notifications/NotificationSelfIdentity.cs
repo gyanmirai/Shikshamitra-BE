@@ -25,7 +25,8 @@ public sealed class NotificationSelfIdentity(ICurrentTenant tenant, ICurrentUser
 	{
 		if (!current.IsAuthenticated || tenant.Id is not Guid tenantId || current.Id is not Guid userId || current.TenantId != tenantId)
 			throw new AbpAuthorizationException();
-		var user = await users.FindAsync(x => x.Id == userId && x.TenantId == tenantId && !x.IsDeleted, cancellationToken: cancellationToken);
+		var user = await users.FindAsync(x => x.Id == userId && x.TenantId == tenantId && !x.IsDeleted,
+			includeDetails: false, cancellationToken: cancellationToken);
 		if (user == null || !user.IsActive || user.LockoutEnabled && user.LockoutEnd > DateTimeOffset.UtcNow)
 			throw new AbpAuthorizationException();
 		return new(tenantId, userId) { IsVerifiedPortalAccount = StudentPortalAccessService.IsVerifiedAccount(user) };

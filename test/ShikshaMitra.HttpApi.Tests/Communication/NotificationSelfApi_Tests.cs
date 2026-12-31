@@ -60,11 +60,13 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 		reads.Commands.Count.ShouldBe(2);
 	}
 
-	[Fact]
-	public async Task Unread_count_checks_the_transport_request_and_current_guardian_link()
+	[Theory]
+	[InlineData("guardian", "mother")]
+	[InlineData("student", "self")]
+	public async Task Unread_count_checks_the_transport_request_and_current_family_link(string account, string relationship)
 	{
 		var owner = await CreatePersonalUserAsync();
-		var student = await SeedLinkedStudentAsync(owner, "guardian", "mother");
+		var student = await SeedLinkedStudentAsync(owner, account, relationship);
 		await ConfirmFamilyAccountsAsync(owner);
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 		using (var scope = Factory.Services.CreateScope())
@@ -78,12 +80,19 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 			var message = new TransportRequestMessage(Guid.NewGuid(), tenantId, request.AcademicYearId, student,
 				request.Id, Guid.NewGuid(), Guid.NewGuid(), "Staff", "Staff", "Please confirm");
 			db.AddRange(request, message, NotificationInboxItem.ForTransportRequestMessage(Guid.NewGuid(), tenantId, owner,
-				student, message.Id, "guardian", "/transport"));
+				student, message.Id, account, "/transport"));
 			await unit.CompleteAsync();
 		}
 
 		using var client = CreateClientAs(owner);
-		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(1);
+		using (var links = new SelectCommandCapture("StudentPortalAccountLinks"))
+		using (var enrollments = new SelectCommandCapture("StudentEnrollments"))
+		{
+			(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(1);
+			enrollments.Commands.ShouldBeEmpty();
+			if (account == "guardian")
+				links.Commands.Single().ShouldContain("NotificationInboxItems");
+		}
 		await RevokeLinkAsync(owner, student);
 		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(0);
 	}

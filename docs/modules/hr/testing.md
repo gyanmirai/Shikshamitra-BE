@@ -489,6 +489,8 @@ Grant school permissions deliberately and verify with separate accounts for the 
 ### Staff development checks
 
 For first use without configuration, self-directed growth and CPD reporting coverage, run `TeacherPerformancePilotApi_Tests`.
+The pilot context evaluates the eight actions together against the current principal and uses one school-local year for cohort and staff checks.
+The next request must reject a disabled account even if the previous context read succeeded.
 The school roster case checks mixed-board enrolment, partial attendance, identical replay, independent review, signed evidence, tenant boundaries and a formula-safe inspection workbook.
 The personal routes case checks own attendance, access without payroll operator rights, issued replacement PDF selection and denial for an unlinked or foreign identity.
 Run the same fixture with `TEACHER_PILOT_TEST_POSTGRES` pointing to a migrated disposable loopback `teacher_pilot_tests_*` database to exercise production persistence and locks.

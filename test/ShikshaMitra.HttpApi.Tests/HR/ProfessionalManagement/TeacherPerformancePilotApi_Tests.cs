@@ -61,6 +61,25 @@ public partial class TeacherPerformancePilotApi_Tests(TeacherPerformancePilotApi
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Pilot_context_requires_an_active_school_account_on_every_read()
+	{
+		var school = await factory.SeedAsync();
+		using var teacher = As(school.Tenant, school.Teacher.User);
+		using var first = await teacher.GetAsync($"{Root}/context");
+		first.StatusCode.ShouldBe(HttpStatusCode.OK);
+		await factory.InAsync(school.Tenant, async services =>
+		{
+			var users = services.GetRequiredService<Volo.Abp.Identity.IIdentityUserRepository>();
+			var account = await users.GetAsync(school.Teacher.User);
+			account.SetIsActive(false);
+			await users.UpdateAsync(account, autoSave: true);
+		});
+		using var next = await teacher.GetAsync($"{Root}/context");
+		next.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Pilot_context_is_unavailable_when_the_current_staff_link_is_ambiguous()
 	{
 		var school = await factory.SeedAsync();

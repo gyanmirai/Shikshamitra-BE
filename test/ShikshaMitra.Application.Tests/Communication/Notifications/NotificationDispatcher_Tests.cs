@@ -45,6 +45,7 @@ public class NotificationDispatcher_Tests
 	private readonly NotificationDispatch _row;
 	private readonly NotificationDispatcher _dispatcher;
 	private readonly NotificationRecipientRefDto _guardian;
+	private readonly MobilePushSubscription? _mobileSubscription;
 	private IUnitOfWork? _active;
 	private NotificationSourceSnapshot _source;
 	private NotificationRuntimeRecipient _current;
@@ -52,7 +53,9 @@ public class NotificationDispatcher_Tests
 		_ => Task.FromResult(new NotificationChannelSendResult(NotificationProviderAcceptance.Accepted, "smtp:accepted", null));
 	private readonly List<DeliveryAttempt> _attempts = [];
 
-	public NotificationDispatcher_Tests()
+	public NotificationDispatcher_Tests() : this(false) { }
+
+	private NotificationDispatcher_Tests(bool mobilePush)
 	{
 		_tenant.Id.Returns(_tenantId);
 		_clock.Now.Returns(Now.UtcDateTime);
@@ -88,20 +91,25 @@ public class NotificationDispatcher_Tests
 			[_student], Now.AddDays(2), [new(new(), [_student])]);
 		adapter.LoadAsync(Arg.Any<NotificationIntentContext>(), Arg.Any<CancellationToken>()).Returns(_ => _source);
 		_guardian = new("Guardian", _student.StudentId, "mother", _userId);
-		_current = Candidate();
+		_current = mobilePush ? new(_student, _guardian, CommunicationChannelType.InApp, null, "association", _userId.ToString("N")) : Candidate();
 		var resolver = Substitute.For<INotificationRuntimeRecipientResolver>();
 		resolver.Supports(EventKey).Returns(true);
 		resolver.ResolveAsync(Arg.Any<NotificationCurrentSource>(), Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<NotificationRuntimeRecipient>)[_current]);
 		var protector = new NotificationDispatchPayloadProtector(new EphemeralDataProtectionProvider(), _tenant);
-		var cipher = protector.Protect(new(_tenantId, _dispatchId, intent.Id, _templateRevisionId, CommunicationChannelType.Email, "hash"),
-			new(_student, _guardian, "association", _current.Destination, "Homework", "Rendered homework notice",
-				"https://school.example.invalid/portal/homework", "en", null));
-		_row = new(_dispatchId, _tenantId, intent.Id, _templateRevisionId, "{}", "context", CommunicationChannelType.Email,
+		var channel = mobilePush ? CommunicationChannelType.MobilePush : CommunicationChannelType.Email;
+		var inboxItem = new NotificationInboxItem(Guid.NewGuid(), _tenantId, _userId, Guid.NewGuid(), definition.SourceType, sourceId,
+			"context", "inbox-test", "Homework", "Rendered homework notice", "/portal/homework", _student.StudentId);
+		if (mobilePush) _mobileSubscription = new(Guid.NewGuid(), _tenantId, _userId, Guid.NewGuid(), "protected-fixture", Now);
+		var destination = _mobileSubscription?.Id.ToString("N") ?? _current.Destination;
+		var cipher = protector.Protect(new(_tenantId, _dispatchId, intent.Id, _templateRevisionId, channel, "hash"),
+			new(_student, _guardian, "association", destination, "Homework", "Rendered homework notice",
+				"https://school.example.invalid/portal/homework", "en", null, mobilePush ? inboxItem.Id : null));
+		_row = new(_dispatchId, _tenantId, intent.Id, _templateRevisionId, "{}", "context", channel,
 			"fingerprint", cipher, "hash", "dedup", Now, Now.AddDays(1));
 		_provider = new(Guid.NewGuid(), _tenantId) {
 			Channel = CommunicationChannelType.Email, ProviderName = "SMTP", IsEnabled = true, Status = CommunicationProviderStatus.Enabled, ConsentRequired = false
 		};
-		_row.BindPlanningEvidence(campaign.Id, Guid.NewGuid(), _provider.Id);
+		_row.BindPlanningEvidence(campaign.Id, Guid.NewGuid(), mobilePush ? null : _provider.Id);
 		Set(_row, nameof(NotificationDispatch.Status), NotificationDispatchState.Processing);
 		Set(_row, nameof(NotificationDispatch.LeaseId), _lease);
 		Set(_row, nameof(NotificationDispatch.LeaseExpiresAt), Now.AddMinutes(5));
@@ -110,7 +118,11 @@ public class NotificationDispatcher_Tests
 		var settings = Substitute.For<ISettingManager>();
 		settings.GetOrNullAsync(NotificationSettingNames.SchoolTimeZone, "T", _tenantId.ToString(), false).Returns("UTC");
 		var app = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
-			["App:ClientUrl"] = "https://school.example.invalid"
+			["App:ClientUrl"] = "https://school.example.invalid",
+			["Notifications:MobilePush:Enabled"] = mobilePush.ToString(),
+			["Notifications:MobilePush:ProjectId"] = "stage-test",
+			["Notifications:MobilePush:CredentialPath"] = typeof(NotificationDispatcher_Tests).Assembly.Location,
+			["Notifications:MobilePush:EventKeys:0"] = EventKey
 		}).Build();
 		var validator = new NotificationTemplateVariableValidator([catalogue], app);
 		var reader = new NotificationIntentSourceReader(_tenant, [catalogue], [adapter], snapshots, new());
@@ -125,11 +137,13 @@ public class NotificationDispatcher_Tests
 		var whatsAppRoute = new WhatsAppProviderRoute(_tenant, Repository<ChannelProviderSetting>([_provider]), queries, app);
 		var approvals = new WhatsAppApprovedTemplates(_tenant, Repository<WhatsAppTemplateBinding>([]), queries);
 		var webPush = new WebPushDispatchSubscriptions(_tenant, Repository<WebPushSubscription>([]), queries, new(app, _tenant));
+		var mobileTargets = new MobilePushDispatchTargets(new(app), Repository<MobilePushSubscription>(_mobileSubscription == null ? [] : [_mobileSubscription]),
+			Repository<NotificationInboxItem>([inboxItem]), queries);
 		var readiness = new NotificationDispatchReadiness(protector, reader, [resolver], policy,
 			emailRoute, new(app, validator), whatsAppRoute, approvals, webPush,
 			new(app, Repository<Volo.Abp.Identity.IdentityUser>([]), Repository<CommunicationTemplateRevision>([]),
-				queries, validator, policy, emailRoute, whatsAppRoute, approvals, webPush));
-		_sender.Channel.Returns(CommunicationChannelType.Email);
+				queries, validator, policy, emailRoute, whatsAppRoute, approvals, webPush), mobileTargets);
+		_sender.Channel.Returns(channel);
 		_sender.SendAsync(Arg.Any<NotificationChannelSendRequest>(), Arg.Any<CancellationToken>()).Returns(call => {
 			_active.ShouldBeNull();
 			_row.IoStartedAt.ShouldBe(Now);
@@ -146,6 +160,32 @@ public class NotificationDispatcher_Tests
 			Repository<ChannelProviderSetting>([_provider]), attempts, queries, guids, _clock);
 		_dispatcher = new(_tenant, _units, _clock, readiness, _senders, new(Substitute.For<INotificationPersonalWriteLock>()), Repository<NotificationDispatch>([_row]),
 			Repository<NotificationIntent>([intent]), Repository<CommunicationCampaign>([campaign]), queries, delivery);
+	}
+
+	[Fact]
+	public async Task Mobile_push_uses_in_app_source_eligibility_and_records_its_own_provider_attempt()
+	{
+		var fixture = new NotificationDispatcher_Tests(true);
+		const string receipt = "projects/stage-test/messages/0:123456%123abc";
+		fixture._tryProvider = _ => Task.FromResult(new NotificationChannelSendResult(NotificationProviderAcceptance.Accepted, receipt, null));
+		await fixture._dispatcher.DispatchAsync(fixture._dispatchId, fixture._lease, default);
+		fixture._row.Status.ShouldBe(NotificationDispatchState.ProviderAccepted);
+		fixture._row.ProviderMessageId.ShouldBe(receipt);
+		fixture._attempts.Single().Channel.ShouldBe(CommunicationChannelType.MobilePush);
+		fixture._attempts.Single().Destination.ShouldBe("Hidden");
+		await fixture._sender.Received(1).SendAsync(Arg.Is<NotificationChannelSendRequest>(x =>
+			x.Destination == fixture._mobileSubscription!.Id.ToString("N") && x.ProviderSettingId == Guid.Empty), default);
+	}
+
+	[Fact]
+	public async Task Mobile_push_skips_a_revoked_installation_before_starting_io()
+	{
+		var fixture = new NotificationDispatcher_Tests(true);
+		fixture._mobileSubscription!.Disable();
+		await fixture._dispatcher.DispatchAsync(fixture._dispatchId, fixture._lease, default);
+		fixture._row.Status.ShouldBe(NotificationDispatchState.Skipped);
+		fixture._row.ErrorCode.ShouldBe("MobilePushSubscriptionUnavailable");
+		await fixture._sender.DidNotReceive().SendAsync(Arg.Any<NotificationChannelSendRequest>(), Arg.Any<CancellationToken>());
 	}
 
 	[Fact]

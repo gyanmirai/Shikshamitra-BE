@@ -17,7 +17,8 @@ internal sealed record NotificationDispatchReadinessResult(NotificationDispatchP
 public sealed class NotificationDispatchReadiness(NotificationDispatchPayloadProtector protector, NotificationIntentSourceReader sources,
 	IEnumerable<INotificationRuntimeRecipientResolver> resolvers, NotificationDispatchPolicy policy, NotificationEmailRoute emailRoute,
 	NotificationSourceLink links, WhatsAppProviderRoute whatsAppRoute, WhatsAppApprovedTemplates approvals,
-	WebPushDispatchSubscriptions webPush, AcademicNotificationTemplateTestDelivery templateTests) : ITransientDependency
+	WebPushDispatchSubscriptions webPush, AcademicNotificationTemplateTestDelivery templateTests,
+	MobilePushDispatchTargets? mobilePush = null) : ITransientDependency
 {
 	internal async Task<NotificationDispatchReadinessResult> CheckAsync(NotificationIntent intent, NotificationDispatch dispatch,
 		DateTimeOffset now, CancellationToken cancellationToken)
@@ -52,19 +53,26 @@ public sealed class NotificationDispatchReadiness(NotificationDispatchPayloadPro
 
 		var matchingResolvers = resolvers.Where(x => x.Supports(intent.EventKey)).Take(2).ToArray();
 		if (matchingResolvers.Length != 1) return Exclude("RecipientResolverUnavailable");
-		var recipientSource = source with { CapturedRecipients = [payload.SourceRecipient], CurrentRecipients = [payload.SourceRecipient] };
+		var recipientSource = source with {
+			CapturedRecipients = [payload.SourceRecipient], CurrentRecipients = [payload.SourceRecipient],
+			CompanionInboxItemId = dispatch.Channel == CommunicationChannelType.MobilePush ? payload.InboxItemId : null
+		};
 		var current = await matchingResolvers[0].ResolveAsync(recipientSource, cancellationToken);
+		var sourceChannel = dispatch.Channel == CommunicationChannelType.MobilePush ? CommunicationChannelType.InApp : dispatch.Channel;
 		var exact = current.Where(x => x.SourceRecipient == payload.SourceRecipient && x.Recipient == payload.Recipient &&
-			x.Channel == dispatch.Channel).Take(2).ToArray();
+			x.Channel == sourceChannel).Take(2).ToArray();
 		if (exact.Length != 1) return Exclude("RecipientAssociationChanged");
 		var candidate = exact[0];
 		if (!candidate.IsEligible) return Exclude(candidate.ExclusionCode ?? NotificationErrorCodes.RecipientIneligible);
 		if (!string.Equals(candidate.AssociationRevision, payload.AssociationRevision, StringComparison.Ordinal) ||
-			dispatch.Channel != CommunicationChannelType.WebPush &&
+			dispatch.Channel is not (CommunicationChannelType.WebPush or CommunicationChannelType.MobilePush) &&
 			!string.Equals(candidate.Destination, payload.Destination, StringComparison.Ordinal)) return Exclude("RecipientAssociationChanged");
 		if (dispatch.Channel == CommunicationChannelType.WebPush &&
 			(payload.Recipient.UserId is not Guid owner || !Guid.TryParseExact(payload.Destination, "N", out var device) ||
 			 !await webPush.IsAvailableAsync(owner, device, cancellationToken))) return Exclude("WebPushSubscriptionUnavailable");
+		if (dispatch.Channel == CommunicationChannelType.MobilePush &&
+			(mobilePush == null || dispatch.TenantId is not Guid tenantId ||
+			 !await mobilePush.IsAvailableAsync(tenantId, intent, payload, cancellationToken))) return Exclude("MobilePushSubscriptionUnavailable");
 
 		NotificationEmailProvider? email = null;
 		if (dispatch.Channel == CommunicationChannelType.Email)

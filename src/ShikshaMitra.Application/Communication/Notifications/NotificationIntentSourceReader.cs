@@ -14,6 +14,7 @@ public sealed record NotificationCurrentSource(Guid TenantId, NotificationEventD
 	NotificationSourceSnapshot? Snapshot, DateTimeOffset? ExpiresAt, string? ExclusionCode)
 {
 	public Guid? SourceId { get; init; }
+	internal Guid? CompanionInboxItemId { get; init; }
 }
 
 [RemoteService(false)]

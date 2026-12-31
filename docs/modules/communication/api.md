@@ -24,9 +24,37 @@ An active authenticated school account can register its locally generated instal
 | POST /notifications/me/mobile-push/subscriptions | Register `{ installationId, token }`. Returns `{ id, installationId, isEnabled }`. The server derives tenant and user from authentication and protects the token. |
 | DELETE /notifications/me/mobile-push/subscriptions/{installationId} | Idempotently disable the current account's installation. Other accounts and installations remain unchanged. |
 
-The installation UUID is generated randomly and kept in mobile secure storage. When an installation changes accounts, its previous subscriptions in the shared database are disabled atomically. Logout also requests FCM token deletion on the client. If offline, the client retries pending token deletion and reconciles installation ownership at the next registration.
+The installation UUID is generated randomly and kept in mobile secure storage. When an installation changes accounts, its previous subscriptions in the shared database are disabled atomically. Logout also requests FCM token deletion on the client. If offline, the client retries pending token deletion and reconciles installation ownership at the next registration. FCM invalid-token responses disable only an unchanged registration, so a concurrent token refresh remains active.
 
 The staging mobile build uses the `gyanmirai-edba2` Firebase project. Production must use its own Firebase project and build configuration before mobile push is enabled there.
+
+## FCM delivery through the notification engine
+
+Mobile push accompanies eligible intent-backed In-App notifications across modules. Intent-backed notifications commit the original inbox item and one `MobilePush` queue dispatch for every active installation of the recipient in the same transaction. Each installation has an independent outcome, retry schedule and deduplication identity. Existing templates, preferences and source eligibility remain In-App contracts. Intent-backed Delivery History distinguishes `MobilePush` (FCM acceptance) from the durable In-App delivery. A successful FCM response confirms provider acceptance; the device may still be offline.
+
+Only a generic title/body and the owning inbox item ID leave the backend. The mobile app resolves the inbox item through authenticated APIs. Temporary FCM quota and service responses use the shared retry schedule and honor Retry-After. `UNREGISTERED` or an explicit invalid registration response disables only the registration version used for that send. Unknown network outcomes require review instead of a blind resend.
+
+### Staging configuration
+
+Use a dedicated service account with the Firebase Cloud Messaging API Admin role for `gyanmirai-edba2`. Store the JSON in a protected server secret, for example an Azure Key Vault-backed App Service setting `Notifications__MobilePush__CredentialJson`. For local tests a protected absolute file path can instead be supplied in `Notifications__MobilePush__CredentialPath` or `GOOGLE_APPLICATION_CREDENTIALS`. Keep real key material outside the repository and mobile build. The server verifies service-account type, project and the fixed Google OAuth token endpoint.
+
+Enable the feature using server environment configuration after the backend and installation ownership migration are deployed. A scoped pilot can use these settings (replace GUID placeholders with the authorized staging school and test account):
+
+| Setting | Value |
+|---|---|
+| `Notifications__MobilePush__Enabled` | `true` |
+| `Notifications__MobilePush__ProjectId` | `gyanmirai-edba2` |
+| `Notifications__MobilePush__CredentialJson` | Key Vault reference to the service account JSON, or use the credential path setting |
+| `Notifications__MobilePush__TenantIds__0` | Staging school GUID |
+| `Notifications__MobilePush__RecipientUserIds__0` | Staging test account GUID |
+| `Notifications__MobilePush__AllEvents` | `true` for all current and future eligible inbox event types |
+| `Notifications__QueueWorker__Enabled` | `true` after reviewing existing queued work |
+
+The regular notification queue must run for mobile dispatches to deliver. Existing isolated In-App and template-test pilot modes keep their previous scope and suppress mobile fan-out. Enable the regular worker only in an approved staging environment and review existing queued work first. The MobilePush channel may be paused independently with the existing per-school queue pause setting. With `AllEvents=true`, new inbox event types automatically participate. If `AllEvents` is unset, an empty event list allows all events and a populated list preserves its existing pilot scope. To run a restricted pilot, set `AllEvents=false` and supply the desired `EventKeys`. No new feature-specific FCM sender is required. Existing inbox records are not backfilled.
+
+For the guardian attendance pilot, publish templates and enable rules for `AbsenceRecorded`, `AbsenceUpdated`, `LeaveApproved` and `LeaveRejected`, enabling `AbsenceUpdated` before `AbsenceRecorded` at the intended scope. Each eligible event creates one personal inbox item and sends the same inbox ID to all active installations of its recipient. When the queue rechecks a correction companion, it excludes that companion's own inbox record from the prior-notice check while retaining the current guardian and attendance-state checks. The Android FCM channel is `gyanmirai_school_updates` for all event types.
+
+The opt-in `All_four_guardian_events_create_one_inbox_item_and_send_to_two_staging_installations` HTTP API test exercises the actual attendance and leave endpoints, queue, registration endpoint and FCM provider using a disposable loopback PostgreSQL database and two staging device tokens. It verifies provider acceptance and the owned inbox record for each event. Set `SHIKSHAMITRA_FCM_STAGING_SMOKE=1`, `SHIKSHAMITRA_FCM_STAGING_CREDENTIAL_PATH`, `SHIKSHAMITRA_FCM_STAGING_DEVICE_TOKENS` (a JSON array) and `ACADEMIC_PERF_TEST_POSTGRES` in the test process. The fixture inbox records remain in the local database, so live mobile detail navigation against the deployed staging API requires its own matching inbox records.
 
 | Method and path | Contract |
 |---|---|

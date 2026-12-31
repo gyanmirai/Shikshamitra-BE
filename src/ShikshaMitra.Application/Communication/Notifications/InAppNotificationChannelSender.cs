@@ -25,7 +25,8 @@ public sealed class InAppNotificationChannelSender(ICurrentTenant tenant, IUnitO
 	IRepository<NotificationInboxItem, Guid> inbox, IRepository<IdentityUser, Guid> users, IAsyncQueryableExecuter queries,
 	IGuidGenerator guids, NotificationTemplateVariableValidator validator, NotificationDeliveryProjection delivery,
 	StudentNotificationDeliveryGuard? studentDelivery = null, IDueFeeRepository? dueFees = null,
-	FinanceAuditNotificationDeliveryGuard? financeAuditDelivery = null, NotificationDispatchReadiness? transportReadiness = null)
+	FinanceAuditNotificationDeliveryGuard? financeAuditDelivery = null, NotificationDispatchReadiness? transportReadiness = null,
+	MobilePushDispatchFanout? mobilePush = null)
 	: INotificationChannelSender, ITransientDependency
 {
 	public CommunicationChannelType Channel => CommunicationChannelType.InApp;
@@ -119,6 +120,8 @@ public sealed class InAppNotificationChannelSender(ICurrentTenant tenant, IUnitO
 		var providerId = $"inbox:{item.Id:N}";
 		dispatch.RecordOutcome(lease, now, NotificationDispatchState.Delivered, providerId);
 		await inbox.InsertAsync(item, cancellationToken: cancellationToken);
+		if (mobilePush != null)
+			await mobilePush.EnqueueAsync(tenantId, intent, dispatch, item, now, cancellationToken);
 		await delivery.RecordAsync(dispatch, now, cancellationToken);
 		await dispatches.UpdateAsync(dispatch, cancellationToken: cancellationToken);
 		await unit.CompleteAsync(cancellationToken);

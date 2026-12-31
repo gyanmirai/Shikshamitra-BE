@@ -209,6 +209,9 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 			.ShouldBeOfType<InAppNotificationChannelSender>();
 		scope.ServiceProvider.GetServices<INotificationChannelSender>().Single(x => x.Channel == CommunicationChannelType.WhatsApp)
 			.ShouldBeOfType<WhatsAppNotificationChannelSender>();
+		scope.ServiceProvider.GetServices<INotificationChannelSender>().Single(x => x.Channel == CommunicationChannelType.MobilePush)
+			.ShouldBeOfType<MobilePushNotificationChannelSender>();
+		scope.ServiceProvider.GetRequiredService<MobilePushDispatchFanout>().ShouldNotBeNull();
 	}
 
 	[Fact]

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
@@ -36,6 +37,21 @@ namespace ShikshaMitra.Students.Attendance;
 [TestModule(TestTraits.Modules.Students)]
 public class StudentNotificationDeliveryPostgres_Tests
 {
+	[AttendanceFcmStagingFact]
+	public async Task All_four_guardian_events_create_one_inbox_item_and_send_to_two_staging_installations()
+	{
+		var credentialPath = Environment.GetEnvironmentVariable("SHIKSHAMITRA_FCM_STAGING_CREDENTIAL_PATH")
+			?? throw new InvalidOperationException("Missing staging FCM credential path.");
+		var tokens = JsonSerializer.Deserialize<string[]>(Environment.GetEnvironmentVariable("SHIKSHAMITRA_FCM_STAGING_DEVICE_TOKENS") ?? "[]") ?? [];
+		if (tokens.Length != 2 || tokens.Any(string.IsNullOrWhiteSpace) || tokens.Distinct().Count() != 2)
+			throw new InvalidOperationException("Two distinct staging device tokens are required.");
+		await using var factory = new StudentNotificationPostgresFactory();
+		var fixture = new StudentAttendanceApi_Tests(factory);
+		await fixture.InitializeAsync();
+		try { await fixture.VerifyStudentNotificationDeliveryAsync(credentialPath, tokens); }
+		finally { await fixture.DisposeAsync(); }
+	}
+
 	[AcademicPerformancePostgresFact]
 	public async Task Student_attendance_and_leave_reach_only_the_linked_guardian_and_stale_absence_is_suppressed()
 	{
@@ -73,12 +89,22 @@ public class StudentNotificationDeliveryPostgres_Tests
 	}
 }
 
+public sealed class AttendanceFcmStagingFactAttribute : FactAttribute
+{
+	public AttendanceFcmStagingFactAttribute()
+	{
+		if (Environment.GetEnvironmentVariable("SHIKSHAMITRA_FCM_STAGING_SMOKE") != "1" ||
+			string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ACADEMIC_PERF_TEST_POSTGRES")))
+			Skip = "Explicitly enable staging FCM with two dedicated device tokens and a disposable local PostgreSQL database.";
+	}
+}
+
 public partial class StudentAttendanceApi_Tests
 {
 	private const string StaffNotifications = "/api/student/notifications";
 	private const string PersonalInbox = "/api/communication/notifications/me/inbox";
 
-	internal async Task VerifyStudentNotificationDeliveryAsync()
+	internal async Task VerifyStudentNotificationDeliveryAsync(string? credentialPath = null, string[]? mobileTokens = null)
 	{
 		var context = await ResolveSeededDivisionContextAsync(currentYear: true);
 		var date = context.ReferenceDate;
@@ -89,6 +115,23 @@ public partial class StudentAttendanceApi_Tests
 		var unrelatedId = await AddNotificationGuardianAsync();
 		using var guardian = NotificationGuardianClient(guardianId);
 		using var unrelated = NotificationGuardianClient(unrelatedId);
+		if (mobileTokens != null)
+		{
+			var settings = Factory.Services.GetRequiredService<IConfiguration>();
+			settings["Notifications:MobilePush:Enabled"] = "true";
+			settings["Notifications:MobilePush:ProjectId"] = "gyanmirai-edba2";
+			settings["Notifications:MobilePush:CredentialPath"] = credentialPath;
+			settings["Notifications:MobilePush:TenantIds:0"] = TestAuthHandler.TestTenantId;
+			settings["Notifications:MobilePush:RecipientUserIds:0"] = guardianId.ToString();
+			var events = new[] { AbsenceRecorded, AbsenceUpdated, LeaveApproved, LeaveRejected };
+			for (var index = 0; index < events.Length; index++) settings[$"Notifications:MobilePush:EventKeys:{index}"] = events[index];
+			foreach (var token in mobileTokens)
+			{
+				using var registered = await guardian.PostAsJsonAsync("/api/communication/notifications/me/mobile-push/subscriptions",
+					new { installationId = Guid.NewGuid(), token }, JsonOptions);
+				registered.StatusCode.ShouldBe(HttpStatusCode.OK);
+			}
+		}
 		var ruleScope = new AcademicNotificationScopeDto(context.AcademicYearId, context.AcademicBoardId,
 			context.AcademicMediumId, context.StandardId, division);
 		foreach (var eventKey in new[] { AbsenceUpdated, AbsenceRecorded, LeaveApproved, LeaveRejected })
@@ -171,7 +214,8 @@ public partial class StudentAttendanceApi_Tests
 
 		var history = await Client.GetFromJsonAsync<PagedResultDto<AcademicNotificationHistoryItemDto>>(
 			$"{StaffNotifications}/history?operationId={operationId}&eventKey={AbsenceRecorded}&sourceType={AttendanceSource}&sourceId={dayId}", JsonOptions);
-		history!.Items.Count.ShouldBe(2);
+		if (mobileTokens == null) history!.Items.Count.ShouldBe(2);
+		else history!.Items.Count(x => x.Channel != CommunicationChannelType.MobilePush).ShouldBe(2);
 
 		roster = await ReadRosterAsync(context, division, date);
 		await ApproveCorrectionAsync(submitted.StudentId);
@@ -188,6 +232,7 @@ public partial class StudentAttendanceApi_Tests
 		await RunStudentNotificationQueueAsync();
 		var notices = (await ReadPersonalInboxAsync(guardian)).Items;
 		notices.Count.ShouldBe(4);
+		if (mobileTokens != null) await VerifyMobileAttendanceDispatchesAsync(guardianId, notices);
 		notices.ShouldContain(x => x.Title == "Attendance corrected" && x.SourceId == dayId && x.StudentId == submitted.StudentId);
 		notices.ShouldContain(x => x.Title == "Leave approved" && x.SourceType == LeaveSource && x.SourceId == leaveId &&
 			x.StudentId == corrected.StudentId && !x.Body.Contains("medical", StringComparison.OrdinalIgnoreCase));
@@ -217,6 +262,28 @@ public partial class StudentAttendanceApi_Tests
 		(await ReadPersonalInboxAsync(guardian)).Items.ShouldHaveSingleItem().StudentId.ShouldBe(corrected.StudentId);
 		using (var revoked = await guardian.GetAsync($"{PersonalInbox}/{rejectedNotice.Id}/student-record"))
 			revoked.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+	}
+
+	private async Task VerifyMobileAttendanceDispatchesAsync(Guid guardianId, System.Collections.Generic.IReadOnlyList<NotificationInboxItemDto> notices)
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var repository = services.GetRequiredService<IRepository<NotificationDispatch, Guid>>();
+		var queries = services.GetRequiredService<IAsyncQueryableExecuter>();
+		var protector = services.GetRequiredService<NotificationDispatchPayloadProtector>();
+		var dispatches = await queries.ToListAsync((await repository.GetQueryableAsync()).Where(x => x.Channel == CommunicationChannelType.MobilePush));
+		dispatches.Count.ShouldBe(8);
+		foreach (var notice in notices)
+		{
+			var rows = dispatches.Where(x => protector.Unprotect(x).InboxItemId == notice.Id).ToArray();
+			rows.Length.ShouldBe(2, notice.EventKey);
+			rows.ShouldAllBe(x => x.Status == NotificationDispatchState.ProviderAccepted && x.ProviderMessageId != null, notice.EventKey);
+			rows.Select(x => protector.Unprotect(x).Destination).Distinct().Count().ShouldBe(2);
+			rows.ShouldAllBe(x => protector.Unprotect(x).Recipient.UserId == guardianId);
+		}
+		await unit.CompleteAsync();
 	}
 
 	internal async Task VerifyRegisterRemindersAsync(ExamNotificationTestClock clock)

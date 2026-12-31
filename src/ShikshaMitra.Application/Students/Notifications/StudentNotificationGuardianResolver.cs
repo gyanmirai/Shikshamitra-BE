@@ -52,7 +52,7 @@ public sealed class StudentNotificationGuardianResolver(ICurrentTenant tenant,
 			.Select(x => new { x.StudentId, x.ExtraProperties }), cancellationToken);
 		var leaveOrigin = leave == null ? default : StudentLeave.ReadRequestOrigin(leave.ExtraProperties);
 		var isCorrection = source.Definition.EventKey == AbsenceUpdated;
-		var previouslyNotified = isCorrection ? await ReadNotifiedAsync(tenantId, sourceId, studentIds, cancellationToken) :
+		var previouslyNotified = isCorrection ? await ReadNotifiedAsync(tenantId, sourceId, studentIds, source.CompanionInboxItemId, cancellationToken) :
 			new Dictionary<Guid, Guid[]>();
 		var result = new List<NotificationRuntimeRecipient>();
 		foreach (var reference in source.CapturedRecipients)
@@ -124,13 +124,17 @@ public sealed class StudentNotificationGuardianResolver(ICurrentTenant tenant,
 		}
 	}
 
-	private async Task<Dictionary<Guid, Guid[]>> ReadNotifiedAsync(Guid tenantId, Guid dayId, Guid[] studentIds, CancellationToken cancellationToken)
+	private async Task<Dictionary<Guid, Guid[]>> ReadNotifiedAsync(Guid tenantId, Guid dayId, Guid[] studentIds,
+		Guid? companionInboxItemId, CancellationToken cancellationToken)
 	{
+		// The mobile companion follows the inbox write. Evaluate the earlier notice,
+		// excluding only its own inbox item so a later correction can still supersede it.
 		var notices = from item in await inbox.GetQueryableAsync()
 			join dispatch in await dispatches.GetQueryableAsync() on item.DispatchId equals dispatch.Id
 			join revision in await revisions.GetQueryableAsync() on dispatch.TemplateRevisionId equals revision.Id
 			where item.TenantId == tenantId && dispatch.TenantId == tenantId && revision.TenantId == tenantId &&
 				item.SourceType == AttendanceSource && item.SourceId == dayId && item.StudentId.HasValue &&
+				(!companionInboxItemId.HasValue || item.Id != companionInboxItemId.Value) &&
 				Enumerable.Contains(studentIds, item.StudentId.Value) && (revision.EventKey == AbsenceRecorded || revision.EventKey == AbsenceUpdated)
 			select new { item.Id, StudentId = item.StudentId ?? Guid.Empty, item.UserId, item.CreationTime, revision.EventKey };
 		return (await queries.ToListAsync(notices, cancellationToken)).GroupBy(x => (x.StudentId, x.UserId))

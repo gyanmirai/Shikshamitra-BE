@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore;
@@ -15,15 +16,20 @@ public class EfCoreSalaryTemplateReadStore(
 	IDbContextProvider<ShikshaMitraDbContext> contexts,
 	ICancellationTokenProvider cancellation) : ISalaryTemplateReadStore, ITransientDependency, IUnitOfWorkEnabled
 {
-	public async Task<IReadOnlyList<SalaryTemplateListEntry>> GetListAsync(bool activeOnly)
+	public async Task<IReadOnlyList<SalaryTemplateListEntry>> GetListAsync(bool activeOnly) =>
+		await ListQuery(await contexts.GetDbContextAsync(), activeOnly).ToListAsync(cancellation.Token);
+
+	public static ValueTask PrepareActiveAsync(ShikshaMitraDbContext db, CancellationToken token) =>
+		SchoolReadPlans.CompileAsync(ListQuery(db, true), token);
+
+	private static IQueryable<SalaryTemplateListEntry> ListQuery(ShikshaMitraDbContext db, bool activeOnly)
 	{
-		var db = await contexts.GetDbContextAsync();
 		var templates = db.Set<SalaryStructureTemplate>().AsNoTracking();
 		var versions = db.Set<SalaryStructureTemplateVersion>().AsNoTracking();
 		if (activeOnly)
 			templates = templates.Where(x => x.Status == SalaryTemplateStatus.Published && x.PublishedVersion.HasValue);
 
-		var query =
+		return
 			from template in templates
 			join published in versions.Where(x => x.Status == SalaryTemplateStatus.Published)
 				on new { TemplateId = template.Id, Number = template.PublishedVersion }
@@ -35,8 +41,6 @@ public class EfCoreSalaryTemplateReadStore(
 			from latest in latestVersions.DefaultIfEmpty()
 			orderby template.IsDefault descending, template.Name
 			select new SalaryTemplateListEntry(template, published, latest, versions.Count(x => x.TemplateId == template.Id));
-
-		return await query.ToListAsync(cancellation.Token);
 	}
 
 	public async Task<SalaryTemplateComponents> GetComponentsAsync(string excludedDeductionName)

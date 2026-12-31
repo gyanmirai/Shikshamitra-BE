@@ -33,7 +33,8 @@ public partial class ShikshaMitraDbContext
 	private int CompleteSummaryRead()
 	{
 		if (!ChangeTracker.AutoDetectChangesEnabled) ChangeTracker.DetectChanges();
-		if (ChangeTracker.HasChanges()) throw new NotSupportedException("Attendance summary is read-only.");
+		if (ChangeTracker.HasChanges()) throw new NotSupportedException(_salaryRead
+			? "Salary editor queries are read-only." : "Attendance summary is read-only.");
 		return 0;
 	}
 

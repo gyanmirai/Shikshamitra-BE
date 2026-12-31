@@ -32,6 +32,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Employees.Search;
+using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
@@ -56,6 +57,12 @@ using Xunit;
 
 namespace ShikshaMitra.Middleware;
 
+// The diagnostic listeners and ThreadPool settings are process-wide. Another
+// live test host would also record the synthetic database and Npgsql events.
+[CollectionDefinition(nameof(ApiRequestTimingCollection), DisableParallelization = true)]
+public sealed class ApiRequestTimingCollection { }
+
+[Collection(nameof(ApiRequestTimingCollection))]
 public class ApiRequestTiming_Tests
 {
 	[Fact]
@@ -135,7 +142,13 @@ public class ApiRequestTiming_Tests
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
 		var model = metadata.Model;
 		model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldBeNull();
-		database.Model.Returns(model);
+		ThreadPool.GetMinThreads(out var before, out var ioBefore);
+		var during = 0;
+		database.Model.Returns(call =>
+		{
+			ThreadPool.GetMinThreads(out during, out _);
+			return model;
+		});
 		await using var account = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
 		access.Model.Returns(account.Model);
@@ -223,6 +236,10 @@ public class ApiRequestTiming_Tests
 		await warmup.StartAsync(CancellationToken.None);
 		warmup.ExecuteTask.ShouldBeSameAs(preparation);
 		registerModel.UseSummary().ShouldBeFalse();
+		ThreadPool.GetMinThreads(out var after, out var ioAfter);
+		after.ShouldBe(before);
+		ioAfter.ShouldBe(ioBefore);
+		during.ShouldBe(before == Environment.ProcessorCount && before is > 1 and < 10 ? 10 : before);
 
 		Received.InOrder(() =>
 		{
@@ -299,8 +316,11 @@ public class ApiRequestTiming_Tests
 			service.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
 		Received.InOrder(() =>
 		{
-			((IDisposable)inbox).Dispose();
-			if (Environment.ProcessorCount == 1) ((IDisposable)applications).Dispose();
+			if (Environment.ProcessorCount == 1)
+			{
+				((IDisposable)inbox).Dispose();
+				((IDisposable)applications).Dispose();
+			}
 			((IDisposable)history).Dispose();
 			((IDisposable)activation).Dispose();
 			((IDisposable)options).Dispose();
@@ -312,7 +332,11 @@ public class ApiRequestTiming_Tests
 			((IDisposable)configuration).Dispose();
 			((IDisposable)impact).Dispose();
 			((IDisposable)attendance).Dispose();
-			if (Environment.ProcessorCount > 1) ((IDisposable)payroll).Dispose();
+			if (Environment.ProcessorCount > 1)
+			{
+				((IDisposable)inbox).Dispose();
+				((IDisposable)payroll).Dispose();
+			}
 		});
 
 		activations.ShouldBe(1);
@@ -332,13 +356,17 @@ public class ApiRequestTiming_Tests
 		var read = Substitute.For<IUnitOfWork>();
 		read.Items.Returns(new System.Collections.Generic.Dictionary<string, object>());
 		read.Options.Returns(new AbpUnitOfWorkOptions { IsTransactional = false });
-		units.Begin(Arg.Any<AbpUnitOfWorkOptions>(), true).Returns(read);
+		var salary = Substitute.For<IUnitOfWork>();
+		salary.Items.Returns(new Dictionary<string, object>());
+		salary.Options.Returns(new AbpUnitOfWorkOptions { IsTransactional = false });
+		units.Begin(Arg.Any<AbpUnitOfWorkOptions>(), true).Returns(salary, read);
 		await using var metadata = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
 			.UseNpgsql().EnableServiceProviderCaching(false).Options);
 		var db = Substitute.For<ShikshaMitraDbContext>(new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql().Options, null);
 		db.Model.Returns(metadata.Model);
 		await using var scope = new ServiceCollection().AddSingleton(db).BuildServiceProvider();
 		read.ServiceProvider.Returns(scope);
+		salary.ServiceProvider.Returns(scope);
 		await using var provider = new ServiceCollection().AddSingleton(units).BuildServiceProvider();
 		var choice = new AttendanceRegisterModelChoice();
 		using var warmup = new HrReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
@@ -350,14 +378,17 @@ public class ApiRequestTiming_Tests
 		if (regularReady) choice.RegularModelReady();
 		await started.CancelAsync();
 		await warmup.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+		SalaryEditorRead.IsActive(salary).ShouldBeTrue();
+		await salary.Received(1).CompleteAsync(Arg.Any<CancellationToken>());
+		salary.Received(1).Dispose();
 		if (regularReady)
 		{
-			units.DidNotReceive().Begin(Arg.Any<AbpUnitOfWorkOptions>(), true);
-			_ = db.DidNotReceive().Model;
+			units.Received(1).Begin(Arg.Any<AbpUnitOfWorkOptions>(), true);
+			_ = db.Received(1).Model;
 			choice.UseSummary().ShouldBeFalse();
 			return;
 		}
-		_ = db.Received(1).Model;
+		_ = db.Received(2).Model;
 		metadata.Model.FindRuntimeAnnotation(RelationalAnnotationNames.RelationalModel).ShouldNotBeNull();
 		AttendanceSummaryRead.IsActive(read).ShouldBeTrue();
 		await read.Received(1).CompleteAsync(Arg.Any<CancellationToken>());
@@ -379,7 +410,7 @@ public class ApiRequestTiming_Tests
 				context.SetEndpoint(new RouteEndpoint(_ => Task.CompletedTask,
 					RoutePatternFactory.Parse("/api/test/{id}"), 0, null, "Timing test"));
 				await using var database = new TimingDbContext(new DbContextOptionsBuilder<TimingDbContext>()
-					.UseSqlite("Data Source=:memory:").Options);
+					.UseSqlite("Data Source=:memory:").EnableServiceProviderCaching(false).Options);
 				await database.Database.ExecuteSqlRawAsync("SELECT 'private-sql-value'");
 				context.Response.StatusCode = StatusCodes.Status202Accepted;
 				await context.Response.WriteAsync("unchanged response");

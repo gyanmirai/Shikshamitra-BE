@@ -30,7 +30,7 @@ public partial class ShikshaMitraDbContext
 
 	public override int SaveChanges(bool acceptAllChangesOnSuccess)
 	{
-		if (_registerRead) return CompleteSummaryRead();
+		if (_registerRead || _salaryRead) return CompleteSummaryRead();
 		LazyServiceProvider?.LazyGetService<IRequestWriteGuard>()?.Validate(ChangeTracker);
 		DetectChangesAndValidateLibraryEvidence();
 		using var authorizationScopeChange = AuthorizationScopeChanges.Invalidate(ChangeTracker, LazyServiceProvider);
@@ -54,7 +54,7 @@ public partial class ShikshaMitraDbContext
 
 	public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
 	{
-		if (_registerRead)
+		if (_registerRead || _salaryRead)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			return CompleteSummaryRead();

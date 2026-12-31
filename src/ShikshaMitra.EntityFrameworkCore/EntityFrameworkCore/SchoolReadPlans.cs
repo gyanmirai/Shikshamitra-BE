@@ -26,7 +26,7 @@ public static class SchoolReadPlans
 	public static ValueTask PrepareGroupsAsync(ShikshaMitraDbContext db, CancellationToken token) =>
 		CompileAsync(EFCoreGroupRepository.StaffGroups(db, Guid.Empty, []), token);
 
-	internal static ValueTask CompileAsync<T>(IQueryable<T> query, CancellationToken token)
+	public static ValueTask CompileAsync<T>(IQueryable<T> query, CancellationToken token)
 	{
 		token.ThrowIfCancellationRequested();
 		return query.AsAsyncEnumerable().GetAsyncEnumerator(token).DisposeAsync();

@@ -177,8 +177,12 @@ public class EmployeeStatutoryProfileAppService(IRepository<EmployeeStatutoryPro
 	}
 	private async Task<DateTime> EditableMonthAsync(Guid employeeId, DateTime requested)
 	{
-		var locked = (await snapshots.GetListAsync(x => x.EmployeeId == employeeId && x.IsLocked)).Select(x => x.MonthYear)
-			.Concat((await slips.GetListAsync(x => x.EmployeeId == employeeId && (x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid))).Select(x => x.MonthYear)).ToHashSet();
+		var lockedMonths = (await snapshots.GetQueryableAsync())
+			.Where(x => x.EmployeeId == employeeId && x.IsLocked).Select(x => x.MonthYear);
+		var issuedMonths = (await slips.GetQueryableAsync())
+			.Where(x => x.EmployeeId == employeeId && (x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid))
+			.Select(x => x.MonthYear);
+		var locked = await AsyncExecuter.ToListAsync(lockedMonths.Union(issuedMonths));
 		foreach (var month in locked)
 		{
 			var boundary = ParseMonth(month);

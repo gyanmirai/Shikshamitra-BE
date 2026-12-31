@@ -7,6 +7,9 @@ namespace ShikshaMitra.HR.Employees.PersonalInfo;
 
 public static class EmployeeProfileProjection
 {
+	public static IQueryable<EmployeeDetails> ById(IQueryable<Employee> employees, Guid employeeId) =>
+		employees.Where(x => x.Id == employeeId).Select(Details);
+
 	// GET /employees/{id} exposes the same scalar contract as before. Do not hydrate
 	// a second employee/document graph or family rows merely to discard them.
 	public static Expression<Func<Employee, EmployeeDetails>> Details => employee => new EmployeeDetails

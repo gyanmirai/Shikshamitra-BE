@@ -15,6 +15,19 @@ namespace ShikshaMitra.Employees;
 
 public partial class EfCoreEmployeeRepository
 {
+	// Project only the fields needed for access, draft ownership and the first payable month.
+	private static IQueryable<EmployeeAccessInfo> AccessInfo(ShikshaMitraDbContext db, Guid id) =>
+		db.Set<Employee>().AsNoTracking().Where(x => x.Id == id)
+			.Select(x => new EmployeeAccessInfo(x.Id, x.TenantId, x.UserId, x.CreatorId,
+				x.EmployeeStatusType, x.StatusLastChangedAt, x.DateOfJoining));
+
+	public static ValueTask PrepareAccessAsync(ShikshaMitraDbContext db, Guid id, CancellationToken token) =>
+		SchoolReadPlans.CompileAsync(AccessInfo(db, id), token);
+
+	public async Task<EmployeeAccessInfo> GetAccessInfoAsync(Guid id, CancellationToken cancellationToken = default) =>
+		(await AccessInfo(await GetDbContextAsync(), id).ToListAsync(GetCancellationToken(cancellationToken)))
+			.SingleOrDefault() ?? throw new EntityNotFoundException(typeof(Employee), id);
+
 	public async Task<Guid?> FindUniqueEmployeeIdForTenantUserAsync(
 		Guid tenantId, Guid userId, CancellationToken cancellationToken = default)
 	{

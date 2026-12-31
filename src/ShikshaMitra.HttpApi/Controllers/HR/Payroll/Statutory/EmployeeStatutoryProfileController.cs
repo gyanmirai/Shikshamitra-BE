@@ -13,6 +13,6 @@ public class EmployeeStatutoryProfileController(IEmployeeStatutoryProfileAppServ
 {
 	[HttpGet("/api/payroll/statutory-profile/readiness")]
 	public Task<PayrollRegistrationReadinessDto> GetReadinessAsync([FromQuery] string? month = null, [FromQuery] int page = 1, [FromQuery] int pageSize = 25, [FromQuery] string? search = null) => service.GetReadinessAsync(month, page, pageSize, search);
-	[HttpGet] public Task<EmployeeStatutoryProfileDto> GetAsync(Guid employeeId, [FromQuery] string? month = null) => service.GetAsync(employeeId, month);
+	[HttpGet, SalaryEditorRead] public Task<EmployeeStatutoryProfileDto> GetAsync(Guid employeeId, [FromQuery] string? month = null) => service.GetAsync(employeeId, month);
 	[HttpPut] public Task<EmployeeStatutoryProfileDto> SaveAsync(Guid employeeId, SaveEmployeeStatutoryProfileDto input) => service.SaveAsync(employeeId, input);
 }

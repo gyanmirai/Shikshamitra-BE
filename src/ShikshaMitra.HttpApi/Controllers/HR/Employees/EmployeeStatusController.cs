@@ -17,7 +17,7 @@ namespace ShikshaMitra.Controllers.HR.Employees;
 [Authorize]
 public class EmployeeStatusController(IEmployeeStatusAppService employeeStatusAppService) : AbpControllerBase
 {
-	[HttpGet("{employeeId}/activation-readiness")]
+	[HttpGet("{employeeId}/activation-readiness"), SalaryEditorRead]
 	[ProducesResponseType(typeof(EmployeeActivationReadinessResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]

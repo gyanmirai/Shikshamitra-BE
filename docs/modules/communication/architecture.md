@@ -3,7 +3,7 @@ module: communication
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-22
+updated_on: 2026-12-31
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -28,4 +28,14 @@ The existing schedule JSON state stores child associations and responses alongsi
 Existing responses and legacy invitation records remain readable under the existing account-level contract; missing historical sibling associations must not be inferred from today's enrollment.
 New private suggestions have a restricted ownership linkage for personal history and an anonymous staff DTO.
 Appointment state transitions use persistence concurrency controls.
+
+## Personal notification counts
+
+`NotificationInboxAppService` shares the inbox visibility predicates with the [unread badge](api.md).
+The badge first verifies the current account and reads the distinct source categories and access requirements of that owner's unread items in the school.
+The probe can exclude irrelevant queries but cannot authorize an item or supply a positive count.
+The database counts only the IDs from the applicable visibility queries, with disjoint branches for dispatches and direct sources.
+Staff Transport messages join the currently scoped messages directly, while guardian and student messages require their own association checks.
+An item arriving in a previously absent category between the two reads may appear at the next refresh.
+The server retains neither the count nor the authorization result across requests.
 

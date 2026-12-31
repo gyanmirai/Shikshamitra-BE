@@ -252,6 +252,8 @@ public partial class NotificationSelfApi_Tests
 		using var client = CreateClientAs(owner);
 		var result = await client.GetFromJsonAsync<JsonElement>($"{Route}/inbox?unreadOnly=true");
 		result.GetProperty("totalCount").GetInt64().ShouldBe(4);
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount
+			.ShouldBe(result.GetProperty("totalCount").GetInt64());
 		var rows = result.GetProperty("items").EnumerateArray().ToArray();
 		foreach (var (id, priority) in priorities)
 		{
@@ -268,6 +270,7 @@ public partial class NotificationSelfApi_Tests
 		var criticalId = priorities.Single(pair => pair.Value == CommunicationImportanceLevel.Critical).Key;
 		using var read = await client.PostAsync($"{Route}/inbox/{criticalId}/read", null);
 		read.EnsureSuccessStatusCode();
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(3);
 		var marked = await read.Content.ReadFromJsonAsync<JsonElement>();
 		marked.GetProperty("announcementPriority").GetString().ShouldBe("Critical");
 		marked.GetProperty("category").GetString().ShouldBe(NotificationInboxItem.AnnouncementSource);

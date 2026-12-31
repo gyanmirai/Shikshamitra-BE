@@ -13,7 +13,11 @@ audience: humans-and-agents
 Run `NotificationSelfApi_Tests` for the unread badge used on HR pages.
 Check an empty inbox, an inactive login, cancelled navigation and a mixture of visible and restricted messages.
 The owner check must run before the empty result, and item visibility must be evaluated for any positive count.
-For a nonempty inbox, verify one query identifies unread Finance sources and Transport recipient contexts together, then a second counts visible items.
+For a nonempty inbox, verify one query identifies direct sources, dispatches, Finance sources and Transport recipient contexts together.
+Only a second, visibility-filtered query can return a positive count.
+Compare the badge with the unread inbox for mixed dispatches and direct announcements before and after marking an item read.
+For staff-only Transport notices, verify the count query excludes campaigns, family communication, portal links and template dispatches.
+Revoking staff permission must remove a staff notice even when the same user has a valid guardian link.
 Payment notices require checking the applicable payment or receipt grant, while fee and guardian audit notices use the payment grant.
 An unrelated notice must not activate these Finance checks.
 Guardian-only Transport messages must use the guardian link in the count query without a separate student account lookup or staff enrollment read.

@@ -286,6 +286,13 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		return await ApplyVisibilityAsync(owner, items, hasAudit, cancellationToken);
 	}
 
+	internal async Task<bool> CanDeliverDirectAsync(Guid inboxId, CancellationToken cancellationToken)
+	{
+		var owner = await identity.RequireAsync(cancellationToken);
+		var items = (await GetOwnerItemsAsync(owner)).Where(item => item.Id == inboxId && item.DispatchId == null);
+		return await AsyncExecuter.AnyAsync(await ApplyVisibilityAsync(owner, items, false, cancellationToken), cancellationToken);
+	}
+
 	private async Task<IQueryable<OwnedItem>> ApplyVisibilityAsync(NotificationSelfContext owner,
 		IQueryable<NotificationInboxItem> ownerItems, bool hasAudit, CancellationToken cancellationToken, bool? hasTransportMessages = null)
 	{

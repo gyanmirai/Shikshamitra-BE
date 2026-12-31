@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -13,6 +14,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Infrastructure.Auth;
@@ -48,6 +50,8 @@ public class NotificationSelfPushApiFactory : ShikshaMitraApiTestFactory
 		}));
 		builder.ConfigureTestServices(services => {
 			services.AddSingleton<IWebPushEndpointDnsResolver, NotificationTestPushDns>();
+			services.Replace(ServiceDescriptor.Singleton<IFcmAccessTokenSource, TestFcmAccessToken>());
+			services.AddHttpClient(FcmProviderClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new TestFcmHandler());
 			services.PostConfigure<AbpAuditingOptions>(options => options.IsEnabled = true);
 			services.PostConfigure<AbpUnitOfWorkDefaultOptions>(options => options.TransactionBehavior = UnitOfWorkTransactionBehavior.Disabled);
 		});
@@ -55,6 +59,24 @@ public class NotificationSelfPushApiFactory : ShikshaMitraApiTestFactory
 	internal static ECParameters CreateParameters() { using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256); return key.ExportParameters(true); }
 	internal static string PublicKey(ECParameters key) => Base64([4, .. key.Q.X!, .. key.Q.Y!]);
 	internal static string Base64(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+}
+
+public sealed class TestFcmAccessToken : IFcmAccessTokenSource
+{
+	public Task<string> GetAsync(string projectId, string credentialPath, CancellationToken cancellationToken, string? credentialJson = null) =>
+		Task.FromResult("synthetic-access-token");
+}
+
+public sealed class TestFcmHandler : HttpMessageHandler
+{
+	protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+	{
+		request.RequestUri!.Host.ShouldBe("fcm.googleapis.com");
+		using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+		var message = body.RootElement.GetProperty("message");
+		Guid.TryParse(message.GetProperty("data").GetProperty("notificationId").GetString(), out _).ShouldBeTrue();
+		return new(HttpStatusCode.OK) { Content = new StringContent("{\"name\":\"projects/stage-test/messages/0:123%abc\"}") };
+	}
 }
 
 public class NotificationTestPushDns : IWebPushEndpointDnsResolver
@@ -72,6 +94,62 @@ public class NotificationSelfApi_Tests_Push(NotificationSelfPushApiFactory facto
 	private static readonly ECParameters BrowserKey = NotificationSelfPushApiFactory.CreateParameters();
 	private static readonly string BrowserPublic = NotificationSelfPushApiFactory.PublicKey(BrowserKey);
 	private static readonly string BrowserAuth = NotificationSelfPushApiFactory.Base64(RandomNumberGenerator.GetBytes(16));
+
+	[Fact]
+	public async Task Direct_announcement_inbox_creation_queues_both_devices_and_rechecks_visibility_before_sending()
+	{
+		var user = await CreateUserAsync();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var config = Factory.Services.GetRequiredService<IConfiguration>();
+		var keys = new Dictionary<string, string?> {
+			["Notifications:MobilePush:Enabled"] = "true", ["Notifications:MobilePush:AllEvents"] = "true",
+			["Notifications:MobilePush:ProjectId"] = "stage-test", ["Notifications:MobilePush:CredentialJson"] = "synthetic-test-only",
+			["Notifications:MobilePush:TenantIds:0"] = tenantId.ToString(), ["Notifications:MobilePush:RecipientUserIds:0"] = user.ToString()
+		};
+		var previous = keys.Keys.ToDictionary(x => x, x => config[x]);
+		try
+		{
+			foreach (var pair in keys) config[pair.Key] = pair.Value;
+			using var client = CreateClientAs(user);
+			for (var i = 0; i < 2; i++)
+			{
+				using var registration = await client.PostAsJsonAsync(MobileRoute, new { installationId = Guid.NewGuid(), token = $"synthetic-announcement-{i}" });
+				registration.EnsureSuccessStatusCode();
+			}
+			var visibleId = Guid.NewGuid(); var cancelledId = Guid.NewGuid();
+			await WithDbAsync(db => {
+				foreach (var id in new[] { visibleId, cancelledId })
+				{
+					var campaign = new CommunicationCampaign(Guid.NewGuid(), tenantId) {
+						AcademicYearId = Factory.SeededAcademicYearId, CampaignType = "Announcement", Title = "Push test",
+						PublishedAt = DateTimeOffset.UtcNow, Status = id == cancelledId ? CommunicationCampaignStatus.Cancelled : CommunicationCampaignStatus.Sent
+					};
+					db.AddRange(campaign, NotificationInboxItem.ForAnnouncement(id, tenantId, user, campaign.Id, campaign.Title, "Synthetic announcement", null, null));
+				}
+				return Task.CompletedTask;
+			});
+			await WithDbAsync(async db => {
+				var rows = await db.DirectMobilePushDeliveries.Where(x => x.InboxItemId == visibleId || x.InboxItemId == cancelledId).ToListAsync();
+				rows.Count.ShouldBe(4);
+				rows.ShouldAllBe(x => x.Status == NotificationDispatchState.Pending);
+			});
+			using (var scope = Factory.Services.CreateScope())
+			{
+				using var school = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
+				await scope.ServiceProvider.GetRequiredService<DirectMobilePushQueue>().RunAsync(tenantId, 20, default);
+				await scope.ServiceProvider.GetRequiredService<DirectMobilePushQueue>().RunAsync(tenantId, 20, default);
+			}
+			await WithDbAsync(async db => {
+				var visible = await db.DirectMobilePushDeliveries.Where(x => x.InboxItemId == visibleId).ToListAsync();
+				visible.Count.ShouldBe(2);
+				visible.ShouldAllBe(x => x.Status == NotificationDispatchState.ProviderAccepted && x.ProviderMessageId != null && x.AttemptNumber == 1);
+				var cancelled = await db.DirectMobilePushDeliveries.Where(x => x.InboxItemId == cancelledId).ToListAsync();
+				cancelled.Count.ShouldBe(2);
+				cancelled.ShouldAllBe(x => x.Status == NotificationDispatchState.Skipped && x.AttemptNumber == 0);
+			});
+		}
+		finally { foreach (var pair in previous) config[pair.Key] = pair.Value; }
+	}
 
 	[Fact]
 	public void The_host_resolves_one_website_push_sender_for_the_notification_queue()

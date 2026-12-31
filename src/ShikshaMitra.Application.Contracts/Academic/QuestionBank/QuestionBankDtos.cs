@@ -148,6 +148,8 @@ public class CreateUpdateQuestionDto
 
 public class QuestionSearchInput
 {
+    public string? SortBy { get; set; }
+    public bool Descending { get; set; }
     public Guid? AcademicYearId { get; set; }
     public Guid? StandardId { get; set; }
     public Guid? SubjectId { get; set; }

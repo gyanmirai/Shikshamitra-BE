@@ -47,6 +47,37 @@ public sealed class MobilePushDelivery_Tests : IDisposable
 		config.Read(tenant, Guid.NewGuid(), "Future.Module.Event").ShouldBeNull();
 	}
 
+	[Fact]
+	public async Task Every_direct_inbox_source_enqueues_each_active_installation_and_existing_dispatches_are_not_duplicated()
+	{
+		var tenantId = Guid.NewGuid(); var user = Guid.NewGuid(); var student = Guid.NewGuid(); var source = Guid.NewGuid();
+		var tenant = Substitute.For<ICurrentTenant>(); tenant.Id.Returns(tenantId);
+		var config = new FcmConfiguration(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+			["Notifications:MobilePush:Enabled"] = "true", ["Notifications:MobilePush:ProjectId"] = "stage-test",
+			["Notifications:MobilePush:CredentialPath"] = _file
+		}).Build());
+		MobilePushSubscription Device(Guid school, Guid owner) => new(Guid.NewGuid(), school, owner, Guid.NewGuid(), "protected-fixture", Now);
+		var first = Device(tenantId, user); var second = Device(tenantId, user); var disabled = Device(tenantId, user); disabled.Disable();
+		var registrations = Repository(new List<MobilePushSubscription> { first, second, disabled, Device(tenantId, Guid.NewGuid()), Device(Guid.NewGuid(), user) });
+		var rows = new List<DirectMobilePushDelivery>();
+		var handler = new DirectMobilePushInboxHandler(config, tenant, registrations, Repository(rows), new AsyncQueryableExecuter([]), SimpleGuidGenerator.Instance);
+		var items = new[] {
+			NotificationInboxItem.ForAnnouncement(Guid.NewGuid(), tenantId, user, source, "Title", "Body", null, null),
+			NotificationInboxItem.ForSchoolSchedule(Guid.NewGuid(), tenantId, user, source, "rev", "Title", "Body", "/schedule", student, "guardian"),
+			NotificationInboxItem.ForAppointment(Guid.NewGuid(), tenantId, user, student, source, "Title", "Body", "/appointments"),
+			NotificationInboxItem.ForSuggestionFeedback(Guid.NewGuid(), tenantId, user, source, "Title", "Body"),
+			NotificationInboxItem.ForTransportRequestMessage(Guid.NewGuid(), tenantId, user, student, source, "guardian", "/transport")
+		};
+		foreach (var item in items) await handler.HandleEventAsync(new EntityCreatedEventData<NotificationInboxItem>(item));
+		await handler.HandleEventAsync(new EntityCreatedEventData<NotificationInboxItem>(items[0]));
+		var existing = new NotificationInboxItem(Guid.NewGuid(), tenantId, user, Guid.NewGuid(), "Student.Attendance", source, "context", "logical", "Title", "Body", "/attendance", student);
+		await handler.HandleEventAsync(new EntityCreatedEventData<NotificationInboxItem>(existing));
+		rows.Count.ShouldBe(10);
+		foreach (var item in items)
+			rows.Where(x => x.InboxItemId == item.Id).Select(x => x.SubscriptionId).ShouldBe(new[] { first.Id, second.Id }, ignoreOrder: true);
+		rows.ShouldAllBe(x => x.Status == NotificationDispatchState.Pending && x.TenantId == tenantId);
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]

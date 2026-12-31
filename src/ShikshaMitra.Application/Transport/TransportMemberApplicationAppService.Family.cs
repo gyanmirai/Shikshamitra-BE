@@ -42,7 +42,9 @@ public partial class TransportMemberApplicationAppService
 
 		if (student.AcademicYearId != yearId || student.Status is StudentLifeCycleStatusEnum.InActive or StudentLifeCycleStatusEnum.Left)
 			throw new BusinessException(TransportErrorCodes.MemberSourceInvalid);
-		if (request.RequestedStartDate < today || !TransportPricingModelReader.CoversDate(placement.Year, request.RequestedStartDate))
+		if (request.RequestedStartDate < today ||
+			(request.ApplicationType == "StopChange" && request.RequestedStartDate == today) ||
+			!TransportPricingModelReader.CoversDate(placement.Year, request.RequestedStartDate))
 			throw new BusinessException(TransportErrorCodes.ApplicationDateInvalid);
 		if (request.ApplicationType is not ("NewEnrollment" or "StopChange" or "RouteTransfer") || request.Notes?.Length > 500)
 			throw new BusinessException(TransportErrorCodes.ApplicationInvalidStatus);

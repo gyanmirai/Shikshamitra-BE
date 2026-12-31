@@ -694,6 +694,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		await context.AddBackgroundWorkerAsync<AssignmentScheduledPublicationWorker>();
 		await context.AddBackgroundWorkerAsync<HomeworkScheduledPublicationWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationDispatchWorker>();
+		await context.AddBackgroundWorkerAsync<DirectMobilePushDispatchWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationReminderWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationHealthWorker>();
 		await context.AddBackgroundWorkerAsync<AdmissionCycleScheduleWorker>();

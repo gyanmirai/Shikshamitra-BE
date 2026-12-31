@@ -66,3 +66,20 @@ public sealed class MobilePushSubscriptionConfiguration : IEntityTypeConfigurati
 			.HasFilter("\"IsEnabled\" = true AND \"IsDeleted\" = false").HasDatabaseName("UX_MobilePush_Active_Installation");
 	}
 }
+
+public sealed class DirectMobilePushDeliveryConfiguration : IEntityTypeConfiguration<DirectMobilePushDelivery>
+{
+	public void Configure(EntityTypeBuilder<DirectMobilePushDelivery> builder)
+	{
+		NotificationMapping.Configure(builder, "DirectMobilePushDeliveries");
+		builder.Property(x => x.ProviderMessageId).HasMaxLength(256);
+		builder.Property(x => x.ErrorCode).HasMaxLength(160);
+		builder.HasIndex(x => new { x.TenantId, x.InboxItemId, x.SubscriptionId }).IsUnique().HasDatabaseName("UX_DirectPush_Inbox_Device");
+		builder.HasIndex(x => new { x.TenantId, x.Status, x.NextAttemptAt }).HasDatabaseName("IX_DirectPush_Queue");
+		builder.HasIndex(x => new { x.TenantId, x.SubscriptionId }).HasDatabaseName("IX_DirectPush_Device");
+		builder.HasOne<NotificationInboxItem>().WithMany().HasForeignKey(x => new { x.TenantId, x.InboxItemId })
+			.HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Cascade).IsRequired().HasConstraintName("FK_DirectPush_Inbox");
+		builder.HasOne<MobilePushSubscription>().WithMany().HasForeignKey(x => new { x.TenantId, x.SubscriptionId })
+			.HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Cascade).IsRequired().HasConstraintName("FK_DirectPush_Device");
+	}
+}

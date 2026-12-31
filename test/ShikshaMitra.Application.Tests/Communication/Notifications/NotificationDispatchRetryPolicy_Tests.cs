@@ -33,6 +33,20 @@ public class NotificationDispatchRetryPolicy_Tests
 		NotificationDispatchRetryPolicy.CanRequestStaffRetry(row, FailedAttempt(row)).ShouldBeFalse();
 	}
 
+	[Theory]
+	[InlineData("FcmRateLimited")]
+	[InlineData("FcmUnavailable")]
+	[InlineData("FcmInternal")]
+	public void Mobile_push_reuses_bounded_queue_retry_with_provider_retry_after(string code)
+	{
+		var now = new DateTimeOffset(2026, 12, 31, 9, 0, 0, TimeSpan.Zero);
+		var row = Reject(CommunicationChannelType.MobilePush, code, now, 1);
+		var delay = TimeSpan.FromMinutes(10);
+		NotificationDispatchRetryPolicy.ScheduleAfterRejection(row, row.IoLeaseId!.Value, now, delay, now.AddHours(1), code);
+		row.Status.ShouldBe(NotificationDispatchState.Pending);
+		row.NextAttemptAt.ShouldBe(now.Add(delay));
+	}
+
 	private static NotificationDispatch Reject(CommunicationChannelType channel, string reason, DateTimeOffset now, int number)
 	{
 		var tenant = Guid.NewGuid();

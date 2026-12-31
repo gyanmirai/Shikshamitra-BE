@@ -40,6 +40,7 @@ internal static class NotificationDispatchRetryPolicy
 		(CommunicationChannelType.Email, "SmtpTemporaryRejection") => true,
 		(CommunicationChannelType.WhatsApp, "WhatsAppRateLimited") => true,
 		(CommunicationChannelType.WebPush, "WebPushRateLimited") => true,
+		(CommunicationChannelType.MobilePush, "FcmRateLimited" or "FcmUnavailable" or "FcmInternal" or "FcmAuthenticationUnavailable") => true,
 		_ => false
 	};
 

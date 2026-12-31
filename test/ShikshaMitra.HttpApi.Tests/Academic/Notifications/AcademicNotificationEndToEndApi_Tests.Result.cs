@@ -3,6 +3,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Academic.Examination.Exams;
 using ShikshaMitra.Academic.Examination.Results;
 using ShikshaMitra.Academic.Examination.Settings;
@@ -10,6 +11,7 @@ using ShikshaMitra.Communication;
 using ShikshaMitra.Communication.Notifications;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
+using Volo.Abp.Timing;
 
 namespace ShikshaMitra.Academic.Notifications;
 
@@ -29,9 +31,19 @@ public sealed partial class AcademicNotificationEndToEndApi_Tests
 			var type = await InsertAsync(services, new ExamType(Guid.NewGuid(), School, "Result delivery exam type", null, fixture.SeededMediumId));
 			var exam = new Exam(Guid.NewGuid(), type.Id, "Result delivery exam", fixture.SeededStandardId, School);
 			exam.AddDivision(Guid.NewGuid(), sample.Division);
+			exam.AddSubject(new ExamSubject(Guid.NewGuid(), exam.Id, sample.Subject));
 			exam.ChangeStatus(ExamStatus.Completed);
 			await InsertAsync(services, exam);
-			await InsertAsync(services, new ExamResultHeader(resultId, exam.Id, sample.Division, Actor, School));
+			var workflow = new ExamMarksWorkflowState(Guid.NewGuid(), exam.Id, sample.Subject, sample.Division, School);
+			workflow.TransitionTo(ExamMarksWorkflowStatus.Published);
+			await InsertAsync(services, workflow);
+			foreach (var (student, score) in new[] { (sample.Learner, 78), (sample.OtherLearner, 74) })
+			{
+				await InsertAsync(services, new ExamMark(Guid.NewGuid(), exam.Id, student, sample.Subject,
+					sample.Division, score, false, tenantId: School));
+			}
+			await InsertAsync(services, new ExamResultHeader(resultId, exam.Id, sample.Division, Actor, School,
+				generatedOn: services.GetRequiredService<IClock>().Now));
 			await InsertAsync(services, new ExamResultDetail(Guid.NewGuid(), resultId, exam.Id, sample.Learner, sample.Division,
 				100, 78, 78, privateGrade, 2, 2, ExamStudentResultStatus.Pass, School));
 			await InsertAsync(services, new ExamResultDetail(Guid.NewGuid(), resultId, exam.Id, sample.OtherLearner, sample.Division,

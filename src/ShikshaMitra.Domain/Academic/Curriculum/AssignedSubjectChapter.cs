@@ -54,27 +54,27 @@ public class AssignedSubjectChapter : FullAuditedEntity<Guid>, IMultiTenant
 	public int? EstimatedPeriods { get; set; }
 	public int? RevisionDays { get; set; }
 	public int? BufferDays { get; set; }
-	public string? DifficultyLevel { get; set; }
-	public string? BloomLevel { get; set; }
-	public string? Tags { get; set; }
-	public string? LearningOutcomes { get; set; }
-	public string? SkillsCovered { get; set; }
-	public string? Prerequisites { get; set; }
-	public string? TeachingMethods { get; set; }
-	public string? ClassActivities { get; set; }
-	public string? CompletionCriteria { get; set; }
-	public string? TeacherNotes { get; set; }
-	public string? StudentSummary { get; set; }
+	public string? DifficultyLevel { get; private set; }
+	public string? BloomLevel { get; private set; }
+	public string? Tags { get; private set; }
+	public string? LearningOutcomes { get; private set; }
+	public string? SkillsCovered { get; private set; }
+	public string? Prerequisites { get; private set; }
+	public string? TeachingMethods { get; private set; }
+	public string? ClassActivities { get; private set; }
+	public string? CompletionCriteria { get; private set; }
+	public string? TeacherNotes { get; private set; }
+	public string? StudentSummary { get; private set; }
 	public string? ParentSummary { get; set; }
-	public string? ReferenceLinks { get; set; }
-	public string? Worksheets { get; set; }
-	public string? AudioVideoMaterials { get; set; }
-	public string? BoardDocuments { get; set; }
-	public string? AssessmentMethod { get; set; }
-	public string? QuestionTypes { get; set; }
-	public int? MarksWeightage { get; set; }
-	public string? BloomCoverage { get; set; }
-	public string? DifficultyDistribution { get; set; }
+	public string? ReferenceLinks { get; private set; }
+	public string? Worksheets { get; private set; }
+	public string? AudioVideoMaterials { get; private set; }
+	public string? BoardDocuments { get; private set; }
+	public string? AssessmentMethod { get; private set; }
+	public string? QuestionTypes { get; private set; }
+	public int? MarksWeightage { get; private set; }
+	public string? BloomCoverage { get; private set; }
+	public string? DifficultyDistribution { get; private set; }
 	public string? Visibility { get; set; }
 	public string? PublishStatus { get; set; }
 	public string? ReviewStatus { get; set; }

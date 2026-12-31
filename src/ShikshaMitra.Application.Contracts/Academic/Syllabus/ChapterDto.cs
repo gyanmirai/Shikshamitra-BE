@@ -14,38 +14,38 @@ public class ChapterDto : AuditedEntityDto<Guid>
 	public DateTimeOffset ChapterEndTime { get; set; }
 	public string? Description { get; set; }
 	public List<string> Documents { get; set; } = new();
-	public string? UnitName { get; set; }
-	public string? TermName { get; set; }
-	public string? Topic { get; set; }
-	public int? EstimatedTeachingDays { get; set; }
-	public int? EstimatedPeriods { get; set; }
-	public int? RevisionDays { get; set; }
-	public int? BufferDays { get; set; }
-	public string? DifficultyLevel { get; set; }
-	public string? BloomLevel { get; set; }
-	public string? Tags { get; set; }
-	public string? LearningOutcomes { get; set; }
-	public string? SkillsCovered { get; set; }
-	public string? Prerequisites { get; set; }
-	public string? TeachingMethods { get; set; }
-	public string? ClassActivities { get; set; }
-	public string? CompletionCriteria { get; set; }
-	public string? TeacherNotes { get; set; }
-	public string? StudentSummary { get; set; }
-	public string? ParentSummary { get; set; }
-	public string? ReferenceLinks { get; set; }
-	public string? Worksheets { get; set; }
-	public string? AudioVideoMaterials { get; set; }
-	public string? BoardDocuments { get; set; }
-	public string? AssessmentMethod { get; set; }
-	public string? QuestionTypes { get; set; }
-	public int? MarksWeightage { get; set; }
-	public string? BloomCoverage { get; set; }
-	public string? DifficultyDistribution { get; set; }
-	public string? Visibility { get; set; }
-	public string? PublishStatus { get; set; }
-	public string? ReviewStatus { get; set; }
-	public bool NotifyOnPublish { get; set; }
+	public string? UnitName { get; init; }
+	public string? TermName { get; init; }
+	public string? Topic { get; init; }
+	public int? EstimatedTeachingDays { get; init; }
+	public int? EstimatedPeriods { get; init; }
+	public int? RevisionDays { get; init; }
+	public int? BufferDays { get; init; }
+	public string? DifficultyLevel { get; init; }
+	public string? BloomLevel { get; init; }
+	public string? Tags { get; init; }
+	public string? LearningOutcomes { get; init; }
+	public string? SkillsCovered { get; init; }
+	public string? Prerequisites { get; init; }
+	public string? TeachingMethods { get; init; }
+	public string? ClassActivities { get; init; }
+	public string? CompletionCriteria { get; init; }
+	public string? TeacherNotes { get; init; }
+	public string? StudentSummary { get; init; }
+	public string? ParentSummary { get; init; }
+	public string? ReferenceLinks { get; init; }
+	public string? Worksheets { get; init; }
+	public string? AudioVideoMaterials { get; init; }
+	public string? BoardDocuments { get; init; }
+	public string? AssessmentMethod { get; init; }
+	public string? QuestionTypes { get; init; }
+	public int? MarksWeightage { get; init; }
+	public string? BloomCoverage { get; init; }
+	public string? DifficultyDistribution { get; init; }
+	public string? Visibility { get; init; }
+	public string? PublishStatus { get; init; }
+	public string? ReviewStatus { get; init; }
+	public bool NotifyOnPublish { get; init; }
 	public int ProgressPercentage { get; set; }
 	public string? CoverageStatus { get; set; }
 	public string? LessonPlanStatus { get; set; }

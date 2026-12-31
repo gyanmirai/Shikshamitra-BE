@@ -65,7 +65,7 @@ public class StudentHodAcademicProgressReader(IRepository<AssignedSubjectChapter
 		return paths.ToDictionary(path => path.Key, path =>
 		{
 			var statuses = bySubject[path.AssignedSubjectId].Select(chapter => (Chapter: chapter,
-				Status: ChapterProgressAppService.CalculateChapterStatus(latest.GetValueOrDefault((chapter.Id, path.DivisionId)),
+				Status: ChapterProgressSchedule.CalculateChapterStatus(latest.GetValueOrDefault((chapter.Id, path.DivisionId)),
 					chapter.ChapterStartTime == default ? null : chapter.ChapterStartTime.UtcDateTime,
 					chapter.ChapterEndTime == default ? null : chapter.ChapterEndTime.UtcDateTime))).ToList();
 			var behind = statuses.Where(item => item.Status == "Delayed").OrderBy(item => item.Chapter.ChapterNumber)

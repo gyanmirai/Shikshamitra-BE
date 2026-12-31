@@ -49,6 +49,7 @@ public sealed partial class FeeSettingsPerformanceApi_Tests
 		public required Guid MetadataId { get; init; }
 		public required Guid CollectionPolicyId { get; init; }
 		public required Guid CollectionVersionId { get; init; }
+		public required Guid RefundPolicyId { get; init; }
 		public required Guid ProrationPolicyId { get; init; }
 		public required Guid ProrationVersionId { get; init; }
 		public required DateTime Start { get; init; }
@@ -130,6 +131,14 @@ public sealed partial class FeeSettingsPerformanceApi_Tests
 		var collectionVersion = new FinancePolicyVersion(Guid.NewGuid(), TenantId, "collection", collection.Id, year,
 			collection.Version, collection.PolicyName, collection.Status.ToString(), collection.ToSnapshot().Serialize(),
 			"created", "Benchmark fixture");
+		var refund = new RefundPolicy(Guid.NewGuid(), TenantId, year, new RefundPolicyUpdateModel(
+			"Benchmark refund", "BENCH-REF", null, RefundPolicyStatus.Active,
+			false, RefundFeeHeadScope.AllFeeHeads, [], true, true, true, RefundAmountMode.RemainingPaidAmount,
+			null, null, null, null, RoundingMethodType.None, RefundDeductionType.None, null, null, null,
+			[RefundPayoutMethod.Cash], null));
+		var refundVersion = new FinancePolicyVersion(Guid.NewGuid(), TenantId, "refund", refund.Id, year,
+			refund.Version, refund.PolicyName, refund.Status.ToString(), JsonSerializer.Serialize(refund.ToSnapshot()),
+			"created", "Benchmark fixture");
 		var proration = new ProrationPolicy(Guid.NewGuid(), TenantId, year, new ProrationPolicyUpdateModel(
 			"Benchmark proration", "BENCH-PRO", null, ProrationPolicyStatus.Active, false,
 			[new ProrationPolicyRuleModel(Guid.NewGuid(), heads[0][0].Id, ProrationRuleType.Daily,
@@ -138,8 +147,9 @@ public sealed partial class FeeSettingsPerformanceApi_Tests
 			proration.Version, proration.PolicyName, proration.Status.ToString(),
 			JsonSerializer.Serialize(proration.ToSnapshot()), "created", "Benchmark fixture");
 		await services.GetRequiredService<IRepository<CollectionPolicy, Guid>>().InsertAsync(collection);
+		await services.GetRequiredService<IRepository<RefundPolicy, Guid>>().InsertAsync(refund);
 		await services.GetRequiredService<IRepository<ProrationPolicy, Guid>>().InsertAsync(proration);
-		await services.GetRequiredService<IRepository<FinancePolicyVersion, Guid>>().InsertManyAsync([collectionVersion, prorationVersion]);
+		await services.GetRequiredService<IRepository<FinancePolicyVersion, Guid>>().InsertManyAsync([collectionVersion, refundVersion, prorationVersion]);
 
 		var metadata = new FeeStructureMetadata(Guid.NewGuid(), TenantId, year, board.Id,
 			Factory.SeededMediumId, books[0].Id, "Benchmark fee structure metadata");
@@ -194,7 +204,7 @@ public sealed partial class FeeSettingsPerformanceApi_Tests
 		await services.GetRequiredService<IRepository<DueFee, Guid>>().InsertManyAsync(dues);
 
 		var targetYears = new List<Guid>();
-		for (var i = 0; i <= Samples; i++)
+		for (var i = 0; i <= Samples + 1; i++)
 		{
 			var target = await services.GetRequiredService<AcademicYearManager>().CreateAsync(
 				$"Benchmark target {i:D2}", start.AddYears(i + 2), end.AddYears(i + 2));
@@ -213,7 +223,7 @@ public sealed partial class FeeSettingsPerformanceApi_Tests
 			IncomeId = income.Id, AccountId = account.Id, Categories = categories, Heads = heads,
 			Charges = charges, Concessions = concessions, Books = books, Terms = terms, Structures = structures,
 			DeleteDrafts = deleteDrafts, MetadataId = metadata.Id, CollectionPolicyId = collection.Id,
-			CollectionVersionId = collectionVersion.Id, ProrationPolicyId = proration.Id,
+			CollectionVersionId = collectionVersion.Id, RefundPolicyId = refund.Id, ProrationPolicyId = proration.Id,
 			ProrationVersionId = prorationVersion.Id, Start = start, End = end, TargetYears = targetYears.ToArray()
 		};
 	}

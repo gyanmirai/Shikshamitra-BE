@@ -3,6 +3,7 @@ using ShikshaMitra.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.Concessions;
 using ShikshaMitra.Finance.Fees.Settings.ConcessionType;
 using ShikshaMitra.Finance.Fees.Settings.ConcessionType.Dtos;
+using ShikshaMitra.Finance.Fees.Settings.ConcessionTypes;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
@@ -16,6 +17,7 @@ using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Volo.Abp;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -27,6 +29,55 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 public class ConcessionTypeAppService_Tests :
 	ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
+	[Fact]
+	public async Task Create_Still_Rejects_Duplicate_Name_And_Foreign_Academic_Year()
+	{
+		var tenant = GetRequiredService<ICurrentTenant>();
+		var tenantId = Guid.NewGuid();
+		var start = new DateTime(2026, 4, 1);
+		var year = new AcademicYear(Guid.NewGuid(), tenantId, "Concession validation year", start, start.AddYears(1).AddDays(-1));
+		var service = GetRequiredService<IConcessionTypeAppService>();
+		var input = new ConcessionTypeRequest { Name = "  Sibling Discount  ", Documents = [] };
+		using (tenant.Change(tenantId))
+		{
+			await GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(year, autoSave: true);
+			await GetRequiredService<IRepository<ConcessionTypeEntity, Guid>>().InsertAsync(
+				new ConcessionTypeEntity(Guid.NewGuid(), tenantId, year.Id, "Sibling Discount"), autoSave: true);
+			var duplicate = await Assert.ThrowsAsync<BusinessException>(() => service.CreateAsync(year.Id, input));
+			Assert.Equal(ConcessionTypeErrorCodes.DuplicateName, duplicate.Code);
+		}
+
+		using (tenant.Change(Guid.NewGuid()))
+			await Assert.ThrowsAsync<EntityNotFoundException>(() => service.CreateAsync(year.Id, input));
+	}
+
+	[Fact]
+	public async Task Version_History_Preserves_Legacy_Creation_And_Rejects_Foreign_Tenant()
+	{
+		var tenant = GetRequiredService<ICurrentTenant>();
+		var repository = GetRequiredService<IRepository<ConcessionTypeEntity, Guid>>();
+		var service = GetRequiredService<IConcessionTypeAppService>();
+		var tenantId = Guid.NewGuid();
+		var id = Guid.NewGuid();
+		using (tenant.Change(tenantId))
+		{
+			await repository.InsertAsync(new ConcessionTypeEntity(id, tenantId, Guid.NewGuid(), "Legacy concession"), autoSave: true);
+			var history = await service.GetVersionHistoryAsync(id);
+			Assert.Equal(1, history.TotalCount);
+			var creation = Assert.Single(history.Items);
+			Assert.Equal(id, creation.Id);
+			Assert.Equal(1, creation.VersionNumber);
+			Assert.Equal("created", creation.ChangeAction);
+			Assert.Empty(creation.ChangedFields);
+			var nextPage = await service.GetVersionHistoryAsync(id, skipCount: 1, maxResultCount: 1);
+			Assert.Equal(1, nextPage.TotalCount);
+			Assert.Empty(nextPage.Items);
+		}
+
+		using (tenant.Change(Guid.NewGuid()))
+			await Assert.ThrowsAsync<EntityNotFoundException>(() => service.GetVersionHistoryAsync(id));
+	}
+
 	[Fact]
 	public async Task Version_Choices_Update_Scoped_Displays_And_Preserve_Pending_Request_Snapshots()
 	{

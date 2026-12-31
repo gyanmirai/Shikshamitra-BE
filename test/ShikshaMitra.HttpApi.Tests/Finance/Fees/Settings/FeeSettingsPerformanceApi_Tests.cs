@@ -62,9 +62,9 @@ public sealed partial class FeeSettingsPerformanceApi_Tests(
 	}
 
 	[FeeSettingsCategoryPerformanceFact]
-	public async Task Fee_category_first_page_meets_the_local_PostgreSQL_target()
+	public async Task Fee_category_first_page_and_writes_meet_the_local_PostgreSQL_target()
 	{
-		await SeedAsync();
+		var data = await SeedAsync();
 		var year = Factory.SeededAcademicYearId;
 		// Reproduce navigation in an already authenticated app without opening the fee-category page first.
 		using var control = await Client.GetAsync($"{Charges}?academicYearId={year}&pageSize=1");
@@ -75,6 +75,7 @@ public sealed partial class FeeSettingsPerformanceApi_Tests(
 				status == HttpStatusCode.OK && JsonSerializer.Deserialize<FeeCategoryListResponse>(content, JsonOptions) is { TotalCount: 64 } page &&
 				page.Items.Count == 10 && page.Items.All(category => category.FeeHeads.Count == 5),
 			requireFirstUnderTarget: true);
+		await MeasureCategoryWritesAsync(data, requireFirstUnderTarget: true);
 		failures.ShouldBeEmpty("first request or warm performance failed: " + string.Join(Environment.NewLine, failures));
 	}
 
@@ -104,11 +105,7 @@ public sealed partial class FeeSettingsPerformanceApi_Tests(
 	private async Task ReadScenariosAsync(Dataset d)
 	{
 		var year = Factory.SeededAcademicYearId;
-		var standard = Factory.SeededStandardId;
 		var board = Factory.SeededBoardId;
-		var workspace = $"feeStructureMetadataId={d.MetadataId}&standardId={standard}";
-		var structure = d.Structures[0].Id;
-		var term = d.Terms[0].Id;
 		await Read(Charges, _ => $"{Charges}?academicYearId={year}&pageSize=20");
 		await Read(Charges + "/{chargeCategoryId}", i => $"{Charges}/{d.Charges[i].Id}");
 		await Read(Charges + "/{chargeCategoryId:guid}/usage", i => $"{Charges}/{d.Charges[i].Id}/usage");
@@ -124,23 +121,9 @@ public sealed partial class FeeSettingsPerformanceApi_Tests(
 		await Read(Heads + "/active", _ => $"{Heads}/active?academicYearId={year}");
 		await Read(Heads + "/{id}", i => $"{Heads}/{d.Heads[i][0].Id}");
 		await Read("/api/fee-head-modules", _ => "/api/fee-head-modules");
-		await Read(Structures + "/summaries", _ => $"{Structures}/summaries?standardId={standard}");
-		await Read(Structures + "/{id:guid}", i => $"{Structures}/{d.Structures[i].Id}");
-		await Read(Structures + "/catalogue", _ => $"{Structures}/catalogue?{workspace}");
-		await Read(Structures + "/term-schedule", _ => $"{Structures}/term-schedule?{workspace}&paymentTermId={term}&versionId={d.TermVersionId}");
-		await Read(Structures, _ => $"{Structures}?standardId={standard}");
-		await Read(Structures + "/academic-year-months", _ => $"{Structures}/academic-year-months?academicYearId={year}");
-		await Read(Structures + "/context", _ => $"{Structures}/context?{workspace}");
-		await Read(Structures + "/{id}/copy-policies", _ => $"{Structures}/{structure}/copy-policies?{workspace}");
-		await Read(Structures + "/settings", _ => $"{Structures}/settings?{workspace}");
-		await Read(Metadata, _ => $"{Metadata}?academicYearId={year}&pageSize=20");
-		await Read(Terms, _ => $"{Terms}?academicYearId={year}&boardId={board}&maxResultCount=20");
-		await Read(Terms + "/{paymentTermId}/usage", _ => $"{Terms}/{term}/usage");
-		await Read(Terms + "/default-impact", _ => $"{Terms}/default-impact?academicYearId={year}&boardId={board}");
-		await Read(Terms + "/{paymentTermId}", i => $"{Terms}/{d.Terms[i].Id}");
-		await Read(Terms + "/{paymentTermId}/versions", i => $"{Terms}/{d.Terms[i].Id}/versions?maxResultCount=20");
-		await Read(Terms + "/{paymentTermId}/impact-preview", _ => $"{Terms}/{term}/impact-preview");
-		await Read(Terms + "/fee-structure-schedule-preview/{feeStructureId}", i => $"{Terms}/fee-structure-schedule-preview/{d.Structures[i].Id}");
+		await MeasureStructureReadsAsync(d);
+		await MeasurePaymentTermListAsync();
+		await MeasurePaymentTermReadsAsync(d);
 		await Read(Books, _ => $"{Books}?academicYearId={year}&pageSize=20");
 		await Read(Books + "/{receiptBookId}", i => $"{Books}/{d.Books[i].Id}");
 
@@ -158,9 +141,6 @@ public sealed partial class FeeSettingsPerformanceApi_Tests(
 		await Measure(HttpMethod.Get, Categories, _ => Request(HttpMethod.Get,
 			$"{Categories}?academicYearId={year}&pageSize=20&sortBy=name&sortDirection=asc"),
 			ReadConcurrency, scenario: "first page with referenced category");
-		await Measure(HttpMethod.Get, Terms, _ => Request(HttpMethod.Get,
-			$"{Terms}?academicYearId={year}&boardId={board}&search=Benchmark%20term%2000&maxResultCount=20"),
-			ReadConcurrency, scenario: "referenced term");
 	}
 
 	private Task Read(string route, Func<int, string> actual) =>
@@ -226,8 +206,8 @@ public sealed partial class FeeSettingsPerformanceApi_Tests(
 				return sorted[(int)Math.Ceiling(sorted.Length * percentile) - 1];
 			}
 			var p95 = P(s => s.Elapsed, .95);
-			output.WriteLine($"{label}: first={first.Elapsed:F1}ms first-db={first.Db:F1}ms first-queries={first.QueryCount}; n={Samples} concurrency={concurrency} errors={errors}; " +
-				$"p50={P(s => s.Elapsed, .50):F1}ms p95={p95:F1}ms p99={P(s => s.Elapsed, .99):F1}ms app-p95={P(s => s.App, .95):F1}ms " +
+			output.WriteLine($"{label}: first={first.Elapsed:F1}ms first-app={first.App:F1}ms first-db={first.Db:F1}ms first-db-open={first.DbOpen:F1}ms first-queries={first.QueryCount}; n={Samples} concurrency={concurrency} errors={errors}; " +
+				$"p50={P(s => s.Elapsed, .50):F1}ms p95={p95:F1}ms p99={P(s => s.Elapsed, .99):F1}ms max={samples.Max(s => s.Elapsed):F1}ms app-p95={P(s => s.App, .95):F1}ms " +
 				$"db-p95={P(s => s.Db, .95):F1}ms db-open-p95={P(s => s.DbOpen, .95):F1}ms queries-p95={P(s => s.QueryCount, .95):F0}");
 			if (errors != 0 || p95 >= TargetMilliseconds || (requireFirstUnderTarget && first.Elapsed >= TargetMilliseconds))
 				failures.Add($"{label}: errors={errors}, first={first.Elapsed:F1}ms, p95={p95:F1}ms");

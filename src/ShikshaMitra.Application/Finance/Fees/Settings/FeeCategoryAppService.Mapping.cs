@@ -16,22 +16,33 @@ public partial class FeeCategoryAppService
 		IReadOnlyDictionary<Guid, AccountHead> AccountHeads,
 		IReadOnlyDictionary<Guid, FeeHeadDependenciesDto> Dependencies);
 
-	private async Task<CategoryResponseContext> LoadResponseContextAsync(IReadOnlyCollection<FeeHead> heads)
+	private async Task<CategoryResponseContext> LoadResponseContextAsync(IReadOnlyCollection<FeeHead> heads,
+		IReadOnlyDictionary<Guid, TransactionCategory>? validatedIncomeCategories = null,
+		IReadOnlySet<Guid>? newHeadIds = null)
 	{
 		if (heads.Count == 0) return new(new Dictionary<Guid, TransactionCategory>(),
 			new Dictionary<Guid, AccountHead>(), new Dictionary<Guid, FeeHeadDependenciesDto>());
 		var incomeIds = heads.Select(x => x.IncomeCategoryId).Distinct().ToArray();
-		var incomeCategories = await incomeCategoryRepository.GetListAsync(x => Enumerable.Contains(incomeIds, x.Id));
-		var accountIds = incomeCategories.Where(x => x.DefaultAccountHeadId.HasValue)
+		var incomeCategories = validatedIncomeCategories ??
+			(await incomeCategoryRepository.GetListAsync(x => Enumerable.Contains(incomeIds, x.Id))).ToDictionary(x => x.Id);
+		var accountIds = incomeCategories.Values.Where(x => x.DefaultAccountHeadId.HasValue)
 			.Select(x => x.DefaultAccountHeadId!.Value).Distinct().ToArray();
 		var accounts = accountIds.Length == 0 ? new List<AccountHead>() :
 			await accountHeadRepository.GetListAsync(x => Enumerable.Contains(accountIds, x.Id));
-		var dependencies = await dependencyQuery.GetAsync(heads.Select(x => x.Id));
-		return new(incomeCategories.ToDictionary(x => x.Id), accounts.ToDictionary(x => x.Id), dependencies);
+		var dependencies = await dependencyQuery.GetAsync(heads.Where(x => newHeadIds?.Contains(x.Id) != true).Select(x => x.Id));
+		if (newHeadIds != null)
+		{
+			// Server-generated heads have no downstream references before their first commit.
+			foreach (var id in newHeadIds)
+				dependencies.Add(id, new FeeHeadDependenciesDto());
+		}
+		return new(incomeCategories, accounts.ToDictionary(x => x.Id), dependencies);
 	}
 
-	private async Task<FeeCategoryResponse> MapToResponseAsync(FeeCategory category, List<FeeHead> heads)
-		=> MapToResponse(category, heads, await LoadResponseContextAsync(heads));
+	private async Task<FeeCategoryResponse> MapToResponseAsync(FeeCategory category, List<FeeHead> heads,
+		IReadOnlyDictionary<Guid, TransactionCategory>? validatedIncomeCategories = null,
+		IReadOnlySet<Guid>? newHeadIds = null)
+		=> MapToResponse(category, heads, await LoadResponseContextAsync(heads, validatedIncomeCategories, newHeadIds));
 
 	// Mapping performs no database reads: one context serves the entire requested page.
 	private FeeCategoryResponse MapToResponse(FeeCategory category, IEnumerable<FeeHead> heads,

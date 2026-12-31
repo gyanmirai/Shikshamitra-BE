@@ -41,4 +41,7 @@ public sealed class BankActivityFact
 public interface IBankActivityQuerySource
 {
 	Task<IQueryable<BankActivityFact>> QueryAsync(Guid? tenantId, Guid academicYearId, Guid bankId);
+	Task<IQueryable<BankActivityFact>> QueryConstituentMovementsAsync(Guid? tenantId, Guid academicYearId, Guid bankId)
+		=> QueryAsync(tenantId, academicYearId, bankId);
+	Task<bool> MayHavePooledDepositsAsync(Guid? tenantId, Guid academicYearId) => Task.FromResult(true);
 }

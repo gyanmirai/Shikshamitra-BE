@@ -67,10 +67,13 @@ public partial class BankAccountAppService(
 		{
 			throw conflict;
 		}
-		await SaveDocumentAsync(entity.Id, input.Document, remove: false);
+		var document = await SaveDocumentAsync(entity.Id, input.Document, remove: false, isNew: true);
 		await AuditBankAccountAsync(entity, FinanceAuditActions.Create,
 			input.Document != null ? "Bank account created with a supporting document." : null);
-		return await MapAsync(entity, includeSensitive: true);
+		// This ID was generated and inserted in the current transaction and has no downstream uses.
+		var response = Map(entity, includeSensitive: true, headName: null, used: false);
+		response.Document = document;
+		return response;
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.View)]
@@ -108,7 +111,9 @@ public partial class BankAccountAppService(
 	{
 		var entity = await bankAccountRepository.GetAsync(id);
 		await EnsureScopeAsync(entity.AcademicYearId);
-		return await MapAsync(entity, includeSensitive: true);
+		var response = await MapAsync(entity, includeSensitive: true);
+		response.Document = await ReadDocumentInfoAsync(entity.Id);
+		return response;
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.View)]
@@ -134,7 +139,8 @@ public partial class BankAccountAppService(
 		var accountNumber = input.AccountNumber.Trim();
 		var ifscCode = input.IfscCode.Trim();
 		var upiId = string.IsNullOrWhiteSpace(input.UpiId) ? null : input.UpiId.Trim();
-		if (await IsUsedAsync(id) &&
+		var used = await IsUsedAsync(id);
+		if (used &&
 			(!string.Equals(entity.AccountNumber, accountNumber, StringComparison.Ordinal) ||
              !string.Equals(entity.IfscCode, ifscCode, StringComparison.OrdinalIgnoreCase) ||
              !string.Equals(entity.UpiId, upiId, StringComparison.OrdinalIgnoreCase)))
@@ -158,11 +164,14 @@ public partial class BankAccountAppService(
 		{
 			throw conflict;
 		}
-		await SaveDocumentAsync(entity.Id, input.Document, input.RemoveDocument);
+		var document = await SaveDocumentAsync(entity.Id, input.Document, input.RemoveDocument);
 		await AuditBankAccountAsync(entity, FinanceAuditActions.Update,
 			input.Document != null ? "Bank account settings and supporting document updated." :
 			input.RemoveDocument ? "Bank account settings updated and supporting document removed." : null);
-		return await MapAsync(entity, includeSensitive: true);
+		var response = await MapAsync(entity, includeSensitive: true, used);
+		response.Document = input.Document == null && !input.RemoveDocument
+			? await ReadDocumentInfoAsync(entity.Id) : document;
+		return response;
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.ChangeStatus)]
@@ -246,29 +255,69 @@ public partial class BankAccountAppService(
 	private Task EnsureScopeAsync(Guid academicYearId) =>
 		financeScopeAccessService.EnsureAcademicContextAccessibleAsync(academicYearId, null, null, null, null);
 
-	private async Task<bool> IsUsedAsync(Guid id) =>
-		await refundRequestRepository.AnyAsync(x => x.Settlements.Any(s => s.BankAccountId == id)) ||
-		await refundAccountingRepository.AnyAsync(x => x.BankAccountId == id) ||
-		await destinationRuleRepository.AnyAsync(x => x.BankAccountId == id) ||
-        await refundPolicies.AnyAsync(x => x.DefaultPayingBankAccountId == id) ||
-        await refundRequestRepository.AnyAsync(x => x.PayingBankAccountId == id) ||
-        await payments.AnyAsync(x => x.BankAccountId == id) ||
-        await transactions.AnyAsync(x => x.BankAccountId == id) ||
-        await cashCollections.AnyAsync(x => x.BankAccountId == id) ||
-        await policyVersions.AnyAsync(x=>x.SnapshotJson.Contains(id.ToString()));
+	private static readonly string[] DirectUsageAreas =
+	[
+		"Refund settlements", "Refund requests", "Refund accounting entries", "Payment destination rules",
+		"Refund policies", "Fee payments", "Account transactions", "Cash collections"
+	];
+	private sealed class BankUsageReference
+	{
+		public Guid BankId { get; init; }
+		public int Area { get; init; }
+	}
+
+	private static IQueryable<BankUsageReference> ReferencesInPage(IQueryable<Guid?> references, Guid[] ids, int area) =>
+		references.Where(id => id.HasValue && Enumerable.Contains(ids, id.Value))
+			.Select(id => new BankUsageReference { BankId = id!.Value, Area = area }).Distinct();
+
+	private async Task<IQueryable<BankUsageReference>> DirectUsageReferencesAsync(Guid[] ids)
+	{
+		var requests = await refundRequestRepository.GetQueryableAsync();
+		return ReferencesInPage(requests.SelectMany(x => x.Settlements).Select(x => (Guid?)x.BankAccountId), ids, 0)
+			.Concat(ReferencesInPage(requests.Select(x => (Guid?)x.PayingBankAccountId), ids, 1))
+			.Concat(ReferencesInPage((await refundAccountingRepository.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, 2))
+			.Concat(ReferencesInPage((await destinationRuleRepository.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, 3))
+			.Concat(ReferencesInPage((await refundPolicies.GetQueryableAsync()).Select(x => (Guid?)x.DefaultPayingBankAccountId), ids, 4))
+			.Concat(ReferencesInPage((await payments.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, 5))
+			.Concat(ReferencesInPage((await transactions.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, 6))
+			.Concat(ReferencesInPage((await cashCollections.GetQueryableAsync()).Select(x => x.BankAccountId), ids, 7));
+	}
+
+	private async Task<bool> IsUsedAsync(Guid id)
+	{
+		// An existence check does not need the usage-area projection used by the list.
+		var requests = await refundRequestRepository.GetQueryableAsync();
+		var references = requests.Where(x => x.Settlements.Any(s => s.BankAccountId == id)).Select(x => x.Id)
+			.Concat((await refundAccountingRepository.GetQueryableAsync()).Where(x => x.BankAccountId == id).Select(x => x.Id))
+			.Concat((await destinationRuleRepository.GetQueryableAsync()).Where(x => x.BankAccountId == id).Select(x => x.Id))
+			.Concat((await refundPolicies.GetQueryableAsync()).Where(x => x.DefaultPayingBankAccountId == id).Select(x => x.Id))
+			.Concat(requests.Where(x => x.PayingBankAccountId == id).Select(x => x.Id))
+			.Concat((await payments.GetQueryableAsync()).Where(x => x.BankAccountId == id).Select(x => x.Id))
+			.Concat((await transactions.GetQueryableAsync()).Where(x => x.BankAccountId == id).Select(x => x.Id))
+			.Concat((await cashCollections.GetQueryableAsync()).Where(x => x.BankAccountId == id).Select(x => x.Id));
+		return await AsyncExecuter.AnyAsync(references) ||
+			await policyVersions.AnyAsync(x => x.SnapshotJson.Contains(id.ToString()));
+	}
 
 	private async Task EnsureUniqueAsync(Guid academicYearId, string code, Guid? accountHeadId,
 		string accountNumber, Guid? excludingId = null)
 	{
 		var normalizedCode = AccountSettingConsts.NormalizeCode(code);
-		if (await bankAccountRepository.AnyAsync(x => x.AcademicYearId == academicYearId &&
-			x.NormalizedCode == normalizedCode && (!excludingId.HasValue || x.Id != excludingId.Value)))
+		var query = (await bankAccountRepository.GetQueryableAsync()).Where(x => x.AcademicYearId == academicYearId &&
+			(!excludingId.HasValue || x.Id != excludingId.Value));
+		var conflicts = await AsyncExecuter.ToListAsync(query.Where(x => x.NormalizedCode == normalizedCode ||
+			(accountHeadId.HasValue && x.AccountHeadId == accountHeadId) || x.AccountNumber == accountNumber)
+			.Select(x => new
+			{
+				Code = x.NormalizedCode == normalizedCode,
+				Head = accountHeadId.HasValue && x.AccountHeadId == accountHeadId,
+				Number = x.AccountNumber == accountNumber
+			}));
+		if (conflicts.Any(x => x.Code))
 			throw new BusinessException(AccountSettingErrorCodes.DuplicateCode).WithData("Code", code);
-		if (accountHeadId.HasValue && await bankAccountRepository.AnyAsync(x => x.AcademicYearId == academicYearId &&
-			x.AccountHeadId == accountHeadId && (!excludingId.HasValue || x.Id != excludingId.Value)))
+		if (conflicts.Any(x => x.Head))
 			throw new BusinessException(AccountSettingErrorCodes.BankAccountHeadAlreadyAssigned);
-		if (await bankAccountRepository.AnyAsync(x => x.AcademicYearId == academicYearId &&
-			x.AccountNumber == accountNumber && (!excludingId.HasValue || x.Id != excludingId.Value)))
+		if (conflicts.Any(x => x.Number))
 			throw new BusinessException(AccountSettingErrorCodes.DuplicateName).WithData("Field", "AccountNumber");
 	}
 
@@ -294,12 +343,10 @@ public partial class BankAccountAppService(
 		return null;
 	}
 
-	private async Task<BankAccountResponse> MapAsync(BankAccount entity, bool includeSensitive)
+	private async Task<BankAccountResponse> MapAsync(BankAccount entity, bool includeSensitive, bool? used = null)
 	{
 		var head = entity.AccountHeadId.HasValue ? await accountHeadRepository.FindAsync(entity.AccountHeadId.Value) : null;
-		var response = Map(entity, includeSensitive, head?.Name, await IsUsedAsync(entity.Id));
-		if (includeSensitive) response.Document = await ReadDocumentInfoAsync(entity.Id);
-		return response;
+		return Map(entity, includeSensitive, head?.Name, used ?? await IsUsedAsync(entity.Id));
 	}
 
 	private static BankAccountResponse Map(BankAccount entity, bool includeSensitive, string? headName, bool used) => new BankAccountResponse
@@ -325,21 +372,15 @@ public partial class BankAccountAppService(
         if (rows.Count == 0) return [];
         var ids = rows.Select(x => x.Id).ToArray();
         var usage = new Dictionary<Guid, List<string>>();
-        void Record(HashSet<Guid> idsWithUsage, string label) =>
-            SettingsUsageBatch.Record(usage, idsWithUsage, label);
-        var requests = await refundRequestRepository.GetQueryableAsync();
-        Record(await SettingsUsageBatch.ReadAsync(requests.SelectMany(x => x.Settlements).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Refund settlements");
-        Record(await SettingsUsageBatch.ReadAsync(requests.Select(x => (Guid?)x.PayingBankAccountId), ids, AsyncExecuter), "Refund requests");
-        Record(await SettingsUsageBatch.ReadAsync((await refundAccountingRepository.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Refund accounting entries");
-        Record(await SettingsUsageBatch.ReadAsync((await destinationRuleRepository.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Payment destination rules");
-        Record(await SettingsUsageBatch.ReadAsync((await refundPolicies.GetQueryableAsync()).Select(x => (Guid?)x.DefaultPayingBankAccountId), ids, AsyncExecuter), "Refund policies");
-        Record(await SettingsUsageBatch.ReadAsync((await payments.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Fee payments");
-        Record(await SettingsUsageBatch.ReadAsync((await transactions.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Account transactions");
-        Record(await SettingsUsageBatch.ReadAsync((await cashCollections.GetQueryableAsync()).Select(x => x.BankAccountId), ids, AsyncExecuter), "Cash collections");
-        Record(await SettingsUsageBatch.ReadPolicyUsageAsync(await policyVersions.GetQueryableAsync(), ids, AsyncExecuter), "Saved policy versions");
+        var references = await AsyncExecuter.ToListAsync(await DirectUsageReferencesAsync(ids));
+        foreach (var area in references.GroupBy(reference => reference.Area).OrderBy(group => group.Key))
+            SettingsUsageBatch.Record(usage, area.Select(reference => reference.BankId), DirectUsageAreas[area.Key]);
+        SettingsUsageBatch.Record(usage, await SettingsUsageBatch.ReadPolicyUsageAsync(await policyVersions.GetQueryableAsync(), ids, AsyncExecuter), "Saved policy versions");
         var headIds = rows.Where(x => x.AccountHeadId.HasValue).Select(x => x.AccountHeadId!.Value).Distinct().ToArray();
-        var heads = await AsyncExecuter.ToListAsync((await accountHeadRepository.GetQueryableAsync()).Where(x => Enumerable.Contains(headIds, x.Id)).Select(x => new { x.Id, x.Name }));
-        var names = heads.ToDictionary(x => x.Id, x => x.Name);
+        var names = headIds.Length == 0 ? new Dictionary<Guid, string>() :
+            (await AsyncExecuter.ToListAsync((await accountHeadRepository.GetQueryableAsync())
+                .Where(x => Enumerable.Contains(headIds, x.Id)).Select(x => new { x.Id, x.Name })))
+            .ToDictionary(x => x.Id, x => x.Name);
         return rows.Select(row =>
         {
             var areas = usage.GetValueOrDefault(row.Id) ?? [];

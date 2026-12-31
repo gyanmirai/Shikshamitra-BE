@@ -4,7 +4,11 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Reflection;
+using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Finance.Accounts.BankActivity;
+using ShikshaMitra.Finance.Accounts.Settings.Dtos;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -18,6 +22,15 @@ namespace ShikshaMitra.Finance.Accounts;
 [TestModule(TestTraits.Modules.Finance)]
 public class BankAccountActivityApi_Tests(FinanceRoutingApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
+	[Fact]
+	public void Bank_document_content_validates_the_whole_file_without_traversing_bytes()
+	{
+		var metadata = Factory.Services.GetRequiredService<IModelMetadataProvider>()
+			.GetMetadataForType(typeof(BankAccountDocumentUpload)).Properties[nameof(BankAccountDocumentUpload.Content)]!;
+		metadata.ValidateChildren.ShouldBeFalse();
+		metadata.ValidatorMetadata.OfType<RequiredAttribute>().ShouldHaveSingleItem();
+		metadata.ValidatorMetadata.OfType<MaxLengthAttribute>().ShouldHaveSingleItem().Length.ShouldBe(5 * 1024 * 1024);
+	}
 	[Theory]
 	[InlineData("Finance.Accounts.IncomeTracking.View")]
 	[InlineData("Finance.Accounts.Settings.BankAccount.Add")]

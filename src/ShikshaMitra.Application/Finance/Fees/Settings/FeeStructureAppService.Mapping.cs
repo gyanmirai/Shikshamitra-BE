@@ -27,6 +27,7 @@ using ShikshaMitra.Finance.Fees.Settings.PaymentTerms.Dtos;
 
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
+using ShikshaMitra.TenantSettings.Standards;
 
 using Volo.Abp;
 
@@ -56,17 +57,9 @@ public partial class FeeStructureAppService
 
 	{
 
-		// Scalar projection avoids the academic hierarchy's circular auto-includes.
+		// A bounded scalar projection avoids recursive academic includes and keeps the prepared query shape identical.
 
-		var scope = await AsyncExecuter.SingleOrDefaultAsync((await standardRepository.GetQueryableAsync())
-
-			.Where(x => x.Id == id).Select(x => new StructureScope(
-
-				x.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId,
-
-				x.EducationMediumStage.EducationMedium.EducationBoardId,
-
-				x.EducationMediumStage.EducationMediumId, x.EducationMediumStageId, x.Id, null, x.Name)))
+		var scope = (await AsyncExecuter.ToListAsync(StandardScopeQuery(await standardRepository.GetQueryableAsync(), id))).SingleOrDefault()
 
 			?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(ShikshaMitra.TenantSettings.Standards.Standard), id);
 
@@ -75,6 +68,12 @@ public partial class FeeStructureAppService
 		return scope;
 
 	}
+
+	private static IQueryable<StructureScope> StandardScopeQuery(IQueryable<Standard> standards, Guid standardId) =>
+		standards.Where(x => x.Id == standardId).Take(2).Select(x => new StructureScope(
+			x.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId,
+			x.EducationMediumStage.EducationMedium.EducationBoardId,
+			x.EducationMediumStage.EducationMediumId, x.EducationMediumStageId, x.Id, null, x.Name));
 
 
 

@@ -13,6 +13,7 @@ using ShikshaMitra.Finance.Fees.Settings.Dtos;
 using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms.Dtos;
+using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 using Shouldly;
@@ -176,6 +177,58 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 			result.Schedules.Single().AnnualAmount.ShouldBe(1000m);
 			db.ChangeTracker.Entries<FinancePolicyVersion>().ShouldNotContain(x => x.Entity.PolicyId == unrelated,
 				"an unrelated policy snapshot must not be materialized for this structure's validation");
+		});
+	}
+
+	[Fact]
+	public async Task Metadata_generation_batches_existing_lookup_and_is_idempotent_on_retry()
+	{
+		using var reviewer = Reviewer();
+		using var tenant = _currentTenant.Change(TestTenantId);
+		var (year, _, metadataId, _) = await SeedStandardAsync();
+		var original = await _metadataRepo.GetAsync(metadataId);
+		var media = Enumerable.Range(1, 4).Select(index => new EducationMedium(Guid.NewGuid(), TestTenantId,
+			$"Generation medium {index}", original.AcademicBoardId!.Value)).ToList();
+		await _mediumRepo.InsertManyAsync(media, autoSave: true);
+		var service = GetRequiredService<IFeeStructureMetadataAppService>();
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			using var reads = new FinanceSettingsReadCapture(db.Database.GetDbConnection());
+			await service.GenerateFeeStructuresAsync(year);
+			await service.GenerateFeeStructuresAsync(year);
+			reads.Commands.Count(sql => sql.Contains("FROM \"Finance_FeeStructureMetadatas\"", StringComparison.Ordinal))
+				.ShouldBe(2, "each generation must check existing scoped metadata in one query");
+		});
+		var generated = await _metadataRepo.GetListAsync(item => item.AcademicYearId == year);
+		generated.Count.ShouldBe(5);
+		generated.Select(item => item.AcademicMediumId).Distinct().Count().ShouldBe(5);
+		generated.ShouldContain(item => item.Id == metadataId);
+		foreach (var medium in media)
+			generated.ShouldContain(item => item.AcademicMediumId == medium.Id);
+	}
+
+	[Fact]
+	public async Task Compatibility_settings_project_policy_labels_and_term_schedules()
+	{
+		using var reviewer = Reviewer();
+		using var tenant = _currentTenant.Change(TestTenantId);
+		var (metadata, standard, candidate) = await ReadyCandidateAsync();
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			using var reads = new FinanceSettingsReadCapture(db.Database.GetDbConnection());
+			var settings = await _feeStructures.GetSettingsAsync(metadata, standard);
+			settings.Heads.ShouldContain(head => head.Id == candidate.FeeHeads.Single().FeeHeadId);
+			settings.Policies.ShouldContain(policy => policy.Id == candidate.CollectionPolicyId && policy.IsCurrent);
+			var term = settings.Terms.Single(option => option.VersionId == candidate.FeeHeads.Single().PaymentTermVersionId);
+			term.Installments.Count.ShouldBe(2);
+			term.Installments.Sum(installment => installment.AllocationPercentage).ShouldBe(100m);
+			reads.Commands.ShouldNotContain(sql => sql.Contains("SnapshotJson", StringComparison.Ordinal),
+				"settings policy labels do not need immutable policy snapshot bodies");
+			reads.Commands.Where(sql => sql.Contains("FROM \"Finance_PaymentTerms\"", StringComparison.Ordinal))
+				.ShouldNotContain(sql => sql.Contains("ExtraProperties", StringComparison.Ordinal),
+					"compatibility schedules need selected installment fields, not entire aggregates");
 		});
 	}
 

@@ -11,6 +11,7 @@ using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms.Dtos;
 using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using System;
 using System.Collections.Generic;
@@ -50,8 +51,8 @@ public partial class PaymentTermAppService(
 	{
 		var query = ListBase(await paymentTermRepository.GetQueryableAsync(), input);
 		query = await ApplyListFiltersAsync(query, input.Filters);
-		var totalCount = await AsyncExecuter.CountAsync(query);
 		var items = await AsyncExecuter.ToListAsync(ListPage(query, input));
+		var totalCount = items.Count > 0 ? items[0].TotalCount : await AsyncExecuter.CountAsync(query);
 		var termIds = items.Select(t => t.Id).ToList();
 		var referenceCounts = await ReadListReferenceCountsAsync(termIds);
 		var versions = items.SelectMany(t => t.Versions).ToDictionary(v => v.Id, v => v.VersionNumber);
@@ -83,15 +84,17 @@ public partial class PaymentTermAppService(
 		var term = await GetTermWithVersionsAsync(paymentTermId);
 		if (versionId.HasValue && !term.Versions.Any(v => v.Id == versionId.Value))
 			throw new BusinessException(PaymentTermErrorCodes.NotFound).WithData("VersionId", versionId);
-		var rows = await GetUsageRowsAsync(new[] { term.Id });
+		var standards = await GetScopedUsageClassesAsync();
+		var rows = await GetUsageRowsAsync(new[] { term.Id },
+			term.Versions.ToDictionary(version => version.Id, version => version.VersionNumber), standards);
 		var summary = SummarizeUsage(term.Id, versionId, rows.GetValueOrDefault(term.Id) ?? new());
 		summary.PublishedVersionId = term.GetPublishedVersion()?.Id;
 		if (summary.PublishedVersionId.HasValue &&
 			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.Add))
 		{
-			var uses = await GetVersionUsesAsync(term, includePublished: true, versionId);
-			summary.EditableDraftMappingCount = CountDraftMappings(uses.Drafts, term.Id, versionId);
-			summary.EligiblePublishedStructureCount = uses.Published.Count;
+			var counts = await GetVersionUseCountsAsync(term, versionId, standards);
+			summary.EditableDraftMappingCount = counts.DraftMappings;
+			summary.EligiblePublishedStructureCount = counts.PublishedStructures;
 		}
 		return summary;
 	}
@@ -117,12 +120,12 @@ public partial class PaymentTermAppService(
 	}
 
 	private async Task<Dictionary<Guid, List<PaymentTermUsageAssignmentDto>>> GetUsageRowsAsync(IEnumerable<Guid> termIds,
-		IReadOnlyDictionary<Guid, int>? versions = null)
+		IReadOnlyDictionary<Guid, int>? versions = null, IQueryable<UsageClass>? standards = null)
 	{
 		var ids = termIds.Distinct().ToArray();
 		if (ids.Length == 0) return new();
 		var structures = await feeStructureRepository.GetQueryableAsync();
-		var standards = await GetScopedUsageClassesAsync();
+		standards ??= await GetScopedUsageClassesAsync();
 		var rows = await AsyncExecuter.ToListAsync(UsageRows(structures, standards, ids));
 		if (rows.Count == 0) return new();
 		if (versions == null)
@@ -150,8 +153,12 @@ public partial class PaymentTermAppService(
 			VersionId = detail.PaymentTermVersionId, IsPublishedStructure = structure.IsLocked
 		});
 
-	private async Task<IQueryable<UsageClass>> GetScopedUsageClassesAsync() =>
-		await scopeAccess.ApplyCurrentUserScopeAsync(UsageClasses(await standardRepository.GetQueryableAsync()));
+	private async Task<IQueryable<UsageClass>> GetScopedUsageClassesAsync()
+	{
+		var classes = UsageClasses(await standardRepository.GetQueryableAsync());
+		if (!CurrentUser.Id.HasValue) return classes.Where(_ => false);
+		return classes.ApplyUserScope(await scopeAccess.GetCurrentUserScopeAsync());
+	}
 
 	private static IQueryable<UsageClass> UsageClasses(IQueryable<Standard> standards) =>
 		standards.Select(c => new UsageClass {
@@ -184,13 +191,17 @@ public partial class PaymentTermAppService(
 
 	public async Task<PaymentTermTemplatePreviewDto> PreviewTemplateAsync(PreviewPaymentTermTemplateDto input)
 	{
-		var board = await boardRepository.GetAsync(input.BoardId);
-		var installments = PaymentTermTemplateGenerator.Generate(board.CalendarStartDate, board.CalendarEndDate, input);
+		var board = await AsyncExecuter.SingleOrDefaultAsync((await boardRepository.GetQueryableAsync())
+			.Where(x => x.Id == input.BoardId).Select(x => new { x.StartDate, x.EndDate }))
+			?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(EducationBoard), input.BoardId);
+		var start = EducationBoardCalendarDate.FromStored(board.StartDate);
+		var end = EducationBoardCalendarDate.FromStored(board.EndDate);
+		var installments = PaymentTermTemplateGenerator.Generate(start, end, input);
 		return new PaymentTermTemplatePreviewDto
 		{
 			TemplateKind = input.TemplateKind,
-			BoardStartDate = board.CalendarStartDate,
-			BoardEndDate = board.CalendarEndDate,
+			BoardStartDate = start,
+			BoardEndDate = end,
 			InstallmentCount = installments.Count,
 			Installments = installments
 		};
@@ -201,42 +212,38 @@ public partial class PaymentTermAppService(
 		PagedAndSortedResultRequestDto input)
 	{
 		var terms = (await paymentTermRepository.GetQueryableAsync()).Where(x => x.Id == paymentTermId);
-		if (!await AsyncExecuter.AnyAsync(terms))
+		// A nullable count distinguishes a missing term from an existing term with no versions.
+		var totalCount = await AsyncExecuter.SingleOrDefaultAsync(terms.Select(term => (int?)term.Versions.Count));
+		if (!totalCount.HasValue)
 			throw new BusinessException(PaymentTermErrorCodes.NotFound).WithData("PaymentTermId", paymentTermId);
-		var query = terms.SelectMany(x => x.Versions);
-		var totalCount = await AsyncExecuter.CountAsync(query);
+
 		var maxResultCount = input.MaxResultCount <= 0 ? 20 : Math.Min(input.MaxResultCount, 1000);
-		var versions = await AsyncExecuter.ToListAsync(query
+		var page = terms.SelectMany(x => x.Versions)
 			.OrderByDescending(version => version.VersionNumber)
 			.Skip(Math.Max(0, input.SkipCount))
-			.Take(maxResultCount)
-			.Select(version => new PaymentTermVersionHistoryDto {
-				Id = version.Id, VersionNumber = version.VersionNumber, Status = version.Status,
-				ChangeReason = version.ChangeReason, CreationTime = version.CreationTime, CreatorId = version.CreatorId
-			}));
-		foreach (var version in versions)
-			version.ChangeAction = VersionHistoryAction(version.Status, version.VersionNumber);
+			.Take(maxResultCount);
+		var users = await userRepository.GetQueryableAsync();
+		var rows = await AsyncExecuter.ToListAsync(
+			from version in page
+			join user in users on version.CreatorId equals (Guid?)user.Id into creators
+			from creator in creators.DefaultIfEmpty()
+			orderby version.VersionNumber descending
+			select new {
+				version.Id, version.VersionNumber, version.Status, version.ChangeReason,
+				version.CreationTime, version.CreatorId,
+				CreatorName = creator == null ? null : creator.Name,
+				CreatorUserName = creator == null ? null : creator.UserName
+			});
+		var versions = rows.Select(row => new PaymentTermVersionHistoryDto {
+			Id = row.Id, VersionNumber = row.VersionNumber, Status = row.Status,
+			ChangeReason = row.ChangeReason, CreationTime = row.CreationTime, CreatorId = row.CreatorId,
+			ChangeAction = VersionHistoryAction(row.Status, row.VersionNumber),
+			CreatedByName = row.CreatorId.HasValue
+				? (string.IsNullOrWhiteSpace(row.CreatorName) ? row.CreatorUserName : row.CreatorName) ?? "Unknown user"
+				: null
+		}).ToList();
 
-		var creatorIds = versions
-			.Where(version => version.CreatorId.HasValue)
-			.Select(version => version.CreatorId!.Value)
-			.Distinct()
-			.ToList();
-		if (creatorIds.Count > 0)
-		{
-			var users = await AsyncExecuter.ToListAsync(
-				(await userRepository.GetQueryableAsync()).Where(user => creatorIds.Contains(user.Id))
-				.Select(user => new { user.Id, user.Name, user.UserName }));
-			var namesById = users.ToDictionary(
-				user => user.Id,
-				user => string.IsNullOrWhiteSpace(user.Name) ? user.UserName : user.Name);
-			foreach (var version in versions.Where(version => version.CreatorId.HasValue))
-			{
-				version.CreatedByName = namesById.GetValueOrDefault(version.CreatorId!.Value) ?? "Unknown user";
-			}
-		}
-
-		return new PagedResultDto<PaymentTermVersionHistoryDto>(totalCount, versions);
+		return new PagedResultDto<PaymentTermVersionHistoryDto>(totalCount.Value, versions);
 	}
 
 	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
@@ -305,7 +312,8 @@ public partial class PaymentTermAppService(
 		}
 
 		await paymentTermRepository.InsertAsync(term, autoSave: true);
-		return await GetAsync(term.Id);
+		// Read the persisted version graph as before, reusing the board and the known zero reference count.
+		return await MapDetailDtoAsync(await GetTermWithVersionsAsync(term.Id), referencedCount: 0, board);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_PaymentTerms.Add)]
@@ -932,11 +940,10 @@ public partial class PaymentTermAppService(
 			_ => "updated"
 		};
 
-	private async Task<PaymentTermDto> MapDetailDtoAsync(PaymentTerm term, int referencedCount)
+	private async Task<PaymentTermDto> MapDetailDtoAsync(PaymentTerm term, int referencedCount, EducationBoard? board = null)
 	{
-		string? boardName = null;
-		var board = await boardRepository.FindAsync(term.BoardId);
-		boardName = board?.Type.ToString();
+		board ??= await boardRepository.FindAsync(term.BoardId);
+		var boardName = board?.Type.ToString();
 
 		string? academicYearName = null;
 		try

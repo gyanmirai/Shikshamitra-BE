@@ -189,6 +189,16 @@ public class AccountsRegisterApi_Tests(FinanceRoutingApiTestFactory factory) : S
         paid.Items.Single().GrNumber.ShouldBe(studentDetail!.GrNumber);
         paid.Items.Single().ClassDivision.ShouldBe(studentDetail.ClassName == null && studentDetail.DivisionName == null ? "" :
             $"{studentDetail.ClassName ?? "—"} - {studentDetail.DivisionName ?? "—"}");
+        var profileSorted = (await ReadPageAsync(url + "&sortBy=classDivision")).Items.Single();
+        profileSorted.GrNumber.ShouldBe(paid.Items.Single().GrNumber);
+        profileSorted.RollNumber.ShouldBe(paid.Items.Single().RollNumber);
+        profileSorted.ClassDivision.ShouldBe(paid.Items.Single().ClassDivision);
+        if (!string.IsNullOrEmpty(profileSorted.GrNumber))
+        {
+            var byGrNumber = $"/api/accounts/register?academicYearId={Factory.SeededAcademicYearId}&direction=expense&source=refund&search=" +
+                Uri.EscapeDataString(profileSorted.GrNumber);
+            (await ReadPageAsync(byGrNumber)).Items.ShouldContain(row => row.SourceId == refundId);
+        }
         var identityFilter = ColumnFilters(new { column = "studentIdentity", type = "contains", value = paid.Items.Single().StudentName });
         (await ReadPageAsync(url + identityFilter)).TotalCount.ShouldBe(1);
         await WithTenantAsync(async services =>
@@ -238,6 +248,17 @@ public class AccountsRegisterApi_Tests(FinanceRoutingApiTestFactory factory) : S
         var page = await ReadPageAsync(url);
         page.TotalCount.ShouldBe(1); page.Items.Single().FinanceFeeAccountId.ShouldBe(accountId);
         page.Items.Single().StudentName.ShouldBe(applicant); page.Items.Single().Amount.ShouldBe(42m);
+        var profileSorted = (await ReadPageAsync(url + "&sortBy=grNumber")).Items.Single();
+        profileSorted.Id.ShouldBe(page.Items.Single().Id);
+        profileSorted.GrNumber.ShouldBe(page.Items.Single().GrNumber);
+        profileSorted.RollNumber.ShouldBe(page.Items.Single().RollNumber);
+        profileSorted.ClassDivision.ShouldBe(page.Items.Single().ClassDivision);
+        if (!string.IsNullOrEmpty(profileSorted.GrNumber))
+        {
+            var grSearch = url[..url.IndexOf("&search=", StringComparison.Ordinal)] +
+                "&search=" + Uri.EscapeDataString(profileSorted.GrNumber);
+            (await ReadPageAsync(grSearch)).Items.ShouldContain(item => item.Id == receiptId);
+        }
         var creditCardUrl = url + $"&paymentMethod={(int)PaymentMethodEnum.CreditCard}";
         var cashUrl = url + $"&paymentMethod={(int)PaymentMethodEnum.Cash}";
         (await ReadPageAsync(creditCardUrl)).Items.Single().Id.ShouldBe(receiptId);

@@ -46,7 +46,11 @@ INSERT INTO "Finance_CashDeposits" ("Id","CashCollectionId","Amount","CreditedAm
 INSERT INTO "Finance_CashDepositCredits" ("Id","CashDepositId","Amount","CreditDate","Reference") VALUES ({{Guid.NewGuid()}},{{deposit}},6000.01,{{new DateTimeOffset(2025, 3, 2, 0, 0, 0, TimeSpan.Zero)}},'BANK-CREDIT-SECRET-1234'),({{Guid.NewGuid()}},{{deposit}},1000,{{new DateTimeOffset(2025, 3, 3, 0, 0, 0, TimeSpan.Zero)}},'C2'),({{Guid.NewGuid()}},{{later}},500,{{new DateTimeOffset(2025, 4, 2, 0, 0, 0, TimeSpan.Zero)}},'C3')
 """);
 		var provider = Substitute.For<IDbContextProvider<ShikshaMitraDbContext>>(); provider.GetDbContextAsync().Returns(db);
-		var facts = await new EfCoreBankActivityQuerySource(provider).QueryAsync(tenant, year, bank);
+		var querySource = new EfCoreBankActivityQuerySource(provider);
+		(await querySource.MayHavePooledDepositsAsync(tenant, year)).ShouldBeFalse();
+		var facts = await querySource.QueryAsync(tenant, year, bank);
+		var constituents = await querySource.QueryConstituentMovementsAsync(tenant, year, bank);
+		(await constituents.Select(x => x.Key).OrderBy(key => key).ToListAsync()).ShouldBe(await facts.Select(x => x.Key).OrderBy(key => key).ToListAsync());
 		var activity = facts.Where(x => x.Panel == "activity");
 		var rows = await activity.ToListAsync();
 		rows.Single(x => x.Key == $"collection:{source:N}:0").Incoming.ShouldBe(4000m);
@@ -123,7 +127,15 @@ INSERT INTO "Finance_Transactions" ("Id","TenantId","AcademicYearId","BankAccoun
 		}
 		await Add(student, null, 1000m); await Add(hiddenStudent, null, 900m); await Add(student, hiddenAccount, 5000m);
 		var provider = Substitute.For<IDbContextProvider<ShikshaMitraDbContext>>(); provider.GetDbContextAsync().Returns(db);
-		var facts = await new EfCoreBankActivityQuerySource(provider).QueryAsync(tenant, year, bank);
+		var querySource = new EfCoreBankActivityQuerySource(provider);
+		(await querySource.MayHavePooledDepositsAsync(tenant, year)).ShouldBeTrue();
+		(await querySource.MayHavePooledDepositsAsync(Guid.NewGuid(), year)).ShouldBeFalse();
+		(await querySource.MayHavePooledDepositsAsync(tenant, Guid.NewGuid())).ShouldBeFalse();
+		var facts = await querySource.QueryAsync(tenant, year, bank);
+		var constituents = await querySource.QueryConstituentMovementsAsync(tenant, year, bank);
+		var constituentCredits = await constituents.Where(x => x.Panel == "activity").SumAsync(x => x.Incoming);
+		constituentCredits.ShouldBe(6900m);
+		(await constituents.AnyAsync(x => x.BatchId.HasValue && !x.CashSourceId.HasValue)).ShouldBeFalse();
 		var students = db.Database.SqlQuery<Guid>($"SELECT {student}::uuid AS \"Value\"");
 		var noAccounts = db.Database.SqlQuery<Guid>($"SELECT {Guid.Empty}::uuid AS \"Value\" WHERE false");
 		var scoped = BankActivityQueryRules.Scope(facts, students, noAccounts, false);
@@ -133,6 +145,8 @@ INSERT INTO "Finance_Transactions" ("Id","TenantId","AcademicYearId","BankAccoun
 		var allStudents = db.Database.SqlQuery<Guid>($"SELECT {student}::uuid AS \"Value\" UNION SELECT {hiddenStudent}::uuid");
 		var allAccounts = db.Database.SqlQuery<Guid>($"SELECT {hiddenAccount}::uuid AS \"Value\"");
 		var complete = BankActivityQueryRules.Scope(facts, allStudents, allAccounts, true);
+		var completeOptimized = BankActivityQueryRules.Scope(facts, allStudents, allAccounts, true, noHiddenBatchShares: true);
+		(await completeOptimized.Select(x => x.Key).OrderBy(key => key).ToListAsync()).ShouldBe(await complete.Select(x => x.Key).OrderBy(key => key).ToListAsync());
 		var credit = await complete.SingleAsync(x => x.Panel == "activity");
 		credit.Incoming.ShouldBe(6900m);
 		credit.Key.ShouldBe($"cash-batch:{batch:N}:activity");

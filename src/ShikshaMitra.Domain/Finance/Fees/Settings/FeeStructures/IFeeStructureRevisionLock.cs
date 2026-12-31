@@ -8,4 +8,5 @@ public interface IFeeStructureRevisionLock
 {
 	Task AcquireAsync(Guid revisionRootId, CancellationToken cancellationToken = default);
 	Task AcquireClassDefaultAsync(Guid standardId, CancellationToken cancellationToken = default);
+	Task AcquireMetadataGenerationAsync(Guid academicYearId, CancellationToken cancellationToken = default);
 }

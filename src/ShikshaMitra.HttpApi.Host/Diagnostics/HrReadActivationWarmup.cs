@@ -1,15 +1,35 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using FluentValidation;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Common;
+using ShikshaMitra.Domain.Finance.Fees.Settings;
+using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.HostTenants;
+using ShikshaMitra.Finance.Audit;
+using ShikshaMitra.Finance.Fees.ConcessionRequests;
+using ShikshaMitra.Finance.Fees.Settings;
+using ShikshaMitra.Finance.Fees.Settings.ConcessionType;
+using ShikshaMitra.Finance.Fees.Settings.ConcessionType.Dtos;
+using ShikshaMitra.Finance.Fees.Settings.ConcessionTypes;
+using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
+using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
@@ -21,13 +41,16 @@ using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Dashboard;
 using ShikshaMitra.Library.Members;
+using ShikshaMitra.HttpApi.Controllers.Finance.Fees.Settings;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
+using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp.AuditLogging.EntityFrameworkCore;
 using Volo.Abp.Authorization.Permissions;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.FeatureManagement;
 using Volo.Abp.FeatureManagement.EntityFrameworkCore;
 using Volo.Abp.Features;
@@ -91,6 +114,117 @@ public sealed class HrReadActivationWarmup(
 		{
 			_admissionMetadataReady.TrySetResult();
 		}
+
+		// Prepare Finance service activation and request metadata in disposable scopes.
+		// Actual tenant checks, document validation and audited writes remain request-local.
+		await PrepareAsync<IConcessionTypeAppService>("Concession types", token);
+		await PrepareAsync<FinanceAuditWriter>("Finance audit writer", token);
+		await PrepareInScopeAsync("Concession type request metadata", token, services =>
+		{
+			var metadata = services.GetRequiredService<IModelMetadataProvider>();
+			_ = metadata.GetMetadataForType(typeof(ConcessionTypeStatusUpdateRequest)).Properties;
+			_ = services.GetService<IValidator<ConcessionTypeStatusUpdateRequest>>();
+			// MVC caches the controller factory, action executor and parameter binders when
+			// it builds an invoker. Prepare the two cold routes without invoking an action.
+			var invokers = services.GetRequiredService<IActionInvokerFactory>();
+			var descriptors = services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items;
+			foreach (var action in descriptors.OfType<ControllerActionDescriptor>()
+				.Where(action => action.ControllerTypeInfo.AsType() == typeof(ConcessionTypeController) &&
+					(action.MethodInfo.Name is nameof(ConcessionTypeController.CreateAsync) or nameof(ConcessionTypeController.GetListAsync))))
+			{
+				var http = new DefaultHttpContext { RequestServices = services };
+				http.Request.Method = action.MethodInfo.Name == nameof(ConcessionTypeController.CreateAsync)
+					? HttpMethods.Post : HttpMethods.Get;
+				var route = new RouteData();
+				foreach (var routeValue in action.RouteValues)
+				{
+					route.Values[routeValue.Key] = routeValue.Value;
+				}
+				_ = invokers.CreateInvoker(new ActionContext(http, route, action));
+			}
+			// Initialize the configured JSON converters and pure DTO validation with a
+			// synthetic document definition. No service operation or tenant read occurs.
+			var jsonOptions = services.GetRequiredService<IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>>().Value.JsonSerializerOptions;
+			var sample = new ConcessionTypeRequest
+			{
+				Name = "Preparation",
+				Documents = [new ConcessionTypeDocumentDto
+				{
+					DocumentName = "Sample document",
+					MaxFileSizeBytes = 1024,
+					IsRequired = true,
+					AcceptedFormats = [DocumentType.Pdf]
+				}]
+			};
+			var payload = JsonSerializer.SerializeToUtf8Bytes(sample, jsonOptions);
+			var parsed = JsonSerializer.Deserialize<ConcessionTypeRequest>(payload, jsonOptions);
+			if (parsed != null)
+				_ = services.GetService<IValidator<ConcessionTypeRequest>>()?.Validate(parsed);
+			return Task.CompletedTask;
+		});
+		await PrepareInScopeAsync("Concession type query plans", token, async services =>
+		{
+			var db = services.GetRequiredService<ShikshaMitraDbContext>();
+			await ConcessionTypeAppService.PrepareCreatePlanAsync(db.Set<AcademicYear>().AsTracking(),
+				db.Set<ConcessionType>().AsTracking(), token);
+			await ConcessionTypeAppService.PrepareListPlansAsync(db.Set<ConcessionType>().AsTracking(),
+				db.Set<ConcessionRequest>().AsTracking(), token);
+		});
+		// First-use controller activation is expensive for Payment Term. Resolve its
+		// service in the same disposable background sequence, after admission readiness.
+		await PrepareAsync<IPaymentTermAppService>("Payment terms", token);
+		await PrepareInScopeAsync("Payment term list plans", token, services =>
+		{
+			var db = services.GetRequiredService<ShikshaMitraDbContext>();
+			return PaymentTermAppService.PrepareListPlansAsync(db.Set<PaymentTerm>().AsTracking(),
+				db.Set<FeeStructure>().AsTracking(), db.Set<Standard>().AsTracking(), token);
+		});
+		await PrepareAsync<IFeeStructureMetadataAppService>("Fee structure metadata", token);
+		await PrepareAsync<IFeeStructureAppService>("Fee structures", token);
+		await PrepareAsync<IRepository<FeeStructureClassDefault, Guid>>("Fee structure class default repository", token);
+		await PrepareInScopeAsync("Fee structure action metadata", token, services =>
+		{
+			var metadata = services.GetRequiredService<IModelMetadataProvider>();
+			var binderFactory = services.GetRequiredService<IModelBinderFactory>();
+			var jsonOptions = services.GetRequiredService<IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>>().Value.JsonSerializerOptions;
+			var actions = services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items
+				.OfType<ControllerActionDescriptor>().Where(action => action.ControllerTypeInfo.AsType() == typeof(FeeStructureController) ||
+					action.ControllerTypeInfo.AsType() == typeof(FeeStructureMetadataController));
+			foreach (var action in actions)
+			{
+				foreach (var parameter in action.Parameters.OfType<ControllerParameterDescriptor>())
+				{
+					var parameterMetadata = metadata is ModelMetadataProvider provider
+						? provider.GetMetadataForParameter(parameter.ParameterInfo)
+						: metadata.GetMetadataForType(parameter.ParameterType);
+					_ = binderFactory.CreateBinder(new ModelBinderFactoryContext
+					{
+						Metadata = parameterMetadata, BindingInfo = parameter.BindingInfo, CacheToken = parameter
+					});
+					if (parameter.BindingInfo?.BindingSource == BindingSource.Body)
+					{
+						_ = parameterMetadata.Properties;
+						_ = services.GetService(typeof(IValidator<>).MakeGenericType(parameter.ParameterType));
+						_ = jsonOptions.GetTypeInfo(parameter.ParameterType);
+					}
+				}
+				var responseType = action.MethodInfo.ReturnType;
+				if (responseType.IsGenericType && responseType.GetGenericTypeDefinition() == typeof(Task<>))
+					_ = jsonOptions.GetTypeInfo(responseType.GetGenericArguments()[0]);
+			}
+			return Task.CompletedTask;
+		});
+		await PrepareInScopeAsync("Fee structure read plans", token, async services =>
+		{
+			var db = services.GetRequiredService<ShikshaMitraDbContext>();
+			await FeeStructureMetadataAppService.PrepareListPlansAsync(db.Set<FeeStructureMetadata>().AsTracking(),
+				db.Set<Standard>().AsTracking(), db.Set<FeeStructure>().AsTracking(), token);
+			await FeeStructureAppService.PrepareSummaryPlanAsync(db.Set<FeeStructure>().AsTracking(), db.Set<Standard>().AsTracking(),
+				db.Set<FeeStructureClassDefault>().AsTracking(), token);
+			// Read-only units of work can use no-tracking queries, which have their own EF query cache entries.
+			await FeeStructureAppService.PrepareSummaryPlanAsync(db.Set<FeeStructure>().AsNoTracking(), db.Set<Standard>().AsNoTracking(),
+				db.Set<FeeStructureClassDefault>().AsNoTracking(), token);
+		});
 	}
 
 	private async Task PrepareSummaryAsync(CancellationToken token)

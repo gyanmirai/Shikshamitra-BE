@@ -67,21 +67,31 @@ public partial class FeeStructureMetadataAppService(
 				BoardId = board.Id, board.Type, MediumId = medium.Id, MediumName = medium.Name
 			}));
 
-		foreach (var board in educationBoards)
+		var accessibleBoards = educationBoards.Where(board => UserScopeQueryExtensions.HasAccessToEntity(
+			new MetadataScope(academicYearId, board.BoardId, board.MediumId, null, null), scope)).ToList();
+		if (accessibleBoards.Count == 0) return;
+
+		// Hold the year-specific lock through commit so overlapping generation requests see committed metadata.
+		await LazyServiceProvider.LazyGetRequiredService<IFeeStructureRevisionLock>().AcquireMetadataGenerationAsync(academicYearId);
+		var accessibleMediumIds = accessibleBoards.Select(board => board.MediumId).Distinct().ToArray();
+		var existing = await AsyncExecuter.ToListAsync((await feeStructureMetadataRepository.GetQueryableAsync())
+			.Where(metadata => metadata.AcademicYearId == academicYearId && metadata.AcademicMediumId.HasValue &&
+				Enumerable.Contains(accessibleMediumIds, metadata.AcademicMediumId.Value))
+			.Select(metadata => new { metadata.AcademicBoardId, metadata.AcademicMediumId }));
+		var existingKeys = existing.Select(metadata => (metadata.AcademicBoardId, metadata.AcademicMediumId)).ToHashSet();
+		var missing = new List<FeeStructureMetadata>();
+		foreach (var board in accessibleBoards)
 		{
-				if (!UserScopeQueryExtensions.HasAccessToEntity(new MetadataScope(academicYearId, board.BoardId, board.MediumId, null, null), scope)) continue;
-				var exists = await feeStructureMetadataRepository.AnyAsync(x => x.AcademicMediumId == board.MediumId && x.AcademicYearId == academicYearId && x.AcademicBoardId == board.BoardId);
-				if (exists)
-					continue;
-				var metadata = new FeeStructureMetadata(
-					guidGenerator.Create(),
-					CurrentTenant.Id,
-					academicYearId,
-					board.BoardId,
-					board.MediumId,
-					null,
-					name: $"{academicYear.Name} - {board.Type.ToString()} - {board.MediumName}");
-				await feeStructureMetadataRepository.InsertAsync(metadata, autoSave: true);
+			if (!existingKeys.Add((board.BoardId, board.MediumId))) continue;
+			missing.Add(new FeeStructureMetadata(
+				guidGenerator.Create(),
+				CurrentTenant.Id,
+				academicYearId,
+				board.BoardId,
+				board.MediumId,
+				null,
+				name: $"{academicYear.Name} - {board.Type.ToString()} - {board.MediumName}"));
 		}
+		if (missing.Count > 0) await feeStructureMetadataRepository.InsertManyAsync(missing, autoSave: true);
 	}
 }

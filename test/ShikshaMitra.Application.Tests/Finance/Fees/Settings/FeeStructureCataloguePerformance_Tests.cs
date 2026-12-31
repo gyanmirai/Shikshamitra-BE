@@ -57,6 +57,26 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
  }
 
  [Fact]
+ public async Task Published_navigator_resolves_the_class_default_without_loading_fee_head_aggregates()
+ {
+  using var reviewer = Reviewer();
+  using var tenant = _currentTenant.Change(TestTenantId);
+  var (metadata, standard, candidate) = await ReadyCandidateAsync();
+  candidate.FeeHeads.Single().Amount = 1000m;
+  var draft = await _feeStructures.CreateAsync(metadata, new() { StandardId = standard, StandardFeeStructures = candidate });
+  var published = await _feeStructures.PublishAsync(draft.Id, new() { ConcurrencyStamp = draft.ConcurrencyStamp });
+  await WithUnitOfWorkAsync(async () => {
+   var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+   using var reads = new FinanceSettingsReadCapture(db.Database.GetDbConnection());
+   var summaries = await _feeStructures.GetSummariesAsync(standard);
+   summaries.Single(row => row.IsClassDefault).Id.ShouldBe(published.Id);
+   reads.Commands.Where(sql => sql.Contains("FROM \"Finance_FeeStructures\"", StringComparison.Ordinal))
+    .ShouldNotContain(sql => sql.Contains("Finance_FeeStructureDetails", StringComparison.Ordinal),
+     "the navigator needs only replacement identifiers, not the fee head aggregates");
+  });
+ }
+
+ [Fact]
  public async Task Options_project_only_current_versions_without_usage_or_snapshot_graphs()
  {
   using var reviewer = Reviewer();

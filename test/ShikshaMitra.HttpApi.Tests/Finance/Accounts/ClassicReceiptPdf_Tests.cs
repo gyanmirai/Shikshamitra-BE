@@ -22,6 +22,7 @@ public class ClassicReceiptPdf_Tests
 	[InlineData(FeeReceiptKind.FinalCharge, FeeReceiptScope.Charge, "CHARGE RECEIPT")]
 	[InlineData(FeeReceiptKind.ProvisionalCharge, FeeReceiptScope.Charge, "PROVISIONAL CHARGE RECEIPT")]
 	[InlineData(FeeReceiptKind.FinalFee, FeeReceiptScope.Combined, "FEES AND CHARGES RECEIPT")]
+	[InlineData(FeeReceiptKind.ProvisionalFee, FeeReceiptScope.Combined, "PROVISIONAL FEES AND CHARGES RECEIPT")]
 	public async Task Uses_Classic_Table_And_Clean_Lifecycle_Title(FeeReceiptKind kind, FeeReceiptScope scope, string title)
 	{
 		var transactionId = Guid.NewGuid();
@@ -44,11 +45,13 @@ public class ClassicReceiptPdf_Tests
 		var text = ReceiptPdfTextReader.Read(bytes);
 		text.ShouldContain(title);
 		foreach (var heading in new[] { "Fee head", "Installment", "Total fees", "Paid fees", "Pending fees", "GR NO.",
-			scope == FeeReceiptScope.Combined ? "GR-2026-0148" : "148", "Amount in words" })
+			scope == FeeReceiptScope.Combined ? "GR-2026-0148" : "148", "PAYMENT AMOUNT", "Authorized signatory" })
 			text.ShouldContain(heading);
 		if (scope != FeeReceiptScope.Charge) text.ShouldContain("May 2026 - Sep 2026");
 		text.ShouldContain("Received:");
 		text.ShouldContain("15,000.00");
+		text.ShouldNotContain("AMOUNT RECEIVED");
+		text.ShouldNotContain("Amount in words");
 		text.ShouldNotContain("acknowledges");
 		text.ShouldNotContain("Subject to payment verification");
 		text.ShouldNotContain("Retain this receipt");

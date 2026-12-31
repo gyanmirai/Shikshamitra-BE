@@ -14,9 +14,11 @@ public partial class AcademicDashboardAppService
         await EnsureAdminDashboardAccessAsync();
 
         var examQuery = await _examRepository.GetQueryableAsync();
-        var exams = await AsyncExecuter.ToListAsync(examQuery.Select(exam =>
+        var exams = await AsyncExecuter.ToListAsync(examQuery
+            .OrderByDescending(exam => exam.CreationTime).ThenBy(exam => exam.Id).Take(6).Select(exam =>
             new DashboardExamSummary(exam.Id, exam.ExamName, exam.Status, exam.CreationTime)));
-        var resultCounts = await GetDashboardResultCountsAsync();
+        var examIds = exams.Select(exam => exam.Id).ToArray();
+        var resultCounts = await GetDashboardResultCountsAsync(examIds: examIds);
         var groupedResults = resultCounts
             .GroupBy(result => result.ExamId)
             .ToDictionary(group => group.Key, group => group.ToList());
@@ -24,8 +26,7 @@ public partial class AcademicDashboardAppService
         var passCounts = new List<int>();
         var failCounts = new List<int>();
 
-        var latestExams = exams.OrderByDescending(exam => exam.CreationTime).Take(6).ToList();
-        foreach (var exam in latestExams)
+        foreach (var exam in exams)
         {
             subjectNames.Add(exam.ExamName);
             if (groupedResults.TryGetValue(exam.Id, out var examResults))
@@ -44,13 +45,11 @@ public partial class AcademicDashboardAppService
             }
         }
 
-        var progressList = await GetDashboardChapterProgressAsync();
-        var classProgressChart = await BuildClassProgressChartAsync(progressList);
+        var classProgressChart = await BuildClassProgressChartAsync();
 
         return new AdminAcademicDashboardAnalyticsDto
         {
             RecentActivities = exams
-                .OrderByDescending(exam => exam.CreationTime)
                 .Take(2)
                 .Select(exam => new AcademicDashboardActivityDto
                 {
@@ -71,35 +70,37 @@ public partial class AcademicDashboardAppService
         };
     }
 
-    private async Task<AcademicDashboardClassProgressChartDto> BuildClassProgressChartAsync(
-        IReadOnlyCollection<DashboardChapterProgress> progressList)
+    private async Task<AcademicDashboardClassProgressChartDto> BuildClassProgressChartAsync()
     {
-        var divisions = await _divisionRepository.GetListAsync();
-        var standardIds = divisions.Select(division => division.StandardId).Distinct().ToList();
-        var standards = standardIds.Count == 0
-            ? []
-            : await _standardRepository.GetListAsync(standard => standardIds.Contains(standard.Id));
-        var standardNames = standards.ToDictionary(standard => standard.Id, standard => standard.Name);
-        var progressByDivision = progressList
-            .GroupBy(progress => progress.DivisionId)
-            .ToDictionary(
-                group => group.Key,
-                group => (int)Math.Round(group.Average(progress => progress.Progress)));
-
-        var rows = divisions
+        var divisions = await _divisionRepository.GetQueryableAsync();
+        var standards = await _standardRepository.GetQueryableAsync();
+        var divisionLabels = await AsyncExecuter.ToListAsync(
+            from division in divisions
+            join standard in standards on division.StandardId equals standard.Id into matches
+            from standard in matches.DefaultIfEmpty()
+            select new { division.Id, division.Name, StandardName = standard == null ? "Class" : standard.Name });
+        var rows = divisionLabels
             .Select(division => new
             {
-                Label = $"{standardNames.GetValueOrDefault(division.StandardId, "Class")} - {division.Name}",
-                Completion = progressByDivision.GetValueOrDefault(division.Id, 0)
+                division.Id,
+                Label = $"{division.StandardName} - {division.Name}",
             })
             .OrderBy(row => row.Label)
+            .ThenBy(row => row.Id)
             .Take(10)
             .ToList();
+        var divisionIds = rows.Select(row => row.Id).ToArray();
+        var progress = await GetTenantDashboardProgressQueryAsync();
+        var averages = await AsyncExecuter.ToListAsync(progress
+            .Where(item => Enumerable.Contains(divisionIds, item.DivisionId))
+            .GroupBy(item => item.DivisionId)
+            .Select(group => new { DivisionId = group.Key, Progress = group.Average(item => item.Progress) }));
+        var progressByDivision = averages.ToDictionary(item => item.DivisionId, item => (int)Math.Round(item.Progress));
 
         return new AcademicDashboardClassProgressChartDto
         {
             ClassNames = rows.Select(row => row.Label).ToList(),
-            CompletionPercentages = rows.Select(row => Math.Clamp(row.Completion, 0, 100)).ToList()
+            CompletionPercentages = rows.Select(row => Math.Clamp(progressByDivision.GetValueOrDefault(row.Id), 0, 100)).ToList()
         };
     }
 }

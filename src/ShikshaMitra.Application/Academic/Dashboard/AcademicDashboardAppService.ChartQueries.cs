@@ -161,9 +161,14 @@ public partial class AcademicDashboardAppService
     }
 
     private async Task<List<DashboardExamResultCount>> GetDashboardResultCountsAsync(
-        IReadOnlyCollection<Guid>? divisionIds = null)
+        IReadOnlyCollection<Guid>? divisionIds = null, IReadOnlyCollection<Guid>? examIds = null)
     {
         var query = await _examResultDetailRepository.GetQueryableAsync();
+        if (examIds != null)
+        {
+            if (examIds.Count == 0) return [];
+            query = query.Where(result => examIds.Contains(result.ExamId));
+        }
         if (divisionIds is { Count: > 0 })
         {
             query = query.Where(result => divisionIds.Contains(result.DivisionId));

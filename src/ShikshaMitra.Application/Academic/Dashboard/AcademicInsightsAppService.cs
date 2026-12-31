@@ -11,6 +11,7 @@ using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Identity;
+using Volo.Abp.Validation;
 using P = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Academics;
 
 namespace ShikshaMitra.Academic.Dashboard;
@@ -40,7 +41,9 @@ public class AcademicInsightsAppService(AcademicSetupAccess identity, IPermissio
 	{
 		Validator.ValidateObject(input, new ValidationContext(input), true);
 		if (input.StandardId.HasValue || input.DivisionId.HasValue || input.StudentId.HasValue)
-			throw new ValidationException("Class overview requires the academic year, board and medium only.");
+			throw new AbpValidationException("Validation failed", [
+				new ValidationResult("Class overview requires the academic year, board and medium only.",
+					[nameof(input.StandardId), nameof(input.DivisionId), nameof(input.StudentId)])]);
 		await identity.RequireIdentityAsync();
 		var userId = CurrentUser.Id!.Value;
 		var roles = (await users.GetRolesAsync(userId)).Select(role => role.Name).ToArray();

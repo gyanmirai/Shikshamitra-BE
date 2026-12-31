@@ -26,6 +26,26 @@ namespace ShikshaMitra.Academic.Calendar;
 public partial class AcademicCalendarAppService
 {
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.View)]
+    public async Task<List<AcademicCalendarDayDto>> GetResolvedCalendarDaysAsync(Guid academicMediumId, DateOnly date)
+    {
+        var day = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var query = await _calendarRepository.GetQueryableAsync();
+        var calendarId = await AsyncExecuter.FirstOrDefaultAsync(query
+            .Where(calendar => calendar.AcademicMediumId == academicMediumId &&
+                calendar.Status != CalendarStatus.Archived &&
+                calendar.StartDate.Date <= day && calendar.EndDate.Date >= day)
+            .OrderByDescending(calendar => calendar.Status == CalendarStatus.Published)
+            .ThenByDescending(calendar => calendar.Status != CalendarStatus.Published && calendar.IsDefault)
+            .ThenByDescending(calendar => calendar.CreationTime)
+            .ThenByDescending(calendar => calendar.Id)
+            .Select(calendar => (Guid?)calendar.Id));
+
+        return calendarId.HasValue
+            ? await GetCalendarDaysAsync(calendarId.Value, null, date.Month, date.Year)
+            : [];
+    }
+
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.AcademicCalendar_CalendarManagement.View)]
     public async Task<List<AcademicCalendarDayDto>> GetCalendarDaysAsync(Guid calendarId, DayType? dayType, int? month, int? year)
     {
         var query = await _calendarDayRepository.GetQueryableAsync();

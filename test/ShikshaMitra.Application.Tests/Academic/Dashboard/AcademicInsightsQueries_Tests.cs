@@ -21,6 +21,7 @@ using Volo.Abp.Security.Claims;
 using Volo.Abp;
 using Volo.Abp.Identity;
 using Volo.Abp.PermissionManagement;
+using Volo.Abp.Validation;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
@@ -216,6 +217,14 @@ public class AcademicInsightsQueries_Tests : ShikshaMitraApplicationTestBase<Shi
 
 		using var principal = SignIn(tenant, userId);
 		var service = GetRequiredService<IAcademicInsightsAppService>();
+		var invalidOverview = new AcademicInsightsInput
+		{
+			AcademicYearId = fixture.Input.AcademicYearId, BoardId = fixture.Input.BoardId,
+			EducationMediumId = fixture.Input.EducationMediumId, StandardId = fixture.StandardId
+		};
+		var invalid = await Should.ThrowAsync<AbpValidationException>(() => WithUnitOfWorkAsync(() =>
+			service.GetClassOverviewAsync(invalidOverview)));
+		invalid.ValidationErrors.Single().ErrorMessage.ShouldBe("Class overview requires the academic year, board and medium only.");
 		var overview = await WithUnitOfWorkAsync(() => service.GetClassOverviewAsync(fixture.Input));
 		var row = overview.Rows.Single();
 		row.DivisionId.ShouldBe(fixture.DivisionId);

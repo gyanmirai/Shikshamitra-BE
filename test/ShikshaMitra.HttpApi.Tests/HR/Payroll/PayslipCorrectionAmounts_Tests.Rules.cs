@@ -124,15 +124,15 @@ public partial class PayslipCorrectionAmounts_Tests
 	[PayslipCorrectionAmountsFact]
 	public async Task Unpaid_tds_can_change_but_removing_due_tds_needs_a_decision()
 	{
-		// The staff member joined this month, so the salary is high enough to be taxable for the months left in the tax year.
-		var issued = await IssueAsync("UnpaidTds", salary: 400000m, lines: [("TDS", 5000m, false)]);
+		// Keep the new hire above the review threshold even with only March remaining.
+		var issued = await IssueAsync("UnpaidTds", openingBalance: 3_000_000m, salary: 1_400_000m, lines: [("TDS", 5000m, false)]);
 		var draft = await StartAsync(issued);
 		var lines = Editable(draft);
 		await TryCalculateAsync(draft, [.. lines, Line("Income Tax", 100m, false)]).ShouldRejectAsync(HRErrorCodes.SalaryTdsReviewRequired);
 
 		var removed = await CalculateAsync(draft, []);
 		// The yearly check covers tax year 2026-27.
-		if (Statutory.SalaryTdsReview.TaxYear(Month.Year, Month.Month) == 2026 && Month.Month != 3)
+		if (Statutory.SalaryTdsReview.TaxYear(Month.Year, Month.Month) == 2026)
 		{
 			removed.Candidate!.IssueCodes.ShouldContain("TDS_REVIEW_REQUIRED");
 			(await Api.PostAsJsonAsync($"{Corrections}/{removed.Id}/review", Action(removed), Json)).IsSuccessStatusCode.ShouldBeFalse();

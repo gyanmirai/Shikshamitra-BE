@@ -89,7 +89,9 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		public bool Audit { get; init; }
 		public bool Payment { get; init; }
 		public bool Fee { get; init; }
-		public bool TransportMessage { get; init; }
+		// Direct sources have no dispatch. A null source selects the dispatch/revision branch.
+		public string? DirectSource { get; init; }
+		public bool HasStudent { get; init; }
 		public bool StaffMessage { get; init; }
 		public bool StudentMessage { get; init; }
 	}
@@ -105,16 +107,21 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 				Audit = item.SourceType == FinanceAuditNotificationEvents.Source,
 				Payment = item.SourceType == FinanceNotificationEventKeys.PaymentSource,
 				Fee = item.SourceType == FinanceNotificationEventKeys.FeeSource,
-				TransportMessage = item.SourceType == NotificationInboxItem.TransportRequestMessageSource,
+				DirectSource = item.DispatchId.HasValue ? null : item.SourceType,
+				HasStudent = item.StudentId.HasValue,
 				StaffMessage = item.SourceType == NotificationInboxItem.TransportRequestMessageSource && item.ContextKey == "staff",
 				StudentMessage = item.SourceType == NotificationInboxItem.TransportRequestMessageSource && item.ContextKey == "student"
 			}).Distinct(), cancellationToken);
 		cancellationToken.ThrowIfCancellationRequested();
 		if (kinds.Count == 0) return new(0);
 
-		var visible = await ApplyVisibilityAsync(owner, unread, kinds.Any(kind => kind.Audit), cancellationToken, kinds);
+		var branches = await GetVisibilityBranchesAsync(owner, unread, kinds.Any(kind => kind.Audit), cancellationToken, kinds);
 		cancellationToken.ThrowIfCancellationRequested();
-		return new(await AsyncExecuter.LongCountAsync(visible, cancellationToken));
+		if (branches.Count == 0) return new(0);
+		// Source branches are disjoint. Only carry scalar IDs across UNION ALL for the badge.
+		var ids = branches.Select(branch => branch.Select(row => row.Item.Id))
+			.Aggregate((left, right) => left.Concat(right));
+		return new(await AsyncExecuter.LongCountAsync(ids, cancellationToken));
 	}
 
 	[DisableAuditing]
@@ -307,83 +314,116 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 	}
 
 	private async Task<IQueryable<OwnedItem>> ApplyVisibilityAsync(NotificationSelfContext owner,
+		IQueryable<NotificationInboxItem> ownerItems, bool hasAudit, CancellationToken cancellationToken)
+	{
+		var branches = await GetVisibilityBranchesAsync(owner, ownerItems, hasAudit, cancellationToken);
+		return branches.Aggregate((left, right) => left.Concat(right));
+	}
+
+	private async Task<List<IQueryable<OwnedItem>>> GetVisibilityBranchesAsync(NotificationSelfContext owner,
 		IQueryable<NotificationInboxItem> ownerItems, bool hasAudit, CancellationToken cancellationToken,
 		IReadOnlyList<UnreadKind>? unreadKinds = null)
 	{
-		var guardians = await students.Value.GetStudentIdsQueryAsync(owner, "guardian");
-		var self = await students.Value.GetStudentIdsQueryAsync(owner, "student");
-		var permissions = LazyServiceProvider.LazyGetRequiredService<IPermissionChecker>();
-		var checkReceipts = unreadKinds == null || unreadKinds.Any(kind => kind.Payment);
-		var checkPayments = unreadKinds == null || hasAudit || unreadKinds.Any(kind => kind.Payment || kind.Fee);
-		var canViewPayments = owner.IsVerifiedPortalAccount && checkPayments && await permissions.IsGrantedAsync(MobileFinancePermissions.View);
-		var canViewReceipts = owner.IsVerifiedPortalAccount && checkReceipts && await permissions.IsGrantedAsync(MobileFinancePermissions.ViewReceipts);
-		var auditKeys = Array.Empty<string>();
-		var visibleAuditIds = ownerItems.Where(_ => false).Select(x => x.Id);
-		if (hasAudit)
+		var branches = new List<IQueryable<OwnedItem>>();
+		bool Includes(string? source) => unreadKinds == null || unreadKinds.Any(kind => kind.DirectSource == source);
+
+		// Staff transport uses enrollment scope, never a family link. Missing branches cannot grant
+		// access to rows arriving between the probe and count.
+		var needsLinks = unreadKinds == null || hasAudit || unreadKinds.Any(kind => kind.HasStudent &&
+			!(kind.DirectSource == NotificationInboxItem.TransportRequestMessageSource && kind.StaffMessage));
+		var noStudents = ownerItems.Where(_ => false).Select(item => item.Id);
+		var guardians = needsLinks ? await students.Value.GetStudentIdsQueryAsync(owner, "guardian") : noStudents;
+		var self = needsLinks ? await students.Value.GetStudentIdsQueryAsync(owner, "student") : noStudents;
+
+		if (Includes(null))
 		{
-			var auditVisibility = LazyServiceProvider.LazyGetRequiredService<FinanceAuditNotificationVisibility>();
-			auditKeys = await auditVisibility.ReadableKeysAsync(staffOnly: !owner.IsVerifiedPortalAccount);
-			if (auditKeys.Length != 0 && (canViewPayments || !owner.IsVerifiedPortalAccount))
-				visibleAuditIds = owner.IsVerifiedPortalAccount ? await auditVisibility.VisibleForGuardiansAsync(owner.TenantId, guardians)
-					: await auditVisibility.VisibleForStaffAsync(owner.TenantId);
+			var permissions = LazyServiceProvider.LazyGetRequiredService<IPermissionChecker>();
+			var checkReceipts = unreadKinds == null || unreadKinds.Any(kind => kind.Payment);
+			var checkPayments = unreadKinds == null || hasAudit || unreadKinds.Any(kind => kind.Payment || kind.Fee);
+			var canViewPayments = owner.IsVerifiedPortalAccount && checkPayments && await permissions.IsGrantedAsync(MobileFinancePermissions.View);
+			var canViewReceipts = owner.IsVerifiedPortalAccount && checkReceipts && await permissions.IsGrantedAsync(MobileFinancePermissions.ViewReceipts);
+			var auditKeys = Array.Empty<string>();
+			var visibleAuditIds = ownerItems.Where(_ => false).Select(x => x.Id);
+			if (hasAudit)
+			{
+				var auditVisibility = LazyServiceProvider.LazyGetRequiredService<FinanceAuditNotificationVisibility>();
+				auditKeys = await auditVisibility.ReadableKeysAsync(staffOnly: !owner.IsVerifiedPortalAccount);
+				if (auditKeys.Length != 0 && (canViewPayments || !owner.IsVerifiedPortalAccount))
+					visibleAuditIds = owner.IsVerifiedPortalAccount ? await auditVisibility.VisibleForGuardiansAsync(owner.TenantId, guardians)
+						: await auditVisibility.VisibleForStaffAsync(owner.TenantId);
+			}
+			var dispatchedItems = from item in ownerItems
+								  join dispatch in await dispatches.Value.GetQueryableAsync() on item.DispatchId equals (Guid?) dispatch.Id
+								  join revision in await revisions.Value.GetQueryableAsync() on dispatch.TemplateRevisionId equals revision.Id
+								  where item.TenantId == owner.TenantId && item.UserId == owner.UserId && !item.IsDeleted &&
+									  dispatch.TenantId == owner.TenantId && !dispatch.IsDeleted && revision.TenantId == owner.TenantId &&
+									  !revision.IsDeleted &&
+									  ((item.SourceType != StudentNotificationEventKeys.AttendanceSource && item.SourceType != StudentNotificationEventKeys.LeaveSource &&
+										  item.SourceType != FinanceNotificationEventKeys.PaymentSource && item.SourceType != FinanceNotificationEventKeys.FeeSource &&
+										  item.SourceType != TransportNotificationEventKeys.Source && item.SourceType != TransportNotificationEventKeys.MemberSource &&
+										  item.SourceType != TransportNotificationEventKeys.AttendanceSource && item.SourceType != TransportNotificationEventKeys.FeeSource) ||
+										  (owner.IsVerifiedPortalAccount && (revision.RecipientKind == "Guardian" ||
+										   revision.RecipientKind == "StudentAccount" && (item.SourceType == TransportNotificationEventKeys.Source ||
+											  item.SourceType == TransportNotificationEventKeys.MemberSource || item.SourceType == TransportNotificationEventKeys.AttendanceSource)))) &&
+									  (item.SourceType != FinanceNotificationEventKeys.PaymentSource ||
+										  (revision.EventKey == FinanceNotificationEventKeys.ReceiptIssued ? canViewReceipts : canViewPayments)) &&
+									  (item.SourceType != FinanceNotificationEventKeys.FeeSource || canViewPayments) &&
+									  (item.SourceType != FinanceAuditNotificationEvents.Source ||
+										  (Enumerable.Contains(auditKeys, revision.EventKey) && visibleAuditIds.Contains(item.SourceId))) &&
+									  (item.SourceType == NotificationCampaignTypes.AcademicTemplateTestSource ? !item.StudentId.HasValue :
+									   revision.IsPublished && (revision.RecipientKind == "Guardian" ? item.StudentId.HasValue && guardians.Contains(item.StudentId.Value) :
+									   revision.RecipientKind == "StudentAccount" ? item.StudentId.HasValue && self.Contains(item.StudentId.Value) : true))
+								  select new OwnedItem { Item = item, EventKey = revision.EventKey, CampaignId = dispatch.CampaignId, AnnouncementPriority = null };
+			branches.Add(dispatchedItems);
 		}
-		var dispatchedItems = from item in ownerItems
-							  join dispatch in await dispatches.Value.GetQueryableAsync() on item.DispatchId equals (Guid?) dispatch.Id
-							  join revision in await revisions.Value.GetQueryableAsync() on dispatch.TemplateRevisionId equals revision.Id
-							  where item.TenantId == owner.TenantId && item.UserId == owner.UserId && !item.IsDeleted &&
-								  dispatch.TenantId == owner.TenantId && !dispatch.IsDeleted && revision.TenantId == owner.TenantId &&
-								  !revision.IsDeleted &&
-								  ((item.SourceType != StudentNotificationEventKeys.AttendanceSource && item.SourceType != StudentNotificationEventKeys.LeaveSource &&
-									  item.SourceType != FinanceNotificationEventKeys.PaymentSource && item.SourceType != FinanceNotificationEventKeys.FeeSource &&
-									  item.SourceType != TransportNotificationEventKeys.Source && item.SourceType != TransportNotificationEventKeys.MemberSource &&
-									  item.SourceType != TransportNotificationEventKeys.AttendanceSource && item.SourceType != TransportNotificationEventKeys.FeeSource) ||
-									  (owner.IsVerifiedPortalAccount && (revision.RecipientKind == "Guardian" ||
-									   revision.RecipientKind == "StudentAccount" && (item.SourceType == TransportNotificationEventKeys.Source ||
-										  item.SourceType == TransportNotificationEventKeys.MemberSource || item.SourceType == TransportNotificationEventKeys.AttendanceSource)))) &&
-								  (item.SourceType != FinanceNotificationEventKeys.PaymentSource ||
-									  (revision.EventKey == FinanceNotificationEventKeys.ReceiptIssued ? canViewReceipts : canViewPayments)) &&
-								  (item.SourceType != FinanceNotificationEventKeys.FeeSource || canViewPayments) &&
-								  (item.SourceType != FinanceAuditNotificationEvents.Source ||
-									  (Enumerable.Contains(auditKeys, revision.EventKey) && visibleAuditIds.Contains(item.SourceId))) &&
-								  (item.SourceType == NotificationCampaignTypes.AcademicTemplateTestSource ? !item.StudentId.HasValue :
-								   revision.IsPublished && (revision.RecipientKind == "Guardian" ? item.StudentId.HasValue && guardians.Contains(item.StudentId.Value) :
-								   revision.RecipientKind == "StudentAccount" ? item.StudentId.HasValue && self.Contains(item.StudentId.Value) : true))
-							  select new OwnedItem { Item = item, EventKey = revision.EventKey, CampaignId = dispatch.CampaignId, AnnouncementPriority = null };
 
-		var announcements = from item in ownerItems
-							join campaign in await campaigns.Value.GetQueryableAsync() on item.SourceId equals campaign.Id
-							where item.DispatchId == null && item.SourceType == NotificationInboxItem.AnnouncementSource &&
-								campaign.TenantId == owner.TenantId && campaign.PublishedAt.HasValue && !campaign.IsDeleted &&
-								campaign.Status != CommunicationCampaignStatus.Cancelled &&
-								(!item.StudentId.HasValue || owner.IsVerifiedPortalAccount &&
-									(item.ContextKey == "student" && self.Contains(item.StudentId.Value) ||
-									 item.ContextKey == "guardian" && guardians.Contains(item.StudentId.Value)))
-							select new OwnedItem
-							{
-								Item = item,
-								EventKey = NotificationInboxItem.AnnouncementSource,
-								CampaignId = campaign.Id,
-								AnnouncementPriority = campaign.ImportanceLevel
-							};
-		var scheduleNotices = from item in ownerItems
-							  join schedule in await schedules.Value.GetQueryableAsync() on item.SourceId equals schedule.Id
-							  where item.DispatchId == null && item.SourceType == NotificationInboxItem.SchoolScheduleSource &&
-								  schedule.TenantId == owner.TenantId && schedule.Scheduled &&
-								  (!item.StudentId.HasValue || owner.IsVerifiedPortalAccount &&
-									  (item.ContextKey == "student" && self.Contains(item.StudentId.Value) ||
-									   item.ContextKey == "guardian" && guardians.Contains(item.StudentId.Value)))
-							  select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SchoolScheduleSource, CampaignId = null, AnnouncementPriority = null };
+		if (Includes(NotificationInboxItem.AnnouncementSource))
+		{
+			var announcements = from item in ownerItems
+								join campaign in await campaigns.Value.GetQueryableAsync() on item.SourceId equals campaign.Id
+								where item.DispatchId == null && item.SourceType == NotificationInboxItem.AnnouncementSource &&
+									campaign.TenantId == owner.TenantId && campaign.PublishedAt.HasValue && !campaign.IsDeleted &&
+									campaign.Status != CommunicationCampaignStatus.Cancelled &&
+									(!item.StudentId.HasValue || owner.IsVerifiedPortalAccount &&
+										(item.ContextKey == "student" && self.Contains(item.StudentId.Value) ||
+										 item.ContextKey == "guardian" && guardians.Contains(item.StudentId.Value)))
+								select new OwnedItem
+								{
+									Item = item,
+									EventKey = NotificationInboxItem.AnnouncementSource,
+									CampaignId = campaign.Id,
+									AnnouncementPriority = campaign.ImportanceLevel
+								};
+			branches.Add(announcements);
+		}
 
-		var appointments = LazyServiceProvider.LazyGetRequiredService<IRepository<FamilyAppointment, Guid>>();
-		var appointmentNotices = from item in ownerItems
-								 join appointment in await appointments.GetQueryableAsync() on item.SourceId equals appointment.Id
-								 where item.DispatchId == null && item.SourceType == NotificationInboxItem.AppointmentSource &&
-									 appointment.TenantId == owner.TenantId && appointment.RequesterId == owner.UserId &&
-									 item.StudentId == appointment.StudentId && owner.IsVerifiedPortalAccount &&
-									 item.ContextKey == "guardian" && guardians.Contains(appointment.StudentId)
-								 select new OwnedItem { Item = item, EventKey = NotificationInboxItem.AppointmentSource, CampaignId = null, AnnouncementPriority = null };
-		var visibleItems = dispatchedItems.Concat(announcements).Concat(scheduleNotices).Concat(appointmentNotices);
-		if (owner.IsVerifiedPortalAccount)
+		if (Includes(NotificationInboxItem.SchoolScheduleSource))
+		{
+			var scheduleNotices = from item in ownerItems
+								  join schedule in await schedules.Value.GetQueryableAsync() on item.SourceId equals schedule.Id
+								  where item.DispatchId == null && item.SourceType == NotificationInboxItem.SchoolScheduleSource &&
+									  schedule.TenantId == owner.TenantId && schedule.Scheduled &&
+									  (!item.StudentId.HasValue || owner.IsVerifiedPortalAccount &&
+										  (item.ContextKey == "student" && self.Contains(item.StudentId.Value) ||
+										   item.ContextKey == "guardian" && guardians.Contains(item.StudentId.Value)))
+								  select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SchoolScheduleSource, CampaignId = null, AnnouncementPriority = null };
+			branches.Add(scheduleNotices);
+		}
+
+		if (Includes(NotificationInboxItem.AppointmentSource))
+		{
+			var appointments = LazyServiceProvider.LazyGetRequiredService<IRepository<FamilyAppointment, Guid>>();
+			var appointmentNotices = from item in ownerItems
+									 join appointment in await appointments.GetQueryableAsync() on item.SourceId equals appointment.Id
+									 where item.DispatchId == null && item.SourceType == NotificationInboxItem.AppointmentSource &&
+										 appointment.TenantId == owner.TenantId && appointment.RequesterId == owner.UserId &&
+										 item.StudentId == appointment.StudentId && owner.IsVerifiedPortalAccount &&
+										 item.ContextKey == "guardian" && guardians.Contains(appointment.StudentId)
+									 select new OwnedItem { Item = item, EventKey = NotificationInboxItem.AppointmentSource, CampaignId = null, AnnouncementPriority = null };
+			branches.Add(appointmentNotices);
+		}
+
+		if (owner.IsVerifiedPortalAccount && Includes(NotificationInboxItem.SuggestionFeedbackSource))
 		{
 			var suggestions = LazyServiceProvider.LazyGetRequiredService<IRepository<FamilySuggestion, Guid>>();
 			var suggestionNotices = from item in ownerItems
@@ -391,11 +431,11 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 									where item.DispatchId == null && item.SourceType == NotificationInboxItem.SuggestionFeedbackSource &&
 										suggestion.TenantId == owner.TenantId && suggestion.SenderId == owner.UserId
 									select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SuggestionFeedbackSource, CampaignId = null, AnnouncementPriority = null };
-			visibleItems = visibleItems.Concat(suggestionNotices);
+			branches.Add(suggestionNotices);
 		}
-		var hasTransportMessages = unreadKinds?.Any(kind => kind.TransportMessage) ?? await AsyncExecuter.AnyAsync(ownerItems.Where(item =>
+		var hasTransportMessages = unreadKinds != null ? Includes(NotificationInboxItem.TransportRequestMessageSource) : await AsyncExecuter.AnyAsync(ownerItems.Where(item =>
 			item.SourceType == NotificationInboxItem.TransportRequestMessageSource), cancellationToken);
-		if (!hasTransportMessages) return visibleItems;
+		if (!hasTransportMessages) return branches;
 		var transportMessages = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportRequestMessage, Guid>>().GetQueryableAsync();
 		var transportApplications = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportApplication, Guid>>().GetQueryableAsync();
 		var transportCancellations = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportCancellationRequest, Guid>>().GetQueryableAsync();
@@ -404,22 +444,32 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 				request.StudentId == message.StudentId && request.AcademicYearId == message.AcademicYearId) ||
 			transportCancellations.Any(request => request.TenantId == owner.TenantId && request.Id == message.RequestId &&
 				request.StudentId == message.StudentId && request.AcademicYearId == message.AcademicYearId)));
-		var staffMessages = unreadKinds == null || unreadKinds.Any(kind => kind.StaffMessage)
-			? await LazyServiceProvider.LazyGetRequiredService<TransportRequestLifecycleAccess>().VisibleStaffMessagesAsync(validMessages)
-			: validMessages.Where(_ => false);
-		var transportSelfIds = owner.IsVerifiedPortalAccount && (unreadKinds == null || unreadKinds.Any(kind => kind.StudentMessage))
-			? (await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Portal.StudentPortalAccessService>().GetMyStudentsAsync())
-				.Where(row => row.AccountType == "student").Select(row => row.StudentId).Distinct().ToArray()
-			: Array.Empty<Guid>();
-		var transportMessageNotices = from item in ownerItems
-									  join message in validMessages on item.SourceId equals message.Id
-									  where item.DispatchId == null && item.SourceType == NotificationInboxItem.TransportRequestMessageSource &&
-										  item.StudentId == message.StudentId &&
-										  (owner.IsVerifiedPortalAccount && (item.ContextKey == "guardian" && guardians.Contains(message.StudentId) ||
-										   item.ContextKey == "student" && (self.Contains(message.StudentId) || Enumerable.Contains(transportSelfIds, message.StudentId))) ||
-										   item.ContextKey == "staff" && staffMessages.Any(visible => visible.Id == message.Id))
-									  select new OwnedItem { Item = item, EventKey = NotificationInboxItem.TransportRequestMessageSource, CampaignId = null, AnnouncementPriority = null };
-		return visibleItems.Concat(transportMessageNotices);
+		var messageItems = ownerItems.Where(item => item.DispatchId == null &&
+			item.SourceType == NotificationInboxItem.TransportRequestMessageSource);
+		if (unreadKinds == null || unreadKinds.Any(kind => kind.StaffMessage))
+		{
+			var staffMessages = await LazyServiceProvider.LazyGetRequiredService<TransportRequestLifecycleAccess>()
+				.VisibleStaffMessagesAsync(validMessages);
+			branches.Add(from item in messageItems
+				join message in staffMessages on item.SourceId equals message.Id
+				where item.ContextKey == "staff" && item.StudentId == message.StudentId
+				select new OwnedItem { Item = item, EventKey = NotificationInboxItem.TransportRequestMessageSource, CampaignId = null, AnnouncementPriority = null });
+		}
+		if (owner.IsVerifiedPortalAccount && (unreadKinds == null || unreadKinds.Any(kind =>
+			kind.DirectSource == NotificationInboxItem.TransportRequestMessageSource && !kind.StaffMessage)))
+		{
+			var transportSelfIds = unreadKinds == null || unreadKinds.Any(kind => kind.StudentMessage)
+				? (await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Portal.StudentPortalAccessService>().GetMyStudentsAsync())
+					.Where(row => row.AccountType == "student").Select(row => row.StudentId).Distinct().ToArray()
+				: Array.Empty<Guid>();
+			branches.Add(from item in messageItems
+				join message in validMessages on item.SourceId equals message.Id
+				where item.StudentId == message.StudentId &&
+					(item.ContextKey == "guardian" && guardians.Contains(message.StudentId) ||
+					 item.ContextKey == "student" && (self.Contains(message.StudentId) || Enumerable.Contains(transportSelfIds, message.StudentId)))
+				select new OwnedItem { Item = item, EventKey = NotificationInboxItem.TransportRequestMessageSource, CampaignId = null, AnnouncementPriority = null });
+		}
+		return branches;
 	}
 
 	private static string? SafeLink(string value) => value.StartsWith('/') && !value.StartsWith("//", StringComparison.Ordinal) &&

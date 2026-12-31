@@ -1348,6 +1348,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 	public Task<List<CommunicationOptionDto>> GetChannelOptionsAsync()
 	{
 		return Task.FromResult(Enum.GetValues<CommunicationChannelType>()
+			.Where(x => x != CommunicationChannelType.MobilePush)
 			.Select(x => new CommunicationOptionDto
 			{
 				Id = ((int)x).ToString(),

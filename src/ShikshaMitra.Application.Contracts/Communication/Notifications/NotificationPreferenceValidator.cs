@@ -11,7 +11,7 @@ public class NotificationPreferenceValidator : AbstractValidator<SaveNotificatio
 		RuleFor(x => x.Category).NotEmpty().MaximumLength(80);
 		RuleFor(x => x.StudentId).NotEqual(Guid.Empty).When(x => x.StudentId.HasValue);
 		RuleFor(x => x.EnabledChannels).NotNull().Must(x => x != null && x.Count <= 4);
-		RuleForEach(x => x.EnabledChannels).IsInEnum().NotEqual(CommunicationChannelType.Sms);
+		RuleForEach(x => x.EnabledChannels).IsInEnum().NotEqual(CommunicationChannelType.Sms).NotEqual(CommunicationChannelType.MobilePush);
 		RuleFor(x => x.LanguageCode).NotEmpty().MaximumLength(16).Must(ValidLanguage);
 		RuleFor(x => x.ConcurrencyStamp).MaximumLength(40);
 		When(x => x.QuietHoursEnabled, () => {

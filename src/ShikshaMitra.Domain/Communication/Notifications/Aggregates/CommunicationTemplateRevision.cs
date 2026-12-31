@@ -37,7 +37,7 @@ public class CommunicationTemplateRevision : FullAuditedAggregateRoot<Guid>, IMu
 		Revision = revision;
 		EventKey = NotificationDataGuard.Text(eventKey, nameof(eventKey), 160);
 		RecipientKind = NotificationDataGuard.Text(recipientKind, nameof(recipientKind), 64);
-		if (!Enum.IsDefined(channel) || channel == CommunicationChannelType.Sms)
+		if (!Enum.IsDefined(channel) || channel is CommunicationChannelType.Sms or CommunicationChannelType.MobilePush)
 			throw new ArgumentOutOfRangeException(nameof(channel));
 		Channel = channel;
 		LanguageCode = NotificationDataGuard.Text(languageCode, nameof(languageCode), 16).ToLowerInvariant();

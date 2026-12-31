@@ -25,6 +25,7 @@ using Shouldly;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Timing;
 using Volo.Abp.Uow;
 using Xunit;
 
@@ -67,14 +68,13 @@ public sealed class ResultNotificationPrivacy_Tests(ShikshaMitraApiTestFactory f
 			var marks = new ExamMarksWorkflowState(Guid.NewGuid(), exam.Id, subject.Id, group.Id, TenantId);
 			marks.TransitionTo(ExamMarksWorkflowStatus.Published);
 			await InsertAsync(services, marks);
-			await InsertAsync(services, new ExamResultHeader(resultId, exam.Id, group.Id, Publisher, TenantId,
-				generatedOn: DateTime.UtcNow.AddMinutes(1)));
-			foreach (var (student, division, status) in new[]
+			var roster = new[]
 			{
 				(learner, group.Id, ExamStudentResultStatus.Pass),
 				(Guid.NewGuid(), group.Id, ExamStudentResultStatus.Withheld),
 				(Guid.NewGuid(), other.Id, ExamStudentResultStatus.Pass)
-			})
+			};
+			foreach (var (student, division, _) in roster)
 			{
 				await InsertAsync(services, new Student(student, TenantId, "Synthetic", null, "Learner", year.Id, board.Id,
 					medium.Id, stage.Id, standard.Id, division, status: StudentLifeCycleStatusEnum.Enrolled));
@@ -82,6 +82,11 @@ public sealed class ResultNotificationPrivacy_Tests(ShikshaMitraApiTestFactory f
 				if (division == group.Id)
 					await InsertAsync(services, new ExamMark(Guid.NewGuid(), exam.Id, student, subject.Id, division, 78, false,
 						tenantId: TenantId));
+			}
+			await InsertAsync(services, new ExamResultHeader(resultId, exam.Id, group.Id, Publisher, TenantId,
+				generatedOn: services.GetRequiredService<IClock>().Now));
+			foreach (var (student, _, status) in roster)
+			{
 				await InsertAsync(services, new ExamResultDetail(Guid.NewGuid(), resultId, exam.Id, student, group.Id,
 					100, 78, 78, confidentialGrade, 2, 2, status, TenantId));
 			}

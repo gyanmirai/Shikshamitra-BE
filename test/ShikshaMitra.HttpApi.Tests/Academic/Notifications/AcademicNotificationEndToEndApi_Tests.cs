@@ -297,6 +297,7 @@ public sealed partial class AcademicNotificationEndToEndApi_Tests
 		var division = await services.GetRequiredService<DivisionManager>().CreateAsync(fixture.SeededStandardId, "Delivery test division", 30);
 		sample.Division = (await InsertAsync(services, division)).Id;
 		var subject = await InsertAsync(services, new Subject(Guid.NewGuid(), School, "Fractions", "#224466", fixture.SeededMediumId));
+		sample.Subject = subject.Id;
 		await InsertAsync(services, new AssignedSubject(Guid.NewGuid(), School, fixture.SeededStandardId, subject.Id, "TEST", SubjectStatus.Published));
 		var type = await services.GetRequiredService<HomeworkTypeManager>().CreateAsync(fixture.SeededMediumId, "Delivery test homework");
 		var homework = new HomeworkAssignmentEntity(sample.Homework, fixture.SeededStandardId, subject.Id, TaskTitle, "",
@@ -453,6 +454,7 @@ public sealed partial class AcademicNotificationEndToEndApi_Tests
 	private sealed class SchoolSample
 	{
 		public Guid Division { get; set; }
+		public Guid Subject { get; set; }
 		public DateTimeOffset DueAt { get; } = new(DateTime.UtcNow.Date.AddDays(3).AddHours(18).AddMinutes(30));
 		public Guid Homework { get; } = Guid.NewGuid();
 		public Guid Learner { get; } = Guid.NewGuid();

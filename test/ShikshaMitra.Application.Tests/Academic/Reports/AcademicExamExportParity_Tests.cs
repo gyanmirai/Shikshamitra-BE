@@ -47,6 +47,35 @@ public partial class AcademicExamExportParity_Tests : SubjectTeacherReassignment
     }
 
     [Theory]
+    [InlineData(AcademicReportTypes.GenderWiseGradeAnalysis)]
+    [InlineData(AcademicReportTypes.ResultStatisticsReport)]
+    [InlineData(AcademicReportTypes.ResultList)]
+    public async Task Exam_reports_should_exclude_marks_outside_the_selected_class(string reportType)
+    {
+        await WithUnitOfWorkAsync(async () =>
+        {
+            using (Tenant.Change(TenantId))
+            using (AsAdmin())
+            {
+                var (examId, _, _) = await SeedExamAsync(false);
+                var request = new AcademicReportRequestDto
+                {
+                    ReportType = reportType, Page = 1, PageSize = 10,
+                    Filters = new AcademicReportFilterDto { ExamId = examId, ClassIds = [StandardId] }
+                };
+                var generator = GetRequiredService<AcademicReportGenerator>();
+                var matching = await generator.GenerateAsync(request, ActorId, TenantId, exportAllRows: true);
+                matching.Rows.ShouldNotBeEmpty();
+
+                request.Filters.ClassIds = [Guid.NewGuid()];
+                var excluded = await generator.GenerateAsync(request, ActorId, TenantId, exportAllRows: true);
+                excluded.Rows.ShouldBeEmpty();
+                excluded.TotalCount.ShouldBe(0);
+            }
+        });
+    }
+
+    [Theory]
     [MemberData(nameof(ReportCases))]
     public async Task Export_Should_Preserve_All_Exam_Report_Rows_And_Columns_Across_Student_Batches(string reportType, bool filtered)
     {

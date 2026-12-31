@@ -87,7 +87,7 @@ public class ChapterAppService(
 				createChapterDto.Description
 			);
 			chapter.TenantId = assignedSubject.TenantId;
-			ApplyPlanningDetails(chapter, createChapterDto);
+			ApplyPlanningDetails(chapter, createChapterDto, "All");
 			if (SyllabusNotificationRevision.Content(assignedSubject, chapter) is { } content)
 			{
 				canNotify ??= await LazyServiceProvider.LazyGetRequiredService<SyllabusNotificationAccess>().CanCaptureAsync(assignedSubject);
@@ -212,7 +212,7 @@ public class ChapterAppService(
 			updateChapterDto.Description
 		);
 		chapter.UpdateDates(startDate, endDate);
-		ApplyPlanningDetails(chapter, updateChapterDto);
+		ApplyPlanningDetails(chapter, updateChapterDto, chapter.Visibility);
 
 		// Sync documents
 		var incomingDocs = updateChapterDto.Documents ?? new List<string>();
@@ -325,7 +325,7 @@ public class ChapterAppService(
 		notices.Count == 0 ? Task.CompletedTask : LazyServiceProvider.LazyGetRequiredService<SubjectAllocationNotification>()
 			.CaptureAsync(notices, CurrentUser.Id, SyllabusNotificationSource.Type);
 
-	private static void ApplyPlanningDetails(AssignedSubjectChapter chapter, CreateChapterDto dto)
+	private static void ApplyPlanningDetails(AssignedSubjectChapter chapter, ChapterPlanningDto dto, string? defaultVisibility)
 	{
 		chapter.UpdatePlanningDetails(
 			dto.UnitName,
@@ -356,58 +356,7 @@ public class ChapterAppService(
 			dto.MarksWeightage,
 			dto.BloomCoverage,
 			dto.DifficultyDistribution,
-			string.IsNullOrWhiteSpace(dto.Visibility) ? "All" : dto.Visibility,
-			dto.PublishStatus,
-			dto.ReviewStatus,
-			dto.NotifyOnPublish,
-			dto.ProgressPercentage,
-			dto.CoverageStatus,
-			dto.LessonPlanStatus,
-			dto.HomeworkStatus,
-			dto.AssessmentStatus,
-			dto.ResourceStatus,
-			dto.QuestionCount,
-			dto.HealthScore,
-			dto.IsAiGenerated,
-			dto.CopiedFromPreviousYear,
-			dto.TemplateSource,
-			dto.DependencyChapterIds,
-			dto.VersionLabel
-		);
-	}
-
-	private static void ApplyPlanningDetails(AssignedSubjectChapter chapter, CreateUpdateChapterDto dto)
-	{
-		chapter.UpdatePlanningDetails(
-			dto.UnitName,
-			dto.TermName,
-			dto.Topic,
-			dto.EstimatedTeachingDays,
-			dto.EstimatedPeriods,
-			dto.RevisionDays,
-			dto.BufferDays,
-			dto.DifficultyLevel,
-			dto.BloomLevel,
-			dto.Tags,
-			dto.LearningOutcomes,
-			dto.SkillsCovered,
-			dto.Prerequisites,
-			dto.TeachingMethods,
-			dto.ClassActivities,
-			dto.CompletionCriteria,
-			dto.TeacherNotes,
-			dto.StudentSummary,
-			dto.ParentSummary,
-			dto.ReferenceLinks,
-			dto.Worksheets,
-			dto.AudioVideoMaterials,
-			dto.BoardDocuments,
-			dto.AssessmentMethod,
-			dto.QuestionTypes,
-			dto.MarksWeightage,
-			dto.BloomCoverage,
-			dto.DifficultyDistribution,
-			string.IsNullOrWhiteSpace(dto.Visibility) ? chapter.Visibility : dto.Visibility,
+			string.IsNullOrWhiteSpace(dto.Visibility) ? defaultVisibility : dto.Visibility,
 			dto.PublishStatus,
 			dto.ReviewStatus,
 			dto.NotifyOnPublish,

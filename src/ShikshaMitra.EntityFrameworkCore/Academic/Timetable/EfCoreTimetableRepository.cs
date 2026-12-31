@@ -179,15 +179,20 @@ public class EfCoreTimetableRepository(
         var dbSet = await GetDbSetAsync();
         var db = await GetDbContextAsync();
         var standards = db.Set<Standard>().AsNoTracking();
-        var targetYears = standards.Where(standard => standard.Id == standardId)
-            .Select(standard => standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId);
-        var sameYearStandards = standards.Where(standard =>
-            targetYears.Contains(standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId))
-            .Select(standard => standard.Id);
-        var query = from timetable in dbSet.AsNoTracking()
-                    where (timetable.StandardId != standardId || timetable.DivisionId != divisionId) &&
-                          timetable.Status == TimetableStatus.Published &&
-                          (!targetYears.Any() || sameYearStandards.Contains(timetable.StandardId))
+        var targetYearId = await standards.Where(standard => standard.Id == standardId)
+            .Select(standard => (Guid?)standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId)
+            .SingleOrDefaultAsync();
+        var published = dbSet.AsNoTracking().Where(timetable =>
+            timetable.Status == TimetableStatus.Published &&
+            (timetable.StandardId != standardId || timetable.DivisionId != divisionId));
+        if (targetYearId.HasValue)
+        {
+            var sameYearStandards = standards
+                .Where(standard => standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId == targetYearId.Value)
+                .Select(standard => standard.Id);
+            published = published.Where(timetable => sameYearStandards.Contains(timetable.StandardId));
+        }
+        var query = from timetable in published
                     from slot in timetable.Slots
                     where days.Contains(slot.Day) && slot.StartTime < endTime && slot.EndTime > startTime
                     from subject in slot.Subjects

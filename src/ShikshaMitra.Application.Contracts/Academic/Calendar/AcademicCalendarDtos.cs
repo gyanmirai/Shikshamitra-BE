@@ -104,38 +104,38 @@ public class AcademicCalendarWorkingHourDto : EntityDto<Guid>
 
 public class AcademicCalendarSettingDto : EntityDto<Guid>
 {
-    public Guid? AcademicMediumId { get; set; }
-    public Guid? AcademicYearId { get; set; }
-    public WeekendRule WeekendRule { get; set; }
-    public bool AllowClassSpecificHolidays { get; set; }
-    public bool AllowDivisionSpecificHolidays { get; set; }
-    public bool EnableHolidayCategories { get; set; }
-    public bool EnableVacationRanges { get; set; }
-    public bool EnableHalfDayRules { get; set; }
-    public bool BlockTimetableOnHoliday { get; set; }
-    public bool BlockTimetableOnVacation { get; set; }
-    public bool BlockTimetableOnEmergencyClosure { get; set; }
-    public bool BlockHomeworkDueDateOnHoliday { get; set; }
-    public bool BlockHomeworkDueDateOnVacation { get; set; }
-    public bool BlockExamScheduleOnHoliday { get; set; }
-    public bool BlockExamScheduleOnVacation { get; set; }
-    public bool AllowExamOnHalfDay { get; set; }
-    public bool BlockLessonPlanOnHoliday { get; set; }
-    public bool BlockLessonPlanOnVacation { get; set; }
-    public bool BlockOnlineClassOnHoliday { get; set; }
-    public bool BlockOnlineClassOnEventDay { get; set; }
-    public bool AutoExemptAttendanceOnHoliday { get; set; }
-    public bool AutoExemptAttendanceOnVacation { get; set; }
-    public bool EnableEmergencyClosure { get; set; }
-    public bool EmergencyClosureRequiresPrincipalApproval { get; set; }
-    public bool AutoScanImpactedActivities { get; set; }
-    public RescheduleMode RescheduleMode { get; set; }
-    public bool NotifyTeachersOnCalendarChange { get; set; }
-    public bool NotifyParentsOnCalendarChange { get; set; }
-    public bool NotifyStudentsOnCalendarChange { get; set; }
-    public bool NotifyStaffOnCalendarChange { get; set; }
-    public CalendarVisibility CalendarVisibility { get; set; }
-    public bool RequireReasonForPublishedCalendarChange { get; set; }
+    public Guid? AcademicMediumId { get; init; }
+    public Guid? AcademicYearId { get; init; }
+    public WeekendRule WeekendRule { get; init; }
+    public bool AllowClassSpecificHolidays { get; init; }
+    public bool AllowDivisionSpecificHolidays { get; init; }
+    public bool EnableHolidayCategories { get; init; }
+    public bool EnableVacationRanges { get; init; }
+    public bool EnableHalfDayRules { get; init; }
+    public bool BlockTimetableOnHoliday { get; init; }
+    public bool BlockTimetableOnVacation { get; init; }
+    public bool BlockTimetableOnEmergencyClosure { get; init; }
+    public bool BlockHomeworkDueDateOnHoliday { get; init; }
+    public bool BlockHomeworkDueDateOnVacation { get; init; }
+    public bool BlockExamScheduleOnHoliday { get; init; }
+    public bool BlockExamScheduleOnVacation { get; init; }
+    public bool AllowExamOnHalfDay { get; init; }
+    public bool BlockLessonPlanOnHoliday { get; init; }
+    public bool BlockLessonPlanOnVacation { get; init; }
+    public bool BlockOnlineClassOnHoliday { get; init; }
+    public bool BlockOnlineClassOnEventDay { get; init; }
+    public bool AutoExemptAttendanceOnHoliday { get; init; }
+    public bool AutoExemptAttendanceOnVacation { get; init; }
+    public bool EnableEmergencyClosure { get; init; }
+    public bool EmergencyClosureRequiresPrincipalApproval { get; init; }
+    public bool AutoScanImpactedActivities { get; init; }
+    public RescheduleMode RescheduleMode { get; init; }
+    public bool NotifyTeachersOnCalendarChange { get; init; }
+    public bool NotifyParentsOnCalendarChange { get; init; }
+    public bool NotifyStudentsOnCalendarChange { get; init; }
+    public bool NotifyStaffOnCalendarChange { get; init; }
+    public CalendarVisibility CalendarVisibility { get; init; }
+    public bool RequireReasonForPublishedCalendarChange { get; init; }
 }
 
 public class CalendarImpactLogDto : EntityDto<Guid>

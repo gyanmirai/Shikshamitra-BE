@@ -74,12 +74,15 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 
 		await feeCategoryRepository.InsertAsync(feeCategory);
 
+		// All nested heads share this tenant's transaction lock and validated income categories.
+		await referenceLock.AcquireAsync();
+		var validatedIncomeCategories = new Dictionary<Guid, TransactionCategory>();
 		var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		var feeHeads = new List<FeeHead>();
 
 		foreach (var headInput in input.FeeHeads)
 		{
-			await accountingManager.GetValidMappingAsync(academicYearId, headInput.IncomeCategoryId, creatingReference: true);
+			await ValidateIncomeCategoryAsync(academicYearId, headInput.IncomeCategoryId, validatedIncomeCategories);
 			var normalizedName = headInput.Name.Trim();
 			if (!seenNames.Add(normalizedName))
 			{
@@ -108,7 +111,18 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 		}
 
 		await AuditSettingAsync(feeCategory, "Fee category created.");
-		return await MapToResponseAsync(feeCategory, feeHeads);
+		return await MapToResponseAsync(feeCategory, feeHeads, validatedIncomeCategories,
+			feeHeads.Select(head => head.Id).ToHashSet());
+	}
+
+	private async Task ValidateIncomeCategoryAsync(Guid academicYearId, Guid incomeCategoryId,
+		Dictionary<Guid, TransactionCategory> validatedIncomeCategories)
+	{
+		if (!validatedIncomeCategories.ContainsKey(incomeCategoryId))
+		{
+			var mapping = await accountingManager.GetValidMappingAsync(academicYearId, incomeCategoryId);
+			validatedIncomeCategories.Add(incomeCategoryId, mapping.IncomeCategory);
+		}
 	}
 
 	public async Task<FeeCategoryListResponse> GetListAsync(Guid academicYearId, string? search = null, int page = 1, int pageSize = 10, bool? isActive = null, string? filters = null, string? sortBy = null, string? sortDirection = null)
@@ -283,9 +297,12 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 				.WithData("Ids", string.Join(",", unknownHeadIds));
 		}
 		var incomingIds = input.FeeHeads.Where(x => x.Id.HasValue).Select(x => x.Id!.Value).ToHashSet();
-		var existingDependencies = await dependencyQuery.GetAsync(existingHeads.Select(x => x.Id));
-		var usedFeeHeadIds = existingDependencies.Where(x => x.Value.IsBlocked).Select(x => x.Key).ToHashSet();
 		var removedHeads = existingHeads.Where(x => !incomingIds.Contains(x.Id)).ToList();
+		// Only removals and income-category changes need dependency checks before the write.
+		// The response still reads current dependencies for every retained head.
+		var changedIncomeHeadIds = input.FeeHeads.Where(x => x.Id.HasValue &&
+			existingHeadsById[x.Id.Value].IncomeCategoryId != x.IncomeCategoryId).Select(x => x.Id!.Value);
+		var existingDependencies = await dependencyQuery.GetAsync(removedHeads.Select(x => x.Id).Concat(changedIncomeHeadIds));
 		foreach (var removed in removedHeads)
 		{
 			var dependencies = existingDependencies[removed.Id];
@@ -297,10 +314,12 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 
 		var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		var resultHeads = new List<FeeHead>();
+		var newHeadIds = new HashSet<Guid>();
+		var validatedIncomeCategories = new Dictionary<Guid, TransactionCategory>();
 
 		foreach (var headInput in input.FeeHeads)
 		{
-			await accountingManager.GetValidMappingAsync(feeCategory.AcademicYearId, headInput.IncomeCategoryId);
+			await ValidateIncomeCategoryAsync(feeCategory.AcademicYearId, headInput.IncomeCategoryId, validatedIncomeCategories);
 			var normalizedName = headInput.Name.Trim();
 			if (!seenNames.Add(normalizedName))
 			{
@@ -310,7 +329,7 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 
 			if (headInput.Id.HasValue && existingHeadsById.TryGetValue(headInput.Id.Value, out var existingHead))
 			{
-				if (existingHead.IncomeCategoryId != headInput.IncomeCategoryId && usedFeeHeadIds.Contains(existingHead.Id))
+				if (existingHead.IncomeCategoryId != headInput.IncomeCategoryId && existingDependencies[existingHead.Id].IsBlocked)
 				{
 					throw new BusinessException(FinanceFeeHeadErrorCodes.IncomeCategoryChangeBlocked);
 				}
@@ -339,6 +358,7 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 				);
 				await feeHeadRepository.InsertAsync(newHead);
 				resultHeads.Add(newHead);
+				newHeadIds.Add(newHead.Id);
 			}
 		}
 
@@ -354,7 +374,7 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 		}
 
 		await AuditSettingAsync(feeCategory, "Fee category updated.");
-		return await MapToResponseAsync(feeCategory, resultHeads);
+		return await MapToResponseAsync(feeCategory, resultHeads, validatedIncomeCategories, newHeadIds);
 	}
 
 	[UnitOfWork(isTransactional: true)]

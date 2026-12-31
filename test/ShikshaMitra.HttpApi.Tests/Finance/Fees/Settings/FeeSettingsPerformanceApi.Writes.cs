@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Finance.Fees.Settings.Dtos;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures.Dtos;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms.Dtos;
@@ -12,26 +13,44 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 
 public sealed partial class FeeSettingsPerformanceApi_Tests
 {
-	private async Task WriteScenariosAsync(Dataset d)
+	private async Task MeasureCategoryWritesAsync(Dataset data, bool requireFirstUnderTarget = false)
 	{
 		var year = Factory.SeededAcademicYearId;
-		var board = Factory.SeededBoardId;
-		var standard = Factory.SeededStandardId;
-		object HeadInput(string name, Guid category) => new
-		{
-			name, feeCategoryId = category, incomeCategoryId = d.IncomeId,
-			isConcessionApplied = true, description = "Synthetic benchmark"
-		};
 		object CategoryInput(int i, bool update) => new
 		{
 			name = $"{(update ? "Edited" : "New")} category {i:D2}",
 			description = "Synthetic benchmark",
 			feeHeads = Enumerable.Range(0, 5).Select(j => new
 			{
-				id = update ? (Guid?)d.Heads[i + 1][j].Id : null,
+				id = update ? (Guid?)data.Heads[i + 1][j].Id : null,
 				name = $"Benchmark {i:D2} head {j}",
-				incomeCategoryId = d.IncomeId, isConcessionApplied = true, description = "Synthetic benchmark"
+				incomeCategoryId = data.IncomeId, isConcessionApplied = true, description = "Synthetic benchmark"
 			}).ToArray()
+		};
+		bool Expected(HttpStatusCode status, string content) => status == HttpStatusCode.OK &&
+			JsonSerializer.Deserialize<FeeCategoryResponse>(content, JsonOptions) is { } category &&
+			category.AcademicYearId == year && category.FeeHeads.Count == 5 && !category.IsUsedInDownstream &&
+			category.FeeHeads.All(head => head.IncomeCategoryId == data.IncomeId &&
+				head.IncomeCategoryName == "Benchmark income" && head.IncomeAccountHeadId == data.AccountId &&
+				head.IncomeAccountHeadName == "Benchmark income account" && head.FeeCategoryId == category.Id &&
+				head.Dependencies is { IsBlocked: false } && !head.IsUsedInDownstream);
+
+		await MeasurePrepared(HttpMethod.Post, Categories, i => Task.FromResult(Request(HttpMethod.Post,
+			$"{Categories}?academicYearId={year}", CategoryInput(i, false))),
+			expected: Expected, requireFirstUnderTarget: requireFirstUnderTarget);
+		await MeasurePrepared(HttpMethod.Put, Categories + "/{id}", i => Task.FromResult(Request(HttpMethod.Put,
+			$"{Categories}/{data.Categories[i + 1].Id}", CategoryInput(i, true))),
+			expected: Expected, requireFirstUnderTarget: requireFirstUnderTarget);
+	}
+
+	private async Task WriteScenariosAsync(Dataset d)
+	{
+		var year = Factory.SeededAcademicYearId;
+		var board = Factory.SeededBoardId;
+		object HeadInput(string name, Guid category) => new
+		{
+			name, feeCategoryId = category, incomeCategoryId = d.IncomeId,
+			isConcessionApplied = true, description = "Synthetic benchmark"
 		};
 		object ChargeInput(string name, bool approval) => new
 		{
@@ -46,8 +65,7 @@ public sealed partial class FeeSettingsPerformanceApi_Tests
 		var deactivate = new { isActive = false, deactivationReason = "Synthetic benchmark" };
 		var deactivateCharge = new { isActive = false, reason = "Synthetic benchmark" };
 
-		await Measure(HttpMethod.Post, Categories, i => Request(HttpMethod.Post, $"{Categories}?academicYearId={year}", CategoryInput(i, false)));
-		await Measure(HttpMethod.Put, Categories + "/{id}", i => Request(HttpMethod.Put, $"{Categories}/{d.Categories[i + 1].Id}", CategoryInput(i, true)));
+		await MeasureCategoryWritesAsync(d);
 		await Measure(HttpMethod.Patch, Categories + "/{id}/status", i => Request(HttpMethod.Patch, $"{Categories}/{d.Categories[i + 1].Id}/status", deactivate));
 		await Measure(HttpMethod.Delete, Categories + "/{id}", i => Request(HttpMethod.Delete, $"{Categories}/{d.Categories[i + 1].Id}"));
 
@@ -92,95 +110,10 @@ public sealed partial class FeeSettingsPerformanceApi_Tests
 		await Measure(HttpMethod.Patch, Books + "/{receiptBookId}/status", i => Request(HttpMethod.Patch, $"{Books}/{d.Books[i + 1].Id}/status", new { isActive = false }));
 		await Measure(HttpMethod.Delete, Books + "/{receiptBookId}", i => Request(HttpMethod.Delete, $"{Books}/{d.Books[i + 1].Id}"));
 
-		await Measure(HttpMethod.Post, Terms + "/templates/preview", _ => Request(HttpMethod.Post, Terms + "/templates/preview",
-			new PreviewPaymentTermTemplateDto { BoardId = board, TemplateKind = PaymentTermTemplateKind.Monthly }), ReadConcurrency);
-		await Measure(HttpMethod.Post, Terms, i => Request(HttpMethod.Post, Terms, new CreatePaymentTermDto
-		{
-			AcademicYearId = year, BoardId = board, Name = $"New payment term {i:D2}", Code = $"NEW-{i:D2}",
-			DemandGenerationRule = DemandGenerationRule.OnDueDate, Installments = Installments(d)
-		}));
-		await Measure(HttpMethod.Put, Terms + "/{paymentTermId}/draft", i => Request(HttpMethod.Put, $"{Terms}/{d.Terms[i + 1].Id}/draft",
-			new UpdatePaymentTermDraftDto
-			{
-				Name = $"Edited payment term {i:D2}", Code = d.Terms[i + 1].Code,
-				DemandGenerationRule = DemandGenerationRule.OnDueDate, Installments = Installments(d)
-			}));
-		await MeasurePrepared(HttpMethod.Post, Terms + "/{paymentTermId}/versions/{versionId}/publish", async i =>
-			{
-				var id = d.Terms[i + 1].Id;
-				var current = await GetAndReadAsync<PaymentTermDto>($"{Terms}/{id}");
-				var draft = current.Versions.Single(v => v.Status == PaymentTermVersionStatus.Draft);
-				return Request(HttpMethod.Post, $"{Terms}/{id}/versions/{draft.Id}/publish");
-			});
-		await Measure(HttpMethod.Post, Terms + "/{paymentTermId}/revisions", i => Request(HttpMethod.Post, $"{Terms}/{d.Terms[i + 1].Id}/revisions",
-			new CreateRevisionDto { ChangeReason = "Synthetic benchmark revision" }));
-		await Measure(HttpMethod.Patch, Terms + "/{paymentTermId}/archive", i => Request(HttpMethod.Patch, $"{Terms}/{d.Terms[i + 1].Id}/archive",
-			new ArchivePaymentTermDto { Reason = "Synthetic benchmark archive" }));
-		await Measure(HttpMethod.Patch, Terms + "/{paymentTermId}/restore", i => Request(HttpMethod.Patch, $"{Terms}/{d.Terms[i + 1].Id}/restore"));
-		await Measure(HttpMethod.Delete, Terms + "/{paymentTermId}", i => Request(HttpMethod.Delete, $"{Terms}/{d.Terms[i + 1].Id}"));
-		await Measure(HttpMethod.Post, Terms + "/clone", i => Request(HttpMethod.Post, Terms + "/clone", new ClonePaymentTermsDto
-		{
-			SourceAcademicYearId = year, TargetAcademicYearId = d.TargetYears[i], PaymentTermIds = [d.Terms[0].Id]
-		}), expected: (status, content) => (int)status is >= 200 and < 300 &&
-			JsonSerializer.Deserialize<ClonePaymentTermsResultDto>(content, JsonOptions)?.ClonedTermIds.Count == 1);
+		await MeasurePaymentTermCreateAsync(d);
+		await MeasurePaymentTermWritesAsync(d);
 
-		await Measure(HttpMethod.Post, Metadata + "/generate", i => Request(HttpMethod.Post, $"{Metadata}/generate?academicYearId={d.TargetYears[i]}"));
-
-		await Measure(HttpMethod.Post, Structures + "/collection-policy-impact", _ => Request(HttpMethod.Post, Structures + "/collection-policy-impact",
-			new CollectionPolicyAttachmentImpactRequest
-			{
-				FeeStructureMetadataId = d.MetadataId, CollectionPolicyId = d.CollectionPolicyId, FeeHeadIds = [d.Heads[0][0].Id]
-			}), ReadConcurrency);
-		await Measure(HttpMethod.Post, Structures + "/preview", i => Request(HttpMethod.Post, Structures + "/preview", new FeeStructurePreviewRequest
-		{
-			FeeStructureMetadataId = d.MetadataId, StandardId = standard, StandardFeeStructures = Candidate(d, $"Preview {i:D2}")
-		}), ReadConcurrency);
-		await Measure(HttpMethod.Post, Structures, i => Request(HttpMethod.Post, $"{Structures}?feeStructureMetadataId={d.MetadataId}",
-			new StandardFeeStructureSaveRequest
-			{
-				RequestId = Guid.NewGuid(), StandardId = standard, StandardFeeStructures = Candidate(d, $"New structure {i:D2}")
-			}));
-		await MeasurePrepared(HttpMethod.Put, Structures + "/{id}", async i =>
-			{
-				var structure = d.Structures[i + 1];
-				var stamp = await StructureStampAsync(structure.Id);
-				return Request(HttpMethod.Put, $"{Structures}/{structure.Id}",
-					Candidate(d, $"Edited structure {i:D2}", structure.FeeStructureDetails.Single().Id, stamp));
-			});
-		await MeasurePrepared(HttpMethod.Patch, Structures + "/{id}", async i =>
-			{
-				var id = d.Structures[i + 1].Id;
-				return Request(HttpMethod.Patch, $"{Structures}/{id}", new FeeStructurePatchRequest
-				{
-					RequestId = Guid.NewGuid(), ConcurrencyStamp = await StructureStampAsync(id),
-					Changes = JsonSerializer.SerializeToElement(new { name = $"Patched structure {i:D2}" })
-				});
-			});
-		await MeasurePrepared(HttpMethod.Post, Structures + "/{id}/publish", async i =>
-			{
-				var id = d.Structures[i + 1].Id;
-				return Request(HttpMethod.Post, $"{Structures}/{id}/publish", new { concurrencyStamp = await StructureStampAsync(id) });
-			});
-		await MeasurePrepared(HttpMethod.Post, Structures + "/{id}/revisions", async i =>
-			{
-				var id = d.Structures[i + 1].Id;
-				return Request(HttpMethod.Post, $"{Structures}/{id}/revisions", new { requestId = Guid.NewGuid(), concurrencyStamp = await StructureStampAsync(id) });
-			});
-		await MeasurePrepared(HttpMethod.Put, Structures + "/class/{standardId:guid}/default", async i =>
-			{
-				var summaries = await GetAndReadAsync<FeeStructureSummaryDto[]>($"{Structures}/summaries?standardId={standard}");
-				var current = summaries.SingleOrDefault(row => row.IsClassDefault)?.Id;
-				var desired = d.Structures[i + 1].Id;
-				if (desired == current)
-					throw new InvalidOperationException("The benchmark requires a changed class default.");
-				return Request(HttpMethod.Put, $"{Structures}/class/{standard}/default", new { structureId = desired, expectedStructureId = current });
-			});
-		// This legacy route always rejects direct locking. Measure the business rejection separately.
-		await Measure(HttpMethod.Patch, Structures + "/{id}/lock", i => Request(HttpMethod.Patch, $"{Structures}/{d.DeleteDrafts[i].Id}/lock"),
-			scenario: "expected legacy business rejection",
-			expected: (status, content) => (int)status is >= 400 and < 500 &&
-				content.Contains("Finance:FeeStructure:InvalidConfiguration", StringComparison.Ordinal));
-		await Measure(HttpMethod.Delete, Structures + "/{id}", i => Request(HttpMethod.Delete, $"{Structures}/{d.DeleteDrafts[i].Id}"));
+		await MeasureStructureWritesAsync(d);
 	}
 
 	private async Task<string> StructureStampAsync(Guid id)

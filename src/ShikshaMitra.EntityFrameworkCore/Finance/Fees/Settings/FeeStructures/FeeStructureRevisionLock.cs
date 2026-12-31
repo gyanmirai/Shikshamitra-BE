@@ -24,6 +24,9 @@ public class FeeStructureRevisionLock(
 	public Task AcquireClassDefaultAsync(Guid standardId, CancellationToken cancellationToken = default) =>
 		AcquireAsync("class-default", standardId, cancellationToken);
 
+	public Task AcquireMetadataGenerationAsync(Guid academicYearId, CancellationToken cancellationToken = default) =>
+		AcquireAsync("metadata-generation", academicYearId, cancellationToken);
+
 	private async Task AcquireAsync(string operation, Guid scopeId, CancellationToken cancellationToken)
 	{
 		var context = await contexts.GetDbContextAsync();

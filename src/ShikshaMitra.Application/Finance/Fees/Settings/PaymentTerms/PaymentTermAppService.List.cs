@@ -16,6 +16,7 @@ public partial class PaymentTermAppService
 	private sealed class PaymentTermListRow
 	{
 		public Guid Id { get; init; }
+		public int TotalCount { get; init; }
 		public Guid AcademicYearId { get; init; }
 		public Guid BoardId { get; init; }
 		public string Name { get; init; } = string.Empty;
@@ -52,7 +53,7 @@ public partial class PaymentTermAppService
 		query.OrderByDescending(t => t.CreationTime).ThenBy(t => t.Id)
 			.Skip(input.SkipCount).Take(input.MaxResultCount).Select(term => new PaymentTermListRow
 		{
-			Id = term.Id, AcademicYearId = term.AcademicYearId, BoardId = term.BoardId,
+			Id = term.Id, TotalCount = query.Count(), AcademicYearId = term.AcademicYearId, BoardId = term.BoardId,
 			Name = term.Name, Code = term.Code, Status = term.Status, IsDefault = term.IsDefault,
 			CurrentVersionId = term.CurrentVersionId,
 			// Scalar projection bypasses Versions/Installments AutoInclude without changing aggregate reads.

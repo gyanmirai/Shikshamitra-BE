@@ -68,6 +68,27 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 		_boards = GetRequiredService<IRepository<EducationBoard, Guid>>();
 	}
 
+	[Theory]
+	[InlineData(PaymentTermSaveStatus.Draft)]
+	[InlineData(PaymentTermSaveStatus.Active)]
+	public async Task Create_Returns_The_Complete_Persisted_Term(PaymentTermSaveStatus status)
+	{
+		var (yearId, boardId, _) = await SeedAcademicContextAsync();
+		var input = BuildInput(yearId, boardId, "Create response parity", "CREATE-PARITY");
+		input.Status = status;
+		input.IsDefault = status == PaymentTermSaveStatus.Active;
+
+		var created = await _paymentTerms.CreateAsync(input);
+		var reopened = await _paymentTerms.GetAsync(created.Id);
+
+		created.ShouldBeEquivalentTo(reopened);
+		created.AcademicYearName.ShouldNotBeNullOrWhiteSpace();
+		created.BoardName.ShouldNotBeNullOrWhiteSpace();
+		created.IsUsedInFeeStructures.ShouldBeFalse();
+		created.CanDirectEdit.ShouldBeTrue();
+		created.Versions.Single().Installments.Single().Id.ShouldNotBe(Guid.Empty);
+	}
+
 	[Fact]
 	public async Task Single_Installment_Persists_A_Null_Due_Date()
 	{
@@ -682,6 +703,10 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 			successorDetail.PayableMonth.ShouldBe(MonthEnum.January);
 			successorDetail.PaymentTermVersionId.ShouldBe(updated.Versions.Single(version => version.VersionNumber == 2).Id);
 			(await structures.GetAsync(first.Id)).FeeStructureDetails.Single().PaymentTermVersionId.ShouldBe(version1);
+			var revisedUsage = await _paymentTerms.GetUsageAsync(term.Id);
+			revisedUsage.EligiblePublishedStructureCount.ShouldBe(1);
+			(await _paymentTerms.GetUsageAsync(term.Id, version1)).EligiblePublishedStructureCount.ShouldBe(0);
+			(await _paymentTerms.GetUsageAsync(term.Id, successorDetail.PaymentTermVersionId)).EligiblePublishedStructureCount.ShouldBe(1);
 			return;
 		}
 		var editableStructure = new FeeStructure(Guid.NewGuid(), tenantId, metadata.Id, standardId, "Draft for revision choice");

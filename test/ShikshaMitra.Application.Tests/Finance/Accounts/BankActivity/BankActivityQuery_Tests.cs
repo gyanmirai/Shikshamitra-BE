@@ -70,6 +70,27 @@ public class BankActivityQuery_Tests
 		BankActivityQueryRules.Scope(facts, Array.Empty<Guid>().AsQueryable(), new[] { account }.AsQueryable(), false).Select(x => x.Key).ShouldBe(new[] { "admission" });
 	}
 	[Fact]
+	public void Complete_batch_optimization_preserves_scope_and_batch_deduplication()
+	{
+		var student = Guid.NewGuid();
+		var batch = Guid.NewGuid();
+		var cash = Guid.NewGuid();
+		var facts = new[]
+		{
+			new BankActivityFact { Key = "batch", BatchId = batch, Panel = "deposits" },
+			new BankActivityFact { Key = "share", BatchId = batch, CashSourceId = cash, StudentId = student, Panel = "deposits" },
+			new BankActivityFact { Key = "student", StudentId = student },
+			new BankActivityFact { Key = "other", StudentId = Guid.NewGuid() },
+			new BankActivityFact { Key = "manual" }
+		}.AsQueryable();
+		var students = new[] { student }.AsQueryable();
+		var accounts = Array.Empty<Guid>().AsQueryable();
+		var original = BankActivityQueryRules.Scope(facts, students, accounts, false).Select(x => x.Key).ToArray();
+		original.ShouldBe(new[] { "batch", "student" });
+		BankActivityQueryRules.Scope(facts, students, accounts, false, noHiddenBatchShares: true).Select(x => x.Key).ToArray().ShouldBe(original);
+		BankActivityQueryRules.Scope(facts, Array.Empty<Guid>().AsQueryable(), accounts, false).ShouldBeEmpty();
+	}
+	[Fact]
 	public void Manual_rows_require_full_selected_year_access_not_full_tenant_access()
 	{
 		var year = Guid.NewGuid(); var otherYear = Guid.NewGuid();

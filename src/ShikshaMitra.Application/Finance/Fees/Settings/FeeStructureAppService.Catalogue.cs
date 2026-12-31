@@ -2,15 +2,18 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms.Dtos;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures.Dtos;
+using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 
 namespace ShikshaMitra.Finance.Fees.Settings;
@@ -21,20 +24,34 @@ public partial class FeeStructureAppService
  public async Task<List<FeeStructureSummaryDto>> GetSummariesAsync(Guid standardId)
  {
   await EnsureStandardScopeAsync(standardId);
-  var summaries = await AsyncExecuter.ToListAsync((await feeStructureRepository.GetQueryableAsync())
-   .Where(x => x.StandardId == standardId).OrderBy(x => x.CreationTime).ThenBy(x => x.Id)
-   .Select(x => new FeeStructureSummaryDto { Id = x.Id, Name = x.Name,
-    Status = x.IsLocked ? FeeStructureStatus.Locked : FeeStructureStatus.Unlocked,
-				ConcurrencyStamp = x.ConcurrencyStamp, RevisionNumber = x.RevisionNumber, RevisionRootId = x.RevisionRootId }));
+  var summaries = await AsyncExecuter.ToListAsync(StructureSummaries(await feeStructureRepository.GetQueryableAsync(), standardId));
   var publishedIds = summaries.Where(row => row.Status == FeeStructureStatus.Locked).Select(row => row.Id).ToArray();
   if (publishedIds.Length > 0)
   {
-   var selectedId = (await ClassDefaults.FindAsync(standardId))?.FeeStructureId;
+   var selectedId = (await AsyncExecuter.ToListAsync(ClassDefaultIdQuery(await ClassDefaults.GetQueryableAsync(), standardId))).SingleOrDefault();
    var defaultId = await ResolveClassDefaultIdAsync(selectedId, publishedIds);
    var defaultRow = summaries.Find(row => row.Id == defaultId);
    if (defaultRow != null) defaultRow.IsClassDefault = true;
   }
   return summaries;
+ }
+
+ private static IQueryable<FeeStructureSummaryDto> StructureSummaries(IQueryable<FeeStructure> structures, Guid standardId) =>
+  structures.Where(x => x.StandardId == standardId).OrderBy(x => x.CreationTime).ThenBy(x => x.Id)
+   .Select(x => new FeeStructureSummaryDto { Id = x.Id, Name = x.Name,
+    Status = x.IsLocked ? FeeStructureStatus.Locked : FeeStructureStatus.Unlocked,
+    ConcurrencyStamp = x.ConcurrencyStamp, RevisionNumber = x.RevisionNumber, RevisionRootId = x.RevisionRootId });
+
+ private static IQueryable<Guid?> ClassDefaultIdQuery(IQueryable<FeeStructureClassDefault> defaults, Guid standardId) =>
+  defaults.Where(selection => selection.Id == standardId).Take(2).Select(selection => selection.FeeStructureId);
+
+ public static async ValueTask PrepareSummaryPlanAsync(IQueryable<FeeStructure> structures, IQueryable<Standard> standards,
+  IQueryable<FeeStructureClassDefault> defaults, CancellationToken token)
+ {
+  await FeeSettingsQueryPreparation.PrepareAsync(StandardScopeQuery(standards, Guid.Empty), token);
+  await FeeSettingsQueryPreparation.PrepareAsync(StructureSummaries(structures, Guid.Empty), token);
+  await FeeSettingsQueryPreparation.PrepareAsync(ClassDefaultIdQuery(defaults, Guid.Empty), token);
+  await PublishedFeeStructureSelection.PrepareReplacementPlansAsync(structures, token);
  }
 
  [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.View)]

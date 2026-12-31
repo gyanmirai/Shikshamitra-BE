@@ -1,4 +1,7 @@
 using Localization.Resources.AbpUi;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding.Metadata;
+using ShikshaMitra.Finance.Accounts.Settings.Dtos;
 using ShikshaMitra.Localization;
 using Volo.Abp.Account;
 using Volo.Abp.FeatureManagement;
@@ -25,6 +28,7 @@ public class ShikshaMitraHttpApiModule : AbpModule
 	public override void ConfigureServices(ServiceConfigurationContext context)
 	{
 		ConfigureLocalization();
+		Configure<MvcOptions>(options => options.ModelMetadataDetailsProviders.Add(new BankAccountDocumentValidationMetadataProvider()));
 		Configure<Volo.Abp.AspNetCore.ExceptionHandling.AbpExceptionHttpStatusCodeOptions>(options =>
 		{
 			options.Map(TenantSettings.InitialSetup.InitialSetupErrorCodes.DuplicateUserName, System.Net.HttpStatusCode.BadRequest);
@@ -118,6 +122,20 @@ public class ShikshaMitraHttpApiModule : AbpModule
 				Academic.Mobile.MobileSubmissionErrorCodes.FinalAttachmentProtected })
 				options.Map(code, System.Net.HttpStatusCode.BadRequest);
 		});
+	}
+
+	private sealed class BankAccountDocumentValidationMetadataProvider : IValidationMetadataProvider
+	{
+		public void CreateValidationMetadata(ValidationMetadataProviderContext context)
+		{
+			if (context.Key.ContainerType == typeof(BankAccountDocumentUpload) &&
+				context.Key.Name == nameof(BankAccountDocumentUpload.Content))
+			{
+				// Keep property validators (including the maximum length) but stop MVC from walking
+				// every byte. The bank account service also verifies the content and file signature.
+				context.ValidationMetadata.ValidateChildren = false;
+			}
+		}
 	}
 
 	private void ConfigureLocalization()

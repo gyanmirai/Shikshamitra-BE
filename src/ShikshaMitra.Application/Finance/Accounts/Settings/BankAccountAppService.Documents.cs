@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
 using ShikshaMitra.Common.Files;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Settings.Dtos;
 using Volo.Abp;
 using Volo.Abp.BlobStoring;
@@ -17,7 +18,7 @@ using Volo.Abp.Uow;
 namespace ShikshaMitra.Finance.Accounts.Settings;
 
 // Separate from the generic file API. Only bank-account operations access this container.
-[BlobContainerName("finance-bank-account-documents")]
+[BlobContainerName(IBankAccountDocumentContentStore.ContainerName)]
 public sealed class BankAccountDocumentContainer { }
 
 public partial class BankAccountAppService
@@ -34,7 +35,9 @@ public partial class BankAccountAppService
 	private IBlobContainer<BankAccountDocumentContainer> DocumentBlobs =>
 		LazyServiceProvider.LazyGetRequiredService<IBlobContainer<BankAccountDocumentContainer>>();
 
-	private static string DocumentKey(Guid id) => id.ToString("N");
+	private IBankAccountDocumentContentStore DocumentContentStore =>
+		LazyServiceProvider.LazyGetRequiredService<IBankAccountDocumentContentStore>();
+	private static string DocumentKey(Guid id) => IBankAccountDocumentContentStore.ContentKey(id);
 	private static string DocumentInfoKey(Guid id) => DocumentKey(id) + ".json";
 
 	private static void ValidateDocument(BankAccountDocumentUpload? document)
@@ -57,21 +60,25 @@ public partial class BankAccountAppService
 		}
 	}
 
-	private async Task SaveDocumentAsync(Guid id, BankAccountDocumentUpload? document, bool remove)
+	private async Task<BankAccountDocumentInfo?> SaveDocumentAsync(Guid id, BankAccountDocumentUpload? document, bool remove, bool isNew = false)
 	{
 		// The database blob provider participates in the account settings unit of work.
 		if (document != null)
 		{
 			var info = new BankAccountDocumentInfo(document.FileName,
 				DocumentTypes[Path.GetExtension(document.FileName)], document.Content.LongLength);
-			await DocumentBlobs.SaveAsync(DocumentKey(id), document.Content, overrideExisting: true);
+			if (isNew || !await DocumentContentStore.TryReplaceAsync(id, document.Content))
+				await DocumentBlobs.SaveAsync(DocumentKey(id), document.Content, overrideExisting: true);
 			await DocumentBlobs.SaveAsync(DocumentInfoKey(id), JsonSerializer.SerializeToUtf8Bytes(info), overrideExisting: true);
+			return info;
 		}
 		else if (remove)
 		{
-			await DocumentBlobs.DeleteAsync(DocumentKey(id));
+			if (!await DocumentContentStore.TryRemoveAsync(id))
+				await DocumentBlobs.DeleteAsync(DocumentKey(id));
 			await DocumentBlobs.DeleteAsync(DocumentInfoKey(id));
 		}
+		return null;
 	}
 
 	private async Task<BankAccountDocumentInfo?> ReadDocumentInfoAsync(Guid id)

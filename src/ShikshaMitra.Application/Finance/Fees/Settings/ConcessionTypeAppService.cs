@@ -14,7 +14,6 @@ using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Linq.Dynamic.Core;
 using System.Threading;
 using System.Threading.Tasks;
 using Volo.Abp;
@@ -52,10 +51,18 @@ public partial class ConcessionTypeAppService(
 	private const string ExistingUsesReasonField = "ExistingUsesChangeReason";
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ConcessionType.Add)]
+	[UnitOfWork(isTransactional: true)]
 	public async Task CreateAsync(Guid academicYearId, ConcessionTypeRequest input)
 	{
-		_ = await academicYearRepository.GetAsync(academicYearId);
-		await EnsureNameIsUniqueAsync(academicYearId, input.Name);
+		var normalizedName = ConcessionTypeConsts.NormalizeNameKey(input.Name);
+		var types = await concessionTypeRepository.GetQueryableAsync();
+		var validation = await AsyncExecuter.ToListAsync(CreateNameValidationQuery(await academicYearRepository.GetQueryableAsync(),
+			types, academicYearId, normalizedName));
+		if (validation.Count == 0)
+			throw new EntityNotFoundException(typeof(AcademicYear), academicYearId);
+		if (validation[0])
+			throw new BusinessException(ConcessionTypeErrorCodes.DuplicateName)
+				.WithData("Name", ConcessionTypeConsts.NormalizeDisplayName(input.Name));
 
 		var concessionType = new ConcessionType(
 			guidGenerator.Create(),
@@ -65,8 +72,10 @@ public partial class ConcessionTypeAppService(
 			input.Description);
 
 		AddDocuments(concessionType, input.Documents);
-		await concessionTypeRepository.InsertAsync(concessionType, autoSave: true);
+		await concessionTypeRepository.InsertAsync(concessionType);
 		await AuditSettingAsync(concessionType, "Concession type created.");
+		// Save the type, document graph and finance audit event together before extending ABP history.
+		await CurrentUnitOfWork!.SaveChangesAsync();
 		RecordDocumentChanges(concessionType, input.Documents
 			.OrderBy(document => ConcessionTypeConsts.NormalizeNameKey(document.DocumentName), StringComparer.Ordinal)
 			.Select((document, index) => new EntityPropertyChangeInfo
@@ -78,6 +87,13 @@ public partial class ConcessionTypeAppService(
 			}).ToList(), EntityChangeType.Created);
 		await referenceCache.InvalidateConcessionTypesAsync();
 	}
+
+	private static IQueryable<bool> CreateNameValidationQuery(IQueryable<AcademicYear> years, IQueryable<ConcessionType> types,
+		Guid academicYearId, string normalizedName) => years.Where(year => year.Id == academicYearId)
+		.Select(year => types.Any(type => type.AcademicYearId == year.Id && type.NormalizedName == normalizedName)).Take(1);
+
+	public static ValueTask PrepareCreatePlanAsync(IQueryable<AcademicYear> years, IQueryable<ConcessionType> types,
+		CancellationToken token) => FeeSettingsQueryPreparation.PrepareAsync(CreateNameValidationQuery(years, types, Guid.Empty, string.Empty), token);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ConcessionType.View)]
 	public async Task<PagedResultDto<ConcessionTypeResponse>> GetListAsync(
@@ -170,62 +186,32 @@ public partial class ConcessionTypeAppService(
 		int skipCount = 0,
 		int maxResultCount = 50)
 	{
-		var concessionType = await concessionTypeRepository.GetAsync(id);
+		var concessionType = await AsyncExecuter.FirstOrDefaultAsync((await concessionTypeRepository.GetQueryableAsync())
+			.Where(type => type.Id == id)
+			.Select(type => new { type.Id, type.CreationTime, type.CreatorId }))
+			?? throw new EntityNotFoundException(typeof(ConcessionType), id);
 		var entityTypeName = typeof(ConcessionType).FullName!;
 		var entityId = id.ToString();
-		var changes = await auditLogRepository.GetEntityChangeListAsync(
-			sorting: "ChangeTime asc",
-			maxResultCount: 1000,
-			skipCount: 0,
-			entityId: entityId,
-			entityTypeFullName: entityTypeName,
-			includeDetails: true);
+		// Read the bounded change metadata directly from the tenant-filtered audit query.
+		// This avoids loading the underlying audit log and full identity aggregates.
+		var auditQuery = (await auditLogRepository.GetQueryableAsync())
+			.SelectMany(log => log.EntityChanges, (log, change) => new { log.UserId, Change = change })
+			.Where(row => row.Change.EntityId == entityId && row.Change.EntityTypeFullName.Contains(entityTypeName));
+		var changes = await AsyncExecuter.ToListAsync(auditQuery
+			.OrderBy(row => row.Change.ChangeTime).ThenBy(row => row.Change.Id).Take(MaxPageSize)
+			.Select(row => new { row.Change.Id, row.Change.ChangeType, row.Change.ChangeTime, ActorId = row.UserId }));
 
-		var auditLogIds = changes.Select(change => change.AuditLogId).Distinct().ToList();
-		var auditLogs = auditLogIds.Count == 0
-			? []
-			: await auditLogRepository.GetListAsync(log => auditLogIds.Contains(log.Id));
-		var auditLogsById = auditLogs.ToDictionary(log => log.Id);
-		var actorIds = auditLogs
-			.Where(log => log.UserId.HasValue)
-			.Select(log => log.UserId!.Value)
-			.Append(concessionType.CreatorId ?? Guid.Empty)
-			.Where(actorId => actorId != Guid.Empty)
-			.Distinct()
-			.ToList();
-		var users = actorIds.Count == 0
-			? []
-			: await userRepository.GetListAsync(user => actorIds.Contains(user.Id));
-		var actorNames = users.ToDictionary(
-			user => user.Id,
-			user => string.IsNullOrWhiteSpace(user.Name) ? user.UserName : user.Name);
-
-		var history = changes.Select((change, index) =>
+		var history = changes.Select((change, index) => new ConcessionTypeVersionHistoryItemDto
 		{
-			auditLogsById.TryGetValue(change.AuditLogId, out var auditLog);
-			var actorId = auditLog?.UserId;
-			return new ConcessionTypeVersionHistoryItemDto
-			{
-				Id = change.Id,
-				VersionNumber = index + 1,
-				ChangeAction = change.ChangeType.ToString().ToLowerInvariant(),
-				ChangeReason = change.PropertyChanges.FirstOrDefault(x => x.PropertyName == ExistingUsesReasonField)?.NewValue,
-				ChangeTime = change.ChangeTime,
-				ActorId = actorId,
-				ActorName = actorId.HasValue ? actorNames.GetValueOrDefault(actorId.Value) : null,
-				ChangedFields = change.PropertyChanges
-					.Where(propertyChange => IsVisibleHistoryField(propertyChange.PropertyName))
-					.Select(propertyChange => new ConcessionTypeVersionFieldChangeDto
-					{
-						FieldName = propertyChange.PropertyName,
-						OriginalValue = FormatHistoryValue(propertyChange.PropertyName, propertyChange.OriginalValue),
-						NewValue = FormatHistoryValue(propertyChange.PropertyName, propertyChange.NewValue)
-					})
-					.ToList()
-			};
+			Id = change.Id,
+			VersionNumber = index + 1,
+			ChangeAction = change.ChangeType.ToString().ToLowerInvariant(),
+			ChangeTime = change.ChangeTime,
+			ActorId = change.ActorId
 		}).ToList();
 
-		if (!history.Any(item => item.ChangeAction == "created"))
+		var hasCreation = history.Any(item => item.ChangeAction == "created");
+		if (!hasCreation)
 		{
 			history.Insert(0, new ConcessionTypeVersionHistoryItemDto
 			{
@@ -233,10 +219,7 @@ public partial class ConcessionTypeAppService(
 				VersionNumber = 1,
 				ChangeAction = "created",
 				ChangeTime = concessionType.CreationTime,
-				ActorId = concessionType.CreatorId,
-				ActorName = concessionType.CreatorId.HasValue
-					? actorNames.GetValueOrDefault(concessionType.CreatorId.Value)
-					: null
+				ActorId = concessionType.CreatorId
 			});
 			for (var index = 1; index < history.Count; index++)
 			{
@@ -244,10 +227,42 @@ public partial class ConcessionTypeAppService(
 			}
 		}
 
-		var ordered = history.OrderByDescending(item => item.VersionNumber).ToList();
-		return new PagedResultDto<ConcessionTypeVersionHistoryItemDto>(
-			ordered.Count,
-			ordered.Skip(Math.Max(0, skipCount)).Take(Math.Clamp(maxResultCount, 1, 100)).ToList());
+		var page = history.OrderByDescending(item => item.VersionNumber)
+			.Skip(Math.Max(0, skipCount)).Take(Math.Clamp(maxResultCount, 1, 100)).ToList();
+		var changeIds = page.Where(item => hasCreation || item.VersionNumber != 1).Select(item => item.Id).ToArray();
+		if (changeIds.Length > 0)
+		{
+			var fields = await AsyncExecuter.ToListAsync(auditQuery.Where(row => Enumerable.Contains(changeIds, row.Change.Id))
+				.SelectMany(row => row.Change.PropertyChanges, (row, field) => new
+				{
+					ChangeId = row.Change.Id, field.Id, field.PropertyName, field.OriginalValue, field.NewValue
+				}).OrderBy(field => field.Id));
+			var fieldsByChange = fields.ToLookup(field => field.ChangeId);
+			foreach (var item in page)
+			{
+				var propertyChanges = fieldsByChange[item.Id];
+				item.ChangeReason = propertyChanges.FirstOrDefault(field => field.PropertyName == ExistingUsesReasonField)?.NewValue;
+				item.ChangedFields = propertyChanges.Where(field => IsVisibleHistoryField(field.PropertyName))
+					.Select(field => new ConcessionTypeVersionFieldChangeDto
+					{
+						FieldName = field.PropertyName,
+						OriginalValue = FormatHistoryValue(field.PropertyName, field.OriginalValue),
+						NewValue = FormatHistoryValue(field.PropertyName, field.NewValue)
+					}).ToList();
+			}
+		}
+
+		var actorIds = page.Where(item => item.ActorId.HasValue && item.ActorId != Guid.Empty)
+			.Select(item => item.ActorId!.Value).Distinct().ToArray();
+		if (actorIds.Length > 0)
+		{
+			var users = await AsyncExecuter.ToListAsync((await userRepository.GetQueryableAsync())
+				.Where(user => Enumerable.Contains(actorIds, user.Id)).Select(user => new { user.Id, user.Name, user.UserName }));
+			var actorNames = users.ToDictionary(user => user.Id, user => string.IsNullOrWhiteSpace(user.Name) ? user.UserName : user.Name);
+			foreach (var item in page)
+				item.ActorName = item.ActorId.HasValue ? actorNames.GetValueOrDefault(item.ActorId.Value) : null;
+		}
+		return new PagedResultDto<ConcessionTypeVersionHistoryItemDto>(history.Count, page);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ConcessionType.View)]
@@ -307,8 +322,9 @@ public partial class ConcessionTypeAppService(
 			});
 		}
 
-		await concessionTypeRepository.UpdateAsync(concessionType, autoSave: true);
+		await concessionTypeRepository.UpdateAsync(concessionType);
 		await AuditSettingAsync(concessionType, "Concession type updated.");
+		await CurrentUnitOfWork!.SaveChangesAsync();
 		RecordDocumentChanges(concessionType, documentChanges);
 		await referenceCache.InvalidateConcessionTypesAsync();
 	}
@@ -352,8 +368,9 @@ public partial class ConcessionTypeAppService(
 			concessionType.Deactivate(input.DeactivationReason ?? string.Empty);
 		}
 
-		await concessionTypeRepository.UpdateAsync(concessionType, autoSave: true);
+		await concessionTypeRepository.UpdateAsync(concessionType);
 		await AuditSettingAsync(concessionType, "Concession type status changed.");
+		await CurrentUnitOfWork!.SaveChangesAsync();
 		await referenceCache.InvalidateConcessionTypesAsync();
 		var isUsed = await IsUsedAsync(id);
 		return MapResponse(concessionType, isUsed);
@@ -374,8 +391,9 @@ public partial class ConcessionTypeAppService(
 			throw new BusinessException(ConcessionTypeErrorCodes.CannotDeleteInUse);
 		}
 
-		await concessionTypeRepository.DeleteAsync(concessionType, autoSave: true);
+		await concessionTypeRepository.DeleteAsync(concessionType);
 		await AuditSettingAsync(concessionType, "Concession type deleted.");
+		await CurrentUnitOfWork!.SaveChangesAsync();
 		await referenceCache.InvalidateConcessionTypesAsync();
 	}
 

@@ -18,50 +18,87 @@ public partial class FeeStructureAppService
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.View)]
 	public async Task<FeeStructureSettingsDto> GetSettingsAsync(Guid feeStructureMetadataId, Guid standardId)
 	{
-		var scope = await EnsureStandardScopeAsync(standardId);
-		var metadata = await GetMetadataReferenceAsync(feeStructureMetadataId);
-		if (metadata.AcademicYearId != scope.AcademicYearId || metadata.AcademicBoardId != scope.EducationBoardId || metadata.AcademicMediumId != scope.EducationMediumId)
-			throw new BusinessException(FeeStructureErrorCodes.ScopeMismatch);
-		var year = await academicYearRepository.GetAsync(scope.AcademicYearId!.Value);
+		var (scope, academicYearName) = await EnsureWorkspaceScopeAsync(feeStructureMetadataId, standardId);
+		var yearId = scope.AcademicYearId!.Value;
 		var board = await GetBoardCalendarAsync(scope.EducationBoardId!.Value);
-		var standard = await standardRepository.GetAsync(standardId);
-		var heads = await feeHeadRepository.GetListAsync(x => x.AcademicYearId == year.Id && x.IsActive && x.FeeCategory.IsActive);
-		var versions = await ActivePolicyVersionsAsync(year.Id);
+		var heads = await AsyncExecuter.ToListAsync((await feeHeadRepository.GetQueryableAsync())
+			.Where(head => head.AcademicYearId == yearId && head.IsActive && head.FeeCategory.IsActive)
+			.Select(head => new FeeStructureHeadOptionDto
+			{
+				Id = head.Id, Name = head.Name, CategoryName = head.FeeCategory == null ? "" : head.FeeCategory.Name,
+				IsConcessionApplied = head.IsConcessionApplied
+			}));
+		var versions = (await financePolicyVersionRepository.GetQueryableAsync())
+			.Where(version => version.AcademicYearId == yearId && version.Status == "Active");
 		// Default selection belongs to the current master. Historical snapshots retain
 		// their original flags and must not become defaults after a replacement.
-		var policyMasters = new Dictionary<(string Family, Guid Id), (int Version, bool IsDefault)>();
-		foreach (var policy in await collectionPolicyRepository.GetListAsync(x => x.AcademicYearId == year.Id && x.Status == CollectionPolicyStatus.Active))
-			policyMasters[("collection", policy.Id)] = (policy.Version, policy.IsDefault);
-		foreach (var policy in await concessionPolicyRepository.GetListAsync(x => x.AcademicYearId == year.Id && x.Status == ConcessionPolicyStatus.Active))
-			policyMasters[("concession", policy.Id)] = (policy.Version, policy.IsDefault);
-		foreach (var policy in await refundPolicyRepository.GetListAsync(x => x.AcademicYearId == year.Id && x.Status == RefundPolicyStatus.Active))
-			policyMasters[("refund", policy.Id)] = (policy.Version, policy.IsDefault);
-		var terms = await paymentTermRepository.GetListAsync(x => x.AcademicYearId == year.Id && x.BoardId == board.Id && x.Status == PaymentTermStatus.Active);
+		var collectionPolicies = (await collectionPolicyRepository.GetQueryableAsync())
+			.Where(policy => policy.AcademicYearId == yearId && policy.Status == CollectionPolicyStatus.Active);
+		var concessionPolicies = (await concessionPolicyRepository.GetQueryableAsync())
+			.Where(policy => policy.AcademicYearId == yearId && policy.Status == ConcessionPolicyStatus.Active);
+		var refundPolicies = (await refundPolicyRepository.GetQueryableAsync())
+			.Where(policy => policy.AcademicYearId == yearId && policy.Status == RefundPolicyStatus.Active);
+		var policies = await AsyncExecuter.ToListAsync(
+			from policy in collectionPolicies join version in versions.Where(version => version.PolicyType == "collection")
+			on policy.Id equals version.PolicyId
+			select new FeeStructurePolicyOptionDto
+			{
+				Id = policy.Id, VersionId = version.Id, Family = version.PolicyType, Name = version.PolicyName,
+				VersionNumber = version.VersionNumber, IsCurrent = version.VersionNumber == policy.Version,
+				IsDefault = version.VersionNumber == policy.Version && policy.IsDefault
+			});
+		policies.AddRange(await AsyncExecuter.ToListAsync(
+			from policy in concessionPolicies join version in versions.Where(version => version.PolicyType == "concession")
+			on policy.Id equals version.PolicyId
+			select new FeeStructurePolicyOptionDto
+			{
+				Id = policy.Id, VersionId = version.Id, Family = version.PolicyType, Name = version.PolicyName,
+				VersionNumber = version.VersionNumber, IsCurrent = version.VersionNumber == policy.Version,
+				IsDefault = version.VersionNumber == policy.Version && policy.IsDefault
+			}));
+		policies.AddRange(await AsyncExecuter.ToListAsync(
+			from policy in refundPolicies join version in versions.Where(version => version.PolicyType == "refund")
+			on policy.Id equals version.PolicyId
+			select new FeeStructurePolicyOptionDto
+			{
+				Id = policy.Id, VersionId = version.Id, Family = version.PolicyType, Name = version.PolicyName,
+				VersionNumber = version.VersionNumber, IsCurrent = version.VersionNumber == policy.Version,
+				IsDefault = version.VersionNumber == policy.Version && policy.IsDefault
+			}));
+		var activeVersions = (await paymentTermRepository.GetQueryableAsync())
+			.Where(term => term.AcademicYearId == yearId && term.BoardId == board.Id && term.Status == PaymentTermStatus.Active)
+			.SelectMany(term => term.Versions.Where(version => version.Status == PaymentTermVersionStatus.Published ||
+				version.Status == PaymentTermVersionStatus.Superseded), (term, version) => new { Term = term, Version = version });
+		var terms = await AsyncExecuter.ToListAsync(activeVersions.Select(row => new FeeStructureTermOptionDto
+		{
+			Id = row.Term.Id, VersionId = row.Version.Id, Name = row.Term.Name, VersionNumber = row.Version.VersionNumber,
+			IsCurrent = row.Version.Status == PaymentTermVersionStatus.Published,
+			DemandGenerationRule = row.Version.DemandGenerationRule.ToString(), DemandOffsetDays = row.Version.DemandOffsetDays
+		}));
+		// Read eligible installments in one flat query. A nested collection projection requires SQL APPLY on SQLite.
+		var installments = await AsyncExecuter.ToListAsync(activeVersions.SelectMany(row => row.Version.Installments)
+			.Select(item => new
+			{
+				item.PaymentTermVersionId,
+				Schedule = new ScheduleOverrideDto
+				{
+					SourcePaymentTermInstallmentId = item.Id, Sequence = item.Sequence, Name = item.Name,
+					CoverageStartDate = item.CoverageStartDate, CoverageEndDate = item.CoverageEndDate,
+					DemandDate = item.DemandDate, DueDate = item.DueDate, AllocationPercentage = item.AllocationPercentage
+				}
+			}));
+		var installmentsByVersion = installments.ToLookup(item => item.PaymentTermVersionId, item => item.Schedule);
+		foreach (var term in terms)
+			term.Installments = installmentsByVersion[term.VersionId].OrderBy(item => item.Sequence).ToList();
 		var result = new FeeStructureSettingsDto
 		{
-			AcademicYearId = year.Id, AcademicYearName = year.Name, BoardId = board.Id, ClassName = standard.Name,
+			AcademicYearId = yearId, AcademicYearName = academicYearName, BoardId = board.Id, ClassName = scope.Name!,
 			StartDate = board.StartDate, EndDate = board.EndDate,
-			Heads = heads.OrderBy(x => x.Name).Select(x => new FeeStructureHeadOptionDto { Id = x.Id, Name = x.Name, CategoryName = x.FeeCategory?.Name ?? "", IsConcessionApplied = x.IsConcessionApplied }).ToList(),
-			Policies = versions.Where(x => policyMasters.ContainsKey((x.PolicyType, x.PolicyId)))
-				.OrderBy(x => x.PolicyName).ThenByDescending(x => x.VersionNumber).Select(x => new FeeStructurePolicyOptionDto
-			{
-				Id = x.PolicyId, VersionId = x.Id, Family = x.PolicyType, Name = x.PolicyName, VersionNumber = x.VersionNumber,
-				IsCurrent = x.VersionNumber == policyMasters[(x.PolicyType, x.PolicyId)].Version,
-				IsDefault = x.VersionNumber == policyMasters[(x.PolicyType, x.PolicyId)].Version && policyMasters[(x.PolicyType, x.PolicyId)].IsDefault
-			}).ToList()
+			Heads = heads.OrderBy(head => head.Name).ToList(),
+			Policies = policies.OrderBy(policy => policy.Name).ThenByDescending(policy => policy.VersionNumber).ToList(),
+			Terms = terms.GroupBy(term => term.Id).OrderBy(group => group.First().Name)
+				.SelectMany(group => group.OrderByDescending(term => term.VersionNumber)).ToList()
 		};
-		foreach (var term in terms.OrderBy(x => x.Name))
-			foreach (var version in term.Versions.Where(x => x.Status is PaymentTermVersionStatus.Published or PaymentTermVersionStatus.Superseded).OrderByDescending(x => x.VersionNumber))
-				result.Terms.Add(new FeeStructureTermOptionDto
-				{
-					Id = term.Id, VersionId = version.Id, Name = term.Name, VersionNumber = version.VersionNumber,
-					IsCurrent = version.Status == PaymentTermVersionStatus.Published, DemandGenerationRule = version.DemandGenerationRule.ToString(), DemandOffsetDays = version.DemandOffsetDays,
-					Installments = version.Installments.OrderBy(x => x.Sequence).Select(x => new ScheduleOverrideDto
-					{
-						SourcePaymentTermInstallmentId = x.Id, Sequence = x.Sequence, Name = x.Name, CoverageStartDate = x.CoverageStartDate,
-						CoverageEndDate = x.CoverageEndDate, DemandDate = x.DemandDate, DueDate = x.DueDate, AllocationPercentage = x.AllocationPercentage
-					}).ToList()
-				});
 		var permissions = new Dictionary<string, string>
 		{
 			["add"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.Add,
@@ -72,7 +109,11 @@ public partial class FeeStructureAppService
 			["concession"] = ShikshaMitraSubmodulePermissions.Finance.Policies_ConcessionPolicy.Add,
 			["refund"] = ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.Add
 		};
-		foreach (var permission in permissions) result.Permissions[permission.Key] = await AuthorizationService.IsGrantedAsync(permission.Value);
+		foreach (var actions in permissions.GroupBy(permission => permission.Value))
+		{
+			var granted = await AuthorizationService.IsGrantedAsync(actions.Key);
+			foreach (var action in actions) result.Permissions[action.Key] = granted;
+		}
 		return result;
 	}
 }

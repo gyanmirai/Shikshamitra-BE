@@ -83,7 +83,10 @@ public partial class BankAccountActivityAppService(IBankActivityQuerySource sour
 		var expense = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Accounts_ExpenseTracking.View);
 		var cash = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Accounts_CashManagement.View);
 		if (!income && !expense && !cash) throw new AbpAuthorizationException();
-		var facts = await source.QueryAsync(CurrentTenant.Id, academicYearId, id);
+		var mayHavePooledDeposits = cash && await source.MayHavePooledDepositsAsync(CurrentTenant.Id, academicYearId);
+		var facts = mayHavePooledDeposits
+			? await source.QueryAsync(CurrentTenant.Id, academicYearId, id)
+			: await source.QueryConstituentMovementsAsync(CurrentTenant.Id, academicYearId, id);
 		var canOpenCollections = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_InvoiceReceipt.View);
 		var canOpenRefunds = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View);
 		facts = BankActivityQueryRules.AuthorizedSlices(facts, income, expense, cash, canOpenCollections);
@@ -91,7 +94,9 @@ public partial class BankAccountActivityAppService(IBankActivityQuerySource sour
 		var students = await scope.GetScopedStudentIdsQueryAsync();
 		var accounts = await scope.GetScopedFeeAccountIdsQueryAsync();
 		var manual = current.HasAcademicYearWideScope(academicYearId);
-		var scoped = BankActivityQueryRules.Scope(facts, students, accounts, manual);
+		var noHiddenBatchShares = !mayHavePooledDeposits ||
+			!await AsyncExecuter.AnyAsync(BankActivityQueryRules.HiddenBatchShares(facts, students, accounts, manual));
+		var scoped = BankActivityQueryRules.Scope(facts, students, accounts, manual, noHiddenBatchShares);
 		var shares = BankActivityQueryRules.ScopeShares(facts, students, accounts, manual);
 		var at = new DateTimeOffset(Clock.Now.ToUniversalTime());
 		var enabled = bank.IsActive && (!bank.EffectiveFrom.HasValue || bank.EffectiveFrom <= at) && (!bank.EffectiveTo.HasValue || bank.EffectiveTo >= at);
@@ -115,13 +120,30 @@ public partial class BankAccountActivityAppService(IBankActivityQuerySource sour
 	private async Task<BankActivityPage> PageAsync(Context context, BankActivityQuery input)
 	{
 		var query = FilteredQuery(context, input, out var table);
-		var totals = await AsyncExecuter.ToListAsync(BankActivityQueryRules.MethodTotals(query));
+		// Group by both method and category set in one database query. Each movement belongs to
+		// exactly one group, so summing these results preserves the method totals and matching count.
+		var groups = await AsyncExecuter.ToListAsync(query.GroupBy(x => new { x.PaymentMethod, x.CategoryIds }).Select(group => new
+		{
+			group.Key.PaymentMethod, group.Key.CategoryIds, Count = group.Count(),
+			Incoming = group.Sum(x => x.Incoming), Outgoing = group.Sum(x => x.Outgoing),
+			Net = group.Sum(x => x.Incoming - x.Outgoing), PendingIncoming = group.Sum(x => x.PendingAmount),
+			InTransit = group.Sum(x => x.InTransitAmount)
+		}));
+		var totals = groups.GroupBy(x => x.PaymentMethod).Select(group => new BankActivityMethodTotals
+		{
+			PaymentMethod = group.Key, Count = group.Sum(x => x.Count),
+			Incoming = group.Sum(x => x.Incoming), Outgoing = group.Sum(x => x.Outgoing), Net = group.Sum(x => x.Net),
+			PendingIncoming = group.Sum(x => x.PendingIncoming), InTransit = group.Sum(x => x.InTransit)
+		}).ToList();
 		var page = CreatePage(context, input, totals);
 		if (context.CanReadBalance)
 			page.BankBalance = await balances.ReadAsync(context.Bank, new DateTimeOffset(Clock.Now.ToUniversalTime()));
 		var rows = await AsyncExecuter.ToListAsync(BankActivityQueryRules.Order(query, table).Skip((input.Page - 1) * input.PageSize).Take(input.PageSize));
 		foreach (var row in rows) page.Items.Add(Map(row, context));
-		var categoryQuery = (await categories.GetQueryableAsync()).Where(c => c.TenantId == CurrentTenant.Id && c.AcademicYearId == input.AcademicYearId && query.Any(f => f.CategoryIds.Contains(c.Id.ToString())));
+		var categoryIds = groups.SelectMany(group => group.CategoryIds?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [])
+			.Select(value => Guid.TryParse(value, out var id) ? (Guid?)id : null)
+			.OfType<Guid>().Distinct().ToArray();
+		var categoryQuery = (await categories.GetQueryableAsync()).Where(c => c.TenantId == CurrentTenant.Id && c.AcademicYearId == input.AcademicYearId && Enumerable.Contains(categoryIds, c.Id));
 		page.Categories = await AsyncExecuter.ToListAsync(categoryQuery.OrderBy(c => c.Name).Select(c => new BankActivityCategory(c.Id, c.Name)).Take(1001));
 		if (page.Categories.Count > 1000) throw new BusinessException(BankActivityErrorCodes.ExportLimit);
 		return page;

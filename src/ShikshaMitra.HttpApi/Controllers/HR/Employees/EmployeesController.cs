@@ -101,7 +101,7 @@ public class EmployeesController : AbpControllerBase
 		return await LazyServiceProvider.LazyGetRequiredService<IEmployeeDashboardAppService>().GetAsync(employeeId, date);
 	}
 
-	[HttpGet("{employeeId}")]
+	[HttpGet("{employeeId}"), SalaryEditorRead]
 	[ProducesResponseType(typeof(EmployeeDetails), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]

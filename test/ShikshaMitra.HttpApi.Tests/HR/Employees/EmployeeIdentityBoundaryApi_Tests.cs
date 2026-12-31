@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
 using ShikshaMitra.HR.Employees.PersonalInfo;
+using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Security.UserScope;
@@ -28,6 +29,42 @@ namespace ShikshaMitra.HR.Employees;
 public class EmployeeIdentityBoundaryApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	private static readonly Guid School = Guid.Parse(TestAuthHandler.TestTenantId);
+
+	[Theory, InlineData(true), InlineData(false), TestTier(TestTraits.Tiers.Critical)]
+	public async Task Staff_access_projection_respects_the_live_school_and_soft_delete_filters(bool editor)
+	{
+		var staff = await EmployeeTestHelper.CreateEmployeeAsync(Client, "SalaryScope");
+		async Task<bool> CheckAccessAsync(IServiceProvider services)
+		{
+			using var read = editor ? SalaryEditorRead.Begin(services.GetRequiredService<IUnitOfWorkManager>()) : null;
+			var repository = services.GetRequiredService<IEmployeeRepository>();
+			var current = await repository.GetAccessInfoAsync(staff.Id);
+			current.TenantId.ShouldBe(School);
+			current.UserId.ShouldBe(staff.UserId);
+			using (services.GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid()))
+			{
+				await Should.ThrowAsync<Volo.Abp.Domain.Entities.EntityNotFoundException>(
+					() => repository.GetAccessInfoAsync(staff.Id));
+			}
+			if (read != null) await read.CompleteAsync();
+			return true;
+		}
+		await InSchoolAsync(CheckAccessAsync);
+		await InSchoolAsync(async services =>
+		{
+			await services.GetRequiredService<IEmployeeRepository>().DeleteAsync(staff.Id, autoSave: true);
+			return true;
+		});
+		await InSchoolAsync(async services =>
+		{
+			using var read = editor ? SalaryEditorRead.Begin(services.GetRequiredService<IUnitOfWorkManager>()) : null;
+			var repository = services.GetRequiredService<IEmployeeRepository>();
+			await Should.ThrowAsync<Volo.Abp.Domain.Entities.EntityNotFoundException>(
+				() => repository.GetAccessInfoAsync(staff.Id));
+			if (read != null) await read.CompleteAsync();
+			return true;
+		});
+	}
 
 	[Theory, InlineData(true), InlineData(false), TestTier(TestTraits.Tiers.Critical)]
 	public async Task Staff_role_changes_reject_self_and_undelegated_grants(bool self)

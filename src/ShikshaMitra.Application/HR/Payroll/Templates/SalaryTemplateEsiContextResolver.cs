@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
@@ -21,7 +20,7 @@ public class SalaryTemplateEsiContextResolver(
 	EsiEnrollmentResolver enrollmentResolver,
 	PayrollWageTreatmentReader treatmentReader,
 	IRepository<StatutoryOverride, Guid> overrideRepository,
-	IEarningComponentRepository earningComponentRepository,
+	IPayrollStatutoryReadStore store,
 	EmployeeStatutoryProfileResolver profileResolver)
 	: ITransientDependency
 {
@@ -46,16 +45,16 @@ public class SalaryTemplateEsiContextResolver(
 		var treatments = await treatmentReader.ReadAsync(monthStart, configuration);
 		EmployeeStatutoryEnrollment? enrollment = null;
 		PayrollStatutoryProfile? profile = null;
-		var activeEarnings = await earningComponentRepository.GetListAsync(x => x.IsActive);
+		var activeEarnings = await store.ActiveEarningsAsync();
 		IReadOnlyList<StatutoryOverride> overrides = [];
 		if (employeeId.HasValue)
 		{
 			var id = employeeId.Value;
-			profile = legacyApplyPf.HasValue
-				? await profileResolver.ResolveForPreviewAsync(id, monthStart, legacyApplyPf.Value)
-				: await profileResolver.ResolveAsync(id, monthStart);
-			var profiles = new Dictionary<Guid, PayrollStatutoryProfile> { [id] = profile };
-			enrollment = (await enrollmentResolver.ResolveAsync(monthStart, [id], profiles)).GetValueOrDefault(id);
+			var registered = (await store.EnrollmentsAsync([id])).ToDictionary(x => x.EmployeeId);
+			var legacy = legacyApplyPf.HasValue ? new Dictionary<Guid, bool> { [id] = legacyApplyPf.Value } : null;
+			var profiles = await profileResolver.ResolveAsync(monthStart, [id], legacy, registered);
+			profile = profiles[id];
+			enrollment = (await enrollmentResolver.ResolveAsync(monthStart, [id], profiles, registered)).GetValueOrDefault(id);
 			overrides = await overrideRepository.GetListAsync(x =>
 				x.SchemeCode == SchemeCode &&
 				x.EmployeeId == employeeId.Value &&

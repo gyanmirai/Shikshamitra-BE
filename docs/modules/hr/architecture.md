@@ -421,13 +421,20 @@ Gross pay reads use the same revision selection.
 The [statutory read store](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Payroll/Statutory/EfCorePayrollStatutoryReadStore.cs) selects contribution evidence from prior slips, locked payroll and applied corrections without loading unrelated documents or bank data.
 Approval summaries check current access to the complete batch and resolve the detail reader only when needed.
 Reading payslip settings leaves upload, PDF generation and payroll revision locks to the actions that require them.
-The [host](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/HrReadActivationWarmup.cs) resolves salary editor, statutory and manual attendance dependencies sequentially in disposable scopes after the shared entry services.
-On multi-core hosts this can overlap model preparation, while a single-core host defers it until after admissions.
+The [host](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/HrReadActivationWarmup.cs) resolves salary editor, statutory and manual attendance dependencies sequentially in disposable scopes.
+On multi-core hosts this follows school and Library service preparation and precedes the register and header services, while a single-core host defers it until after admissions.
 This prepares proxy types without running any school operation, retaining employee data or blocking readiness.
 On multi-core hosts the regular EF model also prepares thirteen asynchronous statutory query plans, including configuration history, effective version selection and contribution continuity, and four compensation plans for history, approved revisions, lines and temporary components.
-Staff scope and activation checks read the employee without attached documents and retain live permission and stage checks.
+The [salary editor GET actions](../../../src/ShikshaMitra.HttpApi/Controllers/HR/SalaryEditorReadAttribute.cs) opt into a separate nontransactional unit of work with [read-only mappings](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/DbContextPartials/ShikshaMitraDbContext.SalaryEditor.cs).
+Those mappings reuse the staff directory, payroll configurations and tenant filters and reject changes.
+Write actions continue to use the regular context.
+After the host starts, the editor model prepares the same payroll plans on multi-core hosts plus the active salary template list, [staff details](../../../src/ShikshaMitra.Application/HR/Employees/PersonalInfo/EmployeeProfileProjection.cs) and [employee access projection](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Employees/EfCoreEmployeeRepository.TenantIdentity.cs).
+The host initializes the editor response contracts with MVC's serializer settings using an empty staff DTO.
+Staff scope and activation checks read identity, ownership, status and joining date fields while retaining live permission, tenant and stage checks.
+Activation uses the effective compensation plan and shares the enrollment read between profile and ESIC resolution.
+The statutory profile editor selects only the distinct locked and issued months when determining the next editable month.
 Preparation disposes the query enumerators before reading a row, and the request supplies the current school, month and scoped employee IDs.
-Measure the added background work separately from the time to open an editor immediately after sign-in.
+Measure [API startup](../../common/testing/api-performance-diagnostics.md#application-startup-and-metadata), editor visits immediately after sign-in, saved sessions after restart and repeat visits separately.
 
 Active earning-component dependencies are a tenant-scoped acyclic graph.
 Create, update, activate, deactivate, and confirmed delete operations serialize graph validation and persistence with one PostgreSQL transaction advisory lock per tenant.

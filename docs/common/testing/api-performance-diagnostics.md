@@ -181,6 +181,13 @@ Compare the end of directory preparation with readiness and the first parsed sta
 Check a fresh password grant and its following GET separately from the first page opened with a saved sign-in.
 Measure entry to the controller and completion of the first response separately.
 A request can still wait for the main model inside the endpoint.
+For the [salary editor](../../modules/hr/architecture.md), compare compensation history and activation readiness together on the first signed-in visit after a process restart.
+Record browser GETs, physical connection opening, controller time and process launch to `Application started` separately.
+The editor reads use their own model and compile plans after the host starts without requiring the regular model to be ready.
+When the regular EF model is still building after the host starts listening, simultaneous header reads may block workers on the EF model lock.
+During that interval a multi-core host with the default worker minimum below ten allows ten workers to start without waiting for the thread pool to grow.
+The host restores the previous minimum when the model finishes or fails and leaves the worker maximum, I/O settings and database pool unchanged.
+Run `PayrollReadPlan_Tests` and `EmployeeIdentityBoundaryApi_Tests` to check model isolation, plan reuse and live employee filters.
 Check an inactive school and a disabled login separately and repeat after reactivation to cover both rejection paths.
 Run `AccessReadModel_Tests`, `HostTenantApi_Tests` and `NotificationSelfApi_Tests` for model, routing and account changes.
 The main EF warmup includes the relational model so that a request after warmup can compile without building table mappings.
@@ -201,8 +208,8 @@ On multicore hosts start with the session and permission providers.
 Prepare the concrete academic year and user scope services used by conventional MVC routes, then the interfaces used by Library Dashboard, Books and Members.
 Only construct the services in disposable scopes.
 Every request must still resolve its own tenant, grants, visible years and records.
-Continue with the attendance register and staff search.
-Then prepare the shared header services for school branding, appraisal deadlines and the inbox in separate disposable scopes.
+On multi-core hosts prepare the salary editor, statutory and manual attendance dependencies before the attendance register and staff search.
+Then prepare the shared header services for school branding, appraisal deadlines and the inbox in separate disposable scopes, followed on multi-core hosts by school details and preferences.
 These three reads arrived together on HR entry and spent several seconds before their action methods started.
 Only after the header and model preparation finish, resolve Run Payroll, the report workspace and table export in order.
 Check both the first register visit and the first payroll or report visit when changing this order.

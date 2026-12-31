@@ -14,7 +14,7 @@ namespace ShikshaMitra.Controllers.HR.Payroll;
 public class EsiPolicyController(IEsiPolicyAppService service) : AbpControllerBase
 {
 	[HttpGet] public Task<List<EsiPolicyDto>> GetAsync() => service.GetListAsync();
-	[HttpGet("options")] public Task<List<EsiPolicyDto>> GetOptionsAsync() => service.GetOptionsAsync();
+	[HttpGet("options"), SalaryEditorRead] public Task<List<EsiPolicyDto>> GetOptionsAsync() => service.GetOptionsAsync();
 	[HttpPost] public Task<EsiPolicyDto> CreateAsync(CreateEsiPolicyDto input) => service.CreateAsync(input);
 	[HttpPost("{id:guid}/versions")] public Task<EsiPolicyDto> AddVersionAsync(Guid id, EsiPolicyVersionInput input) => service.AddVersionAsync(id, input);
 	[HttpGet("{id:guid}/archive-review")] public Task<EsiPolicyArchiveReviewDto> GetArchiveReviewAsync(Guid id) => service.GetArchiveReviewAsync(id);

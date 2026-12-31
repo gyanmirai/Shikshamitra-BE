@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
@@ -18,6 +19,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Common;
+using ShikshaMitra.Employees;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.EntityFrameworkCore;
@@ -37,6 +39,8 @@ using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Employees.Search;
+using ShikshaMitra.HR.Employees.Status;
+using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Settings;
@@ -49,6 +53,7 @@ using ShikshaMitra.Library.Dashboard;
 using ShikshaMitra.Library.Members;
 using ShikshaMitra.HttpApi.Controllers.Finance.Fees.Settings;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Settings;
 using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -63,6 +68,7 @@ using Volo.Abp.Features;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
 using Volo.Abp.PermissionManagement.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
+using Volo.Abp.TenantManagement;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Diagnostics;
@@ -108,8 +114,6 @@ public sealed class HrReadActivationWarmup(
 			// Proxy generation is shared across scopes. Keep a single activation sequence
 			// so reports and admissions cannot both compete with school entry.
 			await PrepareEntryServicesAsync(token);
-			// Use the existing model-build window without starting another proxy worker.
-			if (Environment.ProcessorCount > 1) await PrepareStaffServicesAsync(token);
 			await models;
 			await PrepareAsync<IPayrollPreviewRunAppService>("Run Payroll", token);
 			await PrepareAsync<IHrReportingWorkspaceAppService>("Report workspace", token);
@@ -257,6 +261,17 @@ public sealed class HrReadActivationWarmup(
 		await PrepareAsync<IProvidentFundAppService>("PF rules", token);
 		await PrepareAsync<IEmployeeProfileAppService>("Staff profile", token);
 		await PrepareAsync<ISalaryTemplateAppService>("Salary templates", token);
+		await PrepareInScopeAsync("Salary response metadata", token, services =>
+		{
+			// Prepare MVC's response contracts without resolving an employee or invoking an action.
+			var json = services.GetRequiredService<IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>>().Value.JsonSerializerOptions;
+			_ = JsonSerializer.SerializeToUtf8Bytes(new EmployeeDetails(), json);
+			_ = json.GetTypeInfo(typeof(EmployeeActivationReadinessResponse));
+			_ = json.GetTypeInfo(typeof(CompensationRevisionListDto));
+			_ = json.GetTypeInfo(typeof(SalaryTemplateListDto));
+			_ = json.GetTypeInfo(typeof(EsiPolicyDto));
+			return Task.CompletedTask;
+		});
 		// Configuration precedes the parallel rule and staff attention queries.
 		await PrepareAsync<IEsiConfigurationAppService>("ESIC configuration", token);
 		await PrepareAsync<IEsiStatutoryAppService>("ESIC rule and impact", token);
@@ -265,11 +280,45 @@ public sealed class HrReadActivationWarmup(
 
 	private async Task PrepareSummaryAsync(CancellationToken token)
 	{
-		// This model has its own EF provider. Build it after startup without competing
-		// for the main model lock or deciding which model a later request should use.
+		// These read-only models have independent EF providers. Prepare them only
+		// after the host starts, without blocking readiness on the regular model.
 		var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		using var registration = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
 		await started.Task.WaitAsync(token);
+		await PrepareSalaryAsync(token);
+		await PrepareRegisterAsync(token);
+	}
+
+	private Task PrepareSalaryAsync(CancellationToken token) =>
+		PrepareInScopeAsync("Salary editor model", token, async services =>
+		{
+			using var read = SalaryEditorRead.Begin(services.GetRequiredService<IUnitOfWorkManager>());
+			var context = read.ServiceProvider.GetRequiredService<ShikshaMitraDbContext>();
+			_ = context.Model.GetRelationalModel();
+			try
+			{
+				if (Environment.ProcessorCount == 1) return;
+				// Stored snapshots and ESIC settings use the default serializer.
+				// Prepare types only, without reading a snapshot.
+				var json = JsonSerializerOptions.Default;
+				_ = json.GetTypeInfo(typeof(SalaryTemplateCalculationDto));
+				_ = json.GetTypeInfo(typeof(List<SalaryRuleOverrideDto>));
+				_ = json.GetTypeInfo(typeof(EsiCalculationSettings));
+				_ = json.GetTypeInfo(typeof(Dictionary<Guid, StatutoryWageTreatment>));
+				await EfCoreEmployeeRepository.PrepareAccessAsync(context, Guid.Empty, token);
+				await EfCorePayrollCompensationReadStore.PrepareAsync(context, Guid.Empty, DateTime.UnixEpoch, [Guid.Empty], token);
+				await EfCorePayrollStatutoryReadStore.PrepareAsync(context, Guid.Empty, DateTime.UnixEpoch, [Guid.Empty], token);
+				await EfCoreSalaryTemplateReadStore.PrepareActiveAsync(context, token);
+				await SchoolReadPlans.CompileAsync(EmployeeProfileProjection.ById(context.Set<Employee>().AsNoTracking(), Guid.Empty), token);
+			}
+			finally
+			{
+				await read.CompleteAsync(token);
+			}
+		});
+
+	private async Task PrepareRegisterAsync(CancellationToken token)
+	{
 		if (!registerModel.MayUseSummary) return;
 		await PrepareInScopeAsync("Attendance summary model", token, async services =>
 		{
@@ -314,10 +363,30 @@ public sealed class HrReadActivationWarmup(
 		PrepareInScopeAsync("EF model", token, async services =>
 		{
 			var context = services.GetRequiredService<ShikshaMitraDbContext>();
-			var model = context.Model;
-			token.ThrowIfCancellationRequested();
-			_ = model.GetRelationalModel();
-			registerModel.RegularModelReady();
+			// The header can block four workers on EF's model lock while the editor
+			// starts five independent reads and loads preferences. Let those workers
+			// run immediately after listening, only until the regular model is ready.
+			const int firstVisitWorkers = 10;
+			var previous = 0;
+			try
+			{
+				using var started = lifetime.ApplicationStarted.Register(() =>
+				{
+					ThreadPool.GetMinThreads(out var workers, out var io);
+					if (Environment.ProcessorCount > 1 && workers == Environment.ProcessorCount &&
+						workers < firstVisitWorkers && ThreadPool.SetMinThreads(firstVisitWorkers, io))
+						previous = workers;
+				});
+				var model = context.Model;
+				token.ThrowIfCancellationRequested();
+				_ = model.GetRelationalModel();
+				registerModel.RegularModelReady();
+			}
+			finally
+			{
+				ThreadPool.GetMinThreads(out var workers, out var io);
+				if (previous > 0 && workers == firstVisitWorkers) ThreadPool.SetMinThreads(previous, io);
+			}
 			if (Environment.ProcessorCount > 1)
 			{
 				await EfCorePayrollStatutoryReadStore.PrepareAsync(context, Guid.Empty, DateTime.UnixEpoch, [Guid.Empty], token);
@@ -363,6 +432,8 @@ public sealed class HrReadActivationWarmup(
 		await PrepareAsync<IBookAppService>("Library books", token);
 		await PrepareAsync<ILibraryMemberAppService>("Library members", token);
 
+		// Generate the editor proxies before the larger roster and header graphs.
+		if (Environment.ProcessorCount > 1) await PrepareStaffServicesAsync(token);
 		await PrepareAsync<IAttendanceRegisterAppService>("Attendance register", token);
 		// Both the register and staff search resolve this builder lazily on the first scoped roster.
 		if (Environment.ProcessorCount > 1) await PrepareAsync<HrEmployeeScopedQueryBuilder>("Staff scope", token);
@@ -373,6 +444,11 @@ public sealed class HrReadActivationWarmup(
 		await PrepareAsync<ISchoolIdentityAppService>("School branding", token);
 		await PrepareAsync<IAppraisalAppService>("Appraisal deadlines", token);
 		await PrepareAsync<INotificationInboxAppService>("Inbox", token);
+		if (Environment.ProcessorCount > 1)
+		{
+			await PrepareAsync<ITenantAppService>("School details", token);
+			await PrepareAsync<IToastPreferencesAppService>("Preferences", token);
+		}
 	}
 
 	private Task PrepareAsync<T>(string name, CancellationToken cancellationToken, Action<T>? prepare = null)

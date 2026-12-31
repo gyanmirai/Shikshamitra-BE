@@ -36,7 +36,8 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(Factory);
-		var month = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1);
+		var today = EmployeeTestHelper.SchoolToday;
+		var month = new DateTime(today.Year, today.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var employee = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "SalarySummary");
 		var template = (await GetAndReadAsync<SalaryTemplateListDto>("/api/payroll/salary-templates/active")).Items.First(x => x.EditableVersion.Rules.Any(rule => rule.FormulaType == "EMPLOYEE_PROVIDENT_FUND"));
 		var pf = await PayrollTestHelper.CreatePfRuleAsync(Client);

@@ -16,7 +16,7 @@ public class PfCoverageController(IPfCoverageAppService service) : AbpController
 {
 	[HttpGet, Authorize(Permissions.View)]
 	public Task<PfCoverageSettingsDto> GetAsync() => service.GetAsync();
-	[HttpGet("management"), Authorize(CompensationPermissions.Manage)]
+	[HttpGet("management"), Authorize(CompensationPermissions.Manage), SalaryEditorRead]
 	public Task<PfManagementDto> GetManagementAsync([FromQuery] DateTime effectiveMonth) => service.GetManagementAsync(effectiveMonth);
 	[HttpPut, Authorize(Permissions.Add)]
 	public Task<PfCoverageSettingsDto> SaveAsync([FromBody] SavePfCoverageDto input) => service.SaveAsync(input);

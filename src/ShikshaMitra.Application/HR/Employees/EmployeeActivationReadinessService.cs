@@ -5,29 +5,20 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Payroll.Templates;
-using Volo.Abp.Domain.Entities;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Employees;
 
 public class EmployeeActivationReadinessService(
 	IEmployeeRepository employeeRepository,
-	IRepository<EmployeeCompensationRevision, Guid> compensationRepository,
-	IRepository<EmployeeCompensationRevisionLine, Guid> lineRepository,
+	IPayrollCompensationReadStore compensation,
 	Lazy<SalaryTemplateEsiContextResolver> esiContextResolver,
-	IAsyncQueryableExecuter asyncExecuter,
 	HrSchoolClock schoolClock) : ITransientDependency
 {
 	public async Task<EmployeeActivationReadinessDto> GetAsync(Guid employeeId)
 	{
 		var requiredMonth = await GetRequiredMonthAsync(employeeId);
-		var revision = await asyncExecuter.FirstOrDefaultAsync(
-			(await compensationRepository.GetQueryableAsync())
-				.Where(x => x.EmployeeId == employeeId && x.Status == CompensationRevisionStatus.Approved && x.EffectiveMonth <= requiredMonth)
-				.OrderByDescending(x => x.EffectiveMonth)
-				.ThenByDescending(x => x.RevisionNumber));
+		var revision = (await compensation.EffectiveAsync([employeeId], requiredMonth)).SingleOrDefault();
 		return await EvaluateAsync(employeeId, requiredMonth, revision, null);
 	}
 
@@ -44,8 +35,7 @@ public class EmployeeActivationReadinessService(
 
 	private async Task<DateTime> GetRequiredMonthAsync(Guid employeeId)
 	{
-		var employee = await employeeRepository.GetAsync(employeeId, includeDetails: false)
-			?? throw new EntityNotFoundException(typeof(Employee), employeeId);
+		var employee = await employeeRepository.GetAccessInfoAsync(employeeId);
 		var localNow = await schoolClock.TodayAsync();
 		var currentMonth = new DateTime(localNow.Year, localNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var joiningMonth = employee.DateOfJoining.HasValue
@@ -79,7 +69,7 @@ public class EmployeeActivationReadinessService(
 		if (resolution.Context is not { } context)
 			return resolution.Warnings.ToList();
 
-		earnings ??= await lineRepository.GetListAsync(x => x.RevisionId == revision.Id && x.IsEarning);
+		earnings ??= (await compensation.LinesAsync([revision.Id])).Where(x => x.IsEarning);
 		var wages = earnings.Select(line => new StatutoryWageLine(line.ComponentId ?? line.Id, line.Name, line.Amount,
 			context.ComponentTreatments.GetValueOrDefault(line.ComponentId ?? line.Id, StatutoryWageTreatment.Unclassified))).ToList();
 		var calculation = EsiStatutoryCalculator.Calculate(month, context.Rule, context.Establishment,

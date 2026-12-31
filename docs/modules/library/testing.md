@@ -44,6 +44,9 @@ With the isolated PostgreSQL fixture configured, run `dotnet test test/ShikshaMi
 ## First Library reads
 
 Run the catalogue, dashboard and member charge tests together when changing how read services are constructed.
+Include `Dashboard_With_Stock_And_No_Activity` to check that inventory reads group rows in the database and omit title details and settlement joins on an inactive catalogue.
+Compare first use and repeat requests on empty, active and high-history schools.
+Check category and section totals, the seven school days, ambiguous legacy accessions, live hold deadlines, popular titles and exact Finance amounts separately.
 
 ```powershell
 dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~LibraryCatalogueReadAuthority_Tests|FullyQualifiedName~Dashboard_Finance_Position_Should_|FullyQualifiedName~LibraryFinanceExternalReceivable_Tests.Member_Charge_"
@@ -145,7 +148,8 @@ HTTP cases exercise the existing header-based permission harness separately from
 Alert cases retain real full-cash and bank-reservation evidence, genuine unposted/old-source review states, unchanged source snapshots and the UTC/Honolulu boundary.
 The missing/HR-only clock case is a negative control: collectible money remains actionable while financial overdue classification stays unavailable.
 The large native case also reads the public Dashboard under its own action, with an explicitly configured Library UTC day, eight exact totals and financial alert counts.
-Its HTTP SQL capture checks three grouped financial commands, their actual 30-second timeouts and a query shape independent of the 500/2,500 population.
+Its HTTP SQL capture checks one authorized charge existence query followed by one grouped financial query shared by the summary and alerts.
+Both commands keep the ordinary 30-second timeout and a query shape independent of the 500/2,500 population.
 
 Member charge cases exercise stored assessment years, moved student and employee scope, canonical and alias IDs, old local declarations, stable copy identity and the application's real current grant.
 They compare canonical detail reads for one and twenty returned rows, and a native API workflow checks settled cash, page metadata, permission denials and accepted snapshot preservation.

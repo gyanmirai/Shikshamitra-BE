@@ -3,7 +3,7 @@ module: library
 domain: architecture
 content_type: Conceptual
 status: canonical
-updated_on: 2026-12-30
+updated_on: 2026-12-31
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -52,7 +52,7 @@ The page query selects only response fields and a copy count per title, so it ma
 It orders equal creation times by ID and resolves the school labels only for a non-empty page.
 Catalogue details, editor options and commands resolve their repositories, additional permission checks, locks and lifecycle services only when needed.
 
-`ILibraryInventoryQuery` supplies the catalogue page, dashboard and member history with read-only queries for titles, copies, categories and sections.
+`ILibraryInventoryQuery` supplies the catalogue page, dashboard and member history with read-only queries for titles, copies, categories, sections and the school's catalogue configuration.
 `EfCoreLibraryInventoryQuery` uses the current unit of work, keeps ABP filters enabled and limits each query to the current school.
 Callers still check the owning action and scope before reading stock.
 The selected year limits access and circulation history, while inventory includes titles acquired in earlier years.
@@ -65,7 +65,7 @@ Member detail, charge positions and loan commands keep their own checks.
 
 `Dashboard/LibraryDashboardAppService.cs` uses one live, authorized academic scope for the entire overview.
 `LibraryChargePositionReader.GetDashboardQueryAsync` checks Dashboard View, the authenticated actor, the tenant and the selected year before returning the scope.
-An empty authorized assessment query skips Finance settlement work and leaves declaration and settlement totals empty.
+An empty authorized assessment query skips construction of the source and Finance settlement queries and leaves declaration and settlement totals empty.
 Any nonempty result still uses the full canonical Finance query with its recorded assessment scope.
 The dashboard never reuses a result across requests.
 
@@ -77,14 +77,16 @@ Only a loan without a recorded copy ID can use a unique trimmed, invariant-case 
 Only titles with recorded activity need names and authors for ranking.
 Ready requests use exactly one eligible hold for the same book and reservation before a confirmed pickup deadline can count.
 
-`ILibraryCirculationQuery` supplies the school-filtered loans, requests, holds, charges and membership aliases in the current unit of work.
+`ILibraryCirculationQuery` supplies school-filtered loans, requests, holds, charges, membership aliases, academic years, students and recorded staff evidence in the current unit of work.
 This avoids constructing a generic repository proxy per entity just to compose a query.
+Library access still resolves current permissions and scope, restricts years and applies the Student scope predicate before returning student queries.
 The stored loan, reservation and assessment readers still apply recorded borrower scope before results are returned.
 The Finance summary joins authorized positions to the current school's charges.
 The query roots preserve EF filters and tracking, and the existing repositories still own writes.
 Only ready reservations need a hold lookup.
 Tenant-wide readers skip staff assignment evidence queries, while narrower scopes still check the saved loan and reservation evidence.
-Reading the school date needs the timezone settings alone.
+Dashboard and roster reads use `LibraryReadDateEvidence` to classify the date from the school's calendar settings.
+Neither a host default nor an HR fallback can confirm a school's date.
 Opening hours and closure repositories are needed for calendar calculations.
 Only confirmed school dates participate in activity and overdue calculations.
 `Charges/Positions/LibraryChargePositionReader.cs` supplies the authorized Finance position query.

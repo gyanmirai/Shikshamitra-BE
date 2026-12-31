@@ -11,6 +11,7 @@ using Volo.Abp;
 using Volo.Abp.Authorization;
 using Volo.Abp.TenantManagement;
 using ShikshaMitra.TenantSettings.InitialSetup;
+using SetupPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.InstituteSetup;
 
 namespace ShikshaMitra.HostTenants;
 
@@ -30,10 +31,8 @@ public class HostSessionAppService(InitialSetupStructureReader setup,
 			return await admins.WithActiveRoleSnapshotAsync([userId], async memberships =>
 			{
 				if (!memberships.TryGetValue(userId, out var roles)) throw new AbpAuthorizationException();
-				var result = await ReadSchoolAsync();
 				var isAdmin = roles.Contains(AdminPermissionAccess.RoleName, StringComparer.OrdinalIgnoreCase);
-				result.Permissions = await ReadPermissionsAsync(userId, isAdmin);
-				return result;
+				return await ReadSchoolAsync(await ReadPermissionsAsync(userId, isAdmin));
 			});
 		}
 		await LazyServiceProvider.LazyGetRequiredService<HostIdentityGuard>().CheckAsync();
@@ -47,12 +46,18 @@ public class HostSessionAppService(InitialSetupStructureReader setup,
 		};
 	}
 
-	private async Task<HostSessionContextDto> ReadSchoolAsync()
+	private async Task<HostSessionContextDto> ReadSchoolAsync(IReadOnlyList<SessionPermissionDto>? permissions = null)
 	{
+		// A full session already evaluates both setup actions with current membership and denials.
+		// Keep the independent checks for callers that do not request the catalogue.
 		return new HostSessionContextDto
 		{
 			AccountMode = "tenant", TenantId = CurrentUser.TenantId,
-			SetupCompleted = await setup.IsCompletedAsync(), CanManageSetup = await setup.CanManageAsync()
+			SetupCompleted = await setup.IsCompletedAsync(),
+			Permissions = permissions,
+			CanManageSetup = permissions == null ? await setup.CanManageAsync() :
+				permissions.Any(p => p.Name == SetupPermissions.BasicInformation.Edit && p.IsGranted) &&
+				permissions.Any(p => p.Name == SetupPermissions.AcademicSetup.Add && p.IsGranted)
 		};
 	}
 

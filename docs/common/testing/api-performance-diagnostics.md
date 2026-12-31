@@ -179,7 +179,12 @@ After an EF or ABP upgrade, check inherited members and compare runtime and desi
 Run the [strict snapshot check](../../modules/hr/testing.md#local-payslip-browser-verification) in a separate process from runtime projection tests.
 The [design factory](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraDbContextFactory.cs) and [runtime module](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/ShikshaMitraEntityFrameworkCoreModule.cs) select different process-wide Npgsql timestamp modes.
 
-In parallel with model preparation, resolve school access services first on multicore hosts, then the attendance register and staff search.
+In parallel with model preparation, use one service activation sequence.
+On multicore hosts start with the session and permission providers.
+Prepare the concrete academic year and user scope services used by conventional MVC routes, then the interfaces used by Library Dashboard, Books and Members.
+Only construct the services in disposable scopes.
+Every request must still resolve its own tenant, grants, visible years and records.
+Continue with the attendance register and staff search.
 Then prepare the shared header services for school branding, appraisal deadlines and the inbox in separate disposable scopes.
 These three reads arrived together on HR entry and spent several seconds before their action methods started.
 Only after the header and model preparation finish, resolve Run Payroll, the report workspace and table export in order.
@@ -215,7 +220,10 @@ Failures log only the step, elapsed time and exception type.
 Normal requests still resolve their own dependencies and enforce authorization.
 The host can serve requests before warmup completes, so an immediate first request can still wait for model construction.
 
-Admission preparation activates the Inquiry list, Pipeline and application start dependencies in disposable scopes after the shared model preparation attempt ends.
+Admission preparation follows table export on the same activation sequence.
+This keeps the Inquiry list, Pipeline and application start dependencies from competing with payroll and reporting for first-use proxy generation.
+Check the first school session, academic years, scope hierarchy and subsequent Library overview together, including a run before model preparation finishes.
+Report time from host launch and from first request separately.
 The host does not wait for these optional service activations before accepting requests.
 Preparation is limited to metadata and service construction in short-lived scopes.
 `HrReadActivationWarmup.AdmissionMetadataReady` identifies when this metadata preparation has finished for diagnostic tests.

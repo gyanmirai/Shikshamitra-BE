@@ -56,7 +56,7 @@ public partial class UserScopeAppService
 		var user = await _userRepository.Value.FindAsync(userId, includeDetails: false, cancellationToken: cancellation);
 		if (user == null || user.TenantId != tenantId)
 			throw new EntityNotFoundException(typeof(IdentityUser), userId);
-		if (!await AsyncExecuter.AnyAsync((await _academicYearRepository.GetQueryableAsync())
+		if (!await AsyncExecuter.AnyAsync((await _academicYearRepository.Value.GetQueryableAsync())
 			    .Where(year => year.Id == yearId && year.TenantId == tenantId), cancellation))
 			throw new BusinessException(UserScopeErrorCodes.AcademicYearNotFound);
 	}

@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.Library.Catalogue;
 using ShikshaMitra.Library.Setting.GeneralSetting.BookCategory;
 using ShikshaMitra.Library.Setting.Sections;
 
@@ -12,4 +13,5 @@ public interface ILibraryInventoryQuery
 	Task<IQueryable<BookCopy>> GetCopiesAsync();
 	Task<IQueryable<BookCategory>> GetCategoriesAsync();
 	Task<IQueryable<LibrarySection>> GetSectionsAsync();
+	Task<LibraryCatalogueConfiguration?> FindCatalogueConfigurationAsync();
 }

@@ -23,8 +23,10 @@ using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.PermissionManagement;
 using Volo.Abp.Uow;
 using Xunit;
+using SetupPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.InstituteSetup;
 
 namespace ShikshaMitra.Security;
 
@@ -49,6 +51,48 @@ public sealed class AuthenticatedEntryFactory : ShikshaMitraApiTestFactory
 public class AuthenticatedEntryApi_Tests(AuthenticatedEntryFactory factory)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<AuthenticatedEntryFactory>
 {
+	[Fact]
+	public async Task Session_setup_requires_both_current_actions_with_or_without_the_catalogue()
+	{
+		var school = Guid.Parse(TestAuthHandler.TestTenantId);
+		var userId = Guid.NewGuid();
+		using var client = Factory.CreateClient();
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, userId.ToString());
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "admin");
+
+		await SetAsync(SetupPermissions.BasicInformation.Edit, true, create: true);
+		await CheckAsync(false);
+		await SetAsync(SetupPermissions.AcademicSetup.Add, true);
+		await CheckAsync(true);
+		await SetAsync(SetupPermissions.BasicInformation.Edit, false);
+		await CheckAsync(false);
+
+		async Task SetAsync(string permission, bool granted, bool create = false)
+		{
+			using var scope = Factory.Services.CreateScope();
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(school);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			if (create)
+			{
+				var name = $"setup-{userId:N}";
+				await services.GetRequiredService<IIdentityUserRepository>().InsertAsync(
+					new IdentityUser(userId, name, name + "@example.invalid", school), autoSave: true);
+			}
+			await services.GetRequiredService<IPermissionManager>().SetAsync(permission, "U", userId.ToString(), granted);
+			await unit.CompleteAsync();
+		}
+
+		async Task CheckAsync(bool expected)
+		{
+			foreach (var suffix in new[] { "?includePermissions=true", "" })
+			{
+				var session = await client.GetFromJsonAsync<HostSessionContextDto>("/api/host/session-context" + suffix, JsonOptions);
+				Assert.Equal(expected, session!.CanManageSetup);
+			}
+		}
+	}
+
 	[Theory]
 	[InlineData("session")]
 	[InlineData("picker")]
@@ -101,9 +145,19 @@ public class AuthenticatedEntryApi_Tests(AuthenticatedEntryFactory factory)
 				break;
 			case "years":
 				var years = await reader.GetFromJsonAsync<PagedResultDto<AcademicYearDto>>(
-					"/api/app/academic-year?Sorting=name&MaxResultCount=1", JsonOptions);
-				Assert.True(years!.TotalCount > 0);
-				Assert.NotEmpty(Assert.Single(years.Items).Name);
+					"/api/app/academic-year?Sorting=name&MaxResultCount=100", JsonOptions);
+				Assert.NotEmpty(years!.Items);
+				Assert.Equal(years.TotalCount, years.Items.Count);
+				Assert.All(years.Items, year =>
+				{
+					Assert.NotEmpty(year.Name);
+					Assert.Equal(year.StartDate, year.StartYear);
+					Assert.Equal(year.EndDate, year.EndYear);
+					Assert.NotEqual(default, year.CreationTime);
+				});
+				var sql = Assert.Single(reads.Commands, command => command.Contains("academic_Years", StringComparison.Ordinal));
+				Assert.DoesNotContain("ExtraProperties", sql);
+				Assert.DoesNotContain("ConcurrencyStamp", sql);
 				break;
 			default:
 				throw new ArgumentOutOfRangeException(nameof(route));

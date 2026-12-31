@@ -156,6 +156,9 @@ Use `IUserScopeAppService.GetUserScopeHierarchyAsync(userId, academicYearId)` wh
 Pass `yearsOnly: true` for a year picker.
 It performs the same user, tenant and scope checks but returns only the visible years, with empty boards and no full-board access flag set.
 Fetch the full tree before making a board selection.
+The [scope repository](../../../src/ShikshaMitra.EntityFrameworkCore/Security/UserScope/EfCoreUserScopeResolutionRepository.cs) reads the account and matching school years together.
+An existing account can have an empty list, but a requested year outside the current school fails with `UserScope:AcademicYearNotFound`.
+The picker checks current role membership separately on each request.
 The full tree resolves the [hierarchy read store](../../../src/ShikshaMitra.EntityFrameworkCore/Security/UserScope/EfCoreUserScopeHierarchyReadStore.cs) only for parent IDs that need children.
 Neither path needs the assignment manager, synchronization service or write lock.
 The [activation tests](../../../test/ShikshaMitra.HttpApi.Tests/Security/UserScope/UserScopeHierarchyActivation_Tests.cs) cover the distinction between a year-only response and full board access.

@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Academic.ClassTeacher;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Identity;
@@ -18,6 +19,27 @@ public sealed class EfCoreUserScopeResolutionRepository(
 	IDbContextProvider<EmployeeDirectoryDbContext> contexts, ICurrentTenant tenant)
     : IUserScopeResolutionRepository, ITransientDependency
 {
+	public async Task<ScopeYearProfile?> GetYearProfileAsync(Guid userId, Guid? academicYearId, CancellationToken cancellationToken)
+	{
+		var db = await contexts.GetDbContextAsync();
+		var school = tenant.Id;
+		var years = db.Set<AcademicYear>().AsNoTracking().Where(year => year.TenantId == school);
+		if (academicYearId.HasValue) years = years.Where(year => year.Id == academicYearId.Value);
+
+		// Keep a missing account distinct from an existing account in a school without years.
+		// Role membership and child grants are evaluated separately against live data.
+		var rows = await (from account in db.Set<IdentityUser>().AsNoTracking().IgnoreAutoIncludes()
+			where account.Id == userId && account.TenantId == school
+			from year in years.DefaultIfEmpty()
+			select new
+			{
+				account.UserName, account.Email,
+				Year = year == null ? null : new ScopeYear(year.Id, year.Name, year.StartDate)
+			}).ToListAsync(cancellationToken);
+		return rows.Count == 0 ? null : new ScopeYearProfile(rows[0].UserName, rows[0].Email,
+			rows.Select(row => row.Year).OfType<ScopeYear>().ToList());
+	}
+
 	public async Task<List<Guid>> GetActiveUserIdsAsync(IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken = default)
 	{
 		if (userIds.Count == 0) return [];

@@ -3,7 +3,7 @@ module: library
 domain: testing
 content_type: Troubleshooting
 status: canonical
-updated_on: 2026-12-30
+updated_on: 2026-12-31
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -44,12 +44,14 @@ With the isolated PostgreSQL fixture configured, run `dotnet test test/ShikshaMi
 ## First Library reads
 
 Run the catalogue, dashboard and member charge tests together when changing how read services are constructed.
+Run `LibraryFirstRead_Tests` with assessment and settlement projections and the catalogue configuration and membership repositories blocked.
+Check that the dashboard and roster agree when the school confirms its own timezone and when the setting becomes invalid.
 Include `Dashboard_With_Stock_And_No_Activity` to check that inventory reads group rows in the database and omit title details and settlement joins on an inactive catalogue.
 Compare first use and repeat requests on empty, active and high-history schools.
 Check category and section totals, the seven school days, ambiguous legacy accessions, live hold deadlines, popular titles and exact Finance amounts separately.
 
 ```powershell
-dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~LibraryCatalogueReadAuthority_Tests|FullyQualifiedName~Dashboard_Finance_Position_Should_|FullyQualifiedName~LibraryFinanceExternalReceivable_Tests.Member_Charge_"
+dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~LibraryFirstRead_Tests|FullyQualifiedName~LibraryCatalogueReadAuthority_Tests|FullyQualifiedName~Dashboard_Finance_Position_Should_|FullyQualifiedName~LibraryFinanceExternalReceivable_Tests.Member_Charge_"
 dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~LibraryDashboardFinanceApi_Tests|FullyQualifiedName~LibraryCatalogueConfiguredBookApi_Tests"
 ```
 

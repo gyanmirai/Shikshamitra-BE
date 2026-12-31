@@ -4,21 +4,19 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.IssueReturn;
-using ShikshaMitra.Library.Members;
 using ShikshaMitra.Library.Policies;
 using ShikshaMitra.Library.Reservations;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Timing;
 
 namespace ShikshaMitra.Library.Shared;
 
 [RemoteService(false)]
-public class LibraryMemberStatisticsReader(IRepository<LibraryMember, Guid> memberships,
-	LibraryStoredLoanScope loans, LibraryStoredReservationScope requests, IUserScopeAccessService scopeAccess,
+public class LibraryMemberStatisticsReader(ILibraryCirculationQuery circulation,
+	LibraryStoredLoanScope loans, LibraryStoredReservationScope requests, Lazy<IUserScopeAccessService> scopeAccess,
 	LibraryCalendarService calendar, IClock clock) : ApplicationService, ITransientDependency
 {
 	public async Task<Dictionary<Guid, LibraryMemberStatisticsDto>> ReadAsync(IEnumerable<Guid> personIds) =>
@@ -30,12 +28,12 @@ public class LibraryMemberStatisticsReader(IRepository<LibraryMember, Guid> memb
 		var people = personIds.Distinct().ToArray();
 		var result = people.ToDictionary(id => id, _ => new LibraryMemberStatisticsDto());
 		if (people.Length == 0) return (result, Enumerable.Empty<string>().ToLookup(_ => Guid.Empty));
-		scope ??= await scopeAccess.GetCurrentUserScopeAsync();
-		var aliases = await AsyncExecuter.ToListAsync((await memberships.GetQueryableAsync())
-			.Where(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(people, x.StudentId)).Select(x => new { x.Id, x.StudentId, x.MemberIdentifier }));
+		scope ??= await scopeAccess.Value.GetCurrentUserScopeAsync();
+		var aliases = await AsyncExecuter.ToListAsync((await circulation.GetMembershipsAsync())
+			.Where(x => Enumerable.Contains(people, x.StudentId)).Select(x => new { x.Id, x.StudentId, x.MemberIdentifier }));
 		var canonicalIds = aliases.ToDictionary(x => x.Id, x => x.StudentId);
 		var memberIds = people.Concat(aliases.Select(x => x.Id)).Distinct().ToArray();
-		var today = await ConfirmedSchoolDayAsync();
+		var today = (await LibraryReadDateEvidence.ReadAsync(calendar, clock)).Day;
 		var loanCounts = (await loans.GetReadableLoansAsync(scope))
 			.Where(x => Enumerable.Contains(memberIds, x.MemberId) && x.Status == BookIssueStatus.Issued)
 			.GroupBy(x => x.MemberId).Select(group => new
@@ -71,13 +69,5 @@ public class LibraryMemberStatisticsReader(IRepository<LibraryMember, Guid> memb
 			stats.OverdueUnavailableReason = reasons.Count > 0 ? string.Join(" ", reasons) : null;
 		}
 		return (result, aliases.ToLookup(x => x.StudentId, x => x.MemberIdentifier));
-	}
-
-	private async Task<DateOnly?> ConfirmedSchoolDayAsync()
-	{
-		var settings = await calendar.GetSettingsAsync();
-		return settings.Source == "Library" && !settings.NeedsConfiguration
-			? LibraryCalendarCalculator.SchoolDate(new DateTimeOffset(clock.Now), LibraryCalendarService.ResolveZone(settings.TimeZoneId))
-			: null;
 	}
 }

@@ -412,6 +412,10 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		var studentNotices = (await studentAccountClient.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items;
 		studentNotices.Select(x => x.Title).ShouldBe(new[] { "Student boarded transport" });
 		studentNotices.Single().StudentId.ShouldBe(studentId);
+		const string unread = "/api/communication/notifications/me/unread-count";
+		(await guardian.GetFromJsonAsync<NotificationUnreadCountDto>(unread))!.UnreadCount.ShouldBe(primaryNotices.Count);
+		(await studentAccountClient.GetFromJsonAsync<NotificationUnreadCountDto>(unread))!.UnreadCount.ShouldBe(1);
+		(await otherGuardian.GetFromJsonAsync<NotificationUnreadCountDto>(unread))!.UnreadCount.ShouldBe(0);
 		var driverNotices = (await assignedDriver.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items;
 		driverNotices.Select(x => x.Title).ShouldBe(new[] { "Transport route assigned", "Vehicle maintenance recorded", "Transport staff enrolled", "Stop added to your route" }, ignoreOrder: true);
 		(await unassignedDriver.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items.ShouldBeEmpty();
@@ -429,7 +433,8 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		{
 			Approved, Approved, Rejected, Submitted, Submitted, Submitted, Submitted, OnHold, Cancelled, RouteAssigned, StopChanged,
 			DriverAssigned, ConductorAssigned, RouteStopAdded, MaintenanceRecorded, StaffAdded, StaffAdded,
-			Boarded, DroppedOff, DidNotRide, AttendanceCorrected, MembershipEnded, MembershipActivated, Submitted, Approved, RouteAssigned
+			// Boarding is enabled for both the guardian and the student account.
+			Boarded, Boarded, DroppedOff, DidNotRide, AttendanceCorrected, MembershipEnded, MembershipActivated, Submitted, Approved, RouteAssigned
 		}, ignoreOrder: true);
 		history.Where(x => StaffSelector(x.EventKey) == Office).Select(x => x.EventKey).Distinct().ShouldBe(new[]
 		{

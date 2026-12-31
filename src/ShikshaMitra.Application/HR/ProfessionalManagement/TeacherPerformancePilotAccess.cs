@@ -62,11 +62,9 @@ public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEn
 		}
 
 		var principal = await identities.PrincipalAsync(userId);
-		var grants = new HashSet<string>(StringComparer.Ordinal);
-		foreach (var action in Permissions.All)
-		{
-			if (await permissions.IsGrantedAsync(principal, action)) grants.Add(action);
-		}
+		var result = await permissions.IsGrantedAsync(principal, Permissions.All);
+		var grants = Permissions.All.Where(action => result.Result.TryGetValue(action, out var grant) &&
+			grant == PermissionGrantResult.Granted).ToHashSet(StringComparer.Ordinal);
 		if (grants.Count == 0) throw new AbpAuthorizationException();
 
 		var scope = await scopes.GetUserScopeAsync(userId);

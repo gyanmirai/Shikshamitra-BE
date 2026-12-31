@@ -3,7 +3,7 @@ module: communication
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-30
+updated_on: 2026-12-31
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -13,7 +13,11 @@ audience: humans-and-agents
 Run `NotificationSelfApi_Tests` for the unread badge used on HR pages.
 Check an empty inbox, an inactive login, cancelled navigation and a mixture of visible and restricted messages.
 The owner check must run before the empty result, and item visibility must be evaluated for any positive count.
-For a nonempty inbox, verify one query detects Finance audit items and Transport messages together, then a second counts visible items.
+For a nonempty inbox, verify one query identifies unread Finance sources and Transport recipient contexts together, then a second counts visible items.
+Payment notices require checking the applicable payment or receipt grant, while fee and guardian audit notices use the payment grant.
+An unrelated notice must not activate these Finance checks.
+Guardian-only Transport messages must use the guardian link in the count query without a separate student account lookup or staff enrollment read.
+Check current staff scope for staff messages, current student associations for student messages and a zero count immediately after the last valid family link is revoked.
 Cancel the HTTP request during the first inbox read and verify server status 499, no further inbox query and the correct count on retry.
 Repeat with the request token replaced after disconnect, as in in-process IIS.
 Cover a disconnect between model binding and the first action instruction as well as one during the database read.

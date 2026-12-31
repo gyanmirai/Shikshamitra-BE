@@ -84,22 +84,35 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 		return new(count, rows.Select(Map).ToArray());
 	}
 
+	private sealed class UnreadKind
+	{
+		public bool Audit { get; init; }
+		public bool Payment { get; init; }
+		public bool Fee { get; init; }
+		public bool TransportMessage { get; init; }
+		public bool StaffMessage { get; init; }
+		public bool StudentMessage { get; init; }
+	}
+
 	public virtual async Task<NotificationUnreadCountDto> GetUnreadCountAsync(CancellationToken cancellationToken = default)
 	{
 		var owner = await identity.RequireAsync(cancellationToken);
 		var unread = (await GetOwnerItemsAsync(owner)).Where(item => !item.ReadAt.HasValue);
-		// Detect both special visibility paths in one read. Only the filtered query can supply a positive count.
+		// Only resolve access for sources present in this owner's unread set. The probe never grants access.
 		var kinds = await AsyncExecuter.ToListAsync(unread
-			.Select(item => new
+			.Select(item => new UnreadKind
 			{
 				Audit = item.SourceType == FinanceAuditNotificationEvents.Source,
-				TransportMessage = item.SourceType == NotificationInboxItem.TransportRequestMessageSource
+				Payment = item.SourceType == FinanceNotificationEventKeys.PaymentSource,
+				Fee = item.SourceType == FinanceNotificationEventKeys.FeeSource,
+				TransportMessage = item.SourceType == NotificationInboxItem.TransportRequestMessageSource,
+				StaffMessage = item.SourceType == NotificationInboxItem.TransportRequestMessageSource && item.ContextKey == "staff",
+				StudentMessage = item.SourceType == NotificationInboxItem.TransportRequestMessageSource && item.ContextKey == "student"
 			}).Distinct(), cancellationToken);
 		cancellationToken.ThrowIfCancellationRequested();
 		if (kinds.Count == 0) return new(0);
 
-		var visible = await ApplyVisibilityAsync(owner, unread, kinds.Any(kind => kind.Audit), cancellationToken,
-			hasTransportMessages: kinds.Any(kind => kind.TransportMessage));
+		var visible = await ApplyVisibilityAsync(owner, unread, kinds.Any(kind => kind.Audit), cancellationToken, kinds);
 		cancellationToken.ThrowIfCancellationRequested();
 		return new(await AsyncExecuter.LongCountAsync(visible, cancellationToken));
 	}
@@ -294,13 +307,16 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 	}
 
 	private async Task<IQueryable<OwnedItem>> ApplyVisibilityAsync(NotificationSelfContext owner,
-		IQueryable<NotificationInboxItem> ownerItems, bool hasAudit, CancellationToken cancellationToken, bool? hasTransportMessages = null)
+		IQueryable<NotificationInboxItem> ownerItems, bool hasAudit, CancellationToken cancellationToken,
+		IReadOnlyList<UnreadKind>? unreadKinds = null)
 	{
 		var guardians = await students.Value.GetStudentIdsQueryAsync(owner, "guardian");
 		var self = await students.Value.GetStudentIdsQueryAsync(owner, "student");
 		var permissions = LazyServiceProvider.LazyGetRequiredService<IPermissionChecker>();
-		var canViewPayments = owner.IsVerifiedPortalAccount && await permissions.IsGrantedAsync(MobileFinancePermissions.View);
-		var canViewReceipts = owner.IsVerifiedPortalAccount && await permissions.IsGrantedAsync(MobileFinancePermissions.ViewReceipts);
+		var checkReceipts = unreadKinds == null || unreadKinds.Any(kind => kind.Payment);
+		var checkPayments = unreadKinds == null || hasAudit || unreadKinds.Any(kind => kind.Payment || kind.Fee);
+		var canViewPayments = owner.IsVerifiedPortalAccount && checkPayments && await permissions.IsGrantedAsync(MobileFinancePermissions.View);
+		var canViewReceipts = owner.IsVerifiedPortalAccount && checkReceipts && await permissions.IsGrantedAsync(MobileFinancePermissions.ViewReceipts);
 		var auditKeys = Array.Empty<string>();
 		var visibleAuditIds = ownerItems.Where(_ => false).Select(x => x.Id);
 		if (hasAudit)
@@ -377,9 +393,9 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 									select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SuggestionFeedbackSource, CampaignId = null, AnnouncementPriority = null };
 			visibleItems = visibleItems.Concat(suggestionNotices);
 		}
-		hasTransportMessages ??= await AsyncExecuter.AnyAsync(ownerItems.Where(item =>
+		var hasTransportMessages = unreadKinds?.Any(kind => kind.TransportMessage) ?? await AsyncExecuter.AnyAsync(ownerItems.Where(item =>
 			item.SourceType == NotificationInboxItem.TransportRequestMessageSource), cancellationToken);
-		if (!hasTransportMessages.Value) return visibleItems;
+		if (!hasTransportMessages) return visibleItems;
 		var transportMessages = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportRequestMessage, Guid>>().GetQueryableAsync();
 		var transportApplications = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportApplication, Guid>>().GetQueryableAsync();
 		var transportCancellations = await LazyServiceProvider.LazyGetRequiredService<IRepository<TransportCancellationRequest, Guid>>().GetQueryableAsync();
@@ -388,9 +404,10 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Lazy
 				request.StudentId == message.StudentId && request.AcademicYearId == message.AcademicYearId) ||
 			transportCancellations.Any(request => request.TenantId == owner.TenantId && request.Id == message.RequestId &&
 				request.StudentId == message.StudentId && request.AcademicYearId == message.AcademicYearId)));
-		var staffMessages = await LazyServiceProvider.LazyGetRequiredService<TransportRequestLifecycleAccess>()
-			.VisibleStaffMessagesAsync(validMessages);
-		var transportSelfIds = owner.IsVerifiedPortalAccount
+		var staffMessages = unreadKinds == null || unreadKinds.Any(kind => kind.StaffMessage)
+			? await LazyServiceProvider.LazyGetRequiredService<TransportRequestLifecycleAccess>().VisibleStaffMessagesAsync(validMessages)
+			: validMessages.Where(_ => false);
+		var transportSelfIds = owner.IsVerifiedPortalAccount && (unreadKinds == null || unreadKinds.Any(kind => kind.StudentMessage))
 			? (await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Portal.StudentPortalAccessService>().GetMyStudentsAsync())
 				.Where(row => row.AccountType == "student").Select(row => row.StudentId).Distinct().ToArray()
 			: Array.Empty<Guid>();

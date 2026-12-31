@@ -16,15 +16,28 @@ public sealed class ApplicationServiceDiscovery : DefaultConventionalRegistrar
 
 	public ApplicationServiceDiscovery()
 	{
-		// Scan on one worker in module order. Only type metadata crosses threads.
-		Task previous = Task.CompletedTask;
-		foreach (var assembly in Assemblies)
+		// Scan on one dedicated worker in module order. The registrar synchronously
+		// consumes these results, so the scan must not depend on a ThreadPool slot.
+		var work = Assemblies.Select(assembly => (Assembly: assembly,
+			Result: new TaskCompletionSource<Type[]?>(TaskCreationOptions.RunContinuationsAsynchronously)))
+			.ToArray();
+		foreach (var item in work)
+			_candidates.Add(item.Assembly, item.Result.Task);
+
+		Completion = StartupPreparation.Run(() =>
 		{
-			var scan = ScanAfterAsync(previous, assembly);
-			_candidates.Add(assembly, scan);
-			previous = scan;
-		}
-		Completion = previous;
+			try
+			{
+				foreach (var item in work)
+					item.Result.SetResult(Scan(item.Assembly));
+			}
+			finally
+			{
+				// Allow ABP to fall back even if preparation stops unexpectedly.
+				foreach (var item in work)
+					item.Result.TrySetResult(null);
+			}
+		});
 	}
 
 	internal Task Completion { get; }
@@ -57,15 +70,14 @@ public sealed class ApplicationServiceDiscovery : DefaultConventionalRegistrar
 		base.AddTypes(services, candidates);
 	}
 
-	private async Task<Type[]?> ScanAfterAsync(Task previous, Assembly assembly)
+	private Type[]? Scan(Assembly assembly)
 	{
-		await previous.ConfigureAwait(false);
 		try
 		{
-			return await Task.Run(() => assembly.GetTypes().Where(type =>
+			return assembly.GetTypes().Where(type =>
 				type.IsClass && !type.IsAbstract && !type.IsGenericType &&
 				(GetServiceLifetimeFromClassHierarchy(type).HasValue || type.IsDefined(typeof(DependencyAttribute), true)))
-				.ToArray()).ConfigureAwait(false);
+				.ToArray();
 		}
 		catch (Exception exception)
 		{

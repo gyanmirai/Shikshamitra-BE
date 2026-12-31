@@ -35506,8 +35506,8 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<string>("ScopeKey")
                         .IsRequired()
-                        .HasMaxLength(48)
-                        .HasColumnType("character varying(48)");
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
 
                     b.Property<Guid>("StoredTenantId")
                         .HasColumnType("uuid");
@@ -35524,6 +35524,9 @@ namespace ShikshaMitra.Migrations
                 {
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
+
+                    b.Property<int?>("BoardType")
+                        .HasColumnType("integer");
 
                     b.Property<string>("ConcurrencyStamp")
                         .IsConcurrencyToken()
@@ -35547,6 +35550,9 @@ namespace ShikshaMitra.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("ExtraProperties");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Prefix")
                         .IsRequired()
@@ -35584,8 +35590,10 @@ namespace ShikshaMitra.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("StoredTenantId", "Version")
+                    b.HasIndex("StoredTenantId", "Kind", "Version")
                         .IsUnique();
+
+                    b.HasIndex("StoredTenantId", "Kind", "BoardType", "Version");
 
                     b.ToTable("AppAdmissionApplicationNumberingRules", (string)null);
                 });

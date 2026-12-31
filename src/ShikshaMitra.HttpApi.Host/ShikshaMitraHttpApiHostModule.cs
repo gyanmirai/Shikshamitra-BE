@@ -20,7 +20,6 @@ using ShikshaMitra.Diagnostics;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Extensions;
 using ShikshaMitra.HealthChecks;
-using ShikshaMitra.HttpApi.Controllers.Student.Enrollment.Admissions;
 using ShikshaMitra.MultiTenancy;
 using ShikshaMitra.BackgroundWorkers;
 using ShikshaMitra.Security;
@@ -125,9 +124,6 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		Configure<Volo.Abp.OpenIddict.AbpOpenIddictClaimsPrincipalOptions>(options =>
 			options.ClaimsPrincipalHandlers.Add<ShikshaMitra.Controllers.StudentPortalSessionClaimsHandler>());
 		services.AddHttpClient();
-		services.AddHttpClient(PublicInquiryTurnstile.ClientName, client => client.Timeout = TimeSpan.FromSeconds(8))
-			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-			.RemoveAllLoggers();
 		services.AddHttpClient(WhatsAppProviderClient.HttpClientName)
 			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
 			.RemoveAllLoggers();

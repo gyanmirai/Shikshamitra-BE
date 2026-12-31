@@ -67,7 +67,7 @@ public class RevokeAdmissionPublicInquiryLinkDto
 }
 
 [ApiController, AllowAnonymous, Route("api/public/admission-inquiries")]
-public class PublicAdmissionInquiriesController(IAdmissionPublicInquiryAppService service, IPublicInquiryCaptcha captcha) : AbpController
+public class PublicAdmissionInquiriesController(IAdmissionPublicInquiryAppService service) : AbpController
 {
 	[HttpGet("{token}/branding/{kind:int}")]
 	[EnableRateLimiting("public-admission-inquiry-read")]
@@ -82,21 +82,13 @@ public class PublicAdmissionInquiriesController(IAdmissionPublicInquiryAppServic
 	[HttpGet("{token}")]
 	[EnableRateLimiting("public-admission-inquiry-read")]
 	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-	public async Task<PublicAdmissionInquiryContextDto> GetAsync(string token, [FromQuery] Guid? offeringId = null)
-	{
-		var context = await service.GetPublicAsync(token, offeringId);
-		context.CaptchaRequired = true;
-		context.CaptchaSiteKey = captcha.GetSiteKey(HttpContext);
-		return context;
-	}
+	public Task<PublicAdmissionInquiryContextDto> GetAsync(string token, [FromQuery] Guid? offeringId = null) =>
+		service.GetPublicAsync(token, offeringId);
 
 	[HttpPost("{token}")]
 	[EnableRateLimiting("public-admission-inquiry")]
 	[ProducesResponseType(typeof(PublicAdmissionInquiryReceiptDto), StatusCodes.Status202Accepted)]
 	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-	public async Task<IActionResult> SubmitAsync(string token, [FromBody] SubmitPublicAdmissionInquiryDto input)
-	{
-		await captcha.VerifyAsync(HttpContext);
-		return Accepted(await service.SubmitPublicAsync(token, input));
-	}
+	public async Task<IActionResult> SubmitAsync(string token, [FromBody] SubmitPublicAdmissionInquiryDto input) =>
+		Accepted(await service.SubmitPublicAsync(token, input));
 }

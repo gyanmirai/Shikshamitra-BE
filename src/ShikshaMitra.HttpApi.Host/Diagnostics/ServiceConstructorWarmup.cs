@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Autofac.Core.Activators.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Serilog;
+using ShikshaMitra.Extensions;
 
 namespace ShikshaMitra.Diagnostics;
 
@@ -18,7 +19,7 @@ public static class ServiceConstructorWarmup
 			.OfType<Type>()
 			.Where(type => type.IsClass && !type.IsAbstract && !type.ContainsGenericParameters)
 			.Distinct().ToArray();
-		return Task.Run(() => Prepare(types));
+		return StartupPreparation.Run(() => Prepare(types));
 	}
 
 	private static void Prepare(Type[] types)

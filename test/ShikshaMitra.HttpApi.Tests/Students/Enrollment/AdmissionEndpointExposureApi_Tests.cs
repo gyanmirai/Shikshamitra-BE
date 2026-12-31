@@ -1,21 +1,14 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Net;
-using System.Net.Http;
 using System.Net.Http.Json;
-using System.Threading;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Infrastructure.Auth;
-using ShikshaMitra.HttpApi.Controllers.Student.Enrollment.Admissions;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
@@ -27,7 +20,7 @@ namespace ShikshaMitra.HttpApi.Tests.Students.Enrollment;
 [Collection(ApiTestCollection.Name)]
 [Trait("Module", "Students")]
 [Trait("Tier", "Critical")]
-public sealed class AdmissionEndpointExposureApi_Tests(AdmissionInquiryCaptchaApiTestFactory factory) : ShikshaMitraApiTestBase(factory), IClassFixture<AdmissionInquiryCaptchaApiTestFactory>
+public sealed class AdmissionEndpointExposureApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory), IClassFixture<ShikshaMitraApiTestFactory>
 {
 	[Fact]
 	public void Only_the_supported_campus_service_has_conventional_admissions_actions()
@@ -112,8 +105,6 @@ public sealed class AdmissionEndpointExposureApi_Tests(AdmissionInquiryCaptchaAp
 		var context = Assert.IsType<PublicAdmissionInquiryContextDto>(
 			await contextResponse.Content.ReadFromJsonAsync<PublicAdmissionInquiryContextDto>());
 		Assert.Equal(offering.InquiryFormDefinitionId, context.Form?.Id);
-		Assert.True(context.CaptchaRequired);
-		Assert.Equal("configured-site-key", context.CaptchaSiteKey);
 
 		var input = new SubmitPublicAdmissionInquiryDto
 		{
@@ -131,14 +122,22 @@ public sealed class AdmissionEndpointExposureApi_Tests(AdmissionInquiryCaptchaAp
 				new() { FieldCode = "PHONE", ValueJson = "\"9876543211\"" }
 			]
 		};
-		using var missing = await parent.PostAsJsonAsync(path, input);
-		Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
-		parent.DefaultRequestHeaders.Add(PublicInquiryTurnstile.TokenHeader, "test-valid-token");
 		using var submitted = await parent.PostAsJsonAsync(path, input);
 		Assert.True(submitted.StatusCode == HttpStatusCode.Accepted, await submitted.Content.ReadAsStringAsync());
 		var receipt = Assert.IsType<PublicAdmissionInquiryReceiptDto>(
 			await submitted.Content.ReadFromJsonAsync<PublicAdmissionInquiryReceiptDto>());
 		Assert.False(string.IsNullOrWhiteSpace(receipt.InquiryNumber));
+
+		using var repeated = await parent.PostAsJsonAsync(path, input);
+		Assert.True(repeated.StatusCode == HttpStatusCode.Accepted, await repeated.Content.ReadAsStringAsync());
+		var repeatedReceipt = Assert.IsType<PublicAdmissionInquiryReceiptDto>(
+			await repeated.Content.ReadFromJsonAsync<PublicAdmissionInquiryReceiptDto>());
+		Assert.Equal(receipt.InquiryNumber, repeatedReceipt.InquiryNumber);
+
+		using var verifiedContext = await parent.PostAsJsonAsync($"{path}/verified-parent-context", new VerifiedParentAdmissionInquiryContextInput());
+		Assert.Equal(HttpStatusCode.Unauthorized, verifiedContext.StatusCode);
+		using var verifiedSubmission = await parent.PostAsJsonAsync($"{path}/verified-parent-submissions", new SubmitVerifiedParentAdmissionInquiryDto());
+		Assert.Equal(HttpStatusCode.Unauthorized, verifiedSubmission.StatusCode);
 	}
 
 	private async Task<AdmissionOffering> SeedPublishedOfferingAsync()
@@ -185,33 +184,5 @@ public sealed class AdmissionEndpointExposureApi_Tests(AdmissionInquiryCaptchaAp
 		await services.GetRequiredService<IRepository<AdmissionOffering, Guid>>().InsertAsync(offering, true);
 		await unit.CompleteAsync();
 		return offering;
-	}
-}
-
-public sealed class AdmissionInquiryCaptchaApiTestFactory : ShikshaMitraApiTestFactory
-{
-	protected override void ConfigureWebHost(IWebHostBuilder builder)
-	{
-		base.ConfigureWebHost(builder);
-		builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(new Dictionary<string, string?>
-		{
-			["PublicInquiryTurnstile:SiteKey"] = "configured-site-key",
-			["PublicInquiryTurnstile:SecretKey"] = "configured-secret",
-			["PublicInquiryTurnstile:AllowedHostnames:0"] = "school.example.test"
-		}));
-		builder.ConfigureTestServices(services => services.AddHttpClient(PublicInquiryTurnstile.ClientName)
-			.ConfigurePrimaryHttpMessageHandler(() => new CaptchaProviderHandler()));
-	}
-
-	private sealed class CaptchaProviderHandler : HttpMessageHandler
-	{
-		protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-		{
-			var body = await request.Content!.ReadFromJsonAsync<JsonElement>(cancellationToken: cancellationToken);
-			return new HttpResponseMessage(HttpStatusCode.OK)
-			{
-				Content = JsonContent.Create(new { success = body.GetProperty("response").GetString() == "test-valid-token", hostname = "school.example.test", action = PublicInquiryTurnstile.ActionName })
-			};
-		}
 	}
 }

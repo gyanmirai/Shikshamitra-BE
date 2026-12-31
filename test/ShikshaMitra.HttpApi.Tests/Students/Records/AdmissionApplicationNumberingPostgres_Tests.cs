@@ -8,6 +8,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationBoards;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
@@ -18,6 +21,57 @@ namespace ShikshaMitra.Students.Records;
 
 public sealed partial class StudentRecordsApplicationPostgres_Tests
 {
+	[StudentRecordsApplicationPostgresFact]
+	public async Task Numbering_board_and_kind_http_configuration_serializes_independent_postgres_series()
+	{
+		const string url = "/api/student/enrollment/admissions/application-numbering";
+		Client.DefaultRequestHeaders.Add("__tenant", TenantId.ToString());
+		var fixture = await InTenantAsync(async services =>
+		{
+			var yearId = factory.SeededAcademicYearId;
+			var repository = services.GetRequiredService<IRepository<EducationBoard, Guid>>();
+			var manager = services.GetRequiredService<EducationBoardManager>();
+			var boardIds = new System.Collections.Generic.Dictionary<EducationBoardType, Guid>();
+			foreach (var type in new[] { EducationBoardType.CBSE, EducationBoardType.GSEB })
+			{
+				var board = (await repository.GetListAsync(item => item.AcademicYearId == yearId && item.Type == type)).FirstOrDefault()
+					?? await repository.InsertAsync(await manager.CreateAsync(yearId, type), true);
+				boardIds.Add(type, board.Id);
+			}
+			var cycle = await services.GetRequiredService<IRepository<AdmissionCycle, Guid>>().InsertAsync(
+				new AdmissionCycle(Guid.NewGuid(), TenantId, "Board numbering", "BOARD-PG", yearId, DateTime.UtcNow.Date, DateTime.UtcNow.Date.AddDays(30)), true);
+			return (cycle.Id, YearId: yearId, Boards: boardIds);
+		});
+		foreach (var kind in new[] { AdmissionReferenceKind.Inquiry, AdmissionReferenceKind.Application })
+		{
+			var version = 0;
+			foreach (var board in fixture.Boards.Keys)
+			{
+				var prefix = $"{board}-{(kind == AdmissionReferenceKind.Inquiry ? "INQ" : "REG")}";
+				var input = new PreviewAdmissionApplicationNumberingDto
+				{
+					Kind = kind, Scope = AdmissionNumberingScope.BoardWise, BoardType = board, AcademicYearId = fixture.YearId,
+					ExpectedVersion = version++, Prefix = prefix, Separator = "-", Digits = 4, StartingNumber = 1,
+					YearFormat = AdmissionNumberYearFormat.None, ResetPolicy = AdmissionNumberResetPolicy.Continuous, BeginNewSeries = true
+				};
+				using var preview = await Client.PostAsJsonAsync(url + "/preview", input, JsonOptions);
+				preview.StatusCode.ShouldBe(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
+				(await preview.Content.ReadFromJsonAsync<Result<AdmissionApplicationNumberPreviewDto>>(JsonOptions))!.Data!.NextNumber.ShouldBe(prefix + "-0001");
+				using var save = await Client.PutAsJsonAsync(url, input, JsonOptions);
+				save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
+			}
+		}
+		var allocated = await Task.WhenAll(from kind in new[] { AdmissionReferenceKind.Inquiry, AdmissionReferenceKind.Application }
+			from board in fixture.Boards
+			from index in Enumerable.Range(1, 4)
+			select InTenantAsync(services => services.GetRequiredService<AdmissionApplicationNumberingService>().AllocateAsync(fixture.Id, board.Value, kind)));
+		allocated.Distinct().Count().ShouldBe(16);
+		foreach (var board in fixture.Boards.Keys)
+		foreach (var kind in new[] { "INQ", "REG" })
+			allocated.Where(value => value.StartsWith($"{board}-{kind}-", StringComparison.Ordinal)).Order()
+				.ShouldBe(Enumerable.Range(1, 4).Select(value => $"{board}-{kind}-{value:D4}"));
+	}
+
 	[StudentRecordsApplicationPostgresFact]
 	public async Task Numbering_postgres_http_settings_concurrent_allocations_rollback_and_tenant_isolation()
 	{

@@ -3,7 +3,6 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using NSubstitute;
@@ -58,8 +57,7 @@ public class VerifiedParentInquiryApiContract_Tests
 	public async Task Verified_parent_controller_forwards_context_and_returns_only_inquiry_receipt()
 	{
 		var service = Substitute.For<IAdmissionPublicInquiryAppService>();
-		var captcha = Substitute.For<IPublicInquiryCaptcha>();
-		var controller = new VerifiedParentAdmissionInquiriesController(service, captcha) { ControllerContext = new() { HttpContext = new DefaultHttpContext() } };
+		var controller = new VerifiedParentAdmissionInquiriesController(service);
 		var contextInput = new VerifiedParentAdmissionInquiryContextInput { AdmissionOfferingId = Guid.NewGuid(), GuardianPhone = "9876543210", ParentRelationship = "father" };
 		service.GetVerifiedParentContextAsync("public-token", contextInput).Returns(new VerifiedParentAdmissionInquiryContextDto());
 		(await controller.ContextAsync("public-token", contextInput)).Children.ShouldBeEmpty();
@@ -68,7 +66,6 @@ public class VerifiedParentInquiryApiContract_Tests
 		(await controller.SubmitAsync("public-token", input)).ShouldBeOfType<AcceptedResult>().Value
 			.ShouldBeOfType<PublicAdmissionInquiryReceiptDto>().InquiryNumber.ShouldBe("INQ-2026-000001");
 		await service.Received(1).SubmitVerifiedParentAsync("public-token", input);
-		await captcha.Received(1).VerifyAsync(controller.HttpContext);
 		await service.DidNotReceiveWithAnyArgs().SubmitPublicAsync(default!, default!);
 	}
 
@@ -76,28 +73,29 @@ public class VerifiedParentInquiryApiContract_Tests
 	public async Task Anonymous_controller_returns_only_the_new_inquiry_receipt()
 	{
 		var service = Substitute.For<IAdmissionPublicInquiryAppService>();
-		var captcha = Substitute.For<IPublicInquiryCaptcha>();
-		var controller = new PublicAdmissionInquiriesController(service, captcha) { ControllerContext = new() { HttpContext = new DefaultHttpContext() } };
+		var controller = new PublicAdmissionInquiriesController(service);
 		var input = new SubmitPublicAdmissionInquiryDto { RequestId = Guid.NewGuid() };
 		service.SubmitPublicAsync("public-token", input).Returns(new PublicAdmissionInquiryReceiptDto("INQ-2026-000002"));
 		(await controller.SubmitAsync("public-token", input)).ShouldBeOfType<AcceptedResult>().Value
 			.ShouldBeOfType<PublicAdmissionInquiryReceiptDto>().InquiryNumber.ShouldBe("INQ-2026-000002");
 		typeof(PublicAdmissionInquiryReceiptDto).GetProperties().Select(property => property.Name).ShouldBe(new[] { "InquiryNumber" });
-		await captcha.Received(1).VerifyAsync(controller.HttpContext);
+		await service.Received(1).SubmitPublicAsync("public-token", input);
 	}
 
 	[Fact]
-	public async Task A_failed_security_check_does_not_submit_an_inquiry()
+	public async Task Both_submission_routes_propagate_duplicate_student_validation()
 	{
 		var service = Substitute.For<IAdmissionPublicInquiryAppService>();
-		var captcha = Substitute.For<IPublicInquiryCaptcha>();
-		captcha.VerifyAsync(Arg.Any<HttpContext>()).Returns(Task.FromException(new BusinessException(PublicInquiryCaptchaErrorCodes.Invalid)));
-		var context = new ControllerContext { HttpContext = new DefaultHttpContext() };
-		var anonymous = new PublicAdmissionInquiriesController(service, captcha) { ControllerContext = context };
-		var verified = new VerifiedParentAdmissionInquiriesController(service, captcha) { ControllerContext = context };
-		await Should.ThrowAsync<BusinessException>(() => anonymous.SubmitAsync("public-token", new SubmitPublicAdmissionInquiryDto()));
-		await Should.ThrowAsync<BusinessException>(() => verified.SubmitAsync("public-token", new SubmitVerifiedParentAdmissionInquiryDto()));
-		await service.DidNotReceiveWithAnyArgs().SubmitPublicAsync(default!, default!);
-		await service.DidNotReceiveWithAnyArgs().SubmitVerifiedParentAsync(default!, default!);
+		var anonymousInput = new SubmitPublicAdmissionInquiryDto();
+		var verifiedInput = new SubmitVerifiedParentAdmissionInquiryDto();
+		service.SubmitPublicAsync("public-token", anonymousInput)
+			.Returns(Task.FromException<PublicAdmissionInquiryReceiptDto>(new BusinessException(AdmissionErrorCodes.PublicInquiryDuplicateStudent)));
+		service.SubmitVerifiedParentAsync("public-token", verifiedInput)
+			.Returns(Task.FromException<PublicAdmissionInquiryReceiptDto>(new BusinessException(AdmissionErrorCodes.PublicInquiryDuplicateStudent)));
+
+		var anonymous = new PublicAdmissionInquiriesController(service);
+		var verified = new VerifiedParentAdmissionInquiriesController(service);
+		(await Should.ThrowAsync<BusinessException>(() => anonymous.SubmitAsync("public-token", anonymousInput))).Code.ShouldBe(AdmissionErrorCodes.PublicInquiryDuplicateStudent);
+		(await Should.ThrowAsync<BusinessException>(() => verified.SubmitAsync("public-token", verifiedInput))).Code.ShouldBe(AdmissionErrorCodes.PublicInquiryDuplicateStudent);
 	}
 }

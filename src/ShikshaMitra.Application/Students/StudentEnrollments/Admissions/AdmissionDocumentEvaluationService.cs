@@ -100,7 +100,23 @@ public class AdmissionDocumentEvaluationService(IRepository<AdmissionDocumentEvi
 		if (condition == "undetermined") blockers.Add($"{requirement.Name}: complete the application information needed to determine this requirement.");
 		else if (required && !(status == "waived" && policy.AllowWaivers) &&
 			!(status == "accepted" && latest != null && AdmissionDocumentRules.HasCollectionEvidence(latest, requirement.CollectionMode)))
-			blockers.Add($"{requirement.Name}: {status switch { "missing" => "provide the required evidence", "rejected" => "replace the rejected evidence and request review", "pendingReview" => "complete the evidence collection and obtain acceptance", _ => "obtain accepted evidence or an authorized waiver" }}.");
+			blockers.Add($"{requirement.Name}: {EvidenceBlocker(requirement, status, latest)}.");
 		return new(requirement, condition, required, status, versions, decisions.Where(item => versions.Any(version => version.Id == item.EvidenceId)).ToList(), blockers);
+	}
+
+	private static string EvidenceBlocker(AdmissionDocumentRequirement requirement, string status, AdmissionDocumentEvidence? latest)
+	{
+		if (status == "rejected") return "provide a replacement for review";
+		if (latest != null && AdmissionDocumentRules.HasCollectionEvidence(latest, requirement.CollectionMode))
+			return "awaiting document approval";
+		return requirement.CollectionMode switch
+		{
+			"original" => "record the physical original",
+			"both" when latest?.OriginalSeen == true => "upload a copy before approval",
+			"both" when latest?.BlobName != null => "record the physical original before approval",
+			"both" => "upload a copy and record the physical original",
+			"either" => "upload a copy or record the physical original",
+			_ => "upload the required document"
+		};
 	}
 }

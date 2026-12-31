@@ -35,7 +35,7 @@ public class AdmissionDocumentReadService(AdmissionDocumentAccessService access,
 				policyContexts.Select(context => (context.Stage.Id, context.Policy!)).ToList());
 			foreach (var permission in Permissions.All) grants[permission] = await permissions.IsGrantedAsync(permission);
 			if (onboarding && !await permissions.IsGrantedAsync(ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit))
-				foreach (var permission in new[] { Permissions.Upload, Permissions.RecordOriginal, Permissions.Review, Permissions.Waive }) grants[permission] = false;
+				foreach (var permission in new[] { Permissions.Add, Permissions.Upload, Permissions.RecordOriginal, Permissions.Review, Permissions.Waive }) grants[permission] = false;
 			mappings = await access.ReadMappingTypesAsync(policyContexts.SelectMany(context => context.Policy!.Requirements));
 			if (!onboarding && policyContexts.Any(context => context.IsActive && context.Application.Status != AdmissionApplicationStatus.Draft))
 				canDefer = await onboardingRequirements.CanDeferAsync(policyContexts[0].Application);
@@ -81,7 +81,7 @@ public class AdmissionDocumentReadService(AdmissionDocumentAccessService access,
 		result.CanComplete = !onboarding && routeReady && (result.Blockers.Count == 0 || canDefer);
 		var receipts = context.Application.GetPhysicalDocumentReceipts(context.Stage.Id);
 		result.Requirements = evaluation.Requirements.Select(item =>
-			MapRequirement(item, context, grants, receipts.GetValueOrDefault(item.Requirement.Code), onboarding)).ToList();
+			MapRequirement(item, context, grants, receipts.GetValueOrDefault(item.Requirement.Code))).ToList();
 		foreach (var row in result.Requirements)
 		{
 			var requirement = context.Policy.Requirements.Single(item => item.Code == row.Code);
@@ -103,7 +103,7 @@ public class AdmissionDocumentReadService(AdmissionDocumentAccessService access,
 	}
 
 	private AdmissionDocumentRequirementDto MapRequirement(AdmissionDocumentRequirementEvaluation item, AdmissionDocumentContext context,
-		Dictionary<string, bool> grants, AdmissionDocumentPhysicalReceipt? receipt, bool onboarding)
+		Dictionary<string, bool> grants, AdmissionDocumentPhysicalReceipt? receipt)
 	{
 		var latest = item.Latest;
 		var active = context.CanPrepare && item.ConditionStatus is not "notMatched" and not "undetermined";
@@ -117,7 +117,7 @@ public class AdmissionDocumentReadService(AdmissionDocumentAccessService access,
 			ConditionStatus = item.ConditionStatus, Status = item.Status, Blockers = item.Blockers,
 			CanUpload = canCollect && grants[Permissions.Upload] && item.Requirement.CollectionMode is "upload" or "either" or "both",
 			CanRecordOriginal = active && grants[Permissions.RecordOriginal] && item.Requirement.CollectionMode is "original" or "either" or "both",
-			CanRecordPhysicalReceipt = !onboarding && active && grants[Permissions.Add] && receipt == null,
+			CanRecordPhysicalReceipt = active && grants[Permissions.Add] && receipt == null,
 			PhysicalReceipt = receipt == null ? null : new(receipt.ReceivedBy, receipt.ReceivedByName, receipt.ReceivedAt),
 			CanWaive = active && grants[Permissions.Waive] && context.Policy.AllowWaivers && item.Status != "waived",
 			CanReview = active && grants[Permissions.Review] && reviewerAllowed && item.Status == "pendingReview" && latest != null,

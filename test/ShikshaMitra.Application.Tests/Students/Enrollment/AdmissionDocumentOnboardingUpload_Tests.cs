@@ -111,6 +111,16 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				ConcurrencyStamp = state.ConcurrencyStamp, File = verifiedFile
 			});
 			state.Requirements.Single().Status.ShouldBe("pendingReview");
+			state.Requirements.Single().Blockers.Single().ShouldEndWith("awaiting document approval.");
+			state.Requirements.Single().CanRecordPhysicalReceipt.ShouldBeTrue();
+			state = await workflowDocuments.RecordPhysicalReceiptAsync(current.Id, fixture.StageId, "BIRTH", new()
+			{
+				ConcurrencyStamp = state.ConcurrencyStamp
+			});
+			state.Requirements.Single().PhysicalReceipt.ShouldNotBeNull();
+			state.Requirements.Single().Status.ShouldBe("pendingReview");
+			(await onboarding.GetAsync(current.Id)).Steps.Single(item => item.Key == StudentOnboardingStepKeys.Documents)
+				.Status.ShouldBe(StudentOnboardingStepStatus.Blocked);
 			await workflowDocuments.ReviewAsync(current.Id, state.Requirements.Single().Evidence.Last().Id,
 				new() { ConcurrencyStamp = state.ConcurrencyStamp, Decision = "accepted" });
 			current = await onboarding.GetAsync(current.Id);

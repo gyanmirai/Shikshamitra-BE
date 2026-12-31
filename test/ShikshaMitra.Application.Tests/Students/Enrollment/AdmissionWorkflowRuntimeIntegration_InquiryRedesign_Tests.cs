@@ -27,7 +27,11 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				DashboardOpenOnly = true, AcademicYearId = cycle.AcademicYearId, BoardId = offering.BoardId,
 				MediumId = offering.MediumId, StandardId = offering.StandardId
 			};
-			(await inquiries.GetListAsync(filter)).Items.Single().Id.ShouldBe(inquiry.Id);
+			var listed = (await inquiries.GetListAsync(filter)).Items.Single();
+			listed.Id.ShouldBe(inquiry.Id);
+			listed.BoardId.ShouldBe(offering.BoardId);
+			listed.MediumId.ShouldBe(offering.MediumId);
+			listed.StandardId.ShouldBe(offering.StandardId);
 			(await CountOpen(offering.BoardId, offering.MediumId, offering.StandardId, null)).ShouldBe(1);
 			(await CountOpen(null, null, null, null))
 				.ShouldBe((int)(await inquiries.GetListAsync(new() { DashboardOpenOnly = true, AcademicYearId = cycle.AcademicYearId })).TotalCount);

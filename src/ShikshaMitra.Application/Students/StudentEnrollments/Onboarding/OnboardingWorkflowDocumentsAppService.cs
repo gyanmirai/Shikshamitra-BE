@@ -123,6 +123,15 @@ public class OnboardingWorkflowDocumentsAppService : ApplicationService, IOnboar
 	}
 
 	[Authorize(Permissions.StudentOnboarding.Edit)]
+	[Authorize(Permissions.AdmissionDocuments.Add)]
+	public async Task<AdmissionDocumentVerificationDto> RecordPhysicalReceiptAsync(Guid id, Guid stageId, string code, AdmissionDocumentActionInput input)
+	{
+		await onboarding.EnsureCaseAccessAsync(id);
+		var item = await cases.GetAsync(id);
+		return await commands.RecordPhysicalReceiptAsync(item.ApplicationId, stageId, code, input, onboarding: true);
+	}
+
+	[Authorize(Permissions.StudentOnboarding.Edit)]
 	[Authorize(Permissions.AdmissionDocuments.Review)]
 	public async Task<AdmissionDocumentVerificationDto> ReviewAsync(Guid id, Guid evidenceId, AdmissionDocumentReviewInput input)
 	{

@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
@@ -11,6 +12,59 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Numbering_board_wise_staff_public_and_registration_share_only_their_own_series() => RunCertificationScenarioAsync(async () =>
+	{
+		var offering = await CreateOptionalIntakeOfferingAsync();
+		var board = await WithUnitOfWorkAsync(() => _boardRepository.GetAsync(offering.BoardId));
+		var settings = GetRequiredService<IAdmissionApplicationNumberingAppService>();
+		var inquiryInput = new PreviewAdmissionApplicationNumberingDto
+		{
+			Kind = AdmissionReferenceKind.Inquiry, Scope = AdmissionNumberingScope.BoardWise, BoardType = board.Type,
+			AcademicYearId = board.AcademicYearId, Prefix = $"{board.Type}-INQ", Separator = "-", Digits = 4,
+			ResetPolicy = AdmissionNumberResetPolicy.Continuous, YearFormat = AdmissionNumberYearFormat.None, BeginNewSeries = true
+		};
+		var registrationInput = new SaveAdmissionApplicationNumberingDto
+		{
+			Scope = AdmissionNumberingScope.BoardWise, BoardType = board.Type, AcademicYearId = board.AcademicYearId,
+			Prefix = $"{board.Type}-REG", Separator = "-", Digits = 4,
+			ResetPolicy = AdmissionNumberResetPolicy.Continuous, YearFormat = AdmissionNumberYearFormat.None, BeginNewSeries = true
+		};
+		var inquiries = GetRequiredService<IAdmissionInquiryAppService>();
+		var original = await inquiries.CreateAsync(ManagedInquiryInput(offering));
+		original.InquiryNumber.ShouldStartWith("INQ-");
+		(await settings.PreviewAsync(inquiryInput)).NextNumber.ShouldBe($"{board.Type}-INQ-0001");
+		await settings.SaveAsync(inquiryInput);
+		await settings.SaveAsync(registrationInput);
+		var staff = await inquiries.CreateAsync(ManagedInquiryInput(offering));
+		staff.InquiryNumber.ShouldBe($"{board.Type}-INQ-0001");
+		var publicInquiry = await WithUnitOfWorkAsync(() => GetRequiredService<AdmissionInquiryAppService>()
+			.CreateFromPublicLinkAsync(ManagedInquiryInput(offering), null, offering.InquiryFormDefinitionId));
+		publicInquiry.InquiryNumber.ShouldBe($"{board.Type}-INQ-0002");
+		staff = await inquiries.UpdateAsync(staff.Id, InquiryStatusUpdate(staff, AdmissionInquiryStatus.Interested));
+		var application = await _applicationAppService.StartAsync(staff.ApplicantId!.Value, offering.Id, staff.Id);
+		application.ApplicationNumber.ShouldBe($"{board.Type}-REG-0001");
+		(await _applicationAppService.StartAsync(staff.ApplicantId.Value, offering.Id, staff.Id)).ApplicationNumber.ShouldBe(application.ApplicationNumber);
+		(await inquiries.GetAsync(original.Id)).InquiryNumber.ShouldBe(original.InquiryNumber);
+		(await settings.GetHistoryAsync(AdmissionReferenceKind.Inquiry)).Single().BoardType.ShouldBe(board.Type);
+		(await settings.GetHistoryAsync()).Single().Prefix.ShouldBe($"{board.Type}-REG");
+		// Switch only Inquiry to a school-wide series, then restore the previous board series.
+		await settings.SaveAsync(new SaveAdmissionApplicationNumberingDto
+		{
+			Kind = AdmissionReferenceKind.Inquiry, Scope = AdmissionNumberingScope.SchoolWide, ExpectedVersion = 1,
+			Prefix = "SCHOOL-INQ", Separator = "-", Digits = 4, ResetPolicy = AdmissionNumberResetPolicy.Continuous,
+			YearFormat = AdmissionNumberYearFormat.None, BeginNewSeries = true
+		});
+		(await inquiries.CreateAsync(ManagedInquiryInput(offering))).InquiryNumber.ShouldBe("SCHOOL-INQ-0001");
+		inquiryInput.ExpectedVersion = 2;
+		inquiryInput.BeginNewSeries = false;
+		(await settings.PreviewAsync(inquiryInput)).NextNumber.ShouldBe($"{board.Type}-INQ-0003");
+		await settings.SaveAsync(inquiryInput);
+		(await inquiries.CreateAsync(ManagedInquiryInput(offering))).InquiryNumber.ShouldBe($"{board.Type}-INQ-0003");
+		(await inquiries.GetAsync(staff.Id)).InquiryNumber.ShouldBe(staff.InquiryNumber);
+		(await settings.GetHistoryAsync()).Single().Prefix.ShouldBe($"{board.Type}-REG");
+	});
+
 	private static SaveAdmissionApplicationNumberingDto NumberingInput(int version = 0, string prefix = "DDVS") => new()
 	{ ExpectedVersion = version, Prefix = prefix, Separator = "/", YearFormat = AdmissionNumberYearFormat.AcademicYear,
 		ResetPolicy = AdmissionNumberResetPolicy.AcademicYear, Digits = 5, StartingNumber = 1 };

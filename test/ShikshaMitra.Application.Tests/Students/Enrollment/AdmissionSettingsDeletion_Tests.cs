@@ -14,6 +14,24 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
 	[Fact]
+	public Task Offering_list_filters_by_exact_workflow_version_before_paging() => RunCertificationScenarioAsync(async () =>
+	{
+		var first = await CreateOptionalIntakeOfferingAsync();
+		var second = await CreateOptionalIntakeOfferingAsync();
+		var service = GetRequiredService<IAdmissionOfferingAppService>();
+		first.WorkflowDefinitionId.ShouldNotBe(second.WorkflowDefinitionId);
+		var result = await service.GetListAsync(new AdmissionOfferingListInput
+		{
+			WorkflowDefinitionId = first.WorkflowDefinitionId,
+			MaxResultCount = 1
+		});
+		result.TotalCount.ShouldBe(1);
+		var row = result.Items.ShouldHaveSingleItem();
+		row.Id.ShouldBe(first.Id);
+		row.WorkflowDefinitionId.ShouldBe(first.WorkflowDefinitionId);
+	});
+
+	[Fact]
 	public Task Offering_deletion_resolves_the_listed_id_and_reports_an_already_removed_offering_as_missing() => RunCertificationScenarioAsync(async () =>
 	{
 		var offering = await CreateOptionalIntakeOfferingAsync();

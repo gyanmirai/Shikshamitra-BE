@@ -161,6 +161,7 @@ public class AdmissionOfferingReadService(
 			join assignmentProfileValue in intakeProfiles on offering.CounsellorAssignmentProfileId equals assignmentProfileValue.Id into assignmentProfileGroup
 			from assignmentProfile in assignmentProfileGroup.DefaultIfEmpty()
 			where (!offeringId.HasValue || offering.Id == offeringId.Value) &&
+				(!input.WorkflowDefinitionId.HasValue || offering.WorkflowDefinitionId == input.WorkflowDefinitionId.Value) &&
 				(!input.AdmissionCycleId.HasValue || offering.AdmissionCycleId == input.AdmissionCycleId.Value) &&
 				(!input.Track.HasValue || offering.Track == input.Track.Value) &&
 				(!input.EntryMode.HasValue || offering.EntryMode == input.EntryMode.Value) &&
@@ -460,6 +461,7 @@ public class AdmissionOfferingReadService(
 			Code = row.Offering.Code,
 			EffectiveOpenDate = row.Offering.GetEffectiveOpenDate(row.Cycle.StartDate),
 			EffectiveCloseDate = row.Offering.GetEffectiveCloseDate(row.Cycle.EndDate),
+			WorkflowDefinitionId = row.Offering.WorkflowDefinitionId,
 			WorkflowName = row.Workflow?.Name,
 			WorkflowVersion = row.Workflow?.Version,
 			CoreFieldPolicyVersion = row.ApplicationForm == null ? null : AdmissionFormMetadataStore.ReadExperience(row.ApplicationForm).CoreFieldPolicyVersion,

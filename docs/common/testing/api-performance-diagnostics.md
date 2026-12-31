@@ -125,6 +125,7 @@ The tests check the compiled application assembly and resolve services through t
 
 When profiling registration, time `builder.Build()` separately from module configuration and application initialization.
 On multicore hosts ABP prepares [default EF repositories](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/DefaultRepositoryRegistration.cs) on a private service collection during module configuration.
+Preparation uses a dedicated worker because module configuration synchronously consumes its result.
 The main thread applies custom repositories first, then adds missing default aliases with their original read-only tracking callbacks.
 Single-processor hosts use ABP's ordinary registration path.
 After ABP upgrades run `RepositoryRegistration_Tests` to compare descriptor order, overrides, lifetimes and callbacks and check both tracking modes on the real host.
@@ -136,6 +137,7 @@ The host restores the callbacks after the build and retains no cache of permissi
 After ABP upgrades run `HostStartup_Tests` to compare interceptor order with the original callbacks on every repeated implementation.
 If any registrar starts depending on more than the implementation type, remove it from the cache.
 On multicore hosts [class proxy preparation](../../../src/ShikshaMitra.HttpApi.Host/Extensions/ApplicationServiceProxies.cs) runs alongside module registration.
+Startup-critical service discovery, class proxy and constructor preparation run on dedicated workers. The service registrar synchronously waits for each assembly's scan, which can stall if it queues a scan to the same ThreadPool currently running startup.
 Autofac generates the proxy type for concrete application services that still need class interception.
 The same worker prepares the class proxies for ABP's `IdentityUserManager` and `OrganizationUnitManager` because their large virtual APIs otherwise delay container construction.
 The temporary descriptors never enter the container or resolve a service.
@@ -146,6 +148,18 @@ It reads a snapshot of closed implementation types and never creates a service o
 The host waits for that worker before initialization and uses the ordinary build path on a single processor.
 Run `ServiceConstructorWarmup_Tests` and repeat the paired startup measurements after changing Autofac because reuse of compiled invokers depends on its constructor cache.
 Count generated proxy types in a separate diagnostic run so inspecting the dynamic assembly does not distort first use.
+MVC controller discovery also uses bounded dedicated workers (up to four) so action descriptor creation can finish when background EF and proxy warmup occupy the shared ThreadPool. Completed controller models are merged in the original order.
+
+Run the [startup worker contention probe](../../../test/ShikshaMitra.StartupPreparation.Probe/Program.cs) against the already-built host to exercise these waits without modifying the test runner's ThreadPool or connecting to a database. Set the worker limit in a separate shell:
+
+```powershell
+dotnet build test/ShikshaMitra.StartupPreparation.Probe
+$env:DOTNET_PROCESSOR_COUNT = '2'
+$env:DOTNET_ThreadPool_ForceMinWorkerThreads = '1'
+$env:DOTNET_ThreadPool_ForceMaxWorkerThreads = '1'
+dotnet test/ShikshaMitra.StartupPreparation.Probe/bin/Debug/net10.0/ShikshaMitra.StartupPreparation.Probe.dll src/ShikshaMitra.HttpApi.Host/bin/Debug/net10.0
+Remove-Item Env:DOTNET_PROCESSOR_COUNT, Env:DOTNET_ThreadPool_ForceMinWorkerThreads, Env:DOTNET_ThreadPool_ForceMaxWorkerThreads
+```
 
 During ABP pre-initialization the API starts one [warmup service](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/HrReadActivationWarmup.cs) using the final container.
 The host monitors that same instance without repeating the work.

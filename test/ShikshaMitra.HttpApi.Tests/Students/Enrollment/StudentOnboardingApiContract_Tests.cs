@@ -13,6 +13,20 @@ namespace ShikshaMitra.HttpApi.Tests.Students.Enrollment;
 public class StudentOnboardingApiContract_Tests
 {
 	[Fact]
+	public void Physical_document_receipt_requires_both_onboarding_edit_and_document_add()
+	{
+		foreach (var type in new[] { typeof(OnboardingWorkflowDocumentsController), typeof(OnboardingWorkflowDocumentsAppService) })
+		{
+			var policies = type.GetMethod(nameof(OnboardingWorkflowDocumentsAppService.RecordPhysicalReceiptAsync))!
+				.GetCustomAttributes<AuthorizeAttribute>().Select(attribute => attribute.Policy).ToArray();
+			policies.ShouldContain(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit);
+			policies.ShouldContain(ShikshaMitraSubmodulePermissions.Students.AdmissionDocuments.Add);
+		}
+		typeof(OnboardingWorkflowDocumentsController).GetMethod(nameof(OnboardingWorkflowDocumentsController.RecordPhysicalReceiptAsync))!
+			.GetCustomAttribute<HttpPostAttribute>()!.Template.ShouldBe("{stageId:guid}/{code}/physical-receipt");
+	}
+
+	[Fact]
 	public void Student_access_correction_is_case_scoped_and_requires_configuration_authority_at_both_boundaries()
 	{
 		Post(nameof(StudentOnboardingController.EnableStudentAppAccessAsync)).ShouldBe("{id:guid}/student-app-access/enable");

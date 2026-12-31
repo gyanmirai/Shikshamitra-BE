@@ -83,7 +83,7 @@ public class AdmissionApplicationLifecycleService(
 			(form.Status != AdmissionFormStatus.Published && !(inquiry != null && form.Status == AdmissionFormStatus.Archived)))
 			throw new BusinessException(AdmissionApplicationErrorCodes.ConfigurationNotPublished);
 
-		var applicationNumber = await applicationNumbering.AllocateAsync(offering.AdmissionCycleId);
+		var applicationNumber = await applicationNumbering.AllocateAsync(offering.AdmissionCycleId, offering.BoardId);
 		var application = new AdmissionApplication(
 			GuidGenerator.Create(), CurrentTenant.Id, applicationNumber, applicantId, inquiryId,
 			offering.AdmissionCycleId, offeringId, workflow.Id, form.Id);

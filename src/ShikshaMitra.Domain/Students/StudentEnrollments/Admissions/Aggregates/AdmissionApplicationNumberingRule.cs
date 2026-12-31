@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using Volo.Abp;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
@@ -15,6 +16,8 @@ public class AdmissionApplicationNumberingRule : CreationAuditedAggregateRoot<Gu
 	public Guid? TenantId { get; private set; }
 	public Guid StoredTenantId { get; private set; }
 	public int Version { get; private set; }
+	public AdmissionReferenceKind Kind { get; private set; } = AdmissionReferenceKind.Application;
+	public EducationBoardType? BoardType { get; private set; }
 	public string Prefix { get; private set; } = "APP";
 	public string Separator { get; private set; } = "-";
 	public string Suffix { get; private set; } = "";
@@ -26,7 +29,8 @@ public class AdmissionApplicationNumberingRule : CreationAuditedAggregateRoot<Gu
 	private AdmissionApplicationNumberingRule() { }
 
 	public AdmissionApplicationNumberingRule(Guid id, Guid? tenantId, int version, string prefix, string separator,
-		string? suffix, AdmissionNumberYearFormat yearFormat, AdmissionNumberResetPolicy resetPolicy, int digits, long startingNumber) : base(id)
+		string? suffix, AdmissionNumberYearFormat yearFormat, AdmissionNumberResetPolicy resetPolicy, int digits, long startingNumber,
+		AdmissionReferenceKind kind = AdmissionReferenceKind.Application, EducationBoardType? boardType = null) : base(id)
 	{
 		prefix = (prefix ?? "").Trim().ToUpperInvariant();
 		suffix = (suffix ?? "").Trim().ToUpperInvariant();
@@ -37,7 +41,12 @@ public class AdmissionApplicationNumberingRule : CreationAuditedAggregateRoot<Gu
 			(resetPolicy == AdmissionNumberResetPolicy.CalendarYear && yearFormat != AdmissionNumberYearFormat.CalendarYear))
 			throw new BusinessException(AdmissionNumberingErrorCodes.Invalid,
 				"Review the numbering fields. A yearly reset requires the matching year in the number.");
+		if (kind is not (AdmissionReferenceKind.Inquiry or AdmissionReferenceKind.Application) ||
+			boardType is { } board && (!Enum.IsDefined(board) ||
+				(prefix != board.ToString() && !prefix.StartsWith(board + "-", StringComparison.Ordinal))))
+			throw new BusinessException(AdmissionNumberingErrorCodes.Invalid, "Board-wise numbering must include the selected board code at the start of the prefix.");
 		TenantId = tenantId; StoredTenantId = tenantId ?? Guid.Empty; Version = version;
+		Kind = kind; BoardType = boardType;
 		Prefix = prefix; Separator = separator; Suffix = suffix; YearFormat = yearFormat;
 		ResetPolicy = resetPolicy; Digits = digits; StartingNumber = startingNumber;
 	}
@@ -55,7 +64,13 @@ public class AdmissionApplicationNumberingRule : CreationAuditedAggregateRoot<Gu
 	public void SetSeriesVersion(int version) =>
 		this.SetProperty("NumberingSeriesVersion", version.ToString(CultureInfo.InvariantCulture));
 
-	public string ScopeKey(int calendarYear, Guid academicYearId)
+	public static string CounterNamespace(AdmissionReferenceKind kind, EducationBoardType? boardType) =>
+		(kind == AdmissionReferenceKind.Inquiry ? "i:" : "") + (boardType.HasValue ? $"b{(int)boardType.Value}:" : "");
+
+	public string ScopeKey(int calendarYear, Guid academicYearId) =>
+		CounterNamespace(Kind, BoardType) + PeriodScopeKey(calendarYear, academicYearId);
+
+	private string PeriodScopeKey(int calendarYear, Guid academicYearId)
 	{
 		var series = GetSeriesVersion();
 		if (series.HasValue)
@@ -85,7 +100,7 @@ public class AdmissionApplicationNumberingRule : CreationAuditedAggregateRoot<Gu
 	{
 		var value = NumberPrefix(year) + sequence.ToString($"D{Digits}", CultureInfo.InvariantCulture) + NumberSuffix;
 		if (sequence < 1 || value.Length > 64)
-			throw new BusinessException(AdmissionNumberingErrorCodes.Invalid, "The application number exceeds the supported length.");
+			throw new BusinessException(AdmissionNumberingErrorCodes.Invalid, "The admission number exceeds the supported length.");
 		return value;
 	}
 

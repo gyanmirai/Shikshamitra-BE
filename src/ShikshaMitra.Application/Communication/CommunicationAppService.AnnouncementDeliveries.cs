@@ -120,6 +120,14 @@ public partial class CommunicationAppService
 	private sealed record AnnouncementRetryHistory(int AttemptNumber, string? ErrorCode, string? ErrorMessage,
 		CommunicationDeliveryStatus Status, DateTimeOffset RetriedAt, Guid? RetriedBy);
 
+	private static void RecordAnnouncementRetryHistory(DeliveryAttempt attempt, DateTimeOffset now, Guid? retriedBy)
+	{
+		var history = Deserialize(attempt.GetProperty<string>("AnnouncementRetryHistory"), new List<AnnouncementRetryHistory>());
+		history.Add(new AnnouncementRetryHistory(attempt.AttemptNumber, attempt.ErrorCode, attempt.ErrorMessage,
+			attempt.Status, now, retriedBy));
+		attempt.SetProperty("AnnouncementRetryHistory", Serialize(history));
+	}
+
 	public async Task<int> RetryAnnouncementDeliveriesAsync(Guid id, Guid academicYearId, AnnouncementRetryRequest input)
 	{
 		await LockAnnouncementPublicationAsync(id);
@@ -179,10 +187,7 @@ public partial class CommunicationAppService
 			if (rendered?.Errors.Count > 0) continue;
 			var gateway = inbox ? null : GetGateway(attempt.Channel, provider!.ProviderName);
 			if (gateway is QueueOnlyCommunicationChannelGateway) continue;
-			var history = Deserialize(attempt.GetProperty<string>("AnnouncementRetryHistory"), new List<AnnouncementRetryHistory>());
-			history.Add(new AnnouncementRetryHistory(attempt.AttemptNumber, attempt.ErrorCode, attempt.ErrorMessage,
-				attempt.Status, DateTimeOffset.UtcNow, CurrentUser.Id));
-			attempt.SetProperty("AnnouncementRetryHistory", Serialize(history));
+			RecordAnnouncementRetryHistory(attempt, DateTimeOffset.UtcNow, CurrentUser.Id);
 			attempt.AttemptNumber++;
 			attempt.Destination = destination;
 			attempt.ProviderName = provider?.ProviderName ?? AnnouncementInboxDelivery.ProviderName;

@@ -16,6 +16,7 @@ namespace ShikshaMitra.Application.Communication;
 
 public partial class CommunicationAppService
 {
+	internal const string SmsUnavailableCode = "Communication:SmsUnavailable";
 	private const string NotificationChannelSetting = ShikshaMitraSettingDefinitionProvider.NotificationChannels;
 	private ISettingManager Settings => LazyServiceProvider.LazyGetRequiredService<ISettingManager>();
 
@@ -29,7 +30,9 @@ public partial class CommunicationAppService
 	{
 		await CheckPolicyAsync(ShikshaMitraSubmodulePermissions.Communication.Settings_ProviderSettings.View);
 		await CheckPolicyAsync(ShikshaMitraSubmodulePermissions.Communication.Settings_ProviderSettings.Add);
-		var allowed = SupportedNotificationChannels();
+		if (channels.Contains(CommunicationChannelType.Sms))
+			throw new BusinessException(SmsUnavailableCode);
+		var allowed = SupportedNotificationChannels().Where(channel => channel != CommunicationChannelType.Sms);
 		if (channels.Except(allowed).Any())
 			throw new BusinessException("Communication:NotificationChannelInvalid");
 
@@ -77,8 +80,9 @@ public sealed class ConfiguredCommunicationChannels(ISettingManager settings, IC
 	{
 		var stored = await settings.GetOrNullForTenantAsync(ShikshaMitraSettingDefinitionProvider.NotificationChannels,
 			tenant.GetId(), fallback: false);
-		return stored is null
+		var channels = stored is null
 			? [CommunicationChannelType.InApp]
 			: JsonSerializer.Deserialize<CommunicationChannelType[]>(stored, Json) ?? [];
+		return channels.Where(channel => channel != CommunicationChannelType.Sms).ToArray();
 	}
 }

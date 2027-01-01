@@ -5,6 +5,7 @@
         "ShikshaMitra.QuestionBank:CannotApproveOwnQuestion": "Ask another reviewer to approve this question.",
         "ShikshaMitra.Substitution:DutyClosed": "Completed or cancelled substitution duties cannot be changed.",
         "Communication:InvalidFamilyRequest": "Check the required information and try again.",
+        "Communication:SmsUnavailable": "SMS delivery is currently unavailable. Remove SMS and choose another notification channel.",
         "Communication:InvalidSuggestion": "Choose a valid school or class suggestion scope.",
         "Communication:SuggestionFeedbackAlreadySent": "Feedback has already been sent for this suggestion.",
         "Communication:InvalidAppointment": "Choose a valid future appointment date and duration.",

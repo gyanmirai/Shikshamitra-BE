@@ -61,11 +61,12 @@ public class TransportAttendanceAppService(
 		EnsureInYear(day);
 		var run = await FindRunAsync(day, tripId);
 		if (run != null)
-			return ToDetail(run);
+			return await ToDetailAsync(run);
 		if (!day.Access.IsOffice && day.Date != day.Today)
 			throw new EntityNotFoundException(typeof(TransportAttendanceRun), tripId);
 		EnsureToday(day);
-		return await planning.BuildRosterAsync(await GetUpcomingPlanAsync(input.AcademicYearId, day, tripId), day.Date);
+		var roster = await planning.BuildRosterAsync(await GetUpcomingPlanAsync(input.AcademicYearId, day, tripId), day.Date);
+		return await planning.WithMemberCodesAsync(input.AcademicYearId, roster);
 	}
 
 	[Authorize(Write)]
@@ -78,11 +79,11 @@ public class TransportAttendanceAppService(
 		EnsureToday(day);
 		var existing = await FindRunAsync(day, tripId);
 		if (existing != null)
-			return ToDetail(existing);
+			return await ToDetailAsync(existing);
 
 		var run = await CreateRunAsync(input.AcademicYearId, day, tripId);
 		await runs.InsertAsync(run, autoSave: true);
-		return ToDetail(run);
+		return await ToDetailAsync(run);
 	}
 
 	[Authorize(Write)]
@@ -97,7 +98,7 @@ public class TransportAttendanceAppService(
 		await SaveRunAsync(run, isNew);
 		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>()
 			.CaptureAttendanceAsync(run, mark.MemberId, mark.Action, markedAt);
-		return ToDetail(run);
+		return await ToDetailAsync(run);
 	}
 
 	[Authorize(Write)]
@@ -107,7 +108,7 @@ public class TransportAttendanceAppService(
 		var (run, isNew) = await GetRunForWriteAsync(input, tripId, close.Version);
 		run.Close(close.BusChecked, CurrentUser.Id!.Value, DateTimeOffset.UtcNow);
 		await SaveRunAsync(run, isNew);
-		return ToDetail(run);
+		return await ToDetailAsync(run);
 	}
 
 	private async Task<(TransportAttendanceRun Run, bool IsNew)> GetRunForWriteAsync(TransportAttendanceScope input, Guid tripId, string? version)
@@ -198,9 +199,10 @@ public class TransportAttendanceAppService(
 			throw new BusinessException(TransportErrorCodes.AttendanceInvalid).WithData("Reason", "OutsideAcademicYear");
 	}
 
-	private static TransportAttendanceDetailDto ToDetail(TransportAttendanceRun run) =>
-		new(new(run.ScheduledTripId, run.RouteName, run.TripName, run.Direction, run.Vehicle, run.StartTime, run.EndTime,
-			run.ClosedAt.HasValue ? "Completed" : "InProgress"), run.ConcurrencyStamp, run.GetStops(), run.GetRiders());
+	private Task<TransportAttendanceDetailDto> ToDetailAsync(TransportAttendanceRun run) =>
+		planning.WithMemberCodesAsync(run.AcademicYearId, new(new(run.ScheduledTripId, run.RouteName, run.TripName,
+			run.Direction, run.Vehicle, run.StartTime, run.EndTime, run.ClosedAt.HasValue ? "Completed" : "InProgress"),
+			run.ConcurrencyStamp, run.GetStops(), run.GetRiders()));
 
 	private sealed record Day(DateOnly Date, DateOnly Today, string TimeZone, bool InYear, AttendanceAccess Access,
 		IQueryable<TransportAttendanceRun> VisibleRuns, IQueryable<TransportScheduledTrip> UpcomingTrips);

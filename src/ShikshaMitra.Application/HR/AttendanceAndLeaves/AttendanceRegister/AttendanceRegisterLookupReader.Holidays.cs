@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -76,6 +76,21 @@ public partial class AttendanceRegisterLookupReader
 		{
 			dateList.RemoveAll(date => !candidates.Possible.Contains(date));
 			if (dateList.Count == 0) return (result, null);
+		}
+
+		// Only the selected employee expansion supplies a fresh shared holiday proof.
+		if (common != null && distinctEmployeeIds is [var employee] &&
+			await services.LazyGetRequiredService<IAttendanceRegisterPolicyReader>().TryReadUniformAsync(start, end) is { } uniform)
+		{
+			var weeklyOffs = uniform.Calendar.GetCustomWeeklyOffs();
+			foreach (var date in dateList)
+			{
+				var weeklyOff = ShikshaMitra.HR.Payroll.Services.PayrollMonthCalendar.IsWeeklyOff(
+					date.DayOfWeek, uniform.Calendar.WeeklyOffPattern, weeklyOffs);
+				var name = common.Holidays.GetValueOrDefault(date);
+				result.Add((employee, date), new(name == null ? null : new HolidayInfo(name), uniform.Policy, weeklyOff, null));
+			}
+			return (result, uniform.Policy.CaptureMode);
 		}
 
 		var calendars = Calendars;

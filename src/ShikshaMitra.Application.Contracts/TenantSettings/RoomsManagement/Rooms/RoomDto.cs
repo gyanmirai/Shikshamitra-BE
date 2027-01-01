@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 using Volo.Abp.Application.Dtos;
@@ -10,6 +10,7 @@ public class RoomDto : AuditedEntityDto<Guid>
 	public string RoomName { get; set; } = null!; // The response mapper populates these members after construction.
 	public bool HasImage { get; set; }
 	public int Capacity { get; set; }
+	public List<RoomDivisionCapacityDto> AssignedDivisions { get; set; } = [];
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string? DivisionBookingConflict { get; set; }
 	public Guid BuildingId { get; set; }
@@ -31,3 +32,5 @@ public class RoomDto : AuditedEntityDto<Guid>
 	public string? AccessibleSeatNumbersCsv { get; set; }
 	public string? AisleAfterColumnsCsv { get; set; }
 }
+
+public record RoomDivisionCapacityDto(Guid DivisionId, string DivisionName, string ClassName, string AcademicYearName, int Strength);

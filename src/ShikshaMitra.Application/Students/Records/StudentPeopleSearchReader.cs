@@ -54,7 +54,7 @@ public class StudentPeopleSearchReader(
 			 select new
 			 {
 				 student.Id, FirstName = first, MiddleName = middle, LastName = last, student.GrNo, student.GrNumber,
-				 student.AcademicYearId,
+				 student.AcademicYearId, HasPhoto = !string.IsNullOrWhiteSpace(student.PhotoBlobName),
 				 AcademicYearName = student.AcademicYear != null ? student.AcademicYear!.Name : null,
 				 StandardName = student.Standard != null ? student.Standard!.Name : null,
 				 DivisionName = student.Division != null ? student.Division!.Name : null,
@@ -64,6 +64,6 @@ public class StudentPeopleSearchReader(
 			string.Join(" ", new[] { row.FirstName, row.MiddleName, row.LastName }.Where(part => !string.IsNullOrWhiteSpace(part))),
 			string.IsNullOrWhiteSpace(row.GrNumber) ? row.GrNo?.ToString(CultureInfo.InvariantCulture) : row.GrNumber,
 			row.AcademicYearId, row.AcademicYearName, row.StandardName, row.DivisionName,
-			row.BoardType is { } boardType ? EducationBoardNames.DisplayName(boardType) : null)).ToList();
+			row.BoardType is { } boardType ? EducationBoardNames.DisplayName(boardType) : null, row.HasPhoto)).ToList();
 	}
 }

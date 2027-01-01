@@ -41,6 +41,7 @@ public class TransportAttendanceCrewApi_Tests(TransportAttendanceCrewApiFactory 
 		var scheduled = await Read<TransportAttendanceDetailDto>(await driver.GetAsync(assigned + query));
 		scheduled.Trip.Status.ShouldBe("Scheduled");
 		scheduled.Version.ShouldBeNull();
+		scheduled.Riders.Single().MemberCode.ShouldBe("QA-GR-001");
 
 		var mark = new MarkTransportAttendanceDto
 		{
@@ -65,11 +66,13 @@ public class TransportAttendanceCrewApi_Tests(TransportAttendanceCrewApiFactory 
 		marked.Trip.Status.ShouldBe("InProgress");
 		marked.Version.ShouldNotBeNullOrWhiteSpace();
 		marked.Riders.Single().DidNotRideReason.ShouldBe("Absent");
+		marked.Riders.Single().MemberCode.ShouldBe("QA-GR-001");
 		using var stale = await driver.PutAsJsonAsync(assigned + "/mark" + query, mark);
 		stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 		var close = new CloseTransportAttendanceDto { Version = marked.Version, BusChecked = true };
 		var completed = await Read<TransportAttendanceDetailDto>(await driver.PostAsJsonAsync(assigned + "/close" + query, close));
 		completed.Trip.Status.ShouldBe("Completed");
+		completed.Riders.Single().MemberCode.ShouldBe("QA-GR-001");
 	}
 
 	[Fact]

@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
 using ShikshaMitra.Middleware;
 using ShikshaMitra.Security;
@@ -17,7 +18,7 @@ using Volo.Abp.Security.Claims;
 namespace ShikshaMitra.Controllers;
 
 public sealed class StudentPortalSessionClaimsHandler(StudentAppAccessEnforcement access, ICurrentTenant tenant,
-	IdentityUserManager users, UserSessionProof sessions, IHttpContextAccessor http)
+	IdentityUserManager users, UserSessionProof sessions, IHttpContextAccessor http, IOptions<IdentityOptions> identityOptions)
 	: IAbpOpenIddictClaimsPrincipalHandler, ITransientDependency
 {
 	public async Task HandleAsync(AbpOpenIddictClaimsPrincipalHandlerContext context)
@@ -38,14 +39,16 @@ public sealed class StudentPortalSessionClaimsHandler(StudentAppAccessEnforcemen
 			Guid? school = Guid.TryParse(principal.FindFirst(AbpClaimTypes.TenantId)?.Value, out var tenantId) ? tenantId : null;
 			using var scope = tenant.Change(school);
 			var user = await users.FindByIdAsync(userId.ToString());
-			if (user == null || user.TenantId != school)
+			if (user == null || user.TenantId != school || !user.IsActive)
 				throw new InvalidOperationException("The authenticated account is not available.");
 			var cookie = await http.HttpContext!.AuthenticateAsync(IdentityConstants.ApplicationScheme);
 			if (!cookie.Succeeded || ApiCookieAuthentication.GetSessionDeadline(cookie.Properties) is not { } deadline ||
 				cookie.Principal?.FindFirst(AbpClaimTypes.UserId)?.Value != principal.FindFirst(AbpClaimTypes.UserId)?.Value ||
 				cookie.Principal?.FindFirst(AbpClaimTypes.TenantId)?.Value != principal.FindFirst(AbpClaimTypes.TenantId)?.Value)
 				throw new InvalidOperationException("The browser session is no longer available.");
-			await sessions.IssueAsync(principal, userId, school, user.SecurityStamp, context.OpenIddictRequest.ClientId, deadline);
+			var authenticatedStamp = cookie.Principal?.FindFirst(identityOptions.Value.ClaimsIdentity.SecurityStampClaimType)?.Value;
+			await sessions.IssueBrowserAsync(principal, userId, school, user.SecurityStamp, authenticatedStamp,
+				deadline, context.OpenIddictRequest.ClientId);
 			if (school.HasValue) revision = await access.GetSessionRevisionAsync(userId);
 		}
 		ApplyRevision(principal, revision);

@@ -22,6 +22,14 @@ public sealed class UserSessionProof(
 	private readonly ITimeLimitedDataProtector tickets = protection
 		.CreateProtector("ShikshaMitra.UserSession.v1").ToTimeLimitedDataProtector();
 
+	public Task IssueBrowserAsync(ClaimsPrincipal principal, Guid id, Guid? tenant, string currentStamp,
+		string? authenticatedStamp, DateTimeOffset deadline, string? clientId = null)
+	{
+		if (string.IsNullOrEmpty(authenticatedStamp) || !string.Equals(currentStamp, authenticatedStamp, StringComparison.Ordinal))
+			throw new InvalidOperationException("The browser session is no longer available.");
+		return IssueAsync(principal, id, tenant, authenticatedStamp, clientId, deadline);
+	}
+
 	public async Task IssueAsync(ClaimsPrincipal principal, Guid id, Guid? tenant, string stamp, string? clientId = null,
 		DateTimeOffset? maximumExpiry = null)
 	{

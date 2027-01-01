@@ -100,6 +100,31 @@ public class UserSessionProof_Tests
 	}
 
 	[Fact]
+	public async Task Cached_browser_authentication_cannot_issue_a_session_after_stamp_rotation()
+	{
+		var proof = Proof();
+		var principal = Principal();
+		const string authenticatedStamp = "original";
+		var currentStamp = authenticatedStamp;
+		var authenticated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var issuing = Task.Run(async () =>
+		{
+			// Model an authorization request that already authenticated its cookie.
+			authenticated.SetResult();
+			await resume.Task;
+			await proof.IssueBrowserAsync(principal, Account, School, currentStamp, authenticatedStamp, DateTimeOffset.UtcNow.AddMinutes(10));
+		});
+		await authenticated.Task;
+		currentStamp = "rotated";
+		resume.SetResult();
+		await Should.ThrowAsync<InvalidOperationException>(() => issuing);
+		UserSessionProof.IsPresent(principal).ShouldBeFalse();
+		await proof.IssueBrowserAsync(principal, Account, School, currentStamp, currentStamp, DateTimeOffset.UtcNow.AddMinutes(10));
+		proof.IsVerified(principal, Account, School, currentStamp).ShouldBeTrue();
+	}
+
+	[Fact]
 	public async Task Authorization_code_session_cannot_outlive_the_authenticated_browser_deadline()
 	{
 		var proof = Proof();

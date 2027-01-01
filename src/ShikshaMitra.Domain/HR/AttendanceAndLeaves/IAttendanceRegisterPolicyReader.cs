@@ -7,5 +7,5 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public interface IAttendanceRegisterPolicyReader
 {
 	// A null result requires the normal dated assignment and membership resolver.
-	Task<(AttendancePolicy Policy, WorkCalendarPolicy Calendar)?> TryReadUniformAsync(DateOnly start, DateOnly end);
+	Task<(AttendancePolicy Policy, WorkCalendarPolicy Calendar)?> TryReadUniformAsync(Guid employeeId, DateOnly start, DateOnly end);
 }

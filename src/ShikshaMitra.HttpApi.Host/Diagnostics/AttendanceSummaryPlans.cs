@@ -23,5 +23,6 @@ public static class AttendanceSummaryPlans
 			db.Set<PayrollRunItemSnapshot>().AsTracking(), db.Set<StaffAttendanceDayLock>().AsTracking(), token);
 		var date = DateOnly.FromDateTime(DateTime.UnixEpoch);
 		await EfCoreAttendanceSummaryCalendarReader.PreparePlansAsync(db, date, date, Guid.Empty, [Guid.Empty], token);
+		await EfCoreAttendanceRegisterPolicyReader.PreparePlanAsync(db, Guid.Empty, date, date, token);
 	}
 }

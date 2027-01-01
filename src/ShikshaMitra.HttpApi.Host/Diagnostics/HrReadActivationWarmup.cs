@@ -37,7 +37,6 @@ using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
-using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Employees.Search;
@@ -276,7 +275,6 @@ public sealed class HrReadActivationWarmup(
 		// Configuration precedes the parallel rule and staff attention queries.
 		await PrepareAsync<IEsiConfigurationAppService>("ESIC configuration", token);
 		await PrepareAsync<IEsiStatutoryAppService>("ESIC rule and impact", token);
-		await PrepareAsync<ITakeAttendanceAppService>("Manual attendance", token);
 	}
 
 	private async Task PrepareAfterStartAsync(CancellationToken token)
@@ -471,10 +469,10 @@ public sealed class HrReadActivationWarmup(
 		await PrepareAsync<IBookAppService>("Library books", token);
 		await PrepareAsync<ILibraryMemberAppService>("Library members", token);
 
+		await PrepareAsync<AttendanceRegisterTimingReader>("Attendance timing", token);
 		if (Environment.ProcessorCount > 1)
 		{
 			await PrepareStaffServicesAsync(token);
-			await PrepareAsync<AttendanceRegisterTimingReader>("Attendance timing", token);
 			await PrepareAsync<AttendanceCaptureModeReadLookupReader>("Attendance capture", token);
 		}
 		await PrepareAsync<IEmployeeSearchAppService>("Staff directory", token);

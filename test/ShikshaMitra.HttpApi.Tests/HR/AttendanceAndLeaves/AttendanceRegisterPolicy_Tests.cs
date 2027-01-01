@@ -61,12 +61,22 @@ public class AttendanceRegisterPolicy_Tests(ShikshaMitraApiTestFactory factory)
 		// The same mode and calendar can still have a different early exit or grace rule.
 		assignment.Update(other.Id, payroll, null, last, last, true);
 		await db.SaveChangesAsync();
-		Assert.Null(await reader.TryReadUniformAsync(sunday, monday));
+		Assert.Null(await reader.TryReadUniformAsync(employee.EmployeeId, sunday, monday));
+		// A direct assignment for someone else cannot win. Moving it to the selected
+		// employee on leap day must invalidate the proof even for a mid-month read.
+		var colleague = Guid.NewGuid();
+		assignment.UpdateTarget(HrPolicyAssignmentTargetType.Employee, colleague.ToString("D"));
+		await db.SaveChangesAsync();
+		Assert.NotNull(await reader.TryReadUniformAsync(employee.EmployeeId, sunday, monday));
+		Assert.Null(await reader.TryReadUniformAsync(colleague, sunday, monday));
+		assignment.UpdateTarget(HrPolicyAssignmentTargetType.Employee, employee.EmployeeId.ToString("D"));
+		await db.SaveChangesAsync();
+		Assert.Null(await reader.TryReadUniformAsync(employee.EmployeeId, sunday, monday));
 		db.Remove(assignment);
 		await db.SaveChangesAsync();
-		Assert.NotNull(await reader.TryReadUniformAsync(sunday, monday));
+		Assert.NotNull(await reader.TryReadUniformAsync(employee.EmployeeId, sunday, monday));
 		calendar.Archive();
 		await db.SaveChangesAsync();
-		Assert.Null(await reader.TryReadUniformAsync(sunday, monday));
+		Assert.Null(await reader.TryReadUniformAsync(employee.EmployeeId, sunday, monday));
 	}
 }

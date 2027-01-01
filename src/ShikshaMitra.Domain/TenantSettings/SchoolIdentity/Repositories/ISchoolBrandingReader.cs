@@ -7,5 +7,8 @@ public sealed record SchoolBrandingAssets(SchoolIdentityAsset? Logo, SchoolIdent
 
 public interface ISchoolBrandingReader
 {
-	Task<SchoolBrandingAssets> ReadAsync(CancellationToken cancellationToken);
+	const string NavigationVariant = "-nav120-v1";
+
+	Task<SchoolBrandingAssets> ReadAsync(CancellationToken cancellationToken, bool logoOnly = false);
+	Task<byte[]> ReadLogoContentAsync(SchoolIdentityAsset logo, CancellationToken cancellationToken);
 }

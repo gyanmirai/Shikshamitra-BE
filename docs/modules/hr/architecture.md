@@ -67,20 +67,22 @@ Activation prepares the school access and register services before the larger ed
 After the listener starts on multicore hosts, MVC prepares the session, year list, scope hierarchy and grouped register action descriptors and binders without invoking them.
 The summary runs in a read-only unit of work with the same school and soft-delete filters.
 Each request checks current access and resolves the authorized roster before computing totals or paging.
-For school-wide summaries without a single stage filter, the [register lookup](../../../src/ShikshaMitra.Application/HR/AttendanceAndLeaves/AttendanceRegister/AttendanceRegisterLookupReader.cs) checks assigned stages against the selected year through their visible medium and board in one directory query.
+For school-wide summaries and single-employee expansions without a single stage filter, the [register lookup](../../../src/ShikshaMitra.Application/HR/AttendanceAndLeaves/AttendanceRegister/AttendanceRegisterLookupReader.cs) checks assigned stages against the selected year through their visible medium and board in one directory query.
 Staff without a matching stage remain eligible for the unfiltered roster, and a punch can supply a stage only if it still matches the live assignments and filters.
 After the summary model is selected, expanding a single employee reuses its read-only mappings for attendance, approved leave and dated shifts.
 The expansion still resolves the full user scope and reads the current school time zone.
 For an employee with a verified shared holiday calendar, the [detail policy reader](../../../src/ShikshaMitra.EntityFrameworkCore/HR/AttendanceAndLeaves/EfCoreAttendanceRegisterPolicyReader.cs) checks for one covering year and one active default attendance policy with an active calendar in that year.
-If every active assignment through payroll month end uses that same policy ID, the register reads its weekly schedule and timing rules directly.
-Any other assignment or ambiguous result keeps the dated employee and group resolution.
+The check includes every active group assignment and every direct assignment for the selected employee through payroll month end.
+When all those assignments use the default attendance policy ID, the register reads its weekly schedule and timing rules directly.
+A competing policy or ambiguous result keeps the dated employee and group resolution.
 No policy or employee result is reused across requests.
 Whole-roster detail, detail before model selection, ungrouped requests and calls inside a transaction retain the regular context.
 The [register reader](../../../src/ShikshaMitra.Application/HR/AttendanceAndLeaves/AttendanceRegister/AttendanceRegisterReader.Grouped.cs) resolves the timing service only for detailed rows.
 Shared summaries avoid constructing the dated capture resolver unless an incomplete present mark needs an individual decision.
 Stage labels alone do not activate the fallback holiday reader or its employee repository.
 The [calendar plans](../../../src/ShikshaMitra.EntityFrameworkCore/HR/AttendanceAndLeaves/EfCoreAttendanceSummaryCalendarReader.cs) include assigned policies and linked or snapshot holidays.
-Plan preparation translates queries with placeholders and never reads school data.
+On the compact model, plan preparation also translates the selected employee, full punch and policy queries with placeholders.
+Preparation never reads school data.
 
 The summary checks for one covering school year through payroll month end and unambiguous active defaults for attendance, payroll and leave.
 Attendance and payroll must share an active default calendar without payroll overrides.
@@ -440,8 +442,9 @@ Gross pay reads use the same revision selection.
 The [statutory read store](../../../src/ShikshaMitra.EntityFrameworkCore/HR/Payroll/Statutory/EfCorePayrollStatutoryReadStore.cs) selects contribution evidence from prior slips, locked payroll and applied corrections without loading unrelated documents or bank data.
 Approval summaries check current access to the complete batch and resolve the detail reader only when needed.
 Reading payslip settings leaves upload, PDF generation and payroll revision locks to the actions that require them.
-The [host](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/HrReadActivationWarmup.cs) resolves salary editor, statutory and manual attendance dependencies sequentially in disposable scopes.
-On multi-core hosts this follows school and Library service preparation and precedes the register and header services, while a single-core host defers it until after admissions.
+The [host](../../../src/ShikshaMitra.HttpApi.Host/Diagnostics/HrReadActivationWarmup.cs) prepares the register timing reader directly after the Library services in a disposable scope.
+The manual attendance service loads on demand and reads capture rules without constructing the full payroll policy resolver.
+Salary editor and statutory service preparation follows register timing on multicore hosts and runs after admissions on single-core hosts.
 This prepares proxy types without running any school operation, retaining employee data or blocking readiness.
 On multi-core hosts the regular EF model also prepares thirteen asynchronous statutory query plans, including configuration history, effective version selection and contribution continuity, and four compensation plans for history, approved revisions, lines and temporary components.
 The [salary editor GET actions](../../../src/ShikshaMitra.HttpApi/Controllers/HR/SalaryEditorReadAttribute.cs) opt into a separate nontransactional unit of work with [read-only mappings](../../../src/ShikshaMitra.EntityFrameworkCore/EntityFrameworkCore/DbContextPartials/ShikshaMitraDbContext.SalaryEditor.cs).

@@ -24,6 +24,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Audit backend web assets
+        working-directory: src/ShikshaMitra.HttpApi.Host
+        run: npm audit --package-lock-only --ignore-scripts --audit-level=high
+      - name: Audit student migration tooling
+        working-directory: scripts/students/javascript
+        run: npm audit --package-lock-only --ignore-scripts --audit-level=high
       - name: Check ASVS review inventory and backend evidence
         run: python3 scripts/testing/check-asvs-map.py
       - name: Check missing and skipped test detection

@@ -33,7 +33,7 @@ public class MobileStudentMyDayAppService(
             StudentId = student.Id,
             PreparationDate = preparationDate,
             CanAcknowledge = preparationDate == DateOnly.FromDateTime(MobileAcademicContextAppService.SchoolToday),
-            Notes = await MapNotesAsync(dayNotes),
+            Notes = await MapNotesAsync(dayNotes, dayAcknowledgements),
             Acknowledgements = dayAcknowledgements.Select(x => new MobileStudentMyDayAcknowledgementDto(x.TaskType, x.TaskId, x.IsAcknowledged)).ToList()
         };
     }
@@ -104,13 +104,14 @@ public class MobileStudentMyDayAppService(
         return new(taskType, taskId, saved.IsAcknowledged);
     }
 
-    private async Task<List<MobileStudentMyDayNoteDto>> MapNotesAsync(IReadOnlyCollection<StudentMyDayNote> source)
+    private async Task<List<MobileStudentMyDayNoteDto>> MapNotesAsync(IReadOnlyCollection<StudentMyDayNote> source, IReadOnlyCollection<StudentMyDayAcknowledgement>? loaded = null)
     {
         if (source.Count == 0) return [];
         var noteIds = source.Select(x => x.Id.ToString("D")).ToArray();
         var studentId = source.First().StudentId;
-        var checkedNotes = (await acknowledgements.GetListAsync(x => x.TenantId == CurrentTenant.Id &&
-            x.StudentId == studentId && x.TaskType == "note" && x.IsAcknowledged && noteIds.Contains(x.TaskId)))
+        var noteAcknowledgements = loaded ?? await acknowledgements.GetListAsync(x => x.TenantId == CurrentTenant.Id &&
+            x.StudentId == studentId && x.TaskType == "note" && x.IsAcknowledged && noteIds.Contains(x.TaskId));
+        var checkedNotes = noteAcknowledgements.Where(x => x.StudentId == studentId && x.TaskType == "note" && x.IsAcknowledged)
             .Select(x => (x.TaskId, x.PreparationDate)).ToHashSet();
         var creatorIds = source.Where(x => x.CreatorId.HasValue).Select(x => x.CreatorId!.Value).Distinct().ToArray();
         var userNames = creatorIds.Length == 0 ? new Dictionary<Guid, string>() :

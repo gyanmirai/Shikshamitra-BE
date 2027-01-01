@@ -1172,6 +1172,21 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		var allowed = await allowedResult.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
 		var student = allowed.GetProperty("students").EnumerateArray().Single(row => row.GetProperty("id").GetGuid() == record.StudentId);
 		student.GetProperty("boardName").GetString().ShouldBe(record.BoardName);
+		student.GetProperty("hasPhoto").GetBoolean().ShouldBeFalse();
+		await InTenantAsync(TenantId, async services =>
+		{
+			var repository = services.GetRequiredService<IStudentRepository>();
+			var entity = await repository.GetInquiryForUpdateAsync(record.StudentId);
+			entity.ShouldNotBeNull().SetPhotoBlobName($"test-photos/{record.StudentId}.jpg");
+			await repository.UpdateAsync(entity, true);
+			return true;
+		});
+		using var photoResult = await scoped.PostAsJsonAsync("/api/people-search", input, JsonOptions);
+		photoResult.StatusCode.ShouldBe(HttpStatusCode.OK, await photoResult.Content.ReadAsStringAsync());
+		var photoMatch = (await photoResult.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("students")
+			.EnumerateArray().Single(row => row.GetProperty("id").GetGuid() == record.StudentId);
+		photoMatch.GetProperty("hasPhoto").GetBoolean().ShouldBeTrue();
+		photoMatch.TryGetProperty("photoBlobName", out _).ShouldBeFalse();
 		allowed.GetProperty("staff").GetArrayLength().ShouldBe(0);
 
 		using var unscopedResult = await unscoped.PostAsJsonAsync("/api/people-search", input, JsonOptions);
@@ -1212,6 +1227,16 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		var results = await match.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
 		results.GetProperty("staff")[0].GetProperty("id").GetGuid().ShouldBe(employee.Id);
 		results.GetProperty("staff")[0].TryGetProperty("email", out _).ShouldBeFalse();
+		results.GetProperty("staff")[0].GetProperty("hasPhoto").GetBoolean().ShouldBeFalse();
+		results.GetProperty("staff")[0].TryGetProperty("profilePictureBlobName", out _).ShouldBeFalse();
+		var photographedEmployee = await ShikshaMitra.HR.Employees.EmployeeTestHelper.CreateEmployeeWithPictureAsync(Client, "PeopleSearchPhoto");
+		using var photographedMatch = await staff.PostAsJsonAsync("/api/people-search",
+			new { Query = photographedEmployee.EmployeeCode, Scope = "staff" }, JsonOptions);
+		photographedMatch.StatusCode.ShouldBe(HttpStatusCode.OK, await photographedMatch.Content.ReadAsStringAsync());
+		var photoMatch = (await photographedMatch.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("staff")
+			.EnumerateArray().Single(row => row.GetProperty("id").GetGuid() == photographedEmployee.Id);
+		photoMatch.GetProperty("hasPhoto").GetBoolean().ShouldBeTrue();
+		photoMatch.TryGetProperty("profilePictureBlobName", out _).ShouldBeFalse();
 		results.GetProperty("students").GetArrayLength().ShouldBe(0);
 
 		const string staffView = ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View;

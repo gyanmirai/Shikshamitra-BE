@@ -65,7 +65,7 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 	protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
 	{
 		base.ConfigureConventions(configurationBuilder);
-		if (_registerRead) configurationBuilder.Conventions.Remove<DbSetFindingConvention>();
+		if (_registerRead || _salaryRead) configurationBuilder.Conventions.Remove<DbSetFindingConvention>();
 		// ABP explicitly maps ExtraProperties with an entity-specific converter.
 		// Prevent relationship discovery from building temporary keys for the dictionary first.
 		configurationBuilder.IgnoreAny<ExtraPropertyDictionary>();
@@ -84,6 +84,14 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 
 	protected override void OnModelCreating(ModelBuilder builder)
 	{
+		if (_salaryRead)
+		{
+			ConfigureSalaryEditor(builder);
+			base.OnModelCreating(builder);
+			ConfigurePayrollChildFilters(builder);
+			ScopedModelFilters.Verify(builder);
+			return;
+		}
 		if (_registerRead)
 		{
 			ConfigureRegister(builder);
@@ -132,11 +140,7 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 			builder.Entity<NotificationInfo>().Property(x => x.NotificationTime)
 				.HasConversion(value => value.UtcTicks, ticks => new System.DateTimeOffset(ticks, System.TimeSpan.Zero));
 
-		// These payroll children carry only EmployeeId. Scope every query through their owning staff record.
-		builder.Entity<EmployeePayrollDetails>().HasQueryFilter(x =>
-			CurrentTenant.Id.HasValue && x.Employee.TenantId == CurrentTenant.Id && !x.Employee.IsDeleted);
-		builder.Entity<EmployeePayrollComponent>().HasQueryFilter(x =>
-			CurrentTenant.Id.HasValue && x.Employee.TenantId == CurrentTenant.Id && !x.Employee.IsDeleted);
+		ConfigurePayrollChildFilters(builder);
 		builder.Entity<TeacherDiary>(b =>
 		{
 			b.ToTable(ShikshaMitraConsts.AcademicDbTablePrefix + "TeacherDiaries", ShikshaMitraConsts.DbSchema);
@@ -162,5 +166,14 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 			b.HasIndex(x => new { x.TeacherId, x.ActualDate });
 		});
 		builder.ConfigureBlobStoring();
+	}
+
+	private void ConfigurePayrollChildFilters(ModelBuilder builder)
+	{
+		// These payroll children carry only EmployeeId. Scope every query through their owning staff record.
+		builder.Entity<EmployeePayrollDetails>().HasQueryFilter(x =>
+			CurrentTenant.Id.HasValue && x.Employee.TenantId == CurrentTenant.Id && !x.Employee.IsDeleted);
+		builder.Entity<EmployeePayrollComponent>().HasQueryFilter(x =>
+			CurrentTenant.Id.HasValue && x.Employee.TenantId == CurrentTenant.Id && !x.Employee.IsDeleted);
 	}
 }

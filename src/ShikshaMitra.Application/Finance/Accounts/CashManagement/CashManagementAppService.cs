@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -79,10 +80,10 @@ public partial class CashManagementAppService(IRepository<CashCollection, Guid> 
 			"expense" => ShikshaMitraSubmodulePermissions.Finance.Accounts_ExpenseTracking.Add,
 			_ => throw new AbpAuthorizationException()
 		});
-		var query = await ScopedQueryAsync(academicYearId);
+		var query = await ScopedQueryAsync(academicYearId, eligibleSources: x =>
+			(operation == "expense" || x.Status == 1) && x.Amount > x.SpentAmount + x.DepositedAmount + x.InTransitAmount);
 		var available = operation == "approve" ? [] : await AsyncExecuter.ToListAsync(CashManagementReadProjection.Sources(
-			query.Where(x => (operation == "expense" || x.Status == 1) && x.Amount > x.SpentAmount + x.DepositedAmount + x.InTransitAmount)
-				.OrderBy(x => x.CreationTime).ThenBy(x => x.Id)));
+			query.OrderBy(x => x.CreationTime).ThenBy(x => x.Id)));
 		var bankRows = operation == "expense" ? [] : await AsyncExecuter.ToListAsync((await banks.GetQueryableAsync())
 			.Where(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == academicYearId && x.IsActive)
 			.Select(x => new { x.Id, x.BankName, x.AccountNumber, x.EffectiveFrom, x.EffectiveTo, x.IsDefault }));
@@ -161,7 +162,8 @@ public partial class CashManagementAppService(IRepository<CashCollection, Guid> 
 		if (date == default || date > Now || date.UtcDateTime < period.StartUtc || date.UtcDateTime >= period.EndUtc)
 			throw new BusinessException(CashManagementErrorCodes.InvalidEvidence);
 	}
-	private async Task<IQueryable<CashCollection>> ScopedQueryAsync(Guid yearId, bool includeDetails = false)
+	private async Task<IQueryable<CashCollection>> ScopedQueryAsync(Guid yearId, bool includeDetails = false,
+		Expression<Func<CashCollection, bool>>? eligibleSources = null)
 	{
 		await scope.EnsureCollectionYearAccessibleAsync(yearId);
 		var students = await scope.GetScopedStudentIdsQueryAsync();
@@ -172,6 +174,9 @@ public partial class CashManagementAppService(IRepository<CashCollection, Guid> 
 			: await sources.GetQueryableAsync();
 		var query = sourceQuery
 			.Where(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == yearId);
+		// Restrict eligible options before the external source scope uses this query
+		// as its starting set for proving collection lineage.
+		if (eligibleSources != null) query = query.Where(eligibleSources);
 		return await LazyServiceProvider.LazyGetRequiredService<FinanceExternalCashSourceScope>()
 			.ApplyAsync(query, students, accounts, manualAccessible);
 	}

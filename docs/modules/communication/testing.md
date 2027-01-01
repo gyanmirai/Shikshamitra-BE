@@ -3,7 +3,7 @@ module: communication
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-30
+updated_on: 2026-12-31
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -11,9 +11,25 @@ audience: humans-and-agents
 # Family communication verification
 
 Run `NotificationSelfApi_Tests` for the unread badge used on HR pages.
+Run `NotificationReadModel_Tests` for the compact mappings, tenant filters and write guard.
+Run `NotificationUnreadPostgres_Tests` against a dedicated disposable database using the Academic performance fixture.
+Check that ordinary dispatches, announcements, audit notices and staff and guardian Transport counts do not query the application model.
+Verify current placement and historical enrollment separately.
+When the student account still has a legacy association, deleting its explicit link must revoke access.
+Exercise a cold authenticated request immediately after listener readiness and again on a new host after model preparation.
+Measure the full HTTP response separately from sign-in and repeat requests.
+For slow counts, compare the five `SlowUnreadCount` intervals with MVC method time and database command time.
 Check an empty inbox, an inactive login, cancelled navigation and a mixture of visible and restricted messages.
 The owner check must run before the empty result, and item visibility must be evaluated for any positive count.
-For a nonempty inbox, verify one query detects Finance audit items and Transport messages together, then a second counts visible items.
+For a nonempty inbox, verify one query identifies direct sources, dispatches, Finance sources and Transport recipient contexts together.
+Only a second, visibility-filtered query can return a positive count.
+Compare the badge with the unread inbox for mixed dispatches and direct announcements before and after marking an item read.
+For staff-only Transport notices, verify the count query excludes campaigns, family communication, portal links and template dispatches.
+Revoking staff permission must remove a staff notice even when the same user has a valid guardian link.
+Payment notices require checking the applicable payment or receipt grant, while fee and guardian audit notices use the payment grant.
+An unrelated notice must not activate these Finance checks.
+Guardian-only Transport messages must use the guardian link in the count query without a separate student account lookup or staff enrollment read.
+Check current staff scope for staff messages, current student associations for student messages and a zero count immediately after the last valid family link is revoked.
 Cancel the HTTP request during the first inbox read and verify server status 499, no further inbox query and the correct count on retry.
 Repeat with the request token replaced after disconnect, as in in-process IIS.
 Cover a disconnect between model binding and the first action instruction as well as one during the database read.

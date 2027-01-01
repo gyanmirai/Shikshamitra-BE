@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -52,7 +52,8 @@ public class HostSessionAppService(InitialSetupStructureReader setup,
 		// Keep the independent checks for callers that do not request the catalogue.
 		return new HostSessionContextDto
 		{
-			AccountMode = "tenant", TenantId = CurrentUser.TenantId,
+			AccountMode = "tenant",
+			TenantId = CurrentUser.TenantId,
 			SetupCompleted = await setup.IsCompletedAsync(),
 			Permissions = permissions,
 			CanManageSetup = permissions == null ? await setup.CanManageAsync() :
@@ -71,6 +72,14 @@ public class HostSessionAppService(InitialSetupStructureReader setup,
 		if (names.Length == 0) return entries.Select(entry => new SessionPermissionDto(entry.Name, true, true)).ToArray();
 
 		var denied = await denies.GetDeniedAsync(userId);
+		// A built-in admin can have just one permission outside the role provider.
+		// Keep the live provider check without initializing the entire batch pipeline.
+		if (names.Length == 1)
+		{
+			var granted = !denied.Contains(names[0]) && await checker.IsGrantedAsync(names[0]);
+			return entries.Select(entry => new SessionPermissionDto(entry.Name, entry.Admin || granted, entry.Admin)).ToArray();
+		}
+
 		var effective = (await checker.IsGrantedAsync(names)).Result;
 		return entries.Select(entry => new SessionPermissionDto(entry.Name,
 			entry.Admin || (!denied.Contains(entry.Name) && effective[entry.Name] == PermissionGrantResult.Granted),

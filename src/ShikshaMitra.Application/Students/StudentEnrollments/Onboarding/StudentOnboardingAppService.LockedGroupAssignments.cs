@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Text.Json.Nodes;
@@ -48,11 +49,16 @@ public partial class StudentOnboardingAppService
 		await studentRepository.UpdateAsync(student, false);
 	}
 
-	private async Task RefreshIdentifierStepAsync(StudentOnboardingCase item)
+	private async Task RefreshIdentifierStepAsync(StudentOnboardingCase item, Student? student = null, IReadOnlyCollection<StudentOnboardingStep>? steps = null)
 	{
-		var student = await studentRepository.GetAsync(item.StudentId);
+		student ??= await studentRepository.GetAsync(item.StudentId);
+		var step = (steps == null
+			? await stepRepository.FindAsync(value => value.OnboardingCaseId == item.Id && value.Key == StudentOnboardingStepKeys.IdentifiersAndRoll)
+			: steps.SingleOrDefault(value => value.Key == StudentOnboardingStepKeys.IdentifiersAndRoll))
+			?? throw new BusinessException(StudentOnboardingErrorCodes.InvalidStep);
 		if (item.RollNumber.HasValue && (item.IdentifierAllocationId.HasValue || !string.IsNullOrWhiteSpace(student.GrNumber) || student.GrNo.HasValue))
-			await CompleteSystemStepAsync(item.Id, StudentOnboardingStepKeys.IdentifiersAndRoll, "GR and Roll numbers prepared for activation.", Clock.Now);
-		else await ResetSystemStepAsync(item.Id, StudentOnboardingStepKeys.IdentifiersAndRoll, "Prepare the pending GR or Roll number.");
+			step.Complete(CurrentUser.Id, Clock.Now, "GR and Roll numbers prepared for activation.");
+		else step.Reset("Prepare the pending GR or Roll number.");
+		await stepRepository.UpdateAsync(step, false);
 	}
 }

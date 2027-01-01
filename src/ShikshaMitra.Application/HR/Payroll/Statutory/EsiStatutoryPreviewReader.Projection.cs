@@ -91,20 +91,20 @@ public sealed partial class EsiStatutoryPreviewReader
 
 	private static string CreateSeverity(string code) => EsiStatutoryPresentation.CreateIssue(code).Severity;
 
-	private static StatutoryImpactSummaryDto BuildImpactSummary(
-		IReadOnlyCollection<EmployeeStatutoryImpactDto> items, StatutoryEstablishment establishment,
-		IReadOnlyList<EarningComponent> activeEarnings, IReadOnlyDictionary<Guid, StatutoryWageTreatment> treatments,
-		EsiCalculationSettings calculationSettings)
+	private static IEnumerable<string> SchoolIssues(PreviewInputs inputs)
 	{
-		var issueCodes = items.SelectMany(x => x.Issues).Select(x => x.Code).Distinct().ToList();
-		if ((calculationSettings.EligibilityBasis == "CLASSIFIED_EARNINGS" || calculationSettings.CalculationBasis == "CLASSIFIED_EARNINGS") &&
-			activeEarnings.Any(x => treatments.GetValueOrDefault(x.Id, StatutoryWageTreatment.Unclassified) == StatutoryWageTreatment.Unclassified))
-			issueCodes.Add(EsiStatutoryCalculator.WageClassificationIssue);
-		if (establishment is null || !establishment.CanActivate())
-		{
-			issueCodes.Add(EsiStatutoryCalculator.EstablishmentInactiveIssue);
-		}
-		issueCodes = issueCodes.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+		var settings = inputs.CalculationSettings;
+		if ((settings.EligibilityBasis == "CLASSIFIED_EARNINGS" || settings.CalculationBasis == "CLASSIFIED_EARNINGS") &&
+			inputs.ActiveEarnings.Any(x => inputs.Treatments.GetValueOrDefault(x.Id, StatutoryWageTreatment.Unclassified) == StatutoryWageTreatment.Unclassified))
+			yield return EsiStatutoryCalculator.WageClassificationIssue;
+		if (!inputs.Establishment.CanActivate()) yield return EsiStatutoryCalculator.EstablishmentInactiveIssue;
+	}
+
+	private static StatutoryImpactSummaryDto BuildImpactSummary(
+		IReadOnlyCollection<EmployeeStatutoryImpactDto> items, PreviewInputs inputs)
+	{
+		var issueCodes = items.SelectMany(x => x.Issues).Select(x => x.Code).Concat(SchoolIssues(inputs))
+			.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
 		var blockingIssues = issueCodes.Where(code => CreateSeverity(code) != "warning").Select(code => EsiStatutoryPresentation.CreateIssue(
 			code, items.Count(item => item.Issues.Any(issue => issue.Code == code)))).ToList();
 		return new StatutoryImpactSummaryDto

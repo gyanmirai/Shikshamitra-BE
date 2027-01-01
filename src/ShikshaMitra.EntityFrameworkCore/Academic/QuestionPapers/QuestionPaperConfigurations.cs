@@ -57,7 +57,8 @@ public class QuestionPaperQuestionConfiguration : IEntityTypeConfiguration<Quest
         builder.ConfigureByConvention();
         builder.Property(x => x.Marks).HasPrecision(10, 2);
         builder.Property(x => x.ChoiceGroupCode).HasMaxLength(50);
-        builder.HasIndex(x => new { x.QuestionPaperId, x.QuestionPaperSectionId, x.QuestionNumber }).IsUnique();
+        builder.HasIndex(x => new { x.QuestionPaperId, x.QuestionPaperSectionId, x.QuestionNumber })
+            .IsUnique().HasFilter("NOT \"IsDeleted\"");
         builder.HasIndex(x => x.QuestionBankItemId);
     }
 }

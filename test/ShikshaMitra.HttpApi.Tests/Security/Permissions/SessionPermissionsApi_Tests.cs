@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -63,6 +63,25 @@ public partial class PermissionConsistencyApi_Tests
 			await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
 				repository.GetActiveRoleNamesByUserIdsAsync([user], new CancellationToken(true)));
 		}
+	}
+
+	[Fact]
+	public async Task Admin_session_checks_the_non_role_permission_and_its_current_denial()
+	{
+		const string lookup = IdentityPermissions.UserLookup.Default;
+		var (tenant, user) = await CreateAdminTargetAsync();
+		using var client = Factory.CreateClient();
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, tenant.ToString());
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, user.ToString());
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, lookup);
+
+		var granted = await AssertSessionParityAsync(client, user);
+		granted.Single(p => p.Name == lookup).ShouldBe(new SessionPermissionDto(lookup, true, false));
+		await ChangeSessionUserAsync(tenant, user, async (services, _) =>
+			await services.GetRequiredService<IUserPermissionDenyStore>().SetDeniedAsync(user, lookup, true));
+		var denied = await AssertSessionParityAsync(client, user);
+		denied.Single(p => p.Name == lookup).ShouldBe(new SessionPermissionDto(lookup, false, false));
+		denied.Single(p => p.Name == View).ShouldBe(new SessionPermissionDto(View, true, true));
 	}
 
 	[Fact]

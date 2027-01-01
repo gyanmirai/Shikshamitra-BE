@@ -307,11 +307,8 @@ public class AssignmentAppService : ApplicationService, IAssignmentAppService
 		UpdateAssignmentDto input
 	)
 	{
-		// 1. Validate can update (not published)
-		await _assignmentManager.ValidateCanUpdateAsync(id);
-
-		// 2. Get assignment
-		var assignment = await _assignmentRepository.GetAsync(id);
+		// Load and validate the persisted assignment with its division schedules.
+		var assignment = await _assignmentManager.ValidateCanUpdateAsync(id);
 
 		if (assignment.EducationMediumId != academicMediumId)
 		{
@@ -356,14 +353,31 @@ public class AssignmentAppService : ApplicationService, IAssignmentAppService
 			assignment,
 			operation: $"{nameof(UpdateAsync)}:TargetScope");
 
-		// 6. Update division schedules (delete old, add new)
-		// Capture existing schedules before clearing
-		var schedulesToDelete = assignment.DivisionSchedules.ToList();
-		await _scheduleRepository.DeleteManyAsync(schedulesToDelete);
-		assignment.ClearDivisionSchedules();
+		// Reconcile schedules by division so unchanged divisions keep their identity.
+		var requestedDivisionIds = input.Divisions.Select(division => division.DivisionId).ToHashSet();
+		if (requestedDivisionIds.Count != input.Divisions.Count)
+		{
+			throw new BusinessException("ShikshaMitra.Assignment:DuplicateDivisionSchedule");
+		}
+
+		var existingSchedules = assignment.DivisionSchedules.ToDictionary(schedule => schedule.DivisionId);
+		var schedulesToDelete = existingSchedules.Values
+			.Where(schedule => !requestedDivisionIds.Contains(schedule.DivisionId)).ToList();
+		if (schedulesToDelete.Count > 0)
+		{
+			await _scheduleRepository.DeleteManyAsync(schedulesToDelete);
+			foreach (var schedule in schedulesToDelete)
+				assignment.DivisionSchedules.Remove(schedule);
+		}
 
 		foreach (var divisionInput in input.Divisions)
 		{
+			if (existingSchedules.TryGetValue(divisionInput.DivisionId, out var existingSchedule))
+			{
+				existingSchedule.UpdateSchedule(divisionInput.PublishDate, divisionInput.DueDate);
+				continue;
+			}
+
 			var schedule = new AssignmentDivisionSchedule(
 				GuidGenerator.Create(),
 				assignment.Id,

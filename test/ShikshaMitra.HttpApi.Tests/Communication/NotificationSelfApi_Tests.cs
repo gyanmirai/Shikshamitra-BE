@@ -20,6 +20,7 @@ using ShikshaMitra.HR.Notifications;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Transport;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
@@ -60,32 +61,74 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 		reads.Commands.Count.ShouldBe(2);
 	}
 
+	[Theory]
+	[InlineData("guardian", "mother")]
+	[InlineData("student", "self")]
+	public async Task Unread_count_checks_the_transport_request_and_current_family_link(string account, string relationship)
+	{
+		var owner = await CreatePersonalUserAsync();
+		// A revoked explicit self link must also disable access through the older Student.UserId.
+		var student = await SeedLinkedStudentAsync(owner, account, relationship, linkLegacyIdentity: account == "student");
+		await ConfirmFamilyAccountsAsync(owner);
+		await SeedTransportNoticeAsync(owner, student, account);
+
+		using var client = CreateClientAs(owner);
+		using (var links = new SelectCommandCapture("StudentPortalAccountLinks"))
+		using (var enrollments = new SelectCommandCapture("StudentEnrollments"))
+		{
+			(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(1);
+			enrollments.Commands.ShouldBeEmpty();
+			if (account == "guardian")
+				links.Commands.Single().ShouldContain("NotificationInboxItems");
+		}
+		await RevokeLinkAsync(owner, student);
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(0);
+	}
+
 	[Fact]
-	public async Task Unread_count_checks_the_transport_request_and_current_guardian_link()
+	public async Task Unread_count_keeps_staff_transport_permission_separate_from_a_valid_guardian_link()
 	{
 		var owner = await CreatePersonalUserAsync();
 		var student = await SeedLinkedStudentAsync(owner, "guardian", "mother");
 		await ConfirmFamilyAccountsAsync(owner);
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-		using (var scope = Factory.Services.CreateScope())
-		{
-			var services = scope.ServiceProvider;
-			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
-			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
-			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-			var request = new TransportCancellationRequest(Guid.NewGuid(), tenantId, Factory.SeededAcademicYearId,
-				Factory.SeededMediumId, student, Guid.NewGuid(), Guid.NewGuid(), "Student", owner, new DateOnly(2026, 12, 31), "Moving");
-			var message = new TransportRequestMessage(Guid.NewGuid(), tenantId, request.AcademicYearId, student,
-				request.Id, Guid.NewGuid(), Guid.NewGuid(), "Staff", "Staff", "Please confirm");
-			db.AddRange(request, message, NotificationInboxItem.ForTransportRequestMessage(Guid.NewGuid(), tenantId, owner,
-				student, message.Id, "guardian", "/transport"));
-			await unit.CompleteAsync();
-		}
-
+		await SeedTransportNoticeAsync(owner, student, "staff");
 		using var client = CreateClientAs(owner);
-		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(1);
-		await RevokeLinkAsync(owner, student);
+
+		using (var reads = new SelectCommandCapture("NotificationInboxItems"))
+		{
+			(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(1);
+			reads.Commands.Count.ShouldBe(2);
+			var countSql = reads.Commands.Last();
+			countSql.ShouldNotContain("StudentPortalAccountLinks");
+			countSql.ShouldNotContain("NotificationDispatches");
+			countSql.ShouldNotContain("CommunicationCampaigns");
+			countSql.ShouldNotContain("SchoolSchedules");
+			countSql.ShouldNotContain("FamilyAppointments");
+			countSql.ShouldNotContain("FamilySuggestions");
+		}
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "none");
 		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(0);
+	}
+
+	private async Task<Guid> SeedTransportNoticeAsync(Guid owner, Guid student, string account, bool grantYearScope = true)
+	{
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		var request = new TransportCancellationRequest(Guid.NewGuid(), tenantId, Factory.SeededAcademicYearId,
+			Factory.SeededMediumId, student, Guid.NewGuid(), Guid.NewGuid(), "Student", owner, new DateOnly(2026, 12, 31), "Moving");
+		var message = new TransportRequestMessage(Guid.NewGuid(), tenantId, request.AcademicYearId, student,
+			request.Id, Guid.NewGuid(), Guid.NewGuid(), "Staff", "Staff", "Please confirm");
+		var noticeId = Guid.NewGuid();
+		db.AddRange(request, message, NotificationInboxItem.ForTransportRequestMessage(noticeId, tenantId, owner,
+			student, message.Id, account, "/transport"));
+		if (account == "staff" && grantYearScope)
+			db.Add(new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: owner, academicYearId: request.AcademicYearId));
+		await unit.CompleteAsync();
+		return noticeId;
 	}
 
 	[Theory]
@@ -209,6 +252,9 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 			.ShouldBeOfType<InAppNotificationChannelSender>();
 		scope.ServiceProvider.GetServices<INotificationChannelSender>().Single(x => x.Channel == CommunicationChannelType.WhatsApp)
 			.ShouldBeOfType<WhatsAppNotificationChannelSender>();
+		scope.ServiceProvider.GetServices<INotificationChannelSender>().Single(x => x.Channel == CommunicationChannelType.MobilePush)
+			.ShouldBeOfType<MobilePushNotificationChannelSender>();
+		scope.ServiceProvider.GetRequiredService<MobilePushDispatchFanout>().ShouldNotBeNull();
 	}
 
 	[Fact]
@@ -336,9 +382,11 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 	public async Task Soft_deleted_login_is_rejected_on_the_next_request()
 	{
 		var id = await CreatePersonalUserAsync();
+		await SeedInboxAsync(id);
 		using var client = CreateClientAs(id);
 		using var before = await client.GetAsync($"{Route}/inbox");
 		before.EnsureSuccessStatusCode();
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(1);
 
 		using (var scope = Factory.Services.CreateScope())
 		{
@@ -352,6 +400,8 @@ public partial class NotificationSelfApi_Tests(ShikshaMitraApiTestFactory factor
 
 		using var after = await client.GetAsync($"{Route}/inbox");
 		after.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		using var count = await client.GetAsync($"{Route}/unread-count");
+		count.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 	}
 
 	[Fact]

@@ -6,7 +6,8 @@ public enum CommunicationChannelType
 	Sms = 1,
 	Email = 2,
 	InApp = 3,
-	WebPush = 4
+	WebPush = 4,
+	MobilePush = 5
 }
 
 public enum CommunicationCampaignStatus

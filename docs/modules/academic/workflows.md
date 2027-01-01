@@ -137,7 +137,7 @@ A failed reminder scan logs the school, source key and failure type. It keeps th
 
 Set `Notifications:QueueWorker:Enabled` to false on all API replicas to stop new worker turns. A turn already processing work may finish. Check Delivery History for queued, in-progress and provider-accepted work. The pause leaves the existing queue and delivery evidence in place. Source capture and reviewed confirmation can continue creating queued work while the workers are paused.
 
-Platform operators can set `Notifications:QueueWorker:Tenants:<tenantIdN>:Paused` to `true` to hold new intent and delivery claims and reminder scans for one school. Set `Notifications:QueueWorker:Tenants:<tenantIdN>:Channels:<channel>:Paused` to `true` to hold just that channel. Use the school's tenant ID without hyphens and a channel name of `InApp`, `Email`, `WhatsApp`, or `WebPush`. Apply the same values across worker replicas and set the scoped key to `false` to resume it.
+Platform operators can set `Notifications:QueueWorker:Tenants:<tenantIdN>:Paused` to `true` to hold new intent and delivery claims and reminder scans for one school. Set `Notifications:QueueWorker:Tenants:<tenantIdN>:Channels:<channel>:Paused` to `true` to hold just that channel. Use the school's tenant ID without hyphens and a channel name of `InApp`, `Email`, `WhatsApp`, `WebPush`, or `MobilePush`. Apply the same values across worker replicas and set the scoped key to `false` to resume it.
 
 Scoped pauses preserve queued state and attempt counts. Already claimed work may finish. Workers continue receipt reconciliation, lease recovery, and normal expiry. The staff catalogue and reviewed-send responses report the current pause settings for the school.
 

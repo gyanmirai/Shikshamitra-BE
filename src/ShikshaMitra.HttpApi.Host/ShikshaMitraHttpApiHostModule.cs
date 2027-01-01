@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -49,6 +51,7 @@ using Volo.Abp.AspNetCore.Serilog;
 using Volo.Abp.Auditing;
 using Volo.Abp.Autofac;
 using Volo.Abp.Data;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Modularity;
 using Volo.Abp.OpenIddict;
 using Volo.Abp.Security.Claims;
@@ -129,6 +132,11 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			.RemoveAllLoggers();
 		services.AddHostedService<ShikshaMitra.Diagnostics.ApiRequestTimingObserver>();
 		services.AddSingleton<ShikshaMitra.Middleware.AttendanceDeviceAdmission>();
+		// EF serializes initial model construction within a model source. Use a distinct
+		// provider for the regular context so school entry and HR can build independently.
+		if (Environment.ProcessorCount > 1)
+			Configure<AbpDbContextOptions>(options => options.PreConfigure<ShikshaMitraDbContext>(context =>
+				context.DbContextOptions.ReplaceService<IModelSource, ApplicationModelSource>()));
 		services.AddSingleton<HrReadActivationWarmup>();
 		services.AddHostedService(provider => provider.GetRequiredService<HrReadActivationWarmup>());
 		services.AddSingleton<HttpPipelinePreparation>();
@@ -694,6 +702,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		await context.AddBackgroundWorkerAsync<AssignmentScheduledPublicationWorker>();
 		await context.AddBackgroundWorkerAsync<HomeworkScheduledPublicationWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationDispatchWorker>();
+		await context.AddBackgroundWorkerAsync<DirectMobilePushDispatchWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationReminderWorker>();
 		await context.AddBackgroundWorkerAsync<AcademicNotificationHealthWorker>();
 		await context.AddBackgroundWorkerAsync<AdmissionCycleScheduleWorker>();
@@ -715,3 +724,5 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		await context.AddBackgroundWorkerAsync<SchoolIdentityDraftCleanupWorker>();
 	}
 }
+
+internal sealed class ApplicationModelSource(ModelSourceDependencies dependencies) : ModelSource(dependencies);

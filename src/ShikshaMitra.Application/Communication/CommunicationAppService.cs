@@ -546,6 +546,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			await RequireAnnouncementAudienceScopeAsync(campaign.AcademicYearId, audience, campaign.AcademicMediumId);
 		if (manualAnnouncement && campaign.Status == CommunicationCampaignStatus.Cancelled)
 			throw new UserFriendlyException("A removed announcement cannot be published.");
+		if (manualAnnouncement && channels.Contains(CommunicationChannelType.Sms))
+			throw new BusinessException(SmsUnavailableCode);
 		DateTimeOffset? futurePublishAt = null;
 		if (announcement)
 		{
@@ -1348,6 +1350,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 	public Task<List<CommunicationOptionDto>> GetChannelOptionsAsync()
 	{
 		return Task.FromResult(Enum.GetValues<CommunicationChannelType>()
+			.Where(x => x != CommunicationChannelType.MobilePush)
 			.Select(x => new CommunicationOptionDto
 			{
 				Id = ((int)x).ToString(),

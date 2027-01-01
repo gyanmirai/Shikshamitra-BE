@@ -36,7 +36,7 @@ public class AdmissionOfferingCommandService(
 			throw new BusinessException(AdmissionErrorCodes.OfferingDuplicate,
 				"An Admission Offering already exists for the selected Cycle and academic hierarchy.");
 		}
-		return await readService.GetAsync(offering.Id);
+		return await readService.GetAfterCreateAsync(offering.Id, validation);
 	}
 
 	public async Task<AdmissionOfferingDto> UpdateAsync(Guid id, UpdateAdmissionOfferingDto input)

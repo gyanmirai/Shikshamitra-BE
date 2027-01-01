@@ -32,7 +32,8 @@ public partial class StudentOnboardingAppService
 			throw new BusinessException(StudentOnboardingErrorCodes.CaseNotEditable);
 		// Compatibility endpoint for older clients; normal reads and preparation now adopt
 		// Admission requirements automatically without a separately linked readiness profile.
-		await RefreshProfileReadinessAsync(item, await stepRepository.GetListAsync(s => s.OnboardingCaseId == id), Clock.Now);
-		await CurrentUnitOfWork!.SaveChangesAsync(); return await MapCaseAsync(item, true);
+		var steps = await stepRepository.GetListAsync(s => s.OnboardingCaseId == id);
+		await RefreshProfileReadinessAsync(item, steps, Clock.Now);
+		await CurrentUnitOfWork!.SaveChangesAsync(); return await MapCaseAsync(item, true, steps);
 	}
 }

@@ -26,7 +26,10 @@ public class AdmissionDocumentApiContract_Tests
 	public void Document_actions_have_distinct_permissions_at_both_boundaries(string method, string permission)
 	{
 		typeof(AdmissionDocumentVerificationAppService).GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(permission);
-		typeof(AdmissionDocumentVerificationController).GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(permission);
+		if (method is nameof(AdmissionDocumentVerificationAppService.RecordOriginalAsync) or nameof(AdmissionDocumentVerificationAppService.WaiveAsync))
+			typeof(AdmissionDocumentVerificationController).GetMethod(method).ShouldBeNull();
+		else
+			typeof(AdmissionDocumentVerificationController).GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(permission);
 	}
 	[Fact]
 	public void Document_contract_is_opt_in_private_and_additive()

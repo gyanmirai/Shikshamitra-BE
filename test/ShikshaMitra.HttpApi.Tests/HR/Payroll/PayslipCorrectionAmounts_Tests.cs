@@ -43,7 +43,7 @@ public partial class PayslipCorrectionAmounts_Tests(PayslipCorrectionAmountsTest
 {
 	private const string Corrections = "/api/payroll/payslip-corrections";
 	private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-	private static readonly DateTime Month = new(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+	private DateTime Month { get; set; }
 	private readonly EsiPayrollWorkflowScenario workflow = new(factory);
 	private HttpClient Api => workflow.Api;
 
@@ -67,6 +67,7 @@ public partial class PayslipCorrectionAmounts_Tests(PayslipCorrectionAmountsTest
 		bool esi = false, bool recordNoTds = false, params (string Name, decimal Amount, bool IsEarning)[] lines)
 	{
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		Month = await workflow.SchoolMonthAsync();
 		await workflow.ConfigureAsync(esi);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Api, name, dateOfJoining: Month);
 		if (esi) await workflow.EnrollAsync(employee.Id, "1234567890");

@@ -752,6 +752,11 @@ public class TransportApplicationListRequestDto : TransportPagedRequestDto<Trans
 	public TransportApplicationType? ApplicationType { get; set; }
 }
 
+public class TransportApplicationListResultDto : PagedResultDto<TransportApplicationDto>
+{
+	public Dictionary<int, long> StatusCounts { get; set; } = new();
+}
+
 public class TransportApplicationRouteOptionsRequestDto
 {
 	public Guid AcademicMediumId { get; set; }

@@ -49,31 +49,57 @@ public partial class PaymentTermAppService
 
 	private async Task<VersionUses> GetVersionUsesAsync(PaymentTerm term, bool includePublished, Guid? versionId = null)
 	{
-		var standards = (await GetScopedUsageClassesAsync())
-			.Where(scope => scope.AcademicYearId == term.AcademicYearId && scope.EducationBoardId == term.BoardId);
-		var candidates = await AsyncExecuter.ToListAsync((await feeStructureRepository.GetQueryableAsync())
-			.Where(structure => (includePublished || !structure.IsLocked) &&
-				standards.Any(scope => scope.StandardId == structure.StandardId) &&
-				structure.FeeStructureDetails.Any(detail => detail.PaymentTermId == term.Id &&
-					(!versionId.HasValue || detail.PaymentTermVersionId == versionId) &&
-					detail.ScheduleMode == ScheduleMode.Inherited)));
+		var standards = await GetScopedUsageClassesAsync();
+		var candidates = await AsyncExecuter.ToListAsync(await GetVersionUseCandidatesAsync(term, includePublished, versionId, standards));
 		var drafts = candidates.Where(structure => !structure.IsLocked).ToList();
-		if (drafts.Count > 0)
-		{
-			var ids = drafts.Select(structure => structure.Id).ToArray();
-			HashSet<Guid> assigned;
-			using (dataFilter.Disable<ISoftDelete>())
-			{
-				var assignments = await LazyServiceProvider.LazyGetRequiredService<IRepository<StudentFeeStructure, Guid>>().GetQueryableAsync();
-				assigned = (await AsyncExecuter.ToListAsync(assignments
-					.Where(assignment => Enumerable.Contains(ids, assignment.FeeStructureStandardId))
-					.Select(assignment => assignment.FeeStructureStandardId).Distinct())).ToHashSet();
-			}
-			drafts.RemoveAll(structure => assigned.Contains(structure.Id));
-		}
+		var assigned = await GetAssignedDraftIdsAsync(drafts.Select(structure => structure.Id).ToArray());
+		drafts.RemoveAll(structure => assigned.Contains(structure.Id));
 
 		var published = candidates.Where(structure => structure.IsLocked).ToArray();
 		return new VersionUses(drafts, published.Length == 0 ? [] : await FeeStructures.GetCurrentPublishedUsesAsync(published));
+	}
+
+	private async Task<(int DraftMappings, int PublishedStructures)> GetVersionUseCountsAsync(
+		PaymentTerm term, Guid? versionId, IQueryable<UsageClass> standards)
+	{
+		var query = await GetVersionUseCandidatesAsync(term, includePublished: true, versionId, standards);
+		// Preview needs counts only. Avoid reading and tracking the full fee structure graphs.
+		var candidates = await AsyncExecuter.ToListAsync(query.Select(structure => new {
+			structure.Id, structure.IsLocked,
+			DraftMappings = structure.IsLocked ? 0 : structure.FeeStructureDetails.Count(detail =>
+				detail.PaymentTermId == term.Id && (!versionId.HasValue || detail.PaymentTermVersionId == versionId) &&
+				detail.ScheduleMode == ScheduleMode.Inherited)
+		}));
+		var drafts = candidates.Where(structure => !structure.IsLocked).ToList();
+		var assigned = await GetAssignedDraftIdsAsync(drafts.Select(structure => structure.Id).ToArray());
+		var publishedIds = candidates.Where(structure => structure.IsLocked).Select(structure => structure.Id).ToArray();
+		var replaced = await PublishedFeeStructureSelection.GetReplacedIdsAsync(feeStructureRepository, publishedIds);
+		return (drafts.Where(structure => !assigned.Contains(structure.Id)).Sum(structure => structure.DraftMappings),
+			publishedIds.Count(id => !replaced.Contains(id)));
+	}
+
+	private async Task<IQueryable<FeeStructure>> GetVersionUseCandidatesAsync(
+		PaymentTerm term, bool includePublished, Guid? versionId, IQueryable<UsageClass> standards)
+	{
+		var scoped = standards.Where(scope => scope.AcademicYearId == term.AcademicYearId && scope.EducationBoardId == term.BoardId);
+		return (await feeStructureRepository.GetQueryableAsync())
+			.Where(structure => (includePublished || !structure.IsLocked) &&
+				scoped.Any(scope => scope.StandardId == structure.StandardId) &&
+				structure.FeeStructureDetails.Any(detail => detail.PaymentTermId == term.Id &&
+					(!versionId.HasValue || detail.PaymentTermVersionId == versionId) &&
+					detail.ScheduleMode == ScheduleMode.Inherited));
+	}
+
+	private async Task<HashSet<Guid>> GetAssignedDraftIdsAsync(Guid[] ids)
+	{
+		if (ids.Length == 0) return [];
+		using (dataFilter.Disable<ISoftDelete>())
+		{
+			var assignments = await LazyServiceProvider.LazyGetRequiredService<IRepository<StudentFeeStructure, Guid>>().GetQueryableAsync();
+			return (await AsyncExecuter.ToListAsync(assignments
+				.Where(assignment => Enumerable.Contains(ids, assignment.FeeStructureStandardId))
+				.Select(assignment => assignment.FeeStructureStandardId).Distinct())).ToHashSet();
+		}
 	}
 
 	private async Task UpdateVersionUsesAsync(

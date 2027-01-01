@@ -80,15 +80,6 @@ public class AdmissionInquiriesController(IAdmissionInquiryAppService service) :
 		[FromQuery] string? filter = null) =>
 		Result.Success(await service.GetAssignableCounsellorsAsync(admissionOfferingId, filter));
 
-	[HttpPost("{id:guid}/assign")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.Assign)]
-	public async Task<Result<AdmissionInquiryDto>> AssignCounsellorAsync(Guid id, AssignAdmissionCounsellorDto input) => Result.Success(await service.AssignCounsellorAsync(id, input));
-
-	[HttpPost("bulk/assign")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.Assign)]
-	public async Task<Result<BulkAdmissionInquiryResultDto>> BulkAssignCounsellorAsync(BulkAssignAdmissionInquiriesDto input) =>
-		Result.Success(await service.BulkAssignCounsellorAsync(input));
-
 	[HttpPost("{id:guid}/communications")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.Manage)]
 	public async Task<Result<AdmissionInquiryCommunicationResultDto>> CreateCommunicationAsync(

@@ -23,20 +23,25 @@ public class StudentRecordsEnrollmentScopeService(IUserScopeAccessService scopes
 	public async Task<IQueryable<StudentEnrollment>> GetQueryableAsync()
 	{
 		await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
-		var query = (await enrollments.GetQueryableAsync()).Where(e => e.TenantId == CurrentTenant.Id);
+		var query = await enrollments.GetQueryableAsync();
 		if (!CurrentTenant.Id.HasValue) return query.Where(_ => false);
 		var scope = await scopes.GetCurrentUserScopeAsync();
+		return ApplyEnrollmentScope(CurrentTenant.Id.Value, scope, query, await standards.GetQueryableAsync(),
+			await stages.GetQueryableAsync(), await mediums.GetQueryableAsync(), await boards.GetQueryableAsync());
+	}
+
+	internal static IQueryable<StudentEnrollment> ApplyEnrollmentScope(Guid tenantId, UserScopeContext scope,
+		IQueryable<StudentEnrollment> enrollments, IQueryable<Standard> standardQuery, IQueryable<EducationMediumStage> stageQuery,
+		IQueryable<EducationMedium> mediumQuery, IQueryable<EducationBoard> boardQuery)
+	{
+		var query = enrollments.Where(e => e.TenantId == tenantId);
 		if (scope.IsAdmin || scope.HasTenantWideScope()) return query;
 		if (!scope.HasAnyAccess) return query.Where(_ => false);
-		var standardQuery = await standards.GetQueryableAsync();
-		var stageQuery = await stages.GetQueryableAsync();
-		var mediumQuery = await mediums.GetQueryableAsync();
-		var boardQuery = await boards.GetQueryableAsync();
 		return from e in query
-			join s in standardQuery.Where(s => s.TenantId == CurrentTenant.Id) on e.StandardId equals (Guid?)s.Id
-			join stage in stageQuery.Where(s => s.TenantId == CurrentTenant.Id) on s.EducationMediumStageId equals stage.Id
-			join medium in mediumQuery.Where(m => m.TenantId == CurrentTenant.Id) on stage.EducationMediumId equals medium.Id
-			join board in boardQuery.Where(b => b.TenantId == CurrentTenant.Id) on medium.EducationBoardId equals board.Id
+			join s in standardQuery.Where(s => s.TenantId == tenantId) on e.StandardId equals (Guid?)s.Id
+			join stage in stageQuery.Where(s => s.TenantId == tenantId) on s.EducationMediumStageId equals stage.Id
+			join medium in mediumQuery.Where(m => m.TenantId == tenantId) on stage.EducationMediumId equals medium.Id
+			join board in boardQuery.Where(b => b.TenantId == tenantId) on medium.EducationBoardId equals board.Id
 			where scope.AcademicYearIds.Contains(e.AcademicYearId) &&
 				(scope.WildcardBoardAcademicYearIds.Contains(e.AcademicYearId) || scope.WildcardMediumBoardIds.Contains(board.Id) ||
 				 scope.WildcardMediumStageMediumIds.Contains(medium.Id) || scope.WildcardStandardMediumStageIds.Contains(stage.Id) ||

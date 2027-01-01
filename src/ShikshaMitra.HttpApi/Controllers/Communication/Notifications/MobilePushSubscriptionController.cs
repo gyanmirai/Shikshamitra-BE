@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -16,4 +17,8 @@ public class MobilePushSubscriptionController(IMobilePushSubscriptionAppService 
 	[HttpPost]
 	public Task<MobilePushSubscriptionDto> RegisterAsync([FromBody] RegisterMobilePushSubscriptionDto input, CancellationToken cancellationToken) =>
 		subscriptions.RegisterAsync(input, cancellationToken);
+
+	[HttpDelete("{installationId:guid}")]
+	public Task DisableAsync(Guid installationId, CancellationToken cancellationToken) =>
+		subscriptions.DisableAsync(installationId, cancellationToken);
 }

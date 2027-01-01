@@ -39,7 +39,7 @@ public class AdmissionInquiryAvailabilityService(
 			? result with { ConfigurationBlocker = validation } : result;
 	}
 
-	// Only shares a result already read in this scoped staff request. Public/write guards still use ReadCoreAsync.
+	// Use an immediately preceding, server-validated runtime result for the same offering and tenant.
 	internal static AdmissionInquiryAvailability ReadEvaluated(AdmissionOffering offering, AdmissionOfferingAvailability availability)
 	{
 		if (!availability.IsAvailable || offering.EntryMode == AdmissionEntryMode.DirectRegistration)

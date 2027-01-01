@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Volo.Abp.BackgroundJobs;
@@ -10,7 +11,7 @@ using Volo.Abp.MultiTenancy;
 namespace ShikshaMitra.Application.Communication;
 
 public sealed record AnnouncementEmailDeliveryArgs(Guid TenantId, Guid AnnouncementId, Guid AttemptId,
-	string? Subject, string Body, string? LinkUrl, string LanguageCode, bool IncludeDocuments);
+	string? Subject, string Body, string? LinkUrl, string LanguageCode, bool IncludeDocuments, Guid? RequestedBy = null);
 
 public sealed record AnnouncementEmailDeliveryReference(Guid TenantId, Guid AnnouncementId, Guid AttemptId, int AttemptNumber = 1);
 
@@ -25,13 +26,27 @@ public sealed record AnnouncementEmailBatchArgs(AnnouncementEmailDeliveryReferen
 public sealed class AnnouncementEmailBatchJob(IServiceScopeFactory scopes)
 	: AsyncBackgroundJob<AnnouncementEmailBatchArgs>, ITransientDependency
 {
+	internal const int MaxParallelSends = 5;
+
 	public override Task ExecuteAsync(AnnouncementEmailBatchArgs args) => DispatchBatchesAsync(args.Deliveries, DispatchAsync);
 
 	internal static async Task DispatchBatchesAsync(IEnumerable<AnnouncementEmailDeliveryReference> deliveries,
 		Func<AnnouncementEmailDeliveryReference, Task> dispatch)
 	{
+		using var concurrency = new SemaphoreSlim(MaxParallelSends);
 		foreach (var batch in AnnouncementEmailBatchArgs.CreateBatches(deliveries.Distinct()))
-			await Task.WhenAll(batch.Deliveries.Select(dispatch));
+			await Task.WhenAll(batch.Deliveries.Select(async reference =>
+			{
+				await concurrency.WaitAsync();
+				try
+				{
+					await dispatch(reference);
+				}
+				finally
+				{
+					concurrency.Release();
+				}
+			}));
 	}
 
 	private async Task DispatchAsync(AnnouncementEmailDeliveryReference args)

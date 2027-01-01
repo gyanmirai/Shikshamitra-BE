@@ -6,6 +6,7 @@ using ShikshaMitra.Finance.Accounts.Settings.Dtos;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Entities;
+using Volo.Abp.Validation;
 using Xunit;
 
 namespace ShikshaMitra.Finance.Settings;
@@ -26,6 +27,10 @@ public partial class SettingsTableFilters_Tests
 			Document = new BankAccountDocumentUpload { FileName = "proof.pdf", Content = [1, 2, 3, 4] }
 		};
 		await Should.ThrowAsync<UserFriendlyException>(() => service.CreateAsync(year, input));
+		input.Document.Content = [];
+		await Should.ThrowAsync<UserFriendlyException>(() => service.CreateAsync(year, input));
+		input.Document.Content = new byte[5 * 1024 * 1024 + 1];
+		await Should.ThrowAsync<AbpValidationException>(() => service.CreateAsync(year, input));
 		input.Document.Content = bytes;
 		var bank = await service.CreateAsync(year, input);
 		bank.Document.ShouldNotBeNull().FileName.ShouldBe("proof.pdf");

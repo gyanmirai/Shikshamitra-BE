@@ -1,7 +1,5 @@
 using System;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
-using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Finance.Fees.Collections;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -15,8 +13,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 [RemoteService(false)]
 public class AdmissionPaymentCompletionReader(
 	IRepository<AdmissionApplicationStageInstance, Guid> stages,
-	IAdmissionFinanceIntegration finance,
-	IAdmissionFeeCollectionAppService collections) : ApplicationService, ITransientDependency
+	IAdmissionFinanceIntegration finance) : ApplicationService, ITransientDependency
 {
 	public async Task<AdmissionPaymentCompletionDto?> ReadAsync(AdmissionFeeSelectionContext context)
 	{
@@ -45,23 +42,23 @@ public class AdmissionPaymentCompletionReader(
 		{
 			// Includes all installments, concessions, pending verification, charges and late fees.
 			// False also covers missing/unprepared data; zero is never inferred from a missing balance.
-			if (await finance.IsSettledForOnboardingAsync(application.Id))
+			var progress = await finance.ReadPaymentProgressAsync(application.Id);
+			if (progress.IsSettled)
 			{
 				result.Status = "financeCleared";
 				result.CanComplete = active;
 				result.Blocker = null;
 				return result;
 			}
-			if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View))
+			if (progress.CanReadCollection)
 			{
-				var summary = await collections.GetSummaryAsync(application.Id);
-				if (summary.AccountId.HasValue && summary.ConfirmedPaidAmount > 0m)
+				if (progress.ConfirmedPaidAmount > 0m)
 				{
 					result.Status = "partiallyPaid";
 					result.CanComplete = active;
 					result.Blocker = null;
 				}
-				else if (summary.PendingVerificationAmount > 0m) result.Status = "pendingVerification";
+				else if (progress.PendingVerificationAmount > 0m) result.Status = "pendingVerification";
 			}
 			else
 				result.Blocker = "Finance collection view access is required to verify a partial payment. Ask an authorized staff member to continue.";

@@ -18,7 +18,7 @@ public partial class AttendanceRegisterRowReader(
 	HrEmployeeScopeQueryService hrEmployeeScopeQueryService,
 	AttendanceRegisterLookupReader lookupReader,
 	IAttendanceSummaryCalendarReader summaryCalendar,
-	AttendanceCaptureModeReadLookupReader captureModes,
+	Lazy<AttendanceCaptureModeReadLookupReader> captureModes,
 	AttendanceRegisterRowProjectionBuilder rowProjectionBuilder,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
@@ -131,7 +131,7 @@ public partial class AttendanceRegisterRowReader(
 		{
 			captureModeLookup = report != null
 				? await ResolveMissingPunchCaptureModesAsync(attendanceByEmployeeDate.Values)
-				: await captureModes.ResolveForDatesAsync(employeeIds, dates);
+				: await captureModes.Value.ResolveForDatesAsync(employeeIds, dates);
 		}
 		if (employees.Count == 0) return new(employeeIds, dates, [], summaries);
 
@@ -184,7 +184,7 @@ public partial class AttendanceRegisterRowReader(
 	{
 		var candidates = attendance.Where(IsIncomplete).ToList();
 		if (candidates.Count == 0) return Task.FromResult(new Dictionary<(Guid, DateOnly), AttendanceCaptureMode>());
-		return captureModes.ResolveForDatesAsync(
+		return captureModes.Value.ResolveForDatesAsync(
 			candidates.Select(row => row.EmployeeId), candidates.Select(row => row.AttendanceDate));
 	}
 }

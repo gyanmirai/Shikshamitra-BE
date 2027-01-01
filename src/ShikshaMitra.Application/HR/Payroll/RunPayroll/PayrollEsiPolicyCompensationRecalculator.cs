@@ -14,8 +14,8 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public class PayrollEsiPolicyCompensationRecalculator(IRepository<SalaryStructureTemplateVersion, Guid> templates,
-	IProvidentFundRepository providentFund, IProfessionalTaxRepository professionalTax) : ITransientDependency
+public class PayrollEsiPolicyCompensationRecalculator(Lazy<IRepository<SalaryStructureTemplateVersion, Guid>> templates,
+	Lazy<IProvidentFundRepository> providentFund, Lazy<IProfessionalTaxRepository> professionalTax) : ITransientDependency
 {
 	public async Task RecalculateAsync(IReadOnlyDictionary<Guid, PayrollCompensationRevisionResolution> compensation,
 		IReadOnlyDictionary<Guid, PayrollEsiStatutoryContext> contexts,
@@ -26,11 +26,12 @@ public class PayrollEsiPolicyCompensationRecalculator(IRepository<SalaryStructur
 			HasPolicyVersionChange(x.Revision, contexts[x.Revision.EmployeeId].Rule.Id)).ToList();
 		if (changed.Count == 0) return;
 		var templateIds = changed.Select(x => x.Revision.SourceSalaryTemplateVersionId!.Value).Distinct().ToArray();
-		var sources = (await templates.GetListAsync(x => Enumerable.Contains(templateIds, x.Id))).ToDictionary(x => x.Id);
+		var sources = (await templates.Value.GetListAsync(x => Enumerable.Contains(templateIds, x.Id))).ToDictionary(x => x.Id);
 		var pfIds = changed.Where(x => !pfHandledExternally && x.Revision.PfRuleId.HasValue)
 			.Select(x => x.Revision.PfRuleId!.Value).Distinct().ToArray();
-		var pfRules = (await providentFund.GetListAsync(x => Enumerable.Contains(pfIds, x.Id))).ToDictionary(x => x.Id);
-		var tax = await professionalTax.GetByJurisdictionAsync(month);
+		Dictionary<Guid, ProvidentFund> pfRules = pfIds.Length == 0 ? [] :
+			(await providentFund.Value.GetListAsync(x => Enumerable.Contains(pfIds, x.Id))).ToDictionary(x => x.Id);
+		var tax = await professionalTax.Value.GetByJurisdictionAsync(month);
 		foreach (var item in changed)
 		{
 			var revision = item.Revision;

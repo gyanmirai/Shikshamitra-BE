@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -14,13 +14,26 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public partial class AttendanceRegisterLookupReader(
 	IRepository<EducationMediumStage, Guid> mediumStageRepository,
 	IAbpLazyServiceProvider services,
-	StaffHolidayReader staffHolidays,
-	IRepository<Employee, Guid> employeeRepository,
+	Lazy<StaffHolidayReader> staffHolidays,
+	Lazy<IRepository<Employee, Guid>> employeeRepository,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
 	// Summary reads with no possible holidays never need the policy graph.
 	private HrAttendanceWorkCalendarResolver Calendars => services.LazyGetRequiredService<HrAttendanceWorkCalendarResolver>();
+
+	internal async Task<HashSet<Guid>> GetYearStageIdsAsync(List<Guid> assignedIds, Guid academicYearId)
+	{
+		if (assignedIds.Count == 0) return [];
+
+		// Only the directory maps both parents. Let EF join them without resolving
+		// a separate repository for each level of the academic hierarchy.
+		var directory = services.LazyGetRequiredService<IEmployeeDirectoryReader<EducationMediumStage>>();
+		var stages = await directory.GetQueryableAsync();
+		var query = stages.Where(stage => assignedIds.Contains(stage.Id)
+			&& stage.EducationMedium.EducationBoard.AcademicYearId == academicYearId);
+		return (await asyncExecuter.ToListAsync(query.Select(stage => stage.Id))).ToHashSet();
+	}
 
 	internal async Task<Dictionary<Guid, string>> BuildStageNameLookupAsync(IEnumerable<Guid> stageIds)
 	{

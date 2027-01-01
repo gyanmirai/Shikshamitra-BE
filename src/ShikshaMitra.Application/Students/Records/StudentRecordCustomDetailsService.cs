@@ -112,7 +112,15 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 		ValidateAndNormalizeCoreAsync(studentId, payload, recordedSourceSet, registrationForm, null);
 	internal Task<string> ValidateAndNormalizeAsync(Guid studentId, JsonElement payload, StudentRecordRegistrationReadScope scope, bool recordedSourceSet = false, bool registrationForm = false) =>
 		ValidateAndNormalizeCoreAsync(studentId, payload, recordedSourceSet, registrationForm, scope);
-	private async Task<string> ValidateAndNormalizeCoreAsync(Guid studentId, JsonElement payload, bool recordedSourceSet, bool registrationForm, StudentRecordRegistrationReadScope? scope)
+	internal Task<string> ValidateAndNormalizePreparedFormAsync(Guid studentId, JsonElement payload, StudentRecordRegistrationReadScope scope,
+		List<StudentRecordRegistrationSourceDto> preparedSources)
+	{
+		// The inline command captured this authoritative form in its current Serializable transaction.
+		scope.RequireContext(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
+		return ValidateAndNormalizeCoreAsync(studentId, payload, false, true, scope, preparedSources: preparedSources);
+	}
+	private async Task<string> ValidateAndNormalizeCoreAsync(Guid studentId, JsonElement payload, bool recordedSourceSet, bool registrationForm, StudentRecordRegistrationReadScope? scope, StudentRecordSectionReadScope? sections = null,
+		List<StudentRecordRegistrationSourceDto>? preparedSources = null)
 	{
 		await access.EnsureWritableAsync(studentId);
 		if (!registrationForm && await IsMaskedAsync(studentId)) throw new BusinessException("Students:Records:RestrictedFields");
@@ -120,8 +128,13 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 		try { input = JsonSerializer.Deserialize<StudentRecordCustomDetailsPayload>(payload.GetRawText(), StudentRecordPayloadService.JsonOptions)!; }
 		catch (JsonException) { throw new BusinessException("Students:Records:InvalidPayload"); }
 		if (input?.Sources == null || input.Sources.Any(x => x == null || x.Values == null)) throw new BusinessException("Students:Records:InvalidPayload");
-		var sources = await ReadCoreAsync(studentId, scope, includeOfferingLayout: registrationForm);
-		if (registrationForm) await LazyServiceProvider.LazyGetRequiredService<StudentRecordFormProjection>().PopulateAsync(studentId, sources, true);
+		var sources = preparedSources ?? await ReadCoreAsync(studentId, scope, sections, includeOfferingLayout: registrationForm);
+		if (registrationForm && preparedSources == null)
+		{
+			var projection = LazyServiceProvider.LazyGetRequiredService<StudentRecordFormProjection>();
+			if (sections == null) await projection.PopulateAsync(studentId, sources, true);
+			else await projection.PopulateAsync(studentId, sources, true, sections);
+		}
 		if (recordedSourceSet) sources = sources.Where(x => input.Sources.Any(p => p.SubmissionId == x.SubmissionId)).ToList();
 		if (sources.Count == 0 || input.Sources.Count != sources.Count || input.Sources.Select(x => x.SubmissionId).Distinct().Count() != sources.Count)
 			throw new BusinessException("Students:Records:InvalidCustomSource");
@@ -211,17 +224,28 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 	internal Task ApplyAsync(Guid studentId, string json, StudentRecordRegistrationReadScope scope, bool registrationForm = false) => ApplyCoreAsync(studentId, json, registrationForm, scope);
 	private async Task ApplyCoreAsync(Guid studentId, string json, bool registrationForm, StudentRecordRegistrationReadScope? scope)
 	{
-		// Revalidate captured provenance and server definitions at application time as well as request creation.
-		var normalized = await ValidateAndNormalizeCoreAsync(studentId, JsonSerializer.Deserialize<JsonElement>(json), true, registrationForm, scope);
-		var input = JsonSerializer.Deserialize<StudentRecordCustomDetailsPayload>(normalized, StudentRecordPayloadService.JsonOptions)!;
-		var sources = (await ReadCoreAsync(studentId, scope, includeOfferingLayout: registrationForm)).Where(x => input.Sources.Any(p => p.SubmissionId == x.SubmissionId)).ToList();
-		// Display redaction must never become stored current truth for fields this caller cannot edit.
-		var baselineValues = BaselineValues(sources);
-		if (registrationForm)
+		StudentRecordCustomDetailsPayload input;
+		List<StudentRecordRegistrationSourceDto> sources;
+		Dictionary<string, JsonElement> baselineValues;
+		var sections = registrationForm && scope != null && CurrentUnitOfWork is { } work
+			? new StudentRecordSectionReadScope(studentId, CurrentTenant.Id, CurrentUser.Id, work) : null;
+		using (sections != null ? access.BeginProfileRead(studentId) : null)
 		{
-			await LazyServiceProvider.LazyGetRequiredService<StudentRecordFormProjection>().PopulateAsync(studentId, sources, true);
-			await LazyServiceProvider.LazyGetRequiredService<StudentRecordFormMapping>().ApplyAsync(studentId, sources, input);
+			// Revalidate captured provenance and server definitions before the first profile write.
+			var normalized = await ValidateAndNormalizeCoreAsync(studentId, JsonSerializer.Deserialize<JsonElement>(json), true, registrationForm, scope, sections);
+			input = JsonSerializer.Deserialize<StudentRecordCustomDetailsPayload>(normalized, StudentRecordPayloadService.JsonOptions)!;
+			sources = (await ReadCoreAsync(studentId, scope, sections, includeOfferingLayout: registrationForm)).Where(x => input.Sources.Any(p => p.SubmissionId == x.SubmissionId)).ToList();
+			// Display redaction must never become stored current truth for fields this caller cannot edit.
+			baselineValues = BaselineValues(sources);
+			if (registrationForm)
+			{
+				var projection = LazyServiceProvider.LazyGetRequiredService<StudentRecordFormProjection>();
+				if (sections == null) await projection.PopulateAsync(studentId, sources, true);
+				else await projection.PopulateAsync(studentId, sources, true, sections);
+			}
 		}
+		if (registrationForm)
+			await LazyServiceProvider.LazyGetRequiredService<StudentRecordFormMapping>().ApplyAsync(studentId, sources, input);
 		var stored = await profiles.FindAsync(x => x.StudentId == studentId && x.TenantId == CurrentTenant.Id);
 		var values = stored == null ? baselineValues : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(stored.ValuesJson) ?? [];
 		foreach (var baseline in baselineValues) values.TryAdd(baseline.Key, baseline.Value);

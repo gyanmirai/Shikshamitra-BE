@@ -59,6 +59,29 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 	}
 
 	[Fact]
+	public async Task History_preserves_creator_names_page_totals_and_tenant_boundary()
+	{
+		using var school = BeginSchool();
+		var input = await SeedContextAsync();
+		var userId = GetRequiredService<ICurrentUser>().Id!.Value;
+		var term = await AddTermAsync(input, "History creator", version: 3);
+
+		var page = await _service.GetVersionHistoryAsync(term.Id, new() { SkipCount = 0, MaxResultCount = 1 });
+		page.TotalCount.ShouldBe(2);
+		page.Items.Single().CreatorId.ShouldBe(userId);
+		page.Items.Single().CreatedByName.ShouldBe($"filter-{userId:N}");
+		page.Items.Single().ChangeAction.ShouldBe("revision_created");
+
+		var emptyPage = await _service.GetVersionHistoryAsync(term.Id, new() { SkipCount = 2, MaxResultCount = 1 });
+		emptyPage.TotalCount.ShouldBe(2);
+		emptyPage.Items.ShouldBeEmpty();
+
+		using var otherSchool = BeginSchool();
+		var error = await Should.ThrowAsync<BusinessException>(() => _service.GetVersionHistoryAsync(term.Id, new()));
+		error.Code.ShouldBe(PaymentTermErrorCodes.NotFound);
+	}
+
+	[Fact]
 	public async Task List_preserves_version_selection_without_loading_installment_history()
 	{
 		using var school = BeginSchool();
@@ -69,6 +92,7 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 			using var reads = new FinanceSettingsReadCapture(db.Database.GetDbConnection());
 			var result = await _service.GetListAsync(input);
+			result.TotalCount.ShouldBe(1);
 			var item = result.Items.Single();
 			item.Id.ShouldBe(term.Id);
 			item.CurrentVersionNumber.ShouldBe(3);
@@ -79,6 +103,30 @@ public class PaymentTermListFilters_Tests : ShikshaMitraApplicationTestBase<Shik
 			item.InstallmentCount.ShouldBe(0);
 			reads.Commands.ShouldNotContain(sql => sql.Contains("CoverageStartDate", StringComparison.Ordinal),
 				"a term list needs installment counts, not historical schedule rows");
+			reads.Commands.ShouldNotContain(sql => sql.TrimStart().StartsWith("SELECT COUNT(*)", StringComparison.OrdinalIgnoreCase) &&
+				sql.Contains("Finance_PaymentTerms", StringComparison.OrdinalIgnoreCase),
+				"a nonempty list page carries its filtered count in the page query");
+		});
+	}
+
+	[Fact]
+	public async Task Template_preview_reads_board_dates_without_loading_the_academic_hierarchy()
+	{
+		using var school = BeginSchool();
+		var input = await SeedContextAsync();
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			using var reads = new FinanceSettingsReadCapture(db.Database.GetDbConnection());
+			var preview = await _service.PreviewTemplateAsync(new PreviewPaymentTermTemplateDto {
+				BoardId = input.BoardId!.Value, TemplateKind = PaymentTermTemplateKind.Annual
+			});
+			preview.Installments.Count.ShouldBe(1);
+			preview.Installments.Single().CoverageStartDate.ShouldBe(preview.BoardStartDate);
+			preview.Installments.Single().CoverageEndDate.ShouldBe(preview.BoardEndDate);
+			reads.Commands.ShouldContain(sql => sql.Contains("StartDate", StringComparison.Ordinal) && sql.Contains("EndDate", StringComparison.Ordinal));
+			reads.Commands.ShouldNotContain(sql => sql.Contains("EducationMedium", StringComparison.OrdinalIgnoreCase),
+				"template preview requires only the board's calendar dates");
 		});
 	}
 

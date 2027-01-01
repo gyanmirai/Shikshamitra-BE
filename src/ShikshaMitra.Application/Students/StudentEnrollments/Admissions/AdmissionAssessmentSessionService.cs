@@ -19,9 +19,14 @@ public class AdmissionAssessmentSessionService(
 	IRepository<AdmissionCycle, Guid> cycles,
 	AdmissionAssessmentAccessService access) : ApplicationService, ITransientDependency
 {
-	public async Task<List<AdmissionAssessmentScopeDto>> GetScopesAsync()
+	public Task<List<AdmissionAssessmentScopeDto>> GetScopesAsync() => GetScopesAsync(null);
+
+	internal async Task<List<AdmissionAssessmentScopeDto>> GetScopesAsync(Guid[]? selectedOfferingIds)
 	{
-		var offerings = await AsyncExecuter.ToListAsync(await access.GetScopedOfferingsAsync());
+		if (selectedOfferingIds is { Length: 0 }) return [];
+		var query = await access.GetScopedOfferingsAsync();
+		if (selectedOfferingIds != null) query = query.Where(item => Enumerable.Contains(selectedOfferingIds, item.Id));
+		var offerings = await AsyncExecuter.ToListAsync(query);
 		var standardIds = offerings.Select(item => item.StandardId).Distinct().ToArray();
 		var classQuery = await LazyServiceProvider.LazyGetRequiredService<IRepository<ShikshaMitra.TenantSettings.Standards.Standard, Guid>>().GetQueryableAsync();
 		var yearQuery = await LazyServiceProvider.LazyGetRequiredService<IRepository<ShikshaMitra.TenantSettings.AcademicYears.AcademicYear, Guid>>().GetQueryableAsync();
@@ -68,7 +73,7 @@ public class AdmissionAssessmentSessionService(
 			item.Scopes.Any(scope => scope.AdmissionOfferingId == offeringId && scope.WorkflowStageDefinitionId == definitionId) ||
 			!item.Scopes.Any() && item.AdmissionOfferingId == offeringId && item.WorkflowStageDefinitionId == definitionId));
 		await LazyServiceProvider.LazyGetRequiredService<AdmissionAssessmentSchedulingService>().EnrichReservationsAsync(rows);
-		var allowed = await GetScopesAsync();
+		var allowed = await GetScopesAsync(GetOfferingIds(rows));
 		return rows.OrderBy(item => item.StartsAt).Select(item =>
 		{
 			var dto = Map(item); dto.ScopeDetails = allowed.Where(scope => item.Supports(scope.AdmissionOfferingId, scope.WorkflowStageDefinitionId)).ToList();
@@ -77,6 +82,10 @@ public class AdmissionAssessmentSessionService(
 			dto.AdmissionOfferingId = offeringId; dto.WorkflowStageDefinitionId = definitionId; return dto;
 		}).ToList();
 	}
+
+	internal static Guid[] GetOfferingIds(IEnumerable<AdmissionAssessmentSession> rows) => rows
+		.SelectMany(row => row.Scopes.Select(scope => scope.AdmissionOfferingId).Append(row.AdmissionOfferingId))
+		.Distinct().ToArray();
 
 	public async Task<AdmissionAssessmentSessionDto> CreateAsync(AdmissionAssessmentSessionInput input)
 	{

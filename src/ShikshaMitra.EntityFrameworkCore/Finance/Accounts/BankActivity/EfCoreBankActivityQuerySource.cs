@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore;
@@ -10,11 +11,33 @@ namespace ShikshaMitra.Finance.Accounts.BankActivity;
 /// <summary>PostgreSQL reads authoritative evidence directly; no backfill, mutable header fallback, or second ledger.</summary>
 public class EfCoreBankActivityQuerySource(IDbContextProvider<ShikshaMitraDbContext> contexts) : IBankActivityQuerySource, ITransientDependency
 {
-	public async Task<IQueryable<BankActivityFact>> QueryAsync(Guid? tenantId, Guid academicYearId, Guid bankId)
+	public async Task<bool> MayHavePooledDepositsAsync(Guid? tenantId, Guid academicYearId)
 	{
 		var db = await contexts.GetDbContextAsync();
 		if (!db.Database.IsNpgsql()) throw new BusinessException(BankActivityErrorCodes.UnsupportedProvider);
-		return db.Database.SqlQuery<BankActivityFact>($$"""
+		// Check the entire authorized year conservatively because a historic deposit can refer to a
+		// different bank than the collection's current header. A false result proves no batch exists.
+		return await db.Database.SqlQuery<bool>($$"""
+SELECT EXISTS (
+ SELECT 1 FROM "Finance_CashCollections" c
+ WHERE c."TenantId" IS NOT DISTINCT FROM {{tenantId}} AND c."AcademicYearId"={{academicYearId}} AND NOT c."IsDeleted"
+ AND EXISTS (SELECT 1 FROM jsonb_object_keys(c."ExtraProperties"::jsonb) AS e(key)
+             WHERE e.key ~ '^BulkDeposit:[0-9a-f]{32}$')
+) AS "Value"
+""").SingleAsync();
+	}
+
+	public Task<IQueryable<BankActivityFact>> QueryAsync(Guid? tenantId, Guid academicYearId, Guid bankId)
+		=> QueryAsync(tenantId, academicYearId, bankId, includeBatchRollups: true);
+
+	public Task<IQueryable<BankActivityFact>> QueryConstituentMovementsAsync(Guid? tenantId, Guid academicYearId, Guid bankId)
+		=> QueryAsync(tenantId, academicYearId, bankId, includeBatchRollups: false);
+
+	private async Task<IQueryable<BankActivityFact>> QueryAsync(Guid? tenantId, Guid academicYearId, Guid bankId, bool includeBatchRollups)
+	{
+		var db = await contexts.GetDbContextAsync();
+		if (!db.Database.IsNpgsql()) throw new BusinessException(BankActivityErrorCodes.UnsupportedProvider);
+		FormattableString movements = $$"""
 SELECT * FROM (
 WITH tx AS (
  SELECT t.*,
@@ -130,6 +153,13 @@ WITH tx AS (
  FROM facts f LEFT JOIN bank_cash b ON b.deposit_id=f."DepositId"
 )
 SELECT * FROM shares
+""";
+		// Keep arguments parameterized. Only the fixed SQL for the optional aggregate rows is appended.
+		var sql = movements.Format + (includeBatchRollups ? "\n" + BatchRollups : "") + "\n) bank_activity";
+		return db.Database.SqlQuery<BankActivityFact>(FormattableStringFactory.Create(sql, movements.GetArguments()));
+	}
+
+	private const string BatchRollups = """
 UNION ALL
 SELECT 'cash-batch:' || replace("BatchId"::text,'-','') || ':' || "Panel", 'cash-deposit', "BatchId",
  NULL::uuid, NULL::uuid, NULL::uuid,
@@ -140,7 +170,5 @@ SELECT 'cash-batch:' || replace("BatchId"::text,'-','') || ':' || "Panel", 'cash
  "Panel", NULL::text, "BatchId", NULL::text
 FROM shares WHERE "BatchId" IS NOT NULL AND "BankConfirmationStatus"=1
 GROUP BY "BatchId", "Panel"
-) bank_activity
-""");
-	}
+""";
 }

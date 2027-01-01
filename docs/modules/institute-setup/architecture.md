@@ -119,6 +119,13 @@ Migration `20261014063540_AddShiftTenantIsolation` adds only `academic_ShiftMana
 | HTTP | `src/ShikshaMitra.HttpApi/Controllers/TenantSettings/SchoolIdentityController.cs` |
 | Cleanup | `src/ShikshaMitra.HttpApi.Host/BackgroundWorkers/SchoolIdentityDraftCleanupWorker.cs` |
 
+The signed-in header checks the current school on the host and then reads the school default on the resolved school connection.
+The [branding reader](../../../src/ShikshaMitra.EntityFrameworkCore/TenantSettings/SchoolIdentity/EfCoreSchoolBrandingReader.cs) shares the editor's profile and asset mappings in a separate read-only context.
+Only a custom logo or banner needs a second school query.
+The reader checks school ownership and image kind before the service evaluates the private ETag or opens a blob.
+Each request resolves the current selection so replacing or hiding an image takes effect on revalidation.
+Profile editing, document overrides and signatures continue through their existing permission and scope checks.
+
 Profiles are unique by tenant and scope key. Choices are bounded JSON; ABP owns profile concurrency stamps. Revision records preserve prior selections. Immutable asset metadata points to tenant-owned blobs. Retention and cleanup-reservation flags are concurrency tokens; conditional SQL claims prevent cleanup from racing saved references.
 
 The profile repository maps a concurrent first-insert violation of the tenant/scope unique index to a concurrency conflict. Unrelated database failures retain their original classification. History resolves creator usernames in one bounded tenant-filtered projection.

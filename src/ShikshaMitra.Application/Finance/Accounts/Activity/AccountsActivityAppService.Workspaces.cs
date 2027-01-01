@@ -254,7 +254,14 @@ public partial class AccountsActivityAppService
                     line.Transaction.CategoryNameSnapshot ?? category.Name }).Distinct());
             options.AddRange(depositCategories.Select(x => new AccountsCategoryOptionDto(x.Id, x.Label)));
         }
-        combined = WithWorkspaceStudents(combined, profiles);
+        var search = input.Search?.Trim().ToLowerInvariant();
+        // Profile data is needed before paging only when a column filter or
+        // sort uses it. Otherwise hydrate the authorized register page in one batch.
+        var needsProfileBeforePaging =
+            sortBy is "studentIdentity" or "grNumber" or "rollNumber" or "classDivision" ||
+            tableQuery.Filters.Any(f => f.Column is "studentIdentity" or "grNumber" or "rollNumber" or "classDivision");
+        if (needsProfileBeforePaging)
+            combined = WithWorkspaceStudents(combined, profiles);
         var allMonths = !input.Month.HasValue;
         combined = combined.Where(x => x.Date >= period.StartUtc &&
             (x.Date < period.EndUtc || (allMonths && (x.Source == "Cash deposit" || x.Source == "Payroll"))));
@@ -277,10 +284,23 @@ public partial class AccountsActivityAppService
         if (tableQuery.Filters.Any(f => f.Column == "counterparty"))
             combined = combined.Where(x => x.Source == "Income" || x.Source == "Expense" || x.Source == "Cash deposit" || x.Source == "Payroll");
         combined = rowFilters.Apply(combined, WorkspaceFields);
-        var search = input.Search?.Trim().ToLowerInvariant();
-        if (!string.IsNullOrEmpty(search)) combined = combined.Where(x => x.Reference.ToLower().Contains(search) ||
-            x.StudentName.ToLower().Contains(search) || x.GrNumber.ToLower().Contains(search) ||
-            x.CategoryName.ToLower().Contains(search) || x.BankLabel.ToLower().Contains(search) || x.Counterparty.ToLower().Contains(search));
+        if (!string.IsNullOrEmpty(search))
+        {
+            if (needsProfileBeforePaging)
+                combined = combined.Where(x => x.Reference.ToLower().Contains(search) ||
+                    x.StudentName.ToLower().Contains(search) || x.GrNumber.ToLower().Contains(search) ||
+                    x.CategoryName.ToLower().Contains(search) || x.BankLabel.ToLower().Contains(search) || x.Counterparty.ToLower().Contains(search));
+            else
+            {
+                var matchingGrStudents = students.Where(student =>
+                    (student.GrNumber ?? (student.GrNo.HasValue ? student.GrNo!.Value.ToString() : ""))
+                        .ToLower().Contains(search)).Select(student => student.Id);
+                combined = combined.Where(x => x.Reference.ToLower().Contains(search) ||
+                    x.StudentName.ToLower().Contains(search) ||
+                    (x.StudentId.HasValue && matchingGrStudents.Contains(x.StudentId.Value)) ||
+                    x.CategoryName.ToLower().Contains(search) || x.BankLabel.ToLower().Contains(search) || x.Counterparty.ToLower().Contains(search));
+            }
+        }
         result.TotalCount = await AsyncExecuter.CountAsync(combined);
         var historical = historicalRows.Where(x => source == null || x.Source.ToLowerInvariant() == source).ToList();
         options.AddRange(historical.Where(x => x.CategoryId.HasValue).Select(x => new AccountsCategoryOptionDto(x.CategoryId!.Value, x.CategoryName)));
@@ -294,14 +314,32 @@ public partial class AccountsActivityAppService
              x.CategoryName.Contains(term, StringComparison.OrdinalIgnoreCase) || x.BankLabel.Contains(term, StringComparison.OrdinalIgnoreCase))).ToList();
         result.TotalCount += historical.Count;
         var ordered = OrderWorkspace(combined, sortBy, input.SortDescending);
-        if (historical.Count == 0)
+        if (result.TotalCount > 0 && historical.Count == 0)
             rows.AddRange(await AsyncExecuter.ToListAsync(ordered.Skip((input.Page - 1) * input.PageSize).Take(input.PageSize)));
-        else
+        else if (historical.Count > 0)
         {
             rows.AddRange(await AsyncExecuter.ToListAsync(ordered.Take(checked(input.Page * input.PageSize))));
             rows.AddRange(OrderWorkspace(historical.AsQueryable(), sortBy, input.SortDescending).Take(input.Page * input.PageSize));
             rows = OrderWorkspace(rows.AsQueryable(), sortBy, input.SortDescending)
                 .Skip((input.Page - 1) * input.PageSize).Take(input.PageSize).ToList();
+        }
+        if (!needsProfileBeforePaging)
+        {
+            var pageStudentIds = rows.Where(row => row.StudentId.HasValue)
+                .Select(row => row.StudentId!.Value).Distinct().ToArray();
+            if (pageStudentIds.Length > 0)
+            {
+                var pageProfiles = (await AsyncExecuter.ToListAsync(profiles.Where(profile =>
+                    Enumerable.Contains(pageStudentIds, profile.Id)))).ToDictionary(profile => profile.Id);
+                foreach (var row in rows)
+                {
+                    if (row.StudentId is not { } studentId || !pageProfiles.TryGetValue(studentId, out var profile))
+                        continue;
+                    row.GrNumber = profile.GrNumber;
+                    row.RollNumber = profile.RollNumber;
+                    row.ClassDivision = profile.ClassDivision;
+                }
+            }
         }
         result.Categories = options.DistinctBy(x => x.Id).OrderBy(x => x.Label).ToList();
         result.Items = rows.Select(x => new AccountsActivityRowDto

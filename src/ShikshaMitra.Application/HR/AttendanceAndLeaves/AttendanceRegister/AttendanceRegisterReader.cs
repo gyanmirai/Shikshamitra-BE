@@ -20,7 +20,7 @@ public partial class AttendanceRegisterReader(
 	HrUserScopeAccessService hrScopeAccessService,
 	AttendanceLockReader lockReader,
 	AttendanceRegisterRowReader rowReader,
-	AttendanceRegisterTimingReader timingReader,
+	Lazy<AttendanceRegisterTimingReader> timingReader,
 	IUserScopeResolutionRepository assignments,
 	IUnitOfWorkManager units,
 	ICurrentTenant currentTenant,
@@ -45,7 +45,7 @@ public partial class AttendanceRegisterReader(
 			.Take(maxResultCount)
 			.ToList();
 		var stageNames = await rowReader.Lookups.BuildStageNameLookupAsync(pageRows.Select(x => x.EducationMediumStageId).Where(x => x.HasValue).Select(x => x!.Value));
-		await timingReader.EnrichAsync(pageRows);
+		await timingReader.Value.EnrichAsync(pageRows);
 
 		return new AttendanceRegisterResponse
 		{

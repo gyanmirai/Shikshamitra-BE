@@ -81,6 +81,7 @@ public class StudentOnboardingDocumentAppService : ApplicationService, IStudentO
 	}
 
 	[Authorize(Permissions.Edit)]
+	[RemoteService(false)]
 	public async Task<StudentOnboardingDocumentsDto> UploadAsync(Guid caseId, StudentOnboardingDocumentUploadInput input)
 	{
 		var (onboarding, student) = await GetContextAsync(caseId);
@@ -95,12 +96,13 @@ public class StudentOnboardingDocumentAppService : ApplicationService, IStudentO
 		if (!onboarding.StudentEnrollmentId.HasValue) onboarding.RecordProgress(Clock.Now);
 		await cases.UpdateAsync(onboarding, autoSave: false);
 		await CurrentUnitOfWork!.SaveChangesAsync();
-		await onboardingService.RefreshReadinessAsync(onboarding.Id, onboarding.ConcurrencyStamp);
+		await onboardingService.RefreshReadinessStateAsync(onboarding.Id, onboarding.ConcurrencyStamp);
 		return await GetAsync(caseId);
 	}
 
 	[Authorize(Permissions.Waive)]
 	[Authorize(Permissions.Edit)]
+	[RemoteService(false)]
 	[Volo.Abp.Uow.UnitOfWork(true)]
 	public Task<StudentOnboardingDocumentsDto> OverrideAsync(Guid caseId, StudentOnboardingDocumentOverrideInput input) =>
 		throw new BusinessException(StudentOnboardingErrorCodes.InvalidStep).WithData("Reason", "Required documents must be verified. Overrides cannot satisfy activation.");

@@ -2,7 +2,10 @@
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using NSubstitute;
+using OpenIddict.Server;
+using OpenIddict.Validation;
 using ShikshaMitra.Diagnostics;
 using ShikshaMitra.HostTenants;
 using Volo.Abp.Identity;
@@ -22,17 +25,27 @@ public class AccessServiceWarmup_Tests
 		var links = Substitute.For<IIdentityLinkUserRepository, IDisposable>();
 		var grants = Substitute.For<IPermissionGrantRepository, IDisposable>();
 		var settings = Substitute.For<ISettingManagementStore, IDisposable>();
+		var server = Substitute.For<IOpenIddictServerDispatcher, IDisposable>();
+		var validation = Substitute.For<IOpenIddictValidationDispatcher, IDisposable>();
+		var serverOptions = Substitute.For<IOptionsMonitor<OpenIddictServerOptions>>();
+		var validationOptions = Substitute.For<IOptionsMonitor<OpenIddictValidationOptions>>();
 		await using var root = new ServiceCollection()
 			.AddScoped(_ => tenants)
 			.AddScoped(_ => units)
 			.AddScoped(_ => links)
 			.AddScoped(_ => grants)
 			.AddScoped(_ => settings)
+			.AddScoped(_ => server)
+			.AddScoped(_ => validation)
+			.AddSingleton(serverOptions)
+			.AddSingleton(validationOptions)
 			.BuildServiceProvider(validateScopes: true);
 
 		await AccessServiceWarmup.StartAsync(root);
 
-		foreach (var service in new object[] { tenants, units, links, grants, settings })
+		_ = serverOptions.Received(1).CurrentValue;
+		_ = validationOptions.Received(1).CurrentValue;
+		foreach (var service in new object[] { tenants, units, links, grants, settings, server, validation })
 			Assert.Equal(nameof(IDisposable.Dispose), Assert.Single(service.ReceivedCalls()).GetMethodInfo().Name);
 	}
 

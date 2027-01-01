@@ -9,6 +9,7 @@ namespace ShikshaMitra.HR.Payroll.Statutory;
 
 public interface IEsiStatutoryAppService : IApplicationService
 {
+	Task<EsiAttentionDto> GetAttentionAsync(string monthYear);
 	Task<StatutoryImpactPreviewDto> GetTablePopulationAsync(StatutoryImpactPreviewRequestDto input);
 	Task<StatutoryRuleVersionDto> GetCurrentRuleAsync(DateTime? effectiveOn = null);
 	Task<StatutoryEstablishmentDto> GetEstablishmentAsync();

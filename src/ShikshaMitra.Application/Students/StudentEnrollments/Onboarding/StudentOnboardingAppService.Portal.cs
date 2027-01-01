@@ -80,7 +80,7 @@ public partial class StudentOnboardingAppService
 				input.AccountType + "-account", false, $"{id:N}:{input.AccountType}-account");
 			await handoffRepository.InsertAsync(handoff, false);
 		}
-		var student = await studentRepository.GetWithDetailsAsync(item.StudentId)
+		var student = await studentRepository.GetCredentialsProfileAsync(item.StudentId, trackChanges: true)
 			?? throw PortalInvalid("Student record is unavailable.");
 		if (input.AccountType == "guardian" && !StudentPortalOwnerSelection.Relationships(student.FamilyDetail).Contains(input.Relationship))
 			throw PortalInvalid("Choose the current saved Father, Mother or Guardian profile.");
@@ -163,7 +163,7 @@ public partial class StudentOnboardingAppService
 		// A portal link is a local access handoff. Re-evaluate the requested account
 		// handoffs immediately; credential delivery still follows the saved timing.
 		await RefreshProvisioningAsync(item);
-		return (await MapPortalLinksAsync([link]))[0];
+		return MapPortalLink(link, student, user);
 	}
 
 	[Authorize]
@@ -180,13 +180,18 @@ public partial class StudentOnboardingAppService
 			var user = await identityUserRepository.FindAsync(link.UserId);
 			var student = await studentRepository.FindAsync(link.StudentId);
 			if (user == null || student == null) continue;
-			result.Add(new StudentPortalAccountDto { StudentId = student.Id, UserId = user.Id,
-				StudentName = string.Join(" ", new[] { student.FirstName, student.LastName }.Where(x => !string.IsNullOrWhiteSpace(x))),
-				AccountType = link.AccountType, Relationship = link.Relationship, Email = user.Email,
-				EmailConfirmed = user.EmailConfirmed, IsActive = user.IsActive });
+			result.Add(MapPortalLink(link, student, user));
 		}
 		return result;
 	}
+
+	private static StudentPortalAccountDto MapPortalLink(StudentPortalAccountLink link, Student student, IdentityUser user) => new()
+	{
+		StudentId = student.Id, UserId = user.Id,
+		StudentName = string.Join(" ", new[] { student.FirstName, student.LastName }.Where(x => !string.IsNullOrWhiteSpace(x))),
+		AccountType = link.AccountType, Relationship = link.Relationship, Email = user.Email,
+		EmailConfirmed = user.EmailConfirmed, IsActive = user.IsActive
+	};
 
 	// Use the same current profile fields as ProvisionPortalAccountAsync, never admission snapshots.
 	private static IReadOnlyList<StudentPortalAccountOwnerDto> MapPortalAccountOwners(Student student)

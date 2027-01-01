@@ -15,6 +15,7 @@ using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Collections;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.Standards;
 using ConcessionTypeEntity = ShikshaMitra.Finance.Fees.Settings.ConcessionTypes.ConcessionType;
 using ConcessionRequestEntity = ShikshaMitra.Finance.Fees.ConcessionRequests.ConcessionRequest;
@@ -41,6 +42,8 @@ public class FeeSettingsReadPerformance_Tests(ITestOutputHelper output) : Shiksh
 				db.Set<Standard>().AsTracking(), db.Set<FeeStructure>().AsTracking(), CancellationToken.None);
 			await ConcessionTypeAppService.PrepareListPlansAsync(db.Set<ConcessionTypeEntity>().AsTracking(),
 				db.Set<ConcessionRequestEntity>().AsTracking(), CancellationToken.None);
+			await ConcessionTypeAppService.PrepareCreatePlanAsync(db.Set<AcademicYear>().AsTracking(),
+				db.Set<ConcessionTypeEntity>().AsTracking(), CancellationToken.None);
 			await ChargeCategoryAppService.PrepareListPlansAsync(db.Set<ChargeCategory>().AsTracking(),
 				db.Set<TransactionCategory>().AsTracking(), db.Set<AccountHead>().AsTracking(), CancellationToken.None);
 			reads.Count.ShouldBe(0, "startup prepares query expressions without querying school records");

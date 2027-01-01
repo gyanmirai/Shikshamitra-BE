@@ -51,10 +51,23 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 		foreach (var item in items) result.Add(await MapAsync(item, context));
 		return new(total, result);
 	}
-	public async Task<StudentRecordTransitionDto> GetAsync(Guid id) => await MapAsync(await GetScopedAsync(id));
+	public async Task<StudentRecordTransitionDto> GetAsync(Guid id)
+	{
+		var item = await LoadTransitionAsync(id);
+		using var profileRead = access.BeginProfileRead(item.StudentId);
+		await EnsureScopedAsync(item);
+		return await MapAsync(item);
+	}
+	private Task<StudentRecordTransition> LoadTransitionAsync(Guid id) =>
+		transitions.GetAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id);
 	private async Task<StudentRecordTransition> GetScopedAsync(Guid id)
 	{
-		var item = await transitions.GetAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id);
+		var item = await LoadTransitionAsync(id);
+		await EnsureScopedAsync(item);
+		return item;
+	}
+	private async Task EnsureScopedAsync(StudentRecordTransition item)
+	{
 		await access.EnsureReadableAsync(item.StudentId);
 		if (!item.SourceEnrollmentId.HasValue)
 		{
@@ -71,7 +84,6 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 		var placement = JsonSerializer.Deserialize<StudentRecordTransitionInput>(item.InputJson)!;
 		if (placement.TargetStandardId.HasValue) await scope.EnsureCanAccessStandardAsync(placement.TargetStandardId.Value, "transition target class");
 		if (placement.TargetDivisionId.HasValue) await scope.EnsureCanAccessDivisionAsync(placement.TargetDivisionId.Value, "transition target division");
-		return item;
 	}
 	private sealed record TransitionListReadContext(Dictionary<Guid, StudentRecordsAccess> Records,
 		Dictionary<Guid, StudentRecordsPolicy> YearPolicies, List<string> Roles,

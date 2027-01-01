@@ -17,6 +17,33 @@ public partial class MobileAcademicAppService_Tests
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
+	public Task Transport_stop_change_requires_a_future_school_date(bool parent) => WithUnitOfWorkAsync(async () =>
+	{
+		var tenantId = Guid.NewGuid();
+		using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var fixture = await Seed(tenantId, parent);
+		using var identity = SignIn(fixture.User.Id);
+		var transport = GetRequiredService<IMobileTransportAppService>();
+		var school = await transport.GetContextAsync(fixture.Student.Id, fixture.Year.Id);
+		var input = new MobileTransportRequestInput
+		{
+			ApplicationType = "StopChange", Service = "Pickup", ClientRequestKey = Guid.NewGuid(),
+			PickupLocation = new("New stop", null, null, null, null, null)
+		};
+		foreach (var date in new[] { school.SchoolDate.AddDays(-1), school.SchoolDate })
+		{
+			input.RequestedStartDate = date;
+			(await Should.ThrowAsync<BusinessException>(() => transport.CreateRequestAsync(fixture.Student.Id, fixture.Year.Id, input)))
+				.Code.ShouldBe(TransportErrorCodes.ApplicationDateInvalid);
+		}
+		input.RequestedStartDate = school.SchoolDate.AddDays(1);
+		(await Should.ThrowAsync<BusinessException>(() => transport.CreateRequestAsync(fixture.Student.Id, fixture.Year.Id, input)))
+			.Code.ShouldBe(TransportErrorCodes.MemberNotFound);
+	});
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
 	public Task Transport_manual_request_is_owned_idempotent_and_preserves_separate_locations(bool parent) => WithUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid();

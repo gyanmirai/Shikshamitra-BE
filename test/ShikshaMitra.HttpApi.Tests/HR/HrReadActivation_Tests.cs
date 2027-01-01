@@ -12,6 +12,7 @@ using ShikshaMitra.Controllers.HR.Payroll;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Dashboard;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Onboarding;
@@ -58,6 +59,12 @@ public class HrReadActivation_Tests(ShikshaMitraApiTestFactory factory)
 	[InlineData(typeof(ITeacherPerformancePilotAppService), typeof(IRepository<TeacherPilotCommandReceipt, Guid>))]
 	[InlineData(typeof(ISchoolCpdAppService), typeof(IRepository<SchoolCpdSession, Guid>))]
 	[InlineData(typeof(IHRAttendanceDashboardAppService), typeof(EmployeeShiftResolver))]
+	[InlineData(typeof(IHRDashboardAppService), typeof(IRepository<PayrollPolicy, Guid>))]
+	[InlineData(typeof(IHRDashboardAppService), typeof(IRepository<WorkCalendarPolicy, Guid>))]
+	[InlineData(typeof(IHRDashboardAppService), typeof(IRepository<EmployeeApplication, Guid>))]
+	[InlineData(typeof(ITakeAttendanceAppService), typeof(TakeAttendanceSaveWorkflow))]
+	[InlineData(typeof(Setup.IHrSetupReadinessAppService), typeof(Setup.HrSetupPolicyReadinessReader))]
+	[InlineData(typeof(Setup.IHrSetupReadinessAppService), typeof(Setup.HrSetupPayrollReadinessReader))]
 	[InlineData(typeof(IHrDeliveryAppService), typeof(HrDeliveryRetryService))]
 	[InlineData(typeof(IHrNotificationSettingsAppService), typeof(HrNotificationDefaults))]
 	[InlineData(typeof(INotificationInboxAppService), typeof(IRepository<LessonPlan, Guid>))]
@@ -81,6 +88,11 @@ public class HrReadActivation_Tests(ShikshaMitraApiTestFactory factory)
 	[InlineData(typeof(IProvidentFundAppService), typeof(PayrollStatutoryRuleInvalidator))]
 	[InlineData(typeof(ISalarySlipAppService), typeof(SalarySlipPdfWorkflow))]
 	[InlineData(typeof(IPayslipDocumentAppService), typeof(PayslipCommandReceipts))]
+	[InlineData(typeof(IPayslipSettingsAppService), typeof(IPayrollInputRevisionStore))]
+	[InlineData(typeof(IPayslipSettingsAppService), typeof(SalarySlipAccessService))]
+	[InlineData(typeof(IPayslipSettingsAppService), typeof(PayslipLogoService))]
+	[InlineData(typeof(IPayslipSettingsAppService), typeof(PayslipPdfService))]
+	[InlineData(typeof(IPayslipSettingsAppService), typeof(ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityDocumentService))]
 	[InlineData(typeof(IPayslipDeliveryAppService), typeof(PayslipIssuanceService))]
 	[InlineData(typeof(ISalaryTemplateAppService), typeof(SalaryTemplateCalculationService))]
 	[InlineData(typeof(ISalaryTemplateAppService), typeof(IRepository<SalaryStructureTemplate, Guid>))]
@@ -88,6 +100,13 @@ public class HrReadActivation_Tests(ShikshaMitraApiTestFactory factory)
 	[InlineData(typeof(ISalaryTemplateReadStore), typeof(IRepository<SalaryStructureTemplate, Guid>))]
 	[InlineData(typeof(ISalaryPaymentAppService), typeof(EmployeeBankAudit))]
 	[InlineData(typeof(ICompensationRevisionAppService), typeof(PayrollSnapshotReviewInvalidator))]
+	[InlineData(typeof(ICompensationRevisionAppService), typeof(SalaryTemplateEsiContextResolver))]
+	[InlineData(typeof(IEmployeeStatusAppService), typeof(SalaryTemplateEsiContextResolver))]
+	[InlineData(typeof(IEmployeeStatusAppService), typeof(EmployeeExitRecorder))]
+	[InlineData(typeof(IEmployeeStatusAppService), typeof(EmployeeAccountExit))]
+	[InlineData(typeof(IEmployeeStatusAppService), typeof(EmployeeManager))]
+	[InlineData(typeof(IEmployeeStatusAppService), typeof(EmployeeLifecycleLock))]
+	[InlineData(typeof(IEmployeeStatusAppService), typeof(ShikshaMitra.Library.Clearance.LibraryStaffClearanceReader))]
 	[InlineData(typeof(IEmployeeSalaryStructureAppService), typeof(EmployeeSalaryStructureUpdateWorkflow))]
 	public void Read_activation_keeps_interception_without_constructing_unrelated_dependencies(Type contract, Type unrelated)
 	{
@@ -158,6 +177,14 @@ public class HrReadActivation_Tests(ShikshaMitraApiTestFactory factory)
 		Assert.True(preview.Summary.CanActivate);
 		Assert.Equal("DISABLED", preview.PreviewFingerprint);
 		await unit.CompleteAsync();
+	}
+
+	[Fact]
+	public void Empty_submission_summary_does_not_activate_detail_or_issuance_services()
+	{
+		using var scope = Without(typeof(PayrollSubmissionReader), typeof(IPayrollInputRevisionStore),
+			typeof(IRepository<PayrollSubmissionEmployee, Guid>));
+		scope.Resolve<PayrollSubmissionHistory>();
 	}
 
 	[Fact]

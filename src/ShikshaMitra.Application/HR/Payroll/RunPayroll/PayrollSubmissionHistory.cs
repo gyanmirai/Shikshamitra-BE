@@ -12,11 +12,11 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 /// <summary>Page complete authorized batches and summarize their live decisions independently of command processing.</summary>
 public class PayrollSubmissionHistory(
 	PayrollApprovalAccess access,
-	PayrollSubmissionReader reader,
+	Lazy<PayrollSubmissionReader> reader,
 	IRepository<PayrollSubmission, Guid> submissions,
-	IRepository<PayrollSubmissionEmployee, Guid> submissionRows,
+	Lazy<IRepository<PayrollSubmissionEmployee, Guid>> submissionRows,
 	PayrollAcademicYearScopeResolver academicYears,
-	IPayrollInputRevisionStore revisions,
+	Lazy<IPayrollInputRevisionStore> revisions,
 	IAsyncQueryableExecuter queries) : ITransientDependency
 {
 	internal async Task<List<PayrollSubmissionDto>> GetListAsync(PayrollPreviewMonthInput input) =>
@@ -36,7 +36,6 @@ public class PayrollSubmissionHistory(
 		var actor = access.ActorId;
 		var tenant = access.TenantId;
 		using var history = submissions.DisableTracking();
-		using var tracking = submissionRows.DisableTracking();
 		var query = (await submissions.GetQueryableAsync()).Where(x => x.TenantId == tenant &&
 			x.Month == period && x.AcademicYearId == academicYear);
 		if (page?.SectionsOnly == true) query = query.Where(x => x.StageId != null);
@@ -48,7 +47,8 @@ public class PayrollSubmissionHistory(
 			query = query.Where(x => x.SubmitterId == actor || x.ApproverId == actor ||
 				(x.ReviewerRoleId.HasValue && Enumerable.Contains(roleIds, x.ReviewerRoleId.Value)));
 		var setting = manager && summaryOnly ? null : await access.ReadSettingsAsync();
-		var employees = (await submissionRows.GetQueryableAsync()).Where(x => x.TenantId == tenant);
+		using var tracking = submissionRows.Value.DisableTracking();
+		var employees = (await submissionRows.Value.GetQueryableAsync()).Where(x => x.TenantId == tenant);
 		var selected = new List<(PayrollSubmission Batch, PayrollSubmissionRoles Roles)>();
 		var latest = new HashSet<(Guid Cycle, Guid? Stage)>();
 		var locating = page?.FocusId != null;
@@ -93,7 +93,7 @@ public class PayrollSubmissionHistory(
 						(canSubmit ??= await access.CanAsync(actor, Permission.View, Permission.Submit));
 					if (batch.StageId is { } stage && batch.ReviewerRoleId is { } role)
 					{
-						approver = academicYear.HasValue && roleIds.Contains(role) && reader.IsSectionReviewer(batch, actor, setting) &&
+						approver = academicYear.HasValue && roleIds.Contains(role) && access.IsSectionReviewer(batch, actor, setting) &&
 							(canReview ??= await access.HasSectionReviewPermissionAsync(actor));
 						if (submitter || approver)
 						{
@@ -149,18 +149,18 @@ public class PayrollSubmissionHistory(
 		var items = new List<PayrollSubmissionDto>(selected.Count);
 		var sectionSalary = selected.Any(x => x.Batch.StageId.HasValue) && await access.CanAsync(access.ActorId, Permission.View);
 		var revision = selected.Any(x => x.Batch.State == PayrollSubmission.Pending)
-			? await revisions.ReadMonthAsync(period) : Guid.Empty;
+			? await revisions.Value.ReadMonthAsync(period) : Guid.Empty;
 		foreach (var group in selected.Chunk(100))
 		{
 			var pending = group.Where(x => x.Batch.State == PayrollSubmission.Pending).Select(x => x.Batch).ToList();
 			var pendingIds = pending.Where(x => x.InputRevision == revision).Select(x => x.Id).ToArray();
 			List<PayrollSubmissionEmployee> evidenceRows = pendingIds.Length == 0 ? [] : await queries.ToListAsync(
 				employees.Where(x => Enumerable.Contains(pendingIds, x.SubmissionId)));
-			var stale = await reader.ReadStaleAsync(pending, evidenceRows, revision);
+			var stale = await reader.Value.ReadStaleAsync(pending, evidenceRows, revision);
 			var labels = await access.GetSubmissionLabelsAsync(group.Select(x => x.Batch).ToList());
 			foreach (var (batch, roles) in group)
 			{
-				items.Add(await reader.DescribeAsync(batch, roles, setting, stale.Contains(batch.Id), sectionSalary, labels));
+				items.Add(await reader.Value.DescribeAsync(batch, roles, setting, stale.Contains(batch.Id), sectionSalary, labels));
 			}
 		}
 		return items;

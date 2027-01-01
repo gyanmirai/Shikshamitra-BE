@@ -209,6 +209,24 @@ public partial class TimetableClassReadPerformance_Tests : LessonPlanProgressTes
 		missing.UnoccupiedSlots.ShouldBe(-1);
 	}
 
+	[Fact]
+	public async Task Class_pdf_can_load_the_tenant_header_and_preserves_the_tenant_context()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (Tenant.Change(TenantId))
+			using (AsLessonPlanOwner())
+			{
+				await SeedReadAsync(true);
+				QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+				var pdf = await GetRequiredService<ITimetableAppService>()
+					.GetClasswiseTimetablePdfAsync(StandardId, DivisionId);
+				System.Text.Encoding.ASCII.GetString(pdf, 0, 5).ShouldBe("%PDF-");
+				Tenant.Id.ShouldBe(TenantId);
+			}
+		});
+	}
+
 	private async Task<ReadFixture> SeedReadAsync(bool configured)
 	{
 		await SeedContextAsync();

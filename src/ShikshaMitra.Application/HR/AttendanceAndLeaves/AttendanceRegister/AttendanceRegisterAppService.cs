@@ -23,11 +23,14 @@ public class AttendanceRegisterAppService(
 
 	public async Task<GroupedAttendanceRegisterResponse> GetGroupedAsync(GetGroupedAttendanceRegisterInput input)
 	{
-		if (input.IncludeDays || CurrentUnitOfWork?.Options.IsTransactional == true || !modelChoice.UseSummary())
+		// A single employee expansion can reuse the model selected by the roster.
+		// A direct detail request must not select a model for later summaries.
+		var useSummary = CurrentUnitOfWork?.Options.IsTransactional != true &&
+			(input.IncludeDays ? input.EmployeeId.HasValue && modelChoice.SummarySelected : modelChoice.UseSummary());
+		if (!useSummary)
 			return await registerReader.GetGroupedAsync(input);
 
 		// Keep this model local to the materialized response, including all its joins.
-		// Never split an existing transaction or move day details onto the summary model.
 		using var read = AttendanceSummaryRead.Begin(UnitOfWorkManager);
 		var page = await registerReader.GetGroupedAsync(input);
 		await read.CompleteAsync();

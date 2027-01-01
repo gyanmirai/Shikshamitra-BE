@@ -39,6 +39,23 @@ public partial class AdmissionFeeCollectionAppService : IAdmissionFinanceIntegra
         // tenant and application scope. Only the decision crosses this internal contract.
         var source = await ContextReader.GetAsync(applicationId);
         var account = await accounts.FindAsync(a => a.ApplicationId == applicationId && a.AcademicYearId == source.AcademicYearId);
+        return await IsSettledAsync(source, account);
+    }
+
+    // Both reads enforce the existing Finance/Student scope using the same source and account.
+    public async Task<AdmissionPaymentProgress> ReadPaymentProgressAsync(Guid applicationId)
+    {
+        var source = await ContextReader.GetAsync(applicationId);
+        var account = await accounts.FindAsync(a => a.ApplicationId == applicationId && a.AcademicYearId == source.AcademicYearId);
+        if (await IsSettledAsync(source, account)) return new(true, false);
+        if (!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View))
+            return new(false, false);
+        var summary = await ReadSummaryAsync(source, account);
+        return new(false, true, summary.AccountId.HasValue ? summary.ConfirmedPaidAmount : 0m, summary.PendingVerificationAmount);
+    }
+
+    private async Task<bool> IsSettledAsync(AdmissionFinanceContext source, FinanceFeeAccount? account)
+    {
         if (account?.AssignmentSnapshotJson == null || !SelectionMatches(source, ReadAssignment(account))) return false;
         await scope.EnsureFeeAccountAccessibleAsync(account);
         var rows = await Dues.GetListAsync(d => d.FinanceFeeAccountId == account.Id);

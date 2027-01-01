@@ -44,8 +44,14 @@ public partial class AdmissionFeeCollectionAppService(
 	public async Task<AdmissionFeeCollectionDto> GetSummaryAsync(Guid applicationId)
 	{
 		var source = await ContextReader.GetAsync(applicationId);
-		var year = await Years.GetAsync(source.AcademicYearId);
 		var account = await accounts.FindAsync(a => a.ApplicationId == applicationId && a.AcademicYearId == source.AcademicYearId);
+		return await ReadSummaryAsync(source, account);
+	}
+
+	private async Task<AdmissionFeeCollectionDto> ReadSummaryAsync(AdmissionFinanceContext source, FinanceFeeAccount? account)
+	{
+		var applicationId = source.ApplicationId;
+		var year = await Years.GetAsync(source.AcademicYearId);
 		if (account != null) await scope.EnsureFeeAccountAccessibleAsync(account);
 		var result = new AdmissionFeeCollectionDto
 		{

@@ -26,6 +26,7 @@ public class MobileStudentProfileAppService(StudentPortalAccessService access, M
 {
 	public async Task<MobileStudentProfileDto> GetAsync(Guid studentId, Guid? academicYearId = null)
 	{
+		using var profileRead = StudentProfileReadContext.Begin(CurrentUnitOfWork, studentId, CurrentTenant.Id, CurrentUser.Id);
 		var student = await access.ResolveStudentAsync(studentId);
 		var years = await context.GetYearsForStudentAsync(student);
 		var yearId = academicYearId ?? student.AcademicYearId;

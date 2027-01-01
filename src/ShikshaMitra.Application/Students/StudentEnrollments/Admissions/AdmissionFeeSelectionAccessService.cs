@@ -74,16 +74,16 @@ public class AdmissionFeeSelectionAccessService(
 	{
 		var workflow = await workflows.FindAsync(w => w.ApplicationId == application.Id);
 		var workflowStages = workflow == null ? [] : await stages.GetListAsync(s => s.WorkflowInstanceId == workflow.Id);
-		var entered = workflowStages.Where(s => s.EnteredAt.HasValue).ToList();
-		var events = workflow == null ? [] : await history.GetListAsync(h => h.WorkflowInstanceId == workflow.Id);
 		var snapshot = application.GetFeeSelection();
+		var entered = snapshot == null ? workflowStages.Where(s => s.EnteredAt.HasValue).ToList() : [];
+		var events = workflow == null || snapshot != null ? [] : await history.GetListAsync(h => h.WorkflowInstanceId == workflow.Id);
 		var owner = snapshot == null ? ResolveOwner(entered, events) ?? workflowStages
 			.Where(s => s.StageType == AdmissionWorkflowStageType.Payment && s.Status == AdmissionRuntimeStageStatus.Pending)
 			.OrderBy(s => s.DisplayOrder).ThenBy(s => s.Id).FirstOrDefault()
 			: workflowStages.SingleOrDefault(s => s.Id == snapshot.OwnerStageId);
-		var paymentDefinitions = await definitions.GetListAsync(d => d.WorkflowDefinitionId == application.WorkflowDefinitionId &&
+		var hasPaymentDefinition = await definitions.AnyAsync(d => d.WorkflowDefinitionId == application.WorkflowDefinitionId &&
 			d.StageType == AdmissionWorkflowStageType.Payment);
-		return new(application, owner, workflow, paymentDefinitions.Count > 0,
+		return new(application, owner, workflow, hasPaymentDefinition,
 			application.HasFinanceFeePayment || await payments.AnyAsync(p => p.ApplicationId == application.Id && p.Amount > 0m) ||
 			await LazyServiceProvider.LazyGetRequiredService<IRepository<ShikshaMitra.Finance.Fees.FeeCollection.FinanceFeeAccount, Guid>>()
 				.AnyAsync(a => a.ApplicationId == application.Id && a.HasPaymentEvidence),

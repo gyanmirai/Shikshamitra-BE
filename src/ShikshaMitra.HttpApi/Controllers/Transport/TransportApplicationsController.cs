@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Transport;
-using Volo.Abp.Application.Dtos;
 using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.Transport;
@@ -18,7 +17,7 @@ public class TransportApplicationsController(ITransportApplicationAppService app
 {
 	[HttpGet]
 	[Authorize(ShikshaMitraSubModulePermissions.ApplicationManagement)]
-	public async Task<Result<PagedResultDto<TransportApplicationDto>>> GetApplications(
+	public async Task<Result<TransportApplicationListResultDto>> GetApplications(
 		[FromQuery] TransportApplicationListRequestDto input)
 	{
 		var applications = await applicationAppService.GetListAsync(input);

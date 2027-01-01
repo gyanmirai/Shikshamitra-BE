@@ -60,6 +60,15 @@ public class FeeCategoryAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 		item.IsUsedInDownstream.ShouldBeTrue();
 		item.FeeHeads.Single().Dependencies.FeeStructureCount.ShouldBe(1);
 
+		var updated = await _feeCategories.UpdateAsync(category.Id, new FeeCategoryUpdateRequest
+		{
+			Name = category.Name,
+			Description = "Updated category description",
+			FeeHeads = [new() { Id = head.Id, Name = head.Name, IncomeCategoryId = incomeId }]
+		});
+		updated.IsUsedInDownstream.ShouldBeTrue();
+		updated.FeeHeads.Single().Dependencies.FeeStructureCount.ShouldBe(1);
+
 		var archived = await _feeCategories.UpdateStatusAsync(category.Id,
 			new FeeCategoryStatusUpdateRequest { IsActive = false, DeactivationReason = "End of setup" });
 		archived.IsActive.ShouldBeFalse();

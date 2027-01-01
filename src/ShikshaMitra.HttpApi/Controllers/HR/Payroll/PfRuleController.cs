@@ -41,7 +41,7 @@ public class PfRuleController : AbpControllerBase
 		return StatusCode(201, PfRuleContractMapper.ToCreateResponse(createdPfRule));
 	}
 
-	[HttpGet("{id}")]
+	[HttpGet("{id}"), SalaryEditorRead]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsPfRule.View)]
 	[ProducesResponseType(typeof(PfRuleResponseDto), 200)]
 	[ProducesResponseType(401)]
@@ -53,7 +53,7 @@ public class PfRuleController : AbpControllerBase
 		return PfRuleContractMapper.ToPfRuleResponse(pfRule);
 	}
 
-	[HttpGet]
+	[HttpGet, SalaryEditorRead]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsPfRule.View)]
 	[ProducesResponseType(typeof(PaginatedPfRuleResponseDto), 200)]
 	[ProducesResponseType(401)]

@@ -4,27 +4,24 @@ using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Payroll.Statutory;
 
 public sealed record EsiPolicyResolution(EsiPolicy Policy, StatutoryRuleVersion Rule);
 
-public class EsiPolicyResolver(IRepository<EsiPolicy, Guid> policies,
-	IRepository<StatutoryRuleVersion, Guid> rules) : ITransientDependency
+public class EsiPolicyResolver(IPayrollStatutoryReadStore store) : ITransientDependency
 {
 	public async Task<IReadOnlyDictionary<Guid, EsiPolicyResolution>> ResolveAllAsync(DateTime month)
 	{
 		var date = new DateTime(month.Year, month.Month, 1);
 		var monthEnd = date.AddMonths(1).AddDays(-1);
-		var policyList = await policies.GetListAsync();
-		var versions = await rules.GetListAsync(x => x.SchemeCode == StatutorySchemeCodes.EmployeeStateInsurance &&
-			x.IsActive && x.EsiPolicyId != null && x.EffectiveFrom <= monthEnd);
+		var policyList = await store.PoliciesAsync();
+		var versions = (await store.PolicyVersionsAsync(monthEnd)).ToLookup(x => x.EsiPolicyId);
 		var result = new Dictionary<Guid, EsiPolicyResolution>();
 		foreach (var policy in policyList)
 		{
 			// The next immutable version starts a new interval. Never fall back through a gap.
-			var version = versions.Where(x => x.EsiPolicyId == policy.Id)
+			var version = versions[policy.Id]
 				.OrderByDescending(x => x.EffectiveFrom).ThenByDescending(x => x.Version).FirstOrDefault();
 			if (version != null && (!version.EffectiveTo.HasValue || version.EffectiveTo.Value >= date))
 				result[policy.Id] = new(policy, version);

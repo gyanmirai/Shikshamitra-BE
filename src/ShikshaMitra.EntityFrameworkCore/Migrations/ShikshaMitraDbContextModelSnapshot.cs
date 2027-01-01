@@ -5652,7 +5652,8 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("QuestionBankItemId");
 
                     b.HasIndex("QuestionPaperId", "QuestionPaperSectionId", "QuestionNumber")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("NOT \"IsDeleted\"");
 
                     b.ToTable("academic_QuestionPaperQuestions", (string)null);
                 });
@@ -8630,6 +8631,36 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("CommunicationTemplateRevisions", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.Communication.Notifications.DirectMobilePushDelivery", b =>
+                {
+                    b.Property<Guid>("Id").HasColumnType("uuid");
+                    b.Property<int>("AttemptNumber").HasColumnType("integer");
+                    b.Property<string>("ConcurrencyStamp").IsConcurrencyToken().IsRequired().HasMaxLength(40)
+                        .HasColumnType("character varying(40)").HasColumnName("ConcurrencyStamp");
+                    b.Property<DateTime>("CreationTime").HasColumnType("timestamp with time zone").HasColumnName("CreationTime");
+                    b.Property<Guid?>("CreatorId").HasColumnType("uuid").HasColumnName("CreatorId");
+                    b.Property<Guid?>("DeleterId").HasColumnType("uuid").HasColumnName("DeleterId");
+                    b.Property<DateTime?>("DeletionTime").HasColumnType("timestamp with time zone").HasColumnName("DeletionTime");
+                    b.Property<string>("ErrorCode").HasMaxLength(160).HasColumnType("character varying(160)");
+                    b.Property<DateTime>("ExpiresAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("ExtraProperties").IsRequired().HasColumnType("text").HasColumnName("ExtraProperties");
+                    b.Property<Guid>("InboxItemId").HasColumnType("uuid");
+                    b.Property<bool>("IsDeleted").ValueGeneratedOnAdd().HasColumnType("boolean").HasDefaultValue(false).HasColumnName("IsDeleted");
+                    b.Property<DateTime?>("LastModificationTime").HasColumnType("timestamp with time zone").HasColumnName("LastModificationTime");
+                    b.Property<Guid?>("LastModifierId").HasColumnType("uuid").HasColumnName("LastModifierId");
+                    b.Property<DateTime>("NextAttemptAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("ProviderMessageId").HasMaxLength(256).HasColumnType("character varying(256)");
+                    b.Property<int>("Status").HasColumnType("integer");
+                    b.Property<Guid>("SubscriptionId").HasColumnType("uuid");
+                    b.Property<Guid>("TenantId").HasColumnType("uuid").HasColumnName("TenantId");
+                    b.HasKey("Id");
+                    b.HasAlternateKey("TenantId", "Id");
+                    b.HasIndex("TenantId", "SubscriptionId").HasDatabaseName("IX_DirectPush_Device");
+                    b.HasIndex("TenantId", "InboxItemId", "SubscriptionId").IsUnique().HasDatabaseName("UX_DirectPush_Inbox_Device");
+                    b.HasIndex("TenantId", "Status", "NextAttemptAt").HasDatabaseName("IX_DirectPush_Queue");
+                    b.ToTable("DirectMobilePushDeliveries", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.Communication.Notifications.MobilePushSubscription", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8706,6 +8737,11 @@ namespace ShikshaMitra.Migrations
                         .IsUnique();
 
                     b.HasIndex("TenantId", "UserId", "IsEnabled");
+
+                    b.HasIndex("InstallationId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_MobilePush_Active_Installation")
+                        .HasFilter("\"IsEnabled\" = true AND \"IsDeleted\" = false");
 
                     b.ToTable("MobilePushSubscriptions", (string)null);
                 });
@@ -49367,6 +49403,16 @@ namespace ShikshaMitra.Migrations
                         .HasForeignKey("TemplateId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Communication.Notifications.DirectMobilePushDelivery", b =>
+                {
+                    b.HasOne("ShikshaMitra.Communication.Notifications.NotificationInboxItem", null)
+                        .WithMany().HasForeignKey("TenantId", "InboxItemId").HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade).IsRequired().HasConstraintName("FK_DirectPush_Inbox");
+                    b.HasOne("ShikshaMitra.Communication.Notifications.MobilePushSubscription", null)
+                        .WithMany().HasForeignKey("TenantId", "SubscriptionId").HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade).IsRequired().HasConstraintName("FK_DirectPush_Device");
                 });
 
             modelBuilder.Entity("ShikshaMitra.Communication.Notifications.NotificationDispatch", b =>

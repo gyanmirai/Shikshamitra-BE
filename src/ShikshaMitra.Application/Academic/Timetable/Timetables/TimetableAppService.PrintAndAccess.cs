@@ -38,11 +38,11 @@ public partial class TimetableAppService
 
         // Load tenant extra properties for header
         Tenant? tenant = null;
-        if (CurrentTenant.Id.HasValue)
+        if (CurrentTenant.Id is Guid tenantId)
         {
             using (CurrentTenant.Change(null)) // switch to host to read tenant
             {
-                tenant = await tenantRepository.FindAsync(CurrentTenant.Id.Value);
+                tenant = await tenantRepository.FindAsync(tenantId);
             }
         }
 

@@ -15,6 +15,11 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public partial class PayrollApprovalAccess
 {
+	internal bool IsSectionReviewer(PayrollSubmission batch, Guid actor, PayrollApprovalSettings? setting) =>
+		actor != batch.SubmitterId && actor != batch.FinalReviewerId &&
+		setting?.Mode is PayrollApprovalSettings.SectionReview or PayrollApprovalSettings.Combined or PayrollApprovalSettings.CombinedPaused &&
+		SectionRoutes(setting).Any(route => route.StageId == batch.StageId && route.RoleId == batch.ReviewerRoleId);
+
 	internal async Task<List<PayrollApproverDto>> GetApproversAsync(string? search)
 	{
 		if (!await CanManageAsync()) throw new AbpAuthorizationException();

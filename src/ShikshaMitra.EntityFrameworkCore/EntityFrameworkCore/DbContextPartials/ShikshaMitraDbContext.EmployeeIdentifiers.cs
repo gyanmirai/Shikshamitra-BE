@@ -1,6 +1,7 @@
 ﻿using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Npgsql;
 using ShikshaMitra.HR;
 using Volo.Abp;
@@ -25,7 +26,13 @@ public partial class ShikshaMitraDbContext
 		base.OnConfiguring(optionsBuilder);
 		if (_registerRead)
 		{
-			optionsBuilder.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, RegisterModelKeyFactory>();
+			optionsBuilder.ReplaceService<IModelCacheKeyFactory, RegisterModelKeyFactory>();
+			optionsBuilder.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
+			return;
+		}
+		if (_salaryRead)
+		{
+			optionsBuilder.ReplaceService<IModelCacheKeyFactory, SalaryModelKeyFactory>();
 			optionsBuilder.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
 			return;
 		}

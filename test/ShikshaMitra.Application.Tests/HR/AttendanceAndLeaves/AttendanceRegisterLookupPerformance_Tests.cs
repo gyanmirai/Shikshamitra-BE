@@ -365,7 +365,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			{ LazyServiceProvider = new AbpLazyServiceProvider(holidayServices) };
 		using var calendars = new ServiceCollection().AddSingleton(resolver).BuildServiceProvider();
 		var reader = new AttendanceRegisterLookupReader(null!,
-			new AbpLazyServiceProvider(calendars), staffHolidays, employeeRepository, executer);
+			new AbpLazyServiceProvider(calendars), new(() => staffHolidays), new(() => employeeRepository), executer);
 
 		var lookup = await reader.BuildEmployeeCalendarLookupAsync(employees.Select(employee => employee.Id), dates);
 
@@ -489,11 +489,11 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 			{ LazyServiceProvider = provider };
 		using var services = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(executer)
 			.AddSingleton(calendars).AddSingleton(policies)
-			.AddSingleton(new WorkCalendarHolidayResolver(work, dates, central) { LazyServiceProvider = provider })
+			.AddSingleton(new WorkCalendarHolidayResolver(new(() => work), dates, central) { LazyServiceProvider = provider })
 			.BuildServiceProvider();
 		var lazy = new AbpLazyServiceProvider(services);
 		var holidays = new StaffHolidayReader(central, dates, employees) { LazyServiceProvider = lazy };
-		var register = new AttendanceRegisterLookupReader(null!, lazy, holidays, employees, executer);
+		var register = new AttendanceRegisterLookupReader(null!, lazy, new(() => holidays), new(() => employees), executer);
 
 		var (first, assigned) = await register.BuildRosterCalendarAsync(staff, [day, day], false, true, null);
 		assigned.ShouldBeNull();
@@ -622,7 +622,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		recorder.Commands.Single().ShouldContain("\"StartDate\" <=");
 		recorder.Commands.Single().ShouldContain("\"EndDate\" >=");
 		recorder.Commands.Clear();
-		var register = new AttendanceRegisterLookupReader(null!, null!, reader, null!, null!);
+		var register = new AttendanceRegisterLookupReader(null!, null!, new(() => reader), null!, null!);
 		(await register.BuildEmployeeCalendarLookupAsync([Guid.NewGuid()], [])).ShouldBeEmpty();
 		recorder.Commands.ShouldBeEmpty();
 	}

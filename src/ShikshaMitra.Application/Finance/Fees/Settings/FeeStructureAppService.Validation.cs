@@ -265,13 +265,13 @@ public partial class FeeStructureAppService
 			refundQuery = refundQuery.Where(x => Enumerable.Contains(requestedPolicyIds, x.Id));
 			prorationQuery = prorationQuery.Where(x => Enumerable.Contains(requestedPolicyIds, x.Id));
 		}
-		var collection = await AsyncExecuter.ToListAsync(collectionQuery.Select(x => x.Id));
-		var concession = await AsyncExecuter.ToListAsync(concessionQuery.Select(x => x.Id));
-		var refund = await AsyncExecuter.ToListAsync(refundQuery.Select(x => x.Id));
-		var proration = await AsyncExecuter.ToListAsync(prorationQuery.Select(x => x.Id));
-		return await financePolicyVersionRepository.GetListAsync(x => x.AcademicYearId == yearId && x.Status == "Active" &&
-			(x.PolicyType == "collection" && collection.Contains(x.PolicyId) || x.PolicyType == "concession" && concession.Contains(x.PolicyId) ||
-			 x.PolicyType == "refund" && refund.Contains(x.PolicyId) || x.PolicyType == "proration" && proration.Contains(x.PolicyId)));
+		// Keep master eligibility and version selection in one database statement.
+		return await AsyncExecuter.ToListAsync((await financePolicyVersionRepository.GetQueryableAsync())
+			.Where(version => version.AcademicYearId == yearId && version.Status == "Active" &&
+				(version.PolicyType == "collection" && collectionQuery.Any(policy => policy.Id == version.PolicyId) ||
+				 version.PolicyType == "concession" && concessionQuery.Any(policy => policy.Id == version.PolicyId) ||
+				 version.PolicyType == "refund" && refundQuery.Any(policy => policy.Id == version.PolicyId) ||
+				 version.PolicyType == "proration" && prorationQuery.Any(policy => policy.Id == version.PolicyId))));
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.Add)]

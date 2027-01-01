@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
@@ -85,6 +86,7 @@ public partial class TransportCoreApi_Tests
 		var selection = new TransportSeatSelectionDto(pickup.Id, layoutId, 3, 1);
 		var first = await Approve([selection, new(drop.Id, layoutId, 3, 1)]);
 		var second = await Approve(null);
+		var grNumber = $"GR-{Guid.NewGuid():N}";
 		// Existing transport members may have incomplete academic snapshots.
 		using (var memberScope = Factory.Services.CreateScope())
 		{
@@ -93,8 +95,13 @@ public partial class TransportCoreApi_Tests
 			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			var memberRepository = services.GetRequiredService<IRepository<TransportMember, Guid>>();
 			var member = await memberRepository.GetAsync(row => row.StudentId == first.StudentId && row.AcademicYearId == Factory.SeededAcademicYearId);
-			member.UpdateSnapshot(member.DisplayName, member.MemberCode, member.Role, null, null, member.PhoneNo, member.PhotoUrl);
+			member.UpdateSnapshot(member.DisplayName, null, member.Role, null, null, member.PhoneNo, member.PhotoUrl);
 			await memberRepository.UpdateAsync(member);
+			var studentRepository = services.GetRequiredService<IStudentRepository>();
+			var students = await studentRepository.GetQueryableWithoutAutoIncludesAsync();
+			var student = await students.SingleAsync(row => row.Id == first.StudentId!.Value);
+			student.AssignGrNumber(grNumber);
+			await studentRepository.UpdateAsync(student);
 			await unit.CompleteAsync();
 		}
 		var path = $"/api/transport/seating/workspace{scope}&routeId={routeId}&effectiveDate={date:yyyy-MM-dd}";
@@ -103,6 +110,7 @@ public partial class TransportCoreApi_Tests
 		first.ClassName.ShouldNotBeNullOrWhiteSpace();
 		firstStudent.ClassName.ShouldBe(first.ClassName);
 		firstStudent.DivisionName.ShouldBe(first.DivisionName);
+		firstStudent.MemberCode.ShouldBe(grNumber);
 		var firstAssignment = firstStudent.AssignmentId;
 		var secondAssignment = workspace.Students.Single(student => student.StudentId == second.StudentId).AssignmentId;
 		workspace.Timings.ShouldAllBe(timing => timing.StudentCapacity == 24 && timing.Occupied.Count == 1);

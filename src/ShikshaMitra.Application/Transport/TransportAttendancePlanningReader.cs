@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
@@ -6,6 +7,7 @@ using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.Transport;
 
@@ -18,6 +20,8 @@ public class TransportAttendancePlanningReader(
 	IRepository<TransportMemberRouteAssignment, Guid> assignments,
 	IRepository<TransportMember, Guid> members,
 	IRepository<TransportLegacyTripLink, Guid> legacyLinks,
+	TransportRequestStudentIdentityReader studentIdentity,
+	ICurrentTenant tenant,
 	IAsyncQueryableExecuter queries) : ITransientDependency
 {
 	public async Task<IQueryable<Plan>> GetPlansAsync(Guid academicYearId, DateOnly date, IQueryable<TransportScheduledTrip>? visibleTrips = null)
@@ -101,6 +105,22 @@ public class TransportAttendancePlanningReader(
 			.Select(member => new TransportAttendanceRider(member.Id, member.DisplayName, member.ClassName,
 				member.DivisionName, pickup ? member.StopId : terminalId, pickup ? terminalId : member.StopId)).ToArray();
 		return new(plan.ToDto(), null, sequence, riders);
+	}
+
+	// Enrich only riders already authorized by the trip/run access check. This is a read
+	// projection so older saved attendance snapshots remain usable without rewriting them.
+	internal async Task<TransportAttendanceDetailDto> WithMemberCodesAsync(Guid yearId, TransportAttendanceDetailDto detail)
+	{
+		var memberIds = detail.Riders.Select(rider => rider.MemberId).Distinct().ToArray();
+		if (memberIds.Length == 0) return detail;
+		var sources = await queries.ToListAsync((await members.GetQueryableAsync())
+			.Where(member => member.TenantId == tenant.Id && member.AcademicYearId == yearId &&
+				member.MemberType == TransportMemberType.Student && member.StudentId.HasValue && Enumerable.Contains(memberIds, member.Id))
+			.Select(member => new { member.Id, StudentId = member.StudentId!.Value, member.MemberCode }));
+		var identities = await studentIdentity.GetAsync(yearId, sources.Select(source => source.StudentId).Distinct().ToArray());
+		var codes = sources.ToDictionary(source => source.Id, source =>
+			TransportRequestStudentIdentityReader.ResolveMemberCode(identities.GetValueOrDefault(source.StudentId), source.MemberCode));
+		return detail with { Riders = detail.Riders.Select(rider => rider with { MemberCode = codes.GetValueOrDefault(rider.MemberId) }).ToArray() };
 	}
 
 	public sealed class Plan

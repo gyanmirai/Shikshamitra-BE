@@ -60,6 +60,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             (sourceApplication.GetFeeCollectionDeferral() == null).ShouldBeTrue();
             sourceApplication.GetFeeSelection()!.SavedAt.UtcDateTime.ShouldBeLessThanOrEqualTo(sourceApplication.FinalizedAt!.Value);
             (await GetRequiredService<IAdmissionFinanceIntegration>().IsSettledForOnboardingAsync(fixture.Application.Id)).ShouldBeTrue();
+            (await GetRequiredService<IAdmissionFinanceIntegration>().ReadPaymentProgressAsync(fixture.Application.Id)).IsSettled.ShouldBeTrue();
             var onboarding = await GetRequiredService<IStudentOnboardingAppService>().GetAsync(finalized.OnboardingCaseId);
             onboarding.ApplicationId.ShouldBe(fixture.Application.Id);
             onboarding.FeeStructureConfirmed.ShouldBeTrue();
@@ -293,6 +294,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             {
                 await Should.ThrowAsync<EntityNotFoundException>(() => service.GetSummaryAsync(fixture.Application.Id));
                 await Should.ThrowAsync<EntityNotFoundException>(() => readiness.IsSettledForOnboardingAsync(fixture.Application.Id));
+                await Should.ThrowAsync<EntityNotFoundException>(() => readiness.ReadPaymentProgressAsync(fixture.Application.Id));
                 await Should.ThrowAsync<EntityNotFoundException>(() => service.CollectAsync(fixture.Application.Id, AdmissionCashPayment(due, 100m, "wrong-tenant")));
             }
             using (_principalAccessor.Change(new ClaimsPrincipal(new ClaimsIdentity([
@@ -300,6 +302,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             {
                 await Should.ThrowAsync<EntityNotFoundException>(() => service.GetSummaryAsync(fixture.Application.Id));
                 await Should.ThrowAsync<EntityNotFoundException>(() => readiness.IsSettledForOnboardingAsync(fixture.Application.Id));
+                await Should.ThrowAsync<EntityNotFoundException>(() => readiness.ReadPaymentProgressAsync(fixture.Application.Id));
                 await Should.ThrowAsync<EntityNotFoundException>(() => service.CollectAsync(fixture.Application.Id, AdmissionCashPayment(due, 100m, "wrong-scope")));
             }
             (await AccountDuesAsync(prepared.AccountId.Value)).Single().PaidAmount.ShouldBe(0m);

@@ -17,7 +17,7 @@ internal sealed record NotificationDispatchPayloadKey(Guid TenantId, Guid Dispat
 
 internal sealed record NotificationDispatchPayload(NotificationRecipientRefDto SourceRecipient, NotificationRecipientRefDto Recipient,
 	string AssociationRevision, string? Destination, string? Subject, string Body, string LinkUrl,
-	string LanguageCode, IReadOnlyDictionary<string, NotificationVariableValueDto>? WhatsAppVariables)
+	string LanguageCode, IReadOnlyDictionary<string, NotificationVariableValueDto>? WhatsAppVariables, Guid? InboxItemId = null)
 {
 	public override string ToString() => nameof(NotificationDispatchPayload);
 }
@@ -79,6 +79,9 @@ public sealed class NotificationDispatchPayloadProtector(IDataProtectionProvider
 			throw new CryptographicException();
 		if (key.Channel == CommunicationChannelType.WhatsApp && payload.WhatsAppVariables == null ||
 			key.Channel != CommunicationChannelType.WhatsApp && payload.WhatsAppVariables != null)
+			throw new CryptographicException();
+		if (key.Channel == CommunicationChannelType.MobilePush && (payload.InboxItemId == null || payload.InboxItemId == Guid.Empty) ||
+			key.Channel != CommunicationChannelType.MobilePush && payload.InboxItemId.HasValue)
 			throw new CryptographicException();
 	}
 

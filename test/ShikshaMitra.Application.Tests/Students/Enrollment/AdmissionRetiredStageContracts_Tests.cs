@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Shouldly;
 using Volo.Abp;
@@ -87,6 +88,49 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		if (feature == "Eligibility") await GetRequiredService<AdmissionEligibilityAccessService>().GetContextAsync(applicationId, Guid.NewGuid(), true);
 		else if (feature == "Review") await GetRequiredService<AdmissionReviewAccessService>().GetContextAsync(applicationId, Guid.NewGuid(), true);
 		else await GetRequiredService<AdmissionOfferAccessService>().GetContextAsync(applicationId, Guid.NewGuid());
+	});
+
+	[Fact]
+	public Task Completed_historical_stages_remain_readable_without_reopening_or_mutating_the_journey() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await CreateCertificationFixtureAsync("HistoricalStageEvidence");
+		var before = await _applicationAppService.GetAsync(fixture.Application.Id);
+		var historicalTypes = new[] { AdmissionWorkflowStageType.Eligibility, AdmissionWorkflowStageType.Review, AdmissionWorkflowStageType.Offer };
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var runtime = await GetRequiredService<IRepository<AdmissionApplicationWorkflowInstance, Guid>>()
+				.GetAsync(item => item.ApplicationId == before.Id);
+			var definitions = GetRequiredService<IRepository<AdmissionWorkflowStageDefinition, Guid>>();
+			var instances = GetRequiredService<IRepository<AdmissionApplicationStageInstance, Guid>>();
+			for (var index = 0; index < historicalTypes.Length; index++)
+			{
+				var type = historicalTypes[index];
+				var definition = new AdmissionWorkflowStageDefinition(Guid.NewGuid(), runtime.WorkflowDefinitionId,
+					$"HISTORICAL_{type.ToString().ToUpperInvariant()}", $"Historical {type}", type, 100 + index, true, false, null, null);
+				await definitions.InsertAsync(definition, true);
+				var stage = new AdmissionApplicationStageInstance(Guid.NewGuid(), TestTenantId, runtime.Id, definition.Id,
+					definition.Code, definition.Name, type, definition.DisplayOrder, true);
+				stage.Complete(TestUserId, "Saved before stage retirement");
+				await instances.InsertAsync(stage, true);
+			}
+		});
+
+		var workflow = await _applicationAppService.GetWorkflowAsync(before.Id);
+		foreach (var type in historicalTypes)
+		{
+			var stage = workflow.Stages.Single(item => item.StageType == type);
+			stage.Status.ShouldBe(AdmissionRuntimeStageStatus.Completed);
+			stage.CompletedBy.ShouldBe(TestUserId);
+			stage.CompletionReason.ShouldBe("Saved before stage retirement");
+			stage.EligibilityEnabled.ShouldBeFalse();
+			stage.ReviewEnabled.ShouldBeFalse();
+			stage.OfferStageEnabled.ShouldBeFalse();
+		}
+		var after = await _applicationAppService.GetAsync(before.Id);
+		after.Status.ShouldBe(before.Status);
+		after.ConcurrencyStamp.ShouldBe(before.ConcurrencyStamp);
+		using (_currentTenant.Change(Guid.NewGuid()))
+			await Should.ThrowAsync<EntityNotFoundException>(() => _applicationAppService.GetWorkflowAsync(before.Id));
 	});
 
 	[Theory]

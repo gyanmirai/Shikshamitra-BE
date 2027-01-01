@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -70,11 +71,18 @@ public partial class TransportCoreApi_Tests
 			await uow.CompleteAsync();
 		}
 
-		var result = await GetAndReadAsync<Result<PagedResultDto<TransportApplicationDto>>>(
+		var result = await GetAndReadAsync<Result<TransportApplicationListResultDto>>(
 			$"/api/transport/applications?academicMediumId={mediumId}&search={Uri.EscapeDataString(student.FirstName)}");
 		var row = result.Data!.Items.Single(item => item.Id == application.Id);
 		row.ClassName.ShouldBe(className);
 		row.DivisionName.ShouldBe(divisionName);
+		result.Data.StatusCounts[(int)TransportApplicationStatus.Pending].ShouldBeGreaterThan(0L);
+		result.Data.StatusCounts.Values.Sum().ShouldBe(result.Data.TotalCount);
+		var filtered = await GetAndReadAsync<Result<TransportApplicationListResultDto>>(
+			$"/api/transport/applications?academicMediumId={mediumId}&search={Uri.EscapeDataString(student.FirstName)}&applicationStatus={(int)TransportApplicationStatus.Approved}&pageSize=1");
+		filtered.Data!.Items.ShouldNotContain(item => item.Id == application.Id);
+		filtered.Data.StatusCounts.ShouldBe(result.Data.StatusCounts);
+		filtered.Data.TotalCount.ShouldBe(result.Data.StatusCounts.GetValueOrDefault((int)TransportApplicationStatus.Approved));
 
 		var detail = await GetAndReadAsync<Result<TransportApplicationDto>>(
 			$"/api/transport/applications/{application.Id}?academicMediumId={mediumId}");

@@ -47,7 +47,7 @@ public class BankBalanceReader(IBankActivityQuerySource activity, IAsyncQueryabl
 
     private async Task<IQueryable<BankActivitySummary>> TotalsAsync(BankAccount bank, DateTimeOffset now)
     {
-        var facts = await activity.QueryAsync(bank.TenantId, bank.AcademicYearId, bank.Id);
+        var facts = await activity.QueryConstituentMovementsAsync(bank.TenantId, bank.AcademicYearId, bank.Id);
         // Constituent movements are counted once, independently of the table's filters and paging.
         return BankActivityQueryRules.Aggregates(facts.Where(x =>
             x.Panel == "activity" && (!x.BatchId.HasValue || x.CashSourceId.HasValue) && x.OccurredAt <= now));

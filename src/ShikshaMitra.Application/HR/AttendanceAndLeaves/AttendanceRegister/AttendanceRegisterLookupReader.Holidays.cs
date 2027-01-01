@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -12,7 +12,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public partial class AttendanceRegisterLookupReader
 {
 	internal Task<Dictionary<(Guid EmployeeId, DateOnly Date), string>> BuildStaffHolidayLookupAsync(
-		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => staffHolidays.ReadAsync(staffDays);
+		IEnumerable<(Guid EmployeeId, DateOnly Date)> staffDays) => staffHolidays.Value.ReadAsync(staffDays);
 
 	private sealed record CalendarStaff(Guid Id, Guid RoleId, string? Department, EmployeeGroupType? EmployeeGroup,
 		string? FirstName, string? LastName, GenderType? GenderType) : IEmployeeGroupCandidate
@@ -22,7 +22,7 @@ public partial class AttendanceRegisterLookupReader
 
 	private async Task<List<CalendarStaff>> ReadCalendarStaffAsync(Guid[] ids)
 	{
-		var query = await employeeRepository.GetQueryableAsync();
+		var query = await employeeRepository.Value.GetQueryableAsync();
 		return await asyncExecuter.ToListAsync(query.Where(x => Enumerable.Contains(ids, x.Id))
 			.Select(x => new CalendarStaff(x.Id, x.RoleId, x.Department, x.EmployeeGroup, x.FirstName, x.LastName, x.GenderType)));
 	}
@@ -39,7 +39,7 @@ public partial class AttendanceRegisterLookupReader
 	{
 		var staff = await ReadCalendarStaffAsync(ids);
 		var dates = Enumerable.Range(start.DayNumber, end.DayNumber - start.DayNumber + 1).Select(DateOnly.FromDayNumber).ToList();
-		var holidays = await staffHolidays.ReadBatchAsync(staff, dates);
+		var holidays = await staffHolidays.Value.ReadBatchAsync(staff, dates);
 		return new(await Calendars.BeginReadBatchAsync(staff, start, end), holidays);
 	}
 
@@ -71,11 +71,26 @@ public partial class AttendanceRegisterLookupReader
 		var start = dateList.First();
 		var end = dateList.Last();
 		var candidates = common == null && (report == null || !includeWeeklyOffs)
-			? await staffHolidays.ReadDatesAsync(start, end) : null;
+			? await staffHolidays.Value.ReadDatesAsync(start, end) : null;
 		if (holidaysOnly && !includeWeeklyOffs && candidates != null)
 		{
 			dateList.RemoveAll(date => !candidates.Possible.Contains(date));
 			if (dateList.Count == 0) return (result, null);
+		}
+
+		// Only the selected employee expansion supplies a fresh shared holiday proof.
+		if (common != null && distinctEmployeeIds is [var employee] &&
+			await services.LazyGetRequiredService<IAttendanceRegisterPolicyReader>().TryReadUniformAsync(start, end) is { } uniform)
+		{
+			var weeklyOffs = uniform.Calendar.GetCustomWeeklyOffs();
+			foreach (var date in dateList)
+			{
+				var weeklyOff = ShikshaMitra.HR.Payroll.Services.PayrollMonthCalendar.IsWeeklyOff(
+					date.DayOfWeek, uniform.Calendar.WeeklyOffPattern, weeklyOffs);
+				var name = common.Holidays.GetValueOrDefault(date);
+				result.Add((employee, date), new(name == null ? null : new HolidayInfo(name), uniform.Policy, weeklyOff, null));
+			}
+			return (result, uniform.Policy.CaptureMode);
 		}
 
 		var calendars = Calendars;
@@ -90,7 +105,7 @@ public partial class AttendanceRegisterLookupReader
 			await calendars.HasOnlyDefaultPoliciesAsync(start, monthEnd);
 		IReadOnlyList<IEmployeeGroupCandidate>? selected = shared ? [staff![0]] : staff;
 		var holidays = common == null
-			? report?.Holidays ?? await staffHolidays.ReadBatchAsync(selected!, dateList, calendars, candidates)
+			? report?.Holidays ?? await staffHolidays.Value.ReadBatchAsync(selected!, dateList, calendars, candidates)
 			: null;
 
 		foreach (var employeeId in shared ? distinctEmployeeIds.Take(1) : distinctEmployeeIds)
@@ -119,7 +134,7 @@ public partial class AttendanceRegisterLookupReader
 						Volo.Abp.Domain.Entities.EntityNotFoundException error when error.EntityType == typeof(WorkCalendarPolicy) => "calendarUnavailable",
 						_ => "attendancePolicyUnavailable"
 					};
-					candidates ??= await staffHolidays.ReadDatesAsync(start, end);
+					candidates ??= await staffHolidays.Value.ReadDatesAsync(start, end);
 					var fallback = candidates.Published.TryGetValue(date, out var name) ? new HolidayInfo(name) : null;
 					result.Add((employeeId, date), new(fallback, null, false, issue));
 					continue;

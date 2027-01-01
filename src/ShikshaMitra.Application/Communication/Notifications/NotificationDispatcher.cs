@@ -181,7 +181,7 @@ public sealed class NotificationDispatcher(ICurrentTenant tenant, IUnitOfWorkMan
 	private static void ApplyResult(NotificationDispatch row, Guid lease, DateTimeOffset now,
 		NotificationChannelSendResult? result, DateTimeOffset? expiry, bool allowAutomaticRetry)
 	{
-		var providerId = SafeProviderId(result?.ProviderMessageId);
+		var providerId = SafeProviderId(result?.ProviderMessageId, row.Channel);
 		switch (result?.Acceptance)
 		{
 			case NotificationProviderAcceptance.Accepted:
@@ -203,8 +203,9 @@ public sealed class NotificationDispatcher(ICurrentTenant tenant, IUnitOfWorkMan
 	private static string SafeErrorCode(string? code) => code is { Length: > 0 and <= 160 } &&
 		code.All(x => char.IsAsciiLetterOrDigit(x) || x is ':' or '.' or '_' or '-') ? code : "ProviderRejected";
 
-	private static string? SafeProviderId(string? id) => id is { Length: > 0 and <= 256 } &&
-		id.All(x => char.IsAsciiLetterOrDigit(x) || x is ':' or '.' or '_' or '-' or '+' or '/' or '=') ? id : null;
+	internal static string? SafeProviderId(string? id, CommunicationChannelType channel) => id is { Length: > 0 and <= 256 } &&
+		id.All(x => char.IsAsciiLetterOrDigit(x) || x is ':' or '.' or '_' or '-' or '+' or '/' or '=' ||
+			channel == CommunicationChannelType.MobilePush && x == '%') ? id : null;
 
 	private DateTimeOffset Now() => new(clock.Now.ToUniversalTime());
 }

@@ -13,7 +13,7 @@ public static class NotificationQueueWorkerConfiguration
 	private static readonly Guid DdvsTenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
 	private static readonly CommunicationChannelType[] QueueChannels =
-		[CommunicationChannelType.InApp, CommunicationChannelType.Email, CommunicationChannelType.WhatsApp, CommunicationChannelType.WebPush];
+		[CommunicationChannelType.InApp, CommunicationChannelType.Email, CommunicationChannelType.WhatsApp, CommunicationChannelType.WebPush, CommunicationChannelType.MobilePush];
 
 	public static bool IsEnabled(IConfiguration configuration) =>
 		!IsPilotConfigured(configuration) && IsTrue(configuration[SharedSwitch]);

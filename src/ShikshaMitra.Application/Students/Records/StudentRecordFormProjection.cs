@@ -87,8 +87,7 @@ public class StudentRecordFormProjection(StudentRecordCurrentRuleReader currentR
 	}
 	internal async Task PopulateForPortalAsync(Guid studentId, List<StudentRecordRegistrationSourceDto> sources, Func<string, Task<JsonObject>> readSection)
 	{
-		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Portal.StudentPortalAccessService>().ResolveStudentAsync(studentId);
-		var student = await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>().GetAsync(studentId);
+		var student = await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Portal.StudentPortalAccessService>().ResolveStudentAsync(studentId);
 		var policy = (await policies.ResolveAsync(student.AcademicYearId)).Policy;
 		var roles = await access.GetDatabaseRoleNamesAsync();
 		var masked = StudentRecordVisibility.IsMasked(policy, "custom-details", roles);

@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-28
+updated_on: 2026-12-31
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -100,6 +100,11 @@ Repeat with the earning and deduction lists visited first.
 Verify the [template read store](architecture.md#payroll-dependency-graph) keeps unit of work interception, tenant isolation and cancellation, and that the following list also skips generic template repositories.
 For ESI and PF, verify that opening configuration and rule lists skips payroll invalidation, archive checks and eligibility history.
 For ESI, check that a disabled preview needs no payroll roster and a configured but empty school still contributes its policies, earnings and treatments to the preview fingerprint.
+Run `EsiAttentionApi_Tests` and `EsiPolicyAvailabilityApi_Tests` to compare the ESIC attention response with the saved impact preview for the same school, operator and month.
+Check a restricted staff scope, disabled calculation, an empty roster with unclassified earnings, a warning alone, several issues for one employee and a missing salary revision.
+The count must match the unfiltered preview summary and the classification flag must match its earning-classification blockers.
+Verify that invalid months and missing View permission fail and that an ineffective assigned policy cannot produce a false all-clear.
+Measure first and repeat attention reads separately from a full staff review on the same fixture.
 Run [CalendarReadActivation_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Calendar/CalendarReadActivation_Tests.cs) alongside calendar audience and group management tests.
 School-wide readers skip group resolution, while scoped readers still need the same employee membership rules and exclusions.
 Check both the calendar list and item details with scoped access.
@@ -282,6 +287,11 @@ Both corrections must succeed, and the saved row must retain one of that school'
 This fixture uses synthetic authentication and does not cover network latency or changes to paid time.
 
 ### HR release checks
+
+The [test school](../../../test/ShikshaMitra.TestBase/ShikshaMitraTestBaseModule.cs) requests academic years starting in 2025 and 2026 alongside the rolling sample years.
+These years cover the fixed attendance and payroll scenarios on both sides of 1 June 2026.
+Run the PostgreSQL unpaid-leave review in UTC and a time zone west of UTC to check that June 30 stays covered.
+Use `PayrollApprovedLeaveResolver_Tests` for inclusive date overlap, half-day units and employee filtering.
 
 Run the HR release checks and the suites in the [security regression workflow](../../../.github/workflows/security-regression.yml) locally before merging HR work.
 The [backend deployment workflow](../../../.github/workflows/deploy.yml) does not run either set of checks.
@@ -484,6 +494,8 @@ Grant school permissions deliberately and verify with separate accounts for the 
 ### Staff development checks
 
 For first use without configuration, self-directed growth and CPD reporting coverage, run `TeacherPerformancePilotApi_Tests`.
+The pilot context evaluates the eight actions together against the current principal and uses one school-local year for cohort and staff checks.
+The next request must reject a disabled account even if the previous context read succeeded.
 The school roster case checks mixed-board enrolment, partial attendance, identical replay, independent review, signed evidence, tenant boundaries and a formula-safe inspection workbook.
 The personal routes case checks own attendance, access without payroll operator rights, issued replacement PDF selection and denial for an unlinked or foreign identity.
 Run the same fixture with `TEACHER_PILOT_TEST_POSTGRES` pointing to a migrated disposable loopback `teacher_pilot_tests_*` database to exercise production persistence and locks.

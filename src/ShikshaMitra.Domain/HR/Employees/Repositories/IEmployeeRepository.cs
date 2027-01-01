@@ -2,12 +2,15 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using ShikshaMitra.Common;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Employees;
 
 public interface IEmployeeRepository : IRepository<Employee, Guid>
 {
+	Task<EmployeeAccessInfo> GetAccessInfoAsync(Guid id, CancellationToken cancellationToken = default);
+
 	Task<(bool Pan, bool Adhar)> FindDuplicateIdentifiersAsync(
 		Guid? tenantId, string? pan, string? adhar, Guid? excludeEmployeeId, CancellationToken cancellationToken = default);
 
@@ -35,3 +38,6 @@ public interface IEmployeeRepository : IRepository<Employee, Guid>
 	}
 
 public sealed record EmployeeReportingLink(Guid EmployeeId, Guid ManagerId);
+
+public sealed record EmployeeAccessInfo(Guid Id, Guid? TenantId, Guid? UserId, Guid? CreatorId,
+	EmployeeStatusType? EmployeeStatusType, DateTimeOffset? StatusLastChangedAt, DateOnly? DateOfJoining);

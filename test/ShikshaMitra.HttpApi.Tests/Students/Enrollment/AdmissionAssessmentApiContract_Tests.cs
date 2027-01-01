@@ -33,7 +33,10 @@ public class AdmissionAssessmentApiContract_Tests
 	public void Assessment_operations_enforce_distinct_permissions_at_both_boundaries(string method, string permission)
 	{
 		typeof(AdmissionAssessmentAppService).GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(permission);
-		typeof(AdmissionAssessmentsController).GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(permission);
+		if (method == nameof(AdmissionAssessmentAppService.ReviewAsync))
+			typeof(AdmissionAssessmentsController).GetMethod(method).ShouldBeNull();
+		else
+			typeof(AdmissionAssessmentsController).GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(permission);
 	}
 
 	[Fact]

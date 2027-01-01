@@ -800,7 +800,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 
 	private async Task<SaveEmployeeCompensationDto> BuildSalaryAsync()
 	{
-		var month = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+		var month = DateTime.SpecifyKind((await GetRequiredService<HrSchoolClock>().ReadAsync()).Month, DateTimeKind.Utc);
 		var component = await GetRequiredService<IRepository<EarningComponent, Guid>>().InsertAsync(new EarningComponent(
 			Guid.NewGuid(), _currentTenant.Id, $"Onboarding Basic {Guid.NewGuid():N}", null, EarningComponentType.Fixed,
 			CalculationType.Amount, 0m, null, null, ComponentDependency.None, true), autoSave: true);

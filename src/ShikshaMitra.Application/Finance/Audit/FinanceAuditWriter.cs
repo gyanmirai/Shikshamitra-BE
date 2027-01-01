@@ -126,7 +126,8 @@ public class FinanceAuditWriter(
 			return actorNameCache;
 		}
 
-		var user = await userRepository.FindAsync(currentUser.Id.Value);
+		// The audit name is stored directly on the user record.
+		var user = await userRepository.FindAsync(currentUser.Id.Value, includeDetails: false);
 		actorNameCache = user?.Name ?? user?.UserName ?? currentUser.UserName;
 		return actorNameCache;
 	}

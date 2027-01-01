@@ -19,17 +19,17 @@ namespace ShikshaMitra.HR.Employees;
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 public class EmployeeStatusAppService(
 	HrSchoolClock schoolClock,
-	EmployeeLifecycleLock lifecycleLock,
+	Lazy<EmployeeLifecycleLock> lifecycleLock,
 	IEmployeeRepository employeeRepository,
 	IEmployeeAuthorizationService employeeAuthorizationService,
 	EmployeeActivationReadinessService activationReadinessService,
 	IEmployeeCacheManager employeeCacheManager,
-	EmployeeManager employeeManager,
-	EmployeeAccountExit accountExit,
-	EmployeeExitRecorder exits,
+	Lazy<EmployeeManager> employeeManager,
+	Lazy<EmployeeAccountExit> accountExit,
+	Lazy<EmployeeExitRecorder> exits,
 	IStaffServiceBookWriteLock serviceBookLock,
 	EmployeeStatusTransitionValidator statusTransitionValidator,
-	LibraryStaffClearanceReader libraryClearance,
+	Lazy<LibraryStaffClearanceReader> libraryClearance,
 	IDistributedEventBus distributedEventBus)
 	: ApplicationService, IEmployeeStatusAppService
 {
@@ -47,7 +47,7 @@ public class EmployeeStatusAppService(
 			?? throw new EntityNotFoundException(typeof(Employee), employeeId);
 
 		var activeDirectReportCount = await GetActiveDirectReportCountAsync(employeeId);
-		var library = await libraryClearance.ReadAsync(employeeId);
+		var library = await libraryClearance.Value.ReadAsync(employeeId);
 
 		return new EmployeeStatusDeactivationCheckDto
 		{
@@ -55,7 +55,7 @@ public class EmployeeStatusAppService(
 			ActiveDirectReportCount = activeDirectReportCount,
 			LibraryClearanceStatus = library.Status,
 			LibraryOutstandingLoanCount = library.OutstandingLoanCount,
-			LibraryOutstandingCustodyCount = await libraryClearance.ReadCustodyCountAsync(employeeId)
+			LibraryOutstandingCustodyCount = await libraryClearance.Value.ReadCustodyCountAsync(employeeId)
 		};
 	}
 
@@ -70,7 +70,7 @@ public class EmployeeStatusAppService(
 			// Match the lock order of a service-book write that also pins an employee document.
 			await serviceBookLock.AcquireAsync(school, employeeId);
 		}
-		var login = await lifecycleLock.AcquireAsync(employeeId);
+		var login = await lifecycleLock.Value.AcquireAsync(employeeId);
 		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
 
 		var employee = await employeeRepository.GetAsync(employeeId)
@@ -110,7 +110,7 @@ public class EmployeeStatusAppService(
 
 		var previousStatus = employee.EmployeeStatusType;
 
-		employee = await employeeManager.UpdateEmployeeStatusAsync(
+		employee = await employeeManager.Value.UpdateEmployeeStatusAsync(
 			employeeId,
 			input.EmployeeStatusType,
 			input.Remarks,
@@ -119,16 +119,16 @@ public class EmployeeStatusAppService(
 		await employeeRepository.UpdateAsync(employee);
 		if (exiting)
 		{
-			await exits.RecordExitAsync(employee);
+			await exits.Value.RecordExitAsync(employee);
 		}
 		else if (input.EmployeeStatusType == EmployeeStatusType.Active)
 		{
-			await accountExit.ApproveRehireAsync(employee);
-			await accountExit.ResumeSignInAsync(employee);
+			await accountExit.Value.ApproveRehireAsync(employee);
+			await accountExit.Value.ResumeSignInAsync(employee);
 		}
 		else
 		{
-			await accountExit.PauseSignInAsync(employee);
+			await accountExit.Value.PauseSignInAsync(employee);
 		}
 
 		await employeeCacheManager.InvalidateEmployeeAsync(employeeId);

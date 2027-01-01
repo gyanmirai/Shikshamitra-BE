@@ -159,7 +159,8 @@ public class TransportSeatingReader(
 				identity?.AssignedClassName ?? rider.Member.ClassName, identity?.DivisionName ?? rider.Member.DivisionName,
 				StopName(rider.Assignment.PickupStopId ?? (rider.Assignment.DropStopId == null ? rider.Assignment.StopId : null)),
 				StopName(rider.Assignment.DropStopId ?? (rider.Assignment.PickupStopId == null ? rider.Assignment.StopId : null)),
-				eligibleByAssignment[rider.Assignment.Id].Select(timing => timing.Trip.Id).ToArray());
+				eligibleByAssignment[rider.Assignment.Id].Select(timing => timing.Trip.Id).ToArray(),
+				TransportRequestStudentIdentityReader.ResolveMemberCode(identity, rider.Member.MemberCode));
 		}).ToList();
 		return new TransportSeatingWorkspaceDto(timingRows, roster, canEdit);
 	}

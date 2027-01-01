@@ -7,6 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.Compensation;
+using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.Infrastructure.Auth;
@@ -23,6 +25,13 @@ namespace ShikshaMitra.HR.Payroll;
 [Collection(ApiTestCollection.Name)]
 public class EsiPolicyAvailabilityApi_Tests
 {
+	[Fact]
+	public async Task Standalone_preview_uses_the_same_monthly_components_as_payroll()
+	{
+		using var factory = new EsiHistoricalTestFactory();
+		await new EsiPolicyAvailabilityScenario(factory).CheckPreviewComponentsAsync();
+	}
+
 	[Fact]
 	public async Task Staff_review_requires_only_the_selected_in_platform_policy()
 	{
@@ -104,13 +113,48 @@ internal class EsiPolicyAvailabilityScenario(ShikshaMitraApiTestFactory factory)
 		});
 	}
 
-	private async Task<StatutoryImpactPreviewDto> PreviewAsync(string month = "12-2026") =>
-		await PostAndReadAsync<StatutoryImpactPreviewDto>(Url + "/impact-preview", new StatutoryImpactPreviewRequestDto { MonthYear = month });
+	internal async Task CheckPreviewComponentsAsync()
+	{
+		await InitializeAsync();
+		await AssignAsync(_policyId);
+		var id = (await PreviewAsync()).Items.First().EmployeeId;
+		var addition = Guid.NewGuid();
+		await InTenantAsync(async services =>
+		{
+			var components = services.GetRequiredService<IEmployeePayrollComponentRepository>();
+			await components.InsertAsync(new EmployeePayrollComponent(addition, id, "December", null, null, 500m,
+				true, true, new DateTime(2026, 12, 1), default, null, true));
+			await components.InsertAsync(new EmployeePayrollComponent(Guid.NewGuid(), id, "November", null, null, 250m,
+				true, true, new DateTime(2026, 11, 1), default, null, true));
+		});
+		await InTenantAsync(async services =>
+		{
+			var resolver = services.GetRequiredService<PayrollCompensationRevisionResolver>();
+			var all = await services.GetRequiredService<IEmployeePayrollComponentRepository>().GetByEmployeeIdsAsync([id]);
+			var payroll = (await resolver.ResolveAsync([id], 2026, 12, all))[id];
+			var preview = (await resolver.ResolveAsync([id], 2026, 12))[id];
+			preview.Components.Where(x => x.IsTemp).Single().Id.ShouldBe(addition);
+			preview.Components.Select(x => (x.Id, x.Amount)).ShouldBe(payroll.Components.Select(x => (x.Id, x.Amount)));
+			(await resolver.ResolveGrossAsync([id], 2026, 12))[id].ShouldBe(10000m);
+		});
+	}
+
+	private async Task<StatutoryImpactPreviewDto> PreviewAsync(string month = "12-2026")
+	{
+		var preview = await PostAndReadAsync<StatutoryImpactPreviewDto>(Url + "/impact-preview",
+			new StatutoryImpactPreviewRequestDto { MonthYear = month });
+		var attention = await GetAndReadAsync<EsiAttentionDto>($"{Url}/attention?monthYear={month}");
+		attention.EmployeesNeedingAttention.ShouldBe(preview.Summary.EmployeesNeedingAttention);
+		attention.HasEarningClassificationIssue.ShouldBe(
+			preview.Summary.BlockingIssues.Any(x => x.ResolutionTarget == "earningClassifications"));
+		return preview;
+	}
 
 	private async Task AssertNotEffectiveAsync(string month)
 	{
 		var response = await Client.PostAsJsonAsync(Url + "/impact-preview", new StatutoryImpactPreviewRequestDto { MonthYear = month });
 		await response.ShouldRejectAsync(HRErrorCodes.EsiPolicyNotEffective);
+		await (await Client.GetAsync($"{Url}/attention?monthYear={month}")).ShouldRejectAsync(HRErrorCodes.EsiPolicyNotEffective);
 	}
 
 	internal async Task CheckStaffReviewAsync()
@@ -144,8 +188,22 @@ internal class EsiPolicyAvailabilityScenario(ShikshaMitraApiTestFactory factory)
 		await InTenantAsync(async services => await services.GetRequiredService<IRepository<StatutoryRuleVersion, Guid>>().DeleteAsync(x => true));
 		await AssignAsync(null, external: true);
 		(await PreviewAsync()).Items.ShouldAllBe(x => x.CoverageDecisionCode == "EXTERNALLY_MANAGED" && x.CanCalculate && x.EmployeeContribution == 0m);
+		await InTenantAsync(async services => await services.GetRequiredService<IRepository<EmployeeCompensationRevision, Guid>>().DeleteAsync(x => true));
+		var missingSalary = (await PreviewAsync()).Summary;
+		missingSalary.EmployeeCount.ShouldBeGreaterThan(0);
+		missingSalary.EmployeesNeedingAttention.ShouldBe(missingSalary.EmployeeCount);
 		await InTenantAsync(async services => await services.GetRequiredService<IEmployeeRepository>().DeleteAsync(x => true));
-		(await PreviewAsync()).Summary.EmployeeCount.ShouldBe(0);
+		await InTenantAsync(async services => await services.GetRequiredService<IRepository<EarningComponent, Guid>>().InsertAsync(
+			new EarningComponent(Guid.NewGuid(), Tenant, "Unclassified earning", null, EarningComponentType.Fixed,
+				CalculationType.Amount, 100m, null, null, ComponentDependency.None, true)));
+		var empty = (await PreviewAsync()).Summary;
+		empty.EmployeeCount.ShouldBe(0);
+		empty.BlockingIssues.ShouldContain(x => x.ResolutionTarget == "earningClassifications");
+		await InTenantAsync(async services => await services.GetRequiredService<IRepository<EsiPayrollConfiguration, Guid>>().InsertAsync(
+			new EsiPayrollConfiguration(Guid.NewGuid(), Tenant, new(2027, 1, 1), false, null, null, "DISABLED_TEST")));
+		var disabled = (await PreviewAsync("01-2027")).Summary;
+		disabled.EmployeesNeedingAttention.ShouldBe(0);
+		disabled.BlockingIssues.ShouldBeEmpty();
 	}
 
 	internal async Task CheckSeedingAsync()

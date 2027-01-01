@@ -81,7 +81,7 @@ public class AuthenticationDbContext(DbContextOptions<AuthenticationDbContext> o
 			.Select(role => role.TenantId).OfType<Guid>().Distinct().Order().ToArray();
 	}
 
-	private static void ConfigurePortalAccess(ModelBuilder builder)
+	internal static void ConfigurePortalAccess(ModelBuilder builder)
 	{
 		// Student and parent grants check current associations and restrictions.
 		// The eligibility query uses student scalars without loading aggregate details.

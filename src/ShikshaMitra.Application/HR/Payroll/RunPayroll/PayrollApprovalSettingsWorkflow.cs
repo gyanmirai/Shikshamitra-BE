@@ -12,9 +12,9 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public class PayrollApprovalSettingsWorkflow(PayrollApprovalAccess access, IPayrollInputRevisionStore revisions,
-	IRepository<PayrollApprovalSettings, Guid> settings, IRepository<PayrollSubmission, Guid> submissions,
-	PayrollSectionScope sectionScope, PayrollAcademicYearScopeResolver academicYears, IUnitOfWorkManager units, HrAuditWriter audit)
+public class PayrollApprovalSettingsWorkflow(PayrollApprovalAccess access, Lazy<IPayrollInputRevisionStore> revisions,
+	IRepository<PayrollApprovalSettings, Guid> settings, Lazy<IRepository<PayrollSubmission, Guid>> submissions,
+	PayrollSectionScope sectionScope, PayrollAcademicYearScopeResolver academicYears, IUnitOfWorkManager units, Lazy<HrAuditWriter> audit)
 	: ITransientDependency
 {
 	internal async Task<PayrollApprovalSettingsDto> GetAsync()
@@ -89,14 +89,14 @@ public class PayrollApprovalSettingsWorkflow(PayrollApprovalAccess access, IPayr
 		Func<PayrollApprovalSettings, Task> change)
 	{
 		using var unit = units.Begin(requiresNew: true, isTransactional: true);
-		await revisions.LockAsync();
+		await revisions.Value.LockAsync();
 		if (!await access.CanManageAsync()) throw new AbpAuthorizationException();
 		if (string.IsNullOrWhiteSpace(command.Reason)) throw new BusinessException("PAYROLL_CHANGE_REASON_REQUIRED");
 		var stored = await access.ReadSettingsAsync();
 		var current = stored ?? new PayrollApprovalSettings(access.TenantId);
 		if (current.Version != command.ExpectedVersion) throw new BusinessException("PAYROLL_SETTINGS_VERSION_CONFLICT");
 		// Pausing and resuming preserve active assignments. Other changes require an idle workflow.
-		if (action is not ("pause" or "resume") && await submissions.AnyAsync(batch => batch.TenantId == current.TenantId &&
+		if (action is not ("pause" or "resume") && await submissions.Value.AnyAsync(batch => batch.TenantId == current.TenantId &&
 			(batch.State == PayrollSubmission.Pending || batch.State == PayrollSubmission.Waiting)))
 			throw new BusinessException("PAYROLL_WORKFLOW_BATCHES_PENDING");
 
@@ -104,7 +104,7 @@ public class PayrollApprovalSettingsWorkflow(PayrollApprovalAccess access, IPayr
 		if (stored == null) await settings.InsertAsync(current);
 		else await settings.UpdateAsync(current);
 		var dto = ToDto(current);
-		await audit.WriteAsync(null, "payroll_approval_settings", current.Id, "Payroll approval settings", action,
+		await audit.Value.WriteAsync(null, "payroll_approval_settings", current.Id, "Payroll approval settings", action,
 			"Updated payroll approval settings.", command.Reason.Trim(), context: new
 			{
 				dto.Mode, dto.Version, dto.ApproverId, dto.AlternateApproverId, dto.SectionRoutes,

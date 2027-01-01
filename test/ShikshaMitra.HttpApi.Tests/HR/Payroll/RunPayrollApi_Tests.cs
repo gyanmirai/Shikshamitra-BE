@@ -624,6 +624,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		item.GrossSalary.ShouldBe(0);
 		item.IssueCodes.ShouldContain(IssueCodes.LowAttendance);
 		item.IssueCodes.ShouldNotContain(IssueCodes.NoAttendance);
+		item.IssueCodes.ShouldNotContain(IssueCodes.PayrollDayCoverageRequired);
 		using var review = await Client.PostAsJsonAsync(ReviewUrl, new PayrollRunReviewRequest
 		{
 			Month = month, PreviewRunId = LastPreviewId(month), EmployeeIds = [employee.Id]

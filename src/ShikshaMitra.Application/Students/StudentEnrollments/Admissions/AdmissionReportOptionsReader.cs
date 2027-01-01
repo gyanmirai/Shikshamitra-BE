@@ -49,17 +49,15 @@ public class AdmissionReportOptionsReader(AdmissionReportAuthority authority,
 		result.Cycles = await AsyncExecuter.ToListAsync(visibleCycles.OrderBy(cycle => cycle.Name).ThenBy(cycle => cycle.Id)
 			.Select(cycle => new AdmissionReportOptionDto(cycle.Id, cycle.Name)));
 
-		var offeringRows = await AsyncExecuter.ToListAsync(offerings.OrderBy(offering => offering.Name).ThenBy(offering => offering.Id));
-		var boardIds = offeringRows.Select(offering => offering.BoardId).Distinct().ToArray();
-		var mediumIds = offeringRows.Select(offering => offering.MediumId).Distinct().ToArray();
-		var classIds = offeringRows.Select(offering => offering.StandardId).Distinct().ToArray();
-		var boardNames = (await boards.GetListAsync(board => Enumerable.Contains(boardIds, board.Id))).ToDictionary(board => board.Id, board => board.Name);
-		var mediumNames = (await mediums.GetListAsync(medium => Enumerable.Contains(mediumIds, medium.Id))).ToDictionary(medium => medium.Id, medium => medium.Name);
-		var classNames = (await standards.GetListAsync(standard => Enumerable.Contains(classIds, standard.Id))).ToDictionary(standard => standard.Id, standard => standard.Name);
-		result.Offerings = offeringRows.Select(offering => new AdmissionReportOfferingOptionDto(offering.Id,
-			offering.Name, offering.AdmissionCycleId, offering.BoardId, offering.MediumId, offering.StandardId,
-			(int)offering.Track, boardNames.GetValueOrDefault(offering.BoardId), mediumNames.GetValueOrDefault(offering.MediumId),
-			classNames.GetValueOrDefault(offering.StandardId))).ToList();
+		var boardQuery = (await boards.GetQueryableAsync()).Where(board => board.TenantId == CurrentTenant.Id);
+		var mediumQuery = (await mediums.GetQueryableAsync()).Where(medium => medium.TenantId == CurrentTenant.Id);
+		var standardQuery = (await standards.GetQueryableAsync()).Where(standard => standard.TenantId == CurrentTenant.Id);
+		result.Offerings = await AsyncExecuter.ToListAsync(offerings.OrderBy(offering => offering.Name).ThenBy(offering => offering.Id)
+			.Select(offering => new AdmissionReportOfferingOptionDto(offering.Id, offering.Name, offering.AdmissionCycleId,
+				offering.BoardId, offering.MediumId, offering.StandardId, (int)offering.Track,
+				boardQuery.Where(board => board.Id == offering.BoardId).Select(board => board.Name).FirstOrDefault(),
+				mediumQuery.Where(medium => medium.Id == offering.MediumId).Select(medium => medium.Name).FirstOrDefault(),
+				standardQuery.Where(standard => standard.Id == offering.StandardId).Select(standard => standard.Name).FirstOrDefault())));
 
 		if (scopedInquiries != null)
 		{

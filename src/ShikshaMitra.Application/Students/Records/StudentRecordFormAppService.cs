@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Linq;
 using System.Text.Json;
@@ -62,10 +63,18 @@ public class StudentRecordFormAppService(StudentRecordCustomDetailsService custo
 			else
 			{
 				var readScope = new StudentRecordRegistrationReadScope(studentId, CurrentTenant.Id, CurrentUser.Id, work);
-				var before = await CaptureAsync(studentId, readScope);
-				if (StudentRecordPayloadService.Hash(before) != input.ExpectedSnapshot) throw new BusinessException("Students:Records:StaleSnapshot");
-				var json = await customDetails.ValidateAndNormalizeAsync(studentId, input.Payload, readScope, registrationForm: true);
-				if (StudentRecordPayloadService.Canonical(before) == json) throw new BusinessException("Students:Records:NoChanges");
+				var sections = new StudentRecordSectionReadScope(studentId, CurrentTenant.Id, CurrentUser.Id, work);
+				string before, json;
+				bool guardianChanged;
+				using (access.BeginProfileRead(studentId))
+				{
+					var sources = await CaptureSourcesAsync(studentId, readScope, sections);
+					before = SerializeSnapshot(sources);
+					if (StudentRecordPayloadService.Hash(before) != input.ExpectedSnapshot) throw new BusinessException("Students:Records:StaleSnapshot");
+					json = await customDetails.ValidateAndNormalizePreparedFormAsync(studentId, input.Payload, readScope, sources);
+					if (StudentRecordPayloadService.Canonical(before) == json) throw new BusinessException("Students:Records:NoChanges");
+					guardianChanged = HasGuardianChanges(sources, before, json);
+				}
 				var year = record.Student.AcademicYearId ?? throw new BusinessException("Students:Records:EnrollmentMissing");
 				var policy = await policies.ResolveAsync(year);
 				var now = new DateTimeOffset(Clock.Now.ToUniversalTime());
@@ -73,7 +82,6 @@ public class StudentRecordFormAppService(StudentRecordCustomDetailsService custo
 					"registration-form", "Correction", input.ClientKey, input.Reason, before, json, policy.Policy.ToJson(), policy.VersionId, "[]", 0, now);
 				item.SetProperty("FormRequestHash", rawHash);
 				await changes.InsertAsync(item);
-				var guardianChanged = await HasGuardianChangesAsync(studentId, before, json, readScope);
 				await customDetails.ApplyAsync(studentId, json, readScope, registrationForm: true);
 				if (guardianChanged) await guardianReviews.CaptureAsync(studentId, item.Id, item.PolicyJson);
 				item.Apply(now);
@@ -90,12 +98,10 @@ public class StudentRecordFormAppService(StudentRecordCustomDetailsService custo
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.View);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create);
 	}
-	private async Task<bool> HasGuardianChangesAsync(Guid studentId, string beforeJson, string afterJson, StudentRecordRegistrationReadScope readScope)
+	private static bool HasGuardianChanges(List<StudentRecordRegistrationSourceDto> sources, string beforeJson, string afterJson)
 	{
 		var before = JsonSerializer.Deserialize<StudentRecordCustomDetailsPayload>(beforeJson, StudentRecordPayloadService.JsonOptions)!;
 		var after = JsonSerializer.Deserialize<StudentRecordCustomDetailsPayload>(afterJson, StudentRecordPayloadService.JsonOptions)!;
-		var sources = await customDetails.ReadForFormAsync(studentId, readScope);
-		if (sources.Any(s => s.OfferingLayout != null)) await projection.PopulateAsync(studentId, sources, true);
 		foreach (var source in sources)
 			foreach (var field in StudentRecordFormProjection.Fields(source).Where(f => f.BindingType == AdmissionFormBindingType.System && StudentRecordFormProjection.Target(f.BindingKey)?.Section == "family"))
 				if (!StudentRecordCustomDetailsService.Equal(before.Sources.Single(x => x.SubmissionId == source.SubmissionId).Values[field.Code],
@@ -103,13 +109,17 @@ public class StudentRecordFormAppService(StudentRecordCustomDetailsService custo
 		return false;
 	}
 	private async Task<string> CaptureAsync(Guid studentId, StudentRecordRegistrationReadScope? readScope = null,
-		StudentRecordSectionReadScope? sections = null)
+		StudentRecordSectionReadScope? sections = null) => SerializeSnapshot(await CaptureSourcesAsync(studentId, readScope, sections));
+	private async Task<List<StudentRecordRegistrationSourceDto>> CaptureSourcesAsync(Guid studentId, StudentRecordRegistrationReadScope? readScope,
+		StudentRecordSectionReadScope? sections)
 	{
 		var sources = await customDetails.ReadForFormAsync(studentId, readScope, sections);
 		if (sources.Count == 0) throw new BusinessException("Students:Records:InvalidCustomSource");
 		if (sections == null) await projection.PopulateAsync(studentId, sources, true);
 		else await projection.PopulateAsync(studentId, sources, true, sections);
 		if (!sources.Any(x => x.FormEditableFieldCodes.Count > 0)) throw new BusinessException("Students:Records:ReadOnly");
-		return StudentRecordPayloadService.Canonical(JsonSerializer.Serialize(StudentRecordCustomDetailsService.ToPayload(sources, true), StudentRecordPayloadService.JsonOptions));
+		return sources;
 	}
+	private static string SerializeSnapshot(List<StudentRecordRegistrationSourceDto> sources) =>
+		StudentRecordPayloadService.Canonical(JsonSerializer.Serialize(StudentRecordCustomDetailsService.ToPayload(sources, true), StudentRecordPayloadService.JsonOptions));
 }

@@ -54,11 +54,19 @@ public static class BankActivityQueryRules
 	public static IQueryable<BankActivityFact> AuthorizedSlices(IQueryable<BankActivityFact> facts, bool income, bool expense, bool cash, bool provisional)
 	 => facts.Where(x => ((income && (x.Source == "income" || x.Source == "collection")) || (expense && (x.Source == "expense" || x.Source == "refund")) || (cash && x.Source == "cash-deposit")) &&
 	  (provisional || x.Source != "collection" || x.RecognitionStatus != (int) BankActivityRecognitionStatus.Pending));
-	public static IQueryable<BankActivityFact> Scope(IQueryable<BankActivityFact> facts, IQueryable<Guid> students, IQueryable<Guid> accounts, bool manual)
-	{
-		var hiddenShares = facts.Where(x => x.BatchId.HasValue && x.CashSourceId.HasValue && x.Panel == "deposits" &&
+	internal static IQueryable<BankActivityFact> HiddenBatchShares(IQueryable<BankActivityFact> facts, IQueryable<Guid> students, IQueryable<Guid> accounts, bool manual)
+		=> facts.Where(x => x.BatchId.HasValue && x.CashSourceId.HasValue && x.Panel == "deposits" &&
 			!(x.FinanceFeeAccountId.HasValue ? accounts.Contains(x.FinanceFeeAccountId.Value) : x.StudentId.HasValue ? students.Contains(x.StudentId.Value) : manual));
-		var incompleteBatches = hiddenShares.Select(x => x.BatchId);
+	public static IQueryable<BankActivityFact> Scope(IQueryable<BankActivityFact> facts, IQueryable<Guid> students, IQueryable<Guid> accounts, bool manual)
+		=> Scope(facts, students, accounts, manual, noHiddenBatchShares: false);
+	internal static IQueryable<BankActivityFact> Scope(IQueryable<BankActivityFact> facts, IQueryable<Guid> students, IQueryable<Guid> accounts, bool manual, bool noHiddenBatchShares)
+	{
+		// A repeatable-read caller can establish that all batch shares are visible once, rather than
+		// expanding the entire movement projection twice in every subsequent query.
+		if (noHiddenBatchShares)
+			return facts.Where(x => x.BatchId.HasValue && !x.CashSourceId.HasValue || !x.BatchId.HasValue &&
+				(x.FinanceFeeAccountId.HasValue ? accounts.Contains(x.FinanceFeeAccountId.Value) : x.StudentId.HasValue ? students.Contains(x.StudentId.Value) : manual));
+		var incompleteBatches = HiddenBatchShares(facts, students, accounts, manual).Select(x => x.BatchId);
 		return facts.Where(x => x.BatchId.HasValue && !x.CashSourceId.HasValue
 			? !incompleteBatches.Contains(x.BatchId)
 			: (x.FinanceFeeAccountId.HasValue ? accounts.Contains(x.FinanceFeeAccountId.Value) : x.StudentId.HasValue ? students.Contains(x.StudentId.Value) : manual) &&

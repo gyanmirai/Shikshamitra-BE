@@ -28,8 +28,7 @@ public class PayrollMixedClose_Tests
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
 		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Mixed School", "Synthetic Road, Ahmedabad, Gujarat");
 		await workflow.ConfigureAsync(false);
-		var now = DateTime.UtcNow;
-		var period = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+		var period = await workflow.SchoolMonthAsync();
 		var month = period.ToString("yyyy-MM");
 
 		// Both have a full month and 200 professional tax. These amounts are independent of the payroll calculators.

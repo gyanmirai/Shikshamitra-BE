@@ -25,15 +25,10 @@ public partial class CompensationRevisionAppService
 	public async Task<CompensationRevisionListDto> GetListAsync(Guid employeeId)
 	{
 		await CheckReadAccessAsync(employeeId);
-		var revisions = await asyncExecuter.ToListAsync(
-			(await revisionRepository.GetQueryableAsync())
-				.Where(x => x.EmployeeId == employeeId)
-				.OrderByDescending(x => x.EffectiveMonth)
-				.ThenByDescending(x => x.RevisionNumber));
-		var readiness = await activationReadinessService.GetAsync(employeeId);
+		var revisions = await reads.HistoryAsync(employeeId);
 		return new CompensationRevisionListDto
 		{
-			Items = await MapManyAsync(revisions, await CanViewAuditAsync(), readiness)
+			Items = await MapManyAsync(employeeId, revisions, await CanViewAuditAsync())
 		};
 	}
 
@@ -60,20 +55,19 @@ public partial class CompensationRevisionAppService
 	}
 
 	private async Task<List<CompensationRevisionDto>> MapManyAsync(
+		Guid employeeId,
 		IReadOnlyList<EmployeeCompensationRevision> revisions,
-		bool includeAudit,
-		EmployeeActivationReadinessDto readiness)
+		bool includeAudit)
 	{
 		if (revisions.Count == 0)
 		{
 			return [];
 		}
-		var revisionIds = revisions.Select(x => x.Id).ToList();
-		var lines = await lineRepository.GetListAsync(x => revisionIds.Contains(x.RevisionId));
+		var lines = await reads.LinesAsync(revisions.Select(x => x.Id).ToArray());
 		var linesByRevision = lines.ToLookup(x => x.RevisionId);
+		var readiness = await activationReadinessService.GetForHistoryAsync(employeeId, revisions, linesByRevision);
 		var currentMonth = NormalizeMonth(clock.Now);
-		var currentId = revisions.Where(x => x.Status == CompensationRevisionStatus.Approved && x.EffectiveMonth <= currentMonth)
-			.OrderByDescending(x => x.EffectiveMonth).ThenByDescending(x => x.RevisionNumber).FirstOrDefault()?.Id;
+		var currentId = revisions.FirstOrDefault(x => x.Status == CompensationRevisionStatus.Approved && x.EffectiveMonth <= currentMonth)?.Id;
 		return revisions.Select(x => Map(x, linesByRevision[x.Id], includeAudit, readiness, currentId, currentMonth)).ToList();
 	}
 

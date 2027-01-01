@@ -65,6 +65,31 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	}
 
 	[Fact]
+	public async Task ParentRegistration_credentialless_host_request_resolves_the_token_tenant_before_reading_and_writing()
+	{
+		using var tenant = _currentTenant.Change(TestTenantId);
+		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
+		var fixture = await ParentFixtureAsync();
+		var parent = GetRequiredService<IAdmissionParentRegistrationPublicAppService>();
+
+		using var host = _currentTenant.Change(null);
+		using var anonymous = _principalAccessor.Change(new ClaimsPrincipal(new ClaimsIdentity()));
+		var context = await parent.GetAsync(fixture.Token);
+		context.CanEdit.ShouldBeTrue();
+		_currentTenant.Id.ShouldBeNull();
+		context = await parent.SaveAsync(fixture.Token, new()
+		{
+			SnapshotToken = context.SnapshotToken, IdempotencyKey = "anonymous-tenant-draft",
+			Values = [Value("NOTE", "Host-tenant capability draft")]
+		});
+		context.CanEdit.ShouldBeTrue();
+		_currentTenant.Id.ShouldBeNull();
+		(await Should.ThrowAsync<BusinessException>(() => parent.GetAsync(new string('F', 64))))
+			.Code.ShouldBe(AdmissionParentRegistrationErrors.Unavailable);
+		_currentTenant.Id.ShouldBeNull();
+	}
+
+	[Fact]
 	public async Task ParentRegistration_uses_the_full_name_from_the_linked_inquiry_when_applicant_last_name_is_missing()
 	{
 		using var tenant = _currentTenant.Change(TestTenantId);

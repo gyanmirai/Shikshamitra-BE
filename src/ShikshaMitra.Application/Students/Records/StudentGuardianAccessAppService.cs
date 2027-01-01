@@ -50,7 +50,7 @@ public class StudentGuardianAccessAppService(IRepository<StudentGuardianAccessRe
 		if (selected.Distinct().Count() != selected.Length || selected.Length != reviewLinks.Count || reviewLinks.Any(l => !selected.Contains(l.LinkId)))
 			throw new BusinessException("Students:Records:GuardianLinkSelectionInvalid");
 		if (input.KeepLinkIds.Count > 0 && !input.ConfirmRetainedGuardiansVerified) throw new BusinessException("Students:Records:GuardianIdentityVerificationRequired");
-		var student = await students.GetWithDetailsAsync(review.StudentId) ?? throw new EntityNotFoundException(typeof(Student), review.StudentId);
+		var student = await students.GetCredentialsProfileAsync(review.StudentId) ?? throw new EntityNotFoundException(typeof(Student), review.StudentId);
 		foreach (var retained in reviewLinks.Where(l => input.KeepLinkIds.Contains(l.LinkId)))
 		{
 			var guardian = GetGuardian(student, retained.Relationship);
@@ -66,7 +66,7 @@ public class StudentGuardianAccessAppService(IRepository<StudentGuardianAccessRe
 			if (link != null) await links.DeleteAsync(link);
 		}
 		// Flush only link deletions within this transaction before adding a replacement against the active-link uniqueness constraint.
-		await CurrentUnitOfWork!.SaveChangesAsync();
+		if (input.RevokeLinkIds.Count > 0) await CurrentUnitOfWork!.SaveChangesAsync();
 		foreach (var retained in reviewLinks.Where(l => input.KeepLinkIds.Contains(l.LinkId) && current.All(c => c.LinkId != l.LinkId)))
 			await links.InsertAsync(new StudentPortalAccountLink(GuidGenerator.Create(), CurrentTenant.Id!.Value, student.Id, retained.UserId,
 				"guardian", retained.Relationship, CurrentUser.Id!.Value), autoSave: true);

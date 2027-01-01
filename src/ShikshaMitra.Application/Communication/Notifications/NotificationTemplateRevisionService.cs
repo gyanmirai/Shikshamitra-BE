@@ -46,7 +46,7 @@ public partial class NotificationTemplateRevisionService(ICurrentTenant tenant, 
 		}
 		if (string.IsNullOrWhiteSpace(input.TemplateName) || input.TemplateName.Length > 160 ||
 			string.IsNullOrWhiteSpace(input.Body) || input.Body.Length > 65536 || input.Subject == null || input.Subject.Length > 256 ||
-			!Enum.IsDefined(input.Channel) || input.Channel == CommunicationChannelType.Sms || string.IsNullOrWhiteSpace(input.LanguageCode) || input.LanguageCode.Length > 16)
+			!Enum.IsDefined(input.Channel) || input.Channel is CommunicationChannelType.Sms or CommunicationChannelType.MobilePush || string.IsNullOrWhiteSpace(input.LanguageCode) || input.LanguageCode.Length > 16)
 			throw new BusinessException(NotificationErrorCodes.TemplateInvalid);
 		var revision = new CommunicationTemplateRevision(guids.Create(), tenantId, header.Id, (previous?.Revision ?? 0) + 1,
 			input.EventKey, input.RecipientKind, input.Channel, input.LanguageCode, input.Subject, NormalizeBody(input.Channel, input.Body), definition.SchemaVersion);

@@ -22,7 +22,7 @@ public class SalaryTemplateController(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.View)]
 	public Task<SalaryTemplateListDto> GetListAsync() => appService.GetListAsync();
 
-	[HttpGet("active")]
+	[HttpGet("active"), SalaryEditorRead]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_CompensationRevisions.Manage)]
 	public Task<SalaryTemplateListDto> GetActiveListAsync() => appService.GetActiveListAsync();
 

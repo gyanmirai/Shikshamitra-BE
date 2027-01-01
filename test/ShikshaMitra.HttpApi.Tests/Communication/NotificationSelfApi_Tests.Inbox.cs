@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Communication.AnnouncementTypes;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
@@ -252,6 +253,8 @@ public partial class NotificationSelfApi_Tests
 		using var client = CreateClientAs(owner);
 		var result = await client.GetFromJsonAsync<JsonElement>($"{Route}/inbox?unreadOnly=true");
 		result.GetProperty("totalCount").GetInt64().ShouldBe(4);
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount
+			.ShouldBe(result.GetProperty("totalCount").GetInt64());
 		var rows = result.GetProperty("items").EnumerateArray().ToArray();
 		foreach (var (id, priority) in priorities)
 		{
@@ -268,6 +271,7 @@ public partial class NotificationSelfApi_Tests
 		var criticalId = priorities.Single(pair => pair.Value == CommunicationImportanceLevel.Critical).Key;
 		using var read = await client.PostAsync($"{Route}/inbox/{criticalId}/read", null);
 		read.EnsureSuccessStatusCode();
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(3);
 		var marked = await read.Content.ReadFromJsonAsync<JsonElement>();
 		marked.GetProperty("announcementPriority").GetString().ShouldBe("Critical");
 		marked.GetProperty("category").GetString().ShouldBe(NotificationInboxItem.AnnouncementSource);
@@ -485,6 +489,7 @@ public partial class NotificationSelfApi_Tests
 		var owner = await CreatePersonalUserAsync(); var studentId = await SeedLinkedStudentAsync(owner, "guardian", "mother");
 		await SeedInboxAsync(owner, "Guardian", studentId);
 		using var client = CreateClientAs(owner);
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(1);
 		(await client.GetFromJsonAsync<JsonElement>($"{Route}/inbox")).GetProperty("items").GetArrayLength().ShouldBe(1);
 		using (var scope = Factory.Services.CreateScope())
 		{
@@ -495,6 +500,7 @@ public partial class NotificationSelfApi_Tests
 			db.Add(new StudentGuardianAccessReview(Guid.NewGuid(), Guid.Parse(TestAuthHandler.TestTenantId), studentId,
 				Guid.NewGuid(), "[]", "SuspendUntilReview")); await uow.CompleteAsync();
 		}
+		(await client.GetFromJsonAsync<NotificationUnreadCountDto>($"{Route}/unread-count"))!.UnreadCount.ShouldBe(0);
 		(await client.GetFromJsonAsync<JsonElement>($"{Route}/inbox")).GetProperty("items").GetArrayLength().ShouldBe(0);
 		(await client.GetFromJsonAsync<JsonElement>($"{Route}/preferences/options"))
 			.GetProperty("students").GetArrayLength().ShouldBe(0);
@@ -581,15 +587,16 @@ public partial class NotificationSelfApi_Tests
 	}
 
 	private async Task<Guid> SeedInboxAsync(Guid owner, string kind = "Requester", Guid? studentId = null,
-		bool requiresAcknowledgement = false)
+		bool requiresAcknowledgement = false, FinanceAuditNotificationEvent? audit = null)
 	{
 		using var scope = Factory.Services.CreateScope(); var services = scope.ServiceProvider;
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
 		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-		var eventKey = studentId.HasValue ? "Academic.Homework.Published" : "Academic.Report.ExportReady";
-		var sourceType = studentId.HasValue ? "Academic.Homework" : "Academic.Report";
+		var eventKey = audit?.Key ?? (studentId.HasValue ? "Academic.Homework.Published" : "Academic.Report.ExportReady");
+		var sourceType = audit != null ? FinanceAuditNotificationEvents.Source :
+			studentId.HasValue ? "Academic.Homework" : "Academic.Report";
 		var rule = await db.Set<NotificationRule>().SingleOrDefaultAsync(x => x.TenantId == tenantId && x.EventKey == eventKey && x.ScopeKey == "school");
 		if (rule == null) { rule = new(Guid.NewGuid(), tenantId, eventKey, NotificationRuleScope.Create()); db.Add(rule); }
 		var header = new CommunicationTemplate(Guid.NewGuid(), tenantId) { TemplateName = "Personal inbox fixture" };
@@ -597,6 +604,10 @@ public partial class NotificationSelfApi_Tests
 			CommunicationChannelType.InApp, "en", "Private update", "Owned content", 1);
 		revision.Publish(owner, DateTimeOffset.UtcNow);
 		var sourceId = Guid.NewGuid(); var logical = Guid.NewGuid().ToString("N");
+		if (audit != null)
+			db.Add(new FinanceAuditEvent(sourceId, tenantId, Factory.SeededAcademicYearId, "finance", audit.EntityType,
+				Guid.NewGuid(), audit.Category, audit.Action, studentId, null, null, null, owner, null, null,
+				DateTime.UtcNow, "Notification test"));
 		var intent = new NotificationIntent(Guid.NewGuid(), tenantId, rule.Id, 1, eventKey, sourceType, sourceId, "1", logical,
 			DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "[]", "[]");
 		var dispatch = new NotificationDispatch(Guid.NewGuid(), tenantId, intent.Id, revision.Id, "{}", "user", CommunicationChannelType.InApp,
@@ -613,7 +624,7 @@ public partial class NotificationSelfApi_Tests
 		db.AddRange(header, revision, intent, dispatch, item); await uow.CompleteAsync(); return item.Id;
 	}
 
-	private async Task<Guid> SeedLinkedStudentAsync(Guid owner, string type, string relationship)
+	private async Task<Guid> SeedLinkedStudentAsync(Guid owner, string type, string relationship, bool linkLegacyIdentity = false)
 	{
 		using var scope = Factory.Services.CreateScope(); var services = scope.ServiceProvider;
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
@@ -623,6 +634,7 @@ public partial class NotificationSelfApi_Tests
 		var student = new Student(Guid.NewGuid(), tenantId, "Notification", null, "Fixture", Factory.SeededAcademicYearId,
 			Factory.SeededBoardId, Factory.SeededMediumId, Factory.SeededMediumStageId, Factory.SeededStandardId, Factory.SeededDivisionId,
 			status: StudentLifeCycleStatusEnum.Enrolled);
+		if (linkLegacyIdentity) student.LinkUser(owner);
 		db.Add(student); db.Add(new StudentPortalAccountLink(Guid.NewGuid(), tenantId, student.Id, owner, type, relationship,
 			Guid.Parse(TestAuthHandler.TestUserId))); await uow.CompleteAsync(); return student.Id;
 	}

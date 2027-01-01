@@ -25,7 +25,7 @@ public partial class AttendanceRegisterReader
 		var offset = Math.Max(input.SkipCount, 0);
 		var page = register.Groups.Skip(offset).Take(size).ToList();
 		var stageNames = await rowReader.Lookups.BuildStageNameLookupAsync(StageIds(page));
-		if (input.IncludeDays && includeTiming) await timingReader.EnrichAsync(page.SelectMany(group => group.RawDays).ToList());
+		if (input.IncludeDays && includeTiming) await timingReader.Value.EnrichAsync(page.SelectMany(group => group.RawDays).ToList());
 		return BuildGroupedPage(register, page, stageNames, offset, size, includeDays: input.IncludeDays);
 	}
 
@@ -50,7 +50,7 @@ public partial class AttendanceRegisterReader
 		async Task<Dictionary<Guid, List<AttendanceRegisterRowDto>>> Enrich(IReadOnlySet<Guid> employeeIds)
 		{
 			var selected = register.Groups.Where(group => employeeIds.Contains(group.EmployeeId)).ToList();
-			await timingReader.EnrichAsync(selected.SelectMany(group => group.RawDays).ToList());
+			await timingReader.Value.EnrichAsync(selected.SelectMany(group => group.RawDays).ToList());
 			return selected.ToDictionary(group => group.EmployeeId,
 				group => group.RawDays.Select(row => MapRow(row, register.PayrollLocks, allStageNames, register.DayLocks)).ToList());
 		}

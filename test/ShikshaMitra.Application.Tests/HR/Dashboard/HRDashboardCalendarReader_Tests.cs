@@ -45,7 +45,7 @@ public class HRDashboardCalendarReader_Tests
 			.Returns(new List<Group> { group });
 		var assignments = new List<HrPolicyAssignment> { Assignment(Guid.NewGuid(), start.AddDays(25)) };
 		var reader = new HRDashboardCalendarReader(Repository(year), Repository(assignments), Repository(policy),
-			Repository<PayrollPolicy>(), Repository(calendar), HolidayResolver(calendar),
+			Dashboard([], calendar), HolidayResolver(calendar),
 			new StaffHolidayReader(null!, null!, null!), groups, new AsyncQueryableExecuter([]));
 
 		var before = await reader.ReadAsync([employee, other], [day]);
@@ -88,7 +88,7 @@ public class HRDashboardCalendarReader_Tests
 				WorkCalendarHolidaySource.CentralCalendar, school.Id, false, null)]
 			: [];
 		var reader = new HRDashboardCalendarReader(Repository(year), Repository<HrPolicyAssignment>(), Repository(policy),
-			Repository<PayrollPolicy>(), Repository(calendar), HolidayResolver(calendar, overrides, school),
+			Dashboard([], calendar), HolidayResolver(calendar, overrides, school),
 			new StaffHolidayReader(null!, null!, null!), Substitute.For<IGroupRepository>(), new AsyncQueryableExecuter([]));
 
 		(await reader.ReadAsync([employee], [day])).Find(employee.Id, day).IsWorkingDay.ShouldBe(working);
@@ -100,7 +100,7 @@ public class HRDashboardCalendarReader_Tests
 		var services = new ServiceCollection()
 			.AddSingleton<IAsyncQueryableExecuter>(new AsyncQueryableExecuter([]))
 			.AddSingleton(Substitute.For<ICurrentTenant>()).BuildServiceProvider();
-		return new(Repository(calendar), Repository(overrides ?? []), Repository(school))
+		return new(new(() => Repository(calendar)), Repository(overrides ?? []), Repository(school))
 			{ LazyServiceProvider = new AbpLazyServiceProvider(services) };
 	}
 
@@ -137,7 +137,7 @@ public class HRDashboardCalendarReader_Tests
 		var resolver = new HrPolicyResolver(null!, years, payrollPolicies, policies, leavePolicies, calendars,
 			new HrPolicyAssignmentResolver(assignments, groups) { LazyServiceProvider = provider }) { LazyServiceProvider = provider };
 		using var services = Services(resolver);
-		var reader = new HRDashboardCalendarReader(years, assignments, policies, payrollPolicies, calendars, HolidayResolver(weekdays),
+		var reader = new HRDashboardCalendarReader(years, assignments, policies, Dashboard(payroll, weekdays, saturdays), HolidayResolver(weekdays),
 			new StaffHolidayReader(null!, null!, null!) { LazyServiceProvider = new AbpLazyServiceProvider(services) },
 			groups, new AsyncQueryableExecuter([]));
 		DateOnly[] days = [friday, friday.AddDays(1), friday.AddDays(2)];
@@ -156,6 +156,14 @@ public class HRDashboardCalendarReader_Tests
 			var calendar = await reader.ReadAsync(staff, [.. days]);
 			return days.Select(day => staff.Select(x => calendar.Find(x.Id, day).IsWorkingDay).Distinct().Single()).ToArray();
 		}
+	}
+
+	private static IHRDashboardQuery Dashboard(List<PayrollPolicy> payroll, params WorkCalendarPolicy[] calendars)
+	{
+		var dashboard = Substitute.For<IHRDashboardQuery>();
+		dashboard.GetPayrollPoliciesAsync().Returns(payroll.AsQueryable());
+		dashboard.GetWorkCalendarsAsync().Returns(calendars.AsQueryable());
+		return dashboard;
 	}
 
 	private static ServiceProvider Services(HrPolicyResolver? resolver = null)

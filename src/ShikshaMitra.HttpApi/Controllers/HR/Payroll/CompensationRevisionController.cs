@@ -19,7 +19,7 @@ public class CompensationRevisionController(
 	ICompensationRevisionAppService appService,
 	IEmployeeAuthorizationService employeeAuthorizationService) : AbpControllerBase
 {
-	[HttpGet]
+	[HttpGet, SalaryEditorRead]
 	public async Task<CompensationRevisionListDto> GetListAsync(Guid employeeId)
 	{
 		await CheckReadPermissionAsync();

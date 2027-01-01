@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
@@ -12,6 +13,29 @@ namespace ShikshaMitra.HR.Payroll;
 
 public class EsiContributionContinuity_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
+	[Fact]
+	public async Task Preview_uses_the_resolved_month_profile_without_losing_the_previous_coverage_period()
+	{
+		var employeeId = Guid.NewGuid();
+		await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<SalarySlip, Guid>>()
+			.InsertAsync(Slip(employeeId, "2026-08", SalarySlipStatus.Paid)));
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var month = new DateTime(2026, 9, 1);
+			var profiles = new Dictionary<Guid, PayrollStatutoryProfile>
+			{
+				[employeeId] = new() { VersionId = Guid.NewGuid(), EffectiveMonth = month, EsicInsuranceNumber = "1234567890" }
+			};
+			var resolver = GetRequiredService<EsiEnrollmentResolver>();
+			var preview = await resolver.ResolveAsync(month, [employeeId], profiles);
+			preview[employeeId].InsuranceNumber.ShouldBe("1234567890");
+			preview[employeeId].ContributionPeriodEnd.ShouldBe(new DateTime(2026, 9, 30));
+
+			var live = await resolver.ResolveAsync(month, [employeeId]);
+			live[employeeId].InsuranceNumber.ShouldBe("SLIP-ESI");
+		});
+	}
+
 	[Theory]
 	[InlineData(SalarySlipStatus.Finalized, false, true)]
 	[InlineData(SalarySlipStatus.Paid, false, true)]

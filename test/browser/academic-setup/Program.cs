@@ -1,13 +1,25 @@
 using System.Net;
 using System.Net.Http.Json;
 using ShikshaMitra.TenantSettings;
+using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 
 await using var factory = new BrowserFactory();
 using var client = factory.CreateClient();
 var stageId = await factory.SeedStageAsync();
 await factory.SetScopeAsync(null);
-await factory.SeedRoomAsync("B101", capacity: 25);
-await factory.SeedRoomAsync("B102", capacity: 32);
+async Task SeedRoomWithLayoutAsync(string name, int capacity)
+{
+	var id = await factory.SeedRoomAsync(name, capacity: capacity);
+	var room = (await client.GetFromJsonAsync<RoomDto>($"/api/app/room/{id}"))!;
+	using var response = await client.PutAsJsonAsync($"/api/institute-setup/rooms/{id}", new CreateUpdateRoomDto
+	{
+		RoomName = room.RoomName, BuildingId = room.BuildingId, FloorId = room.FloorId,
+		RoomTypeId = room.RoomTypeId, ColumnRows = [capacity], BenchCapacity = 1
+	});
+	response.EnsureSuccessStatusCode();
+}
+await SeedRoomWithLayoutAsync("B101", 25);
+await SeedRoomWithLayoutAsync("B102", 32);
 async Task<ShiftManagementDto> CreateShiftAsync(string shiftName, string startTime, string endTime)
 {
 	using var response = await client.PostAsJsonAsync("/api/app/shift-management", new { shiftName, startTime, endTime });

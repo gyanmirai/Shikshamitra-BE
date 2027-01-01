@@ -21,10 +21,8 @@ public class EmployeeProfileAppService(
 	public async Task<EmployeeDetails> GetAsync(Guid employeeId)
 	{
 		await authorizationService.CheckEmployeeAccessAsync(employeeId);
-		var employee = await AsyncExecuter.FirstOrDefaultAsync(
-			(await employeeRepository.GetQueryableAsync())
-				.Where(x => x.Id == employeeId)
-				.Select(EmployeeProfileProjection.Details))
+		var employee = (await AsyncExecuter.ToListAsync(
+			EmployeeProfileProjection.ById(await employeeRepository.GetQueryableAsync(), employeeId))).SingleOrDefault()
 			?? throw new EntityNotFoundException(typeof(Employee), employeeId);
 
 		var shift = await shiftResolver.FindShiftAsync(employeeId, await shiftResolver.TodayAsync());

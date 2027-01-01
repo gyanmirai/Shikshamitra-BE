@@ -3,10 +3,13 @@ using System.Net.Mail;
 using System.Threading.Tasks;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
+using Microsoft.Extensions.Options;
 using ShikshaMitra.Common.Files;
 using ShikshaMitra.Communication;
 using Shouldly;
 using Volo.Abp.Emailing;
+using Volo.Abp.Emailing.Smtp;
+using Volo.Abp.MailKit;
 using Xunit;
 
 namespace ShikshaMitra.CommunicationTests;
@@ -112,6 +115,46 @@ public class SmtpCommunicationChannelGateway_Tests
 		result.Status.ShouldBe(CommunicationDeliveryStatus.Failed);
 		result.ErrorCode.ShouldBe("SMTP_SEND_FAILED");
 		result.ErrorMessage.ShouldNotBeNull().ShouldNotContain("sensitive");
+	}
+
+	[Theory]
+	[InlineData(550, MailKit.Net.Smtp.SmtpErrorCode.MessageNotAccepted,
+		"5.4.5 Daily user sending limit exceeded private@example.invalid", "SMTP_DAILY_QUOTA_EXCEEDED", "daily sending limit")]
+	[InlineData(421, MailKit.Net.Smtp.SmtpErrorCode.UnexpectedStatusCode,
+		"temporary problem private@example.invalid", "SMTP_TEMPORARY_REJECTION", "temporarily")]
+	[InlineData(550, MailKit.Net.Smtp.SmtpErrorCode.RecipientNotAccepted,
+		"unknown recipient private@example.invalid", "SMTP_RECIPIENT_REJECTED", "recipient's email address")]
+	[InlineData(550, MailKit.Net.Smtp.SmtpErrorCode.SenderNotAccepted,
+		"sender rejected private@example.invalid", "SMTP_SENDER_REJECTED", "sending address")]
+	[InlineData(535, MailKit.Net.Smtp.SmtpErrorCode.UnexpectedStatusCode,
+		"invalid credentials private@example.invalid", "SMTP_AUTHENTICATION_FAILED", "sign in")]
+	[InlineData(550, MailKit.Net.Smtp.SmtpErrorCode.MessageNotAccepted,
+		"policy rejected private@example.invalid", "SMTP_SEND_FAILED", "rejected the message")]
+	public void Announcement_rejection_uses_specific_safe_reason(int statusCode, MailKit.Net.Smtp.SmtpErrorCode smtpError,
+		string response, string expectedCode, string expectedMessage)
+	{
+		var result = SmtpCommunicationChannelGateway.ClassifyAnnouncementRejection(statusCode, smtpError, response);
+		result.Status.ShouldBe(CommunicationDeliveryStatus.Failed);
+		result.ErrorCode.ShouldBe(expectedCode);
+		result.ErrorMessage.ShouldNotBeNull().ShouldContain(expectedMessage);
+		result.ErrorMessage.ShouldNotContain("private@example.invalid");
+	}
+
+	[Fact]
+	public async Task Expiry_before_smtp_submission_is_a_definite_failure_eligible_for_manual_retry()
+	{
+		var configuration = Substitute.For<ISmtpEmailSenderConfiguration>();
+		var sender = new AnnouncementSmtpSender(configuration, Options.Create(new AbpMailKitOptions()));
+		var gateway = new SmtpCommunicationChannelGateway(Substitute.For<IEmailSender>(), sender);
+		var result = await gateway.SendAsync(new CommunicationSendRequest
+		{
+			Destination = "test@example.invalid", Subject = "Notice", Body = "Message",
+			AnnouncementDueAt = DateTimeOffset.UtcNow.AddSeconds(-1)
+		});
+		result.Status.ShouldBe(CommunicationDeliveryStatus.Failed);
+		result.ErrorCode.ShouldBe("ANNOUNCEMENT_EMAIL_WINDOW_ENDED");
+		result.ErrorMessage.ShouldNotBeNull().ShouldContain("delivery window ended");
+		await configuration.DidNotReceive().GetHostAsync();
 	}
 
 	[Fact]

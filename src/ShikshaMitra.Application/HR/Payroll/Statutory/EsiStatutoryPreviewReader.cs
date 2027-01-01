@@ -2,16 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Templates;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Timing;
 
 namespace ShikshaMitra.HR.Payroll.Statutory;
@@ -20,9 +17,7 @@ public sealed partial class EsiStatutoryPreviewReader(
 	EsiPayrollConfigurationResolver configurationResolver,
 	Lazy<EsiEnrollmentResolver> enrollmentResolver,
 	Lazy<PayrollWageTreatmentReader> treatmentReader,
-	Lazy<IRepository<StatutoryOverride, Guid>> overrideRepository,
-	Lazy<IEmployeePayrollComponentRepository> payrollComponentRepository,
-	Lazy<IEarningComponentRepository> earningComponentRepository,
+	IPayrollStatutoryReadStore store,
 	Lazy<PayrollCompensationRevisionResolver> compensationRevisionResolver,
 	Lazy<PayrollScopedEmployeeResolver> scopedEmployeeResolver,
 	IClock clock,
@@ -30,75 +25,46 @@ public sealed partial class EsiStatutoryPreviewReader(
 	Lazy<EsiPolicyResolver> policyResolver,
 	Lazy<PayrollEsiPolicyCompensationRecalculator> esiCompensation) : ITransientDependency
 {
+	internal async Task<EsiAttentionDto> GetAttentionAsync(DateTime payrollMonth)
+	{
+		var inputs = await ReadInputsAsync(payrollMonth, draft: null, includeDetails: false);
+		if (inputs == null) return new(0, false);
+
+		var count = 0;
+		var issues = new HashSet<string>(SchoolIssues(inputs), StringComparer.Ordinal);
+		foreach (var employeeId in inputs.EmployeeIds)
+		{
+			var salary = inputs.SalaryFor(employeeId);
+			if (salary == null)
+			{
+				count++;
+				issues.Add(IssueCodes.CompensationRevisionRequired);
+				continue;
+			}
+			if (salary.Revision.EsiManagementMode == EsiManagement.External) continue;
+			var codes = inputs.Calculate(employeeId, salary).Result.IssueCodes;
+			if (codes.Count == 0) continue;
+			count++;
+			issues.UnionWith(codes);
+		}
+		return new(count, issues.Select(code => EsiStatutoryPresentation.CreateIssue(code))
+			.Any(issue => issue.Severity != "warning" && issue.ResolutionTarget == "earningClassifications"));
+	}
 
 	public async Task<EsiStatutoryPreviewCalculation> CalculateAsync(string monthYear, EsiConfigurationDraftDto? draft = null)
 	{
 		var payrollMonth = DateTime.ParseExact(monthYear, "MM-yyyy", CultureInfo.InvariantCulture);
-		var savedConfiguration = await configurationResolver.ResolveAsync(payrollMonth);
-		var configuration = draft == null ? savedConfiguration
-			: new EsiPayrollConfiguration(Guid.Empty, null, payrollMonth, draft.Enabled, draft.RegistrationNumber,
-				draft.CoveredSince, "PREVIEW", calculationSettings: draft.CalculationSettings);
-		var establishment = configuration?.ToCalculationEstablishment();
-		if (establishment == null)
+		var inputs = await ReadInputsAsync(payrollMonth, draft, includeDetails: true);
+		if (inputs == null)
 			return new EsiStatutoryPreviewCalculation(monthYear, [], new StatutoryImpactSummaryDto { CanActivate = true },
 				clock.Now.ToUniversalTime(), "DISABLED");
-		var monthEnd = new DateTime(payrollMonth.Year, payrollMonth.Month, 1).AddMonths(1).AddDays(-1);
-		var policies = await policyResolver.Value.ResolveAllAsync(payrollMonth);
-		var employees = await scopedEmployeeResolver.Value.GetScopedPayrollEmployeesAsync(
-			payrollMonth.Year, payrollMonth.Month, includeUnknownStageEmployees: false);
-		if (employees.Count > ShikshaMitra.HR.Reports.HrReportingEngine.MaximumPopulation)
-			throw new Volo.Abp.BusinessException(HRErrorCodes.ReportPopulationTooLarge);
-		var employeeIds = employees.Select(x => x.Id).ToList();
-		// An empty roster still needs the school's treatments and policy evidence for the preview fingerprint.
-		IReadOnlyDictionary<Guid, PayrollCompensationRevisionResolution> compensation;
-		if (employeeIds.Count == 0)
-			compensation = new Dictionary<Guid, PayrollCompensationRevisionResolution>();
-		else
-		{
-			var existingComponents = await payrollComponentRepository.Value.GetByEmployeeIdsAsync(employeeIds);
-			var existingComponentsByEmployee = existingComponents.SelectMany(x => x).ToLookup(x => x.EmployeeId);
-			compensation = await compensationRevisionResolver.Value.ResolveAsync(
-				employeeIds, payrollMonth.Year, payrollMonth.Month, existingComponentsByEmployee);
-		}
-		var (treatments, effectiveTreatments) = await treatmentReader.Value.ReadWithEvidenceAsync(payrollMonth, savedConfiguration);
-		var activeEarnings = await earningComponentRepository.Value.GetListAsync(x => x.IsActive);
-		foreach (var treatment in draft?.Treatments ?? [])
-			treatments[treatment.ComponentId] = Enum.Parse<StatutoryWageTreatment>(treatment.Treatment);
-		Dictionary<Guid, PayrollStatutoryProfile> profiles = employeeIds.Count == 0
-			? [] : await profileResolver.Value.ResolveAsync(payrollMonth, employeeIds);
-		Dictionary<Guid, EmployeeStatutoryEnrollment> enrollments = employeeIds.Count == 0
-			? [] : await enrollmentResolver.Value.ResolveAsync(payrollMonth, employeeIds);
-		List<StatutoryOverride> overrideRows = employeeIds.Count == 0 ? [] : await overrideRepository.Value.GetListAsync(x =>
-			x.SchemeCode == StatutorySchemeCodes.EmployeeStateInsurance && employeeIds.Contains(x.EmployeeId) &&
-			x.EffectiveFrom <= payrollMonth && x.EffectiveTo >= payrollMonth);
-		var overrides = overrideRows.ToLookup(x => x.EmployeeId);
-		var calculationSettings = configuration!.GetCalculationSettings();
-		calculationSettings = calculationSettings with
-		{
-			EligibilityComponentIsActive = calculationSettings.EligibilityComponentId == null ||
-			activeEarnings.Any(x => x.Id == calculationSettings.EligibilityComponentId),
-			CalculationComponentIsActive = calculationSettings.CalculationComponentId == null ||
-			activeEarnings.Any(x => x.Id == calculationSettings.CalculationComponentId)
-		};
-		var compensationContexts = new Dictionary<Guid, ShikshaMitra.HR.Payroll.Services.PayrollEsiStatutoryContext>();
-		foreach (var (employeeId, salary) in compensation)
-		{
-			if (salary.Revision.EsiManagementMode == EsiManagement.External) continue;
-			var selected = salary.Revision.EsiPolicyId is { } selectedId ? policies.GetValueOrDefault(selectedId) : null;
-			if (selected == null) continue;
-			var source = salary.Components.FirstOrDefault(x => x.SemanticType == PayrollComponentSemanticType.EmployeeStateInsurance)
-				?? PayrollEsiContextResolver.BuildTransientDeduction(employeeId, selected.Rule.Id);
-			compensationContexts[employeeId] = new(payrollMonth, selected.Rule, establishment!, enrollments.GetValueOrDefault(employeeId),
-				treatments, overrides[employeeId].ToList(), source) { CalculationSettings = selected.Rule.GetPolicySettings() ?? calculationSettings };
-		}
-		if (compensationContexts.Count > 0)
-			await esiCompensation.Value.RecalculateAsync(compensation, compensationContexts, profiles, payrollMonth);
 		var items = new List<EmployeeStatutoryImpactDto>();
 
-		foreach (var employee in employees.OrderBy(x => x.EmployeeName).ThenBy(x => x.EmployeeCode))
+		foreach (var employee in inputs.Employees.OrderBy(x => x.EmployeeName).ThenBy(x => x.EmployeeCode))
 		{
-			var enrollment = enrollments.GetValueOrDefault(employee.Id);
-			if (!compensation.TryGetValue(employee.Id, out var compensationResolution) || !compensationResolution.Components.Any(x => x.IsEarning))
+			var enrollment = inputs.Enrollments.GetValueOrDefault(employee.Id);
+			var compensationResolution = inputs.SalaryFor(employee.Id);
+			if (compensationResolution == null)
 			{
 				items.Add(new EmployeeStatutoryImpactDto
 				{
@@ -123,23 +89,7 @@ public sealed partial class EsiStatutoryPreviewReader(
 					EmployeeName = employee.EmployeeName, CanCalculate = true, CoverageDecisionCode = "EXTERNALLY_MANAGED", CoverageDecisionLabel = "Handled outside ShikshaMitra" });
 				continue;
 			}
-			var assigned = compensationResolution.Revision.EsiPolicyId is { } assignedId ? policies.GetValueOrDefault(assignedId) : null;
-			if (assigned == null) throw EsiPolicyResolver.NotEffective(compensationResolution.Revision.EsiPolicyId, payrollMonth);
-			var employeeSettings = assigned.Rule.GetPolicySettings() ?? calculationSettings;
-			employeeSettings = employeeSettings with {
-				EligibilityComponentIsActive = employeeSettings.EligibilityComponentId == null || activeEarnings.Any(x => x.Id == employeeSettings.EligibilityComponentId),
-				CalculationComponentIsActive = employeeSettings.CalculationComponentId == null || activeEarnings.Any(x => x.Id == employeeSettings.CalculationComponentId) };
-			var wageLines = compensationResolution.Components
-				.Where(x => x.IsEarning)
-				.Select(x => new StatutoryWageLine(
-					x.ComponentId ?? x.Id,
-					x.Name,
-					x.Amount,
-					PayrollWageTreatment.Resolve(treatments, x.ComponentId ?? x.Id, x.SemanticType), x.IsTemp, x.SemanticType == PayrollComponentSemanticType.Basic))
-				.ToList();
-			var calculation = EsiStatutoryCalculator.Calculate(
-				payrollMonth, assigned.Rule, establishment, enrollment, wageLines,
-				overrides[employee.Id].ToList(), calculationSettings: employeeSettings, payrollProfile: profiles.GetValueOrDefault(employee.Id));
+			var (calculation, employeeSettings) = inputs.Calculate(employee.Id, compensationResolution);
 			items.Add(new EmployeeStatutoryImpactDto
 			{
 				EmployeeId = employee.Id,
@@ -166,13 +116,13 @@ public sealed partial class EsiStatutoryPreviewReader(
 			});
 		}
 
-		var summary = BuildImpactSummary(items, establishment, activeEarnings, treatments, calculationSettings);
-		var inputEvidence = BuildInputEvidence(calculationSettings, policies, employees, activeEarnings, compensation, enrollments, overrides);
-		var previewFingerprint = BuildFingerprint(monthYear, establishment, effectiveTreatments, items, summary, inputEvidence);
+		var summary = BuildImpactSummary(items, inputs);
+		var inputEvidence = BuildInputEvidence(inputs.CalculationSettings, inputs.Policies, inputs.Employees,
+			inputs.ActiveEarnings, inputs.Compensation, inputs.Enrollments, inputs.Overrides);
+		var previewFingerprint = BuildFingerprint(monthYear, inputs.Establishment, inputs.EffectiveTreatments, items, summary, inputEvidence);
 		return new EsiStatutoryPreviewCalculation(
 			monthYear, items, summary, clock.Now.ToUniversalTime(), previewFingerprint);
 	}
-
 }
 
 public sealed record EsiStatutoryPreviewCalculation(

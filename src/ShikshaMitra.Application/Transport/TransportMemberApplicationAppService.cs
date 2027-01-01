@@ -260,7 +260,7 @@ public partial class TransportMemberApplicationAppService(
 		return (await MapMembersAsync([member])).Single();
 	}
 
-	public async Task<PagedResultDto<TransportApplicationDto>> GetListAsync(TransportApplicationListRequestDto input)
+	public async Task<TransportApplicationListResultDto> GetListAsync(TransportApplicationListRequestDto input)
 	{
 		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
 		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetListAsync));
@@ -272,11 +272,6 @@ public partial class TransportMemberApplicationAppService(
 		if (input.MemberType.HasValue)
 		{
 			query = query.Where(application => application.MemberType == input.MemberType.Value);
-		}
-
-		if (input.ApplicationStatus.HasValue)
-		{
-			query = query.Where(application => application.Status == input.ApplicationStatus.Value);
 		}
 
 		if (input.ApplicationType.HasValue)
@@ -298,16 +293,29 @@ public partial class TransportMemberApplicationAppService(
 				(application.Landmark != null && application.Landmark.ToLower().Contains(search)));
 		}
 
-		var totalCount = await AsyncExecuter.CountAsync(query);
+		var statusCounts = (await AsyncExecuter.ToListAsync(query
+			.GroupBy(application => application.Status)
+			.Select(group => new { Status = group.Key, Count = group.LongCount() })))
+			.ToDictionary(group => (int)group.Status, group => group.Count);
+		var totalCount = statusCounts.Values.Sum();
+		if (input.ApplicationStatus.HasValue)
+		{
+			totalCount = statusCounts.GetValueOrDefault((int)input.ApplicationStatus.Value);
+			query = query.Where(application => application.Status == input.ApplicationStatus.Value);
+		}
+
 		var rows = await AsyncExecuter.ToListAsync(query
 			.OrderByDescending(application => application.CreationTime)
 			.ThenBy(application => application.Id)
 			.Skip(input.SkipCount)
 			.Take(input.NormalizedPageSize));
 
-		return new PagedResultDto<TransportApplicationDto>(
-			totalCount,
-			await MapApplicationsAsync(rows));
+		return new TransportApplicationListResultDto
+		{
+			TotalCount = totalCount,
+			Items = await MapApplicationsAsync(rows),
+			StatusCounts = statusCounts,
+		};
 	}
 
 	async Task<TransportApplicationDto> ITransportApplicationAppService.GetAsync(Guid applicationId, Guid academicYearId)

@@ -14,7 +14,7 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 public sealed record PayrollDocumentSchool(string Name, string Address);
 
 [RemoteService(false)]
-public class PayrollDocumentSchoolService(ITenantRepository tenants, SchoolIdentityDocumentService identity,
+public class PayrollDocumentSchoolService(ITenantRepository tenants, Lazy<SchoolIdentityDocumentService> identity,
 	IRepository<PayslipSettings, Guid> settings) : ApplicationService
 {
 	public async Task ApplyReadinessAsync(RunPayrollReadinessSummary summary)
@@ -32,7 +32,7 @@ public class PayrollDocumentSchoolService(ITenantRepository tenants, SchoolIdent
 	public async Task<PayrollDocumentSchool> ReadAsync()
 	{
 		var tenantId = CurrentTenant.Id ?? throw new BusinessException(HRErrorCodes.PayslipSchoolDetailsRequired);
-		return FromTenant(await tenants.GetAsync(tenantId));
+		return FromTenant(await tenants.GetAsync(tenantId, includeDetails: false));
 	}
 
 	public static PayrollDocumentSchool FromTenant(Tenant tenant)
@@ -45,7 +45,7 @@ public class PayrollDocumentSchoolService(ITenantRepository tenants, SchoolIdent
 
 	public async Task<byte[]?> LogoAsync()
 	{
-		var snapshot = await identity.CaptureAsync(null, null, null, signature: false);
-		return (await identity.LoadAsync(snapshot)).Logo;
+		var snapshot = await identity.Value.CaptureAsync(null, null, null, signature: false);
+		return (await identity.Value.LoadAsync(snapshot)).Logo;
 	}
 }

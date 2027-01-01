@@ -7,6 +7,7 @@ using ShikshaMitra.EntityFrameworkCore.Groups;
 using ShikshaMitra.EntityFrameworkCore.HR.AttendanceAndLeaves;
 using ShikshaMitra.EntityFrameworkCore.HR.Calendar.Holidays;
 using ShikshaMitra.EntityFrameworkCore.HR.Policies;
+using ShikshaMitra.EntityFrameworkCore.HR.WorkShifts;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
@@ -33,7 +34,8 @@ public partial class ShikshaMitraDbContext
 	private int CompleteSummaryRead()
 	{
 		if (!ChangeTracker.AutoDetectChangesEnabled) ChangeTracker.DetectChanges();
-		if (ChangeTracker.HasChanges()) throw new NotSupportedException("Attendance summary is read-only.");
+		if (ChangeTracker.HasChanges()) throw new NotSupportedException(_salaryRead
+			? "Salary editor queries are read-only." : "Attendance summary is read-only.");
 		return 0;
 	}
 
@@ -43,6 +45,9 @@ public partial class ShikshaMitraDbContext
 		{
 			ConfigureRegisterRoster(builder);
 			builder.ApplyConfiguration(new EmployeeAttendanceConfiguration());
+			builder.ApplyConfiguration(new EmployeeLeaveConfiguration());
+			builder.ApplyConfiguration(new EmployeeShiftAssignmentConfiguration());
+			builder.ApplyConfiguration(new EmployeeWorkShiftConfiguration());
 			builder.ApplyConfiguration(new HolidayConfiguration());
 			builder.ApplyConfiguration(new StaffAttendanceDayLockConfiguration());
 			builder.ApplyConfiguration(new PayrollRunItemSnapshotConfiguration());

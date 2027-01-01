@@ -14,6 +14,7 @@ using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Reports;
+using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
@@ -43,6 +44,9 @@ public class AttendanceSummaryModel_Tests
 		Assert.Null(summary.Model.FindEntityType(typeof(HrReportRun)));
 		Assert.NotNull(full.Model.FindEntityType(typeof(HrReportRun)));
 		Assert.NotNull(summary.Model.FindEntityType(typeof(EmployeeAttendance)));
+		Assert.NotNull(summary.Model.FindEntityType(typeof(EmployeeLeave)));
+		Assert.NotNull(summary.Model.FindEntityType(typeof(EmployeeShiftAssignment)));
+		Assert.NotNull(summary.Model.FindEntityType(typeof(EmployeeWorkShift)));
 		Assert.NotNull(summary.Model.FindEntityType(typeof(PayrollRunItemSnapshot)));
 		Assert.NotNull(summary.Model.FindEntityType(typeof(EmployeeOrganizationAssignment)));
 		Assert.NotNull(summary.Model.FindEntityType(typeof(EducationMediumStage)));

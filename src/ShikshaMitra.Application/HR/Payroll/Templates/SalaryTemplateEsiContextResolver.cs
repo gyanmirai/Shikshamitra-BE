@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
@@ -21,7 +20,7 @@ public class SalaryTemplateEsiContextResolver(
 	EsiEnrollmentResolver enrollmentResolver,
 	PayrollWageTreatmentReader treatmentReader,
 	IRepository<StatutoryOverride, Guid> overrideRepository,
-	IEarningComponentRepository earningComponentRepository,
+	IPayrollStatutoryReadStore store,
 	EmployeeStatutoryProfileResolver profileResolver)
 	: ITransientDependency
 {
@@ -29,7 +28,7 @@ public class SalaryTemplateEsiContextResolver(
 
 	internal async Task<SalaryTemplateEsiResolution> ResolveAsync(
 		DateTime effectiveMonth,
-		Guid? employeeId, Guid? policyId = null, bool allowArchived = true)
+		Guid? employeeId, Guid? policyId = null, bool allowArchived = true, bool? legacyApplyPf = null)
 	{
 		var monthStart = new DateTime(effectiveMonth.Year, effectiveMonth.Month, 1);
 		var monthEnd = monthStart.AddMonths(1).AddDays(-1);
@@ -45,11 +44,17 @@ public class SalaryTemplateEsiContextResolver(
 
 		var treatments = await treatmentReader.ReadAsync(monthStart, configuration);
 		EmployeeStatutoryEnrollment? enrollment = null;
-		var activeEarnings = await earningComponentRepository.GetListAsync(x => x.IsActive);
+		PayrollStatutoryProfile? profile = null;
+		var activeEarnings = await store.ActiveEarningsAsync();
 		IReadOnlyList<StatutoryOverride> overrides = [];
 		if (employeeId.HasValue)
 		{
-			enrollment = (await enrollmentResolver.ResolveAsync(monthStart, [employeeId.Value])).GetValueOrDefault(employeeId.Value);
+			var id = employeeId.Value;
+			var registered = (await store.EnrollmentsAsync([id])).ToDictionary(x => x.EmployeeId);
+			var legacy = legacyApplyPf.HasValue ? new Dictionary<Guid, bool> { [id] = legacyApplyPf.Value } : null;
+			var profiles = await profileResolver.ResolveAsync(monthStart, [id], legacy, registered);
+			profile = profiles[id];
+			enrollment = (await enrollmentResolver.ResolveAsync(monthStart, [id], profiles, registered)).GetValueOrDefault(id);
 			overrides = await overrideRepository.GetListAsync(x =>
 				x.SchemeCode == SchemeCode &&
 				x.EmployeeId == employeeId.Value &&
@@ -74,7 +79,7 @@ public class SalaryTemplateEsiContextResolver(
 			overrides,
 			rule.Id,
 			RunPayroll.PayrollEsiContextResolver.CanonicalEsiComponentName)
-		{ CalculationSettings = calculationSettings, PayrollProfile = employeeId.HasValue ? await profileResolver.ResolveAsync(employeeId.Value, monthStart) : null };
+		{ CalculationSettings = calculationSettings, PayrollProfile = profile };
 		return new SalaryTemplateEsiResolution(
 			context,
 			enrollment?.Status == EmployeeStatutoryEnrollmentStatus.RegistrationPending

@@ -2,16 +2,19 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Infrastructure.Auth;
@@ -47,6 +50,8 @@ public class NotificationSelfPushApiFactory : ShikshaMitraApiTestFactory
 		}));
 		builder.ConfigureTestServices(services => {
 			services.AddSingleton<IWebPushEndpointDnsResolver, NotificationTestPushDns>();
+			services.Replace(ServiceDescriptor.Singleton<IFcmAccessTokenSource, TestFcmAccessToken>());
+			services.AddHttpClient(FcmProviderClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new TestFcmHandler());
 			services.PostConfigure<AbpAuditingOptions>(options => options.IsEnabled = true);
 			services.PostConfigure<AbpUnitOfWorkDefaultOptions>(options => options.TransactionBehavior = UnitOfWorkTransactionBehavior.Disabled);
 		});
@@ -54,6 +59,24 @@ public class NotificationSelfPushApiFactory : ShikshaMitraApiTestFactory
 	internal static ECParameters CreateParameters() { using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256); return key.ExportParameters(true); }
 	internal static string PublicKey(ECParameters key) => Base64([4, .. key.Q.X!, .. key.Q.Y!]);
 	internal static string Base64(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+}
+
+public sealed class TestFcmAccessToken : IFcmAccessTokenSource
+{
+	public Task<string> GetAsync(string projectId, string credentialPath, CancellationToken cancellationToken, string? credentialJson = null) =>
+		Task.FromResult("synthetic-access-token");
+}
+
+public sealed class TestFcmHandler : HttpMessageHandler
+{
+	protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+	{
+		request.RequestUri!.Host.ShouldBe("fcm.googleapis.com");
+		using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+		var message = body.RootElement.GetProperty("message");
+		Guid.TryParse(message.GetProperty("data").GetProperty("notificationId").GetString(), out _).ShouldBeTrue();
+		return new(HttpStatusCode.OK) { Content = new StringContent("{\"name\":\"projects/stage-test/messages/0:123%abc\"}") };
+	}
 }
 
 public class NotificationTestPushDns : IWebPushEndpointDnsResolver
@@ -71,6 +94,62 @@ public class NotificationSelfApi_Tests_Push(NotificationSelfPushApiFactory facto
 	private static readonly ECParameters BrowserKey = NotificationSelfPushApiFactory.CreateParameters();
 	private static readonly string BrowserPublic = NotificationSelfPushApiFactory.PublicKey(BrowserKey);
 	private static readonly string BrowserAuth = NotificationSelfPushApiFactory.Base64(RandomNumberGenerator.GetBytes(16));
+
+	[Fact]
+	public async Task Direct_announcement_inbox_creation_queues_both_devices_and_rechecks_visibility_before_sending()
+	{
+		var user = await CreateUserAsync();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var config = Factory.Services.GetRequiredService<IConfiguration>();
+		var keys = new Dictionary<string, string?> {
+			["Notifications:MobilePush:Enabled"] = "true", ["Notifications:MobilePush:AllEvents"] = "true",
+			["Notifications:MobilePush:ProjectId"] = "stage-test", ["Notifications:MobilePush:CredentialJson"] = "synthetic-test-only",
+			["Notifications:MobilePush:TenantIds:0"] = tenantId.ToString(), ["Notifications:MobilePush:RecipientUserIds:0"] = user.ToString()
+		};
+		var previous = keys.Keys.ToDictionary(x => x, x => config[x]);
+		try
+		{
+			foreach (var pair in keys) config[pair.Key] = pair.Value;
+			using var client = CreateClientAs(user);
+			for (var i = 0; i < 2; i++)
+			{
+				using var registration = await client.PostAsJsonAsync(MobileRoute, new { installationId = Guid.NewGuid(), token = $"synthetic-announcement-{i}" });
+				registration.EnsureSuccessStatusCode();
+			}
+			var visibleId = Guid.NewGuid(); var cancelledId = Guid.NewGuid();
+			await WithDbAsync(db => {
+				foreach (var id in new[] { visibleId, cancelledId })
+				{
+					var campaign = new CommunicationCampaign(Guid.NewGuid(), tenantId) {
+						AcademicYearId = Factory.SeededAcademicYearId, CampaignType = "Announcement", Title = "Push test",
+						PublishedAt = DateTimeOffset.UtcNow, Status = id == cancelledId ? CommunicationCampaignStatus.Cancelled : CommunicationCampaignStatus.Sent
+					};
+					db.AddRange(campaign, NotificationInboxItem.ForAnnouncement(id, tenantId, user, campaign.Id, campaign.Title, "Synthetic announcement", null, null));
+				}
+				return Task.CompletedTask;
+			});
+			await WithDbAsync(async db => {
+				var rows = await db.DirectMobilePushDeliveries.Where(x => x.InboxItemId == visibleId || x.InboxItemId == cancelledId).ToListAsync();
+				rows.Count.ShouldBe(4);
+				rows.ShouldAllBe(x => x.Status == NotificationDispatchState.Pending);
+			});
+			using (var scope = Factory.Services.CreateScope())
+			{
+				using var school = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
+				await scope.ServiceProvider.GetRequiredService<DirectMobilePushQueue>().RunAsync(tenantId, 20, default);
+				await scope.ServiceProvider.GetRequiredService<DirectMobilePushQueue>().RunAsync(tenantId, 20, default);
+			}
+			await WithDbAsync(async db => {
+				var visible = await db.DirectMobilePushDeliveries.Where(x => x.InboxItemId == visibleId).ToListAsync();
+				visible.Count.ShouldBe(2);
+				visible.ShouldAllBe(x => x.Status == NotificationDispatchState.ProviderAccepted && x.ProviderMessageId != null && x.AttemptNumber == 1);
+				var cancelled = await db.DirectMobilePushDeliveries.Where(x => x.InboxItemId == cancelledId).ToListAsync();
+				cancelled.Count.ShouldBe(2);
+				cancelled.ShouldAllBe(x => x.Status == NotificationDispatchState.Skipped && x.AttemptNumber == 0);
+			});
+		}
+		finally { foreach (var pair in previous) config[pair.Key] = pair.Value; }
+	}
 
 	[Fact]
 	public void The_host_resolves_one_website_push_sender_for_the_notification_queue()
@@ -335,7 +414,7 @@ public class NotificationSelfApi_Tests_Push(NotificationSelfPushApiFactory facto
 	}
 
 	[Fact]
-	public async Task Mobile_push_registration_retains_two_devices_and_two_accounts_on_one_device()
+	public async Task Mobile_push_registration_retains_two_devices_and_transfers_a_shared_installation()
 	{
 		var firstUserId = await CreateUserAsync();
 		var secondUserId = await CreateUserAsync();
@@ -352,12 +431,57 @@ public class NotificationSelfApi_Tests_Push(NotificationSelfPushApiFactory facto
 		second.StatusCode.ShouldBe(HttpStatusCode.OK);
 		using var shared = await secondUser.PostAsJsonAsync(MobileRoute, sharedInput);
 		shared.StatusCode.ShouldBe(HttpStatusCode.OK);
+		// A delayed logout from the previous owner must not disable the new owner.
+		using var oldLogout = await firstUser.DeleteAsync($"{MobileRoute}/{sharedDevice}");
+		oldLogout.IsSuccessStatusCode.ShouldBeTrue();
 		await WithDbAsync(async db => {
 			var rows = await db.MobilePushSubscriptions.Where(x => x.UserId == firstUserId || x.UserId == secondUserId).ToListAsync();
 			rows.Count.ShouldBe(3);
-			rows.Count(x => x.UserId == firstUserId && x.IsEnabled).ShouldBe(2);
-			rows.Count(x => x.InstallationId == sharedDevice && x.IsEnabled).ShouldBe(2);
+			rows.Count(x => x.UserId == firstUserId && x.IsEnabled).ShouldBe(1);
+			rows.Count(x => x.InstallationId == sharedDevice && x.IsEnabled).ShouldBe(1);
+			rows.Single(x => x.InstallationId == sharedDevice && x.IsEnabled).UserId.ShouldBe(secondUserId);
 			rows.ShouldAllBe(x => !x.ProtectedToken.Contains("test-token"));
+		});
+		using var rotated = await secondUser.PostAsJsonAsync(MobileRoute, new { installationId = sharedDevice, token = "test-token-rotated" });
+		rotated.StatusCode.ShouldBe(HttpStatusCode.OK);
+		await WithDbAsync(async db => {
+			var row = await db.MobilePushSubscriptions.SingleAsync(x => x.UserId == secondUserId && x.InstallationId == sharedDevice);
+			var protector = Factory.Services.GetRequiredService<IDataProtectionProvider>()
+				.CreateProtector("Notifications.MobilePush.Token.v1", Guid.Parse(TestAuthHandler.TestTenantId).ToString("N"), secondUserId.ToString("N"), sharedDevice.ToString("N"));
+			protector.Unprotect(row.ProtectedToken).ShouldBe("test-token-rotated");
+		});
+		using var logout = await secondUser.DeleteAsync($"{MobileRoute}/{sharedDevice}");
+		logout.IsSuccessStatusCode.ShouldBeTrue();
+		using var repeatedLogout = await secondUser.DeleteAsync($"{MobileRoute}/{sharedDevice}");
+		repeatedLogout.IsSuccessStatusCode.ShouldBeTrue();
+		await WithDbAsync(async db => {
+			var rows = await db.MobilePushSubscriptions.Where(x => x.UserId == firstUserId || x.UserId == secondUserId).ToListAsync();
+			rows.Count.ShouldBe(3);
+			rows.Count(x => x.InstallationId == sharedDevice && x.IsEnabled).ShouldBe(0);
+			rows.Single(x => x.InstallationId == otherDevice).IsEnabled.ShouldBeTrue();
+		});
+	}
+
+	[Fact]
+	public async Task Mobile_push_account_switch_disables_the_previous_school_installation_only()
+	{
+		var userId = await CreateUserAsync();
+		var previousTenant = Guid.NewGuid(); var previousUser = Guid.NewGuid();
+		var installation = Guid.NewGuid(); var otherInstallation = Guid.NewGuid();
+		var previousId = Guid.NewGuid(); var otherId = Guid.NewGuid();
+		await WithDbAsync(async db => {
+			db.MobilePushSubscriptions.Add(new(previousId, previousTenant, previousUser, installation, "protected-fixture", DateTimeOffset.UtcNow));
+			db.MobilePushSubscriptions.Add(new(otherId, previousTenant, previousUser, otherInstallation, "protected-other", DateTimeOffset.UtcNow));
+			await db.SaveChangesAsync();
+		});
+		using var client = CreateClientAs(userId);
+		using var registration = await client.PostAsJsonAsync(MobileRoute, new { installationId = installation, token = "test-new-school" });
+		registration.StatusCode.ShouldBe(HttpStatusCode.OK);
+		await WithDbAsync(async db => {
+			var rows = await db.MobilePushSubscriptions.IgnoreQueryFilters().Where(x => x.Id == previousId || x.Id == otherId || x.UserId == userId).ToListAsync();
+			rows.Single(x => x.Id == previousId).IsEnabled.ShouldBeFalse();
+			rows.Single(x => x.Id == otherId).IsEnabled.ShouldBeTrue();
+			rows.Single(x => x.UserId == userId).IsEnabled.ShouldBeTrue();
 		});
 	}
 

@@ -8,6 +8,7 @@ using Volo.Abp.Authorization;
 using Volo.Abp.Uow;
 using System.Text.Json;
 using Volo.Abp.Data;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Onboarding;
@@ -53,12 +54,32 @@ public partial class StudentOnboardingAppService
         division.ExtraProperties[$"{IdentifierGroupLockKey(input.AcademicYearId, input.IdentifierType)}:Audit"] = JsonSerializer.Serialize(new
         { isLocked = input.IsLocked, changedBy = CurrentUser.Id, changedAt = Clock.Now, reason = input.Reason });
         await divisionRepository.UpdateAsync(division, false);
+		var caseStudentIds = cases.Select(item => item.StudentId).Distinct().ToArray();
+		var caseStudents = (await studentRepository.GetListAsync(s => Enumerable.Contains(caseStudentIds, s.Id), includeDetails: true)).ToDictionary(s => s.Id);
 		foreach (var item in cases)
+			if (!caseStudents.ContainsKey(item.StudentId)) throw new EntityNotFoundException(typeof(Student), item.StudentId);
+
+		// Completed cases from a previous placement belong to the current Records group.
+		var eligibleCases = cases.Where(item => !item.StudentEnrollmentId.HasValue ||
+			(caseStudents[item.StudentId].AcademicYearId == input.AcademicYearId &&
+			 caseStudents[item.StudentId].DivisionId == input.DivisionId)).ToList();
+		if (eligibleCases.Count > 0)
 		{
-			var student = await studentRepository.GetAsync(item.StudentId);
-			// A completed admission case can refer to a previous placement. Only the current Records group owns its identifier lock.
-			if (item.StudentEnrollmentId.HasValue && (student.AcademicYearId != input.AcademicYearId || student.DivisionId != input.DivisionId)) continue;
-			await EnsureCaseAccessAsync(item.Id);
+			var ids = eligibleCases.Select(item => item.Id).ToArray();
+			var scopedIds = (await AsyncExecuter.ToListAsync((await GetScopedCasesAsync())
+				.Where(item => Enumerable.Contains(ids, item.Id)).Select(item => item.Id))).ToHashSet();
+			foreach (var item in eligibleCases)
+				if (!scopedIds.Contains(item.Id)) throw new EntityNotFoundException(typeof(StudentOnboardingCase), item.Id);
+		}
+		foreach (var item in eligibleCases)
+		{
+			var student = caseStudents[item.StudentId];
+			if (!item.HasCampusSnapshot)
+			{
+				var offering = await offeringRepository.FindAsync(item.OfferingId);
+				item.UseLegacyCampusId(offering?.CampusId);
+			}
+			await EnsureCaseRequirementsAsync(item);
 			item.SetIdentifierLocked(input.IdentifierType, input.IsLocked); await caseRepository.UpdateAsync(item, false);
 			if (input.IdentifierType == "roll") student.SetRollNumberLocked(input.AcademicYearId, input.DivisionId, input.IsLocked);
 			else student.SetIdentifierLocked(input.IdentifierType, input.IsLocked);
@@ -66,9 +87,10 @@ public partial class StudentOnboardingAppService
 			await AddEventAsync(item.Id, input.IsLocked ? "IdentifierLocked" : "IdentifierUnlocked", $"{input.IdentifierType} number {(input.IsLocked ? "locked" : "unlocked")} for division group. {input.Reason}");
 		}
 		// Include active Records students in the selected group. Identifiers are locked, never placement.
-		foreach (var student in await studentRepository.GetListAsync(s => s.AcademicYearId == input.AcademicYearId && s.DivisionId == input.DivisionId))
+		var groupStudents = await studentRepository.GetListAsync(s => s.AcademicYearId == input.AcademicYearId && s.DivisionId == input.DivisionId);
+		await access.EnsureCanAccessLoadedStudentsAsync(groupStudents, nameof(SetIdentifierLockAsync));
+		foreach (var student in groupStudents)
 		{
-			await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.StudentScopeAccessService>().EnsureCanAccessStudentAsync(student, nameof(SetIdentifierLockAsync));
 			if (input.IdentifierType == "roll") student.SetRollNumberLocked(input.AcademicYearId, input.DivisionId, input.IsLocked);
 			else student.SetIdentifierLocked(input.IdentifierType, input.IsLocked);
 			await studentRepository.UpdateAsync(student, false);

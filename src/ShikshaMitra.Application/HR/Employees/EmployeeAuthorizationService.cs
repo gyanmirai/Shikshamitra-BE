@@ -29,7 +29,7 @@ public class EmployeeAuthorizationService(
 	public async Task CheckEmployeeAccessAsync(Guid employeeId, bool requireOwnership = false)
 	{
 		var userId = RequireCurrentUserId();
-		var employee = await employeeRepository.GetAsync(employeeId);
+		var employee = await employeeRepository.GetAccessInfoAsync(employeeId);
 		EnsureSameTenant(employee, "Access denied: Cross-tenant access not allowed.");
 
 		var canReadEmployeeList = await CanReadEmployeeListAsync();
@@ -62,7 +62,7 @@ public class EmployeeAuthorizationService(
 
 	public async Task CheckEmployeeModifyAccessAsync(Guid employeeId)
 	{
-		var employee = await employeeRepository.GetAsync(employeeId);
+		var employee = await employeeRepository.GetAccessInfoAsync(employeeId);
 		EnsureSameTenant(employee, "Access denied: Cross-tenant modification not allowed.");
 
 		if (!await CanModifyEmployeeListAsync())
@@ -77,7 +77,7 @@ public class EmployeeAuthorizationService(
 	{
 		if (!currentUser.Id.HasValue || !await permissionChecker.IsGrantedAsync(permission))
 			throw new AbpAuthorizationException("Access denied: The required module permission is missing.");
-		var employee = await employeeRepository.GetAsync(employeeId);
+		var employee = await employeeRepository.GetAccessInfoAsync(employeeId);
 		EnsureSameTenant(employee, "Access denied: Cross-tenant access not allowed.");
 		await EnsureEmployeeInCurrentUserScopeAsync(employee, nameof(CheckEmployeeScopedPermissionAsync));
 	}
@@ -85,7 +85,7 @@ public class EmployeeAuthorizationService(
 	public async Task CheckEmployeeScopeAccessAsync(Guid employeeId)
 	{
 		var userId = RequireCurrentUserId();
-		var employee = await employeeRepository.GetAsync(employeeId);
+		var employee = await employeeRepository.GetAccessInfoAsync(employeeId);
 		EnsureSameTenant(employee, "Access denied: Cross-tenant access not allowed.");
 
 		if (employee.UserId == userId)
@@ -101,7 +101,7 @@ public class EmployeeAuthorizationService(
 			? id
 			: throw new AbpAuthorizationException("Access denied: Authenticated user is required.");
 
-	private void EnsureSameTenant(Employee employee, string message)
+	private void EnsureSameTenant(EmployeeAccessInfo employee, string message)
 	{
 		var currentTenantId = NormalizeTenantId(currentTenant.Id);
 		if (currentTenantId.HasValue && NormalizeTenantId(employee.TenantId) != currentTenantId)
@@ -120,7 +120,7 @@ public class EmployeeAuthorizationService(
 	private async Task<bool> CanModifyEmployeeListAsync() =>
 		await permissionChecker.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit);
 
-	private async Task EnsureEmployeeInCurrentUserScopeAsync(Employee employee, string operation, bool allowCreationDraft = false)
+	private async Task EnsureEmployeeInCurrentUserScopeAsync(EmployeeAccessInfo employee, string operation, bool allowCreationDraft = false)
 	{
 		var employeeId = employee.Id;
 		var userId = RequireCurrentUserId();

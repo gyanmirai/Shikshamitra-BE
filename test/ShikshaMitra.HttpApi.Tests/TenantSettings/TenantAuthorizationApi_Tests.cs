@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -6,10 +7,15 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Identity;
@@ -31,6 +37,37 @@ public class TenantAuthorizationApi_Tests : ShikshaMitraApiTestBase
 	private static readonly Guid OtherTenantId = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
 	public TenantAuthorizationApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
+
+	[Theory]
+	[InlineData("current", typeof(Tenant))]
+	[InlineData("list", typeof(Tenant))]
+	[InlineData("branding", typeof(SchoolIdentityProfile))]
+	[InlineData("branding/logo", typeof(SchoolIdentityProfile))]
+	[InlineData("branding/banner", typeof(SchoolIdentityProfile))]
+	public async Task School_header_reads_live_data_without_the_full_application_model(string request, Type entity)
+	{
+		var path = request switch
+		{
+			"current" => $"{BaseUrl}/{TestTenantId}",
+			"list" => BaseUrl,
+			_ => $"/api/institute-setup/school-identity/{request}"
+		};
+		using var client = CreateClient(tenantId: TestTenantId.ToString(), roles: "Principal", permissions: "");
+		var context = Factory.Services.GetRequiredService<IHttpContextAccessor>();
+		var models = new ConcurrentQueue<IModel>();
+		using var reads = new SelectCommandCapture(string.Empty)
+		{
+			OnModel = model =>
+			{
+				if (context.HttpContext?.Request.Path == path) models.Enqueue(model);
+			}
+		};
+		using var response = await client.GetAsync(path);
+		response.EnsureSuccessStatusCode();
+		models.ShouldContain(model => model.FindEntityType(entity) != null);
+		foreach (var model in models.Distinct())
+			model.FindEntityType(typeof(HrReportRun)).ShouldBeNull();
+	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]

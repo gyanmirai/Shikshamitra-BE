@@ -18,12 +18,6 @@ public class AdmissionFormStagesController(IAdmissionFormStageAppService service
 	public async Task<Result<AdmissionFormStageDto>> GetAsync(Guid applicationId, Guid stageId) =>
 		Result.Success(await service.GetAsync(applicationId, stageId));
 
-	[HttpPost("sections/{sectionId:guid}/verification")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Edit)]
-	public async Task<Result<AdmissionFormStageDto>> VerifySectionAsync(
-		Guid applicationId, Guid stageId, Guid sectionId, VerifyAdmissionFormSectionDto input) =>
-		Result.Success(await service.VerifySectionAsync(applicationId, stageId, sectionId, input));
-
 	[HttpPost("correction")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Reopen)]
 	public async Task<Result<AdmissionFormStageDto>> RequestCorrectionAsync(

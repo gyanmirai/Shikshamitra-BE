@@ -208,7 +208,9 @@ public class AdmissionDirectRegistrationService
 
 		if (family == null)
 		{
-			var accessibleMatches = await familyMatchService.FindAsync(offering.Id, phone, input.ParentRelationship == null ? null : input.GuardianEmail);
+			var matchingEmail = input.ParentRelationship == null ? null : input.GuardianEmail;
+			// This command already validated the offering and checks it again during application start.
+			var accessibleMatches = await familyMatchService.FindAccessibleMatchesAsync(phone, matchingEmail, includeLegacyGuardians: matchingEmail == null);
 			if (accessibleMatches.Count > 0 && !input.CreateSeparateFamily)
 				throw new BusinessException(AdmissionApplicantErrorCodes.DuplicateFamily,
 					"A family with this guardian mobile already exists. Link that family or explicitly create a separate family.");

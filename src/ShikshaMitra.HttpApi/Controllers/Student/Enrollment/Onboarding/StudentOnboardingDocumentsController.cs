@@ -20,14 +20,22 @@ public class StudentOnboardingDocumentsController(IStudentOnboardingDocumentAppS
 	[HttpPost, Authorize(Permissions.Edit)]
 	[RequestSizeLimit(22 * 1024 * 1024), RequestFormLimits(MultipartBodyLengthLimit = 22 * 1024 * 1024)]
 	public async Task<Result<StudentOnboardingDocumentsDto>> UploadAsync(Guid caseId, IFormFile file,
-		[FromForm] Guid documentTypeId, [FromForm] string concurrencyStamp)
+		[FromForm] Guid documentTypeId, [FromForm] string concurrencyStamp) =>
+		Result.Success(await UploadDocumentAsync(caseId, file, documentTypeId, concurrencyStamp));
+
+	// Preserve the conventional route and its unwrapped response with explicit multipart binding.
+	[HttpPost("/api/app/student-onboarding-document/upload/{caseId:guid}"), Authorize(Permissions.Edit)]
+	[RequestSizeLimit(22 * 1024 * 1024), RequestFormLimits(MultipartBodyLengthLimit = 22 * 1024 * 1024)]
+	public Task<StudentOnboardingDocumentsDto> UploadLegacyAsync(Guid caseId, IFormFile file,
+		[FromForm] Guid documentTypeId, [FromForm] string concurrencyStamp) =>
+		UploadDocumentAsync(caseId, file, documentTypeId, concurrencyStamp);
+
+	private async Task<StudentOnboardingDocumentsDto> UploadDocumentAsync(Guid caseId, IFormFile file,
+		Guid documentTypeId, string concurrencyStamp)
 	{
 		using var content = new RemoteStreamContent(file.OpenReadStream(), file.FileName, file.ContentType, file.Length);
-		return Result.Success(await service.UploadAsync(caseId,
-			new() { DocumentTypeId = documentTypeId, ConcurrencyStamp = concurrencyStamp, File = content }));
+		return await service.UploadAsync(caseId,
+			new() { DocumentTypeId = documentTypeId, ConcurrencyStamp = concurrencyStamp, File = content });
 	}
 
-	[HttpPost("override"), Authorize(Permissions.Edit), Authorize(Permissions.Waive)]
-	public async Task<Result<StudentOnboardingDocumentsDto>> OverrideAsync(Guid caseId, StudentOnboardingDocumentOverrideInput input) =>
-		Result.Success(await service.OverrideAsync(caseId, input));
 }

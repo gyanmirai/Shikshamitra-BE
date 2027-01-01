@@ -81,12 +81,6 @@ public class AdmissionApplicationsController(IAdmissionApplicationAppService ser
 		[FromQuery] Guid? offeringId = null, [FromQuery] string? filter = null) =>
 		Result.Success(await service.GetAssignableCounsellorsAsync(offeringId, filter));
 
-	[HttpPost("{id:guid}/assign-counsellor")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Edit)]
-	public async Task<Result<AdmissionApplicationDto>> AssignCounsellorAsync(Guid id,
-		[FromBody] AssignAdmissionApplicationCounsellorDto input) =>
-		Result.Success(await service.AssignCounsellorAsync(id, input));
-
 	[HttpPost("/api/student/enrollment/admissions/applicants/{applicantId:guid}/applications/start")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Start)]
 	public async Task<Result<AdmissionApplicationDto>> StartForApplicantAsync(Guid applicantId, [FromQuery] Guid offeringId, [FromQuery] Guid? inquiryId = null) => Result.Success(await service.StartAsync(applicantId, offeringId, inquiryId));
@@ -128,10 +122,6 @@ public class AdmissionApplicationsController(IAdmissionApplicationAppService ser
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
 	public async Task<Result<System.Collections.Generic.List<AdmissionApplicationDecisionHistoryDto>>> GetDecisionHistoryAsync(Guid id) => Result.Success(await service.GetDecisionHistoryAsync(id));
 
-	[HttpPost("{id:guid}/decision/review")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
-	public async Task<Result<AdmissionApplicationDto>> MarkInReviewAsync(Guid id, AdmissionApplicationDecisionDto input) => Result.Success(await service.MarkInReviewAsync(id, input));
-
 	[HttpPost("{id:guid}/end-journey")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	public async Task<Result<AdmissionApplicationDto>> EndJourneyAsync(Guid id, [FromBody] EndAdmissionJourneyDto input) =>
@@ -163,18 +153,6 @@ public class AdmissionApplicationsController(IAdmissionApplicationAppService ser
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	public async Task<Result<AdmissionApplicationDto>> WaitlistAsync(Guid id, AdmissionApplicationDecisionDto input) => Result.Success(await service.WaitlistAsync(id, input));
 
-	[HttpPost("{id:guid}/offer")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Offer)]
-	public async Task<Result<AdmissionApplicationDto>> IssueOfferAsync(Guid id, AdmissionApplicationDecisionDto input) => Result.Success(await service.IssueOfferAsync(id, input));
-
-	[HttpPost("{id:guid}/offer/accept")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Offer)]
-	public async Task<Result<AdmissionApplicationDto>> AcceptOfferAsync(Guid id, AdmissionApplicationDecisionDto input) => Result.Success(await service.AcceptOfferAsync(id, input));
-
-	[HttpPost("{id:guid}/offer/decline")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Offer)]
-	public async Task<Result<AdmissionApplicationDto>> DeclineOfferAsync(Guid id, AdmissionApplicationDecisionDto input) => Result.Success(await service.DeclineOfferAsync(id, input));
-
 	[HttpGet("{id:guid}/finalization-preview")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
 	public async Task<Result<AdmissionFinalizationPreviewDto>> GetFinalizationPreviewAsync(Guid id, [FromQuery] bool forApproval = false) =>
@@ -191,14 +169,4 @@ public class AdmissionApplicationsController(IAdmissionApplicationAppService ser
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Finalize)]
 	public async Task<Result<AdmissionFinalizationResultDto>> FinalizeAsync(Guid id, FinalizeAdmissionApplicationDto input) =>
 		Result.Success(await service.FinalizeAsync(id, input));
-
-	[Obsolete("Admissions no longer creates operational enrollment. Use /finalize.")]
-	[HttpPost("{id:guid}/enroll")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Finalize)]
-	public async Task<Result<AdmissionEnrollmentResultDto>> EnrollAsync(Guid id, EnrollAdmissionApplicationDto input) => Result.Success(await service.EnrollAsync(id, input));
-
-	[Obsolete("Placement is owned by Student Onboarding.")]
-	[HttpGet("{id:guid}/enrollment-options")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Finalize)]
-	public async Task<Result<AdmissionEnrollmentOptionsDto>> GetEnrollmentOptionsAsync(Guid id) => Result.Success(await service.GetEnrollmentOptionsAsync(id));
 }

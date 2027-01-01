@@ -64,13 +64,17 @@ public class AdmissionOfferingReadService(
 	public async Task<AdmissionOfferingDto> GetAsync(Guid id)
 		=> (await ReadDetailAsync(id)).Detail;
 
-	private async Task<(AdmissionOfferingReadRow Row, AdmissionOfferingDto Detail, AdmissionOfferingAvailability Availability)> ReadDetailAsync(Guid id)
+	internal async Task<AdmissionOfferingDto> GetAfterCreateAsync(Guid id, AdmissionOfferingValidationResult validation) =>
+		(await ReadDetailAsync(id, validation.IsValid ? validation : null)).Detail;
+
+	private async Task<(AdmissionOfferingReadRow Row, AdmissionOfferingDto Detail, AdmissionOfferingAvailability Availability)> ReadDetailAsync(
+		Guid id, AdmissionOfferingValidationResult? validatedCreation = null)
 	{
 		var read = await GetRowsQueryAsync(new AdmissionOfferingListInput
 		{
 			MaxResultCount = 1,
 			SkipCount = 0
-		}, id);
+		}, id, skipListValidation: validatedCreation != null);
 		var rows = await AsyncExecuter.ToListAsync(read.Query);
 		var row = rows.SingleOrDefault() ?? throw new EntityNotFoundException(typeof(AdmissionOffering), id);
 		var detail = MapDetail(row, read.Errors.GetValueOrDefault(row.Offering.Id));
@@ -80,9 +84,9 @@ public class AdmissionOfferingReadService(
 		AdmissionOfferingValidationResult validation;
 		try
 		{
-			validation = row.Offering.IsActive
+			validation = validatedCreation ?? (row.Offering.IsActive
 				? await configurationValidator.ValidateStoredAsync(row.Offering)
-				: await configurationValidator.ValidateForActivationAsync(row.Offering);
+				: await configurationValidator.ValidateForActivationAsync(row.Offering));
 		}
 		catch (BusinessException exception) when (exception.Code == AdmissionFormInheritanceErrorCodes.InvalidPolicy)
 		{
@@ -123,7 +127,7 @@ public class AdmissionOfferingReadService(
 	private async Task<AdmissionOfferingReadQuery> GetRowsQueryAsync(
 		AdmissionOfferingListInput input,
 		Guid? offeringId = null,
-		Guid[]? cycleIds = null)
+		Guid[]? cycleIds = null, bool skipListValidation = false)
 	{
 		var offerings = await offeringRepository.GetQueryableAsync();
 		var campuses = await campusRepository.GetQueryableAsync();
@@ -213,8 +217,8 @@ public class AdmissionOfferingReadService(
 					(row.Offering.EntryMode == AdmissionEntryMode.DirectRegistration || row.Offering.EntryMode == AdmissionEntryMode.Both)));
 		}
 
-		var eligibilityErrors = await eligibilityValidator.GetErrorsAsync(query.Select(row => row.Offering));
-		await AddFormCompatibilityErrorsAsync(query, eligibilityErrors);
+		var eligibilityErrors = skipListValidation ? [] : await eligibilityValidator.GetErrorsAsync(query.Select(row => row.Offering));
+		if (!skipListValidation) await AddFormCompatibilityErrorsAsync(query, eligibilityErrors);
 		// Availability uses the institution's calendar day, including before 05:30 IST.
 		var today = DateTime.SpecifyKind(AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now.ToUniversalTime()), DateTimeKind.Utc);
 		query = ApplyDerivedFilters(query, input, today, eligibilityErrors.Keys.ToList());

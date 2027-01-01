@@ -24,12 +24,15 @@ public class AdmissionReviewApiContract_Tests
 	[InlineData("RequestCorrectionAsync", Permissions.Decide)]
 	public void Review_controller_and_service_require_the_distinct_action_and_view_permissions(string method, string permission)
 	{
-		foreach (var boundary in new[] { typeof(AdmissionReviewsController), typeof(AdmissionReviewAppService) })
-		{
-			var policies = boundary.GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>().Select(item => item.Policy).ToList();
-			policies.ShouldContain(Permissions.View); policies.ShouldContain(permission);
-			if (method == "RequestCorrectionAsync") { policies.ShouldContain(ApplicationPermissions.Reopen); policies.ShouldContain(ApplicationPermissions.Decide); }
-		}
+		var policies = typeof(AdmissionReviewAppService).GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>()
+			.Select(item => item.Policy).ToList();
+		policies.ShouldContain(Permissions.View); policies.ShouldContain(permission);
+		if (method == "RequestCorrectionAsync") { policies.ShouldContain(ApplicationPermissions.Reopen); policies.ShouldContain(ApplicationPermissions.Decide); }
+		if (method == nameof(AdmissionReviewAppService.GetQueueAsync))
+			typeof(AdmissionReviewsController).GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>()
+				.Select(item => item.Policy).ShouldContain(Permissions.View);
+		else
+			typeof(AdmissionReviewsController).GetMethod(method).ShouldBeNull();
 	}
 	[Fact]
 	public void Review_contract_preserves_existing_decision_authority_and_exposes_only_safe_snapshots()

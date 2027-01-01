@@ -9,6 +9,7 @@ using ShikshaMitra.TenantSettings.Divisions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Onboarding;
@@ -39,10 +40,19 @@ public class StudentRollBatchApplication(IStudentRepository students, IRepositor
 		var attendanceDate = AttendanceSchoolDate.Today((await attendancePolicies.ResolveAsync(batch.AcademicYearId, Clock.Now.Date)).Options, Clock.Now);
 		var division = await divisions.GetAsync(x => x.TenantId == CurrentTenant.Id && x.Id == batch.DivisionId);
 		var groupLocked = division.ExtraProperties.TryGetValue($"IdentifierGroupLocked:{batch.AcademicYearId:N}:roll", out var value) && bool.TryParse(value?.ToString(), out var locked) && locked;
+		var studentIds = rows.Select(row => row.StudentId).Distinct().ToArray();
+		var studentsById = (await students.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(studentIds, x.Id), includeDetails: true))
+			.ToDictionary(student => student.Id);
+		var pendingIds = rows.Where(row => !row.EnrollmentId.HasValue && row.CaseId.HasValue).Select(row => row.CaseId!.Value).ToArray();
+		var pendingCases = (await cases.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(pendingIds, x.Id))).ToDictionary(item => item.Id);
+		var pendingSteps = (await steps.GetListAsync(x => Enumerable.Contains(pendingIds, x.OnboardingCaseId))).ToLookup(step => step.OnboardingCaseId);
+		var provisioningCases = (await cases.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentEnrollmentId.HasValue &&
+			Enumerable.Contains(enrollmentIds, x.StudentEnrollmentId.Value) && x.Status != StudentOnboardingStatus.Completed && x.Status != StudentOnboardingStatus.Cancelled))
+			.ToLookup(item => item.StudentEnrollmentId!.Value);
 		foreach (var row in rows)
 		{
 			var number = row.ProposedRollNumber ?? throw new BusinessException(StudentRollNumberErrorCodes.BatchBlocked);
-			var student = await students.GetAsync(x => x.Id == row.StudentId && x.TenantId == CurrentTenant.Id);
+			if (!studentsById.TryGetValue(row.StudentId, out var student)) throw new EntityNotFoundException(typeof(Student), row.StudentId);
 			if (row.EnrollmentId.HasValue)
 			{
 				var enrollment = enrolled.Single(x => x.Id == row.EnrollmentId);
@@ -50,7 +60,7 @@ public class StudentRollBatchApplication(IStudentRepository students, IRepositor
 				student.AssignRollNo(number);
 				if (groupLocked) student.SetRollNumberLocked(batch.AcademicYearId, batch.DivisionId, true);
 				await enrollments.UpdateAsync(enrollment, false); await students.UpdateAsync(student, false);
-				foreach (var item in await cases.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentEnrollmentId == enrollment.Id && x.Status != StudentOnboardingStatus.Completed && x.Status != StudentOnboardingStatus.Cancelled))
+				foreach (var item in provisioningCases[enrollment.Id])
 				{
 					item.SynchronizeProvisioningRoll(enrollment.Id, number); await cases.UpdateAsync(item, false);
 				}
@@ -58,10 +68,11 @@ public class StudentRollBatchApplication(IStudentRepository students, IRepositor
 			}
 			else
 			{
-				var item = await cases.GetAsync(x => x.Id == row.CaseId && x.TenantId == CurrentTenant.Id);
+				var item = row.CaseId.HasValue && pendingCases.TryGetValue(row.CaseId.Value, out var pendingCase)
+					? pendingCase : throw new EntityNotFoundException(typeof(StudentOnboardingCase), row.CaseId);
 				item.RecordIdentifier(item.IdentifierAllocationId, number, Clock.Now);
 				if (groupLocked) { item.SetIdentifierLocked("roll", true); student.SetRollNumberLocked(batch.AcademicYearId, batch.DivisionId, true); await students.UpdateAsync(student, false); }
-				var checklist = await steps.GetListAsync(x => x.OnboardingCaseId == item.Id);
+				var checklist = pendingSteps[item.Id];
 				var review = checklist.FirstOrDefault(x => x.Key == StudentOnboardingStepKeys.ApprovalReview);
 				if (review != null) { review.Reset("Roll numbering changed; review readiness again."); await steps.UpdateAsync(review, false); }
 				var identifiers = checklist.FirstOrDefault(x => x.Key == StudentOnboardingStepKeys.IdentifiersAndRoll);

@@ -21,12 +21,4 @@ public class AdmissionIntakeProfilesController(IAdmissionIntakeProfileAppService
 	public async Task<Result<List<AdmissionInquiryCounsellorDto>>> GetCounsellorsAsync(
 		[FromQuery] string? filter = null, [FromQuery] bool counsellorOnly = false) =>
 		Result.Success(await service.GetCounsellorsAsync(filter, counsellorOnly));
-
-	[HttpPost, Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add)]
-	public async Task<Result<AdmissionIntakeProfileDto>> CreateAsync([FromBody] SaveAdmissionIntakeProfileDto input) =>
-		Result.Success(await service.CreateAsync(input));
-
-	[HttpPut("{id:guid}"), Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add)]
-	public async Task<Result<AdmissionIntakeProfileDto>> UpdateAsync(Guid id, [FromBody] SaveAdmissionIntakeProfileDto input) =>
-		Result.Success(await service.UpdateAsync(id, input));
 }

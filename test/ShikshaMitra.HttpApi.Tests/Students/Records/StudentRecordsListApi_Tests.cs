@@ -108,8 +108,7 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
                 Remarks = "Temporary inactive for regression test."
             },
             JsonOptions);
-        statusResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await statusResponse.Content.ReadAsStringAsync());
-        (await statusResponse.Content.ReadAsStringAsync()).ShouldContain("Students:Records:UseChangeRequest");
+        statusResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound, await statusResponse.Content.ReadAsStringAsync());
         await SeedInactiveStatusAsync(student.StudentId);
 
         var response = await Client.GetAsync(

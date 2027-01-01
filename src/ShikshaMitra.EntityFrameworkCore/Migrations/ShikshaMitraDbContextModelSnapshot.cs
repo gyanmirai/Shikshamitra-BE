@@ -5652,7 +5652,8 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("QuestionBankItemId");
 
                     b.HasIndex("QuestionPaperId", "QuestionPaperSectionId", "QuestionNumber")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("NOT \"IsDeleted\"");
 
                     b.ToTable("academic_QuestionPaperQuestions", (string)null);
                 });

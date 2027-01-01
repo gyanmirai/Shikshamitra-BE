@@ -116,7 +116,7 @@ public partial class StudentOnboardingAppService
 	private async Task<bool> IsCurrentReturnPortalAsync(Guid studentId, string type, ShikshaMitra.Students.Portal.StudentPortalAccountLink? link)
 	{
 		if (link == null || link.VerifiedByUserId == Guid.Empty) return false;
-		var student = await studentRepository.GetWithDetailsAsync(studentId);
+		var student = await studentRepository.GetCredentialsProfileAsync(studentId, trackChanges: true);
 		var user = await portalUserManager.FindByIdAsync(link.UserId.ToString());
 		if (student == null || user == null || user.TenantId != CurrentTenant.Id || !user.IsActive) return false;
 		var roles = await portalUserManager.GetRolesAsync(user);

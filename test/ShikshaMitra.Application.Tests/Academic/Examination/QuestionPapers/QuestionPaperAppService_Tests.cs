@@ -306,6 +306,50 @@ public class QuestionPaperAppService_Tests : ShikshaMitraApplicationTestBase<Shi
 		}
 	}
 
+	[Fact]
+	public async Task GenerateAsync_Should_Regenerate_And_Reuse_Removed_Question_Positions()
+	{
+		using (_currentTenant.Change(TestTenantId))
+		{
+			var academicYearId = Guid.NewGuid();
+			await SeedAcademicYearScopeAsync(GetRequiredService<ICurrentUser>().GetId(), academicYearId);
+			var standardId = Guid.NewGuid();
+			var subjectId = Guid.NewGuid();
+			var question = await _questionBankAppService.CreateQuestionAsync(new CreateUpdateQuestionDto
+			{
+				AcademicYearId = academicYearId, StandardId = standardId, SubjectId = subjectId,
+				ChapterId = Guid.NewGuid(), QuestionText = "What is a fraction?",
+				QuestionType = QuestionType.ShortAnswer, DifficultyLevel = DifficultyLevel.Medium,
+				Marks = 5, AnswerKey = "A part of a whole.", Visibility = QuestionVisibility.Department
+			});
+			await _questionBankAppService.SubmitQuestionAsync(question.Id);
+			await ApproveAsReviewerAsync(question.Id, academicYearId);
+			var paper = await _questionPaperAppService.CreatePaperAsync(new CreateUpdateQuestionPaperDto
+			{
+				AcademicYearId = academicYearId, StandardId = standardId, SubjectId = subjectId,
+				PaperTitle = "Fraction quiz", TotalMarks = 5, DurationMinutes = 30, CreationMode = "Automatic",
+				Sections = [new QuestionPaperSectionDto { SectionName = "Section A", Marks = 5, SortOrder = 1 }]
+			});
+			await _questionPaperAppService.SaveBlueprintAsync(paper.Id, new QuestionPaperBlueprintDto
+			{
+				QuestionPaperId = paper.Id, TotalMarks = 5
+			});
+
+			var first = (await _questionPaperAppService.GenerateAsync(paper.Id)).Questions.ShouldHaveSingleItem();
+			var regenerated = (await _questionPaperAppService.GenerateAsync(paper.Id)).Questions.ShouldHaveSingleItem();
+			regenerated.Id.ShouldNotBe(first.Id);
+			regenerated.QuestionBankItemId.ShouldBe(question.Id);
+			regenerated.QuestionNumber.ShouldBe(1);
+			(await _questionPaperAppService.RemoveQuestionAsync(paper.Id, regenerated.Id)).Questions.ShouldBeEmpty();
+
+			var restored = (await _questionPaperAppService.GenerateAsync(paper.Id)).Questions.ShouldHaveSingleItem();
+			restored.Id.ShouldNotBe(regenerated.Id);
+			var persisted = (await _questionPaperAppService.GetPaperAsync(paper.Id)).Questions.ShouldHaveSingleItem();
+			persisted.Id.ShouldBe(restored.Id);
+			persisted.Marks.ShouldBe(5);
+		}
+	}
+
 	private async Task ApproveAsReviewerAsync(Guid questionId, Guid academicYearId)
 	{
 		var reviewer = Guid.NewGuid();

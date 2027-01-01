@@ -7,6 +7,7 @@ using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Services;
 
@@ -182,9 +183,9 @@ public class AssignmentManager : DomainService
 	/// <summary>
 	/// Validate assignment can be updated (not published)
 	/// </summary>
-	public async Task ValidateCanUpdateAsync(Guid assignmentId)
+	public async Task<AssignmentEntity> ValidateCanUpdateAsync(Guid assignmentId)
 	{
-		var assignment = await _repository.GetAsync(assignmentId, includeDetails: true);
+		var assignment = await GetWithDivisionSchedulesAsync(assignmentId);
 
 		if (assignment.HasPublishedDivisions)
 		{
@@ -193,6 +194,7 @@ public class AssignmentManager : DomainService
 				assignmentId
 			);
 		}
+		return assignment;
 	}
 
 	/// <summary>
@@ -200,7 +202,7 @@ public class AssignmentManager : DomainService
 	/// </summary>
 	public async Task<AssignmentEntity> ValidateCanPublishAsync(Guid assignmentId)
 	{
-		var assignment = await _repository.GetAsync(assignmentId, includeDetails: true);
+		var assignment = await GetWithDivisionSchedulesAsync(assignmentId);
 
 		if (assignment.DivisionSchedules == null || !assignment.DivisionSchedules.Any())
 		{
@@ -227,5 +229,12 @@ public class AssignmentManager : DomainService
 		}
 
 		return assignment;
+	}
+
+	private async Task<AssignmentEntity> GetWithDivisionSchedulesAsync(Guid assignmentId)
+	{
+		var query = await _repository.WithDetailsAsync(assignment => assignment.DivisionSchedules);
+		return await AsyncExecuter.FirstOrDefaultAsync(query.Where(assignment => assignment.Id == assignmentId))
+			?? throw new EntityNotFoundException(typeof(AssignmentEntity), assignmentId);
 	}
 }

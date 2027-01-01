@@ -62,10 +62,11 @@ public class AdmissionInquiryManagementApiContract_Tests
 		typeof(AdmissionInquiryAppService).GetMethod("GetAssignableCounsellorsAsync")!
 			.GetCustomAttributes<AuthorizeAttribute>().Select(item => item.Policy).ShouldContain(Permissions.Assign);
 
-		var assign = typeof(AdmissionInquiriesController).GetMethod("AssignCounsellorAsync")!;
-		assign.GetCustomAttributes<AuthorizeAttribute>().Select(item => item.Policy)
-			.ShouldContain(Permissions.Assign);
+		typeof(AdmissionInquiriesController).GetMethod("AssignCounsellorAsync").ShouldBeNull();
 		typeof(AdmissionInquiryAppService).GetMethod("AssignCounsellorAsync")!
+			.GetCustomAttributes<AuthorizeAttribute>().Select(item => item.Policy).ShouldContain(Permissions.Assign);
+		typeof(AdmissionInquiriesController).GetMethod("BulkAssignCounsellorAsync").ShouldBeNull();
+		typeof(AdmissionInquiryAppService).GetMethod("BulkAssignCounsellorAsync")!
 			.GetCustomAttributes<AuthorizeAttribute>().Select(item => item.Policy).ShouldContain(Permissions.Assign);
 
 		typeof(AdmissionInquiryListInput).GetProperty("IsAssigned").ShouldNotBeNull();
@@ -122,7 +123,6 @@ public class AdmissionInquiryManagementApiContract_Tests
 	[InlineData("GetTimelineAsync", "{id:guid}/timeline", Permissions.View)]
 	[InlineData("ExportCsvAsync", "export", Permissions.View)]
 	[InlineData("UpdateAsync", "{id:guid}", Permissions.Manage)]
-	[InlineData("BulkAssignCounsellorAsync", "bulk/assign", Permissions.Assign)]
 	public void Inquiry_operational_routes_require_the_expected_permission(
 		string method,
 		string route,

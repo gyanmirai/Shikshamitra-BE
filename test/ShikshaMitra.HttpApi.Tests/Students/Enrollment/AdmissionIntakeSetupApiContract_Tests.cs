@@ -43,23 +43,21 @@ public class AdmissionIntakeSetupApiContract_Tests
 	}
 
 	[Fact]
-	public void Controller_Should_Expose_Explicit_Setup_Lifecycle_Routes()
+	public void Controller_Should_Expose_Historical_Reads_Without_Retired_Setup_Writes()
 	{
 		var controller = typeof(AdmissionIntakeSetupsController);
 		controller.GetCustomAttributes(typeof(RouteAttribute), true).Cast<RouteAttribute>()
 			.Single().Template.ShouldBe("api/student/enrollment/admissions/intake-setups");
 		controller.GetMethod(nameof(AdmissionIntakeSetupsController.GetListAsync)).ShouldNotBeNull();
-		controller.GetMethod(nameof(AdmissionIntakeSetupsController.CreateAsync)).ShouldNotBeNull();
-		controller.GetMethod(nameof(AdmissionIntakeSetupsController.UpdateAsync)).ShouldNotBeNull();
+		controller.GetMethod(nameof(AdmissionIntakeSetupAppService.CreateAsync)).ShouldBeNull();
+		controller.GetMethod(nameof(AdmissionIntakeSetupAppService.UpdateAsync)).ShouldBeNull();
 		controller.GetMethod(nameof(AdmissionIntakeSetupsController.GetUsageAsync))!
 			.GetCustomAttributes(typeof(HttpGetAttribute), true).Cast<HttpGetAttribute>()
 			.Single().Template.ShouldBe("{id:guid}/usage");
-		controller.GetMethod(nameof(AdmissionIntakeSetupsController.ArchiveAsync))!
-			.GetCustomAttributes(typeof(HttpPostAttribute), true).Cast<HttpPostAttribute>()
-			.Single().Template.ShouldBe("{id:guid}/archive");
-		controller.GetMethod(nameof(AdmissionIntakeSetupsController.RestoreAsync))!
-			.GetCustomAttributes(typeof(HttpPostAttribute), true).Cast<HttpPostAttribute>()
-			.Single().Template.ShouldBe("{id:guid}/restore");
+		controller.GetMethod(nameof(AdmissionIntakeSetupAppService.ArchiveAsync)).ShouldBeNull();
+		controller.GetMethod(nameof(AdmissionIntakeSetupAppService.RestoreAsync)).ShouldBeNull();
+		typeof(AdmissionIntakeProfilesController).GetMethod(nameof(AdmissionIntakeProfileAppService.CreateAsync)).ShouldBeNull();
+		typeof(AdmissionIntakeProfilesController).GetMethod(nameof(AdmissionIntakeProfileAppService.UpdateAsync)).ShouldBeNull();
 	}
 
 	[Fact]
@@ -69,17 +67,11 @@ public class AdmissionIntakeSetupApiContract_Tests
 			ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.View);
 		AssertPolicy(nameof(AdmissionIntakeSetupsController.GetUsageAsync),
 			ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.View);
-		AssertPolicy(nameof(AdmissionIntakeSetupsController.CreateAsync),
-			ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add);
-		AssertPolicy(nameof(AdmissionIntakeSetupsController.UpdateAsync),
-			ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add);
-		AssertPolicy(nameof(AdmissionIntakeSetupsController.ArchiveAsync),
-			ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add);
-		AssertPolicy(nameof(AdmissionIntakeSetupsController.RestoreAsync),
-			ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add);
-		typeof(AdmissionIntakeSetupAppService).GetMethod(nameof(AdmissionIntakeSetupAppService.RestoreAsync))!
-			.GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>()
-			.ShouldContain(attribute => attribute.Policy == ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add);
+		foreach (var method in new[] { nameof(AdmissionIntakeSetupAppService.CreateAsync), nameof(AdmissionIntakeSetupAppService.UpdateAsync),
+			nameof(AdmissionIntakeSetupAppService.ArchiveAsync), nameof(AdmissionIntakeSetupAppService.RestoreAsync) })
+			typeof(AdmissionIntakeSetupAppService).GetMethod(method)!
+				.GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>()
+				.ShouldContain(attribute => attribute.Policy == ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add);
 	}
 
 	[Fact]

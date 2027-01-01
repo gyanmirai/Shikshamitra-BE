@@ -1,7 +1,6 @@
 using System.Linq;
 using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using Shouldly;
 using Xunit;
@@ -18,21 +17,20 @@ public class AdmissionOfferApiContract_Tests
 	[InlineData(nameof(AdmissionOfferAppService.ExtendAsync), Permissions.Extend)]
 	[InlineData(nameof(AdmissionOfferAppService.WithdrawAsync), Permissions.Withdraw)]
 	[InlineData(nameof(AdmissionOfferAppService.ReissueAsync), Permissions.Reissue)]
-	public void Offer_operations_require_distinct_permissions_at_every_boundary(string method, string permission)
+	public void Internal_offer_contracts_retain_distinct_permissions(string method, string permission)
 	{
 		foreach (var boundary in new[]
 		{
-			typeof(IAdmissionOfferAppService), typeof(AdmissionOfferAppService), typeof(AdmissionOffersController)
+			typeof(IAdmissionOfferAppService), typeof(AdmissionOfferAppService)
 		})
 			boundary.GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>()
 				.Select(item => item.Policy).ShouldContain(permission);
 	}
 
 	[Fact]
-	public void Retired_offer_contract_remains_available_for_existing_evidence()
+	public void Retired_offer_routes_are_removed_while_existing_evidence_contracts_are_preserved()
 	{
-		typeof(AdmissionOffersController).GetCustomAttribute<RouteAttribute>()!.Template.ShouldBe(
-			"api/student/enrollment/admissions/offers");
+		typeof(AdmissionPaymentsController).Assembly.GetType("ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionOffersController").ShouldBeNull();
 		typeof(AdmissionApplicationStageDto).GetProperty("OfferStageEnabled")!.PropertyType.ShouldBe(typeof(bool));
 		typeof(AdmissionOfferStageDto).GetProperty(nameof(AdmissionOfferStageDto.Events)).ShouldNotBeNull();
 		typeof(RespondAdmissionOfferDto).GetProperty(nameof(RespondAdmissionOfferDto.IdempotencyKey)).ShouldNotBeNull();

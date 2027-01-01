@@ -110,7 +110,7 @@ public class OnboardingWorkflowDocumentsAppService : ApplicationService, IOnboar
 	{
 		await onboarding.EnsureCaseAccessAsync(id); var item = await cases.GetAsync(id);
 		var result = await commands.UploadAsync(item.ApplicationId, stageId, code, input, onboarding: true);
-		await onboarding.RefreshReadinessAsync(id, item.ConcurrencyStamp); return result;
+		await onboarding.RefreshReadinessStateAsync(id, item.ConcurrencyStamp); return result;
 	}
 
 	[Authorize(Permissions.StudentOnboarding.Edit)]
@@ -119,7 +119,7 @@ public class OnboardingWorkflowDocumentsAppService : ApplicationService, IOnboar
 	{
 		await onboarding.EnsureCaseAccessAsync(id); var item = await cases.GetAsync(id);
 		var result = await commands.RecordOriginalAsync(item.ApplicationId, stageId, code, input, onboarding: true);
-		await onboarding.RefreshReadinessAsync(id, item.ConcurrencyStamp); return result;
+		await onboarding.RefreshReadinessStateAsync(id, item.ConcurrencyStamp); return result;
 	}
 
 	[Authorize(Permissions.StudentOnboarding.Edit)]
@@ -139,6 +139,6 @@ public class OnboardingWorkflowDocumentsAppService : ApplicationService, IOnboar
 		var row = await evidence.GetAsync(evidenceId);
 		if (row.ApplicationId != item.ApplicationId) throw new BusinessException(AdmissionDocumentErrorCodes.InvalidEvidence);
 		var result = await commands.ReviewAsync(evidenceId, input, onboarding: true);
-		await onboarding.RefreshReadinessAsync(id, item.ConcurrencyStamp); return result;
+		await onboarding.RefreshReadinessStateAsync(id, item.ConcurrencyStamp); return result;
 	}
 }

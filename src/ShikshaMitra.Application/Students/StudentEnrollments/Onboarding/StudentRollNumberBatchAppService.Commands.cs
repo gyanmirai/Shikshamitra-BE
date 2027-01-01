@@ -36,7 +36,7 @@ public partial class StudentRollNumberBatchAppService
 	{
 		if (!(await new SubmitStudentRollBatchInputValidator().ValidateAsync(input)).IsValid) throw new BusinessException(StudentRollNumberErrorCodes.InvalidBatch);
 		using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
-		var item = await GetScopedAsync(id); await access.EnsureRowsAsync(item, true);
+		var item = await GetScopedAsync(id, write: true);
 		if (item.RequestedBy != CurrentUser.Id) throw new Volo.Abp.Authorization.AbpAuthorizationException();
 		if (item.SubmissionKey != null)
 		{
@@ -71,7 +71,7 @@ public partial class StudentRollNumberBatchAppService
 	{
 		if (!(await new SubmitStudentRollBatchInputValidator().ValidateAsync(input)).IsValid) throw new BusinessException(StudentRollNumberErrorCodes.InvalidBatch);
 		using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
-		var item = await GetScopedAsync(id); await access.EnsureRowsAsync(item, true);
+		var item = await GetScopedAsync(id, write: true);
 		if (item.SubmissionKey != input.IdempotencyKey) throw new BusinessException(StudentRollNumberErrorCodes.InvalidBatch);
 		if (item.Status == "Applied") { var replay = await ProjectAsync(item, 0, 25); await work.CompleteAsync(); return replay; }
 		Stamp(item, input.ConcurrencyStamp); await EnsureFreshAsync(item); await EnsureApproversCurrentAsync(item);

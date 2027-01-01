@@ -86,13 +86,6 @@ public class StudentListController(
 		return File(photo.Content, photo.ContentType, photo.FileName);
 	}
 
-	[HttpPut("{studentId}/status")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.Add)]
-	public async Task ChangeStudentStatus(Guid studentId, [FromBody] ChangeStudentStatusDto input)
-	{
-		await studentListAppService.ChangeStudentStatusAsync(studentId, input);
-	}
-
 	[HttpGet("{studentId}/status/history")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View)]
 	public async Task<List<StudentStatusHistoryDto>> GetStatusHistory(Guid studentId)

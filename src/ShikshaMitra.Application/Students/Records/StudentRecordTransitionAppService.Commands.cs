@@ -142,14 +142,18 @@ public partial class StudentRecordTransitionAppService
 		try
 		{
 			using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
-			var item = await GetScopedAsync(id); EnsureSupportedTransition(item); Match(item, input.ConcurrencyStamp);
-			if (!await IsStageApproverAsync(item)) throw new AbpAuthorizationException();
+			var item = await LoadTransitionAsync(id);
 			StudentRecordTransitionPreviewRowDto? outstanding = null;
-			if (StudentSchoolExitOutstanding.IsExit(item.Outcome))
+			using (access.BeginProfileRead(item.StudentId))
 			{
-				outstanding = await readiness.Value.PreviewAsync(item.AcademicYearId, JsonSerializer.Deserialize<StudentRecordTransitionInput>(item.InputJson)!, StudentRecordsPolicy.FromJson(item.PolicyJson), false, validateDate: false);
-				if (!outstanding.Ready) throw new BusinessException(outstanding.Issues[0].Code);
-				if (outstanding.OutstandingItems.Count > 0 && (string.IsNullOrWhiteSpace(input.OutstandingReason) || input.OutstandingReason.Length > 1000)) throw new BusinessException("Students:Records:OutstandingReasonRequired");
+				await EnsureScopedAsync(item); EnsureSupportedTransition(item); Match(item, input.ConcurrencyStamp);
+				if (!await IsStageApproverAsync(item)) throw new AbpAuthorizationException();
+				if (StudentSchoolExitOutstanding.IsExit(item.Outcome))
+				{
+					outstanding = await readiness.Value.PreviewAsync(item.AcademicYearId, JsonSerializer.Deserialize<StudentRecordTransitionInput>(item.InputJson)!, StudentRecordsPolicy.FromJson(item.PolicyJson), false, validateDate: false);
+					if (!outstanding.Ready) throw new BusinessException(outstanding.Issues[0].Code);
+					if (outstanding.OutstandingItems.Count > 0 && (string.IsNullOrWhiteSpace(input.OutstandingReason) || input.OutstandingReason.Length > 1000)) throw new BusinessException("Students:Records:OutstandingReasonRequired");
+				}
 			}
 			item.Approve(CurrentUser.Id!.Value); await transitions.UpdateAsync(item);
 			if (outstanding?.OutstandingItems.Count > 0)

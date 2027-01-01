@@ -18,8 +18,12 @@ public class AdmissionFormStageApiContract_Tests
 	[InlineData("RequestCorrectionAsync", Permissions.Reopen)]
 	public void Controller_and_service_require_action_permissions(string method, string permission)
 	{
-		foreach (var boundary in new[] { typeof(AdmissionFormStagesController), typeof(AdmissionFormStageAppService) })
-			boundary.GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>()
+		typeof(AdmissionFormStageAppService).GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>()
+			.Select(item => item.Policy).ShouldContain(permission);
+		if (method == nameof(AdmissionFormStageAppService.VerifySectionAsync))
+			typeof(AdmissionFormStagesController).GetMethod(method).ShouldBeNull();
+		else
+			typeof(AdmissionFormStagesController).GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>()
 				.Select(item => item.Policy).ShouldContain(permission);
 	}
 

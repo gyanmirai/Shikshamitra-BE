@@ -118,7 +118,7 @@ public class AdmissionPaymentJoiningDateAppService(
 			throw new BusinessException(AdmissionFeeSelectionErrorCodes.InvalidState,
 				"The application is no longer open for fee structure selection.");
 		var structures = LazyServiceProvider.LazyGetRequiredService<AdmissionFeeStructureReader>();
-		var candidate = (await structures.GetCandidatesAsync(application)).SingleOrDefault(item => item.StructureId == structureId);
+		var candidate = (await structures.GetCandidatesAsync(application, includeClassDefault: false, selectedStructureId: structureId)).SingleOrDefault(item => item.StructureId == structureId);
 		if (candidate == null || optionalHeadIds.Count > 100 || optionalHeadIds.Distinct().Count() != optionalHeadIds.Count ||
 			optionalHeadIds.Any(id => !candidate.Heads.Any(head => head.IsOptional && head.FeeHeadId == id)))
 			throw new BusinessException(AdmissionFeeSelectionErrorCodes.InvalidSelection,

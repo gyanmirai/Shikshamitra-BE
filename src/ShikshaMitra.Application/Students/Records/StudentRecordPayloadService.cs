@@ -53,8 +53,7 @@ public class StudentRecordPayloadService(
 		if (section == "photo")
 		{
 			var student = await students.GetAsync(studentId);
-			return Canonical(JsonSerializer.Serialize(new { photoDraftId = (Guid?)null, currentBlobName = student.PhotoBlobName,
-				photoUrl = string.IsNullOrWhiteSpace(student.PhotoBlobName) ? null : $"/api/students/records/{studentId}/photo" }, ValueJsonOptions));
+			return CapturePhoto(student);
 		}
 		var supplied = scope == null ? null : await sectionReader.ReadAsync(studentId, section, scope);
 		object value;
@@ -189,6 +188,10 @@ public class StudentRecordPayloadService(
 			default: throw new BusinessException("Students:Records:InvalidSection");
 		}
 	}
+	internal static string CapturePhoto(Student student) =>
+		Canonical(JsonSerializer.Serialize(new { photoDraftId = (Guid?)null, currentBlobName = student.PhotoBlobName,
+			photoUrl = string.IsNullOrWhiteSpace(student.PhotoBlobName) ? null : $"/api/students/records/{student.Id}/photo" }, ValueJsonOptions));
+
 	public static string Hash(string json) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Canonical(json))));
 	public static string Canonical(string json)
 	{

@@ -22,7 +22,10 @@ public class AdmissionEligibilityApiContract_Tests
 	public void Eligibility_permissions_are_enforced_at_service_and_controller_boundaries(string method, string permission)
 	{
 		typeof(AdmissionEligibilityAppService).GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>().ShouldContain(item => item.Policy == permission);
-		typeof(AdmissionEligibilityController).GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>().ShouldContain(item => item.Policy == permission);
+		if (method == nameof(AdmissionEligibilityAppService.GetReviewerRolesAsync))
+			typeof(AdmissionEligibilityController).GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>().ShouldContain(item => item.Policy == permission);
+		else
+			typeof(AdmissionEligibilityController).GetMethod(method).ShouldBeNull();
 		if (permission is Permissions.Evaluate or Permissions.RequestException or Permissions.ReviewException)
 			typeof(AdmissionEligibilityAppService).GetMethod(method)!.GetCustomAttributes<AuthorizeAttribute>().ShouldContain(item => item.Policy == Permissions.View);
 	}

@@ -31,12 +31,8 @@ public class AdmissionDocumentVerificationController(IAdmissionDocumentVerificat
 		return Result.Success(await service.UploadAsync(applicationId, stageInstanceId, code,
 			new() { File = content, ConcurrencyStamp = concurrencyStamp, Notes = notes }));
 	}
-	[HttpPost("applications/{applicationId:guid}/stages/{stageInstanceId:guid}/requirements/{code}/original"), Authorize(Permissions.RecordOriginal)]
-	public async Task<Result<AdmissionDocumentVerificationDto>> RecordOriginalAsync(Guid applicationId, Guid stageInstanceId, string code, AdmissionDocumentActionInput input) => Result.Success(await service.RecordOriginalAsync(applicationId, stageInstanceId, code, input));
 	[HttpPost("applications/{applicationId:guid}/stages/{stageInstanceId:guid}/requirements/{code}/physical-receipt"), Authorize(Permissions.Add)]
 	public async Task<Result<AdmissionDocumentVerificationDto>> RecordPhysicalReceiptAsync(Guid applicationId, Guid stageInstanceId, string code, AdmissionDocumentActionInput input) => Result.Success(await service.RecordPhysicalReceiptAsync(applicationId, stageInstanceId, code, input));
-	[HttpPost("applications/{applicationId:guid}/stages/{stageInstanceId:guid}/requirements/{code}/waive"), Authorize(Permissions.Waive)]
-	public async Task<Result<AdmissionDocumentVerificationDto>> WaiveAsync(Guid applicationId, Guid stageInstanceId, string code, AdmissionDocumentWaiverInput input) => Result.Success(await service.WaiveAsync(applicationId, stageInstanceId, code, input));
 	[HttpPost("evidence/{evidenceId:guid}/review"), Authorize(Permissions.Review)]
 	public async Task<Result<AdmissionDocumentVerificationDto>> ReviewAsync(Guid evidenceId, AdmissionDocumentReviewInput input) => Result.Success(await service.ReviewAsync(evidenceId, input));
 	[HttpGet("evidence/{evidenceId:guid}/download"), Authorize(Permissions.Download)]

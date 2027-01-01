@@ -16,6 +16,7 @@ using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Academic.QuestionPapers;
 
@@ -398,6 +399,7 @@ public class QuestionPaperAppService(
         return result;
     }
 
+    [UnitOfWork(true)]
     public async Task<QuestionPaperDto> GenerateAsync(Guid paperId)
     {
         var paper = await GetPaperEntityAsync(paperId);
@@ -429,8 +431,28 @@ public class QuestionPaperAppService(
             throw new BusinessException("ShikshaMitra.QuestionPapers:InsufficientQuestions");
         }
 
-        await paperQuestionRepository.DeleteManyAsync(paper.Questions.ToList());
-        paper.Questions.Clear();
+        var replacement = new List<QuestionBankItem>();
+        decimal total = 0;
+        foreach (var question in selected.OrderBy(x => x.DifficultyLevel).ThenBy(x => x.CreationTime))
+        {
+            if (total + question.Marks > paper.TotalMarks) continue;
+            replacement.Add(question);
+            total += question.Marks;
+            if (total == paper.TotalMarks) break;
+        }
+
+        if (total != paper.TotalMarks)
+        {
+            throw new BusinessException("ShikshaMitra.QuestionPapers:InsufficientMarks").WithData("SelectedMarks", total).WithData("TotalMarks", paper.TotalMarks);
+        }
+
+        // Release the active positions before inserting replacements, within this transaction.
+        var previous = paper.Questions.ToList();
+        if (previous.Count > 0)
+        {
+            paper.Questions.Clear();
+            await paperQuestionRepository.DeleteManyAsync(previous, autoSave: true);
+        }
 
         var section = paper.Sections.OrderBy(x => x.SortOrder).FirstOrDefault();
         if (section == null)
@@ -439,20 +461,11 @@ public class QuestionPaperAppService(
             paper.Sections.Add(section);
         }
 
-        decimal total = 0;
         var number = 1;
-        foreach (var question in selected.OrderBy(x => x.DifficultyLevel).ThenBy(x => x.CreationTime))
+        foreach (var question in replacement)
         {
-            if (total + question.Marks > paper.TotalMarks) continue;
             paper.Questions.Add(new QuestionPaperQuestion(GuidGenerator.Create(), paper.Id, section.Id, question.Id, number, question.Marks, number));
-            total += question.Marks;
             number++;
-            if (total == paper.TotalMarks) break;
-        }
-
-        if (total != paper.TotalMarks)
-        {
-            throw new BusinessException("ShikshaMitra.QuestionPapers:InsufficientMarks").WithData("SelectedMarks", total).WithData("TotalMarks", paper.TotalMarks);
         }
 
         paper.Status = QuestionPaperStatus.Generated;

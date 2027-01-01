@@ -55,12 +55,12 @@ public class StudentOnboardingCredentialEligibilityResolver(
 			throw new EntityNotFoundException(typeof(StudentOnboardingCase), caseId);
 		if (!item.HasCampusSnapshot) item.UseLegacyCampusId((await offerings.FindAsync(item.OfferingId))?.CampusId);
 		var student = await students.GetCredentialsProfileAsync(item.StudentId);
-		var settings = await configuration.GetAsync(item.AcademicYearId);
-		var rules = settings?.Readiness(item);
+		System.Text.Json.JsonElement? rules;
         if (item.ExtraProperties.TryGetValue("ReadinessRulesSnapshot", out var snapshot) && snapshot is string text)
         {
             using var saved = System.Text.Json.JsonDocument.Parse(text); rules = saved.RootElement.Clone();
         }
+		else rules = (await configuration.GetAsync(item.AcademicYearId))?.Readiness(item);
 		rules = StudentPortalAccountRules.ForStaffSelection(rules);
 		var requiredAccount = StudentPortalAccountRules.IsRequired(rules.Value, accountType);
 		var enabled = rules.HasValue && StudentPortalAccountRules.IsEnabled(rules.Value, accountType) &&

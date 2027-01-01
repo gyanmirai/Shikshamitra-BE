@@ -16,7 +16,7 @@ public partial class StudentOnboardingAppService
 		public Student? Student { get; init; }
 	}
 
-	// Called only by GET, after the mapper's existing automatic capture/save and campus handling.
+	// Called after the mapper's existing automatic capture/save and campus handling.
 	private async Task<OnboardingDetailReadContext> LoadDetailReadContextAsync(StudentOnboardingCase item)
 	{
 		var years = await academicYearRepository.GetQueryableAsync();

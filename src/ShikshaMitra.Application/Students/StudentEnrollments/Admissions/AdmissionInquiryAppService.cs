@@ -394,8 +394,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		if (offering.EntryMode is not (AdmissionEntryMode.Inquiry or AdmissionEntryMode.Both))
 			throw new BusinessException(AdmissionErrorCodes.InquiryEntryNotAllowed,
 				"This Admission Offering starts directly with Registration.");
-		if (isPublic) await InquiryAvailability.EnsureAvailableForPublicAsync(offering);
-		else await InquiryAvailability.EnsureAvailableAsync(offering);
+		AdmissionInquiryAvailabilityService.EnsureAvailable(AdmissionInquiryAvailabilityService.ReadEvaluated(offering, runtime.Availability));
 		if (!isPublic) await scopeAccess.EnsureOfferingAccessAsync(offering.Id);
 		AdmissionInquiryAcademicSelectionValidator.EnsureMatches(input, offering);
 		if (isPublic && (publicAssignmentProfileId.HasValue && offering.CounsellorAssignmentProfileId != publicAssignmentProfileId ||

@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using ShikshaMitra.Academic.QuestionPapers;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
@@ -140,11 +141,21 @@ public class QuestionBankAppService_Tests : ShikshaMitraApplicationTestBase<Shik
 				var archived = CreateQuestion(yearId, "An archived question");
 				archived.IsArchived = true;
 				await _questionRepository.InsertManyAsync([first, second, third, archived, CreateQuestion(hiddenYearId, "Hidden question")], autoSave: true);
+				var papers = GetRequiredService<IRepository<QuestionPaper, Guid>>();
+				var paper = new QuestionPaper(Guid.NewGuid(), TestTenantId, yearId, first.StandardId, first.SubjectId,
+					"Usage benchmark", 5, 60, "Manual");
+				await papers.InsertAsync(paper, autoSave: true);
+				var paperId = paper.Id;
+				var sectionId = Guid.NewGuid();
+				paper.Sections.Add(new QuestionPaperSection(sectionId, paperId, "Section", 5, 1));
+				paper.Questions.Add(new QuestionPaperQuestion(Guid.NewGuid(), paperId, sectionId, first.Id, 1, 5, 1));
+				await papers.UpdateAsync(paper, autoSave: true);
 				var usages = GetRequiredService<IRepository<QuestionUsageLog, Guid>>();
 				await usages.InsertManyAsync(
 				[
-					new QuestionUsageLog(Guid.NewGuid(), first.Id, QuestionUsageSource.QuestionPaper, Guid.NewGuid(), DateTime.UtcNow, userId),
-					new QuestionUsageLog(Guid.NewGuid(), first.Id, QuestionUsageSource.QuestionPaper, Guid.NewGuid(), DateTime.UtcNow, userId)
+					new QuestionUsageLog(Guid.NewGuid(), first.Id, QuestionUsageSource.QuestionPaper, paperId, DateTime.UtcNow, userId),
+					new QuestionUsageLog(Guid.NewGuid(), first.Id, QuestionUsageSource.QuestionPaper, paperId, DateTime.UtcNow, userId),
+					new QuestionUsageLog(Guid.NewGuid(), first.Id, QuestionUsageSource.Homework, paperId, DateTime.UtcNow, userId)
 				], autoSave: true);
 			});
 			var principal = new ClaimsPrincipal(new ClaimsIdentity(
@@ -164,6 +175,7 @@ public class QuestionBankAppService_Tests : ShikshaMitraApplicationTestBase<Shik
 				var input = new QuestionSearchInput { AcademicYearId = yearId, SortBy = "usedCount", Descending = true };
 				var ordered = await _questionBankAppService.GetQuestionsAsync(input);
 				ordered.Items.Select(x => x.UsedCount).ShouldBe(new[] { 2, 0, 0 });
+				(await _questionBankAppService.GetQuestionAsync(ordered.Items[0].Id)).UsedCount.ShouldBe(2);
 				foreach (var field in new[] { "subjectName", "standardName", "chapterName" })
 				{
 					input.SortBy = field;

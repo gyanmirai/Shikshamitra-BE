@@ -199,7 +199,8 @@ public class MobileAttendanceAppService(MobileAcademicContextAppService context,
 		return Map(leave, (await leaveTypes.GetAsync(leave.StudentLeaveTypeId)).LeaveTypeName, p);
 	}
 
-	public async Task<MobileAttachmentDto> UploadAsync(MobileAcademicInput input, IRemoteStreamContent file)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<MobileAttachmentDto> UploadAsync(MobileAcademicInput input, IRemoteStreamContent file)
 	{
 		var p = await context.ResolveAsync(input);
 		if (!p.IsGuardian) throw new AbpAuthorizationException();

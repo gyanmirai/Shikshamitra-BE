@@ -45,7 +45,7 @@ public partial class AccessReadDbContext
 
 		return Set<AccountState>().Where(a => a.Id == id && a.TenantId == school)
 			.Select(a => new LoginState(a.IsActive && !a.IsDeleted, a.TwoFactorEnabled,
-				a.TwoFactorEnabled ? a.SecurityStamp : null,
+				a.SecurityStamp,
 				!a.TwoFactorEnabled && (school == null || roles.Any(r => PrivilegedRoles.Contains(r.NormalizedName)) || grants.Any())))
 			.SingleOrDefaultAsync(cancellationToken);
 	}

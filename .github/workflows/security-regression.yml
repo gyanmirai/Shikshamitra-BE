@@ -135,6 +135,10 @@ jobs:
         run: |
           python3 scripts/testing/run-security-tests.py test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~SchoolPasswordValidator_Tests"
           python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~EmployeeWelcomeApi_Tests"
+      - name: Check account-bound session lifetime and credential revocation
+        run: >-
+          python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests
+          --filter "FullyQualifiedName~UserSessionProof_Tests|FullyQualifiedName~UserSessionApi_Tests"
       - name: Check PDF rendering with local resources
         run: >-
           python3 scripts/testing/run-security-tests.py test/ShikshaMitra.HttpApi.Tests

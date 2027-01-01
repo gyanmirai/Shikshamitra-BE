@@ -49,20 +49,15 @@ public class AuthenticatorEnrollmentAppService(
 				return new();
 			}
 
-			var pending = users.GenerateNewAuthenticatorKey();
-			return new()
-			{
-				SetupKey = pending,
-				Ticket = tickets.Protect($"{Binding(user)}/{pending}", TimeSpan.FromMinutes(10))
-			};
 		}
 
-		(await users.ResetAuthenticatorKeyAsync(user)).CheckErrors();
-		var key = await users.GetAuthenticatorKeyAsync(user) ?? throw new InvalidOperationException();
+		// Keep the candidate key in the protected ticket until the owner verifies it.
+		// ResetAuthenticatorKeyAsync would rotate the stamp before confirmation.
+		var pending = users.GenerateNewAuthenticatorKey();
 		return new()
 		{
-			SetupKey = key,
-			Ticket = tickets.Protect(Binding(user), TimeSpan.FromMinutes(10))
+			SetupKey = pending,
+			Ticket = tickets.Protect($"{Binding(user)}/{pending}", TimeSpan.FromMinutes(10))
 		};
 	}
 
@@ -77,13 +72,11 @@ public class AuthenticatorEnrollmentAppService(
 		{
 			var payload = tickets.Unprotect(input.Ticket);
 			var binding = Binding(user);
-			if (replacing)
-			{
-				if (!user.EmailConfirmed || !payload.StartsWith(binding + "/", StringComparison.Ordinal)) return new();
-				previous = await users.GetAuthenticatorKeyAsync(user) ?? throw new InvalidOperationException();
-				await SetKeyAsync(user, payload[(binding.Length + 1)..]);
-			}
-			else if (payload != binding) return new();
+			if (!payload.StartsWith(binding + "/", StringComparison.Ordinal) || (replacing && !user.EmailConfirmed))
+				return new();
+			previous = await users.GetAuthenticatorKeyAsync(user);
+			if (replacing && string.IsNullOrEmpty(previous)) return new();
+			await SetKeyAsync(user, payload[(binding.Length + 1)..]);
 		}
 		catch (CryptographicException)
 		{
@@ -92,7 +85,7 @@ public class AuthenticatorEnrollmentAppService(
 
 		if (!await users.VerifyTwoFactorTokenAsync(user, TokenOptions.DefaultAuthenticatorProvider, input.Code))
 		{
-			if (previous != null) await SetKeyAsync(user, previous);
+			await SetKeyAsync(user, previous ?? string.Empty);
 			(await users.AccessFailedAsync(user)).CheckErrors();
 			return new();
 		}

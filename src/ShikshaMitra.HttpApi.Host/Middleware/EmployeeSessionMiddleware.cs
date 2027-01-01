@@ -13,7 +13,7 @@ namespace ShikshaMitra.Middleware;
 
 // A signed access token can outlive its stored grant. Read the indexed account state on each server.
 public sealed class EmployeeSessionMiddleware(IDbContextProvider<AccessReadDbContext> access, ICurrentUser actor,
-	ICurrentTenant tenant, IUnitOfWorkManager units, IConfiguration configuration, MfaSessionProof proof)
+	ICurrentTenant tenant, IUnitOfWorkManager units, IConfiguration configuration, MfaSessionProof proof, UserSessionProof sessions)
 	: IMiddleware, ITransientDependency
 {
 	private readonly bool enforce = configuration.GetValue("Security:RequirePrivilegedMfa", true);
@@ -40,12 +40,17 @@ public sealed class EmployeeSessionMiddleware(IDbContextProvider<AccessReadDbCon
 		using var accountTenant = tenant.Change(school);
 		using var read = units.Begin(requiresNew: true, isTransactional: false);
 		var db = await access.GetDbContextAsync();
-		if (!enforce && !context.Request.Path.StartsWithSegments("/api/security/support-access"))
+		var requireMfa = enforce || context.Request.Path.StartsWithSegments("/api/security/support-access");
+		var hasSessionProof = UserSessionProof.IsPresent(context.User);
+		if (!requireMfa && !hasSessionProof)
 			return await db.IsDisabledAsync(id, school, context.RequestAborted)
 				? StatusCodes.Status401Unauthorized : StatusCodes.Status200OK;
 
 		var state = await db.GetLoginStateAsync(id, school, context.RequestAborted);
 		if (state is not { Active: true }) return StatusCodes.Status401Unauthorized;
+		if (hasSessionProof && !sessions.IsVerified(context.User, id, school, state.Stamp))
+			return StatusCodes.Status401Unauthorized;
+		if (!requireMfa) return StatusCodes.Status200OK;
 		if (state.Enrolled)
 			return proof.IsVerified(context.User, id, school, state.Stamp)
 				? StatusCodes.Status200OK : StatusCodes.Status401Unauthorized;

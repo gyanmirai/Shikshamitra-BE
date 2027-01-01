@@ -2,15 +2,18 @@ using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using OpenIddict.Abstractions;
+using ShikshaMitra.Middleware;
 using ShikshaMitra.Students.Portal;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.OpenIddict;
 using Volo.Abp.Security.Claims;
 
 namespace ShikshaMitra.Controllers;
 
-public sealed class StudentPortalSessionClaimsHandler(StudentAppAccessEnforcement access, ICurrentTenant tenant)
+public sealed class StudentPortalSessionClaimsHandler(StudentAppAccessEnforcement access, ICurrentTenant tenant,
+	IdentityUserManager users, UserSessionProof sessions)
 	: IAbpOpenIddictClaimsPrincipalHandler, ITransientDependency
 {
 	public async Task HandleAsync(AbpOpenIddictClaimsPrincipalHandlerContext context)
@@ -18,15 +21,23 @@ public sealed class StudentPortalSessionClaimsHandler(StudentAppAccessEnforcemen
 		var principal = context.Principal;
 		if (context.OpenIddictRequest.IsRefreshTokenGrantType())
 			Middleware.MfaSessionProof.IncludeInAccessToken(principal);
+		if (context.OpenIddictRequest.IsRefreshTokenGrantType() ||
+			context.OpenIddictRequest.IsAuthorizationCodeGrantType() ||
+			context.OpenIddictRequest.IsDeviceCodeGrantType())
+			await sessions.ContinueAsync(principal, context.OpenIddictRequest.ClientId);
 		var revision = principal.FindFirst(StudentAppAccessEnforcement.SessionClaim)?.Value;
 		// An authorization request creates a new code. An exchange must carry the revision
 		// from its authenticated code or refresh token and must never pick up the current one here.
 		if (context.OpenIddictRequest.GrantType == null &&
-			Guid.TryParse(principal.FindFirst(AbpClaimTypes.TenantId)?.Value, out var tenantId) &&
 			Guid.TryParse(principal.FindFirst(AbpClaimTypes.UserId)?.Value, out var userId))
 		{
-			using var scope = tenant.Change(tenantId);
-			revision = await access.GetSessionRevisionAsync(userId);
+			Guid? school = Guid.TryParse(principal.FindFirst(AbpClaimTypes.TenantId)?.Value, out var tenantId) ? tenantId : null;
+			using var scope = tenant.Change(school);
+			var user = await users.FindByIdAsync(userId.ToString());
+			if (user == null || user.TenantId != school)
+				throw new InvalidOperationException("The authenticated account is not available.");
+			await sessions.IssueAsync(principal, userId, school, user.SecurityStamp, context.OpenIddictRequest.ClientId);
+			if (school.HasValue) revision = await access.GetSessionRevisionAsync(userId);
 		}
 		ApplyRevision(principal, revision);
 	}

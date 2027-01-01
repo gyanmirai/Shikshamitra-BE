@@ -141,7 +141,16 @@ public class PrivilegedMfaApi_Tests(PrivilegedMfaFactory factory)
 		using var begin = await api.PostAsJsonAsync(Setup + "begin", new { password });
 		begin.EnsureSuccessStatusCode();
 		var setup = (await begin.Content.ReadFromJsonAsync<AuthenticatorSetupDto>())!;
+		Assert.True(string.IsNullOrEmpty(await StoredKeyAsync()));
 		var app = new Totp(Base32Encoding.ToBytes(setup.SetupKey!));
+		var invalidInitial = Enumerable.Range(0, 1000).Select(i => i.ToString("D6"))
+			.First(c => !app.VerifyTotp(c, out _, new VerificationWindow(4, 4)));
+		using (var denied = await api.PostAsJsonAsync(Setup + "confirm", new { setup.Ticket, code = invalidInitial }))
+		{
+			denied.EnsureSuccessStatusCode();
+			Assert.Empty((await denied.Content.ReadFromJsonAsync<AuthenticatorConfirmationDto>())!.RecoveryCodes);
+		}
+		Assert.True(string.IsNullOrEmpty(await StoredKeyAsync()));
 		using var confirm = await api.PostAsJsonAsync(Setup + "confirm", new { setup.Ticket, code = app.ComputeTotp() });
 		confirm.EnsureSuccessStatusCode();
 		var codes = (await confirm.Content.ReadFromJsonAsync<AuthenticatorConfirmationDto>())!.RecoveryCodes;
@@ -190,6 +199,18 @@ public class PrivilegedMfaApi_Tests(PrivilegedMfaFactory factory)
 		Assert.Null((await ReplaceAsync(codes[1])).Ticket);
 		await factory.Mail.Received(1).QueueAsync(username + "@example.invalid", "ShikshaMitra authenticator changed",
 			Arg.Is<string>(body => body.Contains("contact") && !body.Contains(replacement.SetupKey!) && !body.Contains(password)), false);
+
+		async Task<string?> StoredKeyAsync()
+		{
+			using var scope = Factory.Services.CreateScope();
+			using var school = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(School);
+			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var users = scope.ServiceProvider.GetRequiredService<IdentityUserManager>();
+			var user = await users.GetByIdAsync(id);
+			var key = await users.GetAuthenticatorKeyAsync(user);
+			await unit.CompleteAsync();
+			return key;
+		}
 
 		Dictionary<string, string> Refresh(JsonElement grant) => new()
 		{
